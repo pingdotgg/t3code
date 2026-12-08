@@ -1,15 +1,24 @@
+// @effect-diagnostics nodeBuiltinImport:off - Tests verify zstd rollout migration, mtime preservation, and symlink denial fallback.
+import * as NodeFSP from "node:fs/promises";
+import * as NodeZlib from "node:zlib";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 
 import { CodexSettings } from "@t3tools/contracts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
   CodexShadowHomeEntryConflictError,
   CodexShadowHomePathConflictError,
   materializeCodexShadowHome,
+  migrateLegacyManagedRolloutByThreadId,
   resolveCodexHomeLayout,
 } from "./CodexHomeLayout.ts";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
@@ -319,6 +328,447 @@ it.layer(NodeServices.layer)("CodexHomeLayout", (it) => {
           expect(yield* fileSystem.exists(path.join(shadowHome, "state_5.sqlite"))).toBe(false);
           expect(yield* fileSystem.exists(path.join(sharedHome, "sessions", "rollout.jsonl"))).toBe(
             true,
+          );
+        }),
+    );
+
+    it.effect.skipIf(!symlinksSupported)(
+      "configOverlay shares .credentials.json while keeping auth.json isolated",
+      () =>
+        Effect.gen(function* () {
+          const fileSystem = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const sharedHome = yield* makeTempDir("t3code-codex-shared-");
+          const shadowRoot = yield* makeTempDir("t3code-codex-shadow-root-");
+          const shadowHome = path.join(shadowRoot, "shadow");
+
+          yield* writeTextFile(
+            path.join(sharedHome, ".credentials.json"),
+            '{"mcp":{"oauth":"token"}}\n',
+          );
+          yield* writeTextFile(path.join(sharedHome, "auth.json"), '{"sharedAuth":true}\n');
+          yield* writeTextFile(path.join(shadowHome, "auth.json"), '{"shadowAuth":true}\n');
+
+          const layout = yield* resolveCodexHomeLayout(
+            decodeCodexSettings({ homePath: sharedHome, shadowHomePath: shadowHome }),
+            { mode: "configOverlay", modelProvider: "openai_token_sharing" },
+          );
+
+          yield* materializeCodexShadowHome(layout);
+
+          expect(yield* fileSystem.readLink(path.join(shadowHome, ".credentials.json"))).toBe(
+            path.join(sharedHome, ".credentials.json"),
+          );
+          const authLinkResult = yield* fileSystem
+            .readLink(path.join(shadowHome, "auth.json"))
+            .pipe(Effect.result);
+          expect(authLinkResult._tag).toBe("Failure");
+          expect(yield* fileSystem.readFileString(path.join(shadowHome, "auth.json"))).toContain(
+            "shadowAuth",
+          );
+        }),
+    );
+
+    it.effect(
+      "migrates legacy managed .jsonl, .jsonl.zst, and rewound history_base rollouts with mtimes and exclusive publish",
+      () =>
+        Effect.gen(function* () {
+          const fileSystem = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const sharedHome = yield* makeTempDir("t3code-codex-shared-");
+          const shadowRoot = yield* makeTempDir("t3code-codex-shadow-root-");
+          const shadowHome = path.join(shadowRoot, "shadow");
+
+          const plainId = "019a5f00-0000-7000-8000-000000000001";
+          const compressedId = "019a5f00-0000-7000-8000-000000000002";
+          const parentThreadId = "019a5f00-0000-7000-8000-000000000010";
+          const parentRolloutId = "019a5f00-0000-7000-8000-000000000011";
+          const forkChildId = "019a5f00-0000-7000-8000-000000000012";
+          const cliId = "019a5f00-0000-7000-8000-000000000099";
+
+          const plainRel = path.join("sessions", "2026", "11", "08", `rollout-${plainId}.jsonl`);
+          const compressedRel = path.join(
+            "sessions",
+            "2026",
+            "11",
+            "08",
+            `rollout-${compressedId}.jsonl.zst`,
+          );
+          const grandparentRel = path.join("archived_sessions", `rollout-${parentThreadId}.jsonl`);
+          const rewoundParentRel = path.join(
+            "archived_sessions",
+            `rollout-${parentThreadId}_${parentRolloutId}.jsonl`,
+          );
+          const forkChildRel = path.join(
+            "sessions",
+            "2026",
+            "11",
+            "08",
+            `rollout-${forkChildId}.jsonl`,
+          );
+          const cliRel = path.join("sessions", "2026", "11", "08", `rollout-${cliId}.jsonl`);
+          const existingRel = path.join("sessions", "2026", "11", "08", "rollout-existing.jsonl");
+
+          const plainContent = `${JSON.stringify({
+            type: "session_meta",
+            payload: { id: plainId, model_provider: "openai_token_sharing" },
+          })}\n{"type":"event_msg"}\n`;
+          yield* writeTextFile(path.join(sharedHome, plainRel), plainContent);
+          const legacyMtimeSeconds = Math.floor(Date.parse("2026-09-01T10:00:00.000Z") / 1000);
+          yield* fileSystem.utimes(
+            path.join(sharedHome, plainRel),
+            legacyMtimeSeconds,
+            legacyMtimeSeconds,
+          );
+
+          const compressedContent = `${JSON.stringify({
+            type: "session_meta",
+            payload: { id: compressedId, model_provider: "openai_token_sharing" },
+          })}\n{"type":"event_msg"}\n`;
+          yield* fileSystem.makeDirectory(path.dirname(path.join(sharedHome, compressedRel)), {
+            recursive: true,
+          });
+          yield* Effect.promise(() =>
+            NodeFSP.writeFile(
+              path.join(sharedHome, compressedRel),
+              NodeZlib.zstdCompressSync(Buffer.from(compressedContent, "utf8")),
+            ),
+          );
+
+          // Fork child references rewound parent by rollout ID (`parentRolloutId`), whose meta.id
+          // is `parentThreadId` and whose own history_base points to the archived grandparent.
+          yield* writeTextFile(
+            path.join(sharedHome, grandparentRel),
+            `${JSON.stringify({
+              type: "session_meta",
+              payload: { id: parentThreadId, model_provider: "openai" },
+            })}\n`,
+          );
+          yield* writeTextFile(
+            path.join(sharedHome, rewoundParentRel),
+            `${JSON.stringify({
+              type: "session_meta",
+              payload: {
+                id: parentThreadId,
+                model_provider: "openai",
+                history_base: { thread_id: parentThreadId },
+              },
+            })}\n`,
+          );
+          yield* writeTextFile(
+            path.join(sharedHome, forkChildRel),
+            `${JSON.stringify({
+              type: "session_meta",
+              payload: {
+                id: forkChildId,
+                model_provider: "openai_token_sharing",
+                history_base: { thread_id: parentRolloutId },
+              },
+            })}\n`,
+          );
+
+          // Standard CLI rollout must NOT be copied into the managed shadow home.
+          yield* writeTextFile(
+            path.join(sharedHome, cliRel),
+            `${JSON.stringify({
+              type: "session_meta",
+              payload: { id: cliId, model_provider: "openai" },
+            })}\n`,
+          );
+
+          // Pre-existing newer rollout in shadow home must NOT be clobbered or have its mtime reset.
+          const newerShadowContent = `${JSON.stringify({
+            type: "session_meta",
+            payload: { id: "existing-id", model_provider: "openai_token_sharing" },
+          })}\n{"turn":"newer-shadow-turn"}\n`;
+          yield* writeTextFile(
+            path.join(sharedHome, existingRel),
+            `${JSON.stringify({
+              type: "session_meta",
+              payload: { id: "existing-id", model_provider: "openai_token_sharing" },
+            })}\n{"turn":"older-shared-turn"}\n`,
+          );
+          yield* writeTextFile(path.join(shadowHome, existingRel), newerShadowContent);
+          const newerMtimeSeconds = Math.floor(Date.parse("2026-11-15T12:00:00.000Z") / 1000);
+          yield* fileSystem.utimes(
+            path.join(shadowHome, existingRel),
+            newerMtimeSeconds,
+            newerMtimeSeconds,
+          );
+
+          const layout = yield* resolveCodexHomeLayout(
+            decodeCodexSettings({ homePath: sharedHome, shadowHomePath: shadowHome }),
+            { mode: "configOverlay", modelProvider: "openai_token_sharing" },
+          );
+          yield* materializeCodexShadowHome(layout);
+
+          expect(yield* fileSystem.readFileString(path.join(shadowHome, plainRel))).toBe(
+            plainContent,
+          );
+          const migratedStat = yield* fileSystem.stat(path.join(shadowHome, plainRel));
+          expect(Math.floor(Option.getOrThrow(migratedStat.mtime).getTime() / 1000)).toBe(
+            legacyMtimeSeconds,
+          );
+
+          expect(yield* fileSystem.exists(path.join(shadowHome, compressedRel))).toBe(true);
+          expect(yield* fileSystem.exists(path.join(shadowHome, forkChildRel))).toBe(true);
+          expect(yield* fileSystem.exists(path.join(shadowHome, rewoundParentRel))).toBe(true);
+          expect(yield* fileSystem.exists(path.join(shadowHome, grandparentRel))).toBe(true);
+          expect(yield* fileSystem.exists(path.join(shadowHome, cliRel))).toBe(false);
+
+          // Existing shadow file kept both newer content and newer mtime.
+          expect(yield* fileSystem.readFileString(path.join(shadowHome, existingRel))).toBe(
+            newerShadowContent,
+          );
+          const existingStat = yield* fileSystem.stat(path.join(shadowHome, existingRel));
+          expect(Math.floor(Option.getOrThrow(existingStat.mtime).getTime() / 1000)).toBe(
+            newerMtimeSeconds,
+          );
+
+          // On-demand single-thread migration also resolves rewound history_base by rollout ID.
+          yield* fileSystem.remove(path.join(shadowHome, forkChildRel));
+          yield* fileSystem.remove(path.join(shadowHome, rewoundParentRel));
+          yield* fileSystem.remove(path.join(shadowHome, grandparentRel));
+          const migratedOnDemand = yield* migrateLegacyManagedRolloutByThreadId(
+            layout,
+            forkChildId,
+          );
+          expect(migratedOnDemand).toBe(true);
+          expect(yield* fileSystem.exists(path.join(shadowHome, forkChildRel))).toBe(true);
+          expect(yield* fileSystem.exists(path.join(shadowHome, rewoundParentRel))).toBe(true);
+          expect(yield* fileSystem.exists(path.join(shadowHome, grandparentRel))).toBe(true);
+        }),
+    );
+
+    it.effect.skipIf(!symlinksSupported)(
+      "detaches legacy sessions symlink pointing to a changed shared home and migrates its verified rollouts",
+      () =>
+        Effect.gen(function* () {
+          const fileSystem = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const oldSharedHome = yield* makeTempDir("t3code-codex-old-shared-");
+          const newSharedHome = yield* makeTempDir("t3code-codex-new-shared-");
+          const shadowRoot = yield* makeTempDir("t3code-codex-shadow-root-");
+          const shadowHome = path.join(shadowRoot, "shadow");
+
+          const managedRel = path.join("sessions", "2026", "11", "08", "rollout-old-managed.jsonl");
+          const cliRel = path.join("sessions", "2026", "11", "08", "rollout-old-cli.jsonl");
+          yield* writeTextFile(
+            path.join(oldSharedHome, managedRel),
+            `${JSON.stringify({
+              type: "session_meta",
+              payload: { id: "old-managed", model_provider: "openai_token_sharing" },
+            })}\n`,
+          );
+          yield* writeTextFile(
+            path.join(oldSharedHome, cliRel),
+            `${JSON.stringify({
+              type: "session_meta",
+              payload: { id: "old-cli", model_provider: "openai" },
+            })}\n`,
+          );
+          yield* writeTextFile(path.join(oldSharedHome, "state_5.sqlite"), "old-sqlite");
+
+          yield* fileSystem.makeDirectory(shadowHome, { recursive: true });
+          yield* fileSystem.symlink(
+            path.join(oldSharedHome, "sessions"),
+            path.join(shadowHome, "sessions"),
+          );
+          yield* fileSystem.symlink(
+            path.join(oldSharedHome, "state_5.sqlite"),
+            path.join(shadowHome, "state_5.sqlite"),
+          );
+
+          const layout = yield* resolveCodexHomeLayout(
+            decodeCodexSettings({ homePath: newSharedHome, shadowHomePath: shadowHome }),
+            { mode: "configOverlay", modelProvider: "openai_token_sharing" },
+          );
+          yield* materializeCodexShadowHome(layout);
+
+          // Symlinks detached without deleting oldSharedHome files.
+          const sessionsLinkResult = yield* fileSystem
+            .readLink(path.join(shadowHome, "sessions"))
+            .pipe(Effect.result);
+          expect(sessionsLinkResult._tag).toBe("Failure");
+          expect(yield* fileSystem.exists(path.join(shadowHome, "state_5.sqlite"))).toBe(false);
+          expect(yield* fileSystem.exists(path.join(oldSharedHome, managedRel))).toBe(true);
+          expect(yield* fileSystem.exists(path.join(oldSharedHome, "state_5.sqlite"))).toBe(true);
+
+          // Verified managed rollout migrated from oldSharedHome into local shadow home; CLI rollout stayed out.
+          expect(yield* fileSystem.exists(path.join(shadowHome, managedRel))).toBe(true);
+          expect(yield* fileSystem.exists(path.join(shadowHome, cliRel))).toBe(false);
+        }),
+    );
+
+    it.effect(
+      "serializes concurrent materialization for the same shadow home and preserves newer local rollouts",
+      () =>
+        Effect.gen(function* () {
+          const realFs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const sharedHome = yield* makeTempDir("t3code-codex-shared-");
+          const shadowRoot = yield* makeTempDir("t3code-codex-shadow-root-");
+          const shadowHome = path.join(shadowRoot, "shadow");
+          const rel = path.join("sessions", "2026", "11", "08", "rollout-race.jsonl");
+          yield* writeTextFile(
+            path.join(sharedHome, rel),
+            `${JSON.stringify({
+              type: "session_meta",
+              payload: { id: "race-id", model_provider: "openai_token_sharing" },
+            })}\n{"turn":"legacy"}\n`,
+          );
+          yield* realFs.makeDirectory(shadowHome, { recursive: true });
+
+          const firstEntered = yield* Deferred.make<void>();
+          const releaseFirst = yield* Deferred.make<void>();
+          let readDirCount = 0;
+          let secondEnteredBeforeRelease = false;
+          let firstReleased = false;
+
+          const gatedFs = FileSystem.FileSystem.of({
+            ...realFs,
+            readDirectory: (target, options) => {
+              if (target === shadowHome) {
+                readDirCount += 1;
+                if (readDirCount === 1) {
+                  return Deferred.succeed(firstEntered, undefined).pipe(
+                    Effect.andThen(Deferred.await(releaseFirst)),
+                    Effect.andThen(realFs.readDirectory(target, options)),
+                  );
+                }
+                if (!firstReleased) {
+                  secondEnteredBeforeRelease = true;
+                }
+              }
+              return realFs.readDirectory(target, options);
+            },
+          });
+
+          const layout = yield* resolveCodexHomeLayout(
+            decodeCodexSettings({ homePath: sharedHome, shadowHomePath: shadowHome }),
+            { mode: "configOverlay", modelProvider: "openai_token_sharing" },
+          );
+
+          const firstFiber = yield* materializeCodexShadowHome(layout).pipe(
+            Effect.provideService(FileSystem.FileSystem, gatedFs),
+            Effect.forkChild,
+          );
+          yield* Deferred.await(firstEntered);
+
+          const secondFiber = yield* materializeCodexShadowHome(layout).pipe(
+            Effect.provideService(FileSystem.FileSystem, gatedFs),
+            Effect.forkChild,
+          );
+          // Yield to let secondFiber reach the semaphore and prove it cannot enter protected work.
+          for (let i = 0; i < 5; i += 1) {
+            yield* Effect.yieldNow;
+          }
+          expect(readDirCount).toBe(1);
+          expect(secondEnteredBeforeRelease).toBe(false);
+
+          const newerTurn = `${JSON.stringify({
+            type: "session_meta",
+            payload: { id: "race-id", model_provider: "openai_token_sharing" },
+          })}\n{"turn":"newer-turn"}\n`;
+          yield* writeTextFile(path.join(shadowHome, rel), newerTurn);
+
+          firstReleased = true;
+          yield* Deferred.succeed(releaseFirst, undefined);
+          yield* Fiber.join(firstFiber);
+          yield* Fiber.join(secondFiber);
+
+          expect(readDirCount).toBe(2);
+          expect(secondEnteredBeforeRelease).toBe(false);
+          expect(yield* realFs.readFileString(path.join(shadowHome, rel))).toBe(newerTurn);
+        }),
+    );
+
+    it.effect(
+      "falls back to junctions and hash-tracked config copies on symlink EPERM and preserves interrupted pending edits",
+      () =>
+        Effect.gen(function* () {
+          const realFs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const sharedHome = yield* makeTempDir("t3code-codex-eperm-shared-");
+          const shadowRoot = yield* makeTempDir("t3code-codex-eperm-shadow-root-");
+          const shadowHome = path.join(shadowRoot, "shadow");
+
+          yield* writeTextFile(path.join(sharedHome, "config.toml"), 'model = "v1"\n');
+          yield* writeTextFile(
+            path.join(sharedHome, ".credentials.json"),
+            '{"mcpToken":"super-secret-oauth-token"}\n',
+          );
+          yield* writeTextFile(path.join(sharedHome, "auth.json"), '{"sharedAuth":true}\n');
+          yield* writeTextFile(path.join(shadowHome, "auth.json"), '{"shadowAuth":true}\n');
+
+          const epermFs = FileSystem.FileSystem.of({
+            ...realFs,
+            symlink: (from, to) =>
+              Effect.fail(
+                PlatformError.systemError({
+                  _tag: "PermissionDenied",
+                  module: "FileSystem",
+                  method: "symlink",
+                  pathOrDescriptor: to,
+                  cause: Object.assign(new Error(`EPERM: symlink '${from}' -> '${to}'`), {
+                    code: "EPERM",
+                  }),
+                }),
+              ),
+          });
+
+          const layout = yield* resolveCodexHomeLayout(
+            decodeCodexSettings({ homePath: sharedHome, shadowHomePath: shadowHome }),
+            { mode: "configOverlay", modelProvider: "openai_token_sharing" },
+          );
+          const runMaterialize = materializeCodexShadowHome(layout).pipe(
+            Effect.provideService(FileSystem.FileSystem, epermFs),
+            Effect.provideService(HostProcess.Platform, "win32"),
+          );
+
+          yield* runMaterialize;
+
+          // Shared config and MCP OAuth credentials copied; manifest stores only hashes, not secrets.
+          expect(yield* realFs.readFileString(path.join(shadowHome, "config.toml"))).toBe(
+            'model = "v1"\n',
+          );
+          expect(yield* realFs.readFileString(path.join(shadowHome, ".credentials.json"))).toBe(
+            '{"mcpToken":"super-secret-oauth-token"}\n',
+          );
+          expect(yield* realFs.readFileString(path.join(shadowHome, "auth.json"))).toContain(
+            "shadowAuth",
+          );
+          const manifestPath = path.join(shadowHome, ".t3-shared-config-copies.json");
+          const manifestRaw = yield* realFs.readFileString(manifestPath);
+          expect(manifestRaw).not.toContain("super-secret-oauth-token");
+          expect(yield* realFs.exists(path.join(shadowHome, "skills"))).toBe(true);
+
+          // Unmodified shadow copy refreshes when shared config updates.
+          yield* writeTextFile(path.join(sharedHome, "config.toml"), 'model = "v2"\n');
+          yield* runMaterialize;
+          expect(yield* realFs.readFileString(path.join(shadowHome, "config.toml"))).toBe(
+            'model = "v2"\n',
+          );
+
+          // Unmodified copied file is removed when its shared source is removed.
+          yield* realFs.remove(path.join(sharedHome, ".credentials.json"));
+          yield* runMaterialize;
+          expect(yield* realFs.exists(path.join(shadowHome, ".credentials.json"))).toBe(false);
+
+          // Interrupted `{ pending: true }` manifest entry + local user edit + removed shared source
+          // must preserve the local shadow file and never overwrite or fail on conflict if re-added.
+          yield* writeTextFile(manifestPath, JSON.stringify({ "config.toml": { pending: true } }));
+          yield* writeTextFile(path.join(shadowHome, "config.toml"), 'model = "user-local-edit"\n');
+          yield* realFs.remove(path.join(sharedHome, "config.toml"));
+          yield* runMaterialize;
+          expect(yield* realFs.readFileString(path.join(shadowHome, "config.toml"))).toBe(
+            'model = "user-local-edit"\n',
+          );
+
+          yield* writeTextFile(path.join(sharedHome, "config.toml"), 'model = "re-added-v3"\n');
+          yield* runMaterialize;
+          expect(yield* realFs.readFileString(path.join(shadowHome, "config.toml"))).toBe(
+            'model = "user-local-edit"\n',
           );
         }),
     );

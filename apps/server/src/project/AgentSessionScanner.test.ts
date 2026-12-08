@@ -920,6 +920,434 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
         ]);
       }),
     );
+
+    it.effect(
+      "reconciles migrated Codex pairs while preserving shared-only history_base lookup, archive fallback, and byte-exact completion",
+      () =>
+        Effect.gen(function* () {
+          const fileSystem = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const nowMs = Date.parse("2026-11-08T12:00:00.000Z");
+          yield* TestClock.setTime(nowMs);
+          const homeDir = yield* makeTempDir("t3code-scanner-home-");
+          const claudeHomePath = yield* makeTempDir("t3code-claude-home-");
+          const sharedCodexHome = yield* makeTempDir("t3code-codex-shared-");
+          const managedShadowHome = yield* makeTempDir("t3code-codex-shadow-");
+          const workspace = yield* makeTempDir("t3code-workspace-");
+
+          const managedId = ProviderInstanceId.make("codex");
+          const baseThreadId = "019a5f00-0000-7000-8000-00000000a001";
+          const childRolloutId = "019a5f00-0000-7000-8000-00000000a002";
+          const migratedThreadId = "019a5f00-0000-7000-8000-00000000a003";
+
+          const baseRollout = [
+            encodeTranscriptRecord({
+              type: "session_meta",
+              payload: {
+                id: baseThreadId,
+                cwd: workspace,
+                model_provider: "openai_token_sharing",
+              },
+            }),
+            encodeTranscriptRecord({
+              type: "event_msg",
+              timestamp: "2026-11-08T10:00:00.000Z",
+              payload: { type: "user_message", message: "Base prompt alpha" },
+            }),
+            encodeTranscriptRecord({
+              type: "response_item",
+              timestamp: "2026-11-08T10:01:00.000Z",
+              payload: {
+                type: "message",
+                role: "assistant",
+                content: [{ type: "output_text", text: "Base answer" }],
+              },
+            }),
+          ].join("\n");
+
+          const migratedRollout = [
+            encodeTranscriptRecord({
+              type: "session_meta",
+              payload: {
+                id: migratedThreadId,
+                cwd: workspace,
+                model_provider: "openai_token_sharing",
+              },
+            }),
+            encodeTranscriptRecord({
+              type: "event_msg",
+              timestamp: "2026-11-08T10:05:00.000Z",
+              payload: { type: "user_message", message: "Migrated prompt alpha" },
+            }),
+            encodeTranscriptRecord({
+              type: "response_item",
+              timestamp: "2026-11-08T10:06:00.000Z",
+              payload: {
+                type: "message",
+                role: "assistant",
+                content: [{ type: "output_text", text: "Migrated answer" }],
+              },
+            }),
+          ].join("\n");
+
+          const baseRel = path.join(
+            "sessions",
+            "2026",
+            "11",
+            "08",
+            `rollout-2026-11-08T10-00-00-${baseThreadId}.jsonl`,
+          );
+          const migratedRel = path.join(
+            "sessions",
+            "2026",
+            "11",
+            "08",
+            `rollout-2026-11-08T10-05-00-${migratedThreadId}.jsonl`,
+          );
+          const sharedBasePath = path.join(sharedCodexHome, baseRel);
+          const shadowBasePath = path.join(managedShadowHome, baseRel);
+          const sharedMigratedPath = path.join(sharedCodexHome, migratedRel);
+          const shadowMigratedPath = path.join(managedShadowHome, migratedRel);
+          yield* writeTranscript({
+            filePath: sharedBasePath,
+            contents: baseRollout,
+            mtimeMs: nowMs - 120_000,
+          });
+          yield* writeTranscript({
+            filePath: shadowBasePath,
+            contents: baseRollout,
+            mtimeMs: nowMs - 120_000,
+          });
+          yield* writeTranscript({
+            filePath: sharedMigratedPath,
+            contents: migratedRollout,
+            mtimeMs: nowMs - 90_000,
+          });
+          yield* writeTranscript({
+            filePath: shadowMigratedPath,
+            contents: migratedRollout,
+            mtimeMs: nowMs - 90_000,
+          });
+
+          // Shared-only rewound child references the active base in sharedCodexHome whose display
+          // candidate was reconciled away in favor of the migrated shadow copy.
+          const sharedChildPath = path.join(
+            sharedCodexHome,
+            "sessions",
+            "2026",
+            "11",
+            "08",
+            `rollout-2026-11-08T11-00-00-${baseThreadId}_${childRolloutId}.jsonl`,
+          );
+          yield* writeTranscript({
+            filePath: sharedChildPath,
+            contents: [
+              encodeTranscriptRecord({
+                type: "session_meta",
+                payload: {
+                  id: baseThreadId,
+                  cwd: workspace,
+                  model_provider: "openai",
+                  history_mode: "paginated",
+                  history_base: {
+                    thread_id: baseThreadId,
+                    end_byte_offset: Buffer.byteLength(baseRollout),
+                  },
+                },
+              }),
+              encodeTranscriptRecord({
+                type: "event_msg",
+                timestamp: "2026-11-08T11:00:00.000Z",
+                payload: { type: "user_message", message: "Child follow-up" },
+              }),
+            ].join("\n"),
+            mtimeMs: nowMs - 60_000,
+          });
+
+          const providerInstances: ContractServerSettings["providerInstances"] = {
+            [managedId]: {
+              driver: ProviderDriverKind.make("codex"),
+              config: {
+                setupMode: "managed",
+                homePath: sharedCodexHome,
+                shadowHomePath: managedShadowHome,
+              },
+            },
+          };
+
+          // Scan deduplicates the two migrated pairs (2 shadow + 1 shared-only child = 3).
+          const scanAndImport = Effect.gen(function* () {
+            const scanner = yield* AgentSessionScanner.AgentSessionScanner;
+            const scanResult = yield* scanner.scan;
+            expect(
+              scanResult.candidates.map(({ path: p, threadCount }) => ({ path: p, threadCount })),
+            ).toEqual([{ path: workspace, threadCount: 3 }]);
+
+            // Shared-only child resolves its active history_base from sharedCodexHome even after
+            // reconciliation removed sharedBasePath from display candidates.
+            const firstOutcomes = yield* scanner.recentThreads(workspace).pipe(
+              Stream.runCollect,
+              Effect.map((items) => Array.from(items)),
+            );
+            const childThread = firstOutcomes.find(
+              (outcome) =>
+                outcome._tag === "Importable" && outcome.source.filePath === sharedChildPath,
+            );
+            expect(childThread?._tag).toBe("Importable");
+            if (childThread?._tag === "Importable") {
+              expect(childThread.thread.messages.map((m) => m.text)).toEqual([
+                "Base prompt alpha",
+                "Base answer",
+                "Child follow-up",
+              ]);
+            }
+
+            // If the cached active base moves to archived_sessions before import, fallback resolves it.
+            const archivedBasePath = path.join(
+              sharedCodexHome,
+              "archived_sessions",
+              `rollout-2026-11-08T10-00-00-${baseThreadId}.jsonl`,
+            );
+            yield* fileSystem.makeDirectory(path.dirname(archivedBasePath), { recursive: true });
+            yield* fileSystem.rename(sharedBasePath, archivedBasePath);
+            const archiveOutcomes = yield* scanner.recentThreads(workspace).pipe(
+              Stream.runCollect,
+              Effect.map((items) => Array.from(items)),
+            );
+            const archivedChild = archiveOutcomes.find(
+              (outcome) =>
+                outcome._tag === "Importable" && outcome.source.filePath === sharedChildPath,
+            );
+            expect(archivedChild?._tag).toBe("Importable");
+            if (archivedChild?._tag === "Importable") {
+              expect(archivedChild.thread.messages.map((m) => m.text)).toEqual([
+                "Base prompt alpha",
+                "Base answer",
+                "Child follow-up",
+              ]);
+            }
+            // Move shared base back for byte-exact completion check.
+            yield* fileSystem.rename(archivedBasePath, sharedBasePath);
+          }).pipe(
+            Effect.provide(
+              layerScannerTest({
+                claudeHomePath,
+                codexHomePath: sharedCodexHome,
+                providerInstances,
+              }),
+            ),
+            Effect.provideService(HostProcess.HomeDirectory, homeDir),
+          );
+          yield* scanAndImport;
+
+          // Completed import recorded against the legacy shared path matches unchanged shadow copy,
+          // but a same-length content edit in the shadow copy must NOT be treated as AlreadyImported.
+          const sharedStats = yield* fileSystem.stat(sharedMigratedPath);
+          const legacyCompletedSource = decodeImportSource({
+            provider: "codex",
+            providerInstanceId: managedId,
+            providerSessionId: migratedThreadId,
+            filePath: sharedMigratedPath,
+            size: Number(sharedStats.size),
+            mtimeMs: Option.getOrNull(Option.map(sharedStats.mtime, (date) => date.getTime())),
+            device: Number(sharedStats.dev),
+            inode: Option.getOrNull(Option.map(sharedStats.ino, String)),
+            birthtimeMs: Option.getOrNull(
+              Option.map(sharedStats.birthtime, (date) => date.getTime()),
+            ),
+          });
+
+          const checkCompletion = Effect.gen(function* () {
+            const scanner = yield* AgentSessionScanner.AgentSessionScanner;
+            const unchangedOutcomes = yield* scanner
+              .recentThreads(workspace, [legacyCompletedSource])
+              .pipe(
+                Stream.runCollect,
+                Effect.map((items) => Array.from(items)),
+              );
+            expect(
+              unchangedOutcomes.find(
+                (outcome) =>
+                  outcome._tag === "AlreadyImported" &&
+                  outcome.source.providerSessionId === migratedThreadId,
+              ),
+            ).toBeDefined();
+
+            // Replace shadow file with a different message of the EXACT same byte length.
+            const editedSameLength = migratedRollout.replace(
+              "Migrated prompt alpha",
+              "Migrated prompt omega",
+            );
+            expect(Buffer.byteLength(editedSameLength)).toBe(Buffer.byteLength(migratedRollout));
+            yield* writeTranscript({
+              filePath: shadowMigratedPath,
+              contents: editedSameLength,
+              mtimeMs: nowMs - 30_000,
+            });
+            const editedOutcomes = yield* scanner
+              .recentThreads(workspace, [legacyCompletedSource])
+              .pipe(
+                Stream.runCollect,
+                Effect.map((items) => Array.from(items)),
+              );
+            const editedImportable = editedOutcomes.find(
+              (outcome) =>
+                outcome._tag === "Importable" && outcome.source.filePath === shadowMigratedPath,
+            );
+            expect(editedImportable?._tag).toBe("Importable");
+            if (editedImportable?._tag === "Importable") {
+              expect(editedImportable.thread.messages.map((m) => m.text)).toContain(
+                "Migrated prompt omega",
+              );
+            }
+          }).pipe(
+            Effect.provide(
+              layerScannerTest({
+                claudeHomePath,
+                codexHomePath: sharedCodexHome,
+                providerInstances,
+              }),
+            ),
+            Effect.provideService(HostProcess.HomeDirectory, homeDir),
+          );
+          yield* checkCompletion;
+        }),
+    );
+
+    it.effect("preserves fresh unpaired workspaces under 66+ duplicate pairs metadata budget", () =>
+      Effect.gen(function* () {
+        const realFs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const nowMs = Date.parse("2026-11-08T12:00:00.000Z");
+        yield* TestClock.setTime(nowMs);
+        const homeDir = yield* makeTempDir("t3code-scanner-budget-home-");
+        const claudeHomePath = yield* makeTempDir("t3code-claude-budget-");
+        const sharedCodexHome = yield* makeTempDir("t3code-codex-budget-shared-");
+        const managedShadowHome = yield* makeTempDir("t3code-codex-budget-shadow-");
+        const workspace = yield* makeTempDir("t3code-workspace-budget-");
+        const freshWorkspace = yield* makeTempDir("t3code-workspace-fresh-unpaired-");
+        const managedId = ProviderInstanceId.make("codex");
+        const largeInstructions = "x".repeat(512 * 1024);
+
+        // Even an unpaired workspace slightly older than 66 large duplicate pairs must not be
+        // starved by optional duplicate-partner reconciliation reads.
+        yield* writeTranscript({
+          filePath: path.join(
+            managedShadowHome,
+            "sessions",
+            "2026",
+            "11",
+            "08",
+            "rollout-fresh-019a5f00-0000-7000-8000-00000000ffff.jsonl",
+          ),
+          contents: `${encodeTranscriptRecord({
+            type: "session_meta",
+            payload: {
+              id: "019a5f00-0000-7000-8000-00000000ffff",
+              cwd: freshWorkspace,
+              model_provider: "openai_token_sharing",
+            },
+          })}\n`,
+          mtimeMs: nowMs - 100_000,
+        });
+
+        for (let index = 0; index < 66; index += 1) {
+          const id = `019a5f00-0000-7000-8000-${String(index).padStart(12, "0")}`;
+          const contents = `${encodeTranscriptRecord({
+            type: "session_meta",
+            payload: {
+              id,
+              cwd: workspace,
+              model_provider: "openai_token_sharing",
+              base_instructions: { text: largeInstructions },
+            },
+          })}\n`;
+          const rel = path.join("sessions", "2026", "11", "08", `rollout-${index}-${id}.jsonl`);
+          for (const home of [sharedCodexHome, managedShadowHome]) {
+            yield* writeTranscript({
+              filePath: path.join(home, rel),
+              contents,
+              mtimeMs: nowMs - index * 1000,
+            });
+          }
+        }
+
+        let totalBytesRead = 0;
+        const opensByFile = new Map<string, number>();
+        const meteredFs = FileSystem.FileSystem.of({
+          ...realFs,
+          open: (target, options) => {
+            if (target.endsWith(".jsonl")) {
+              opensByFile.set(target, (opensByFile.get(target) ?? 0) + 1);
+            }
+            return realFs.open(target, options).pipe(
+              Effect.map(
+                (file) =>
+                  new Proxy(file, {
+                    get(obj, prop, receiver) {
+                      if (prop === "read") {
+                        return (buffer: Uint8Array) =>
+                          obj.read(buffer).pipe(
+                            Effect.tap((bytes) =>
+                              Effect.sync(() => {
+                                totalBytesRead += Number(bytes);
+                              }),
+                            ),
+                          );
+                      }
+                      if (prop === "readAlloc") {
+                        return (size: Parameters<FileSystem.File["readAlloc"]>[0]) =>
+                          obj.readAlloc(size).pipe(
+                            Effect.tap((chunk) =>
+                              Effect.sync(() => {
+                                if (Option.isSome(chunk)) {
+                                  totalBytesRead += chunk.value.byteLength;
+                                }
+                              }),
+                            ),
+                          );
+                      }
+                      const value = Reflect.get(obj, prop, receiver);
+                      return typeof value === "function" ? value.bind(obj) : value;
+                    },
+                  }),
+              ),
+            );
+          },
+        });
+
+        const result = yield* Effect.gen(function* () {
+          const scanner = yield* AgentSessionScanner.AgentSessionScanner;
+          return yield* scanner.scan;
+        }).pipe(
+          Effect.provide(
+            layerScannerTest({
+              claudeHomePath,
+              codexHomePath: sharedCodexHome,
+              providerInstances: {
+                [managedId]: {
+                  driver: ProviderDriverKind.make("codex"),
+                  config: {
+                    setupMode: "managed",
+                    homePath: sharedCodexHome,
+                    shadowHomePath: managedShadowHome,
+                  },
+                },
+              },
+            }),
+          ),
+          Effect.provideService(FileSystem.FileSystem, meteredFs),
+          Effect.provideService(HostProcess.HomeDirectory, homeDir),
+        );
+
+        expect(result.truncated).toBe(true);
+        expect(result.candidates.some((c) => c.path === freshWorkspace)).toBe(true);
+        expect(totalBytesRead).toBeLessThanOrEqual(64 * 1024 * 1024 + 8 * 1024);
+        for (const opens of opensByFile.values()) {
+          expect(opens).toBeLessThanOrEqual(1);
+        }
+      }),
+    );
   });
 
   describe("recentThreads", () => {
