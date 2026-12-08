@@ -226,6 +226,7 @@ export function useChatTerminalActions(input: ChatTerminalActionsInput) {
     const targetCwd = options?.cwd ?? gitCwd ?? activeProject.workspaceRoot;
     const reusableTerminalId =
       script.stopOnSettle ||
+      script.closeOnSuccess ||
       options?.preferNewTerminal ||
       !canReuseTerminal ||
       !readEnvironmentScope(environmentId, AuthTerminalReadScope)
@@ -286,6 +287,7 @@ export function useChatTerminalActions(input: ChatTerminalActionsInput) {
       options?.shellHistory === "preserve"
         ? `${script.command}\r`
         : projectScriptTerminalInput(script.command),
+      { closeOnSuccess: script.closeOnSuccess === true },
     );
     if (!writeResult) return;
     if (writeResult._tag === "Failure") {

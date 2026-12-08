@@ -65,6 +65,53 @@ export function settleProjectScript(scripts: readonly ProjectScript[]): ProjectS
  * zsh with HIST_IGNORE_SPACE, and fish. Only the first line is prefixed, so later
  * entries from multiline input may still enter history. PowerShell/PSReadLine history is not suppressed.
  */
-export function projectScriptTerminalInput(command: string): string {
-  return ` ${command}\r`;
+export function projectScriptTerminalInput(
+  command: string,
+  options?: { readonly closeOnSuccess?: boolean | undefined },
+): string {
+  return ` ${options?.closeOnSuccess ? closeOnSuccessCommand(command) : command}\r`;
+}
+
+/** True when the line has a `#` comment outside quotes, or a quote that never closes. */
+function hasCommentOrOpenQuote(line: string): boolean {
+  let quote: string | null = null;
+  for (let index = 0; index < line.length; index += 1) {
+    const char = line[index];
+    if (quote === "'") {
+      if (char === "'") quote = null;
+    } else if (char === "\\") {
+      index += 1;
+    } else if (quote === '"') {
+      if (char === '"') quote = null;
+    } else if (char === "'" || char === '"') {
+      quote = char;
+    } else if (char === "#" && (index === 0 || /\s/.test(line[index - 1] ?? ""))) {
+      return true;
+    }
+  }
+  return quote !== null;
+}
+
+/**
+ * The shell exiting ends the session, and clients close a terminal whose shell exits.
+ * A trailing `;` would leave `; && exit`, which shells reject. Commands with a comment
+ * (it would swallow the exit) or an open quote, multiline ones (a heredoc delimiter must
+ * stay alone), and ones ending in a backslash escape or a background `&` stay open.
+ */
+function closeOnSuccessCommand(command: string): string {
+  const trimmed = command.replace(/[\s;]+$/, "");
+  return /[\r\n]|[\\&]$/.test(trimmed) || hasCommentOrOpenQuote(trimmed)
+    ? command
+    : `${trimmed} && exit`;
+}
+
+/** Applies {@link closeOnSuccessCommand} to one typed line that ends in Enter. */
+export function closeOnSuccessTerminalInput(data: string): string {
+  return data.endsWith("\r") ? `${closeOnSuccessCommand(data.slice(0, -1))}\r` : data;
+}
+
+// Windows PowerShell 5.1, cmd, and nushell reject `&&`.
+export function shellAcceptsAndList(shell: string): boolean {
+  const name = (shell.split(/[/\\]/).at(-1) ?? shell).toLowerCase().replace(/\.exe$/, "");
+  return name !== "cmd" && name !== "nu" && name !== "powershell";
 }

@@ -8600,6 +8600,7 @@
   "14b0d0551eb4b4dc": "Aguardar o término antes de o agente começar",
   "7f8696ec0b38b0db": "Executar no worktree da thread quando ela for concluída",
   "0396d0a4da08cc4f": "Parar esta ação quando a thread for concluída",
+  "11a7f9ac2ca7f115": "Fechar o terminal quando o comando for concluído com sucesso",
   "186de0880630db0b": "Abrir a pré-visualização automaticamente quando a ação for executada",
   "f02cb349294e714e": "Excluir",
   "7c785ec68fc205f5": "Salvando…",

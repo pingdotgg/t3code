@@ -53,6 +53,12 @@ export const T3ProjectFileScript = Schema.Struct({
         "When true, T3 stops this action's terminal and child processes when its thread settles.",
     }),
   ),
+  closeOnSuccess: Schema.optionalKey(
+    Schema.Boolean.annotate({
+      description:
+        "When true, the action's terminal closes once the command exits successfully. A failed command leaves it open. Manual runs also stay open for commands with comments or multiple lines and for shells without `&&`.",
+    }),
+  ),
   async: Schema.optionalKey(
     Schema.Boolean.annotate({
       description:

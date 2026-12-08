@@ -53,6 +53,7 @@ import { SpawnExecutableResolution, mergePathEntries } from "@t3tools/shared/she
 
 import { acpRegistryManagedBinaryDirectories } from "@t3tools/provider-acp-registry/server";
 import { getTerminalLabel } from "@t3tools/shared/terminalLabels";
+import { closeOnSuccessTerminalInput, shellAcceptsAndList } from "@t3tools/shared/projectScripts";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
@@ -4403,20 +4404,27 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     );
 
   const writeInput = Effect.fnUntraced(function* (
-    input: TerminalWriteInput,
+    requested: TerminalWriteInput,
     viewerId: string | undefined,
     hold: { release?: (written: boolean) => void },
     canWrite: Effect.Effect<boolean> | undefined,
   ) {
-    const terminalId = input.terminalId;
-    const phase = input.bracketedPaste ?? input.plainWrite;
-    const bracketed = input.bracketedPaste !== undefined;
-    const found = yield* getSession(input.threadId, terminalId);
+    const terminalId = requested.terminalId;
+    const phase = requested.bracketedPaste ?? requested.plainWrite;
+    const bracketed = requested.bracketedPaste !== undefined;
+    const found = yield* getSession(requested.threadId, terminalId);
     if (Option.isNone(found)) {
-      if (input.expectedPid !== undefined) return yield* new TerminalProcessChangedError();
-      return yield* new TerminalSessionLookupError({ threadId: input.threadId, terminalId });
+      if (requested.expectedPid !== undefined) return yield* new TerminalProcessChangedError();
+      return yield* new TerminalSessionLookupError({ threadId: requested.threadId, terminalId });
     }
     const session = found.value;
+    const input =
+      requested.closeOnSuccess &&
+      phase === undefined &&
+      session.shell !== null &&
+      shellAcceptsAndList(session.shell)
+        ? { ...requested, data: closeOnSuccessTerminalInput(requested.data) }
+        : requested;
     const process = session.process;
     if (
       input.expectedPid !== undefined &&

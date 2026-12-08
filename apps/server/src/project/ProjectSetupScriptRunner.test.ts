@@ -44,12 +44,14 @@ const openSnapshot = (history: string): TerminalSessionSnapshot => ({
 
 const makeHarness = Effect.fn(function* (options: {
   readonly canWriteCommand?: Effect.Effect<boolean>;
+  readonly closeOnSuccess?: boolean;
   readonly command?: string;
   readonly history?: string;
   readonly opening?: Deferred.Deferred<void>;
   readonly previousSession?: TerminalSessionSnapshot;
   readonly shell?: string | null;
   readonly trigger?: "setup" | "settle";
+  readonly unobserved?: boolean;
 }) {
   const listeners = new Set<(event: TerminalEvent) => Effect.Effect<void>>();
   const opens: TerminalOpenInput[] = [];
@@ -121,7 +123,9 @@ const makeHarness = Effect.fn(function* (options: {
     worktreePath: "/repo/.t3/worktrees/feature",
     ...(options.canWriteCommand ? { canWriteCommand: options.canWriteCommand } : {}),
     ...(options.trigger ? { trigger: options.trigger } : {}),
-    observeCompletion: { onOutputLine: (line) => Queue.offer(outputLines, line) },
+    ...(options.unobserved
+      ? {}
+      : { observeCompletion: { onOutputLine: (line) => Queue.offer(outputLines, line) } }),
     project: {
       id: ProjectId.make("project-1"),
       workspaceRoot: "/repo",
@@ -133,6 +137,7 @@ const makeHarness = Effect.fn(function* (options: {
           icon: "configure",
           runOnWorktreeCreate: true,
           ...(options.trigger === "settle" ? { runOnSettle: true } : {}),
+          ...(options.closeOnSuccess ? { closeOnSuccess: true } : {}),
         },
       ],
     },
@@ -169,6 +174,35 @@ describe("ProjectSetupScriptRunner", () => {
       expect(submitted).toContain("$global:LASTEXITCODE");
       expect(submitted).not.toContain("\x1b[200~");
     }),
+  );
+
+  it.effect.each([
+    ["/bin/zsh", "vp i", " vp i && exit\r"],
+    ["/bin/zsh", "vp i; ", " vp i && exit\r"],
+    ["/bin/zsh", "cat <<EOF\nok\nEOF\n", " cat <<EOF\nok\nEOF\n\r"],
+    ["/bin/zsh", "printf '%s' done\\;", " printf '%s' done\\;\r"],
+    ["/bin/zsh", "vp i # deps", " vp i # deps\r"],
+    ["/bin/zsh", "echo a#b", " echo a#b && exit\r"],
+    ["/bin/zsh", 'echo "Build # 1"', ' echo "Build # 1" && exit\r'],
+    ["/bin/zsh", "echo 'it # x' # note", " echo 'it # x' # note\r"],
+    ["/bin/zsh", "sleep 1 &", " sleep 1 &\r"],
+    ["/opt/homebrew/bin/nu", "vp i", " vp i\r"],
+    ["C:\\Program Files\\PowerShell\\7\\pwsh.exe", "vp i", " vp i && exit\r"],
+    ["C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe", "vp i", " vp i\r"],
+  ] as const)(
+    "closes an unobserved %s run of %j on success only where the input allows &&",
+    ([shell, command, input]) =>
+      Effect.gen(function* () {
+        const { start, writes, emit } = yield* makeHarness({
+          shell,
+          command,
+          closeOnSuccess: true,
+          unobserved: true,
+        });
+        yield* start;
+        yield* emit({ ...event, type: "output", data: "% \x1b[?2004h" });
+        expect(yield* Queue.take(writes)).toBe(input);
+      }),
   );
 
   it.effect("replaces a surviving setup shell and types only once the line editor starts", () =>

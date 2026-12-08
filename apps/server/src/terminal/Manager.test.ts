@@ -1080,6 +1080,23 @@ it.layer(
     }),
   );
 
+  it.effect.each([
+    ["/bin/zsh", " vp i && exit\r"],
+    ["/opt/homebrew/bin/nu", " vp i\r"],
+  ] as const)("exits %s after a close-on-success line only if it accepts &&", ([shell, written]) =>
+    Effect.gen(function* () {
+      const { manager, ptyAdapter } = yield* createManager(5, { shellResolver: () => shell });
+      yield* manager.open(openInput());
+      yield* manager.write({
+        threadId: "thread-1",
+        terminalId: DEFAULT_TERMINAL_ID,
+        data: " vp i\r",
+        closeOnSuccess: true,
+      });
+      expect(ptyAdapter.processes[0]?.writes).toEqual([written]);
+    }),
+  );
+
   it.effect("supports multiple terminals per thread independently", () =>
     Effect.gen(function* () {
       const { manager, ptyAdapter } = yield* createManager();
