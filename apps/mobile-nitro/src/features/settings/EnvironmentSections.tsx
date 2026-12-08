@@ -147,7 +147,7 @@ export function RoutesSection(props: { readonly environmentId: EnvironmentId }) 
         const origin = isLearned(route)
           ? m(msg("found automatically"))
           : isPairedOverConnect(route)
-            ? m(msg("paired over T3 Connect"))
+            ? m(msg("paired directly"))
             : undefined;
         const subtitle = [connectionRouteAddress(route), origin, status]
           .filter(Boolean)

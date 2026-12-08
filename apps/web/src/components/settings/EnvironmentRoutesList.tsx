@@ -214,7 +214,17 @@ function SortableRouteRow({
           <p className="truncate text-2xs text-muted-foreground">
             {address}
             {isLearned(route) ? ` · ${gt`found automatically`}` : ""}
-            {isPairedOverConnect(route) ? ` · ${gt`paired over T3 Connect`}` : ""}
+            {isPairedOverConnect(route) ? (
+              <>
+                {" · "}
+                <SharedTooltipTrigger
+                  render={<span />}
+                  label={<T>Removed when you sign out of T3 Connect or switch accounts.</T>}
+                >
+                  {gt`paired directly`}
+                </SharedTooltipTrigger>
+              </>
+            ) : null}
           </p>
         ) : null}
         {refused && address !== null ? (

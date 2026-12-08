@@ -319,7 +319,10 @@ function RouteRow(props: {
           label,
           address,
           isLearned(route) ? gt`Found automatically` : null,
-          isPairedOverConnect(route) ? gt`Paired over T3 Connect` : null,
+          isPairedOverConnect(route) ? gt`Paired directly` : null,
+          isPairedOverConnect(route)
+            ? gt`Removed when you sign out of T3 Connect or switch accounts.`
+            : null,
           props.inUse ? gt`In use` : null,
           props.refused ? gt`Sign-in refused` : null,
           gt`Route ${{ position: props.position }} of ${{ count: props.count }}`,
@@ -357,7 +360,7 @@ function RouteRow(props: {
               {isLearned(route)
                 ? gt`${{ address }} · found automatically`
                 : isPairedOverConnect(route)
-                  ? gt`${{ address }} · paired over T3 Connect`
+                  ? gt`${{ address }} · paired directly`
                   : address}
             </Text>
           ) : null}
