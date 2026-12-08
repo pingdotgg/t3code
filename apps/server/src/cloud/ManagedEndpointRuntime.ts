@@ -297,7 +297,6 @@ export const make = Effect.gen(function* () {
       now - previousFallback.value.fellBackAt < HTTP2_FALLBACK_TTL_MS,
   );
   const quicStallsRef = yield* Ref.make<ReadonlyArray<number>>([]);
-  const lastQuicStallAtRef = yield* Ref.make<number | null>(null);
   const quicStallBurstsRef = yield* Ref.make<ReadonlyArray<number>>([]);
   const quicStartupFailuresRef = yield* Ref.make(0);
   let reconcileConfig: CloudManagedEndpointRuntime["Service"]["applyConfig"];
@@ -656,14 +655,15 @@ export const make = Effect.gen(function* () {
       ...previous.filter((at) => now - at < QUIC_STALL_WINDOW_MS),
       now,
     ]);
-    const previousStallAt = yield* Ref.getAndSet(lastQuicStallAtRef, now);
-    const bursts =
-      previousStallAt !== null && now - previousStallAt < QUIC_STALL_BURST_GAP_MS
-        ? yield* Ref.get(quicStallBurstsRef)
-        : yield* Ref.updateAndGet(quicStallBurstsRef, (previous) => [
-            ...previous.filter((at) => now - at < QUIC_STALL_BURST_WINDOW_MS),
-            now,
-          ]);
+    // The burst gap is shorter than the stall window, so a same-burst predecessor is still listed.
+    const previousStallAt = stalls.at(-2);
+    const sameBurst =
+      previousStallAt !== undefined && now - previousStallAt < QUIC_STALL_BURST_GAP_MS;
+    const bursts = yield* Ref.updateAndGet(quicStallBurstsRef, (previous) =>
+      sameBurst
+        ? previous
+        : [...previous.filter((at) => now - at < QUIC_STALL_BURST_WINDOW_MS), now],
+    );
     if (
       stalls.length < QUIC_STALLS_BEFORE_HTTP2 &&
       bursts.length < QUIC_STALL_BURSTS_BEFORE_HTTP2
