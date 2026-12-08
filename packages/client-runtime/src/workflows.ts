@@ -473,8 +473,10 @@ export function workflowRunState(
         tone: "failed",
       };
     case "running":
-      return working;
     case "waiting": {
+      // Something below it holds it up; say that over what it does meanwhile.
+      if (node.children.some(needsPerson)) return input;
+      if (run.status === "running") return working;
       const detail = run.detail ?? "";
       if (detail.startsWith("agent ")) return working;
       if (detail.startsWith("sleep ")) {
@@ -489,8 +491,6 @@ export function workflowRunState(
           tone: "quiet",
         };
       }
-      // Something below it holds it up; say that, not that it idles.
-      if (node.children.some(needsPerson)) return input;
       return { word: resolve(msg({ context: "workflow run status" })`Waiting`), tone: "quiet" };
     }
     case "completed":
@@ -529,11 +529,11 @@ export function workflowRunNow(node: WorkflowRunNode, resolve: M = mFallback): s
     case "paused":
       return detail === "" ? resolve(msg("A step failed")) : firstLine(detail);
     case "running":
-      return resolve(msg("Running its own steps"));
     case "waiting":
       if (holding !== undefined) {
         return `${holding.run.title}: ${workflowRunNow(holding, resolve)}`;
       }
+      if (run.status === "running") return resolve(msg("Running its own steps"));
       if (detail.startsWith("agent ")) {
         return resolve(msg`${{ step: detail.slice(6) }} is working`);
       }
