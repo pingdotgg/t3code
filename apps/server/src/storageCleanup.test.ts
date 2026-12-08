@@ -871,6 +871,27 @@ it.live.each(["repository", "uppercase", "bare"] as const)(
     ),
 );
 
+it.live("removes a worktree whose pnpm store holds a package's bare repository fixture", () =>
+  runCleanupTest(
+    Effect.gen(function* () {
+      const { service, fs, worktree } = yield* cleanupFixture();
+      const store = yield* fs.makeTempDirectoryScoped({ prefix: "cleanup-pnpm-store-" });
+      yield* fs.makeDirectory(`${worktree}/node_modules`);
+      yield* fs.writeFileString(
+        `${worktree}/node_modules/.modules.yaml`,
+        JSON.stringify({ storeDir: store }),
+      );
+      const fixture = `${worktree}/node_modules/.pnpm/node-git-server@1.0.0/node_modules/node-git-server/fixtures/server/tmp/test.git`;
+      yield* fs.makeDirectory(`${fixture}/objects`, { recursive: true });
+      yield* fs.makeDirectory(`${fixture}/refs/heads`, { recursive: true });
+      yield* fs.writeFileString(`${fixture}/HEAD`, "ref: refs/heads/master\n");
+      const report = yield* service.runNow;
+      expect(report.entries.find((entry) => entry.path === worktree)?.outcome).toBe("removed");
+      expect(yield* fs.exists(worktree)).toBe(false);
+    }),
+  ),
+);
+
 const submoduleCleanupFixture = () =>
   Effect.gen(function* () {
     const fixture = yield* cleanupFixture();
