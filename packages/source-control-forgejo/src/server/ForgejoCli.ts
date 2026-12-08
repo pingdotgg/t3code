@@ -612,7 +612,8 @@ export const make = Effect.gen(function* () {
     login: typeof ForgejoLoginSchema.Type,
   ) {
     const keys = yield* readKeys(cwd);
-    const token = keys.hosts[login.name]?.token;
+    const key = keys.hosts[login.name];
+    const token = key?.token;
     const now = yield* Clock.currentTimeMillis;
     const cached = authenticated.get(login.url);
     if (token && cached?.token === token && now - cached.time < 30_000) return token;
@@ -620,7 +621,9 @@ export const make = Effect.gen(function* () {
     yield* execute({
       command: "fj",
       cwd: yield* HostProcess.HomeDirectory,
-      args: ["--host", login.url, "whoami"],
+      // Application tokens never renew, and whoami needs read:user, which a least-privilege token
+      // lacks. `version` still detects an uninstalled fj.
+      args: key?.type === "Application" ? ["version"] : ["--host", login.url, "whoami"],
     });
     // fj owns OAuth renewal. Re-read the file after it has refreshed an expired token.
     const refreshed = (yield* readKeys(cwd)).hosts[login.name]?.token;
