@@ -560,7 +560,12 @@ export function RenderedMarkdownFind(props: {
           </InputGroup>
         </div>
       ) : null}
-      <div ref={setSurface} className="flex min-h-0 min-w-0 flex-1 flex-col">
+      <div
+        ref={setSurface}
+        className="flex min-h-0 min-w-0 flex-1 flex-col"
+        // Turns on the file find highlight styles under this surface only; see index.css.
+        data-file-find-highlights={searching ? "" : undefined}
+      >
         <MarkdownFindContext value={searching}>{props.children}</MarkdownFindContext>
       </div>
     </div>
