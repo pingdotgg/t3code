@@ -439,8 +439,8 @@ const make = Effect.gen(function* () {
         const markers = new Set(names.map((name) => name.toLowerCase()));
         if (markers.has(".git")) return true;
         // Packages never ship `.git`, but some ship bare test fixtures that reinstalling restores.
-        const inStore = skipped !== null && (target === skipped || inside(skipped, target));
-        return !inStore && markers.has("head") && markers.has("objects") && markers.has("refs");
+        if (path.relative(root, target).split(path.sep).includes("node_modules")) return false;
+        return markers.has("head") && markers.has("objects") && markers.has("refs");
       };
       // A gitfile whose target is missing holds no repository data. An unreadable one counts.
       // Parsed and joined as Git does: only trailing CR/LF is stripped, and `..` is left to the
@@ -1378,6 +1378,19 @@ const make = Effect.gen(function* () {
       });
       return merged.exitCode === 0 ? null : "has commits that are not merged or pushed";
     });
+    const checkoutKeepReason = Effect.fnUntraced(function* (
+      checkoutPath: string,
+      rules: WorktreeCleanupRules,
+      unshippedReason: Effect.Effect<string | null, GitCommandError>,
+      nestedCheckouts: ReadonlySet<string>,
+    ) {
+      return (
+        (yield* worktreePathReason(checkoutPath)) ??
+        ((yield* branchChanged(checkoutPath, undefined)) ? "repository or branch changed" : null) ??
+        (yield* localChangesReason(checkoutPath, rules, nestedCheckouts)) ??
+        (yield* unshippedReason)
+      );
+    });
     // The checks a single worktree passes before removal, for one checkout of a task folder.
     const inspectCheckout = Effect.fn("StorageCleanup.inspectCheckout")(
       function* (
@@ -1388,20 +1401,23 @@ const make = Effect.gen(function* () {
         /** Under the merge and unchanged rules, why this checkout's commits would be lost. */
         unshippedReason: Effect.Effect<string | null, GitCommandError>,
         nestedCheckouts: ReadonlySet<string> = new Set(),
+        /** Walked before the workspace lease, skipping `nestedCheckouts`. */
+        measured?: { readonly bytes: number | null; readonly reason: string | null },
       ) {
-        const reason =
-          (yield* worktreePathReason(checkoutPath)) ??
-          ((yield* branchChanged(checkoutPath, undefined))
-            ? "repository or branch changed"
-            : null) ??
-          (yield* localChangesReason(checkoutPath, rules, nestedCheckouts)) ??
-          (yield* unshippedReason);
-        if (reason !== null) return { keep: reason, force: false, bytes: null };
-        const { bytes, reason: measureReason } = yield* measureWorktreeBounded(
+        const reason = yield* checkoutKeepReason(
           checkoutPath,
-          true,
-          phase === "teardown" ? nestedCheckouts : undefined,
+          rules,
+          unshippedReason,
+          nestedCheckouts,
         );
+        if (reason !== null) return { keep: reason, force: false, bytes: null };
+        const { bytes, reason: measureReason } =
+          measured ??
+          (yield* measureWorktreeBounded(
+            checkoutPath,
+            true,
+            phase === "teardown" ? nestedCheckouts : undefined,
+          ));
         if (measureReason !== null) return { keep: measureReason, force: false, bytes };
         // Measuring takes time, and what follows deletes ignored files under these rules.
         if (yield* settingsChanged)
@@ -1796,6 +1812,47 @@ const make = Effect.gen(function* () {
         ) {
           const blockedTaskFolder = yield* blockedSinceCheck();
           if (blockedTaskFolder !== null) return keep(blockedTaskFolder);
+          const nestedIn = (checkoutPath: string) =>
+            new Set(
+              taskFolder.repositories
+                .filter((nested) => inside(checkoutPath, nested.worktreePath))
+                .map((nested) =>
+                  path.relative(checkoutPath, nested.worktreePath).split(path.sep).join("/"),
+                ),
+            );
+          const checkoutUnshipped = (checkout: Parameters<typeof unshippedReason>[1]) =>
+            projectHead === null
+              ? Effect.succeed(null)
+              : unshippedReason(taskFolder, checkout, projectHead);
+          // Walked before the lease, as a single worktree is: provider startup must not wait for
+          // it, and a walk cut short there would keep the checkout and repeat every sweep.
+          const measurements = new Map<string, { bytes: number | null; reason: string | null }>();
+          for (const checkout of [
+            ...taskFolder.repositories,
+            ...(taskFolder.projectIsWorktree
+              ? [{ worktreePath: taskFolder.projectPath, repositoryPath: taskFolder.projectRoot }]
+              : []),
+          ]) {
+            const nested = nestedIn(checkout.worktreePath);
+            const ready = yield* fs.exists(checkout.worktreePath).pipe(
+              Effect.flatMap((exists) =>
+                exists
+                  ? checkoutKeepReason(
+                      checkout.worktreePath,
+                      settings,
+                      checkoutUnshipped(checkout),
+                      nested,
+                    ).pipe(Effect.map((reason) => reason === null))
+                  : Effect.succeed(false),
+              ),
+              Effect.orElseSucceed(() => false),
+            );
+            if (ready)
+              measurements.set(
+                checkout.worktreePath,
+                yield* measureWorktree(checkout.worktreePath, true, nested),
+              );
+          }
           return yield* withWorkspaceLease(
             worktreePath,
             Effect.gen(function* () {
@@ -1820,20 +1877,10 @@ const make = Effect.gen(function* () {
                         phase,
                         settings,
                         settingsChangedSinceCheck,
-                        projectHead === null
-                          ? Effect.succeed(null)
-                          : unshippedReason(taskFolder, checkout, projectHead),
+                        checkoutUnshipped(checkout),
                         // Removed before the checkout holding them, which then sees their gitlinks gone.
-                        new Set(
-                          taskFolder.repositories
-                            .filter((nested) => inside(checkout.worktreePath, nested.worktreePath))
-                            .map((nested) =>
-                              path
-                                .relative(checkout.worktreePath, nested.worktreePath)
-                                .split(path.sep)
-                                .join("/"),
-                            ),
-                        ),
+                        nestedIn(checkout.worktreePath),
+                        measurements.get(checkout.worktreePath),
                       ),
                     ),
                     Effect.tap(({ bytes }) =>

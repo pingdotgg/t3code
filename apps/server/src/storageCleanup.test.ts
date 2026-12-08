@@ -871,25 +871,32 @@ it.live.each(["repository", "uppercase", "bare"] as const)(
     ),
 );
 
-it.live("removes a worktree whose pnpm store holds a package's bare repository fixture", () =>
-  runCleanupTest(
-    Effect.gen(function* () {
-      const { service, fs, worktree } = yield* cleanupFixture();
-      const store = yield* fs.makeTempDirectoryScoped({ prefix: "cleanup-pnpm-store-" });
-      yield* fs.makeDirectory(`${worktree}/node_modules`);
-      yield* fs.writeFileString(
-        `${worktree}/node_modules/.modules.yaml`,
-        JSON.stringify({ storeDir: store }),
-      );
-      const fixture = `${worktree}/node_modules/.pnpm/node-git-server@1.0.0/node_modules/node-git-server/fixtures/server/tmp/test.git`;
-      yield* fs.makeDirectory(`${fixture}/objects`, { recursive: true });
-      yield* fs.makeDirectory(`${fixture}/refs/heads`, { recursive: true });
-      yield* fs.writeFileString(`${fixture}/HEAD`, "ref: refs/heads/master\n");
-      const report = yield* service.runNow;
-      expect(report.entries.find((entry) => entry.path === worktree)?.outcome).toBe("removed");
-      expect(yield* fs.exists(worktree)).toBe(false);
-    }),
-  ),
+it.live.each([
+  ["pnpm store", ".pnpm/node-git-server@1.0.0/node_modules/node-git-server"],
+  ["npm or Bun install", "node-git-server"],
+] as const)(
+  "removes a worktree whose %s holds a package's bare repository fixture",
+  ([layout, pkg]) =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        const { service, fs, worktree } = yield* cleanupFixture();
+        yield* fs.makeDirectory(`${worktree}/node_modules`);
+        if (layout === "pnpm store") {
+          const store = yield* fs.makeTempDirectoryScoped({ prefix: "cleanup-pnpm-store-" });
+          yield* fs.writeFileString(
+            `${worktree}/node_modules/.modules.yaml`,
+            JSON.stringify({ storeDir: store }),
+          );
+        }
+        const fixture = `${worktree}/node_modules/${pkg}/fixtures/server/tmp/test.git`;
+        yield* fs.makeDirectory(`${fixture}/objects`, { recursive: true });
+        yield* fs.makeDirectory(`${fixture}/refs/heads`, { recursive: true });
+        yield* fs.writeFileString(`${fixture}/HEAD`, "ref: refs/heads/master\n");
+        const report = yield* service.runNow;
+        expect(report.entries.find((entry) => entry.path === worktree)?.outcome).toBe("removed");
+        expect(yield* fs.exists(worktree)).toBe(false);
+      }),
+    ),
 );
 
 const submoduleCleanupFixture = () =>
@@ -1037,6 +1044,70 @@ it.live("removes a task folder's clean worktrees and keeps the one with uncommit
       ]);
       expect(yield* fs.exists(adminDir)).toBe(false);
       expect(yield* fs.readFileString(`${api.path}/tracked.txt`)).toBe("original\n");
+    }),
+  ),
+);
+
+it.live("walks a task folder's checkouts before taking its workspace lease", () =>
+  runCleanupTest(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      let slowPath: string | undefined;
+      let root = "";
+      let leaseFreeWhileWalking: boolean | undefined;
+      // Provider startup waits on the lease, so the walk of a large node_modules must not hold it.
+      const { service, repo, command, setTaskFolders, setThreads } = yield* cleanupFixture().pipe(
+        Effect.provideService(FileSystem.FileSystem, {
+          ...fs,
+          lstat: (target) =>
+            Effect.gen(function* () {
+              if (target === slowPath && leaseFreeWhileWalking === undefined) {
+                const lease = yield* withWorkspaceLease(root, Effect.void).pipe(
+                  Effect.timeoutOption("2 seconds"),
+                );
+                leaseFreeWhileWalking = Option.isSome(lease);
+              }
+              return yield* fs.lstat(target);
+            }),
+        }),
+      );
+      const folder = `${repo}/dist/api`;
+      yield* fs.makeDirectory(folder, { recursive: true });
+      yield* command(folder, ["init", "-b", "main"]);
+      yield* command(folder, ["config", "user.email", "cleanup@example.test"]);
+      yield* command(folder, ["config", "user.name", "Cleanup test"]);
+      yield* fs.writeFileString(`${folder}/.gitignore`, "node_modules\n");
+      yield* command(folder, ["add", "."]);
+      yield* command(folder, ["commit", "-m", "initial"]);
+      const context = yield* Layer.build(
+        layerTaskFoldersWithGit({
+          workspaceRoot: repo,
+          trackedFolders: [{ name: "api", path: folder }],
+          thread: null,
+        }).pipe(Layer.provide(NodeCrypto.layer)),
+      );
+      const taskFolders = Context.get(context, TaskFolders.TaskFolders);
+      const plan = yield* taskFolders.plan({ projectId: ProjectId.make("project-1") });
+      const { taskFolder } = yield* taskFolders.create({
+        plan: plan!,
+        branch: "task",
+        projectStart: { refName: "main", baseRefName: "main" },
+        startFromOrigin: false,
+        projectCommands: "permitted",
+      });
+      root = taskFolder.root;
+      const checkout = `${root}/dist/api`;
+      yield* fs.makeDirectory(`${checkout}/node_modules/pkg`, { recursive: true });
+      yield* fs.writeFileString(`${checkout}/node_modules/pkg/index.js`, "export {};\n");
+      slowPath = `${yield* fs.realPath(checkout)}/node_modules`;
+      setTaskFolders(taskFolders);
+      setThreads([shell({ branch: "task", worktreePath: root })]);
+      const report = yield* service.runNow;
+      expect(leaseFreeWhileWalking).toBe(true);
+      expect(report.entries.find((entry) => entry.path === checkout)).toMatchObject({
+        outcome: "removed",
+      });
+      expect(yield* fs.exists(checkout)).toBe(false);
     }),
   ),
 );
