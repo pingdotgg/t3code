@@ -23138,5 +23138,11 @@
   "e352f4f64243e8c4": "Permitir capturas de tela",
   "37352fac26c9c67f": "Ativar controle total da área de trabalho?",
   "d87bd91fdb501615": "Total permite que o agente interaja com aplicativos e os inicie nesta conversa sem perguntar antes. O piso de segurança sempre confirma senhas, ações de envio/pagamento/instalação, atalhos destrutivos ou do sistema, leituras da área de transferência e aplicativos sensíveis, e recusa shells ou interpretadores.",
-  "0d20d9c01d5545e6": "Ativar Total"
+  "0d20d9c01d5545e6": "Ativar Total",
+  "db21b7da5808f06c": "Não foi possível parar o controle da área de trabalho",
+  "3feaaaab14fb95df": "Controle da área de trabalho parado",
+  "763abfa9eb568546": "Parar o controle da área de trabalho",
+  "763abfa9eb568546": "Parar controle da área de trabalho",
+  "3feaaaab14fb95df": "Controle da área de trabalho parado",
+  "db21b7da5808f06c": "Não foi possível parar o controle da área de trabalho"
 }

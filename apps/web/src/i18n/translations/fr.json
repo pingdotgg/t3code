@@ -23233,5 +23233,11 @@
   "e352f4f64243e8c4": "Autoriser les captures d'écran",
   "37352fac26c9c67f": "Activer le contrôle complet du bureau ?",
   "d87bd91fdb501615": "Le niveau Complet permet à l'agent d'interagir avec les applications et de les lancer dans ce fil sans demander d'abord. Le socle de sécurité demande toujours confirmation pour les mots de passe, les actions d'envoi/paiement/installation, les raccourcis destructeurs ou système, la lecture du presse-papiers et les applications sensibles, et refuse les shells ou interpréteurs.",
-  "0d20d9c01d5545e6": "Activer Complet"
+  "0d20d9c01d5545e6": "Activer Complet",
+  "db21b7da5808f06c": "Impossible d'arrêter le contrôle du bureau",
+  "3feaaaab14fb95df": "Contrôle du bureau arrêté",
+  "763abfa9eb568546": "Arrêter le contrôle du bureau",
+  "763abfa9eb568546": "Arrêter le contrôle du bureau",
+  "3feaaaab14fb95df": "Contrôle du bureau arrêté",
+  "db21b7da5808f06c": "Impossible d'arrêter le contrôle du bureau"
 }

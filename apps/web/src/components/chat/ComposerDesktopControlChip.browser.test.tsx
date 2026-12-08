@@ -9,6 +9,7 @@ const state = vi.hoisted(() => ({
   getPolicy: vi.fn(),
   setLevel: vi.fn(),
   setConsent: vi.fn(),
+  stopAll: vi.fn(),
 }));
 
 vi.mock(import("@effect/atom-react"), async (importOriginal) => ({
@@ -34,6 +35,10 @@ vi.mock(import("../../state/server"), async (importOriginal) => {
         ...actual.serverEnvironment.setDesktopConsent,
         __mockName: "setDesktopConsent",
       },
+      stopDesktopAll: {
+        ...actual.serverEnvironment.stopDesktopAll,
+        __mockName: "stopDesktopAll",
+      },
     },
   };
 });
@@ -44,6 +49,7 @@ vi.mock(import("../../state/use-atom-command"), async (importOriginal) => ({
     if (command.__mockName === "getDesktopPolicy") return state.getPolicy;
     if (command.__mockName === "setDesktopPolicyLevel") return state.setLevel;
     if (command.__mockName === "setDesktopConsent") return state.setConsent;
+    if (command.__mockName === "stopDesktopAll") return state.stopAll;
     return vi.fn();
   }) as never,
 }));
@@ -78,6 +84,10 @@ function setup() {
       currentConsent = input.granted;
       return { _tag: "Success" };
     });
+  state.stopAll.mockReset().mockResolvedValue({
+    _tag: "Success",
+    value: { stoppedThreads: 1 },
+  });
 }
 
 it("switches levels, requires confirmation before enabling Full, and toggles screenshot consent", async () => {
@@ -128,5 +138,13 @@ it("switches levels, requires confirmation before enabling Full, and toggles scr
   expect(state.setConsent).toHaveBeenCalledWith({
     environmentId: ENV_ID,
     input: { threadId: THREAD_ID, scope: "screenshots", granted: true },
+  });
+
+  // Clicking Stop desktop control calls stopDesktopAll.
+  await userEvent.click(page.getByRole("menuitem", { name: "Stop desktop control" }));
+  expect(state.stopAll).toHaveBeenCalledTimes(1);
+  expect(state.stopAll).toHaveBeenCalledWith({
+    environmentId: ENV_ID,
+    input: {},
   });
 });

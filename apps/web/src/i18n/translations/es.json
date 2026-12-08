@@ -23122,5 +23122,11 @@
   "e352f4f64243e8c4": "Permitir capturas de pantalla",
   "37352fac26c9c67f": "¿Activar control completo del escritorio?",
   "d87bd91fdb501615": "Completo permite al agente interactuar con aplicaciones e iniciarlas en este hilo sin preguntar antes. El umbral de seguridad siempre pide confirmación para contraseñas, acciones de envío/pago/instalación, atajos destructivos o del sistema, lecturas del portapapeles y aplicaciones sensibles, y rechaza shells o intérpretes.",
-  "0d20d9c01d5545e6": "Activar Completo"
+  "0d20d9c01d5545e6": "Activar Completo",
+  "db21b7da5808f06c": "No se pudo detener el control del escritorio",
+  "3feaaaab14fb95df": "Control del escritorio detenido",
+  "763abfa9eb568546": "Detener el control del escritorio",
+  "763abfa9eb568546": "Detener control de escritorio",
+  "3feaaaab14fb95df": "Control de escritorio detenido",
+  "db21b7da5808f06c": "No se pudo detener el control de escritorio"
 }

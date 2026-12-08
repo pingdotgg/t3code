@@ -22971,5 +22971,11 @@
   "e352f4f64243e8c4": "Tillåt skärmbilder",
   "37352fac26c9c67f": "Aktivera full skrivbordskontroll?",
   "d87bd91fdb501615": "Full låter agenten interagera med och starta program i den här tråden utan att fråga först. Säkerhetsgolvet frågar fortfarande vid lösenord, sänd-/betal-/installationsåtgärder, destruktiva eller OS-genvägar, urklippsläsning och känsliga appar, och nekar skal eller tolkar.",
-  "0d20d9c01d5545e6": "Aktivera Full"
+  "0d20d9c01d5545e6": "Aktivera Full",
+  "db21b7da5808f06c": "Det gick inte att stoppa skrivbordsstyrningen",
+  "3feaaaab14fb95df": "Skrivbordsstyrningen stoppad",
+  "763abfa9eb568546": "Stoppa skrivbordsstyrningen",
+  "763abfa9eb568546": "Stoppa skrivbordskontroll",
+  "3feaaaab14fb95df": "Skrivbordskontroll stoppad",
+  "db21b7da5808f06c": "Kunde inte stoppa skrivbordskontroll"
 }

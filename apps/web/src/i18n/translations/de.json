@@ -23197,5 +23197,11 @@
   "e352f4f64243e8c4": "Screenshots erlauben",
   "37352fac26c9c67f": "Volle Desktopsteuerung aktivieren?",
   "d87bd91fdb501615": "Mit Voll kann der Agent in diesem Thread ohne vorherige Rückfrage mit Anwendungen interagieren und sie starten. Die Sicherheitsuntergrenze fragt weiterhin bei Passwörtern, Senden/Bezahlen/Installieren, destruktiven oder System-Tastenkombinationen, Zwischenablage-Lesevorgängen und sensiblen Apps nach und lehnt Shells oder Interpreter ab.",
-  "0d20d9c01d5545e6": "Voll aktivieren"
+  "0d20d9c01d5545e6": "Voll aktivieren",
+  "db21b7da5808f06c": "Desktopsteuerung konnte nicht gestoppt werden",
+  "3feaaaab14fb95df": "Desktopsteuerung gestoppt",
+  "763abfa9eb568546": "Desktopsteuerung stoppen",
+  "763abfa9eb568546": "Desktopsteuerung stoppen",
+  "3feaaaab14fb95df": "Desktopsteuerung gestoppt",
+  "db21b7da5808f06c": "Desktopsteuerung konnte nicht gestoppt werden"
 }

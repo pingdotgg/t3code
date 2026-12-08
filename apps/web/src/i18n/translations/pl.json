@@ -24763,5 +24763,11 @@
   "e352f4f64243e8c4": "Zezwalaj na zrzuty ekranu",
   "37352fac26c9c67f": "Włączyć pełne sterowanie pulpitem?",
   "d87bd91fdb501615": "Poziom Pełny pozwala agentowi wchodzić w interakcje z aplikacjami i uruchamiać je w tym wątku bez wcześniejszego pytania. Stałe zabezpieczenia nadal pytają o hasła, akcje wysłania/płatności/instalacji, niszczące lub systemowe skróty, odczyt schowka i wrażliwe aplikacje oraz odrzucają powłoki i interpretery.",
-  "0d20d9c01d5545e6": "Włącz Pełny"
+  "0d20d9c01d5545e6": "Włącz Pełny",
+  "db21b7da5808f06c": "Nie udało się zatrzymać sterowania pulpitem",
+  "3feaaaab14fb95df": "Sterowanie pulpitem zatrzymane",
+  "763abfa9eb568546": "Zatrzymaj sterowanie pulpitem",
+  "763abfa9eb568546": "Zatrzymaj sterowanie pulpitem",
+  "3feaaaab14fb95df": "Zatrzymano sterowanie pulpitem",
+  "db21b7da5808f06c": "Nie udało się zatrzymać sterowania pulpitem"
 }

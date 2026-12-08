@@ -22836,5 +22836,11 @@
   "e352f4f64243e8c4": "Allow screenshots",
   "37352fac26c9c67f": "Enable Full desktop control?",
   "d87bd91fdb501615": "Full lets the agent interact with and launch applications in this thread without asking first. The always-confirm safety floor still asks for passwords, send/pay/install actions, destructive or OS shortcuts, clipboard reads, sensitive apps, and refuses shells or interpreters.",
-  "0d20d9c01d5545e6": "Enable Full"
+  "0d20d9c01d5545e6": "Enable Full",
+  "db21b7da5808f06c": "Could not stop desktop control",
+  "3feaaaab14fb95df": "Desktop control stopped",
+  "763abfa9eb568546": "Stop desktop control",
+  "763abfa9eb568546": "Stop desktop control",
+  "3feaaaab14fb95df": "Desktop control stopped",
+  "db21b7da5808f06c": "Could not stop desktop control"
 }
