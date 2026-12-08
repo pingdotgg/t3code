@@ -762,6 +762,8 @@ function commandWithoutShellComments(
   return result + command.slice(cursor, end);
 }
 
+const ANSI_C_QUOTED = /\$'(?:[^'\\]|\\[\s\S])*'/uy;
+
 function readHeredocDelimiter(
   command: string,
   start: number,
@@ -796,6 +798,20 @@ function readHeredocDelimiter(
     if (character === '"' || character === "'") {
       quote = character;
       quoted = true;
+      continue;
+    }
+    if (character === "$" && command[index + 1] === "$") {
+      delimiter += "$$";
+      index += 1;
+      continue;
+    }
+    if (character === "$" && command[index + 1] === "'") {
+      ANSI_C_QUOTED.lastIndex = index;
+      const span = ANSI_C_QUOTED.exec(command)?.[0];
+      if (span === undefined) return null;
+      delimiter += tokenizeShellCommand(span)?.[0] ?? "";
+      quoted = true;
+      index += span.length - 1;
       continue;
     }
     if (/\s/u.test(character) || ";&|<>()".includes(character)) break;

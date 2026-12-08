@@ -121,6 +121,15 @@ describe("commandProgramName", () => {
   it("uses the command after leading shell comments", () => {
     expect(commandProgramName("# first comment\n  # second comment\ngit status")).toBe("git");
   });
+
+  it.each([
+    // bash decodes an ANSI-C quoted delimiter, so the body ends at `EOF`
+    ["cd repo <<$'E\\x4fF'\nbody\nEOF\ngit status", "git"],
+    // `$$` is literal, so the quote after it is an ordinary one: the delimiter is `$$x`
+    ["cd repo <<$$'x'\nbody\n$$x\ngit status", "git"],
+  ])("labels the command after a heredoc: %j", (command, program) => {
+    expect(commandProgramName(command)).toBe(program);
+  });
 });
 
 describe("commandDisplayText with shell option terminators", () => {
