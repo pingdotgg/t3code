@@ -146,6 +146,86 @@ describe("wordsHast", () => {
     );
   });
 
+  it("wraps long table tokens so they cannot hold a column open", () => {
+    const table = (value: string, label = "name", header = "value") =>
+      `| label | ${header} |\n| --- | --- |\n| ${label} | ${value} |`;
+
+    // Long inline code tokens in body and header cells, plus mixed short/long spans.
+    expect(wordsHtml(table("`contract_number_sequences`"))).toContain(
+      '<code data-inline-code="" dir="ltr"><span data-markdown-wrap-anywhere="">contract_number_sequences</span></code>',
+    );
+    expect(wordsHtml(table("x", "name", "`contract_number_sequences`"))).toContain(
+      '<th><code data-inline-code="" dir="ltr"><span data-markdown-wrap-anywhere="">contract_number_sequences</span></code></th>',
+    );
+    expect(wordsHtml(table("`fix/table contract_number_sequences`"))).toContain(
+      '<code data-inline-code="" dir="ltr">fix/table <span data-markdown-wrap-anywhere="">contract_number_sequences</span></code>',
+    );
+    // Exact 16-character threshold and long whitespace runs inside inline code.
+    expect(wordsHtml(table("`1234567890123456`"))).not.toContain("data-markdown-wrap-anywhere");
+    expect(wordsHtml(table("`12345678901234567`"))).toContain(
+      '<span data-markdown-wrap-anywhere="">12345678901234567</span>',
+    );
+    expect(wordsHtml(table("`a                    b`"))).not.toContain(
+      "data-markdown-wrap-anywhere",
+    );
+
+    // Long path-like and opaque plain-text tokens (POSIX, Windows, Rust ::, dotted, hex hash, >48-char, CJK-adjacent).
+    expect(wordsHtml(table("src/components/chat/markdownTableTokens.ts"))).toContain(
+      '<span data-markdown-wrap-anywhere="">src/components/chat/markdownTableTokens.ts</span>',
+    );
+    expect(wordsHtml(table(String.raw`C:\Users\dev\contract_number_sequences\file.ts`))).toContain(
+      String.raw`<span data-markdown-wrap-anywhere="">C:\Users\dev\contract_number_sequences\file.ts</span>`,
+    );
+    expect(wordsHtml(table("crate::orchestration::services::Engine"))).toContain(
+      '<span data-markdown-wrap-anywhere="">crate::orchestration::services::Engine</span>',
+    );
+    expect(wordsHtml(table("org.example.services.ContractNumberSequences"))).toContain(
+      '<span data-markdown-wrap-anywhere="">org.example.services.ContractNumberSequences</span>',
+    );
+    expect(wordsHtml(table("0efff52d0b4c8a324e8f55d99909ab083e3ca929"))).toContain(
+      '<span data-markdown-wrap-anywhere="">0efff52d0b4c8a324e8f55d99909ab083e3ca929</span>',
+    );
+    const opaque = "a".repeat(60);
+    expect(wordsHtml(table(opaque))).toContain(
+      `<span data-markdown-wrap-anywhere="">${opaque}</span>`,
+    );
+    expect(
+      wordsHtml(table("请查看apps/web/src/components/chat/MarkdownTable.tsx，然后重试")),
+    ).toContain(
+      '请查看<span data-markdown-wrap-anywhere="">apps/web/src/components/chat/MarkdownTable.tsx</span>，然后重试',
+    );
+    // Non-external links (mailto, #anchor) wrap long tokens; external web links stay intact for MarkdownExternalLinkContent.
+    expect(wordsHtml(table("very.long.email.address@example.com"))).toContain(
+      '<a href="mailto:very.long.email.address@example.com"><span data-markdown-wrap-anywhere="">very.long.email.address@example.com</span></a>',
+    );
+    expect(wordsHtml(table("[contract_number_sequences](#section)"))).toContain(
+      '<a href="#section"><span data-markdown-wrap-anywhere="">contract_number_sequences</span></a>',
+    );
+
+    // Short code, CJK/German prose, trailing sentence periods, external links, math, pre, and non-tables stay untouched.
+    for (const markdown of [
+      table("`fix/table`"),
+      table("x", "合同编号序列用于按年份和业务线生成全局唯一单号，并发写入时需要加锁避免冲突。"),
+      table("x", "这个A/B测试在v1.2版本发布后用来描述这一行的含义。"),
+      table("x", "Donaudampfschifffahrtsgesellschaftskapitän"),
+      table("x", "This improves internationalization. Benutzerfreundlichkeit."),
+      table(
+        "[https://example.com/a/very/long/path/that/keeps/going](https://example.com/a/very/long/path/that/keeps/going)",
+      ),
+      "Outside tables `contract_number_sequences` and src/components/chat/markdownTableTokens.ts stay untouched.",
+    ]) {
+      expect(wordsHtml(markdown)).not.toContain("data-markdown-wrap-anywhere");
+    }
+    expect(
+      wordsHtml(table("$x_{contract\\_number\\_sequences} + y = 0$"), { math: true }),
+    ).not.toContain("data-markdown-wrap-anywhere");
+    expect(
+      wordsHtml(
+        "<table><tbody><tr><td><pre><code>contract_number_sequences</code></pre></td></tr></tbody></table>",
+      ),
+    ).not.toContain("data-markdown-wrap-anywhere");
+  });
+
   it("gives elements the source positions components read", () => {
     // A wide item's text is parsed again on its own, so its link has no place in the message.
     const markdown = "é [a](u)\n\n- [ ] task\n\n```sh\nls\n```\n\n-      [b](./b.ts)";

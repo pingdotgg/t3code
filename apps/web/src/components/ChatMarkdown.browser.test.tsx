@@ -1035,3 +1035,89 @@ describe("ChatMarkdown copy of line breaks", () => {
     },
   );
 });
+
+describe("ChatMarkdown table layout", () => {
+  it("gives a Chinese prose column more width than a long code/path column while capping file chips and keeping short tokens on one line", async () => {
+    setup();
+    const prose =
+      "合同编号序列用于按年份和业务线生成全局唯一单号，并发写入时需要加锁避免冲突，并且允许在窄栏里自然换行阅读。";
+    const longChipFile = `src/components/${"very_long_file_name_segment_".repeat(4)}chip.ts`;
+    const sha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+    const markdown = [
+      "| 说明 | 标识 / 路径 | 参考 |",
+      "| --- | --- | --- |",
+      `| ${prose} | \`contract_number_sequences\` | [#363](https://github.com/owner/repo/pull/363) |`,
+      "| 前端样式和语法树处理逻辑位于聊天表格渲染链路中，纯文本路径应当自动换行而不挤压中文说明列宽。 | apps/web/src/components/chat/markdown_table_tokens.ts | [#364](https://github.com/owner/repo/pull/364) |",
+      "| 短分支名或短标识符应当保持在一行内完整显示，不要在斜杠或字符中间被强行截断。 | `fix/table` | [#365](https://github.com/owner/repo/pull/365) |",
+      "",
+      "| Label | Value |",
+      "| --- | --- |",
+      `| Path | src/${"very/long/path/segment/".repeat(12)}file.ts |`,
+      `| Digest | ${sha256} |`,
+      "",
+      "| 说明 | 文件 |",
+      "| --- | --- |",
+      `| ${prose} | \`${longChipFile}\` |`,
+    ].join("\n");
+
+    await using screen = await render(
+      <div className="w-[720px]">
+        <ChatMarkdown cwd="/tmp/project" text={markdown} />
+      </div>,
+    );
+
+    const lane = screen.container.querySelector<HTMLElement>(".chat-markdown")!;
+    const [proseTable, longTokensTable, chipTable] = lane.querySelectorAll("table");
+    const [proseCell, codeCell] = proseTable!.querySelectorAll("tbody tr:first-child td");
+    expect(proseCell!.getBoundingClientRect().width).toBeGreaterThan(
+      codeCell!.getBoundingClientRect().width,
+    );
+    expect(proseTable!.scrollWidth).toBeLessThanOrEqual(lane.clientWidth);
+    expect(longTokensTable!.scrollWidth).toBeLessThanOrEqual(lane.clientWidth);
+
+    // Long nowrap file chips stay capped at 24rem (384px) instead of overflowing the lane.
+    expect(chipTable!.scrollWidth).toBeLessThanOrEqual(lane.clientWidth);
+    const chip = chipTable!.querySelector<HTMLElement>(".chat-markdown-file-link")!;
+    expect(chip.getBoundingClientRect().width).toBeLessThanOrEqual(385);
+    const [chipProseCell] = chipTable!.querySelectorAll("tbody tr:first-child td");
+    expect(chipProseCell!.getBoundingClientRect().width).toBeGreaterThan(280);
+
+    // Short code and short PR links stay on a single line (font-metric independent).
+    const shortCode = [...proseTable!.querySelectorAll("code")].find(
+      (element) => element.textContent === "fix/table",
+    )!;
+    expect(shortCode.getClientRects()).toHaveLength(1);
+
+    const shortLink = [...proseTable!.querySelectorAll("a")].find(
+      (element) => element.textContent === "#363",
+    )!;
+    const linkTops = [...shortLink.getClientRects()].map((rect) => rect.top);
+    expect(Math.max(...linkTops) - Math.min(...linkTops)).toBeLessThan(4);
+  });
+
+  it("keeps read-aloud path highlighting aligned for wrapped inline-code paths in table cells", async () => {
+    setup();
+    const markdown = "| File | Note |\n| --- | --- |\n| `apps/web/src/app.ts:12` | Check src |";
+    await using _screen = await render(
+      <div ref={readAloudHighlightRoot("reply")}>
+        <ChatMarkdown cwd={undefined} text={markdown} />
+      </div>,
+    );
+    const reading = readAloudController.start("reply", markdown, {
+      ...DEFAULT_READ_ALOUD_SETTINGS,
+      provider: "system",
+    });
+    await vi.waitFor(() => expect(readAloudController.getSnapshot().status).toBe("playing"));
+    const spoken = readAloudText(markdown, true);
+    const at = spoken.indexOf("src");
+    await act(() => readAloudWords.emit({ start: at, end: at + 3 }));
+    expect(
+      [...(CSS.highlights.get("t3-read-aloud-word") ?? [])].map((range) => ({
+        text: String(range),
+        inCode: Boolean(range.startContainer.parentElement?.closest("code")),
+      })),
+    ).toEqual([{ text: "src", inCode: false }]);
+    readAloudController.stop();
+    await reading;
+  });
+});

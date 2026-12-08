@@ -384,7 +384,15 @@ function spokenParts(node: Text, block: HTMLElement) {
       : [];
   const unspoken = parent?.closest(UNSPOKEN_SELECTOR);
   if (unspoken && block.contains(unspoken)) return [];
-  const path = parent?.localName === "code" && !parent.closest("pre");
+  const code =
+    parent?.localName === "code"
+      ? parent
+      : parent?.hasAttribute("data-markdown-wrap-anywhere") &&
+          parent.parentElement?.localName === "code" &&
+          parent.parentElement.textContent === node.data
+        ? parent.parentElement
+        : null;
+  const path = code !== null && !code.closest("pre");
   return (path && readAloudFileParts(node.data)) || [{ start: 0, end: node.length }];
 }
 
