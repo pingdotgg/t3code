@@ -13,6 +13,7 @@ import { mobilePreferencesAtom } from "../../../state/preferences";
 import { PullRequestGlyph } from "../../pull-requests/pullRequestGlyphs";
 import { useWorkspaceTabsSelector } from "./WorkspaceTabsContext";
 import { resolveWorkspaceTabOrder } from "./workspace-tabs-state";
+import { HALO_PHONE_TABS, haloHiddenNavigationTabsPreference } from "./halo-phone-tabs-platform";
 
 export const WORKSPACE_TAB_LABELS = {
   ...NAVIGATION_TAB_LABELS,
@@ -30,6 +31,7 @@ export const NAVIGATION_TAB_ICONS = {
   issues: "git.issue",
   workflows: "point.3.connected.trianglepath.dotted",
   usage: "chart.bar.xaxis",
+  workspace: "square.grid.2x2",
 } as const satisfies Readonly<Record<NavigationTab, AppSymbolName>>;
 
 export function useNavigationTabOrder() {
@@ -37,14 +39,18 @@ export function useNavigationTabOrder() {
   const saved = AsyncResult.isSuccess(preferences)
     ? preferences.value.navigationTabOrder
     : undefined;
-  return resolveWorkspaceTabOrder(saved);
+  return resolveWorkspaceTabOrder(saved, HALO_PHONE_TABS);
 }
 
 export function useHiddenNavigationTabs() {
   const preferences = useAtomValue(mobilePreferencesAtom);
   const selected = useWorkspaceTabsSelector((state) => state.selectedTab) ?? "threads";
   const saved = AsyncResult.isSuccess(preferences) ? preferences.value : undefined;
-  return effectiveHiddenNavigationTabs(saved?.hiddenNavigationTabs, selected, saved?.sharedSlotTab);
+  return effectiveHiddenNavigationTabs(
+    haloHiddenNavigationTabsPreference(saved?.hiddenNavigationTabs),
+    selected,
+    saved?.sharedSlotTab,
+  );
 }
 
 export function useEnabledNavigationTabs() {

@@ -46,6 +46,7 @@ import { View } from "react-native";
 import { RefreshControl } from "../../components/ui/RefreshControl";
 import Animated, { FadeIn, ReduceMotion } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useWorkspaceTabControls } from "../layout/workspace/WorkspaceTabsContext";
 
 import { EmptyState } from "../../components/ui/EmptyState";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
@@ -149,6 +150,7 @@ function UsageScreen(props: {
     accessibilityLabel: m(option.accessibilityLabel),
   }));
   const insets = useSafeAreaInsets();
+  const workspaceBottomClearance = useWorkspaceTabControls()?.bottomClearance ?? 0;
   const headerOnly = use(NativeWorkspaceTabActivityContext)?.headerOnly === true;
   const tabKey = `${props.tabParam ?? ""}:${props.tabRequestId ?? ""}`;
   const [selection, setSelection] = useState(() => ({
@@ -323,7 +325,10 @@ function UsageScreen(props: {
           showsVerticalScrollIndicator={false}
           className="flex-1"
           contentContainerClassName="px-5 pt-4"
-          contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
+          contentContainerStyle={{
+            // The workspace's clearance keeps the last card above a floating tab bar.
+            paddingBottom: Math.max(Math.max(insets.bottom, 18) + 18, workspaceBottomClearance),
+          }}
           onLayout={(event) => setWidth(event.nativeEvent.layout.width)}
           refreshControl={
             showingLimits || canReadDiagnostics ? (

@@ -1,0 +1,35 @@
+import type { NavigationTab } from "./navigation-tab-order";
+
+/**
+ * Halo's iPhone tabs, in slot order. Pull requests and issues share one slot and open from the
+ * Workspace page, so the bar never shows them.
+ */
+export const HALO_PHONE_TAB_ORDER = [
+  "workspace",
+  "threads",
+  "pullRequests",
+  "issues",
+  "usage",
+] as const satisfies readonly NavigationTab[];
+
+export type HaloDockTab = "workspace" | "threads" | "settings" | "usage";
+
+/** The order the iPhone bar draws its tabs in. */
+export const HALO_PHONE_DOCK_TABS: readonly HaloDockTab[] = [
+  "workspace",
+  "threads",
+  "settings",
+  "usage",
+];
+
+/** The bar item to highlight: pages opened from the Workspace page keep Workspace selected. */
+export function haloDockSelection(selected: NavigationTab, settingsOpen: boolean): HaloDockTab {
+  if (settingsOpen) return "settings";
+  if (selected === "threads" || selected === "usage") return selected;
+  return "workspace";
+}
+
+/** Whether a selected tab is one the Workspace page opened, which shows a way back to it. */
+export function haloOpenedFromWorkspace(selected: NavigationTab) {
+  return selected === "pullRequests" || selected === "issues";
+}

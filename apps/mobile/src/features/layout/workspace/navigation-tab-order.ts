@@ -2,7 +2,7 @@ import { msg, type Msg } from "gt-react-native";
 
 export const NAVIGATION_TAB_ORDER = ["threads", "pullRequests", "issues", "usage"] as const;
 /** Built, but left out of the tab bar while workflows are a soft launch on web. */
-type UnlistedTab = "workflows";
+type UnlistedTab = "workflows" | "workspace";
 export type NavigationTab = (typeof NAVIGATION_TAB_ORDER)[number] | UnlistedTab;
 
 const SHARED_SLOT_TABS = ["pullRequests", "issues"] as const;
@@ -47,10 +47,12 @@ export const NAVIGATION_TAB_LABELS: Readonly<Record<NavigationTab, string | Msg>
   issues: msg({ context: "navigation tab, issues from an issue tracker" })`Issues`,
   workflows: msg({ context: "navigation tab, durable workflow runs" })`Workflows`,
   usage: msg({ context: "navigation tab, provider usage limits" })`Usage`,
+  workspace: msg({ context: "navigation tab, Halo workspace tools" })`Workspace`,
 };
 
 function isNavigationTab(value: unknown): value is NavigationTab {
-  return NAVIGATION_TAB_ORDER.some((tab) => tab === value);
+  // Halo's iPhone order leads with Workspace.
+  return value === "workspace" || NAVIGATION_TAB_ORDER.some((tab) => tab === value);
 }
 
 /** Complete older preferences without losing their order or retaining removed sections. */

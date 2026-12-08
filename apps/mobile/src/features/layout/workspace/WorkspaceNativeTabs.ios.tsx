@@ -290,7 +290,7 @@ export function WorkspaceNativeTabs(props: {
         </Tabs.Host>
       </WorkspaceColumnMetricsContext>
       {(deviceType === "pad" ||
-        (compactTabs && deviceType !== "phone") ||
+        compactTabs ||
         (layout.variant === "medium" &&
           !workspaceUsesColumns(selectedTab, workspace.settingsOpen))) &&
       !props.hidden &&

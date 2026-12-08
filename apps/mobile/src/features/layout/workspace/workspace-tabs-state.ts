@@ -5,8 +5,10 @@ import {
   resolveNavigationTabOrder,
   type NavigationTab,
 } from "./navigation-tab-order";
+import { HALO_PHONE_TAB_ORDER } from "./halo-phone-tabs";
 
-export function resolveWorkspaceTabOrder(saved: readonly unknown[] | undefined) {
+export function resolveWorkspaceTabOrder(saved: readonly unknown[] | undefined, haloPhone = false) {
+  if (haloPhone) return HALO_PHONE_TAB_ORDER;
   return navigationCustomizationAvailable()
     ? resolveNavigationTabOrder(saved)
     : NAVIGATION_TAB_ORDER;
@@ -19,7 +21,7 @@ export type WorkspaceSearchMode = "resting" | "active" | "expanded";
 
 /** Settings, Chats, pull requests and issues pair a list with a detail column; the others are one page. */
 export function workspaceUsesColumns(tab: WorkspaceTab, settingsOpen = false) {
-  return settingsOpen || (tab !== "usage" && tab !== "workflows");
+  return settingsOpen || (tab !== "usage" && tab !== "workflows" && tab !== "workspace");
 }
 
 export interface WorkspaceTabState {
@@ -65,6 +67,7 @@ export function initialWorkspaceTabsState(
       issues: emptyTab(),
       workflows: emptyTab(),
       usage: emptyTab(),
+      workspace: emptyTab(),
       settings: emptyTab(),
     },
   };
@@ -91,7 +94,7 @@ export function workspaceTabsReducer(
           selectionRevision: state.selectionRevision + 1,
         };
   const tab = action.tab ?? state.selectedTab;
-  if (tab === "usage" || tab === "workflows") return state;
+  if (tab === "usage" || tab === "workflows" || tab === "workspace") return state;
   const current = state.tabs[tab];
   let next: WorkspaceTabState;
   switch (action.type) {

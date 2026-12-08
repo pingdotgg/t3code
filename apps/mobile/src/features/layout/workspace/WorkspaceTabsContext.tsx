@@ -18,6 +18,7 @@ import {
   type WorkspaceTabsAction,
   type WorkspaceTabsState,
 } from "./workspace-tabs-state";
+import { HALO_PHONE_TABS, haloHiddenNavigationTabsPreference } from "./halo-phone-tabs-platform";
 
 // The context carries no tab state, so its value survives tab switches. Every mounted tab reads it,
 // and a value that changed per switch re-rendered all of them, hidden ones included.
@@ -64,9 +65,9 @@ function resolveWorkspaceTabsSelection(
   preferences: MobilePreferencesResult,
 ): WorkspaceTabsState {
   const saved = AsyncResult.isSuccess(preferences) ? preferences.value : undefined;
-  const order = resolveWorkspaceTabOrder(saved?.navigationTabOrder);
+  const order = resolveWorkspaceTabOrder(saved?.navigationTabOrder, HALO_PHONE_TABS);
   const hidden = effectiveHiddenNavigationTabs(
-    saved?.hiddenNavigationTabs,
+    haloHiddenNavigationTabsPreference(saved?.hiddenNavigationTabs),
     state.selectedTab,
     saved?.sharedSlotTab,
   );
@@ -86,6 +87,7 @@ function createWorkspaceTabsModel(selectedTab?: WorkspaceTab) {
     issues: 0,
     workflows: 0,
     usage: 0,
+    workspace: 0,
     settings: 0,
   };
   return {

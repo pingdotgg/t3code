@@ -53,6 +53,7 @@ import {
 import { openSettings } from "../../settings/settings-navigation";
 import { usePhoneWorkspaceDrawer } from "./phone-workspace-drawer-context";
 import { PhoneChatLauncher } from "./PhoneChatLauncher";
+import { WorkspaceHubScreen } from "../../workspace-hub/WorkspaceHubScreen";
 import { withNativeGlassHeaderItem } from "../native-glass-header-items";
 
 const TAB_TITLES = WORKSPACE_TAB_LABELS;
@@ -129,9 +130,8 @@ function WorkspaceRootContent() {
     />
   );
   const tab = state.tabs[settingsOpen ? "settings" : state.selectedTab];
-  const bottomClearance = drawer
-    ? Math.max(insets.bottom, keyboardHeight) + 16
-    : layout.variant === "medium" && !workspaceUsesColumns(state.selectedTab)
+  const bottomClearance =
+    layout.variant === "medium" && !workspaceUsesColumns(state.selectedTab)
       ? workspaceDockBottomClearance({ bottomInset: insets.bottom, keyboardHeight })
       : isDuoDevice(deviceType)
         ? // The column's safe area holds the Duo's search toolbar, but not the sidebar's own tab bar.
@@ -206,7 +206,7 @@ function WorkspaceRootContent() {
                 : undefined,
           }}
         />
-        <SafeAreaInsetsContext value={compactTabs && !drawer ? { ...insets, bottom: 0 } : insets}>
+        <SafeAreaInsetsContext value={compactTabs ? { ...insets, bottom: 0 } : insets}>
           {/* Usage draws its own header, and skips its body itself. */}
           {headerOnly && (settingsOpen || state.selectedTab !== "usage") ? null : settingsOpen ? (
             <WorkspaceSettingsList />
@@ -222,6 +222,8 @@ function WorkspaceRootContent() {
             <PullRequestsScreen />
           ) : state.selectedTab === "issues" ? (
             <IssuesScreen />
+          ) : state.selectedTab === "workspace" ? (
+            <WorkspaceHubScreen />
           ) : (
             <WorkspaceExtraTab
               tab={state.selectedTab}
