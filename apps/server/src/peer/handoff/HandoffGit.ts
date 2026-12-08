@@ -1953,6 +1953,12 @@ const make = Effect.gen(function* () {
             repoRoot,
             [...NO_HOOKS_ARGS, "fetch", "--quiet", "--no-recurse-submodules", name],
             { allowNonZeroExit: true, env: noHooksEnv },
+          ).pipe(
+            // A remote that stops answering should not keep the others from being tried.
+            Effect.catchIf(
+              (error) => isTimeoutError(error.cause),
+              () => Effect.void,
+            ),
           );
           verified = yield* ok(repoRoot, ["bundle", "verify", input.bundlePath]);
           if (verified) break;
