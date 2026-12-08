@@ -823,7 +823,7 @@ function indexDollarMathClosers(text: string, singleLine: boolean): ReadonlyMap<
   return closers;
 }
 
-/** Finds matching footnote references in body prose, skipping escapes, code spans, inline math, HTML tags and comments, link destinations, and URI autolinks. */
+/** Finds matching footnote references in body prose, skipping escapes, code spans, inline math, raw HTML (tags, comments, processing instructions, CDATA, declarations), link destinations, and URI autolinks. */
 function extractFootnoteRefs(
   text: string,
   definedKeys: ReadonlySet<string>,
