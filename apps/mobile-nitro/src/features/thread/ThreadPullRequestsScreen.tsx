@@ -96,7 +96,7 @@ function LinkedPullRequestRow(props: {
             fontSize={12}
             color={theme.muted}
             numberOfLines={1}
-            iosRenderer="core-text"
+            iosRenderer="label"
             layout={{ flexShrink: 1 }}
           >
             {link.repository}

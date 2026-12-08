@@ -197,7 +197,7 @@ function AgentRow(props: {
             fontWeight="medium"
             color={theme.foreground}
             numberOfLines={1}
-            iosRenderer="core-text"
+            iosRenderer="label"
             layout={{ flexShrink: 1 }}
           >
             {title}
@@ -210,7 +210,7 @@ function AgentRow(props: {
               fontSize={12}
               color={theme.muted}
               numberOfLines={1}
-              iosRenderer="core-text"
+              iosRenderer="label"
               layout={{ flexShrink: 1 }}
             >
               {m(msg`on ${{ label: subagent.remoteChild.label }}`)}
