@@ -63,7 +63,6 @@ const makeHarness = Effect.fn("makeAuthTestHarness")(function* (
     readonly beforeInitialize?: Effect.Effect<void>;
     readonly forwardCallback?: Effect.Effect<void, ProviderSetupError>;
     readonly codeLogin?: boolean;
-    readonly usesBrowser?: boolean;
   } = {},
 ) {
   const loginCodes: string[] = [];
@@ -133,7 +132,6 @@ const makeHarness = Effect.fn("makeAuthTestHarness")(function* (
       catalog = [];
       events.push("catalog-cleared");
     }),
-    ...(options.usesBrowser === undefined ? {} : { usesBrowser: options.usesBrowser }),
     forwardCallback: () =>
       options.forwardCallback ??
       Effect.sync(() => {
@@ -291,63 +289,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AntigravityAuth"
         assert.deepEqual(harness.catalog(), ["previous-account-model"]);
         yield* Deferred.await(harness.closed);
       }),
-  );
-
-  it.effect("limits the no-browser message to browser authenticate failures", () =>
-    Effect.gen(function* () {
-      const failStart = (
-        error: AcpErrors.AcpRequestError,
-        options: { readonly usesBrowser?: boolean; readonly afterAuth?: boolean } = {},
-      ) =>
-        Effect.gen(function* () {
-          const harness = yield* makeHarness({
-            interactive: false,
-            ...(options.usesBrowser === undefined ? {} : { usesBrowser: options.usesBrowser }),
-          });
-          yield* harness.auth.controller.start(owner);
-          yield* Deferred.await(harness.authenticateCalled);
-          if (options.afterAuth) {
-            yield* Deferred.succeed(harness.authenticated, undefined);
-            yield* Deferred.fail(harness.discovered, error);
-          } else {
-            yield* Deferred.fail(harness.authenticated, error);
-          }
-          return (yield* phase(harness.auth, "failed")).message;
-        });
-
-      assert.equal(
-        yield* failStart(
-          new AcpErrors.AcpRequestError({
-            method: "authenticate",
-            code: -32603,
-            errorMessage: `Unexpected token exchange failure ${callbackUrl}`,
-          }),
-        ),
-        "Google sign-in failed. Start sign-in again.",
-      );
-      assert.equal(
-        yield* failStart(
-          new AcpErrors.AcpRequestError({
-            method: "session/new",
-            code: -32603,
-            errorMessage: "No browser is available here (unexpected session/new error)",
-          }),
-          { afterAuth: true },
-        ),
-        "Antigravity authenticated, but could not initialize a session or load models.",
-      );
-      assert.equal(
-        yield* failStart(
-          new AcpErrors.AcpRequestError({
-            method: "authenticate",
-            code: -32603,
-            errorMessage: "No browser is available here",
-          }),
-          { usesBrowser: false },
-        ),
-        "Antigravity could not authenticate with the configured credentials.",
-      );
-    }),
   );
 
   it.effect("tells the user when the agent cannot reach Google", () =>

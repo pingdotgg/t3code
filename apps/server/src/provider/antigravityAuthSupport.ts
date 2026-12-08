@@ -163,7 +163,7 @@ function authSupportError(detail: string) {
   return new AcpErrors.AcpTransportError({ detail, cause: undefined });
 }
 
-// The 1.5 CLI answers `authenticate` with this internal error when it has no sign-in and cannot open a browser.
+// The 1.5 CLI answers `authenticate` with this internal error when it has no sign-in and no display.
 const NATIVE_CLI_NO_BROWSER_PREFIX = "No browser is available here";
 
 export function isAntigravityNoBrowserError(error: unknown): boolean {

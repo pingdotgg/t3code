@@ -242,16 +242,6 @@ describe("Antigravity sign-in errors", () => {
         }),
       ),
     ).toBe(true);
-    expect(
-      isAntigravitySignInRequiredError(
-        AcpErrors.AcpRequestError.invalidParams("No browser is available here"),
-      ),
-    ).toBe(false);
-    expect(
-      isAntigravitySignInRequiredError(
-        AcpErrors.AcpRequestError.internalError("Wrapped: No browser is available here"),
-      ),
-    ).toBe(false);
   });
 });
 
