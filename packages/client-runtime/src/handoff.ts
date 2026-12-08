@@ -35,9 +35,15 @@ export function resolvePendingHandoff(
   // counts: paging can leave a window of only tool rows.
   if (freshSession || !projection?.visibleTurnItems.length) return null;
   // A fresh session starts without the earlier conversation, so nothing is handed off to it,
-  // from `/clear` until its run starts.
+  // from `/clear` until its run starts. A fresh run cancelled before starting no longer counts.
   const latest = projection.runs.findLast((run) => run.status !== "rolled_back");
-  if (latest?.freshContext === true && latest.startedAt === null) return null;
+  if (
+    latest?.freshContext === true &&
+    latest.startedAt === null &&
+    (latest.status === "preparing" || latest.status === "queued" || latest.status === "starting")
+  ) {
+    return null;
+  }
   // The handoff row is committed before the provider starts. Use its destination
   // during startup so the footer does not duplicate the committed handoff.
   const from = projection.runs.findLast(
