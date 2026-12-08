@@ -327,6 +327,37 @@ it.live("puts a clone the project ignores inside the project's worktree", () =>
   ),
 );
 
+it.live("starts from origin past an ignored clone whose remote has gone away", () =>
+  withState((state) =>
+    Effect.gen(function* () {
+      const { fileSystem, path, tmp, run, repository } = yield* fixture;
+      const project = yield* repository("p");
+      yield* fileSystem.writeFileString(path.join(project, ".gitignore"), "tmp/\n");
+      yield* run(project, "add", ".");
+      yield* run(project, "commit", "-m", "ignore tmp");
+      const gone = yield* repository("gone");
+      const copy = path.join(project, "tmp", "copy");
+      yield* run(tmp, "clone", gone, copy);
+      yield* fileSystem.remove(gone, { recursive: true });
+      state.workspaceRoot = project;
+      state.trackedFolders = tracked(copy);
+
+      const taskFolders = yield* TaskFolders.TaskFolders;
+      const plan = yield* taskFolders.plan({ projectId });
+      assert.isNotNull(plan);
+      const { taskFolder } = yield* taskFolders.create({
+        plan: plan!,
+        branch: "feature",
+        projectStart: { refName: "main", baseRefName: "main" },
+        startFromOrigin: true,
+        projectCommands: "permitted",
+      });
+
+      assert.equal(yield* run(taskFolder.root, "symbolic-ref", "--short", "HEAD"), "feature");
+    }),
+  ),
+);
+
 it.live("adopts the checkouts a project's own layout command makes, and runs its teardown", () =>
   withState((state) =>
     Effect.gen(function* () {
