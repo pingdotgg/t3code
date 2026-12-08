@@ -117,7 +117,7 @@ type HookInput = {
 /**
  * Microphone audio leaves this device only for the environment the person chose in
  * Voice settings. Nothing is inferred from the primary or the draft's environment, and
- * the recording is abandoned the moment that choice changes or its connection drops.
+ * the recording is abandoned the moment that choice changes; a dropped connection does not end it.
  * Apple Speech ("device") keeps audio on this Mac and needs no environment.
  */
 export function useVoiceTranscriptionDestination() {
@@ -200,6 +200,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
   }
 
   const session = useRetainedVoiceInputSession({
+    environmentId: destination.environmentId,
     prepared,
     grantId,
     onDevice,
