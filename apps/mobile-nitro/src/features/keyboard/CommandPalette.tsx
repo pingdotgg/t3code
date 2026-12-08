@@ -202,6 +202,7 @@ function PaletteRowView(props: PaletteListRow["item"]) {
               fontSize={16}
               color={fg}
               numberOfLines={1}
+              iosRenderer="label"
               ellipsizeMode="tail"
               layout={{ flex: 1 }}
             >
@@ -210,7 +211,13 @@ function PaletteRowView(props: PaletteListRow["item"]) {
           </View>
           {detail ? (
             <View layout={{ paddingLeft: 40 }}>
-              <Text fontSize={14} color={muted} numberOfLines={1} ellipsizeMode="tail">
+              <Text
+                fontSize={14}
+                color={muted}
+                numberOfLines={1}
+                iosRenderer="label"
+                ellipsizeMode="tail"
+              >
                 {detail}
               </Text>
             </View>
