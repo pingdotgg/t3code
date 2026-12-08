@@ -61,12 +61,8 @@ export class PolicyRequestErrors extends HttpApiMiddleware.Service<PolicyRequest
   { error: PolicyBadRequest },
 ) {}
 
-/** The policy API's production host, served by `worker.ts`. */
-export const POLICY_PROD_DOMAIN = "policy.planasolutions.ai";
-
-/** The production `getPolicy` URL for an org, the value its sandboxes get as `T3CODE_POLICY_URL`. */
-export const prodOrgPolicyUrl = (orgId: string) =>
-  `https://${POLICY_PROD_DOMAIN}/v1/orgs/${encodeURIComponent(orgId)}/policy`;
+/** The `getPolicy` path for an org, the path its sandboxes poll through `T3CODE_POLICY_URL`. */
+export const orgPolicyPath = (orgId: string) => `/v1/orgs/${encodeURIComponent(orgId)}/policy`;
 
 const OrgParams = { orgId: Schema.String };
 const UserParams = { orgId: Schema.String, userId: Schema.String };
@@ -96,7 +92,7 @@ const HealthGroup = HttpApiGroup.make("health").add(
 
 const OrgsGroup = HttpApiGroup.make("orgs")
   .add(
-    // `T3CODE_POLICY_URL` target (`prodOrgPolicyUrl`); see apps/server/src/policy/ManagedPolicy.ts.
+    // `T3CODE_POLICY_URL` target (`orgPolicyPath`); see apps/server/src/policy/ManagedPolicy.ts.
     HttpApiEndpoint.get("getPolicy", "/v1/orgs/:orgId/policy", {
       params: OrgParams,
       headers: { "if-none-match": Schema.optional(Schema.String) },

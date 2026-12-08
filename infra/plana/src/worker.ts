@@ -13,8 +13,9 @@ import * as HttpRouter from "effect/http/HttpRouter";
 import { makeClerkTokenVerifier } from "./clerkAuth.ts";
 import * as PlanaDbResources from "./db.ts";
 import { layer as policyHttpLayer, type OrgScopedTokens } from "./http.ts";
-import { POLICY_PROD_DOMAIN } from "./api.ts";
 import { PlanaDb, PolicyKek, layerPostgres } from "./service.ts";
+
+const POLICY_PROD_DOMAIN = "policy.planasolutions.ai";
 
 export class PolicyApi extends Cloudflare.Worker<PolicyApi, {}>()("PlanaPolicyApi") {}
 
