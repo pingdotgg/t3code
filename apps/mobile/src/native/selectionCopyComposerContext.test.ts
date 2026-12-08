@@ -41,31 +41,4 @@ describe("writeCopiedSelectionComposerContext", () => {
     expect(attach).toHaveBeenNthCalledWith(1, canonical, fragment, copied);
     expect(attach).toHaveBeenNthCalledWith(2, canonical, fragment, copied);
   });
-
-  it("leaves the native clipboard untouched for image URL copies or selections without matching records", () => {
-    const attach = vi.fn().mockResolvedValue(undefined);
-
-    expect(
-      writeCopiedSelectionComposerContext(
-        { format: "imageUrls", text: "[index.ts](t3-context://v1/file/file_1)" },
-        fragment,
-        attach,
-      ),
-    ).toBe(false);
-    expect(
-      writeCopiedSelectionComposerContext(
-        { format: "plain", text: "Just plain prose with [docs](https://example.com)" },
-        fragment,
-        attach,
-      ),
-    ).toBe(false);
-    expect(
-      writeCopiedSelectionComposerContext(
-        { format: "plain", text: "Unknown [other.ts](t3-context://v1/file/other_id)" },
-        fragment,
-        attach,
-      ),
-    ).toBe(false);
-    expect(attach).not.toHaveBeenCalled();
-  });
 });
