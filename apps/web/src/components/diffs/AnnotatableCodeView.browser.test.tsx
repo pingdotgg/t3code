@@ -176,4 +176,17 @@ describe("diff comment drafts", () => {
     ]);
     expect(container.querySelector("p")?.textContent).toBe("Keep this draft");
   });
+
+  it("keeps the first line's indentation of a multi-line comment", async () => {
+    using _drafts = setup();
+    await using _screen = await render(view([file("shared.ts")]), { container });
+    await click("Comment on shared.ts");
+    await typeComment("  if (!user) return null;\n  return user.name;\n");
+    await click("Comment");
+    const text = "  if (!user) return null;\n  return user.name;";
+    expect(useComposerDraftStore.getState().getComposerDraft(target)?.reviewComments).toEqual([
+      expect.objectContaining({ text }),
+    ]);
+    expect(container.querySelector("p")?.textContent).toBe(text);
+  });
 });
