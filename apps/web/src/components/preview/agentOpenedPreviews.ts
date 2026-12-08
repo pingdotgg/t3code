@@ -93,7 +93,11 @@ export function followPreviewSessions(
     sessions.map((session) => session.tabId),
     new Set(
       sessions
-        .filter((session) => session.runtime === "server" && session.reveal === false)
+        .filter(
+          (session) =>
+            (session.runtime === "server" && session.reveal === false) ||
+            state.closingTabIds.has(session.tabId),
+        )
         .map((session) => session.tabId),
     ),
     openerTabIds,
@@ -141,7 +145,11 @@ function followThread(threadKey: string, threadRef: ScopedThreadRef): () => void
         autoShowFloatingPreview: getClientSettings().browserAutoShowFloatingPreview,
       });
     }
-    if (before.sessions !== next.sessions || before.listLoaded !== next.listLoaded) {
+    if (
+      before.sessions !== next.sessions ||
+      before.listLoaded !== next.listLoaded ||
+      before.closingTabIds !== next.closingTabIds
+    ) {
       followPreviewSessions(threadRef, next, before);
     }
   });
