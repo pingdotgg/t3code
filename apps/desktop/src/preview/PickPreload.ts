@@ -148,50 +148,14 @@ ipcRenderer.on(RECORDING_POINTER_CHANNEL, (_event, point: unknown) => {
 
 type AnnotationTool = "select" | "marquee" | "draw" | "erase";
 
-interface InlineDeclaration {
-  value: string;
-  priority: string;
-}
-
-const expandsTo = (shorthand: string, longhand: string): boolean => {
-  const probe = document.createElement("div").style;
-  probe.setProperty(shorthand, "initial");
-  return Array.from(probe).includes(longhand);
-};
-
-// Chromium lists the longhands of a shorthand written with var() but reads each as "";
-// only the shorthand still holds the value, so it is the one to record and restore.
-const pendingShorthand = (style: CSSStyleDeclaration, longhand: string): string | null => {
-  for (const [, name] of style.cssText.matchAll(/(?:^|;)\s*([\w-]+)\s*:/g)) {
-    if (name && name !== longhand && style.getPropertyValue(name) && expandsTo(name, longhand)) {
-      return name;
-    }
-  }
-  return null;
-};
-
-const readInlineDeclarations = (style: CSSStyleDeclaration): Map<string, InlineDeclaration> => {
-  const declarations = new Map<string, InlineDeclaration>();
-  for (const longhand of Array.from(style)) {
-    const name = style.getPropertyValue(longhand)
-      ? longhand
-      : (pendingShorthand(style, longhand) ?? longhand);
-    if (declarations.has(name)) continue;
-    declarations.set(name, {
-      value: style.getPropertyValue(name),
-      priority: style.getPropertyPriority(name),
-    });
-  }
-  return declarations;
-};
-
 interface SelectedElement {
   id: string;
   element: Element;
   outline: HTMLDivElement;
   label: HTMLDivElement;
-  // Inline declarations as they were before annotation edits first touched them.
-  baselineStyles: Map<string, InlineDeclaration>;
+  // Inline style before the first edit; null until something is edited.
+  baselineCssText: string | null;
+  editedProperties: Set<string>;
   // Last rect measured while connected; a detached node reports 0x0.
   rect: PreviewAnnotationRect;
 }
@@ -1084,20 +1048,32 @@ function startAnnotation(
     document.documentElement.setAttribute("data-t3code-annotation-tool", tool);
   };
 
-  const restoreBaselineStyle = (target: SelectedElement): void => {
+  const longhandsOf = (property: string): string[] => {
+    const scratch = document.createElement("div").style;
+    scratch.setProperty(property, "initial");
+    return scratch.length > 0 ? Array.from(scratch) : [property];
+  };
+
+  // Per-property snapshots lose shorthands: one reads back as "" when its inline longhands are
+  // partial or mixed-priority, and its longhands read back as "" when it holds a var(). So clear
+  // the edited longhands and replay every baseline declaration that overlaps them.
+  const restoreBaseline = (target: SelectedElement): void => {
+    if (target.baselineCssText === null) return;
     if (!(target.element instanceof HTMLElement || target.element instanceof SVGElement)) return;
     const { style } = target.element;
-    // Remove before setting: a restored shorthand resets its longhands.
-    for (const [name, baseline] of target.baselineStyles) {
-      if (!baseline.value) style.removeProperty(name);
-    }
-    for (const [name, baseline] of target.baselineStyles) {
-      if (baseline.value) style.setProperty(name, baseline.value, baseline.priority);
+    const baseline = document.createElement("div").style;
+    baseline.cssText = target.baselineCssText;
+    const edited = new Set(Array.from(target.editedProperties).flatMap(longhandsOf));
+    for (const longhand of edited) style.removeProperty(longhand);
+    for (const [, property = ""] of baseline.cssText.matchAll(/(?:^|;\s*)(-?-?[a-z][\w-]*):/gi)) {
+      const value = baseline.getPropertyValue(property);
+      if (!value || !longhandsOf(property).some((longhand) => edited.has(longhand))) continue;
+      style.setProperty(property, value, baseline.getPropertyPriority(property));
     }
   };
 
   const removeSelected = (target: SelectedElement): void => {
-    restoreBaselineStyle(target);
+    restoreBaseline(target);
     selected.delete(target.element);
     target.outline.remove();
     target.label.remove();
@@ -1113,7 +1089,8 @@ function startAnnotation(
       element,
       outline: createBox(PRIMARY, PRIMARY_FILL),
       label: createLabel(),
-      baselineStyles: new Map(),
+      baselineCssText: null,
+      editedProperties: new Set(),
       rect: rectFromDomRect(element.getBoundingClientRect()),
     };
     selected.set(element, target);
@@ -1142,21 +1119,13 @@ function startAnnotation(
     for (const target of selected.values()) {
       if (!(target.element instanceof HTMLElement || target.element instanceof SVGElement))
         continue;
+      target.baselineCssText ??= target.element.style.cssText;
+      target.editedProperties.add(property);
       const key = `${target.id}:${property}`;
       const previousValue =
         styleChanges.get(key)?.previousValue ??
         getComputedStyle(target.element).getPropertyValue(property).trim();
-      const before = readInlineDeclarations(target.element.style);
       target.element.style.setProperty(property, value, "important");
-      const after = readInlineDeclarations(target.element.style);
-      for (const name of new Set([...before.keys(), ...after.keys()])) {
-        if (target.baselineStyles.has(name)) continue;
-        const previous = before.get(name) ?? { value: "", priority: "" };
-        const next = after.get(name);
-        if (previous.value !== next?.value || previous.priority !== next?.priority) {
-          target.baselineStyles.set(name, previous);
-        }
-      }
       styleChanges.set(key, {
         targetId: target.id,
         selector: null,
@@ -1818,7 +1787,9 @@ function startAnnotation(
   };
 
   const restoreStyles = (): void => {
-    for (const target of selected.values()) restoreBaselineStyle(target);
+    for (const target of selected.values()) {
+      restoreBaseline(target);
+    }
   };
 
   const teardown = (notifyMain: boolean): void => {
