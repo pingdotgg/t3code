@@ -1,12 +1,9 @@
 import { describe, expect, it } from "vite-plus/test";
 import { EnvironmentId } from "@t3tools/contracts";
-import * as Effect from "effect/Effect";
-import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 
 import {
-  ARCHIL_DEFAULT_MOUNT_MODE,
   ARCHIL_DEFAULT_REGION,
   PLANA_SHARED_MOUNT_PATH,
   SANDBOX_CLOUDFLARED_PATH,
@@ -22,16 +19,8 @@ import {
   decodeConnectRequestOutput,
   sandboxStateBaseDir,
 } from "./sandboxBlueprint.ts";
-import {
-  DAYTONA_ORG_RUNTIME_KEY_PERMISSIONS,
-  SANDBOX_CLOUDFLARED_VERSION,
-  buildDaytonaOrgProvisioningPlan,
-  buildPlanaSandboxDockerfile,
-  makePlanaDaytonaOrgStack,
-  makePlanaSandboxImageStack,
-} from "../provisioning/daytonaOrgScaffold.ts";
 
-describe("sandbox blueprint and org provisioning scaffold", () => {
+describe("sandbox blueprint", () => {
   it("builds container env, Archil/t3 argv, and the t3 connect --for request", () => {
     const environmentId = EnvironmentId.make("env-user-sandbox-1");
     const expectedHome = sandboxStateBaseDir(environmentId, SANDBOX_LOCAL_STATE_ROOT);
@@ -150,72 +139,5 @@ describe("sandbox blueprint and org provisioning scaffold", () => {
     expect(decodeConnectRequestOutput("No T3 Connect request on this machine.")).toEqual(
       Option.none(),
     );
-  });
-
-  it("derives org Daytona v2 + R2 + Archil plan and builds inline Dockerfile & Alchemy stacks", () => {
-    const plan = buildDaytonaOrgProvisioningPlan({
-      orgId: "org_acme_01",
-      orgSlug: "Acme Corp!",
-      stage: "prod",
-    });
-
-    expect(plan).toEqual({
-      orgId: "org_acme_01",
-      providerKind: "daytona_v2",
-      providerInstanceId: "plana-prod-acme-corp",
-      daytonaProject: {
-        name: "plana-prod-acme-corp",
-        region: "us-east-ash-1",
-        apiKeyName: "plana-prod-acme-corp-runtime",
-        permissions: [...DAYTONA_ORG_RUNTIME_KEY_PERMISSIONS],
-      },
-      sharedStorage: {
-        r2BucketName: "plana-prod-acme-corp-storage",
-        archilDiskName: "plana-prod-acme-corp-disk",
-        archilRegion: ARCHIL_DEFAULT_REGION,
-        archilMountMode: ARCHIL_DEFAULT_MOUNT_MODE,
-        mountPath: "/mnt/plana",
-        storageDriver: "archil_byob_r2",
-      },
-      defaultSandboxPolicy: {
-        ports: [],
-        public: false,
-        persistent: true,
-        onIdleTimeout: "pause",
-        idleTimeoutSeconds: 300,
-        maxSessionTimeoutSeconds: 86_400,
-        retainIdleTunnel: true,
-      },
-    });
-
-    const inlineDockerfile = buildPlanaSandboxDockerfile({
-      t3CodePackage: "@plana-solutions/t3",
-    });
-    expect(typeof inlineDockerfile.content).toBe("string");
-    const content = String(inlineDockerfile.content);
-    expect(content).toContain(`cloudflared/releases/download/${SANDBOX_CLOUDFLARED_VERSION}`);
-    expect(content).toContain("https://archil.com/install");
-    expect(content).toContain("@plana-solutions/t3");
-    expect(content).not.toContain("EXPOSE");
-    expect(content).not.toContain("COPY ");
-
-    const orgStack = makePlanaDaytonaOrgStack({
-      orgId: "org_acme_01",
-      orgSlug: "Acme Corp!",
-      stage: "prod",
-    });
-    expect(Effect.isEffect(orgStack)).toBe(true);
-    expect(orgStack.stackName).toBe("PlanaOrg-plana-prod-acme-corp");
-    expect(Layer.isLayer(orgStack.providers)).toBe(true);
-    expect(Layer.isLayer(orgStack.state)).toBe(true);
-
-    const imageStack = makePlanaSandboxImageStack({
-      stage: "prod",
-      t3CodePackage: "@plana-solutions/t3",
-    });
-    expect(Effect.isEffect(imageStack)).toBe(true);
-    expect(imageStack.stackName).toBe("PlanaImage-plana-t3-sandbox-prod");
-    expect(Layer.isLayer(imageStack.providers)).toBe(true);
-    expect(Layer.isLayer(imageStack.state)).toBe(true);
   });
 });
