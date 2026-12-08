@@ -87,7 +87,7 @@ function thinkingCapabilities(config: ThinkingConfig | null | undefined) {
     : undefined;
   if (descriptor?.type !== "select") return EMPTY_MODEL_CAPABILITIES;
   if (config?.currentValue === undefined) {
-    const { currentValue: _override, ...withoutDefault } = descriptor;
+    const { currentValue: _placeholder, ...withoutDefault } = descriptor;
     return createModelCapabilities({ optionDescriptors: [withoutDefault] });
   }
   return createModelCapabilities({ optionDescriptors: [descriptor] });
@@ -102,16 +102,15 @@ function selectOptionValues(config: ThinkingConfig): ReadonlyArray<string> {
 function mergeLiveThinkingConfig(
   existing: ThinkingConfig | null | undefined,
   next: RawThinkingConfig | null,
-  learnUnobserved: boolean,
-): ThinkingConfig | null | undefined {
-  if (next === null) return existing === undefined ? undefined : null;
+): ThinkingConfig | null {
+  if (next === null) return null;
   if (existing?.currentValue !== undefined) {
     return selectOptionValues(next).includes(existing.currentValue)
       ? { ...next, currentValue: existing.currentValue }
       : next;
   }
-  if (!learnUnobserved) return undefined;
-  const { currentValue: _override, ...withoutDefault } = next;
+  // A live session's value is the thread's choice, not the model's default.
+  const { currentValue: _selected, ...withoutDefault } = next;
   return withoutDefault;
 }
 
@@ -175,7 +174,8 @@ export function buildAntigravityModelsFromSession(
         ...(entry.value === defaultModel
           ? { isDefault: true, aliases: [ANTIGRAVITY_DEFAULT_MODEL] }
           : {}),
-        // Levels differ per model; an unobserved model reports none so the registry keeps its cached ones.
+        // Levels differ per model. The registry keeps cached levels for a model reported without
+        // any, and a cached default for one learned from a live session.
         capabilities: thinkingCapabilities(observed),
       },
     ];
@@ -330,16 +330,10 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       thinkingLevels.set(model.currentValue, next);
       return;
     }
-    // Before an authoritative session or catalog probe runs after restart, leave
-    // unobserved models unset so cached defaults in ProviderRegistry are retained.
-    const merged = mergeLiveThinkingConfig(
-      thinkingLevels.get(model.currentValue),
-      next,
-      defaultModelSlug !== undefined,
+    thinkingLevels.set(
+      model.currentValue,
+      mergeLiveThinkingConfig(thinkingLevels.get(model.currentValue), next),
     );
-    if (merged !== undefined) {
-      thinkingLevels.set(model.currentValue, merged);
-    }
   };
   const rememberRuntimeModes = Effect.fn("AntigravityProvider.rememberRuntimeModes")(function* (
     previous: ReadonlyArray<RuntimeMode> | undefined,
