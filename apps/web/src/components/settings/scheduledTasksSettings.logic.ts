@@ -1,7 +1,10 @@
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { isWebhookDedupeTemplate } from "@t3tools/contracts";
-import { filterSearchableThreads } from "@t3tools/client-runtime/state/thread-search";
+import {
+  filterSearchableThreads,
+  threadTitleMatchesQuery,
+} from "@t3tools/client-runtime/state/thread-search";
 import {
   EnvironmentId,
   MAX_WEBHOOK_DELIVERY_AGE_MINUTES,
@@ -411,13 +414,6 @@ export function changeDraftProject(draft: DraftState, projectId: string): DraftS
   return { ...unbindDraftFromThread(draft), projectId, baseRef: "", existingWorktreePath: "" };
 }
 
-/** Raw match too: composing a decomposed title ("Cafe\u0301") would hide it from "cafe". */
-export function matchesDestinationQuery(title: string, query: string): boolean {
-  const search = query.trim().toLocaleLowerCase();
-  const lower = title.toLocaleLowerCase();
-  return lower.includes(search) || lower.normalize("NFC").includes(search.normalize("NFC"));
-}
-
 /** Threads a task can move to. The current one is left out; the picker always shows it. */
 export function scheduledTaskDestinationThreads(
   threads: ReadonlyArray<EnvironmentThreadShell>,
@@ -434,7 +430,7 @@ export function scheduledTaskDestinationThreads(
         thread.environmentId === target.environmentId &&
         thread.projectId === target.projectId &&
         thread.id !== target.currentThreadId &&
-        matchesDestinationQuery(thread.title, target.query),
+        threadTitleMatchesQuery(thread.title, target.query),
     )
     .toSorted((left, right) => right.updatedAt.localeCompare(left.updatedAt));
 }
