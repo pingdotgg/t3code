@@ -18,6 +18,13 @@ Use the **"Applying settings for …"** selector at the top of Settings (web/des
 - **Archive**: Archive finished projects in **Settings → Projects** (mobile: **Settings → Projects → Organize**). Archived projects leave pickers while keeping their threads, settings, and files; unarchive anytime from Settings.
 - Pinning or archiving a project that exists on multiple machines requires all of those machines to be connected.
 
+## Project actions
+
+To copy an existing action list between environments, open **Settings → Projects → Actions →
+Sync actions** on web or desktop and choose the source checkout. This replaces the project's
+action lists on its other connected environments once; offline environments are skipped.
+Shortcuts aren't copied, and matching action names keep their destination shortcuts.
+
 ## Project icons and multi-repo projects
 
 - **Icons**: In **Settings → Projects**, set an icon, emoji, monogram, or image (applies across checkouts). Without one, T3 Code generates a two-character monogram (or single CJK character) from the project name.
