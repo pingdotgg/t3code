@@ -95,7 +95,9 @@ const graded = positionals.flatMap((file) =>
         pastedText(testCase),
         worldFilePaths(testCase),
       );
-      return { ...row, pass: checks.every((check) => check.pass) };
+      // A sample stopped early never finished its turn, so it cannot pass however it regrades.
+      const pass = row.stopReason !== "failed_early" && checks.every((check) => check.pass);
+      return { ...row, pass };
     }),
 );
 // A row whose case is not in --cases cannot be regraded, so it stays out of every number.
