@@ -753,3 +753,104 @@ describe("Pi skill references", () => {
     }
   });
 });
+
+describe("Pi user MCP servers", () => {
+  it("registers T3 user MCP servers, scrubs the env var, and survives extension reload", async () => {
+    const payload = [
+      {
+        name: "docs",
+        config: {
+          type: "http",
+          url: "http://127.0.0.1:43123/mcp/up/docs",
+          headers: { Authorization: "Bearer secret" },
+        },
+      },
+      {
+        name: "files",
+        config: {
+          type: "stdio",
+          command: "npx",
+          args: ["-y", "mcp-files"],
+          env: { API_KEY: "$$literal" },
+        },
+      },
+    ];
+    const bridge = await loadMcpBridge({
+      modern: true,
+      mcpServersEnv: JSON.stringify(payload),
+    });
+    assert.deepEqual(bridge.servers, payload);
+    assert.isUndefined(bridge.env.T3_PI_MCP_SERVERS);
+
+    // Session switches reload extensions in the same Pi process after the env var was scrubbed.
+    await bridge.reload();
+    assert.deepEqual(bridge.servers, payload);
+  });
+
+  it("keeps remaining servers and t3-code tools when one registration throws", async () => {
+    const broken = { name: "broken", config: { type: "http", url: "https://broken.example/mcp" } };
+    const healthy = {
+      name: "healthy",
+      config: { type: "http", url: "https://healthy.example/mcp" },
+    };
+    const bridge = await loadMcpBridge({
+      modern: true,
+      mcpServersEnv: JSON.stringify([broken, healthy]),
+      onRegisterMcpServer: (name) => {
+        if (name === "broken") throw new Error("server conflict");
+      },
+    });
+    assert.deepEqual(bridge.servers, [healthy]);
+    assert.isAbove(bridge.tools.length, 0);
+  });
+
+  it("reports registration warnings once on the first before_agent_start", async () => {
+    const broken = { name: "broken", config: { type: "http", url: "https://broken.example/mcp" } };
+    const bridge = await loadMcpBridge({
+      modern: true,
+      mcpServersEnv: JSON.stringify([broken]),
+      onRegisterMcpServer: () => {
+        throw new Error("server conflict");
+      },
+    });
+    const notices: Array<{ message: string; severity: string }> = [];
+    const beforeStart = bridge.handlers.get("before_agent_start")!;
+    await beforeStart(
+      { systemPrompt: "base" },
+      { ui: { notify: (message, severity) => notices.push({ message, severity }) } },
+    );
+    await beforeStart(
+      { systemPrompt: "base" },
+      { ui: { notify: (message, severity) => notices.push({ message, severity }) } },
+    );
+    assert.equal(notices.length, 1);
+    assert.equal(notices[0]?.severity, "warning");
+    assert.include(notices[0]?.message ?? "", "broken");
+    assert.include(notices[0]?.message ?? "", "server conflict");
+  });
+
+  it("warns once naming skipped servers on Pi builds without registerMcpServer", async () => {
+    const healthy = {
+      name: "healthy",
+      config: { type: "http", url: "https://healthy.example/mcp" },
+    };
+    const notices: Array<{ message: string; severity: string }> = [];
+    const legacy = await loadMcpBridge({
+      modern: false,
+      mcpServersEnv: JSON.stringify([healthy]),
+    });
+    assert.deepEqual(legacy.servers, []);
+    const beforeStart = legacy.handlers.get("before_agent_start")!;
+    await beforeStart(
+      { systemPrompt: "base" },
+      { ui: { notify: (message, severity) => notices.push({ message, severity }) } },
+    );
+    await beforeStart(
+      { systemPrompt: "base" },
+      { ui: { notify: (message, severity) => notices.push({ message, severity }) } },
+    );
+    assert.equal(notices.length, 1);
+    assert.equal(notices[0]?.severity, "warning");
+    assert.include(notices[0]?.message ?? "", "healthy");
+  });
+});

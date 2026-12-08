@@ -1,9 +1,10 @@
 import { assert, describe, expect, it } from "@effect/vitest";
-import { EnvironmentId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, McpServerName, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
 
 import {
   T3_MCP_BEARER_ENV,
   T3_MCP_URL_ENV,
+  T3_PI_MCP_SERVERS_ENV,
   T3_PI_RUNTIME_MODE_ENV,
   T3_PI_MCP_EXTENSION_PATH_ENV,
 } from "./mcpExtensionSource.ts";
@@ -142,6 +143,201 @@ describe("pi T3 MCP injection", () => {
     assert.deepInclude(resolvePiLaunchArgs("--session old.jsonl"), { ok: false });
     assert.deepInclude(resolvePiLaunchArgs("prompt pi immediately"), { ok: false });
     assert.deepInclude(resolvePiLaunchArgs("--plan @instructions.md"), { ok: false });
+  });
+
+  it("serializes resolved user MCP servers with Pi config values escaped", () => {
+    const withServers = buildPiRpcLaunch({
+      launchArgs: [],
+      environment: {
+        [T3_PI_MCP_SERVERS_ENV]: "stale-servers",
+      },
+      mcpSession: {
+        ...mcpSession,
+        tools: {
+          servers: [
+            {
+              name: McpServerName.make("files"),
+              transport: {
+                type: "stdio",
+                command: "npx",
+                args: ["-y", "mcp-files"],
+                env: [
+                  { name: "LITERAL_DOLLAR", value: "$HOME/${TOKEN}", sensitive: true },
+                  { name: "BANG_SECRET", value: "!rm -rf /", sensitive: true },
+                  { name: "BANG_DOLLAR", value: "!$SECRET", sensitive: true },
+                  { name: "REDACTED_EMPTY", value: "", sensitive: true, valueRedacted: true },
+                ],
+              },
+            },
+            {
+              name: McpServerName.make("gateway-docs"),
+              transport: {
+                type: "http",
+                url: "http://127.0.0.1:43123/mcp/up/gateway-docs",
+                headers: [
+                  { name: "Authorization", value: "Bearer secret-pi-token", sensitive: true },
+                ],
+              },
+            },
+            {
+              name: McpServerName.make("oauth-api"),
+              transport: {
+                type: "http",
+                url: "https://api.example.com/mcp",
+                headers: [{ name: "X-Key", value: "!$key", sensitive: true }],
+                oauth: {
+                  clientId: "client-123",
+                  issuer: "https://auth.example.com",
+                  tokenEndpoint: "https://auth.example.com/token",
+                  clientSecret: { value: "!sec$ret", sensitive: true },
+                },
+              },
+            },
+            {
+              name: McpServerName.make("oauth-public"),
+              transport: {
+                type: "http",
+                url: "https://public.example.com/mcp",
+                headers: [],
+                oauth: {
+                  clientId: "public-client",
+                  clientSecret: { value: "", sensitive: true, valueRedacted: true },
+                },
+              },
+            },
+          ],
+          disabledSkills: [],
+          fingerprint: "fp-1",
+        },
+      },
+      extensionPath: "/tmp/cache/pi-t3-mcp-extension.ts",
+    });
+
+    assert.deepEqual(JSON.parse(withServers.env[T3_PI_MCP_SERVERS_ENV] ?? "null"), [
+      {
+        name: "files",
+        config: {
+          type: "stdio",
+          command: "npx",
+          args: ["-y", "mcp-files"],
+          env: {
+            LITERAL_DOLLAR: "$$HOME/$${TOKEN}",
+            BANG_SECRET: "$!rm -rf /",
+            BANG_DOLLAR: "$!$$SECRET",
+          },
+        },
+      },
+      {
+        name: "gateway-docs",
+        config: {
+          type: "http",
+          url: "http://127.0.0.1:43123/mcp/up/gateway-docs",
+          headers: {
+            Authorization: "Bearer secret-pi-token",
+          },
+        },
+      },
+      {
+        name: "oauth-api",
+        config: {
+          type: "http",
+          url: "https://api.example.com/mcp",
+          headers: {
+            "X-Key": "$!$$key",
+          },
+          oauth: {
+            clientId: "client-123",
+            clientSecret: "$!sec$$ret",
+          },
+        },
+      },
+      {
+        name: "oauth-public",
+        config: {
+          type: "http",
+          url: "https://public.example.com/mcp",
+          oauth: {
+            clientId: "public-client",
+          },
+        },
+      },
+    ]);
+  });
+
+  it.each([
+    {
+      name: "--no-mcp is passed",
+      input: {
+        launchArgs: ["--no-mcp"],
+        mcpSession: {
+          ...mcpSession,
+          tools: {
+            servers: [
+              {
+                name: McpServerName.make("files"),
+                transport: { type: "stdio" as const, command: "npx", args: [], env: [] },
+              },
+            ],
+            disabledSkills: [],
+            fingerprint: "fp-no-mcp",
+          },
+        },
+      },
+    },
+    {
+      name: "no MCP session is attached",
+      input: {
+        launchArgs: [],
+        mcpSession: undefined,
+      },
+    },
+    {
+      name: "tools are disabled",
+      input: {
+        launchArgs: [],
+        disableTools: true,
+        mcpSession: {
+          ...mcpSession,
+          tools: {
+            servers: [
+              {
+                name: McpServerName.make("files"),
+                transport: { type: "stdio" as const, command: "npx", args: [], env: [] },
+              },
+            ],
+            disabledSkills: [],
+            fingerprint: "fp-no-tools",
+          },
+        },
+      },
+    },
+    {
+      name: "extensions are disabled",
+      input: {
+        launchArgs: [],
+        disableExtensions: true,
+        mcpSession: {
+          ...mcpSession,
+          tools: {
+            servers: [
+              {
+                name: McpServerName.make("files"),
+                transport: { type: "stdio" as const, command: "npx", args: [], env: [] },
+              },
+            ],
+            disabledSkills: [],
+            fingerprint: "fp-no-ext",
+          },
+        },
+      },
+    },
+  ])("scrubs and omits T3_PI_MCP_SERVERS when $name", ({ input }) => {
+    const launch = buildPiRpcLaunch({
+      environment: { [T3_PI_MCP_SERVERS_ENV]: "stale-servers" },
+      extensionPath: "/tmp/cache/pi-t3-mcp-extension.ts",
+      ...input,
+    });
+    assert.isUndefined(launch.env[T3_PI_MCP_SERVERS_ENV]);
   });
 });
 
