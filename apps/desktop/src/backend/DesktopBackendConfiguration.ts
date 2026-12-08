@@ -2,6 +2,7 @@ import * as NodeOS from "node:os";
 
 import { parsePersistedServerObservabilitySettings } from "@t3tools/shared/serverSettings";
 import { currentDesktopBootstrapToken } from "@t3tools/shared/desktopBootstrapToken";
+import { threadPoolPreload } from "@t3tools/shared/threadPool";
 import {
   DESKTOP_READINESS_CHALLENGE_PARAM,
   DESKTOP_READINESS_PROOF_PATH,
@@ -756,7 +757,7 @@ const resolveWslStartConfig = Effect.fn("desktop.backendConfiguration.resolveWsl
   const command =
     runtime.kind === "executable"
       ? [runtime.entryPath]
-      : [runtime.nodePath, runtime.linuxEntryPath];
+      : [runtime.nodePath, "--import", threadPoolPreload, runtime.linuxEntryPath];
 
   return {
     ...baseConfig,
