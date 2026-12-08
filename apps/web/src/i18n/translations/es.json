@@ -10684,6 +10684,7 @@
   "7f7d9cafe0ef59ce": "Convertir en hilo normal",
   "25acf871e04fd9e1": ["Se moverá a ", ["machine"], " cuando termine este turno"],
   "baf64071cc2e04c5": "Si envías un mensaje, se queda aquí.",
+  "64e89360436e3b17": "Los mensajes que pongas en cola se van con él y se ejecutan allí.",
   "a7035bda0397843c": "No se pudo cancelar el traslado",
   "7741c39a6118bd1b": "Dejarlo aquí",
   "9fc74d4e879282e0": ["Moviendo a ", ["machine"], "…"],

@@ -326,36 +326,20 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
     );
   });
 
-  // A live run moves through its thread's queue: `/compact` on the account it leaves, then the
-  // continuation on the new one, both queued ahead of any message already waiting, and only then
-  // the interrupt. The thread runs them the moment the interrupt ends the run, with nothing left
-  // for placement to wait for. Returns true once queued, or why the move was not made.
-  const startMove = Effect.fnUntraced(function* (
+  /** Queues `messages` behind the active run, ahead of every message already waiting that may be passed. */
+  const queueAhead = Effect.fnUntraced(function* (
     thread: OrchestrationV2ThreadShell,
-    move: Move,
-    compactOnFrom: boolean,
+    messages: ReadonlyArray<{
+      readonly messageId: MessageId;
+      readonly modelSelection: ModelSelection;
+      readonly text: string;
+    }>,
   ) {
-    if (inPlace(move) && !compactOnFrom) return "its account has no usage left to compact with";
     const queued = yield* projections.getThreadRecords(thread.id, ["runs", "messages"]).pipe(
       Effect.map(queuedRunsInDeliveryOrder),
       Effect.orElseSucceed(() => []),
     );
-    const key = `${thread.id}:${move.runId}`;
-    const compactMessageId = compactOnFrom
-      ? MessageId.make(`${PLACEMENT_COMPACTION_MESSAGE_ID_PREFIX}${key}`)
-      : null;
-    const continueMessageId = MessageId.make(`placement-move:${key}`);
-    const ahead = [
-      ...(compactMessageId === null
-        ? []
-        : [{ messageId: compactMessageId, modelSelection: move.from, text: "/compact" }]),
-      {
-        messageId: continueMessageId,
-        modelSelection: move.to,
-        text: continuationText(move.from, move.to, move.reason),
-      },
-    ];
-    for (const message of ahead) {
+    for (const message of messages) {
       yield* threads.dispatch({
         type: "message.dispatch",
         commandId: CommandId.make(message.messageId),
@@ -367,33 +351,59 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
         creationSource: "server",
       });
     }
-    queuedMoves.set(thread.id, { ...move, compactMessageId, continueMessageId });
-    if (queued.length > 0) {
-      const runs = (yield* projections.getThreadRecords(thread.id, ["runs"])).runs;
-      for (const message of ahead) {
-        const run = runs.find(
-          (candidate) =>
-            candidate.userMessageId === message.messageId && candidate.status === "queued",
-        );
-        if (run === undefined) continue;
-        // Ahead of the first queued message that may be passed (completions may not be).
-        for (const before of queued) {
-          const placed = yield* threads
-            .dispatch({
-              type: "queued-run.reorder",
-              commandId: CommandId.make(`placement-reorder:${message.messageId}:${before.id}`),
-              threadId: thread.id,
-              runId: run.id,
-              beforeRunId: before.id,
-            })
-            .pipe(
-              Effect.as(true),
-              Effect.catchCause(() => Effect.succeed(false)),
-            );
-          if (placed) break;
-        }
+    if (queued.length === 0) return;
+    const runs = (yield* projections.getThreadRecords(thread.id, ["runs"])).runs;
+    for (const message of messages) {
+      const run = runs.find(
+        (candidate) =>
+          candidate.userMessageId === message.messageId && candidate.status === "queued",
+      );
+      if (run === undefined) continue;
+      // Ahead of the first queued message that may be passed (completions may not be).
+      for (const before of queued) {
+        const placed = yield* threads
+          .dispatch({
+            type: "queued-run.reorder",
+            commandId: CommandId.make(`placement-reorder:${message.messageId}:${before.id}`),
+            threadId: thread.id,
+            runId: run.id,
+            beforeRunId: before.id,
+          })
+          .pipe(
+            Effect.as(true),
+            Effect.catchCause(() => Effect.succeed(false)),
+          );
+        if (placed) break;
       }
     }
+  });
+
+  // A live run moves through its thread's queue: `/compact` on the account it leaves, then the
+  // continuation on the new one, both queued ahead of any message already waiting, and only then
+  // the interrupt. The thread runs them the moment the interrupt ends the run, with nothing left
+  // for placement to wait for. Returns true once queued, or why the move was not made.
+  const startMove = Effect.fnUntraced(function* (
+    thread: OrchestrationV2ThreadShell,
+    move: Move,
+    compactOnFrom: boolean,
+  ) {
+    if (inPlace(move) && !compactOnFrom) return "its account has no usage left to compact with";
+    const key = `${thread.id}:${move.runId}`;
+    const compactMessageId = compactOnFrom
+      ? MessageId.make(`${PLACEMENT_COMPACTION_MESSAGE_ID_PREFIX}${key}`)
+      : null;
+    const continueMessageId = MessageId.make(`placement-move:${key}`);
+    yield* queueAhead(thread, [
+      ...(compactMessageId === null
+        ? []
+        : [{ messageId: compactMessageId, modelSelection: move.from, text: "/compact" }]),
+      {
+        messageId: continueMessageId,
+        modelSelection: move.to,
+        text: continuationText(move.from, move.to, move.reason),
+      },
+    ]);
+    queuedMoves.set(thread.id, { ...move, compactMessageId, continueMessageId });
     // A run that ended on its own meanwhile cannot be interrupted; its queue starts anyway.
     yield* threads
       .dispatch({
@@ -620,6 +630,8 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
   });
 
   const waitingForCapacity = new Map<ThreadId, RunId>();
+  /** Runs whose account takes no next turn and that already have a `/compact` queued behind them. */
+  const handedOver = new Set<RunId>();
   const compactedWindow = new Map<ThreadId, { model: string; reset: string }>();
 
   const sweepOnce = Effect.fn("PlacementWorker.sweep")(function* () {
@@ -859,7 +871,46 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
         (canCompact && compactReason !== undefined && !Equal.equals(previous, window)
           ? { to: thread.modelSelection, reason: compactReason }
           : null);
-      if (target === null) continue;
+      if (target === null) {
+        // The account finishes this turn but takes no new one, so the next turn moves. Compact
+        // right after this answer, while the prompt cache is warm, so the next account starts small.
+        const next = decision.next;
+        const runId = thread.activeRunId;
+        if (
+          own === undefined ||
+          placementAcceptsNewWork(own) ||
+          own.compactBeforeLimit !== undefined ||
+          next == null ||
+          sameEntry(next, thread.modelSelection) ||
+          !canCompact ||
+          handedOver.has(runId)
+        ) {
+          continue;
+        }
+        handedOver.add(runId);
+        yield* queueAhead(thread, [
+          {
+            // No interrupt, so a plain `/compact` (see PLACEMENT_COMPACTION_MESSAGE_ID_PREFIX).
+            messageId: MessageId.make(`placement-handover-compact:${thread.id}:${runId}`),
+            modelSelection: thread.modelSelection,
+            text: "/compact",
+          },
+        ]).pipe(
+          Effect.andThen(
+            recordMoveNotice(thread, {
+              runId,
+              from: thread.modelSelection,
+              to: next,
+              reason: `Compacting after this turn, so the next one starts small on ${label(next)}. ${own.reason}`,
+              at: DateTime.formatIso(DateTime.makeUnsafe(nowMs)),
+            }),
+          ),
+          Effect.catchCause((cause) =>
+            Effect.logWarning("placement.handover-compact-failed", { threadId: thread.id, cause }),
+          ),
+        );
+        continue;
+      }
       const move: Move = {
         runId: thread.activeRunId,
         from: thread.modelSelection,
