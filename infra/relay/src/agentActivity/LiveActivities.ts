@@ -13,7 +13,7 @@ import * as Effect from "effect/Effect";
 import * as Function from "effect/Function";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
-import { and, eq, gte, isNotNull, lt, sql } from "drizzle-orm";
+import { and, eq, gte, isNotNull, lt, or, sql } from "drizzle-orm";
 
 import * as RelayDb from "../db.ts";
 import * as EnvironmentLinks from "../environments/EnvironmentLinks.ts";
@@ -22,6 +22,7 @@ import {
   relayLiveActivities,
   relayMobileDevices,
 } from "../persistence/schema.ts";
+import { MAX_AGENT_ACTIVITY_ROW_TTL_MS } from "./agentActivityPayloads.ts";
 
 export class LiveActivityRegistrationPersistenceError extends Schema.TaggedError<LiveActivityRegistrationPersistenceError>()(
   "LiveActivityRegistrationPersistenceError",
@@ -106,7 +107,7 @@ export class LiveActivityAggregatePrunePersistenceError extends Schema.TaggedErr
   },
 ) {
   override get message(): string {
-    return "Failed to clear the last aggregate of ended Live Activities.";
+    return "Failed to clear expired Live Activity aggregates.";
   }
 }
 
@@ -182,8 +183,10 @@ export class LiveActivities extends Context.Service<
       readonly kind: Exclude<RelayDeliveryKind, "live_activity_start">;
       readonly invalidatedAt: string;
     }) => Effect.Effect<void, LiveActivityDeliveryMarkPersistenceError>;
-    /** Drops the thread and project titles kept on activities that ended and stayed ended. */
-    readonly clearEndedAggregates: Effect.Effect<void, LiveActivityAggregatePrunePersistenceError>;
+    readonly clearExpiredAggregates: Effect.Effect<
+      void,
+      LiveActivityAggregatePrunePersistenceError
+    >;
   }
 >()("t3code-relay/agentActivity/LiveActivities") {}
 
@@ -557,27 +560,37 @@ const make = Effect.gen(function* () {
       },
     ),
 
-    clearEndedAggregates: Effect.gen(function* () {
-      const before = DateTime.formatIso(
-        DateTime.subtract(yield* DateTime.now, {
-          minutes: ENDED_LIVE_ACTIVITY_AGGREGATE_RETENTION_MINUTES,
-        }),
+    clearExpiredAggregates: Effect.gen(function* () {
+      const now = yield* DateTime.now;
+      const endedBefore = DateTime.formatIso(
+        DateTime.subtract(now, { minutes: ENDED_LIVE_ACTIVITY_AGGREGATE_RETENTION_MINUTES }),
       );
-      yield* Effect.annotateCurrentSpan({ "relay.live_activities_prune.before": before });
+      const expiredBefore = DateTime.formatIso(
+        DateTime.subtract(now, { milliseconds: MAX_AGENT_ACTIVITY_ROW_TTL_MS }),
+      );
+      yield* Effect.annotateCurrentSpan({
+        "relay.live_activities_prune.ended_before": endedBefore,
+        "relay.live_activities_prune.expired_before": expiredBefore,
+      });
       yield* db
         .update(relayLiveActivities)
         .set({ lastAggregateJson: null })
         .where(
           and(
             isNotNull(relayLiveActivities.lastAggregateJson),
-            lt(relayLiveActivities.updatedAt, before),
-            // Android updates keep the old endedAt, so a delivery after it means the card is live again.
-            gte(relayLiveActivities.endedAt, relayLiveActivities.lastLiveActivityDeliveryAt),
+            or(
+              lt(relayLiveActivities.updatedAt, expiredBefore),
+              and(
+                lt(relayLiveActivities.updatedAt, endedBefore),
+                // Android updates keep the old endedAt, so a later delivery means the card is live again.
+                gte(relayLiveActivities.endedAt, relayLiveActivities.lastLiveActivityDeliveryAt),
+              ),
+            ),
           ),
         );
     }).pipe(
       Effect.mapError((cause) => new LiveActivityAggregatePrunePersistenceError({ cause })),
-      Effect.withSpan("relay.live_activities.clear_ended_aggregates"),
+      Effect.withSpan("relay.live_activities.clear_expired_aggregates"),
     ),
   });
 });

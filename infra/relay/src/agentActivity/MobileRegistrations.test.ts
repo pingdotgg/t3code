@@ -72,7 +72,7 @@ function makeLiveActivities(
     markDelivery: () => Effect.void,
 
     invalidateDeliveryToken: () => Effect.void,
-    clearEndedAggregates: Effect.void,
+    clearExpiredAggregates: Effect.void,
     ...overrides,
   };
 }

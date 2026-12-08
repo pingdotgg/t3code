@@ -566,7 +566,7 @@ export const layer = Api.make(
             yield* (yield* AgentActivityRows.AgentActivityRows).prune;
             yield* (yield* DeliveryAttempts.DeliveryAttempts).pruneExpired;
             yield* (yield* HostRequests.HostRequests).pruneExpired;
-            yield* (yield* LiveActivities.LiveActivities).clearEndedAggregates;
+            yield* (yield* LiveActivities.LiveActivities).clearExpiredAggregates;
             yield* (yield* Devices.Devices).pruneTokenless;
             yield* (yield* EnvironmentLinks.EnvironmentLinks).pruneRevoked;
             yield* (yield* EnvironmentCredentials.EnvironmentCredentials).pruneRevoked;

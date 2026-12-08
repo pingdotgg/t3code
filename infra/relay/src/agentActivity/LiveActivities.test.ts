@@ -34,20 +34,20 @@ const aggregate: RelayAgentActivityAggregateState = {
 };
 
 describe("LiveActivities", () => {
-  it.effect("clears the aggregate of activities that ended over an hour ago and stayed ended", () =>
+  it.effect("clears ended and abandoned aggregates while keeping recent updates", () =>
     Effect.gen(function* () {
       const now = Date.parse("2026-06-01T00:00:00.000Z");
       yield* TestClock.setTime(now);
       const minutesAgo = (minutes: number) =>
         DateTime.formatIso(DateTime.makeUnsafe(now - minutes * 60_000));
       const { db, layer } = yield* makePgliteRelayDb;
-      const activity = (deviceId: string, endedAt: string, lastDeliveryAt: string) => ({
+      const activity = (deviceId: string, endedAt: string | null, lastDeliveryAt: string) => ({
         userId: "user-1",
         deviceId,
         endedAt,
         lastAggregateJson: aggregate,
         lastLiveActivityDeliveryAt: lastDeliveryAt,
-        createdAt: minutesAgo(600),
+        createdAt: minutesAgo(3 * 24 * 60),
         updatedAt: lastDeliveryAt,
       });
       yield* Effect.promise(() =>
@@ -56,20 +56,23 @@ describe("LiveActivities", () => {
           activity("recently-ended", minutesAgo(59), minutesAgo(59)),
           // Android keeps an old endedAt while later updates show the card again.
           activity("updated-after-end", minutesAgo(180), minutesAgo(120)),
+          activity("abandoned", null, minutesAgo(24 * 60 + 1)),
+          activity("abandoned-after-restart", minutesAgo(2 * 24 * 60), minutesAgo(24 * 60 + 1)),
+          activity("waiting", null, minutesAgo(24 * 60 - 1)),
         ]),
       );
       const liveActivities = yield* Effect.service(LiveActivities.LiveActivities).pipe(
         Effect.provide(LiveActivities.layer.pipe(Layer.provide(layer))),
       );
 
-      yield* liveActivities.clearEndedAggregates;
+      yield* liveActivities.clearExpiredAggregates;
       const rows = yield* Effect.promise(() => db.select().from(relayLiveActivities));
       expect(
         rows
           .filter((row) => row.lastAggregateJson !== null)
           .map((row) => row.deviceId)
           .toSorted(),
-      ).toEqual(["recently-ended", "updated-after-end"]);
+      ).toEqual(["recently-ended", "updated-after-end", "waiting"]);
     }),
   );
 

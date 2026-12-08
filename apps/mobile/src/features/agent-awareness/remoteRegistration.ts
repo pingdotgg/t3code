@@ -16,7 +16,6 @@ import {
   type RelayDeviceRegistrationRequest,
   type RelayAgentActivitySnapshotResponse,
   type RelayLiveActivityRegistrationRequest,
-  RelayMobileDeviceNotRegisteredError,
 } from "@t3tools/contracts/relay";
 import { findErrorTraceId } from "@t3tools/client-runtime/errors";
 import { ManagedRelay } from "@t3tools/client-runtime/relay";
@@ -1012,7 +1011,7 @@ const registerLiveActivityPushTokenValue = Effect.fn(
   const registered = yield* register.pipe(
     // The relay pruned this device, so the saved record no longer proves it is registered.
     // A sign-out or account switch meanwhile must not re-send this token under the new account.
-    Effect.catchIf(isDeviceNotRegisteredError, (error) =>
+    Effect.catchIf(ManagedRelay.isDeviceNotRegisteredError, (error) =>
       generation !== deviceRegistrationGeneration
         ? Effect.fail(error)
         : registerDevice({ force: true }, generation).pipe(
@@ -1029,12 +1028,6 @@ const registerLiveActivityPushTokenValue = Effect.fn(
   }
   return registered;
 });
-
-const isRelayDeviceNotRegistered = Schema.is(RelayMobileDeviceNotRegisteredError);
-
-function isDeviceNotRegisteredError(error: AgentAwarenessRegistrationError): boolean {
-  return error._tag === "ManagedRelayRequestFailedError" && isRelayDeviceNotRegistered(error.cause);
-}
 
 function scheduleActiveLiveActivityRegistrationRetry(): void {
   if (activeLiveActivityRegistrationRetry || !relayTokenProvider) {

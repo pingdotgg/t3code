@@ -28,7 +28,7 @@ import {
   RelayAgentActivitySnapshotEndpoint,
   RelayRegisterLiveActivityEndpoint,
   RelayProtectedError,
-  type RelayMobileDeviceNotRegisteredError,
+  RelayMobileDeviceNotRegisteredError,
   type RelayProtectedError as RelayProtectedErrorType,
   RelayUnregisterDeviceEndpoint,
   type RelayHostRequest,
@@ -476,6 +476,12 @@ export class ManagedRelayClient extends Context.Service<
 >()("@t3tools/client-runtime/relay/managedRelay/ManagedRelayClient") {}
 
 const isRelayProtectedError = Schema.is(RelayProtectedError);
+const isRequestFailure = Schema.is(ManagedRelayRequestFailedError);
+const isMissingDevice = Schema.is(RelayMobileDeviceNotRegisteredError);
+
+export function isDeviceNotRegisteredError(error: unknown): boolean {
+  return isRequestFailure(error) && isMissingDevice(error.cause);
+}
 
 const TRACEPARENT_TRACE_ID = /^[\da-f]{2}-([\da-f]{32})-[\da-f]{16}-[\da-f]{2}$/i;
 

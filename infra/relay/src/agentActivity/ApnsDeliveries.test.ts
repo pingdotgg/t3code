@@ -232,7 +232,7 @@ function layerFor(input: {
             Effect.sync(() => {
               input.invalidatedTokens?.push(invalidated);
             }),
-          clearEndedAggregates: Effect.void,
+          clearExpiredAggregates: Effect.void,
         }),
         RelayConfiguration.layer(input.config ?? config),
         input.execute
