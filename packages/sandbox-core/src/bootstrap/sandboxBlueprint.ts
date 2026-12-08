@@ -13,7 +13,6 @@ export const SANDBOX_LOOPBACK_HOST = "127.0.0.1";
 export const SANDBOX_DEFAULT_PORT = 3773;
 export const SANDBOX_LOCAL_STATE_ROOT = "/var/lib/t3";
 export const SANDBOX_CLOUDFLARED_PATH = "/usr/local/bin/cloudflared";
-export const PLANA_SHARED_MOUNT_PATH = "/mnt/plana";
 
 export interface SandboxContainerEnvInput {
   readonly environmentId: EnvironmentId;
@@ -21,7 +20,6 @@ export interface SandboxContainerEnvInput {
   readonly relayUrl: string;
   readonly port?: number;
   readonly localStateRoot?: string;
-  readonly sharedMountPath?: string;
   readonly cloudflaredPath?: string;
   readonly extraEnv?: Readonly<Record<string, string>>;
 }
@@ -39,7 +37,7 @@ export interface PlanaDaytonaSandboxRequestInput extends SandboxContainerEnvInpu
 
 /**
  * Derives the per-sandbox state directory on local persistent sandbox disk
- * (`<baseDir>/userdata/statev2.sqlite`), never on the shared mount `/mnt/plana`.
+ * (`<baseDir>/userdata/statev2.sqlite`).
  * Litestream -> R2 replication is tracked separately in Plana-Solutions/t3-plana#2.
  */
 export function sandboxStateBaseDir(
@@ -59,7 +57,6 @@ export function buildSandboxContainerEnv(
   input: SandboxContainerEnvInput,
 ): Readonly<Record<string, string>> {
   const localStateRoot = input.localStateRoot ?? SANDBOX_LOCAL_STATE_ROOT;
-  const sharedMountPath = input.sharedMountPath ?? PLANA_SHARED_MOUNT_PATH;
   const port = input.port ?? SANDBOX_DEFAULT_PORT;
   return {
     ...input.extraEnv,
@@ -69,7 +66,6 @@ export function buildSandboxContainerEnv(
     T3CODE_NO_BROWSER: "true",
     T3CODE_RELAY_URL: input.relayUrl,
     T3CODE_CLOUDFLARED_PATH: input.cloudflaredPath ?? SANDBOX_CLOUDFLARED_PATH,
-    PLANA_MOUNT_PATH: sharedMountPath,
     PLANA_ENVIRONMENT_ID: input.environmentId,
     PLANA_ORG_ID: input.orgId,
   };

@@ -3,7 +3,6 @@ import { EnvironmentId } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 
 import {
-  PLANA_SHARED_MOUNT_PATH,
   SANDBOX_CLOUDFLARED_PATH,
   SANDBOX_DEFAULT_PORT,
   SANDBOX_LOCAL_STATE_ROOT,
@@ -22,7 +21,6 @@ describe("sandbox blueprint", () => {
     const environmentId = EnvironmentId.make("env-user-sandbox-1");
     const expectedHome = sandboxStateBaseDir(environmentId, SANDBOX_LOCAL_STATE_ROOT);
     expect(expectedHome).toBe("/var/lib/t3/env-user-sandbox-1");
-    expect(expectedHome.startsWith(PLANA_SHARED_MOUNT_PATH)).toBe(false);
 
     const env = buildSandboxContainerEnv({
       environmentId,
@@ -36,7 +34,6 @@ describe("sandbox blueprint", () => {
       T3CODE_NO_BROWSER: "true",
       T3CODE_RELAY_URL: "https://relay.planasolutions.ai",
       T3CODE_CLOUDFLARED_PATH: SANDBOX_CLOUDFLARED_PATH,
-      PLANA_MOUNT_PATH: "/mnt/plana",
       PLANA_ENVIRONMENT_ID: "env-user-sandbox-1",
       PLANA_ORG_ID: "org_123",
     });

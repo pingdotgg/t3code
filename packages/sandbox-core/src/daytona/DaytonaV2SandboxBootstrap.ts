@@ -9,7 +9,6 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import {
-  PLANA_SHARED_MOUNT_PATH,
   buildPlanaDaytonaCreateRequest,
   buildSandboxContainerEnv,
   buildT3ConnectRequestArgv,
@@ -159,7 +158,6 @@ const makeBootstrap = Effect.gen(function* () {
     readonly runtimeContext: Alchemy.BaseRuntimeContext;
     readonly environmentId: EnvironmentId;
     readonly localStateRoot?: string;
-    readonly sharedMountPath?: string;
   }) {
     const { providerInstanceId, externalId } = input.target;
     const run = <A, E>(
@@ -180,12 +178,8 @@ const makeBootstrap = Effect.gen(function* () {
       );
 
     const stateDir = `${sandboxStateBaseDir(input.environmentId, input.localStateRoot)}/userdata`;
-    const mountPath = input.sharedMountPath ?? PLANA_SHARED_MOUNT_PATH;
 
-    yield* run(
-      "create_dirs",
-      Effect.all([input.sandbox.files.makeDir(stateDir), input.sandbox.files.makeDir(mountPath)]),
-    );
+    yield* run("create_dirs", input.sandbox.files.makeDir(stateDir));
 
     // `t3` adopts this id instead of generating one, so it links under the provisioned id.
     const environmentIdPath = `${stateDir}/environment-id`;
@@ -209,20 +203,18 @@ const makeBootstrap = Effect.gen(function* () {
         detail: `${environmentIdPath} holds environment id '${persistedEnvironmentId}', expected '${input.environmentId}'`,
       });
     }
-    return mountPath;
   });
 
   return DaytonaV2SandboxBootstrap.of({
     bootstrapAndServe: Effect.fn("DaytonaV2SandboxBootstrap.bootstrapAndServe")(function* (input) {
       const { providerInstanceId, externalId } = input.target;
       const { sandbox, runtimeContext } = yield* resolveSandboxHandle(input.target);
-      const mountPath = yield* prepareDirs({
+      yield* prepareDirs({
         target: input.target,
         sandbox,
         runtimeContext,
         environmentId: input.environmentId,
         ...(input.localStateRoot === undefined ? {} : { localStateRoot: input.localStateRoot }),
-        ...(input.sharedMountPath === undefined ? {} : { sharedMountPath: input.sharedMountPath }),
       });
       const run = <A, E>(
         step: DaytonaV2BootstrapStep,
@@ -234,7 +226,7 @@ const makeBootstrap = Effect.gen(function* () {
             (cause) => new DaytonaV2BootstrapError({ step, providerInstanceId, externalId, cause }),
           ),
         );
-      const env = buildSandboxContainerEnv({ ...input, sharedMountPath: mountPath });
+      const env = buildSandboxContainerEnv(input);
       const processInput = {
         environmentId: input.environmentId,
         ...(input.port === undefined ? {} : { port: input.port }),
