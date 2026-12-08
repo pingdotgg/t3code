@@ -351,12 +351,13 @@ export async function leaseStagehandTab(
     close: () =>
       (closing ??= (async () => {
         server.close();
-        await Promise.allSettled([...cleanups].map((cleanup) => cleanup()));
+        const cleanupConnections = [...cleanups].map((cleanup) => cleanup());
         sockets.close();
         root.dispose();
-        await pipe
-          .send("Target.detachFromTarget", { sessionId: browserSessionId })
-          .catch(() => undefined);
+        await Promise.allSettled([
+          ...cleanupConnections,
+          pipe.send("Target.detachFromTarget", { sessionId: browserSessionId }),
+        ]);
       })()),
   };
 }

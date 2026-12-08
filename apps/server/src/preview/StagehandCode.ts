@@ -83,6 +83,16 @@ function trustedSnippet(payload: string): string {
       ) {
         throw new Error("Invalid browser locator.");
       }
+      const options: unknown = step["args"][0];
+      if (
+        step["name"] === "filter" &&
+        isRecord(options) &&
+        ("has" in options || "hasNot" in options)
+      ) {
+        throw new Error(
+          "Browser locator filters with has or hasNot are unsupported. Use hasText, hasNotText, or a more specific selector.",
+        );
+      }
       target += call(step["name"], step["args"]);
     }
     if (!steps.length) throw new Error("A browser locator requires a selector.");

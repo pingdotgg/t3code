@@ -187,7 +187,8 @@ const BrowserRunTool = Tool.make("browser_run", {
   success: Schema.Struct({
     tabId: Schema.optional(PreviewTabId),
     value: Schema.Unknown,
-    closed: Schema.optional(Schema.Literal(true)),
+    closed: Schema.optional(Schema.Boolean),
+    closeError: Schema.optional(Schema.String),
     recordingId: Schema.optional(Schema.String),
   }),
   failure,

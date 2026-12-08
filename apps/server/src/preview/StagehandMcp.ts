@@ -2,16 +2,35 @@
 import * as NodeFSP from "node:fs/promises";
 import * as NodeModule from "node:module";
 import * as NodePath from "node:path";
-import type { BrowserContext, CDPSession } from "playwright-core";
+import * as NodeTimersPromises from "node:timers/promises";
+import type { CDPSession, Frame, Page } from "playwright-core";
 import { leaseStagehandTab } from "./StagehandCdp.ts";
+import { runSnapshotActions, type ActionSnapshot } from "./StagehandSnapshotActions.ts";
 
 const info = { name: "t3-stagehand-preview", version: "1.0.0" } as const;
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 const text = (value: string) => ({ content: [{ type: "text" as const, text: value }] });
 
+const CLOSE_GRACE_MS = 1_000;
+
+async function allowCloseGrace(close: Promise<unknown>) {
+  const timer = new AbortController();
+  try {
+    await Promise.race([
+      close,
+      NodeTimersPromises.setTimeout(CLOSE_GRACE_MS, undefined, {
+        signal: timer.signal,
+        ref: false,
+      }),
+    ]);
+  } finally {
+    timer.abort();
+  }
+}
+
 export async function connectStagehandMcp(
   artifactRoot: string,
-  context: BrowserContext,
+  browserPage: Page,
   cdp: CDPSession,
   lifetime: AbortSignal,
   observing: boolean,
@@ -43,30 +62,40 @@ export async function connectStagehandMcp(
     ? await NodeFSP.realpath(sdkExtension.replace(/\.asar([\\/])/g, ".asar.unpacked$1"))
     : sdkExtension;
   lifetime.throwIfAborted();
-  const lease = await leaseStagehandTab(context, cdp, { sdkExtension, chromeExtension, observing });
-  let ready = false;
+  const lease = await leaseStagehandTab(browserPage.context(), cdp, {
+    sdkExtension,
+    chromeExtension,
+    observing,
+  });
   const revoke = () => {
-    if (ready) lease.revoke();
-    else void lease.close().catch(() => undefined);
+    lease.revoke();
+    void lease.close().catch(() => undefined);
   };
   lifetime.addEventListener("abort", revoke, { once: true });
   const client = new Client(info);
   const server = new Server(info, { capabilities: { tools: {} } });
   let browser: Awaited<ReturnType<typeof sdk.localBrowser.connect>> | undefined;
   let stagehand: Awaited<ReturnType<typeof sdk.Stagehand.create>> | undefined;
+  const documents = new WeakMap<Frame, symbol>();
+  const onNavigate = (frame: Frame) => documents.set(frame, Symbol());
+  browserPage.on("framenavigated", onNavigate);
   let closing: Promise<void> | undefined;
   const close = () =>
     (closing ??= (async () => {
-      await Promise.allSettled([client.close(), server.close()]);
-      try {
+      const closeSdk = async () => {
         try {
           await stagehand?.close();
         } finally {
           await browser?.disconnect();
         }
+      };
+      try {
+        await allowCloseGrace(Promise.allSettled([client.close(), server.close(), closeSdk()]));
       } finally {
         lifetime.removeEventListener("abort", revoke);
-        await lease.close();
+        browserPage.off("framenavigated", onNavigate);
+        // Closing the lease terminates its sockets before waiting for Chrome to detach sessions.
+        await allowCloseGrace(lease.close());
       }
     })());
   try {
@@ -78,11 +107,12 @@ export async function connectStagehandMcp(
     stagehand = await sdk.Stagehand.create({ browser, logging: { level: "off" } });
     const scoped = browser.context;
     // The facade otherwise follows Chrome's focused page and may create a replacement.
-    scoped.activePage = async () => {
+    const activePage = async () => {
       const page = (await scoped.pages()).find((candidate) => candidate.pageId === lease.targetId);
       if (!page) throw new Error("The Stagehand preview tab is gone.");
       return page;
     };
+    scoped.activePage = activePage;
     const tools = new facade.StagehandFacadeTools(stagehand, {
       keeperPage: false,
       artifactRoot,
@@ -90,7 +120,8 @@ export async function connectStagehandMcp(
         throw new Error("Use browser_run close:true to close the T3 tab.");
       },
     });
-    server.setRequestHandler(CallToolRequestSchema, async ({ params }) => {
+    let snapshot: ActionSnapshot | undefined;
+    server.setRequestHandler(CallToolRequestSchema, async ({ params }, { signal }) => {
       try {
         switch (params.name) {
           case "run":
@@ -99,17 +130,36 @@ export async function connectStagehandMcp(
             }
             return text(
               JSON.stringify(
-                await tools.runActions(
-                  facade.RefActionSchema.array().parse(params.arguments?.["actions"]),
+                await runSnapshotActions(
+                  browserPage,
+                  cdp,
+                  await activePage(),
+                  snapshot,
+                  facade.RefActionSchema.array().min(1).parse(params.arguments?.["actions"]),
+                  AbortSignal.any([lifetime, signal]),
                 ),
               ),
             );
-          case "snapshot":
-            return text(
-              await tools.snapshot({
-                includeIframes: params.arguments?.["includeIframes"] !== false,
-              }),
+          case "snapshot": {
+            snapshot = undefined;
+            const page = await activePage();
+            const url = await page.url();
+            const capturedDocuments = new Map(
+              browserPage.frames().map((frame) => [frame, documents.get(frame)]),
             );
+            const { xpathMap, formattedTree } = await page.snapshot({
+              includeIframes: params.arguments?.["includeIframes"] !== false,
+              timeout: 0,
+            });
+            snapshot = {
+              url,
+              xpathMap,
+              hasOriginalDocument: (frame) =>
+                capturedDocuments.has(frame) &&
+                capturedDocuments.get(frame) === documents.get(frame),
+            };
+            return text(formattedTree);
+          }
           case "screenshot": {
             const image = await tools.screenshot({
               type: "png",
@@ -128,7 +178,6 @@ export async function connectStagehandMcp(
     await server.connect(serverTransport);
     await client.connect(clientTransport);
     lifetime.throwIfAborted();
-    ready = true;
   } catch (error) {
     await close().catch(() => undefined);
     throw error;
