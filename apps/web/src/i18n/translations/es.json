@@ -9301,8 +9301,8 @@
   "857a246a038cdef7": "El proyecto no apareció en la app de escritorio.",
   "004b2b37fbbf025e": ["Gestionado por ", ["organization"], "."],
   "32fc030f2962f0cf": "Conéctate a este servidor para comprobar las versiones.",
-  "14cba9a2080ebbc9": "Este servidor no permite consultas al registro. Actualízalo antes de cambiar de canal.",
-  "5d381e48fec89417": "No se pudo comprobar el registro npm de este entorno. Revisa la conexión y los ajustes del registro.",
+  "dd5b14cf27a4c7e5": "Este servidor no puede consultar las versiones. Actualízalo antes de cambiar de canal.",
+  "e950e903c4275ddf": "No se pudieron consultar las versiones en GitHub. Revisa la conexión de este entorno.",
   "86fc7cdafcf9b958": "Conéctate a un servidor para comprobar las versiones.",
   "b7aedb07ed89a954": "No se pudo saber si este entorno se ejecuta en este equipo.",
   "6f0b47519a5e3916": "El reenvío de puertos necesita la app de escritorio.",
@@ -21470,11 +21470,7 @@
   "aa30e856573729b0": "Bloques de código, diffs, vistas previas de archivos y la terminal.",
   "08b028810a47dcf4": "Tipografía",
   "a1fdf30827883729": ["Familia de ", ["title"]],
-  "f185179de4cad4e1": [
-    "No se encontró la última versión de ",
-    ["label"],
-    " en el registro npm de este entorno."
-  ],
+  "a5368706a6503806": ["No se encontró la última versión de ", ["label"], " en GitHub."],
   "6809d46f90948c8f": "Comprobando versiones…",
   "9009d3dd5fa62bb6": ["No se pudo cambiar a ", ["label"]],
   "c92ee2b4eb62994b": ["Esta app no descargó nada, ni ", ["version"], " ni una más reciente."],

@@ -9257,8 +9257,8 @@
   "857a246a038cdef7": "Projektet visades inte i skrivbordsappen.",
   "004b2b37fbbf025e": ["Hanteras av ", ["organization"], "."],
   "32fc030f2962f0cf": "Anslut till den här servern för att söka efter versioner.",
-  "14cba9a2080ebbc9": "Den här servern stöder inte registeruppslag. Uppdatera den innan du byter spår.",
-  "5d381e48fec89417": "Kunde inte kontrollera den här miljöns npm-register. Kontrollera anslutningen och registerinställningarna.",
+  "dd5b14cf27a4c7e5": "Den här servern kan inte kontrollera versioner. Uppdatera den innan du byter spår.",
+  "e950e903c4275ddf": "Kunde inte kontrollera versioner på GitHub. Kontrollera den här miljöns anslutning.",
   "86fc7cdafcf9b958": "Anslut till en server för att söka efter versioner.",
   "b7aedb07ed89a954": "Det gick inte att avgöra om den här miljön körs på den här datorn.",
   "6f0b47519a5e3916": "Portvidarebefordring kräver skrivbordsappen.",
@@ -21377,11 +21377,7 @@
   "aa30e856573729b0": "Kodblock, diffar, förhandsvisningar av filer och terminalen.",
   "08b028810a47dcf4": "Typografi",
   "a1fdf30827883729": ["Teckensnittsfamilj för ", ["title"]],
-  "f185179de4cad4e1": [
-    "Kunde inte hitta den senaste versionen av ",
-    ["label"],
-    " i miljöns npm-register."
-  ],
+  "a5368706a6503806": ["Kunde inte hitta den senaste versionen av ", ["label"], " på GitHub."],
   "6809d46f90948c8f": "Kontrollerar versioner…",
   "9009d3dd5fa62bb6": ["Kunde inte byta till ", ["label"]],
   "c92ee2b4eb62994b": ["Appen laddade inte ned något, varken ", ["version"], " eller nyare."],

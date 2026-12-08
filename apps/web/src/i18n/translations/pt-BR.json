@@ -9341,8 +9341,8 @@
   "857a246a038cdef7": "O projeto não apareceu no app para desktop.",
   "004b2b37fbbf025e": ["Gerenciado por ", ["organization"], "."],
   "32fc030f2962f0cf": "Conecte-se a este servidor para verificar as versões.",
-  "14cba9a2080ebbc9": "Este servidor não permite consultas ao registro. Atualize-o antes de trocar de canal.",
-  "5d381e48fec89417": "Não foi possível verificar o registro npm deste ambiente. Verifique a conexão e as configurações do registro.",
+  "dd5b14cf27a4c7e5": "Este servidor não consegue verificar as versões. Atualize-o antes de trocar de canal.",
+  "e950e903c4275ddf": "Não foi possível verificar as versões no GitHub. Verifique a conexão deste ambiente.",
   "86fc7cdafcf9b958": "Conecte-se a um servidor para verificar as versões.",
   "b7aedb07ed89a954": "Não foi possível saber se este ambiente roda neste computador.",
   "6f0b47519a5e3916": "O encaminhamento de portas precisa do app para desktop.",
@@ -21490,10 +21490,10 @@
   "aa30e856573729b0": "Blocos de código, diffs, pré-visualizações de arquivos e o terminal.",
   "08b028810a47dcf4": "Tipografia",
   "a1fdf30827883729": ["Família de ", ["title"]],
-  "f185179de4cad4e1": [
+  "a5368706a6503806": [
     "Não foi possível encontrar a versão mais recente de ",
     ["label"],
-    " no registro npm deste ambiente."
+    " no GitHub."
   ],
   "6809d46f90948c8f": "Verificando versões…",
   "9009d3dd5fa62bb6": ["Não foi possível mudar para ", ["label"]],

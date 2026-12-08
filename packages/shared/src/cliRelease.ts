@@ -138,6 +138,21 @@ export function cliReleaseIndexPageUrl(page: number): string {
   return `https://api.github.com/repos/${CLI_RELEASE_REPOSITORY}/releases?per_page=100&page=${page}`;
 }
 
+/** The published release of `version`; GitHub answers 404 when there is none. */
+export function cliReleaseByVersionUrl(version: string): string {
+  return `https://api.github.com/repos/${CLI_RELEASE_REPOSITORY}/releases/tags/v${encodeURIComponent(version)}`;
+}
+
+/** Release asset naming the highest database migration the release's server knows. Track
+ * switches read it to check that the target release can open the current database. */
+export const CLI_RELEASE_MANIFEST_FILE = "release-manifest.json";
+
+export const CliReleaseManifest = Schema.Struct({
+  version: Schema.String,
+  databaseMigration: Schema.Int,
+});
+export type CliReleaseManifest = typeof CliReleaseManifest.Type;
+
 /** Draft assets are not publicly downloadable; include them only when authenticated. */
 export function newestCliReleaseVersion(
   releases: ReadonlyArray<{
