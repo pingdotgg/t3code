@@ -200,7 +200,7 @@ const ThreadLaunchTool = Tool.make("t3_thread_launch", {
 const ThreadImportTool = Tool.make("t3_thread_import", {
   ...shared,
   description:
-    "Create a thread here that continues a conversation handed off from another mTalk environment. `messages` become its history; `continuationPrompt` starts its first run. A retry with the same `source` returns the same thread.",
+    "Create a thread here that continues a conversation handed off from another mTalk environment. `messages` become its history; `continuationPrompt` starts its first run, or instead `message` (the user's next message, its attachments pending uploads from `t3_attachment_prepare_upload`) runs as theirs. A retry with the same `source` returns the same thread and sends nothing twice.",
   parameters: OrchestratorMcpThreadImportInput,
   success: OrchestratorMcpThreadImportResult,
   dependencies: [

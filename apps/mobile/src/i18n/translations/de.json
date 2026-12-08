@@ -16,10 +16,10 @@
   "ece7c59acc26a52f": "Deltas werden aufgelöst",
   "72ff7998c0bc5796": "Dateien werden ausgecheckt",
   "f999afca00c8768e": "Stockt",
-  "1c0b60942485e277": [["organization"], " verwaltet die Updates von mTalk."],
-  "3790963245580be2": [
+  "9d25e949b29cc42b": [["organization"], " manages mTalk updates."],
+  "5bf1a96faf0228df": [
     ["organization"],
-    " verwaltet die Updates von mTalk. Nur stabile Versionen können installiert werden."
+    " manages mTalk updates. Only stable releases can be installed."
   ],
   "78f24f0bffc911e5": [["organization"], " beschränkt Threads auf „Beaufsichtigt“."],
   "3d01047596ba4f86": [
@@ -61,7 +61,7 @@
   "173fdc5b4643db9d": "Auf diesem Rechner nicht installiert.",
   "844111bf06abda7b": "Benötigt Zugriff auf den Schlüsselbund, um die Cookies zu lesen.",
   "5200d1e06ba2b6af": "Kein Verschlüsselungsschlüssel in deinem Schlüsselbund. Melde dich einmal in diesem Browser an und versuche es dann erneut.",
-  "5ca851d41763ed6e": "Gib mTalk in Systemeinstellungen → Datenschutz & Sicherheit den Festplattenvollzugriff und versuche es dann erneut.",
+  "d0da19cb9c0a5623": "Give mTalk Full Disk Access in System Settings → Privacy & Security, then retry.",
   "0014fd338f658c7e": "Beende zuerst den Browser, damit seine Cookie-Datenbank gelesen werden kann.",
   "a9c9b92f663fa340": "Der Import aus diesem Browser ist auf dieser Plattform nicht möglich.",
   "d8429a8868b599d8": "Auf den System-Schlüsselbund konnte nicht zugegriffen werden. Stelle sicher, dass der Schlüsselbund deines Desktops läuft und entsperrt ist, und versuche es dann erneut.",
@@ -305,6 +305,27 @@
   "961568ec31c542e9": [["first"], " und ", ["second"]],
   "ece098da718ddc46": [["first"], " und ", ["last"]],
   "4a6cef2560bb9a7d": [["first"], ", ", ["rest"]],
+  "26da66da93d4efce": [
+    ["machine"],
+    " ist mit ",
+    ["source"],
+    " nur mit eingeschränktem Zugriff verknüpft. Gib unter Einstellungen → Verbindungen auf ",
+    ["machine"],
+    " vollen Zugriff."
+  ],
+  "27a7a3673418f3a2": ["mTalk auf ", ["machine"], " aktualisieren"],
+  "f922ff76358c424b": "Dieses Gerät kann diese Maschinen nicht verknüpfen.",
+  "bb7a0958be9b43a3": [["source"], " hat keine Adresse für ", ["machine"], "."],
+  "b3266b70fd76bdac": [
+    ["machine"],
+    " hat keinen HTTPS- oder Tailscale-Namen, mit dem sich ",
+    ["source"],
+    " verknüpfen kann."
+  ],
+  "fd3efa53e1612a1a": ["Kein ", ["provider"], " auf ", ["machine"], ". Wechsle zuerst das Modell."],
+  "4bf9a0873b2618c8": [["machine"], " wird geprüft…"],
+  "5a2706142f66dcab": [["machine"], " kann diesen Thread nicht mehr übernehmen."],
+  "8dfead3c3cd6c294": ["Wähle ein Projekt auf ", ["machine"], "."],
   "ecc6d3027eee509d": "Normal",
   "4d4fa2e9cff279f9": [["label"], " an"],
   "c3ebf54d06929c29": [["label"], " aus"],
@@ -2627,27 +2648,23 @@
     ["host"],
     " zu verbinden."
   ],
-  "c74f5d4944999841": [
-    "Dieser Client benötigt einen neueren Server. Aktualisiere mTalk auf ",
+  "60a70dd16905e5f0": [
+    "This client requires a newer server. Update mTalk on ",
     ["host"],
-    ", um dich zu verbinden."
+    " to connect."
   ],
   "061db4286660c980": "Dieses Gerät ist offline",
   "7ada273df5553bca": "Dieses Gerät lädt noch seine T3-Connect-Anmeldung",
   "bc1e9f13486ec3a5": [["host"], " wartet darauf, dass jemand dieses Gerät genehmigt"],
-  "48914c27b7c236c1": [["host"], " verwendet eine ältere T3-Code-Version"],
+  "e5fc11c531026e43": [["host"], " runs an older mTalk"],
   "1264a8595d7f54c0": "Die Uhr dieses Geräts geht falsch",
   "7f1fbbeca06af652": [["host"], " ist nicht mit deinem T3-Connect-Konto verknüpft"],
   "a74cb03733de05dd": "T3 Connect hat einen Fehler zurückgegeben",
   "9cb566bb725d2984": ["Der Tunnel von ", ["host"], " wird noch eingerichtet"],
   "57dea97fc7fb406f": ["T3 Connect ist für ", ["host"], " nicht aktiviert"],
   "ec84381209552a7a": ["Der Tunnel von ", ["host"], " ist offline"],
-  "ff7dd3aab2eb7853": [
-    "Der Tunnel funktioniert, aber mTalk auf ",
-    ["host"],
-    " hat nicht geantwortet"
-  ],
-  "d5e292bd317ce0f5": ["mTalk auf ", ["host"], " hat eine unerwartete Antwort gesendet"],
+  "aa8fa41e016fd213": ["Tunnel works, but mTalk on ", ["host"], " did not answer"],
+  "453e15772afee11d": ["mTalk on ", ["host"], " sent an unexpected answer"],
   "1eaee247ae41504e": ["Die Tunneladresse von ", ["host"], " konnte nicht aufgelöst werden"],
   "e10f24b8aaffb6cc": ["Sichere Verbindung zum Tunnel von ", ["host"], " fehlgeschlagen"],
   "89afd6fd3f7e1da0": ["Der Tunnel von ", ["host"], " hat die Verbindung abgelehnt"],
@@ -2657,16 +2674,16 @@
   "c987a6d0235cc6c4": "Dieses Gerät kann T3 Connect nicht erreichen",
   "8f820ec6dbabefd2": ["Dieses Gerät kann den Tunnel von ", ["host"], " nicht erreichen"],
   "5ec39810fe974f5c": ["T3 Connect konnte den Tunnel von ", ["host"], " nicht erreichen"],
-  "51ae508ed80acee6": ["mTalk auf ", ["host"], " hat dieses Gerät nicht akzeptiert"],
-  "0bdc021cb93821d7": ["mTalk auf ", ["host"], " hat nicht geantwortet"],
+  "7f81b06a9c613aa7": ["mTalk on ", ["host"], " did not accept this device"],
+  "dae9d3d648b1a9a3": ["mTalk on ", ["host"], " did not answer"],
   "bb54c41bcdcd711b": [
     "Prüfe auf ",
     ["host"],
     " Einstellungen > Freigabe & Zugriff oder führe `t3 connect status` aus."
   ],
-  "b3fb340aca1c3cf1": "Verbinde dieses Gerät mit dem Internet. mTalk verbindet sich von selbst neu.",
-  "6c121f1343c70355": "Warte einen Moment. mTalk versucht es von selbst erneut.",
-  "50aa3d832d08ed63": "Wenn es weiter wartet, lade mTalk auf diesem Gerät neu oder starte es neu.",
+  "64513325f49330c6": "Connect this device to the internet. mTalk reconnects on its own.",
+  "e9f7663c742b0b80": "Wait a moment. mTalk retries on its own.",
+  "a44cec27c80bb929": "If it keeps waiting, reload or restart mTalk on this device.",
   "d8acbd125d2486c5": [
     "Öffne auf einem Gerät, das bereits mit ",
     ["host"],
@@ -2686,7 +2703,7 @@
     ["host"],
     " aus."
   ],
-  "2cdb53a074eaf3e2": ["Aktualisiere mTalk auf ", ["host"], "."],
+  "03380082d38a3585": ["Update mTalk on ", ["host"], "."],
   "1bac9f2b328d0f1a": [
     "Aktiviere automatisches Datum und Uhrzeit auf diesem Gerät und auf ",
     ["host"],
@@ -2698,18 +2715,18 @@
     ["host"],
     " Einstellungen > Freigabe & Zugriff und aktiviere T3 Connect."
   ],
-  "5aa542d96a0586e4": "Warte eine Minute. mTalk versucht es von selbst erneut.",
-  "da20a85d67fc4a71": "Warte ein paar Minuten. mTalk versucht es von selbst erneut.",
+  "187460c783c51607": "Wait a minute. mTalk retries on its own.",
+  "ae8257f5b9e04adb": "Wait a few minutes. mTalk retries on its own.",
   "e3f82d69d5f4af68": "Wenn es weiter fehlschlägt, kopiere die Diagnosedaten und melde den Fehler.",
-  "22c061bbf746d551": ["Stelle sicher, dass ", ["host"], " wach ist und mTalk darauf läuft."],
+  "761b55058582ae46": ["Make sure ", ["host"], " is awake and mTalk is running on it."],
   "39eb7a38b5f05efa": [
     "Ein VPN oder Tailscale-Exit-Node auf ",
     ["host"],
     " kann den Tunnel blockieren (Port 7844). Deaktiviere ihn oder lass den Tunnel zu."
   ],
-  "3819e28f9f4791d8": ["Öffne mTalk auf ", ["host"], " oder starte es neu."],
+  "b5c98c89d1c5de5e": ["Open or restart mTalk on ", ["host"], "."],
   "9bf7e48e6694d2cf": ["Stelle sicher, dass ", ["host"], " wach und online ist."],
-  "66be29976146fa46": "Starte mTalk auf diesem Gerät neu.",
+  "2097298e3f5eb740": "Restart mTalk on this device.",
   "a06bdd94d9a766d7": [
     "Wenn es weiter fehlschlägt, entferne ",
     ["host"],
@@ -2727,11 +2744,11 @@
     ["host"],
     "."
   ],
-  "af6e26f55b8534f4": ["Stelle sicher, dass mTalk auf ", ["host"], " läuft."],
+  "7185ebb9e32db090": ["Make sure mTalk is running on ", ["host"], "."],
   "908211dc25baaa25": "Versuche es erneut. Wenn es weiter fehlschlägt, kopiere die Diagnosedaten.",
   "d794ec1b0592d85a": "Dieses Gerät",
   "febd60fc49e52e52": ["Tunnel von ", ["host"]],
-  "77cf0dd437e97fc8": ["mTalk auf ", ["host"]],
+  "26dc4a4d768a051a": ["mTalk on ", ["host"]],
   "19525502f7f9d83d": "Ursache",
   "142615b813f083e3": "HTTP-Status",
   "5097e97ca9105f0b": "Versuche",
@@ -2745,12 +2762,12 @@
   "1a0b465bc6ae14a6": [["host"], " hat auf keiner gespeicherten Route geantwortet."],
   "f5ab5f07f6647836": ["Verbindungsprofil ", ["connectionId"], " ist nicht verfügbar."],
   "1b71a62f4551088c": ["Zugangsdaten der Verbindung ", ["connectionId"], " sind nicht verfügbar."],
-  "14c3786a3f156c23": [
-    "Unter dieser Adresse läuft jetzt eine andere mTalk-Installation (",
+  "93bb7568484c19c9": [
+    "This address now runs a different mTalk install (",
     ["actual"],
-    ", nicht ",
+    ", not ",
     ["expected"],
-    "). Entferne diese Verbindung und füge sie erneut hinzu."
+    "). Remove this connection and add it again."
   ],
   "6a7eefcdebd51956": "Die Zugangsdaten der Umgebung sind ungültig.",
   "0a923bdf389555ac": "Die Zugangsdaten der Umgebung gewähren nicht den erforderlichen Zugriff.",
@@ -2773,7 +2790,7 @@
     ],
     ")."
   ],
-  "c8b5aa11f271a13f": ["mTalk auf ", ["host"], " war zu beschäftigt, um zu antworten."],
+  "aa7acd79d6f60a93": ["mTalk on ", ["host"], " was too busy to answer."],
   "8abbb805af80b2a5": "Die Kopplungsdaten sind ungültig.",
   "f0d1a3ad1f6a872f": [
     "Diese Adresse führt zu ",
@@ -2784,15 +2801,8 @@
   "78b74c9039fcde9a": "Nur gespeicherte Bearer-Umgebungen können bearbeitet werden.",
   "3aebd53b885b54da": "Die gespeicherten Bearer-Zugangsdaten sind nicht verfügbar.",
   "91944040850cf263": "Die Bezeichnung der Umgebung darf nicht leer sein.",
-  "b621c5f18bf15dbe": [
-    "Aktualisiere mTalk auf ",
-    ["host"],
-    " manuell; es kann sich nicht selbst aktualisieren."
-  ],
-  "eb5348123c451d7e": [
-    ["host"],
-    " ist nicht mit einer kompatiblen T3-Code-Version zurückgekommen."
-  ],
+  "a65fe20b8f616c70": ["Update mTalk on ", ["host"], " manually; it cannot update itself."],
+  "0a4bd5d6426358b3": [["host"], " did not come back on a compatible mTalk version."],
   "967e098b5f1cd486": "Verfügbar",
   "7ca97056e5a14fad": "Offline",
   "e5178e2feb17b236": "Verbinde...",
@@ -2950,7 +2960,7 @@
   "95690dfe04bff138": ["Im Relay ist ein interner Fehler aufgetreten (", ["reason"], ")."],
   "451052f59781a678": "Zeitüberschreitung des Relays vor Abschluss der Anfrage (HTTP 504). Versuche es in ein paar Minuten erneut. Wenn es weiter fehlschlägt, kopiere beim Melden die Trace-ID.",
   "cd1b7f7fe4209f60": ["Das Relay hat unerwartet HTTP ", ["status"], " zurückgegeben."],
-  "9aaa21da01497d8d": "Eine Weile offline, daher wurde der T3-Connect-Tunnel entfernt. Starte mTalk auf diesem Computer und aktualisiere es auf die neueste Version, um die Verbindung wiederherzustellen.",
+  "b236dc6eb0bb7c44": "Offline for a while, so its T3 Connect tunnel was removed. Start mTalk on that computer and update it to the latest version to reconnect.",
   "2047a3b7ca77f365": "Der DPoP-Nachweisschlüssel des Relays konnte nicht geladen werden.",
   "9516251633488486": "Zeitüberschreitung beim Austausch des DPoP-Zugriffstokens des Relays.",
   "1860144bdea16f13": "Zeitüberschreitung beim Auflisten der Relay-Umgebungen.",
@@ -3048,8 +3058,8 @@
   "e64a058cde21bcdc": "Aktualisiere Client und Server auf kompatible Versionen.",
   "2682ac8c9cb59733": "Upload fehlgeschlagen. Zum Wiederholen tippen.",
   "e8e07f50232cd188": "0 Byte",
-  "afdd4f7405c2b82b": [["size"], " MB"],
   "355422b3b11276a5": [["size"], " KB"],
+  "afdd4f7405c2b82b": [["size"], " MB"],
   "de748d475a22455f": [["count"], " MB"],
   "6cb5e268412dbce5": [["count"], " KB"],
   "8393d630bdc22274": [
@@ -3345,12 +3355,12 @@
   "94e485621988ab44": ["Pfad: ", ["path"]],
   "ff56417bdb195448": ["Umgebung: ", ["environment"]],
   "d4c2ae84e841347e": ["Dadurch werden ", ["count"], " gruppierte Projekteinträge entfernt."],
-  "883dcb0264d65bf1": "Diese Threads und alle archivierten Threads werden aus mTalk gelöscht. Anbietersitzungen bleiben erhalten.",
-  "f8991a490732b907": "Alle archivierten Threads werden aus mTalk gelöscht. Anbietersitzungen bleiben erhalten.",
+  "e40aa4387071155f": "Those threads and any archived threads are deleted from mTalk. Provider sessions are kept.",
+  "1f94e4162ed24e34": "Any archived threads are deleted from mTalk. Provider sessions are kept.",
   "bebcd316dae945d9": "Dadurch werden nur die Projekteinträge entfernt, nicht die Dateien auf der Festplatte.",
   "35dbd4fa0d95b57e": "Andere Einträge in diesem gruppierten Projekt sind nicht betroffen.",
   "0e54bead1984a4c7": "Diese Aktion kann nicht rückgängig gemacht werden.",
-  "fc2ffe5f298d89fa": "Diese Umgebungssitzung ist nicht mehr gültig (invalid_credential). Lade die Seite neu oder beende mTalk und öffne es erneut.",
+  "5e0ad8c1c9657813": "This environment session is no longer valid (invalid_credential). Refresh the page or quit and reopen mTalk.",
   "f35ed412353e4761": "Die Umgebung hat nicht auf die PR-Anfrage geantwortet.",
   "fbd8f6c6e68baa18": "Die Umgebung wurde entfernt.",
   "d08ccb18ce9f350f": "Die HTTP-Verbindung der Umgebung ist nicht bereit.",
@@ -3590,7 +3600,7 @@
   "86fd5e56fce46f08": "Konfigurierter Hook",
   "983f531acc51c3c2": "Warum werde ich das gefragt?",
   "2f74dfe54d8347e3": "Vollzugriff überspringt Genehmigungen, aber eine Nachfrageregel in den Einstellungen des Agenten trifft auf diese Aktion zu, daher fragt er trotzdem. Entferne diese Regel oder schränke sie ein, um diese Nachfragen zu beenden.",
-  "ec72bcb7a2beb08b": "Vollzugriff überspringt Genehmigungen, aber der Agent hält trotzdem für einige eigene Sicherheitsprüfungen an, die keine Einstellung überspringen kann, etwa beim Löschen eines Pfads, den er nicht prüfen kann. mTalk kann diese nicht abschalten. Prüfe also die Anfrage und genehmige sie, wenn sie deinen Erwartungen entspricht.",
+  "8936cf6f5374578d": "Full access skips approvals, but the agent still stops for a few safety checks of its own that no setting can skip, such as a delete whose path it can't verify. mTalk can't turn these off, so check the request and approve it if it's what you expect.",
   "1c7d050a23500052": [
     [
       "count",
@@ -5490,6 +5500,18 @@
   "baeb1c0595509188": "Nicht unterstütztes ZIP64-Verzeichnis.",
   "fd84b9005becf313": "Dieses ZIP64-Verzeichnis ist zu groß oder beschädigt.",
   "cc563f6e2a0129a4": "Dieses ZIP-Verzeichnis ist beschädigt.",
+  "1b81b5020415a27d": [
+    "Es konnte nicht überprüft werden, wem der Listener an Port ",
+    ["port"],
+    " gehört."
+  ],
+  "a860c4345ebe7222": "Dieser Hub ist bereits hinzugefügt",
+  "73be143d5107a033": "Auf diesem Port wurde kein Hub mit einem standardmäßig gespeicherten Verwaltungsschlüssel gefunden.",
+  "3511278d5dd9baa7": "über dem Tempo",
+  "0917c826a5fdee5a": "im Tempo",
+  "6cd96f5df77bdddd": "unter dem Tempo",
+  "2e9a6585b67178ab": [["label"], ": ", ["remaining"], " % übrig"],
+  "ed3d33ec5b19a162": ["+", ["percent"], "% in ", ["duration"]],
   "0bb31efa69b62247": "Umgebung ansehen",
   "f79fceddc0490be3": "Threads, Status, Checkpoints und Konfiguration lesen.",
   "d4d523fadb7d9297": "Aufgaben steuern",
@@ -5549,15 +5571,15 @@
   "b6696b946a92478c": [["name"], " (Setup, beim Erledigen)"],
   "28876a1af0f91aaf": [["name"], " (Setup)"],
   "88cabe9d3d76aa3c": [["name"], " (beim Erledigen)"],
-  "1d532ae8b2574e59": [
-    "Dieser Prompt ist länger als ",
+  "312ce633c66753e1": [
+    "This prompt is longer than ",
     ["maxLength"],
-    " Zeichen, daher hat mTalk ihn nicht geöffnet."
+    " characters, so mTalk did not open it."
   ],
-  "6c259b0d84925fb1": "Dieser Prompt enthielt nur unsichtbare Zeichen und ist daher möglicherweise schädlich. mTalk hat ihn nicht geöffnet.",
-  "5ce2e1997e265e92": "Dieser Link verweist auf einen Pull Request, den mTalk nicht lesen kann.",
+  "e324792618bcb052": "This prompt had only hidden characters, so it may be malicious. mTalk did not open it.",
+  "20b695870f427555": "This link names a pull request mTalk cannot read.",
   "7e2a2a42f64ae9aa": "Dieser Link enthält keinen Prompt.",
-  "a1c2c8fb58478ef7": "Dieser Link verweist auf ein Repository, das mTalk nicht lesen kann.",
+  "99076abc746af596": "This link names a repository mTalk cannot read.",
   "f6dd82054d2c8b75": [
     "Wenn du stoppst, sendet ",
     ["environment"],
@@ -5856,7 +5878,7 @@
   "5d4dcc8a1fbee6bf": "Vorschau",
   "11d80d67a8861a8c": "Beta",
   "72204cfcf2944f48": "Mobile Steuerung für deine laufenden Coding-Umgebungen",
-  "4dff75c6cde64b6e": "mTalk, Threads",
+  "7e1a02407ad13f41": "mTalk, Threads",
   "fef8fba3d31d6e90": ["Hochladen von ", ["name"], " wiederholen"],
   "c487d01b5d9e8bf4": [["name"], " wird hochgeladen, ", ["percent"], " %"],
   "6958c12e7c5bf16f": "Wiederholen",
@@ -6123,6 +6145,57 @@
   "be0b1613de92e6ea": [["count"], " Min."],
   "2623428ac6566efa": [["count"], " Std."],
   "0494da6b334ce1dc": [["count"], " T."],
+  "8e03e2854fe73342": [["machine"], " is asleep"],
+  "c8d763c8a6882bee": ["Last synced ", ["syncedAgo"], "\n\n", ["title"], "\n", ["snippet"]],
+  "c08c18635fb77cf6": [["machine"], " · asleep (", ["syncedAgo"], ")"],
+  "175006143a98f087": "tool call",
+  "2a7dee8e5c0b7d03": "archived",
+  "bb1983aecc496dc0": "Other Macs & Fleet Mirror",
+  "19a8609b972a4852": ["No ", ["repo"], " repository installed for this GitHub App yet."],
+  "05d71b757bbcfd5e": "GitHub sign-in expired.",
+  "6c8d552ff2eb1e51": "GitHub sign-in was denied.",
+  "3690ca112f3d2e42": ["No endpoints published for ", ["label"], "."],
+  "bcec195b968831a6": "mTalk Mobile",
+  "9d81f915b7b0bdfc": ["Could not reach ", ["label"], "."],
+  "b1b54a6ff4cd5d41": "GitHub App Client ID (Iv23...)",
+  "f0f10661820bdfea": "Kopiert",
+  "7e1af7e45a4afe12": "Code kopieren",
+  "dbcec9874945a3ca": "Checking GitHub…",
+  "d153b59dfc27ff22": "I authorized it, continue",
+  "3d7a303d3e2151e2": "Wird gestartet…",
+  "f3884f4e29e50718": "Sign in with GitHub",
+  "a84715c30af52d9c": "Hide custom app",
+  "b60b1077581bbc65": "Custom GitHub App",
+  "8089bdd4c3b2fbd5": "No config repo installed",
+  "8f761dd2e82d6d3d": "Syncing…",
+  "368eb73a01ecd1b4": "Sync",
+  "3c4875cc1b78c41b": "Connecting fleet…",
+  "30286387858acd87": "Connect all Macs",
+  "9c75ae23f1b323d3": "No endpoints",
+  "2972f2817ea47c52": "Connecting…",
+  "54696ff0d5fe1b8e": "Verbinden",
+  "438699a7e0ef251b": "Sign in with GitHub",
+  "c070b1def98bd11c": [
+    "Connect once to your private ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " repo to discover all of your Macs and sync routes automatically across Wi-Fi and cellular."
+  ],
+  "914246d08133ce6a": "Enter this code in GitHub to authorize:",
+  "728d9cd7a0cb2229": "Open github.com/login/device",
+  "d15d4ce9981708e9": "Cancel",
+  "dcccbcef03a19423": [
+    "First time? Create ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " repo"
+  ],
+  "78a1a02732fc74e8": "Sign out",
+  "f1dcc8b635cc45f1": "No fleet machines published yet. Sign in with GitHub on a Mac to publish its endpoints automatically.",
   "5c096da59920f00f": "Aufzählungspunkt",
   "f92b4a0c6d770bb0": "Verschachtelter Aufzählungspunkt",
   "28ea3e1a9f9cf7ad": ["Listenelement ", ["n"]],
@@ -6147,7 +6220,6 @@
   "fac006738a9bb6b1": "Link teilen",
   "a4551afb9f8ca5db": "Zitieren",
   "121f65863c7ba81c": "Kopieren",
-  "7e1af7e45a4afe12": "Code kopieren",
   "d10c9348f818220f": "Der Diagramm-Renderer konnte nicht geladen werden.",
   "64e950d19d0040cd": "Das Diagramm konnte nicht gerendert werden.",
   "d69220a359d235f6": "Diagramm anzeigen",
@@ -6167,6 +6239,14 @@
   "0bb229440fb631b5": "Neue Aufgabe",
   "876f4159bfb0513b": "Tastatur ausblenden",
   "a0fc44bac27fef26": "Suchen",
+  "9ddec1d5b55a3f2a": "Lade Parakeet in Einstellungen → Spracheingabe herunter.",
+  "f92be5a9eea7202d": "Parakeet konnte nicht geladen werden. Versuch es erneut.",
+  "e7fb70c78b443b82": "Parakeet braucht ein neueres Gerät. Siehe Einstellungen → Spracheingabe.",
+  "71c5c59d780cc21a": "Sprachtranskription fehlgeschlagen.",
+  "9bfb45a6b039439e": "Nicht genug freier Speicher. Parakeet braucht etwa 480 MB.",
+  "e9c18681375fd219": "Parakeet konnte auf diesem Gerät nicht vorbereitet werden. Lade es erneut herunter.",
+  "de9996aeadba7dec": "Parakeet braucht ein neueres Gerät.",
+  "e13f15eefd3f1e3c": "Parakeet konnte nicht heruntergeladen werden. Prüfe deine Verbindung und versuch es erneut.",
   "350ec8605ea56527": "Sprachtranskription auf dem Gerät ist für diese Gerätesprache nicht verfügbar.",
   "8089a2d787dd6276": "Nicht genug Speicher für Diktieren auf dem Gerät. Gib Gerätespeicher frei und versuch es erneut.",
   "fcac5dbd74aa519c": "Kontingent für Spracherkennung auf dem Gerät erreicht. Lass das Gerät ruhen oder lade es auf und versuch es dann erneut.",
@@ -6185,7 +6265,6 @@
     ["service"],
     " und versuch es erneut."
   ],
-  "71c5c59d780cc21a": "Sprachtranskription fehlgeschlagen.",
   "48660c6ed5220a17": [
     "Sprachtranskription erfordert ein unterstütztes Gerät mit ",
     ["platform"],
@@ -6866,13 +6945,12 @@
     ["reason"],
     " Für diesen Tab kannst du weiterhin den gestreamten Browser verwenden."
   ],
-  "dfeb121b3d5b58c6": ["mTalk auf ", ["environment"], " aktualisieren"],
+  "10865955ab4f6075": ["Update mTalk on ", ["environment"]],
   "75468727bc97f171": ["Keine Verbindung zu ", ["environment"]],
   "ef0966762e0bc8a2": [["host"], " nicht erreichbar"],
-  "af5b12bdf2165f3d": [
-    "Auf ",
+  "312d0f810054de55": [
     ["environment"],
-    " läuft eine T3-Code-Version, die ihre localhost-Seiten nicht auf diesem Gerät öffnen kann. Aktualisiere sie dort und versuche es dann erneut."
+    " runs a version of mTalk that can't open its localhost pages on this device. Update it there, then try again."
   ],
   "e0024a2eaf9b5531": [
     "Seiten auf dem localhost von ",
@@ -6950,38 +7028,6 @@
     }
   },
   "d3525873a1d4f72a": "Neuer Tab",
-  "a7ddc2e3231f2462": "Umgebungen aktualisieren",
-  "b7a9f45c51f95881": ["Melde dich bei deinem T3-Konto an, um ", ["product"], " einzurichten."],
-  "bb42e5259b4a0da4": "Hilft dem mTalk-Team, Verbindungsprobleme zu beheben. Traces enthalten Zeiten, Fehlertypen, eine ID für diese App-Sitzung und die App-Version, nie deine Threads, Prompts oder deinen Code. Du kannst das unter Einstellungen > Über mTalk > Diagnose ändern.",
-  "ec88a8212d95fe67": "Nicht mehr anzeigen",
-  "e6c774f715d65012": "Verknüpfungsdatum nicht verfügbar",
-  "94faa9bf76c95da8": ["Verknüpft ", ["date"]],
-  "d72c13c30407b66f": "Verwalteter Tunnel",
-  "e05efae41456075d": "Nur Aktivitätsveröffentlichung",
-  "9c8411f7f834de25": "Server abmelden?",
-  "b6156f7ff674672f": [
-    "„",
-    ["environment"],
-    "“ wird aus diesem Konto entfernt. Der ",
-    ["product"],
-    "-Zugriff wird widerrufen, ein verwalteter Tunnel wird entfernt und ein Host-Platz wird frei. Lokale Verbindungen auf deinen Geräten bleiben unverändert."
-  ],
-  "69ab232e17f6e4b2": "Abmelden",
-  "899d14ca4313cbfc": "Der Server konnte nicht abgemeldet werden.",
-  "c99e8d1021a90ea8": "Server konnte nicht abgemeldet werden",
-  "6f56ff5d7cff7b06": [["message"], "\n\nTrace-ID: ", ["traceId"]],
-  "2ca15ba9ec14d00b": "Trace-ID kopieren",
-  "ccea560ea29dcb76": "Registrierte Server",
-  "db714e2e3e4ef7a4": [["product"], "-Umgebungen konnten nicht geladen werden"],
-  "303f9e0e53a6ce33": ["Aktionen für ", ["environment"]],
-  "4c233923f48b1abf": "Keine Server registriert",
-  "a82f6e5f21e1a8d8": [
-    "Verknüpfe einen Server über seine lokalen Einstellungen, um ihn über ",
-    ["product"],
-    " zu erreichen."
-  ],
-  "380ac33a4ff9f22e": "Umgebungen werden geladen",
-  "5db99c0d6e154509": "Verbindungen auf diesem Gerät werden in den Einstellungen verwaltet.",
   "b5875c7ea9458719": [
     [
       "count",
@@ -7039,33 +7085,25 @@
   ],
   "e2899c8054fbb173": "Der Relay-Zugriff der Umgebung konnte nicht konfiguriert werden.",
   "c378c8beacc25fb8": ["Relay-Zugriff der Umgebung konnte nicht konfiguriert werden: ", ["detail"]],
-  "0252bf89fc49c890": "Aus",
-  "1ae1c265cf9f96a7": "Trace-ID:",
-  "4bd35765a78a3771": [["environment"], " verwalten"],
-  "35d3aee0a3844ea9": [["environment"], " von diesem Gerät entfernen"],
-  "6e83fbbb615c4c51": "Lange drücken, um von diesem Gerät zu entfernen",
-  "607d719bf7cd6933": [["environment"], " aktivieren"],
-  "a35685d9ad9de747": "Verknüpfte Cloud-Umgebungen werden geladen.",
-  "91ca3ba7b2f9d6b6": "Keine weiteren verknüpften Cloud-Umgebungen.",
   "25ac3bfd75b701a9": ["Neues Gerät bei ", ["environment"], " angemeldet"],
-  "dc169b011b0738a6": [
+  "1d40a17882f68b0d": [
     ["device"],
-    " hat sich über ",
+    " connected through ",
     ["product"],
-    " verbunden. Warst du das nicht, entferne es in mTalk auf diesem Computer unter Einstellungen → Zugriff."
+    ". If this was not you, remove it in Settings → Access in mTalk on that computer."
   ],
-  "c8b9648b261cadc6": [
+  "43ecd9db8e9b50dc": [
     [
       "count",
       "plural",
       {
-        "one": [["count"], " Gerät hat"],
-        "other": [["count"], " Geräte haben"]
+        "one": [["count"], " device"],
+        "other": [["count"], " devices"]
       }
     ],
-    " sich über ",
+    " connected through ",
     ["product"],
-    " verbunden. Warst du das nicht, entferne sie in mTalk auf diesem Computer unter Einstellungen → Zugriff."
+    ". If this was not you, remove them in Settings → Access in mTalk on that computer."
   ],
   "f4482215b2e1d77f": "Anfrage wartet nicht mehr",
   "e6ba1e177afbaf94": "Sie ist abgelaufen oder wurde anderswo beantwortet.",
@@ -7079,11 +7117,14 @@
   "6f84ddbca3a40eed": "Diagnosedaten kopieren",
   "d4dbd9a00b4fdd05": "Mehr Infos",
   "30da3cd3e5597bc9": "Was du versuchen kannst",
+  "0252bf89fc49c890": "Aus",
   "77002829b26bf5da": "Umgebung konnte nicht aktualisiert werden",
   "cd6d6c0e481568bc": "Die Umgebung konnte nicht aktualisiert werden.",
+  "4bd35765a78a3771": [["environment"], " verwalten"],
   "561f8e3097bf9636": ["Details für ", ["environment"], " einklappen"],
   "e3bd74271920fc48": ["Details für ", ["environment"], " ausklappen"],
   "4d740e0fd35a516f": ["Neuer Versuch · Versuch ", ["attempt"]],
+  "607d719bf7cd6933": [["environment"], " aktivieren"],
   "67e439ff3d0be9b6": [
     "Verwaltet von ",
     ["product"],
@@ -7095,9 +7136,11 @@
   "e5d7d7bfda837f88": "Umgebung erneut verbinden",
   "c799e4f42463451c": "Umgebung entfernen",
   "9eb2dbf6073def42": "Speichern",
+  "1ae1c265cf9f96a7": "Trace-ID:",
   "2b9745f9017f252d": "Lange drücken, um die Trace-ID zu kopieren",
   "ce40c21be0818962": "Kopiert die Trace-ID",
   "c084c4ddc415080e": ["Trace-ID ", ["traceId"], " kopieren"],
+  "2ca15ba9ec14d00b": "Trace-ID kopieren",
   "8250168b4848d840": "Kamerazugriff erforderlich",
   "9d66c6d090b00f0d": "Der Kamerazugriff wurde für diese App verweigert. Öffne die Einstellungen, um ihn zu aktivieren.",
   "82d9625338708d43": "Einstellungen öffnen",
@@ -7109,12 +7152,12 @@
   "85a52700c61c0ced": "Adresse",
   "0c883e0c85fa0dc2": "Code",
   "1beaf4a85c14844b": "Kopplungscode",
-  "063bcb497a48e505": [
-    "Erstelle auf ",
+  "068294ac3043a405": [
+    "Create a pairing code on ",
     ["environment"],
-    " einen Kopplungscode, in dessen Einstellungen → Freigabe & Zugriff oder mit `t3 auth pairing create`, und gib ihn hier ein."
+    ", in its Settings → Sharing & access or with `mtalk auth pairing create`, and enter it here."
   ],
-  "db241d2806290873": "Für Rechner in deinem lokalen Netzwerk oder Tailnet. Der Rechner behält seine eigenen Anbieter-Anmeldedaten.",
+  "cffef76e7b23740b": "For machines on your local network, tailnet, or personal Cloudflare Tunnel. The machine keeps its own provider credentials.",
   "7faad0b047fe4aa9": "QR-Code scannen",
   "fe7ed9a799b19956": [
     "Scanne den Code von ",
@@ -7124,6 +7167,7 @@
   "52e33943213027a8": ["Bei ", ["product"], " anmelden"],
   "215302adde97fdc9": "Erreiche deine Rechner von überall, ohne Netzwerkeinrichtung.",
   "b39cfcc77695cca9": "Oder gib ihn ein",
+  "46030495f4878aad": "Manual or QR pairing",
   "5aecefdf7630f733": "Zum Scannen tippen",
   "230a7de3117292db": "Oder das verwaltete Relay verwenden",
   "5883004554464d02": "Umgebungen schließen",
@@ -7301,19 +7345,18 @@
   "02a6498aa557646c": "Keine Abstürze beim Start",
   "551565c1486bab13": "In den letzten 7 Tagen ist die App beim Start nicht abgestürzt.",
   "21909c9df33e218b": "Aktionen",
-  "f0f10661820bdfea": "Kopiert",
   "b2f86b4d505ef0ab": "Absturzbericht kopieren",
   "b769ecfb64585798": "Absturzberichte",
   "dc7bb245682702c3": "Absturzberichte senden",
   "ca49803f0ea85df9": "Verbindungsdiagnose",
-  "e98d7b1583b5057c": [
-    "Wenn die App über ",
+  "bc2aa0247429f965": [
+    "When the app connects to a computer through ",
     ["product"],
-    " eine Verbindung zu einem Computer herstellt, sendet sie dem mTalk-Team, wie lange jeder Schritt gedauert hat, den Fehlertyp, eine ID für diese App-Sitzung und die App-Version. Traces enthalten nie deine Threads, Prompts oder deinen Code."
+    ", it sends the mTalk team how long each step took, any error type, an ID for this app session, and the app version. Traces never include your threads, prompts, or code."
   ],
   "93eb8ae0bf209025": "Absturzprotokoll wird gelesen…",
   "4429ccae147b2b2f": "Füge den Bericht in ein GitHub-Issue ein. Er enthält die App-Version, die JavaScript-Fehlermeldung und den Komponenten-Stack. Fehlermeldungen können Werte aus der App zitieren, also lies ihn vor dem Teilen durch.",
-  "58df920ec2681250": "Wenn die App abstürzt oder auf einen Fehler stößt, sendet sie die Fehlermeldung, den Stacktrace, die App-Version sowie Gerätemodell und Betriebssystemversion an das T3-Code-Team. Jeder Start sendet außerdem Startzeiten. Berichte tragen eine zufällige ID für diese Installation.",
+  "3db4ee7c63081e7e": "When the app crashes or hits an error, it sends the error message, the stack trace, the app version, and the device model and OS version to the mTalk team. Each launch also sends startup timings. Reports carry a random ID for this install.",
   "1dd993097b000338": "Diff konnte nicht angezeigt werden",
   "9f5803fbf9c4c9f2": "Versuch, die Diff-Ansicht erneut zu laden.",
   "6303d25312581389": "Diff erneut laden",
@@ -7387,11 +7430,6 @@
   "4999654db9f660b2": "Zurück zum Dokument",
   "5957c075ecbc3906": "Vorschau fehlgeschlagen",
   "c93f1b3dfbe58a92": "Zu groß zum Durchsuchen",
-  "c1d2d725cc63205d": [
-    "Durchsuchen funktioniert bis ",
-    ["size"],
-    ". Speichere die ZIP-Datei, um sie in einer anderen App zu öffnen."
-  ],
   "ea130b171ebcb8cd": "Download abgebrochen",
   "bde787813659d239": "Die ZIP-Datei wurde nicht heruntergeladen. Versuch es erneut, um ihre Dateien aufzulisten.",
   "b401dc3c2f7e61bb": "Diese ZIP-Datei konnte nicht heruntergeladen werden",
@@ -7414,6 +7452,11 @@
     " bei dieser Verbindung."
   ],
   "38c6c6f018794713": "Die ZIP-Datei wird heruntergeladen, damit ihre Dateien aufgelistet werden können.",
+  "c1d2d725cc63205d": [
+    "Durchsuchen funktioniert bis ",
+    ["size"],
+    ". Speichere die ZIP-Datei, um sie in einer anderen App zu öffnen."
+  ],
   "d54c1e5dcbd19298": "Dateien in der ZIP-Datei filtern",
   "1b3dad9b33723237": [
     [
@@ -7529,10 +7572,9 @@
   "20de429f218cecde": [["name"], " ist überlastet"],
   "cc68f10e6c5a1150": "Agents warten immer wieder, während das System Arbeitsspeicher freigibt, und reagieren eventuell nicht mehr. Den größten Agent zu stoppen hilft den übrigen.",
   "86bfd4007360f1b2": "Agents schlagen fehl, sobald die Festplatte voll ist. Entferne Worktrees, die du nicht mehr brauchst.",
-  "54088d2b7b56b87b": [
-    "Noch ",
+  "8c7d2b4fb89f62eb": [
     ["free"],
-    " frei, wo mTalk seine Daten und Worktrees speichert. Agents schlagen fehl, sobald der Speicher voll ist. Entferne Worktrees, die du nicht mehr brauchst."
+    " left where mTalk keeps its data and worktrees. Agents fail once it is full. Remove worktrees you no longer need."
   ],
   "79c1175191d93fb9": "Die Arbeit wartet die meiste Zeit auf eine freie CPU, daher laufen Agents und Builds langsam.",
   "a6932d527b6e3772": "Die Arbeit wartet die meiste Zeit auf Lese- und Schreibzugriffe der Festplatte, daher laufen Agents langsam.",
@@ -7796,7 +7838,7 @@
   "a20baba0c6f9c47f": "Umgebung verbinden",
   "ae0851d12d2bdf5d": "Issues aus den Projekten deiner Umgebungen erscheinen hier.",
   "d499607681259951": "Verbinde dich erneut, um Issues zu laden.",
-  "129754340233135d": "Aktualisiere den T3-Code-Server der Umgebung, um Issues zu durchsuchen.",
+  "51db523389830c6b": "Update the environment's mTalk server to browse issues.",
   "6302509a41c43566": "Füge in den Einstellungen eine Umgebung hinzu, um ihre Issues zu durchsuchen.",
   "fc6d5dcb13f10325": "Dieses Gerät darf die Versionskontrolle in dieser Umgebung nicht ändern.",
   "e3637d4c1e914b96": "Verbinde dich erneut, um Änderungen vorzunehmen.",
@@ -7812,7 +7854,9 @@
   "b0fa7077d63b1b71": "Terminal öffnen",
   "e5303c69b96c06dc": "Änderungen prüfen",
   "d06b4f34bb41ab30": "PR-Link oder Thread kopieren",
+  "f9a19c64479d4bfe": "Open in New Window",
   "ee6c5844f9bfa854": "Mit Gast teilen",
+  "37217296b2d03faf": "In ein Projekt verschieben…",
   "338147cdb95ab166": "Auf einem anderen Rechner fortsetzen",
   "4e5476e3ca5fb3ab": ["Neuer Thread · ", ["environment"]],
   "f101ed3586e8039c": "Befehlspalette schließen",
@@ -7855,6 +7899,7 @@
   "b7dc7d87177ab427": "Das Projekt wurde erstellt, ist aber noch nicht auf diesem Gerät angekommen. Es erscheint in der Projektliste, sobald die Verbindung aufgeholt hat.",
   "f547f83be0bbe900": "Ohne ersten Commit erstellt",
   "9311d191093f2b50": ["Das ", ["provider"], "-Repository konnte nicht erstellt werden"],
+  "3b89afbe41e33667": "Ordnerpfad",
   "ea5758af01cd62b9": "Starte eine Umgebung oder verbinde sie erneut, bevor du ein Projekt hinzufügst.",
   "e0d8f72e5eb2c0a9": [["provider"], "-Repository"],
   "50202720d8a9c7b6": "Von einer Remote-URL klonen",
@@ -7878,6 +7923,9 @@
   "47d6ff1f1ce9259b": "Projekt erstellen",
   "773b27e0db18f18e": "Vorhandenes Projekt hinzufügen",
   "ba013365eeb16a3c": "Einen Ordner öffnen oder ein Repository klonen",
+  "a2b6a9bf7a33afb7": "Projektordner ändern",
+  "e7bd97e7e42f893c": "Arbeitsordner auswählen",
+  "39db243430e8a76e": "Ordner verwenden",
   "a0f6a0dbc5d114e1": "Auf diesem Gerät wartet noch eine Nachricht auf den Versand. Sende oder verwirf sie zuerst.",
   "36ece9a6a959f73c": "Das Klonen konnte nicht gestartet werden.",
   "314c0ce228e82d6e": "Klonziel",
@@ -9399,6 +9447,44 @@
   "b68080a68e1a8229": "Zurück zu den Anbietern",
   "5dcbe777fa8e5518": "Cloud-Anbieter",
   "a2f4d7c36423bbe5": "Kein Transkriptionsmodell passt.",
+  "31d7b075d1248052": "Parakeet konnte nicht heruntergeladen werden",
+  "ed12572ac14e6c59": [["model"], " entfernen?"],
+  "ac2fb2d63b5f3d84": [
+    "Gibt etwa 480 MB frei. Diktieren auf diesem Gerät nutzt wieder ",
+    ["engine"],
+    "."
+  ],
+  "a5d663cb5eb06212": "Löscht das heruntergeladene Modell von diesem Gerät.",
+  "023a426959e8afde": "Entfernen",
+  "2753a3e4baa36a2a": "Methode auf diesem Gerät",
+  "98221e86b713e652": "Wird geprüft…",
+  "fe0de592a034f8ce": "Erfordert iOS 26",
+  "b4239818d2052662": "Auf diesem Gerät nicht verfügbar",
+  "5739aaca3ebea32a": "In iOS integriert, in vielen Sprachen.",
+  "dd96626316161779": [["model"], " herunterladen?"],
+  "57f00705e43bc1c1": [
+    "Etwa 480 MB. Lass ",
+    ["product"],
+    " geöffnet, bis der Download fertig ist; danach läuft es ohne Verbindung auf diesem Gerät."
+  ],
+  "fe5ad1d5661bd858": "Herunterladen",
+  "52ac73bf84b61310": [
+    ["model"],
+    " transkribiert 25 europäische Sprachen auf diesem Gerät, und Audio verlässt es nie. Nutze ",
+    ["engine"],
+    " für andere Sprachen."
+  ],
+  "3536211e16662d06": "Erfordert ein neueres Gerät",
+  "88c2b17b788c0bf7": "Etwa 480 MB · Zum Herunterladen tippen",
+  "631c511784f0e632": "Download unvollständig · Zum Fortsetzen tippen",
+  "1864ce4e8c023f7a": "Download entfernen",
+  "2871b7d1037431d6": "Heruntergeladen · Läuft langsamer auf diesem Gerät",
+  "93e0662fb787e295": "Heruntergeladen · Läuft auf diesem Gerät",
+  "77dbdb1f4b8a0e94": [["model"], " entfernen"],
+  "5d4b16777d8d0444": "Wird abgebrochen…",
+  "12f7fde51e29ae5b": "Wird vorbereitet… · Zum Abbrechen tippen",
+  "97e8846a95676d83": [["percent"], " % heruntergeladen · Zum Abbrechen tippen"],
+  "ad4b2266be8e33a7": ["Downloadfortschritt von ", ["model"]],
   "13ae98076a9970ef": [["route"], " entfernen?"],
   "7f209eb6bb209579": "Routen",
   "78901263cee625c0": "Deine Berechtigungen",
@@ -9463,7 +9549,6 @@
   "73c444d8a301d049": "Öffne zuerst ein Formular für eine geplante Aufgabe.",
   "82d19e72f239570e": "Keine passenden Threads",
   "048f1619c9b7a71d": "Update fehlgeschlagen",
-  "98221e86b713e652": "Wird geprüft…",
   "bff2cac3aec08574": "Wird heruntergeladen…",
   "e53efea34895f488": "Update bereit",
   "e0f68c2e11d6a0a1": "Wird neu gestartet…",
@@ -9736,7 +9821,6 @@
   "0f76020eb2fe072e": ["Bei ", ["provider"], " anmelden"],
   "6807a49afa0a3a1a": "Anmelden mit",
   "d2c60c72dce56502": "Anmelden",
-  "54696ff0d5fe1b8e": "Verbinden",
   "ee2a86b9e8fc959c": ["Mit ", ["provider"], " verbinden"],
   "19c9f7874920b6af": "Terminal-Antwort",
   "589f0207741dde84": "Antwort senden",
@@ -9758,8 +9842,6 @@
   ],
   "b10ae6065e6c2f3f": "Auf dieser Plattform nicht verfügbar",
   "776b57ff6b80a04d": "Einstellungen durchsuchen",
-  "851798a4c85015c2": "Wird geprüft",
-  "e629567149ce1724": "T3-Konto",
   "b35682794f0edef1": "Verbindungen",
   "a2e7c3bdcb180f43": ["Keine Einstellungen für „", ["query"], "“ gefunden."],
   "3a062e698b951ddc": "Projekt nicht verfügbar",
@@ -10042,6 +10124,7 @@
   "877199a67b8c0997": "Das Mikrofon dieses Geräts",
   "cdae9f90f1045877": "Das Mikrofon des Autos",
   "8555dc2bbbcff497": "Diktieren auf diesem Gerät erfordert Android 12 oder neuer und Google-Sprachdienste, die deine Sprache unterstützen. Die Spracheingabe deiner Tastatur ist davon unabhängig.",
+  "96cda1d46c17c213": "Apple Speech erfordert iOS 26 oder neuer, ein unterstütztes Gerät und eine unterstützte Sprache. Parakeet funktioniert auf den meisten Geräten auch ohne, sobald es heruntergeladen ist. Das Diktieren deiner Tastatur ist davon getrennt.",
   "ab84e06c3d6e6343": "Transkriptionswahl konnte nicht gespeichert werden",
   "f4b94267b8a4b59d": "Diktieren in einer Umgebung ist für diese Sitzung aus. Speichere erneut, bevor du die App schließt, sonst kehrt deine vorherige Wahl beim Neustart eventuell zurück.",
   "165f1cc0e76420b5": "Transkription nicht verfügbar",
@@ -10111,25 +10194,21 @@
   "67b629d0f2dcabdb": "Wenn ich darum bitte",
   "0c642bfe7530bfda": "Wenn du darum bittest, siehst du einen kurzen Bericht und sendest ihn, wenn du zustimmst.",
   "7649181bd2173f19": "Automatisch",
-  "1c3550ca6f3e631a": "Agenten melden auch selbstständig Probleme mit mTalk, auf die sie stoßen.",
+  "ad3504180277fdf0": "Agents also report mTalk problems they hit on their own.",
   "c8c52fccfab3ed12": "Inaktive Tage",
   "bd1801b4c1402c9f": "Standards für automatisches Erledigen unterscheiden sich",
   "a39859173ceced06": "Laufende und überwachende Threads im Bereich „In Arbeit“ bündeln. Sie rücken in der Liste wieder nach oben, sobald sie dich brauchen. Solange das aktiv ist, werden aktive Threads nach Zeit sortiert und können nicht verschoben werden.",
   "3a260203f2c67208": "Berichte gehen an das T3-Team. Ein von dir angeforderter Bericht wird dir zuerst in einer Karte mit einer Übersicht der letzten Runden angezeigt. Aktiviere dort „Unterhaltung mitsenden“, um die Nachrichten der Runden hinzuzufügen, um die es im Bericht geht.",
-  "dd96626316161779": [["model"], " herunterladen?"],
   "99efdf5c165f63db": [
     ["environment"],
     " lädt ",
     ["size"],
     " herunter und verwendet es als Transkriptionsmodell."
   ],
-  "fe5ad1d5661bd858": "Herunterladen",
   "75aebd806f505fd2": "Das Modell konnte nicht heruntergeladen werden",
   "2a1064967909956d": "Das Modell konnte nicht ausgewählt werden",
   "d3d4ee48c1a1c271": "Der Download konnte nicht abgebrochen werden",
   "43585b71a2f6edd2": "Download wird verifiziert…",
-  "97e8846a95676d83": [["percent"], " % heruntergeladen · Zum Abbrechen tippen"],
-  "ad4b2266be8e33a7": ["Downloadfortschritt von ", ["model"]],
   "a135458db20815f8": "Lokales Modell",
   "89761ede903fb92e": "In dieser Umgebung nicht verfügbar",
   "7e5e2d5fb7782e28": [["model"], " wird verifiziert…"],
@@ -11116,7 +11195,6 @@
   "382039fd6af12147": "Stopp wird erzwungen...",
   "a1af3dde46a1f1f9": "Agent erzwungen stoppen",
   "53fefcb6e5f1ac2f": "Er hat nicht auf Stopp reagiert. Erzwungenes Stoppen beendet die Runde und beendet die Prozesse des Agenten, sofern andere arbeitende Threads sie nicht mitnutzen.",
-  "3d7a303d3e2151e2": "Wird gestartet…",
   "00a81a460be9ba18": ["Genehmigungsanfrage von ", ["title"], " öffnen"],
   "dbfac68a98ec122a": ["Frage von ", ["title"], " öffnen"],
   "3f4ff0cbfbaa6f2b": "Ziel fortsetzen",
@@ -11130,12 +11208,13 @@
   "2d70e3b344c65591": "Die Unterhaltung konnte nicht angezeigt werden",
   "84f4cf2931251360": "Sende Feedback, um diese Anfrage abzulehnen",
   "071b8c1c6ac06f60": "Sende eine Nachricht, um abzulehnen und den Agenten umzulenken",
+  "4cf9f622f256004d": "Arbeitsordner fehlt",
   "3931dd33281646aa": "Aufgabe wird gestartet…",
   "1e4799a24780496c": "Prompt-Link kopieren",
   "c8b554791f39f200": [["title"], " ", ["before"], " → ", ["after"], " Tokens"],
   "a2195e7a986c1341": "Ausstehend",
   "c2cd1abeed1da46d": "Kontextkomprimierung",
-  "202218c66cf95127": "Von mTalk gesendet",
+  "459ec6d0ae541511": "Sent by mTalk",
   "c37f986818531665": "Ausstehende Nachricht bearbeiten",
   "de5331276861cb54": "Nachricht kopieren",
   "afe99176d9110617": "Ab dieser Antwort forken",
@@ -11296,13 +11375,18 @@
   ],
   "7f7d9cafe0ef59ce": "Zu normalem Thread machen",
   "a7035bda0397843c": "Das Verschieben konnte nicht abgebrochen werden",
+  "ed512fa2d9b5afd8": ["Wechselt nach diesem Durchlauf zu ", ["machine"]],
   "25acf871e04fd9e1": ["Wird nach ", ["machine"], " verschoben, sobald diese Runde endet"],
   "9fc74d4e879282e0": ["Wird nach ", ["machine"], " verschoben…"],
   "85c008045c774474": ["Verbindung zu ", ["machine"], " wird hergestellt…"],
   "fa8c2a354a92a66a": ["Dieser Thread wird auf ", ["machine"], " fortgesetzt"],
   "8b89c0dbe806dc05": ["Verschieben nach ", ["machine"], " fehlgeschlagen"],
   "baf64071cc2e04c5": "Wenn du eine Nachricht sendest, bleibt er stattdessen hier.",
+  "72c26bdca02da5c8": "Angehalten. Fortsetzen, um ihn zu verschieben.",
+  "a81c59f6e1864009": "Deine Nachricht läuft dort, sobald alles hier in der Warteschlange erledigt ist.",
   "99203222db28dd1c": "Diese Kopie ist schreibgeschützt.",
+  "409edf4c41cb0f96": "Deine Nachricht wurde nicht gesendet. Sie kommt auf dem Desktop oder im Web zurück in den Editor.",
+  "5fbd933792864a50": "Aus der Warteschlange entfernen und den Thread hier behalten",
   "7741c39a6118bd1b": "Hier behalten",
   "be370e07948a1bd6": ["Auf ", ["machine"], " öffnen"],
   "5ba1a795e4ccbb92": "Der Thread konnte nicht verschoben werden.",
@@ -11490,6 +11574,16 @@
   ],
   "ad759f5617a56aad": "Sein Thread ist noch nicht verfügbar",
   "2a61b633ec5035a5": "Noch keine Agenten",
+  "16b4c53c12aac779": "Ordner auswählen",
+  "73ec94623d406aa9": "Ohne Projekt fortfahren",
+  "82bae19370780d87": "Erneut prüfen",
+  "498701a5b08b60f0": "Thread in ein Projekt verschieben",
+  "fcd156036dc2d6e9": "Der Arbeitsordner konnte nicht geändert werden.",
+  "6984eaf8ef935d1e": "Thread verschieben",
+  "0ee67c40e79362f8": "Arbeitsordner fehlt",
+  "2df76011417604dd": "Dieser Thread wird in einem leeren Ordner fortgesetzt. Der Gesprächsverlauf bleibt erhalten.",
+  "9ed416604a3e6a5f": "Der Gesprächsverlauf bleibt im Thread. Die Dateien bleiben in ihrem aktuellen Ordner.",
+  "6837963e9a802a65": "Aktueller Ordner",
   "d78f456d2f703d4b": ["Wird am ", ["date"], " fortgesetzt."],
   "d9bd02973d2041d5": ["Wurde am ", ["date"], " zurückgesetzt."],
   "08dda9f2f412fd4b": ["Wird am ", ["date"], " zurückgesetzt."],
@@ -11917,7 +12011,7 @@
   ],
   "1f8486f9b5a75976": "Nutzungszugriff konnte nicht gespeichert werden",
   "411d9136c9e0dae3": "Agenten-Nutzung anzeigen?",
-  "b8621dc367f22530": "mTalk liest das systemweit von jedem Agenten. Wähle, welche Agenten du erlaubst.",
+  "26cc6ef0742afa22": "mTalk reads these from each agent, system-wide. Pick which agents to allow.",
   "16d1331d666983ae": "Du kannst das für jeden Agenten in den Web- oder Desktop-Einstellungen unter Anbieter ändern.",
   "20b2af0ee024aed5": [["environment"], " · ", ["detail"]],
   "a4620bf76d66be52": "Erlauben",
@@ -12007,6 +12101,7 @@
       ]
     }
   ],
+  "5e11ff0d5ef8c6e4": "Balken zeigen das verbleibende Kontingent.",
   "ef6f24ec951d5f6b": [
     {
       "i": 1,
@@ -12047,9 +12142,6 @@
     " % des Kontingents wieder her"
   ],
   "427c46cf712e8cb6": "Reset-Guthaben",
-  "3511278d5dd9baa7": "über dem Tempo",
-  "0917c826a5fdee5a": "im Tempo",
-  "6cd96f5df77bdddd": "unter dem Tempo",
   "00820760aab71c06": "Zurücksetzung angewendet. Deine Zeitfenster wurden geleert.",
   "4a026afae5f2ff86": "Gerade gibt es nichts zurückzusetzen.",
   "31f9b9adac633168": "Kein Reset-Guthaben mehr.",
@@ -12060,6 +12152,25 @@
   "7fc8f79fcdf6155a": ["↻ +", ["percent"], " % jetzt"],
   "1072a927e7f1d2be": ["↻ +", ["percent"], " % Wird gleich zurückgesetzt"],
   "1375fbce39327151": ["↻ +", ["percent"], " % in ", ["duration"]],
+  "db30cb90467b0d08": [["label"], ": ", ["remaining"], " % übrig, ", ["resetsIn"]],
+  "c87fc6747c147890": [
+    ["label"],
+    ": ",
+    ["remaining"],
+    " % übrig, ",
+    ["timeLeft"],
+    " % des Zeitfensters übrig, ",
+    ["resetsIn"]
+  ],
+  "d5f8adfb2413e4cc": [
+    ["label"],
+    ": ",
+    ["remaining"],
+    " % übrig, ",
+    ["timeLeft"],
+    " % des Zeitfensters übrig"
+  ],
+  "07fae7a02a793ba4": [["summary"], ", ", ["paceLabel"]],
   "79846f578813afa9": "Kontobezeichnung ausblenden",
   "405bf172f0f71621": "Kontobezeichnung anzeigen",
   "5994784ab1680709": "Wird verwendet…",
@@ -12192,10 +12303,24 @@
   "3c3a60f7ed588826": "Diese Aufnahme konnte nicht gelesen werden. Versuch erneut aufzunehmen.",
   "136e886dfbe5951a": "Die Sprachaufnahme ist nicht bereit. Versuch es erneut.",
   "a10ccb794f8ad2a5": "Installiere in Einstellungen → Spracheingabe ein Transkriptionsmodell für diese Umgebung und versuch es dann erneut.",
-  "8aa3e3ac3bbc5255": "Aktualisiere mTalk, um in einer Umgebung zu transkribieren.",
+  "51224bf39be45c26": "Update mTalk to transcribe on an environment.",
   "392ddd7038b5cc2b": "Wird vorbereitet",
   "357e12a1c75e47a0": ["Aufnahme ", ["time"]],
   "ab3942bf93ba68fc": "Wird transkribiert",
+  "531fa0fa2c727c6a": "Deine Umgebung für Spracheingabe ist nicht mehr gekoppelt. Siehe Einstellungen → Spracheingabe.",
+  "f1b30f309f05c1d9": [
+    ["environment"],
+    " ist nicht verbunden. Siehe Einstellungen → Spracheingabe."
+  ],
+  "8969afc542819038": [
+    ["environment"],
+    " kann gerade nicht transkribieren. Siehe Einstellungen → Spracheingabe."
+  ],
+  "20d2383b9c7cc4d1": "Dieses Gerät kann keine Sprache transkribieren. Siehe Einstellungen → Spracheingabe.",
+  "825983e2bd68b425": "Apple Speech erfordert iOS 26. Wähle Parakeet in Einstellungen → Spracheingabe.",
+  "7277226d259ce206": "Apple Speech erfordert iOS 26. Lade Parakeet in Einstellungen → Spracheingabe herunter.",
+  "a0e3bdce805a6717": "Apple Speech ist hier nicht verfügbar. Wähle Parakeet in Einstellungen → Spracheingabe.",
+  "aa8a2303603a510f": "Apple Speech ist hier nicht verfügbar. Lade Parakeet in Einstellungen → Spracheingabe herunter.",
   "d5c3087874b4aaba": "Die Antwort konnte nicht gesendet werden",
   "60fbd9ca94b40a70": ["Begründung für ", ["title"]],
   "b309ef79a47395cb": "Warum, in einem Satz. Gilt für die Antwort, die du wählst.",
@@ -12326,6 +12451,60 @@
   "ae256243ff39801c": "Ein Workflow verbindet Agenten, Code, Zeitpläne und Fragen an dich zu einer Ausführung, die Neustarts übersteht. Schreib einen auf deinem Computer, unter Workflows, dann Definitionen.",
   "4a5656545d7afcc7": "Alle Arten",
   "4ac409f8bf70ce6e": "Sonstige",
+  "85003b82bafd73a6": ["Vor ", ["age"], " geprüft"],
+  "921e608e5fef7ef6": "Fehler",
+  "15166c1be00d83be": "Nicht verfügbar",
+  "969c6dfdfacd5f51": "Erfordert Aufmerksamkeit",
+  "0e36da0aa64af528": [["balance"], " Credits"],
+  "cdbc2b213394df54": [["requests"], " Anfragen · ", ["failures"], " fehlgeschlagen"],
+  "d33ab425ff18035f": ["Abkühlphase bis ", ["time"]],
+  "5defb8d12d593043": "Vollständiger Fehler",
+  "bdbedf287b518e53": "Als Nutzungshost festlegen",
+  "86e4610e4992f0fb": "Kein Nutzungshost",
+  "cdc7a3a82a76aa69": "Von diesem Gerät verbunden",
+  "d9804a767d3ca658": "Von diesem Gerät nicht verbunden",
+  "01fc9b053ea83a67": "Nutzungshost",
+  "bba2028df2049381": "Keine Nutzungsquellen eingerichtet",
+  "cf9990d66f9f32b4": [
+    "Nutzungshost ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ist von diesem Gerät nicht verbunden."
+  ],
+  "4e685a40d8f77f0b": [
+    "Nutzungshost ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " hat keine lesbaren Hub-Konten."
+  ],
+  "6b89e29009af4218": [
+    "Gelesen von ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "1642687e3e11a1b4": "Suche nach Hubs…",
+  "78c569fedb7aa961": "Nutzungsquelle entfernen?",
+  "e2f9d96f5fc65723": "Die gespeicherte Verbindung und ihre Zugangsdaten werden aus dieser Umgebung entfernt.",
+  "2c85087e081fedbe": "Loopback-Port",
+  "418b319790539d66": "Suchen",
+  "4495541457033308": "Eigene agy-Anmeldung dieses Macs verwenden",
+  "92e1506dea6be915": "Hub hinzufügen",
+  "b341379b23d2eddd": "HTTP-Quelle hinzufügen",
+  "fb529f4955f8ca8e": "Verwaltungsschlüssel oder Token",
+  "b4c59b031d777d27": "Nutzungsquellen",
+  "45fbb45a285eaaf5": "Zum Ändern von Nutzungsquellen sind Berechtigungen zum Verwalten von Anbietern und Schreiben von Einstellungen erforderlich.",
+  "216236e12f4a23e6": "Suche nach Hubs…",
+  "1ef3233c9876d899": "Auf diesem Mac erkannt",
+  "2569feb949ad019a": "Keine Hubs auf diesem Mac gefunden",
+  "c52f1198c089d034": "Anderen Port prüfen",
+  "3fc084d8390c09f1": "Eigene agy-Anmeldung dieses Macs verwenden",
+  "3df4102ec32d3e85": "agy ist auf diesem Mac nicht installiert.",
   "1cddd78588e82fc5": "Chats",
   "e680f3baa388d993": "Issues durchsuchen",
   "f86e230035fbc5eb": "Issues filtern",
@@ -12842,159 +13021,5 @@
   "729aee320c60dae6": "Alle ausblenden",
   "85e05be6a9ae3c23": "Zen",
   "9ef3a733ac26bb62": "Tool-Aufrufe im Chat",
-  "8d545d54c0a9e950": "Die Befehle, Bearbeitungen und Suchen ausblenden, die Agenten ausführen. „Erfolgreiche ausblenden“ behält Fehler. „Zen“ zeigt nur endgültige Antworten. Genehmigungen, Fragen und Fehler werden immer angezeigt.",
-  "37217296b2d03faf": "In ein Projekt verschieben…",
-  "3b89afbe41e33667": "Ordnerpfad",
-  "a2b6a9bf7a33afb7": "Projektordner ändern",
-  "e7bd97e7e42f893c": "Arbeitsordner auswählen",
-  "39db243430e8a76e": "Ordner verwenden",
-  "4cf9f622f256004d": "Arbeitsordner fehlt",
-  "16b4c53c12aac779": "Ordner auswählen",
-  "73ec94623d406aa9": "Ohne Projekt fortfahren",
-  "82bae19370780d87": "Erneut prüfen",
-  "498701a5b08b60f0": "Thread in ein Projekt verschieben",
-  "fcd156036dc2d6e9": "Der Arbeitsordner konnte nicht geändert werden.",
-  "6984eaf8ef935d1e": "Thread verschieben",
-  "0ee67c40e79362f8": "Arbeitsordner fehlt",
-  "2df76011417604dd": "Dieser Thread wird in einem leeren Ordner fortgesetzt. Der Gesprächsverlauf bleibt erhalten.",
-  "9ed416604a3e6a5f": "Der Gesprächsverlauf bleibt im Thread. Die Dateien bleiben in ihrem aktuellen Ordner.",
-  "6837963e9a802a65": "Aktueller Ordner",
-  "9ddec1d5b55a3f2a": "Lade Parakeet in Einstellungen → Spracheingabe herunter.",
-  "e7fb70c78b443b82": "Parakeet braucht ein neueres Gerät. Siehe Einstellungen → Spracheingabe.",
-  "9bfb45a6b039439e": "Nicht genug freier Speicher. Parakeet braucht etwa 480 MB.",
-  "e9c18681375fd219": "Parakeet konnte auf diesem Gerät nicht vorbereitet werden. Lade es erneut herunter.",
-  "de9996aeadba7dec": "Parakeet braucht ein neueres Gerät.",
-  "e13f15eefd3f1e3c": "Parakeet konnte nicht heruntergeladen werden. Prüfe deine Verbindung und versuch es erneut.",
-  "f92be5a9eea7202d": "Parakeet konnte nicht geladen werden. Versuch es erneut.",
-  "31d7b075d1248052": "Parakeet konnte nicht heruntergeladen werden",
-  "ed12572ac14e6c59": [["model"], " entfernen?"],
-  "ac2fb2d63b5f3d84": [
-    "Gibt etwa 480 MB frei. Diktieren auf diesem Gerät nutzt wieder ",
-    ["engine"],
-    "."
-  ],
-  "023a426959e8afde": "Entfernen",
-  "2753a3e4baa36a2a": "Methode auf diesem Gerät",
-  "fe0de592a034f8ce": "Erfordert iOS 26",
-  "b4239818d2052662": "Auf diesem Gerät nicht verfügbar",
-  "a5d663cb5eb06212": "Löscht das heruntergeladene Modell von diesem Gerät.",
-  "5d4b16777d8d0444": "Wird abgebrochen…",
-  "a0e3bdce805a6717": "Apple Speech ist hier nicht verfügbar. Wähle Parakeet in Einstellungen → Spracheingabe.",
-  "aa8a2303603a510f": "Apple Speech ist hier nicht verfügbar. Lade Parakeet in Einstellungen → Spracheingabe herunter.",
-  "5739aaca3ebea32a": "In iOS integriert, in vielen Sprachen.",
-  "57f00705e43bc1c1": [
-    "Etwa 480 MB. Lass ",
-    ["product"],
-    " geöffnet, bis der Download fertig ist; danach läuft es ohne Verbindung auf diesem Gerät."
-  ],
-  "52ac73bf84b61310": [
-    ["model"],
-    " transkribiert 25 europäische Sprachen auf diesem Gerät, und Audio verlässt es nie. Nutze ",
-    ["engine"],
-    " für andere Sprachen."
-  ],
-  "3536211e16662d06": "Erfordert ein neueres Gerät",
-  "88c2b17b788c0bf7": "Etwa 480 MB · Zum Herunterladen tippen",
-  "12f7fde51e29ae5b": "Wird vorbereitet… · Zum Abbrechen tippen",
-  "631c511784f0e632": "Download unvollständig · Zum Fortsetzen tippen",
-  "1864ce4e8c023f7a": "Download entfernen",
-  "2871b7d1037431d6": "Heruntergeladen · Läuft langsamer auf diesem Gerät",
-  "93e0662fb787e295": "Heruntergeladen · Läuft auf diesem Gerät",
-  "77dbdb1f4b8a0e94": [["model"], " entfernen"],
-  "96cda1d46c17c213": "Apple Speech erfordert iOS 26 oder neuer, ein unterstütztes Gerät und eine unterstützte Sprache. Parakeet funktioniert auf den meisten Geräten auch ohne, sobald es heruntergeladen ist. Das Diktieren deiner Tastatur ist davon getrennt.",
-  "531fa0fa2c727c6a": "Deine Umgebung für Spracheingabe ist nicht mehr gekoppelt. Siehe Einstellungen → Spracheingabe.",
-  "f1b30f309f05c1d9": [
-    ["environment"],
-    " ist nicht verbunden. Siehe Einstellungen → Spracheingabe."
-  ],
-  "8969afc542819038": [
-    ["environment"],
-    " kann gerade nicht transkribieren. Siehe Einstellungen → Spracheingabe."
-  ],
-  "20d2383b9c7cc4d1": "Dieses Gerät kann keine Sprache transkribieren. Siehe Einstellungen → Spracheingabe.",
-  "825983e2bd68b425": "Apple Speech erfordert iOS 26. Wähle Parakeet in Einstellungen → Spracheingabe.",
-  "7277226d259ce206": "Apple Speech erfordert iOS 26. Lade Parakeet in Einstellungen → Spracheingabe herunter.",
-  "0e36da0aa64af528": [["balance"], " Credits"],
-  "cdbc2b213394df54": [["requests"], " Anfragen · ", ["failures"], " fehlgeschlagen"],
-  "d33ab425ff18035f": ["Abkühlphase bis ", ["time"]],
-  "78c569fedb7aa961": "Nutzungsquelle entfernen?",
-  "e2f9d96f5fc65723": "Die gespeicherte Verbindung und ihre Zugangsdaten werden aus dieser Umgebung entfernt.",
-  "2c85087e081fedbe": "Loopback-Port",
-  "4495541457033308": "Eigene agy-Anmeldung dieses Macs verwenden",
-  "92e1506dea6be915": "Hub hinzufügen",
-  "b341379b23d2eddd": "HTTP-Quelle hinzufügen",
-  "fb529f4955f8ca8e": "Verwaltungsschlüssel oder Token",
-  "b4c59b031d777d27": "Nutzungsquellen",
-  "1ef3233c9876d899": "Auf diesem Mac erkannt",
-  "2569feb949ad019a": "Keine Hubs auf diesem Mac gefunden",
-  "3fc084d8390c09f1": "Eigene agy-Anmeldung dieses Macs verwenden",
-  "3df4102ec32d3e85": "agy ist auf diesem Mac nicht installiert.",
-  "85003b82bafd73a6": ["Vor ", ["age"], " geprüft"],
-  "921e608e5fef7ef6": "Fehler",
-  "15166c1be00d83be": "Nicht verfügbar",
-  "969c6dfdfacd5f51": "Erfordert Aufmerksamkeit",
-  "45fbb45a285eaaf5": "Zum Ändern von Nutzungsquellen sind Berechtigungen zum Verwalten von Anbietern und Schreiben von Einstellungen erforderlich.",
-  "5defb8d12d593043": "Vollständiger Fehler",
-  "a860c4345ebe7222": "Dieser Hub ist bereits hinzugefügt",
-  "73be143d5107a033": "Auf diesem Port wurde kein Hub mit einem standardmäßig gespeicherten Verwaltungsschlüssel gefunden.",
-  "db30cb90467b0d08": [["label"], ": ", ["remaining"], " % übrig, ", ["resetsIn"]],
-  "2e9a6585b67178ab": [["label"], ": ", ["remaining"], " % übrig"],
-  "c87fc6747c147890": [
-    ["label"],
-    ": ",
-    ["remaining"],
-    " % übrig, ",
-    ["timeLeft"],
-    " % des Zeitfensters übrig, ",
-    ["resetsIn"]
-  ],
-  "d5f8adfb2413e4cc": [
-    ["label"],
-    ": ",
-    ["remaining"],
-    " % übrig, ",
-    ["timeLeft"],
-    " % des Zeitfensters übrig"
-  ],
-  "418b319790539d66": "Suchen",
-  "c52f1198c089d034": "Anderen Port prüfen",
-  "1b81b5020415a27d": [
-    "Es konnte nicht überprüft werden, wem der Listener an Port ",
-    ["port"],
-    " gehört."
-  ],
-  "07fae7a02a793ba4": [["summary"], ", ", ["paceLabel"]],
-  "216236e12f4a23e6": "Suche nach Hubs…",
-  "1642687e3e11a1b4": "Suche nach Hubs…",
-  "bdbedf287b518e53": "Als Nutzungshost festlegen",
-  "86e4610e4992f0fb": "Kein Nutzungshost",
-  "cdc7a3a82a76aa69": "Von diesem Gerät verbunden",
-  "d9804a767d3ca658": "Von diesem Gerät nicht verbunden",
-  "01fc9b053ea83a67": "Nutzungshost",
-  "bba2028df2049381": "Keine Nutzungsquellen eingerichtet",
-  "6b89e29009af4218": [
-    "Gelesen von ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "cf9990d66f9f32b4": [
-    "Nutzungshost ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " ist von diesem Gerät nicht verbunden."
-  ],
-  "4e685a40d8f77f0b": [
-    "Nutzungshost ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " hat keine lesbaren Hub-Konten."
-  ],
-  "ed3d33ec5b19a162": ["+", ["percent"], "% in ", ["duration"]],
-  "5e11ff0d5ef8c6e4": "Balken zeigen das verbleibende Kontingent."
+  "8d545d54c0a9e950": "Die Befehle, Bearbeitungen und Suchen ausblenden, die Agenten ausführen. „Erfolgreiche ausblenden“ behält Fehler. „Zen“ zeigt nur endgültige Antworten. Genehmigungen, Fragen und Fehler werden immer angezeigt."
 }

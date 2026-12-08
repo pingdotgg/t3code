@@ -357,6 +357,14 @@ export function readThreadTurnItems(ref: ScopedThreadRef) {
   );
 }
 
+/** The thread's move as its loaded projection has it now, with the message it carries. */
+export function readThreadHandoff(ref: ScopedThreadRef) {
+  return (
+    appAtomRegistry.get(environmentThreadDetails.quietThreadAtom(ref))?.projection.thread.handoff ??
+    null
+  );
+}
+
 export function readThreadShell(ref: ScopedThreadRef): EnvironmentThreadShell | null {
   return appAtomRegistry.get(environmentThreadShells.threadShellAtom(ref));
 }

@@ -25,10 +25,13 @@ export function importedMessageEvents(input: {
   readonly threadId: ThreadId;
   readonly index: number;
   readonly message: ImportedHistoryMessage;
+  /** Names the message, and how it is drawn, in place of the one its position gives it. */
+  readonly messageId?: MessageId;
+  readonly linkedSender?: OrchestrationV2ConversationMessage["linkedSender"];
 }): ReadonlyArray<OrchestrationV2DomainEvent> {
   const ordinal = input.index + 1;
   const suffix = String(input.index).padStart(6, "0");
-  const messageId = MessageId.make(`${input.threadId}:${suffix}`);
+  const messageId = input.messageId ?? MessageId.make(`${input.threadId}:${suffix}`);
   const turnItemId = TurnItemId.make(`${input.prefix}:turn-item:${input.threadId}:${suffix}`);
   const at = DateTime.makeUnsafe(input.message.createdAt);
   const common = {
@@ -69,6 +72,7 @@ export function importedMessageEvents(input: {
     role: input.message.role,
     text: input.message.text,
     attachments: [],
+    ...(input.linkedSender === undefined ? {} : { linkedSender: input.linkedSender }),
     streaming: false,
     createdAt: at,
     updatedAt: at,
@@ -84,6 +88,7 @@ export function importedMessageEvents(input: {
           inputIntent: "turn_start",
           text: input.message.text,
           attachments: [],
+          ...(input.linkedSender === undefined ? {} : { linkedSender: input.linkedSender }),
         }
       : {
           ...common,

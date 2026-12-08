@@ -710,8 +710,9 @@ describe("AgentAwarenessRelay", () => {
         assert.equal(publications[1]?.state?.phase, status);
 
         const now = yield* DateTime.now;
+        const { handoff: _handoff, ...terminalThread } = terminal;
         const settled = {
-          ...terminal,
+          ...terminalThread,
           settledOverride: "settled" as const,
           settledAt: now,
           lastVisitedAt: null,

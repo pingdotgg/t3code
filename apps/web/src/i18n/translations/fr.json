@@ -305,6 +305,33 @@
   "961568ec31c542e9": [["first"], " et ", ["second"]],
   "ece098da718ddc46": [["first"], " et ", ["last"]],
   "4a6cef2560bb9a7d": [["first"], ", ", ["rest"]],
+  "26da66da93d4efce": [
+    ["machine"],
+    " est lié à ",
+    ["source"],
+    " avec un accès limité. Accordez-lui un accès complet dans Réglages → Connexions sur ",
+    ["machine"],
+    "."
+  ],
+  "27a7a3673418f3a2": ["Mettez à jour mTalk sur ", ["machine"]],
+  "f922ff76358c424b": "Cet appareil ne peut pas relier ces machines.",
+  "bb7a0958be9b43a3": [["source"], " n’a pas d’adresse pour ", ["machine"], "."],
+  "b3266b70fd76bdac": [
+    ["machine"],
+    " n’a pas de nom https ou Tailscale auquel ",
+    ["source"],
+    " puisse se lier."
+  ],
+  "fd3efa53e1612a1a": [
+    "Pas de ",
+    ["provider"],
+    " sur ",
+    ["machine"],
+    ". Changez d’abord de modèle."
+  ],
+  "4bf9a0873b2618c8": ["Vérification de ", ["machine"], "…"],
+  "5a2706142f66dcab": [["machine"], " ne peut plus accueillir ce fil."],
+  "8dfead3c3cd6c294": ["Choisissez un projet sur ", ["machine"], "."],
   "ecc6d3027eee509d": "Normal",
   "4d4fa2e9cff279f9": [["label"], " activé"],
   "c3ebf54d06929c29": [["label"], " désactivé"],
@@ -6262,6 +6289,7 @@
   "e7fa4b36cd271dda": "Répartition automatique",
   "0835c108d19201de": "Exécuter sur",
   "b969a1b480d68ad4": "Espace de travail",
+  "9bbecec926c3b695": "Réessayer",
   "7c2184e604649f63": "Arrêtez le tour en cours pour changer de worktree.",
   "780bf019846f3721": "L’API Presse-papiers n’est pas disponible pour copier le nom de la branche.",
   "3dad39d8368e9841": "Impossible de copier le nom de la branche dans le presse-papiers.",
@@ -6306,6 +6334,7 @@
   ],
   "d4b2f7ee5a355f8b": "Espace de travail",
   "52fe31800606ec22": "Ajouter à une autre machine",
+  "dbf30432626b9014": ["Passe sur ", ["machine"], " au prochain envoi"],
   "73aa44f35aa128cb": "Analyse",
   "2336aeedb9bb9c14": "Remarque",
   "721ed4a6fdc2fd3a": "Astuce",
@@ -6437,6 +6466,9 @@
       }
     ]
   ],
+  "bcf1025a64468ca6": "Passe sur une autre machine au prochain envoi",
+  "0b96bf612968d405": "relie les deux machines avec un accès complet",
+  "7741c39a6118bd1b": "Le garder ici",
   "e45dcf348dd8213e": "Cette connexion ne peut pas modifier les fils.",
   "4cf9f622f256004d": "Dossier de travail introuvable",
   "4a57287a5c4bd4c6": "Préparation de la machine",
@@ -7177,7 +7209,6 @@
     " ",
     "dans ce terminal."
   ],
-  "9bbecec926c3b695": "Réessayer",
   "0e79b7a6508a6286": "Puis",
   "363b9991fa23d36b": [
     "Ignorez l’installation si vous avez déjà ",
@@ -10087,6 +10118,9 @@
     "…"
   ],
   "c3e8cd9bf44e2f43": "Affichage de ce qui a été lu auparavant.",
+  "72e9442d66796a9a": "Relié à l’envoi",
+  "4842a70a611cde2a": "Actuel",
+  "619892264737e0aa": "Interrogation des machines associées…",
   "40feda290b02e463": ["Langage : ", ["language"]],
   "851e344cd1d660bb": "Désactiver le retour à la ligne",
   "7680872380257a67": "Retour à la ligne",
@@ -10419,6 +10453,26 @@
   "cca1b18e73991009": ["Sous-agent ", ["model"], " : ", ["status"]],
   "ae51240f58f43cb1": "S’exécute de façon autonome",
   "6e213186f9f6f071": "Ouvrir le parent",
+  "1200991b25505a2a": "Impossible d’envoyer le message en file d’attente",
+  "8e4f4a8e430c7ff1": "Impossible de retirer le message en file d’attente",
+  "a585da1d1169a9cc": "Votre message est de retour dans l'éditeur. Le déplacement est peut-être encore en file d'attente ; si c'est le cas, retirez-le de la file.",
+  "6d67eab33f77bd0e": ["Message en file d’attente qui déplace ce fil sur ", ["machine"]],
+  "9d8661ea115638b2": ["S’exécute sur ", ["machine"]],
+  "b0f38030dd99aa29": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "1 fichier joint",
+        "other": [["count"], " fichiers joints"]
+      }
+    ]
+  ],
+  "d636ea8968d17cf4": "Modifier le message en file d’attente",
+  "36a859115a6595f4": "Modifier dans la zone de saisie",
+  "2dc9aa6d357cd5bd": "Retirer le message de la file d’attente",
+  "5fbd933792864a50": "Retirer de la file et garder le fil ici",
+  "3d9761e81798fcd8": "Reprendre",
   "660cc8dae49b790d": "Impossible d’envoyer le message en file d’attente",
   "c2d2854c41d42826": [
     [
@@ -10447,9 +10501,6 @@
   "e22cc8c6ea3fcab1": "Envoyer dans le tour en cours",
   "916d94493a523a44": "Annuler la modification du message en file d’attente",
   "a9c0add2f73225a3": ["Modifier dans la zone de saisie (", ["shortcut"], ")"],
-  "36a859115a6595f4": "Modifier dans la zone de saisie",
-  "d636ea8968d17cf4": "Modifier le message en file d’attente",
-  "2dc9aa6d357cd5bd": "Retirer le message de la file d’attente",
   "c40dd083ef2241c1": "Afficher moins",
   "a65ef296dab81f1b": [
     [
@@ -10470,6 +10521,8 @@
   "f23293d01355608c": "Sent by mTalk",
   "ded43a280aed9f20": "Ouvrir le fil",
   "7635dd64bbbe10ec": "Ouvrir l’automatisation",
+  "28846ef77c2a6f87": "Message non envoyé",
+  "a13639131a8975e6": "Renvoyer",
   "6f0e108a57a89d78": "Pull requests indisponibles",
   "f8d22aefa7627018": "Update this environment's mTalk server to browse pull requests.",
   "9d4dd7d1d3c2c1bf": "Tickets indisponibles",
@@ -10851,9 +10904,11 @@
   "f98692d4248cd7c5": "Impossible d’en faire un fil normal",
   "7f7d9cafe0ef59ce": "En faire un fil normal",
   "25acf871e04fd9e1": ["Déplacement vers ", ["machine"], " à la fin de ce tour"],
+  "ed512fa2d9b5afd8": ["Passera sur ", ["machine"], " après ce tour"],
   "baf64071cc2e04c5": "Envoyer un message le garde ici.",
+  "72c26bdca02da5c8": "Arrêté. Reprenez pour le déplacer.",
+  "a81c59f6e1864009": "Votre message s’exécutera là-bas une fois tout ce qui est en file ici terminé.",
   "a7035bda0397843c": "Impossible d’annuler le déplacement",
-  "7741c39a6118bd1b": "Le garder ici",
   "9fc74d4e879282e0": ["Déplacement vers ", ["machine"], "…"],
   "fa8c2a354a92a66a": ["Ce fil se poursuit sur ", ["machine"]],
   "99203222db28dd1c": "Cette copie est en lecture seule.",
@@ -10867,7 +10922,6 @@
   "66e4b3e778f6dc5b": ["Déplacer vers ", ["machine"]],
   "5c22704c8f35eb62": "Continuer sur une autre machine",
   "f174b5d3c91658f9": "Le fil est déplacé avec sa conversation et son code, y compris les commits non poussés et les modifications non commitées. Cette copie passe en lecture seule.",
-  "619892264737e0aa": "Interrogation des machines associées…",
   "560be3ec0622a04c": "en cours",
   "f854bef94bef8739": "en échec",
   "5eec9a47686ed263": "arrêtée",
@@ -11433,6 +11487,10 @@
   "3891abbe6d922b98": "Dissocier du fil",
   "7e82ef7092c343b4": "(invité)",
   "c1a07f59c7c5db2e": "Relancez ou retirez les envois en échec avant d’enregistrer.",
+  "65b6f949099a9c6e": "Il répondait à un message ; le compositeur garde la réponse qu'il avait déjà.",
+  "d7e7855f6e0e9506": "Joignez à nouveau les fichiers",
+  "cd1eb92d29c07d63": "Votre message est de retour dans le compositeur",
+  "5585bb00ac93ceac": "Le fil n’a pas été déplacé : votre message est revenu dans la zone de saisie sans ses pièces jointes.",
   "bd992b8d589981a8": "Supervisé",
   "112aa42155af0019": "Demander avant les commandes et les modifications de fichiers.",
   "1d90e83ff6260ec8": "Accepter les modifications automatiquement",
@@ -11560,6 +11618,26 @@
   "da42facd035a4101": "Le téléchargement depuis la source a échoué.",
   "0eb20c05c6f7254f": "La limite de pièces jointes est atteinte.",
   "ee0fa654072fd5eb": "Le brouillon a refusé cette pièce jointe (doublon ou limite de pièces jointes atteinte).",
+  "c61b2a37cfab50ee": "Répondez d’abord à la demande de l’agent de déplacer ce fil.",
+  "9e6a8bbcdda1e063": ["Un déplacement vers ", ["machine"], " est déjà en attente."],
+  "78349fbf7367875f": "Ignorez d’abord l’avis du déplacement qui a échoué.",
+  "fef001af6be403b4": ["Cette app n’est pas autorisée à déplacer des fils sur ", ["machine"], "."],
+  "d319d23e67468719": "Impossible de lier ces machines. Réessayez.",
+  "903dd0af9be69c75": ["Aucune adresse n’atteint ", ["machine"], "."],
+  "380320b1296dc6f1": "La liaison a été interrompue.",
+  "1ba1efcf8735fb92": [
+    "Un lien de ",
+    ["source"],
+    " vers ",
+    ["machine"],
+    " est resté. Supprimez-le dans Réglages → Connexions sur ",
+    ["source"],
+    "."
+  ],
+  "e9f37ac3272f33db": ["Passer sur ", ["machine"], " au prochain envoi"],
+  "9033baaf8b679754": ["Aucun projet sur ", ["machine"], " n’a ce dépôt."],
+  "3bb403727623f546": ["Utiliser ", ["machine"]],
+  "dc0b07e3e259d614": "Choisissez le projet dans lequel le fil continue là-bas.",
   "9b9e4718603d7ee4": "Changer le modèle de réponse de ce fil",
   "7622fc5f36567f48": "Poser une question annexe dans une nouvelle discussion annexe",
   "fc03ea4f0b8998b7": "Identique à /side",
@@ -11580,6 +11658,13 @@
   "9bdfe3b2dfeb36f3": "Reconnexion à l’environnement. Réessayez une fois la connexion établie.",
   "13e193600720c760": "Discussion annexe non démarrée",
   "730c223883093527": "Le fil joint se trouve sur une autre machine",
+  "18daec31dd02f689": [
+    "Cette app ne peut pas vérifier si ",
+    ["machine"],
+    " peut lire « ",
+    ["title"],
+    " ». Retirez-le pour envoyer."
+  ],
   "062584d739230c90": [
     "L’agent de cette machine ne peut pas lire « ",
     ["title"],
@@ -11612,7 +11697,6 @@
   "27b3fb9f9f6222c1": "Démarré en arrière-plan",
   "8165e9cbb12d15bc": "Ouvrir",
   "2fc7da2ccaeffac9": "Le message n’a peut-être pas été envoyé",
-  "28846ef77c2a6f87": "Message non envoyé",
   "8ffd6203ffaceda4": "Votre nouveau brouillon a été conservé. Copiez le message en échec pour le renvoyer.",
   "c069c56a37d2e044": "Votre nouveau brouillon a été conservé.",
   "39ca71ea767d048c": "L’API Presse-papiers n’est pas disponible pour copier le message en échec.",
@@ -16672,7 +16756,6 @@
   "a2d779b25fa4a143": "Tuer",
   "dbe99ef5d6f0cbc0": "Processus",
   "ae6be3b731a97a6c": "Temps CPU",
-  "4842a70a611cde2a": "Actuel",
   "7e09fc7d5ec8c2b1": "Moyenne",
   "f43cf926f684788a": "Pic",
   "7a0e38a775cd4e6d": "Mém. max",
@@ -22423,7 +22506,6 @@
       "v": "v"
     }
   ],
-  "3d9761e81798fcd8": "Reprendre",
   "8cebd63fc4c967d5": "Seule l’étape en échec est relancée ; ce qui s’est terminé avant est conservé.",
   "bc1e0a2a0f1e9552": "Vous attendent",
   "baafd874834e2074": "Aller à la décision",

@@ -3,6 +3,7 @@ import {
   CheckpointRef,
   CheckpointScopeId,
   ContextHandoffId,
+  EnvironmentId,
   EventId,
   MessageId,
   NodeId,
@@ -879,6 +880,23 @@ export const fleetProjectCreated: ApplicationProjectEvent = {
 
 export const SHELL_SETTLED_THREADS = 100;
 export const SHELL_IDLE_SUBAGENTS = 40;
+/** In the text of the message a failed move handed back, which only its thread's view reads. */
+export const SHELL_CARRIED_MESSAGE_MARKER = "carried-move-message";
+
+/** A move that failed and handed its long message back, as it waits in the thread for its user. */
+const returnedMove = {
+  state: "failed",
+  handoffId: "transfer-budget-returned-move",
+  environmentId: EnvironmentId.make("transfer-budget-box"),
+  label: "Box",
+  lastError: "Box did not answer.",
+  projectId: ProjectId.make("transfer-budget-box-project"),
+  message: {
+    messageId: MessageId.make("transfer-budget-returned-move-message"),
+    text: `${SHELL_CARRIED_MESSAGE_MARKER} ${"Carry on with the migration there. ".repeat(600)}`,
+    attachments: [],
+  },
+} as const;
 
 /**
  * A busy sidebar: settled top-level threads, settled a minute apart, with idle subagent children
@@ -896,6 +914,8 @@ export function shellFleetEvents(
       settledOverride: "settled",
       settledAt,
       updatedAt: settledAt,
+      // The newest, so cold connects load it.
+      ...(index === SHELL_SETTLED_THREADS - 1 ? { handoff: returnedMove } : {}),
     });
     if (index < SHELL_SETTLED_THREADS - SHELL_IDLE_SUBAGENTS) return [settled];
     const childId = ThreadId.make(`transfer-budget-settled-${index}-subagent`);

@@ -1045,6 +1045,7 @@ describe("ThreadPullRequestServiceV2 reads", () => {
           branchPullRequest: savedReference,
           linkedPullRequest: savedReference,
         };
+        const { handoff: _handoff, ...threadWithoutMove } = thread;
         const project: OrchestrationProjectShell = {
           id: thread.projectId,
           title: "Project",
@@ -1069,7 +1070,8 @@ describe("ThreadPullRequestServiceV2 reads", () => {
                   type: "thread.created",
                   threadId: thread.id,
                   occurredAt: NOW,
-                  payload: { ...thread, lastVisitedAt: thread.lastVisitedAt ?? null },
+                  // A shell's move carries no message; this thread has no move.
+                  payload: { ...threadWithoutMove, lastVisitedAt: thread.lastVisitedAt ?? null },
                 });
                 const sql = yield* SqlClient.SqlClient;
                 yield* sql`INSERT INTO orchestration_events (

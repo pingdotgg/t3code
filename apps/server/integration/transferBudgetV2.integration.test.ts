@@ -84,6 +84,7 @@ import {
   SHELL_IDLE_SUBAGENTS,
   SHELL_SETTLED_THREADS,
   shellFleetEvents,
+  SHELL_CARRIED_MESSAGE_MARKER,
   STALE_TODO_LAST_FINISHED_CHECKPOINT_ID,
   STALE_TODO_LIVE_RUN_ID,
   STALE_TODO_SUBAGENTS_PER_RUN,
@@ -554,6 +555,9 @@ it.live("reports V2 thread HTTP and WebSocket transfer budgets", () =>
           yield* sink.write({ events: shellFleetEvents(provider) });
           const fleetShellLegacy = yield* readShell("");
           const fleetShell = yield* readShell(CLIENT_SHELL_QUERY);
+          // A move's message reaches only clients that open its thread; the shell says it has one.
+          assert.include(decoded(fleetShell.http), "transfer-budget-returned-move-message");
+          assert.notInclude(decoded(fleetShell.http), SHELL_CARRIED_MESSAGE_MARKER);
           assert.equal(
             fleetShellLegacy.rows,
             earlierThreads + SHELL_SETTLED_THREADS + SHELL_IDLE_SUBAGENTS,

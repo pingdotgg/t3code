@@ -3292,7 +3292,7 @@ describe("storage cleanup reports and local file policies", () => {
             type: "thread.deleted",
             threadId: ThreadId.make("thread-1"),
             occurredAt: at(0),
-            payload: { ...shell({ deletedAt: at(0) }), lastVisitedAt: null },
+            payload: { ...shell({ deletedAt: at(0) }), handoff: undefined, lastVisitedAt: null },
           });
           // Deletion always sweeps so the deleted thread's checkpoint refs are pruned.
           expect(fixture.snapshotReads()).toBe(startupReads + 2 * Number(worktreeOnDelete) + 1);

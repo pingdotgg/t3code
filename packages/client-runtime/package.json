@@ -123,6 +123,10 @@
       "types": "./src/feedbackRequest.ts",
       "default": "./src/feedbackRequest.ts"
     },
+    "./machine-pick": {
+      "types": "./src/machinePick.ts",
+      "default": "./src/machinePick.ts"
+    },
     "./handoff-request": {
       "types": "./src/handoffRequest.ts",
       "default": "./src/handoffRequest.ts"

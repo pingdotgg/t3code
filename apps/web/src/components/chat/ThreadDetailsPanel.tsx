@@ -1,3 +1,4 @@
+import type { MachinePickControl } from "./useComposerMachinePick";
 import type {
   EditorId,
   EnvironmentId,
@@ -84,6 +85,8 @@ interface ThreadDetailsPanelProps extends Pick<
   autoEnvironmentLabel?: string | undefined;
   onAutoEnvironment?: (() => void) | undefined;
   onEnvironmentChange?: (environmentId: EnvironmentId) => void;
+  /** On a started thread: the machine its next message moves it to. */
+  machinePick?: MachinePickControl | null;
   onEnvModeChange: (mode: EnvMode) => void;
   envMode: EnvMode;
   activeThreadBranchOverride?: string | null;
@@ -215,6 +218,7 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
                 : {})}
               autoEnvironmentLabel={props.autoEnvironmentLabel}
               onAutoEnvironment={props.onAutoEnvironment}
+              machinePick={props.machinePick ?? null}
               {...branchToolbarProps}
               // Workspace modes follow the composer's rule, not this folder's own status.
               showGitControls={props.offersWorkspaceModes}

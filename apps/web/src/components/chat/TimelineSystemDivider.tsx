@@ -13,6 +13,8 @@ export function TimelineSystemDivider(props: {
   readonly wrapDetail?: boolean;
   readonly actionLabel?: string;
   readonly onAction?: () => void;
+  /** A visible action after the text, which keeps the divider's text as its accessible name. */
+  readonly trailingAction?: { readonly label: string; readonly onClick: () => void };
 }) {
   const Icon = props.icon;
   const content = (
@@ -75,6 +77,15 @@ export function TimelineSystemDivider(props: {
           )}
         >
           {content}
+          {props.trailingAction ? (
+            <button
+              type="button"
+              onClick={props.trailingAction.onClick}
+              className="ml-1.5 shrink-0 cursor-pointer rounded-full border border-border/70 bg-background px-2 py-0.5 font-medium transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
+            >
+              {props.trailingAction.label}
+            </button>
+          ) : null}
         </span>
       )}
       <span aria-hidden="true" className="h-px flex-1 bg-border/70" />

@@ -159,15 +159,31 @@ function mergeDraftRecord<V>(
   stored: Readonly<Record<string, V>> | undefined,
   local: Readonly<Record<string, V>>,
   baseline: Readonly<Record<string, V>>,
+  /** Combines this tab's changed entry with what another tab saved under its key. */
+  combine?: (local: V, stored: V) => V,
 ): Record<string, V> {
   const merged = { ...stored };
   for (const key of new Set([...Object.keys(local), ...Object.keys(baseline)])) {
     if (Equal.equals(local[key], baseline[key])) continue;
     const value = local[key];
+    const saved = stored?.[key];
     if (value === undefined) delete merged[key];
-    else merged[key] = value;
+    else merged[key] = combine === undefined || saved === undefined ? value : combine(value, saved);
   }
   return merged;
+}
+
+/** A message another tab took back stays taken back: a stale tab's draft only adds to the ids. */
+function keepReturnedMoveMessages(
+  local: PersistedComposerThreadDraftState,
+  stored: PersistedComposerThreadDraftState,
+): PersistedComposerThreadDraftState {
+  const ids = [
+    ...new Set([...(stored.returnedMoveMessageIds ?? []), ...(local.returnedMoveMessageIds ?? [])]),
+  ];
+  return ids.length === 0
+    ? local
+    : { ...local, returnedMoveMessageIds: ids.slice(-RETURNED_MOVE_MESSAGES_KEPT) };
 }
 
 /** Writes only what this tab changed since its last write over what other tabs saved since. */
@@ -185,6 +201,7 @@ function mergeComposerDraftStates(
       stored.draftsByThreadKey,
       local.draftsByThreadKey,
       baseline.draftsByThreadKey,
+      keepReturnedMoveMessages,
     ),
     draftThreadsByThreadKey: mergeDraftRecord(
       stored.draftThreadsByThreadKey,
@@ -336,6 +353,16 @@ const PersistedTerminalContextDraft = Schema.Struct({
 });
 type PersistedTerminalContextDraft = typeof PersistedTerminalContextDraft.Type;
 
+/** A machine a started thread's next message moves it to, held like a model pick. */
+const PersistedMachinePick = Schema.Struct({
+  environmentId: EnvironmentId,
+  label: Schema.String,
+  projectId: Schema.optionalKey(ProjectId),
+  linksOnSend: Schema.optionalKey(Schema.Literal(true)),
+});
+type ComposerMachinePick = typeof PersistedMachinePick.Type;
+const isMachinePick = Schema.is(PersistedMachinePick);
+
 const PersistedComposerThreadDraftState = Schema.Struct({
   prompt: Schema.String,
   attachments: Schema.Array(PersistedComposerImageAttachment),
@@ -351,6 +378,8 @@ const PersistedComposerThreadDraftState = Schema.Struct({
   modelSelectionExplicit: Schema.optionalKey(Schema.Boolean),
   runtimeMode: Schema.optionalKey(RuntimeMode),
   interactionMode: Schema.optionalKey(ProviderInteractionMode),
+  machinePick: Schema.optionalKey(PersistedMachinePick),
+  returnedMoveMessageIds: Schema.optionalKey(Schema.Array(Schema.String)),
 });
 type PersistedComposerThreadDraftState = typeof PersistedComposerThreadDraftState.Type;
 
@@ -482,7 +511,17 @@ export interface ComposerThreadDraftState {
   modelSelectionExplicit?: boolean;
   runtimeMode: RuntimeMode | null;
   interactionMode: ProviderInteractionMode | null;
+  /** The machine the next message moves this started thread to; kept when the content clears. */
+  machinePick?: ComposerMachinePick;
+  /**
+   * Messages of this thread's moves that already came back to this composer, so each comes back
+   * once. Only added to; they go with the draft, or when the thread moves away.
+   */
+  returnedMoveMessageIds?: ReadonlyArray<string>;
 }
+
+/** Enough to cover every move a thread could still hand back; older ones cannot return. */
+const RETURNED_MOVE_MESSAGES_KEPT = 16;
 
 export function composerDraftHasUserContent(
   draft: ComposerThreadDraftState | null | undefined,
@@ -676,6 +715,14 @@ interface ComposerDraftStoreState {
     threadRef: ComposerThreadTarget,
     runtimeMode: RuntimeMode | null | undefined,
   ) => void;
+  setMachinePick: (threadRef: ComposerThreadTarget, pick: ComposerMachinePick | null) => void;
+  /**
+   * Records that a move's message comes back to this composer; false when it already did, so
+   * whoever restores it checks and records in one step and it comes back once.
+   */
+  claimReturnedMoveMessage: (threadRef: ComposerThreadTarget, messageId: string) => boolean;
+  /** Drops the pick and the returned messages of a thread that moved away. */
+  forgetThreadMove: (threadRef: ComposerThreadTarget) => void;
   setInteractionMode: (
     threadRef: ComposerThreadTarget,
     interactionMode: ProviderInteractionMode | null | undefined,
@@ -945,6 +992,8 @@ function composerDraftContent({
   modelSelectionExplicit: _modelSelectionExplicit,
   runtimeMode: _runtimeMode,
   interactionMode: _interactionMode,
+  machinePick: _machinePick,
+  returnedMoveMessageIds: _returnedMoveMessageIds,
   ...content
 }: ComposerThreadDraftState) {
   return content;
@@ -1048,7 +1097,9 @@ function shouldRemoveDraft(draft: ComposerThreadDraftState): boolean {
     Object.keys(draft.modelSelectionByProvider).length === 0 &&
     draft.activeProvider === null &&
     draft.runtimeMode === null &&
-    draft.interactionMode === null
+    draft.interactionMode === null &&
+    draft.machinePick === undefined &&
+    draft.returnedMoveMessageIds === undefined
   );
 }
 
@@ -2220,6 +2271,17 @@ function normalizePersistedDraftsByThreadId(
       draftCandidate.interactionMode === "plan" || draftCandidate.interactionMode === "default"
         ? draftCandidate.interactionMode
         : null;
+    const machinePick = isMachinePick(draftCandidate.machinePick)
+      ? draftCandidate.machinePick
+      : null;
+    const returnedMoveMessageIds =
+      Array.isArray(draftCandidate.returnedMoveMessageIds) &&
+      draftCandidate.returnedMoveMessageIds.length > 0 &&
+      draftCandidate.returnedMoveMessageIds.every((id: unknown) => typeof id === "string")
+        ? (draftCandidate.returnedMoveMessageIds as ReadonlyArray<string>).slice(
+            -RETURNED_MOVE_MESSAGES_KEPT,
+          )
+        : null;
     const contextIds = new Map<string, string>();
     for (const [kind, entries] of [
       ["image", attachments],
@@ -2311,7 +2373,9 @@ function normalizePersistedDraftsByThreadId(
       replyTo === null &&
       !hasModelData &&
       !runtimeMode &&
-      !interactionMode
+      !interactionMode &&
+      machinePick === null &&
+      returnedMoveMessageIds === null
     ) {
       continue;
     }
@@ -2346,6 +2410,8 @@ function normalizePersistedDraftsByThreadId(
         : {}),
       ...(runtimeMode ? { runtimeMode } : {}),
       ...(interactionMode ? { interactionMode } : {}),
+      ...(machinePick ? { machinePick: { ...machinePick } } : {}),
+      ...(returnedMoveMessageIds ? { returnedMoveMessageIds: [...returnedMoveMessageIds] } : {}),
     };
   }
 
@@ -2386,7 +2452,12 @@ function stripLegacyModelSeedsFromEmptyDraftSessions(
         modelSelectionExplicit: _modelSelectionExplicit,
         ...retained
       } = draft;
-      return retained.runtimeMode || retained.interactionMode ? [[threadKey, retained]] : [];
+      return retained.runtimeMode ||
+        retained.interactionMode ||
+        retained.machinePick ||
+        retained.returnedMoveMessageIds
+        ? [[threadKey, retained]]
+        : [];
     }),
   );
 }
@@ -2445,7 +2516,9 @@ export function partializeComposerDraftStoreState(
       draft.replyTo === null &&
       !hasModelData &&
       draft.runtimeMode === null &&
-      draft.interactionMode === null
+      draft.interactionMode === null &&
+      draft.machinePick === undefined &&
+      draft.returnedMoveMessageIds === undefined
     ) {
       continue;
     }
@@ -2515,6 +2588,10 @@ export function partializeComposerDraftStoreState(
         : {}),
       ...(draft.runtimeMode ? { runtimeMode: draft.runtimeMode } : {}),
       ...(draft.interactionMode ? { interactionMode: draft.interactionMode } : {}),
+      ...(draft.machinePick ? { machinePick: { ...draft.machinePick } } : {}),
+      ...(draft.returnedMoveMessageIds
+        ? { returnedMoveMessageIds: [...draft.returnedMoveMessageIds] }
+        : {}),
     };
     persistedDraftsByThreadKey[threadKey] = persistedDraft;
   }
@@ -2793,6 +2870,10 @@ function toHydratedThreadDraft(
     ...(persistedDraft.modelSelectionExplicit ? { modelSelectionExplicit: true } : {}),
     runtimeMode: persistedDraft.runtimeMode ?? null,
     interactionMode: persistedDraft.interactionMode ?? null,
+    ...(persistedDraft.machinePick ? { machinePick: { ...persistedDraft.machinePick } } : {}),
+    ...(persistedDraft.returnedMoveMessageIds
+      ? { returnedMoveMessageIds: [...persistedDraft.returnedMoveMessageIds] }
+      : {}),
   };
 }
 
@@ -2847,6 +2928,26 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
   persist(
     (setBase, get) => {
       const set = setBase;
+      /** Applies `update` to the thread's draft, dropping a draft it leaves with nothing in it. */
+      const updateMoveState = (
+        threadRef: ComposerThreadTarget,
+        update: (draft: ComposerThreadDraftState) => ComposerThreadDraftState,
+      ) => {
+        const threadKey = resolveComposerDraftKey(get(), threadRef) ?? "";
+        if (threadKey.length === 0) return;
+        set((state) => {
+          const base = state.draftsByThreadKey[threadKey] ?? createEmptyThreadDraft();
+          const nextDraft = update(base);
+          if (nextDraft === base) return state;
+          const nextDraftsByThreadKey = { ...state.draftsByThreadKey };
+          if (shouldRemoveDraft(nextDraft)) {
+            delete nextDraftsByThreadKey[threadKey];
+          } else {
+            nextDraftsByThreadKey[threadKey] = nextDraft;
+          }
+          return { draftsByThreadKey: nextDraftsByThreadKey };
+        });
+      };
 
       return {
         draftsByThreadKey: {},
@@ -3599,6 +3700,35 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
               nextDraftsByThreadKey[threadKey] = nextDraft;
             }
             return { draftsByThreadKey: nextDraftsByThreadKey };
+          });
+        },
+        setMachinePick: (threadRef, pick) => {
+          updateMoveState(threadRef, (draft) => {
+            if (Equal.equals(draft.machinePick ?? null, pick)) return draft;
+            const { machinePick: _previous, ...rest } = draft;
+            return pick === null ? rest : { ...rest, machinePick: pick };
+          });
+        },
+        claimReturnedMoveMessage: (threadRef, messageId) => {
+          let claimed = false;
+          updateMoveState(threadRef, (draft) => {
+            const returned = draft.returnedMoveMessageIds ?? [];
+            if (returned.includes(messageId)) return draft;
+            claimed = true;
+            return {
+              ...draft,
+              returnedMoveMessageIds: [...returned, messageId].slice(-RETURNED_MOVE_MESSAGES_KEPT),
+            };
+          });
+          return claimed;
+        },
+        forgetThreadMove: (threadRef) => {
+          updateMoveState(threadRef, (draft) => {
+            if (draft.machinePick === undefined && draft.returnedMoveMessageIds === undefined) {
+              return draft;
+            }
+            const { machinePick: _pick, returnedMoveMessageIds: _returned, ...rest } = draft;
+            return rest;
           });
         },
         setInteractionMode: (threadRef, interactionMode) => {

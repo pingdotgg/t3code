@@ -28,11 +28,11 @@ import {
   McpAppUpdateModelContextInput,
 } from "./mcpApps.ts";
 import {
-  PeerLink,
   PeerLinkClientPairingInput,
   PeerLinkLinkPairingInput,
   PeerLinkClientPairingResult,
   PeerLinkCreateInput,
+  PeerLinkCreateResult,
   PeerLinkError,
   PeerLinkName,
   PeerLinkRemoveInput,
@@ -60,6 +60,7 @@ import * as RpcMiddleware from "effect/rpc/RpcMiddleware";
 import {
   EnvironmentId,
   IsoDateTime,
+  MessageId,
   NonNegativeInt,
   ProjectId,
   ThreadId,
@@ -344,6 +345,7 @@ import {
   OrchestrationV2RpcSchemas,
   OrchestrationV2ThreadHistoryPage,
   OrchestrationV2ThreadHandoff,
+  OrchestrationV2ThreadHandoffMessage,
   OrchestrationV2ThreadLaunchError,
 } from "./orchestrationV2.ts";
 import {
@@ -1061,6 +1063,8 @@ const ThreadHandoffOption = Schema.Struct({
   reason: Schema.NullOr(Schema.String),
   projectSelectionRequired: Schema.optionalKey(Schema.Boolean),
   projectChoices: Schema.optionalKey(Schema.Array(ThreadHandoffProjectChoice)),
+  /** It runs the message a move carries there. Absent from older servers and toward older peers. */
+  moveWithMessage: Schema.optionalKey(Schema.Boolean),
 });
 export type ThreadHandoffOption = typeof ThreadHandoffOption.Type;
 
@@ -1077,14 +1081,30 @@ const WsThreadHandoffStartRpc = Rpc.make(WS_METHODS.threadHandoffStart, {
     projectId: Schema.optional(ProjectId),
     /** The agent's request this accepts, when the move answers one. */
     turnItemId: Schema.optional(TurnItemId),
+    /**
+     * The user's next message, which moves the thread and runs there as theirs. It waits behind
+     * the running turn and everything queued, and the thread takes no other message until then.
+     * Only for servers that advertise `threadMoveWithMessage`.
+     */
+    message: Schema.optional(OrchestrationV2ThreadHandoffMessage),
   }),
   success: OrchestrationV2ThreadHandoff,
   error: Schema.Union([ThreadHandoffError, EnvironmentAuthorizationError]),
 });
 
 const WsThreadHandoffCancelRpc = Rpc.make(WS_METHODS.threadHandoffCancel, {
-  /** With `turnItemId` it declines that request; without, it cancels a move waiting on its turn. */
-  payload: Schema.Struct({ threadId: ThreadId, turnItemId: Schema.optional(TurnItemId) }),
+  /**
+   * With `turnItemId` it declines that request; without, it cancels a move waiting on its turn,
+   * and with `handoffId` only while that move is still the one waiting. With `handoffId` and
+   * `messageId` of a move that failed, the caller has taken that message back, so the thread
+   * stops holding it.
+   */
+  payload: Schema.Struct({
+    threadId: ThreadId,
+    turnItemId: Schema.optional(TurnItemId),
+    handoffId: Schema.optional(TrimmedNonEmptyString),
+    messageId: Schema.optional(MessageId),
+  }),
   success: Schema.Struct({}),
   error: Schema.Union([ThreadHandoffError, EnvironmentAuthorizationError]),
 });
@@ -1116,7 +1136,7 @@ const WsPeerLinksNamesRpc = Rpc.make(WS_METHODS.peerLinksNames, {
 
 const WsPeerLinksLinkRpc = Rpc.make(WS_METHODS.peerLinksLink, {
   payload: PeerLinkCreateInput,
-  success: PeerLink,
+  success: PeerLinkCreateResult,
   error: Schema.Union([PeerLinkError, EnvironmentAuthorizationError]),
 });
 

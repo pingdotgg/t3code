@@ -305,6 +305,27 @@
   "961568ec31c542e9": [["first"], " und ", ["second"]],
   "ece098da718ddc46": [["first"], " und ", ["last"]],
   "4a6cef2560bb9a7d": [["first"], ", ", ["rest"]],
+  "26da66da93d4efce": [
+    ["machine"],
+    " ist mit ",
+    ["source"],
+    " nur mit eingeschränktem Zugriff verknüpft. Gib unter Einstellungen → Verbindungen auf ",
+    ["machine"],
+    " vollen Zugriff."
+  ],
+  "27a7a3673418f3a2": ["mTalk auf ", ["machine"], " aktualisieren"],
+  "f922ff76358c424b": "Dieses Gerät kann diese Maschinen nicht verknüpfen.",
+  "bb7a0958be9b43a3": [["source"], " hat keine Adresse für ", ["machine"], "."],
+  "b3266b70fd76bdac": [
+    ["machine"],
+    " hat keinen HTTPS- oder Tailscale-Namen, mit dem sich ",
+    ["source"],
+    " verknüpfen kann."
+  ],
+  "fd3efa53e1612a1a": ["Kein ", ["provider"], " auf ", ["machine"], ". Wechsle zuerst das Modell."],
+  "4bf9a0873b2618c8": [["machine"], " wird geprüft…"],
+  "5a2706142f66dcab": [["machine"], " kann diesen Thread nicht mehr übernehmen."],
+  "8dfead3c3cd6c294": ["Wähle ein Projekt auf ", ["machine"], "."],
   "ecc6d3027eee509d": "Normal",
   "4d4fa2e9cff279f9": [["label"], " an"],
   "c3ebf54d06929c29": [["label"], " aus"],
@@ -6282,6 +6303,7 @@
   "e7fa4b36cd271dda": "Automatisch verteilen",
   "0835c108d19201de": "Ausführen auf",
   "b969a1b480d68ad4": "Arbeitsbereich",
+  "9bbecec926c3b695": "Wiederholen",
   "7c2184e604649f63": "Stoppe die aktuelle Runde, um den Worktree zu wechseln.",
   "780bf019846f3721": "Die Zwischenablage-API ist beim Kopieren des Branch-Namens nicht verfügbar.",
   "3dad39d8368e9841": "Der Branch-Name konnte nicht in die Zwischenablage kopiert werden.",
@@ -6325,6 +6347,7 @@
   ],
   "d4b2f7ee5a355f8b": "Arbeitsbereich",
   "52fe31800606ec22": "Zu einem anderen Rechner hinzufügen",
+  "dbf30432626b9014": ["Wechselt beim nächsten Senden zu ", ["machine"]],
   "73aa44f35aa128cb": "Erkenntnis",
   "2336aeedb9bb9c14": "Hinweis",
   "721ed4a6fdc2fd3a": "Tipp",
@@ -6456,6 +6479,9 @@
       }
     ]
   ],
+  "bcf1025a64468ca6": "Wechselt beim nächsten Senden auf eine andere Maschine",
+  "0b96bf612968d405": "verknüpft beide Rechner mit vollem Zugriff",
+  "7741c39a6118bd1b": "Hier behalten",
   "e45dcf348dd8213e": "Diese Verbindung kann keine Threads ändern.",
   "4cf9f622f256004d": "Arbeitsordner fehlt",
   "4a57287a5c4bd4c6": "Rechner wird vorbereitet",
@@ -7191,7 +7217,6 @@
     " ",
     "in diesem Terminal aus."
   ],
-  "9bbecec926c3b695": "Wiederholen",
   "0e79b7a6508a6286": "Dann",
   "363b9991fa23d36b": [
     "Überspringe die Installation, wenn du ",
@@ -10104,6 +10129,9 @@
     " gelesen …"
   ],
   "c3e8cd9bf44e2f43": "Angezeigt wird, was zuvor gelesen wurde.",
+  "72e9442d66796a9a": "Wird beim Senden verknüpft",
+  "4842a70a611cde2a": "Aktuell",
+  "619892264737e0aa": "Verknüpfte Rechner werden gefragt…",
   "40feda290b02e463": ["Sprache: ", ["language"]],
   "851e344cd1d660bb": "Zeilenumbruch deaktivieren",
   "7680872380257a67": "Zeilen umbrechen",
@@ -10438,6 +10466,30 @@
   "cca1b18e73991009": ["Subagent ", ["model"], ": ", ["status"]],
   "ae51240f58f43cb1": "Läuft eigenständig",
   "6e213186f9f6f071": "Übergeordnetes Element öffnen",
+  "1200991b25505a2a": "Die Nachricht in der Warteschlange konnte nicht gesendet werden",
+  "8e4f4a8e430c7ff1": "Die Nachricht in der Warteschlange konnte nicht entfernt werden",
+  "a585da1d1169a9cc": "Deine Nachricht ist wieder im Editor. Der Umzug ist vielleicht noch in der Warteschlange; falls ja, entferne ihn dort.",
+  "6d67eab33f77bd0e": [
+    "Nachricht in der Warteschlange, die diesen Thread auf ",
+    ["machine"],
+    " verschiebt"
+  ],
+  "9d8661ea115638b2": ["Läuft auf ", ["machine"]],
+  "b0f38030dd99aa29": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "1 Datei angehängt",
+        "other": [["count"], " Dateien angehängt"]
+      }
+    ]
+  ],
+  "d636ea8968d17cf4": "Eingereihte Nachricht bearbeiten",
+  "36a859115a6595f4": "Im Eingabefeld bearbeiten",
+  "2dc9aa6d357cd5bd": "Eingereihte Nachricht entfernen",
+  "5fbd933792864a50": "Aus der Warteschlange entfernen und den Thread hier behalten",
+  "3d9761e81798fcd8": "Fortsetzen",
   "660cc8dae49b790d": "Eingereihte Nachricht konnte nicht gesendet werden",
   "c2d2854c41d42826": [
     [
@@ -10474,9 +10526,6 @@
   "e22cc8c6ea3fcab1": "In die aktuelle Runde senden",
   "916d94493a523a44": "Bearbeiten der eingereihten Nachricht abbrechen",
   "a9c0add2f73225a3": ["Im Eingabefeld bearbeiten (", ["shortcut"], ")"],
-  "36a859115a6595f4": "Im Eingabefeld bearbeiten",
-  "d636ea8968d17cf4": "Eingereihte Nachricht bearbeiten",
-  "2dc9aa6d357cd5bd": "Eingereihte Nachricht entfernen",
   "c40dd083ef2241c1": "Weniger anzeigen",
   "a65ef296dab81f1b": [
     [
@@ -10497,6 +10546,8 @@
   "f23293d01355608c": "Sent by mTalk",
   "ded43a280aed9f20": "Thread öffnen",
   "7635dd64bbbe10ec": "Automatisierung öffnen",
+  "28846ef77c2a6f87": "Nachricht nicht gesendet",
+  "a13639131a8975e6": "Erneut senden",
   "6f0e108a57a89d78": "Pull Requests nicht verfügbar",
   "f8d22aefa7627018": "Update this environment's mTalk server to browse pull requests.",
   "9d4dd7d1d3c2c1bf": "Issues nicht verfügbar",
@@ -10901,9 +10952,11 @@
   "f98692d4248cd7c5": "Der Thread konnte nicht zu einem normalen Thread gemacht werden",
   "7f7d9cafe0ef59ce": "Zu normalem Thread machen",
   "25acf871e04fd9e1": ["Wird nach ", ["machine"], " verschoben, sobald diese Runde endet"],
+  "ed512fa2d9b5afd8": ["Wechselt nach diesem Durchlauf zu ", ["machine"]],
   "baf64071cc2e04c5": "Wenn du eine Nachricht sendest, bleibt er stattdessen hier.",
+  "72c26bdca02da5c8": "Angehalten. Fortsetzen, um ihn zu verschieben.",
+  "a81c59f6e1864009": "Deine Nachricht läuft dort, sobald alles hier in der Warteschlange erledigt ist.",
   "a7035bda0397843c": "Das Verschieben konnte nicht abgebrochen werden",
-  "7741c39a6118bd1b": "Hier behalten",
   "9fc74d4e879282e0": ["Wird nach ", ["machine"], " verschoben…"],
   "fa8c2a354a92a66a": ["Dieser Thread wird auf ", ["machine"], " fortgesetzt"],
   "99203222db28dd1c": "Diese Kopie ist schreibgeschützt.",
@@ -10917,7 +10970,6 @@
   "66e4b3e778f6dc5b": ["Nach ", ["machine"], " verschieben"],
   "5c22704c8f35eb62": "Auf einem anderen Rechner fortsetzen",
   "f174b5d3c91658f9": "Der Thread zieht mit seiner Unterhaltung und seinem Code um, einschließlich nicht gepushter Commits und nicht committeter Änderungen. Diese Kopie wird schreibgeschützt.",
-  "619892264737e0aa": "Verknüpfte Rechner werden gefragt…",
   "560be3ec0622a04c": "läuft",
   "f854bef94bef8739": "fehlgeschlagen",
   "5eec9a47686ed263": "gestoppt",
@@ -11483,6 +11535,10 @@
   "3891abbe6d922b98": "Verknüpfung mit Thread lösen",
   "7e82ef7092c343b4": "(Gast)",
   "c1a07f59c7c5db2e": "Wiederhole oder entferne fehlgeschlagene Uploads vor dem Speichern.",
+  "65b6f949099a9c6e": "Sie war eine Antwort auf eine Nachricht; der Editor behält die Antwort, die er schon hatte.",
+  "d7e7855f6e0e9506": "Hänge die Dateien erneut an",
+  "cd1eb92d29c07d63": "Deine Nachricht ist wieder im Editor",
+  "5585bb00ac93ceac": "Der Thread wurde nicht verschoben, deshalb ist deine Nachricht ohne Anhänge wieder im Eingabefeld.",
   "bd992b8d589981a8": "Beaufsichtigt",
   "112aa42155af0019": "Vor Befehlen und Dateiänderungen nachfragen.",
   "1d90e83ff6260ec8": "Änderungen automatisch annehmen",
@@ -11605,6 +11661,26 @@
   "da42facd035a4101": "Der Download aus der Quelle ist fehlgeschlagen.",
   "0eb20c05c6f7254f": "Das Limit für Anhänge ist erreicht.",
   "ee0fa654072fd5eb": "Der Entwurf hat diesen Anhang abgelehnt (Duplikat oder Limit für Anhänge erreicht).",
+  "c61b2a37cfab50ee": "Beantworte zuerst die Anfrage des Agenten, diesen Thread zu verschieben.",
+  "9e6a8bbcdda1e063": ["Ein Umzug nach ", ["machine"], " wartet bereits."],
+  "78349fbf7367875f": "Verwirf zuerst den Hinweis zur fehlgeschlagenen Verschiebung.",
+  "fef001af6be403b4": ["Diese App darf auf ", ["machine"], " keine Threads verschieben."],
+  "d319d23e67468719": "Diese Maschinen konnten nicht verknüpft werden. Versuche es erneut.",
+  "903dd0af9be69c75": ["Keine Adresse erreicht ", ["machine"], "."],
+  "380320b1296dc6f1": "Die Verknüpfung wurde unterbrochen.",
+  "1ba1efcf8735fb92": [
+    "Eine Verknüpfung von ",
+    ["source"],
+    " zu ",
+    ["machine"],
+    " ist geblieben. Entferne sie unter Einstellungen → Verbindungen auf ",
+    ["source"],
+    "."
+  ],
+  "e9f37ac3272f33db": ["Beim nächsten Senden zu ", ["machine"], " wechseln"],
+  "9033baaf8b679754": ["Kein Projekt auf ", ["machine"], " hat dieses Repository."],
+  "3bb403727623f546": [["machine"], " verwenden"],
+  "dc0b07e3e259d614": "Wähle das Projekt, in dem der Thread dort weiterläuft.",
   "9b9e4718603d7ee4": "Antwortmodell für diesen Thread wechseln",
   "7622fc5f36567f48": "Eine Nebenfrage in einem neuen Nebenchat stellen",
   "fc03ea4f0b8998b7": "Wie /side",
@@ -11625,6 +11701,13 @@
   "9bdfe3b2dfeb36f3": "Verbindung zur Umgebung wird wiederhergestellt. Versuche es erneut, sobald sie verbunden ist.",
   "13e193600720c760": "Nebenchat nicht gestartet",
   "730c223883093527": "Angehängter Thread liegt auf einem anderen Rechner",
+  "18daec31dd02f689": [
+    "Diese App kann nicht prüfen, ob ",
+    ["machine"],
+    " „",
+    ["title"],
+    "“ lesen kann. Entferne es, um zu senden."
+  ],
   "062584d739230c90": [
     "Der Agent dieses Rechners kann „",
     ["title"],
@@ -11657,7 +11740,6 @@
   "27b3fb9f9f6222c1": "Im Hintergrund gestartet",
   "8165e9cbb12d15bc": "Öffnen",
   "2fc7da2ccaeffac9": "Nachricht wurde möglicherweise nicht gesendet",
-  "28846ef77c2a6f87": "Nachricht nicht gesendet",
   "8ffd6203ffaceda4": "Dein neuer Entwurf wurde behalten. Kopiere die fehlgeschlagene Nachricht, um sie erneut zu senden.",
   "c069c56a37d2e044": "Dein neuer Entwurf wurde behalten.",
   "39ca71ea767d048c": "Die Zwischenablage-API ist beim Kopieren der fehlgeschlagenen Nachricht nicht verfügbar.",
@@ -16651,7 +16733,6 @@
   "a2d779b25fa4a143": "Beenden",
   "dbe99ef5d6f0cbc0": "Prozess",
   "ae6be3b731a97a6c": "CPU-Zeit",
-  "4842a70a611cde2a": "Aktuell",
   "7e09fc7d5ec8c2b1": "Durchschnitt",
   "f43cf926f684788a": "Spitze",
   "7a0e38a775cd4e6d": "Max. Speicher",
@@ -22375,7 +22456,6 @@
       "v": "v"
     }
   ],
-  "3d9761e81798fcd8": "Fortsetzen",
   "8cebd63fc4c967d5": "Nur der fehlgeschlagene Schritt läuft erneut; zuvor Abgeschlossenes bleibt erhalten.",
   "bc1e0a2a0f1e9552": "Braucht dich",
   "baafd874834e2074": "Zur Entscheidung",

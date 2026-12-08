@@ -310,6 +310,27 @@
   "961568ec31c542e9": [["first"], " i ", ["second"]],
   "ece098da718ddc46": [["first"], " i ", ["last"]],
   "4a6cef2560bb9a7d": [["first"], ", ", ["rest"]],
+  "26da66da93d4efce": [
+    ["machine"],
+    " jest połączony z ",
+    ["source"],
+    " z ograniczonym dostępem. Nadaj pełny dostęp w Ustawienia → Połączenia na ",
+    ["machine"],
+    "."
+  ],
+  "27a7a3673418f3a2": ["Zaktualizuj mTalk na ", ["machine"]],
+  "f922ff76358c424b": "To urządzenie nie może połączyć tych maszyn.",
+  "bb7a0958be9b43a3": [["source"], " nie ma adresu dla ", ["machine"], "."],
+  "b3266b70fd76bdac": [
+    ["machine"],
+    " nie ma nazwy https ani Tailscale, z którą ",
+    ["source"],
+    " może się połączyć."
+  ],
+  "fd3efa53e1612a1a": ["Brak ", ["provider"], " na ", ["machine"], ". Najpierw zmień model."],
+  "4bf9a0873b2618c8": ["Sprawdzanie ", ["machine"], "…"],
+  "5a2706142f66dcab": [["machine"], " nie może już przejąć tego wątku."],
+  "8dfead3c3cd6c294": ["Wybierz projekt na ", ["machine"], "."],
   "ecc6d3027eee509d": "Normalny",
   "4d4fa2e9cff279f9": [["label"], ": włączone"],
   "c3ebf54d06929c29": [["label"], ": wyłączone"],
@@ -6933,6 +6954,7 @@
   "e7fa4b36cd271dda": "Automatyczne balansowanie",
   "0835c108d19201de": "Uruchom na",
   "b969a1b480d68ad4": "Workspace",
+  "9bbecec926c3b695": "Ponów",
   "7c2184e604649f63": "Zatrzymaj bieżącą turę, aby przełączyć worktree.",
   "780bf019846f3721": "Clipboard API jest niedostępne podczas kopiowania nazwy gałęzi.",
   "3dad39d8368e9841": "Nie udało się skopiować nazwy gałęzi do schowka.",
@@ -6979,6 +7001,7 @@
   ],
   "d4b2f7ee5a355f8b": "Workspace",
   "52fe31800606ec22": "Dodaj na innym komputerze",
+  "dbf30432626b9014": ["Przeniesie się na ", ["machine"], " przy następnym wysłaniu"],
   "73aa44f35aa128cb": "Spostrzeżenie",
   "2336aeedb9bb9c14": "Uwaga",
   "721ed4a6fdc2fd3a": "Porada",
@@ -7108,6 +7131,9 @@
       }
     ]
   ],
+  "bcf1025a64468ca6": "Przeniesie się na inną maszynę przy następnym wysłaniu",
+  "0b96bf612968d405": "łączy oba komputery z pełnym dostępem",
+  "7741c39a6118bd1b": "Zostaw tutaj",
   "e45dcf348dd8213e": "To połączenie nie może zmieniać wątków.",
   "4cf9f622f256004d": "Brak folderu roboczego",
   "4a57287a5c4bd4c6": "Przygotowywanie komputera",
@@ -7861,7 +7887,6 @@
     " ",
     "w tym terminalu."
   ],
-  "9bbecec926c3b695": "Ponów",
   "0e79b7a6508a6286": "Potem",
   "363b9991fa23d36b": [
     "Pomiń instalację, jeśli masz już ",
@@ -10980,6 +11005,9 @@
     "…"
   ],
   "c3e8cd9bf44e2f43": "Pokazuje to, co odczytano wcześniej.",
+  "72e9442d66796a9a": "Łączy przy wysłaniu",
+  "4842a70a611cde2a": "Bieżące",
+  "619892264737e0aa": "Odpytywanie powiązanych komputerów…",
   "40feda290b02e463": ["Język: ", ["language"]],
   "851e344cd1d660bb": "Wyłącz zawijanie wierszy",
   "7680872380257a67": "Zawijaj wiersze",
@@ -11319,6 +11347,28 @@
   "cca1b18e73991009": ["Subagent ", ["model"], ": ", ["status"]],
   "ae51240f58f43cb1": "Działa samodzielnie",
   "6e213186f9f6f071": "Otwórz element nadrzędny",
+  "1200991b25505a2a": "Nie udało się wysłać wiadomości z kolejki",
+  "8e4f4a8e430c7ff1": "Nie udało się usunąć wiadomości z kolejki",
+  "a585da1d1169a9cc": "Twoja wiadomość wróciła do edytora. Przeniesienie może nadal czekać w kolejce; jeśli tak, usuń je z kolejki.",
+  "6d67eab33f77bd0e": ["Wiadomość w kolejce, która przeniesie ten wątek na ", ["machine"]],
+  "9d8661ea115638b2": ["Uruchomi się na ", ["machine"]],
+  "b0f38030dd99aa29": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [["count"], " załączone pliki"],
+        "many": [["count"], " załączonych plików"],
+        "one": "1 załączony plik",
+        "other": [["count"], " załączonego pliku"]
+      }
+    ]
+  ],
+  "d636ea8968d17cf4": "Edytuj wiadomość w kolejce",
+  "36a859115a6595f4": "Edytuj w kompozytorze",
+  "2dc9aa6d357cd5bd": "Usuń wiadomość z kolejki",
+  "5fbd933792864a50": "Usuń z kolejki i zostaw wątek tutaj",
+  "3d9761e81798fcd8": "Wznów",
   "660cc8dae49b790d": "Nie udało się wysłać wiadomości z kolejki",
   "c2d2854c41d42826": [
     [
@@ -11343,9 +11393,6 @@
   "e22cc8c6ea3fcab1": "Wyślij do bieżącej tury",
   "916d94493a523a44": "Anuluj edycję wiadomości w kolejce",
   "a9c0add2f73225a3": ["Edytuj w kompozytorze (", ["shortcut"], ")"],
-  "36a859115a6595f4": "Edytuj w kompozytorze",
-  "d636ea8968d17cf4": "Edytuj wiadomość w kolejce",
-  "2dc9aa6d357cd5bd": "Usuń wiadomość z kolejki",
   "c40dd083ef2241c1": "Pokaż mniej",
   "a65ef296dab81f1b": [
     [
@@ -11368,6 +11415,8 @@
   "f23293d01355608c": "Sent by mTalk",
   "ded43a280aed9f20": "Otwórz wątek",
   "7635dd64bbbe10ec": "Otwórz automatyzację",
+  "28846ef77c2a6f87": "Wiadomość nie została wysłana",
+  "a13639131a8975e6": "Wyślij ponownie",
   "6f0e108a57a89d78": "Pull requesty niedostępne",
   "f8d22aefa7627018": "Update this environment's mTalk server to browse pull requests.",
   "9d4dd7d1d3c2c1bf": "Zgłoszenia niedostępne",
@@ -11755,9 +11804,11 @@
   "f98692d4248cd7c5": "Nie udało się zmienić go w zwykły wątek",
   "7f7d9cafe0ef59ce": "Zmień w zwykły wątek",
   "25acf871e04fd9e1": ["Przeniesienie na ", ["machine"], " po zakończeniu tej tury"],
+  "ed512fa2d9b5afd8": ["Przeniesie się na ", ["machine"], " po tej turze"],
   "baf64071cc2e04c5": "Wysłanie wiadomości zostawi go tutaj.",
+  "72c26bdca02da5c8": "Zatrzymano. Wznów, aby go przenieść.",
+  "a81c59f6e1864009": "Twoja wiadomość uruchomi się tam, gdy skończy się wszystko z kolejki tutaj.",
   "a7035bda0397843c": "Nie udało się anulować przeniesienia",
-  "7741c39a6118bd1b": "Zostaw tutaj",
   "9fc74d4e879282e0": ["Przenoszenie na ", ["machine"], "…"],
   "fa8c2a354a92a66a": ["Ten wątek jest kontynuowany na ", ["machine"]],
   "99203222db28dd1c": "Ta kopia jest tylko do odczytu.",
@@ -11771,7 +11822,6 @@
   "66e4b3e778f6dc5b": ["Przenieś na ", ["machine"]],
   "5c22704c8f35eb62": "Kontynuuj na innym komputerze",
   "f174b5d3c91658f9": "Wątek przenosi się z rozmową i kodem, łącznie z niewypchniętymi commitami i niezatwierdzonymi zmianami. Ta kopia staje się tylko do odczytu.",
-  "619892264737e0aa": "Odpytywanie powiązanych komputerów…",
   "560be3ec0622a04c": "w toku",
   "f854bef94bef8739": "zakończone niepowodzeniem",
   "5eec9a47686ed263": "zatrzymane",
@@ -12361,6 +12411,10 @@
   "3891abbe6d922b98": "Odwiąż od wątku",
   "7e82ef7092c343b4": "(gość)",
   "c1a07f59c7c5db2e": "Ponów albo usuń nieudane przesyłania przed zapisaniem.",
+  "65b6f949099a9c6e": "Była odpowiedzią na wiadomość; edytor zachowuje odpowiedź, którą już miał.",
+  "d7e7855f6e0e9506": "Załącz pliki ponownie",
+  "cd1eb92d29c07d63": "Twoja wiadomość wróciła do edytora",
+  "5585bb00ac93ceac": "Wątek nie został przeniesiony, więc wiadomość wróciła do edytora bez załączników.",
   "bd992b8d589981a8": "Nadzorowany",
   "112aa42155af0019": "Pytaj przed poleceniami i zmianami plików.",
   "1d90e83ff6260ec8": "Automatyczne akceptowanie zmian",
@@ -12495,6 +12549,26 @@
   "da42facd035a4101": "Nie udało się pobrać go ze źródła.",
   "0eb20c05c6f7254f": "Osiągnięto limit załączników.",
   "ee0fa654072fd5eb": "Wersja robocza odrzuciła ten załącznik (duplikat lub osiągnięto limit załączników).",
+  "c61b2a37cfab50ee": "Najpierw odpowiedz na prośbę agenta o przeniesienie tego wątku.",
+  "9e6a8bbcdda1e063": ["Przeniesienie na ", ["machine"], " już czeka."],
+  "78349fbf7367875f": "Najpierw odrzuć powiadomienie o nieudanym przeniesieniu.",
+  "fef001af6be403b4": ["Ta aplikacja nie może przenosić wątków na ", ["machine"], "."],
+  "d319d23e67468719": "Nie udało się połączyć tych maszyn. Spróbuj ponownie.",
+  "903dd0af9be69c75": ["Żaden adres nie prowadzi do ", ["machine"], "."],
+  "380320b1296dc6f1": "Łączenie zostało przerwane.",
+  "1ba1efcf8735fb92": [
+    "Pozostało połączenie z ",
+    ["source"],
+    " do ",
+    ["machine"],
+    ". Usuń je w Ustawienia → Połączenia na ",
+    ["source"],
+    "."
+  ],
+  "e9f37ac3272f33db": ["Przenieś na ", ["machine"], " przy następnym wysłaniu"],
+  "9033baaf8b679754": ["Żaden projekt na ", ["machine"], " nie ma tego repozytorium."],
+  "3bb403727623f546": ["Użyj ", ["machine"]],
+  "dc0b07e3e259d614": "Wybierz projekt, w którym wątek będzie tam kontynuowany.",
   "9b9e4718603d7ee4": "Zmień model odpowiedzi dla tego wątku",
   "7622fc5f36567f48": "Zadaj pytanie poboczne w nowym czacie bocznym",
   "fc03ea4f0b8998b7": "To samo co /side",
@@ -12515,6 +12589,13 @@
   "9bdfe3b2dfeb36f3": "Ponowne łączenie ze środowiskiem. Spróbuj ponownie po połączeniu.",
   "13e193600720c760": "Czat boczny nie został uruchomiony",
   "730c223883093527": "Załączony wątek jest na innym komputerze",
+  "18daec31dd02f689": [
+    "Ta aplikacja nie może sprawdzić, czy ",
+    ["machine"],
+    " może odczytać „",
+    ["title"],
+    "”. Usuń go, aby wysłać."
+  ],
   "062584d739230c90": [
     "Agent tego komputera nie może odczytać \\\"",
     ["title"],
@@ -12547,7 +12628,6 @@
   "27b3fb9f9f6222c1": "Uruchomiono w tle",
   "8165e9cbb12d15bc": "Otwórz",
   "2fc7da2ccaeffac9": "Wiadomość mogła nie zostać wysłana",
-  "28846ef77c2a6f87": "Wiadomość nie została wysłana",
   "8ffd6203ffaceda4": "Twoja nowa wersja robocza została zachowana. Skopiuj nieudaną wiadomość, aby wysłać ją ponownie.",
   "c069c56a37d2e044": "Twoja nowa wersja robocza została zachowana.",
   "39ca71ea767d048c": "Clipboard API jest niedostępne podczas kopiowania nieudanej wiadomości.",
@@ -17951,7 +18031,6 @@
   "a2d779b25fa4a143": "Zabij",
   "dbe99ef5d6f0cbc0": "Proces",
   "ae6be3b731a97a6c": "Czas CPU",
-  "4842a70a611cde2a": "Bieżące",
   "7e09fc7d5ec8c2b1": "Średnia",
   "f43cf926f684788a": "Szczyt",
   "7a0e38a775cd4e6d": "Maks. pamięć",
@@ -23918,7 +23997,6 @@
       "v": "v"
     }
   ],
-  "3d9761e81798fcd8": "Wznów",
   "8cebd63fc4c967d5": "Uruchamia się ponownie tylko nieudany krok; to, co zostało zakończone przed nim, jest zachowywane.",
   "bc1e0a2a0f1e9552": "Potrzebuje Ciebie",
   "baafd874834e2074": "Przejdź do decyzji",

@@ -204,6 +204,16 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   linkPairingForLink: Schema.optionalKey(Schema.Boolean),
   /** Accepts `t3_thread_import`, for threads handed off here from a linked environment. */
   threadImport: Schema.optionalKey(Schema.Boolean),
+  /**
+   * A move can carry the user's next message: it waits behind the queue here, and a thread
+   * imported here runs it as the user's own. Both machines need it.
+   */
+  threadMoveWithMessage: Schema.optionalKey(Schema.Boolean),
+  /**
+   * `peerLinks.link` takes `unlessLinked` and settles racing links to one machine, and
+   * `peerLinks.unlink` takes `linkedAt`, so a client links on send and undoes only its own link.
+   */
+  peerLinkUnlessLinked: Schema.optionalKey(Schema.Boolean),
   /** Mints pairing codes that approve one agent sign-in at a set level (`AUTO-…`). */
   mcpApprovalCodes: Schema.optionalKey(Schema.Boolean),
   peerLinkPairingCodes: Schema.optionalKey(Schema.Boolean),

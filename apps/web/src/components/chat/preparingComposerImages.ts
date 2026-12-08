@@ -174,7 +174,9 @@ function composerSendSettingsChanged(
     modelsChanged ||
     (before?.activeProvider ?? null) !== (after?.activeProvider ?? null) ||
     (before?.runtimeMode ?? null) !== (after?.runtimeMode ?? null) ||
-    (before?.interactionMode ?? null) !== (after?.interactionMode ?? null)
+    (before?.interactionMode ?? null) !== (after?.interactionMode ?? null) ||
+    // A machine pick decides where the send runs, as the model pick decides what runs it.
+    !Equal.equals(before?.machinePick ?? null, after?.machinePick ?? null)
   );
 }
 

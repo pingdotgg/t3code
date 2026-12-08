@@ -297,6 +297,33 @@
   "961568ec31c542e9": [["first"], " e ", ["second"]],
   "ece098da718ddc46": [["first"], " e ", ["last"]],
   "4a6cef2560bb9a7d": [["first"], ", ", ["rest"]],
+  "26da66da93d4efce": [
+    ["machine"],
+    " está vinculado a ",
+    ["source"],
+    " com acesso limitado. Dê acesso total em Configurações → Conexões em ",
+    ["machine"],
+    "."
+  ],
+  "27a7a3673418f3a2": ["Atualize o mTalk em ", ["machine"]],
+  "f922ff76358c424b": "Este dispositivo não pode vincular estas máquinas.",
+  "bb7a0958be9b43a3": [["source"], " não tem um endereço para ", ["machine"], "."],
+  "b3266b70fd76bdac": [
+    ["machine"],
+    " não tem um nome https ou Tailscale ao qual ",
+    ["source"],
+    " possa se vincular."
+  ],
+  "fd3efa53e1612a1a": [
+    "Não há ",
+    ["provider"],
+    " em ",
+    ["machine"],
+    ". Troque de modelo primeiro."
+  ],
+  "4bf9a0873b2618c8": ["Verificando ", ["machine"], "…"],
+  "5a2706142f66dcab": [["machine"], " não pode mais receber esta conversa."],
+  "8dfead3c3cd6c294": ["Escolha um projeto em ", ["machine"], "."],
   "ecc6d3027eee509d": "Normal",
   "4d4fa2e9cff279f9": [["label"], " ativado"],
   "c3ebf54d06929c29": [["label"], " desativado"],
@@ -6221,6 +6248,7 @@
   "e7fa4b36cd271dda": "Balanceamento automático",
   "0835c108d19201de": "Executar em",
   "b969a1b480d68ad4": "Workspace",
+  "9bbecec926c3b695": "Tentar novamente",
   "7c2184e604649f63": "Pare o turno atual para trocar de worktree.",
   "780bf019846f3721": "A API da área de transferência não está disponível ao copiar o nome do branch.",
   "3dad39d8368e9841": "Falha ao copiar o nome do branch para a área de transferência.",
@@ -6265,6 +6293,7 @@
   ],
   "d4b2f7ee5a355f8b": "Workspace",
   "52fe31800606ec22": "Adicionar a outra máquina",
+  "dbf30432626b9014": ["Vai para ", ["machine"], " no próximo envio"],
   "73aa44f35aa128cb": "Insight",
   "2336aeedb9bb9c14": "Nota",
   "721ed4a6fdc2fd3a": "Dica",
@@ -6396,6 +6425,9 @@
       }
     ]
   ],
+  "bcf1025a64468ca6": "Vai para outra máquina no próximo envio",
+  "0b96bf612968d405": "vincula as duas máquinas com acesso total",
+  "7741c39a6118bd1b": "Manter aqui",
   "e45dcf348dd8213e": "Esta conexão não pode alterar threads.",
   "4cf9f622f256004d": "Pasta de trabalho ausente",
   "4a57287a5c4bd4c6": "Preparando a máquina",
@@ -7130,7 +7162,6 @@
     " ",
     "neste terminal."
   ],
-  "9bbecec926c3b695": "Tentar novamente",
   "0e79b7a6508a6286": "Depois",
   "363b9991fa23d36b": [
     "Pule a instalação se você já tem o ",
@@ -10057,6 +10088,9 @@
     "…"
   ],
   "c3e8cd9bf44e2f43": "Mostrando o que foi lido antes.",
+  "72e9442d66796a9a": "Vincula ao enviar",
+  "4842a70a611cde2a": "Atual",
+  "619892264737e0aa": "Consultando as máquinas vinculadas…",
   "40feda290b02e463": ["Linguagem: ", ["language"]],
   "851e344cd1d660bb": "Desativar quebra de linha",
   "7680872380257a67": "Quebrar linhas",
@@ -10389,6 +10423,26 @@
   "cca1b18e73991009": ["Subagente ", ["model"], ": ", ["status"]],
   "ae51240f58f43cb1": "Roda por conta própria",
   "6e213186f9f6f071": "Abrir thread pai",
+  "1200991b25505a2a": "Não foi possível enviar a mensagem da fila",
+  "8e4f4a8e430c7ff1": "Não foi possível remover a mensagem da fila",
+  "a585da1d1169a9cc": "Sua mensagem voltou para o editor. A transferência ainda pode estar na fila; se estiver, remova-a da fila.",
+  "6d67eab33f77bd0e": ["Mensagem na fila que move esta conversa para ", ["machine"]],
+  "9d8661ea115638b2": ["Roda em ", ["machine"]],
+  "b0f38030dd99aa29": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "1 arquivo anexado",
+        "other": [["count"], " arquivos anexados"]
+      }
+    ]
+  ],
+  "d636ea8968d17cf4": "Editar mensagem na fila",
+  "36a859115a6595f4": "Editar no editor de mensagens",
+  "2dc9aa6d357cd5bd": "Remover mensagem da fila",
+  "5fbd933792864a50": "Remover da fila e manter a conversa aqui",
+  "3d9761e81798fcd8": "Retomar",
   "660cc8dae49b790d": "Não foi possível enviar a mensagem na fila",
   "c2d2854c41d42826": [
     [
@@ -10411,9 +10465,6 @@
   "e22cc8c6ea3fcab1": "Enviar para o turno atual",
   "916d94493a523a44": "Cancelar a edição da mensagem na fila",
   "a9c0add2f73225a3": ["Editar no editor de mensagens (", ["shortcut"], ")"],
-  "36a859115a6595f4": "Editar no editor de mensagens",
-  "d636ea8968d17cf4": "Editar mensagem na fila",
-  "2dc9aa6d357cd5bd": "Remover mensagem da fila",
   "c40dd083ef2241c1": "Mostrar menos",
   "a65ef296dab81f1b": [
     [
@@ -10434,6 +10485,8 @@
   "f23293d01355608c": "Sent by mTalk",
   "ded43a280aed9f20": "Abrir thread",
   "7635dd64bbbe10ec": "Abrir automação",
+  "28846ef77c2a6f87": "Mensagem não enviada",
+  "a13639131a8975e6": "Enviar novamente",
   "6f0e108a57a89d78": "Pull requests indisponíveis",
   "f8d22aefa7627018": "Update this environment's mTalk server to browse pull requests.",
   "9d4dd7d1d3c2c1bf": "Issues indisponíveis",
@@ -10814,9 +10867,11 @@
   "f98692d4248cd7c5": "Não foi possível torná-la uma conversa normal",
   "7f7d9cafe0ef59ce": "Tornar uma conversa normal",
   "25acf871e04fd9e1": ["Será movida para ", ["machine"], " quando este turno terminar"],
+  "ed512fa2d9b5afd8": ["Vai para ", ["machine"], " depois deste turno"],
   "baf64071cc2e04c5": "Enviar uma mensagem a mantém aqui.",
+  "72c26bdca02da5c8": "Parado. Retome para movê-lo.",
+  "a81c59f6e1864009": "Sua mensagem roda lá quando tudo o que está na fila aqui terminar.",
   "a7035bda0397843c": "Não foi possível cancelar a movimentação",
-  "7741c39a6118bd1b": "Manter aqui",
   "9fc74d4e879282e0": ["Movendo para ", ["machine"], "…"],
   "fa8c2a354a92a66a": ["Esta thread continua em ", ["machine"]],
   "99203222db28dd1c": "Esta cópia é somente leitura.",
@@ -10830,7 +10885,6 @@
   "66e4b3e778f6dc5b": ["Mover para ", ["machine"]],
   "5c22704c8f35eb62": "Continuar em outra máquina",
   "f174b5d3c91658f9": "A thread é movida com a conversa e o código, incluindo commits que você não enviou e alterações não commitadas. Esta cópia passa a ser somente leitura.",
-  "619892264737e0aa": "Consultando as máquinas vinculadas…",
   "560be3ec0622a04c": "em execução",
   "f854bef94bef8739": "com falha",
   "5eec9a47686ed263": "parada",
@@ -11396,6 +11450,10 @@
   "3891abbe6d922b98": "Desvincular da thread",
   "7e82ef7092c343b4": "(convidado)",
   "c1a07f59c7c5db2e": "Tente novamente ou remova os uploads com falha antes de salvar.",
+  "65b6f949099a9c6e": "Ela respondia a uma mensagem; o editor mantém a resposta que já tinha.",
+  "d7e7855f6e0e9506": "Anexe os arquivos novamente",
+  "cd1eb92d29c07d63": "Sua mensagem voltou ao editor",
+  "5585bb00ac93ceac": "A conversa não foi movida, então sua mensagem voltou ao editor sem os anexos.",
   "bd992b8d589981a8": "Supervisionado",
   "112aa42155af0019": "Pergunta antes de comandos e alterações de arquivos.",
   "1d90e83ff6260ec8": "Aceitar edições automaticamente",
@@ -11520,6 +11578,26 @@
   "da42facd035a4101": "Falha ao baixá-lo da origem.",
   "0eb20c05c6f7254f": "O limite de anexos foi atingido.",
   "ee0fa654072fd5eb": "O rascunho rejeitou este anexo (duplicado ou limite de anexos atingido).",
+  "c61b2a37cfab50ee": "Primeiro responda ao pedido do agente para mover esta conversa.",
+  "9e6a8bbcdda1e063": ["Uma mudança para ", ["machine"], " já está aguardando."],
+  "78349fbf7367875f": "Primeiro dispense o aviso da mudança que falhou.",
+  "fef001af6be403b4": ["Este app não tem permissão para mover conversas em ", ["machine"], "."],
+  "d319d23e67468719": "Não foi possível vincular estas máquinas. Tente novamente.",
+  "903dd0af9be69c75": ["Nenhum endereço alcança ", ["machine"], "."],
+  "380320b1296dc6f1": "A vinculação foi interrompida.",
+  "1ba1efcf8735fb92": [
+    "Ficou um vínculo de ",
+    ["source"],
+    " para ",
+    ["machine"],
+    ". Remova-o em Configurações → Conexões em ",
+    ["source"],
+    "."
+  ],
+  "e9f37ac3272f33db": ["Ir para ", ["machine"], " no próximo envio"],
+  "9033baaf8b679754": ["Nenhum projeto em ", ["machine"], " tem este repositório."],
+  "3bb403727623f546": ["Usar ", ["machine"]],
+  "dc0b07e3e259d614": "Escolha o projeto em que a conversa continua lá.",
   "9b9e4718603d7ee4": "Trocar o modelo de resposta desta thread",
   "7622fc5f36567f48": "Fazer uma pergunta paralela em um novo chat paralelo",
   "fc03ea4f0b8998b7": "Igual a /side",
@@ -11540,6 +11618,13 @@
   "9bdfe3b2dfeb36f3": "Reconectando ao ambiente. Tente novamente quando estiver conectado.",
   "13e193600720c760": "Chat paralelo não iniciado",
   "730c223883093527": "A thread anexada está em outra máquina",
+  "18daec31dd02f689": [
+    "Este app não consegue verificar se ",
+    ["machine"],
+    " pode ler \"",
+    ["title"],
+    "\". Remova-o para enviar."
+  ],
   "062584d739230c90": [
     "O agente desta máquina não consegue ler \"",
     ["title"],
@@ -11572,7 +11657,6 @@
   "27b3fb9f9f6222c1": "Iniciado em segundo plano",
   "8165e9cbb12d15bc": "Abrir",
   "2fc7da2ccaeffac9": "A mensagem pode não ter sido enviada",
-  "28846ef77c2a6f87": "Mensagem não enviada",
   "8ffd6203ffaceda4": "Seu novo rascunho foi mantido. Copie a mensagem que falhou para enviá-la novamente.",
   "c069c56a37d2e044": "Seu novo rascunho foi mantido.",
   "39ca71ea767d048c": "A API da área de transferência não está disponível ao copiar a mensagem com falha.",
@@ -16623,7 +16707,6 @@
   "a2d779b25fa4a143": "Encerrar",
   "dbe99ef5d6f0cbc0": "Processo",
   "ae6be3b731a97a6c": "Tempo de CPU",
-  "4842a70a611cde2a": "Atual",
   "7e09fc7d5ec8c2b1": "Média",
   "f43cf926f684788a": "Pico",
   "7a0e38a775cd4e6d": "Mem. máx.",
@@ -22324,7 +22407,6 @@
       "v": "v"
     }
   ],
-  "3d9761e81798fcd8": "Retomar",
   "8cebd63fc4c967d5": "Só a etapa que falhou é executada de novo; o que terminou antes dela é mantido.",
   "bc1e0a2a0f1e9552": "Precisam de você",
   "baafd874834e2074": "Ir para a decisão",

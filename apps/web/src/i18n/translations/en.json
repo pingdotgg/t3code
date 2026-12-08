@@ -277,6 +277,27 @@
   "961568ec31c542e9": [["first"], " and ", ["second"]],
   "ece098da718ddc46": [["first"], ", and ", ["last"]],
   "4a6cef2560bb9a7d": [["first"], ", ", ["rest"]],
+  "26da66da93d4efce": [
+    ["machine"],
+    " links to ",
+    ["source"],
+    " with limited access. Give it full access in Settings → Connections on ",
+    ["machine"],
+    "."
+  ],
+  "27a7a3673418f3a2": ["Update mTalk on ", ["machine"]],
+  "f922ff76358c424b": "This device cannot link these machines.",
+  "bb7a0958be9b43a3": [["source"], " has no address for ", ["machine"], "."],
+  "b3266b70fd76bdac": [
+    ["machine"],
+    " has no https or Tailscale name that ",
+    ["source"],
+    " can link to."
+  ],
+  "fd3efa53e1612a1a": ["No ", ["provider"], " on ", ["machine"], ". Switch model first."],
+  "4bf9a0873b2618c8": ["Checking ", ["machine"], "…"],
+  "5a2706142f66dcab": [["machine"], " can no longer take this thread."],
+  "8dfead3c3cd6c294": ["Choose a project on ", ["machine"], "."],
   "ecc6d3027eee509d": "Normal",
   "4d4fa2e9cff279f9": [["label"], " On"],
   "c3ebf54d06929c29": [["label"], " Off"],
@@ -6091,6 +6112,7 @@
   "e7fa4b36cd271dda": "Auto balance",
   "0835c108d19201de": "Run on",
   "b969a1b480d68ad4": "Workspace",
+  "9bbecec926c3b695": "Retry",
   "7c2184e604649f63": "Stop the current turn to switch worktrees.",
   "780bf019846f3721": "Clipboard API is unavailable while copying branch name.",
   "3dad39d8368e9841": "Failed to copy branch name to the clipboard.",
@@ -6135,6 +6157,7 @@
   ],
   "d4b2f7ee5a355f8b": "Workspace",
   "52fe31800606ec22": "Add to another machine",
+  "dbf30432626b9014": ["Moves to ", ["machine"], " on next send"],
   "73aa44f35aa128cb": "Insight",
   "2336aeedb9bb9c14": "Note",
   "721ed4a6fdc2fd3a": "Tip",
@@ -6260,6 +6283,9 @@
       }
     ]
   ],
+  "bcf1025a64468ca6": "Moves to another machine on next send",
+  "0b96bf612968d405": "links both machines with full access",
+  "7741c39a6118bd1b": "Keep it here",
   "e45dcf348dd8213e": "This connection cannot change threads.",
   "4cf9f622f256004d": "Workspace folder missing",
   "4a57287a5c4bd4c6": "Preparing machine",
@@ -6996,7 +7022,6 @@
     " ",
     "in this terminal."
   ],
-  "9bbecec926c3b695": "Retry",
   "0e79b7a6508a6286": "Then",
   "363b9991fa23d36b": [
     "Skip the install if you already have ",
@@ -9862,6 +9887,9 @@
     "…"
   ],
   "c3e8cd9bf44e2f43": "Showing what was read before.",
+  "72e9442d66796a9a": "Links on send",
+  "4842a70a611cde2a": "Current",
+  "619892264737e0aa": "Asking linked machines…",
   "40feda290b02e463": ["Language: ", ["language"]],
   "851e344cd1d660bb": "Disable line wrap",
   "7680872380257a67": "Wrap lines",
@@ -10191,6 +10219,26 @@
   "cca1b18e73991009": [["model"], " subagent: ", ["status"]],
   "ae51240f58f43cb1": "Runs on its own",
   "6e213186f9f6f071": "Open parent",
+  "1200991b25505a2a": "Could not send the queued message",
+  "8e4f4a8e430c7ff1": "Could not remove the queued message",
+  "a585da1d1169a9cc": "Your message is back in the composer. The move may still be queued; if it is, remove it from the queue.",
+  "6d67eab33f77bd0e": ["Queued message that moves this thread to ", ["machine"]],
+  "9d8661ea115638b2": ["Runs on ", ["machine"]],
+  "b0f38030dd99aa29": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "1 file attached",
+        "other": [["count"], " files attached"]
+      }
+    ]
+  ],
+  "d636ea8968d17cf4": "Edit queued message",
+  "36a859115a6595f4": "Edit in the composer",
+  "2dc9aa6d357cd5bd": "Remove queued message",
+  "5fbd933792864a50": "Remove from queue and keep the thread here",
+  "3d9761e81798fcd8": "Resume",
   "660cc8dae49b790d": "Could not send queued message",
   "c2d2854c41d42826": [
     [
@@ -10213,9 +10261,6 @@
   "e22cc8c6ea3fcab1": "Send into the current turn",
   "916d94493a523a44": "Cancel editing queued message",
   "a9c0add2f73225a3": ["Edit in the composer (", ["shortcut"], ")"],
-  "36a859115a6595f4": "Edit in the composer",
-  "d636ea8968d17cf4": "Edit queued message",
-  "2dc9aa6d357cd5bd": "Remove queued message",
   "c40dd083ef2241c1": "Show fewer",
   "a65ef296dab81f1b": [
     [
@@ -10236,6 +10281,8 @@
   "f23293d01355608c": "Sent by mTalk",
   "ded43a280aed9f20": "Open thread",
   "7635dd64bbbe10ec": "Open automation",
+  "28846ef77c2a6f87": "Message not sent",
+  "a13639131a8975e6": "Send again",
   "6f0e108a57a89d78": "Pull requests unavailable",
   "f8d22aefa7627018": "Update this environment's mTalk server to browse pull requests.",
   "9d4dd7d1d3c2c1bf": "Issues unavailable",
@@ -10617,9 +10664,11 @@
   "f98692d4248cd7c5": "Could not make it a normal thread",
   "7f7d9cafe0ef59ce": "Make it a normal thread",
   "25acf871e04fd9e1": ["Moving to ", ["machine"], " when this turn ends"],
+  "ed512fa2d9b5afd8": ["Moving to ", ["machine"], " after this turn"],
   "baf64071cc2e04c5": "Sending a message keeps it here instead.",
+  "72c26bdca02da5c8": "Stopped. Resume to move it.",
+  "a81c59f6e1864009": "Your message runs there once everything queued here is done.",
   "a7035bda0397843c": "Could not cancel the move",
-  "7741c39a6118bd1b": "Keep it here",
   "9fc74d4e879282e0": ["Moving to ", ["machine"], "…"],
   "fa8c2a354a92a66a": ["This thread continues on ", ["machine"]],
   "99203222db28dd1c": "This copy is read-only.",
@@ -10633,7 +10682,6 @@
   "66e4b3e778f6dc5b": ["Move to ", ["machine"]],
   "5c22704c8f35eb62": "Continue on another machine",
   "f174b5d3c91658f9": "The thread moves with its conversation and its code, including commits you have not pushed and uncommitted changes. This copy becomes read-only.",
-  "619892264737e0aa": "Asking linked machines…",
   "560be3ec0622a04c": "running",
   "f854bef94bef8739": "failed",
   "5eec9a47686ed263": "stopped",
@@ -11195,6 +11243,10 @@
   "3891abbe6d922b98": "Unlink from thread",
   "7e82ef7092c343b4": "(guest)",
   "c1a07f59c7c5db2e": "Retry or remove failed uploads before saving.",
+  "65b6f949099a9c6e": "It replied to a message; the composer keeps the reply it already had.",
+  "d7e7855f6e0e9506": "Attach the files again",
+  "cd1eb92d29c07d63": "Your message is back in the composer",
+  "5585bb00ac93ceac": "The thread did not move, so your message is back in the composer without its attachments.",
   "bd992b8d589981a8": "Supervised",
   "112aa42155af0019": "Ask before commands and file changes.",
   "1d90e83ff6260ec8": "Auto-accept edits",
@@ -11313,6 +11365,26 @@
   "da42facd035a4101": "Downloading it from the source failed.",
   "0eb20c05c6f7254f": "The attachment limit has been reached.",
   "ee0fa654072fd5eb": "The draft rejected this attachment (duplicate or attachment limit reached).",
+  "c61b2a37cfab50ee": "Answer the agent's request to move this thread first.",
+  "9e6a8bbcdda1e063": ["A move to ", ["machine"], " is already waiting."],
+  "78349fbf7367875f": "Dismiss the notice of the move that failed first.",
+  "fef001af6be403b4": ["This app may not move threads on ", ["machine"], "."],
+  "d319d23e67468719": "Could not link these machines. Try again.",
+  "903dd0af9be69c75": ["No address reaches ", ["machine"], "."],
+  "380320b1296dc6f1": "Linking was interrupted.",
+  "1ba1efcf8735fb92": [
+    "A link from ",
+    ["source"],
+    " to ",
+    ["machine"],
+    " was left. Remove it in Settings → Connections on ",
+    ["source"],
+    "."
+  ],
+  "e9f37ac3272f33db": ["Move to ", ["machine"], " on next send"],
+  "9033baaf8b679754": ["No project on ", ["machine"], " has this repository."],
+  "3bb403727623f546": ["Use ", ["machine"]],
+  "dc0b07e3e259d614": "Choose the project the thread continues in there.",
   "9b9e4718603d7ee4": "Switch response model for this thread",
   "7622fc5f36567f48": "Ask a side question in a new side chat",
   "fc03ea4f0b8998b7": "Same as /side",
@@ -11333,6 +11405,13 @@
   "9bdfe3b2dfeb36f3": "Reconnecting to the environment. Try again once it is connected.",
   "13e193600720c760": "Side chat not started",
   "730c223883093527": "Attached thread is on another machine",
+  "18daec31dd02f689": [
+    "This app can't check whether ",
+    ["machine"],
+    " can read \"",
+    ["title"],
+    "\". Remove it to send."
+  ],
   "062584d739230c90": [
     "This machine's agent can't read \"",
     ["title"],
@@ -11365,7 +11444,6 @@
   "27b3fb9f9f6222c1": "Started in background",
   "8165e9cbb12d15bc": "Open",
   "2fc7da2ccaeffac9": "Message may not have been sent",
-  "28846ef77c2a6f87": "Message not sent",
   "8ffd6203ffaceda4": "Your new draft was kept. Copy the failed message to send it again.",
   "c069c56a37d2e044": "Your new draft was kept.",
   "39ca71ea767d048c": "Clipboard API is unavailable while copying failed message.",
@@ -16386,7 +16464,6 @@
   "a2d779b25fa4a143": "Kill",
   "dbe99ef5d6f0cbc0": "Process",
   "ae6be3b731a97a6c": "CPU Time",
-  "4842a70a611cde2a": "Current",
   "7e09fc7d5ec8c2b1": "Average",
   "f43cf926f684788a": "Peak",
   "7a0e38a775cd4e6d": "Max Mem",
@@ -22022,7 +22099,6 @@
       "v": "v"
     }
   ],
-  "3d9761e81798fcd8": "Resume",
   "8cebd63fc4c967d5": "Only the failed step runs again; what finished before it is kept.",
   "bc1e0a2a0f1e9552": "Needs you",
   "baafd874834e2074": "Go to decision",

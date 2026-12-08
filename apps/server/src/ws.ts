@@ -2991,8 +2991,14 @@ export const layerWsRpc = (
           peerLinks.list.pipe(Effect.map((links) => ({ links }))),
         [WS_METHODS.peerLinksNames]: (_input) =>
           peerLinks.names.pipe(Effect.map((links) => ({ links }))),
-        [WS_METHODS.peerLinksLink]: (input) => peerLinks.link(input),
-        [WS_METHODS.peerLinksUnlink]: ({ environmentId }) => peerLinks.unlink(environmentId),
+        [WS_METHODS.peerLinksLink]: (input) =>
+          input.unlessLinked === true
+            ? peerLinks
+                .linkUnlessLinked(input)
+                .pipe(Effect.map(({ link, alreadyLinked }) => ({ ...link, alreadyLinked })))
+            : peerLinks.link(input),
+        [WS_METHODS.peerLinksUnlink]: ({ environmentId, linkedAt }) =>
+          peerLinks.unlink(environmentId, linkedAt === undefined ? undefined : { linkedAt }),
         [WS_METHODS.peerLinksSubscribeThread]: (input) => peerThreadRelay.subscribe(input),
         [WS_METHODS.peerLinksThreadHistoryPage]: (input) =>
           Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(

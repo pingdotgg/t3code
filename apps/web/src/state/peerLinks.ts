@@ -40,6 +40,13 @@ export const offersLinkedEnvironmentsAtom = Atom.family((environmentId: Environm
 
 const offersNoLinksAtom = Atom.make(false).pipe(Atom.withLabel("peer-links:offered:none"));
 
+/** Whether this client holds `environmentId`'s server config, so it can tell what that offers. */
+const serverConfigKnownAtom = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make((get) => get(environmentPresentations.serverConfigsAtom).has(environmentId)).pipe(
+    Atom.withLabel(`peer-links:config-known:${environmentId}`),
+  ),
+);
+
 /**
  * The machines `environmentId` links to, by name, while it offers links, and none otherwise.
  * Its agents can read threads there, and so can a client allowed to read threads on it.
@@ -49,8 +56,22 @@ export function useLinkedEnvironments(
   environmentId: EnvironmentId | null,
   wanted?: EnvironmentId,
 ): ReadonlyMap<EnvironmentId, string> {
+  return useLinkedEnvironmentsRead(environmentId, wanted).names;
+}
+
+/**
+ * `useLinkedEnvironments`, and whether the names are known: they are not while this client
+ * cannot read that machine's links (it is not connected to it, or its list has not answered).
+ */
+export function useLinkedEnvironmentsRead(
+  environmentId: EnvironmentId | null,
+  wanted?: EnvironmentId,
+): { readonly names: ReadonlyMap<EnvironmentId, string>; readonly known: boolean } {
   const offered = useAtomValue(
     environmentId === null ? offersNoLinksAtom : offersLinkedEnvironmentsAtom(environmentId),
+  );
+  const configKnown = useAtomValue(
+    environmentId === null ? offersNoLinksAtom : serverConfigKnownAtom(environmentId),
   );
   const identities = useEnvironmentIdentities();
   const links = useEnvironmentQuery(
@@ -65,10 +86,13 @@ export function useLinkedEnvironments(
     if (queried === null || wanted === undefined) return;
     peerLinkEnvironment.refreshNamesLacking(registry, queried, [wanted]);
   }, [registry, queried, wanted]);
-  return linkedEnvironmentNames({
-    links: offered ? (links.data?.links ?? []) : [],
-    environments: identities,
-  });
+  return {
+    names: linkedEnvironmentNames({
+      links: offered ? (links.data?.links ?? []) : [],
+      environments: identities,
+    }),
+    known: environmentId === null || (configKnown && (!offered || links.data !== null)),
+  };
 }
 
 export function usePeerLinkHosts() {
@@ -111,6 +135,24 @@ export function useLinkableMachines(environmentId: EnvironmentId, enabled: boole
     links: links.data?.links ?? [],
     connect: discovery.environments,
   });
+}
+
+/** Where another machine linking to `environmentId` could reach it; empty while not `enabled`. */
+export function useMachineUrls(
+  environmentId: EnvironmentId | null,
+  enabled: boolean,
+): ReadonlyArray<string> {
+  const { environments } = useEnvironments();
+  const discovery = useAtomValue(relayEnvironmentDiscovery.stateValueAtom);
+  if (!enabled || environmentId === null) return [];
+  return (
+    linkableMachines({
+      environments,
+      threadEnvironmentId: null,
+      links: [],
+      connect: discovery.environments,
+    }).find((machine) => machine.environmentId === environmentId)?.urls ?? []
+  );
 }
 
 /**

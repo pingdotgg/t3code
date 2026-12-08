@@ -297,6 +297,27 @@
   "961568ec31c542e9": [["first"], " y ", ["second"]],
   "ece098da718ddc46": [["first"], " y ", ["last"]],
   "4a6cef2560bb9a7d": [["first"], ", ", ["rest"]],
+  "26da66da93d4efce": [
+    ["machine"],
+    " está vinculado a ",
+    ["source"],
+    " con acceso limitado. Dale acceso completo en Ajustes → Conexiones en ",
+    ["machine"],
+    "."
+  ],
+  "27a7a3673418f3a2": ["Actualiza mTalk en ", ["machine"]],
+  "f922ff76358c424b": "Este dispositivo no puede vincular estas máquinas.",
+  "bb7a0958be9b43a3": [["source"], " no tiene una dirección para ", ["machine"], "."],
+  "b3266b70fd76bdac": [
+    ["machine"],
+    " no tiene un nombre https o de Tailscale al que ",
+    ["source"],
+    " pueda vincularse."
+  ],
+  "fd3efa53e1612a1a": ["No hay ", ["provider"], " en ", ["machine"], ". Cambia de modelo primero."],
+  "4bf9a0873b2618c8": ["Comprobando ", ["machine"], "…"],
+  "5a2706142f66dcab": [["machine"], " ya no puede recibir este hilo."],
+  "8dfead3c3cd6c294": ["Elige un proyecto en ", ["machine"], "."],
   "ecc6d3027eee509d": "Normal",
   "4d4fa2e9cff279f9": [["label"], " activado"],
   "c3ebf54d06929c29": [["label"], " desactivado"],
@@ -6217,6 +6238,7 @@
   "e7fa4b36cd271dda": "Equilibrio automático",
   "0835c108d19201de": "Ejecutar en",
   "b969a1b480d68ad4": "Espacio de trabajo",
+  "9bbecec926c3b695": "Reintentar",
   "7c2184e604649f63": "Detén el turno actual para cambiar de worktree.",
   "780bf019846f3721": "La API del portapapeles no está disponible al copiar el nombre de la rama.",
   "3dad39d8368e9841": "No se pudo copiar el nombre de la rama al portapapeles.",
@@ -6260,6 +6282,7 @@
   ],
   "d4b2f7ee5a355f8b": "Espacio de trabajo",
   "52fe31800606ec22": "Añadir a otra máquina",
+  "dbf30432626b9014": ["Se mueve a ", ["machine"], " en el próximo envío"],
   "73aa44f35aa128cb": "Observación",
   "2336aeedb9bb9c14": "Nota",
   "721ed4a6fdc2fd3a": "Consejo",
@@ -6385,6 +6408,9 @@
       }
     ]
   ],
+  "bcf1025a64468ca6": "Se mueve a otra máquina en el próximo envío",
+  "0b96bf612968d405": "vincula ambas máquinas con acceso completo",
+  "7741c39a6118bd1b": "Dejarlo aquí",
   "e45dcf348dd8213e": "Esta conexión no puede cambiar hilos.",
   "4cf9f622f256004d": "Falta la carpeta de trabajo",
   "4a57287a5c4bd4c6": "Preparando la máquina",
@@ -7126,7 +7152,6 @@
     " ",
     "en esta terminal."
   ],
-  "9bbecec926c3b695": "Reintentar",
   "0e79b7a6508a6286": "Después",
   "363b9991fa23d36b": [
     "Omite la instalación si ya tienes ",
@@ -10013,6 +10038,9 @@
     "…"
   ],
   "c3e8cd9bf44e2f43": "Se muestra lo que se leyó antes.",
+  "72e9442d66796a9a": "Se vincula al enviar",
+  "4842a70a611cde2a": "Actual",
+  "619892264737e0aa": "Consultando las máquinas vinculadas…",
   "40feda290b02e463": ["Lenguaje: ", ["language"]],
   "851e344cd1d660bb": "Desactivar ajuste de línea",
   "7680872380257a67": "Ajustar líneas",
@@ -10344,6 +10372,26 @@
   "cca1b18e73991009": ["Subagente ", ["model"], ": ", ["status"]],
   "ae51240f58f43cb1": "Se ejecuta por su cuenta",
   "6e213186f9f6f071": "Abrir el principal",
+  "1200991b25505a2a": "No se pudo enviar el mensaje en cola",
+  "8e4f4a8e430c7ff1": "No se pudo quitar el mensaje en cola",
+  "a585da1d1169a9cc": "Tu mensaje ha vuelto al editor. Es posible que el traslado siga en la cola; si es así, quítalo de la cola.",
+  "6d67eab33f77bd0e": ["Mensaje en cola que mueve este hilo a ", ["machine"]],
+  "9d8661ea115638b2": ["Se ejecuta en ", ["machine"]],
+  "b0f38030dd99aa29": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "1 archivo adjunto",
+        "other": [["count"], " archivos adjuntos"]
+      }
+    ]
+  ],
+  "d636ea8968d17cf4": "Editar mensaje en cola",
+  "36a859115a6595f4": "Editar en el cuadro de mensaje",
+  "2dc9aa6d357cd5bd": "Quitar mensaje en cola",
+  "5fbd933792864a50": "Quitar de la cola y mantener el hilo aquí",
+  "3d9761e81798fcd8": "Reanudar",
   "660cc8dae49b790d": "No se pudo enviar el mensaje en cola",
   "c2d2854c41d42826": [
     [
@@ -10366,9 +10414,6 @@
   "e22cc8c6ea3fcab1": "Enviar al turno actual",
   "916d94493a523a44": "Cancelar la edición del mensaje en cola",
   "a9c0add2f73225a3": ["Editar en el cuadro de mensaje (", ["shortcut"], ")"],
-  "36a859115a6595f4": "Editar en el cuadro de mensaje",
-  "d636ea8968d17cf4": "Editar mensaje en cola",
-  "2dc9aa6d357cd5bd": "Quitar mensaje en cola",
   "c40dd083ef2241c1": "Mostrar menos",
   "a65ef296dab81f1b": [
     [
@@ -10389,6 +10434,8 @@
   "f23293d01355608c": "Sent by mTalk",
   "ded43a280aed9f20": "Abrir hilo",
   "7635dd64bbbe10ec": "Abrir automatización",
+  "28846ef77c2a6f87": "Mensaje no enviado",
+  "a13639131a8975e6": "Enviar de nuevo",
   "6f0e108a57a89d78": "Pull requests no disponibles",
   "f8d22aefa7627018": "Update this environment's mTalk server to browse pull requests.",
   "9d4dd7d1d3c2c1bf": "Issues no disponibles",
@@ -10770,9 +10817,11 @@
   "f98692d4248cd7c5": "No se pudo convertir en un hilo normal",
   "7f7d9cafe0ef59ce": "Convertir en hilo normal",
   "25acf871e04fd9e1": ["Se moverá a ", ["machine"], " cuando termine este turno"],
+  "ed512fa2d9b5afd8": ["Se moverá a ", ["machine"], " después de este turno"],
   "baf64071cc2e04c5": "Si envías un mensaje, se queda aquí.",
+  "72c26bdca02da5c8": "Detenido. Reanuda para moverlo.",
+  "a81c59f6e1864009": "Tu mensaje se ejecutará allí cuando termine todo lo que está en cola aquí.",
   "a7035bda0397843c": "No se pudo cancelar el traslado",
-  "7741c39a6118bd1b": "Dejarlo aquí",
   "9fc74d4e879282e0": ["Moviendo a ", ["machine"], "…"],
   "fa8c2a354a92a66a": ["Este hilo continúa en ", ["machine"]],
   "99203222db28dd1c": "Esta copia es de solo lectura.",
@@ -10786,7 +10835,6 @@
   "66e4b3e778f6dc5b": ["Mover a ", ["machine"]],
   "5c22704c8f35eb62": "Continuar en otra máquina",
   "f174b5d3c91658f9": "El hilo se mueve con su conversación y su código, incluidos los commits que no has enviado y los cambios sin confirmar. Esta copia pasa a ser de solo lectura.",
-  "619892264737e0aa": "Consultando las máquinas vinculadas…",
   "560be3ec0622a04c": "en curso",
   "f854bef94bef8739": "fallida",
   "5eec9a47686ed263": "detenida",
@@ -11352,6 +11400,10 @@
   "3891abbe6d922b98": "Desvincular del hilo",
   "7e82ef7092c343b4": "(invitado)",
   "c1a07f59c7c5db2e": "Reintenta o quita las subidas fallidas antes de guardar.",
+  "65b6f949099a9c6e": "Respondía a un mensaje; el compositor conserva la respuesta que ya tenía.",
+  "d7e7855f6e0e9506": "Vuelve a adjuntar los archivos",
+  "cd1eb92d29c07d63": "Tu mensaje volvió al compositor",
+  "5585bb00ac93ceac": "El hilo no se movió, así que tu mensaje vuelve al editor sin sus adjuntos.",
   "bd992b8d589981a8": "Supervisado",
   "112aa42155af0019": "Pregunta antes de comandos y cambios en archivos.",
   "1d90e83ff6260ec8": "Aceptar ediciones automáticamente",
@@ -11480,6 +11532,26 @@
   "da42facd035a4101": "Falló la descarga desde el origen.",
   "0eb20c05c6f7254f": "Se alcanzó el límite de adjuntos.",
   "ee0fa654072fd5eb": "El borrador rechazó este adjunto (duplicado o límite de adjuntos alcanzado).",
+  "c61b2a37cfab50ee": "Responde primero a la solicitud del agente de mover este hilo.",
+  "9e6a8bbcdda1e063": ["Ya hay un traslado a ", ["machine"], " en espera."],
+  "78349fbf7367875f": "Descarta primero el aviso del traslado que falló.",
+  "fef001af6be403b4": ["Esta app no tiene permiso para mover hilos en ", ["machine"], "."],
+  "d319d23e67468719": "No se pudieron vincular estas máquinas. Inténtalo de nuevo.",
+  "903dd0af9be69c75": ["Ninguna dirección llega a ", ["machine"], "."],
+  "380320b1296dc6f1": "Se interrumpió la vinculación.",
+  "1ba1efcf8735fb92": [
+    "Quedó un vínculo de ",
+    ["source"],
+    " a ",
+    ["machine"],
+    ". Quítalo en Ajustes → Conexiones en ",
+    ["source"],
+    "."
+  ],
+  "e9f37ac3272f33db": ["Mover a ", ["machine"], " en el próximo envío"],
+  "9033baaf8b679754": ["Ningún proyecto en ", ["machine"], " tiene este repositorio."],
+  "3bb403727623f546": ["Usar ", ["machine"]],
+  "dc0b07e3e259d614": "Elige el proyecto en el que continúa el hilo allí.",
   "9b9e4718603d7ee4": "Cambiar el modelo de respuesta de este hilo",
   "7622fc5f36567f48": "Hacer una pregunta aparte en un chat lateral nuevo",
   "fc03ea4f0b8998b7": "Igual que /side",
@@ -11500,6 +11572,13 @@
   "9bdfe3b2dfeb36f3": "Reconectando con el entorno. Vuelve a intentarlo cuando esté conectado.",
   "13e193600720c760": "Chat lateral no iniciado",
   "730c223883093527": "El hilo adjunto está en otra máquina",
+  "18daec31dd02f689": [
+    "Esta app no puede comprobar si ",
+    ["machine"],
+    " puede leer \"",
+    ["title"],
+    "\". Quítalo para enviar."
+  ],
   "062584d739230c90": [
     "El agente de esta máquina no puede leer \"",
     ["title"],
@@ -11532,7 +11611,6 @@
   "27b3fb9f9f6222c1": "Iniciado en segundo plano",
   "8165e9cbb12d15bc": "Abrir",
   "2fc7da2ccaeffac9": "Puede que el mensaje no se haya enviado",
-  "28846ef77c2a6f87": "Mensaje no enviado",
   "8ffd6203ffaceda4": "Se conservó tu borrador nuevo. Copia el mensaje fallido para volver a enviarlo.",
   "c069c56a37d2e044": "Se conservó tu borrador nuevo.",
   "39ca71ea767d048c": "La API del portapapeles no está disponible al copiar el mensaje fallido.",
@@ -16584,7 +16662,6 @@
   "a2d779b25fa4a143": "Finalizar",
   "dbe99ef5d6f0cbc0": "Proceso",
   "ae6be3b731a97a6c": "Tiempo de CPU",
-  "4842a70a611cde2a": "Actual",
   "7e09fc7d5ec8c2b1": "Media",
   "f43cf926f684788a": "Pico",
   "7a0e38a775cd4e6d": "Mem. máx.",
@@ -22311,7 +22388,6 @@
       "v": "v"
     }
   ],
-  "3d9761e81798fcd8": "Reanudar",
   "8cebd63fc4c967d5": "Solo se vuelve a ejecutar el paso que falló; lo que terminó antes se conserva.",
   "bc1e0a2a0f1e9552": "Te necesitan",
   "baafd874834e2074": "Ir a la decisión",
