@@ -174,8 +174,20 @@ it("a first New worktree send reaches launch while Git status is pending", async
 });
 
 it.each(["image only", "text with an image"] as const)(
-  "a failed first send (%s) keeps the new draft and lets the user copy any failed message text",
+  "a failed first send (%s) keeps the new draft and saves the prompt for recovery",
   async (kind) => {
+    const stashEntriesBefore = new Set(
+      usePromptStashStore.getState().entries.map((entry) => entry.id),
+    );
+    using _stashRecovery = {
+      [Symbol.dispose]: () => {
+        for (const entry of usePromptStashStore.getState().entries) {
+          if (!stashEntriesBefore.has(entry.id)) {
+            usePromptStashStore.getState().takeEntry(entry.id);
+          }
+        }
+      },
+    };
     using _environment = installFakeEnvironment([]);
     const slug = kind.replaceAll(" ", "-");
     const draftId = DraftId.make(`draft-${slug}-refused`);
@@ -214,43 +226,12 @@ it.each(["image only", "text with an image"] as const)(
     await expect.element(editor).toHaveTextContent("next draft");
     launch.release();
 
-    await expect.element(page.getByText("Message not sent")).toBeVisible();
+    // T2 keeps the failed prompt in the stash, so the toast offers to restore it instead of
+    // copying the message to the clipboard.
+    await expect.element(page.getByText("Message was not sent")).toBeVisible();
     await expect.element(editor).toHaveTextContent("next draft");
-    if (kind === "image only") {
-      // With no text there is nothing to copy.
-      expect(page.getByText("Copy message", { exact: true }).query()).toBeNull();
-      return;
-    }
-
-    const copied = new DataTransfer();
-    using _copyText = vi
-      .spyOn(navigator.clipboard, "writeText")
-      .mockImplementation(async (text) => {
-        copied.setData("text/plain", text);
-      });
-    using _copy = vi.spyOn(navigator.clipboard, "write").mockImplementation(async (items) => {
-      for (const item of items) {
-        for (const type of item.types) {
-          const blob = await item.getType(type);
-          if (type.startsWith("image/")) copied.items.add(new File([blob], "shot.png", { type }));
-          else copied.setData(type, await blob.text());
-        }
-      }
-    });
-    await page.getByRole("button", { name: "Copy message", exact: true }).click();
-    await vi.waitFor(() => expect(copied.getData("text/plain")).toContain("Describe this"));
-    await editor.click();
-    await act(() =>
-      editor
-        .element()
-        .dispatchEvent(
-          new ClipboardEvent("paste", { clipboardData: copied, bubbles: true, cancelable: true }),
-        ),
-    );
-    expect(editor.element().textContent).toContain("Describe this");
-    await vi.waitFor(() =>
-      expect(page.getByRole("img", { name: "shot.png" }).elements()).toHaveLength(1),
-    );
+    await expect.element(page.getByRole("button", { name: "Restore prompt" })).toBeVisible();
+    expect(usePromptStashStore.getState().entries.length).toBeGreaterThan(0);
   },
 );
 
