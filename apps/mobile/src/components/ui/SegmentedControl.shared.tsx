@@ -125,23 +125,24 @@ export function SegmentedControl<Value extends string | number>(
           );
         })}
       </View>
-      {props.options.map((option) => (
-        <AppText
-          key={`${typeof option.value}:${option.value}`}
-          aria-hidden
-          pointerEvents="none"
-          textRole="footnote"
-          className="absolute start-0 top-0 font-t3-bold opacity-0"
-          onTextLayout={({ nativeEvent }) => {
-            const width = Math.ceil(Math.max(0, ...nativeEvent.lines.map((line) => line.width)));
-            setLongestWordWidths((current) =>
-              current[option.label] === width ? current : { ...current, [option.label]: width },
-            );
-          }}
-        >
-          {option.label.split(/\s+/).join("\n")}
-        </AppText>
-      ))}
+      {/* Text ignores pointerEvents, so the wrapper keeps these off the first segment's touches. */}
+      <View aria-hidden pointerEvents="none" className="absolute inset-0 opacity-0">
+        {props.options.map((option) => (
+          <AppText
+            key={`${typeof option.value}:${option.value}`}
+            textRole="footnote"
+            className="absolute start-0 top-0 font-t3-bold"
+            onTextLayout={({ nativeEvent }) => {
+              const width = Math.ceil(Math.max(0, ...nativeEvent.lines.map((line) => line.width)));
+              setLongestWordWidths((current) =>
+                current[option.label] === width ? current : { ...current, [option.label]: width },
+              );
+            }}
+          >
+            {option.label.split(/\s+/).join("\n")}
+          </AppText>
+        ))}
+      </View>
     </View>
   );
 }
