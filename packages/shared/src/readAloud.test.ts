@@ -97,6 +97,12 @@ it("ends every heading, list item, and table row as its own sentence", () => {
   );
 });
 
+it("keeps a space the reply has before a mark, dropping only the padding it does not", () => {
+  expect(readAloudText("Tout est prêt&nbsp;?", true)).toBe("Tout est prêt ?");
+  expect(readAloudText("Go to https://example.com, now", true)).toBe("Go to example.com, now.");
+  expect(readAloudText("| a | ? |\n| - | - |\n| b | c |", true)).toBe("a, ?\nb, c.");
+});
+
 it("maps each spoken word back to its markdown, leaving added punctuation unmapped", () => {
   const markdown =
     "# Findings\n\nUse **readAloud** and `message.id`.\nNext  line\n\nTom &amp; Jerry\n\n| a | b |\n| - | - |\n| c | d |\n\n```ts\ncode();\n```";
