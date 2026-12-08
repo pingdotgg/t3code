@@ -220,7 +220,8 @@ interface AntigravityProviderOptions {
     EffectAcpErrors.AcpError | ProviderSetupError | AntigravityProbeIncompatibility
   >;
   readonly supportsTextGeneration: Effect.Effect<boolean>;
-  readonly probeUsage?: Effect.Effect<ServerProviderUsageLimits>;
+  /** Receives whether this instance's session is signed in, which a keyring sign-in needs. */
+  readonly probeUsage?: (sessionSignedIn: boolean) => Effect.Effect<ServerProviderUsageLimits>;
   /** Whether the user lets `probeUsage` read the sign-in. Absent means not allowed. */
   readonly usageAccess?: Effect.Effect<boolean>;
   readonly clearUsage?: Effect.Effect<void>;
@@ -344,6 +345,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     ? Effect.succeed(true)
     : (options.usageAccess ?? Effect.succeed(false));
   let lastUsageReadAt: number | undefined;
+  let usageReadSignedIn: boolean | undefined;
   const refreshUsage = Effect.fn("AntigravityProvider.refreshUsage")(function* (throttled = false) {
     if (!options.probeUsage || (yield* PublishingUsage)) return;
     if (!(yield* usageAccess)) return yield* denyUsage;
@@ -356,37 +358,52 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       return;
     }
     lastUsageReadAt = now;
+    const sessionSignedIn =
+      (yield* SubscriptionRef.get(metadata)).draft.auth.status === "authenticated";
+    const supersedesRead = usageReadSignedIn !== sessionSignedIn;
+    usageReadSignedIn = sessionSignedIn;
     yield* FiberHandle.run(
       usageRead,
-      withUsageAccess(usageAccess, options.probeUsage).pipe(
+      withUsageAccess(usageAccess, options.probeUsage(sessionSignedIn)).pipe(
         Effect.flatMap((probed) =>
-          SubscriptionRef.update(metadata, (state) => ({
-            ...state,
-            draft: {
-              ...state.draft,
-              usageLimits: resolveUsageLimitsAfterProbe({
-                published: state.draft.usageLimits,
-                probed,
-              }),
-            },
-          })),
+          SubscriptionRef.modify(metadata, (state) =>
+            sessionSignedIn && state.draft.auth.status !== "authenticated"
+              ? ([false, state] as const)
+              : ([
+                  true,
+                  {
+                    ...state,
+                    draft: {
+                      ...state.draft,
+                      usageLimits: resolveUsageLimitsAfterProbe({
+                        published: state.draft.usageLimits,
+                        probed,
+                      }),
+                    },
+                  },
+                ] as const),
+          ),
         ),
         // Enrichment cannot change published limits; a health check publishes them.
-        Effect.andThen(
-          Deferred.await(republish).pipe(
-            Effect.flatten,
-            Effect.provideService(PublishingUsage, true),
-            Effect.ignoreCause({ log: true }),
-            Effect.forkIn(scope),
-          ),
+        Effect.flatMap((applied) =>
+          applied
+            ? Deferred.await(republish).pipe(
+                Effect.flatten,
+                Effect.provideService(PublishingUsage, true),
+                Effect.ignoreCause({ log: true }),
+                Effect.forkIn(scope),
+                Effect.asVoid,
+              )
+            : Effect.void,
         ),
       ),
       // Store the fiber before it runs, so a sign-out during the read can interrupt it.
-      { onlyIfMissing: true, startImmediately: false },
+      { onlyIfMissing: !supersedesRead, startImmediately: false },
     );
   });
   const resetUsage = Effect.gen(function* () {
     lastUsageReadAt = undefined;
+    usageReadSignedIn = undefined;
     yield* FiberHandle.clear(usageRead);
     if (options.clearUsage) yield* options.clearUsage;
   });
@@ -668,6 +685,8 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
         },
       } satisfies AntigravityProviderState,
     ]);
+    usageReadSignedIn = undefined;
+    yield* FiberHandle.clear(usageRead);
     yield* rememberRuntimeModes(previousModes, RUNTIME_MODES_WITHOUT_AUTO);
     // Enrichment keeps published limits, so only a health check removes the old account's.
     yield* Deferred.await(republish).pipe(

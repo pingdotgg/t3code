@@ -21,6 +21,7 @@ import {
   makeAntigravityStderrHandler,
   makeAntigravityStdoutTransform,
   antigravityLoginResponse,
+  antigravityUsageEnvironment,
   parseAntigravityAuthorizationUrl,
   prepareAntigravityProfile,
 } from "./antigravityAuthSupport.ts";
@@ -61,6 +62,8 @@ describe("Antigravity process environment", () => {
       GEMINI_HOME: "/shared-gemini-home",
       gemini_home: "/alias-shared-home",
       AGY_ACP_FORCE_FILE_STORAGE: "0",
+      AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "0",
+      agy_cli_force_file_token_storage: "false",
       agy_cli_disable_auto_update: "0",
       BROWSER: "open-real-browser",
       browser: "another-real-browser",
@@ -92,6 +95,7 @@ describe("Antigravity process environment", () => {
         SSH_CONNECTION: "127.0.0.1 0 127.0.0.1 0",
         GEMINI_HOME: profile.geminiHome,
         AGY_ACP_FORCE_FILE_STORAGE: "1",
+        AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1",
         AGY_CLI_DISABLE_AUTO_UPDATE: "true",
         BROWSER: profile.browserCommand,
         PYTHONUNBUFFERED: "1",
@@ -101,7 +105,11 @@ describe("Antigravity process environment", () => {
   });
 
   it("passes only the configured method's credential and keeps the GCP pair out of the environment", () => {
-    const baseEnv = { PATH: "/usr/bin", GOOGLE_API_KEY: "ambient-key" };
+    const baseEnv = {
+      PATH: "/usr/bin",
+      GOOGLE_API_KEY: "ambient-key",
+      AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1",
+    };
     const spawnFor = (auth: AntigravityAuthConfig) =>
       buildAntigravityAcpSpawnInput({
         installation: { executablePath: "/usr/bin/agy" },
@@ -140,11 +148,47 @@ describe("Antigravity process environment", () => {
     expect(business.GOOGLE_API_KEY).toBeUndefined();
 
     // Only the Google account method has the `--login` sign-in that works without the keyring.
-    for (const env of [geminiKey, vertexKey, business]) expect(env.SSH_CONNECTION).toBeUndefined();
-    expect(
-      spawnFor({ authMethod: "oauth-personal", apiKey: "", gcpProject: "", gcpLocation: "" })
-        .SSH_CONNECTION,
-    ).toBe("127.0.0.1 0 127.0.0.1 0");
+    for (const env of [geminiKey, vertexKey, business]) {
+      expect(env.SSH_CONNECTION).toBeUndefined();
+      expect(env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE).toBeUndefined();
+    }
+    const personal = spawnFor({
+      authMethod: "oauth-personal",
+      apiKey: "",
+      gcpProject: "",
+      gcpLocation: "",
+    });
+    expect(personal.SSH_CONNECTION).toBe("127.0.0.1 0 127.0.0.1 0");
+    expect(personal.AGY_CLI_FORCE_FILE_TOKEN_STORAGE).toBe("1");
+  });
+
+  it("isolates the usage environment only when a private home is supplied", () => {
+    const baseEnv = {
+      HOME: "/real/user/home",
+      PATH: "/usr/bin",
+      SSH_CONNECTION: "10.0.0.1 22 10.0.0.2 22",
+      ssh_connection: "alias-ssh",
+      AGY_ACP_FORCE_FILE_STORAGE: "0",
+      AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "0",
+      agy_cli_force_file_token_storage: "false",
+      agy_cli_disable_auto_update: "0",
+    };
+
+    expect(antigravityUsageEnvironment(baseEnv, "/profile/usage-home", undefined)).toEqual({
+      PATH: "/usr/bin",
+      HOME: "/profile/usage-home",
+      USERPROFILE: "/profile/usage-home",
+      SSH_CONNECTION: "10.0.0.1 22 10.0.0.2 22",
+      AGY_ACP_FORCE_FILE_STORAGE: "1",
+      AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1",
+      AGY_CLI_DISABLE_AUTO_UPDATE: "true",
+    });
+
+    expect(antigravityUsageEnvironment(baseEnv, undefined, undefined)).toEqual({
+      HOME: "/real/user/home",
+      PATH: "/usr/bin",
+      AGY_CLI_DISABLE_AUTO_UPDATE: "true",
+    });
   });
 });
 

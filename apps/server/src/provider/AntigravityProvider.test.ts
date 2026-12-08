@@ -139,7 +139,7 @@ const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
     readonly auth?: { readonly type: string; readonly label: string };
     readonly enabled?: boolean;
     readonly safe?: boolean;
-    readonly probeUsage?: Effect.Effect<ServerProviderUsageLimits>;
+    readonly probeUsage?: (sessionSignedIn: boolean) => Effect.Effect<ServerProviderUsageLimits>;
     readonly usageAccess?: Effect.Effect<boolean>;
     readonly rememberedRuntimeModes?: ReadonlyArray<RuntimeMode>;
   } = {},
@@ -773,7 +773,8 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
         const usage = yield* Ref.make(limits);
         const reads = yield* Ref.make(0);
         const harness = yield* makeHarness({
-          probeUsage: Ref.update(reads, (count) => count + 1).pipe(Effect.andThen(Ref.get(usage))),
+          probeUsage: () =>
+            Ref.update(reads, (count) => count + 1).pipe(Effect.andThen(Ref.get(usage))),
         });
         const published = yield* harness.nextPublish((snapshot) => !!snapshot.usageLimits);
         yield* harness.initialize;
@@ -837,10 +838,11 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
         Effect.succeed(limits(99)),
       );
       const harness = yield* makeHarness({
-        probeUsage: Ref.update(reads, (count) => count + 1).pipe(
-          Effect.andThen(Ref.get(usage)),
-          Effect.flatten,
-        ),
+        probeUsage: () =>
+          Ref.update(reads, (count) => count + 1).pipe(
+            Effect.andThen(Ref.get(usage)),
+            Effect.flatten,
+          ),
       });
       const published = yield* harness.nextPublish((snapshot) => !!snapshot.usageLimits);
       yield* harness.initialize;
@@ -891,10 +893,11 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
       const readStarted = yield* Deferred.make<void>();
       const readResult = yield* Deferred.make<ServerProviderUsageLimits>();
       const harness = yield* makeHarness({
-        probeUsage: Ref.update(reads, (count) => count + 1).pipe(
-          Effect.andThen(Deferred.succeed(readStarted, undefined)),
-          Effect.andThen(Deferred.await(readResult)),
-        ),
+        probeUsage: () =>
+          Ref.update(reads, (count) => count + 1).pipe(
+            Effect.andThen(Deferred.succeed(readStarted, undefined)),
+            Effect.andThen(Deferred.await(readResult)),
+          ),
       });
       const published = yield* harness.nextPublish((snapshot) => !!snapshot.usageLimits);
       yield* harness.initialize;
@@ -932,10 +935,11 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
         );
         const harness = yield* makeHarness({
           usageAccess: Effect.sync(() => allowed),
-          probeUsage: Ref.update(reads, (count) => count + 1).pipe(
-            Effect.andThen(Ref.get(usage)),
-            Effect.flatten,
-          ),
+          probeUsage: () =>
+            Ref.update(reads, (count) => count + 1).pipe(
+              Effect.andThen(Ref.get(usage)),
+              Effect.flatten,
+            ),
         });
         const published = yield* harness.nextPublish((snapshot) => !!snapshot.usageLimits);
         yield* harness.initialize;
@@ -993,6 +997,78 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
         yield* Effect.yieldNow;
         expect(yield* Ref.get(reads)).toBe(3);
       }),
+  );
+
+  it.effect(
+    "passes session sign-in state to usage probes and supersedes an unsigned read on session start",
+    () =>
+      Effect.gen(function* () {
+        const limits = {
+          checkedAt: "2026-10-09T12:00:00.000Z",
+          windows: [
+            { id: "gemini-5h", kind: "session", label: "Gemini · 5-hour", usedPercent: 10 },
+          ],
+        } satisfies ServerProviderUsageLimits;
+        const observedSignedIn: boolean[] = [];
+        const unsignedStarted = yield* Deferred.make<void>();
+        const unsignedRelease = yield* Deferred.make<void>();
+        const harness = yield* makeHarness({
+          probeUsage: (sessionSignedIn) => {
+            observedSignedIn.push(sessionSignedIn);
+            if (!sessionSignedIn) {
+              return Deferred.succeed(unsignedStarted, undefined).pipe(
+                Effect.andThen(Deferred.await(unsignedRelease)),
+                Effect.as({
+                  checkedAt: "2026-10-09T12:00:00.000Z",
+                  windows: [],
+                  unavailable: { reason: "unsupported" as const, message: "Sign in" },
+                }),
+              );
+            }
+            return Effect.succeed(limits);
+          },
+        });
+        yield* harness.initialize;
+        yield* Deferred.await(unsignedStarted);
+        const published = yield* harness.nextPublish(
+          (snapshot) => snapshot.usageLimits?.windows.length === 1,
+        );
+        yield* harness.provider.onSessionStarted(started, "/workspace");
+        expect((yield* published)?.usageLimits).toEqual(limits);
+        expect(observedSignedIn).toEqual([false, true]);
+      }),
+  );
+
+  it.effect("drops an in-flight signed-in usage read if the instance signs out", () =>
+    Effect.gen(function* () {
+      const readStarted = yield* Deferred.make<void>();
+      const readResult = yield* Deferred.make<ServerProviderUsageLimits>();
+      const harness = yield* makeHarness({
+        probeUsage: (sessionSignedIn) =>
+          sessionSignedIn
+            ? Deferred.succeed(readStarted, undefined).pipe(
+                Effect.andThen(Deferred.await(readResult)),
+              )
+            : Effect.succeed({
+                checkedAt: "2026-10-09T12:00:00.000Z",
+                windows: [],
+                unavailable: { reason: "unsupported", message: "Sign in" },
+              }),
+      });
+      yield* harness.initialize;
+      yield* harness.provider.onSessionStarted(started, "/workspace");
+      yield* harness.provider.snapshot.refreshUsage!({ fresh: true });
+      yield* Deferred.await(readStarted);
+
+      yield* harness.provider.onSignedOut;
+      yield* Deferred.succeed(readResult, {
+        checkedAt: "2026-10-09T12:01:00.000Z",
+        windows: [{ id: "gemini-5h", kind: "session", label: "Gemini · 5-hour", usedPercent: 50 }],
+      });
+      yield* Effect.yieldNow;
+      expect((yield* harness.provider.snapshot.getSnapshot).auth.status).toBe("unauthenticated");
+      expect((yield* harness.provider.snapshot.getSnapshot).usageLimits).toBeUndefined();
+    }),
   );
 });
 
