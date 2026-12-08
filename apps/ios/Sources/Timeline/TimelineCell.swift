@@ -353,6 +353,9 @@ final class TimelineCell: UICollectionViewCell, UITextViewDelegate {
     }
 
     func textView(_ textView: UITextView, primaryActionFor textItem: UITextItem, defaultAction: UIAction) -> UIAction? {
+        if case .tag(let command) = textItem.content {
+            return body.commandAction(command, at: textItem.range.location)
+        }
         guard case .link(let url) = textItem.content, let openURL else { return defaultAction }
         return UIAction { _ in openURL(url) }
     }

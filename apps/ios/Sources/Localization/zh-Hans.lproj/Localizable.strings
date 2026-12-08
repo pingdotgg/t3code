@@ -1150,6 +1150,7 @@
 "Save result as a copy…" = "保存结果副本…";
 "Save result to Files" = "将结果保存到“文件”";
 "Save This File Once" = "仅本次保存此文件";
+"Save stopped. Check the recovery folder %@ beside the server file before saving again." = "保存已停止。再次保存前，请检查服务器上与该文件位于同一目录的恢复文件夹 %@。";
 "Save stopped. The server file may contain part of your edit. Check it before saving again." = "保存已中断。服务器上的文件可能已包含你的部分修改。请先检查文件，再重新保存。";
 "Save to Files" = "保存到“文件”";
 "Save to workspace…" = "保存到工作区…";

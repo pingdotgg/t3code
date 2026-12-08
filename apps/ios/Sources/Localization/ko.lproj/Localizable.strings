@@ -1150,6 +1150,7 @@
 "Save result as a copy…" = "결과 사본 저장…";
 "Save result to Files" = "결과를 파일 앱에 저장";
 "Save This File Once" = "이번에만 이 파일 저장";
+"Save stopped. Check the recovery folder %@ beside the server file before saving again." = "저장이 중단되었습니다. 다시 저장하기 전에 서버 파일과 같은 위치에 있는 복구 폴더 %@을 확인하세요.";
 "Save stopped. The server file may contain part of your edit. Check it before saving again." = "저장이 중단되었습니다. 서버 파일에 편집 내용의 일부가 반영되었을 수 있습니다. 다시 저장하기 전에 확인하세요.";
 "Save to Files" = "파일 앱에 저장";
 "Save to workspace…" = "작업 영역에 저장…";

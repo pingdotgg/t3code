@@ -108,6 +108,13 @@ struct WorkspaceDocument {
             return attemptedWrite ? retry : String(localized: "Offline. Reconnect to save on the server.")
         }
         if let rpc = error as? RPCError, rpc.detail["cwd"].string != nil {
+            if attemptedWrite, rpc.detail["failure"] == "operation_failed",
+               let path = rpc.detail["operationPath"].string, path != rpc.detail["resolvedPath"].string {
+                let folder = ((path as NSString).deletingLastPathComponent as NSString).lastPathComponent
+                if folder.hasPrefix(".t3-save-") {
+                    return String(localized: "Save stopped. Check the recovery folder \(folder) beside the server file before saving again.")
+                }
+            }
             if rpc.detail["failure"] == "binary_file" {
                 return String(localized: "This server can’t open the file as text. Use Save to Files to keep a copy of your draft.")
             }
@@ -160,6 +167,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
     private lazy var searchHeight = search.heightAnchor.constraint(equalToConstant: 0)
     private var resumeEdit: Bool
     private var focusOnReturn = false
+    private var typingBeforeSidebar = false
     private var leftForChatWhileTyping = false
     private var serverCopy = false
     private var copyLanguage: String?
@@ -213,8 +221,12 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         if #available(iOS 26, *) { config = .prominentGlass() }
         else { config = .filled() }
         config.cornerStyle = .capsule
-        config.contentInsets = .init(top: 12, leading: 14, bottom: 12, trailing: 14)
         button.configuration = config
+        for dimension in [button.widthAnchor, button.heightAnchor] {
+            let minimum = dimension.constraint(greaterThanOrEqualToConstant: 44)
+            minimum.priority = .init(999)
+            minimum.isActive = true
+        }
         button.addTarget(self, action: #selector(editorAction), for: .primaryActionTriggered)
         let item = UIBarButtonItem(customView: button)
         if #available(iOS 26, *) { item.hidesSharedBackground = true }
@@ -222,8 +234,10 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
     }()
     private var showsDone = false
     private lazy var doneButton = UIBarButtonItem(systemItem: .done, primaryAction: UIAction { [weak self] _ in self?.done() })
+    private lazy var doneGroup = UIBarButtonItemGroup(barButtonItems: [doneButton], representativeItem: nil)
     private lazy var undoButton = UIBarButtonItem(barButtonSystemItem: .undo, target: self, action: #selector(undoEdit))
     private lazy var redoButton = UIBarButtonItem(barButtonSystemItem: .redo, target: self, action: #selector(redoEdit))
+    private lazy var historyGroup = UIBarButtonItemGroup(barButtonItems: [undoButton, redoButton], representativeItem: nil)
     private lazy var copiesButton = UIBarButtonItem(title: String(localized: "Copies"), primaryAction: reviewCopies)
     private lazy var copyButton = UIBarButtonItem(primaryAction: copyAll)
     var editingFilePath: String? { edit == nil ? nil : path }
@@ -242,12 +256,26 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         return pane
     }
 
-    func rememberEditorFocus() {
-        if text.isFirstResponder { focusOnReturn = true }
+    func rememberEditorFocus(openingSidebar: Bool = false) {
+        let typing = text.isFirstResponder
+        if typing { text.finishTypingGroup() }
+        // An overlay can close without ever switching conversations.
+        if openingSidebar {
+            typingBeforeSidebar = typing
+        } else {
+            if typing || typingBeforeSidebar { focusOnReturn = true }
+            typingBeforeSidebar = false
+        }
+    }
+
+    func sidebarDismissed() {
+        typingBeforeSidebar = false
     }
 
     func switchToChat() {
-        guard let threadPane, text.resignFirstResponder() else { return }
+        guard let threadPane else { return }
+        text.finishTypingGroup()
+        guard text.resignFirstResponder() else { return }
         leftForChatWhileTyping = true
         threadPane.showThread()
     }
@@ -362,6 +390,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
 
     override func viewIsAppearing(_ animated: Bool) {
         super.viewIsAppearing(animated)
+        refreshAgentActivity()
         // An existing owner may need to present an alert after the transition.
         if resumeEdit, otherEditor == nil {
             resumeEdit = false
@@ -372,7 +401,6 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         editorWindow = view.window
-        refreshAgentActivity()
         if edit != nil { notifyEditorChanged() }
         if focusOnReturn, text.isEditable { text.becomeFirstResponder() }
         focusOnReturn = false
@@ -426,7 +454,6 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         if edit != nil, let current = navigationItem.pinnedTrailingGroup?.barButtonItems.last {
             placeEditorAction(current)
         }
-        placeHistoryButtons()
         let available = floor(text.bounds.width - text.textContainerInset.left - text.textContainerInset.right - 10)
         if available > 0, width != available {
             width = available
@@ -701,7 +728,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
                                    attributes: undo.canRedo ? [] : .disabled) { [weak self] _ in self?.redoEdit() }
             let history = UIMenu(options: .displayInline, children: [back, forward])
             history.preferredElementSize = .medium
-            let visible = !navigationItem.trailingItemGroups.isEmpty || visibleKeys != nil
+            let visible = navigationItem.trailingItemGroups.contains(historyGroup) || visibleKeys != nil
             items.insert(history, at: visible ? 1 : 0)
         }
         if edit != nil {
@@ -1309,15 +1336,6 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         undo.redo()
     }
 
-    private func placeHistoryButtons() {
-        let show = edit != nil && canEditDraft && view.bounds.width >= 560 && visibleKeys == nil
-        let visible = !navigationItem.trailingItemGroups.isEmpty
-        guard show != visible else { return }
-        navigationItem.trailingItemGroups = show
-            ? [UIBarButtonItemGroup(barButtonItems: [undoButton, redoButton], representativeItem: nil)] : []
-        updateHistoryButtons()
-    }
-
     @objc private func historyChanged(_ note: Notification) {
         guard edit != nil, note.object as? UndoManager === text.undoManager else { return }
         updateHistoryButtons()
@@ -1326,7 +1344,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
     private func updateHistoryButtons() {
         let undo = text.isEditable ? text.undoManager : nil
         visibleKeys?.updateHistory(undo)
-        guard !navigationItem.trailingItemGroups.isEmpty else { return }
+        guard navigationItem.trailingItemGroups.contains(historyGroup) else { return }
         undoButton.isEnabled = undo?.canUndo == true
         redoButton.isEnabled = undo?.canRedo == true
     }
@@ -1352,9 +1370,11 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         updateHistoryButtons()
     }
 
-    @objc private func editorAction() {
-        if showsDone { done() }
-        else { save() }
+    @objc private func editorAction(_ sender: UIButton, event: UIEvent?) {
+        guard showsDone else { save(); return }
+        // A fast save can turn this same button into Done between two taps.
+        guard event?.touches(for: sender)?.contains(where: { $0.tapCount > 1 }) != true else { return }
+        done()
     }
 
     private func placeEditorAction(_ button: UIBarButtonItem) {
@@ -1364,6 +1384,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         if button === saveButton, let control = button.customView as? UIButton {
             let title: String
             let symbol: String?
+            var suffix: String?
             if operation == .sending {
                 title = String(localized: "Saving…")
                 symbol = narrow ? "hourglass" : nil
@@ -1376,12 +1397,15 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
             } else {
                 title = policy == .ask ? String(localized: "Save…") : String(localized: "Save")
                 symbol = narrow ? "square.and.arrow.down" : nil
+                if narrow, policy == .ask { suffix = "…" }
             }
             // UIKit fades native bar item titles out before replacing them, even during a fast save.
             if control.accessibilityLabel != title || (control.configuration?.image != nil) != (symbol != nil) {
                 UIView.performWithoutAnimation {
                     var config = control.configuration
-                    config?.title = symbol == nil ? title : nil
+                    let inset: CGFloat = suffix == nil ? 14 : 5
+                    config?.contentInsets = .init(top: 12, leading: inset, bottom: 12, trailing: inset)
+                    config?.title = symbol == nil ? title : suffix
                     config?.image = symbol.flatMap { UIImage(systemName: $0) }
                     control.configuration = config
                     control.accessibilityLabel = title
@@ -1391,15 +1415,19 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
                 }
             }
         }
-        let showDone = !narrow && ((button === saveButton && !showsDone) || button === copiesButton)
-        let pinned = navigationItem.pinnedTrailingGroup?.barButtonItems
-        if pinned?.last !== button || pinned?.count != (showDone ? 2 : 1) {
-            UIView.performWithoutAnimation {
-                if showDone {
-                    navigationItem.pinnedTrailingGroup = UIBarButtonItemGroup(barButtonItems: [doneButton, button], representativeItem: nil)
-                } else { setFileAction(button) }
-            }
+        // UIKit ignores hidesSharedBackground in a group with multiple items.
+        // Pin Save alone so it stays full size and Done can yield to the filename.
+        var groups: [UIBarButtonItemGroup] = []
+        if canEditDraft, view.bounds.width >= 560, visibleKeys == nil { groups.append(historyGroup) }
+        if !narrow && ((button === saveButton && !showsDone) || button === copiesButton) { groups.append(doneGroup) }
+        let changed = navigationItem.trailingItemGroups != groups
+        let pin = navigationItem.pinnedTrailingGroup?.barButtonItems.last !== button
+        guard changed || pin else { return }
+        UIView.performWithoutAnimation {
+            if changed { navigationItem.trailingItemGroups = groups }
+            if pin { setFileAction(button) }
         }
+        if changed { updateHistoryButtons() }
     }
 
     private func done() {

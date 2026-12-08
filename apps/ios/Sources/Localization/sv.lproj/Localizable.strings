@@ -1150,6 +1150,7 @@
 "Save result as a copy…" = "Spara en kopia av resultatet…";
 "Save result to Files" = "Spara resultatet i Filer";
 "Save This File Once" = "Spara filen endast den här gången";
+"Save stopped. Check the recovery folder %@ beside the server file before saving again." = "Sparandet avbröts. Kontrollera återställningsmappen %@ intill filen på servern innan du sparar igen.";
 "Save stopped. The server file may contain part of your edit. Check it before saving again." = "Sparandet avbröts. Filen på servern kan innehålla en del av din ändring. Kontrollera filen innan du sparar igen.";
 "Save to Files" = "Spara i Filer";
 "Save to workspace…" = "Spara i arbetsytan…";

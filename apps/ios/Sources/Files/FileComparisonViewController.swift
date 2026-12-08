@@ -232,6 +232,35 @@ final class FileComparisonViewController: UIViewController, UITableViewDataSourc
         stack.axis = .vertical
         stack.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(stack)
+        if let writeWarning {
+            // The table header belongs to export results. Keep the warning
+            // visible while choosing changes, even with large text on the cover.
+            let notice = UIScrollView()
+            let warning = UILabel()
+            warning.accessibilityIdentifier = "comparison.writeWarning"
+            warning.isAccessibilityElement = true
+            warning.text = writeWarning
+            warning.font = .preferredFont(forTextStyle: .subheadline)
+            warning.adjustsFontForContentSizeCategory = true
+            warning.textColor = .systemOrange
+            warning.numberOfLines = 0
+            warning.translatesAutoresizingMaskIntoConstraints = false
+            warning.setContentCompressionResistancePriority(.required, for: .vertical)
+            notice.addSubview(warning)
+            stack.insertArrangedSubview(notice, at: 0)
+            let content = notice.contentLayoutGuide
+            let fit = notice.heightAnchor.constraint(equalTo: content.heightAnchor)
+            fit.priority = .defaultHigh
+            NSLayoutConstraint.activate([
+                warning.topAnchor.constraint(equalTo: content.topAnchor, constant: 8),
+                warning.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -8),
+                warning.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 16),
+                warning.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -16),
+                content.widthAnchor.constraint(equalTo: notice.frameLayoutGuide.widthAnchor),
+                notice.heightAnchor.constraint(lessThanOrEqualTo: stack.heightAnchor, multiplier: 0.3),
+                fit,
+            ])
+        }
         let safe = view.safeAreaLayoutGuide
         NSLayoutConstraint.activate([
             minimum,
@@ -244,7 +273,6 @@ final class FileComparisonViewController: UIViewController, UITableViewDataSourc
         tableView.delegate = self
         tableView.backgroundColor = .black
         tableView.separatorStyle = .none
-        if let writeWarning { tableView.tableHeaderView = ExportHeader(writeWarning, in: tableView) }
         tableView.sectionHeaderTopPadding = 0
         tableView.estimatedRowHeight = 36
         tableView.register(GitLineCell.self, forCellReuseIdentifier: "line")

@@ -123,6 +123,7 @@
 "Save earlier damaged backup %lld to Files" = "Save earlier damaged backup %lld to Files";
 "Save earlier text backup %lld to Files" = "Save earlier text backup %lld to Files";
 "Save files from %@?" = "Save files from %@?";
+"Save stopped. Check the recovery folder %@ beside the server file before saving again." = "Save stopped. Check the recovery folder %@ beside the server file before saving again.";
 "Saved %@" = "Saved %@";
 "Select at least %lld" = "Select at least %lld";
 "Send this message from %@?" = "Send this message from %@?";

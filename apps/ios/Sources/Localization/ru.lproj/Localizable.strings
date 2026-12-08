@@ -1150,6 +1150,7 @@
 "Save result as a copy…" = "Сохранить копию результата…";
 "Save result to Files" = "Сохранить результат в «Файлы»";
 "Save This File Once" = "Сохранить этот файл один раз";
+"Save stopped. Check the recovery folder %@ beside the server file before saving again." = "Сохранение остановлено. Перед повторным сохранением проверьте папку восстановления %@ рядом с файлом на сервере.";
 "Save stopped. The server file may contain part of your edit. Check it before saving again." = "Сохранение прервано. В файле на сервере уже может быть часть ваших изменений. Проверьте его перед повторным сохранением.";
 "Save to Files" = "Сохранить в «Файлы»";
 "Save to workspace…" = "Сохранить в рабочую область…";

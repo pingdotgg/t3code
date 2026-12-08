@@ -1150,6 +1150,7 @@
 "Save result as a copy…" = "結果のコピーを保存…";
 "Save result to Files" = "結果を「ファイル」に保存";
 "Save This File Once" = "今回だけこのファイルを保存";
+"Save stopped. Check the recovery folder %@ beside the server file before saving again." = "保存が中断されました。再度保存する前に、サーバー上のファイルと同じ場所にある復旧用フォルダ %@ を確認してください。";
 "Save stopped. The server file may contain part of your edit. Check it before saving again." = "保存が中断されました。サーバー上のファイルに編集内容の一部が反映されている可能性があります。もう一度保存する前に確認してください。";
 "Save to Files" = "「ファイル」に保存";
 "Save to workspace…" = "ワークスペースに保存…";

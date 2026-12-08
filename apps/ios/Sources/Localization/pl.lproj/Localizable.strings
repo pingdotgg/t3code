@@ -1150,6 +1150,7 @@
 "Save result as a copy…" = "Zapisz kopię wyniku…";
 "Save result to Files" = "Zachowaj wynik w aplikacji Pliki";
 "Save This File Once" = "Zapisz ten plik tylko raz";
+"Save stopped. Check the recovery folder %@ beside the server file before saving again." = "Zapisywanie zostało przerwane. Przed ponownym zapisem sprawdź folder odzyskiwania %@ obok pliku na serwerze.";
 "Save stopped. The server file may contain part of your edit. Check it before saving again." = "Zapisywanie przerwane. Plik na serwerze może zawierać część zmian. Sprawdź go przed ponownym zapisaniem.";
 "Save to Files" = "Zachowaj w aplikacji Pliki";
 "Save to workspace…" = "Zapisz w obszarze roboczym…";

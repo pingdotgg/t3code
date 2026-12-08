@@ -9,7 +9,7 @@ class AccessibleTextView: UITextView {
     func invalidateReadingWindow() { reading.invalidate() }
 
     // A file can switch to editing in place. UIKit owns the editable field and its caret.
-    fileprivate var usesReadingWindow: Bool {
+    var usesReadingWindow: Bool {
         !isEditable && (textStorage.length > 4096 || bounds.height > 2048)
     }
 
@@ -238,6 +238,9 @@ private final class ReadingStop: UIAccessibilityElement {
                     return true
                 }
             ]
+            if let view = view as? MarkdownTextView {
+                actions += view.commandActions(in: range)
+            }
             if code {
                 actions.append(UIAccessibilityCustomAction(name: String(localized: "Copy code")) { [weak self] _ in
                     self?.copyCode(markdown: false) ?? false

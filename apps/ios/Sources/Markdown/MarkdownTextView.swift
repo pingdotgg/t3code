@@ -140,6 +140,34 @@ final class MarkdownTextView: AccessibleTextView, UIDragInteractionDelegate {
         return (storage.string as NSString).substring(with: range)
     }
 
+    func commandAction(_ command: String, at index: Int) -> UIAction? {
+        ChatController.terminalInsertion(from: self, code: command) { [weak self] in
+            guard let self, window != nil, let current = inlineCode(at: index),
+                  storage.attribute(.textItemTag, at: index, effectiveRange: nil) as? String == command else { return false }
+            return current.utf8.elementsEqual(command.utf8)
+        }
+    }
+
+    func commandActions(in range: NSRange) -> [UIAccessibilityCustomAction] {
+        var actions: [UIAccessibilityCustomAction] = []
+        storage.enumerateAttribute(.textItemTag, in: range) { tag, part, _ in
+            guard let command = tag as? String, let review = self.commandAction(command, at: part.location) else { return }
+            actions.append(UIAccessibilityCustomAction(name: "\(review.title) \(command)") { [weak self] _ in
+                review.performWithSender(self, target: nil)
+                return true
+            })
+        }
+        return actions
+    }
+
+    override var accessibilityCustomActions: [UIAccessibilityCustomAction]? {
+        get {
+            guard !usesReadingWindow else { return super.accessibilityCustomActions }
+            return (super.accessibilityCustomActions ?? []) + commandActions(in: NSRange(location: 0, length: storage.length))
+        }
+        set { super.accessibilityCustomActions = newValue }
+    }
+
     @objc private func updateInsertButtons() {
         lazy var canInsert = SourceFileViewController.canInsert(from: self)
         let width = MarkdownAccessory.insertWidth

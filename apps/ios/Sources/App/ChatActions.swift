@@ -41,7 +41,7 @@ extension ChatController {
         return workspace.socketID
     }
 
-    static func terminalInsertion(from reply: UIView, code: String) -> UIAction? {
+    static func terminalInsertion(from reply: UIView, code: String, isCurrent: @escaping () -> Bool = { true }) -> UIAction? {
         guard reply.window != nil, TerminalInput.canInsert(code) else { return nil }
         var responder: UIResponder? = reply
         while responder != nil && !(responder is TimelineViewController) { responder = responder?.next }
@@ -53,9 +53,10 @@ extension ChatController {
         let thread = chat.threadID
         let checkout = directory.split(whereSeparator: { $0 == "/" || $0 == "\\" }).last.map(String.init) ?? directory
         return UIAction(title: String(localized: "Insert in Terminal…"), subtitle: visibleApprovalText("\(chat.machineName) · \(checkout)"),
-                        image: UIImage(named: "t3-terminal")) { [weak chat] _ in
-            guard let chat, chat.threadID == thread, chat.terminalSocket == socket,
-                  chat.cwd.utf8.elementsEqual(directory.utf8) else { return }
+                        image: UIImage(named: "t3-terminal")) { [weak chat, weak timeline] _ in
+            guard let chat, let timeline, chat.timeline === timeline, timeline.parent === chat,
+                  chat.threadID == thread, chat.terminalSocket == socket, chat.cwd.utf8.elementsEqual(directory.utf8),
+                  chat.threadTools?.isReviewingCommand != true, isCurrent() else { return }
             chat.terminal()
             (chat.threadTools?.topViewController as? TerminalViewController)?.review(code, from: chat, socket: socket)
         }

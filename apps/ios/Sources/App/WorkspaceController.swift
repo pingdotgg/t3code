@@ -123,10 +123,17 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
     }
 
     func showThreadList() {
-        (chat?.threadTools?.topViewController as? SourceFileViewController)?.rememberEditorFocus()
+        let file = chat?.threadTools?.topViewController as? SourceFileViewController
+        file?.rememberEditorFocus(openingSidebar: !isCollapsed)
         view.endEditing(true)
         if isCollapsed, hasInspector { parkTool() }
         show(.primary)
+    }
+
+    func splitViewController(_ svc: UISplitViewController, willHide column: Column) {
+        if column == .primary {
+            (chat?.threadTools?.topViewController as? SourceFileViewController)?.sidebarDismissed()
+        }
     }
 
     func ownsInspector(_ navigation: UINavigationController) -> Bool { inspector === navigation }

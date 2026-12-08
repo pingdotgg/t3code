@@ -246,7 +246,7 @@ final class InlineSourceTextView: AccessibleTextView, FindText, NSTextLayoutMana
     func finishTypingGroup() {
         guard isFirstResponder, markedTextRange == nil, let selection = selectedTextRange, selection.isEmpty,
               let undo = undoManager, undo.canUndo, !undo.canRedo else { return }
-        // UIKit coalesces typing across Save. An empty replacement ends that
+        // UIKit coalesces typing across saves and tool switches. An empty replacement ends that
         // group. Exclude the replacement itself so Undo never takes an empty step.
         undo.disableUndoRegistration()
         replace(selection, withText: "")

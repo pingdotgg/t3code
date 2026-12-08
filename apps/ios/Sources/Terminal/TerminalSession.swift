@@ -36,7 +36,7 @@ struct TerminalLocation: Equatable {
             let absolute = source.utf8.starts(with: root.utf8)
             if absolute { source = String(decoding: source.utf8.dropFirst(root.utf8.count), as: UTF8.self)[...] }
             if source.hasPrefix("./") { source = source.dropFirst(2) }
-            let diagnostic = rust ? #/([^:]+):([0-9]+):[0-9]+$/# : #/([^:]+):([0-9]+):(?:[0-9]+:)?(?:\s|$)/#
+            let diagnostic = rust ? #/([^:]+):([0-9]+):[0-9]+[ \t]*$/# : #/([^:]+):([0-9]+):(?:[0-9]+:)?(?:\s|$)/#
             guard let match = source.prefixMatch(of: diagnostic),
                   let line = Int32(match.2), line > 0 else { continue }
             let file = String(match.1)
@@ -110,6 +110,12 @@ struct TerminalTabs {
 
 enum TerminalInput {
     private static let limit = 65_536
+
+    // Other inline code remains available through the selection and message menus.
+    static func isInlineCommand(_ text: String) -> Bool {
+        text.prefixMatch(of: #/(?:sh|bash|zsh|git|swiftc?|xcrun|xcodebuild|cargo|python3?|node|npm|npx|pnpm|yarn|bun|vp) +[-\w./~"']/#) != nil
+            && canInsert(text)
+    }
 
     // Keep the reviewed line in one write. Never strip or replace characters on its way to the PTY.
     static func canInsert(_ text: String) -> Bool {

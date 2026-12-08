@@ -1150,6 +1150,7 @@
 "Save result as a copy…" = "Kopie des Ergebnisses speichern…";
 "Save result to Files" = "Ergebnis in „Dateien“ sichern";
 "Save This File Once" = "Diese Datei einmalig speichern";
+"Save stopped. Check the recovery folder %@ beside the server file before saving again." = "Speichern abgebrochen. Prüfe vor dem erneuten Speichern den Wiederherstellungsordner %@ neben der Datei auf dem Server.";
 "Save stopped. The server file may contain part of your edit. Check it before saving again." = "Speichern abgebrochen. Die Datei auf dem Server kann einen Teil deiner Änderung enthalten. Prüfe sie vor dem nächsten Speichern.";
 "Save to Files" = "In „Dateien“ sichern";
 "Save to workspace…" = "Im Arbeitsbereich speichern…";

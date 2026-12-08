@@ -325,6 +325,11 @@ private final class MarkdownRenderer {
             if let url = link {
                 attributes[.link] = url
                 attributes[.foregroundColor] = UIColor.systemBlue
+            } else if interactive, traits.contains(.code), !traits.contains(.strikethrough),
+                      run.link == nil, run.imageURL == nil, TerminalInput.isInlineCommand(value) {
+                attributes[.textItemTag] = value
+                attributes[.foregroundColor] = UIColor.systemBlue
+                attributes[.underlineStyle] = NSUnderlineStyle.single.rawValue
             }
             result.append(NSAttributedString(string: value, attributes: attributes))
         }
