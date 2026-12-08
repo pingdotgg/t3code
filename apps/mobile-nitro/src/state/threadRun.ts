@@ -189,8 +189,9 @@ function setEditHold(ref: ThreadRef, runId: RunId, held: boolean) {
 /** Opens a queued message in the composer; the server holds it until the edit ends. */
 export function beginQueuedRunEdit(ref: ThreadRef, edit: QueuedRunEdit) {
   const previous = queuedRunEdits.get(threadKey(ref));
-  if (previous !== null && previous.runId !== edit.runId) setEditHold(ref, previous.runId, false);
+  // Hold first: releasing the previous message may start the queue.
   setEditHold(ref, edit.runId, true);
+  if (previous !== null && previous.runId !== edit.runId) setEditHold(ref, previous.runId, false);
   queuedRunEdits.begin(threadKey(ref), edit, {
     runs: makeQueuedRunsAtom({
       threadId: ref.threadId,

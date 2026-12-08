@@ -187,13 +187,14 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
       const entry = queuedRuns[index]!;
       void Haptics.selectionAsync();
       const previous = getQueuedRunEdit(threadKey);
+      // Hold first: releasing the previous message may start the queue.
+      void holdForEdit({ ...target, input: { threadId: target.threadId, runId, held: true } });
       if (previous !== null && previous.runId !== runId) {
         void holdForEdit({
           ...target,
           input: { threadId: target.threadId, runId: previous.runId, held: false },
         });
       }
-      void holdForEdit({ ...target, input: { threadId: target.threadId, runId, held: true } });
       beginQueuedRunEdit(
         threadKey,
         {

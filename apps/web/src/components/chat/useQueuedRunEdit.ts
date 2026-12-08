@@ -317,11 +317,12 @@ export function useQueuedRunEdit(input: {
 
   const beginEdit = useStableCallback((request: EditQueuedRunRequest) => {
     if (activeThreadId === null) return;
+    // Hold first: releasing the previous message may start the queue.
+    setEditHold(activeThreadId, request.runId, true);
     if (editing !== null && editing.runId !== request.runId) {
       clearEditDraft(editing.runId);
       setEditHold(editing.threadId, editing.runId, false);
     }
-    setEditHold(activeThreadId, request.runId, true);
     const target = queuedRunEditDraftId(routeThreadRef, request.runId);
     const sentText = stripAttachmentOnlyBootstrapPrompt(request.text);
     const message = serverProjection?.messages.find((message) => message.id === request.messageId);
