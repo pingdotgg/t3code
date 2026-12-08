@@ -51,7 +51,7 @@ esac
 `;
 
 const makeHarness = Effect.fn("ClaudeAuth.test.makeHarness")(function* (
-  options: { readonly statusSaysSignedOut?: boolean } = {},
+  options: { readonly statusSaysSignedOut?: boolean; readonly canLogout?: boolean } = {},
 ) {
   const fs = yield* FileSystem.FileSystem;
   const dir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-claude-auth-" });
@@ -71,7 +71,7 @@ const makeHarness = Effect.fn("ClaudeAuth.test.makeHarness")(function* (
     onChanged: Effect.sync(() => {
       changes++;
     }),
-    canLogout: Effect.succeed(true),
+    canLogout: Effect.succeed(options.canLogout ?? true),
   }).pipe(Effect.provideService(HostProcess.HomeDirectory, dir));
   const waitFor = (predicate: (state: ProviderAuthState) => boolean) =>
     controller
@@ -171,6 +171,25 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude Code si
       assert.strictEqual(state.message, "Signed out of Claude Code.");
       assert.isFalse(yield* fs.exists(`${dir}/signed-in`));
       assert.strictEqual(changes(), 1);
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
+  );
+
+  it.live("refuses logout before stopping sessions when the CLI cannot remove the credential", () =>
+    Effect.gen(function* () {
+      const { fs, dir, controller, changes } = yield* makeHarness({ canLogout: false });
+      yield* fs.writeFileString(`${dir}/signed-in`, "");
+      let stopped = false;
+      const error = yield* Effect.flip(
+        controller.logout(
+          Effect.sync(() => {
+            stopped = true;
+          }),
+        ),
+      );
+      assert.strictEqual(error.operation, "logout");
+      assert.isFalse(stopped);
+      assert.isTrue(yield* fs.exists(`${dir}/signed-in`));
+      assert.strictEqual(changes(), 0);
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 
