@@ -342,11 +342,15 @@ describe("server browser element refs", () => {
     },
   );
 
-  it("selects the named option when another option shares its value", async () => {
-    await page.setContent(
-      '<select><option value="eu">Paris</option><option value="eu"> Berlin </option></select>',
-    );
-    await ServerBrowserPage.select(page, { selector: "select", values: ["Berlin"] });
+  it.each([
+    ['<option value="eu">Paris</option><option value="eu"> Berlin </option>', "Berlin"],
+    [
+      '<option value="a" label="Room 1">A</option><option value="b" label="Room  1">B</option>',
+      "Room  1",
+    ],
+  ])("selects the named option, not an earlier look-alike (%s)", async (options, name) => {
+    await page.setContent(`<select>${options}</select>`);
+    await ServerBrowserPage.select(page, { selector: "select", values: [name] });
     expect(await page.evaluate("document.querySelector('select').selectedIndex")).toBe(1);
   });
 

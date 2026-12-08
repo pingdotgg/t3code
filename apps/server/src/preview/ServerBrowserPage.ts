@@ -1153,11 +1153,14 @@ export const select = async (
       tag: "PreviewAutomationTargetNotEditableError",
       message: "This element is not a <select>. Click a custom dropdown, then click its option.",
     });
-  // A label match passes the label, not its value: options can share a value, and the value picks the first.
+  // A label match passes value and label: options can share a value, and Playwright matches labels
+  // whitespace-normalized, so either alone can pick an earlier option.
   const choices = input.values.map((entry) => {
     if (options.some((option) => option.value === entry)) return { value: entry };
-    const label = options.find((option) => option.label.trim() === entry.trim())?.label;
-    return label === undefined ? undefined : { label };
+    const option =
+      options.find((option) => option.label === entry) ??
+      options.find((option) => option.label.trim() === entry.trim());
+    return option && { value: option.value, label: option.label };
   });
   const resolved = choices.filter((choice) => choice !== undefined);
   return {
