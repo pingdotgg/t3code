@@ -803,6 +803,44 @@ describe("source control tools", () => {
     }),
   );
 
+  it.effect("reads a named PR in No project and requires a complete target there", () =>
+    Effect.gen(function* () {
+      const asked: Array<PullRequestRef> = [];
+      const harness = yield* makeHarness({
+        project: makeProject(null),
+        pullRequests: {
+          detail: (ref) => Effect.sync(() => asked.push(ref)).pipe(Effect.as(detail)),
+          activity: () => Effect.succeed(activity),
+        },
+      });
+      const url = "https://github.com/acme/api/pull/42";
+      expect(
+        yield* harness.call("pull_request_read", { repository: "acme/api", number: 42 }),
+      ).toMatchObject({ url });
+      expect(yield* harness.call("pull_request_read", { url })).toMatchObject({ url });
+      expect(
+        yield* harness.call("pull_request_read", {
+          host: "gitlab.com",
+          repository: "acme/api",
+          number: 42,
+        }),
+      ).toMatchObject({
+        url: "https://gitlab.com/acme/api/-/merge_requests/42",
+      });
+      expect(asked).toMatchObject([
+        { projectId: PROJECT_ID, host: "github.com", repository: "acme/api", number: 42 },
+        { projectId: PROJECT_ID, host: "github.com", repository: "acme/api", number: 42 },
+        { projectId: PROJECT_ID, host: "gitlab.com", repository: "acme/api", number: 42 },
+      ]);
+      for (const input of [{}, { number: 42 }, { repository: "acme/api" }]) {
+        const failure = yield* harness.call("pull_request_read", input).pipe(Effect.flip);
+        expect(failure.message).toContain("url");
+        expect(failure.message).toContain("repository and number");
+      }
+      expect(asked).toHaveLength(3);
+    }),
+  );
+
   it.effect("pages a long conversation and the PR list through the cursors they return", () =>
     Effect.gen(function* () {
       const comment = (body: string) =>

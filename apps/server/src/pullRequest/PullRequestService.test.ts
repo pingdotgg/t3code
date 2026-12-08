@@ -40,6 +40,7 @@ import * as PullRequestProviderRegistry from "./PullRequestProviderRegistry.ts";
 import * as PullRequestService from "./PullRequestService.ts";
 import * as PullRequestReadCache from "./PullRequestReadCache.ts";
 import { resolveTarget } from "./pullRequestTarget.ts";
+import { environmentForgeProject } from "../sourceControl/environmentForgeProject.ts";
 
 function project(input: {
   readonly id: string;
@@ -420,6 +421,34 @@ it.effect("lists GitHub Enterprise PRs for a stored unknown repository after hos
 function batchedChangeRequest(number: number, repository: string, updatedAt: string) {
   return { ...changeRequest(number, updatedAt), repository };
 }
+
+it.effect("uses the environment's forge for a named PR without any project", () =>
+  Effect.gen(function* () {
+    const asked: Array<{ readonly host: string; readonly repository: string }> = [];
+    const service = yield* makeService({
+      projects: [],
+      providers: [
+        fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+          readsPublicHostWithoutCheckout: true,
+          getChangeRequest: (input) =>
+            Effect.sync(() => {
+              asked.push(input);
+              return hostedChangeRequest("From the environment");
+            }),
+        }),
+      ],
+    });
+    const result = yield* service.detail({
+      projectId: environmentForgeProject.id,
+      host: "github.com",
+      repository: "acme/api",
+      number: 1,
+      allowStale: false,
+    });
+    expect(result.body).toBe("From the environment");
+    expect(asked).toMatchObject([{ host: "github.com", repository: "acme/api" }]);
+  }),
+);
 
 it.effect("reads nothing from a host with no implementation, but reports it", () =>
   Effect.gen(function* () {

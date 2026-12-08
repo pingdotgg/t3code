@@ -1,6 +1,7 @@
 import {
   EnvironmentId,
   IssueTrackerKind,
+  OrchestratorMcpFailure,
   ProjectId,
   ProviderInstanceId,
   ThreadId,
@@ -25,6 +26,7 @@ import * as IssueService from "../../../issue/IssueService.ts";
 import * as IssueTrackerRegistry from "../../../issue/IssueTrackerRegistry.ts";
 import * as Orchestrator from "../../../orchestration-v2/Orchestrator.ts";
 import * as ThreadIssueService from "../../../orchestration-v2/ThreadIssueService.ts";
+import * as PeerForwarding from "../../../peer/PeerForwarding.ts";
 import { v2PullRequestThread } from "../../../orchestration-v2/testkit/pullRequestFixtures.ts";
 import * as IssueTrackerBindings from "../../../persistence/IssueTrackerBindings.ts";
 import * as ProjectService from "../../../project/ProjectService.ts";
@@ -148,6 +150,7 @@ const projectLayer = Layer.mock(ProjectService.ProjectService)({
 const makeHarness = Effect.fn("makeIssuesToolkitHarness")(function* (
   issues: ReadonlyArray<ThreadIssueLink> = [],
   issueLayer?: Layer.Layer<IssueService.IssueService>,
+  forwardingLayer?: Layer.Layer<PeerForwarding.PeerForwarding>,
 ) {
   const links = yield* Ref.make<ReadonlyArray<ThreadIssueService.LinkThreadIssueInput>>([]);
   const layerDependencies = Layer.mergeAll(
@@ -184,6 +187,7 @@ const makeHarness = Effect.fn("makeIssuesToolkitHarness")(function* (
       unlink: () => Effect.succeed({ wasLinked: true }),
     }),
     McpToolAccessTestkit.liveThreadsLayer,
+    forwardingLayer ?? Layer.mock(PeerForwarding.PeerForwarding)({}),
   );
   const toolkit = yield* IssuesToolkit.pipe(
     Effect.provide(
@@ -196,6 +200,7 @@ const makeHarness = Effect.fn("makeIssuesToolkitHarness")(function* (
     name: Name,
     params: Parameters<typeof toolkit.handle<Name>>[1],
     capabilities: ReadonlyArray<McpInvocationContext.McpCapability> = ["issues"],
+    scope = invocation(capabilities),
   ) =>
     toolkit.handle(name, params).pipe(
       Stream.unwrap,
@@ -203,13 +208,88 @@ const makeHarness = Effect.fn("makeIssuesToolkitHarness")(function* (
       Effect.map(
         (chunk) => chunk.at(-1)!.result as Tool.Success<(typeof IssuesToolkit.tools)[Name]>,
       ),
-      Effect.provideService(McpInvocationContext.McpInvocationContext, invocation(capabilities)),
+      Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
       Effect.provide(layerDependencies),
     );
   return { links, call };
 });
 
 describe("issue toolkit handlers", () => {
+  it.effect(
+    "routes a named issue to the linked environment and reads without a caller's project there",
+    () =>
+      Effect.gen(function* () {
+        const remote = EnvironmentId.make("linked");
+        const url = "https://github.com/acme/api/issues/5";
+        const calls: unknown[] = [];
+        const toolkit = yield* makeHarness(
+          [],
+          Layer.mock(IssueService.IssueService)({
+            resolveUrl: () => Effect.die("The local tracker must not resolve a forwarded target."),
+          }),
+          Layer.mock(PeerForwarding.PeerForwarding)({
+            call: (_scope, tool, target, input) => {
+              calls.push({ name: tool.name, target, input });
+              return Effect.fail(
+                new OrchestratorMcpFailure({
+                  code: "orchestration_error",
+                  message: "Peer responded",
+                }),
+              );
+            },
+          }),
+        );
+        expect(
+          yield* toolkit.call("read_issue", { environmentId: remote, url }).pipe(Effect.flip),
+        ).toMatchObject({
+          message: "Peer responded",
+        });
+        expect(calls).toEqual([
+          { name: "read_issue", target: remote, input: { environmentId: remote, url } },
+        ]);
+
+        const targetEnvironment = yield* makeHarness(
+          [],
+          IssueService.layer.pipe(
+            Layer.provide(
+              Layer.mergeAll(
+                Layer.mock(ProjectService.ProjectService)({
+                  listShells: () => Effect.succeed([]),
+                  getShell: () => Effect.succeedNone,
+                }),
+                Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({}),
+                Layer.mock(IssueTrackerBindings.IssueTrackerBindingsRepository)({}),
+                Layer.succeed(
+                  IssueTrackerRegistry.IssueTrackerRegistry,
+                  IssueTrackerRegistry.fromTrackers([
+                    {
+                      kind: GITHUB,
+                      capabilities: detail.capabilities,
+                      getViewer: () => Effect.succeed("user"),
+                      listIssues: () => Effect.succeed({ items: [], nextCursor: null }),
+                      getComments: () => Effect.succeed({ comments: [], nextCursor: null }),
+                      getIssue: ({ host, scope, key }) =>
+                        Effect.succeed({
+                          ...detail,
+                          reactions: [],
+                          url: `https://${host}/${scope}/issues/${key}`,
+                        }),
+                    },
+                  ]),
+                ),
+              ),
+            ),
+          ),
+        );
+        const peerScope = { ...invocation(["issues"]), environmentId: remote, thread: undefined };
+        for (const input of [{ url }, { scope: "acme/api", key: "5" }]) {
+          const result = yield* targetEnvironment.call("read_issue", input, ["issues"], peerScope);
+          expect(result).toMatchObject({ url, host: "github.com", scope: "acme/api", key: "5" });
+          expect(result).not.toHaveProperty("projectId");
+        }
+      }),
+  );
+
   it.effect("returns a Linear issue by URL with one issue read left before the rate limit", () =>
     Effect.gen(function* () {
       const tracker = IssueTrackerKind.make("linear");

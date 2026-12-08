@@ -59,6 +59,10 @@ import * as IssueTrackerBindings from "../persistence/IssueTrackerBindings.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
+import {
+  DEFAULT_FORGE_HOST,
+  environmentForgeProject,
+} from "../sourceControl/environmentForgeProject.ts";
 import * as IssueTrackerRegistry from "./IssueTrackerRegistry.ts";
 
 const DEFAULT_LIST_LIMIT = 50;
@@ -196,7 +200,9 @@ const unsupported = (operation: string, what: string) =>
 export class IssueService extends Context.Service<
   IssueService,
   {
-    readonly list: (input: IssueListInput) => Effect.Effect<IssueListResult, IssueError>;
+    readonly list: (
+      input: IssueListInput & { readonly repository?: IssueScopeRef },
+    ) => Effect.Effect<IssueListResult, IssueError>;
     readonly detail: (input: IssueDetailInput) => Effect.Effect<IssueDetail, IssueError>;
     readonly linkMetadata: (input: IssueRef) => Effect.Effect<TrackerIssueLink, IssueError>;
     readonly comments: (
@@ -217,7 +223,11 @@ export class IssueService extends Context.Service<
      */
     readonly projectScope: (
       projectId: ProjectId,
-      select?: { readonly key?: string | undefined; readonly scope?: string | undefined },
+      select?: {
+        readonly key?: string | undefined;
+        readonly scope?: string | undefined;
+        readonly host?: string | undefined;
+      },
     ) => Effect.Effect<IssueScopeRef & { readonly host: string }, IssueError>;
     /**
      * Resolve through a matching project, preferring `preferredProjectId`; other scopes are read-only.
@@ -248,6 +258,11 @@ const make = Effect.gen(function* () {
     capacity: DETAIL_CACHE_CAPACITY,
     timeToLive: (exit) => (Exit.isSuccess(exit) ? DETAIL_CACHE_TTL : Duration.zero),
   });
+
+  const getProject = (projectId: ProjectId) =>
+    projectId === environmentForgeProject.id
+      ? Effect.succeedSome(environmentForgeProject)
+      : projects.getShell(projectId);
   /** After a write, the next read must see it. */
   const invalidateDetail = (project: ProjectTrackerBinding, key: string) =>
     Cache.invalidate(details, new DetailRead(detailCacheKey(project, key), Effect.never));
@@ -299,7 +314,9 @@ const make = Effect.gen(function* () {
   }) =>
     (filter.projectId === undefined
       ? projects.listShells()
-      : projects.getShell(filter.projectId).pipe(Effect.map(Option.toArray))
+      : filter.projectId === environmentForgeProject.id
+        ? Effect.succeed([])
+        : projects.getShell(filter.projectId).pipe(Effect.map(Option.toArray))
     ).pipe(
       Effect.mapError(
         (cause) =>
@@ -372,6 +389,45 @@ const make = Effect.gen(function* () {
       ),
     );
 
+  const environmentRepository = Effect.fn("IssueService.environmentRepository")(function* (
+    projectId: ProjectId,
+    host: string,
+    scope: string,
+  ) {
+    const definition = sourceControlDefinitions.findByPublicHost(host);
+    if (definition === undefined || !scope.includes("/")) {
+      return null;
+    }
+    const tracker = IssueTrackerKind.make(definition.kind);
+    const api = yield* registry.get(tracker);
+    if (api === null) return null;
+    const project = yield* getProject(projectId).pipe(
+      Effect.mapError(
+        (cause) =>
+          new IssueOperationError({
+            operation: "resolveRepository",
+            detail: "The selected project could not be read.",
+            cause,
+          }),
+      ),
+    );
+    if (Option.isNone(project) || project.value.repositoryIdentity != null) return null;
+    const identity =
+      project.value === environmentForgeProject
+        ? null
+        : yield* repositoryIdentities.resolve(project.value.workspaceRoot);
+    if (identity !== null) return null;
+    return {
+      project: project.value,
+      api,
+      tracker,
+      host,
+      scope,
+      accountId: null,
+      writable: true,
+    } satisfies SupportedProject & { readonly writable: boolean };
+  });
+
   /**
    * A project with no binding for a standalone tracker, the No project included, serves its
    * references with the environment's credential. The tracker decides what the account may change.
@@ -384,7 +440,7 @@ const make = Effect.gen(function* () {
     if (host !== undefined && host !== api.standalone.host) {
       return Effect.fail(new IssueUnavailableError({ reason: "tracker-unsupported" }));
     }
-    return projects.getShell(ref.projectId).pipe(
+    return getProject(ref.projectId).pipe(
       Effect.mapError(
         (cause) =>
           new IssueOperationError({
@@ -438,6 +494,10 @@ const make = Effect.gen(function* () {
             (candidate) => candidate.scope.toLowerCase() === scope.toLowerCase(),
           );
           const served = own ?? onHost[0];
+          if (own === undefined && host !== undefined) {
+            const repository = yield* environmentRepository(ref.projectId, host, scope);
+            if (repository?.tracker === ref.tracker) return repository;
+          }
           if (served === undefined) {
             return yield* new IssueUnavailableError({ reason: "tracker-unsupported" });
           }
@@ -457,10 +517,11 @@ const make = Effect.gen(function* () {
   const list: IssueService["Service"]["list"] = Effect.fn("IssueService.list")(function* (input) {
     // Trackers name every host so a client narrowed to one can switch to another; only the
     // narrowed host's scopes are read.
-    const { supported, unimplemented } = yield* listProjects({
-      projectId: input.projectId,
-      excludeProjectIds: input.excludeProjectIds,
-    });
+    const { supported, unimplemented } = yield* input.repository === undefined
+      ? listProjects({ projectId: input.projectId, excludeProjectIds: input.excludeProjectIds })
+      : requireProject(input.repository).pipe(
+          Effect.map((project) => ({ supported: [project], unimplemented: new Map() })),
+        );
     const host = input.host?.trim().toLowerCase();
     const limit = input.limit ?? DEFAULT_LIST_LIMIT;
     // Worktrees of one repository are separate projects, and every repository of an Azure
@@ -863,10 +924,10 @@ const make = Effect.gen(function* () {
   const projectScope: IssueService["Service"]["projectScope"] = Effect.fn(
     "IssueService.projectScope",
   )(function* (projectId, select) {
-    const { supported } = yield* listProjects({ projectId });
-    if (supported.length === 0) {
-      return yield* new IssueUnavailableError({ reason: "tracker-unsupported" });
-    }
+    const projects = (yield* listProjects({ projectId })).supported;
+    const host = select?.host?.trim().toLowerCase();
+    const supported =
+      host === undefined ? projects : projects.filter((project) => project.host === host);
     const named = select?.scope?.trim().toLowerCase();
     const prefix = select?.key?.toLowerCase();
     const own =
@@ -875,6 +936,20 @@ const make = Effect.gen(function* () {
           supported[0])
         : supported.find((candidate) => candidate.scope.toLowerCase() === named);
     if (own === undefined) {
+      if (named !== undefined) {
+        const explicit = yield* environmentRepository(projectId, host ?? DEFAULT_FORGE_HOST, named);
+        if (explicit !== null) {
+          return {
+            projectId,
+            tracker: explicit.tracker,
+            host: explicit.host,
+            scope: explicit.scope,
+          };
+        }
+      }
+      if (supported.length === 0) {
+        return yield* new IssueUnavailableError({ reason: "tracker-unsupported" });
+      }
       return yield* new IssueOperationError({
         operation: "scope",
         reason: "not-found",
@@ -956,6 +1031,19 @@ const make = Effect.gen(function* () {
       };
       if (standalone === null) {
         const found = serve(onTracker);
+        if (found?.resolved.writable !== true && preferredProjectId !== undefined) {
+          const explicit = yield* environmentRepository(preferredProjectId, authority, link.scope);
+          if (explicit?.tracker === tracker) {
+            return {
+              projectId: preferredProjectId,
+              tracker,
+              host: explicit.host,
+              scope: explicit.scope,
+              key: link.key,
+              writable: true,
+            };
+          }
+        }
         if (found === null) {
           return yield* new IssueOperationError({
             operation: "resolveUrl",

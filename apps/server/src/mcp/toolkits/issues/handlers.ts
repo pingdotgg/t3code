@@ -14,6 +14,7 @@ import * as Option from "effect/Option";
 import * as IssueService from "../../../issue/IssueService.ts";
 import * as Orchestrator from "../../../orchestration-v2/Orchestrator.ts";
 import * as ThreadIssueService from "../../../orchestration-v2/ThreadIssueService.ts";
+import { environmentForgeProject } from "../../../sourceControl/environmentForgeProject.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import {
@@ -60,6 +61,8 @@ const make = Effect.gen(function* () {
   const engine = yield* Orchestrator.OrchestratorV2;
   const issues = yield* IssueService.IssueService;
   const threadIssues = yield* ThreadIssueService.ThreadIssueService;
+  const publicProjectId = (projectId: ProjectId) =>
+    projectId === environmentForgeProject.id ? {} : { projectId };
 
   /** The caller's own thread, read when a tool defaults to it. */
   const callerThread = Effect.fn("IssuesToolkit.callerThread")(function* () {
@@ -91,15 +94,31 @@ const make = Effect.gen(function* () {
   /** Where a key-only reference is read: the named project's tracker, or the caller's thread's. */
   const requireProjectScope = Effect.fn("IssuesToolkit.requireProjectScope")(function* (
     requested: ProjectId | undefined,
-    select?: { readonly key?: string | undefined; readonly scope?: string | undefined },
+    select?: Pick<IssueTargetInput, "key" | "scope" | "host">,
   ) {
     // A named project skips the caller's thread, so the capability is checked here too.
     yield* McpInvocationContext.requireMcpCapability("issues");
-    const projectId = requested ?? (yield* callerThread())?.projectId;
+    const projectId =
+      requested ??
+      (yield* callerThread())?.projectId ??
+      (select?.scope === undefined ? undefined : environmentForgeProject.id);
     if (projectId === undefined) return yield* new IssueProjectRequiredError();
     return yield* issues.projectScope(projectId, select).pipe(
       Effect.catchTags({
-        IssueUnavailableError: () => Effect.fail(new IssueProjectNotFoundError({ projectId })),
+        IssueUnavailableError: () =>
+          requested !== undefined
+            ? Effect.fail(new IssueProjectNotFoundError({ projectId }))
+            : Effect.fail(
+                new IssueOperationError({
+                  operation: "scope",
+                  detail:
+                    select?.scope !== undefined
+                      ? `No issue tracker can address "${select.scope}" here. Check the repository scope and host.`
+                      : select?.key === undefined
+                        ? "Pass projectId or an explicit repository scope, such as owner/repo."
+                        : "Pass url, or pass key and a repository scope, such as owner/repo.",
+                }),
+              ),
       }),
     );
   });
@@ -114,12 +133,13 @@ const make = Effect.gen(function* () {
   ) {
     yield* McpInvocationContext.requireMcpCapability("issues");
     if (input.url !== undefined) {
-      const preferred = input.projectId ?? (yield* callerThread())?.projectId;
+      const preferred =
+        input.projectId ?? (yield* callerThread())?.projectId ?? environmentForgeProject.id;
       const resolved = yield* issues.resolveUrl(input.url, preferred);
       return { ...resolved, url: input.url } satisfies ResolvedTarget;
     }
     if (input.key === undefined) return yield* new IssueTargetIncompleteError();
-    const scope = yield* requireProjectScope(input.projectId, { key: input.key });
+    const scope = yield* requireProjectScope(input.projectId, input);
     return {
       ...scope,
       key: input.key,
@@ -130,7 +150,7 @@ const make = Effect.gen(function* () {
 
   /** Without a URL when the issue was named by key and never read: an empty one is not reusable. */
   const identityOf = (target: ResolvedTarget) => ({
-    projectId: target.projectId,
+    ...publicProjectId(target.projectId),
     tracker: target.tracker,
     host: target.host,
     scope: target.scope,
@@ -163,17 +183,18 @@ const make = Effect.gen(function* () {
   return {
     list_issues: McpToolAccess.reads((input) =>
       Effect.gen(function* () {
-        const { projectId } = yield* requireProjectScope(input.projectId);
+        const scope = yield* requireProjectScope(input.projectId, input);
         const result = yield* issues.list({
-          projectId,
+          projectId: scope.projectId,
           state: input.state ?? "open",
+          ...(input.scope === undefined && input.host === undefined ? {} : { repository: scope }),
           ...(input.query === undefined ? {} : { query: input.query }),
           ...(input.limit === undefined ? {} : { limit: input.limit }),
           ...(input.cursors === undefined ? {} : { cursors: input.cursors }),
         });
         return {
           issues: result.entries.map((entry) => ({
-            projectId: entry.projectId,
+            ...publicProjectId(entry.projectId),
             tracker: entry.tracker,
             host: entry.host,
             scope: entry.scope,
@@ -190,7 +211,7 @@ const make = Effect.gen(function* () {
           })),
           nextCursors: result.nextCursors,
           errors: result.errors.map((error) => ({
-            projectId: error.projectId,
+            ...publicProjectId(error.projectId),
             message: error.message,
           })),
         };
@@ -235,7 +256,7 @@ const make = Effect.gen(function* () {
     ),
     create_issue: McpToolAccess.writesWithCapability((input) =>
       Effect.gen(function* () {
-        const scope = yield* requireProjectScope(input.projectId, { scope: input.scope });
+        const scope = yield* requireProjectScope(input.projectId, input);
         const created = yield* issues.create({
           ...scope,
           title: input.title,
@@ -243,8 +264,10 @@ const make = Effect.gen(function* () {
           labels: input.labels ?? [],
           assignees: input.assignees ?? [],
         });
+        const { projectId, ...address } = scope;
         return {
-          ...scope,
+          ...publicProjectId(projectId),
+          ...address,
           key: created.key,
           url: created.url,
           displayKey: created.displayKey,

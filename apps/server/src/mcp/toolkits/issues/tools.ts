@@ -7,6 +7,7 @@ import {
   IssueTrackerKind,
   IssueUnavailableError,
   McpCapabilityUnavailableError,
+  OrchestratorMcpEnvironmentTarget,
   OrchestratorMcpFailure,
   ProjectId,
   ThreadId,
@@ -33,12 +34,25 @@ const dependencies = [
   ThreadIssueService.ThreadIssueService,
 ];
 
-/**
- * Either the issue's URL, or its key within a project's tracker. A key alone is read through the
- * project named, or the caller's own thread's project; a URL is read through whichever project
- * here is a checkout of that repository, read-only when none is.
- */
+const IssueScopeInput = {
+  environmentId: OrchestratorMcpEnvironmentTarget,
+  projectId: Schema.optional(
+    ProjectId.annotate({ description: "Defaults to this thread's project." }),
+  ),
+  scope: Schema.optional(
+    TrimmedNonEmptyString.annotate({
+      description: "Tracker scope, such as OPS or owner/repo. Defaults to the project's scope.",
+    }),
+  ),
+  host: Schema.optional(
+    TrimmedNonEmptyString.annotate({
+      description: "Forge host for scope. Defaults to the project's host or github.com.",
+    }),
+  ),
+};
+
 export const IssueTargetInput = Schema.Struct({
+  ...IssueScopeInput,
   url: Schema.optional(
     TrimmedNonEmptyString.annotate({
       description: "The issue's web URL. Preferred when you have it.",
@@ -49,15 +63,11 @@ export const IssueTargetInput = Schema.Struct({
       description: "The issue's key in the project's tracker, such as its number.",
     }),
   ),
-  projectId: Schema.optional(
-    ProjectId.annotate({
-      description: "Project whose tracker holds key. Defaults to this thread's project.",
-    }),
-  ),
 });
 export type IssueTargetInput = typeof IssueTargetInput.Type;
 
 const ThreadTargetInput = Schema.Struct({
+  environmentId: OrchestratorMcpEnvironmentTarget,
   threadId: Schema.optional(
     ThreadId.annotate({ description: "Thread to act on. Omit for this thread." }),
   ),
@@ -68,7 +78,7 @@ export class IssueTargetIncompleteError extends Schema.TaggedError<IssueTargetIn
   {},
 ) {
   override get message(): string {
-    return "Pass either url, or key (with projectId when not running inside a T3 thread).";
+    return "Pass url, or pass key and the tracker scope if the project has no default.";
   }
 }
 
@@ -77,7 +87,7 @@ export class IssueProjectRequiredError extends Schema.TaggedError<IssueProjectRe
   {},
 ) {
   override get message(): string {
-    return "Pass projectId: this MCP client is not running inside a T3 thread.";
+    return "Pass projectId or an explicit repository scope, such as owner/repo.";
   }
 }
 
@@ -133,7 +143,7 @@ export type IssueToolError = typeof IssueToolError.Type;
 
 /** How a tool names an issue back: enough to pass to any other issue tool. */
 const IssueKeyIdentity = {
-  projectId: ProjectId,
+  projectId: Schema.optional(ProjectId),
   tracker: IssueTrackerKind,
   host: Schema.String,
   scope: Schema.String,
@@ -160,7 +170,9 @@ export const ListIssuesResult = Schema.Struct({
   issues: Schema.Array(IssueEntry),
   /** Pass back as `cursors` to read the next slice of each scope that has one. */
   nextCursors: Schema.Record(Schema.String, Schema.String),
-  errors: Schema.Array(Schema.Struct({ projectId: ProjectId, message: Schema.String })),
+  errors: Schema.Array(
+    Schema.Struct({ projectId: Schema.optional(ProjectId), message: Schema.String }),
+  ),
 });
 export type ListIssuesResult = typeof ListIssuesResult.Type;
 
@@ -245,9 +257,7 @@ const ListIssuesTool = Tool.make("list_issues", {
   description:
     "List issues in a project's tracker, newest updated first. Pass the returned nextCursors as cursors for the next page.",
   parameters: Schema.Struct({
-    projectId: Schema.optional(
-      ProjectId.annotate({ description: "Defaults to this thread's project." }),
-    ),
+    ...IssueScopeInput,
     state: Schema.optional(IssueListState.annotate({ description: "Defaults to open." })),
     query: Schema.optional(
       TrimmedNonEmptyString.check(Schema.isMaxLength(200)).annotate({
@@ -269,7 +279,7 @@ const ListIssuesTool = Tool.make("list_issues", {
 
 const ReadIssueTool = Tool.make("read_issue", {
   description:
-    "Read an issue: body, state, labels, assignees, recent comments and linked pull requests. Pass its url, or its key.",
+    "Read an issue: body, state, labels, assignees, recent comments and linked pull requests. Pass its url, or its key and scope.",
   parameters: IssueTargetInput,
   success: ReadIssueResult,
   failure: IssueToolError,
@@ -282,16 +292,9 @@ const ReadIssueTool = Tool.make("read_issue", {
   .annotate(Tool.OpenWorld, true);
 
 const CreateIssueTool = Tool.make("create_issue", {
-  description: "File an issue in a project's tracker.",
+  description: "File an issue in the named scope or this project's tracker.",
   parameters: Schema.Struct({
-    projectId: Schema.optional(
-      ProjectId.annotate({ description: "Defaults to this thread's project." }),
-    ),
-    scope: Schema.optional(
-      TrimmedNonEmptyString.annotate({
-        description: "A bound team or repository, such as OPS. Defaults to the project's first.",
-      }),
-    ),
+    ...IssueScopeInput,
     title: TrimmedNonEmptyString.check(Schema.isMaxLength(1024)),
     body: Schema.optional(Schema.String.check(Schema.isMaxLength(65_536))),
     labels: Schema.optional(Schema.Array(TrimmedNonEmptyString).check(Schema.isMaxLength(50))),

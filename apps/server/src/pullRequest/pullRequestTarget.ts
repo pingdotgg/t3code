@@ -4,6 +4,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
+import { DEFAULT_FORGE_HOST } from "../sourceControl/environmentForgeProject.ts";
 import { normalizeThreadPullRequestKey } from "../sourceControl/threadPullRequests.ts";
 import { pullRequestSyncKey } from "./pullRequestSyncKey.ts";
 
@@ -32,21 +33,12 @@ export class PullRequestTargetIncompleteError extends Schema.TaggedError<PullReq
   }
 }
 
-export class PullRequestHostRequiredError extends Schema.TaggedError<PullRequestHostRequiredError>()(
-  "PullRequestHostRequiredError",
-  {},
-) {
-  override get message(): string {
-    return "This thread's project has no recognised remote. Pass host or url.";
-  }
-}
-
 export class PullRequestUrlUnavailableError extends Schema.TaggedError<PullRequestUrlUnavailableError>()(
   "PullRequestUrlUnavailableError",
   {},
 ) {
   override get message(): string {
-    return "This thread's project is on a host with no known pull request URL shape. Pass url.";
+    return "This forge host has no known pull request URL shape. Pass url.";
   }
 }
 
@@ -62,7 +54,6 @@ export class PullRequestRepositoryInvalidError extends Schema.TaggedError<PullRe
 export type PullRequestTargetError =
   | PullRequestUrlInvalidError
   | PullRequestTargetIncompleteError
-  | PullRequestHostRequiredError
   | PullRequestUrlUnavailableError
   | PullRequestRepositoryInvalidError;
 
@@ -142,13 +133,9 @@ export const resolveTarget = Effect.fn("PullRequestsToolkit.resolveTarget")(func
           project.repositoryIdentity,
         );
   const projectHost = projectHostAndProvider(project);
-  const host = (own?.host ?? input.host ?? projectHost.host)?.toLowerCase();
-  if (host === undefined) {
-    return yield* new PullRequestHostRequiredError({});
-  }
+  const host = (own?.host ?? input.host ?? projectHost.host ?? DEFAULT_FORGE_HOST).toLowerCase();
   const repository = (own?.repository ?? input.repository).toLowerCase();
-  // Without a URL, a public forge host says what shape its change request URLs take;
-  // any other host is taken to run the project's own forge.
+  const onProjectHost = projectHost.host?.toLowerCase() === host;
   const recognizedKind = sourceControlDefinitions.recognizeRemote(`https://${host}`)?.kind;
   const kind =
     sourceControlDefinitions.findByPublicHost(host)?.kind ??
@@ -159,7 +146,7 @@ export const resolveTarget = Effect.fn("PullRequestsToolkit.resolveTarget")(func
       host,
       repository,
       number: input.number,
-      remoteUrl: project?.repositoryIdentity?.locator.remoteUrl,
+      remoteUrl: onProjectHost ? project?.repositoryIdentity?.locator.remoteUrl : undefined,
     }) ?? null;
   if (url === null) {
     // A known forge returns no URL when the repository is not in its shape.

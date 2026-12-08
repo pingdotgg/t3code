@@ -803,6 +803,7 @@ export const make = Effect.gen(function* () {
 
   const provider: PullRequestProviderApi = {
     kind: SourceControlProviderKind.make("gitcafe"),
+    readsPublicHostWithoutCheckout: true,
     capabilities: CAPABILITIES,
     getViewer: (input) =>
       read(

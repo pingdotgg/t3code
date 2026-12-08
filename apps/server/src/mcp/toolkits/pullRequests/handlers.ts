@@ -33,6 +33,7 @@ import * as Orchestrator from "../../../orchestration-v2/Orchestrator.ts";
 import * as ProjectService from "../../../project/ProjectService.ts";
 import * as PullRequestWatchService from "../../../pullRequest/PullRequestWatchService.ts";
 import { resolveTarget, type ResolvedTarget } from "../../../pullRequest/pullRequestTarget.ts";
+import { environmentForgeProject } from "../../../sourceControl/environmentForgeProject.ts";
 import * as PullRequestReviewGuideService from "../../../pullRequest/PullRequestReviewGuideService.ts";
 import * as PullRequestService from "../../../pullRequest/PullRequestService.ts";
 import { reviewPositionInPatch } from "../../../pullRequest/pullRequestReviewPosition.ts";
@@ -665,32 +666,40 @@ const make = Effect.gen(function* () {
 
   /** The thread's checkout, its project, and the PR the input names (default: the branch's). */
   const locate = Effect.fn("PullRequestsToolkit.locate")(function* (input: ThreadPullRequestInput) {
-    const thread = yield* requireThread(PullRequestForgeError, undefined);
-    const project = yield* projectOf(thread, PullRequestForgeError);
+    const scope = yield* McpInvocationContext.requireMcpCapability("pull-requests");
+    const thread =
+      scope.thread === undefined
+        ? undefined
+        : yield* requireThread(PullRequestForgeError, undefined);
+    const project =
+      thread === undefined
+        ? environmentForgeProject
+        : yield* projectOf(thread, PullRequestForgeError);
     if (project === undefined) {
       return yield* new PullRequestProjectNotFoundError({ repository: input.repository ?? "" });
     }
     // Status sync sets branchPullRequest later, so a PR this thread just opened counts too,
     // unless it is another branch's.
     const opened =
-      thread.branchPullRequest === null || thread.branchPullRequest === undefined
+      thread !== undefined && thread.branchPullRequest == null
         ? threadPullRequestsOf(thread).findLast(
             (link) =>
               link.source === "created" &&
               (link.snapshot === null || link.snapshot.headBranch === thread.branch),
           )
         : undefined;
-    const branchPullRequest = thread.branchPullRequest ?? opened ?? null;
+    const branchPullRequest = thread?.branchPullRequest ?? opened ?? null;
     const branchRepository =
       project.repositoryIdentity == null
         ? undefined
         : (sourceControlDefinitions.repositorySelector(project.repositoryIdentity) ?? undefined);
+    const explicit = input.url !== undefined || input.number !== undefined;
     const named =
-      input.number !== undefined
-        ? { number: input.number, repository: input.repository ?? branchRepository }
+      explicit || input.repository !== undefined || input.host !== undefined
+        ? { ...input, repository: input.repository ?? branchRepository }
         : branchPullRequest === null
           ? null
-          : { number: branchPullRequest.number, repository: branchPullRequest.repository };
+          : branchPullRequest;
     if (named === null) return yield* new PullRequestBranchHasNoneError();
     const target = yield* resolveTarget(named, project);
     const ref: PullRequestRef = {
@@ -699,10 +708,10 @@ const make = Effect.gen(function* () {
       repository: target.repository,
       number: target.number,
     };
-    if (input.number === undefined && opened !== undefined && opened.snapshot === null) {
+    if (!explicit && opened !== undefined && opened.snapshot === null) {
       // Not synced yet, so only the host knows which branch it was opened from.
       const summary = yield* pullRequests.summary(ref).pipe(Effect.mapError(forgeFailure));
-      if (summary.headBranch !== thread.branch) return yield* new PullRequestBranchHasNoneError();
+      if (summary.headBranch !== thread?.branch) return yield* new PullRequestBranchHasNoneError();
     }
     return { thread, project, target, ref };
   });
@@ -734,7 +743,7 @@ const make = Effect.gen(function* () {
 
   const readSections = Effect.fn("PullRequestsToolkit.readSections")(function* (
     ref: PullRequestRef,
-    cwd: string,
+    cwd: string | undefined,
     sections: ReadonlyArray<PullRequestReadSection>,
     includeResolved: boolean,
     cursor: ReadCursor | undefined,
@@ -743,9 +752,11 @@ const make = Effect.gen(function* () {
     const diffCursor = cursor !== undefined && "diff" in cursor ? cursor.diff : undefined;
     // Detail first: when the checkout's own push left its cached head behind, the read that
     // refreshes it also clears the activity and diff read after it.
-    const detail = yield* git
-      .pullRequestDetail({ cwd, reference: ref })
-      .pipe(Effect.mapError(forgeFailure));
+    const detail = yield* (
+      cwd === undefined
+        ? pullRequests.detail({ ...ref, allowStale: false })
+        : git.pullRequestDetail({ cwd, reference: ref })
+    ).pipe(Effect.mapError(forgeFailure));
     const [activity, diff] = yield* Effect.all(
       [
         pullRequests.activity(ref),
@@ -1158,7 +1169,7 @@ const make = Effect.gen(function* () {
           ...identityOf(target),
           ...(yield* readSections(
             ref,
-            thread.worktreePath ?? project.workspaceRoot,
+            thread === undefined ? undefined : (thread.worktreePath ?? project.workspaceRoot),
             sections,
             includeResolved,
             cursor,
@@ -1168,24 +1179,73 @@ const make = Effect.gen(function* () {
     ),
     pull_request_list: McpToolAccess.reads((input) =>
       Effect.gen(function* () {
-        const thread = yield* requireThread(PullRequestForgeError, undefined);
+        const scope = yield* McpInvocationContext.requireMcpCapability("pull-requests");
+        const thread =
+          scope.thread === undefined
+            ? undefined
+            : yield* requireThread(PullRequestForgeError, undefined);
+        const project =
+          thread === undefined ? undefined : yield* projectOf(thread, PullRequestForgeError);
+        const projectId = thread?.projectId ?? environmentForgeProject.id;
+        const repositoryName =
+          input.repository ??
+          sourceControlDefinitions.repositorySelector(project?.repositoryIdentity) ??
+          undefined;
+        if ((thread === undefined || input.host !== undefined) && repositoryName === undefined) {
+          return yield* new PullRequestForgeError({
+            detail: "Pass repository to list its pull requests.",
+          });
+        }
+        const repository =
+          input.repository === undefined && input.host === undefined
+            ? undefined
+            : yield* resolveTarget(
+                {
+                  number: 1,
+                  repository: repositoryName,
+                  host: input.host,
+                },
+                project,
+              ).pipe(
+                Effect.catchTags({
+                  PullRequestUrlUnavailableError: () =>
+                    new PullRequestForgeError({
+                      detail:
+                        "Pass a supported forge host, or run this call from the repository's project.",
+                    }),
+                }),
+              );
         const listed = yield* pullRequests
-          .list({
-            projectId: thread.projectId,
-            state: input.state ?? "open",
-            involvement: input.involvement ?? "all",
-            limit: input.limit ?? 30,
-            ...(input.query === undefined ? {} : { query: input.query }),
-            ...(input.cursor === undefined
-              ? {}
-              : { cursors: yield* listCursors.decode(input.cursor) }),
-          })
+          .list(
+            {
+              projectId,
+              state: input.state ?? "open",
+              involvement: input.involvement ?? "all",
+              limit: input.limit ?? 30,
+              ...(input.query === undefined ? {} : { query: input.query }),
+              ...(input.cursor === undefined
+                ? {}
+                : { cursors: yield* listCursors.decode(input.cursor) }),
+            },
+            repository === undefined
+              ? undefined
+              : { projectId, host: repository.host, repository: repository.repository },
+          )
           .pipe(Effect.mapError(forgeFailure));
         const failure = listed.errors[0];
         if (listed.entries.length === 0 && failure !== undefined) {
           return yield* new PullRequestForgeError({
             detail: failure.message,
             ...(failure.reason === undefined ? {} : { reason: failure.reason }),
+          });
+        }
+        if (
+          repository === undefined &&
+          project?.repositoryIdentity == null &&
+          listed.providers.length === 0
+        ) {
+          return yield* new PullRequestForgeError({
+            detail: "Pass repository to list its pull requests.",
           });
         }
         return {
@@ -1515,6 +1575,7 @@ const make = Effect.gen(function* () {
         // until a read sees them run. The rerun already happened, so a failed reopen only logs.
         if (
           checks.some((check) => check.rerun) &&
+          thread !== undefined &&
           threadPullRequestsOf(thread).some((link) => link.watch?.checksPending !== undefined)
         ) {
           yield* engine
