@@ -22,12 +22,12 @@ import {
 interface ViewportDrag extends PreviewViewportSize {
   readonly sourceKey: string;
   readonly direction: BrowserViewportResizeDirection;
-  // Key of a commit that was in flight when this edit was made; its acknowledgement keeps the edit.
-  readonly ackKey?: string | undefined;
+  // Keys of commits in flight when this edit was made; their acknowledgements keep the edit.
+  readonly ackKeys?: readonly string[] | undefined;
 }
 
 const matchesSource = (drag: ViewportDrag, key: string) =>
-  drag.sourceKey === key || drag.ackKey === key;
+  drag.sourceKey === key || drag.ackKeys?.includes(key) === true;
 
 const KEYBOARD_RESIZE_COMMIT_DELAY_MS = 150;
 
@@ -45,7 +45,7 @@ export function useBrowserViewportResize(options: {
   const dragVersionRef = useRef(0);
   const keyboardCommitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const keyboardViewportRef = useRef<ViewportDrag | null>(null);
-  const inFlightCommitKeyRef = useRef<string | null>(null);
+  const inFlightCommitKeysRef = useRef<readonly string[]>([]);
   const [dragViewport, setDragViewport] = useState<ViewportDrag | null>(null);
   const sourceViewportKey = browserViewportSettingKey(viewport);
   const isCurrentSource = useStableCallback((key: string) => key === sourceViewportKey);
@@ -111,9 +111,11 @@ export function useBrowserViewportResize(options: {
   const commitDrag = (next: PreviewViewportSetting) => {
     const version = ++dragVersionRef.current;
     const commitKey = browserViewportSettingKey(next);
-    inFlightCommitKeyRef.current = commitKey;
+    inFlightCommitKeysRef.current = [...inFlightCommitKeysRef.current, commitKey];
     const clearIfCurrent = () => {
-      if (inFlightCommitKeyRef.current === commitKey) inFlightCommitKeyRef.current = null;
+      const inFlight = inFlightCommitKeysRef.current;
+      const index = inFlight.indexOf(commitKey);
+      if (index !== -1) inFlightCommitKeysRef.current = inFlight.toSpliced(index, 1);
       if (dragVersionRef.current === version) clearDrag();
     };
     void commitBrowserViewportChange(target, next).then(clearIfCurrent, clearIfCurrent);
@@ -152,7 +154,7 @@ export function useBrowserViewportResize(options: {
     if (next.width === base.width && next.height === base.height) return;
     const keyboardViewport = {
       sourceKey: sourceViewportKey,
-      ackKey: inFlightCommitKeyRef.current ?? undefined,
+      ackKeys: inFlightCommitKeysRef.current,
       ...next,
       direction,
     };
