@@ -676,4 +676,71 @@ describe("PolicyCheckpoint", () => {
         }).pipe(Effect.provide(harness.fullLayer));
       }),
   );
+
+  it.effect(
+    "forceAsk turns allow into ask with the given floorRule, and keeps refuse unchanged",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness;
+        yield* Effect.gen(function* () {
+          const checkpoint = yield* PolicyCheckpoint.PolicyCheckpoint;
+          const store = yield* VanatorStore.VanatorStore;
+          const sql = yield* SqlClient.SqlClient;
+
+          yield* store.setLevel(THREAD_ID, "write");
+          yield* store.setAllowlist(["notepad"]);
+
+          const forceAsk = {
+            floorRule: "repeated_failure",
+            reason: "Two desktop actions in a row failed; confirm before continuing.",
+          } as const;
+
+          // Without forceAsk, Click on allowlisted notepad at write is allow. With forceAsk it asks.
+          const askFiber = yield* checkpoint
+            .authorize({
+              threadId: THREAD_ID,
+              runId: RUN_ID,
+              nodeId: NODE_ID,
+              tool: "Click",
+              args: { loc: [10, 20] },
+              target: { processName: "notepad.exe" },
+              forceAsk,
+            })
+            .pipe(Effect.forkChild);
+
+          const pendingCard = yield* Deferred.await(harness.pendingSignal);
+          expect(pendingCard.floorRule).toBe("repeated_failure");
+          expect(pendingCard.summary).toContain("Two desktop actions in a row failed");
+
+          yield* checkpoint.answer({
+            threadId: THREAD_ID,
+            turnItemId: pendingCard.turnItemId,
+            answer: "approve",
+          });
+          yield* TestClock.adjust(Duration.millis(250));
+          expect((yield* Fiber.join(askFiber)).allowed).toBe(true);
+
+          // Refuse stays refuse even when forceAsk is provided.
+          const refused = yield* checkpoint.authorize({
+            threadId: THREAD_ID,
+            runId: RUN_ID,
+            nodeId: NODE_ID,
+            tool: "App",
+            args: { mode: "launch_executable", executable: "powershell.exe" },
+            forceAsk,
+          });
+          expect(refused.allowed).toBe(false);
+
+          const rows = yield* sql<{
+            readonly decision: string;
+            readonly floor_rule: string | null;
+            readonly outcome: string;
+          }>`SELECT decision, floor_rule, outcome FROM desktop_actions ORDER BY id ASC`;
+          expect(rows).toEqual([
+            { decision: "ask", floor_rule: "repeated_failure", outcome: "approved" },
+            { decision: "refuse", floor_rule: "shell_or_interpreter", outcome: "refused" },
+          ]);
+        }).pipe(Effect.provide(harness.fullLayer));
+      }),
+  );
 });

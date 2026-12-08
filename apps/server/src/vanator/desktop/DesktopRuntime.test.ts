@@ -1,6 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off processEnvInEffect:off - the fake server is a real child process.
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
+import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -146,6 +147,29 @@ describe("DesktopRuntime", () => {
       expect(yield* runtime.status).toEqual({ state: "stopped" });
       yield* runtime.stop;
     }).pipe(Effect.scoped, Effect.provide(layer)),
+  );
+
+  it.live(
+    "forceStop kills a child that ignores stdin closing well under 1s, and is idempotent",
+    () =>
+      Effect.gen(function* () {
+        const runtime = yield* DesktopRuntime.make(fakeServer("ignore-eof"));
+        yield* runtime.start;
+        const { pid } = yield* runtime.status;
+        const startedAt = yield* Clock.currentTimeMillis;
+        yield* runtime.forceStop;
+        const elapsedMs = (yield* Clock.currentTimeMillis) - startedAt;
+        expect(elapsedMs).toBeLessThan(1_000);
+        expect(isAlive(pid!)).toBe(false);
+        expect(yield* runtime.status).toEqual({ state: "stopped" });
+        yield* runtime.forceStop;
+
+        // Next start relaunches cleanly.
+        yield* runtime.start;
+        const restarted = yield* runtime.status;
+        expect(restarted.state).toBe("running");
+        expect(restarted.pid).not.toBe(pid);
+      }).pipe(Effect.scoped, Effect.provide(layer)),
   );
 
   it.live("fails a silent handshake and kills the child", () =>
