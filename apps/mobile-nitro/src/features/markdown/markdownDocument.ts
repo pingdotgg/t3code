@@ -1,5 +1,6 @@
 import {
   markdownCodeRanges,
+  decodeHtmlEntities,
   markdownReferenceDefinitionUrls,
   markdownReferenceDefinitionsForFragments,
   splitLeadingBom,
@@ -752,14 +753,16 @@ export function extractInlineMarkdownImageUrls(markdown: string): ReadonlyArray<
 export function rewriteInlineMarkdownImageUrls(
   markdown: string,
   replacements: ReadonlyMap<string, string>,
+  onRewrittenImage?: (href: string, renderedUrl: string, markdownUrl: string) => void,
 ): string {
-  return rewriteImageUrls(markdown, replacements, false);
+  return rewriteImageUrls(markdown, replacements, false, onRewrittenImage);
 }
 
 function rewriteImageUrls(
   markdown: string,
   replacements: ReadonlyMap<string, string>,
   normalizeForNative: boolean,
+  onRewrittenImage?: (href: string, renderedUrl: string, markdownUrl: string) => void,
 ): string {
   const hasHtmlImage = /<img(?=[\s/>])/i.test(markdown);
   const hasReferences = normalizeForNative && markdown.includes("![") && markdown.includes("]:");
@@ -806,6 +809,11 @@ function rewriteImageUrls(
           );
           if (replacement !== undefined) {
             changed = true;
+            onRewrittenImage?.(
+              parsed.image.url,
+              decodeHtmlEntities(unescapeMarkdownText(replacement)),
+              replacement,
+            );
             if (parsed.destStart >= 0 && parsed.destEnd >= parsed.destStart) {
               out += line.slice(cursor, parsed.destStart);
               out += parsed.angled ? replacement : `<${replacement}>`;
@@ -833,6 +841,11 @@ function rewriteImageUrls(
           );
           if (parsed !== null && replacement !== undefined) {
             changed = true;
+            onRewrittenImage?.(
+              parsed.url,
+              decodeHtmlEntities(unescapeMarkdownText(replacement)),
+              replacement,
+            );
             const escapedAlt = parsed.alt.replace(/\r\n|[\r\n]/g, " ").replace(/[\\[\]|]/g, "\\$&");
             out += line.slice(cursor, pos);
             out += `![${escapedAlt}](<${replacement}>)`;

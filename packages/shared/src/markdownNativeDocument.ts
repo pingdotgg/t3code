@@ -155,18 +155,29 @@ function anchorMarkdown(tags: readonly string[]): AnchorState {
 const REST_OF_LINE_BLANK = /[^\S\r\n]*(?:\r|\n|$)/y;
 const BACKTICK_FENCE_INFO = /[^`\r\n]*(?:\r|\n|$)/y;
 
-function linePrefix(content: string, index: number): string {
-  const start =
-    Math.max(content.lastIndexOf("\n", index - 1), content.lastIndexOf("\r", index - 1)) + 1;
-  return content.slice(start, index);
+function indentWidth(text: string): number {
+  let width = 0;
+  for (const char of text) width += char === "\t" ? 4 - (width % 4) : 1;
+  return width;
 }
 
-function isLineStart(content: string, index: number): boolean {
-  return /^[ \t>]*(?:(?:[-+*]|\d{1,9}[.)])[ \t]+[ \t>]*)*$/.test(linePrefix(content, index));
+function fenceContainerWidth(prefix: string): number {
+  let width = 0;
+  for (const marker of prefix.matchAll(/(>|[-+*]|\d{1,9}[.)])([ \t]*)/g)) {
+    const start = indentWidth(prefix.slice(0, marker.index + marker[1]!.length));
+    const padding = indentWidth(prefix.slice(0, marker.index + marker[0].length)) - start;
+    width = start + (marker[1] === ">" ? (padding > 0 ? 1 : 0) : padding > 4 ? 1 : padding);
+  }
+  return width;
 }
 
-function isClosingFencePrefix(prefix: string, openingPrefix: string): boolean {
-  return /^[ \t>]*$/.test(prefix) && prefix.split(">").length === openingPrefix.split(">").length;
+function isClosingFencePrefix(prefix: string | null, openingPrefix: string): boolean {
+  return (
+    prefix !== null &&
+    /^[ \t>]*$/.test(prefix) &&
+    prefix.split(">").length === openingPrefix.split(">").length &&
+    indentWidth(prefix) <= fenceContainerWidth(openingPrefix) + 3
+  );
 }
 
 function isEscaped(content: string, index: number): boolean {
@@ -175,29 +186,32 @@ function isEscaped(content: string, index: number): boolean {
   return backslashes % 2 === 1;
 }
 
-function isFenceOpening(content: string, opening: RegExpExecArray): boolean {
-  if (opening[0].length < 3 || !isLineStart(content, opening.index)) return false;
+function isFenceOpening(content: string, opening: RegExpExecArray, prefix: string | null): boolean {
+  if (
+    opening[0].length < 3 ||
+    prefix === null ||
+    !/^[ \t>]*(?:(?:[-+*]|\d{1,9}[.)])[ \t]+[ \t>]*)*$/.test(prefix)
+  )
+    return false;
   if (opening[0][0] === "~") return true;
   BACKTICK_FENCE_INFO.lastIndex = opening.index + opening[0].length;
   return BACKTICK_FENCE_INFO.test(content);
 }
 
-function listFenceEnd(content: string, opening: RegExpExecArray): number {
-  const prefix = linePrefix(content, opening.index);
-  if (!/(?:[-+*]|\d{1,9}[.)])[ \t]/.test(prefix)) return content.length;
-  const columns = (text: string) => {
-    let width = 0;
-    for (const char of text) width += char === "\t" ? 4 - (width % 4) : 1;
-    return width;
-  };
-  const indent = columns(prefix);
+function containerFenceEnd(content: string, opening: RegExpExecArray, prefix: string): number {
+  const indent = fenceContainerWidth(prefix);
+  if (indent === 0) return content.length;
+  const quotes = prefix.split(">").length - 1;
+  const containerPrefix = new RegExp(String.raw`^(?:[ \t]*>){${quotes}}[ \t]*`);
   const lines = /(?:\r\n|[\r\n])([^\r\n]*)/g;
   lines.lastIndex = opening.index + opening[0].length;
   let next: RegExpExecArray | null;
   while ((next = lines.exec(content)) !== null) {
     const line = next[1]!;
-    if (!line.replace(/[ \t>]/g, "")) continue;
-    if (columns(/^[ \t>]*/.exec(line)![0]) < indent)
+    if (!line.trim()) continue;
+    const leading = containerPrefix.exec(line)?.[0];
+    if (leading?.length === line.length) continue;
+    if (leading === undefined || indentWidth(leading) < indent)
       return next.index + next[0].length - line.length;
     const close = /^([ \t>]*)(`{3,}|~{3,})[ \t]*$/.exec(line);
     if (
@@ -215,6 +229,21 @@ function htmlCodeRanges(content: string, tags: RegExpExecArray[]) {
   // An HTML block such as <details> can also contain Markdown fences and code spans.
   const codeRanges: Array<{ start: number; end: number }> = [];
   const delimiters = [...content.matchAll(/`+|~{3,}/g)];
+  const prefixes = new Map<number, string | null>();
+  let scanned = 0;
+  let lineStart = 0;
+  let prefixOnly = true;
+  for (const delimiter of delimiters) {
+    while (scanned < delimiter.index) {
+      const char = content[scanned]!;
+      if (char === "\r" || char === "\n") {
+        lineStart = scanned + 1;
+        prefixOnly = true;
+      } else if (!" \t>+-*0123456789.)".includes(char)) prefixOnly = false;
+      scanned += 1;
+    }
+    prefixes.set(delimiter.index, prefixOnly ? content.slice(lineStart, delimiter.index) : null);
+  }
   let tagIndex = 0;
   let lastCodeEnd = 0;
   for (let index = 0; index < delimiters.length; index += 1) {
@@ -227,18 +256,19 @@ function htmlCodeRanges(content: string, tags: RegExpExecArray[]) {
       tagIndex += 1;
     }
     if (tags[tagIndex] && opening.index >= tags[tagIndex]!.index) continue;
-    const fenced = isFenceOpening(content, opening);
+    const openingPrefix = prefixes.get(opening.index) ?? null;
+    const fenced = isFenceOpening(content, opening, openingPrefix);
     if (opening[0][0] === "~" && !fenced) continue;
     const escaped = !fenced && isEscaped(content, opening.index);
     const opener = escaped ? opening[0].slice(1) : opening[0];
     if (!opener) continue;
     const openerStart = opening.index + (escaped ? 1 : 0);
-    const fenceEnd = fenced ? listFenceEnd(content, opening) : content.length;
+    const fenceEnd = fenced ? containerFenceEnd(content, opening, openingPrefix!) : content.length;
     let closingIndex = -1;
     for (let candidate = index + 1; candidate < delimiters.length; candidate += 1) {
       const closing = delimiters[candidate]!;
       if (closing.index >= fenceEnd) break;
-      if (!fenced && isFenceOpening(content, closing)) break;
+      if (!fenced && isFenceOpening(content, closing, prefixes.get(closing.index) ?? null)) break;
       if (!fenced && closing[0] === opener) {
         closingIndex = candidate;
         break;
@@ -246,10 +276,7 @@ function htmlCodeRanges(content: string, tags: RegExpExecArray[]) {
       if (!fenced || closing[0][0] !== opener[0] || closing[0].length < opener.length) continue;
       REST_OF_LINE_BLANK.lastIndex = closing.index + closing[0].length;
       if (
-        isClosingFencePrefix(
-          linePrefix(content, closing.index),
-          linePrefix(content, opening.index),
-        ) &&
+        isClosingFencePrefix(prefixes.get(closing.index) ?? null, openingPrefix!) &&
         REST_OF_LINE_BLANK.test(content)
       ) {
         closingIndex = candidate;
@@ -631,13 +658,13 @@ function transformNativeMarkdown(
               }
             }
           }
-          if (PIPELESS_ALIGNED_DELIMITER.test(delimiter)) {
+          if (TABLE_DELIMITER_WITHOUT_TRAILING_PIPE.test(delimiter)) {
             const delimiterStart =
               lineStart + prefix.length + header.length + ending.length + markers.length;
             tableEdits.push({
               start: delimiterStart,
               end: delimiterStart + delimiter.length,
-              content: `| ${delimiter.trim()} |`,
+              content: `| ${delimiter.trim().replace(/^\|[ \t]*/, "")} |`,
             });
           }
         }
@@ -665,14 +692,14 @@ function isTableDelimiterRow(line: string): boolean {
     .every((cell) => /^:?-+:?$/.test(cell.trim()));
 }
 
-const PIPELESS_ALIGNED_DELIMITER = /^[ \t>]*(?::-+:?|-+:)[ \t]*\r?$/m;
+const TABLE_DELIMITER_WITHOUT_TRAILING_PIPE = /^[ \t>]*\|?[ \t]*:?-+:?[ \t]*\r?$/m;
 
 function mayNeedTableNormalization(markdown: string): boolean {
   if (!markdown.includes("|"))
-    return markdown.includes(":") && PIPELESS_ALIGNED_DELIMITER.test(markdown);
+    return markdown.includes(":") && TABLE_DELIMITER_WITHOUT_TRAILING_PIPE.test(markdown);
   const lines = markdown.split(/\r\n|\r|\n/);
   for (let index = 1; index < lines.length; index += 1) {
-    if (PIPELESS_ALIGNED_DELIMITER.test(lines[index]!)) return true;
+    if (TABLE_DELIMITER_WITHOUT_TRAILING_PIPE.test(lines[index]!)) return true;
     if (isTableDelimiterRow(lines[index]!)) return true;
   }
   return false;

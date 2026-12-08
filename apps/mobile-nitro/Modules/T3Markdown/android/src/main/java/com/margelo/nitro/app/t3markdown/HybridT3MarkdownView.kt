@@ -987,6 +987,7 @@ private constructor(
       var marginBottom = 0f
       var first = true
       var afterList = false
+      var listDepth = 0
       var i = 0
 
       // The margins between this block and the one before it in these lines, or -1 for the first.
@@ -1131,13 +1132,18 @@ private constructor(
           val tableTask = if (tableUnordered != null) TASK_RE.matchEntire(tableBody) else null
           val tableChecked = tableTask?.groupValues?.get(1)?.equals("x", true) == true
           val tableHeader = tableTask?.groupValues?.get(2) ?: tableBody
+          val tableInList = tableUnordered != null || tableOrdered != null ||
+            (afterList && (line.startsWith("  ") || line.startsWith("\t")))
+          val tableListDepth = if (tableUnordered != null || tableOrdered != null) {
+            ((tableUnordered?.groupValues?.get(1) ?: tableOrdered!!.groupValues[1]).length / 2).coerceAtMost(4)
+          } else if (tableInList) listDepth else 0
           val tableStart = i
           if (tableUnordered != null || tableOrdered != null) {
             beginText()
             val markerStart = sb.length
             sb.append(when {
               tableTask != null -> if (tableChecked) "☑ " else "☐ "
-              tableUnordered != null -> "• "
+              tableUnordered != null -> if (tableListDepth > 0) "◦ " else "• "
               else -> "${tableOrdered!!.groupValues[2]}. "
             })
             sb.setSpan(
@@ -1147,6 +1153,8 @@ private constructor(
               ) else ForegroundColorSpan(style.bulletColor),
               markerStart, sb.length, EXCLUSIVE,
             )
+            val indent = context.dp((tableListDepth * 14).toFloat())
+            sb.setSpan(LeadingMarginSpan.Standard(indent, indent + context.dp(if (tableTask != null) TASK_MARKER_DP else 16f)), markerStart, sb.length, EXCLUSIVE)
           }
           val header = splitTableRow(tableHeader)
           val alignments = splitTableRow(lines[i + 1].trim()).map { cell ->
@@ -1180,8 +1188,9 @@ private constructor(
             i++
           }
           beginView()
-          out.emit(TableSegment(lines.subList(tableStart, i).joinToString("\n"), rows, columns, quoteDepth, style, density))
-          afterList = false
+          out.emit(TableSegment(lines.subList(tableStart, i).joinToString("\n"), rows, columns, quoteDepth, style, density, context.dp((tableListDepth * 14).toFloat())))
+          afterList = tableInList
+          listDepth = tableListDepth
           continue
         }
 
@@ -1233,6 +1242,7 @@ private constructor(
             if (sb.length > listStart) sb.append('\n')
             itemStart = sb.length
             val indentDepth = ((u?.groupValues?.get(1) ?: o?.groupValues?.get(1) ?: "").length / 2).coerceAtMost(4)
+            listDepth = indentDepth
             val bodyRaw = u?.groupValues?.get(2) ?: o?.groupValues?.get(3) ?: ""
             val task = if (u != null) TASK_RE.matchEntire(bodyRaw) else null
             val checked = task != null && task.groupValues[1].equals("x", true)

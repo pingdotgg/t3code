@@ -11,6 +11,32 @@ import {
 } from "./markdownDocument.ts";
 
 describe("markdownParts", () => {
+  it("rejects fence closers more than three columns past their container", () => {
+    for (const ending of ["\n", "\r\n", "\r"]) {
+      for (const fence of ["~~~", "```"]) {
+        for (const [open, fake, real] of [
+          ["- ", "      ", "  "],
+          ["> - ", ">       ", ">   "],
+          ["  ", "    ", ""],
+        ]) {
+          const source = [
+            "<details>",
+            `${open}${fence}md`,
+            `${fake}${fence}`,
+            `${real}![Example](./example.png)`,
+            `${real}${fence}`,
+            "![Outside](./outside.png)",
+            "</details>",
+          ].join(ending);
+          expect(extractInlineMarkdownImageUrls(source)).toEqual(["./outside.png"]);
+          expect(markdownParts(source).filter((part) => part.kind === "image")).toMatchObject([
+            { image: { alt: "Outside", url: "./outside.png" } },
+          ]);
+        }
+      }
+    }
+  });
+
   it("retains multiline-header table images after a BOM-prefixed fenced preamble", () => {
     for (const ending of ["\n", "\r\n", "\r"]) {
       const lines = [

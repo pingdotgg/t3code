@@ -39,6 +39,7 @@ internal sealed class MarkdownSegment {
   /** Differs when the same characters link elsewhere (see RenderContext.linkStamp). */
   var linkStamp = 0
   open val quoteDepth: Int get() = 0
+  open val listIndent: Int get() = 0
 
   abstract fun sameContent(other: MarkdownSegment): Boolean
 }
@@ -99,6 +100,7 @@ internal class TableSegment(
   override val quoteDepth: Int,
   private val tableStyle: MarkdownStyle,
   private val density: Float,
+  override val listIndent: Int = 0,
 ) : MarkdownSegment() {
   val grid: TableGrid by lazy {
     val paint = TextPaint(Paint.ANTI_ALIAS_FLAG)
@@ -706,7 +708,7 @@ internal class MarkdownContainerView(context: Context) : ViewGroup(context) {
     return packed
   }
 
-  private fun insetOf(segment: MarkdownSegment): Int = segment.quoteDepth * quoteIndent
+  private fun insetOf(segment: MarkdownSegment): Int = segment.quoteDepth * quoteIndent + segment.listIndent
 
   override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
     val mode = MeasureSpec.getMode(widthMeasureSpec)

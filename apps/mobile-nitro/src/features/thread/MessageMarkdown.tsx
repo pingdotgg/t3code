@@ -589,9 +589,33 @@ function InlineResolvedMarkdown(props: {
     });
   }, []);
 
-  const rewrittenText = useMemo(
-    () => rewriteInlineMarkdownImageUrls(props.text, signedByHref),
-    [props.text, signedByHref],
+  const { rewrittenText, hrefByRenderedUrl } = useMemo(() => {
+    const hrefByRenderedUrl = new Map<string, string>();
+    const rewrittenText = rewriteInlineMarkdownImageUrls(
+      props.text,
+      signedByHref,
+      (href, url, markdownUrl) => {
+        if (!hrefByRenderedUrl.has(url)) hrefByRenderedUrl.set(url, href);
+        if (!hrefByRenderedUrl.has(markdownUrl)) hrefByRenderedUrl.set(markdownUrl, href);
+      },
+    );
+    return { rewrittenText, hrefByRenderedUrl };
+  }, [props.text, signedByHref]);
+  const { onImagePress: handleImagePress, renderImage: renderOriginalImage } = props;
+  const onImagePress = useCallback(
+    (url: string) => handleImagePress(hrefByRenderedUrl.get(url) ?? url),
+    [hrefByRenderedUrl, handleImagePress],
+  );
+  const renderImage = useCallback(
+    (image: MarkdownImage, index: number) =>
+      renderOriginalImage(
+        {
+          ...image,
+          url: hrefByRenderedUrl.get(image.url) ?? image.url,
+        },
+        index,
+      ),
+    [hrefByRenderedUrl, renderOriginalImage],
   );
 
   return (
@@ -614,8 +638,8 @@ function InlineResolvedMarkdown(props: {
         onLinkMenuAction={props.onLinkMenuAction}
         linksJson={props.linksJson}
         variant={props.variant}
-        onImagePress={props.onImagePress}
-        renderImage={props.renderImage}
+        onImagePress={onImagePress}
+        renderImage={renderImage}
       />
     </>
   );

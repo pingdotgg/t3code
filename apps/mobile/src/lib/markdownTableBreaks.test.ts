@@ -5,6 +5,20 @@ import { ENRICHED_INLINE_FILE_LINK_REGEX } from "./enrichedLinkPresentation";
 const table = "| Company | Fit |\n|---|---|\n| Acme | A |";
 
 describe("tables right under a line of text", () => {
+  it("closes AST-confirmed single-column delimiters with a leading pipe only", () => {
+    for (const ending of ["\n", "\r\n", "\r"]) {
+      for (const delimiter of ["| ---", "| :---", "| ---:", "| :---:"]) {
+        const source = ["- Intro", "  | Name |", `  ${delimiter}`, "  | Alice |"].join(ending);
+        const expected = ["- Intro", "", "  | Name |", `  ${delimiter} |`, "  | Alice |"].join(
+          ending,
+        );
+        expect(markdownWithTableBreaks(source)).toBe(expected);
+        expect(markdownWithTableBreaks(expected)).toBe(expected);
+      }
+    }
+    expect(markdownWithTableBreaks("Name\n---\nAlice")).toBe("Name\n---\nAlice");
+  });
+
   it("ends a list table before the next block outside its ancestor containers", () => {
     for (const ending of ["\n", "\r\n", "\r"]) {
       for (const next of [

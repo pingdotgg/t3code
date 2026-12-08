@@ -3,12 +3,58 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { decodeDataImageUri, decodeInlineSvgDataUrl } from "../../ui/dataImageUri.ts";
 import { buildMessageImageGallery, resolveMessageMedia } from "./messageImageSource.ts";
+import { markdownParts, rewriteInlineMarkdownImageUrls } from "../markdown/markdownDocument.ts";
 
 const baseContext = {
   environmentId: EnvironmentId.make("env-1"),
   threadId: ThreadId.make("thread-1"),
   workspaceRoot: "/Users/julius/repo",
 };
+
+it("keeps a signed table image associated with its original gallery entry per rewrite", () => {
+  const source =
+    "- Results\n  | Plot |\n  | --- |\n  | ![Plot](./plot.png) |\n\n![Again](./plot.png)\n\n![Outside](https://example.com/outside.png)";
+  const gallery = buildMessageImageGallery(
+    [
+      { url: "./plot.png", alt: "Plot" },
+      { url: "https://example.com/outside.png", alt: "Outside" },
+    ],
+    baseContext,
+  );
+  const signed = "https://host.test/plot.png?token=first&view=1#crop|name";
+  const hrefByRendered = new Map<string, string>();
+  const text = rewriteInlineMarkdownImageUrls(
+    source,
+    new Map([["./plot.png", signed]]),
+    (href, rendered, markdownUrl) => {
+      hrefByRendered.set(rendered, href);
+      hrefByRendered.set(markdownUrl, href);
+    },
+  );
+  const callbackUrl = "https://host.test/plot.png?token=first&view=1#crop%7Cname";
+  expect(text).toContain(
+    "![Plot](<https://host.test/plot.png?token=first&amp;view=1#crop%7Cname>)",
+  );
+  expect(gallery.indexByUrl.get(hrefByRendered.get(callbackUrl) ?? callbackUrl)).toBe(0);
+  const duplicate = markdownParts(text).find(
+    (part) => part.kind === "image" && part.image.alt === "Again",
+  );
+  if (duplicate?.kind !== "image") throw new Error("Expected standalone duplicate");
+  expect(
+    gallery.indexByUrl.get(hrefByRendered.get(duplicate.image.url) ?? duplicate.image.url),
+  ).toBe(0);
+  const refreshed = new Map<string, string>();
+  rewriteInlineMarkdownImageUrls(
+    source,
+    new Map([["./plot.png", "https://host.test/plot.png?token=second"]]),
+    (href, rendered) => refreshed.set(rendered, href),
+  );
+  expect(refreshed.get("https://host.test/plot.png?token=second")).toBe("./plot.png");
+  expect(hrefByRendered.get(callbackUrl)).toBe("./plot.png");
+  expect(refreshed.has(callbackUrl)).toBe(false);
+  const unchanged = "https://example.com/outside.png";
+  expect(gallery.indexByUrl.get(hrefByRendered.get(unchanged) ?? unchanged)).toBe(1);
+});
 
 describe("resolveMessageMedia", () => {
   it("resolves absolute host paths outside the workspace, even when workspaceRoot is null", () => {
