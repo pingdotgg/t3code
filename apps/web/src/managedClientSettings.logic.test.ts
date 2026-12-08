@@ -11,41 +11,39 @@ import {
 } from "./managedClientSettings.logic";
 
 describe("applyManagedClientSettings", () => {
-  it("applies Plana defaults (zen tool calls, Swedish language) when unpersisted", () => {
-    const resolved = applyManagedClientSettings({
-      persisted: DEFAULT_CLIENT_SETTINGS,
-      persistedKeys: new Set(),
-      policy: undefined,
-      shell: "plana",
-    });
-    expect(resolved.toolCallVisibility).toBe("zen");
-    expect(resolved.language).toBe("sv");
-  });
+  const rowLayoutPolicy: ManagedPolicySummary = {
+    organization: "Plana",
+    lockedSettings: [],
+    clientSettings: {
+      sidebarRowLayout: {
+        value: { top: ["title", "spacer", "time"], middle: [], bottom: [], hidden: ["branch"] },
+        locked: false,
+      },
+    },
+  };
 
-  it("presets the Plana sidebar row layout over a decoded, untouched layout", () => {
+  it("presets a policy's sidebar row layout over a decoded, untouched layout", () => {
     const resolved = applyManagedClientSettings({
       // Settings read from storage hold their own `{}`, not the default's object.
       persisted: { ...DEFAULT_CLIENT_SETTINGS, sidebarRowLayout: {} },
       persistedKeys: new Set(),
-      policy: undefined,
-      shell: "plana",
+      policy: rowLayoutPolicy,
     });
     expect(resolved.sidebarRowLayout.top).toEqual(["title", "spacer", "time"]);
     expect(resolved.sidebarRowLayout.hidden).toContain("branch");
   });
 
-  it("keeps a sidebar row layout the user arranged in the Plana shell", () => {
+  it("keeps a sidebar row layout the user arranged over a policy default", () => {
     const arranged = { top: ["title", "branch"], middle: [], bottom: [], hidden: [] };
     const resolved = applyManagedClientSettings({
       persisted: { ...DEFAULT_CLIENT_SETTINGS, sidebarRowLayout: arranged },
       persistedKeys: new Set(["sidebarRowLayout"]),
-      policy: undefined,
-      shell: "plana",
+      policy: rowLayoutPolicy,
     });
     expect(resolved.sidebarRowLayout).toEqual(arranged);
   });
 
-  it("keeps user overrides over Plana and unlocked policy defaults, while enforcing locked values", () => {
+  it("keeps user overrides over unlocked policy defaults, while enforcing locked values", () => {
     const policy: ManagedPolicySummary = {
       organization: "Acme Fastigheter",
       lockedSettings: [],
@@ -63,19 +61,17 @@ describe("applyManagedClientSettings", () => {
       },
       persistedKeys: new Set(["language", "toolCallVisibility"]),
       policy,
-      shell: "plana",
     });
     expect(resolved.language).toBe("en");
     expect(resolved.wordWrap).toBe(false);
     expect(resolved.toolCallVisibility).toBe("hideAll");
   });
 
-  it("leaves T3 defaults untouched in the default shell when unmanaged", () => {
+  it("leaves T3 defaults untouched without a policy", () => {
     const resolved = applyManagedClientSettings({
       persisted: DEFAULT_CLIENT_SETTINGS,
       persistedKeys: new Set(),
       policy: undefined,
-      shell: "default",
     });
     expect(resolved).toBe(DEFAULT_CLIENT_SETTINGS);
   });
@@ -111,7 +107,6 @@ describe("applyManagedClientSettings", () => {
       },
       persistedKeys: new Set(["language", "browserDefaultViewport"]),
       policy,
-      shell: "plana",
     });
     expect(resolved.language).toBe("sv");
   });
@@ -131,7 +126,6 @@ describe("applyManagedClientSettings", () => {
       persisted: DEFAULT_CLIENT_SETTINGS,
       persistedKeys: new Set(),
       policy,
-      shell: "plana",
     });
     expect(resolved.language).toBe("sv");
     expect(resolved.browserDefaultViewport).toEqual({

@@ -2,11 +2,7 @@ import {
   ClientSettingsSchema,
   DEFAULT_CLIENT_SETTINGS,
   ManagedPolicyDocument,
-  PLANA_DEFAULT_CLIENT_SETTINGS,
-  PLANA_DEFAULT_HIDDEN_SURFACES,
   applyManagedClientSettings,
-  effectiveHiddenSurfaces,
-  resolveUiShell,
   validateManagedClientSettings,
   validateManagedServerSettings,
   type ClientSettings,
@@ -32,8 +28,6 @@ const decodePolicyStrictExit = Schema.decodeUnknownExit(ManagedPolicyDocument, {
 });
 const encodeClientSettings = Schema.encodeSync(ClientSettingsSchema);
 const decodeClientSettingsExit = Schema.decodeUnknownExit(ClientSettingsSchema);
-
-export { PLANA_DEFAULT_CLIENT_SETTINGS, PLANA_DEFAULT_HIDDEN_SURFACES };
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === "object" && !Array.isArray(value);
@@ -96,7 +90,7 @@ export const validateUserClientSettingsPatch = Effect.fn(
   ) as ClientSettingsPatch;
 });
 
-export type SettingOrigin = "builtin" | "plana_default" | "org_default" | "user" | "org_locked";
+export type SettingOrigin = "builtin" | "org_default" | "user" | "org_locked";
 
 export interface ResolvedField {
   readonly value: unknown;
@@ -115,7 +109,7 @@ export interface EffectiveUserConfig {
   readonly policyVersion: number | null;
 }
 
-/** Resolve the 5-layer cascade (builtin -> Plana -> org defaults -> user -> org locks) with field origins. */
+/** Resolve the cascade (builtin -> org defaults -> user -> org locks) with field origins. */
 export function resolveEffectiveUserConfig(input: {
   readonly orgId: string;
   readonly userId: string;
@@ -124,8 +118,8 @@ export function resolveEffectiveUserConfig(input: {
   readonly userSettings: ClientSettingsPatch | null;
 }): EffectiveUserConfig {
   const ui = input.orgPolicy?.ui;
-  const shell = resolveUiShell(ui);
-  const hiddenSurfaces: ReadonlyArray<UiSurface> = effectiveHiddenSurfaces(ui);
+  const shell: UiShell = ui?.shell ?? "default";
+  const hiddenSurfaces: ReadonlyArray<UiSurface> = ui?.hidden ?? [];
 
   const userEntries = input.userSettings ?? {};
   const persistedKeys = new Set(Object.keys(userEntries));
@@ -139,7 +133,6 @@ export function resolveEffectiveUserConfig(input: {
     policy: input.orgPolicy?.clientSettings
       ? { clientSettings: input.orgPolicy.clientSettings }
       : undefined,
-    shell,
   });
 
   const encodedResolved = encodeClientSettings(resolved) as Record<string, unknown>;
@@ -154,7 +147,6 @@ export function resolveEffectiveUserConfig(input: {
     const hasLockedOrgEntry = matchingOrgEntries.some(([, entry]) => entry.locked);
     const hasOrgEntry = matchingOrgEntries.length > 0;
     const hasUser = Object.hasOwn(userEntries, key);
-    const hasPlanaDefault = shell === "plana" && Object.hasOwn(PLANA_DEFAULT_CLIENT_SETTINGS, key);
     let origin: SettingOrigin = "builtin";
     let locked = false;
     if (hasLockedOrgEntry) {
@@ -164,8 +156,6 @@ export function resolveEffectiveUserConfig(input: {
       origin = "user";
     } else if (hasOrgEntry) {
       origin = "org_default";
-    } else if (hasPlanaDefault) {
-      origin = "plana_default";
     }
     origins[key] = { value, origin, locked };
   }

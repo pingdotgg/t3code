@@ -6,7 +6,6 @@ import {
   RuntimeMode,
   ServerSettings,
   UiSurface,
-  resolveUiShell,
   validateManagedClientSettings,
   validateManagedServerSettings,
   type ManagedPolicySetting,
@@ -21,11 +20,7 @@ import { msg } from "gt-react";
 
 import { m } from "../i18n/messages";
 
-import {
-  PLANA_DEFAULT_CLIENT_SETTINGS,
-  applyManagedClientSettings,
-} from "../managedClientSettings.logic";
-import { effectiveHiddenSurfaces } from "../uiSurfaces.logic";
+import { applyManagedClientSettings } from "../managedClientSettings.logic";
 import {
   CLIENT_SETTING_ADMIN,
   SERVER_SETTING_ADMIN,
@@ -147,8 +142,8 @@ export function createInitialPolicyDraft(
   return {
     organization: activePolicy?.organization ?? "Plana",
     supportUrl: activePolicy?.supportUrl ?? "",
-    shell: resolveUiShell(ui),
-    hidden: [...effectiveHiddenSurfaces(ui)],
+    shell: ui?.shell ?? "default",
+    hidden: [...(ui?.hidden ?? [])],
     hiddenSettings: [...(activePolicy?.ui?.hiddenSettings ?? [])],
     maxRuntimeMode: activePolicy?.limits?.maxRuntimeMode ?? "",
     telemetryAllowed: activePolicy?.limits?.telemetry !== false,
@@ -249,7 +244,7 @@ export function validatePolicyDraft(draft: PolicyAdminDraft): string | undefined
   return undefined;
 }
 
-export type EffectiveOriginLabel = "Builtin" | "Plana default" | "Org default" | "Locked by org";
+export type EffectiveOriginLabel = "Builtin" | "Org default" | "Locked by org";
 
 export interface PreviewResolutionRow {
   readonly key: string;
@@ -270,19 +265,15 @@ export function resolvePreviewRows(draft: PolicyAdminDraft): ReadonlyArray<Previ
     persisted: DEFAULT_CLIENT_SETTINGS,
     persistedKeys: new Set(),
     policy: summary,
-    shell: draft.shell,
   });
 
   return MANAGED_CLIENT_SETTING_ROWS.map((field) => {
     const orgEntry = draft.clientSettings[field.key];
-    const hasPlanaDefault = draft.shell === "plana" && field.key in PLANA_DEFAULT_CLIENT_SETTINGS;
     const origin: EffectiveOriginLabel = orgEntry?.locked
       ? "Locked by org"
       : orgEntry
         ? "Org default"
-        : hasPlanaDefault
-          ? "Plana default"
-          : "Builtin";
+        : "Builtin";
     return {
       key: field.key,
       value: (resolved as Readonly<Record<string, unknown>>)[field.key],
@@ -293,13 +284,13 @@ export function resolvePreviewRows(draft: PolicyAdminDraft): ReadonlyArray<Previ
 }
 
 export function policyDocumentToDraft(document: ManagedPolicyDocument): PolicyAdminDraft {
-  const shell = resolveUiShell(document.ui);
+  const shell = document.ui?.shell ?? "default";
   return {
     baseDocument: document,
     organization: document.organization,
     supportUrl: document.supportUrl ?? "",
     shell,
-    hidden: [...effectiveHiddenSurfaces(document.ui)],
+    hidden: [...(document.ui?.hidden ?? [])],
     hiddenSettings: [...(document.ui?.hiddenSettings ?? [])],
     maxRuntimeMode: document.limits?.maxRuntimeMode ?? "",
     telemetryAllowed: document.limits?.telemetry !== false,

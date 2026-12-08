@@ -8,7 +8,6 @@ import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
-import * as HttpApiError from "effect/http-api/HttpApiError";
 import * as HttpApiMiddleware from "effect/http-api/HttpApiMiddleware";
 import * as HttpApiSchema from "effect/http-api/HttpApiSchema";
 
@@ -33,6 +32,7 @@ import {
   type PolicyStoreError,
   type PutSecretInput,
 } from "./service.ts";
+import { getOrStartOrgPolicy } from "./startingPolicy.ts";
 
 export interface OrgScopedTokens {
   readonly read?: Redacted.Redacted<string> | undefined;
@@ -210,10 +210,10 @@ const layerOrgsApi = HttpApiBuilder.group(
       .handle(
         "getPolicy",
         Effect.fn("PolicyHttp.getPolicy")(function* ({ params, headers }) {
-          const stored = yield* service
-            .getOrgPolicy(params.orgId)
-            .pipe(Effect.mapError(toHttpError));
-          if (stored === null) return yield* new HttpApiError.NotFound();
+          const stored = yield* getOrStartOrgPolicy(params.orgId, yield* PolicyActor).pipe(
+            Effect.provideService(PolicyControlPlane, service),
+            Effect.mapError(toHttpError),
+          );
           const versionHeaders = { etag: stored.etag, "x-policy-version": stored.version };
           if (headers["if-none-match"]?.trim() === stored.etag) {
             return HttpApiSchema.withHeaders({ body: undefined, headers: versionHeaders });

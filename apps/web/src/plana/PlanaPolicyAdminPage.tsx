@@ -3,7 +3,6 @@ import { useAtomValue } from "@effect/atom-react";
 import {
   DEFAULT_CLIENT_SETTINGS,
   DEFAULT_SERVER_SETTINGS,
-  PLANA_DEFAULT_CLIENT_SETTINGS,
   type ManagedPolicySetting,
   type RuntimeMode,
   type UiShell,
@@ -652,9 +651,9 @@ function PolicyAdminConsole(props: {
 
                   {MANAGED_CLIENT_SETTING_ROWS.map((row) => {
                     const orgEntry = draft.clientSettings[row.key];
-                    const defaultValue =
-                      (PLANA_DEFAULT_CLIENT_SETTINGS as Record<string, unknown>)[row.key] ??
-                      (DEFAULT_CLIENT_SETTINGS as Record<string, unknown>)[row.key];
+                    const defaultValue = (DEFAULT_CLIENT_SETTINGS as Record<string, unknown>)[
+                      row.key
+                    ];
                     return (
                       <ManagedSettingRowView
                         currentValue={orgEntry?.value ?? defaultValue}

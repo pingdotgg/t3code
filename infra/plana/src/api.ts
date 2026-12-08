@@ -3,7 +3,6 @@ import * as Context from "effect/Context";
 import * as Schema from "effect/Schema";
 import * as HttpApi from "effect/http-api/HttpApi";
 import * as HttpApiEndpoint from "effect/http-api/HttpApiEndpoint";
-import * as HttpApiError from "effect/http-api/HttpApiError";
 import * as HttpApiGroup from "effect/http-api/HttpApiGroup";
 import * as HttpApiMiddleware from "effect/http-api/HttpApiMiddleware";
 import * as HttpApiSchema from "effect/http-api/HttpApiSchema";
@@ -103,7 +102,7 @@ const OrgsGroup = HttpApiGroup.make("orgs")
         }),
         HttpApiSchema.WithHeaders(HttpApiSchema.Empty(304), PolicyVersionHeaders),
       ],
-      error: [HttpApiError.NotFoundNoContent, ...serviceErrors],
+      error: serviceErrors,
     }).middleware(PolicyReadAccess),
     HttpApiEndpoint.put("putPolicy", "/v1/orgs/:orgId/policy", {
       params: OrgParams,

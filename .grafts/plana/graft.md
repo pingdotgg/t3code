@@ -28,10 +28,12 @@ scope: only shared code forces changes under `apps/mobile`.
 
 What the fork adds:
 
-- **Plana shell.** A policy setting (`ui.shell: "plana"`) hides upstream surfaces Plana's users
-  don't need (command palette rows, thread actions, shortcuts, sidebar footer links) and presets
-  upstream's client settings, such as one-line sidebar rows. Plana uses upstream's sidebar; the
-  policy can rename and re-logo the app (`ui.appName`, `ui.logoUrl`).
+- **Plana's look, from policy.** A policy hides upstream surfaces Plana's users don't need
+  (`ui.hidden`: command palette rows, thread actions, shortcuts, sidebar footer links) and presets
+  upstream's client settings (`clientSettings`), such as one-line sidebar rows. Each new
+  organization starts from Plana's starting policy, which the policy service creates the first
+  time the organization's policy is read. `ui.shell: "plana"` implies nothing else. Plana uses
+  upstream's sidebar; the policy can rename and re-logo the app (`ui.appName`, `ui.logoUrl`).
 - **Policy from a URL.** The server reads managed policy from `T3CODE_POLICY_URL` and keeps
   polling it. Locks and per-provider environment pins reach the providers, Claude Code first.
 - **App pages outside threads.** Executor's MCP apps open as pages on upstream's MCP app frame,
@@ -67,15 +69,19 @@ directory with `vp test run <file>`.
   the policy's default theme is adopted.
   `packages/client-runtime/src/state/serverConfigProjection.test.ts`,
   `apps/web/src/hooks/useDefaultTheme.test.ts`, `apps/web/src/hooks/useSettings.test.ts`.
-- **The Plana shell hides what policy hides.** Command palette rows, thread actions and keyboard
-  shortcuts for hidden surfaces are dropped, submenus included.
+- **Policy hides surfaces; the shell alone hides nothing.** Command palette rows, thread actions
+  and keyboard shortcuts for hidden surfaces are dropped, submenus included.
   `apps/web/src/components/CommandPalette.logic.test.ts`,
   `apps/web/src/components/threadActionMenu.logic.test.ts`, `apps/web/src/state/server.test.ts`,
   `apps/web/src/uiSurfaces.logic.test.ts`.
-- **The Plana shell presets upstream's client settings.** Preferences the user hasn't changed,
-  including the sidebar row layout, take Plana's defaults; a layout the user arranged stays.
-  `apps/web/src/managedClientSettings.logic.test.ts` ("presets the Plana sidebar row layout over
+- **Policy presets upstream's client settings.** Preferences the user hasn't changed, including
+  the sidebar row layout, take the policy's defaults; a layout the user arranged stays.
+  `apps/web/src/managedClientSettings.logic.test.ts` ("presets a policy's sidebar row layout over
   a decoded, untouched layout").
+- **A new organization starts from Plana's policy.** The first read of an organization's policy
+  creates it from the starting policy (Plana's hidden surfaces, theme and client defaults,
+  including the row layout), once. `infra/plana/src/service.test.ts` ("HTTP handler enforces
+  auth").
 - **Policy names the app.** `ui.appName` and `ui.logoUrl` replace T3 Code's name, sidebar mark
   and favicon; without them the built-ins stay. `apps/web/src/branding.logic.test.ts`.
 - **App pages run on upstream's MCP app frame.** The host sends theme variables and control CSS,

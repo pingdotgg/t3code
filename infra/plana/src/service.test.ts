@@ -9,6 +9,7 @@ import * as HttpServer from "effect/http/HttpServer";
 import { ClerkTokenRejected } from "./clerkAuth.ts";
 import * as PolicyHttp from "./http.ts";
 import { PolicyControlPlane, PolicyKek, layerMemory } from "./service.ts";
+import { STARTING_ORG_POLICY } from "./startingPolicy.ts";
 
 const makeTestLayer = () => {
   const kekLayer = Layer.succeed(PolicyKek, {
@@ -20,7 +21,7 @@ const makeTestLayer = () => {
   };
 };
 
-it.effect("validates policies and resolves the 5-layer cascade per user", () =>
+it.effect("validates policies and resolves the settings cascade per user", () =>
   Effect.gen(function* () {
     const { layer } = makeTestLayer();
     yield* Effect.gen(function* () {
@@ -187,6 +188,22 @@ it.effect("HTTP handler enforces auth and returns 304 Not Modified on matching E
 
     const unauth = yield* runRequest({ method: "GET", url: "/v1/orgs/acme/policy" });
     assert.equal(unauth.status, 401);
+
+    const started = yield* runRequest({
+      method: "GET",
+      url: "/v1/orgs/new-org/policy",
+      headers: { authorization: "Bearer read-secret" },
+    });
+    assert.equal(started.status, 200);
+    assert.equal(started.headers.get("x-policy-version"), "1");
+    assert.deepEqual(yield* Effect.promise(() => started.json()), STARTING_ORG_POLICY);
+    const startedAgain = yield* runRequest({
+      method: "GET",
+      url: "/v1/orgs/new-org/policy",
+      headers: { authorization: "Bearer read-secret" },
+    });
+    assert.equal(startedAgain.headers.get("etag"), started.headers.get("etag"));
+    assert.equal(startedAgain.headers.get("x-policy-version"), "1");
 
     const document = {
       schemaVersion: 1,

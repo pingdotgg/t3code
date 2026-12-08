@@ -107,7 +107,10 @@ export const UiSurface = Schema.Literals([
 ]);
 export type UiSurface = typeof UiSurface.Type;
 
-/** Which app shell clients render: the default thread sidebar, or Plana's property navigation. */
+/**
+ * The product a policy is written for. It changes nothing by itself: the policy's own `ui` and
+ * `clientSettings` shape the interface, so a Plana policy lists what it hides and presets.
+ */
 export const UiShell = Schema.Literals(["default", "plana"]);
 export type UiShell = typeof UiShell.Type;
 
@@ -118,33 +121,15 @@ export const ManagedPolicyUi = Schema.Struct({
   settingsSections: Schema.optionalKey(Schema.NonEmptyArray(TrimmedNonEmptyString)),
   /** Setting keys, such as `"chatWidth"`, whose Settings row and search entry are hidden. */
   hiddenSettings: Schema.optionalKey(Schema.Array(TrimmedNonEmptyString)),
-  /** Names the app in the window title and the Plana sidebar header instead of T3 Code. */
+  /** Names the app in the window title and the sidebar header instead of T3 Code. */
   appName: Schema.optionalKey(TrimmedNonEmptyString),
-  /** An image shown in the Plana sidebar header and used as the favicon. */
+  /** An image shown in the sidebar header and used as the favicon. */
   logoUrl: Schema.optionalKey(HttpsUrl),
 });
 export type ManagedPolicyUi = typeof ManagedPolicyUi.Type;
 
-/** Surfaces hidden by default in the Plana shell unless overridden by `ui.hidden`. */
-export const PLANA_DEFAULT_HIDDEN_SURFACES: ReadonlyArray<UiSurface> = [
-  "git",
-  "dev",
-  "modelPicker",
-  "accessControls",
-  "workspaceDetails",
-];
-
-/** Without a policy choosing a shell, clients render the default T3 Code shell. */
-export function resolveUiShell(ui: ManagedPolicyUi | undefined): UiShell {
-  return ui?.shell ?? "default";
-}
-
-export function effectiveHiddenSurfaces(ui: ManagedPolicyUi | undefined): ReadonlyArray<UiSurface> {
-  if (ui?.hidden !== undefined) return ui.hidden;
-  return resolveUiShell(ui) === "plana" ? PLANA_DEFAULT_HIDDEN_SURFACES : [];
-}
 export function isUiSurfaceVisible(ui: ManagedPolicyUi | undefined, surface: UiSurface): boolean {
-  return !effectiveHiddenSurfaces(ui).includes(surface);
+  return !(ui?.hidden ?? []).includes(surface);
 }
 
 export function isSettingsSectionVisible(
@@ -351,31 +336,6 @@ export function allowsPreviewTunnel(config: {
     config.settings.enablePreviewTunnel && config.managedPolicy?.limits?.previewTunnel !== false
   );
 }
-
-/** Built-in Plana client defaults for unpersisted keys in the Plana shell. */
-export const PLANA_DEFAULT_CLIENT_SETTINGS: Partial<ClientSettings> = {
-  toolCallVisibility: "zen",
-  language: "sv",
-  // The web app bundles this face (apps/web/src/main.tsx).
-  fontFamilySans: "Instrument Sans Variable",
-  // One line per conversation: its title and status. Ids are client-runtime's thread-row-layout.
-  sidebarRowLayout: {
-    top: ["title", "spacer", "time"],
-    middle: [],
-    bottom: [],
-    hidden: [
-      "projectIcon",
-      "projectName",
-      "environment",
-      "branch",
-      "terminals",
-      "pullRequest",
-      "issues",
-      "agents",
-      "subagents",
-    ],
-  },
-};
 
 const encodeClientSettingsSync = Schema.encodeSync(ClientSettingsSchema);
 const decodeClientSettingsExit = Schema.decodeUnknownExit(ClientSettingsSchema);
@@ -804,19 +764,15 @@ const isExplicitlyPersistedKey = (
   return persistedKeys.has(path) || (head !== undefined && persistedKeys.has(head));
 };
 
-/** Resolve effective `ClientSettings` across builtin, Plana, org defaults, user prefs, and org locks. */
+/** Resolve effective `ClientSettings` across builtin, org defaults, user prefs, and org locks. */
 export function applyManagedClientSettings(input: {
   readonly persisted: ClientSettings;
   readonly persistedKeys?: ReadonlySet<string> | undefined;
   readonly policy: Pick<ManagedPolicySummary, "clientSettings"> | undefined;
-  readonly shell: UiShell;
 }): ClientSettings {
-  const { persisted, persistedKeys, policy, shell } = input;
+  const { persisted, persistedKeys, policy } = input;
   const managedEntries = policy?.clientSettings;
-  const hasPlanaDefaults = shell === "plana";
-  const hasManagedEntries = managedEntries !== undefined && Object.keys(managedEntries).length > 0;
-
-  if (!hasPlanaDefaults && !hasManagedEntries) {
+  if (managedEntries === undefined || Object.keys(managedEntries).length === 0) {
     return persisted;
   }
 
@@ -845,29 +801,13 @@ export function applyManagedClientSettings(input: {
     }
   };
 
-  if (hasPlanaDefaults) {
-    for (const [key, value] of Object.entries(PLANA_DEFAULT_CLIENT_SETTINGS)) {
-      if (value === undefined || isExplicitlyPersistedKey(persistedKeys, key)) continue;
-      if (
-        jsonValuesEqual(
-          (persisted as Record<string, unknown>)[key],
-          (DEFAULT_CLIENT_SETTINGS as Record<string, unknown>)[key],
-        )
-      ) {
-        addOverlay([key], value, false);
-      }
-    }
+  for (const [path, setting] of Object.entries(managedEntries)) {
+    if (setting.locked || isExplicitlyPersistedKey(persistedKeys, path)) continue;
+    addOverlay(path.split("."), setting.value, false);
   }
-
-  if (managedEntries !== undefined) {
-    for (const [path, setting] of Object.entries(managedEntries)) {
-      if (setting.locked || isExplicitlyPersistedKey(persistedKeys, path)) continue;
-      addOverlay(path.split("."), setting.value, false);
-    }
-    for (const [path, setting] of Object.entries(managedEntries)) {
-      if (!setting.locked) continue;
-      addOverlay(path.split("."), setting.value, true);
-    }
+  for (const [path, setting] of Object.entries(managedEntries)) {
+    if (!setting.locked) continue;
+    addOverlay(path.split("."), setting.value, true);
   }
 
   const tryApply = (base: unknown, entries: ReadonlyArray<GroupedOverlay>): boolean => {

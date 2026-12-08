@@ -32,7 +32,6 @@ import {
   type OrchestrationV2TurnItem,
   type TerminalMetadataStreamEvent,
   type ResolvedKeybindingsConfig,
-  type UiShell,
 } from "@t3tools/contracts";
 import type {
   ConnectionAttemptError,
@@ -606,8 +605,6 @@ export function installFakeEnvironment(
     /** Commands left unanswered even when accepting, until `rejectPendingCommand`. */
     readonly holdCommand?: (command: OrchestrationV2Command) => boolean;
     readonly providers?: ReadonlyArray<unknown>;
-    /** Tests of the T3 Code thread sidebar pin it; this fork otherwise renders Plana's. */
-    readonly shell?: UiShell;
     readonly settings?: Record<string, unknown>;
     readonly scratchWorkspaceRoot?: string;
   },
@@ -621,15 +618,6 @@ export function installFakeEnvironment(
       options?.scratchWorkspaceRoot,
     ),
     keybindings: options?.keybindings ?? DEFAULT_RESOLVED_KEYBINDINGS,
-    ...(options?.shell === undefined
-      ? {}
-      : {
-          managedPolicy: {
-            organization: "Example Corp",
-            lockedSettings: [],
-            ui: { shell: options.shell },
-          },
-        }),
   };
   if (configSubscriber !== null) {
     Effect.runSync(Queue.offer(configSubscriber, configSnapshot()));

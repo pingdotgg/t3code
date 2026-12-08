@@ -255,7 +255,7 @@ it("uses the environment's model preferences after migration, including empty li
   expect(merged.providerModelPreferences).toEqual({});
 });
 
-it("keeps an explicitly chosen built-in default value across reload in the Plana shell", async () => {
+it("keeps an explicitly chosen built-in default value across reload over a policy default", async () => {
   const storage = new Map<string, string>();
   const target = new EventTarget();
   vi.stubGlobal(
@@ -271,7 +271,7 @@ it("keeps an explicitly chosen built-in default value across reload in the Plana
   appAtomRegistry.set(server.policy, {
     organization: "Plana",
     lockedSettings: [],
-    ui: { shell: "plana" },
+    clientSettings: { language: { value: "sv", locked: false } },
   });
   try {
     let durable = DEFAULT_CLIENT_SETTINGS;
