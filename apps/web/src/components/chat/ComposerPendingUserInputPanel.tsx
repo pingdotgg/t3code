@@ -1,7 +1,15 @@
 import { type RuntimeRequestId, type ScopedThreadRef } from "@t3tools/contracts";
 import { markdownProseDirection, textDirection } from "~/textDirection";
 import { useGT } from "gt-react";
-import { memo, use, useEffect, useEffectEvent, useRef, useState } from "react";
+import {
+  memo,
+  use,
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { BackgroundThreadContext } from "./backgroundThread";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { type PendingUserInput } from "../../session-logic";
@@ -154,6 +162,12 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
     activeQuestion && !responseDisabled && !isCollapsed && !backgroundThread
       ? Math.min(activeQuestion.options.length, 9)
       : 0;
+  const composerEditorFocused = useComposerEditorFocused(shortcutOptionCount > 0);
+  const shortcutBadgePrefix = composerEditorFocused
+    ? isMacPlatform(navigator.platform)
+      ? "⌥"
+      : "Alt+"
+    : "";
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes a document keydown listener for digit shortcuts while a question is answerable
   useEffect(() => {
@@ -163,10 +177,8 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
       const target = event.target;
       if (isInSideChatPane(target)) return;
       // Focus starts in the answer box, where a bare digit types, so a modifier selects there.
-      const inAnswerBox =
-        target instanceof Element && target.closest('[data-testid="composer-editor"]') !== null;
       let digit: number;
-      if (inAnswerBox) {
+      if (isComposerEditorElement(target)) {
         digit = answerBoxShortcutDigit(event);
       } else {
         if (event.metaKey || event.ctrlKey || event.altKey) return;
@@ -329,8 +341,8 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
                       ) : null}
                     </div>
                     {index < 9 ? (
-                      <span className="flex h-5 w-7 shrink-0 items-center justify-center sm:w-6">
-                        <Kbd>{index + 1}</Kbd>
+                      <span className="flex h-5 min-w-7 shrink-0 items-center justify-end sm:min-w-6">
+                        <Kbd>{`${shortcutBadgePrefix}${index + 1}`}</Kbd>
                       </span>
                     ) : null}
                   </>
@@ -384,6 +396,73 @@ function OptionRadio({ checked }: { checked: boolean }) {
         <span className="-inset-px absolute flex items-center justify-center rounded-full bg-primary before:size-2 before:rounded-full before:bg-primary-foreground sm:before:size-1.5" />
       ) : null}
     </span>
+  );
+}
+
+function isComposerEditorElement(target: EventTarget | null): boolean {
+  return (
+    target instanceof Element &&
+    !isInSideChatPane(target) &&
+    target.closest('[data-testid="composer-editor"]') !== null
+  );
+}
+
+let composerEditorFocusedSnapshot = false;
+const composerEditorFocusListeners = new Set<() => void>();
+
+function notifyComposerEditorFocus(next: boolean) {
+  if (composerEditorFocusedSnapshot === next) return;
+  composerEditorFocusedSnapshot = next;
+  for (const listener of composerEditorFocusListeners) {
+    listener();
+  }
+}
+
+function handleDocumentFocusIn(event: FocusEvent) {
+  notifyComposerEditorFocus(isComposerEditorElement(event.target));
+}
+
+function handleDocumentFocusOut(event: FocusEvent) {
+  notifyComposerEditorFocus(isComposerEditorElement(event.relatedTarget));
+}
+
+function subscribeComposerEditorFocus(listener: () => void): () => void {
+  if (composerEditorFocusListeners.size === 0 && typeof document !== "undefined") {
+    composerEditorFocusedSnapshot = isComposerEditorElement(document.activeElement);
+    document.addEventListener("focusin", handleDocumentFocusIn);
+    document.addEventListener("focusout", handleDocumentFocusOut);
+  }
+  composerEditorFocusListeners.add(listener);
+  return () => {
+    composerEditorFocusListeners.delete(listener);
+    if (composerEditorFocusListeners.size === 0 && typeof document !== "undefined") {
+      document.removeEventListener("focusin", handleDocumentFocusIn);
+      document.removeEventListener("focusout", handleDocumentFocusOut);
+      composerEditorFocusedSnapshot = false;
+    }
+  };
+}
+
+function subscribeNoop(): () => void {
+  return () => {};
+}
+
+function getComposerEditorFocusedSnapshot(): boolean {
+  if (composerEditorFocusListeners.size === 0) {
+    return typeof document !== "undefined" && isComposerEditorElement(document.activeElement);
+  }
+  return composerEditorFocusedSnapshot;
+}
+
+function getFalseSnapshot(): boolean {
+  return false;
+}
+
+function useComposerEditorFocused(enabled: boolean): boolean {
+  return useSyncExternalStore(
+    enabled ? subscribeComposerEditorFocus : subscribeNoop,
+    enabled ? getComposerEditorFocusedSnapshot : getFalseSnapshot,
+    getFalseSnapshot,
   );
 }
 
