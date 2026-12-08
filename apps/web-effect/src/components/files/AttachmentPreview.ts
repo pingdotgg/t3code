@@ -29,7 +29,9 @@ import {
 import { I18n } from "../../i18n/I18n.ts";
 import { localeOf, messagesFor } from "../../i18n/messages.ts";
 import { RenderPierreFile } from "../../lib/pierreDiff.ts";
+import { keybindingsOf, resolveShortcutCommand } from "../../lib/keybindings.ts";
 import { MountWordsMarkdown } from "../../lib/wordsMarkdown.ts";
+import { LiveServerConfig } from "../../queries/LiveServerConfig.ts";
 import * as SettingsCoreApi from "../../services/SettingsCoreApi.ts";
 import * as ThreadApi from "../../services/ThreadApi.ts";
 import { LucideIcon, type LucideIconNode, Toast } from "../../ui/index.ts";
@@ -47,6 +49,7 @@ import { PreviewComposerInbox } from "../preview/PreviewComposerInbox.ts";
 import { SurfaceFailure, SurfaceLoading, SurfaceNotice } from "./previewShared.ts";
 import { PreviewText, readPreviewText } from "./previewText.ts";
 import { NotebookPreview } from "./NotebookPreview.ts";
+import { RenderedMarkdownFind } from "./RenderedMarkdownFind.ts";
 import { FontPreview } from "./richPreview.ts";
 import { LiveClientHostEnvironment } from "./remoteOpen.ts";
 
@@ -103,6 +106,8 @@ export const AttachmentPreviewModel = Schema.Struct({
   attachable: Schema.Boolean,
   attaching: Schema.Boolean,
   tooltip: OpenTooltip,
+  /** Bumped by each Cmd/Ctrl+F the rendered Markdown takes, which opens its find. */
+  findRequest: Schema.Number,
 });
 export type AttachmentPreviewModel = typeof AttachmentPreviewModel.Type;
 
@@ -126,6 +131,7 @@ export const AttachmentPreviewMessage = UiSchema.TaggedEnum({
   ChangedAttachable: { attachable: Schema.Boolean },
   PressedAddToChat: {},
   FinishedAddToChat: {},
+  PressedFindShortcut: {},
 });
 export type AttachmentPreviewMessage = typeof AttachmentPreviewMessage.Type;
 
@@ -356,6 +362,11 @@ export const AttachmentPreviewNoDeps = Html.component({
       args: ({ props }) =>
         props.environmentId === undefined ? undefined : { environmentId: props.environmentId },
     },
+    config: {
+      query: LiveServerConfig,
+      args: ({ props }) =>
+        props.environmentId === undefined ? undefined : { environmentId: props.environmentId },
+    },
   },
   restore: false,
 }).make({
@@ -372,6 +383,7 @@ export const AttachmentPreviewNoDeps = Html.component({
       attachable: false,
       attaching: false,
       tooltip: null,
+      findRequest: 0,
     }).run(...loadCommands($.props, true)),
   update: {
     MintedUrl: ($, { url }) => {
@@ -443,6 +455,7 @@ export const AttachmentPreviewNoDeps = Html.component({
           );
     },
     FinishedAddToChat: ($) => $.evolve({ attaching: false }),
+    PressedFindShortcut: ($) => $.evolve({ findRequest: (request) => request + 1 }),
     PressedRemove: ($) => $.emit(AttachmentPreviewEvents.RequestedRemove()),
     PressedClose: ($) => $.emit(AttachmentPreviewEvents.RequestedClose()),
     RequestedOpenTooltip: ($, { id }) => $.evolve({ tooltip: id }),
@@ -544,7 +557,13 @@ export const AttachmentPreviewNoDeps = Html.component({
           },
         });
       }
-      if (rendered && mode === "markdown") return markdown(text);
+      if (rendered && mode === "markdown") {
+        return RenderedMarkdownFind(h, {
+          key: `find:${attachment.attachmentId}`,
+          props: { request: model.findRequest },
+          slots: { content: markdown(text) },
+        });
+      }
       // The chat's mermaid fence draws the diagram, as apps/web's MermaidFilePreview.
       if (rendered && mode === "mermaid") return markdown(`\`\`\`mermaid\n${text}\n\`\`\``);
       if (rendered && mode === "notebook") {
@@ -779,27 +798,45 @@ export const AttachmentPreviewNoDeps = Html.component({
           : null,
       );
 
-    return h.div
-      .class("flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background")
-      .children(
-        header,
-        content?.truncated === true && !largeText
-          ? SurfaceNotice(
-              h,
-              attachment.sizeBytes > 0
-                ? m(
-                    msg`Preview limited to the first 1 MB of a ${{ size: new Intl.NumberFormat(h.reads.i18n.locale).format(attachment.sizeBytes) }} byte file. Save the file to read it in full.`,
-                  )
-                : m(msg("Preview limited to the first 1 MB. Save the file to read it in full.")),
-            )
-          : null,
-        body,
-      );
+    const findable =
+      rendered && mode === "markdown" && model.error === null && content !== null && !largeText;
+    const keybindings = keybindingsOf(h.queries.config);
+    return (
+      h.div
+        .class("flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background")
+        // apps/web: the find shortcut works from anywhere in the preview, such as its header.
+        .on(
+          "keydown",
+          (press) =>
+            findable &&
+            !press.composing &&
+            resolveShortcutCommand(press, { keybindings, context: { previewFocus: true } }) ===
+              "preview.find"
+              ? AttachmentPreviewMessage.PressedFindShortcut()
+              : undefined,
+          { preventDefault: true },
+        )
+        .children(
+          header,
+          content?.truncated === true && !largeText
+            ? SurfaceNotice(
+                h,
+                attachment.sizeBytes > 0
+                  ? m(
+                      msg`Preview limited to the first 1 MB of a ${{ size: new Intl.NumberFormat(h.reads.i18n.locale).format(attachment.sizeBytes) }} byte file. Save the file to read it in full.`,
+                    )
+                  : m(msg("Preview limited to the first 1 MB. Save the file to read it in full.")),
+              )
+            : null,
+          body,
+        )
+    );
   },
 });
 
 export const AttachmentPreview = AttachmentPreviewNoDeps.pipe(
   Component.provide(MintAttachmentUrl.layer),
+  Component.provide(LiveServerConfig.layer),
   Component.provide(LiveClientHostEnvironment.layer),
   Component.provide(ReadAttachmentText.layer),
   Component.provide(SaveAttachment.layer),

@@ -1436,9 +1436,12 @@ code {
    such as a reply under the pointer during a scroll. Each rule here sits under a marker that its
    feature sets only while it paints (apps/web). */
 
-/* Paint find results without changing rendered markdown or copied text. */
+/* Paint find results without changing rendered markdown or copied text. File find has its own
+   names and marker, so it and thread find can be open at the same time. */
 [data-thread-find-highlights]::highlight(t3-thread-find),
-[data-thread-find-highlights] ::highlight(t3-thread-find) {
+[data-thread-find-highlights] ::highlight(t3-thread-find),
+[data-file-find-highlights]::highlight(t3-file-find),
+[data-file-find-highlights] ::highlight(t3-file-find) {
   color: var(--app-theme-search-match-foreground, oklch(0.216164 0.028283 77.423));
   background-color: var(--app-theme-search-match-background, oklch(0.915 0.11 85));
 
@@ -1449,7 +1452,9 @@ code {
 }
 
 [data-thread-find-highlights]::highlight(t3-thread-find-active),
-[data-thread-find-highlights] ::highlight(t3-thread-find-active) {
+[data-thread-find-highlights] ::highlight(t3-thread-find-active),
+[data-file-find-highlights]::highlight(t3-file-find-active),
+[data-file-find-highlights] ::highlight(t3-file-find-active) {
   color: var(--app-theme-search-match-active-foreground, oklch(0.216164 0.028283 77.423));
   background-color: var(
     --app-theme-search-match-active-background,

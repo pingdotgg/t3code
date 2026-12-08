@@ -1,4 +1,4 @@
-import { Command, Component, Mount, Subscription, UiSchema } from "effect/ui";
+import { Command, Component, Mount, Subscription, UiSchema, type View } from "effect/ui";
 import { Html, HtmlSubscription } from "effect/ui/html";
 import {
   buildRemoteOpenUrl,
@@ -87,6 +87,7 @@ import { CopyText } from "../panel/clipboard.ts";
 import { FileBreadcrumbs } from "./FileBreadcrumbs.ts";
 import { FileBrowser } from "./FileBrowser.ts";
 import { FileSaveActions } from "./FileSaveActions.ts";
+import { RenderedMarkdownFind } from "./RenderedMarkdownFind.ts";
 import { isMarkdownPath, OpenFileInEditor, workspaceHostPath } from "./fileActions.ts";
 import {
   GetRemoteCapableEditors,
@@ -193,6 +194,8 @@ export const FilePreviewModel = Schema.Struct({
   explorerWidth: Schema.Number,
   /** The workspace revision this tab last read the file at. */
   readRevision: Schema.NullOr(Schema.String),
+  /** Bumped by each Cmd/Ctrl+F the rendered Markdown takes, which opens its find. */
+  findRequest: Schema.Number,
 });
 export type FilePreviewModel = typeof FilePreviewModel.Type;
 
@@ -236,6 +239,7 @@ export const FilePreviewMessage = UiSchema.TaggedEnum({
   ToggledMarkdownTask: { markerOffset: Schema.Number, checked: Schema.Boolean },
   ChangedSaveStatus: { status: FileSaveStatus },
   ChangedWriteAccess: { writable: Schema.Boolean },
+  PressedFindShortcut: {},
 });
 export type FilePreviewMessage = typeof FilePreviewMessage.Type;
 
@@ -811,6 +815,7 @@ export const FilePreviewNoDeps = Html.component({
       tooltip: null,
       explorerWidth: storedExplorerWidth.readOr(EXPLORER_DEFAULT_WIDTH),
       readRevision: $.props.workspaceRevision ?? null,
+      findRequest: 0,
     });
     return previewKindOf($.props.relativePath) !== "text" ||
       showsPage($.props.relativePath, sourceShown)
@@ -1021,6 +1026,7 @@ export const FilePreviewNoDeps = Html.component({
       ),
     ChangedWriteAccess: ($, { writable }) =>
       writable && $.model.save.pending ? $.run(ResumeFileSave.make(fileArgs($.props))) : $,
+    PressedFindShortcut: ($) => $.evolve({ findRequest: (request) => request + 1 }),
   },
   subscriptions: ({ props, model, queries }) => [
     previewKindOf(props.relativePath) === "text" &&
@@ -1238,10 +1244,38 @@ export const FilePreviewNoDeps = Html.component({
 
     const renderedToggleLabel =
       rendered === null ? "" : renderedToggleLabelOf(m, rendered, !sourceShown);
+    const largeMarkdown =
+      rendered === "markdown" &&
+      !sourceShown &&
+      file !== null &&
+      file.byteLength <= MARKDOWN_RENDER_MAX_BYTES;
+    // apps/web's RenderedMarkdownFind: Cmd/Ctrl+F searches rendered Markdown, from the file or its
+    // header; the explorer beside it keeps its own search.
+    const findable =
+      rendered === "markdown" &&
+      !sourceShown &&
+      model.urlError === null &&
+      readError === null &&
+      (!largeText || largeMarkdown);
+    const keybindings = keybindingsOf(h.queries.config);
+    const findKey = (press: Html.KeyPayload) =>
+      findable &&
+      !press.composing &&
+      resolveShortcutCommand(press, { keybindings, context: { previewFocus: true } }) ===
+        "preview.find"
+        ? FilePreviewMessage.PressedFindShortcut()
+        : undefined;
+    const withFind = <R>(content: View.Content<FilePreviewMessage, R>) =>
+      RenderedMarkdownFind(h, {
+        key: `find:${props.relativePath}`,
+        props: { request: model.findRequest },
+        slots: { content },
+      });
     // apps/web's file subheader, inline in the right panel: path, then the file's actions.
     const header = h.div
       .attr("data-surface-subheader", "")
       .class(SUBHEADER_CLASS)
+      .on("keydown", findKey, { preventDefault: true })
       .children(
         h.div
           .attr("data-file-breadcrumbs", "")
@@ -1411,35 +1445,34 @@ export const FilePreviewNoDeps = Html.component({
           return PdfPage(h, props.relativePath, url);
       }
     };
-    const largeMarkdown =
-      rendered === "markdown" &&
-      !sourceShown &&
-      file !== null &&
-      file.byteLength <= MARKDOWN_RENDER_MAX_BYTES;
+    const largeTextView = (url: string, preview: FilesApi.WorkspaceFileContents) =>
+      LargeTextPreview(h, {
+        fallback: () => SurfaceLoading(h, m),
+        key: `large:${url}:${rendered === "table" && !sourceShown}:${largeMarkdown}`,
+        props: {
+          url,
+          name: props.relativePath,
+          preview: preview.contents,
+          sizeBytes: preview.byteLength,
+          isLocalFile,
+          theme: props.theme,
+          wrap,
+          delimiter:
+            rendered === "table" && !sourceShown
+              ? filePreviewDelimiter({ name: props.relativePath })
+              : null,
+          markdownCwd: largeMarkdown ? props.cwd : null,
+          ...(props.threadId ? { threadId: props.threadId } : {}),
+        },
+      });
     // A truncated text file is never editable, so its full view replaces the source view.
     const media =
       model.mediaUrl === null
         ? null
         : largeText && file !== null
-          ? LargeTextPreview(h, {
-              fallback: () => SurfaceLoading(h, m),
-              key: `large:${model.mediaUrl}:${rendered === "table" && !sourceShown}:${largeMarkdown}`,
-              props: {
-                url: model.mediaUrl,
-                name: props.relativePath,
-                preview: file.contents,
-                sizeBytes: file.byteLength,
-                isLocalFile,
-                theme: props.theme,
-                wrap,
-                delimiter:
-                  rendered === "table" && !sourceShown
-                    ? filePreviewDelimiter({ name: props.relativePath })
-                    : null,
-                markdownCwd: largeMarkdown ? props.cwd : null,
-                ...(props.threadId ? { threadId: props.threadId } : {}),
-              },
-            })
+          ? largeMarkdown
+            ? withFind(largeTextView(model.mediaUrl, file))
+            : largeTextView(model.mediaUrl, file)
           : mediaOf(model.mediaUrl);
 
     // Rendered views that replace a large file's text view: the page loads from its URL, and a
@@ -1518,18 +1551,20 @@ export const FilePreviewNoDeps = Html.component({
         });
       }
       if (rendered === "markdown" && !sourceShown) {
-        return h.div.class("min-h-0 flex-1 overflow-y-auto").children(
-          ChatMarkdown(h, {
-            key: "undecoded-markdown",
-            props: {
-              markdown: undecoded.text,
-              theme: props.theme,
-              className: "t3-words-markdown t3-chat-markdown mx-auto max-w-4xl px-6 py-5",
-              findText: false,
-              ...(props.cwd ? { cwd: props.cwd } : {}),
-              ...(props.threadId ? { threadId: props.threadId } : {}),
-            },
-          }),
+        return withFind(
+          h.div.class("min-h-0 flex-1 overflow-y-auto").children(
+            ChatMarkdown(h, {
+              key: "undecoded-markdown",
+              props: {
+                markdown: undecoded.text,
+                theme: props.theme,
+                className: "t3-words-markdown t3-chat-markdown mx-auto max-w-4xl px-6 py-5",
+                findText: false,
+                ...(props.cwd ? { cwd: props.cwd } : {}),
+                ...(props.threadId ? { threadId: props.threadId } : {}),
+              },
+            }),
+          ),
         );
       }
       return h.div
@@ -1600,29 +1635,31 @@ export const FilePreviewNoDeps = Html.component({
                               },
                             })
                           : markdown && !sourceShown
-                            ? h.div.class("min-h-0 flex-1 overflow-y-auto").children(
-                                // Workspace-relative links and images resolve against the checkout.
-                                ChatMarkdown(h, {
-                                  key: "markdown",
-                                  props: {
-                                    markdown: file.contents,
-                                    theme: props.theme,
-                                    className:
-                                      "t3-words-markdown t3-chat-markdown mx-auto max-w-4xl px-6 py-5",
-                                    findText: false,
-                                    // apps/web: a writable file's task checkboxes toggle and save.
-                                    editableTasks: writable && !readOnly,
-                                    ...(props.cwd ? { cwd: props.cwd } : {}),
-                                    ...(props.threadId ? { threadId: props.threadId } : {}),
-                                  },
-                                  onEmit: (event) =>
-                                    event._tag === "ToggledTask"
-                                      ? FilePreviewMessage.ToggledMarkdownTask({
-                                          markerOffset: event.markerOffset,
-                                          checked: event.checked,
-                                        })
-                                      : undefined,
-                                }),
+                            ? withFind(
+                                h.div.class("min-h-0 flex-1 overflow-y-auto").children(
+                                  // Workspace-relative links and images resolve against the checkout.
+                                  ChatMarkdown(h, {
+                                    key: "markdown",
+                                    props: {
+                                      markdown: file.contents,
+                                      theme: props.theme,
+                                      className:
+                                        "t3-words-markdown t3-chat-markdown mx-auto max-w-4xl px-6 py-5",
+                                      findText: false,
+                                      // apps/web: a writable file's task checkboxes toggle and save.
+                                      editableTasks: writable && !readOnly,
+                                      ...(props.cwd ? { cwd: props.cwd } : {}),
+                                      ...(props.threadId ? { threadId: props.threadId } : {}),
+                                    },
+                                    onEmit: (event) =>
+                                      event._tag === "ToggledTask"
+                                        ? FilePreviewMessage.ToggledMarkdownTask({
+                                            markerOffset: event.markerOffset,
+                                            checked: event.checked,
+                                          })
+                                        : undefined,
+                                  }),
+                                ),
                               )
                             : h.div
                                 .key(`src:${props.relativePath}`)
@@ -1721,6 +1758,7 @@ export const FilePreviewNoDeps = Html.component({
           h.div
             .attr(FILE_CONTENT_ATTRIBUTE, "")
             .class("flex min-w-0 flex-1 flex-col overflow-hidden")
+            .on("keydown", findKey, { preventDefault: true })
             .children(
               // apps/web's panel focus target: opening the file focuses it, and it hands focus to
               // the editor once that attaches, so typing lands in the file, not the tree search.

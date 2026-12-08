@@ -14,7 +14,6 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import { parseAssistantCitationHref } from "@t3tools/shared/assistantCitations";
-import { THREAD_FIND_BLOCK_TAGS } from "@t3tools/shared/threadFindBlockTags";
 import {
   INITIAL_THREAD_HISTORY_AUTO_LOAD_STATE,
   transitionThreadHistoryAutoLoad,
@@ -22,6 +21,7 @@ import {
 import { MessagesSquare, Quote, Volume2 } from "lucide";
 import { findThreadSearchOccurrences } from "@t3tools/shared/threadSearch";
 
+import { collectFindRuns, findRunRange, revealFolded } from "../../lib/findRuns.ts";
 import {
   captureAssistantTextSelection,
   resolveAssistantCitationRange,
@@ -63,19 +63,6 @@ function highlightApi(): {
 }
 
 /**
- * A text node's offset for `offset` characters into its searchable text: each CRLF outside `pre`
- * is one space there but two code units in the node, as apps/web's threadFindHighlights.
- */
-export function findTextNodeOffset(value: string, offset: number): number {
-  let raw = offset;
-  for (let index = value.indexOf("\r\n"); index !== -1 && index < raw;) {
-    raw++;
-    index = value.indexOf("\r\n", index + 2);
-  }
-  return raw;
-}
-
-/**
  * The query's ranges in one row's searchable text, as apps/web collectThreadFindRanges: text
  * runs join across inline elements and break at blocks, so a match may span formatting.
  */
@@ -83,72 +70,14 @@ function rowRanges(row: Element, query: string): Array<Range> {
   const ranges: Array<Range> = [];
   for (const scope of row.querySelectorAll("[data-thread-find-text]")) {
     if (scope.parentElement?.closest("[data-thread-find-text]")) continue;
-    let text = "";
-    let nodes: Array<{ node: Node; start: number; end: number; crlf: boolean }> = [];
-    const domOffset = (entry: (typeof nodes)[number], offset: number) =>
-      entry.crlf
-        ? findTextNodeOffset(entry.node.nodeValue ?? "", offset - entry.start)
-        : offset - entry.start;
-    const flush = () => {
-      let first = 0;
-      let last = 0;
-      for (const offset of findThreadSearchOccurrences(text, query)) {
-        while (first < nodes.length && nodes[first]!.end <= offset) first++;
-        if (last < first) last = first;
-        while (last < nodes.length && nodes[last]!.end < offset + query.length) last++;
-        const start = nodes[first];
-        const end = nodes[last];
-        if (!start || !end) continue;
-        const range = document.createRange();
-        range.setStart(start.node, domOffset(start, offset));
-        range.setEnd(end.node, domOffset(end, offset + query.length));
-        ranges.push(range);
+    for (const run of collectFindRuns(scope)) {
+      for (const offset of findThreadSearchOccurrences(run.text, query)) {
+        const range = findRunRange(run, offset, query.length);
+        if (range) ranges.push(range);
       }
-      text = "";
-      nodes = [];
-    };
-    const visit = (node: Node, inPre: boolean) => {
-      const element = node.nodeType === 1 ? (node as Element) : null;
-      if (element?.matches("svg")) return;
-      if (element?.matches('[data-thread-find-ignore], [role="toolbar"]')) {
-        flush();
-        return;
-      }
-      const tag = element?.tagName.toLowerCase() ?? "";
-      const block = THREAD_FIND_BLOCK_TAGS.has(tag);
-      if (block) flush();
-      if (node.nodeType === 3) {
-        const value = node.nodeValue ?? "";
-        const start = text.length;
-        text += inPre ? value : value.replace(/\r?\n/g, " ");
-        nodes.push({ node, start, end: text.length, crlf: !inPre && value.includes("\r\n") });
-      }
-      for (const child of node.childNodes) visit(child, inPre || tag === "pre");
-      if (block) flush();
-    };
-    visit(scope, false);
-    flush();
-  }
-  return ranges;
-}
-
-// apps/web threadFindHighlights: what hides a match is a `hidden` element or a collapsed fold
-// that clips it. `beforematch` does not bubble, so each fold gets its own.
-const FOLD_SELECTOR = "[hidden], [data-thread-find-fold]";
-
-function revealFolded(range: Range, container: HTMLElement): void {
-  for (
-    let fold = range.startContainer.parentElement?.closest(FOLD_SELECTOR);
-    fold && container.contains(fold);
-    fold = fold.parentElement?.closest(FOLD_SELECTOR)
-  ) {
-    if (
-      fold.hasAttribute("hidden") ||
-      range.getBoundingClientRect().bottom > fold.getBoundingClientRect().bottom
-    ) {
-      fold.dispatchEvent(new Event("beforematch"));
     }
   }
+  return ranges;
 }
 
 /**

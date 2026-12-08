@@ -1,6 +1,7 @@
 import { assert, it } from "@effect/vitest";
 
-import { findTextNodeOffset, scrollsUp } from "./mounts.ts";
+import { findTextNodeOffset } from "../../lib/findRuns.ts";
+import { scrollsUp } from "./mounts.ts";
 
 it("maps find offsets past a CRLF onto the text node's two code units (#49190)", () => {
   // "first\r\nneedle" reads "first needle" to find; "needle" starts at 6 there and 7 in the node.
