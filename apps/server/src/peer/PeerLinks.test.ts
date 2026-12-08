@@ -345,29 +345,42 @@ it.effect("lists a peer asleep at every address as unreachable within one probe 
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
-const notFound = (host: string) =>
-  Object.assign(new Error(`getaddrinfo ENOTFOUND ${host}`), { code: "ENOTFOUND" });
-
 /** The served peer's address under a host name that is not this machine's own `localhost`. */
 const byHostName = (peer: ServedPeer) => peer.url.replace("127.0.0.1", "localhost.");
+
+const LOOPBACK = [{ address: "127.0.0.1", family: 4 }];
+
+/** The served peer's address under another host name, which the test's resolver decides. */
+const underName = (peer: ServedPeer, host: string) => peer.url.replace("127.0.0.1", host);
+
+/** One more link, listed under `label`, to an environment whose only address is `url`. */
+const linkAlso = (a: Effect.Success<ReturnType<typeof makeA>>, url: string, label: string) => a.sql`
+  INSERT INTO peer_environment_links (
+    environment_id, secret_name, label, urls_json, access, linked_at, expires_at,
+    last_reached_at, last_error, fenced
+  )
+  SELECT ${`environment-${label}`}, secret_name, ${label}, ${JSON.stringify([url])}, access,
+    linked_at, expires_at, last_reached_at, last_error, fenced
+  FROM peer_environment_links WHERE environment_id = ${box.environmentId}
+`;
 
 it.effect("reaches a peer saved under a host name while other peers' names do not resolve", () =>
   Effect.scoped(
     Effect.gen(function* () {
       const b = yield* serveB(box);
-      const slow = Array.from({ length: 8 }, (_, index) => `asleep-${index}.example`);
-      const stalled = new Map<string, (error: Error) => void>();
+      const slow = Array.from({ length: 8 }, (_, index) => `asleep-${index}.tailnet.ts.net`);
+      const stalled = new Map<string, (addresses: typeof LOOPBACK) => void>();
       const allStalled = yield* Deferred.make<void>();
       const a = yield* makeA(laptop).pipe(
         Effect.provideService(PeerNameLookup.Resolver, {
           concurrent: 32,
           lookup: (host) =>
             slow.includes(host)
-              ? new Promise<void>((_, reject) => {
-                  stalled.set(host, reject);
+              ? new Promise((resolve) => {
+                  stalled.set(host, resolve);
                   if (stalled.size === slow.length) Deferred.doneUnsafe(allStalled, Effect.void);
                 })
-              : Promise.resolve(),
+              : Promise.resolve(LOOPBACK),
         }),
       );
       const pairing = yield* b.auth.issuePairingCredential();
@@ -375,65 +388,67 @@ it.effect("reaches a peer saved under a host name while other peers' names do no
       yield* a.sql`
         UPDATE peer_environment_links SET urls_json = ${JSON.stringify([byHostName(b)])}
       `;
-      // Eight more links, listed before Box, whose names the resolver never answers.
-      for (const host of slow) {
-        yield* a.sql`
-          INSERT INTO peer_environment_links (
-            environment_id, secret_name, label, urls_json, access, linked_at, expires_at,
-            last_reached_at, last_error, fenced
-          )
-          SELECT ${`environment-${host}`}, secret_name, ${`A ${host}`},
-            ${JSON.stringify([`https://${host}`])}, access, linked_at, expires_at,
-            last_reached_at, last_error, fenced
-          FROM peer_environment_links WHERE environment_id = ${box.environmentId}
-        `;
+      // Eight more links, listed before Box, whose names the resolver does not answer.
+      for (const [index, host] of slow.entries()) {
+        yield* linkAlso(a, underName(b, host), `A sleeper ${index}`);
       }
 
       const listing = yield* a.links.list.pipe(Effect.forkScoped);
       yield* Deferred.await(allStalled);
       // A call goes through while all eight lookups are still held.
       expect((yield* probe(a)).caller).toContain("Laptop");
-      for (const [host, reject] of stalled) reject(notFound(host));
+      // The resolver answers at last, with an address where another environment lives.
+      for (const resolve of stalled.values()) resolve(LOOPBACK);
       const listed = yield* Fiber.join(listing);
       expect(listed.map((link) => link.status)).toEqual([
         ...slow.map(() => "unreachable"),
         "reachable",
       ]);
-      // Each slow name was looked up once, by the listing; nothing reached the HTTP client.
-      expect(stalled.size).toBe(slow.length);
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
-it.effect(
-  "lists a peer as reachable when more names are probed at once than may be looked up",
-  () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const b = yield* serveB(box);
-        const gone = Array.from({ length: 8 }, (_, index) => `gone-${index}.example`);
-        const lookedUp: Array<string> = [];
-        const a = yield* makeA(laptop).pipe(
-          Effect.provideService(PeerNameLookup.Resolver, {
-            // Node's default pool: one peer name at a time.
-            concurrent: 2,
-            lookup: (host) => {
-              lookedUp.push(host);
-              return gone.includes(host) ? Promise.reject(notFound(host)) : Promise.resolve();
-            },
-          }),
-        );
-        const pairing = yield* b.auth.issuePairingCredential();
-        yield* a.links.link({ url: b.url, pairingCode: pairing.credential, access: "auto" });
-        yield* a.sql`
+it.effect("reaches a peer by host name on Node's default pool while a slow name is held", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const b = yield* serveB(box);
+      const aliases = Array.from({ length: 8 }, (_, index) => `box-${index}.tailnet.ts.net`);
+      const lookedUp: Array<string> = [];
+      let release = (_: typeof LOOPBACK) => {};
+      const stalled = yield* Deferred.make<void>();
+      const a = yield* makeA(laptop).pipe(
+        Effect.provideService(PeerNameLookup.Resolver, {
+          // Node's default pool runs two lookups at once.
+          concurrent: 2,
+          lookup: (host) => {
+            lookedUp.push(host);
+            if (host !== "asleep.tailnet.ts.net") return Promise.resolve(LOOPBACK);
+            return new Promise((resolve) => {
+              release = resolve;
+              Deferred.doneUnsafe(stalled, Effect.void);
+            });
+          },
+        }),
+      );
+      const pairing = yield* b.auth.issuePairingCredential();
+      yield* a.links.link({ url: b.url, pairingCode: pairing.credential, access: "auto" });
+      // More names than may be looked up at once, all of them Box's. Its session uses the first.
+      yield* a.sql`
         UPDATE peer_environment_links
-        SET urls_json = ${JSON.stringify([...gone.map((host) => `https://${host}`), byHostName(b)])}
+        SET urls_json = ${JSON.stringify([byHostName(b), ...aliases.map((host) => underName(b, host))])}
       `;
+      yield* linkAlso(a, underName(b, "asleep.tailnet.ts.net"), "A sleeper");
 
-        expect((yield* a.links.list).map((link) => link.status)).toEqual(["reachable"]);
-        expect(lookedUp).toEqual([...gone, "localhost."]);
-      }),
-    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+      const listing = yield* a.links.list.pipe(Effect.forkScoped);
+      yield* Deferred.await(stalled);
+      // The sleeper's lookup holds one of the two slots; the calls to Box queue for the other.
+      expect((yield* probe(a)).caller).toContain("Laptop");
+      expect(lookedUp).toEqual(expect.arrayContaining([...aliases, "localhost."]));
+      release(LOOPBACK);
+      const listed = yield* Fiber.join(listing);
+      expect(listed.map((link) => link.status)).toEqual(["unreachable", "reachable"]);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
 it.effect("lists a peer as reachable at another address while its first one sleeps", () =>

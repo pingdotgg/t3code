@@ -1,117 +1,173 @@
+// @effect-diagnostics nodeBuiltinImport:off -- The test serves a plain HTTP proxy.
+import * as NodeHttp from "node:http";
+import type * as NodeNet from "node:net";
+
 import { expect, it } from "@effect/vitest";
-import * as Effect from "effect/Effect";
-import * as Fiber from "effect/Fiber";
 
 import * as PeerNameLookup from "./PeerNameLookup.ts";
 
+const LOOPBACK = [{ address: "127.0.0.1", family: 4 }];
+
 /** A resolver whose lookups stay pending until the test settles them, with a clock it moves. */
 const heldResolver = (concurrent: number) => {
-  const held = new Map<string, { resolve: () => void; reject: (error: Error) => void }>();
+  const held = new Map<
+    string,
+    {
+      readonly lookup: Promise<unknown>;
+      readonly resolve: (addresses: typeof LOOPBACK) => void;
+      readonly reject: (error: Error) => void;
+    }
+  >();
   const started: Array<string> = [];
   let time = 0;
+  /** Settles `host`'s lookup; done once the gate has passed the result on and admitted the next. */
+  const settle = (
+    host: string,
+    how: (lookup: NonNullable<ReturnType<typeof held.get>>) => void,
+  ) => {
+    const lookup = held.get(host)!;
+    held.delete(host);
+    how(lookup);
+    // Registered after the gate's own handlers, so it runs after them.
+    return lookup.lookup.then(
+      () => {},
+      () => {},
+    );
+  };
   const names = PeerNameLookup.make(
     {
       concurrent,
-      lookup: (host) =>
-        new Promise<void>((resolve, reject) => {
-          started.push(host);
-          held.set(host, { resolve, reject });
-        }),
+      lookup: (host) => {
+        started.push(host);
+        const { promise, resolve, reject } = Promise.withResolvers<typeof LOOPBACK>();
+        held.set(host, { lookup: promise, resolve, reject });
+        return promise;
+      },
     },
     () => time,
   );
   return {
-    names,
     started,
     inFlight: () => held.size,
+    /** Asks as a connecting socket does: the address, or the lookup's error. */
+    ask: (host: string) =>
+      new Promise<string | NodeJS.ErrnoException>((resolve) => {
+        names.lookup(host, {}, (error, address) =>
+          resolve(error ?? (typeof address === "string" ? address : "")),
+        );
+      }),
     advance: (ms: number) => {
       time += ms;
     },
-    answer: (host: string) => {
-      held.get(host)!.resolve();
-      held.delete(host);
-    },
-    fail: (host: string) => {
-      held.get(host)!.reject(Object.assign(new Error("not found"), { code: "ENOTFOUND" }));
-      held.delete(host);
-    },
+    answer: (host: string) => settle(host, (lookup) => lookup.resolve(LOOPBACK)),
+    fail: (host: string, error: Error = notFound()) =>
+      settle(host, (lookup) => lookup.reject(error)),
   };
 };
 
 const slowNames = (count: number) => Array.from({ length: count }, (_, i) => `slow-${i}.example`);
+const notFound = () => Object.assign(new Error("not found"), { code: "ENOTFOUND" });
 
-it.effect("queues names past the limit instead of refusing them", () =>
-  Effect.gen(function* () {
-    // Four lookups at once leave three for peer names.
-    const resolver = heldResolver(4);
-    const hosts = Array.from({ length: 9 }, (_, i) => `peer-${i}.example`);
-    const waiting = yield* Effect.forEach(hosts, (host) =>
-      resolver.names.resolved(host).pipe(Effect.forkChild({ startImmediately: true })),
+it("queues names past the limit instead of refusing them", async () => {
+  // Four lookups at once leave three for peer names.
+  const resolver = heldResolver(4);
+  const hosts = Array.from({ length: 9 }, (_, i) => `peer-${i}.example`);
+  const asked = hosts.map(resolver.ask);
+  expect(resolver.started).toEqual(hosts.slice(0, 3));
+  for (const host of hosts) {
+    await resolver.answer(host);
+  }
+  expect(await Promise.all(asked)).toEqual(hosts.map(() => "127.0.0.1"));
+  expect(resolver.started).toEqual(hosts);
+});
+
+it("looks a name up once however many connections wait on it, and passes its error on", async () => {
+  const resolver = heldResolver(32);
+  const asked = [1, 2, 3].map(() => resolver.ask("gone.example"));
+  expect(resolver.started).toEqual(["gone.example"]);
+  const error = notFound();
+  await resolver.fail("gone.example", error);
+  expect(await Promise.all(asked)).toEqual([error, error, error]);
+});
+
+it("keeps lookups of names that never answer within the limit, and known slow names in few slots", async () => {
+  // 32 lookups at once: 28 for peer names, 7 of them for names known to be slow.
+  const resolver = heldResolver(32);
+  const slow = slowNames(90);
+  // Three listings ask for every name; their requests give up, the lookups cannot.
+  for (let round = 0; round < 3; round += 1) {
+    for (const host of [...slow, "healthy.example"]) void resolver.ask(host);
+  }
+  expect(resolver.inFlight()).toBe(28);
+  expect(resolver.started).toEqual(slow.slice(0, 28));
+
+  // The resolver gives up on them: they are now known to be slow, and what queued behind
+  // them has had nobody waiting for longer than a request lasts, so it is not looked up.
+  resolver.advance(10_001);
+  await Promise.all(slow.slice(0, 28).map((host) => resolver.fail(host)));
+  expect(resolver.inFlight()).toBe(0);
+
+  for (const host of slow.slice(0, 28)) void resolver.ask(host);
+  const healthy = resolver.ask("healthy.example");
+  expect(resolver.started.slice(28)).toEqual([...slow.slice(0, 7), "healthy.example"]);
+  await resolver.answer("healthy.example");
+  expect(await healthy).toBe("127.0.0.1");
+});
+
+it("leaves a slot for a name that answers on Node's default pool, where two lookups run at once", async () => {
+  const resolver = heldResolver(2);
+  void resolver.ask("asleep.example");
+  // The first lookup of the slow name is still held when a healthy peer is called.
+  const first = resolver.ask("healthy.example");
+  expect(resolver.started).toEqual(["asleep.example", "healthy.example"]);
+  await resolver.answer("healthy.example");
+  expect(await first).toBe("127.0.0.1");
+
+  resolver.advance(10_000);
+  await resolver.fail("asleep.example");
+  // Known to be slow now, its retry is held too and still leaves the other slot.
+  void resolver.ask("asleep.example");
+  resolver.advance(2_000);
+  const second = resolver.ask("healthy.example");
+  expect(resolver.started.slice(2)).toEqual(["asleep.example", "healthy.example"]);
+  await resolver.answer("healthy.example");
+  expect(await second).toBe("127.0.0.1");
+});
+
+it("leaves a name to the proxy when the request goes through one", async () => {
+  const proxy = NodeHttp.createServer((request, response) => {
+    response.end(`proxied ${request.url}`);
+  });
+  await new Promise<void>((resolve) => proxy.listen(0, "127.0.0.1", resolve));
+  const lookedUp: Array<string> = [];
+  const names = PeerNameLookup.make(
+    {
+      concurrent: 2,
+      // This machine resolves nothing: only the proxy knows the peer's name.
+      lookup: (host) => {
+        lookedUp.push(host);
+        return Promise.reject(notFound());
+      },
+    },
+    Date.now,
+  );
+  const peers = PeerNameLookup.makeFetch(names.lookup, {
+    httpProxy: `http://127.0.0.1:${(proxy.address() as NodeNet.AddressInfo).port}`,
+    noProxy: "direct.example",
+  });
+  try {
+    const response = await peers.fetch(
+      "http://peer.tailnet.example:3773/.well-known/t3/environment",
     );
-    expect(resolver.started).toEqual(hosts.slice(0, 3));
-    for (const host of hosts) {
-      resolver.answer(host);
-      yield* Effect.yieldNow;
-    }
-    yield* Effect.forEach(waiting, Fiber.join);
-    expect(resolver.started).toEqual(hosts);
-  }),
-);
-
-it.effect("looks a name up once however many probes wait on it, and reports why it failed", () =>
-  Effect.gen(function* () {
-    const resolver = heldResolver(32);
-    const waiting = yield* Effect.forEach([1, 2, 3], () =>
-      resolver.names
-        .resolved("gone.example")
-        .pipe(Effect.flip, Effect.forkChild({ startImmediately: true })),
+    expect(await response.text()).toBe(
+      "proxied http://peer.tailnet.example:3773/.well-known/t3/environment",
     );
-    expect(resolver.started).toEqual(["gone.example"]);
-    resolver.fail("gone.example");
-    const failures = yield* Effect.forEach(waiting, Fiber.join);
-    expect(failures.map((failure) => failure.code)).toEqual([
-      "ENOTFOUND",
-      "ENOTFOUND",
-      "ENOTFOUND",
-    ]);
-    // An address is never looked up.
-    yield* resolver.names.resolved("100.64.0.1");
-    yield* resolver.names.resolved("::1");
-    expect(resolver.started).toEqual(["gone.example"]);
-  }),
-);
-
-it.effect("keeps abandoned lookups of slow names within the limit and off the system queue", () =>
-  Effect.gen(function* () {
-    // 32 lookups at once: 28 for peer names, 7 of them for names known to be slow.
-    const resolver = heldResolver(32);
-    const slow = slowNames(90);
-    const probeAll = Effect.forEach(
-      [...slow, "healthy.example"],
-      (host) => resolver.names.resolved(host).pipe(Effect.timeoutOption("3 seconds")),
-      { concurrency: "unbounded", discard: true },
-    );
-    // Each listing gives up after its timeout; the lookups it started stay with the resolver.
-    for (let round = 0; round < 3; round += 1) {
-      const listing = yield* probeAll.pipe(Effect.forkChild({ startImmediately: true }));
-      yield* Fiber.interrupt(listing);
-    }
-    expect(resolver.inFlight()).toBe(28);
-    expect(resolver.started).toEqual(slow.slice(0, 28));
-
-    // The resolver gives up on them ten seconds later: now they are known to be slow.
-    resolver.advance(10_000);
-    for (const host of slow.slice(0, 28)) resolver.fail(host);
-    yield* Effect.yieldNow;
-    const listing = yield* Effect.forEach(
-      [...slow.slice(0, 28), "healthy.example"],
-      (host) => resolver.names.resolved(host).pipe(Effect.exit),
-      { concurrency: "unbounded" },
-    ).pipe(Effect.forkChild({ startImmediately: true }));
-    // Seven of them are retried; the rest wait, and the healthy name is not behind them.
-    expect(resolver.started.slice(28)).toEqual([...slow.slice(0, 7), "healthy.example"]);
-    resolver.answer("healthy.example");
-    yield* Effect.yieldNow;
-    yield* Fiber.interrupt(listing);
-  }),
-);
+    expect(lookedUp).toEqual([]);
+    // A name the proxy settings exclude is still looked up here, through the gate.
+    await expect(peers.fetch("http://direct.example:3773/")).rejects.toThrow();
+    expect(lookedUp).toEqual(["direct.example"]);
+  } finally {
+    await peers.close();
+    await new Promise((resolve) => proxy.close(resolve));
+  }
+});
