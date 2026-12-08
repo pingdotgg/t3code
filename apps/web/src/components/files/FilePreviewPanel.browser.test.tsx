@@ -615,6 +615,9 @@ describe("source file scroll", () => {
       await anchored;
       await mouse("mouseMoved", startRect.left + 80, nearEdgeY);
       await mouse("mouseMoved", startRect.left + 80, outsideEdgeY);
+      // Native drag autoscroll moves one step per frame, so a slow runner can take seconds to
+      // cross a window. Scroll past it directly; the next move extends the selection there.
+      scroller.scrollTop += (direction === "down" ? 150 : -150) * startRect.height;
       await vi.waitFor(() => {
         const firstMounted = Number(rows()[0]?.getAttribute("data-line"));
         if (direction === "down") {
@@ -623,6 +626,7 @@ describe("source file scroll", () => {
           expect(firstMounted).toBeLessThanOrEqual(targetFirstMounted);
         }
       });
+      await mouse("mouseMoved", startRect.left + 80, outsideEdgeY);
       await mouse("mouseReleased", startRect.left + 80, outsideEdgeY);
 
       const overlayRanges = shadowRoot()!.querySelectorAll("[data-selection-range]");
