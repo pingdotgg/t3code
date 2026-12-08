@@ -1212,9 +1212,14 @@ const mergedTaskFolderWithNestedCheckout = (
   unregisteredGitlinkFiles: boolean,
   withTeardown?: "gitlink" | "ignored checkout" | "clone in ignored checkout",
   deleteWhileEdited = false,
+  slowWalk = false,
 ) =>
   runCleanupTest(
     Effect.gen(function* () {
+      const realFs = yield* FileSystem.FileSystem;
+      const walking = yield* Deferred.make<void>();
+      let slowPath: string | undefined;
+      let slowWalks = 0;
       const teardownClone = withTeardown === "clone in ignored checkout";
       const ignoredNestedCheckout = withTeardown === "ignored checkout" || teardownClone;
       const {
@@ -1233,7 +1238,20 @@ const mergedTaskFolderWithNestedCheckout = (
         worktreeOnDelete: true,
         worktreeAfterDays: null,
         worktreeSettledAfterDays: null,
-      });
+      }).pipe(
+        // Stands in for a dependency tree whose walk under the lease takes over 30 seconds.
+        Effect.provideService(FileSystem.FileSystem, {
+          ...realFs,
+          lstat: (target) =>
+            Effect.gen(function* () {
+              if (target === slowPath && ++slowWalks > 1) {
+                yield* Deferred.succeed(walking, undefined);
+                yield* Effect.sleep("31 seconds");
+              }
+              return yield* realFs.lstat(target);
+            }),
+        }),
+      );
       const remote = yield* fs.makeTempDirectoryScoped({ prefix: "cleanup-remote-" });
       yield* command(remote, ["init", "--bare", "-b", "main"]);
       yield* command(repo, ["remote", "add", "origin", remote]);
@@ -1314,6 +1332,11 @@ if (operation === "create") {
       if (withTeardown) expect(yield* fs.exists(`${repo}/task-cache`)).toBe(true);
       if (ignoredNestedCheckout)
         yield* fs.writeFileString(`${projectCheckout}/nested/task-cache`, "");
+      if (slowWalk) {
+        yield* fs.makeDirectory(`${projectCheckout}/node_modules/pkg`, { recursive: true });
+        yield* fs.writeFileString(`${projectCheckout}/node_modules/pkg/index.js`, "export {};\n");
+        slowPath = `${yield* fs.realPath(projectCheckout)}/node_modules`;
+      }
       // Git status cannot see files inside a gitlink directory without its own repository.
       if (unregisteredGitlinkFiles)
         yield* fs.writeFileString(`${projectCheckout}/other/precious.txt`, "local\n");
@@ -1363,7 +1386,12 @@ if (operation === "create") {
         }),
       ]);
 
-      const report = yield* service.runNow;
+      const run = yield* service.runNow.pipe(Effect.forkChild);
+      if (slowWalk) {
+        yield* Deferred.await(walking);
+        yield* TestClock.adjust("31 seconds");
+      }
+      const report = yield* Fiber.join(run);
 
       if (withTeardown) expect(yield* fs.exists(`${repo}/task-cache`)).toBe(false);
       if (teardownClone) {
@@ -1407,6 +1435,15 @@ it.live.each(["gitlink", "ignored checkout"] as const)(
 
 it.live("keeps a task folder checkout that its layout teardown cloned a repository into", () =>
   mergedTaskFolderWithNestedCheckout(false, "clone in ignored checkout"),
+);
+
+it.effect(
+  "removes a task folder checkout whose walk after its layout teardown takes over 30 seconds",
+  () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(NOW_MS);
+      yield* mergedTaskFolderWithNestedCheckout(false, "ignored checkout", false, true);
+    }),
 );
 
 it.live("finishes deleting a task folder after edits in the outer checkout are reverted", () =>

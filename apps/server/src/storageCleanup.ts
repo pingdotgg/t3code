@@ -1401,8 +1401,7 @@ const make = Effect.gen(function* () {
         /** Under the merge and unchanged rules, why this checkout's commits would be lost. */
         unshippedReason: Effect.Effect<string | null, GitCommandError>,
         nestedCheckouts: ReadonlySet<string> = new Set(),
-        /** Walked before the workspace lease, skipping `nestedCheckouts`. */
-        measured?: { readonly bytes: number | null; readonly reason: string | null },
+        measure?: Effect.Effect<{ readonly bytes: number | null; readonly reason: string | null }>,
       ) {
         const reason = yield* checkoutKeepReason(
           checkoutPath,
@@ -1411,13 +1410,14 @@ const make = Effect.gen(function* () {
           nestedCheckouts,
         );
         if (reason !== null) return { keep: reason, force: false, bytes: null };
-        const { bytes, reason: measureReason } =
-          measured ??
-          (yield* measureWorktreeBounded(
+        const { bytes, reason: measureReason } = yield* (
+          measure ??
+          measureWorktreeBounded(
             checkoutPath,
             true,
             phase === "teardown" ? nestedCheckouts : undefined,
-          ));
+          )
+        );
         if (measureReason !== null) return { keep: measureReason, force: false, bytes };
         // Measuring takes time, and what follows deletes ignored files under these rules.
         if (yield* settingsChanged)
@@ -1860,7 +1860,8 @@ const make = Effect.gen(function* () {
               if (blockedSinceLease !== null) return keep(blockedSinceLease);
               if (yield* settingsChangedSinceCheck) return keep("settings changed since check");
               const checkoutBytes = new Map<string, number | null>();
-              let teardown = false;
+              let teardownInspected = false;
+              let teardownBlocked = false;
               const adminDirs = new Map<string, string>();
               // Each checkout passes the checks a single worktree does, or it stays.
               const result = yield* taskFolders.remove({
@@ -1869,8 +1870,13 @@ const make = Effect.gen(function* () {
                 forget: deleted,
                 projectCommands: TaskFolders.projectCommandsForLink(thread.linkOrigin),
                 inspect: (checkout, phase) => {
-                  // The layout teardown may add a repository; `git clean` must not trust an older walk.
-                  if (phase === "teardown") teardown = true;
+                  const measured = measurements.get(checkout.worktreePath);
+                  // A teardown that ran may have added a repository, so `git clean` needs a new walk.
+                  // The lease is held through the whole teardown already, so the walk is unbounded.
+                  const measure =
+                    phase === "remove" && teardownInspected && !teardownBlocked
+                      ? measureWorktree(checkout.worktreePath, true)
+                      : measured && Effect.succeed(measured);
                   return worktreeAdminDir(checkout.worktreePath).pipe(
                     Effect.map((adminDir) => adminDirs.set(checkout.worktreePath, adminDir)),
                     Effect.ignore,
@@ -1883,13 +1889,18 @@ const make = Effect.gen(function* () {
                         checkoutUnshipped(checkout),
                         // Removed before the checkout holding them, which then sees their gitlinks gone.
                         nestedIn(checkout.worktreePath),
-                        phase === "remove" && teardown
-                          ? undefined
-                          : measurements.get(checkout.worktreePath),
+                        measure,
                       ),
                     ),
-                    Effect.tap(({ bytes }) =>
-                      Effect.sync(() => checkoutBytes.set(checkout.worktreePath, bytes)),
+                    Effect.tap(({ keep, bytes }) =>
+                      Effect.sync(() => {
+                        checkoutBytes.set(checkout.worktreePath, bytes);
+                        // A kept checkout stops the teardown from running.
+                        if (phase === "teardown") {
+                          teardownInspected = true;
+                          if (keep !== null) teardownBlocked = true;
+                        }
+                      }),
                     ),
                     Effect.provideService(FileSystem.FileSystem, fs),
                     Effect.provideService(Path.Path, path),
