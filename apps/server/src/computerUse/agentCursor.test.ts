@@ -1,6 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import * as Fiber from "effect/Fiber";
+import * as Deferred from "effect/Deferred";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as DesktopTelemetryReceiver from "../resourceTelemetry/DesktopTelemetryReceiver.ts";
@@ -70,7 +70,7 @@ describe("agent cursor signals", () => {
   });
 
   it.effect(
-    "bounds the pre-action glide wait to POINTER_LEAD_MS and skips waiting when headless or foreground",
+    "waits for the cursor to land before the step runs, and not at all without a desktop app",
     () =>
       Effect.gen(function* () {
         const sent: Array<{ readonly durationMs?: number | undefined }> = [];
@@ -85,41 +85,23 @@ describe("agent cursor signals", () => {
             }),
           ),
         );
-        // Cross-screen move produces a >160 ms visual glide, but the server wait caps at 160 ms.
-        yield* attached.point("env:t:codex:s", { kind: "move" }, { x: 0, y: 0 }, { wait: false });
-        const longMove = yield* Effect.forkChild(
-          attached.point(
-            "env:t:codex:s",
-            { kind: "click", button: "left", count: 1 },
-            {
-              x: 2000,
-              y: 0,
-            },
-          ),
-        );
-        yield* TestClock.adjust("160 millis");
-        yield* Fiber.join(longMove);
-        assert.isAbove(sent.at(-1)?.durationMs ?? 0, 160);
+        const click = { kind: "click", button: "left", count: 1 } as const;
+        const landed = yield* Deferred.make<void>();
+        yield* attached
+          .point("env:t:codex:s", click, { x: 2000, y: 0 })
+          .pipe(Effect.andThen(Deferred.succeed(landed, undefined)), Effect.forkChild);
+        yield* TestClock.adjust("200 millis");
+        const glide = sent.at(-1)?.durationMs ?? 0;
+        assert.isAbove(glide, 200);
+        assert.isFalse(yield* Deferred.isDone(landed));
+        yield* TestClock.adjust(`${glide} millis`);
+        yield* Deferred.await(landed);
 
-        // Foreground steps already wait POINTER_LEAD_MS inside nativeWorker, so point returns at once.
-        yield* attached.point(
-          "env:t:codex:s",
-          { kind: "click", button: "left", count: 1, foreground: true },
-          { x: 10, y: 10 },
-        );
-
-        // Headless server (no desktop app): silent no-op with zero wait.
+        // Without the desktop app nothing is shown, so nothing waits.
         const headless = yield* AgentCursor.make.pipe(
           Effect.provide(DesktopTelemetryReceiver.layerTest()),
         );
-        yield* headless.point(
-          "env:t:codex:s",
-          { kind: "click", button: "left", count: 1 },
-          {
-            x: 500,
-            y: 500,
-          },
-        );
+        yield* headless.point("env:t:codex:s", click, { x: 500, y: 500 });
       }),
   );
 });

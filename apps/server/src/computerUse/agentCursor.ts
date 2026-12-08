@@ -13,8 +13,6 @@ type Point = { readonly x: number; readonly y: number };
 /** Matches the desktop overlay's idle fade, after which a cursor re-enters. */
 const PRESENT_MS = 8_000;
 const MAX_TRACKED = 32;
-/** Bounds the pre-action glide lead time to match nativeWorker's POINTER_LEAD_MS. */
-const MAX_GLIDE_WAIT_MS = 160;
 
 // xa11y's snake_case roles, as snapshots report them.
 const MENU_ROLES = new Set(["menu_button", "pop_up_button", "menu_bar_item", "combo_box"]);
@@ -155,14 +153,13 @@ export const make = Effect.gen(function* () {
 
   return {
     /**
-     * Glides to an action's target element or screen point and gives the cursor
-     * a short lead (at most MAX_GLIDE_WAIT_MS) before the action runs.
+     * Glides to an action's target element or screen point and waits for it
+     * to land, so the user sees where the agent acts first.
      */
     point: Effect.fn("AgentCursor.point")(function* (
       caller: string,
       action: ComputerAction,
       target: ElementTarget | Point,
-      options?: { readonly wait?: boolean },
     ) {
       const bounds =
         "ref" in target
@@ -179,12 +176,7 @@ export const make = Effect.gen(function* () {
         cue: cursorCue(action, "ref" in target ? target.role : null),
         bounds,
       });
-      // Foreground steps already wait POINTER_LEAD_MS inside nativeWorker.
-      const wait =
-        options?.wait !== false && !("foreground" in action && action.foreground === true);
-      if (wait && durationMs !== undefined) {
-        yield* Effect.sleep(Math.min(durationMs, MAX_GLIDE_WAIT_MS));
-      }
+      if (durationMs !== undefined) yield* Effect.sleep(durationMs + 60);
     }),
     /**
      * Moves to the app window when the agent observes it, without waiting.

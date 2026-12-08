@@ -493,8 +493,7 @@ const make = Effect.gen(function* () {
                 }
                 // A drag ends where it dropped.
                 const dropped = step.drop ?? (action.kind === "drag" ? step.screen?.to : undefined);
-                if (dropped)
-                  yield* cursor.point(caller, { kind: "move" }, dropped, { wait: false });
+                if (dropped) yield* cursor.point(caller, { kind: "move" }, dropped);
                 completed.push(outcome.success.via ?? "accessibility");
               }
               const options = { ...receipt.options, offset: 0 };
