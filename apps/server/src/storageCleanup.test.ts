@@ -508,6 +508,13 @@ const cleanupFixture = (
         invalidateStatus: () => Effect.void,
         branchPullRequest: (input: { branch: string }) =>
           Effect.sync(() => branchPullRequests[input.branch] ?? null),
+        commitPullRequest: (input: { commit: string }) =>
+          Effect.sync(
+            () =>
+              Object.values(branchPullRequests).find(
+                (pullRequest) => pullRequest.headSha === input.commit,
+              ) ?? null,
+          ),
       } as unknown as GitManager.GitManager["Service"]),
       Effect.provideService(TerminalManager.TerminalManager, {
         listMetadata: Effect.sync(() => terminals),
@@ -1031,7 +1038,13 @@ it.live.each([
     trackedCommit: true,
     outcome: "kept",
   },
-] as const)("$name", ({ trackedCommit, outcome }) =>
+  {
+    name: "removes a task folder detached at the head of a squash-merged pull request with its branch deleted",
+    trackedCommit: false,
+    detachedReview: true,
+    outcome: "removed",
+  },
+] as const)("$name", ({ trackedCommit, outcome, ...row }) =>
   runCleanupTest(
     Effect.gen(function* () {
       const { service, fs, repo, command, setTaskFolders, setThreads, setBranchPullRequests } =
@@ -1081,7 +1094,17 @@ it.live.each([
       yield* fs.writeFileString(`${projectCheckout}/tracked.txt`, "shipped\n");
       yield* command(projectCheckout, ["commit", "-am", "ship"]);
       yield* command(projectCheckout, ["push", "origin", "task"]);
-      yield* command(repo, ["merge", "--no-ff", "-m", "merge pull request", "task"]);
+      const headSha = (yield* command(repo, ["rev-parse", "task"])).stdout.trim();
+      const detachedReview = "detachedReview" in row;
+      if (detachedReview) {
+        yield* command(projectCheckout, ["checkout", "--detach"]);
+        yield* command(repo, ["merge", "--squash", "task"]);
+        yield* command(repo, ["commit", "-m", "squash pull request"]);
+        yield* command(repo, ["branch", "-D", "task"]);
+        yield* command(repo, ["push", "origin", "--delete", "task"]);
+      } else {
+        yield* command(repo, ["merge", "--no-ff", "-m", "merge pull request", "task"]);
+      }
       yield* command(repo, ["push", "origin", "main"]);
       setBranchPullRequests({
         task: {
@@ -1090,7 +1113,7 @@ it.live.each([
           url: "https://github.com/example/repo/pull/7",
           baseRef: "main",
           headRef: "task",
-          headSha: (yield* command(repo, ["rev-parse", "task"])).stdout.trim(),
+          headSha,
           state: "merged",
           repositoryKey: null,
           updatedAt: "2026-06-08T12:00:00.000Z",
@@ -1099,7 +1122,7 @@ it.live.each([
       setTaskFolders(taskFolders);
       setThreads([
         shell({
-          branch: "task",
+          branch: detachedReview ? "t3/review-task" : "task",
           worktreePath: projectCheckout,
           status: "completed",
           createdAt: at(-3 * DAY_MS),
