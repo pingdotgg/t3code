@@ -561,6 +561,11 @@ export function sidebarCardHeightRem(input: {
 
 // useSortable memoizes on its `disabled` object, so a fresh one per render
 // re-renders every row and marker on each sidebar update.
+/**
+ * The offset of the group heading being dragged, set on the list. The heading writes it in the
+ * commit that moves it and its member rows read it, so the group moves in one frame.
+ */
+export const SIDEBAR_GROUP_DRAG_OFFSET = "--sidebar-group-drag-y";
 export const SIDEBAR_SORTABLE_DRAG_DISABLED = { draggable: true } as const;
 export const SIDEBAR_SORTABLE_DRAG_ENABLED = { draggable: false } as const;
 
@@ -672,6 +677,10 @@ type SidebarThreadRowProps = {
   showsModelName?: boolean | undefined;
   /** Outline rows: the last row ends the group's connector line. */
   lastInGroup?: boolean | undefined;
+  /** The heading of this row's group is being dragged, and the row moves with it. */
+  followsGroupDrag?: boolean | undefined;
+  /** While this row is dragged: whether the drop puts it in a group. Null when it is not dragged. */
+  dragInGroup?: boolean | null | undefined;
   /** Outline rows: the open thread is in this group. */
   activeGroup?: boolean | undefined;
   layout: SidebarRowLayout;
@@ -1186,12 +1195,14 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     ? {
         ref: sortable.setNodeRef,
         style: {
-          transform: CSS.Translate.toString(sortable.transform),
-          transition: sortable.transition,
+          transform: props.followsGroupDrag
+            ? `translate3d(0, var(${SIDEBAR_GROUP_DRAG_OFFSET}, 0px), 0)`
+            : CSS.Translate.toString(sortable.transform),
+          transition: props.followsGroupDrag ? "none" : sortable.transition,
           // A zero-height boundary also makes dnd-kit scale the source to
           // zero. Only projected peers use scaleY as a visibility sentinel.
           visibility:
-            !sortable.isDragging && sortable.transform?.scaleY === 0
+            !sortable.isDragging && !props.followsGroupDrag && sortable.transform?.scaleY === 0
               ? ("hidden" as const)
               : undefined,
         },
@@ -1776,10 +1787,13 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           "list-none [content-visibility:auto] [contain-intrinsic-size:auto_--spacing(9)]",
           metaLine !== null && multiline && "[contain-intrinsic-size:auto_--spacing(13.5)]",
           sortable?.isDragging && "relative z-20",
-          outline && "relative ps-5",
+          props.followsGroupDrag && "z-20 bg-sidebar",
+          // A dragged row sits at the depth the drop gives it.
+          (props.dragInGroup ?? outline) && "ps-5",
+          outline && "relative",
         )}
       >
-        {outline ? (
+        {outline && props.dragInGroup !== false ? (
           <>
             <span
               aria-hidden
@@ -2056,6 +2070,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       className={cn(
         "list-none py-0.5 [content-visibility:auto]",
         sortable?.isDragging && "relative z-20",
+        props.dragInGroup && "ps-5",
       )}
       style={{ ...sortableRootProps.style, containIntrinsicSize: `auto ${cardHeight}` }}
     >

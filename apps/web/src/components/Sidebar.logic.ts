@@ -357,7 +357,14 @@ export function resolveSidebarDropTarget(
   // The first member of a row's unit: the row itself, or the first member of its group.
   const lead = (index: number, step: 1 | -1): string | null => {
     const item = moved[index];
-    if (!item || item.kind === "marker") return null;
+    if (!item) return null;
+    if (item.kind === "marker") {
+      // The Pinned label and the placeholders sit inside a section, before its rows. A drop on
+      // one still has the section's first row as its bound; without it the keys sort last.
+      return item.marker === "pinned-header" || item.marker.endsWith("-placeholder")
+        ? lead(index + step, step)
+        : null;
+    }
     if (item.kind === "thread" && item.group === undefined) return item.key;
     let first = index;
     while (inGroup(moved[first - 1], item.group!)) first -= 1;
@@ -574,10 +581,11 @@ export function planSidebarThreadDrop(input: {
         target.heir !== undefined &&
         activeSection === target.section &&
         own != null &&
-        writable.has(target.heir) &&
         keysById.get(target.heir) != null
           ? { id: target.heir, orderKey: own }
           : null;
+      // An heir on an offline machine cannot take the key, so the group would move with the thread.
+      if (heir && !writable.has(heir.id)) return null;
       const keys = orderKeysWithin(
         target.bounds,
         heir ? new Map([...keysById, [heir.id, heir.orderKey]]) : keysById,

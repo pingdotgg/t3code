@@ -10,7 +10,7 @@ import type { TimestampFormat } from "@t3tools/contracts/settings";
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import * as Schema from "effect/Schema";
-import { useState } from "react";
+import { useLayoutEffect, useState } from "react";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import {
   pickSnoozePreset,
@@ -38,7 +38,11 @@ import {
   resolveSidebarFolderDot,
   type SidebarSection,
 } from "../Sidebar.logic";
-import { SIDEBAR_SORTABLE_DRAG_DISABLED, SIDEBAR_SORTABLE_DRAG_ENABLED } from "./SidebarThreadRow";
+import {
+  SIDEBAR_GROUP_DRAG_OFFSET,
+  SIDEBAR_SORTABLE_DRAG_DISABLED,
+  SIDEBAR_SORTABLE_DRAG_ENABLED,
+} from "./SidebarThreadRow";
 import { Button } from "../ui/button";
 import {
   Menu,
@@ -66,6 +70,8 @@ interface Outline {
 
 /** The group of a heading's row id. Undefined for a thread row. */
 export const outlineGroupId = (rowId: string) => /^group:[a-z]+:(.+)$/.exec(rowId)?.[1];
+/** The section a heading's row id lists in. */
+export const outlineSection = (rowId: string) => /^group:([a-z]+):/.exec(rowId)?.[1];
 
 // One outline for each group in each section. `collapsed` holds group ids.
 function sidebarOutlines(
@@ -192,12 +198,18 @@ export function SidebarThreadGroup(props: {
     ? snoozeWakeLabel(props.outline.sharedWakeAt, { now: props.snoozeNow }, m)
     : null;
   const dot = collapsed ? resolveSidebarFolderDot(members) : null;
-  const { listeners, setNodeRef, transform, transition, isDragging } = useSortable({
+  const { listeners, node, setNodeRef, transform, transition, isDragging } = useSortable({
     id,
     disabled: props.draggable ? SIDEBAR_SORTABLE_DRAG_ENABLED : SIDEBAR_SORTABLE_DRAG_DISABLED,
     animateLayoutChanges: animateSidebarLayoutChanges,
   });
   const dragging = isDragging && !props.contextDrag;
+  const offset = dragging ? (transform?.y ?? 0) : null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes the lifted heading's offset to the list, so the member rows move in the same frame
+  useLayoutEffect(() => {
+    if (offset !== null)
+      node.current?.parentElement?.style.setProperty(SIDEBAR_GROUP_DRAG_OFFSET, `${offset}px`);
+  }, [node, offset]);
   return (
     <li
       ref={setNodeRef}

@@ -19,6 +19,47 @@ const isShelfHeader = (item: SidebarListItem | undefined) =>
     item.marker === "snoozed-header" ||
     item.marker === "settled-header");
 
+const endsSection = (item: SidebarListItem) =>
+  item.kind === "marker" && (item.marker === "pinned-divider" || isShelfHeader(item));
+
+/**
+ * The row a dragged group is over. A heading and its member rows move as one block, which can be
+ * taller than the room it has to travel. So its leading edge picks the slot: the top edge on the
+ * way up, the bottom edge on the way down. Crossing the middle of a row moves the block past it.
+ * The block stays in its section, and its own members are not targets.
+ */
+function groupDragOver(
+  items: readonly SidebarListItem[],
+  heading: Extract<Row, { kind: "group" }>,
+  { droppableRects: rects, collisionRect }: Parameters<CollisionDetection>[0],
+  valid: (id: string) => boolean,
+) {
+  const home = rects.get(heading.key);
+  if (!home) return heading.key;
+  const start = items.indexOf(heading);
+  let end = start + 1;
+  let height = home.height;
+  for (let item = items[end]; item?.kind === "thread" && item.group === heading.group;) {
+    height = Math.max(height, (rects.get(item.key)?.bottom ?? home.bottom) - home.top);
+    item = items[++end];
+  }
+  const up = collisionRect.top < home.top;
+  const edge = collisionRect.top + (up ? 0 : height);
+  // The rows whose middle the edge crossed, nearest first.
+  const crossed: string[] = [];
+  for (let index = up ? start - 1 : end; index >= 0 && index < items.length; index += up ? -1 : 1) {
+    const item = items[index]!;
+    if (endsSection(item)) break;
+    const id = sidebarListItemId(item);
+    const rect = rects.get(id);
+    if (!rect) continue;
+    const middle = rect.top + rect.height / 2;
+    if (up ? middle < edge : middle > edge) break;
+    crossed.push(id);
+  }
+  return crossed.findLast(valid) ?? heading.key;
+}
+
 export function restrictBelowSidebarLabel(
   { transform, containerNodeRect, draggingNodeRect }: Parameters<Modifier>[0],
   offset: number,
@@ -54,6 +95,13 @@ export function createSidebarCollisionDetection(
       ?.node.current?.querySelector(".sidebar-drag-boundary-label")
       ?.getBoundingClientRect();
     let nearest: string | number | undefined;
+    const valid = (id: string) => {
+      const known = validity.get(id) ?? isValidTarget(id);
+      validity.set(id, known);
+      return known;
+    };
+    if (items && source?.kind === "group")
+      return [{ id: groupDragOver(items, source, args, valid) }];
     if (items && pointer && boundary && source && divider >= 0) {
       section ??= source.section === "pinned" ? "pinned" : "active";
       // Scroll moves the pointer through the list too. Opening a gap moves only the label.
@@ -92,10 +140,7 @@ export function createSidebarCollisionDetection(
     nearest ??= closestCenter(args)[0]?.id;
     if (nearest === undefined) return [];
     if (nearest === active.id) return [{ id: nearest }];
-    const id = String(nearest);
-    const valid = validity.get(id) ?? isValidTarget(id);
-    validity.set(id, valid);
-    return [{ id: valid ? nearest : active.id }];
+    return [{ id: valid(String(nearest)) ? nearest : active.id }];
   };
 }
 
@@ -155,7 +200,21 @@ export function createSidebarSortingStrategy(input: {
           cardHeight ??= rects[index]?.height;
         else slimHeight ??= rects[index]?.height;
       }
-      if (!block.includes(item)) groups[item.section].push(item);
+      // A heading whose last listed member is leaving has no row after the drop.
+      const emptied =
+        item.kind === "group" &&
+        active.kind === "thread" &&
+        active.group === item.group &&
+        active.section === item.section &&
+        target.group !== item.group &&
+        !items.some(
+          (other) =>
+            other.kind === "thread" &&
+            other !== active &&
+            other.group === item.group &&
+            other.section === item.section,
+        );
+      if (!block.includes(item) && !emptied) groups[item.section].push(item);
     }
     const scale =
       slimHeight !== undefined ? slimHeight / 36 : (headerScale ?? (cardHeight ?? 82) / 82);

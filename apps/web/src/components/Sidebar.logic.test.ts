@@ -21,6 +21,7 @@ import {
   resolveSidebarSweepKeys,
   resolveThreadStatusPill,
   resolveSidebarDropTarget,
+  sidebarMarkerId,
   planSidebarGroupMove,
   planSidebarThreadDrop,
   resolveSidebarReorderableThreadKeys,
@@ -701,6 +702,28 @@ describe("Working shelf (beta)", () => {
             reorderableKeys: new Set(["g1"]),
           }),
         ).toBeNull();
+      });
+
+      // regression: the list holds a hidden placeholder before the first Active row. A drop on it
+      // lost the row below as a bound, so the keys sorted the group below every other thread.
+      it("keeps the first row as a bound when a drop lands on the marker above it", () => {
+        const listed = [...grouped.slice(0, 2), marker("active-placeholder"), ...grouped.slice(2)];
+        const top = sidebarMarkerId("active-placeholder");
+        const target = resolveSidebarDropTarget(listed, "heading:G", top)!;
+        expect(target.activeOrder).toEqual(["g1", "g2", "a", "b", "h1", "c"]);
+        expect(target.bounds).toEqual({ before: null, after: "a" });
+        const [first, second] = planSidebarGroupMove({
+          members: ["g1", "g2"],
+          target,
+          keysById,
+          reorderableKeys: writable,
+        })!.map(({ orderKey }) => orderKey);
+        expect(first! < second! && second! < keysById.get("a")!).toBe(true);
+        // A single row uses the same bounds while the section lists a group.
+        expect(resolveSidebarDropTarget(listed, "c", top)!.bounds).toEqual({
+          before: null,
+          after: "a",
+        });
       });
     });
 

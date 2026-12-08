@@ -105,6 +105,64 @@ describe("sidebar collision detection", () => {
     } satisfies Parameters<CollisionDetection>[0];
   }
 
+  // regression: a group taller than the rows above it could not reach the first slot, because
+  // the label clamp stops its heading before the middle of the block gets near the first row.
+  it("moves a group by its leading edge and skips its own members", () => {
+    const items: SidebarListItem[] = [
+      pinnedHeader,
+      divider,
+      marker("active-placeholder"),
+      thread("a", "active"),
+      thread("b", "active"),
+      { kind: "group", key: "heading", section: "active", group: "G" },
+      ...["g1", "g2", "g3", "g4"].map((key): SidebarListItem => ({
+        kind: "thread",
+        key,
+        section: "active",
+        group: "G",
+      })),
+      thread("c", "active"),
+      settledHeader,
+    ];
+    const { rects, activeIndex } = layout(items, "heading", "heading");
+    const home = rects[activeIndex]!;
+    const rectOf = (id: string) =>
+      rects[items.findIndex((item) => sidebarListItemId(item) === id)]!;
+    const checked: string[] = [];
+    const detect = createSidebarCollisionDetection(
+      (id) => {
+        checked.push(id);
+        return true;
+      },
+      { items },
+    );
+    const over = (top: number) => {
+      const collisionRect = { ...home, top, bottom: top + home.height };
+      return detect({
+        active: {
+          id: "heading",
+          data: { current: {} },
+          rect: { current: { initial: home, translated: collisionRect } },
+        },
+        collisionRect,
+        droppableRects: new Map(
+          items.map((item, index) => [sidebarListItemId(item), rects[index]!]),
+        ),
+        droppableContainers: [],
+        pointerCoordinates: null,
+      })[0]?.id;
+    };
+    expect(over(home.top + 20)).toBe("heading");
+    expect(checked).toEqual([]);
+    // The top edge passes the middle of the row above: one row up.
+    expect(over(rectOf("b").top + 40)).toBe("b");
+    // The heading rests on the first row while the middle of the block is still far below it.
+    expect(over(rectOf("a").top)).toBe(sidebarMarkerId("active-placeholder"));
+    // The bottom edge passes the middle of the row below the last member.
+    expect(over(home.top + 42)).toBe("c");
+    expect(checked).not.toContain("g1");
+  });
+
   it.each([
     { sourceSection: "active", pins: 0 },
     { sourceSection: "active", pins: 1 },
