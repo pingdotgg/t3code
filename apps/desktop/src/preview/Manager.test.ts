@@ -1182,7 +1182,7 @@ describe("PreviewManager", () => {
               return answer;
             });
 
-          let stay = yield* answered(1);
+          const stay = yield* answered(1);
           yield* manager.refresh("tab_guarded");
           expect(blockUnload().preventDefault).not.toHaveBeenCalled();
           yield* Deferred.await(stay);
@@ -1200,16 +1200,21 @@ describe("PreviewManager", () => {
           expect(blockUnload().preventDefault).not.toHaveBeenCalled();
           expect(showMessageBox).toHaveBeenCalledTimes(2);
 
-          // A typed address the guard blocks waits for the prompt instead of failing.
-          stay = yield* answered(1);
-          preview.loadURL.mockImplementationOnce(async () => {
+          // A typed address the guard blocks waits for the answer: Stay reports it did not leave.
+          const blockedLoad = async () => {
             blockUnload();
             throw Object.assign(new Error("ERR_ABORTED (-3)"), { errno: -3, code: "ERR_ABORTED" });
-          });
-          yield* manager.navigate("tab_guarded", "https://example.com/next");
-          yield* Deferred.await(stay);
-          yield* Effect.yieldNow;
+          };
+          yield* answered(1);
+          preview.loadURL.mockImplementationOnce(blockedLoad);
+          expect(yield* manager.navigate("tab_guarded", "https://example.com/next")).toBe(false);
           expect(preview.loadURL).toHaveBeenCalledTimes(1);
+
+          yield* answered(0);
+          preview.loadURL.mockImplementationOnce(blockedLoad);
+          expect(yield* manager.navigate("tab_guarded", "https://example.com/next")).toBe(true);
+          expect(preview.loadURL).toHaveBeenCalledTimes(3);
+          expect(preview.loadURL).toHaveBeenLastCalledWith("https://example.com/next");
         }),
       ),
   );

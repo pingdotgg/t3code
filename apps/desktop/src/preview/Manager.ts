@@ -143,6 +143,14 @@ const CAPTURE_PAGE_RETRY_ATTEMPTS = 3;
 const CAPTURE_PAGE_RETRY_DELAY_MS = 120;
 const CAPTURE_PAGE_ATTEMPT_TIMEOUT_MS = 1_000;
 const BUSY_PAGE_PROBE_MS = 1_000;
+
+interface LeaveRetry {
+  readonly retry: () => void;
+  /** Set when the page's guard blocked the action; `decision` then settles with the answer. */
+  blocked?: boolean;
+  /** True when the person chose Leave. */
+  readonly decision?: Deferred.Deferred<boolean>;
+}
 const PICTURE_IN_PICTURE_INITIAL_WIDTH = 480;
 const PICTURE_IN_PICTURE_INITIAL_HEIGHT = 320;
 const PICTURE_IN_PICTURE_MIN_WIDTH = 240;
@@ -659,10 +667,10 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
   // Electron cancels a beforeunload-guarded unload unless `will-prevent-unload` calls preventDefault
   // synchronously, and a sync dialog would stall the main process. So the person's action is kept
   // here, the prompt is async, and Leave repeats the action with the guard skipped once.
-  const leaveRetries = new Map<number, () => void>();
+  const leaveRetries = new Map<number, LeaveRetry>();
   const confirmedLeaves = new Set<number>();
   const navigateAway = (wc: Electron.WebContents, action: () => void) => {
-    leaveRetries.set(wc.id, action);
+    leaveRetries.set(wc.id, { retry: action });
     action();
   };
   const traverseHistory = (wc: Electron.WebContents, direction: "back" | "forward") => {
@@ -1361,11 +1369,19 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
         event.preventDefault();
         return;
       }
-      const retry = leaveRetries.get(wc.id);
+      const pending = leaveRetries.get(wc.id);
       leaveRetries.delete(wc.id);
       // A blocked loadURL already showed the tab Loading the new address.
       sync();
-      if (!retry || leavePromptOpen) return;
+      if (!pending) return;
+      pending.blocked = true;
+      const decide = (left: boolean) => {
+        if (pending.decision) Deferred.doneUnsafe(pending.decision, Exit.succeed(left));
+      };
+      if (leavePromptOpen) {
+        decide(false);
+        return;
+      }
       leavePromptOpen = true;
       const askedAt = mainFrameNavigations;
       runFork(
@@ -1389,15 +1405,19 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
             Effect.flatMap(({ response }) =>
               // The page moved on while asking; Leave must not land somewhere else.
               response !== 0 || wc.isDestroyed() || mainFrameNavigations !== askedAt
-                ? Effect.void
+                ? Effect.succeed(false)
                 : attempt({ operation: "leavePage.retry", tabId, webContentsId: wc.id }, () => {
                     confirmedLeaves.add(wc.id);
-                    retry();
-                  }).pipe(Effect.tapError(() => Effect.sync(() => confirmedLeaves.delete(wc.id)))),
+                    pending.retry();
+                  }).pipe(
+                    Effect.as(true),
+                    Effect.tapError(() => Effect.sync(() => confirmedLeaves.delete(wc.id))),
+                  ),
             ),
-            Effect.ensuring(
+            Effect.onExit((exit) =>
               Effect.sync(() => {
                 leavePromptOpen = false;
+                decide(Exit.isSuccess(exit) && exit.value);
               }),
             ),
             Effect.ignore,
@@ -2333,31 +2353,47 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
       ] as const;
     });
     yield* emitIfCurrent(tabId, pending);
-    if (pending.webContentsId == null) return;
+    if (pending.webContentsId == null) return true;
     const webContentsId = pending.webContentsId;
     const wc = webContents.fromId(webContentsId);
     if (!wc || wc.isDestroyed()) {
       yield* detachDestroyedWebContents(tabId, webContentsId);
-      return;
+      return true;
     }
     yield* leaveBusyPage(wc);
     if (wc.getURL() === url) {
       yield* attempt({ operation: "navigate.reload", tabId, webContentsId: wc.id }, () =>
         navigateAway(wc, () => wc.reload()),
       );
-      return;
+      return true;
     }
-    yield* attemptPromise({ operation: "navigate.loadURL", tabId, webContentsId: wc.id }, () => {
-      leaveRetries.set(wc.id, () => void wc.loadURL(url).catch(() => undefined));
+    const decision = yield* Deferred.make<boolean>();
+    let retryLoad: Promise<void> | undefined;
+    const loadUrl = (start: () => Promise<void>) =>
+      attemptPromise({ operation: "navigate.loadURL", tabId, webContentsId: wc.id }, start).pipe(
+        Effect.as(true),
+        // Blocked unloads and superseding navigations both reject with ERR_ABORTED.
+        Effect.catchIf(
+          (error) => Predicate.hasProperty(error.cause, "errno") && error.cause.errno === -3,
+          () => Effect.succeed(false),
+        ),
+      );
+    const leave: LeaveRetry = {
+      retry: () => {
+        retryLoad = wc.loadURL(url);
+        void retryLoad.catch(() => undefined);
+      },
+      decision,
+    };
+    const loaded = yield* loadUrl(() => {
+      leaveRetries.set(wc.id, leave);
       return wc.loadURL(url);
-    }).pipe(
-      // Blocked unloads (the leave prompt takes over) and superseding navigations both reject
-      // with ERR_ABORTED.
-      Effect.catchIf(
-        (error) => Predicate.hasProperty(error.cause, "errno") && error.cause.errno === -3,
-        () => Effect.void,
-      ),
-    );
+    });
+    // Only a load the page's guard blocked waits for the prompt; a superseded load still counts.
+    if (loaded || !leave.blocked) return true;
+    if (!(yield* Deferred.await(decision))) return false;
+    yield* loadUrl(() => retryLoad ?? Promise.resolve());
+    return true;
   });
 
   const withWebContents = Effect.fn("PreviewManager.withWebContents")(function* (
@@ -4187,7 +4223,8 @@ export class PreviewManager extends Context.Service<
       webContentsId: number,
     ) => Effect.Effect<void, PreviewManagerError>;
     readonly prepareWebview: (webContents: Electron.WebContents) => Effect.Effect<void>;
-    readonly navigate: (tabId: string, url: string) => Effect.Effect<void, PreviewManagerError>;
+    /** Fails on load errors; false when the page's leave prompt kept it (Stay). */
+    readonly navigate: (tabId: string, url: string) => Effect.Effect<boolean, PreviewManagerError>;
     readonly goBack: (tabId: string) => Effect.Effect<void, PreviewManagerError>;
     readonly goForward: (tabId: string) => Effect.Effect<void, PreviewManagerError>;
     readonly refresh: (tabId: string) => Effect.Effect<void, PreviewManagerError>;

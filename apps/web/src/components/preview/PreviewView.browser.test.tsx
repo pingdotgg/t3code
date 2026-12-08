@@ -17,7 +17,7 @@ import { render } from "../../../test/render";
 import type { PreviewableServer } from "./useDiscoveredLocalServers";
 
 const mocks = vi.hoisted(() => ({
-  navigate: vi.fn(async (_tabId: string, _url: string): Promise<void> => undefined),
+  navigate: vi.fn(async (_tabId: string, _url: string): Promise<boolean> => true),
   rememberPreviewUrl: vi.fn(),
   readPreparedConnection: vi.fn(() => ({ httpBaseUrl: "http://172.25.85.75:3773" })),
   readEnvironmentScope: vi.fn((_environmentId?: unknown, _scope?: unknown) => true),
@@ -271,6 +271,37 @@ describe("PreviewView", () => {
         <ToastProvider timeout={0}>{view()}</ToastProvider>
       </ComposerHandleContext>,
     );
+
+  it("remembers a typed address only when the page lets it leave", async () => {
+    setup();
+    await using _screen = await render(<ToastProvider timeout={0}>{view()}</ToastProvider>);
+    const submit = async (url: string) => {
+      const address = page.getByRole("textbox", { name: "Search or enter URL" });
+      await userEvent.clear(address);
+      await userEvent.type(address, `${url}{Enter}`);
+    };
+
+    mocks.navigate.mockResolvedValueOnce(false);
+    await submit("http://example.com/stayed");
+    await vi.waitFor(() =>
+      expect(mocks.navigate).toHaveBeenCalledWith(TEST_RUNTIME_TAB_ID, "http://example.com/stayed"),
+    );
+    expect(mocks.rememberPreviewUrl).not.toHaveBeenCalled();
+    expect(mocks.recordVisitForThread).not.toHaveBeenCalled();
+
+    await submit("http://example.com/left");
+    await vi.waitFor(() =>
+      expect(mocks.recordVisitForThread).toHaveBeenCalledWith(
+        TEST_THREAD_REF,
+        "http://example.com/left",
+      ),
+    );
+    expect(mocks.rememberPreviewUrl).toHaveBeenCalledOnce();
+    expect(mocks.rememberPreviewUrl).toHaveBeenCalledWith(
+      TEST_THREAD_REF,
+      "http://example.com/left",
+    );
+  });
 
   it.each([
     { kind: "screenshot", capture: "Capture screenshot", saved: "Screenshot saved" },
