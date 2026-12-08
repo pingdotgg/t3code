@@ -1026,6 +1026,8 @@ function splitMarkdownBlocks(
   let afterQuote = false;
   // A quoted heading, break or fence leaves no paragraph for the next line to continue.
   let afterClosedQuoteLeaf = false;
+  // Remark-math reads an unclosed quoted `$$` and the quoted lines after it as paragraph text.
+  let quotedMath = false;
   let definitionChars = 0;
   let footnoteChars = 0;
   let footnoteCapExceeded = false;
@@ -1653,8 +1655,10 @@ function splitMarkdownBlocks(
             BLOCK_QUOTE.test(line) || (afterQuote && paragraphOpen && !(item && opensItem));
           const quoted = QUOTE_MARKERS.exec(line)?.[0];
           const quotedContent = quoted === undefined ? "" : line.slice(quoted.length);
+          quotedMath ||= quoted !== undefined && math && DISPLAY_MATH_OPEN.test(quotedContent);
           closedQuoteLeaf =
             quoted !== undefined &&
+            !quotedMath &&
             (ATX_HEADING.test(quotedContent) ||
               THEMATIC_BREAK.test(quotedContent) ||
               FENCE_OPEN.test(quotedContent));
@@ -1704,6 +1708,7 @@ function splitMarkdownBlocks(
     previousIndent = indent;
     if (afterBlankLine) {
       ambiguousHtml = false;
+      quotedMath = false;
       resetFlow(lineIndex + 1, false);
     }
     afterClosedQuoteLeaf = closedQuoteLeaf;
