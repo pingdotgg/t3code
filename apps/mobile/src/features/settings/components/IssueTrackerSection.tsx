@@ -211,20 +211,20 @@ export function IssueTrackerCredentialForm(props: {
   return (
     <View className="gap-3 p-4">
       {login ? (
-        <View pointerEvents={locked ? "none" : "auto"}>
-          <SegmentedControl
-            size="compact"
-            options={[
-              { value: "token", label: tracker.credential.label },
-              { value: "environment", label: login.label },
-            ]}
-            selected={authentication}
-            onSelect={(value) => {
-              setAuthentication(value);
-              setFailure(null);
-            }}
-          />
-        </View>
+        <SegmentedControl
+          size="compact"
+          options={[
+            { value: "token", label: tracker.credential.label },
+            { value: "environment", label: login.label },
+          ]}
+          selected={authentication}
+          disabled={locked}
+          onSelect={(value) => {
+            if (locked) return;
+            setAuthentication(value);
+            setFailure(null);
+          }}
+        />
       ) : null}
       {fields.map((field) => (
         <ConnectionFormField

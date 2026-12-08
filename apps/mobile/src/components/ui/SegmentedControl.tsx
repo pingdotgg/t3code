@@ -12,6 +12,7 @@ const NativeSegmentedControl = requireNativeView<
   ViewProps & {
     labels: string[];
     selectedIndex: number;
+    disabled?: boolean;
     trackColor: string;
     selectedColor: string;
     textColor: string;
@@ -39,12 +40,14 @@ export function SegmentedControl<Value extends string | number>(
       <NativeSegmentedControl
         labels={props.options.map((option) => option.label)}
         selectedIndex={props.options.findIndex((option) => option.value === props.selected)}
+        disabled={props.disabled === true}
         trackColor={trackColor}
         selectedColor={selectedColor}
         textColor={selectedTextColor}
         mutedColor={mutedColor}
         appearance={colorScheme}
         onSelectionChange={({ nativeEvent }) => {
+          if (props.disabled) return;
           const option = props.options[nativeEvent.index];
           if (option) props.onSelect(option.value);
         }}

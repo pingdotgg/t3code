@@ -70,7 +70,8 @@ export function SegmentedControl<Value extends string | number>(
               key={`${typeof option.value}:${option.value}`}
               accessibilityRole={props.role ?? "button"}
               accessibilityLabel={option.accessibilityLabel ?? option.label}
-              accessibilityState={{ selected }}
+              accessibilityState={{ selected, disabled: props.disabled === true }}
+              disabled={props.disabled === true}
               onPress={() => props.onSelect(option.value)}
               className="flex-1 items-center justify-center rounded-full px-2 py-1 active:opacity-70"
               style={{ minHeight: minHeight - 6 }}

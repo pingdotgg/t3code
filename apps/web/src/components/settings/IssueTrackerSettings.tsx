@@ -12,7 +12,7 @@ import {
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { T, useGT, useMessages } from "gt-react";
 import { ChevronDownIcon, ExternalLinkIcon, PlusIcon, XIcon } from "lucide-react";
-import { useState, type ElementType } from "react";
+import { useState, type ChangeEvent, type ElementType, type KeyboardEvent } from "react";
 import type {
   EnvironmentId,
   IssueTrackerAuthentication,
@@ -238,36 +238,14 @@ function TrackerRow({
           {/* Locked while saving, so an edit made mid-request is not overwritten by the saved value. */}
           <fieldset disabled={!canEdit || busy} className="contents">
             <div className="px-3 pb-4 pt-1 sm:px-4">
-              {login ? (
-                <SettingsRow
-                  title={gt`Authentication`}
-                  control={
-                    <Select
-                      value={authentication}
-                      onValueChange={(value) => {
-                        if (value === "token" || value === "environment") {
-                          setAuthentication(value);
-                          setFailure(null);
-                        }
-                      }}
-                    >
-                      <SelectTrigger
-                        size="sm"
-                        aria-label={gt`Authentication`}
-                        className="w-full @min-[32rem]/settings-row:w-56"
-                      >
-                        <SelectValue>
-                          {environment ? login.label : tracker.credential.label}
-                        </SelectValue>
-                      </SelectTrigger>
-                      <SelectPopup>
-                        <SelectItem value="token">{tracker.credential.label}</SelectItem>
-                        <SelectItem value="environment">{login.label}</SelectItem>
-                      </SelectPopup>
-                    </Select>
-                  }
-                />
-              ) : null}
+              <TrackerAuthenticationRow
+                tracker={tracker}
+                value={authentication}
+                onChange={(value) => {
+                  setAuthentication(value);
+                  setFailure(null);
+                }}
+              />
               <CredentialFieldRows
                 tracker={tracker}
                 fields={fields}
@@ -320,15 +298,11 @@ function TrackerRow({
                         {gt`Connect`}
                       </Button>
                     ) : (
-                      <SecretInput
+                      <TrackerTokenInput
                         id={inputId}
-                        size="sm"
-                        className="min-w-0 flex-1"
                         configured={tracker.connected}
-                        value=""
-                        onCommit={(next) => {
-                          if (next.trim()) void submit(next.trim());
-                        }}
+                        explicit={login !== undefined}
+                        onSave={submit}
                       />
                     )}
                     {tracker.connected ? (
@@ -511,6 +485,103 @@ function CredentialFieldRows({
   ));
 }
 
+function TrackerAuthenticationRow({
+  tracker,
+  value,
+  onChange,
+}: {
+  readonly tracker: IssueTrackerConnection;
+  readonly value: IssueTrackerAuthentication;
+  readonly onChange: (value: IssueTrackerAuthentication) => void;
+}) {
+  const gt = useGT();
+  const login = tracker.environmentLogin;
+  if (!login) return null;
+  return (
+    <SettingsRow
+      title={gt`Authentication`}
+      control={
+        <Select
+          value={value}
+          onValueChange={(next) => {
+            if (next === "token" || next === "environment") onChange(next);
+          }}
+        >
+          <SelectTrigger
+            size="sm"
+            aria-label={gt`Authentication`}
+            className="w-full @min-[32rem]/settings-row:w-56"
+          >
+            <SelectValue>
+              {value === "environment" ? login.label : tracker.credential.label}
+            </SelectValue>
+          </SelectTrigger>
+          <SelectPopup>
+            <SelectItem value="token">{tracker.credential.label}</SelectItem>
+            <SelectItem value="environment">{login.label}</SelectItem>
+          </SelectPopup>
+        </Select>
+      }
+    />
+  );
+}
+
+function TrackerTokenInput({
+  id,
+  configured,
+  explicit,
+  onSave,
+}: {
+  readonly id: string;
+  readonly configured?: boolean;
+  readonly explicit: boolean;
+  readonly onSave: (token: string) => Promise<boolean>;
+}) {
+  const gt = useGT();
+  const [draft, setDraft] = useState("");
+  const save = (value: string) => {
+    const token = value.trim();
+    if (token)
+      void onSave(token).then((saved) => {
+        if (saved) setDraft("");
+      });
+  };
+  return (
+    <>
+      <SecretInput
+        id={id}
+        size="sm"
+        className="min-w-0 flex-1"
+        configured={configured ?? false}
+        value={explicit ? draft : ""}
+        {...(explicit
+          ? {
+              onChange: (event: ChangeEvent<HTMLInputElement>) =>
+                setDraft(event.currentTarget.value),
+              onKeyDown: (event: KeyboardEvent<HTMLInputElement>) => {
+                if (event.key !== "Enter" || event.nativeEvent.isComposing || event.keyCode === 229)
+                  return;
+                event.preventDefault();
+                save(draft);
+              },
+            }
+          : { onCommit: save })}
+      />
+      {explicit ? (
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          disabled={!draft.trim()}
+          onClick={() => save(draft)}
+        >
+          {gt`Connect`}
+        </Button>
+      ) : null}
+    </>
+  );
+}
+
 function AddAccountRow({
   tracker,
   failure,
@@ -518,12 +589,27 @@ function AddAccountRow({
 }: {
   readonly tracker: IssueTrackerConnection;
   readonly failure: string | null;
-  readonly onAdd: (token: string, values: Readonly<Record<string, string>>) => Promise<boolean>;
+  readonly onAdd: (
+    token: string | undefined,
+    values: Readonly<Record<string, string>>,
+  ) => Promise<boolean>;
 }) {
   const gt = useGT();
   const [adding, setAdding] = useState(false);
+  const [authentication, setAuthentication] = useState<IssueTrackerAuthentication>("token");
   const [values, setValues] = useState<Readonly<Record<string, string>>>({});
+  const login = tracker.environmentLogin;
+  const environment = authentication === "environment" && login !== undefined;
   const inputId = `issue-tracker-${tracker.tracker}-add-account`;
+  const save = async (token: string | undefined) => {
+    const added = await onAdd(token, values);
+    if (added) {
+      setAdding(false);
+      setValues({});
+      setAuthentication("token");
+    }
+    return added;
+  };
   if (!adding) {
     return (
       <SettingsRow
@@ -540,35 +626,45 @@ function AddAccountRow({
   }
   return (
     <>
+      <TrackerAuthenticationRow
+        tracker={tracker}
+        value={authentication}
+        onChange={setAuthentication}
+      />
       <CredentialFieldRows
         tracker={tracker}
+        fields={environment ? login.fields : (tracker.credential.fields ?? [])}
         inputId={inputId}
         values={values}
         onChange={setValues}
       />
       <SettingsRow
-        title={<label htmlFor={inputId}>{tracker.credential.label}</label>}
+        title={
+          environment ? login.label : <label htmlFor={inputId}>{tracker.credential.label}</label>
+        }
         description={
           <>
-            {gt`For the new ${{ tracker: tracker.displayName }} account.`}
+            {environment
+              ? login.description
+              : gt`For the new ${{ tracker: tracker.displayName }} account.`}
             {failure ? <span className="block text-destructive">{failure}</span> : null}
           </>
         }
         control={
-          <SecretInput
-            id={inputId}
-            size="sm"
-            className="w-full min-w-0 @min-[32rem]/settings-row:w-56"
-            value=""
-            onCommit={(next) => {
-              if (!next.trim()) return;
-              void onAdd(next.trim(), values).then((added) => {
-                if (!added) return;
-                setAdding(false);
-                setValues({});
-              });
-            }}
-          />
+          <div className="flex w-full min-w-0 items-center gap-2 @min-[32rem]/settings-row:w-56">
+            {environment ? (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => void save(undefined)}
+              >
+                {gt`Connect`}
+              </Button>
+            ) : (
+              <TrackerTokenInput id={inputId} explicit={login !== undefined} onSave={save} />
+            )}
+          </div>
         }
       />
     </>
