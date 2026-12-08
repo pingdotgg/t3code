@@ -40,6 +40,7 @@ const ClientCacheSummaryRows = Schema.Array(
     payloadBytes: Schema.Number,
   }),
 );
+const decodeClientCacheSummaryRows = Schema.decodeUnknownEffect(ClientCacheSummaryRows);
 
 const MobileDatabaseOperation = Schema.Literals([
   "open",
@@ -146,7 +147,7 @@ const makeLazy = Effect.gen(function* () {
       return { _tag: "Failure", error: databaseError("open")(cause) };
     }
     if (closed) {
-      void database.closeAsync().catch(() => undefined);
+      await database.closeAsync().catch(() => undefined);
       return { _tag: "Failure", error: databaseError("close")(new Error("Database closed.")) };
     }
     openedDatabase = database;
@@ -327,8 +328,9 @@ const makeLazy = Effect.gen(function* () {
               ORDER BY environment_id, kind
             `),
       ).pipe(
-        Effect.flatMap(Schema.decodeUnknownEffect(ClientCacheSummaryRows)),
-        Effect.mapError(databaseError("inspect-caches")),
+        Effect.flatMap((rows) =>
+          decodeClientCacheSummaryRows(rows).pipe(Effect.mapError(databaseError("inspect-caches"))),
+        ),
         Effect.map((rows): ReadonlyArray<ClientCacheSummaryRow> =>
           rows.map((row) => ({
             environmentId: row.environmentId as EnvironmentId,
