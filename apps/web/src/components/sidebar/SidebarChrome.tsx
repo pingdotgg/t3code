@@ -5,8 +5,10 @@ import { memo } from "react";
 import { Link, useLocation, useNavigate } from "@tanstack/react-router";
 
 import { useAtomValue } from "@effect/atom-react";
+import { resolveSidebarLogo } from "../../branding.logic";
 import { useEnvironmentIdentificationMode } from "../../hooks/useSettings";
 import { useHiddenNavigationEntries } from "../../hooks/useHiddenNavigationEntries";
+import { useRenderedAppearance } from "../../hooks/useTheme";
 import { shortcutLabelForCommand } from "../../keybindings";
 import {
   navigateHistory,
@@ -190,8 +192,16 @@ function SidebarBrand({ onBackdrop }: { onBackdrop: boolean }) {
 
 function SidebarBrandMark({ onBackdrop }: { onBackdrop: boolean }) {
   const ui = useAtomValue(globalUiPolicyAtom);
-  if (ui?.logoUrl !== undefined) {
-    return <img alt={ui.appName ?? ""} className="h-4 w-auto shrink-0" src={ui.logoUrl} />;
+  const renderedAppearance = useRenderedAppearance();
+  const logo = resolveSidebarLogo(ui, onBackdrop || renderedAppearance === "dark");
+  if (logo !== null) {
+    return (
+      <img
+        alt={ui?.appName ?? ""}
+        className={cn("h-5 w-auto max-w-36 shrink-0 object-contain", logo.invert && "invert")}
+        src={logo.src}
+      />
+    );
   }
   if (ui?.appName !== undefined) {
     return <span className="truncate text-sm font-medium tracking-tight">{ui.appName}</span>;

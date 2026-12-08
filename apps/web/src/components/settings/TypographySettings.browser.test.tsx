@@ -7,6 +7,8 @@ import "~/index.css";
 import { act, fakeTimers, render } from "../../../test/render";
 import { TYPOGRAPHY_ADVANCED_STORAGE_KEY } from "../../appearanceFonts";
 import { removeLocalStorageItem } from "../../hooks/useLocalStorage";
+import { settingForKey, settingForRow } from "../../plana/companyPolicy.logic";
+import { ManagedPolicyEditorProvider } from "./managedPolicyEdit";
 import { TypographySection } from "./TypographySettings";
 
 const state = vi.hoisted(() => ({
@@ -109,5 +111,27 @@ describe("TypographySection", () => {
     await expect.element(input).toHaveValue("  NoSuchFont  ");
     await expect.element(input).toHaveAttribute("aria-invalid", "true");
     expect(state.settings).toBe(savedSettings);
+  });
+
+  it("renders the interface font size half inert in policy edit mode while keeping family editable", async () => {
+    using _storage = setup(null);
+    await using screen = await render(
+      <ManagedPolicyEditorProvider
+        value={{
+          document: { schemaVersion: 1, organization: "Acme" },
+          settings: DEFAULT_UNIFIED_SETTINGS,
+          update: () => {},
+          settingForRow,
+          settingForKey,
+        }}
+      >
+        <TypographySection />
+      </ManagedPolicyEditorProvider>,
+    );
+    const familyInput = screen.getByRole("textbox", { name: "Interface font family" }).element();
+    expect(familyInput.closest("[inert]")).toBeNull();
+    const sizeTrigger = document.querySelector('[aria-label="Interface font size"]');
+    expect(sizeTrigger).not.toBeNull();
+    expect(sizeTrigger?.closest("[inert]")).not.toBeNull();
   });
 });

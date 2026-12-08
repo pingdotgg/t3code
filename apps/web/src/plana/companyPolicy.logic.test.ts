@@ -6,7 +6,13 @@ import {
   withHiddenSetting,
   withPolicyValues,
 } from "../components/settings/managedPolicyEdit.logic";
-import { deleteCompanySecret, policyDocumentProblem, settingForKey } from "./companyPolicy.logic";
+import {
+  deleteCompanySecret,
+  policyDocumentProblem,
+  saveCompanyPolicy,
+  settingForKey,
+  settingForRow,
+} from "./companyPolicy.logic";
 
 describe("editing the company policy from Settings rows", () => {
   it("writes row changes into the policy, keeping locks, and reads them back", () => {
@@ -40,6 +46,41 @@ describe("editing the company policy from Settings rows", () => {
     expect(settings.toolCallVisibility).toBe("hideAll");
     expect(settings.enableAgentBrowserAccess).toBe(false);
   });
+
+  it("maps sidebarRowLayout as a manageable Settings row and keeps fontSizeInterface unmapped", () => {
+    expect(settingForRow("sidebar-row-layout")).toEqual({
+      scope: "client",
+      key: "sidebarRowLayout",
+    });
+    expect(settingForRow("interface-font")).toEqual({ scope: "client", key: "fontFamilySans" });
+    expect(settingForKey("fontSizeInterface")).toBeNull();
+
+    const start: ManagedPolicyDocument = {
+      schemaVersion: 1,
+      organization: "Acme Fastigheter",
+      clientSettings: {
+        sidebarRowLayout: { value: { top: ["title"], hidden: ["branch"] }, locked: true },
+      },
+    };
+    const edited = withPolicyValues(
+      start,
+      {
+        sidebarRowLayout: { top: ["title", "spacer", "time"], hidden: ["branch"] },
+        fontSizeInterface: 16,
+      },
+      settingForKey,
+    );
+    expect(edited.clientSettings?.sidebarRowLayout).toEqual({
+      value: { top: ["title", "spacer", "time"], hidden: ["branch"] },
+      locked: true,
+    });
+    expect(edited.clientSettings?.fontSizeInterface).toBeUndefined();
+    expect(policyDocumentProblem(edited)).toBeUndefined();
+    expect(policyDraftSettings(edited).sidebarRowLayout).toEqual({
+      top: ["title", "spacer", "time"],
+      hidden: ["branch"],
+    });
+  });
 });
 
 describe("control plane auth", () => {
@@ -64,6 +105,38 @@ describe("control plane auth", () => {
           authorization: "Bearer clerk-jwt",
         },
       ]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("returns clear failure messages for 412, 403, and 500 policy saves", async () => {
+    const document: ManagedPolicyDocument = { schemaVersion: 1, organization: "Acme" };
+    const responses = [
+      new Response(JSON.stringify({ error: "Precondition failed" }), { status: 412 }),
+      new Response(JSON.stringify({ error: "Forbidden" }), { status: 403 }),
+      new Response("Internal Server Error", { status: 500 }),
+    ];
+    vi.stubGlobal("fetch", () => Promise.resolve(responses.shift()!));
+    try {
+      const conflict = await saveCompanyPolicy({ conn, document, etag: '"v1"' });
+      expect(conflict).toEqual({
+        ok: false,
+        conflict: true,
+        error: "Someone saved the policy after you opened it. Reload to see their version.",
+      });
+
+      const forbidden = await saveCompanyPolicy({ conn, document, etag: '"v1"' });
+      expect(forbidden).toEqual({
+        ok: false,
+        error: "You don't have permission to save this organization's policy.",
+      });
+
+      const serverError = await saveCompanyPolicy({ conn, document, etag: '"v1"' });
+      expect(serverError).toEqual({
+        ok: false,
+        error: "The policy service answered HTTP 500.",
+      });
     } finally {
       vi.unstubAllGlobals();
     }

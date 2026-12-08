@@ -172,7 +172,7 @@ export const CLIENT_SETTING_ADMIN = {
   threadDetailsUsageEnabled: null,
   threadDetailsItems: null,
   threadDetailsOrder: null,
-  sidebarRowLayout: null,
+  sidebarRowLayout: "sidebar-row-layout",
   sidebarWorkingShelfEnabled: null,
   sidebarProjectGroupingMode: null,
   sidebarProjectGroupingOverrides: null,

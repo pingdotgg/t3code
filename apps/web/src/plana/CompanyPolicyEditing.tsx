@@ -67,8 +67,20 @@ function isCompanyPolicyDirty(session: CompanyPolicySession): boolean {
   return JSON.stringify(session.document) !== JSON.stringify(session.saved.document);
 }
 
-const reportError = (title: string, description: string) =>
-  toastManager.add({ type: "error", title, description });
+const reportError = (
+  title: string,
+  description: string,
+  action?: { readonly label: string; readonly onClick: () => void },
+) =>
+  toastManager.add({
+    type: "error",
+    title,
+    description,
+    data: { fullDescription: true },
+    ...(action === undefined
+      ? {}
+      : { actionProps: { children: action.label, onClick: action.onClick } }),
+  });
 
 /**
  * Lets an organization admin switch Settings into editing the organization's policy, which
@@ -123,7 +135,14 @@ export function CompanyPolicyEditingProvider(props: { readonly children: ReactNo
       });
       if (!result.ok) {
         setBusy(false);
-        reportError(gt`Policy not saved`, result.error);
+        const { organization, conn } = session;
+        reportError(
+          gt`Policy not saved`,
+          result.error,
+          result.conflict
+            ? { label: gt`Reload`, onClick: () => void load(organization, conn) }
+            : undefined,
+        );
         return;
       }
       if (await load(session.organization, session.conn)) {

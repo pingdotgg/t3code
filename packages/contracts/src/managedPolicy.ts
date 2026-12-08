@@ -113,6 +113,10 @@ export const ManagedPolicyUi = Schema.Struct({
   appName: Schema.optionalKey(TrimmedNonEmptyString),
   /** An image shown in the sidebar header and used as the favicon. */
   logoUrl: Schema.optionalKey(HttpsUrl),
+  /** Optional logo shown on dark surfaces (dark mode and stage backdrops) instead of `logoUrl`. */
+  darkLogoUrl: Schema.optionalKey(HttpsUrl),
+  /** Set true for a single dark monochrome `logoUrl` so dark surfaces invert it for contrast. */
+  monochromeLogo: Schema.optionalKey(Schema.Boolean),
 });
 export type ManagedPolicyUi = typeof ManagedPolicyUi.Type;
 

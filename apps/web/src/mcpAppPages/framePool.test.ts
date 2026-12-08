@@ -2,6 +2,7 @@ import { EnvironmentId, type McpAppPagesApp, type McpAppPagesState } from "@t3to
 import { describe, expect, it } from "vite-plus/test";
 
 import { frameKey, keepAliveKeys, nextFramePool, poolKey, type PooledPageFrame } from "./framePool";
+import { formatAppHeading, formatAppPageHeading, formatAppPageTitle } from "./pageLabels";
 import { resolveMcpAppPageLink } from "./pageLinks";
 
 const ALPHA = EnvironmentId.make("alpha");
@@ -204,5 +205,28 @@ describe("resolveMcpAppPageLink", () => {
     expect(
       resolveMcpAppPageLink({ _tag: "off" }, "ui://inbox/index.html", "inbox.open", []),
     ).toBeUndefined();
+  });
+});
+
+describe("app page labels", () => {
+  it("strips raw tool name prefixes from row headings and humanizes raw tool names", () => {
+    expect(
+      formatAppPageHeading({
+        pageTitle: "show_note",
+        pageTool: "notes.show_note",
+        rowTitle: "Site visit",
+      }),
+    ).toBe("Site visit");
+    expect(
+      formatAppPageHeading({
+        pageTitle: "show_note",
+        pageTool: "notes.show_note",
+        rowTitle: "   ",
+      }),
+    ).toBe("Show note");
+    expect(formatAppPageTitle("Inbox", "mcp-apps-inbox.list_inbox")).toBe("Inbox");
+    expect(formatAppPageTitle(undefined, "notes.show_note")).toBe("Show note");
+    expect(formatAppHeading("mcp-apps-inbox")).toBe("Inbox");
+    expect(formatAppHeading("property-notes")).toBe("Property notes");
   });
 });

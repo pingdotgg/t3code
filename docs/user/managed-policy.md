@@ -59,7 +59,7 @@ Run `t3 policy settings` to list every manageable path from `settings.json` and 
 - `"locked": false` sets a default (users can override).
 - `"locked": true` enforces the value across Settings and project overrides.
 
-Set `defaultTheme` to start every web and desktop client on one theme, such as the built-in `plana` or a published [environment theme](appearance.md#environment-themes). Each client adopts it once, and users can then pick their own theme. An organization admin sets this with **Default theme** under **Edit company policy** in Settings, and a new organization's policy starts with `plana`.
+Set `defaultTheme` to start every web and desktop client on one theme, such as a built-in theme or a published [environment theme](appearance.md#environment-themes) like `plana`. Each client adopts it once, and users can then pick their own theme. An organization admin sets this with **Default theme** under **Edit company policy** in Settings, and a new organization's policy locks `defaultTheme` to `plana`.
 
 Locking `linkedEnvironmentsEnabled` to `false` also disables existing links. T3 Code stops reading, waiting on, or interrupting threads through those links and stops checking whether linked machines are reachable. You can still unlink and revoke access. Saved links work again after removing the policy and restarting T3 Code if the links are still valid and linked environments are enabled.
 
@@ -187,12 +187,14 @@ A top-level `ui` block hides parts of the web and desktop interface that your us
 - `shell`: `"plana"` marks a policy written for Plana; `"default"` is used when `shell` is left out. The shell hides and presets nothing by itself: list surfaces under `hidden` and defaults under `clientSettings`.
 - `appName`: Replaces "T3 Code" in the window title, at the top of the sidebar, and on the welcome page.
 - `logoUrl`: An `https://` image used as the favicon and at the top of the sidebar instead of the name.
+- `darkLogoUrl`: Optional `https://` logo shown in dark mode and on dark stage backdrops instead of `logoUrl`.
+- `monochromeLogo`: Set `true` for a single dark monochrome `logoUrl` (when `darkLogoUrl` is omitted) so dark mode inverts it cleanly for contrast.
 
 ## Client settings
 
 A top-level `clientSettings` map sets defaults or locks browser/client preferences (such as `language`, `toolCallVisibility`, or `sidebarThreadSortOrder`) using the same `{ "value": ..., "locked": true | false }` shape as `settings`. Locked values override local user preferences while the policy is active; removing the policy restores the user's saved preferences.
 
-A new Plana organization gets a starting policy the first time its policy is read. It selects the `plana` shell, hides all seven `ui.hidden` surfaces, starts clients on the `plana` theme, turns off agent update checks (`enableProviderUpdateChecks`, so the sidebar offers no agent updates), and sets these defaults: Swedish, compact tool calls (`toolCallVisibility`: `"zen"`), Plana's interface font (`fontFamilySans`: `"Instrument Sans Variable"`), and sidebar rows that show only each conversation's title and status (`sidebarRowLayout`). They are ordinary policy entries, so an admin changes or removes them like any other.
+A new Plana organization gets a starting policy the first time its policy is read. It selects the `plana` shell, hides all seven `ui.hidden` surfaces, locks `defaultTheme` to the published `plana` theme, turns off agent update checks (`enableProviderUpdateChecks`, so the sidebar offers no agent updates), and sets these defaults: Swedish, compact tool calls (`toolCallVisibility`: `"zen"`), Plana's interface font (`fontFamilySans`: `"Instrument Sans Variable"`), and sidebar rows that show only each conversation's title and status (`sidebarRowLayout`). They are ordinary policy entries, so an admin changes or removes them like any other.
 
 ## Trace agents to Braintrust
 

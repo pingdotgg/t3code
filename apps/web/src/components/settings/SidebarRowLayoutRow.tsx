@@ -59,7 +59,6 @@ import {
 } from "@t3tools/client-runtime/thread-row-preview-threads";
 
 import { cn } from "~/lib/utils";
-import { updateClientSettings, useClientSettings } from "../../hooks/useSettings";
 import { IssueGlyph } from "../issue/issuePresentation";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 import {
@@ -106,10 +105,7 @@ import {
 } from "../ui/dialog";
 import { SettingResetButton, SettingsRow } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
-
-function saveLayout(layout: SidebarRowLayout) {
-  updateClientSettings({ sidebarRowLayout: storedSidebarRowLayout(layout) });
-}
+import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
 
 function useItemLabel() {
   const m = useMessages();
@@ -120,15 +116,20 @@ function useItemLabel() {
 export function SidebarRowLayoutRow() {
   const gt = useGT();
   const searchableSetting = useSearchableSetting();
-  const isDefault = isDefaultSidebarRowLayout(
-    resolveSidebarRowLayout(useClientSettings((settings) => settings.sidebarRowLayout)),
-  );
+  const storedLayout = useScopedSettings((settings) => settings.sidebarRowLayout);
+  const updateSettings = useUpdateScopedSettings();
+  const layout = resolveSidebarRowLayout(storedLayout);
+  const isDefault = isDefaultSidebarRowLayout(layout);
+  const saveLayout = (next: SidebarRowLayout) => {
+    updateSettings({ sidebarRowLayout: storedSidebarRowLayout(next) });
+  };
   const reset = () => saveLayout(DEFAULT_SIDEBAR_ROW_LAYOUT);
   const doneRef = useRef<HTMLButtonElement>(null);
   const sensorRef = useRef<SidebarPointerSensor | null>(null);
   return (
     <SettingsRow
       {...searchableSetting("sidebar-row-layout")}
+      managedPaths={["sidebarRowLayout"]}
       description={gt`Choose what sidebar thread cards show, and where.`}
       resetAction={
         isDefault ? null : (
@@ -160,7 +161,11 @@ export function SidebarRowLayoutRow() {
               </DialogDescription>
             </DialogHeader>
             <DialogPanel>
-              <SidebarRowLayoutEditor sensorRef={sensorRef} />
+              <SidebarRowLayoutEditor
+                layout={layout}
+                onSaveLayout={saveLayout}
+                sensorRef={sensorRef}
+              />
             </DialogPanel>
             <DialogFooter variant="bare">
               <Button
@@ -189,15 +194,16 @@ export function SidebarRowLayoutRow() {
 const LINES = ["top", "middle", "bottom", "hidden"] as const;
 
 function SidebarRowLayoutEditor({
+  layout,
+  onSaveLayout,
   sensorRef,
 }: {
+  layout: SidebarRowLayout;
+  onSaveLayout: (layout: SidebarRowLayout) => void;
   sensorRef: RefObject<SidebarPointerSensor | null>;
 }) {
   const gt = useGT();
   const label = useItemLabel();
-  const layout = resolveSidebarRowLayout(
-    useClientSettings((settings) => settings.sidebarRowLayout),
-  );
   // Nothing moves while dragging: an insertion mark shows the drop spot, and the layout changes once
   // on drop. Positions are measured when the drag starts so the mark cannot shift its own target.
   const [drag, setDrag] = useState<Drag | null>(null);
@@ -284,7 +290,7 @@ function SidebarRowLayoutEditor({
     const release = releaseRef.current;
     const target = current && release ? targetAt(current.key, release) : current?.target;
     if (current && target)
-      saveLayout(moveSidebarRowToken(layout, current.key, target.line, target.index));
+      onSaveLayout(moveSidebarRowToken(layout, current.key, target.line, target.index));
     endDrag();
   };
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- A moved item remounts in its new line; refocus it before workspace focus recovery scrolls to an older control.
@@ -337,7 +343,7 @@ function SidebarRowLayoutEditor({
         gt`${{ item }} moved to ${{ line: lineLabels[target.line] }}, position ${{ position: (findSidebarRowToken(next, key)?.index ?? 0) + 1 }} of ${{ count: next[target.line].length }}.`,
       );
     }
-    saveLayout(next);
+    onSaveLayout(next);
   };
   const draggedToken = drag ? findSidebarRowToken(layout, drag.key)?.token : undefined;
   const lineLabels: Record<SidebarRowLine, string> = {
@@ -391,7 +397,7 @@ function SidebarRowLayoutEditor({
               size="xs"
               variant="ghost-muted"
               onClick={() =>
-                saveLayout(
+                onSaveLayout(
                   insertSidebarRowSpacer(layout, "bottom", Number.POSITIVE_INFINITY).layout,
                 )
               }
@@ -412,6 +418,7 @@ function SidebarRowLayoutEditor({
                 insertAt={drag?.target?.line === line ? drag.target.index : null}
                 refusesDrag={line === "hidden" && draggedToken?.id === "title"}
                 onKeyMove={moveWithKey}
+                onSaveLayout={onSaveLayout}
               />
             ))}
           </div>
@@ -422,7 +429,7 @@ function SidebarRowLayoutEditor({
             hidden, the status stays at the end of the top line.
           </T>
         </p>
-        <RowHeightChoice layout={layout} />
+        <RowHeightChoice layout={layout} onSaveLayout={onSaveLayout} />
       </div>
       {/* The dialog animates with a transform, which would offset a fixed overlay inside it.
           Outside it, the overlay must let the release through, or the next click closes the dialog. */}
@@ -448,6 +455,7 @@ function Lane(props: {
   insertAt: number | null;
   refusesDrag: boolean;
   onKeyMove: (key: string, event: ReactKeyboardEvent) => void;
+  onSaveLayout: (layout: SidebarRowLayout) => void;
 }) {
   const hidden = props.line === "hidden";
   // The insertion index skips the dragged item, matching how a move removes it first.
@@ -465,6 +473,7 @@ function Lane(props: {
         line={props.line}
         dragging={token.key === props.draggingKey}
         onKeyMove={props.onKeyMove}
+        onSaveLayout={props.onSaveLayout}
       />,
     );
   }
@@ -500,6 +509,7 @@ function DraggableChip(props: {
   line: SidebarRowLine;
   dragging: boolean;
   onKeyMove: (key: string, event: ReactKeyboardEvent) => void;
+  onSaveLayout: (layout: SidebarRowLayout) => void;
 }) {
   const gt = useGT();
   const label = useItemLabel();
@@ -539,7 +549,12 @@ function DraggableChip(props: {
       )}
     >
       {tooltip}
-      <ItemFormMenu layout={props.layout} token={props.token} name={name} />
+      <ItemFormMenu
+        layout={props.layout}
+        token={props.token}
+        name={name}
+        onSaveLayout={props.onSaveLayout}
+      />
     </span>
   );
 }
@@ -558,7 +573,12 @@ function useFormLabel() {
 }
 
 /** Icon only keeps a name, such as a computer's, off the sidebar; hover still shows it. */
-function ItemFormMenu(props: { layout: SidebarRowLayout; token: SidebarRowToken; name: string }) {
+function ItemFormMenu(props: {
+  layout: SidebarRowLayout;
+  token: SidebarRowToken;
+  name: string;
+  onSaveLayout: (layout: SidebarRowLayout) => void;
+}) {
   const gt = useGT();
   const formLabel = useFormLabel();
   return (
@@ -581,7 +601,7 @@ function ItemFormMenu(props: { layout: SidebarRowLayout; token: SidebarRowToken;
           <MenuRadioGroup
             value={props.token.form}
             onValueChange={(form: SidebarRowItemForm) =>
-              saveLayout(setSidebarRowTokenForm(props.layout, props.token.key, form))
+              props.onSaveLayout(setSidebarRowTokenForm(props.layout, props.token.key, form))
             }
           >
             {sidebarRowItemForms(props.token.id).map((form) => (
@@ -698,7 +718,7 @@ function PreviewSidebar(props: { layout: SidebarRowLayout }) {
   const environments = useEnvironmentIdentities();
   const machines = useEnvironmentMachines();
   const providerEntries = useAtomValue(sidebarProviderEntriesAtom);
-  const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
+  const timestampFormat = useScopedSettings((settings) => settings.timestampFormat);
   const spansEnvironments = projectGroupsSpanEnvironments(useSidebarProjectGroups());
   const [several, setSeveral] = useState<boolean | null>(null);
   const [seed, setSeed] = useState<number | null>(null);
@@ -874,11 +894,14 @@ function ItemFace(props: { token: SidebarRowToken }) {
 }
 
 /** Two sketched choices: rows that fold empty lines, or rows that all keep every line. */
-function RowHeightChoice(props: { layout: SidebarRowLayout }) {
+function RowHeightChoice(props: {
+  layout: SidebarRowLayout;
+  onSaveLayout: (layout: SidebarRowLayout) => void;
+}) {
   const gt = useGT();
   const fixed = props.layout.keepLines.length > 0;
   const setFixed = (kept: boolean) =>
-    saveLayout(
+    props.onSaveLayout(
       setSidebarRowLineKept(setSidebarRowLineKept(props.layout, "middle", kept), "bottom", kept),
     );
   return (

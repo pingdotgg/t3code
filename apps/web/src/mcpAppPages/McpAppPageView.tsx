@@ -22,6 +22,7 @@ import { useEnvironmentQuery } from "../state/query";
 import { serverEnvironment } from "../state/server";
 import { useAtomCommand } from "../state/use-atom-command";
 import { frameKey, keepAliveKeys, nextFramePool, poolKey, type PooledPageFrame } from "./framePool";
+import { formatAppPageHeading, formatAppPageTitle } from "./pageLabels";
 import { PageMessageDialog } from "./PageMessageDialog";
 import { usePageHandlers } from "./usePageHandlers";
 
@@ -70,7 +71,7 @@ function PooledPage(props: {
       />
       <PageMessageDialog
         environmentId={entry.environmentId}
-        appTitle={found?.page.title ?? appId}
+        appTitle={formatAppPageTitle(found?.page.title, appId)}
         request={messageRequest}
       />
     </>
@@ -180,14 +181,17 @@ export function McpAppPageView(props: {
     setPool((current) => current.filter((entry) => poolKey(entry) !== wantKey));
   };
 
-  const title = found?.page.title ?? pageTool;
-  const heading = row === null || row === undefined ? title : `${title} · ${row.title}`;
+  const heading = formatAppPageHeading({
+    pageTitle: found?.page.title,
+    pageTool,
+    rowTitle: row?.title,
+  });
   const shown = active !== undefined;
   const status = shown ? null : failure !== null && failure.key === openKey ? (
     <>
       <p>
         <T>
-          Unable to open <Var>{title}</Var>: <Var>{failure.message}</Var>
+          Unable to open <Var>{heading}</Var>: <Var>{failure.message}</Var>
         </T>
       </p>
       <Button onClick={reopen} size="sm" variant="outline">
@@ -243,7 +247,7 @@ export function McpAppPageView(props: {
         <header className="flex h-12 shrink-0 items-center justify-between gap-3 border-border border-b px-4">
           <h1 className="truncate font-semibold text-foreground text-sm">{heading}</h1>
           <Button
-            aria-label={gt`Reload ${{ page: title }}`}
+            aria-label={gt`Reload ${{ page: heading }}`}
             onClick={reopen}
             size="xs"
             type="button"

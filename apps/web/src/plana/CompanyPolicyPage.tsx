@@ -8,7 +8,7 @@ import {
   type ManagedProviderInstance,
   type RuntimeMode,
 } from "@t3tools/contracts";
-import { BUILT_IN_THEMES, PLANA_THEME } from "@t3tools/shared/themePalettes";
+import { BUILT_IN_THEMES } from "@t3tools/shared/themePalettes";
 import { T, useGT, useMessages, Var, msg } from "gt-react";
 import { PlusIcon, Trash2Icon } from "lucide-react";
 import { useState, type ReactNode } from "react";
@@ -31,6 +31,7 @@ import {
 } from "../components/ui/select";
 import { Switch } from "../components/ui/switch";
 import { Textarea } from "../components/ui/textarea";
+import { useEnvironmentThemeDefinitions } from "../hooks/useEnvironmentTheme";
 import { useCompanyPolicy } from "./CompanyPolicyEditing";
 import type { RemoteAuditRow, RemoteSecretMeta, SecretInput } from "./companyPolicy.logic";
 
@@ -69,7 +70,6 @@ const SURFACE_LABELS = {
   },
 } satisfies Record<UiSurface, { readonly title: string; readonly detail: string }>;
 
-const THEMES = [PLANA_THEME, ...BUILT_IN_THEMES];
 const UNSET = "__unset";
 
 const withUi = (document: ManagedPolicyDocument, patch: FieldPatch<ManagedPolicyUi>) => {
@@ -179,7 +179,21 @@ function LookSection(props: { document: ManagedPolicyDocument; update: Update })
   const gt = useGT();
   const { document, update } = props;
   const ui = document.ui ?? {};
+  const environmentThemes = useEnvironmentThemeDefinitions();
   const theme = policyEntry(document, { scope: "server", key: "defaultTheme" });
+  const currentThemeId = typeof theme?.value === "string" ? theme.value : null;
+  const seenThemeIds = new Set<string>();
+  const availableThemes = [...environmentThemes, ...BUILT_IN_THEMES]
+    .filter((candidate) => {
+      if (seenThemeIds.has(candidate.id)) return false;
+      seenThemeIds.add(candidate.id);
+      return true;
+    })
+    .map((candidate) => ({ id: candidate.id, label: candidate.label }));
+  const themeOptions =
+    currentThemeId !== null && !seenThemeIds.has(currentThemeId)
+      ? [{ id: currentThemeId, label: currentThemeId }, ...availableThemes]
+      : availableThemes;
   const threadOrder = policyEntry(document, { scope: "client", key: "sidebarThreadSortOrder" });
   const threadOrderLabels: Readonly<Record<string, string>> = {
     [UNSET]: gt`Users choose`,
@@ -245,18 +259,49 @@ function LookSection(props: { document: ManagedPolicyDocument; update: Update })
         }
       />
       <SettingsRow
+        title={gt`Dark mode logo`}
+        description={gt`Optional https image used in dark mode instead of the main logo.`}
+        control={
+          <Input
+            size="sm"
+            aria-label={gt`Dark mode logo address`}
+            placeholder="https://"
+            value={ui.darkLogoUrl ?? ""}
+            onChange={(event) => {
+              const darkLogoUrl = event.target.value.trim();
+              update((doc) =>
+                withUi(doc, { darkLogoUrl: darkLogoUrl === "" ? undefined : darkLogoUrl }),
+              );
+            }}
+          />
+        }
+      />
+      <SettingsRow
+        title={gt`Invert logo in dark mode`}
+        description={gt`For a single dark monochrome logo when no dark mode logo is set.`}
+        control={
+          <Switch
+            aria-label={gt`Invert logo in dark mode`}
+            checked={ui.monochromeLogo === true}
+            onCheckedChange={(checked) =>
+              update((doc) => withUi(doc, { monochromeLogo: checked ? true : undefined }))
+            }
+          />
+        }
+      />
+      <SettingsRow
         title={gt`Default theme`}
         description={gt`The theme every client starts on. People can still pick their own.`}
         control={
           <Select
-            value={typeof theme?.value === "string" ? theme.value : UNSET}
+            value={currentThemeId ?? UNSET}
             onValueChange={(value) => {
               if (value === null) return;
               update((doc) =>
                 withPolicyEntry(
                   doc,
                   { scope: "server", key: "defaultTheme" },
-                  value === UNSET ? undefined : { value, locked: false },
+                  value === UNSET ? undefined : { value, locked: theme?.locked ?? false },
                 ),
               );
             }}
@@ -266,13 +311,13 @@ function LookSection(props: { document: ManagedPolicyDocument; update: Update })
                 {(value: string) =>
                   value === UNSET
                     ? gt`Users choose`
-                    : (THEMES.find((candidate) => candidate.id === value)?.label ?? value)
+                    : (themeOptions.find((candidate) => candidate.id === value)?.label ?? value)
                 }
               </SelectValue>
             </SelectTrigger>
             <SelectPopup>
               <SelectItem value={UNSET}>{gt`Users choose`}</SelectItem>
-              {THEMES.map((candidate) => (
+              {themeOptions.map((candidate) => (
                 <SelectItem key={candidate.id} value={candidate.id}>
                   {candidate.label}
                 </SelectItem>

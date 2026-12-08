@@ -31,7 +31,9 @@ import { AdvancedSettings } from "./AdvancedSettings";
 import { CodeFontPreview, PromptFontPreview, TerminalFontPreview } from "./SettingsFontPreviews";
 import { discoverInstalledFonts, FontFamilyPicker, useFontEnumeration } from "./FontFamilyPicker";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Switch } from "../ui/switch";
+import { useManagedPolicyEditor } from "./managedPolicyEdit";
 import {
   SettingResetButton,
   SettingsRow,
@@ -90,6 +92,7 @@ function InterfaceFontRow({ preview }: { preview?: ReactNode }) {
         })
       }
       size={{
+        settingKey: "fontSizeInterface",
         label: gt`Interface font size`,
         min: MIN_INTERFACE_FONT_SIZE,
         max: MAX_INTERFACE_FONT_SIZE,
@@ -124,6 +127,7 @@ function PromptFontRow() {
         })
       }
       size={{
+        settingKey: "fontSizePrompt",
         label: gt`Prompt font size`,
         min: MIN_PROMPT_FONT_SIZE,
         max: MAX_PROMPT_FONT_SIZE,
@@ -170,6 +174,7 @@ function CodeFontRow({
       }
       requireMonospace
       size={{
+        settingKey: "fontSizeCode",
         label: gt`Code font size`,
         min: MIN_CODE_FONT_SIZE,
         max: MAX_CODE_FONT_SIZE,
@@ -205,6 +210,7 @@ function TerminalFontRow() {
       }
       requireMonospace
       size={{
+        settingKey: "fontSizeTerminal",
         label: gt`Terminal font size`,
         min: MIN_TERMINAL_FONT_SIZE,
         max: MAX_TERMINAL_FONT_SIZE,
@@ -410,6 +416,7 @@ function FontFamilySettingsRow({
   onReset: () => void;
   requireMonospace?: boolean;
   size: {
+    settingKey: string;
     label: string;
     min: number;
     max: number;
@@ -419,6 +426,14 @@ function FontFamilySettingsRow({
   };
 }) {
   const gt = useGT();
+  const policyEditor = useManagedPolicyEditor();
+  // When a font row's family is policy-managed but its size key is not, dim only the size half so
+  // admins don't click a dropdown whose writes are dropped; unmanageable rows are dimmed whole by SettingsRow.
+  const sizeInertInPolicyMode =
+    policyEditor !== null &&
+    id !== undefined &&
+    policyEditor.settingForRow(id) !== null &&
+    policyEditor.settingForKey(size.settingKey) === null;
   const trimmed = value.trim();
   const [draft, setDraft] = useState(value);
   const [draftSettled, setDraftSettled] = useState(true);
@@ -537,32 +552,51 @@ function FontFamilySettingsRow({
         value={draft}
       />
     );
+  const sizeSelect = (
+    <Select
+      value={String(size.value)}
+      onValueChange={(next) => {
+        if (typeof next !== "string") return;
+        const parsed = Number(next);
+        if (Number.isInteger(parsed) && parsed >= size.min && parsed <= size.max) {
+          size.onChange(parsed);
+        }
+      }}
+    >
+      <SelectTrigger size="sm" className="w-22 shrink-0" aria-label={size.label}>
+        <SelectValue>{size.value} px</SelectValue>
+      </SelectTrigger>
+      <SelectPopup align="end" alignItemWithTrigger={false}>
+        {Array.from({ length: size.max - size.min + 1 }, (_, index) => size.min + index).map(
+          (px) => (
+            <SelectItem hideIndicator key={px} value={String(px)}>
+              {px} px
+            </SelectItem>
+          ),
+        )}
+      </SelectPopup>
+    </Select>
+  );
   const control = (
     <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto @min-[32rem]/settings-row:flex-nowrap">
       <div className="min-w-36 flex-1 sm:w-44 sm:flex-none">{familyControl}</div>
-      <Select
-        value={String(size.value)}
-        onValueChange={(next) => {
-          if (typeof next !== "string") return;
-          const parsed = Number(next);
-          if (Number.isInteger(parsed) && parsed >= size.min && parsed <= size.max) {
-            size.onChange(parsed);
+      {sizeInertInPolicyMode ? (
+        <SharedTooltipTrigger
+          render={
+            <span
+              tabIndex={0}
+              className="inline-flex shrink-0 rounded-md outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+            />
           }
-        }}
-      >
-        <SelectTrigger size="sm" className="w-22 shrink-0" aria-label={size.label}>
-          <SelectValue>{size.value} px</SelectValue>
-        </SelectTrigger>
-        <SelectPopup align="end" alignItemWithTrigger={false}>
-          {Array.from({ length: size.max - size.min + 1 }, (_, index) => size.min + index).map(
-            (px) => (
-              <SelectItem hideIndicator key={px} value={String(px)}>
-                {px} px
-              </SelectItem>
-            ),
-          )}
-        </SelectPopup>
-      </Select>
+          label={gt`The organization's policy can't set this.`}
+        >
+          <div inert className="opacity-50">
+            {sizeSelect}
+          </div>
+        </SharedTooltipTrigger>
+      ) : (
+        sizeSelect
+      )}
     </div>
   );
   return (

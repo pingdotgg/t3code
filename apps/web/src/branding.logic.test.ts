@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { BUILT_IN_FAVICON_HREF, resolvePolicyBranding } from "./branding.logic";
+import { BUILT_IN_FAVICON_HREF, resolvePolicyBranding, resolveSidebarLogo } from "./branding.logic";
 
 describe("resolvePolicyBranding", () => {
   it("names the app and sets its logo and favicon from the policy", () => {
@@ -24,5 +24,32 @@ describe("resolvePolicyBranding", () => {
     };
     expect(resolvePolicyBranding(undefined, "T3 Code (Dev)")).toEqual(builtIn);
     expect(resolvePolicyBranding({ shell: "plana" }, "T3 Code (Dev)")).toEqual(builtIn);
+  });
+});
+
+describe("resolveSidebarLogo", () => {
+  it("keeps logoUrl in light mode and uses darkLogoUrl or monochrome invert on dark surfaces", () => {
+    const logo = "https://planasolutions.ai/favicon.svg";
+    const darkLogo = "https://planasolutions.ai/favicon-dark.svg";
+
+    expect(resolveSidebarLogo({ logoUrl: logo, monochromeLogo: true }, false)).toEqual({
+      src: logo,
+      invert: false,
+    });
+    expect(resolveSidebarLogo({ logoUrl: logo, monochromeLogo: true }, true)).toEqual({
+      src: logo,
+      invert: true,
+    });
+    expect(resolveSidebarLogo({ logoUrl: logo }, true)).toEqual({
+      src: logo,
+      invert: false,
+    });
+    expect(
+      resolveSidebarLogo({ logoUrl: logo, darkLogoUrl: darkLogo, monochromeLogo: true }, true),
+    ).toEqual({
+      src: darkLogo,
+      invert: false,
+    });
+    expect(resolveSidebarLogo(undefined, true)).toBeNull();
   });
 });

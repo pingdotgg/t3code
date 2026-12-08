@@ -26,6 +26,7 @@ import { useEnvironmentQuery } from "../state/query";
 import { globalEnvironmentIdAtom, serverEnvironment } from "../state/server";
 import { useEnvironmentScope } from "../state/session";
 import { useAtomCommand } from "../state/use-atom-command";
+import { formatAppHeading, formatAppPageTitle } from "./pageLabels";
 
 const NO_HIDDEN_APPS: ReadonlyArray<string> = [];
 
@@ -137,10 +138,12 @@ function AppPagesGroup(props: {
                   >
                     <span className="min-w-0">
                       <span className="block truncate font-medium text-foreground text-xs">
-                        {app.id}
+                        {formatAppHeading(app.id)}
                       </span>
                       <span className="block truncate text-muted-foreground text-xs">
-                        {app.pages.map((page) => page.title).join(", ")}
+                        {app.pages
+                          .map((page) => formatAppPageTitle(page.title, page.pageTool))
+                          .join(", ")}
                       </span>
                     </span>
                     <ManagedControl reason={lockedReason}>
@@ -189,11 +192,12 @@ function AppPagesGroup(props: {
         </AppPagesNotice>
       )}
       <SidebarMenu>
-        {shownApps.map((app) => (
-          <Fragment key={app.id}>
-            {app.pages
-              .filter((page) => page.sidebar)
-              .map((page) => (
+        {shownApps.map((app) => {
+          const sidebarPages = app.pages.filter((page) => page.sidebar);
+          const showRowsHeading = app.rows.length > 0 && sidebarPages.length !== 1;
+          return (
+            <Fragment key={app.id}>
+              {sidebarPages.map((page) => (
                 <SidebarMenuItem key={page.pageTool}>
                   <SidebarMenuButton
                     isActive={isOpen(page.pageTool, null)}
@@ -206,39 +210,48 @@ function AppPagesGroup(props: {
                     }
                   >
                     <AppWindowIcon className="size-4" />
-                    <span className="flex-1 truncate">{page.title}</span>
+                    <span className="flex-1 truncate">
+                      {formatAppPageTitle(page.title, page.pageTool)}
+                    </span>
                   </SidebarMenuButton>
                 </SidebarMenuItem>
               ))}
-            {app.rows.length === 0 ? null : (
-              <div className="mt-0.5 ml-3 space-y-0.5 border-border border-l pl-2">
-                {app.rows.map((row) => (
-                  <SidebarMenuItem key={row.id}>
-                    <SidebarMenuButton
-                      size="sm"
-                      isActive={isOpen(row.pageTool, row.id)}
-                      render={
-                        <Link
-                          to="/$environmentId/pages/$pageTool"
-                          params={{ environmentId, pageTool: row.pageTool }}
-                          search={{ row: row.id }}
-                          onClick={props.onNavigate}
-                        />
-                      }
-                    >
-                      <span className="max-w-full shrink-0 truncate">{row.title}</span>
-                      {row.subtitle === undefined ? null : (
-                        <span className="min-w-0 flex-1 truncate text-right text-muted-foreground text-xs">
-                          {row.subtitle}
-                        </span>
-                      )}
-                    </SidebarMenuButton>
-                  </SidebarMenuItem>
-                ))}
-              </div>
-            )}
-          </Fragment>
-        ))}
+              {showRowsHeading ? (
+                <div className="mt-1 flex items-center gap-2 px-2 py-1 text-muted-foreground text-xs font-medium">
+                  <AppWindowIcon className="size-3.5 shrink-0" />
+                  <span className="truncate">{formatAppHeading(app.id)}</span>
+                </div>
+              ) : null}
+              {app.rows.length === 0 ? null : (
+                <div className="mt-0.5 ml-3 space-y-0.5 border-border border-l pl-2">
+                  {app.rows.map((row) => (
+                    <SidebarMenuItem key={row.id}>
+                      <SidebarMenuButton
+                        size="sm"
+                        isActive={isOpen(row.pageTool, row.id)}
+                        render={
+                          <Link
+                            to="/$environmentId/pages/$pageTool"
+                            params={{ environmentId, pageTool: row.pageTool }}
+                            search={{ row: row.id }}
+                            onClick={props.onNavigate}
+                          />
+                        }
+                      >
+                        <span className="max-w-full shrink-0 truncate">{row.title}</span>
+                        {row.subtitle === undefined ? null : (
+                          <span className="min-w-0 flex-1 truncate text-right text-muted-foreground text-xs">
+                            {row.subtitle}
+                          </span>
+                        )}
+                      </SidebarMenuButton>
+                    </SidebarMenuItem>
+                  ))}
+                </div>
+              )}
+            </Fragment>
+          );
+        })}
       </SidebarMenu>
     </SidebarGroup>
   );

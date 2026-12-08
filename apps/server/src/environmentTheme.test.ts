@@ -239,4 +239,29 @@ describe("environment theme", () => {
       { selected },
     );
   });
+
+  it.effect("publishes the bundled plana.json theme file as an environment theme", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const planaJson = yield* fs.readFileString(
+        path.resolve(import.meta.dirname, "../../../infra/plana/sandbox-image/themes/plana.json"),
+      );
+      yield* withEnvironmentThemes(
+        { "plana.json": planaJson },
+        Effect.gen(function* () {
+          const themes = yield* currentThemes;
+          assert.deepEqual(
+            themes.map((theme) => ({
+              id: theme.id,
+              name: theme.name,
+              appearance: theme.appearance,
+            })),
+            [{ id: "plana", name: "Plana", appearance: "light" }],
+          );
+          assert.equal(themes[0]?.colors?.success, "oklch(0.701913 0.15768 160.438)");
+        }),
+      );
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
 });

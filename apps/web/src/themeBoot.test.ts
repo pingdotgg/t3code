@@ -17,7 +17,6 @@ import {
   THEME_FOLLOW_SYSTEM_STORAGE_KEY,
   toCanonicalThemeColor,
 } from "./themePalette";
-import { PLANA_THEME } from "@t3tools/shared/themePalettes";
 
 const THEME_STORAGE_KEY = "t3code:theme";
 
@@ -202,14 +201,7 @@ describe("index.html boot script", () => {
   });
 
   it("keeps every built-in boot splash in sync with the real palettes", () => {
-    for (const theme of [
-      T3_CHAT_THEME,
-      GROVE_THEME,
-      OCEAN_THEME,
-      EMBER_THEME,
-      IRIS_THEME,
-      PLANA_THEME,
-    ]) {
+    for (const theme of [T3_CHAT_THEME, GROVE_THEME, OCEAN_THEME, EMBER_THEME, IRIS_THEME]) {
       expect(theme.appearance).toBe("light");
       for (const mode of getThemeModes(theme)) {
         const colors = getThemeColorsForMode(theme, mode);
@@ -230,5 +222,39 @@ describe("index.html boot script", () => {
         expect(boot.metaContent).toBe(colors!.chrome);
       }
     }
+  });
+
+  it("falls back cleanly when plana is not cached locally and paints it when cached as an environment theme", () => {
+    const uncached = runBootScript({
+      storage: { [THEME_STORAGE_KEY]: "plana" },
+      prefersDark: false,
+    });
+    expect(uncached.themeId).toBeUndefined();
+    expect(uncached.isDark).toBe(false);
+
+    const cachedPlana = {
+      id: "plana",
+      label: "Plana",
+      appearance: "light",
+      colors: {
+        canvas: "oklch(0.979827 0.00452 78.298)",
+        text: "oklch(0.199371 0.014373 163.084)",
+        accent: "oklch(0.439456 0.060322 164.985)",
+        chrome: "oklch(0.979827 0.00452 78.298)",
+      },
+    };
+    const cached = runBootScript({
+      storage: {
+        [THEME_STORAGE_KEY]: "plana",
+        "t3code:environment-themes:v1": JSON.stringify([cachedPlana]),
+      },
+      prefersDark: true,
+    });
+    expect(cached.themeId).toBe("plana");
+    expect(cached.isDark).toBe(false);
+    expect(cached.bootVariables["--boot-background"]).toBe(cachedPlana.colors.canvas);
+    expect(cached.bootVariables["--boot-foreground"]).toBe(cachedPlana.colors.text);
+    expect(cached.bootVariables["--boot-accent"]).toBe(cachedPlana.colors.accent);
+    expect(cached.backgroundColor).toBe(cachedPlana.colors.chrome);
   });
 });

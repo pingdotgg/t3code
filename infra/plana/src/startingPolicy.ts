@@ -4,15 +4,15 @@ import * as Effect from "effect/Effect";
 import { PolicyControlPlane, PolicyStoreError, type StoredOrgPolicy } from "./service.ts";
 
 /**
- * The policy each new organization starts with: Plana's look on upstream's managed policy. Every
- * entry is a default (`locked: false`) or a plain `ui` choice, so admins change it like any
- * other policy.
+ * The policy each new organization starts with: Plana's look on upstream's managed policy.
+ * `defaultTheme` is locked to the published `"plana"` environment theme so servers stay on it;
+ * every other entry is a default (`locked: false`) or a plain `ui` choice admins can edit.
  */
 export const STARTING_ORG_POLICY = {
   schemaVersion: 1,
   organization: "Plana",
   settings: {
-    defaultTheme: { value: "plana", locked: false },
+    defaultTheme: { value: "plana", locked: true },
     // Plana users do not update agents themselves; with checks off the sidebar offers no updates.
     enableProviderUpdateChecks: { value: false, locked: false },
   },

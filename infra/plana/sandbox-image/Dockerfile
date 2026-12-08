@@ -19,7 +19,9 @@ COPY t3.tgz /tmp/t3.tgz
 RUN npm install -g /tmp/t3.tgz @anthropic-ai/claude-code@2.1.332 @openai/codex@0.174.0 \
   && rm -rf /tmp/t3.tgz /root/.npm
 COPY profile.d/ /etc/profile.d/
+COPY themes/ /usr/local/share/t3/themes/
+COPY start-t3.sh /usr/local/bin/start-t3
+RUN chmod +x /usr/local/bin/start-t3
 # Daytona runs this on every boot with the sandbox's env, which names everything per sandbox.
-# Daytona does not restart a CMD that exits, so a crashed `t3` comes back here; a stop still
-# reaches `t3` and ends the loop.
-CMD ["sh", "-c", "trap 'kill -TERM $pid 2>/dev/null; wait $pid; exit 0' TERM INT; while :; do t3 & pid=$!; wait $pid; echo \"t3 exited with code $?; restarting\" >&2; sleep 2; done"]
+# start-t3 seeds bundled themes and restarts a crashed `t3` (Daytona does not restart a CMD that exits).
+CMD ["start-t3"]

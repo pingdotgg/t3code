@@ -93,7 +93,7 @@ export interface ControlPlaneConnection {
 
 type ControlPlaneResult<A extends object = {}> =
   | ({ readonly ok: true } & A)
-  | { readonly ok: false; readonly error: string };
+  | { readonly ok: false; readonly error: string; readonly conflict?: true };
 
 const makeAuthHeaders = async (
   conn: ControlPlaneConnection,
@@ -175,12 +175,29 @@ export async function saveCompanyPolicy(input: {
     if (res.status === 412) {
       return {
         ok: false,
+        conflict: true,
         error: m(msg("Someone saved the policy after you opened it. Reload to see their version.")),
       };
     }
+    if (res.status === 403) {
+      return {
+        ok: false,
+        error: m(msg("You don't have permission to save this organization's policy.")),
+      };
+    }
+    if (res.status === 401) {
+      return {
+        ok: false,
+        error: m(msg("Sign in again to save this organization's policy.")),
+      };
+    }
     if (!res.ok) {
-      const body = (await res.json().catch(() => ({}))) as { error?: string };
-      return { ok: false, error: body.error ?? httpError(res.status) };
+      const body = (await res.json().catch(() => ({}))) as { error?: unknown };
+      const detail =
+        typeof body.error === "string" && body.error.trim().length > 0
+          ? body.error.trim()
+          : httpError(res.status);
+      return { ok: false, error: detail };
     }
     return { ok: true };
   } catch (error) {

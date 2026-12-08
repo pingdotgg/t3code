@@ -69,9 +69,17 @@ directory with `vp test run <file>`.
   wake Worker depend on this. `apps/server/src/environment/ServerEnvironment.test.ts`
   ("adopts T3CODE_ENVIRONMENT_ID on first start").
 - **Clients follow managed policy updates.** Updates are applied, deduplicated and cleared, and
-  the policy's default theme is adopted.
+  the policy's default theme is adopted. Plana's theme ships as an upstream-format published
+  environment theme (`infra/plana/sandbox-image/themes/plana.json`, seeded into
+  `$T3CODE_HOME/userdata/themes/` on sandbox boot), while the fork retains status-color theme roles
+  (`success`, `info`, `attention`, `merged`, `guest`, `toolErrorIcon`, `scrollbar`) as a declared
+  theme-role extension; clients without `plana.json` locally fall back cleanly.
   `packages/client-runtime/src/state/serverConfigProjection.test.ts`,
-  `apps/web/src/hooks/useDefaultTheme.test.ts`, `apps/web/src/hooks/useSettings.test.ts`.
+  `apps/server/src/environmentTheme.test.ts` ("publishes the bundled plana.json theme file as an
+  environment theme"), `apps/web/src/hooks/useDefaultTheme.test.ts` ("stays clean when defaultTheme
+  plana is unpublished, then adopts it once published"), `apps/web/src/themeBoot.test.ts` ("falls
+  back cleanly when plana is not cached locally and paints it when cached as an environment theme"),
+  `apps/web/src/hooks/useSettings.test.ts`.
 - **Policy hides surfaces; the shell alone hides nothing.** Command palette rows, thread actions
   and keyboard shortcuts for hidden surfaces are dropped, submenus included.
   `apps/web/src/components/CommandPalette.logic.test.ts`,
@@ -82,16 +90,22 @@ directory with `vp test run <file>`.
   `apps/web/src/managedClientSettings.logic.test.ts` ("presets a policy's sidebar row layout over
   a decoded, untouched layout").
 - **A new organization starts from Plana's policy.** The first read of an organization's policy
-  creates it from the starting policy (Plana's hidden surfaces, theme and client defaults,
-  including the row layout), once. `infra/plana/src/service.test.ts` ("HTTP handler enforces
-  auth").
+  creates it from the starting policy (Plana's hidden surfaces, locked `defaultTheme: "plana"`, and
+  client defaults including the row layout), once. `infra/plana/src/service.test.ts` ("HTTP handler
+  enforces auth").
 - **Policy names the app.** `ui.appName` and `ui.logoUrl` replace T3 Code's name, sidebar mark
-  and favicon; without them the built-ins stay. `apps/web/src/branding.logic.test.ts`.
+  and favicon; without them the built-ins stay. On dark surfaces (dark mode or stage backdrops),
+  `ui.darkLogoUrl` swaps the logo and `ui.monochromeLogo` inverts a single dark monochrome mark.
+  `apps/web/src/branding.logic.test.ts` ("keeps logoUrl in light mode and uses darkLogoUrl or
+  monochrome invert on dark surfaces").
 - **App pages run on upstream's MCP app frame.** The host sends theme variables and control CSS,
   forwards `http(s)` and `ui://` links, and hands a running app a replacement call (input
-  first) without reloading it. App page requests resolve only the app's own page tools.
+  first) without reloading it. App page requests resolve only the app's own page tools. Page
+  headers strip raw tool name prefixes for sidebar rows and humanize raw tool identifiers.
   `packages/client-runtime/src/mcpApps/host.test.ts`,
   `apps/server/src/mcpApps/McpAppRequests.test.ts`, `apps/server/src/mcpApps/McpAppPages.test.ts`,
+  `apps/web/src/mcpAppPages/framePool.test.ts` ("strips raw tool name prefixes from row headings
+  and humanizes raw tool names"),
   `apps/web/src/components/chat/McpAppFrame.browser.test.tsx`,
   `packages/contracts/src/settings.test.ts` ("app pages settings").
 - **The relay wakes a user's sandbox.** Only the account's own sandbox environment
@@ -181,8 +195,14 @@ directory with `vp test run <file>`.
   release the server pins"), `packages/shared/src/relayClient.test.ts`.
 - **Only an organization's admins manage it.** Settings' company policy edit mode sends the
   signed-in admin's Clerk token for the organization it edits, made active first. The policy service takes the
-  organization from the token and refuses members and other organizations.
-  `apps/web/src/plana/companyPolicy.logic.test.ts` ("control plane auth"),
+  organization from the token and refuses members and other organizations. Policy edit mode manages
+  `sidebarRowLayout` through its Settings row, renders the unmanageable font-size half of
+  `Interface font` inert, and reports clear errors on 412/403/500 save failures.
+  `apps/web/src/plana/companyPolicy.logic.test.ts` ("control plane auth", "maps sidebarRowLayout as
+  a manageable Settings row and keeps fontSizeInterface unmapped", "returns clear failure messages
+  for 412, 403, and 500 policy saves"),
+  `apps/web/src/components/settings/TypographySettings.browser.test.tsx` ("renders the interface
+  font size half inert in policy edit mode while keeping family editable"),
   `infra/plana/src/clerkAuth.test.ts`.
 - **Release smoke installs the fork's alchemy tarballs.** The smoke resolves the lockfile in a
   copy of the workspace, so it copies `packages/sandbox-core/deps` next to upstream's own tarball

@@ -167,6 +167,7 @@ it.effect("HTTP handler enforces auth and returns 304 Not Modified on matching E
     });
     assert.equal(started.status, 200);
     assert.equal(started.headers.get("x-policy-version"), "1");
+    assert.deepEqual(STARTING_ORG_POLICY.settings.defaultTheme, { value: "plana", locked: true });
     assert.deepEqual(yield* Effect.promise(() => started.json()), STARTING_ORG_POLICY);
     const startedAgain = yield* runRequest({
       method: "GET",
