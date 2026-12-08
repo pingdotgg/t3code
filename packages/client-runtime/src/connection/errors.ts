@@ -347,6 +347,10 @@ export function mapRemoteDpopEnvironmentError(
   connectionMethod: "relay" | "direct" = "relay",
 ): ConnectionAttemptError {
   if (error._tag === "EnvironmentAuthInvalidError" && error.reason === "invalid_credential") {
+    // A direct route's saved token is bound to the key this device had when it paired.
+    if (connectionMethod === "direct" && error.dpopFailureReason === "key_mismatch") {
+      return dpopKeyChangedError();
+    }
     return new ConnectionBlockedError({
       reason: "authentication",
       ...translatableDetail(

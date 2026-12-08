@@ -336,6 +336,11 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
         expect(yield* refused(renewed.access_token, other.thumbprint)).toBe(
           "ServerAuthInvalidCredentialError",
         );
+        // A client that lost its key learns that pairing again is the fix.
+        const keyMismatch = yield* serverAuth
+          .renewAccessToken(renewed.access_token, other.thumbprint, Effect.void)
+          .pipe(Effect.flip);
+        expect(keyMismatch).toMatchObject({ dpopFailureReason: "key_mismatch" });
         // Bearer and T3 Connect sessions keep their fixed lifetimes, so unlinking still cuts off.
         const bearer = yield* pair();
         expect(yield* refused(bearer.access_token, key.thumbprint)).toBe(
