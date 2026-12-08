@@ -8,6 +8,7 @@ import { useNavigation } from "@react-navigation/native";
 import { useEffect, useState } from "react";
 import { View } from "react-native";
 
+import { beginForegroundHandoff } from "../../lib/foreground-handoff";
 import { hasCloudPublicConfig } from "../cloud/publicConfig";
 import { T3ConnectProfilePage } from "../cloud/T3ConnectProfilePage";
 
@@ -33,6 +34,9 @@ function ConfiguredSettingsAuthRouteScreen() {
   // flashing the sign-in form.
   const [hasBeenSignedIn, setHasBeenSignedIn] = useState(isSignedIn === true);
   if (isSignedIn && !hasBeenSignedIn) setHasBeenSignedIn(true);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- blocks the deferred update reload, which would close Clerk's sign-in sheet and lock sign-in
+  useEffect(() => beginForegroundHandoff(), []);
 
   // Clerk reports sign-out only through its auth store (the native profile view
   // and the T3 Connect page can both sign out), so this follows that store.
