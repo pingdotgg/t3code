@@ -16,7 +16,9 @@ import android.view.ViewGroup
 import android.view.ViewTreeObserver
 import android.widget.EditText
 import android.widget.ImageView
+import android.widget.BaseAdapter
 import android.widget.LinearLayout
+import android.widget.ListPopupWindow
 import android.widget.PopupMenu
 import android.widget.ProgressBar
 import android.widget.SearchView
@@ -128,6 +130,8 @@ private constructor(
       }
     }
 
+  // Android's status title draws no symbol, only the spinner.
+  override var statusSymbol: String = ""
   override var statusColor: String = ""
   override var statusIconColor: String = ""
 
@@ -138,6 +142,7 @@ private constructor(
   private var onStatusTitlePressed: Callback<() -> Unit>? = null
   private var configuredToolbar: Toolbar? = null
   private var lastSignature: String? = null
+  private var buttonMenu: ListPopupWindow? = null
   private var lastTitleSignature: String? = null
   private var wasShown = false
 
@@ -247,6 +252,80 @@ private constructor(
     return context.resources.getDrawable(id, context.theme)?.mutate()?.apply {
       setTint(tint)
     }
+  }
+
+  // apps/mobile's AndroidAnchoredMenu: the menu's name, then rows that keep their second line.
+  private fun showButtonMenu(anchor: View, action: NavigationAction) {
+    val context = anchor.context
+    val rows = menuItems.filter { it.id.startsWith(action.id + ":") }
+    if (rows.isEmpty()) return
+    val primary = themeColor(context, android.R.attr.textColorPrimary)
+    val secondary = themeColor(context, android.R.attr.textColorSecondary)
+    val horizontal = dp(context, 16f)
+    val popup = ListPopupWindow(context)
+    val adapter =
+      object : BaseAdapter() {
+        override fun getCount() = rows.size + 1
+
+        override fun getItem(position: Int) = rows.getOrNull(position - 1)
+
+        override fun getItemId(position: Int) = position.toLong()
+
+        override fun isEnabled(position: Int) = getItem(position)?.disabled == false
+
+        override fun areAllItemsEnabled() = false
+
+        override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
+          val row = getItem(position)
+          return LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(horizontal, dp(context, 10f), horizontal, dp(context, if (row == null) 4f else 10f))
+            alpha = if (row?.disabled == true) 0.5f else 1f
+            addView(
+              TextView(context).apply {
+                text = when {
+                  row == null -> action.title
+                  row.on -> "\u2713  ${row.title}"
+                  else -> row.title
+                }
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, if (row == null) 13f else 16f)
+                setTextColor(if (row == null) secondary else primary)
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.MIDDLE
+              },
+            )
+            row?.subtitle?.takeIf { it.isNotEmpty() }?.let { subtitle ->
+              addView(
+                TextView(context).apply {
+                  text = subtitle
+                  setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                  setTextColor(secondary)
+                  maxLines = 2
+                },
+              )
+            }
+          }
+        }
+      }
+    popup.anchorView = anchor
+    popup.isModal = true
+    popup.setAdapter(adapter)
+    popup.setDropDownGravity(Gravity.END)
+    popup.width = dp(context, 280f)
+    popup.setOnItemClickListener { _, _, position, _ ->
+      val row = adapter.getItem(position) ?: return@setOnItemClickListener
+      popup.dismiss()
+      onActionSelected?.callAndForget(row.id.removePrefix(action.id + ":"))
+    }
+    popup.setOnDismissListener { if (buttonMenu === popup) buttonMenu = null }
+    buttonMenu = popup
+    popup.show()
+  }
+
+  private fun themeColor(context: Context, attribute: Int): Int {
+    val value = TypedValue()
+    context.theme.resolveAttribute(attribute, value, true)
+    return if (value.resourceId != 0) context.getColor(value.resourceId) else value.data
   }
 
   private fun removeCustomTitleView(toolbar: Toolbar) {
@@ -465,6 +544,7 @@ private constructor(
   }
 
   private fun clearToolbar() {
+    buttonMenu?.dismiss()
     val toolbar = configuredToolbar ?: return
     configuredToolbar = null
     lastSignature = null
@@ -561,10 +641,15 @@ private constructor(
       append('|')
       actions.forEach { append(it.id).append(':').append(it.title).append(':').append(it.systemImage).append(',') }
       append('|')
-      menuItems.forEach { append(it.id).append(':').append(it.title).append(':').append(it.on).append(':').append(it.disabled).append(',') }
+      menuItems.forEach {
+        append(it.id).append(':').append(it.title).append(':').append(it.subtitle ?: "").append(':')
+        append(it.on).append(':').append(it.disabled).append(',')
+      }
     }
     if (signature == lastSignature) return
     lastSignature = signature
+    // An open button menu shows the rows it opened with; a row could then run a newer action.
+    buttonMenu?.dismiss()
 
     val menu = toolbar.menu
     menu.clear()
@@ -620,6 +705,7 @@ private constructor(
         "chevron.left" -> "ic_t3_chevron_left"
         "doc.text" -> "ic_t3_doc_text"
         "arrow.triangle.branch" -> "ic_t3_git_branch"
+        "point.topleft.down.curvedto.point.bottomright.up" -> "ic_t3_git_merge"
         "exclamationmark.triangle" -> "ic_t3_warning"
         else -> null
       }
@@ -640,6 +726,8 @@ private constructor(
     }
 
     menuItems.forEachIndexed { index, entry ->
+      // A button menu's rows open from its own button, not the overflow.
+      if (entry.id.startsWith(BUTTON_MENU_PREFIX)) return@forEachIndexed
       val item = menu.add(Menu.NONE, ID_MENU_BASE + index, 100 + index, entry.title)
       item.isEnabled = !entry.disabled
       if (entry.on) {
@@ -671,7 +759,11 @@ private constructor(
         }
         id in ID_ACTION_BASE until ID_MENU_BASE -> {
           val action = actions.getOrNull(id - ID_ACTION_BASE) ?: return@setOnMenuItemClickListener false
-          onActionSelected?.callAndForget(action.id)
+          if (action.id.startsWith(BUTTON_MENU_PREFIX)) {
+            showButtonMenu(toolbar.findViewById<View>(id) ?: toolbar, action)
+          } else {
+            onActionSelected?.callAndForget(action.id)
+          }
           true
         }
         id >= ID_MENU_BASE -> {
@@ -713,6 +805,8 @@ private constructor(
     private const val ID_FILTER = 1003
     private const val ID_ACTION_BASE = 2000
     private const val ID_MENU_BASE = 3000
+    // NavigationBar.tsx's id for a menu's own header button; its rows are `<that id>:<row id>`.
+    private const val BUTTON_MENU_PREFIX = "__menu__:"
 
     override fun constructor(): HybridNavigationBarItems {
       val view = NitroViewGroup(AndroidHost.context)

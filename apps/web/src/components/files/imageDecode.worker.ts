@@ -157,7 +157,6 @@ async function validateTiffStrips(bytes: ArrayBuffer, image: import("tiff").Tiff
 }
 
 async function decode(bytes: ArrayBuffer, heif: boolean) {
-  if (bytes.byteLength > 50 * 1024 * 1024) throw new PreviewError({ code: "file-too-large" });
   if (heif) {
     validateHeif(bytes);
     const { heicTo } = await loadHeicDecoder();

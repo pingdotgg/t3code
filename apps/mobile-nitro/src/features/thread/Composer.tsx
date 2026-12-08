@@ -20,6 +20,7 @@ import {
   type AssistantCitation,
   AuthOrchestrationOperateScope,
   type ChatAttachment,
+  type ComposerContextRecord,
   type OrchestrationMessageContext,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
   type ScopedThreadRef,
@@ -46,6 +47,7 @@ import {
   replaceTextRange,
 } from "@t3tools/shared/composerTrigger";
 import { isUsageLimitsCommand } from "@t3tools/shared/usageLimits";
+import { trimMessageText } from "@t3tools/shared/model";
 import { msg } from "gt-i18n";
 import * as Cause from "effect/Cause";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -109,6 +111,7 @@ import {
   type ComposerEditorHandle,
   type ComposerEditorState,
 } from "../../ui/ComposerEditor.tsx";
+import { useAppearanceTypography } from "../../ui/fonts.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
@@ -122,6 +125,7 @@ import {
 } from "./AssistantCitationSheet.tsx";
 import { CompactBeforeSendControl, useCompactBeforeSend } from "./CompactBeforeSend.tsx";
 import { composerChips } from "./composerChips.ts";
+import { nextComposerTextSize } from "./composerTextSize.logic.ts";
 import {
   ComposerCommandMenu,
   type ComposerMenuEdit,
@@ -148,10 +152,12 @@ import { useThreadContentInsets } from "./embedWidth.ts";
 const BUTTON = 44;
 // About six lines before the draft scrolls inside the composer.
 const MAX_INPUT_HEIGHT = 140;
-// The Nitro TextInput's system 17 pt; the inset centres one line on the 44 pt buttons.
-const FONT_SIZE = 17;
-const LINE_HEIGHT = 22;
+// apps/mobile's body role; the inset centres one line on the 44 pt buttons.
+const FONT_SIZE = 16;
+const LINE_HEIGHT = 23;
 const TEXT_INSET = (BUTTON - LINE_HEIGHT) / 2;
+// Narrower than a few characters, the inline slot cannot tell a wrapped draft from a squeezed one.
+const MIN_MEASURABLE_WIDTH = 3 * FONT_SIZE;
 // An expanded draft's text clears the pill's rounded edge.
 const EXPANDED_TEXT_INSET = 14;
 
@@ -366,6 +372,7 @@ function ModelChip(props: { readonly threadRef: ScopedThreadRef; readonly compac
           fontSize={13}
           color={theme.foreground}
           numberOfLines={1}
+          iosRenderer="core-text"
           ellipsizeMode="tail"
           layout={{ flexShrink: 1 }}
         >
@@ -439,6 +446,7 @@ export function Composer(props: {
   };
 }) {
   const theme = useTheme();
+  const { uiFonts } = useAppearanceTypography();
   const m = useMessages();
   const sides = useThreadContentInsets();
   const splitExpanded = useIsSplitExpanded();
@@ -554,6 +562,11 @@ export function Composer(props: {
   const clearDraft = () => {
     replaceDraft("");
     clearComposerDraft(composerKey);
+  };
+  // Restore records before replacing the draft so chip sync resolves them instead of marking them unavailable.
+  const restoreDraft = (text: string, records: ReadonlyArray<ComposerContextRecord>) => {
+    restoreComposerDraft(composerKey, text, records);
+    replaceDraft(text);
   };
 
   const latestMenuEdit = useRef<ComposerMenuEdit>(() => {});
@@ -695,7 +708,7 @@ export function Composer(props: {
     if (!canSend) return;
     setError(null);
     const sending = attachments;
-    const text = draftRef.current.trim();
+    const text = trimMessageText(draftRef.current);
     const records = composerDraftContext(composerKey, text);
     const approvals = props.run?.approvals ?? [];
     // A redirect's text answers its approval, so a command there is that text.
@@ -776,8 +789,7 @@ export function Composer(props: {
       }
       setError(failure);
       if (restoreText) {
-        replaceDraft(text);
-        restoreComposerDraft(composerKey, text, records);
+        restoreDraft(text, records);
       }
       restoreDraftAttachments(composerKey, environmentId, sending);
     };
@@ -829,8 +841,7 @@ export function Composer(props: {
       }
       if (!declined) {
         release();
-        replaceDraft(text);
-        restoreComposerDraft(composerKey, text, records);
+        restoreDraft(text, records);
         restoreDraftAttachments(composerKey, environmentId, sending);
         return;
       }
@@ -1134,7 +1145,13 @@ export function Composer(props: {
           }}
         >
           <Icon name="pencil" size={12} color={theme.muted} />
-          <Text fontSize={12} color={theme.muted} numberOfLines={1} layout={{ flex: 1 }}>
+          <Text
+            fontSize={12}
+            color={theme.muted}
+            numberOfLines={1}
+            iosRenderer="core-text"
+            layout={{ flex: 1 }}
+          >
             {m(msg("Editing queued message"))}
           </Text>
           <Pressable
@@ -1283,6 +1300,7 @@ export function Composer(props: {
                     textColor={theme.foreground}
                     placeholderColor={theme.secondary}
                     fontSize={FONT_SIZE}
+                    font={uiFonts.regular}
                     lineHeight={LINE_HEIGHT}
                     contentInsetVertical={TEXT_INSET}
                     editable={editable}
@@ -1337,34 +1355,22 @@ export function Composer(props: {
                     onPasteText={(text, state) => void pasteText(text, state)}
                     onChipPress={openChip}
                     onContentSizeChange={(width, height, viewWidth) =>
-                      setTextSize((size) => {
-                        const multiline = height > LINE_HEIGHT * 1.5;
-                        // A draft that fits the inline slot again collapses; measuring against
-                        // that slot keeps the wider row from bouncing it back and forth.
-                        const next = size.expanded
-                          ? {
-                              height,
-                              expanded:
-                                draftRef.current !== "" &&
-                                (multiline || width === 0 || width > size.inlineWidth - 8),
-                              inlineWidth: size.inlineWidth,
-                            }
-                          : {
-                              height,
-                              expanded: draftRef.current !== "" && multiline,
-                              inlineWidth: viewWidth,
-                            };
-                        return next.height === size.height &&
-                          next.expanded === size.expanded &&
-                          next.inlineWidth === size.inlineWidth
-                          ? size
-                          : next;
-                      })
+                      setTextSize((size) =>
+                        nextComposerTextSize(size, { width, height, viewWidth }, draftRef.current, {
+                          lineHeight: LINE_HEIGHT,
+                          minMeasurableWidth: MIN_MEASURABLE_WIDTH,
+                        }),
+                      )
                     }
                     layout={{
                       flex: 1,
+                      // apps/mobile's INLINE_EDITOR_MIN_WIDTH: the draft keeps its share of the
+                      // one-row composer unless attachments or the compaction control need it.
+                      minWidth:
+                        expanded || attachments.length > 0 || compactControl !== null ? 0 : "40%",
                       height: editorHeight,
-                      marginLeft: expanded ? EXPANDED_TEXT_INSET - rowPadding : 0,
+                      // apps/mobile's inline editor starts 4 pt after the attach button.
+                      marginLeft: expanded ? EXPANDED_TEXT_INSET - rowPadding : 2,
                       marginRight: expanded ? EXPANDED_TEXT_INSET - rowPadding : 0,
                     }}
                   />
