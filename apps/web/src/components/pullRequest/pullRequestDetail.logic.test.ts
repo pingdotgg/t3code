@@ -27,9 +27,17 @@ import {
   buildFixFindingHandoff,
   buildFixFindingsHandoff,
   filterPullRequestConversationItems,
+  formatPullRequestConversationFoldLabel,
+  isPullRequestConversationItemQuiet,
+  isPullRequestThreadOutdatedBotOnly,
   pagePullRequestConversationItems,
+  partitionPullRequestConversationItems,
+  pullRequestBodyPreview,
   pullRequestConversationItemComments,
   pullRequestConversationItems,
+  pullRequestOpenThreadReviewUrls,
+  splitPullRequestThreadPath,
+  summarizePullRequestConversationFold,
   appendHandoff,
   pullRequestPanelContext,
   threadPullRequestPanelTarget,
@@ -253,6 +261,203 @@ describe("review thread conversations", () => {
     expect(filterPullRequestConversationItems(resolved, { bots: false, resolved: true })).toEqual(
       resolved,
     );
+  });
+
+  it("classifies finished and automatic items as quiet while keeping human remarks and bot reviews with open threads visible", () => {
+    const human = { login: "maya", name: null, avatarUrl: null };
+    const botReviewWithOpen = {
+      ...comment("bot-open-review", 2),
+      author: bot,
+      kind: "review" as const,
+      reviewState: "COMMENTED",
+      url: "https://example.test/pull/1#pullrequestreview-10",
+    };
+    const botReviewWithoutOpen = {
+      ...comment("bot-quiet-review", 3),
+      author: bot,
+      kind: "review" as const,
+      reviewState: "COMMENTED",
+      url: "https://example.test/pull/1#pullrequestreview-11",
+    };
+    const botApproval = {
+      ...comment("bot-approval", 4),
+      author: bot,
+      kind: "review" as const,
+      reviewState: "APPROVED",
+    };
+    const humanApproval = {
+      ...comment("human-approval", 5),
+      author: human,
+      kind: "review" as const,
+      reviewState: "APPROVED",
+    };
+    const dismissedReview = {
+      ...comment("dismissed-review", 6),
+      author: human,
+      kind: "review" as const,
+      reviewState: "DISMISSED",
+    };
+    const botSummary = {
+      ...comment("bot-summary", 7),
+      author: bot,
+      kind: "issue-comment" as const,
+    };
+    const openBotThread: PullRequestReviewThread = {
+      id: "open-bot-thread",
+      path: "src/a.ts",
+      line: 10,
+      side: "right",
+      isResolved: false,
+      isOutdated: false,
+      comments: [
+        {
+          id: "obt-1",
+          author: bot,
+          body: "Check null",
+          createdAt: "2026-07-02T12:00:00Z",
+          url: "https://example.test/pull/1#discussion_r1",
+          reviewUrl: botReviewWithOpen.url,
+        },
+      ],
+    };
+    const outdatedBotThread: PullRequestReviewThread = {
+      ...openBotThread,
+      id: "outdated-bot-thread",
+      isOutdated: true,
+      comments: [{ ...openBotThread.comments[0]!, id: "obdt-1", reviewUrl: null }],
+    };
+    const outdatedHumanThread: PullRequestReviewThread = {
+      ...outdatedBotThread,
+      id: "outdated-human-thread",
+      comments: [{ ...openBotThread.comments[0]!, id: "oht-1", author: human, reviewUrl: null }],
+    };
+    const resolvedHumanThread: PullRequestReviewThread = {
+      ...outdatedHumanThread,
+      id: "resolved-human-thread",
+      isResolved: true,
+      isOutdated: false,
+      comments: [{ ...openBotThread.comments[0]!, id: "rht-1", author: human, reviewUrl: null }],
+    };
+
+    const threads = [openBotThread, outdatedBotThread, outdatedHumanThread, resolvedHumanThread];
+    const openUrls = pullRequestOpenThreadReviewUrls(threads);
+    expect(openUrls.has(botReviewWithOpen.url!)).toBe(true);
+
+    const items = pullRequestConversationItems(
+      [
+        botReviewWithOpen,
+        botReviewWithoutOpen,
+        botApproval,
+        humanApproval,
+        dismissedReview,
+        botSummary,
+      ],
+      threads,
+    );
+    const quietById = Object.fromEntries(
+      items.map((item) => [item.id, isPullRequestConversationItemQuiet(item, openUrls)]),
+    );
+    expect(quietById).toEqual({
+      "bot-open-review": false,
+      "bot-quiet-review": true,
+      "bot-approval": true,
+      "human-approval": false,
+      "dismissed-review": true,
+      "bot-summary": true,
+      "open-bot-thread": false,
+      "outdated-bot-thread": true,
+      "outdated-human-thread": false,
+      "resolved-human-thread": true,
+    });
+    const outdatedItem = items.find((item) => item.id === "outdated-bot-thread");
+    expect(
+      outdatedItem?.kind === "thread" && isPullRequestThreadOutdatedBotOnly(outdatedItem),
+    ).toBe(true);
+  });
+
+  it("partitions primary and quiet items into one trailing fold and summarizes authors in order", () => {
+    const human = { login: "maya", name: null, avatarUrl: null };
+    const botTwo = { login: "macroscope", name: null, avatarUrl: null, isBot: true };
+    const makeComment = (
+      id: string,
+      day: number,
+      author = human,
+      reviewState: string | null = null,
+    ) => ({
+      ...comment(id, day),
+      author,
+      kind: (reviewState ? "review" : "issue-comment") as "review" | "issue-comment",
+      reviewState,
+    });
+    const resolvedThread: PullRequestReviewThread = {
+      ...thread,
+      id: "resolved-1",
+      isResolved: true,
+      comments: [{ ...finding, id: "rt-1", createdAt: "2026-07-03T12:00:00Z" }],
+    };
+    const items = pullRequestConversationItems(
+      [
+        makeComment("h1", 1, human),
+        makeComment("b1", 2, bot, "COMMENTED"),
+        makeComment("d1", 4, botTwo, "DISMISSED"),
+        makeComment("h2", 5, human),
+        makeComment("b2", 6, botTwo, "APPROVED"),
+        makeComment("h3", 7, human),
+      ],
+      [resolvedThread],
+    );
+    const isQuiet = (item: (typeof items)[number]) =>
+      isPullRequestConversationItemQuiet(item, new Set());
+
+    const { primary, quiet } = partitionPullRequestConversationItems(items, isQuiet);
+    expect(primary.map((item) => item.id)).toEqual(["h1", "h2", "h3"]);
+    expect(quiet.map((item) => item.id)).toEqual(["b1", "resolved-1", "d1", "b2"]);
+
+    // Page budget of 2 applies only to primary items, leaving h1 hidden while quiet entries stay separate.
+    const paged = pagePullRequestConversationItems(primary, 2);
+    expect(paged.hidden).toBe(1);
+    expect(paged.shown.map((item) => item.id)).toEqual(["h2", "h3"]);
+
+    const newestFold = summarizePullRequestConversationFold(
+      orderPullRequestComments(quiet, "newest"),
+    );
+    expect(newestFold).toEqual({
+      count: 4,
+      kind: "mixed",
+      authors: ["macroscope", "review[bot]"],
+    });
+    expect(formatPullRequestConversationFoldLabel(newestFold)).toBe("4 resolved or automatic");
+
+    const oldestFold = summarizePullRequestConversationFold(
+      orderPullRequestComments(quiet, "oldest"),
+    );
+    expect(oldestFold).toEqual({
+      count: 4,
+      kind: "mixed",
+      authors: ["review[bot]", "macroscope"],
+    });
+    expect(
+      pullRequestBodyPreview(
+        "<!-- auto -->\n**Actionable comments posted: 2**\n\n<details>\n<summary>Review details</summary>\nHidden\n</details>",
+      ),
+    ).toBe("Actionable comments posted: 2");
+    expect(
+      splitPullRequestThreadPath(
+        "packages/client-runtime/src/connection/environmentRegistry.ts",
+        57,
+      ),
+    ).toEqual({
+      dir: "packages/client-runtime/src/connection/",
+      fileHead: "environmentRegis",
+      fileTail: "try.ts",
+      lineSuffix: ":57",
+    });
+    expect(splitPullRequestThreadPath("index.ts", 12)).toEqual({
+      dir: "",
+      fileHead: "index.ts",
+      fileTail: "",
+      lineSuffix: ":12",
+    });
   });
 });
 

@@ -6,7 +6,8 @@ import { documentChipKindForFileName } from "~/pierre-icons";
 import { isSvgAttachment } from "@t3tools/shared/image";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 import { ReadOnlySourcePreview } from "../files/AttachmentFilePreview";
-import { useRightPanelStore } from "~/rightPanelStore";
+import { beginLayoutContentDrag } from "~/layout/layoutDrag";
+import { fileSurface, useRightPanelStore } from "~/rightPanelStore";
 import { COMPOSER_CONTEXT_KINDS } from "@t3tools/contracts";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
@@ -86,6 +87,14 @@ function UserMessageMentionChip(props: {
             if (ctx.threadRef)
               useRightPanelStore.getState().openFile(ctx.threadRef, props.record.path);
           }}
+          onPointerDown={(event) => {
+            if (!ctx.threadRef || nativeDrag.draggable) return;
+            beginLayoutContentDrag(event, {
+              kind: "surface",
+              threadRef: ctx.threadRef,
+              surface: fileSurface(props.record.path, null, 0),
+            });
+          }}
         >
           <WorkspaceEntryIcon
             path={props.record.path}
@@ -97,13 +106,11 @@ function UserMessageMentionChip(props: {
         </ContextChip>
       }
       label={
-        <>
-          <WorkspaceEntryTooltip
-            path={props.record.path}
-            environmentId={ctx.activeThreadEnvironmentId}
-            cwd={ctx.workspaceRoot}
-          />
-        </>
+        <WorkspaceEntryTooltip
+          path={props.record.path}
+          environmentId={ctx.activeThreadEnvironmentId}
+          cwd={ctx.workspaceRoot}
+        />
       }
       className="pointer-events-auto"
     />

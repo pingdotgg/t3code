@@ -1,5 +1,6 @@
 export {
   findTerminalTurnFoldAssistantIndex,
+  isThinReply,
   selectRetainedTurnFoldAssistantIds,
   selectTurnFoldSteerAnswerIds,
   turnItemFoldReplyEntry,

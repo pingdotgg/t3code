@@ -9,6 +9,7 @@ import { sourceControlClients } from "@t3tools/client-runtime/source-control-cli
 import { useAtomCommand } from "~/state/use-atom-command";
 import {
   type EnvironmentId,
+  type PullRequestActor,
   type PullRequestComment,
   type PullRequestDetailView,
   type PullRequestRef,
@@ -26,7 +27,6 @@ import {
   ListFilterIcon,
   MessageSquarePlusIcon,
   RefreshCwIcon,
-  TagIcon,
 } from "lucide-react";
 import * as Schema from "effect/Schema";
 import { msg, T, useGT, useMessages, Var, plural, part, select, type Msg } from "gt-react";
@@ -45,6 +45,7 @@ import { m, type MessageResolver } from "~/i18n/messages";
 import { pullRequestEnvironment } from "~/state/pullRequests";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
 import { cn } from "~/lib/utils";
+import { observeResize } from "~/lib/observeResize";
 import { RelativeTime } from "~/components/RelativeTime";
 
 import { Button } from "../ui/button";
@@ -63,24 +64,32 @@ import { ScrollArea } from "../ui/scroll-area";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import {
+  AddToChatIconButton,
   PullRequestActorLabel,
   PullRequestLabelChip,
   PullRequestReviewOutcomeBadge,
 } from "./pullRequestPresentation";
 import { PullRequestLabelPicker } from "./PullRequestLabelPicker";
+import { WorkItemFacts } from "../workItem/WorkItemFacts";
 import { ReviewThreadCard } from "./PullRequestReviewAnnotation";
 import { PullRequestActivityUnavailableState } from "./PullRequestActivityUnavailableState";
 import {
   filterPullRequestConversationItems,
+  formatPullRequestConversationFoldLabel,
   isPullRequestCommentFinished,
+  isPullRequestConversationItemQuiet,
+  isPullRequestThreadOutdatedBotOnly,
   orderPullRequestComments,
   pagePullRequestConversationItems,
+  partitionPullRequestConversationItems,
   pullRequestBodyPreview,
   pullRequestConversationItemComments,
   pullRequestConversationItems,
   pullRequestConversationSummary,
   pullRequestFindingKey,
+  pullRequestOpenThreadReviewUrls,
   pullRequestReviewOutcome,
+  summarizePullRequestConversationFold,
   visibleBody,
   type PullRequestChatSubject,
   type PullRequestConversationItem,
@@ -103,6 +112,7 @@ import { PullRequestMoreReplies } from "./PullRequestMoreReplies";
 import {
   openSummaryParts,
   PullRequestCommentTime,
+  PullRequestConversationFold,
   PullRequestResolvedThreadRow,
   PullRequestReviewEntry,
 } from "./PullRequestQuietEntries";
@@ -119,6 +129,33 @@ import { sectionCollapseAnchorScrollTop } from "./pullRequestSummaryScroll.logic
 import { changeRequestTermKind } from "./changeRequestTerm";
 import { WorkflowRunsAbout } from "../workflows/WorkflowRunsAbout";
 
+/** Who wrote a comment and when, the time linking to it on the host. */
+export function WorkItemCommentIdentity({
+  actor,
+  profileUrl,
+  createdAt,
+  url,
+  threadRef = null,
+}: {
+  actor: PullRequestActor | null;
+  profileUrl: string | null;
+  createdAt: string;
+  url: string | null;
+  threadRef?: ScopedThreadRef | null;
+}) {
+  return (
+    <div className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2 gap-y-1 text-meta">
+      <PullRequestActorLabel
+        actor={actor}
+        profileUrl={profileUrl}
+        threadRef={threadRef}
+        className="max-w-full"
+      />
+      <PullRequestCommentTime createdAt={createdAt} url={url} threadRef={threadRef} />
+    </div>
+  );
+}
+
 function CommentIdentity({
   comment,
   detail,
@@ -133,19 +170,52 @@ function CommentIdentity({
     ? sourceControlClients.get(detail.provider).authorProfileUrl(actor, detail.url)
     : null;
   return (
-    <h2 className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2 gap-y-1 text-meta">
-      <PullRequestActorLabel
-        actor={actor}
-        profileUrl={profileUrl}
-        threadRef={threadRef}
-        className="max-w-full"
-      />
-      <PullRequestCommentTime
-        createdAt={comment.createdAt}
-        url={comment.url}
-        threadRef={threadRef}
-      />
-    </h2>
+    <WorkItemCommentIdentity
+      actor={actor}
+      profileUrl={profileUrl}
+      createdAt={comment.createdAt}
+      url={comment.url}
+      threadRef={threadRef}
+    />
+  );
+}
+
+/**
+ * One comment's card on a pull request or an issue: who and when with its actions on the first
+ * line, then whatever the comment holds, then its reactions.
+ */
+export function WorkItemCommentCard({
+  linkTarget = false,
+  header,
+  actions,
+  reactions,
+  footer,
+  children,
+}: {
+  /** The comment a followed link points at, outlined until the reader moves on. */
+  linkTarget?: boolean;
+  header: ReactNode;
+  actions?: ReactNode;
+  reactions: ReactNode;
+  footer?: ReactNode;
+  children: ReactNode;
+}) {
+  return (
+    <article
+      data-pr-link-target={linkTarget || undefined}
+      tabIndex={linkTarget ? -1 : undefined}
+      className="group data-[pr-link-target=true]:ring-1 data-[pr-link-target=true]:ring-inset data-[pr-link-target=true]:ring-primary/40 rounded-xl surface-panel py-2.5 [contain-intrinsic-block-size:160px] [content-visibility:auto]"
+    >
+      <div className="flex flex-wrap items-center gap-1.5 px-3">
+        <h3 className="flex min-w-0 flex-1 flex-wrap items-baseline gap-2 text-meta text-muted-foreground">
+          {header}
+        </h3>
+        {actions}
+      </div>
+      {children}
+      <div className="mt-2 flex px-3">{reactions}</div>
+      {footer}
+    </article>
   );
 }
 
@@ -279,47 +349,6 @@ function AddToChatButton({ onClick }: { onClick: () => void }) {
   );
 }
 
-function AddToChatIconButton({ onClick }: { onClick: () => void }) {
-  const gt = useGT();
-  return (
-    <Tooltip>
-      <TooltipTrigger
-        render={
-          <Button
-            size="icon-xs"
-            variant="ghost-muted"
-            aria-label={gt`Add to chat`}
-            onClick={onClick}
-          />
-        }
-      >
-        <MessageSquarePlusIcon className="size-3" />
-      </TooltipTrigger>
-      <TooltipPopup>{gt`Add to chat`}</TooltipPopup>
-    </Tooltip>
-  );
-}
-
-export function PullRequestMetaRow({
-  icon,
-  label,
-  children,
-}: {
-  icon: ReactNode;
-  label: string;
-  children: ReactNode;
-}) {
-  return (
-    <div className="grid min-h-7 min-w-0 grid-cols-[6rem_minmax(0,1fr)] items-center gap-2 text-meta sm:min-h-6">
-      <span className="flex items-center gap-1.5 text-muted-foreground">
-        {icon}
-        {label}
-      </span>
-      <span className="min-w-0 text-foreground">{children}</span>
-    </div>
-  );
-}
-
 export function PullRequestSection({
   title,
   name,
@@ -388,9 +417,9 @@ export function PullRequestSection({
     >
       <div
         ref={headingRef}
-        className="sticky top-0 z-10 flex w-full items-center bg-(--code-surface) pr-4"
+        className="sticky top-0 z-10 flex w-full flex-wrap items-center gap-x-2 bg-(--code-surface) pr-4"
       >
-        <CollapsibleTrigger className="flex min-w-0 flex-1 items-center gap-1.5 px-4 py-3 text-left text-label text-foreground">
+        <CollapsibleTrigger className="flex min-w-fit flex-1 items-center gap-1.5 px-4 py-3 text-left text-label text-foreground">
           <span>{title}</span>
           {count !== undefined ? (
             <span className="font-normal tabular-nums text-muted-foreground">
@@ -418,6 +447,7 @@ export function PullRequestSection({
 }
 
 const COMMENT_PAGE = 10;
+const FOLD_PAGE = 20;
 
 interface SummaryView {
   readonly order: "newest" | "oldest";
@@ -538,20 +568,29 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
     );
   const conversation = pullRequestConversationSummary(detail);
   const pinnedIds = new Set(conversation.changeRequests.map((entry) => entry.comment.id));
-  // A dismissed root belongs with the collapsed talk even if its thread is unresolved.
+  // A dismissed root or outdated bot-only thread belongs with the folded talk, not promoted open threads.
   const openThreadIds = new Set(
     filteredItems.flatMap((item) =>
-      item.kind === "thread" && !isPullRequestCommentFinished(item.root, item.thread)
+      item.kind === "thread" &&
+      !isPullRequestCommentFinished(item.root, item.thread) &&
+      !isPullRequestThreadOutdatedBotOnly(item)
         ? [item.id]
         : [],
     ),
   );
   const openThreads = conversation.openThreads.filter((thread) => openThreadIds.has(thread.id));
+  const openThreadReviewUrls = pullRequestOpenThreadReviewUrls(openThreads);
   const promotedIds = new Set(openThreads.map((thread) => thread.id));
   const talkItems = filteredItems.filter((item) =>
     item.kind === "thread" ? !promotedIds.has(item.id) : !pinnedIds.has(item.id),
   );
-  // Open threads lead, but share the same mounting budget as the remaining conversation.
+  const isQuietItem = (item: PullRequestConversationItem) =>
+    isPullRequestConversationItemQuiet(item, openThreadReviewUrls);
+  const { primary: primaryTalkItems, quiet: quietTalkItems } =
+    partitionPullRequestConversationItems(talkItems, isQuietItem);
+  const primaryConversationCount =
+    conversation.changeRequests.length + openThreads.length + primaryTalkItems.length;
+  // Open threads lead, and share the mounting budget only with primary conversations.
   const pagedOpenThreads = openThreads.slice(0, shownConversations);
   const linkedOpenThread = openThreads.find((thread) =>
     thread.comments.some((comment) => matchesLink(comment.url)),
@@ -561,10 +600,10 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
       ? [...pagedOpenThreads, linkedOpenThread]
       : pagedOpenThreads;
   const page = pagePullRequestConversationItems(
-    talkItems,
+    primaryTalkItems,
     Math.max(0, shownConversations - pagedOpenThreads.length),
   );
-  const linkedTalkItem = talkItems.find(itemMatchesLink);
+  const linkedTalkItem = primaryTalkItems.find(itemMatchesLink);
   const extraLinkedItem =
     linkedTalkItem && !page.shown.includes(linkedTalkItem) ? linkedTalkItem : null;
   const recentItems = extraLinkedItem ? [...page.shown, extraLinkedItem] : page.shown;
@@ -573,7 +612,20 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
   const [commentOrder, setCommentOrder] = useState(
     () => summaryViewByScopeKey.get(viewKey)?.order ?? "newest",
   );
-  const visibleItems = orderPullRequestComments(recentItems, commentOrder);
+  const visiblePrimaryItems = orderPullRequestComments(recentItems, commentOrder);
+  const orderedQuietItems = orderPullRequestComments(quietTalkItems, commentOrder);
+  const quietFoldSummary =
+    orderedQuietItems.length > 0 ? summarizePullRequestConversationFold(orderedQuietItems) : null;
+  const linkedQuietIndex = orderedQuietItems.findIndex(itemMatchesLink);
+  const [foldShownState, setFoldShownState] = useState(() => ({
+    url: detail.url,
+    count: FOLD_PAGE,
+  }));
+  const foldShownBase = foldShownState.url === detail.url ? foldShownState.count : FOLD_PAGE;
+  const visibleQuietCount =
+    linkedQuietIndex >= foldShownBase ? linkedQuietIndex + 1 : foldShownBase;
+  const visibleQuietItems = orderedQuietItems.slice(0, visibleQuietCount);
+  const hiddenQuietCount = orderedQuietItems.length - visibleQuietItems.length;
   const showOldestCommentsButton =
     hiddenConversationCount > 0 ? (
       <Button
@@ -582,13 +634,15 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
         className="w-full"
         onClick={() => setShown({ url: detail.url, count: shownConversations + COMMENT_PAGE })}
       >
-        {gt`${plural(
-          { count: hiddenConversationCount },
-          {
-            one: part`Show ${{ shown: Math.min(hiddenConversationCount, COMMENT_PAGE) }} more conversation (${{ count: hiddenConversationCount }} hidden)`,
-            other: part`Show ${{ shown: Math.min(hiddenConversationCount, COMMENT_PAGE) }} more conversations (${{ count: hiddenConversationCount }} hidden)`,
-          },
-        )}`}
+        {hiddenConversationCount <= COMMENT_PAGE
+          ? gt`${plural(
+              { count: hiddenConversationCount },
+              {
+                one: "Show 1 more conversation",
+                other: part`Show ${{ count: hiddenConversationCount }} more conversations`,
+              },
+            )}`
+          : gt`Show ${{ shown: COMMENT_PAGE }} of ${{ count: hiddenConversationCount }} more conversations`}
       </Button>
     ) : null;
   const replyToThread = useAtomCommand(pullRequestEnvironment.replyToThread, {
@@ -645,6 +699,7 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
   const editingCommentId = commentScope?.pullRequest === detail.url ? commentScope.commentId : null;
 
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const [descriptionRoom, setDescriptionRoom] = useState(0);
   const nextChecksReveal = location?.kind === "checks" ? 1 : 0;
   const nextDescriptionReveal = location?.kind === "summary" && location.anchor !== "top" ? 1 : 0;
   const [reveals, setReveals] = useState(() => ({
@@ -836,44 +891,48 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
     // A reply goes with its conversation, from the card that heads it.
     const chat = reply ? null : chatSubject(comment, thread);
     return (
-      <article
+      <WorkItemCommentCard
         key={`${detail.url}:${comment.id}`}
-        data-pr-link-target={matchesLink(comment.url) || undefined}
-        tabIndex={matchesLink(comment.url) ? -1 : undefined}
-        className="group data-[pr-link-target=true]:ring-1 data-[pr-link-target=true]:ring-inset data-[pr-link-target=true]:ring-primary/40 rounded-xl surface-panel py-2.5 [contain-intrinsic-block-size:160px] [content-visibility:auto]"
-      >
-        <div className="flex flex-wrap items-center gap-1.5 px-3">
-          <div className="flex min-w-0 flex-1 flex-wrap items-baseline gap-2 text-meta text-muted-foreground">
+        linkTarget={matchesLink(comment.url)}
+        header={
+          <>
             <CommentIdentity comment={comment} detail={detail} threadRef={threadRef} />
             {outcome ? (
               <PullRequestReviewOutcomeBadge outcome={outcome} />
             ) : comment.reviewState ? (
               <span>{reviewStateLabel(comment.reviewState, resolve)}</span>
             ) : null}
-          </div>
-          {onFixFinding && finding ? (
-            <Button
-              size="xs"
-              variant="ghost"
-              className="shrink-0"
-              disabled={pendingFinding !== null && pendingFinding !== undefined}
-              onClick={() => onFixFinding(finding)}
-            >
-              <span className="inline-flex items-baseline gap-1">
-                <HammerIcon className="size-3 self-center" />
-                <span>
-                  {pendingFinding === pullRequestFindingKey(finding)
-                    ? gt`Preparing...`
-                    : fixFindingLabel}
+          </>
+        }
+        actions={
+          <>
+            {onFixFinding && finding ? (
+              <Button
+                size="xs"
+                variant="ghost"
+                className="shrink-0"
+                disabled={pendingFinding !== null && pendingFinding !== undefined}
+                onClick={() => onFixFinding(finding)}
+              >
+                <span className="inline-flex items-baseline gap-1">
+                  <HammerIcon className="size-3 self-center" />
+                  <span>
+                    {pendingFinding === pullRequestFindingKey(finding)
+                      ? gt`Preparing...`
+                      : fixFindingLabel}
+                  </span>
                 </span>
-              </span>
-            </Button>
-          ) : null}
-          {resolveButtonFor(thread)}
-          {onAddToChat && chat !== null ? (
-            <AddToChatButton onClick={() => onAddToChat(chat)} />
-          ) : null}
-        </div>
+              </Button>
+            ) : null}
+            {resolveButtonFor(thread)}
+            {onAddToChat && chat !== null ? (
+              <AddToChatButton onClick={() => onAddToChat(chat)} />
+            ) : null}
+          </>
+        }
+        reactions={reactionBarFor(comment)}
+        footer={footer}
+      >
         {reply ? null : (
           <div className="px-3">
             <CommentLocation comment={comment} thread={thread} />
@@ -887,13 +946,17 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
             editing={commentEditing}
           />
         )}
-        <div className="mt-2 flex px-3">{reactionBarFor(comment)}</div>
-        {footer}
-      </article>
+      </WorkItemCommentCard>
     );
   };
 
-  const renderReview = (comment: PullRequestComment, footer?: ReactNode) => {
+  const actionSlotCount = ((onAddToChat ? 1 : 0) + (onFixFinding ? 1 : 0)) as 0 | 1 | 2;
+
+  const renderReview = (
+    comment: PullRequestComment,
+    footer?: ReactNode,
+    { aligned = false }: { aligned?: boolean } = {},
+  ) => {
     const body = visibleBody(comment.body);
     const outcome = pullRequestReviewOutcome(comment.reviewState);
     const finding: PullRequestFinding | null =
@@ -902,6 +965,31 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
     const reactions = comment.reactions ?? [];
     const hasDetail = body !== null || commentEditing.canEdit(comment) || reactions.length > 0;
     const actor = comment.author;
+    const addButton =
+      onAddToChat && chat !== null ? (
+        <AddToChatIconButton onClick={() => onAddToChat(chat)} />
+      ) : null;
+    const fixButton =
+      onFixFinding && finding ? (
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <Button
+                size="icon-xs"
+                variant="ghost-muted"
+                aria-label={fixFindingLabel}
+                disabled={pendingFinding !== null && pendingFinding !== undefined}
+                onClick={() => onFixFinding(finding)}
+              />
+            }
+          >
+            <HammerIcon className="size-3" />
+          </TooltipTrigger>
+          <TooltipPopup>
+            {pendingFinding === pullRequestFindingKey(finding) ? gt`Preparing...` : fixFindingLabel}
+          </TooltipPopup>
+        </Tooltip>
+      ) : null;
     return (
       <div
         key={`${detail.url}:${comment.id}:${matchesLink(comment.url) ? linked?.count : 0}`}
@@ -911,6 +999,8 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
       >
         <PullRequestReviewEntry
           defaultOpen={matchesLink(comment.url)}
+          hideNarrowPreview={actor?.isBot === true}
+          actionSlotCount={aligned ? actionSlotCount : undefined}
           actor={actor}
           profileUrl={
             actor
@@ -928,33 +1018,17 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
           }
           preview={body === null ? null : pullRequestBodyPreview(body)}
           action={
-            <>
-              {onAddToChat && chat !== null ? (
-                <AddToChatIconButton onClick={() => onAddToChat(chat)} />
-              ) : null}
-              {onFixFinding && finding ? (
-                <Tooltip>
-                  <TooltipTrigger
-                    render={
-                      <Button
-                        size="icon-xs"
-                        variant="ghost-muted"
-                        aria-label={fixFindingLabel}
-                        disabled={pendingFinding !== null && pendingFinding !== undefined}
-                        onClick={() => onFixFinding(finding)}
-                      />
-                    }
-                  >
-                    <HammerIcon className="size-3" />
-                  </TooltipTrigger>
-                  <TooltipPopup>
-                    {pendingFinding === pullRequestFindingKey(finding)
-                      ? gt`Preparing...`
-                      : fixFindingLabel}
-                  </TooltipPopup>
-                </Tooltip>
-              ) : null}
-            </>
+            aligned ? (
+              <>
+                {fixButton}
+                {addButton}
+              </>
+            ) : (
+              <>
+                {addButton}
+                {fixButton}
+              </>
+            )
           }
         >
           {hasDetail ? (
@@ -993,6 +1067,7 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
       pending={threadPending}
       fixPending={pendingFinding === pullRequestFindingKey({ kind: "thread", thread })}
       fixLabel={fixFindingLabel}
+      {...(onAddToChat ? { onAddToChat: (thread) => onAddToChat({ kind: "thread", thread }) } : {})}
       {...(onFixFinding ? { onFix: () => onFixFinding({ kind: "thread", thread }) } : {})}
       onLoadMore={async (cursor): Promise<PullRequestThreadCommentsResult | null> => {
         const result = await loadThreadComments({
@@ -1069,7 +1144,44 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
       </span>
     );
 
-  const renderItem = (item: PullRequestConversationItem) => {
+  const renderFoldedComment = (comment: PullRequestComment) => {
+    const body = visibleBody(comment.body);
+    const chat = chatSubject(comment, undefined);
+    const actor = comment.author;
+    const addButton =
+      onAddToChat && chat !== null ? (
+        <AddToChatIconButton onClick={() => onAddToChat(chat)} />
+      ) : null;
+    return (
+      <PullRequestReviewEntry
+        key={`${detail.url}:${comment.id}:${matchesLink(comment.url) ? linked?.count : 0}`}
+        defaultOpen={matchesLink(comment.url)}
+        hideNarrowPreview
+        actionSlotCount={actionSlotCount}
+        panelVariant="card"
+        actor={actor}
+        profileUrl={
+          actor
+            ? sourceControlClients.get(detail.provider).authorProfileUrl(actor, detail.url)
+            : null
+        }
+        createdAt={comment.createdAt}
+        url={comment.url}
+        threadRef={threadRef}
+        outcome={null}
+        stateLabel={reviewStateLabel("commented", resolve).toLowerCase()}
+        preview={body === null ? null : pullRequestBodyPreview(body)}
+        action={addButton}
+      >
+        {renderCommentCard(comment, undefined)}
+      </PullRequestReviewEntry>
+    );
+  };
+
+  const renderItem = (
+    item: PullRequestConversationItem,
+    { aligned = false }: { aligned?: boolean } = {},
+  ) => {
     const comment = item.kind === "comment" ? item.comment : item.root;
     const thread = item.kind === "thread" ? item.thread : undefined;
     const replies =
@@ -1082,7 +1194,10 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
       item.kind === "thread" && item.hasMoreReplies ? (
         <PullRequestMoreReplies {...item} threadRef={threadRef} />
       ) : null;
-    if (item.kind === "thread" && isPullRequestCommentFinished(comment, thread)) {
+    if (
+      item.kind === "thread" &&
+      (isPullRequestCommentFinished(comment, thread) || isPullRequestThreadOutdatedBotOnly(item))
+    ) {
       const chat = chatSubject(comment, item.thread);
       return (
         <PullRequestResolvedThreadRow
@@ -1094,6 +1209,10 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
           outdated={item.thread.isOutdated}
           dismissed={!item.thread.isResolved}
           commentCount={item.thread.commentCount ?? item.replies.length + 1 + item.moreReplies}
+          createdAt={comment.createdAt}
+          url={comment.url}
+          threadRef={threadRef}
+          actionSlotCount={aligned ? actionSlotCount : undefined}
           action={
             onAddToChat && chat !== null ? (
               <AddToChatIconButton onClick={() => onAddToChat(chat)} />
@@ -1113,9 +1232,8 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
       );
     }
     if (item.kind === "comment") {
-      return comment.kind === "review"
-        ? renderReview(comment)
-        : renderCommentCard(comment, undefined);
+      if (comment.kind === "review") return renderReview(comment, undefined, { aligned });
+      return aligned ? renderFoldedComment(comment) : renderCommentCard(comment, undefined);
     }
     return (
       <div key={`${detail.url}:thread:${item.id}`} className="space-y-2">
@@ -1142,316 +1260,380 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
       className="h-full overflow-y-auto outline-none"
       data-pull-request-summary-scroll
     >
-      {readiness ? <section className="px-4 pt-3.5 pb-1.5">{readiness}</section> : null}
-      <div className="px-4">
-        <WorkflowRunsAbout
-          environmentId={environmentId}
-          item={{
-            subject: detail.url,
-            pullRequest: {
-              projectId: reference.projectId,
-              repository: reference.repository,
-              number: reference.number,
-              host:
-                reference.host ??
-                (URL.canParse(detail.url) ? new URL(detail.url).hostname : undefined),
-            },
-          }}
-        />
-      </div>
-
-      <PullRequestSection
-        key={`description:${detail.url}`}
-        openKey={`${viewKey}:description`}
-        title={gt`Description`}
-        keepMounted
-        revealCount={descriptionReveals}
+      <div
+        ref={(content) => {
+          const scroller = content?.parentElement;
+          if (!content || !scroller) return;
+          // A collapsed description fills what the rest of the tab leaves empty in the scroller.
+          return observeResize([scroller, content], () => {
+            const clip = content.querySelector<HTMLElement>(
+              "[data-pr-description] [data-comment-clip]",
+            );
+            setDescriptionRoom(
+              clip
+                ? Math.floor(
+                    scroller.clientHeight -
+                      content.getBoundingClientRect().height +
+                      clip.getBoundingClientRect().height,
+                  )
+                : 0,
+            );
+          });
+        }}
       >
-        <div className="group">
-          {editingDescription ? (
-            <PullRequestMarkdownEditor
-              allowEmpty
-              value={bodyScope.body}
-              cwd={detail.workspaceRoot}
-              environmentId={environmentId}
-              completionScope={completionScope}
-              threadRef={threadRef}
-              label={gt`${select(
-                { term: changeRequestTermKind(terminology) },
-                {
-                  mr: "Merge request",
-                  cr: "Change request",
-                  other: "Pull request",
-                },
-              )} description`}
-              placeholder={gt`Describe this ${select(
-                { term: changeRequestTermKind(terminology) },
-                {
-                  mr: "merge request",
-                  cr: "change request",
-                  other: "pull request",
-                },
-              )}`}
-              saving={descriptionSaving}
-              onSave={(body) => void saveBody(body)}
-              onCancel={() => setBodyScope(null)}
-            />
-          ) : (
-            <div className="flex items-start gap-1" data-pr-description>
-              <PullRequestCommentBody
-                key={detail.url}
-                variant="description"
-                revealCount={descriptionReveals}
-                className="min-w-0 flex-1"
-                text={description.trim().length > 0 ? description : gt`_No description provided._`}
+        {readiness ? <section className="px-4 pt-0.75 pb-1">{readiness}</section> : null}
+        <div className="px-4">
+          <WorkflowRunsAbout
+            environmentId={environmentId}
+            item={{
+              subject: detail.url,
+              pullRequest: {
+                projectId: reference.projectId,
+                repository: reference.repository,
+                number: reference.number,
+                host:
+                  reference.host ??
+                  (URL.canParse(detail.url) ? new URL(detail.url).hostname : undefined),
+              },
+            }}
+          />
+        </div>
+
+        <PullRequestSection
+          key={`description:${detail.url}`}
+          openKey={`${viewKey}:description`}
+          title={gt`Description`}
+          keepMounted
+          revealCount={descriptionReveals}
+        >
+          <div className="group">
+            {editingDescription ? (
+              <PullRequestMarkdownEditor
+                allowEmpty
+                value={bodyScope.body}
                 cwd={detail.workspaceRoot}
                 environmentId={environmentId}
+                completionScope={completionScope}
                 threadRef={threadRef}
-                onTaskListChange={canEditDescription ? toggleTask : undefined}
-              />
-              {canEditDescription ? (
-                <PullRequestEditButton
-                  aria-label={gt`Edit description`}
-                  onClick={() => setBodyScope({ url: detail.url, body: description })}
-                />
-              ) : null}
-            </div>
-          )}
-        </div>
-        {/* Labels ride under the description, where the pull request says what it is about. The
-            row is shown empty only where a label could be put on it from here. */}
-        {detail.labels.length > 0 || detail.capabilities.labels === true ? (
-          <div className="mt-3 flex min-w-0 flex-wrap items-center gap-1 text-meta">
-            <TagIcon aria-hidden className="mr-0.5 size-3.5 text-muted-foreground" />
-            {detail.labels.map((label) => (
-              <PullRequestLabelChip
-                key={label.name}
-                label={label}
-                size="default"
-                className="max-w-48"
-                focusable
-              />
-            ))}
-            {detail.capabilities.labels === true ? (
-              <PullRequestLabelPicker
-                environmentId={environmentId}
-                reference={reference}
-                allowed={detail.viewerPermissions.labels !== false}
-              />
-            ) : null}
-          </div>
-        ) : null}
-      </PullRequestSection>
-
-      {attachments.length > 0 ? (
-        <PullRequestSection
-          key={`attachments:${detail.url}`}
-          openKey={`${viewKey}:attachments`}
-          title={gt`Attachments`}
-          count={attachments.length}
-        >
-          <ScrollArea
-            chainVerticalScroll
-            className="-mx-4 h-auto w-auto"
-            radius="none"
-            viewportTabIndex={0}
-          >
-            <div className="flex w-max min-w-full gap-3 px-4 pb-2" data-image-gallery>
-              {attachments.map((attachment) => (
-                <figure key={attachment.url} className="w-44 shrink-0">
-                  <div className="h-28 overflow-hidden rounded-xl border border-border/60 [&_img]:h-28 [&_img]:w-44 [&_img]:object-cover [&_video]:h-28 [&_video]:object-cover">
-                    <PullRequestMarkdown
-                      gallery={false}
-                      text={
-                        attachment.media === "image" ? `![](<${attachment.url}>)` : attachment.url
-                      }
-                      cwd={detail.workspaceRoot}
-                      environmentId={environmentId}
-                      threadRef={threadRef}
-                    />
-                  </div>
-                  <figcaption className="mt-2 truncate text-meta text-muted-foreground">
-                    {attachment.caption}
-                  </figcaption>
-                </figure>
-              ))}
-            </div>
-          </ScrollArea>
-        </PullRequestSection>
-      ) : null}
-
-      <PullRequestSection
-        key={`conversation:${detail.url}`}
-        openKey={`${viewKey}:comments`}
-        title={gt`Conversation`}
-        revealCount={linked?.url === detail.url ? linked.count : 0}
-        count={
-          activityPending || activityError ? undefined : Math.max(detail.commentCount, commentCount)
-        }
-        meta={conversationMeta}
-        actions={
-          <div className="flex shrink-0 items-center gap-1">
-            <Menu>
-              <MenuTrigger
-                render={<Button size="xs" variant="ghost-muted" />}
-                aria-label={gt`Filter comments`}
-              >
-                <ListFilterIcon aria-hidden className="size-3" />
-                {filteredOutCount > 0
-                  ? gt`${plural(
-                      { count: filteredOutCount },
-                      {
-                        one: part`${{ count: filteredOutCount }} hidden`,
-                        other: part`${{ count: filteredOutCount }} hidden`,
-                      },
-                    )}`
-                  : gt({ context: "noun, filter menu" })`Filter`}
-              </MenuTrigger>
-              <MenuPopup align="end">
-                <MenuGroup>
-                  <MenuGroupLabel>
-                    <T context="which comments to show">Show</T>
-                  </MenuGroupLabel>
-                  <MenuCheckboxItem
-                    checked={commentFilter.bots}
-                    closeOnClick={false}
-                    onCheckedChange={(bots) => setCommentFilter((value) => ({ ...value, bots }))}
-                  >
-                    <T>Bot comments</T>
-                  </MenuCheckboxItem>
-                  <MenuCheckboxItem
-                    checked={commentFilter.resolved}
-                    closeOnClick={false}
-                    onCheckedChange={(resolved) =>
-                      setCommentFilter((value) => ({ ...value, resolved }))
-                    }
-                  >
-                    <T>Resolved or dismissed</T>
-                  </MenuCheckboxItem>
-                </MenuGroup>
-              </MenuPopup>
-            </Menu>
-            <Button
-              size="xs"
-              variant="ghost-muted"
-              aria-label={
-                commentOrder === "newest"
-                  ? gt`Show oldest comments first`
-                  : gt`Show newest comments first`
-              }
-              onClick={() => {
-                const order = commentOrder === "newest" ? "oldest" : "newest";
-                setCommentOrder(order);
-                rememberView({ order });
-              }}
-            >
-              <ArrowDownUpIcon aria-hidden className="size-3" />
-              {commentOrder === "newest" ? gt`Newest first` : gt`Oldest first`}
-            </Button>
-          </div>
-        }
-      >
-        {linkedAnchor !== null && revealUrl === undefined && !items.some(itemMatchesLink) ? (
-          <p role="status" className="py-4 text-meta text-muted-foreground">
-            <T>The linked item is not in the loaded activity.</T>
-          </p>
-        ) : null}
-        {activityPending ? (
-          <PullRequestConversationGhost terminology={terminology} />
-        ) : activityError ? (
-          <PullRequestActivityUnavailableState
-            compact
-            error={activityError}
-            term={changeRequestTermKind(terminology)}
-            onRetry={onRefresh}
-          />
-        ) : (
-          <>
-            {detail.commentsTruncated ? (
-              <p className="mb-2 rounded-md border border-warning/30 bg-warning-surface px-2 py-1.5 text-meta">
-                {gt`${plural(
-                  { count: commentCount },
+                label={gt`${select(
+                  { term: changeRequestTermKind(terminology) },
                   {
-                    one: part`This conversation is only partially loaded. ${{ count: commentCount }} comment is loaded; open it on the host to read the rest.`,
-                    other: part`This conversation is only partially loaded. ${{ count: commentCount }} comments are loaded; open it on the host to read the rest.`,
+                    mr: "Merge request",
+                    cr: "Change request",
+                    other: "Pull request",
+                  },
+                )} description`}
+                placeholder={gt`Describe this ${select(
+                  { term: changeRequestTermKind(terminology) },
+                  {
+                    mr: "merge request",
+                    cr: "change request",
+                    other: "pull request",
                   },
                 )}`}
-              </p>
-            ) : null}
-            {items.length === 0 ? (
-              <p className="py-2 text-meta text-muted-foreground">
-                <T>No comments yet.</T>
-              </p>
+                saving={descriptionSaving}
+                onSave={(body) => void saveBody(body)}
+                onCancel={() => setBodyScope(null)}
+              />
             ) : (
-              <div className="space-y-3">
-                {conversation.changeRequests.map((entry) => (
-                  <div key={`pinned:${entry.comment.id}`}>
-                    {renderReview(
-                      entry.comment,
-                      entry.openThreadCount > 0 || entry.reRequestedAt ? (
-                        <div className="flex items-center gap-2 px-3 pt-0.5 text-meta text-muted-foreground">
-                          {entry.openThreadCount > 0 ? (
-                            <span className="inline-flex items-center gap-1.5">
-                              <CornerDownRightIcon aria-hidden className="size-3.5" />
-                              {gt`${plural(
-                                { count: entry.openThreadCount },
-                                {
-                                  one: part`${{ count: entry.openThreadCount }} thread below`,
-                                  other: part`${{ count: entry.openThreadCount }} threads below`,
-                                },
-                              )}`}
-                            </span>
-                          ) : null}
-                          {entry.reRequestedAt ? (
-                            <span className="ml-auto inline-flex items-center gap-1.5">
-                              <RefreshCwIcon aria-hidden className="size-3" />
-                              <T context="followed by a relative time such as 5m ago">
-                                Re-requested{" "}
-                                <Var>
-                                  <RelativeTime timestamp={entry.reRequestedAt} />
-                                </Var>
-                              </T>
-                            </span>
-                          ) : null}
-                        </div>
-                      ) : null,
-                    )}
-                  </div>
-                ))}
-                {visibleOpenThreads.map(renderThreadCard)}
-                {filteredItems.length === 0 && filteredOutCount > 0 ? (
-                  <p className="py-2 text-meta text-muted-foreground">
-                    {filteredOutCount === 1
-                      ? gt`The only comment is hidden by the filter.`
-                      : gt`${plural(
-                          { count: filteredOutCount },
-                          {
-                            one: part`All ${{ count: filteredOutCount }} comments are hidden by the filter.`,
-                            other: part`All ${{ count: filteredOutCount }} comments are hidden by the filter.`,
-                          },
-                        )}`}
-                  </p>
-                ) : null}
-                {commentOrder === "oldest" ? showOldestCommentsButton : null}
-                {visibleItems.map(renderItem)}
-                {commentOrder === "newest" ? showOldestCommentsButton : null}
-                {shownConversations > COMMENT_PAGE ? (
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    className="w-full"
-                    onClick={() => setShown({ url: detail.url, count: COMMENT_PAGE })}
-                  >
-                    <T>
-                      Show only <Var>{COMMENT_PAGE}</Var> recent conversations
-                    </T>
-                  </Button>
+              <div className="flex items-start gap-1" data-pr-description>
+                <PullRequestCommentBody
+                  key={detail.url}
+                  variant="description"
+                  collapsedHeight={descriptionRoom}
+                  revealCount={descriptionReveals}
+                  className="min-w-0 flex-1"
+                  text={
+                    description.trim().length > 0 ? description : gt`_No description provided._`
+                  }
+                  cwd={detail.workspaceRoot}
+                  environmentId={environmentId}
+                  threadRef={threadRef}
+                  onTaskListChange={canEditDescription ? toggleTask : undefined}
+                />
+                {canEditDescription ? (
+                  <PullRequestEditButton
+                    aria-label={gt`Edit description`}
+                    onClick={() => setBodyScope({ url: detail.url, body: description })}
+                  />
                 ) : null}
               </div>
             )}
-          </>
-        )}
-      </PullRequestSection>
+          </div>
+          {/* Labels ride under the description, where the pull request says what it is about. The
+            row is shown empty only where a label could be put on it from here. */}
+          <WorkItemFacts
+            facts={[
+              detail.labels.length > 0 || detail.capabilities.labels === true
+                ? {
+                    name: gt`Labels`,
+                    values: detail.labels.map((label) => ({
+                      key: label.name,
+                      node: (
+                        <PullRequestLabelChip
+                          label={label}
+                          size="default"
+                          className="max-w-48"
+                          focusable
+                        />
+                      ),
+                    })),
+                    control:
+                      detail.capabilities.labels === true ? (
+                        <PullRequestLabelPicker
+                          environmentId={environmentId}
+                          reference={reference}
+                          allowed={detail.viewerPermissions.labels !== false}
+                          text={detail.labels.length === 0 ? gt`Add labels` : undefined}
+                        />
+                      ) : undefined,
+                    emptyText: null,
+                  }
+                : null,
+            ]}
+          />
+        </PullRequestSection>
+
+        {attachments.length > 0 ? (
+          <PullRequestSection
+            key={`attachments:${detail.url}`}
+            openKey={`${viewKey}:attachments`}
+            title={gt`Attachments`}
+            count={attachments.length}
+          >
+            <ScrollArea
+              chainVerticalScroll
+              className="-mx-4 h-auto w-auto"
+              radius="none"
+              viewportTabIndex={0}
+            >
+              <div className="flex w-max min-w-full gap-3 px-4 pb-2" data-image-gallery>
+                {attachments.map((attachment) => (
+                  <figure key={attachment.url} className="w-44 shrink-0">
+                    <div className="h-28 overflow-hidden rounded-xl border border-border/60 [&_img]:h-28 [&_img]:w-44 [&_img]:object-cover [&_video]:h-28 [&_video]:object-cover">
+                      <PullRequestMarkdown
+                        gallery={false}
+                        text={
+                          attachment.media === "image" ? `![](<${attachment.url}>)` : attachment.url
+                        }
+                        cwd={detail.workspaceRoot}
+                        environmentId={environmentId}
+                        threadRef={threadRef}
+                      />
+                    </div>
+                    <figcaption className="mt-2 truncate text-meta text-muted-foreground">
+                      {attachment.caption}
+                    </figcaption>
+                  </figure>
+                ))}
+              </div>
+            </ScrollArea>
+          </PullRequestSection>
+        ) : null}
+
+        <PullRequestSection
+          key={`conversation:${detail.url}`}
+          openKey={`${viewKey}:comments`}
+          title={gt`Conversation`}
+          revealCount={linked?.url === detail.url ? linked.count : 0}
+          count={
+            activityPending || activityError || primaryConversationCount === 0
+              ? undefined
+              : primaryConversationCount
+          }
+          meta={conversationMeta}
+          actions={
+            <div className="ml-auto flex shrink-0 items-center gap-1">
+              <Menu>
+                <MenuTrigger
+                  render={<Button size="xs" variant="ghost-muted" />}
+                  aria-label={gt`Filter comments`}
+                >
+                  <ListFilterIcon aria-hidden className="size-3" />
+                  {filteredOutCount > 0
+                    ? gt`${plural(
+                        { count: filteredOutCount },
+                        {
+                          one: part`${{ count: filteredOutCount }} hidden`,
+                          other: part`${{ count: filteredOutCount }} hidden`,
+                        },
+                      )}`
+                    : gt({ context: "noun, filter menu" })`Filter`}
+                </MenuTrigger>
+                <MenuPopup align="end">
+                  <MenuGroup>
+                    <MenuGroupLabel>
+                      <T context="which comments to show">Show</T>
+                    </MenuGroupLabel>
+                    <MenuCheckboxItem
+                      checked={commentFilter.bots}
+                      closeOnClick={false}
+                      onCheckedChange={(bots) => setCommentFilter((value) => ({ ...value, bots }))}
+                    >
+                      <T>Bot comments</T>
+                    </MenuCheckboxItem>
+                    <MenuCheckboxItem
+                      checked={commentFilter.resolved}
+                      closeOnClick={false}
+                      onCheckedChange={(resolved) =>
+                        setCommentFilter((value) => ({ ...value, resolved }))
+                      }
+                    >
+                      <T>Resolved or dismissed</T>
+                    </MenuCheckboxItem>
+                  </MenuGroup>
+                </MenuPopup>
+              </Menu>
+              <Button
+                size="xs"
+                variant="ghost-muted"
+                aria-label={
+                  commentOrder === "newest"
+                    ? gt`Show oldest comments first`
+                    : gt`Show newest comments first`
+                }
+                onClick={() => {
+                  const order = commentOrder === "newest" ? "oldest" : "newest";
+                  setCommentOrder(order);
+                  rememberView({ order });
+                }}
+              >
+                <ArrowDownUpIcon aria-hidden className="size-3" />
+                {commentOrder === "newest" ? gt`Newest first` : gt`Oldest first`}
+              </Button>
+            </div>
+          }
+        >
+          {linkedAnchor !== null && revealUrl === undefined && !items.some(itemMatchesLink) ? (
+            <p role="status" className="py-4 text-meta text-muted-foreground">
+              <T>The linked item is not in the loaded activity.</T>
+            </p>
+          ) : null}
+          {activityPending ? (
+            <PullRequestConversationGhost terminology={terminology} />
+          ) : activityError ? (
+            <PullRequestActivityUnavailableState
+              compact
+              error={activityError}
+              term={changeRequestTermKind(terminology)}
+              onRetry={onRefresh}
+            />
+          ) : (
+            <>
+              {detail.commentsTruncated ? (
+                <p className="mb-2 rounded-md border border-warning/30 bg-warning-surface px-2 py-1.5 text-meta">
+                  {gt`${plural(
+                    { count: commentCount },
+                    {
+                      one: part`This conversation is only partially loaded. ${{ count: commentCount }} comment is loaded; open it on the host to read the rest.`,
+                      other: part`This conversation is only partially loaded. ${{ count: commentCount }} comments are loaded; open it on the host to read the rest.`,
+                    },
+                  )}`}
+                </p>
+              ) : null}
+              {items.length === 0 ? (
+                <p className="py-2 text-meta text-muted-foreground">
+                  <T>No comments yet.</T>
+                </p>
+              ) : (
+                <div className="@container space-y-3">
+                  {conversation.changeRequests.map((entry) => (
+                    <div key={`pinned:${entry.comment.id}`}>
+                      {renderReview(
+                        entry.comment,
+                        entry.openThreadCount > 0 || entry.reRequestedAt ? (
+                          <div className="flex items-center gap-2 px-3 pt-0.5 text-meta text-muted-foreground">
+                            {entry.openThreadCount > 0 ? (
+                              <span className="inline-flex items-center gap-1.5">
+                                <CornerDownRightIcon aria-hidden className="size-3.5" />
+                                {gt`${plural(
+                                  { count: entry.openThreadCount },
+                                  {
+                                    one: part`${{ count: entry.openThreadCount }} thread below`,
+                                    other: part`${{ count: entry.openThreadCount }} threads below`,
+                                  },
+                                )}`}
+                              </span>
+                            ) : null}
+                            {entry.reRequestedAt ? (
+                              <span className="ml-auto inline-flex items-center gap-1.5">
+                                <RefreshCwIcon aria-hidden className="size-3" />
+                                <T context="followed by a relative time such as 5m ago">
+                                  Re-requested{" "}
+                                  <Var>
+                                    <RelativeTime timestamp={entry.reRequestedAt} />
+                                  </Var>
+                                </T>
+                              </span>
+                            ) : null}
+                          </div>
+                        ) : null,
+                      )}
+                    </div>
+                  ))}
+                  {visibleOpenThreads.map(renderThreadCard)}
+                  {filteredItems.length === 0 && filteredOutCount > 0 ? (
+                    <p className="py-2 text-meta text-muted-foreground">
+                      {filteredOutCount === 1
+                        ? gt`The only comment is hidden by the filter.`
+                        : gt`${plural(
+                            { count: filteredOutCount },
+                            {
+                              one: part`All ${{ count: filteredOutCount }} comments are hidden by the filter.`,
+                              other: part`All ${{ count: filteredOutCount }} comments are hidden by the filter.`,
+                            },
+                          )}`}
+                    </p>
+                  ) : null}
+                  {commentOrder === "oldest" ? showOldestCommentsButton : null}
+                  {visiblePrimaryItems.map((item) => renderItem(item))}
+                  {commentOrder === "newest" ? showOldestCommentsButton : null}
+                  {shownConversations > COMMENT_PAGE ? (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="w-full"
+                      onClick={() => setShown({ url: detail.url, count: COMMENT_PAGE })}
+                    >
+                      <T>
+                        Show only <Var>{COMMENT_PAGE}</Var> recent conversations
+                      </T>
+                    </Button>
+                  ) : null}
+                  {quietFoldSummary !== null ? (
+                    <PullRequestConversationFold
+                      key={`${detail.url}:quiet-fold`}
+                      openKey={`${commentEditing.viewKey}:quiet-fold`}
+                      label={formatPullRequestConversationFoldLabel(quietFoldSummary, resolve)}
+                      authors={quietFoldSummary.authors}
+                      revealCount={linkedQuietIndex >= 0 ? (linked?.count ?? 0) : 0}
+                    >
+                      {visibleQuietItems.map((item) => renderItem(item, { aligned: true }))}
+                      {hiddenQuietCount > 0 ? (
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          className="mt-1 w-full"
+                          onClick={() =>
+                            setFoldShownState({
+                              url: detail.url,
+                              count: visibleQuietCount + FOLD_PAGE,
+                            })
+                          }
+                        >
+                          {hiddenQuietCount <= FOLD_PAGE
+                            ? gt`Show ${{ count: hiddenQuietCount }} more`
+                            : gt`Show ${{ shown: FOLD_PAGE }} of ${{ count: hiddenQuietCount }} more`}
+                        </Button>
+                      ) : null}
+                    </PullRequestConversationFold>
+                  ) : null}
+                </div>
+              )}
+            </>
+          )}
+        </PullRequestSection>
+      </div>
     </div>
   );
 });

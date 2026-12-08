@@ -29,9 +29,19 @@ type WithSubagentBodies = SubagentBodies & {
   readonly resultOmitted?: true;
 };
 
-const sameCheckpointFiles = Schema.toEquivalence(
-  Schema.Array(OrchestrationV2CheckpointFileSummary),
-);
+let sameCheckpointFilesCached:
+  | ((
+      left: ReadonlyArray<OrchestrationV2CheckpointFileSummary>,
+      right: ReadonlyArray<OrchestrationV2CheckpointFileSummary>,
+    ) => boolean)
+  | undefined;
+const sameCheckpointFiles = (
+  left: ReadonlyArray<OrchestrationV2CheckpointFileSummary>,
+  right: ReadonlyArray<OrchestrationV2CheckpointFileSummary>,
+) =>
+  (sameCheckpointFilesCached ??= Schema.toEquivalence(
+    Schema.Array(OrchestrationV2CheckpointFileSummary),
+  ))(left, right);
 
 /** For subagent items and for a repeated `subagent.updated`, whose `previous` was sent earlier. */
 export function dedupeSubagentBodies<T extends WithSubagentBodies>(

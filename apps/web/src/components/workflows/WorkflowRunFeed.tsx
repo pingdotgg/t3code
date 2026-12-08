@@ -53,6 +53,7 @@ import ChatMarkdown from "../ChatMarkdown";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { Button, ContentButton, InlineButton } from "../ui/button";
 import { Input } from "../ui/input";
+import { StatusDot } from "../ui/status-dot";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import {
   buildWorkflowFeed,
@@ -181,7 +182,7 @@ export function WorkflowStateWord({ node }: { readonly node: WorkflowRunNode }) 
       )}
     >
       {state.tone === "working" ? (
-        <span aria-hidden className="size-1.5 rounded-full bg-info" />
+        <StatusDot tone="info" />
       ) : state.tone === "done" ? (
         <CheckIcon aria-hidden className="size-3" />
       ) : null}
@@ -1223,7 +1224,10 @@ function WorkflowTimeline({
   }
   const live = end === null;
   return (
-    <nav aria-label={gt`Steps so far`} className="w-full shrink-0 @2xl/feed:w-[max(24rem,40%)]">
+    <nav
+      aria-label={gt`Steps so far`}
+      className="w-full shrink-0 @2xl/feed:w-80 @4xl/feed:w-[max(24rem,40%)]"
+    >
       <ol>
         {items.map((item, index) => (
           <li key={item.key} className="relative">
@@ -1412,13 +1416,14 @@ function WorkflowBeatRow({
   );
 }
 
-// What happened reads as part of the page. A question, answered in the timeline, is the one box;
-// a pause says so in its heading and its button.
+// What happened reads as part of the page. Questions and pauses are the framed alert cards,
+// using the redesign's warning and error tint tokens so they adapt across flat and Aqua styles.
 const CARD_TONE = {
   plain: "",
   quiet: "",
-  ask: "surface-tint [--surface-tint:var(--warning)] rounded-card px-3 py-2.5",
-  failed: "",
+  ask: "surface-tint [--surface-tint:var(--warning)] [--surface-tint-fill:var(--warning-alert-fill)] [--surface-tint-rim:var(--warning-alert-rim)] rounded-card px-3.5 py-3",
+  failed:
+    "surface-tint [--surface-tint:var(--error)] [--surface-tint-fill:var(--error-alert-fill)] [--surface-tint-rim:var(--error-alert-rim)] rounded-card px-3.5 py-3",
   done: "",
 } as const;
 
@@ -1458,11 +1463,11 @@ function CardHead({
 }) {
   return (
     <div className="min-w-0">
-      <div className="flex min-w-0 items-center gap-2">
+      <div className="flex min-w-0 items-start gap-2">
         {mark === null || mark === undefined ? null : (
           <span className="grid h-6 shrink-0 place-items-center">{mark}</span>
         )}
-        <div className="min-w-0 flex-1 truncate text-title leading-6">{name}</div>
+        <div className="min-w-0 flex-1 text-title leading-6 break-words">{name}</div>
         {action === undefined || action === null ? null : <div className="shrink-0">{action}</div>}
       </div>
       {sub === undefined || sub === null || sub === "" ? null : (
@@ -1761,7 +1766,7 @@ function WorkflowBeatCard({
         return (
           <FeedCard tone="quiet" label={beat.name}>
             <CardHead
-              mark={<span aria-hidden className="size-1.5 rounded-full bg-info" />}
+              mark={<StatusDot tone="info" />}
               name={beat.name}
               sub={
                 <>
@@ -1980,7 +1985,7 @@ function DecisionLink({
 }) {
   const view = readWorkflowQuestion(question);
   return (
-    <div className="surface-tint [--surface-tint:var(--warning)] flex flex-wrap items-center gap-x-3 gap-y-1 rounded-card px-3 py-2">
+    <div className={cn(CARD_TONE.ask, "flex flex-wrap items-center gap-x-3 gap-y-1")}>
       <span className={cn("text-meta", WORKFLOW_TONE_CLASS.input)}>
         <T context="the workflow run waits on a person">Needs you</T>
       </span>

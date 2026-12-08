@@ -15,7 +15,7 @@ import { useEnvironmentQuery } from "~/state/query";
 import { threadHandoffDialogThreadAtom, threadHandoffEnvironment } from "~/state/threadHandoff";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
-import { Button } from "../ui/button";
+import { Button, InlineButton } from "../ui/button";
 import {
   Dialog,
   DialogDescription,
@@ -120,15 +120,15 @@ function ThreadHandoffDialog({
               <T>Asking linked machines…</T>
             </p>
           ) : targets.data === null ? (
-            <p role="alert" className="text-body text-destructive">
+            <p role="alert" className="text-body text-destructive-foreground">
               {targets.error}
             </p>
           ) : options.length === 0 ? (
             <p className="text-body text-muted-foreground">
               {gt`This machine has no linked machines.`}{" "}
-              <Link to="/settings/connections" className="underline" onClick={onClose}>
+              <InlineButton render={<Link to="/settings/connections" />} onClick={onClose}>
                 {gt`Link one in Settings`}
-              </Link>
+              </InlineButton>
             </p>
           ) : (
             <RadioGroup
@@ -139,7 +139,7 @@ function ThreadHandoffDialog({
               {options.map((option) => (
                 <label
                   key={option.environmentId}
-                  className="flex cursor-pointer items-center gap-2.5 rounded-lg border px-3 py-2 text-body has-data-disabled:cursor-not-allowed has-data-disabled:opacity-64"
+                  className="flex cursor-pointer items-start gap-3 rounded-control surface-well px-3 py-3 has-data-disabled:cursor-not-allowed has-data-disabled:opacity-64"
                 >
                   <Radio
                     value={option.environmentId}
@@ -149,12 +149,12 @@ function ThreadHandoffDialog({
                     kind={machines.get(option.environmentId) ?? "server"}
                     className="size-4 shrink-0 text-muted-foreground"
                   />
-                  <span className="flex min-w-0 flex-1 flex-col">
-                    <span className="truncate text-label">
+                  <span className="min-w-0">
+                    <span className="block truncate text-label text-foreground">
                       <Var>{option.label}</Var>
                     </span>
                     {option.reason === null ? null : (
-                      <span className="text-meta text-muted-foreground">{option.reason}</span>
+                      <span className="block text-meta text-muted-foreground">{option.reason}</span>
                     )}
                   </span>
                 </label>
@@ -164,11 +164,10 @@ function ThreadHandoffDialog({
           {project.picker}
         </DialogPanel>
         <DialogFooter>
-          <Button variant="secondary" size="sm" onClick={onClose}>
+          <Button variant="secondary" onClick={onClose}>
             <T>Cancel</T>
           </Button>
           <Button
-            size="sm"
             onClick={() => {
               if (project.clone) project.clone(move);
               else move(project.projectId);

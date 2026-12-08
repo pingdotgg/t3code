@@ -38,6 +38,8 @@ import {
 } from "react";
 
 import { type ComposerSlashCommand, type ComposerTriggerKind } from "../../composer-logic";
+import { useNowMinute } from "../../hooks/useNowMinute";
+import { formatRelativeTimeLabel } from "../../timestampFormat";
 import { cn } from "~/lib/utils";
 import { m as resolveMessage, type MessageResolver } from "~/i18n/messages";
 import { Badge } from "../ui/badge";
@@ -97,6 +99,7 @@ export type ComposerCommandItem = {
       id: string;
       type: "thread";
       thread: ScopedThreadRef;
+      updatedAt?: string | undefined;
       label: string;
       description: string;
     }
@@ -174,11 +177,6 @@ function composerCommandItemGroup(
   }
 }
 
-/**
- * Splits a ranked menu list into labelled groups. Groups appear in the order of their best
- * item and keep the ranking inside, so the top match stays first and highlighted. Callers
- * flatten the groups to get the arrow-key order, which then matches what the menu shows.
- */
 export function groupComposerCommandItems(
   items: ReadonlyArray<ComposerCommandItem>,
   triggerKind: ComposerTriggerKind | null,
@@ -194,7 +192,12 @@ export function groupComposerCommandItems(
       groups.set(group.key, { ...group, items: [item] });
     }
   }
-  return [...groups.values()];
+  const ordered = [...groups.values()];
+  if (triggerKind === "path") {
+    const order = ["threads", "environments", "paths"];
+    ordered.sort((left, right) => order.indexOf(left.key) - order.indexOf(right.key));
+  }
+  return ordered;
 }
 
 const SLASH_COMMAND_ICONS: Record<ComposerSlashCommand, LucideIcon> = {
@@ -539,6 +542,36 @@ function ComposerCommandItemIcon(props: {
   }
 }
 
+const DESCRIPTION_CLASS_NAME =
+  "min-w-0 max-w-full flex-1 truncate text-left font-normal text-dim-foreground text-meta";
+
+function ActiveComposerItemDescription(props: {
+  description: string;
+  environmentLabel: string | undefined;
+  dismissed: boolean;
+}) {
+  const descriptionRef = useRef<HTMLSpanElement>(null);
+  const [descriptionTruncated, setDescriptionTruncated] = useState(false);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures the rendered description so only cut-off text gets a tooltip
+  useLayoutEffect(() => {
+    const description = descriptionRef.current;
+    setDescriptionTruncated(!!description && description.scrollWidth > description.clientWidth);
+  }, []);
+
+  return (
+    <Tooltip open={descriptionTruncated && !props.dismissed}>
+      <TooltipTrigger
+        tabIndex={-1}
+        render={<span ref={descriptionRef} className={DESCRIPTION_CLASS_NAME} />}
+      >
+        {props.description}
+        {props.environmentLabel ? <span className="block">{props.environmentLabel}</span> : null}
+      </TooltipTrigger>
+      <TooltipPopup>{props.description}</TooltipPopup>
+    </Tooltip>
+  );
+}
+
 const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
   optionId: string;
   item: ComposerCommandItem;
@@ -555,15 +588,6 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
     props.triggerKind === "slash-command" && props.item.type === "skill" ? props.item.skill : null;
   const pullRequestPresentation =
     props.item.type === "pull-request" ? resolvePullRequestState(props.item.pullRequest, m) : null;
-  const descriptionRef = useRef<HTMLSpanElement>(null);
-  const [descriptionTruncated, setDescriptionTruncated] = useState(false);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures the rendered description so only cut-off text gets a tooltip
-  useLayoutEffect(() => {
-    const description = descriptionRef.current;
-    setDescriptionTruncated(
-      props.isActive && !!description && description.scrollWidth > description.clientWidth,
-    );
-  }, [props.isActive]);
 
   return (
     <CommandItem
@@ -609,26 +633,25 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
             props.item.label
           )}
         </span>
-        <Tooltip open={descriptionTruncated && !props.descriptionDismissed}>
-          <TooltipTrigger
-            tabIndex={-1}
-            render={
-              <span
-                ref={descriptionRef}
-                className="min-w-0 max-w-full flex-1 truncate text-left font-normal text-dim-foreground text-meta"
-              />
-            }
-          >
+        {props.isActive && props.item.description.length > 0 ? (
+          <ActiveComposerItemDescription
+            description={props.item.description}
+            environmentLabel={props.item.environmentLabel}
+            dismissed={props.descriptionDismissed}
+          />
+        ) : (
+          <span className={DESCRIPTION_CLASS_NAME}>
             {props.item.description}
             {props.item.environmentLabel ? (
               <span className="block">{props.item.environmentLabel}</span>
             ) : null}
-          </TooltipTrigger>
-          <TooltipPopup>{props.item.description}</TooltipPopup>
-        </Tooltip>
+          </span>
+        )}
       </span>
 
-      {props.item.metadata ? (
+      {props.item.type === "thread" && props.item.updatedAt ? (
+        <ComposerThreadAge updatedAt={props.item.updatedAt} />
+      ) : props.item.metadata ? (
         <span className="shrink-0 text-meta text-dim-foreground">{props.item.metadata}</span>
       ) : null}
       {pullRequestPresentation ? (
@@ -651,6 +674,15 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
     </CommandItem>
   );
 });
+
+function ComposerThreadAge({ updatedAt }: { updatedAt: string }) {
+  const nowMinute = useNowMinute();
+  return (
+    <span className="shrink-0 text-meta text-dim-foreground">
+      {formatRelativeTimeLabel(updatedAt, Date.parse(`${nowMinute}:00.000Z`))}
+    </span>
+  );
+}
 
 export function composerSuggestionOptionId(listId: string, itemId: string): string {
   // JSON escapes lone UTF-16 surrogates before URI encoding without losing identity.

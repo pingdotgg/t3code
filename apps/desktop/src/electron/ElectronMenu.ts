@@ -86,6 +86,12 @@ function normalizeContextMenuItems(source: readonly ContextMenuItem[]): ContextM
       disabled: sourceItem.disabled === true,
       ...(sourceItem.separatorBefore === true ? { separatorBefore: true } : {}),
       ...(typeof sourceItem.checked === "boolean" ? { checked: sourceItem.checked } : {}),
+      ...(typeof sourceItem.accelerator === "string"
+        ? { accelerator: sourceItem.accelerator }
+        : {}),
+      ...(typeof sourceItem.icon === "string" && sourceItem.icon.length > 0
+        ? { icon: sourceItem.icon }
+        : {}),
       ...(typeof sourceItem.iconImage === "string" ? { iconImage: sourceItem.iconImage } : {}),
     };
 
@@ -117,7 +123,7 @@ const normalizePosition = (
   );
 
 // Renderer icons are 32px PNGs; a 2x representation keeps them 16pt and sharp on Retina.
-function menuIconImage(dataUrl: string): Option.Option<Electron.NativeImage> {
+function menuBrandIconImage(dataUrl: string): Option.Option<Electron.NativeImage> {
   try {
     const image = Electron.nativeImage.createEmpty();
     image.addRepresentation({ scaleFactor: 2, dataURL: dataUrl });
@@ -127,10 +133,85 @@ function menuIconImage(dataUrl: string): Option.Option<Electron.NativeImage> {
   }
 }
 
+const TEMPLATE_MENU_ICON_CACHE_MAX = 256;
+const DARK_MENU_ICON_SHADE = 224;
+const LIGHT_MENU_ICON_SHADE = 76;
+const DISABLED_MENU_ICON_OPACITY = 0.45;
+
+// Grayscale RGB channels are equal, so premultiplied tinting works identically for BGRA and RGBA bitmaps.
+function tintMonochromeMenuIcon(
+  dataUrl: string,
+  dark: boolean,
+  disabled: boolean,
+): Option.Option<Electron.NativeImage> {
+  try {
+    const decoded = Electron.nativeImage.createFromDataURL(dataUrl);
+    if (decoded.isEmpty()) {
+      return Option.none();
+    }
+    const { width, height } = decoded.getSize();
+    if (width <= 0 || height <= 0) {
+      return Option.none();
+    }
+    const bitmap = Buffer.from(decoded.toBitmap());
+    if (bitmap.length !== width * height * 4) {
+      return Option.none();
+    }
+    const shade = dark ? DARK_MENU_ICON_SHADE : LIGHT_MENU_ICON_SHADE;
+    const opacity = disabled ? DISABLED_MENU_ICON_OPACITY : 1;
+    for (let offset = 0; offset < bitmap.length; offset += 4) {
+      const alpha = Math.round((bitmap[offset + 3] ?? 0) * opacity);
+      const premultiplied = Math.round((shade * alpha) / 255);
+      bitmap[offset] = premultiplied;
+      bitmap[offset + 1] = premultiplied;
+      bitmap[offset + 2] = premultiplied;
+      bitmap[offset + 3] = alpha;
+    }
+    const tinted = Electron.nativeImage.createFromBitmap(bitmap, {
+      width,
+      height,
+      scaleFactor: 2,
+    });
+    return tinted.isEmpty() ? Option.none() : Option.some(tinted);
+  } catch {
+    return Option.none();
+  }
+}
+
 /** @public */
 export const make = Effect.gen(function* () {
   const platform = yield* HostProcess.Platform;
   let destructiveMenuIconCache: Option.Option<Electron.NativeImage> | undefined;
+  const templateMenuIconCache = new Map<string, Option.Option<Electron.NativeImage>>();
+
+  const getTemplateMenuIcon = (
+    dataUrl: string,
+    disabled: boolean,
+  ): Option.Option<Electron.NativeImage> => {
+    const dark = platform === "darwin" ? false : Electron.nativeTheme?.shouldUseDarkColors === true;
+    const cacheKey =
+      platform === "darwin" ? dataUrl : `${dark ? "d" : "l"}|${disabled ? "0" : "1"}|${dataUrl}`;
+    const cached = templateMenuIconCache.get(cacheKey);
+    if (cached !== undefined) {
+      return cached;
+    }
+
+    let resolved: Option.Option<Electron.NativeImage>;
+    if (platform === "darwin") {
+      resolved = menuBrandIconImage(dataUrl);
+      if (Option.isSome(resolved)) {
+        resolved.value.setTemplateImage(true);
+      }
+    } else {
+      resolved = tintMonochromeMenuIcon(dataUrl, dark, disabled);
+    }
+
+    if (templateMenuIconCache.size >= TEMPLATE_MENU_ICON_CACHE_MAX) {
+      templateMenuIconCache.clear();
+    }
+    templateMenuIconCache.set(cacheKey, resolved);
+    return resolved;
+  };
 
   const getDestructiveMenuIcon = (): Option.Option<Electron.NativeImage> => {
     if (platform !== "darwin") {
@@ -186,19 +267,28 @@ export const make = Effect.gen(function* () {
         label: item.label.replaceAll("&", "&&"),
         enabled: !item.disabled,
         ...(typeof item.checked === "boolean" ? { type: "checkbox", checked: item.checked } : {}),
+        // Shown beside the label for learning; the app's own handler runs the key.
+        ...(item.accelerator ? { accelerator: item.accelerator, registerAccelerator: false } : {}),
       };
       if (item.children && item.children.length > 0) {
         itemOption.submenu = buildTemplate(item.children, complete);
       } else {
         itemOption.click = () => complete(Option.some(item.id));
       }
-      if (item.iconImage !== undefined) {
-        const image = menuIconImage(item.iconImage);
+      if (typeof item.checked !== "boolean" && item.iconImage !== undefined) {
+        const image =
+          item.icon !== undefined
+            ? getTemplateMenuIcon(item.iconImage, item.disabled === true)
+            : menuBrandIconImage(item.iconImage);
         if (Option.isSome(image)) {
           itemOption.icon = image.value;
         }
       }
-      if (item.destructive && (!item.children || item.children.length === 0)) {
+      if (
+        itemOption.icon === undefined &&
+        item.destructive &&
+        (!item.children || item.children.length === 0)
+      ) {
         const destructiveIcon = getDestructiveMenuIcon();
         if (Option.isSome(destructiveIcon)) {
           itemOption.icon = destructiveIcon.value;

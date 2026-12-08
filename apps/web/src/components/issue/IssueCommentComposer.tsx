@@ -8,28 +8,26 @@ import {
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId, IssueCommentAudience, IssueRef } from "@t3tools/contracts";
 import { msg, useGT } from "gt-react";
-import { ArrowUpIcon, ChevronDownIcon } from "lucide-react";
-import { useContext, useRef } from "react";
+import { ChevronDownIcon } from "lucide-react";
+import { useContext, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 
 import { m } from "~/i18n/messages";
-import { TextFieldSpeechControls, useTextFieldSpeech } from "~/speech/useTextFieldSpeech";
 import { issueEnvironment, refreshIssueLists } from "~/state/issues";
 import { useAtomCommand } from "~/state/use-atom-command";
 
-import {
-  COMPOSER_PILL_SLOT_BUTTON_CLASS_NAME,
-  ComposerSendPill,
-} from "../chat/ComposerPrimaryActions";
-import { ComposerSurface } from "../chat/ComposerSurface";
 import { readableFailure } from "../pullRequest/pullRequestDetail.logic";
 import { Button } from "../ui/button";
 import { Menu, MenuPopup, MenuRadioGroup, MenuRadioItem, MenuTrigger } from "../ui/menu";
-import { Spinner } from "../ui/spinner";
-import { Textarea } from "../ui/textarea";
+import { PopoverTitle } from "../ui/popover";
 import { toastManager } from "../ui/toast";
+import { useWorkItemCommentForm, WorkItemCommentForm } from "../workItem/WorkItemCommentForm";
+import {
+  WorkItemComposerClose,
+  WorkItemComposerPopover,
+} from "../workItem/WorkItemComposerPopover";
 
-/** The thread composer's card, floating over the issue's timeline, with a comment as its message. */
+/** The pull request composer's floating button and popover, with a comment on the issue in it. */
 export function IssueCommentComposer({
   environmentId,
   reference,
@@ -46,29 +44,21 @@ export function IssueCommentComposer({
   audiences: boolean;
 }) {
   const gt = useGT();
+  const [open, setOpen] = useState(false);
+  // The draft outlives the issue view, so leaving an issue keeps an unsent comment.
   const registry = useContext(RegistryContext);
   const draftAtom = issueCommentDraftAtom(environmentId, issueUrl);
-  const { audience, body, posting: submitting } = useAtomValue(draftAtom);
-  const setBody = (body: string) => editIssueCommentDraft(registry, draftAtom, { body });
+  const { audience, body, posting } = useAtomValue(draftAtom);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const comment = useAtomCommand(issueEnvironment.comment, { reportFailure: false });
-  const locked = blocked !== null || submitting;
-  const speech = useTextFieldSpeech({
-    environmentId,
-    projectId: reference.projectId,
-    ownerKey: JSON.stringify(["issue-comment", environmentId, reference]),
-    text: body,
-    textareaRef,
-    onTextChange: setBody,
-    disabled: locked,
-  });
+  const title = gt`Add a comment`;
 
-  const submit = async (text: string) => {
-    if (blocked !== null) return;
+  const submit = async (_action: "comment", text: string) => {
+    if (blocked !== null) return false;
     const pending = beginIssueCommentPost(registry, draftAtom, text);
-    if (pending === null) return;
-    const form = textareaRef.current?.form;
-    if (form?.contains(document.activeElement)) form.focus({ preventScroll: true });
+    if (pending === null) return false;
+    const popup = textareaRef.current?.closest<HTMLElement>("[data-slot='popover-popup']");
+    if (popup?.contains(document.activeElement)) popup.focus({ preventScroll: true });
     const result = await comment({
       environmentId,
       input: {
@@ -80,9 +70,9 @@ export function IssueCommentComposer({
     flushSync(() =>
       finishIssueCommentPost(registry, draftAtom, pending, result._tag === "Success"),
     );
-    if (document.activeElement === form) textareaRef.current?.focus({ preventScroll: true });
     if (result._tag === "Success") refreshIssueLists(environmentId);
     if (result._tag === "Failure") {
+      if (document.activeElement === popup) textareaRef.current?.focus({ preventScroll: true });
       toastManager.add({
         type: "error",
         title: m(msg("The comment could not be posted")),
@@ -91,112 +81,82 @@ export function IssueCommentComposer({
           m(msg("The tracker refused it.")),
         ),
       });
+      return false;
     }
+    setOpen(false);
+    return true;
   };
-  const submitAfterDictation = () => speech.submitAfterDictation((text) => void submit(text));
-  const submitDisabled =
-    speech.preparing || (body.trim().length === 0 && !speech.blocksSubmission) || locked;
+
+  const form = useWorkItemCommentForm({
+    environmentId,
+    projectId: reference.projectId,
+    ownerKey: JSON.stringify(["issue-comment", environmentId, reference]),
+    active: open,
+    textareaRef,
+    locked: blocked !== null,
+    draft: {
+      body,
+      posting,
+      setBody: (next) => editIssueCommentDraft(registry, draftAtom, { body: next }),
+    },
+    onSubmit: submit,
+  });
 
   return (
-    <div className="pointer-events-none absolute inset-x-0 bottom-0 z-10 px-3">
-      <ComposerSurface.Shell className="pointer-events-auto">
-        <ComposerSurface.Host
-          className={audiences && audience === "internal" ? "bg-warning-surface" : undefined}
-        >
-          <form
-            tabIndex={-1}
-            className="relative z-10 flex flex-col px-0.5 pt-1.5 text-prompt text-foreground outline-none"
-            onSubmit={(event) => {
-              event.preventDefault();
-              submitAfterDictation();
-            }}
-          >
-            <Textarea
-              unstyled
-              ref={textareaRef}
-              rows={2}
-              aria-label={gt`Add a comment`}
-              placeholder={blocked ?? gt`Leave a comment`}
-              value={body}
-              // Lock while posting because success clears the draft.
-              disabled={locked}
-              readOnly={speech.freezesEditor}
-              onChange={(event) => setBody(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-                if (
-                  event.key === "Enter" &&
-                  (event.metaKey || event.ctrlKey) &&
-                  !event.shiftKey &&
-                  !event.altKey
-                ) {
-                  event.preventDefault();
-                  if (!event.repeat) submitAfterDictation();
+    <WorkItemComposerPopover
+      open={open}
+      onOpenChange={setOpen}
+      triggerLabel={title}
+      popupLabel={title}
+      initialFocus={textareaRef}
+      header={
+        <div className="mb-3 flex items-center justify-between gap-2">
+          <PopoverTitle>{title}</PopoverTitle>
+          <WorkItemComposerClose />
+        </div>
+      }
+    >
+      <WorkItemCommentForm
+        form={form}
+        textareaRef={textareaRef}
+        completionScope={null}
+        label={gt`Add a comment`}
+        placeholder={blocked ?? gt`Leave a comment`}
+      >
+        {audiences ? (
+          <Menu>
+            <MenuTrigger
+              render={
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="ghost"
+                  className="mr-auto"
+                  disabled={form.locked}
+                />
+              }
+            >
+              {audience === "internal" ? gt`Internal note` : gt`Reply to customer`}
+              <ChevronDownIcon aria-hidden className="size-3" />
+            </MenuTrigger>
+            <MenuPopup align="start">
+              <MenuRadioGroup
+                value={audience}
+                onValueChange={(value: IssueCommentAudience) =>
+                  editIssueCommentDraft(registry, draftAtom, { audience: value })
                 }
-              }}
-            />
-            <div className="flex flex-wrap items-center justify-end gap-2 px-2.5 pb-2.5">
-              {audiences ? (
-                <Menu>
-                  <MenuTrigger
-                    render={
-                      <Button
-                        type="button"
-                        size="xs"
-                        variant="ghost"
-                        className="mr-auto"
-                        disabled={locked}
-                      />
-                    }
-                  >
-                    {audience === "internal" ? gt`Internal note` : gt`Reply to customer`}
-                    <ChevronDownIcon aria-hidden className="size-3" />
-                  </MenuTrigger>
-                  <MenuPopup align="start">
-                    <MenuRadioGroup
-                      value={audience}
-                      onValueChange={(audience: IssueCommentAudience) =>
-                        editIssueCommentDraft(registry, draftAtom, { audience })
-                      }
-                    >
-                      <MenuRadioItem value="internal" closeOnClick>
-                        {gt`Internal note`}
-                      </MenuRadioItem>
-                      <MenuRadioItem value="public" closeOnClick>
-                        {gt`Reply to customer`}
-                      </MenuRadioItem>
-                    </MenuRadioGroup>
-                  </MenuPopup>
-                </Menu>
-              ) : null}
-              <TextFieldSpeechControls speech={speech} disabled={locked} />
-              <ComposerSendPill>
-                <button
-                  type="submit"
-                  className={COMPOSER_PILL_SLOT_BUTTON_CLASS_NAME}
-                  disabled={submitDisabled}
-                  aria-label={
-                    submitting
-                      ? gt`Posting comment`
-                      : gt({ context: "verb, posts the comment" })`Comment`
-                  }
-                >
-                  {submitting ? (
-                    <Spinner size="sm" aria-hidden />
-                  ) : (
-                    <ArrowUpIcon aria-hidden className="size-4" />
-                  )}
-                </button>
-              </ComposerSendPill>
-            </div>
-          </form>
-        </ComposerSurface.Host>
-      </ComposerSurface.Shell>
-      {/* The chat composer's bottom inset, so the two cards line up side by side. */}
-      <div
-        aria-hidden
-        className="h-[calc(env(safe-area-inset-bottom)+1rem)] sm:h-[calc(env(safe-area-inset-bottom)+1.25rem)]"
-      />
-    </div>
+              >
+                <MenuRadioItem value="internal" closeOnClick>
+                  {gt`Internal note`}
+                </MenuRadioItem>
+                <MenuRadioItem value="public" closeOnClick>
+                  {gt`Reply to customer`}
+                </MenuRadioItem>
+              </MenuRadioGroup>
+            </MenuPopup>
+          </Menu>
+        ) : null}
+      </WorkItemCommentForm>
+    </WorkItemComposerPopover>
   );
 }

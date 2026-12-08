@@ -299,6 +299,7 @@ export function ChunkedMarkdown(props: {
         recycleItems={false}
         className="h-full scrollbar-gutter-both"
         contentContainerClassName="py-5"
+        ListHeaderComponent={<div aria-hidden className="h-[var(--surface-top-inset,0px)]" />}
         ListFooterComponent={props.loading ? spinner : null}
         renderItem={({ item }) => {
           if (item.kind === "footnotes") {

@@ -2,6 +2,7 @@ import { EnvironmentId, ProviderDriverKind, type AcpRegistrySearchAgent } from "
 import { page, userEvent } from "vite-plus/test/browser";
 import { describe, expect, it, vi } from "vite-plus/test";
 
+import "~/index.css";
 import { act, render } from "../../../test/render";
 
 const actions = vi.hoisted(() => ({
@@ -81,6 +82,21 @@ vi.mock(import("./ProviderWizardAuthenticationStep"), async (original) => ({
       {props.environmentId}/{props.instanceId}
       <button type="button" onClick={props.onFinish}>
         Finish sign-in
+      </button>
+    </section>
+  ),
+}));
+vi.mock(import("./ProviderSetupSection"), async (original) => ({
+  ...(await original()),
+  ProviderWizardAntigravitySetupStep: (props: {
+    environmentId: string;
+    instanceId: string;
+    onFinish: () => void;
+  }) => (
+    <section aria-label="Antigravity setup step">
+      {props.environmentId}/{props.instanceId}
+      <button type="button" onClick={props.onFinish}>
+        Finish Antigravity setup
       </button>
     </section>
   ),
@@ -205,7 +221,7 @@ describe("AddProviderInstanceDialog environment routing", () => {
     expect(document.body.textContent).toContain("Executable is required.");
     expect(settingsHooks.mutate).not.toHaveBeenCalled();
 
-    await type("#add-provider-acpRegistry-manual-commandPath", "dsh");
+    await type('input[id^="add-provider-acpRegistry-manual-"][id$="-commandPath"]', "dsh");
     const commandArgs = ["--profile", "acp", " literal $(value) ; ", ""];
     for (const [index, argument] of commandArgs.entries()) {
       await click("Add argument");
@@ -241,5 +257,63 @@ describe("AddProviderInstanceDialog environment routing", () => {
     });
     expect(actions.onOpenChange).toHaveBeenCalledWith(false);
     expect(signInStep()).toBeNull();
+  });
+
+  it("advances Antigravity into the in-dialog setup step and keeps the footer visible at 600px and 900px heights", async () => {
+    setup();
+    await page.viewport(1024, 600);
+    await using _screen = await render(dialog());
+    const cancelAt600 = page.getByRole("button", { name: "Cancel" });
+    await expect.element(cancelAt600).toBeVisible();
+    expect(cancelAt600.element().getBoundingClientRect().bottom).toBeLessThanOrEqual(600);
+
+    await page.viewport(1024, 900);
+    await expect.element(cancelAt600).toBeVisible();
+    expect(cancelAt600.element().getBoundingClientRect().bottom).toBeLessThanOrEqual(900);
+
+    await page.viewport(1024, 600);
+    await userEvent.click(page.getByRole("radio", { name: "Antigravity" }));
+    await click("Next");
+    await click("Next");
+    await click("Continue to setup");
+
+    expect(settingsHooks.mutate).toHaveBeenCalledWith({
+      operation: "create",
+      instanceId: "antigravity",
+      instance: {
+        driver: ProviderDriverKind.make("antigravity"),
+        enabled: true,
+        displayName: "Antigravity",
+      },
+    });
+    expect(actions.onOpenChange).not.toHaveBeenCalled();
+    const setupStep = document.querySelector('[aria-label="Antigravity setup step"]');
+    expect(setupStep?.textContent).toContain("remote-device/antigravity");
+    await click("Finish Antigravity setup");
+    expect(actions.onOpenChange).toHaveBeenCalledWith(false);
+  });
+
+  it("pins WizardHeader and WizardFooter while scrolling only WizardPanel on tall steps", async () => {
+    setup();
+    await page.viewport(1024, 600);
+    await using _screen = await render(dialog());
+    await click("Show more");
+    await click("Use local command");
+
+    const header = document.querySelector<HTMLElement>('[data-slot="dialog-header"]')!;
+    const footer = document.querySelector<HTMLElement>('[data-slot="dialog-footer"]')!;
+    const viewport = document.querySelector<HTMLElement>(
+      '[data-slot="dialog-popup"] [data-slot="scroll-area-viewport"]',
+    )!;
+    const cancel = page.getByRole("button", { name: "Cancel" });
+    const next = page.getByRole("button", { name: "Next" });
+
+    await expect.element(cancel).toBeVisible();
+    await expect.element(next).toBeVisible();
+    expect(header.getBoundingClientRect().top).toBeGreaterThanOrEqual(0);
+    expect(footer.getBoundingClientRect().bottom).toBeLessThanOrEqual(600);
+    expect(viewport.contains(header)).toBe(false);
+    expect(viewport.contains(footer)).toBe(false);
+    await vi.waitFor(() => expect(viewport.scrollHeight).toBeGreaterThan(viewport.clientHeight));
   });
 });

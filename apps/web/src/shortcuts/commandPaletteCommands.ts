@@ -3,6 +3,7 @@ import { msg, select } from "gt-react";
 
 import {
   dispatchCommandPalette,
+  leaveCommandPaletteOverlay,
   isCommandPaletteMounted,
   useCommandPaletteStore,
 } from "../commandPaletteStore";
@@ -16,6 +17,7 @@ import { isRightPanelOpen, selectActiveRightPanel, useRightPanelStore } from "..
 import { type CommandHandler, type CommandScopeOptions, registerCommands } from "./dispatcher";
 import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../terminalUiStateStore";
 import { resolveThreadRouteTarget } from "../threadRoutes";
+import { openLayerMatches } from "../lib/openLayers";
 
 function consume(event: KeyboardEvent): void {
   event.preventDefault();
@@ -66,7 +68,7 @@ export function installCommandPaletteCommands(
         if (!open || mode === "command") return false;
         consume(event);
         if (event.repeat) return;
-        dispatchCommandPalette({ _tag: "BackToCommand" });
+        leaveCommandPaletteOverlay();
       },
     },
   );
@@ -126,7 +128,11 @@ export function installCommandPaletteCommands(
     },
     {
       ...options,
-      when: isCommandPaletteShortcutEvent,
+      when: (event) =>
+        isCommandPaletteShortcutEvent(event) &&
+        !openLayerMatches(
+          '[data-slot="dialog-popup"][data-open]:not([data-app-modal]), [data-slot="alert-dialog-popup"][data-open]',
+        ),
       context: () => {
         const threadRef = readRouteThreadRef();
         return {

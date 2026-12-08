@@ -19,6 +19,7 @@ import {
   TriangleAlertIcon,
 } from "lucide-react";
 import { Button } from "../ui/button";
+import { InlineCodeText } from "../InlineCodeText";
 import { m, type MessageResolver } from "../../i18n/messages";
 import { welcomeGuidesInstance } from "../../onboarding/welcomePage.logic";
 import { formatProviderDriverKindLabel } from "../../providerModels";
@@ -191,7 +192,6 @@ export function providerStatusBannerItem({
     const computer = environmentLabel?.trim() || resolve(msg("this computer"));
     return {
       id: `provider-status:${bannerKey}`,
-      textSize: "body",
       variant: "info",
       icon: <InfoIcon />,
       title:
@@ -244,7 +244,6 @@ export function providerStatusBannerItem({
 
   return {
     id: `provider-status:${bannerKey}`,
-    textSize: "body",
     variant: isWarning ? "warning" : "error",
     icon: isUnauthenticated ? (
       <KeyRoundIcon />
@@ -256,15 +255,15 @@ export function providerStatusBannerItem({
       <CircleAlertIcon />
     ),
     title,
-    description: message,
+    description: <InlineCodeText text={message} />,
     actions: (
       <>
         {openSetup ? (
-          <Button size="xs" variant="secondary" onClick={() => openSetup(instanceId)}>
+          <Button size="xs" variant="ghost-muted" onClick={() => openSetup(instanceId)}>
             <T>Provider setup</T>
           </Button>
         ) : isUnauthenticated && onOpenTerminal ? (
-          <Button size="xs" variant="secondary" onClick={onOpenTerminal}>
+          <Button size="xs" variant="ghost-muted" onClick={onOpenTerminal}>
             <T>Open terminal</T>
           </Button>
         ) : null}
@@ -354,7 +353,7 @@ function ProviderStatusRefreshButton({
       disabled={!canRefresh || isRefreshing}
       onClick={() => void refresh()}
       size="xs"
-      variant="secondary"
+      variant="ghost-muted"
     >
       <RefreshIcon />
       {isRefreshing ? gt`Refreshing...` : gt`Refresh`}

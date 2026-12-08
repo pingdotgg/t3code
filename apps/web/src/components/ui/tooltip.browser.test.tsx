@@ -2,9 +2,15 @@ import { expect, it, vi } from "vite-plus/test";
 import { commands, page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
-import { render } from "../../../test/render";
+import { render, act, fakeTimers } from "../../../test/render";
 import { SharedTooltipProvider, SharedTooltipTrigger } from "./shared-tooltip";
-import { Tooltip, TooltipPopup, TooltipScrollDismissArea, TooltipTrigger } from "./tooltip";
+import {
+  Tooltip,
+  TooltipPopup,
+  TooltipProvider,
+  TooltipScrollDismissArea,
+  TooltipTrigger,
+} from "./tooltip";
 
 function TimelineAction({ shared }: { shared: boolean }) {
   if (shared) {
@@ -86,6 +92,46 @@ it.each([
     else await expect.element(page.getByText("Description")).not.toBeInTheDocument();
   },
 );
+
+it("blocks sidebar hover cards until scrolling settles", async () => {
+  const onOpenChange = vi.fn();
+  await using screen = await render(
+    <TooltipScrollDismissArea suppressHoverWhileScrolling>
+      <div data-testid="viewport">
+        <TooltipProvider delay={50} closeDelay={0} timeout={400}>
+          <Tooltip>
+            <TooltipTrigger>First row</TooltipTrigger>
+            <TooltipPopup>First details</TooltipPopup>
+          </Tooltip>
+          <Tooltip onOpenChange={onOpenChange}>
+            <TooltipTrigger>Second row</TooltipTrigger>
+            <TooltipPopup>Second details</TooltipPopup>
+          </Tooltip>
+        </TooltipProvider>
+      </div>
+    </TooltipScrollDismissArea>,
+  );
+  using _timers = fakeTimers();
+  await act(() => screen.getByTestId("viewport").element().dispatchEvent(new Event("scroll")));
+  // A Playwright hover runs the fake clock on for as long as it really takes, so on a slow
+  // runner the window lapsed mid-hover; the pointer arrives in the page instead.
+  const secondRow = screen.getByRole("button", { name: "Second row" }).element();
+  await act(() => {
+    secondRow.dispatchEvent(new MouseEvent("mouseenter"));
+    secondRow.dispatchEvent(new MouseEvent("mousemove", { bubbles: true }));
+  });
+  await act(() => vi.advanceTimersByTime(50));
+  await expect.element(page.getByText("Second details")).not.toBeInTheDocument();
+  expect(onOpenChange.mock.calls.some(([open, details]) => open && !details.isCanceled)).toBe(
+    false,
+  );
+
+  await act(() => vi.advanceTimersByTime(200));
+  await screen.getByRole("button", { name: "First row" }).hover();
+  await screen.getByRole("button", { name: "Second row" }).hover();
+  await act(() => vi.advanceTimersByTime(600));
+  await expect.element(page.getByText("Second details")).toBeInTheDocument();
+});
 
 it("closes a nested tooltip when exiting both nested and enclosing triggers directly", async () => {
   await using screen = await render(

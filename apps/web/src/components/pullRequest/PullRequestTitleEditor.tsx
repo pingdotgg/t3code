@@ -38,13 +38,8 @@ export function PullRequestTitleEditor({
   const update = useAtomCommand(pullRequestEnvironment.update, { reportFailure: false });
   const gt = useGT();
   const [titleSaving, setTitleSaving] = useState(false);
-  const editButtonRef = useRef<HTMLButtonElement>(null);
-  const closeTitleEditor = () => {
-    flushSync(() => onValueChange(null));
-    editButtonRef.current?.focus({ preventScroll: true });
-  };
 
-  const saveTitle = async (next: string) => {
+  const saveTitle = async (next: string, closeTitleEditor: () => void) => {
     const title = next.trim();
     if (!canWriteSourceControl || titleSaving) return;
     if (title.length === 0 || title === detail.title) {
@@ -69,22 +64,72 @@ export function PullRequestTitleEditor({
     }
   };
 
-  if (titleDraft === null) {
+  return (
+    <WorkItemTitleEditor
+      title={detail.title}
+      canEdit={canEditPullRequestChangeRequest(detail)}
+      draft={titleDraft}
+      onDraftChange={onValueChange}
+      saving={titleSaving}
+      canSave={canWriteSourceControl}
+      label={gt`${select(
+        { term: changeRequestTermKind(sourceControlClients.get(detail.provider).changeRequest) },
+        {
+          mr: "Merge request",
+          cr: "Change request",
+          other: "Pull request",
+        },
+      )} title`}
+      onSave={(next, closeTitleEditor) => void saveTitle(next, closeTitleEditor)}
+    />
+  );
+}
+
+/**
+ * A detail's title, shared by pull requests and issues: the heading with its edit button, or
+ * the field that renames it in place while `draft` holds text.
+ */
+export function WorkItemTitleEditor({
+  title,
+  canEdit,
+  draft,
+  onDraftChange,
+  saving,
+  canSave = true,
+  label,
+  onSave,
+}: {
+  title: string;
+  canEdit: boolean;
+  draft: string | null;
+  onDraftChange: (draft: string | null) => void;
+  saving: boolean;
+  canSave?: boolean;
+  label: string;
+  onSave: (draft: string, closeTitleEditor: () => void) => void;
+}) {
+  const gt = useGT();
+  const editButtonRef = useRef<HTMLButtonElement>(null);
+  const closeTitleEditor = () => {
+    flushSync(() => onDraftChange(null));
+    editButtonRef.current?.focus({ preventScroll: true });
+  };
+  if (draft === null) {
     return (
       <PullRequestDetailTitleRow className="group gap-1">
         <SharedTooltipTrigger
           render={
             <h1 className="min-w-0 flex-1 text-title leading-(--pr-title-leading) [--pr-title-leading:1.3] wrap-anywhere text-foreground [--type-title:0.9375rem]">
-              {detail.title}
+              {title}
             </h1>
           }
-          label={detail.title}
+          label={title}
         />
-        {canEditPullRequestChangeRequest(detail) ? (
+        {canEdit ? (
           <PullRequestEditButton
             ref={editButtonRef}
             aria-label={gt`Edit title`}
-            onClick={() => onValueChange(detail.title)}
+            onClick={() => onDraftChange(title)}
           />
         ) : null}
       </PullRequestDetailTitleRow>
@@ -105,36 +150,29 @@ export function PullRequestTitleEditor({
       <Input
         autoFocus
         size="sm"
-        disabled={titleSaving}
-        value={titleDraft}
-        aria-label={gt`${select(
-          { term: changeRequestTermKind(sourceControlClients.get(detail.provider).changeRequest) },
-          {
-            mr: "Merge request",
-            cr: "Change request",
-            other: "Pull request",
-          },
-        )} title`}
-        onChange={(event) => onValueChange(event.target.value)}
+        disabled={saving}
+        value={draft}
+        aria-label={label}
+        onChange={(event) => onDraftChange(event.target.value)}
         onKeyDown={(event) => {
           if (event.nativeEvent.isComposing || event.keyCode === 229) return;
           if (event.key === "Enter") {
             event.preventDefault();
-            void saveTitle(titleDraft);
+            onSave(draft, closeTitleEditor);
           }
         }}
       />
       <div className="flex justify-end gap-2">
-        <Button size="xs" variant="ghost" disabled={titleSaving} onClick={closeTitleEditor}>
+        <Button size="xs" variant="ghost" disabled={saving} onClick={closeTitleEditor}>
           <T>Cancel</T>
         </Button>
         <Button
           size="xs"
           variant="secondary"
-          disabled={!canWriteSourceControl || titleSaving || titleDraft.trim().length === 0}
-          onClick={() => void saveTitle(titleDraft)}
+          disabled={!canSave || saving || draft.trim().length === 0}
+          onClick={() => onSave(draft, closeTitleEditor)}
         >
-          {titleSaving ? gt`Saving...` : gt`Save`}
+          {saving ? gt`Saving...` : gt`Save`}
         </Button>
       </div>
     </div>

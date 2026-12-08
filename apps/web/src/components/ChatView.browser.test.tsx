@@ -4,8 +4,12 @@ import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environ
 import {
   AgentSessionImportProjectChangedError,
   ORCHESTRATION_V2_WS_METHODS,
+  NodeId,
+  PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
   RunId,
+  RuntimeRequestId,
   ThreadId,
+  TurnItemId,
   WS_METHODS,
   type AgentSessionImportInput,
 } from "@t3tools/contracts";
@@ -13,6 +17,7 @@ import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type * as Context from "effect/Context";
 import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
+import * as DateTime from "effect/DateTime";
 import * as Stream from "effect/Stream";
 import { expect, it, vi } from "vite-plus/test";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
@@ -24,6 +29,7 @@ import "~/components/ChatView";
 import { DraftId, readComposerDraftPrompt, useComposerDraftStore } from "~/composerDraftStore";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { getRouter } from "~/router";
+import { useLayoutStore } from "~/layout/layoutStore";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { environmentThreadDetails } from "~/state/threads";
 import {
@@ -136,6 +142,8 @@ function appContainer() {
 
 it("imports Pi conversations through the environment RPC and can retry a changed project", async () => {
   await using _viewport = await appViewport();
+  useLayoutStore.getState().reset();
+  using _layout = { [Symbol.dispose]: () => useLayoutStore.getState().reset() };
   using _environment = installFakeEnvironment([], { acceptCommands: true });
   const scan = vi.fn(() =>
     Effect.succeed({
@@ -217,6 +225,7 @@ it("imports Pi conversations through the environment RPC and can retry a changed
   await expect
     .element(page.getByRole("heading", { name: /You're set\.|Set up your agents\./ }))
     .not.toBeInTheDocument();
+  await vi.waitFor(() => expect(router.state.location.pathname).not.toBe("/welcome"));
   changed = false;
   await router.navigate({ to: "/welcome" });
   await expect
@@ -370,6 +379,86 @@ it.each(["image only", "text with an image"] as const)(
     );
   },
 );
+
+it("answers a pending question while an oversized message draft is set aside", async () => {
+  await using _viewport = await appViewport();
+  const thread = threadWithHistory("oversized-question-draft", 0);
+  using _environment = installFakeEnvironment([thread]);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const target = scopeThreadRef(ENVIRONMENT_ID, thread.id);
+  const oversizedDraft = "x".repeat(PROVIDER_SEND_TURN_MAX_INPUT_CHARS + 1);
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  // AppRoot owns the router.
+  await using _app = await render(<AppRoot router={router} />, {
+    container: appContainer(),
+    router: false,
+  });
+  await expect.element(page.getByTestId("composer-editor")).toBeVisible();
+
+  const requestId = RuntimeRequestId.make("oversized-draft-question");
+  const nodeId = NodeId.make("oversized-draft-node");
+  const now = DateTime.makeUnsafe("2026-03-17T19:12:28.000Z");
+  await act(async () => {
+    await emitThreadEvent(thread.id, {
+      type: "runtime-request.updated",
+      payload: {
+        id: requestId,
+        nodeId,
+        providerTurnId: null,
+        nativeRequestRef: null,
+        kind: "user_input",
+        status: "pending",
+        responseCapability: { type: "message" },
+        createdAt: now,
+        resolvedAt: null,
+      },
+    });
+    await emitThreadEvent(thread.id, {
+      type: "turn-item.updated",
+      payload: {
+        id: TurnItemId.make("oversized-draft-question-card"),
+        threadId: thread.id,
+        runId: null,
+        nodeId,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 0,
+        status: "completed",
+        title: null,
+        startedAt: now,
+        completedAt: now,
+        updatedAt: now,
+        type: "user_input_request",
+        requestId,
+        questions: [
+          {
+            id: "scope",
+            header: "Scope",
+            question: "Which scope should we use?",
+            options: [],
+            initialAnswer: "Composer",
+          },
+        ],
+      },
+    });
+  });
+  await expect.element(page.getByText("Which scope should we use?", { exact: true })).toBeVisible();
+  await act(() => {
+    useComposerDraftStore.getState().setPrompt(target, oversizedDraft);
+  });
+  await expect.element(page.getByText(/Prompt is 1 character over/)).not.toBeInTheDocument();
+  await page.getByRole("button", { name: "Answer", exact: true }).click();
+  await expect.element(page.getByRole("button", { name: /Submitting/ }).first()).toBeVisible();
+  expect(useComposerDraftStore.getState().getComposerDraft(target)?.prompt).toBe(oversizedDraft);
+});
 
 it.each(["new", "existing"] as const)(
   "Enter while an image compresses shows a cancellable banner, cancels on edit or Esc, and still sends after leaving a %s thread",
@@ -678,6 +767,9 @@ it("a mounted thread view lets go of the thread structures it has replaced", asy
 
 it("/side sends the draft's attachments and context, and keeps them when it does not start", async () => {
   await page.viewport(1400, 900);
+  // Side chats an earlier test left in the pane layout would count as open tabs.
+  useLayoutStore.getState().reset();
+  using _layout = { [Symbol.dispose]: () => useLayoutStore.getState().reset() };
   const thread = threadWithHistory("side-attachments", 1);
   let holdFork = false;
   using _environment = installFakeEnvironment([thread], {
@@ -985,6 +1077,8 @@ it("pastes oversized local files as path chips in full access and keeps the limi
 });
 
 it("leaves a deleted thread's link when the environment has no other threads", async () => {
+  useLayoutStore.getState().reset();
+  using _layout = { [Symbol.dispose]: () => useLayoutStore.getState().reset() };
   const deleted = { ...threadWithHistory("thread-deleted", 1), deleted: true as const };
   using _environment = installFakeEnvironment([deleted]);
   __setClientSettingsForTests({

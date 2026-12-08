@@ -168,12 +168,3 @@ export function readyBoundary(scan: AssistantTextScan): number {
   }
   return scan.boundary;
 }
-
-/** Emit terminated lines only, except partial list-start lookahead for tight lists. Hold section titles until content follows. */
-export function splitBufferedAssistantText(text: string): { ready: string; rest: string } {
-  const boundary = readyBoundary(advanceScan(EMPTY_SCAN, text));
-  if (boundary === -1) {
-    return { ready: "", rest: text };
-  }
-  return { ready: text.slice(0, boundary), rest: text.slice(boundary) };
-}

@@ -1,7 +1,7 @@
 import { EnvironmentId, ProjectId, type ProjectCloneSnapshot } from "@t3tools/contracts";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { userEvent, page } from "vite-plus/test/browser";
 
 import { act, render } from "../../test/render";
 
@@ -121,16 +121,16 @@ describe("AddProjectToMachineDialog", () => {
     clone.mockImplementationOnce(() => ready.promise);
     const onReady = vi.fn();
     const targetEnvironmentId = EnvironmentId.make("environment-2");
-    await using screen = await render(<AddProjectToMachineDialogHost />);
+    await using _screen = await render(<AddProjectToMachineDialogHost />);
 
     await act(() => openAddProjectToMachine({ projectRef, targetEnvironmentId, onReady }));
-    await screen.getByRole("textbox", { name: /^Folder on/ }).fill("/checkout");
+    await page.getByRole("textbox", { name: /^Folder on/ }).fill("/checkout");
     await userEvent.keyboard("{Enter}");
-    await expect.element(screen.getByRole("button", { name: "Starting…" })).toBeDisabled();
+    await expect.element(page.getByRole("button", { name: "Starting…" })).toBeDisabled();
     expect(onReady).not.toHaveBeenCalled();
     const projectId = ProjectId.make("cloned-project");
     await act(() => ready.resolve(projectId));
-    await expect.element(screen.getByRole("dialog")).not.toBeInTheDocument();
+    await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
     expect(onReady).toHaveBeenCalledWith(scopeProjectRef(targetEnvironmentId, projectId));
   });
 });

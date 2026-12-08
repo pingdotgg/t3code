@@ -15,7 +15,7 @@ import {
 import { isLoopbackHost } from "@t3tools/shared/preview";
 import { T, useGT, Var } from "gt-react";
 import { m } from "~/i18n/messages";
-import { CableIcon, GlobeIcon, SquareIcon, ChevronDownIcon, ChevronUpIcon } from "lucide-react";
+import { CableIcon, GlobeIcon, SquareIcon } from "lucide-react";
 import { type MouseEvent, useState } from "react";
 
 import {
@@ -40,10 +40,11 @@ import { useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { openDiscoveredPort } from "../preview/openDiscoveredPort";
 import { Spinner } from "../ui/spinner";
+import { StatusDot } from "../ui/status-dot";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipProvider, TooltipTrigger } from "../ui/tooltip";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-import { ThreadDetailsControl } from "./ThreadDetailsControl";
+import { ThreadDetailsControl, ThreadDetailsMoreButton } from "./ThreadDetailsControl";
 import { ThreadDetailsSection } from "./ThreadDetailsSection";
 import { THREAD_DETAILS_PANEL_ICON_CLASS } from "./threadDetailsPanelStyles";
 
@@ -56,7 +57,7 @@ interface ThreadServersPanelProps {
   readonly threadId: ThreadId;
 }
 
-/** Local servers the thread's terminals and agent started. Includes a quiet state while none run. */
+/** Local servers the thread's terminals and agent started. Hidden while none run. */
 export function ThreadServersPanel(props: ThreadServersPanelProps) {
   return (
     // Adjacent rows share the hover delay, so the next row's tooltip opens at once.
@@ -89,6 +90,8 @@ function ThreadServersList(props: ThreadServersPanelProps) {
   const [stoppingKey, setStoppingKey] = useState<string | null>(null);
   const [forwardingPort, setForwardingPort] = useState<number | null>(null);
   const [visibleCount, setVisibleCount] = useState(SERVER_PAGE_COUNT);
+
+  if (servers.length === 0) return null;
 
   const externalClickLabel = isMacPlatform(navigator.platform) ? "⌘-click" : "Ctrl-click";
   const threadRef = scopeThreadRef(props.environmentId, props.threadId);
@@ -177,18 +180,8 @@ function ThreadServersList(props: ThreadServersPanelProps) {
   return (
     <ThreadDetailsSection
       title={gt({ context: "thread details section: running dev servers" })`Servers`}
-      summary={
-        servers.length
-          ? gt({ context: "running dev servers" })`${{ count: servers.length }} running`
-          : gt({ context: "running dev servers" })`None running`
-      }
+      summary={gt({ context: "running dev servers" })`${{ count: servers.length }} running`}
     >
-      {servers.length === 0 ? (
-        <div className="flex h-9 items-center gap-2.5 px-2.5 text-caption text-dim-foreground">
-          <GlobeIcon className="size-4" />
-          <T>No servers running</T>
-        </div>
-      ) : null}
       <ul className="m-0 list-none p-0">
         {servers.slice(0, visibleCount).map((server, index) => {
           const key = serverKey(server);
@@ -218,7 +211,9 @@ function ThreadServersList(props: ThreadServersPanelProps) {
                 >
                   <span className="relative shrink-0">
                     <GlobeIcon aria-hidden className={THREAD_DETAILS_PANEL_ICON_CLASS} />
-                    <span className="absolute -right-0.5 -top-0.5 size-1.5 rounded-full bg-success" />
+                    <span className="absolute -right-0.5 -top-0.5 flex">
+                      <StatusDot tone="success" />
+                    </span>
                   </span>
                   {/* The end padding keeps text clear of the stop button. */}
                   <span
@@ -228,10 +223,10 @@ function ThreadServersList(props: ThreadServersPanelProps) {
                       actionCount === 2 && "pe-12",
                     )}
                   >
-                    <span className="truncate text-label text-foreground">
+                    <span className="truncate text-label leading-4 text-foreground">
                       localhost:{server.port}
                     </span>
-                    <span className="truncate text-caption text-dim-foreground">
+                    <span className="truncate text-caption leading-4 text-muted-foreground">
                       {forward
                         ? gt({
                             context: "a remote dev server reachable on this machine's port",
@@ -324,29 +319,13 @@ function ThreadServersList(props: ThreadServersPanelProps) {
         })}
       </ul>
       {servers.length > SERVER_PAGE_COUNT ? (
-        <ThreadDetailsControl
-          variant="ghost"
-          size="sm"
-          onClick={() =>
+        <ThreadDetailsMoreButton
+          expanded={hiddenCount === 0}
+          remaining={Math.min(hiddenCount, SERVER_PAGE_COUNT)}
+          onToggle={() =>
             setVisibleCount(hiddenCount > 0 ? visibleCount + SERVER_PAGE_COUNT : SERVER_PAGE_COUNT)
           }
-          part="row"
-          tone="muted"
-          className="w-full active:scale-100"
-        >
-          {hiddenCount > 0 ? (
-            <ChevronDownIcon aria-hidden className="size-4 shrink-0" />
-          ) : (
-            <ChevronUpIcon aria-hidden className="size-4 shrink-0" />
-          )}
-          {hiddenCount > 0 ? (
-            <T>
-              Show <Var>{Math.min(hiddenCount, SERVER_PAGE_COUNT)}</Var> more
-            </T>
-          ) : (
-            <T>Show less</T>
-          )}
-        </ThreadDetailsControl>
+        />
       ) : null}
     </ThreadDetailsSection>
   );

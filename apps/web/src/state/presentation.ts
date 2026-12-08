@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentPresentation } from "@t3tools/client-runtime/connection";
+import { enabledEnvironmentIds } from "@t3tools/client-runtime/state/connections";
 import {
   createEnvironmentPresentationAtoms,
   createEnvironmentSummaryAtoms,
@@ -7,37 +8,70 @@ import {
 import type { EnvironmentId, HostPressure, ServerConfig } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { Atom } from "effect/reactivity";
-import { shallow } from "zustand/shallow";
 
 import { environmentCatalog } from "../connection/catalog";
-import { environmentServerConfigsAtom, serverEnvironment } from "./server";
+import { serverEnvironment } from "./server";
 import { expectsPrimaryEnvironment } from "./shell";
 
-const presentationConfigAtom = Atom.family((environmentId: EnvironmentId) =>
+function sameConfigFields(left: ServerConfig, right: ServerConfig): boolean {
+  const keys = Object.keys(right) as Array<keyof ServerConfig>;
+  return (
+    keys.length === Object.keys(left).length &&
+    keys.every((key) => key in left && left[key] === right[key])
+  );
+}
+
+export function withoutHostPressure(
+  config: ServerConfig | null,
+  previous: ServerConfig | null,
+): ServerConfig | null {
+  if (config === null) return null;
+  if (config.hostPressure === undefined) {
+    return previous !== null && sameConfigFields(previous, config) ? previous : config;
+  }
+  const { hostPressure: _pressure, ...next } = config;
+  return previous !== null && sameConfigFields(previous, next) ? previous : next;
+}
+
+// Host pressure pushes every few seconds under load; keeping it off the shared config atom
+// prevents Sidebar, ChatView, and other config readers from re-rendering on every sample.
+const serverConfigWithoutHostPressureAtom = Atom.family((environmentId: EnvironmentId) =>
   Atom.make((get) => {
-    const config = get(serverEnvironment.configValueAtom(environmentId));
-    if (config === null) return null;
-    const { hostPressure: _hostPressure, ...presentation } = config;
-    const previous = Option.getOrNull(get.self<Omit<ServerConfig, "hostPressure"> | null>());
-    return previous !== null && shallow(previous, presentation) ? previous : presentation;
-  }).pipe(Atom.withLabel(`web-environment-presentation-config:${environmentId}`)),
+    const previous = Option.getOrNull(get.self<ServerConfig | null>());
+    return withoutHostPressure(get(serverEnvironment.configValueAtom(environmentId)), previous);
+  }).pipe(Atom.withLabel(`web-server-config-without-host-pressure:${environmentId}`)),
 );
+
+export const environmentHostPressureAtom = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make((get) => get(serverEnvironment.configValueAtom(environmentId))?.hostPressure).pipe(
+    Atom.withLabel(`web-environment-host-pressure:${environmentId}`),
+  ),
+);
+
+export const environmentHostPressuresAtom = Atom.make((get) => {
+  const next = new Map<EnvironmentId, HostPressure>();
+  for (const environmentId of enabledEnvironmentIds(get(environmentCatalog.catalogValueAtom))) {
+    const pressure = get(environmentHostPressureAtom(environmentId));
+    if (pressure !== undefined) {
+      next.set(environmentId, pressure);
+    }
+  }
+  const previous = Option.getOrNull(get.self<ReadonlyMap<EnvironmentId, HostPressure>>());
+  if (
+    previous !== null &&
+    previous.size === next.size &&
+    [...previous].every(([key, value]) => next.get(key) === value)
+  ) {
+    return previous;
+  }
+  return next;
+}).pipe(Atom.withLabel("web-environment-host-pressures"));
 
 export const environmentPresentations = createEnvironmentPresentationAtoms({
   catalogValueAtom: environmentCatalog.catalogValueAtom,
   stateAtom: environmentCatalog.stateAtom,
-  serverConfigValueAtom: presentationConfigAtom,
+  serverConfigValueAtom: serverConfigWithoutHostPressureAtom,
 });
-
-// Host telemetry replaces the config on every sample. Only pressure widgets read the samples.
-export const environmentHostPressureAtom = Atom.make((get) => {
-  const next = new Map<EnvironmentId, HostPressure>();
-  for (const [environmentId, config] of get(environmentServerConfigsAtom)) {
-    if (config.hostPressure !== undefined) next.set(environmentId, config.hostPressure);
-  }
-  const previous = Option.getOrNull(get.self<ReadonlyMap<EnvironmentId, HostPressure>>());
-  return previous !== null && shallow(previous, next) ? previous : next;
-}).pipe(Atom.withLabel("web-environment-host-pressure"));
 
 export const environmentSummaries = createEnvironmentSummaryAtoms({
   catalogValueAtom: environmentCatalog.catalogValueAtom,

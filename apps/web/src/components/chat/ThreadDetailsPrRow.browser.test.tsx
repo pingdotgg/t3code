@@ -309,3 +309,38 @@ it.each([
     `using ${expected}`,
   );
 });
+
+it("folds linked pull requests per thread and folds them from the row that opened them", async () => {
+  await using screen = await setup();
+  state.projects = [repositoryProject];
+  state.pullRequests = [1, 2].map((number) => ({
+    host: "github.com",
+    repository: "owner/repo",
+    number,
+    url: `https://github.com/owner/repo/pull/${number}`,
+    source: "manual",
+    linkedAt: `2026-10-3${number}T00:00:00.000Z`,
+    snapshot: null,
+    stack: null,
+  }));
+  const otherThread = { ...threadRef, threadId: ThreadId.make("other-thread") };
+  const show = (ref: ScopedThreadRef) =>
+    act(async () => {
+      await screen.rerender(
+        <ThreadDetailsThreadPrRows threadRef={ref} project={repositoryProject as never} />,
+      );
+    });
+  await show(threadRef);
+  await screen.getByRole("button", { name: "Show 1 more" }).click();
+  const less = screen.getByRole("button", { name: "Show less" });
+  await expect.element(less).toBeVisible();
+  const list = screen.container.querySelector("[data-thread-details-pr-list]")!;
+  expect(less.element().compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING).toBe(
+    Node.DOCUMENT_POSITION_FOLLOWING,
+  );
+
+  await show(otherThread);
+  await expect.element(screen.getByRole("button", { name: "Show 1 more" })).toBeVisible();
+  await show(threadRef);
+  await expect.element(screen.getByRole("button", { name: "Show less" })).toBeVisible();
+});

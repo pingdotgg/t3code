@@ -149,7 +149,7 @@ export default function ReadOnlySourcePreview(props: {
       <StyledDiffCodeView<unknown>
         // Not keyed on the text: a file that grows or finishes downloading keeps its scroll position.
         key={`${props.name}:${resolvedTheme}`}
-        className="file-preview-virtualizer min-h-0 flex-1 overflow-auto"
+        className="file-preview-virtualizer min-h-0 flex-1 scroll-pt-[var(--surface-top-inset,0px)] overflow-auto pt-under-header"
         items={items}
         unsafeCSSExtra={READ_ONLY_SOURCE_UNSAFE_CSS}
         options={{

@@ -8,6 +8,7 @@ import { composerFileLinksToPlainText } from "@t3tools/shared/composerInlineToke
 import { RelativeTime } from "../RelativeTime";
 import { m, type MessageResolver } from "~/i18n/messages";
 import { cn, isMacPlatform } from "~/lib/utils";
+import { useLayoutPaneFocusedRef } from "../../layout/layoutPaneContext";
 import { markdownProseDirection } from "~/textDirection";
 import { Button } from "../ui/button";
 import { Kbd } from "../ui/kbd";
@@ -95,7 +96,7 @@ function stashEntrySnippet(entry: PromptStashEntry, resolve: MessageResolver = m
       );
 }
 
-/** Window capture gives the open menu priority over composer key handlers. */
+/** Window capture gives the focused pane's open menu priority over composer key handlers. */
 export const ComposerStashMenu = memo(function ComposerStashMenu(props: {
   entries: ReadonlyArray<PromptStashEntry>;
   stashShortcutLabel: string | null;
@@ -109,6 +110,7 @@ export const ComposerStashMenu = memo(function ComposerStashMenu(props: {
   const gt = useGT();
   const m = useMessages();
   const [highlightedId, setHighlightedId] = useState<string | null>(entries[0]?.id ?? null);
+  const paneFocusedRef = useLayoutPaneFocusedRef();
 
   const highlightedEntry = entries.find((entry) => entry.id === highlightedId) ?? entries[0];
   const drawerRef = useRef<HTMLDivElement>(null);
@@ -128,7 +130,7 @@ export const ComposerStashMenu = memo(function ComposerStashMenu(props: {
   });
 
   const handleKeyDown = useEffectEvent((event: KeyboardEvent) => {
-    if (backgroundThread) return;
+    if (backgroundThread || !paneFocusedRef.current) return;
     if (event.isComposing || event.keyCode === 229) return;
     const drawer = drawerRef.current;
     if (!drawer) return;

@@ -4,6 +4,14 @@ import type { OpenPreviewMutation } from "./browser/openFileInPreview";
 import type { ClosedView, ClosedViewEntry } from "./closedViewStore";
 import { openPreviewSession } from "./components/preview/openPreviewSession";
 import {
+  findLayoutPane,
+  findLayoutTabByContent,
+  type LayoutTabContent,
+} from "./layout/layoutModel";
+import { useLayoutStore } from "./layout/layoutStore";
+import { useComposerDraftStore } from "./composerDraftStore";
+import type { ThreadRouteTarget } from "./threadRoutes";
+import {
   rightPanelHostRef,
   type RightPanelSurface,
   selectThreadRightPanelState,
@@ -38,11 +46,13 @@ export function planNextReopen(
       break;
     }
     const alreadyOpen =
-      entry.kind === "panel-tab"
-        ? owner.panel.isOpen && owner.panel.surfaces.some((s) => s.id === entry.surface.id)
-        : owner.panel.surfaces.some(
-            (s) => s.kind === "preview" && s.resourceId === entry.snapshot.tabId,
-          );
+      entry.kind === "chat" || entry.kind === "page"
+        ? findLayoutTabByContent(useLayoutStore.getState().layout, closedTabContent(entry)) !== null
+        : entry.kind === "panel-tab"
+          ? owner.panel.isOpen && owner.panel.surfaces.some((s) => s.id === entry.surface.id)
+          : owner.panel.surfaces.some(
+              (s) => s.kind === "preview" && s.resourceId === entry.snapshot.tabId,
+            );
     if (alreadyOpen) {
       drop.push(entry);
       continue;
@@ -50,6 +60,20 @@ export function planNextReopen(
     return { drop, restore: entry };
   }
   return { drop, restore: null };
+}
+
+export function closedChatTarget(view: Extract<ClosedView, { kind: "chat" }>): ThreadRouteTarget {
+  const promoted = view.draftId
+    ? useComposerDraftStore.getState().getPromotedDraftRedirect(view.draftId)
+    : null;
+  return view.draftId && !promoted
+    ? { kind: "draft", draftId: view.draftId }
+    : { kind: "server", threadRef: promoted ?? view.threadRef };
+}
+
+function closedTabContent(view: Extract<ClosedView, { kind: "chat" | "page" }>): LayoutTabContent {
+  if (view.kind === "chat") return { kind: "chat", target: closedChatTarget(view) };
+  return { kind: view.page, ...(view.href === undefined ? {} : { href: view.href }) };
 }
 
 export function pullRequestsSearchForRestore<S extends object>(
@@ -96,6 +120,15 @@ export async function reopenClosedView(
 ): Promise<boolean> {
   const panels = useRightPanelStore.getState();
   const ref = view.threadRef;
+
+  if (view.kind === "chat" || view.kind === "page") {
+    const store = useLayoutStore.getState();
+    const content = closedTabContent(view);
+    if (findLayoutPane(store.layout, view.paneId))
+      store.placeContent(content, { kind: "pane", paneId: view.paneId, index: view.index });
+    else store.openTab(content, { placement: "active-pane" });
+    return true;
+  }
 
   if (view.kind === "browser") {
     const url = view.snapshot.navStatus._tag === "Idle" ? undefined : view.snapshot.navStatus.url;

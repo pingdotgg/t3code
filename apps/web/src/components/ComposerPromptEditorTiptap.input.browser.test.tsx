@@ -16,6 +16,7 @@ import { userEvent } from "vite-plus/test/browser";
 import "~/index.css";
 import { act, fakeTimers, render } from "../../test/render";
 
+import "~/index.css";
 import { serializeEditorDoc } from "~/composer-rich-text-doc";
 import { isMacPlatform } from "~/lib/utils";
 import { registerCommands } from "~/shortcuts/dispatcher";
@@ -61,6 +62,7 @@ function Composer({
   placeholderSuffix,
 }: {
   value: string;
+  placeholder?: string;
   richTextEnabled: boolean;
   skills: ReadonlyArray<ServerProviderSkill>;
   onChange?: ComposerPromptEditorProps["onChange"] | undefined;
@@ -69,7 +71,6 @@ function Composer({
   literalText?: boolean;
   disabled?: boolean;
   editorRef?: ComposerPromptEditorProps["editorRef"];
-  placeholder?: string;
   placeholderSuffix?: ComposerPromptEditorProps["placeholderSuffix"];
 }) {
   const [prompt, setPrompt] = useState({ value, cursor: value.length });
@@ -303,6 +304,27 @@ it.each([true])(
     expect(serializeEditorDoc(editor.state.doc).value).toBe("ö");
   },
 );
+
+it("draws typed text on the placeholder's pixels", async () => {
+  const text = "Run the tests again";
+  await using screen = await render(
+    <Composer value="" richTextEnabled skills={[]} placeholder={text} />,
+  );
+  const textRect = (root: Element | null) => {
+    const node = root && document.createTreeWalker(root, NodeFilter.SHOW_TEXT).nextNode();
+    if (!node) throw new Error("Text is missing");
+    const range = document.createRange();
+    range.selectNodeContents(node);
+    const { x, y, width, height } = range.getBoundingClientRect();
+    return { x, y, width, height };
+  };
+  const shown = textRect(screen.container.querySelector("[data-composer-placeholder]"));
+  const editor = editorIn(screen.container);
+  await act(async () => {
+    editor.commands.insertContent(text);
+  });
+  expect(textRect(editor.view.dom.querySelector("p"))).toEqual(shown);
+});
 
 it.each([{ richText: true, composing: false, text: "*", expected: "*word*" }])(
   "replaces or surrounds selected text: %j",

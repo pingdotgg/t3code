@@ -6,7 +6,7 @@ import {
 } from "@t3tools/shared/assistantCitations";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useGT } from "gt-react";
-import { MessageSquarePlusIcon, TextQuoteIcon } from "lucide-react";
+import { PencilIcon, QuoteIcon } from "lucide-react";
 import {
   useEffect,
   useEffectEvent,
@@ -94,6 +94,7 @@ function ResponseCard({
         data-markdown-copy={cardCopyMarkdown}
         // The response is findable in its own message; here it is clamped and mostly hidden.
         data-thread-find-ignore
+        data-response-card
         aria-label={label}
         // The message's markdown styles colour and underline links; a card is neither.
         className="block min-w-0 rounded-lg bg-black/10 px-2.5 py-1.5 text-start text-body text-muted-foreground! no-underline! wrap-break-word hover:bg-black/14 focus-visible:outline-2 focus-visible:outline-ring dark:bg-black/35 dark:hover:bg-black/50"
@@ -199,14 +200,9 @@ export function AssistantCitationChip({
   };
 }) {
   const gt = useGT();
-  const navigate = useNavigate();
-  const sourceThread = useQuietThreadShell(
-    scopeThreadRef(citation.environmentId, citation.threadId),
-  );
   const sourceLinkProps = useCitationSourceLinkProps(citation);
   const commentInputRef = useRef<HTMLTextAreaElement>(null);
   const commentPopupRef = useRef<HTMLDivElement>(null);
-  const chipRef = useRef<HTMLSpanElement>(null);
   const draftCommentRef = useRef<string | null>(null);
   const dictationRef = useRef<AssistantCitationCommentDictation>(null);
   const [voiceSetupOpen, setVoiceSetupOpen] = useState(false);
@@ -214,6 +210,7 @@ export function AssistantCitationChip({
     useState<AssistantCitationSourceAnchor | null>(null);
   const commentOpen = commentEditor?.open ?? false;
   const sourceAnchor = commentEditor?.sourceAnchor;
+  const activeSourceAnchor = sourceAnchor === unavailableSourceAnchor ? undefined : sourceAnchor;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drops the uncommitted comment draft held in a ref once the parent closes the comment editor
   useEffect(() => {
     if (!commentOpen) draftCommentRef.current = null;
@@ -252,10 +249,21 @@ export function AssistantCitationChip({
       onUnavailable: onSourceUnavailable,
     });
   }, [citation, commentOpen, sourceAnchor, unavailableSourceAnchor]);
-  // In the composer the editor sits above the tray, left-aligned with it like the composer's
-  // menus, so it reads as editing this chip rather than floating over the cited passage.
-  const popupAnchor = () =>
-    chipRef.current?.closest('[data-slot="composer-shell"]') ?? chipRef.current;
+  const popupAnchor = activeSourceAnchor
+    ? {
+        contextElement: activeSourceAnchor.source,
+        getBoundingClientRect: () => {
+          const rects = activeSourceAnchor.range.getClientRects();
+          const rect =
+            rects.item(rects.length - 1) ?? activeSourceAnchor.range.getBoundingClientRect();
+          // A quote can end inside horizontally clipped code or a table.
+          const bounds = activeSourceAnchor.source.getBoundingClientRect();
+          const left = Math.min(Math.max(rect.left, bounds.left), bounds.right);
+          const right = Math.max(Math.min(rect.right, bounds.right), left);
+          return new DOMRect(left, rect.top, right - left, rect.height);
+        },
+      }
+    : undefined;
   const label = assistantCitationLabel(citation);
   const composerSourceLink = (
     <Link
@@ -263,7 +271,7 @@ export function AssistantCitationChip({
       className="inline-flex min-w-0 items-center gap-[0.2em] self-baseline text-inherit no-underline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-current rounded-sm"
       aria-label={gt`View cited assistant text: ${{ label }}`}
     >
-      <TextQuoteIcon aria-hidden="true" />
+      <QuoteIcon aria-hidden="true" />
       <ContextChipLabel className="max-w-[16em]" dir={textDirection(label)}>
         {label}
       </ContextChipLabel>
@@ -271,7 +279,6 @@ export function AssistantCitationChip({
   );
   return (
     <ContextChip
-      ref={chipRef}
       kind="citation"
       contentEditable={false}
       data-assistant-citation-chip="true"
@@ -294,16 +301,15 @@ export function AssistantCitationChip({
             data-citation-comment-trigger="true"
             render={<ContextChipAction />}
           >
-            <MessageSquarePlusIcon aria-hidden="true" />
+            <PencilIcon aria-hidden="true" />
           </PopoverTrigger>
           {commentEditor.open ? (
             <PopoverPopup
               // The editor stays mounted while its voice setup dialog replaces the popover.
               keepMounted
               {...composerFloatingLayerProps}
-              side="top"
-              align="start"
-              sideOffset={8}
+              side={activeSourceAnchor ? "bottom" : "top"}
+              align="end"
               anchor={popupAnchor}
               initialFocus={() => {
                 const input = commentInputRef.current;
@@ -331,7 +337,7 @@ export function AssistantCitationChip({
               }
               ref={commentPopupRef}
               aria-label={gt`Edit citation comment`}
-              width="lg"
+              width="md"
               padding="compact"
               onPointerDown={(event) => event.stopPropagation()}
             >
@@ -341,9 +347,6 @@ export function AssistantCitationChip({
                 inputRef={commentInputRef}
                 dictationRef={dictationRef}
                 onVoiceSetupOpenChange={setVoiceSetupOpen}
-                onViewSource={() => {
-                  void navigate(assistantCitationNavigation(citation, sourceThread));
-                }}
                 onDraftChange={(comment) => {
                   draftCommentRef.current = comment;
                   commentEditor.onDraftChange?.(comment);

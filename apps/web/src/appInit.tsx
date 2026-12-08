@@ -9,6 +9,7 @@ import { createBrowserHistory, createHashHistory } from "@tanstack/react-router"
 import * as Schema from "effect/Schema";
 import { msg, onCurrentMessagesChange } from "gt-react";
 
+import { applyAppIconFavicon } from "./appIcon";
 import { applyAppearanceContrast } from "./appearanceContrast";
 import { applyAppearanceFontVariables, TYPOGRAPHY_ADVANCED_STORAGE_KEY } from "./appearanceFonts";
 import { startElectronBrowserHost } from "./browser/ElectronBrowserHost";
@@ -46,6 +47,8 @@ import { startHostEnvironmentLookup } from "./state/primaryEnvironment";
 import {
   getClientSettings,
   getClientSettingsHydratedSnapshot,
+  startLegacyLayoutSettingsMigration,
+  startLegacyThreadDetailsOrderMigration,
   startModelPreferencesMigration,
   subscribeClientSettings,
   subscribeClientSettingsHydration,
@@ -67,7 +70,7 @@ import { environmentShell } from "./state/shell";
 import { installChatRouteCommands } from "./shortcuts/chatRouteCommands";
 import { startWorkspaceFocus } from "./lib/workspaceFocus";
 import { m } from "./i18n/messages";
-import { startI18n } from "./i18n/runtime";
+import { startI18n, whenLocaleReady } from "./i18n/runtime";
 import { guardDomAgainstPageTranslation } from "./lib/pageTranslationGuard";
 import { installCommandPaletteCommands } from "./shortcuts/commandPaletteCommands";
 import { registerOpenFavoriteEditorCommand } from "./components/chat/OpenInPickerShortcut";
@@ -112,6 +115,9 @@ function startClientAppearance(): void {
     }
     if (previous?.appearanceContrast !== settings.appearanceContrast) {
       applyAppearanceContrast(root, settings.appearanceContrast);
+    }
+    if (previous?.appIcon !== settings.appIcon) {
+      applyAppIconFavicon(settings.appIcon);
     }
     if (
       previous?.fontFamilySans !== settings.fontFamilySans ||
@@ -299,6 +305,8 @@ export function startAppServices(): AppRouter {
   startBrowserChromeThemeSync(router);
   startDefaultThemeAdoption();
   startModelPreferencesMigration();
+  startLegacyLayoutSettingsMigration();
+  startLegacyThreadDetailsOrderMigration({ whenLocaleReady, translate: m });
   startGitHubStarPromptSync();
   startAgentOpenedPreviews();
   if (isElectron) startElectronBrowserHost();

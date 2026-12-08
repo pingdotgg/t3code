@@ -16,10 +16,16 @@ import { sourceControlClients } from "@t3tools/client-runtime/source-control-cli
 
 import { canOpenLinksInApp } from "../browser/browserLinkTarget";
 import { useOpenLink } from "../browser/useOpenLink";
-import { useClientSettings } from "../hooks/useSettings";
+import { getClientSettings } from "../hooks/useSettings";
 import { stackedThreadToast, toastManager } from "../components/ui/toast";
 import { m } from "../i18n/messages";
-import { PULL_REQUESTS_PANEL_REF, rightPanelHostRef, useRightPanelStore } from "../rightPanelStore";
+import {
+  PULL_REQUESTS_PANEL_REF,
+  pullRequestSurface,
+  rightPanelHostRef,
+  useRightPanelStore,
+  type PullRequestSurface,
+} from "../rightPanelStore";
 import {
   selectThreadBranchBaseRef,
   selectThreadDiffPanelSelection,
@@ -29,7 +35,7 @@ import {
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { readProject, readProjects, readThreadShell, useProjects } from "../state/entities";
 import { environmentServerConfigsAtom, serverEnvironment } from "../state/server";
-import { usePrimaryEnvironmentId } from "../state/environments";
+import { readPrimaryEnvironmentId } from "../state/environments";
 import { reviewEnvironment } from "../state/review";
 import { useAtomQueryRunner } from "../state/use-atom-query-runner";
 
@@ -67,6 +73,42 @@ export function pullRequestLinkPanelTarget(input: {
   });
 }
 
+function panelPullRequestTarget(
+  panelRef: ScopedThreadRef,
+  target: NonNullable<ReturnType<typeof resolveChangeRequestLinkTarget>>,
+  url: string,
+) {
+  const { project, repository, number, host } = target;
+  return {
+    // The standalone PR panel has a synthetic ref; each tab keeps its real environment.
+    ...(panelRef.environmentId === project.environmentId
+      ? {}
+      : { environmentId: project.environmentId }),
+    projectId: project.id,
+    ...(host === undefined ? {} : { host }),
+    repository,
+    url,
+    number,
+  };
+}
+
+export function readThreadPullRequestSurface(
+  threadRef: ScopedThreadRef,
+  url: string,
+): PullRequestSurface | null {
+  if (!getClientSettings().pullRequestLinksOpenInApp) return null;
+  const target = pullRequestLinkPanelTarget({
+    url,
+    environmentId: threadRef.environmentId,
+    projectId: readThreadShell(threadRef)?.projectId ?? undefined,
+    primaryEnvironmentId: readPrimaryEnvironmentId(),
+    lendHostProject: true,
+  });
+  return target === null
+    ? null
+    : pullRequestSurface(panelPullRequestTarget(threadRef, target, url));
+}
+
 function shouldOpenPullRequestExternally(
   event: Pick<MouseEvent<HTMLElement>, "metaKey" | "ctrlKey"> &
     Partial<Pick<MouseEvent<HTMLElement>, "button" | "shiftKey" | "altKey">>,
@@ -74,7 +116,8 @@ function shouldOpenPullRequestExternally(
   return event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button === 1;
 }
 
-export function useOpenChangeRequestLink(
+function useOpenChangeRequestLinkWithOpenLink(
+  openLink: ReturnType<typeof useOpenLink>,
   threadRef?: ScopedThreadRef,
   panelRef?: ScopedThreadRef,
 ): (
@@ -90,17 +133,16 @@ export function useOpenChangeRequestLink(
 ) => boolean {
   const navigate = useNavigate();
   const router = useRouter();
-  const primaryEnvironmentId = usePrimaryEnvironmentId();
-  const openInApp = useClientSettings((settings) => settings.pullRequestLinksOpenInApp);
-  const ignoreWhitespace = useClientSettings((settings) => settings.diffIgnoreWhitespace);
-  const browserLinkTarget = useClientSettings((settings) => settings.browserLinkTarget);
   const readDiffPreview = useAtomQueryRunner(reviewEnvironment.diffPreview, {
     reportFailure: false,
     refresh: true,
   });
-  const openLink = useOpenLink(threadRef);
   return (event, targetUrl, targetThreadRef, targetEnvironmentId, onCommitUnavailable) => {
-    if (!openInApp || shouldOpenPullRequestExternally(event)) return false;
+    const settings = getClientSettings();
+    if (!settings.pullRequestLinksOpenInApp || shouldOpenPullRequestExternally(event)) return false;
+    const primaryEnvironmentId = readPrimaryEnvironmentId();
+    const ignoreWhitespace = settings.diffIgnoreWhitespace;
+    const browserLinkTarget = settings.browserLinkTarget;
     const clickedThreadRef = targetThreadRef ?? threadRef;
     const resolvedThreadRef = clickedThreadRef ? rightPanelHostRef(clickedThreadRef) : undefined;
     const resolvedPanelRef = panelRef ?? resolvedThreadRef;
@@ -127,16 +169,8 @@ export function useOpenChangeRequestLink(
       };
       if (resolvedPanelRef) {
         useRightPanelStore.getState().openPullRequest(resolvedPanelRef, {
-          // The standalone PR panel has a synthetic ref; each tab keeps its real environment.
-          ...(resolvedPanelRef.environmentId === project.environmentId
-            ? {}
-            : { environmentId: project.environmentId }),
-          projectId: project.id,
-          ...(host === undefined ? {} : { host }),
-          repository,
-          url: targetUrl,
+          ...panelPullRequestTarget(resolvedPanelRef, target, targetUrl),
           ...(revealUrl === undefined ? {} : { revealUrl }),
-          number,
         });
         // The pull request list keeps its selection in the URL; the Issues page's panel does not.
         if (resolvedPanelRef === PULL_REQUESTS_PANEL_REF) {
@@ -307,9 +341,14 @@ export function startDeferredChangeRequestLinkOpen(panel?: ScopedThreadRef): () 
   return () => isLatestOpen() && window.location.href === location && isPanelUnchanged();
 }
 
-export function useOpenPrLink(threadRef?: ScopedThreadRef) {
-  const openChangeRequest = useOpenChangeRequestLink(threadRef);
+export function useOpenChangeRequestLink(threadRef?: ScopedThreadRef, panelRef?: ScopedThreadRef) {
   const openLink = useOpenLink(threadRef);
+  return useOpenChangeRequestLinkWithOpenLink(openLink, threadRef, panelRef);
+}
+
+export function useOpenPrLink(threadRef?: ScopedThreadRef) {
+  const openLink = useOpenLink(threadRef);
+  const openChangeRequest = useOpenChangeRequestLinkWithOpenLink(openLink, threadRef);
   return (event: MouseEvent<HTMLElement>, prUrl: string, targetThreadRef?: ScopedThreadRef) => {
     if (event.button > 1) return false;
     event.stopPropagation();

@@ -1,6 +1,7 @@
 import {
   CheckpointId,
   CheckpointScopeId,
+  ContextHandoffId,
   MessageId,
   RuntimeRequestId,
   NodeId,
@@ -54,8 +55,133 @@ it.each(["info", "warning", "error", undefined] as const)(
     )[0];
     expect(activity?.icon).toBe(level === "info" ? "zap" : "warning");
     expect(activity?.summary).toBe(item.message);
+    expect(activity?.prominent).toBe(false);
   },
 );
+
+it("folds non-actionable system notices, deduplicates repeats, and keeps MCP sign-in visible with cleaned server names", () => {
+  const warningA = {
+    ...base("warn-1", "2026-08-29T00:00:01.000Z", 1),
+    type: "system_notice" as const,
+    message: 'MCP server "plugin:figma:figma" is temporarily unreachable.',
+  };
+  const warningB = {
+    ...base("warn-2", "2026-08-29T00:00:02.000Z", 2),
+    type: "system_notice" as const,
+    message: 'MCP server "plugin:figma:figma" is temporarily unreachable.',
+  };
+  const signIn = {
+    ...base("signin-1", "2026-08-29T00:00:03.000Z", 3),
+    type: "system_notice" as const,
+    providerThreadId: ProviderThreadId.make("provider-thread-1"),
+    message: 'MCP server "plugin:figma:figma" requires authentication.',
+    mcpSignIn: { server: "plugin:figma:figma" },
+  };
+  const feed = buildThreadFeed([
+    projected(userMessage(), 0),
+    projected(warningA, 1),
+    projected(warningB, 2),
+    projected(signIn, 3),
+    projected(assistantMessage(), 4),
+  ]);
+
+  const collapsed = deriveThreadFeedPresentation(feed, null, new Set());
+  expect(collapsed.map((entry) => entry.type)).toEqual([
+    "message",
+    "run-fold",
+    "activity-group",
+    "message",
+  ]);
+  const visibleSignIn =
+    collapsed[2]?.type === "activity-group" ? collapsed[2].activities[0] : undefined;
+  expect(visibleSignIn?.summary).toBe('MCP server "figma" requires authentication.');
+  expect(visibleSignIn?.prominent).toBe(true);
+  expect(
+    visibleSignIn?.projectedItem.item.type === "system_notice"
+      ? visibleSignIn.projectedItem.item.mcpSignIn?.server
+      : undefined,
+  ).toBe("plugin:figma:figma");
+
+  const expanded = deriveThreadFeedPresentation(feed, null, new Set([runId]));
+  const expandedNotices = expanded.flatMap((entry) =>
+    entry.type === "activity-group"
+      ? entry.activities.filter((activity) => activity.projectedItem.item.type === "system_notice")
+      : [],
+  );
+  expect(expandedNotices).toHaveLength(2);
+  expect(expandedNotices[0]?.summary).toBe('MCP server "figma" is temporarily unreachable.');
+  expect(expandedNotices[0]?.repeatCount).toBe(2);
+});
+
+it("moves non-fatal warnings onto the live Working run-fold header while keeping actionable MCP sign-in and fatal errors inline", () => {
+  const branchWarning = {
+    ...base("branch-warn", "2026-08-29T00:00:01.000Z", 1),
+    type: "system_notice" as const,
+    title: "Branch not renamed",
+    message: "Could not rename the worktree branch, so it stays t3/tmp.",
+  };
+  const signIn = {
+    ...base("signin-live", "2026-08-29T00:00:02.000Z", 2),
+    type: "system_notice" as const,
+    providerThreadId: ProviderThreadId.make("provider-thread-1"),
+    message: 'MCP server "plugin:figma:figma" requires authentication.',
+    mcpSignIn: { server: "plugin:figma:figma" },
+  };
+  const fatalError = {
+    ...base("fatal-live", "2026-08-29T00:00:03.000Z", 3),
+    runId,
+    type: "error" as const,
+    status: "failed" as const,
+    failure: {
+      class: "provider_error" as const,
+      message: "The provider process exited unexpectedly.",
+      code: null,
+      retryable: false,
+    },
+  };
+  const feed = buildThreadFeed([
+    projected(userMessage(), 0),
+    projected(branchWarning, 1),
+    projected(signIn, 2),
+    projected(fatalError, 3),
+  ]);
+
+  const live = deriveThreadFeedPresentation(
+    feed,
+    {
+      runId,
+      status: "running",
+      startedAt: "2026-08-29T00:00:00.000Z",
+      completedAt: null,
+    },
+    new Set(),
+    new Set(),
+    "2026-08-29T00:00:00.000Z",
+  );
+
+  const liveFold = live.find((entry) => entry.type === "run-fold");
+  expect(liveFold?.type === "run-fold" ? liveFold.warnings : []).toEqual([
+    {
+      id: "local:thread-1:branch-warn",
+      title: "Branch not renamed",
+      message: "Could not rename the worktree branch, so it stays t3/tmp.",
+    },
+  ]);
+  const inlineNotices = live.flatMap((entry) =>
+    entry.type === "activity-group"
+      ? entry.activities.filter((activity) => activity.projectedItem.item.type === "system_notice")
+      : [],
+  );
+  expect(inlineNotices).toHaveLength(1);
+  expect(inlineNotices[0]?.id).toBe("local:thread-1:signin-live");
+  const inlineErrors = live.flatMap((entry) =>
+    entry.type === "activity-group"
+      ? entry.activities.filter((activity) => activity.projectedItem.item.type === "error")
+      : [],
+  );
+  expect(inlineErrors).toHaveLength(1);
+  expect(inlineErrors[0]?.id).toBe("local:thread-1:fatal-live");
+});
 
 it("shows a captured MCP app for a failed deferred write", () => {
   const mcpApp = {
@@ -145,6 +271,28 @@ it("keeps historical plan detail accessible from its paged turn item", () => {
   expect(messageFoldRunId(entries, item.id, presented)).toBe(runId);
 });
 
+it("attaches a run's handoff to its prompt without emitting standalone handoff rows", () => {
+  const handoff = {
+    ...base("handoff", "2026-06-20T00:00:01.000Z", 0),
+    type: "handoff",
+    contextHandoffId: ContextHandoffId.make("handoff"),
+    fromProviderThreadIds: [],
+    fromProviderInstanceIds: [ProviderInstanceId.make("codex")],
+    toProviderThreadId: ProviderThreadId.make("target"),
+    toProviderInstanceId: ProviderInstanceId.make("pi"),
+    strategy: "delta_since_target_last_seen",
+  } as const;
+  const prompt = projected(userMessage(), 1);
+  const switchRow = projected(handoff, 0);
+  const wake = projected({ ...handoff, id: TurnItemId.make("wake-handoff"), runId: null }, 2);
+  const cache = createThreadFeedCache();
+  expect(buildThreadFeed([prompt], { cache })).toMatchObject([{ type: "message" }]);
+  expect(buildThreadFeed([switchRow, prompt, wake], { cache })).toMatchObject([
+    { type: "message", switchHandoff: switchRow },
+  ]);
+  expect(buildThreadFeed([switchRow], { cache })).toEqual([]);
+});
+
 it("shows a compact command as one mobile divider before, during, and after compaction", () => {
   const startedAt = "2026-06-20T00:00:01.000Z";
   const prompt = projected({ ...userMessage(), text: "/compact", idleCompaction: "onReturn" }, 0);
@@ -223,20 +371,23 @@ it("shows a skipped compaction as one stopped row, without a separate interrupte
   ).toEqual(["compaction"]);
 });
 
-it("keeps the interrupted row for a compaction stopped before its provider started", () => {
-  const rows = deriveThreadFeedPresentation(
-    buildThreadFeed([
-      projected({ ...userMessage(), text: "/compact" }, 0),
-      projected(
-        {
-          ...base("interrupt-result", "2026-06-20T00:00:03.000Z", 1),
-          type: "run_interrupt_result",
-          status: "interrupted",
-          message: "Run interrupted before provider start",
-        },
-        1,
-      ),
-    ]),
+it("collapses a compaction stopped before its provider started into one stopped row without a fold or interrupt row", () => {
+  const nextRunId = RunId.make("run-2");
+  const compactPrompt = projected(
+    { ...userMessage(), text: "/compact", idleCompaction: "onReturn" },
+    0,
+  );
+  const interruptResult = projected(
+    {
+      ...base("interrupt-result", "2026-06-20T00:00:03.000Z", 1),
+      type: "run_interrupt_result",
+      status: "interrupted",
+      message: "Run interrupted before provider start",
+    },
+    1,
+  );
+  const settledRows = deriveThreadFeedPresentation(
+    buildThreadFeed([compactPrompt, interruptResult]),
     {
       runId,
       status: "interrupted",
@@ -246,13 +397,110 @@ it("keeps the interrupted row for a compaction stopped before its provider start
     new Set(),
   );
 
+  expect(settledRows.map((entry) => entry.type)).toEqual(["message"]);
+  expect(settledRows[0]?.type === "message" ? settledRows[0].message.compactionStopped : null).toBe(
+    true,
+  );
+
+  // Even after a newer run starts, no redundant run-fold appears for the stopped compaction.
+  const followUpRows = deriveThreadFeedPresentation(
+    buildThreadFeed([
+      compactPrompt,
+      interruptResult,
+      projected(
+        {
+          ...userMessage("2026-06-20T00:00:10.000Z"),
+          runId: nextRunId,
+          id: TurnItemId.make("item-user-2"),
+          messageId: MessageId.make("message-user-2"),
+          text: "continue",
+        },
+        2,
+      ),
+    ]),
+    {
+      runId: nextRunId,
+      status: "completed",
+      startedAt: "2026-06-20T00:00:10.000Z",
+      completedAt: "2026-06-20T00:00:12.000Z",
+    },
+    new Set(),
+  );
+  expect(followUpRows.map((entry) => entry.type)).toEqual(["message", "message"]);
   expect(
-    rows.flatMap((entry) =>
-      entry.type === "activity-group"
-        ? entry.activities.map((activity) => activity.projectedItem.item.type)
-        : [],
-    ),
-  ).toContain("run_interrupt_result");
+    followUpRows[0]?.type === "message" ? followUpRows[0].message.compactionStopped : null,
+  ).toBe(true);
+});
+
+it("marks an interrupted compaction with a still-running compaction item as stopped in one row", () => {
+  const prompt = projected({ ...userMessage(), text: "/compact", idleCompaction: "onReturn" }, 0);
+  const runningCompaction = projected(
+    {
+      ...base("compaction-running", "2026-06-20T00:00:02.000Z", 1),
+      type: "compaction",
+      driver: ProviderDriverKind.make("claude"),
+      status: "running",
+      beforeTokenCount: 100_000,
+    },
+    1,
+  );
+  const interrupted = projected(
+    {
+      ...base("interrupt-result", "2026-06-20T00:00:03.000Z", 2),
+      type: "run_interrupt_result",
+      status: "interrupted",
+      message: "Stopped by user",
+    },
+    2,
+  );
+  const rows = deriveThreadFeedPresentation(
+    buildThreadFeed([prompt, runningCompaction, interrupted]),
+    {
+      runId,
+      status: "interrupted",
+      startedAt: "2026-06-20T00:00:01.000Z",
+      completedAt: "2026-06-20T00:00:03.000Z",
+    },
+    new Set(),
+  );
+
+  expect(rows.map((entry) => entry.type)).toEqual(["activity-group"]);
+  expect(rows[0]?.type === "activity-group" ? rows[0].activities[0] : null).toMatchObject({
+    summary: "Context compaction stopped",
+    lifecycleStatus: "stopped",
+  });
+});
+
+it("keeps a failed compaction summary on its single compaction row", () => {
+  const summary =
+    "All credentials for model claude-fable-5-2 are cooling down (last error: rate_limit_error: rate limit exceeded).";
+  const prompt = projected({ ...userMessage(), text: "/compact", idleCompaction: "onReturn" }, 0);
+  const failedCompaction = projected(
+    {
+      ...base("compaction-failed", "2026-06-20T00:00:02.000Z", 1),
+      type: "compaction",
+      driver: ProviderDriverKind.make("claude"),
+      status: "failed",
+      summary,
+    },
+    1,
+  );
+  const rows = deriveThreadFeedPresentation(
+    buildThreadFeed([prompt, failedCompaction]),
+    {
+      runId,
+      status: "completed",
+      startedAt: "2026-06-20T00:00:01.000Z",
+      completedAt: "2026-06-20T00:00:02.000Z",
+    },
+    new Set(),
+  );
+
+  expect(rows.map((entry) => entry.type)).toEqual(["activity-group"]);
+  expect(rows[0]?.type === "activity-group" ? rows[0].activities[0] : null).toMatchObject({
+    summary: "Context compaction failed",
+    projectedItem: { item: { type: "compaction", status: "failed", summary } },
+  });
 });
 
 it("folds a stopped run once a newer run has finished after it", () => {

@@ -20,6 +20,7 @@ import { dismissThreadErrorBannerForSession, threadErrorBannerItem } from "./Thr
 import {
   isLowLimitDismissed,
   lowLimitBannerItem,
+  readLowLimitDismissals,
   resolveLowLimitSignal,
   resolveLowLimitSwitchTarget,
 } from "./ComposerUsageLimits";
@@ -29,6 +30,7 @@ import type { ComposerBannerStackItem } from "./ComposerBannerStack";
 export function useChatBannerLane(input: {
   readonly environmentId: EnvironmentId;
   readonly activeProviderStatus: ServerProvider | null;
+  readonly selectedModel: string | undefined;
   readonly providerStatuses: ReadonlyArray<ServerProvider>;
   readonly usageLimitSources: UsageLimitSourceSnapshots;
   readonly canSwitchProvider: boolean;
@@ -71,18 +73,23 @@ export function useChatBannerLane(input: {
     setThreadErrorBannerDismissTick,
   } = input;
   const messages = useMessages();
+  const [lowLimitDismissals, setLowLimitDismissals] = useState(readLowLimitDismissals);
   const { environments } = useEnvironments();
   const canManageProviders = useEnvironmentScope(environmentId, AuthProvidersManageScope);
   const environmentLabel =
     environments.find((environment) => environment.environmentId === environmentId)?.label ?? null;
-  const [, setTrayNoticeDismissTick] = useState(0);
   const lowLimitSignal = resolveLowLimitSignal(
     activeProviderStatus,
     providerStatuses,
     usageLimitSources,
     environmentId,
+    input.selectedModel ??
+      (activeProviderStatus
+        ? getDefaultServerModel([activeProviderStatus], activeProviderStatus.driver)
+        : undefined),
   );
-  const lowLimitVisible = lowLimitSignal !== null && !isLowLimitDismissed(lowLimitSignal.key);
+  const lowLimitVisible =
+    lowLimitSignal !== null && !isLowLimitDismissed(lowLimitDismissals, lowLimitSignal);
   const lowLimitSwitchTarget =
     lowLimitVisible && activeProviderStatus !== null && canSwitchProvider
       ? resolveLowLimitSwitchTarget(activeProviderStatus, providerStatuses)
@@ -132,7 +139,7 @@ export function useChatBannerLane(input: {
                 sources: usageLimitSources,
               }
             : null,
-        onDismissed: () => setTrayNoticeDismissTick((tick) => tick + 1),
+        onDismissed: setLowLimitDismissals,
         resolve: messages,
       }),
     );

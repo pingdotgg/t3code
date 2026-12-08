@@ -4,6 +4,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { render, stubGlobal } from "../../../test/render";
+import { SidebarProvider } from "../ui/sidebar";
 import { SidebarUpdatePill } from "./SidebarUpdatePill";
 import type { UpdateEverythingRow } from "./updateEverything.logic";
 
@@ -108,7 +109,11 @@ describe("SidebarUpdatePill update everything", () => {
     const checkForUpdate = vi.fn(async () => ({ checked: true, state: upToDate }));
     using _bridge = stubGlobal("desktopBridge", { checkForUpdate });
     setup(upToDate, { hasUpdates: true });
-    await using screen = await render(<SidebarUpdatePill />);
+    await using screen = await render(
+      <SidebarProvider>
+        <SidebarUpdatePill />
+      </SidebarProvider>,
+    );
     await userEvent.click(screen.getByRole("button", { name: "Update everything" }));
 
     await expect.element(page.getByRole("button", { name: "Cancel" })).toBeVisible();
@@ -128,7 +133,11 @@ describe("SidebarUpdatePill update everything", () => {
         },
       ],
     });
-    await using screen = await render(<SidebarUpdatePill />);
+    await using screen = await render(
+      <SidebarProvider>
+        <SidebarUpdatePill />
+      </SidebarProvider>,
+    );
     await userEvent.click(screen.getByRole("button", { name: "Update everything" }));
 
     await expect.element(page.getByText("Nothing to update")).toBeVisible();

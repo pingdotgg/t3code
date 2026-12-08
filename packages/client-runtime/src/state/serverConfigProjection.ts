@@ -263,14 +263,13 @@ export function applyServerConfigProjection(
         // session records this `none` and replays it to subscribers holding a warning.
         const calm = worstHostPressureLevel(event.payload) === "none";
         if (calm && projection.config.hostPressure === undefined) return current;
+        const nextPressure = calm
+          ? undefined
+          : reuseUnchanged(projection.config.hostPressure, event.payload);
+        if (!calm && nextPressure === projection.config.hostPressure) return current;
         const { hostPressure: _previous, ...config } = projection.config;
         return Option.some({
-          config: calm
-            ? config
-            : {
-                ...config,
-                hostPressure: reuseUnchanged(projection.config.hostPressure, event.payload),
-              },
+          config: calm ? config : { ...config, hostPressure: nextPressure },
           latestEvent: event,
           source: "live",
         });

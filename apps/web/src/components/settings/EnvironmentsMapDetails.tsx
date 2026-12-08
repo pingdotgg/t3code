@@ -21,7 +21,9 @@ import { useAtomCommand } from "~/state/use-atom-command";
 import { useClientSettings } from "../../hooks/useSettings";
 import { accessConfig } from "../auth/ConnectAgentSurface";
 import { Button, ContentButton, InlineButton } from "../ui/button";
+import { CardSection } from "../ui/card-section";
 import { Input } from "../ui/input";
+import { StatusDot } from "../ui/status-dot";
 import { formatAccessTimestamp } from "./ConnectionsSettings.logic";
 import { EnvironmentRow, EnvironmentTransportLabel } from "./EnvironmentRow";
 import {
@@ -33,7 +35,6 @@ import {
   type FleetStack,
   fleetLinkBackOffered,
   fleetNameMatches,
-  fleetSummary,
   fleetTwoWayLinks,
   isLinkEdge,
   linkNeedsAttention,
@@ -112,7 +113,7 @@ export function HealthGlyph({ health }: { health: PeerLinkHealth }) {
     return <span aria-hidden className="size-2 rounded-full border border-muted-foreground" />;
   }
   return health.expiresInDays === null ? (
-    <span aria-hidden className="size-2 rounded-full bg-success forced-colors:border-4" />
+    <StatusDot size="md" tone="success" />
   ) : (
     <ClockAlertIcon aria-hidden className={cn("size-3", tone)} />
   );
@@ -140,8 +141,6 @@ export interface FleetDetailsProps {
   readonly onAddEnvironment: (target: AddEnvironmentPrefill) => void;
 }
 
-const SECTION = "px-3 py-3 sm:px-4";
-
 /** What is selected on the map, with the controls the list keeps on each row. */
 export function FleetDetails(props: FleetDetailsProps) {
   const { graph, stacks, selection, onSelect, connectProblem } = props;
@@ -161,13 +160,17 @@ export function FleetDetails(props: FleetDetailsProps) {
     onSelect(focus);
     panel.current?.focus();
   };
+  // At rest the map says it all: the panel opens for what is selected, or a listing that failed.
+  if (connectProblem === null && node === undefined && edge === undefined && stack === undefined) {
+    return null;
+  }
   return (
     <div
       ref={panel}
       tabIndex={-1}
       role="group"
       aria-label={gt`Details`}
-      className="min-h-20 border-t border-border/60 text-meta outline-none"
+      className="text-meta outline-none"
       onKeyDown={(event) => {
         if (event.key !== "Escape" || selection === null || event.target !== panel.current) return;
         // Base UI's dialog closes on a document Esc listener.
@@ -177,7 +180,7 @@ export function FleetDetails(props: FleetDetailsProps) {
       }}
     >
       {connectProblem ? (
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-border/60 px-3 py-2 sm:px-4">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-3 py-2 not-last:border-b not-last:border-divider sm:px-4">
           <p className="min-w-0 flex-1 text-muted-foreground">
             <span className="text-label text-destructive">
               <T>Could not load T3 Connect environments</T>
@@ -191,7 +194,7 @@ export function FleetDetails(props: FleetDetailsProps) {
         </div>
       ) : null}
       {pair ? (
-        <div className={SECTION}>
+        <CardSection>
           <p className="mb-3 text-muted-foreground">{gt`Two links, one each way.`}</p>
           <div className="space-y-4">
             {[pair.forward, pair.back].map((link) => (
@@ -207,9 +210,9 @@ export function FleetDetails(props: FleetDetailsProps) {
               />
             ))}
           </div>
-        </div>
+        </CardSection>
       ) : edge ? (
-        <div className={SECTION}>
+        <CardSection>
           <LinkDetails
             key={edge.id}
             edge={edge}
@@ -220,7 +223,7 @@ export function FleetDetails(props: FleetDetailsProps) {
               ? { onLinkBack: () => props.onLinkBack(edge) }
               : {})}
           />
-        </div>
+        </CardSection>
       ) : stack ? (
         <StackDetails
           key={`${stack.id}:${props.found ?? ""}`}
@@ -234,9 +237,7 @@ export function FleetDetails(props: FleetDetailsProps) {
         />
       ) : node ? (
         <NodeDetails {...props} key={node.id} node={node} links={links} onSelect={selectWithin} />
-      ) : (
-        <FleetSummary graph={graph} links={links} />
-      )}
+      ) : null}
     </div>
   );
 }
@@ -246,63 +247,6 @@ function Heading({ children, detail }: { children: ReactNode; detail?: ReactNode
     <div className="mb-2 flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
       <h3 className="text-label text-foreground">{children}</h3>
       {detail ? <span className="text-muted-foreground">{detail}</span> : null}
-    </div>
-  );
-}
-
-function FleetSummary({
-  graph,
-  links,
-}: {
-  readonly graph: FleetGraph;
-  readonly links: ReadonlyArray<FleetLinkEdge>;
-}) {
-  const gt = useGT();
-  const summary = fleetSummary(graph);
-  const attention = links.filter((edge) => linkNeedsAttention(edge.health)).length;
-  const { machines } = summary;
-  return (
-    <div className={SECTION}>
-      <Heading
-        detail={
-          summary.loading
-            ? gt`Loading links…`
-            : attention > 0
-              ? gt({
-                  context: "after a count of links: how many of those links have a problem",
-                })`${plural(
-                  { count: attention },
-                  {
-                    one: part`${n} needs attention`,
-                    other: part`${n} need attention`,
-                  },
-                )}`
-              : null
-        }
-      >
-        {summary.links !== null
-          ? gt`${plural(
-              { machines },
-              {
-                one: part`${n} machine`,
-                other: part`${n} machines`,
-              },
-            )}, ${plural(
-              { links: summary.links },
-              {
-                "=0": "no links",
-                one: part`${n} link`,
-                other: part`${n} links`,
-              },
-            )}`
-          : gt`${plural(
-              { machines },
-              {
-                one: part`${n} machine`,
-                other: part`${n} machines`,
-              },
-            )}`}
-      </Heading>
     </div>
   );
 }
@@ -456,7 +400,7 @@ function StackDetails({
   const sources = stack.sources.map((source) => nodeById.get(source.sourceId)?.label ?? "");
   const [only] = stack.sources;
   return (
-    <div className={SECTION}>
+    <CardSection>
       <div className="flex flex-wrap items-start justify-between gap-2">
         <Heading
           detail={(stack.kind === "environments"
@@ -548,7 +492,7 @@ function StackDetails({
           renderItem={({ item }) => <MemberButton member={item} onSelect={onSelect} />}
         />
       </div>
-    </div>
+    </CardSection>
   );
 }
 
@@ -700,7 +644,7 @@ function NodeDetails({
   if (node.kind === "client") {
     const hosts = graph.nodes.filter((entry) => entry.kind === "environment");
     return (
-      <div className={SECTION}>
+      <CardSection>
         <Heading
           detail={gt`${{ connected: hosts.filter((entry) => entry.phase === "connected").length }} of ${{ total: hosts.length }} connected`}
         >
@@ -709,7 +653,7 @@ function NodeDetails({
         <p className="text-muted-foreground">
           {gt`Each line from here is a saved route to an environment.`}
         </p>
-      </div>
+      </CardSection>
     );
   }
   const out = links.filter((edge) => edge.from === node.id);
@@ -733,18 +677,20 @@ function NodeDetails({
     return (
       <>
         {renderConnectMachine(node.environmentId)}
-        <div className={cn(SECTION, "space-y-3 border-t border-border/60")}>
-          <p className="max-w-2xl text-muted-foreground">
-            {gt`Add ${{ label: node.label }} to this app to connect to it.`}
-          </p>
-          {incoming.length > 0 ? linkedFrom : null}
-        </div>
+        <CardSection divided="top">
+          <div className="space-y-3">
+            <p className="max-w-2xl text-muted-foreground">
+              {gt`Add ${{ label: node.label }} to this app to connect to it.`}
+            </p>
+            {incoming.length > 0 ? linkedFrom : null}
+          </div>
+        </CardSection>
       </>
     );
   }
   if (node.kind === "target") {
     return (
-      <div className={SECTION}>
+      <CardSection>
         <div className="flex flex-wrap items-start justify-between gap-2">
           <Heading detail={gt`Known only through a link`}>{node.label}</Heading>
           <Button
@@ -777,7 +723,7 @@ function NodeDetails({
         <p className="mt-3 max-w-2xl text-muted-foreground">
           {gt`Not connected, so its links are not shown.`}
         </p>
-      </div>
+      </CardSection>
     );
   }
   const environment = environments.find((entry) => entry.environmentId === node.environmentId);
@@ -802,29 +748,31 @@ function NodeDetails({
             }
           />
         ) : null)}
-      <div className={cn(SECTION, "space-y-3 border-t border-border/60")}>
-        {environment && saved !== null ? <Reconnect environment={environment} /> : null}
-        {note ? <p className="max-w-2xl text-muted-foreground">{note}</p> : null}
-        <LinkList
-          title={
-            loaded
-              ? gt`${plural(
-                  { count: out.length },
-                  {
-                    "=0": "Links to no one",
-                    one: part`Links to ${n} machine`,
-                    other: part`Links to ${n} machines`,
-                  },
-                )}`
-              : null
-          }
-          action={<LinkAnother node={node} onLinkFrom={onLinkFrom} />}
-          edges={out}
-          labelOf={(edge) => labelOf(edge.to)}
-          onSelect={onSelect}
-        />
-        {linkedFrom}
-      </div>
+      <CardSection divided="top">
+        <div className="space-y-3">
+          {environment && saved !== null ? <Reconnect environment={environment} /> : null}
+          {note ? <p className="max-w-2xl text-muted-foreground">{note}</p> : null}
+          <LinkList
+            title={
+              loaded
+                ? gt`${plural(
+                    { count: out.length },
+                    {
+                      "=0": "Links to no one",
+                      one: part`Links to ${n} machine`,
+                      other: part`Links to ${n} machines`,
+                    },
+                  )}`
+                : null
+            }
+            action={<LinkAnother node={node} onLinkFrom={onLinkFrom} />}
+            edges={out}
+            labelOf={(edge) => labelOf(edge.to)}
+            onSelect={onSelect}
+          />
+          {linkedFrom}
+        </div>
+      </CardSection>
     </>
   );
 }

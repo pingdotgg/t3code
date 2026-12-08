@@ -1,0 +1,211 @@
+import {
+  EnvironmentId,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  ThreadId,
+  type OrchestrationV2ProviderGoal,
+  type ServerProvider,
+} from "@t3tools/contracts";
+import { GaugeIcon } from "lucide-react";
+import { expect, it, vi } from "vite-plus/test";
+import { page } from "vite-plus/test/browser";
+
+import "~/index.css";
+
+import { render } from "../../../test/render";
+import { Button } from "../ui/button";
+import { ComposerBanner } from "./ComposerBanner";
+import { ComposerBannerStack, type ComposerBannerStackItem } from "./ComposerBannerStack";
+import { useChatBannerLane } from "./ChatBannerLane";
+import { goalNowItem } from "./ThreadActivityBanners";
+import { ThreadNow } from "./ThreadNow";
+
+function LowUsageLane({
+  resetsAt,
+  checkedAt,
+}: {
+  readonly resetsAt: string;
+  readonly checkedAt: string;
+}) {
+  const claude: ServerProvider = {
+    instanceId: ProviderInstanceId.make("claudeAgent"),
+    driver: ProviderDriverKind.make("claudeAgent"),
+    enabled: true,
+    installed: true,
+    version: "2.1.0",
+    status: "ready",
+    auth: { status: "authenticated" },
+    checkedAt: "2026-11-11T16:00:00.000Z",
+    models: [],
+    slashCommands: [],
+    skills: [],
+    usageLimits: {
+      checkedAt,
+      windows: [
+        {
+          id: "five_hour",
+          kind: "session",
+          label: "Session",
+          windowDurationMins: 300,
+          usedPercent: 84,
+          resetsAt,
+        },
+      ],
+    },
+  };
+  const items = useChatBannerLane({
+    environmentId: EnvironmentId.make("remote"),
+    activeProviderStatus: claude,
+    providerStatuses: [claude],
+    usageLimitSources: [],
+    selectedModel: undefined,
+    canSwitchProvider: false,
+    providerStatus: null,
+    providerStatusDismissalKey: null,
+    onOpenProviderSetup: () => {},
+    onOpenTerminal: () => {},
+    onProviderModelSelect: () => {},
+    limitsAvailable: false,
+    threadId: null,
+    threadError: null,
+    threadErrorClass: null,
+    threadErrorCode: null,
+    threadErrorBannerKey: null,
+    onRetry: null,
+    retrying: false,
+    setThreadError: () => {},
+    setThreadErrorBannerDismissTick: () => {},
+  });
+  return <ComposerBannerStack items={items} />;
+}
+
+it("dismisses the low usage notice until its window resets", async () => {
+  // Windows whose reset has passed are ignored, so the clock sits before the first reset.
+  using _now = vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-11-11T16:00:00.000Z"));
+  await using screen = await render(
+    <LowUsageLane resetsAt="2026-11-11T19:59:59.612Z" checkedAt="2026-11-11T16:00:00.000Z" />,
+  );
+  await screen.getByRole("button", { name: "Dismiss low usage notice" }).click();
+  await expect.element(screen.getByText("Claude usage low")).not.toBeInTheDocument();
+
+  // A turn's rate-limit event reports the same reset in whole seconds.
+  await screen.rerender(
+    <LowUsageLane resetsAt="2026-11-11T20:00:00.000Z" checkedAt="2026-11-11T16:05:00.000Z" />,
+  );
+  await expect.element(screen.getByText("Claude usage low")).not.toBeInTheDocument();
+  // A pooled read can name another account as the tightest, with a later reset.
+  await screen.rerender(
+    <LowUsageLane resetsAt="2026-11-11T22:30:00.000Z" checkedAt="2026-11-11T16:10:00.000Z" />,
+  );
+  await expect.element(screen.getByText("Claude usage low")).not.toBeInTheDocument();
+  await screen.rerender(
+    <LowUsageLane resetsAt="2026-11-12T01:00:00.000Z" checkedAt="2026-11-11T20:01:00.000Z" />,
+  );
+  await expect.element(screen.getByText("Claude usage low")).toBeVisible();
+});
+
+it("wraps actions cleanly at 420px without crushing the banner title or rendering duplicate details triggers", async () => {
+  await page.viewport(420, 844);
+  const items: ReadonlyArray<ComposerBannerStackItem> = [
+    {
+      id: "usage-limit",
+      variant: "warning",
+      icon: <GaugeIcon />,
+      title: "Usage limit reached",
+      description: "Resets 5:00 AM — waiting for quota recovery before resuming turns.",
+      actions: (
+        <>
+          <Button size="xs" variant="ghost-muted">
+            Snooze until reset
+          </Button>
+          <Button size="xs" variant="ghost-muted">
+            Resume at reset
+          </Button>
+        </>
+      ),
+      onDismiss: () => {},
+    },
+    {
+      id: "extra-1",
+      variant: "default",
+      icon: <GaugeIcon />,
+      title: "Second notice",
+    },
+    {
+      id: "extra-2",
+      variant: "default",
+      icon: <GaugeIcon />,
+      title: "Third notice",
+    },
+  ];
+  const goal: OrchestrationV2ProviderGoal = {
+    objective: "Audit every timeline row, composer tray, right panel, and sidebar state.",
+    status: "active",
+    tokensUsed: 48_000,
+    tokenBudget: 200_000,
+    timeUsedSeconds: 420,
+    checks: 3,
+    lastCheck: "Checked narrow layout",
+  };
+
+  await using screen = await render(
+    <div style={{ width: 396 }}>
+      <ComposerBanner.Dock>
+        <ThreadNow
+          attention={null}
+          work={null}
+          goal={goalNowItem({
+            threadId: ThreadId.make("thread-narrow"),
+            goal,
+            driver: null,
+            isWorking: false,
+            onSendCommand: async () => {},
+          })}
+        />
+        <ComposerBannerStack items={items} />
+      </ComposerBanner.Dock>
+    </div>,
+  );
+
+  const titleEl = screen.getByText("Usage limit reached").element() as HTMLElement;
+  const actionsEl = screen.container.querySelector<HTMLElement>(
+    '[data-composer-banner-stack="true"] [data-slot="composer-banner-actions"]',
+  )!;
+  await vi.waitFor(() => {
+    expect(titleEl.getBoundingClientRect().width).toBeGreaterThan(80);
+  });
+  expect(actionsEl.getBoundingClientRect().top).toBeGreaterThanOrEqual(
+    titleEl.getBoundingClientRect().bottom - 2,
+  );
+
+  const detailsButtons = screen.container.querySelectorAll<HTMLButtonElement>(
+    '[data-composer-banner-stack="true"] button[aria-label^="Show details"]',
+  );
+  expect(detailsButtons.length).toBeLessThanOrEqual(1);
+  if (detailsButtons[0]) {
+    const overflowButton = screen.getByRole("button", { name: "2 other notices" }).element();
+    const detailsRect = detailsButtons[0].getBoundingClientRect();
+    const overflowRect = overflowButton.getBoundingClientRect();
+    const sameRow = Math.abs(detailsRect.top - overflowRect.top) < 8;
+    if (sameRow) {
+      expect(detailsRect.right).toBeLessThanOrEqual(overflowRect.left);
+    }
+    await screen.getByRole("button", { name: "Show details: Usage limit reached" }).click();
+    await expect
+      .element(
+        page
+          .getByLabelText("Notice details")
+          .getByText("Resets 5:00 AM — waiting for quota recovery before resuming turns."),
+      )
+      .toBeVisible();
+  }
+
+  const goalButton = screen.container.querySelector<HTMLElement>(
+    '[data-thread-now-line="true"] [data-slot="composer-banner-content"] button',
+  )!;
+  const goalRow = goalButton.closest<HTMLElement>('[data-slot="composer-banner-content"]')!;
+  expect(getComputedStyle(goalButton).textOverflow).toBe("ellipsis");
+  expect(goalButton.getBoundingClientRect().right).toBeLessThanOrEqual(
+    goalRow.getBoundingClientRect().right + 1,
+  );
+});

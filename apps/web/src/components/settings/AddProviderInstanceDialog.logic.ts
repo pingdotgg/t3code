@@ -15,6 +15,12 @@ export const ADD_PROVIDER_WIZARD_STEPS = [
   IDENTITY_STEP_LABEL,
   msg({ context: "wizard step" })`Config`,
 ] as const;
+export const ANTIGRAVITY_WIZARD_STEPS = [
+  PROVIDER_STEP,
+  IDENTITY_STEP_LABEL,
+  msg({ context: "wizard step" })`Config`,
+  msg({ context: "wizard step" })`Setup`,
+] as const;
 export const ACP_REGISTRY_WIZARD_STEPS = [
   PROVIDER_STEP,
   IDENTITY_STEP_LABEL,

@@ -14,7 +14,7 @@ import {
   parseKeybindingWhenExpression,
   US_SHIFTED_TO_UNSHIFTED_KEYS,
 } from "@t3tools/shared/keybindings";
-import { msg } from "gt-react";
+import { msg, type Msg } from "gt-react";
 
 import { m, type MessageResolver } from "../../i18n/messages";
 import {
@@ -64,6 +64,7 @@ export interface KeybindingRow {
   readonly binding: ResolvedKeybindingRule;
   readonly conflicts: ReadonlyArray<string>;
   readonly previewLabels: ReadonlyArray<string>;
+  readonly previewShortcuts: ReadonlyArray<KeybindingShortcut>;
 }
 
 export type WhenVariableOption = string;
@@ -216,8 +217,36 @@ function defaultBindingForBinding(
       (entry) =>
         entry.command === binding.command && whenAstToExpression(entry.whenAst) === bindingWhen,
     ) ??
-    findDefault((entry) => entry.command === binding.command)
+    // The last rule is the main key; alt+cmd aliases come first (later rules win).
+    DEFAULT_RESOLVED_KEYBINDINGS.findLast(
+      (entry) => entry.command === binding.command && !isBound(entry),
+    ) ??
+    DEFAULT_RESOLVED_KEYBINDINGS.findLast((entry) => entry.command === binding.command)
   );
+}
+
+function platformAllowsWhen(node: KeybindingWhenNode | undefined, isMac: boolean): boolean | null {
+  if (!node) return null;
+  switch (node.type) {
+    case "identifier":
+      return node.name === "isMac" ? isMac : null;
+    case "not": {
+      const value = platformAllowsWhen(node.node, isMac);
+      return value === null ? null : !value;
+    }
+    case "and": {
+      const left = platformAllowsWhen(node.left, isMac);
+      const right = platformAllowsWhen(node.right, isMac);
+      if (left === false || right === false) return false;
+      return left === true && right === true ? true : null;
+    }
+    case "or": {
+      const left = platformAllowsWhen(node.left, isMac);
+      const right = platformAllowsWhen(node.right, isMac);
+      if (left === true || right === true) return true;
+      return left === false && right === false ? false : null;
+    }
+  }
 }
 
 function keybindingRowId(command: KeybindingCommand, key: string, when: string): string {
@@ -265,6 +294,7 @@ export function buildKeybindingRows(
   const modifierModes =
     sendShortcut === "mod-enter-multiline" ? [false, true] : [sendShortcut === "mod-enter"];
   const previewLabels = keybindings.map(() => new Set<string>());
+  const previewShortcuts = keybindings.map(() => new Map<string, KeybindingShortcut>());
   for (const composerRequiresModifier of modifierModes) {
     const laterBindings = new Set<string>();
     for (let index = keybindings.length - 1; index >= 0; index--) {
@@ -276,13 +306,19 @@ export function buildKeybindingRows(
       const conditionKey = `${key}:${when === "true" ? "" : when}`;
       // Distinct conditions may still apply in other focus contexts.
       if (!laterBindings.has(`${key}:`) && !laterBindings.has(conditionKey)) {
-        previewLabels[index]!.add(formatShortcutLabel(shortcut, platform));
+        const label = formatShortcutLabel(shortcut, platform);
+        previewLabels[index]!.add(label);
+        if (!previewShortcuts[index]!.has(label)) {
+          previewShortcuts[index]!.set(label, shortcut);
+        }
       }
       laterBindings.add(conditionKey);
     }
   }
   const rowsById = new Map<string, KeybindingRow>();
+  const isMac = isMacPlatform(platform);
   for (const [index, binding] of keybindings.entries()) {
+    if (platformAllowsWhen(binding.whenAst, isMac) === false) continue;
     const defaultBinding = defaultBindingForBinding(binding, keybindings);
     const key = shortcutToKeybindingInput(binding.shortcut);
     const when = whenAstToExpression(binding.whenAst);
@@ -302,6 +338,7 @@ export function buildKeybindingRows(
       binding,
       conflicts: [],
       previewLabels: [...previewLabels[index]!],
+      previewShortcuts: [...previewShortcuts[index]!.values()],
     });
   }
   const rows = [...rowsById.values()];
@@ -426,7 +463,7 @@ export function buildKeybindingCommandOptions(
 }
 
 /** Friendly names for built-in commands, shown in the Shortcuts table and settings search. */
-const COMMAND_LABELS: Partial<Record<string, string>> = {
+const COMMAND_LABELS: Partial<Record<string, string | Msg>> = {
   "workspace.focusNext": msg("Focus next workspace area"),
   "workspace.focusPrevious": msg("Focus previous workspace area"),
   "sidebar.toggle": msg("Toggle sidebar"),
@@ -439,13 +476,13 @@ const COMMAND_LABELS: Partial<Record<string, string>> = {
   "terminal.close": msg("Close terminal"),
   "terminal.previous": msg("Terminal: Previous"),
   "terminal.next": msg("Terminal: Next"),
-  "rightPanel.toggle": msg("Toggle right panel"),
+  "rightPanel.toggle": msg("Toggle side pane"),
   "threadPanel.toggle": msg("Toggle thread panel"),
   "rightPanel.close": msg("Close right panel"),
-  "rightPanel.new": msg("New right panel tab"),
   "view.reopenClosed": msg("Reopen closed tab"),
   "pullRequest.copyNumber": msg("Copy pull request number"),
   "diff.toggle": msg("Toggle diff panel"),
+  "pullRequests.toggle": msg("Toggle linked pull requests"),
   "preview.toggle": msg("Toggle browser"),
   "preview.refresh": msg("Reload browser"),
   "preview.focusUrl": msg("Focus browser address"),
@@ -490,6 +527,35 @@ const COMMAND_LABELS: Partial<Record<string, string>> = {
   "thread.pin": msg("Pin thread"),
   "thread.undo": msg("Undo last thread action"),
   "git.commitPush": msg("Commit and push"),
+  "tab.new": msg("New tab"),
+  "tab.close": msg("Close tab"),
+  "tab.next": msg("Next tab"),
+  "tab.previous": msg("Previous tab"),
+  "layout.splitRight": msg("New pane to the right"),
+  "layout.splitDown": msg("New pane below"),
+  "layout.fill": msg("Fill the window"),
+  "layout.focusLeft": msg("Focus pane on the left"),
+  "layout.focusRight": msg("Focus pane on the right"),
+  "layout.focusUp": msg("Focus pane above"),
+  "layout.focusDown": msg("Focus pane below"),
+  "layout.moveLeft": msg("Move pane left"),
+  "layout.moveRight": msg("Move pane right"),
+  "layout.moveUp": msg("Move pane up"),
+  "layout.moveDown": msg("Move pane down"),
+  "layout.focusFirstColumn": msg("Focus first column"),
+  "layout.focusLastColumn": msg("Focus last column"),
+  "layout.cycleColumnWidth": msg("Column width ⅓ ½ ⅔"),
+  "layout.centerColumn": msg("Center column"),
+  "layout.pullLeft": msg("Pull pane into the left column"),
+  "layout.pullRight": msg("Push pane out to its own column"),
+  "layout.shortcutSheet": msg("Show every shortcut"),
+  "layout.focusWorkspaceDown": msg("Next workspace"),
+  "layout.focusWorkspaceUp": msg("Previous workspace"),
+  "layout.moveToWorkspaceDown": msg("Send pane to the next workspace"),
+  "layout.moveToWorkspaceUp": msg("Send pane to the previous workspace"),
+  "layout.moveWorkspaceDown": msg("Move workspace down"),
+  "layout.moveWorkspaceUp": msg("Move workspace up"),
+  "layout.overview": msg({ context: "shortcut, shows every workspace at once" })`Overview`,
   "usage.open": msg("Toggle usage"),
   "usage.cost": msg("Show usage by cost"),
   "usage.tokens": msg("Show usage by tokens"),
@@ -502,6 +568,7 @@ const COMMAND_LABELS: Partial<Record<string, string>> = {
   "composer.increaseEffort": msg("Composer: Increase Effort"),
   "composer.decreaseEffort": msg("Composer: Decrease Effort"),
   "thread.regenerateTitle": msg("Thread: Regenerate Title"),
+  "rightPanel.new": msg("Right Panel: New"),
   "rightPanel.toggleMaximized": msg("Right Panel: Toggle Maximized"),
 };
 

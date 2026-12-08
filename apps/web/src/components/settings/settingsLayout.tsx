@@ -1,5 +1,3 @@
-import { SettingsScopeSentence } from "./SettingsScopeSentence";
-import { useRenderedSettingsPathname } from "./useRenderedSettingsPathname";
 import { SettingsGroup } from "./SettingsGroup";
 import {
   InfoIcon,
@@ -16,6 +14,8 @@ import { useServerConfigs } from "../../state/entities";
 import { isManagedSettingPath, type ServerSettings } from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
 import { useLocation, useNavigate } from "@tanstack/react-router";
+import { useLayoutPageLocation } from "../../layout/pageNavigation";
+import { useLayoutPane, useLayoutPaneFocusedRef } from "../../layout/layoutPaneContext";
 import { flushSync } from "react-dom";
 import {
   createContext,
@@ -315,7 +315,7 @@ export function SettingsSection({
       {...sectionProps}
       ref={targetRef}
       tabIndex={sectionProps.id ? -1 : sectionProps.tabIndex}
-      className={cn(!hideTitle && "space-y-2", className)}
+      className={cn(hideTitle ? "relative" : "space-y-2", className)}
     >
       {hideTitle ? (
         <h2 className="sr-only">{title}</h2>
@@ -325,7 +325,7 @@ export function SettingsSection({
           className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1"
         >
           <div className="flex min-w-0 items-center gap-1.5">
-            <h2 className="flex items-center gap-2 text-title text-foreground">
+            <h2 className="flex items-center gap-2 text-title text-dim-foreground">
               {icon}
               {title}
             </h2>
@@ -354,7 +354,7 @@ export function SettingsSection({
             </div>
           ) : null}
           {description ? (
-            <p className="w-full text-xs text-muted-foreground">{description}</p>
+            <p className="w-full text-meta text-muted-foreground">{description}</p>
           ) : null}
         </div>
       )}
@@ -975,14 +975,18 @@ export function SettingsPageContainer({
   centered?: boolean;
 }) {
   const navigate = useNavigate();
-  const hash = useLocation({ select: (location) => location.hash });
-  const pathname = useRenderedSettingsPathname();
+  const { hash, pathname, search } = useLayoutPageLocation();
+  const focusedRef = useLayoutPaneFocusedRef();
+  const { focused } = useLayoutPane();
   const highlightTarget = useLocation({
     select: (location) => location.state.settingsTargetHighlight !== false,
   });
   const targetId = hash.replace(/^#/, "") || null;
   const clearTargetHash = () => {
+    if (!focusedRef.current) return;
     void navigate({
+      to: pathname,
+      search: () => search,
       hash: "",
       replace: true,
       resetScroll: false,
@@ -993,20 +997,25 @@ export function SettingsPageContainer({
 
   return (
     <SettingsSearchTargetProvider
-      targetId={targetId === null ? null : (searchTargetFallbacks?.[targetId] ?? targetId)}
+      targetId={
+        focused && targetId !== null ? (searchTargetFallbacks?.[targetId] ?? targetId) : null
+      }
       highlightTarget={highlightTarget}
       onTargetHandled={clearTargetHash}
     >
-      <div className="scrollbar-gutter-both flex-1 overflow-y-auto" data-settings-page-scroll>
+      <div
+        className="scrollbar-gutter-both flex-1 scroll-pt-[var(--surface-top-inset,0px)] overflow-y-auto"
+        data-settings-page-scroll
+      >
         <WorkspacePageContainer
           width={width}
+          // Below a pane header the page scrolls under (--surface-top-inset).
           className={cn(
-            "max-w-[688px] gap-7 pt-9",
+            "max-w-[688px] gap-7 pt-under-header-15",
             centered && "min-h-full justify-center",
             className,
           )}
         >
-          <SettingsScopeSentence pathname={pathname} />
           {children}
         </WorkspacePageContainer>
       </div>

@@ -88,6 +88,7 @@ import { stackedThreadToast, toastManager } from "./ui/toast";
 
 export interface BranchToolbarBranchSelectorHandle {
   open: () => void;
+  focus: () => void;
 }
 
 interface BranchToolbarBranchSelectorProps {
@@ -230,6 +231,7 @@ export function BranchToolbarBranchSelector({
   const messages = useMessages();
   const composerFloatingLayerProps = useComposerMenuProps();
   const toolbarAnchorRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
   const canWriteSourceControl = useEnvironmentScope(environmentId, AuthSourceControlWriteScope);
   const canOperateThread = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const stopThreadSession = useAtomCommand(threadEnvironment.stopSession, "thread session stop");
@@ -868,6 +870,7 @@ export function BranchToolbarBranchSelector({
   useImperativeHandle(
     ref,
     () => ({
+      focus: () => triggerRef.current?.focus({ preventScroll: true }),
       open: () => {
         if (isInitialBranchesLoadPending || isBranchActionPending || isBranchMenuOpen) return;
         closeOpenPopups();
@@ -914,6 +917,13 @@ export function BranchToolbarBranchSelector({
   });
   const openPrLink = useOpenPrLink(threadRef);
   const linkedIssues = serverThread?.issues ?? [];
+  // The rows below show nothing without one of these.
+  const mayShowPanelRows =
+    branchPr !== null ||
+    linkedIssues.length > 0 ||
+    (serverThread?.pullRequests?.length ?? 0) > 0 ||
+    serverThread?.linkedPullRequest != null ||
+    serverThread?.branchPullRequest != null;
 
   function selectPickerItem(itemValue: string) {
     if (isInitialBranchesLoadPending || isBranchActionPending) return;
@@ -1111,12 +1121,16 @@ export function BranchToolbarBranchSelector({
         ...(displayMode === "toolbar"
           ? {
               anchor: () =>
-                toolbarAnchorRef.current?.closest<HTMLElement>('[data-slot="composer-shell"]') ??
+                toolbarAnchorRef.current?.closest<HTMLElement>('[data-slot="composer-host"]') ??
                 toolbarAnchorRef.current,
             }
           : {}),
         align: "start",
         side: displayMode === "panel" ? "right" : "top",
+        collisionAvoidance:
+          displayMode === "panel"
+            ? { side: "flip", align: "shift", fallbackAxisSide: "end" }
+            : undefined,
         className: cn(
           "flex flex-col",
           displayMode === "panel" ? "w-(--anchor-width)" : "min-w-0 w-90",
@@ -1143,6 +1157,7 @@ export function BranchToolbarBranchSelector({
         >
           {displayMode === "toolbar" && renderWorkspaceMenu ? null : (
             <ComboboxTrigger
+              ref={triggerRef}
               render={
                 displayMode === "panel" ? (
                   <ThreadDetailsControl part="row" />
@@ -1183,7 +1198,8 @@ export function BranchToolbarBranchSelector({
             </ComboboxTrigger>
           )}
         </span>
-        {displayMode === "panel" && prRowsContainer !== null
+        {/* Each portal host takes React's whole delegated listener set, so a thread with no row to show mounts none. */}
+        {displayMode === "panel" && prRowsContainer !== null && mayShowPanelRows
           ? portalTo(
               prRowsContainer,
               <>

@@ -6,14 +6,16 @@ import type {
   PullRequestRef,
   PullRequestReviewVerdict,
 } from "@t3tools/contracts";
-import { MessageSquareIcon, MessageSquareTextIcon, XIcon } from "lucide-react";
+import { MessageSquareTextIcon } from "lucide-react";
 import { T, useGT, plural, part, select } from "gt-react";
 import { useRef, useState } from "react";
 
-import { Button } from "../ui/button";
-import { OpenPopupRegistration } from "../ui/open-popups";
-import { Popover, PopoverClose, PopoverPopup, PopoverTitle, PopoverTrigger } from "../ui/popover";
+import { PopoverTitle } from "../ui/popover";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
+import {
+  WorkItemComposerClose,
+  WorkItemComposerPopover,
+} from "../workItem/WorkItemComposerPopover";
 import { PullRequestCommentForm } from "./PullRequestCommentForm";
 import { PullRequestReviewForm } from "./PullRequestReviewForm";
 import {
@@ -92,14 +94,7 @@ export function PullRequestComposer({
     !canComment ||
     (verdicts.includes("comment") && (reviewStarted || reviewRequested));
 
-  const close = (
-    <PopoverClose
-      render={<Button size="icon-xs" variant="ghost" />}
-      aria-label={gt`Close composer`}
-    >
-      <XIcon className="size-3.5" />
-    </PopoverClose>
-  );
+  const close = <WorkItemComposerClose />;
   const modePicker =
     modes.length > 1 ? (
       <ToggleGroup
@@ -124,87 +119,76 @@ export function PullRequestComposer({
     ) : null;
 
   return (
-    <Popover
+    <WorkItemComposerPopover
       open={open}
       onOpenChange={(next) => {
         // The last mode is kept: line comments waiting already turn Comment into the review.
         setPopover((current) => (!next ? "closed" : current === "closed" ? "open" : current));
       }}
-    >
-      {open ? <OpenPopupRegistration /> : null}
-      <PopoverTrigger
-        render={<Button size="icon" variant="floating" />}
-        aria-label={
-          pendingComments.length > 0
-            ? gt`${plural(
-                { count: pendingComments.length },
+      triggerLabel={
+        pendingComments.length > 0
+          ? gt`${plural(
+              { count: pendingComments.length },
+              {
+                one: part`Review ${select(
+                  { term },
+                  {
+                    mr: "merge request",
+                    cr: "change request",
+                    other: "pull request",
+                  },
+                )}, ${{ count: pendingComments.length }} comment pending`,
+                other: part`Review ${select(
+                  { term },
+                  {
+                    mr: "merge request",
+                    cr: "change request",
+                    other: "pull request",
+                  },
+                )}, ${{ count: pendingComments.length }} comments pending`,
+              },
+            )}`
+          : reviewStarted || !canComment
+            ? gt`Review ${select(
+                { term },
                 {
-                  one: part`Review ${select(
-                    { term },
-                    {
-                      mr: "merge request",
-                      cr: "change request",
-                      other: "pull request",
-                    },
-                  )}, ${{ count: pendingComments.length }} comment pending`,
-                  other: part`Review ${select(
-                    { term },
-                    {
-                      mr: "merge request",
-                      cr: "change request",
-                      other: "pull request",
-                    },
-                  )}, ${{ count: pendingComments.length }} comments pending`,
+                  mr: "merge request",
+                  cr: "change request",
+                  other: "pull request",
                 },
               )}`
-            : reviewStarted || !canComment
-              ? gt`Review ${select(
-                  { term },
-                  {
-                    mr: "merge request",
-                    cr: "change request",
-                    other: "pull request",
-                  },
-                )}`
-              : gt`Comment on ${select(
-                  { term },
-                  {
-                    mr: "merge request",
-                    cr: "change request",
-                    other: "pull request",
-                  },
-                )}`
-        }
-      >
-        <MessageSquareIcon className="size-4" />
-        {pendingComments.length > 0 ? (
+            : gt`Comment on ${select(
+                { term },
+                {
+                  mr: "merge request",
+                  cr: "change request",
+                  other: "pull request",
+                },
+              )}`
+      }
+      badge={
+        pendingComments.length > 0 ? (
           <span
             aria-hidden
             className="absolute -top-1 -right-1 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-info/15 px-1 text-micro tabular-nums text-info-foreground"
           >
             {pendingComments.length}
           </span>
-        ) : null}
-      </PopoverTrigger>
-      <PopoverPopup
-        keepMounted
-        side="top"
-        align="end"
-        sideOffset={8}
-        width="lg"
-        initialFocus={sendsReview ? reviewRef : commentRef}
-        aria-label={gt`${select(
-          { term },
-          {
-            mr: "Merge request",
-            cr: "Change request",
-            other: "Pull request",
-          },
-        )} composer`}
-      >
-        {/* With line comments waiting, the review header takes the title row and the verdicts
-            sit under it; otherwise the verdicts, or the plain title, share the row with close. */}
-        {pendingComments.length > 0 ? (
+        ) : null
+      }
+      initialFocus={sendsReview ? reviewRef : commentRef}
+      popupLabel={gt`${select(
+        { term },
+        {
+          mr: "Merge request",
+          cr: "Change request",
+          other: "Pull request",
+        },
+      )} composer`}
+      header={
+        // With line comments waiting, the review header takes the title row and the verdicts
+        // sit under it; otherwise the verdicts, or the plain title, share the row with close.
+        pendingComments.length > 0 ? (
           <>
             <div className="mb-2 flex items-center gap-2 text-body">
               <MessageSquareTextIcon aria-hidden className="size-4 text-muted-foreground" />
@@ -249,51 +233,52 @@ export function PullRequestComposer({
             )}
             {close}
           </div>
-        )}
-        {/* Keep forms mounted to preserve drafts and submit guards across dismissal. */}
-        {verdicts.length > 0 ? (
-          <div hidden={!sendsReview}>
-            <PullRequestReviewForm
-              active={open && sendsReview}
-              environmentId={environmentId}
-              reference={reference}
-              headSha={shownHeadSha}
-              completionScope={pullRequestCompletionScope(detail, environmentId, reference)}
-              verdict={mode}
-              term={term}
-              requestChangesSummaryRequired={sourceControlClients
-                .get(detail.provider)
-                .reviewSummaryRequired("request-changes")}
-              textareaRef={reviewRef}
-              pending={reviewPending}
-              onPendingChange={setReviewPending}
-              onSubmitted={() => {
-                setPopover("closed");
-                onReviewSubmitted();
-              }}
-              // A refusal usually means new commits, so show what the host has now.
-              onRefused={onReviewSubmitted}
-            />
-          </div>
-        ) : null}
-        {canComment ? (
-          <div hidden={sendsReview}>
-            <PullRequestCommentForm
-              active={open && mode === "comment"}
-              environmentId={environmentId}
-              reference={reference}
-              detail={detail}
-              actionPending={actionPending}
-              textareaRef={commentRef}
-              onCommentAction={onCommentAction}
-              onCommented={onCommented}
-              onClose={() => {
-                setPopover("closed");
-              }}
-            />
-          </div>
-        ) : null}
-      </PopoverPopup>
-    </Popover>
+        )
+      }
+    >
+      {/* Keep forms mounted to preserve drafts and submit guards across dismissal. */}
+      {verdicts.length > 0 ? (
+        <div hidden={!sendsReview}>
+          <PullRequestReviewForm
+            active={open && sendsReview}
+            environmentId={environmentId}
+            reference={reference}
+            headSha={shownHeadSha}
+            completionScope={pullRequestCompletionScope(detail, environmentId, reference)}
+            verdict={mode}
+            term={term}
+            requestChangesSummaryRequired={sourceControlClients
+              .get(detail.provider)
+              .reviewSummaryRequired("request-changes")}
+            textareaRef={reviewRef}
+            pending={reviewPending}
+            onPendingChange={setReviewPending}
+            onSubmitted={() => {
+              setPopover("closed");
+              onReviewSubmitted();
+            }}
+            // A refusal usually means new commits, so show what the host has now.
+            onRefused={onReviewSubmitted}
+          />
+        </div>
+      ) : null}
+      {canComment ? (
+        <div hidden={sendsReview}>
+          <PullRequestCommentForm
+            active={open && mode === "comment"}
+            environmentId={environmentId}
+            reference={reference}
+            detail={detail}
+            actionPending={actionPending}
+            textareaRef={commentRef}
+            onCommentAction={onCommentAction}
+            onCommented={onCommented}
+            onClose={() => {
+              setPopover("closed");
+            }}
+          />
+        </div>
+      ) : null}
+    </WorkItemComposerPopover>
   );
 }

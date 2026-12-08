@@ -6,8 +6,8 @@ import {
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { trimAsciiWhitespace } from "@t3tools/contracts";
 import { FolderGitIcon } from "lucide-react";
-import { T, useGT, useMessages } from "gt-react";
-import { Fragment, memo, useEffect, useEffectEvent, useState } from "react";
+import { msg, T, useGT, useMessages } from "gt-react";
+import { cloneElement, Fragment, memo, useEffect, useEffectEvent, useState } from "react";
 
 import { type ComposerThreadTarget, useComposerDraftStore } from "../composerDraftStore";
 import { useWorktreeRepositoryChoices } from "../hooks/useWorktreeRepositoryChoices";
@@ -34,6 +34,7 @@ import {
   MenuSeparator,
   MenuTrigger,
 } from "./ui/menu";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "./ui/tooltip";
 
 /** A checklist this long gets a filter. */
 const FILTER_ABOVE_CHOICES = 8;
@@ -92,20 +93,38 @@ export const WorktreeRepositoriesControl = memo(function WorktreeRepositoriesCon
   // Base UI focuses a Menu.List on click open; keep small menus without a filter as they were.
   const Items = filterable ? MenuPrimitive.List : Fragment;
 
+  const trigger = (
+    <MenuTrigger
+      render={<ComposerControl size="xs" />}
+      className={cn(
+        "min-w-0 flex-initial justify-start",
+        selection.needsChoice && "text-warning-foreground dark:text-warning-foreground",
+      )}
+      aria-label={gt`Repositories in the new worktree: ${{ selection: selection.label }}`}
+      data-composer-context-control
+    />
+  );
+  const triggerContent = (
+    <>
+      <FolderGitIcon className="size-3 shrink-0" aria-hidden />
+      <ComposerContextLabel>{selection.label}</ComposerContextLabel>
+    </>
+  );
+
   const menu = (
     <Menu onOpenChange={(open) => (open ? refresh() : setFilter(""))}>
-      <MenuTrigger
-        render={<ComposerControl size="xs" />}
-        className={cn(
-          "min-w-0 flex-initial justify-start",
-          selection.needsChoice && "text-warning-foreground dark:text-warning-foreground",
-        )}
-        aria-label={gt`Repositories in the new worktree: ${{ selection: selection.label }}`}
-        data-composer-context-control
-      >
-        <FolderGitIcon className="size-3 shrink-0" aria-hidden />
-        <ComposerContextLabel>{selection.label}</ComposerContextLabel>
-      </MenuTrigger>
+      {props.offersBaseBranch ? (
+        <Tooltip>
+          <TooltipTrigger render={trigger}>{triggerContent}</TooltipTrigger>
+          <TooltipPopup>
+            {baseBranch === ""
+              ? messages(msg("Each repository starts from its own default branch"))
+              : messages(msg`Repositories start from ${{ branch: baseBranch }} where they have it`)}
+          </TooltipPopup>
+        </Tooltip>
+      ) : (
+        cloneElement(trigger, undefined, triggerContent)
+      )}
       <MenuPopup align="start" side="top" {...composerFloatingLayerProps}>
         {filterable ? (
           <MenuSearchInput

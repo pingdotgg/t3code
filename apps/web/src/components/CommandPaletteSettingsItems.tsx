@@ -42,6 +42,7 @@ export function useCommandPaletteSettingsItems(
     run: async () => {
       await navigate({
         to: item.to,
+        search: { pane: undefined },
         hash: item.targetId ?? item.id,
         replace: pathname === item.to,
         hashScrollIntoView: false,

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 import { resolveChatCanvasLayout, type ChatCanvasPreview } from "./chatCanvasLayout";
+import { resolveThreadDetailsCardLayout } from "./threadDetailsCardLayout";
 
 const preview: ChatCanvasPreview = {
   key: "browser:one",
@@ -109,12 +110,98 @@ describe("workspace card beside chat", () => {
       detailsCard: { left: width - 292, right: width - 12, bottom: 400 },
       preview: player,
     });
-  it("keeps chat centered while the card fits beside it", () => {
-    expect(withCard(1500).chat).toEqual({ left: 382, width: 736, insetStart: 0, insetEnd: 0 });
+  it("centers chat in the open space beside the inline card", () => {
+    const result = withCard(1500);
+    expect(result.chat).toEqual({ left: 236, width: 736, insetStart: 0, insetEnd: 292 });
+    const cardLeft = 1500 - 292;
+    expect(cardLeft - (result.chat.left + result.chat.width)).toBe(result.chat.left);
   });
   it("narrows chat only after it reaches the left padding", () => {
     expect(withCard(1108).chat).toMatchObject({ left: 48, width: 736 });
     expect(withCard(1028).chat).toEqual({ left: 48, width: 656, insetStart: 0, insetEnd: 276 });
     expect(withCard(1012).chat).toMatchObject({ left: 48, width: 640 });
+  });
+});
+
+describe("details card layout", () => {
+  const lane = { padding: 48, minChatWidth: 640 };
+
+  it("places the inline card within the viewport bounds and falls back to popover when narrow", () => {
+    expect(
+      resolveThreadDetailsCardLayout({
+        container: { width: 1200, height: 800 },
+        width: 272,
+        lane,
+        frame: null,
+      }),
+    ).toEqual({
+      x: 916,
+      right: 12,
+      width: 272,
+      y: 12,
+      height: 770,
+    });
+
+    expect(
+      resolveThreadDetailsCardLayout({
+        container: { width: 960, height: 800 },
+        width: 272,
+        lane,
+        frame: null,
+      }),
+    ).toBeNull();
+
+    expect(
+      resolveThreadDetailsCardLayout({
+        container: { width: 1200, height: 800 },
+        narrowestWidth: 960,
+        width: 272,
+        lane,
+        frame: null,
+      }),
+    ).toBeNull();
+  });
+
+  it("caps inline card height above an overlapping preview mini-player and falls back when too short", () => {
+    const overlapping = { x: 880, y: 420, width: 300, height: 200 };
+    expect(
+      resolveThreadDetailsCardLayout({
+        container: { width: 1200, height: 800 },
+        width: 272,
+        lane,
+        frame: overlapping,
+        overlapsDetailsCard: true,
+        topInset: 40,
+      }),
+    ).toEqual({
+      x: 916,
+      right: 12,
+      width: 272,
+      y: 52,
+      height: 356,
+    });
+
+    // When the overlapping preview leaves less than 160px, switch to popover mode.
+    expect(
+      resolveThreadDetailsCardLayout({
+        container: { width: 1200, height: 800 },
+        width: 272,
+        lane,
+        frame: { ...overlapping, y: 180 },
+        overlapsDetailsCard: true,
+        topInset: 40,
+      }),
+    ).toBeNull();
+
+    // A non-overlapping preview does not cap the inline card height.
+    expect(
+      resolveThreadDetailsCardLayout({
+        container: { width: 1200, height: 800 },
+        width: 272,
+        lane,
+        frame: { x: 20, y: 180, width: 300, height: 200 },
+        overlapsDetailsCard: true,
+      }),
+    ).toMatchObject({ y: 12, height: 770 });
   });
 });

@@ -2,6 +2,7 @@ import { EnvironmentId } from "@t3tools/contracts";
 import { Link } from "@tanstack/react-router";
 import { T, useGT, plural, part } from "gt-react";
 import {
+  ChevronRightIcon,
   FolderOpenIcon,
   FolderPlusIcon,
   GitBranchIcon,
@@ -38,8 +39,7 @@ import {
 } from "./settingsScopeAxis";
 
 export function ProjectsSettings() {
-  const gt = useGT();
-  const { search: value, scope, selectScope, environment } = useSettingsScope();
+  const { search: value, scope, selectScope } = useSettingsScope();
   const unavailable =
     scope.kind === "unavailable" ? (
       <SettingsPageContainer>
@@ -56,6 +56,7 @@ export function ProjectsSettings() {
             </Button>
           ) : null}
         </div>
+        <ImportProjectsSection />
       </SettingsPageContainer>
     ) : null;
   // Keep the panel mounted so it can follow members when regrouping changes the project key.
@@ -66,23 +67,6 @@ export function ProjectsSettings() {
       (scope.reason === "project-missing" || scope.reason === "checkout-missing"));
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      {environment ? (
-        <div className="shrink-0 border-b border-border/60 px-6 py-3">
-          <SettingsRow
-            title={gt`Import projects and their threads`}
-            description={environment.label}
-            control={
-              <Button
-                size="sm"
-                variant="secondary"
-                render={<Link to="/welcome" hash={`projects:${environment.environmentId}`} />}
-              >
-                <T context="verb, opens a page">Open</T>
-              </Button>
-            }
-          />
-        </div>
-      ) : null}
       {value.project && projectScope ? (
         <ProjectSettingsPanel
           projectKey={value.project}
@@ -99,6 +83,31 @@ export function ProjectsSettings() {
   );
 }
 
+/** Environment-wide, so it sits in each page state's column after that state's primary content. */
+function ImportProjectsSection() {
+  const gt = useGT();
+  const { environment } = useSettingsScope();
+  if (!environment) return null;
+  const title = gt`Import projects and their threads`;
+  return (
+    <SettingsSection title={title} hideTitle className="w-full text-left">
+      <SettingsRow
+        title={title}
+        description={environment.label}
+        control={
+          <Button
+            size="sm"
+            variant="secondary"
+            render={<Link to="/welcome" hash={`projects:${environment.environmentId}`} />}
+          >
+            <T context="verb, opens a page">Open</T>
+          </Button>
+        }
+      />
+    </SettingsSection>
+  );
+}
+
 const SKELETON_LINES = (
   <span aria-hidden className="mt-2 flex flex-col gap-1.5">
     <span className="h-1.5 w-full rounded-full surface-raised" />
@@ -106,11 +115,11 @@ const SKELETON_LINES = (
   </span>
 );
 
-function AddProjectButton() {
+function AddProjectButton({ primary = false }: { primary?: boolean }) {
   return (
     <Button
-      size="sm"
-      variant="secondary"
+      size="standard"
+      variant={primary ? "default" : "secondary"}
       onClick={() => openCommandPalette({ open: "add-project" })}
     >
       <FolderPlusIcon />
@@ -136,11 +145,11 @@ function ProjectChooser() {
           description={gt`A project is a folder T3 Code works in. Add one to set its name, icon, checkouts and actions here.`}
         >
           <div className="flex flex-wrap justify-center gap-2">
-            <AddProjectButton />
+            <AddProjectButton primary />
             {scratchTarget !== null ? (
               <Button
                 size="sm"
-                variant="ghost"
+                variant="secondary"
                 onClick={() => void startScratchThread(scratchTarget)}
               >
                 <MessageSquareDashedIcon />
@@ -148,6 +157,7 @@ function ProjectChooser() {
               </Button>
             ) : null}
           </div>
+          <ImportProjectsSection />
           <SettingsEmptyTiles title={gt`What you'll set for each project`}>
             <SettingsEmptyTile
               icon={<PencilIcon />}
@@ -185,8 +195,9 @@ function ProjectChooser() {
       >
         <AddProjectButton />
       </SettingsEmptyState>
+      <ImportProjectsSection />
       <SettingsSection title={gt`Your projects`}>
-        <div className="p-1">
+        <div className="divide-y divide-divider/60">
           {groups.map((group) => {
             const location =
               group.memberProjects.length === 1
@@ -199,30 +210,36 @@ function ProjectChooser() {
                     },
                   )}`;
             return (
-              <Tooltip key={group.projectKey}>
-                <TooltipTrigger
-                  render={
-                    <Button
-                      variant="ghost"
-                      className="w-full justify-start"
-                      aria-label={gt`Open ${{ project: group.displayName }} settings`}
-                      onClick={() => selectScope(selectProjectAxis(search, group.projectKey))}
+              <div key={group.projectKey} className="p-1">
+                <Tooltip>
+                  <TooltipTrigger
+                    render={
+                      <Button
+                        variant="ghost"
+                        className="w-full justify-start"
+                        aria-label={gt`Open ${{ project: group.displayName }} settings`}
+                        onClick={() => selectScope(selectProjectAxis(search, group.projectKey))}
+                      />
+                    }
+                  >
+                    <ProjectFavicon project={group} className="size-4 shrink-0" />
+                    <span className="min-w-0 truncate text-label">{group.displayName}</span>
+                    <span className="min-w-0 flex-1 truncate text-left text-meta text-dim-foreground">
+                      {location}
+                    </span>
+                    <ChevronRightIcon
+                      aria-hidden
+                      className="size-3.5 shrink-0 text-dim-foreground"
                     />
-                  }
-                >
-                  <ProjectFavicon project={group} className="size-4 shrink-0" />
-                  <span className="min-w-0 truncate text-label">{group.displayName}</span>
-                  <span className="min-w-0 flex-1 truncate text-left text-meta text-dim-foreground">
-                    {location}
-                  </span>
-                </TooltipTrigger>
-                <TooltipPopup side="top">
-                  <span className="flex flex-col gap-0.5">
-                    <span>{group.displayName}</span>
-                    <span>{location}</span>
-                  </span>
-                </TooltipPopup>
-              </Tooltip>
+                  </TooltipTrigger>
+                  <TooltipPopup side="top">
+                    <span className="flex flex-col gap-0.5">
+                      <span>{group.displayName}</span>
+                      <span>{location}</span>
+                    </span>
+                  </TooltipPopup>
+                </Tooltip>
+              </div>
             );
           })}
         </div>

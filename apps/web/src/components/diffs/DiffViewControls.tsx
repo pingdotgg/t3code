@@ -25,12 +25,29 @@ import {
 import { RefreshIcon } from "../ui/refresh-icon";
 import { Separator } from "../ui/separator";
 import { Toggle } from "../ui/toggle-group";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+
+// The row widths below which the controls fold into the overflow menu.
+const FOLD_CLASSES = {
+  sm: {
+    row: "hidden items-center gap-1 @sm/diff-toolbar:flex",
+    menu: "flex @sm/diff-toolbar:hidden",
+  },
+  md: {
+    row: "hidden items-center gap-1 @md/diff-toolbar:flex",
+    menu: "flex @md/diff-toolbar:hidden",
+  },
+  "2xl": {
+    row: "hidden items-center gap-1 @2xl/diff-toolbar:flex",
+    menu: "flex @2xl/diff-toolbar:hidden",
+  },
+} as const;
 
 /**
  * The view controls every diff surface shares: layout, wrap, whitespace, file tree and fold-all.
  * Place it inside an `@container/diff-toolbar` row: narrow rows keep the layout toggle and move
  * the rest into an overflow menu.
+ * A row whose other content needs the room folds below `2xl`.
  */
 export function DiffViewControls({
   diffLayout,
@@ -39,6 +56,7 @@ export function DiffViewControls({
   ignoreWhitespace,
   onIgnoreWhitespaceChange,
   hasFiles,
+  foldBelow = "sm",
   fileTreeOpen,
   onFileTreeOpenChange,
   allFilesCollapsed,
@@ -55,6 +73,7 @@ export function DiffViewControls({
   onIgnoreWhitespaceChange: (ignoreWhitespace: boolean) => void;
   /** Fold-all and the file tree only mean something once there are files. */
   hasFiles: boolean;
+  foldBelow?: keyof typeof FOLD_CLASSES;
   fileTreeOpen: boolean;
   onFileTreeOpenChange: (open: boolean) => void;
   allFilesCollapsed: boolean;
@@ -71,132 +90,107 @@ export function DiffViewControls({
     }
   };
 
+  const fold = FOLD_CLASSES[foldBelow];
   return (
     <>
-      <div className="hidden items-center gap-1 @sm/diff-toolbar:flex">
+      <div className={fold.row}>
         {refresh && (
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <Button
-                  type="button"
-                  size="icon-sm"
-                  variant="ghost"
-                  aria-label={refresh.refreshing ? gt`Refreshing diff` : gt`Refresh diff`}
-                  onClick={refresh.onRefresh}
-                />
-              }
-            >
-              <RefreshIcon size="sm" refreshing={refresh.refreshing} />
-            </TooltipTrigger>
-            <TooltipPopup side="top">
-              {refresh.refreshing ? gt`Refreshing diff…` : gt`Refresh diff`}
-            </TooltipPopup>
-          </Tooltip>
+          <SharedTooltipTrigger
+            render={
+              <Button
+                type="button"
+                size="icon-sm"
+                variant="ghost"
+                aria-label={refresh.refreshing ? gt`Refreshing diff` : gt`Refresh diff`}
+                onClick={refresh.onRefresh}
+              />
+            }
+            label={refresh.refreshing ? gt`Refreshing diff…` : gt`Refresh diff`}
+          >
+            <RefreshIcon size="sm" refreshing={refresh.refreshing} />
+          </SharedTooltipTrigger>
         )}
         {hasFiles && (
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <Button
-                  type="button"
-                  size="icon-sm"
-                  variant="ghost"
-                  aria-label={allFilesCollapsed ? gt`Expand all files` : gt`Collapse all files`}
-                  onClick={onToggleAllFiles}
-                />
-              }
-            >
-              {allFilesCollapsed ? (
-                <ChevronsUpDownIcon className="size-3.5" />
-              ) : (
-                <ChevronsDownUpIcon className="size-3.5" />
-              )}
-            </TooltipTrigger>
-            <TooltipPopup side="top">
-              {allFilesCollapsed ? gt`Expand all files` : gt`Collapse all files`}
-            </TooltipPopup>
-          </Tooltip>
+          <SharedTooltipTrigger
+            render={
+              <Button
+                type="button"
+                size="icon-sm"
+                variant="ghost"
+                aria-label={allFilesCollapsed ? gt`Expand all files` : gt`Collapse all files`}
+                onClick={onToggleAllFiles}
+              />
+            }
+            label={allFilesCollapsed ? gt`Expand all files` : gt`Collapse all files`}
+          >
+            {allFilesCollapsed ? (
+              <ChevronsUpDownIcon className="size-3.5" />
+            ) : (
+              <ChevronsDownUpIcon className="size-3.5" />
+            )}
+          </SharedTooltipTrigger>
         )}
       </div>
       <div className="hidden @2xs/diff-toolbar:flex">
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <Toggle
-                aria-label={diffLayout === "split" ? gt`Stacked diff view` : gt`Split diff view`}
-                variant="ghost"
-                size="sm"
-                pressed={diffLayout === "split"}
-                onPressedChange={(pressed) => setDiffLayout(pressed ? "split" : "stacked")}
-              />
-            }
-          >
-            <Columns2Icon className="size-3.5" />
-          </TooltipTrigger>
-          <TooltipPopup side="top">
-            {diffLayout === "split" ? gt`Stacked view` : gt`Split view`}
-          </TooltipPopup>
-        </Tooltip>
+        <SharedTooltipTrigger
+          render={
+            <Toggle
+              aria-label={diffLayout === "split" ? gt`Stacked diff view` : gt`Split diff view`}
+              variant="ghost"
+              size="sm"
+              pressed={diffLayout === "split"}
+              onPressedChange={(pressed) => setDiffLayout(pressed ? "split" : "stacked")}
+            />
+          }
+          label={diffLayout === "split" ? gt`Stacked view` : gt`Split view`}
+        >
+          <Columns2Icon className="size-3.5" />
+        </SharedTooltipTrigger>
       </div>
-      <div className="hidden items-center gap-1 @sm/diff-toolbar:flex">
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <Toggle
-                aria-label={
-                  wordWrap ? gt`Disable diff line wrapping` : gt`Enable diff line wrapping`
-                }
-                variant="ghost"
-                size="sm"
-                pressed={wordWrap}
-                onPressedChange={(pressed) => onWordWrapChange(Boolean(pressed))}
-              />
-            }
-          >
-            <TextWrapIcon className="size-3.5" />
-          </TooltipTrigger>
-          <TooltipPopup side="top">
-            {wordWrap ? gt`Disable line wrapping` : gt`Enable line wrapping`}
-          </TooltipPopup>
-        </Tooltip>
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <Toggle
-                aria-label={
-                  ignoreWhitespace ? gt`Show whitespace changes` : gt`Hide whitespace changes`
-                }
-                variant="ghost"
-                size="sm"
-                pressed={ignoreWhitespace}
-                onPressedChange={(pressed) => onIgnoreWhitespaceChange(Boolean(pressed))}
-              />
-            }
-          >
-            <PilcrowIcon className="size-3.5" />
-          </TooltipTrigger>
-          <TooltipPopup side="top">
-            {ignoreWhitespace ? gt`Show whitespace changes` : gt`Hide whitespace changes`}
-          </TooltipPopup>
-        </Tooltip>
-        {testFileCount > 0 && onHideTestFilesChange && (
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <Toggle
-                  aria-label={gt`Hide test files`}
-                  variant="ghost"
-                  size="sm"
-                  pressed={hideTestFiles}
-                  onPressedChange={(pressed) => onHideTestFilesChange(Boolean(pressed))}
-                />
+      <div className={fold.row}>
+        <SharedTooltipTrigger
+          render={
+            <Toggle
+              aria-label={wordWrap ? gt`Disable diff line wrapping` : gt`Enable diff line wrapping`}
+              variant="ghost"
+              size="sm"
+              pressed={wordWrap}
+              onPressedChange={(pressed) => onWordWrapChange(Boolean(pressed))}
+            />
+          }
+          label={wordWrap ? gt`Disable line wrapping` : gt`Enable line wrapping`}
+        >
+          <TextWrapIcon className="size-3.5" />
+        </SharedTooltipTrigger>
+        <SharedTooltipTrigger
+          render={
+            <Toggle
+              aria-label={
+                ignoreWhitespace ? gt`Show whitespace changes` : gt`Hide whitespace changes`
               }
-            >
-              <FlaskConicalOffIcon className="size-3.5" />
-            </TooltipTrigger>
-            <TooltipPopup side="top">
-              {hideTestFiles
+              variant="ghost"
+              size="sm"
+              pressed={ignoreWhitespace}
+              onPressedChange={(pressed) => onIgnoreWhitespaceChange(Boolean(pressed))}
+            />
+          }
+          label={ignoreWhitespace ? gt`Show whitespace changes` : gt`Hide whitespace changes`}
+        >
+          <PilcrowIcon className="size-3.5" />
+        </SharedTooltipTrigger>
+        {testFileCount > 0 && onHideTestFilesChange && (
+          <SharedTooltipTrigger
+            render={
+              <Toggle
+                aria-label={gt`Hide test files`}
+                variant="ghost"
+                size="sm"
+                pressed={hideTestFiles}
+                onPressedChange={(pressed) => onHideTestFilesChange(Boolean(pressed))}
+              />
+            }
+            label={
+              hideTestFiles
                 ? gt`${plural(
                     { count: testFileCount },
                     {
@@ -204,33 +198,31 @@ export function DiffViewControls({
                       other: part`Show ${{ count: testFileCount }} hidden test files`,
                     },
                   )}`
-                : gt`Hide test files`}
-            </TooltipPopup>
-          </Tooltip>
+                : gt`Hide test files`
+            }
+          >
+            <FlaskConicalOffIcon className="size-3.5" />
+          </SharedTooltipTrigger>
         )}
         {hasFiles && <Separator orientation="vertical" className="mx-0.5 h-3.5" />}
         {hasFiles && (
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <Toggle
-                  aria-label={fileTreeOpen ? gt`Hide file tree` : gt`Show file tree`}
-                  variant="ghost"
-                  size="sm"
-                  pressed={fileTreeOpen}
-                  onPressedChange={(pressed) => onFileTreeOpenChange(Boolean(pressed))}
-                />
-              }
-            >
-              <FolderTreeIcon className="size-3.5" />
-            </TooltipTrigger>
-            <TooltipPopup side="top">
-              {fileTreeOpen ? gt`Hide file tree` : gt`Show file tree`}
-            </TooltipPopup>
-          </Tooltip>
+          <SharedTooltipTrigger
+            render={
+              <Toggle
+                aria-label={fileTreeOpen ? gt`Hide file tree` : gt`Show file tree`}
+                variant="ghost"
+                size="sm"
+                pressed={fileTreeOpen}
+                onPressedChange={(pressed) => onFileTreeOpenChange(Boolean(pressed))}
+              />
+            }
+            label={fileTreeOpen ? gt`Hide file tree` : gt`Show file tree`}
+          >
+            <FolderTreeIcon className="size-3.5" />
+          </SharedTooltipTrigger>
         )}
       </div>
-      <div className="flex @sm/diff-toolbar:hidden">
+      <div className={fold.menu}>
         <DropdownMenu>
           <DropdownMenuTrigger
             render={<Button size="icon-sm" variant="ghost" />}
@@ -239,11 +231,6 @@ export function DiffViewControls({
             <EllipsisIcon className="size-3.5" />
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
-            <DropdownMenuRadioGroup value={diffLayout} onValueChange={setDiffLayout}>
-              <DropdownMenuRadioItem value="stacked">{gt`Stacked view`}</DropdownMenuRadioItem>
-              <DropdownMenuRadioItem value="split">{gt`Split view`}</DropdownMenuRadioItem>
-            </DropdownMenuRadioGroup>
-            <DropdownMenuSeparator />
             {refresh && (
               <DropdownMenuItem disabled={refresh.refreshing} onClick={refresh.onRefresh}>
                 {gt`Refresh diff`}
@@ -254,6 +241,11 @@ export function DiffViewControls({
                 {allFilesCollapsed ? gt`Expand all files` : gt`Collapse all files`}
               </DropdownMenuItem>
             )}
+            <DropdownMenuRadioGroup value={diffLayout} onValueChange={setDiffLayout}>
+              <DropdownMenuRadioItem value="stacked">{gt`Stacked view`}</DropdownMenuRadioItem>
+              <DropdownMenuRadioItem value="split">{gt`Split view`}</DropdownMenuRadioItem>
+            </DropdownMenuRadioGroup>
+            <DropdownMenuSeparator />
             <DropdownMenuCheckboxItem
               checked={wordWrap}
               onCheckedChange={(checked) => onWordWrapChange(Boolean(checked))}

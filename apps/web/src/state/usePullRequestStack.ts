@@ -13,7 +13,16 @@ import { environmentThreadShells } from "./threads";
 
 const NOT_ANSWERED = Atom.make(false);
 
-const sameLinks = Schema.toEquivalence(Schema.Array(ThreadPullRequestLink));
+let sameLinksCached:
+  | ((
+      left: ReadonlyArray<ThreadPullRequestLink>,
+      right: ReadonlyArray<ThreadPullRequestLink>,
+    ) => boolean)
+  | undefined;
+const sameLinks = (
+  left: ReadonlyArray<ThreadPullRequestLink>,
+  right: ReadonlyArray<ThreadPullRequestLink>,
+) => (sameLinksCached ??= Schema.toEquivalence(Schema.Array(ThreadPullRequestLink)))(left, right);
 
 // Shell pushes recreate link arrays; reuse equal lists so streaming does not re-render the stack.
 const environmentPullRequestLinksAtom = Atom.family((environmentId: EnvironmentId) => {

@@ -74,7 +74,7 @@ export function ReadAloudBar() {
             {away ? (
               <Badge
                 variant="info"
-                size="control"
+                size="lg"
                 render={<button type="button" onClick={returnToReadAloud} />}
               >
                 {away === "above" ? <ArrowUpIcon /> : <ArrowDownIcon />}

@@ -165,6 +165,9 @@ vi.mock("../composerDraftStore", () => ({
       clearProjectDraftThreadById: () => state.localEffects.push("clear-project-draft"),
     }),
 }));
+vi.mock("../components/ThreadSurfaceTab", () => ({
+  discardThreadSurfaces: () => state.localEffects.push("discard-surfaces"),
+}));
 vi.mock("../terminalUiStateStore", () => ({
   useTerminalUiStateStore: (select: (store: unknown) => unknown) =>
     select({
@@ -186,6 +189,10 @@ vi.mock("../lib/composerDraftUploads", () => ({
 }));
 vi.mock("../localApi", () => ({
   readLocalApi: () => ({ dialogs: { confirm: state.confirm } }),
+}));
+vi.mock("../lib/workspaceFocus", () => ({
+  readWorkspaceFocusTarget: () => null,
+  requestWorkspaceFocus: () => {},
 }));
 vi.mock("../threadRoutes", () => ({
   resolveThreadRouteRef: () => null,

@@ -1,4 +1,3 @@
-import type { SubagentPillSegment } from "@t3tools/client-runtime/state/thread-subagents";
 import { GlassContainer, GlassView } from "expo-glass-effect";
 import { useGT, plural, part } from "gt-react-native";
 import { Fragment, type ReactNode, useEffect, useRef, useState } from "react";
@@ -21,8 +20,6 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { ControlPill } from "../../components/ui/ControlPill";
 import { NATIVE_LIQUID_GLASS_SUPPORTED } from "../../native/native-glass";
-import { BrowserPreviewButton } from "../browser/browser-preview-button";
-import { DevicePreviewButton } from "../devices/device-preview-button";
 import type { FloatingStatusAction, FloatingWorkingStatus } from "./floating-working-status";
 import { ShimmeringWorkContent } from "./thread-work-log";
 
@@ -64,12 +61,8 @@ export function FloatingWorkingControl(props: {
   readonly colorScheme: "light" | "dark";
   readonly status: FloatingWorkingStatus | null;
   readonly extensionStatus?: { readonly label: string; readonly onPress: () => void } | null;
-  readonly devicePreview: { readonly count: number; readonly onPress: () => void } | null;
-  readonly browserPreview: { readonly count: number; readonly onPress: () => void } | null;
   readonly showScrollToEnd: boolean;
   readonly onScrollToEnd: () => void;
-  readonly agents: SubagentPillSegment | null;
-  readonly onOpenAgents: () => void;
   readonly queuedCount: number;
   readonly onOpenQueue: () => void;
   readonly lift?: SharedValue<number>;
@@ -90,22 +83,15 @@ export function FloatingWorkingControl(props: {
       : props.status?.kind === "stop" && props.status.action !== null
         ? [props.status.action]
         : [];
-  const [agentsWidth, setAgentsWidth] = useState(0);
   const hasQueue = props.queuedCount > 0;
-  const hasPreview = props.devicePreview !== null || props.browserPreview !== null;
-  const [previewWidth, setPreviewWidth] = useState(0);
-  const agents = props.agents;
-  const hasAgents = agents !== null;
-  // Only reserve the scroll button's slot while it is visible; otherwise match the composer's side inset.
-  const reservedWidth = props.showScrollToEnd ? SCROLL_BUTTON_WIDTH + CONTROL_ROW_GAP + 24 : 24;
+  // Only reserve the scroll button's slot while it is visible.
+  const reservedWidth = props.showScrollToEnd ? CONTROL_HEIGHT + 32 : 16;
   const availableLabelWidth = Math.max(
     0,
     Math.min(overlayWidth, windowWidth) -
       reservedWidth -
       (actions.length > 0 ? actionWidth : 0) -
-      (hasQueue ? queueWidth : 0) -
-      (hasAgents ? agentsWidth : 0) -
-      (hasPreview ? previewWidth : 0),
+      (hasQueue ? queueWidth : 0),
   );
   const labelWidth = Math.max(
     0,
@@ -142,7 +128,7 @@ export function FloatingWorkingControl(props: {
     capsuleWidth.set(first ? width : withTiming(width, CONTROL_TIMING));
   };
   const hasStatus = props.status !== null;
-  const hasCapsule = hasStatus || hasQueue || hasAgents || hasPreview;
+  const hasCapsule = hasStatus || hasQueue;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the Reanimated capsule width value and measured width when the status goes away
   useEffect(() => {
     if (!hasStatus) {
@@ -163,23 +149,13 @@ export function FloatingWorkingControl(props: {
     return null;
   }
 
-  const previewCompact =
-    hasStatus ||
-    hasAgents ||
-    hasQueue ||
-    (props.devicePreview !== null && props.browserPreview !== null);
   const statusInteractive =
     props.status?.kind === "connection" ||
     props.status?.kind === "extension" ||
     props.status?.kind === "child-input" ||
     props.status?.kind === "goal";
   const capsuleInteractive =
-    statusInteractive ||
-    extensionStatus !== null ||
-    actions.length > 0 ||
-    hasQueue ||
-    hasAgents ||
-    hasPreview;
+    statusInteractive || extensionStatus !== null || actions.length > 0 || hasQueue;
   const statusContent =
     props.status !== null ? (
       <View
@@ -218,8 +194,11 @@ export function FloatingWorkingControl(props: {
           style={{ maxWidth: availableLabelWidth * 0.5 }}
           className="h-11 flex-row items-center px-3 active:opacity-70"
         >
-          {hasStatus ? <View className="absolute left-0 h-4 w-px bg-border" /> : null}
-          <Text className="shrink font-t3-medium text-xs text-foreground" numberOfLines={1}>
+          {hasStatus ? <View className="absolute left-0 h-3.5 w-px bg-border-subtle" /> : null}
+          <Text
+            className="shrink font-t3-medium text-xs text-foreground-secondary"
+            numberOfLines={1}
+          >
             {extensionStatus.label}
           </Text>
         </Pressable>
@@ -231,7 +210,7 @@ export function FloatingWorkingControl(props: {
         >
           {actions.map((action) => (
             <Fragment key={action.label}>
-              <View className="h-4 w-px bg-border" />
+              <View className="h-3.5 w-px bg-border-subtle" />
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel={action.accessibilityLabel}
@@ -240,43 +219,16 @@ export function FloatingWorkingControl(props: {
                 onPress={action.onPress}
                 className={`h-11 items-center justify-center px-3 active:opacity-70 ${action.disabled ? "opacity-50" : ""}`}
               >
-                <Text className="font-t3-medium text-xs text-foreground" numberOfLines={1}>
+                <Text
+                  className="font-t3-medium text-xs text-foreground-secondary"
+                  numberOfLines={1}
+                >
                   {action.label}
                 </Text>
               </Pressable>
             </Fragment>
           ))}
         </View>
-      ) : null}
-      {hasPreview ? (
-        <View
-          className="h-11 flex-row items-center"
-          onLayout={(event) => setPreviewWidth(settleWidth(event.nativeEvent.layout.width))}
-        >
-          {hasStatus ? <View className="h-4 w-px bg-border" /> : null}
-          {props.devicePreview !== null ? (
-            <DevicePreviewButton {...props.devicePreview} compact={previewCompact} />
-          ) : null}
-          {props.browserPreview !== null ? (
-            <BrowserPreviewButton {...props.browserPreview} compact={previewCompact} />
-          ) : null}
-        </View>
-      ) : null}
-      {agents !== null ? (
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={gt`Open agents, ${{ agents: agents.accessibilityLabel }}`}
-          accessibilityHint={gt`Opens this turn's subagents`}
-          onPress={props.onOpenAgents}
-          onLayout={(event) => setAgentsWidth(settleWidth(event.nativeEvent.layout.width))}
-          className="h-11 flex-row items-center gap-1.5 px-3 active:opacity-70"
-        >
-          {hasStatus || hasPreview ? <View className="absolute left-0 h-4 w-px bg-border" /> : null}
-          <SymbolView name="person.2" size={13} tintColorClassName="accent-foreground" />
-          <Text className="font-t3-medium text-xs tabular-nums" numberOfLines={1}>
-            {agents.label}
-          </Text>
-        </Pressable>
       ) : null}
       {hasQueue ? (
         <Pressable
@@ -294,11 +246,12 @@ export function FloatingWorkingControl(props: {
           style={{ maxWidth: Math.min(overlayWidth, windowWidth) * 0.45 }}
           className="h-11 flex-row items-center gap-2 px-3 active:opacity-70"
         >
-          {hasStatus || hasPreview || hasAgents ? (
-            <View className="absolute left-0 h-4 w-px bg-border" />
-          ) : null}
-          <SymbolView name="list.number" size={13} tintColorClassName="accent-foreground" />
-          <Text className="shrink font-t3-medium text-xs tabular-nums" numberOfLines={1}>
+          {hasStatus ? <View className="absolute left-0 h-3.5 w-px bg-border-subtle" /> : null}
+          <SymbolView name="list.number" size={13} tintColorClassName="accent-icon-muted" />
+          <Text
+            className="shrink font-t3-medium text-xs tabular-nums text-foreground-secondary"
+            numberOfLines={1}
+          >
             {gt`${plural(
               { count: props.queuedCount },
               {
@@ -414,10 +367,10 @@ function FloatingStatusLabel(props: {
         className="gap-1.5"
         animated={false}
       >
-        <Text className="shrink font-t3-medium text-xs text-foreground" numberOfLines={1}>
+        <Text className="shrink font-t3-medium text-xs text-foreground-secondary" numberOfLines={1}>
           {props.status.label}
         </Text>
-        <SymbolView name="chevron.down" size={10} tintColorClassName="accent-foreground" />
+        <SymbolView name="chevron.down" size={10} tintColorClassName="accent-icon-muted" />
       </StatusLabelRow>
     );
   }
@@ -431,8 +384,8 @@ function FloatingStatusLabel(props: {
         onLayout={props.onLayout}
         onPress={props.status.onPress}
       >
-        <SymbolView name="text.bubble" size={13} tintColorClassName="accent-foreground" />
-        <Text className="shrink font-t3-medium text-xs text-foreground" numberOfLines={1}>
+        <SymbolView name="text.bubble" size={13} tintColorClassName="accent-icon-muted" />
+        <Text className="shrink font-t3-medium text-xs text-foreground-secondary" numberOfLines={1}>
           {props.status.label}
         </Text>
       </StatusLabelRow>
@@ -476,7 +429,7 @@ function FloatingStatusLabel(props: {
         ) : (
           <AppActivityIndicator size="small" colorClassName="accent-icon-muted" />
         )}
-        <Text className="shrink font-t3-medium text-xs text-foreground" numberOfLines={1}>
+        <Text className="shrink font-t3-medium text-xs text-foreground-secondary" numberOfLines={1}>
           {props.status.label}
         </Text>
       </StatusLabelRow>
@@ -497,11 +450,11 @@ function FloatingStatusLabel(props: {
         <SymbolView
           name="target"
           size={13}
-          tintColorClassName="accent-foreground"
+          tintColorClassName="accent-icon-muted"
           type="monochrome"
         />
         <Text
-          className="shrink font-t3-medium text-xs text-foreground tabular-nums"
+          className="shrink font-t3-medium text-xs text-foreground-secondary tabular-nums"
           numberOfLines={1}
         >
           {props.status.label}

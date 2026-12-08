@@ -43,6 +43,7 @@ import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { waitForQuerySettled } from "../../state/waitForQuerySettled";
+import { Meter } from "../ui/meter";
 import { CommandBlock } from "../CommandBlock";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { ProviderAuthCredentialsForm } from "../settings/ProviderAuthenticationSection";
@@ -775,7 +776,7 @@ function StepItem({
             ? "text-success-foreground"
             : status === "current"
               ? "bg-foreground text-label text-background"
-              : "border border-border text-muted-foreground",
+              : "border border-divider text-muted-foreground",
         )}
       >
         {status === "done" ? <CheckIcon className="size-3.5" /> : number}
@@ -959,14 +960,12 @@ function StepBody({
         <>
           {title}
           {running && install?.totalBytes ? (
-            <div className="mt-2 h-0.5 w-48 max-w-full rounded-full bg-border">
-              <div
-                className="h-0.5 rounded-full bg-foreground"
-                style={{
-                  width: `${Math.min(100, Math.round((install.downloadedBytes / install.totalBytes) * 100))}%`,
-                }}
-              />
-            </div>
+            <Meter
+              aria-hidden
+              value={install.downloadedBytes}
+              max={install.totalBytes}
+              className="mt-2 w-48 max-w-full"
+            />
           ) : null}
           {failed ? (
             <p role="alert" className="mt-0.5 text-destructive">

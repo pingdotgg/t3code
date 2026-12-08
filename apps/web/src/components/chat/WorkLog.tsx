@@ -5,10 +5,12 @@ import { cn } from "../../lib/utils";
 export function WorkLogBlock({
   layout = "standalone",
   continues = false,
+  precedesPrompt = false,
   children,
 }: {
   layout?: "standalone" | "group-header" | "group-content";
   continues?: boolean | undefined;
+  precedesPrompt?: boolean | undefined;
   children: ReactNode;
 }) {
   return (
@@ -16,9 +18,12 @@ export function WorkLogBlock({
       className={
         continues || layout === "group-header"
           ? "pb-0"
-          : layout === "group-content"
-            ? "pb-1"
-            : "pb-2"
+          : // Ends a turn: reply footers keep air under their icon buttons, so pb-6 keeps their pb-4 gap.
+            precedesPrompt
+            ? "pb-6"
+            : layout === "group-content"
+              ? "pb-1"
+              : "pb-2"
       }
     >
       {children}
@@ -27,7 +32,7 @@ export function WorkLogBlock({
 }
 
 export function WorkLogList({ children }: { children: ReactNode }) {
-  return <div className="flex min-w-0 flex-col gap-1">{children}</div>;
+  return <div className="flex min-w-0 flex-col gap-1 ps-4">{children}</div>;
 }
 
 type RowContent = {
@@ -38,7 +43,7 @@ type RowContent = {
 };
 
 const focusRingClassName =
-  "rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70";
+  "rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring";
 
 type LineProps = Omit<ComponentProps<"div">, "className" | "style" | "children">;
 
@@ -114,7 +119,7 @@ export function WorkLogTarget({ children, mono = false }: { children: ReactNode;
 function rowClassName(interactive: boolean, focusable = interactive) {
   return cn(
     "group/timeline-row relative w-full min-w-0 rounded-md pe-1.5 text-left transition-colors",
-    interactive && "cursor-pointer",
+    interactive && "cursor-pointer hover:surface-ghost-hover",
     focusable && focusRingClassName,
   );
 }
@@ -176,7 +181,7 @@ export function WorkLogDetails({
   followLive = false,
 }: {
   children: ReactNode;
-  kind?: "text" | "panel" | "compact-panel" | "media";
+  kind?: "text" | "panel" | "compact-panel";
 
   followLive?: boolean;
 }) {
@@ -189,7 +194,7 @@ export function WorkLogDetails({
       scroller.scrollTop = scroller.scrollHeight;
     }
   });
-  // Text, panel edges and media start on the row's label line.
+  // Text and panel edges start on the row's label line.
   return (
     <div
       ref={scrollerRef}
@@ -202,10 +207,8 @@ export function WorkLogDetails({
         kind === "text"
           ? "flex max-h-96 flex-col gap-3 overflow-auto pe-0.5 py-1 select-text"
           : kind === "panel"
-            ? "ms-1 mt-0.5 mb-1.5 pb-2"
-            : kind === "compact-panel"
-              ? "ms-1 my-0.5"
-              : "ms-1 mt-1",
+            ? "mt-0.5 mb-1.5 pb-2"
+            : "my-0.5",
       )}
       onClick={(event) => event.stopPropagation()}
       onPointerDown={(event) => event.stopPropagation()}
@@ -214,3 +217,7 @@ export function WorkLogDetails({
     </div>
   );
 }
+
+/** A command's output inside an opened row, in a `WorkLogDetails` panel. */
+export const WORK_LOG_OUTPUT_CLASS_NAME =
+  "max-h-64 cursor-text overflow-auto whitespace-pre-wrap break-words font-mono text-muted-foreground text-(length:--font-size-code,var(--text-2xs)) leading-relaxed select-text";

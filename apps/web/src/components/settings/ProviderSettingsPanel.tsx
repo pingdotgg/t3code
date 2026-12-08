@@ -76,11 +76,7 @@ import { useEnvironmentSessionState } from "../../state/session";
 import { useProjects } from "../../state/entities";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useRelativeTimeState } from "../../hooks/useRelativeTimeState";
-import {
-  ConnectionStatusDot,
-  connectionPhaseDotClassName,
-  connectionPhasePingClassName,
-} from "../ConnectionStatusDot";
+import { connectionPhasePings, connectionPhaseTone } from "../connectionPhaseTone";
 import {
   isProviderSettingsUpdateCandidate,
   isProviderUpdateActive,
@@ -88,6 +84,7 @@ import {
 } from "../ProviderUpdateLaunchNotification.logic";
 import { ProviderUpdatesAction } from "../ProviderUpdatesAction";
 import { Button } from "../ui/button";
+import { StatusDot } from "../ui/status-dot";
 import {
   Empty,
   EmptyContent,
@@ -312,7 +309,7 @@ function EnvironmentUnavailablePlaceholder({
         <ExpandableText
           key={environment.environmentId}
           text={error}
-          className="w-full text-left font-mono text-xs leading-relaxed text-muted-foreground"
+          className="w-full text-left font-mono text-meta leading-relaxed text-muted-foreground"
         />
       ) : null}
     </ProviderSettingsPlaceholder>
@@ -464,9 +461,11 @@ function ProviderSettingsPanelContent(target: ProviderSettingsTarget) {
                   <span className="truncate">{environment.label}</span>
                   <span className="truncate text-dim-foreground">{detail}</span>
                   {environment.connection.phase !== "connected" ? (
-                    <ConnectionStatusDot
-                      dotClassName={connectionPhaseDotClassName(environment.connection.phase)}
-                      pingClassName={connectionPhasePingClassName(environment.connection.phase)}
+                    <StatusDot
+                      size="md"
+                      tone={connectionPhaseTone(environment.connection.phase)}
+                      ping={connectionPhasePings(environment.connection.phase)}
+                      framed
                     />
                   ) : null}
                   <span className="sr-only">{statusText}</span>
@@ -1080,7 +1079,7 @@ export function EnvironmentProviderSettings({
               render={
                 <Button
                   size="xs"
-                  variant="ghost-muted"
+                  variant="secondary"
                   disabled={isRefreshingProviders || !canRefreshProviders}
                   aria-busy={isRefreshingProviders}
                   aria-label={gt`Refresh provider status`}
@@ -1104,32 +1103,23 @@ export function EnvironmentProviderSettings({
               }
             />
             {canAddProvider ? (
-              <SharedTooltipTrigger
-                render={
-                  <Button
-                    size="icon-xs"
-                    variant="ghost-muted"
-                    onClick={() => setIsAddInstanceDialogOpen(true)}
-                    aria-label={gt`Add provider`}
-                  >
-                    <PlusIcon />
-                  </Button>
-                }
-                label={
-                  <>
-                    <T>Add provider</T>
-                  </>
-                }
-              />
+              <Button
+                size="xs"
+                variant="secondary"
+                onClick={() => setIsAddInstanceDialogOpen(true)}
+              >
+                <PlusIcon className="size-3" aria-hidden />
+                <T>Add provider</T>
+              </Button>
             ) : null}
           </div>
         }
       >
         {deviceTabs ? (
-          <div className="flex min-h-11 min-w-0 items-center gap-2 px-3 sm:px-4">{deviceTabs}</div>
+          <div className="flex min-w-0 items-center gap-2 pb-1">{deviceTabs}</div>
         ) : null}
         {readOnly ? (
-          <SettingsGroup divided={false} className="overflow-hidden">
+          <SettingsGroup divided={false} className="mb-3 overflow-hidden">
             <SettingsRow
               title={gt`Limited permissions`}
               description={gt`This session can view ${{ environment: environmentLabel }}'s providers but can't change their settings.`}
@@ -1137,7 +1127,7 @@ export function EnvironmentProviderSettings({
           </SettingsGroup>
         ) : null}
         {targetInstanceMissing ? (
-          <SettingsGroup divided={false}>
+          <SettingsGroup divided={false} className="mb-3">
             <SettingsRow
               title={gt`Provider unavailable`}
               description={gt`This provider instance is no longer available on this device.`}
@@ -1164,20 +1154,14 @@ export function EnvironmentProviderSettings({
             </SettingsEmptyState>
           </SettingsGroup>
         ) : (
-          // The list and the selected instance side by side; narrow panes stack them.
-          <div className="grid min-w-0 overflow-hidden rounded-card surface-card-settings @min-[44rem]/providers:grid-cols-[15rem_minmax(0,1fr)]">
-            <nav
-              aria-label={gt`Provider instances`}
-              className="flex min-w-0 flex-col gap-0.5 border-divider p-1.5 @max-[44rem]/providers:border-b @min-[44rem]/providers:border-r"
-            >
-              {rows.map((row) => renderProviderInstance(row, "list"))}
-            </nav>
+          <div className="grid min-w-0 items-start gap-4 @min-[44rem]/providers:grid-cols-[15rem_minmax(0,1fr)]">
+            <SettingsGroup divided={false} className="p-1.5">
+              <nav aria-label={gt`Provider instances`} className="flex min-w-0 flex-col gap-0.5">
+                {rows.map((row) => renderProviderInstance(row, "list"))}
+              </nav>
+            </SettingsGroup>
             {selectedRow ? (
-              // Groups inside the detail sink to the page color so they read against the split card.
-              <div
-                key={selectedRow.instanceId}
-                className="min-w-0 space-y-4 p-4 [--card-settings-fill:var(--background)]"
-              >
+              <div key={selectedRow.instanceId} className="min-w-0 space-y-5">
                 {renderProviderInstance(selectedRow, "editor")}
               </div>
             ) : null}
@@ -1290,7 +1274,7 @@ export function EnvironmentProviderSettings({
                   )
                 }
               />
-              <span className="text-xs text-muted-foreground">
+              <span className="text-meta text-muted-foreground">
                 <T>seconds</T>
               </span>
             </div>

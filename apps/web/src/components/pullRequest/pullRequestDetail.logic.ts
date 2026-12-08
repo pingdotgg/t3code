@@ -50,7 +50,7 @@ import {
   visibleThreadPullRequests,
 } from "@t3tools/client-runtime/thread-pull-requests";
 
-import { msg } from "gt-react";
+import { msg, plural, part } from "gt-react";
 
 import { m, type MessageResolver } from "~/i18n/messages";
 import { inferReviewCommentFenceLanguage, type ReviewCommentContext } from "~/reviewCommentContext";
@@ -539,10 +539,46 @@ export function visibleBody(body: string): string | null {
   return body.replace(/<!--[\s\S]*?-->/gu, "").trim().length === 0 ? null : body.trim();
 }
 
+export interface PullRequestThreadPathParts {
+  readonly dir: string;
+  readonly fileHead: string;
+  readonly fileTail: string;
+  readonly lineSuffix: string;
+}
+
+/**
+ * Split a thread file path into directory, middle-truncatable filename parts, and line suffix
+ * so narrow rows drop the directory first and elide the filename middle while keeping `:line`.
+ */
+export function splitPullRequestThreadPath(
+  path: string,
+  line: number | null | undefined,
+): PullRequestThreadPathParts {
+  const slash = path.lastIndexOf("/");
+  const dir = slash < 0 ? "" : path.slice(0, slash + 1);
+  const file = slash < 0 ? path : path.slice(slash + 1);
+  const lineSuffix = line ? `:${line}` : "";
+  if (file.length <= 8) {
+    return { dir, fileHead: file, fileTail: "", lineSuffix };
+  }
+  const dot = file.lastIndexOf(".");
+  const extLength = dot > 0 ? file.length - dot : 0;
+  const tailLength = Math.min(Math.max(extLength + 3, 6), Math.floor(file.length / 2));
+  const splitAt = file.length - tailLength;
+  return {
+    dir,
+    fileHead: file.slice(0, splitAt),
+    fileTail: file.slice(splitAt),
+    lineSuffix,
+  };
+}
+
 /** A body flattened to one plain line, for the quiet peek under a collapsed entry. */
 export function pullRequestBodyPreview(body: string): string {
   return body
     .replace(/<!--[\s\S]*?-->/gu, "")
+    .replace(/<details\b[^>]*>[\s\S]*?<\/details>/giu, " ")
+    .replace(/<\/?[a-z][^>]*>/giu, " ")
     .replace(/^\s*>?\s*\[!\w+\]\s*$/gmu, "")
     .replace(/!?(\[([^\]]+)\])\([^)]*\)/gu, "$2")
     .replace(/^[\s>#*-]+/gmu, "")
@@ -666,6 +702,190 @@ export function pagePullRequestConversationItems(
 ): { readonly shown: ReadonlyArray<PullRequestConversationItem>; readonly hidden: number } {
   const shown = items.slice(Math.max(0, items.length - count));
   return { shown, hidden: items.length - shown.length };
+}
+
+export function isPullRequestThreadOutdatedBotOnly(
+  item: Extract<PullRequestConversationItem, { readonly kind: "thread" }>,
+): boolean {
+  return (
+    item.thread.isOutdated &&
+    !item.thread.isResolved &&
+    pullRequestConversationItemComments(item).every((comment) => comment.author?.isBot === true)
+  );
+}
+
+/** Review URLs that own at least one open, non-quiet thread so their review row stays visible. */
+export function pullRequestOpenThreadReviewUrls(
+  threads: ReadonlyArray<PullRequestConversationThread>,
+): ReadonlySet<string> {
+  const urls = new Set<string>();
+  for (const thread of threads) {
+    if (thread.isResolved) continue;
+    if (thread.isOutdated && thread.comments.every((comment) => comment.author?.isBot === true)) {
+      continue;
+    }
+    for (const comment of thread.comments) {
+      if (comment.reviewUrl) urls.add(comment.reviewUrl);
+    }
+  }
+  return urls;
+}
+
+/**
+ * Whether a conversation entry needs nobody's attention and should fold into a quiet run:
+ * resolved or dismissed threads, bot-only outdated threads, dismissed reviews, bot approvals,
+ * bot summary comments, and bot reviews with no open thread. Human comments and reviews stay out.
+ */
+export function isPullRequestConversationItemQuiet(
+  item: PullRequestConversationItem,
+  openThreadReviewUrls: ReadonlySet<string>,
+): boolean {
+  if (item.kind === "thread") {
+    return (
+      isPullRequestCommentFinished(item.root, item.thread) ||
+      isPullRequestThreadOutdatedBotOnly(item)
+    );
+  }
+  const outcome = pullRequestReviewOutcome(item.comment.reviewState);
+  if (outcome === "dismissed") return true;
+  if (item.comment.author?.isBot !== true) return false;
+  if (
+    item.comment.kind === "review" &&
+    outcome !== "approved" &&
+    item.comment.url !== null &&
+    openThreadReviewUrls.has(item.comment.url)
+  ) {
+    return false;
+  }
+  return true;
+}
+
+type PullRequestConversationFoldKind =
+  | "resolved"
+  | "dismissed"
+  | "resolved-or-dismissed"
+  | "automatic"
+  | "mixed";
+
+interface PullRequestConversationFoldSummary {
+  readonly count: number;
+  readonly kind: PullRequestConversationFoldKind;
+  readonly authors: ReadonlyArray<string>;
+}
+
+/** Split talk items into primary conversations and quiet entries folded at the end of the list. */
+export function partitionPullRequestConversationItems(
+  items: ReadonlyArray<PullRequestConversationItem>,
+  isQuiet: (item: PullRequestConversationItem) => boolean,
+): {
+  readonly primary: ReadonlyArray<PullRequestConversationItem>;
+  readonly quiet: ReadonlyArray<PullRequestConversationItem>;
+} {
+  const primary: PullRequestConversationItem[] = [];
+  const quiet: PullRequestConversationItem[] = [];
+  for (const item of items) {
+    if (isQuiet(item)) quiet.push(item);
+    else primary.push(item);
+  }
+  return { primary, quiet };
+}
+
+export function summarizePullRequestConversationFold(
+  items: ReadonlyArray<PullRequestConversationItem>,
+): PullRequestConversationFoldSummary {
+  let hasResolved = false;
+  let hasDismissed = false;
+  let hasAutomatic = false;
+  const authors: string[] = [];
+  const seenAuthors = new Set<string>();
+  for (const entry of items) {
+    if (entry.kind === "thread") {
+      hasResolved = true;
+      const login = entry.root.author?.login;
+      if (login && !seenAuthors.has(login)) {
+        seenAuthors.add(login);
+        authors.push(login);
+      }
+    } else {
+      const outcome = pullRequestReviewOutcome(entry.comment.reviewState);
+      if (outcome === "dismissed") hasDismissed = true;
+      else if (entry.comment.author?.isBot === true) hasAutomatic = true;
+      const login = entry.comment.author?.login;
+      if (login && !seenAuthors.has(login)) {
+        seenAuthors.add(login);
+        authors.push(login);
+      }
+    }
+  }
+  const kind: PullRequestConversationFoldKind =
+    hasAutomatic && (hasResolved || hasDismissed)
+      ? "mixed"
+      : hasAutomatic
+        ? "automatic"
+        : hasResolved && hasDismissed
+          ? "resolved-or-dismissed"
+          : hasDismissed
+            ? "dismissed"
+            : "resolved";
+  return { count: items.length, kind, authors };
+}
+
+export function formatPullRequestConversationFoldLabel(
+  summary: PullRequestConversationFoldSummary,
+  resolve: MessageResolver = m,
+): string {
+  switch (summary.kind) {
+    case "resolved":
+      return resolve(
+        msg`${plural(
+          { count: summary.count },
+          {
+            one: "1 resolved thread",
+            other: part`${{ count: summary.count }} resolved threads`,
+          },
+        )}`,
+      );
+    case "dismissed":
+      return resolve(
+        msg`${plural(
+          { count: summary.count },
+          {
+            one: "1 dismissed review",
+            other: part`${{ count: summary.count }} dismissed reviews`,
+          },
+        )}`,
+      );
+    case "resolved-or-dismissed":
+      return resolve(
+        msg`${plural(
+          { count: summary.count },
+          {
+            one: "1 resolved or dismissed",
+            other: part`${{ count: summary.count }} resolved or dismissed`,
+          },
+        )}`,
+      );
+    case "automatic":
+      return resolve(
+        msg`${plural(
+          { count: summary.count },
+          {
+            one: "1 automatic",
+            other: part`${{ count: summary.count }} automatic`,
+          },
+        )}`,
+      );
+    case "mixed":
+      return resolve(
+        msg`${plural(
+          { count: summary.count },
+          {
+            one: "1 resolved or automatic",
+            other: part`${{ count: summary.count }} resolved or automatic`,
+          },
+        )}`,
+      );
+  }
 }
 
 /** One entry on the timeline rail: pushes, checks and reviews, never the conversation. */

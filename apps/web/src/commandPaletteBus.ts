@@ -6,6 +6,7 @@ import {
   dispatchCommandPalette,
   isCommandPaletteMounted,
   isCommandPalettePopupMounted,
+  useCommandPaletteStore,
 } from "./commandPaletteStore";
 
 export interface CommandPaletteLinkedThreads {
@@ -47,7 +48,8 @@ export function openCommandPalette(detail: CommandPaletteOpenDetail = {}): void 
   }
 }
 
-/** True while the palette popup is on screen, including its closing animation. */
+/** True while the palette popup is open. */
 export function isCommandPaletteOpen(): boolean {
-  return isCommandPalettePopupMounted();
+  // A palette playing its close animation is closed: shortcuts work again.
+  return isCommandPalettePopupMounted() && useCommandPaletteStore.getState().open;
 }

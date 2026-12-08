@@ -226,8 +226,8 @@ class HybridT3Voice : HybridT3VoiceSpec() {
           }
         }
       } catch (_: Throwable) {
-        recording.set(false)
       } finally {
+        recording.set(false)
         runCatching { recorder.stop() }
         runCatching { recorder.release() }
         if (audioRecord === recorder) audioRecord = null

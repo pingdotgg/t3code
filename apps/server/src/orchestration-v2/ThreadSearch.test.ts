@@ -155,6 +155,7 @@ const message = (
     readonly streaming?: boolean;
     readonly createdBy?: "user" | "agent";
     readonly runId?: RunId;
+    readonly retryOfRunId?: RunId;
     readonly scheduledTaskId?: string;
   } = {},
 ): OrchestrationV2DomainEvent => ({
@@ -177,6 +178,7 @@ const message = (
     text,
     attachments: [],
     streaming: options.streaming ?? false,
+    ...(options.retryOfRunId === undefined ? {} : { retryOfRunId: options.retryOfRunId }),
     createdAt: at(options.minute ?? 1),
     updatedAt: at(options.minute ?? 1),
   },

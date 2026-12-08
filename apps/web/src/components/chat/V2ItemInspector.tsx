@@ -262,6 +262,7 @@ export function FetchedToolOutput(props: {
   readonly fallbackBody: ReactNode;
   readonly onImageExpand?: ((preview: ExpandedImagePreview) => void) | undefined;
   readonly source?: TurnItemSource | undefined;
+  readonly showImages?: boolean;
   readonly showsViewedImage?: boolean;
 }) {
   const { item, output } = useFetchedTurnItem(
@@ -287,7 +288,9 @@ export function FetchedToolOutput(props: {
     <>
       {showFallback ? props.fallbackBody : null}
       <div className={cn("mt-1.5 space-y-1.5", monoClassName)}>
-        <ToolOutputImages {...output} onImageExpand={props.onImageExpand} />
+        {props.showImages !== false ? (
+          <ToolOutputImages {...output} onImageExpand={props.onImageExpand} />
+        ) : null}
         <ToolOutput
           {...output}
           empty={output.empty && !props.showsViewedImage}
@@ -453,11 +456,6 @@ export const V2ItemInspector = memo(function V2ItemInspector(props: V2ItemInspec
                 <li key={key}>{text}</li>
               ))}
             </ul>
-          ) : null}
-          {filePaths.filePath ? (
-            <div className={cn("wrap-anywhere text-foreground", monoClassName)}>
-              {filePaths.filePath}
-            </div>
           ) : null}
           {showFileChangeCounts || props.onOpenToolDiff ? (
             <div className="flex items-center gap-2">

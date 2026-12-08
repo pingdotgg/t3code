@@ -38,6 +38,17 @@ vi.mock(import("@tanstack/react-router"), async (original) => ({
   ...(await original()),
   useNavigate: (() => state.navigate) as never,
   useSearch: (() => state.search ?? selectedIssue) as never,
+  // The page reads its search from the layout location, which falls back to the router's.
+  useLocation: ((options?: { select?: (location: unknown) => unknown }) => {
+    const location = {
+      href: "/issues",
+      pathname: "/issues",
+      hash: "",
+      search: state.search ?? selectedIssue,
+      state: {},
+    };
+    return options?.select ? options.select(location) : location;
+  }) as never,
 }));
 vi.mock(import("~/state/server"), async (original) => {
   const { Atom } = await import("effect/reactivity");

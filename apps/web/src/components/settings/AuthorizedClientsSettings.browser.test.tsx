@@ -105,4 +105,36 @@ describe("AuthorizedClientsHeaderAction", () => {
       expect.objectContaining({ input: expect.objectContaining({ label: "iPad" }) }),
     );
   });
+
+  it("shows active preset state and collapses granular scopes under Customize permissions", async () => {
+    setup([]);
+    await using screen = await render(
+      <AuthorizedClientsHeaderAction
+        environmentId={localId}
+        part="create"
+        onPairingLinkCreated={() => {}}
+        clientSessions={null}
+        isRevokingOtherClients={false}
+        onRevokeOtherClients={() => {}}
+        delegatableScopes={[...AuthStandardClientScopes]}
+      />,
+    );
+    await screen.getByRole("button", { name: "Create pairing link" }).click();
+
+    const standardToggle = screen.getByRole("button", { name: "Standard" });
+    const readOnlyToggle = screen.getByRole("button", { name: "Read only" });
+    await expect.element(standardToggle).toHaveAttribute("aria-pressed", "true");
+    await expect.element(readOnlyToggle).toHaveAttribute("aria-pressed", "false");
+
+    const customizeTrigger = screen.getByRole("button", { name: /Customize permissions/ });
+    await expect.element(customizeTrigger).toHaveAttribute("aria-expanded", "false");
+
+    await readOnlyToggle.click();
+    await expect.element(readOnlyToggle).toHaveAttribute("aria-pressed", "true");
+    await expect.element(standardToggle).toHaveAttribute("aria-pressed", "false");
+
+    await customizeTrigger.click();
+    await expect.element(customizeTrigger).toHaveAttribute("aria-expanded", "true");
+    await expect.element(screen.getByText("View environment")).toBeVisible();
+  });
 });

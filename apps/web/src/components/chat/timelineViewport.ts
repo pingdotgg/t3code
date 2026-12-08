@@ -90,6 +90,7 @@ const SCROLLBAR_HIT_PX = 16;
 export function attachTimelineViewport(
   scrollNode: HTMLElement,
   onFrameResize?: (frame: HTMLIFrameElement) => void,
+  ownsDocumentKeys?: () => boolean,
 ): TimelineViewport & {
   readonly dispose: () => void;
 } {
@@ -128,6 +129,7 @@ export function attachTimelineViewport(
       !(event.target instanceof Node) ||
       (!scrollNode.contains(event.target) &&
         ((event.target !== document.body && event.target !== document.documentElement) ||
+          ownsDocumentKeys?.() === false ||
           isInSideChatPane(scrollNode))) ||
       event.isComposing ||
       event.altKey ||
@@ -152,10 +154,12 @@ export function attachTimelineViewport(
   });
   // Only a frame's input reaches the timeline unseen. Any other unexplained upward move is not
   // the reader's: the browser clamps scrollTop when content briefly shrinks.
+  const frames = scrollNode.getElementsByTagName("iframe");
   const frameHasInput = () =>
-    scrollNode.querySelector("iframe:hover") !== null ||
-    (document.activeElement instanceof HTMLIFrameElement &&
-      scrollNode.contains(document.activeElement));
+    frames.length > 0 &&
+    (scrollNode.querySelector("iframe:hover") !== null ||
+      (document.activeElement instanceof HTMLIFrameElement &&
+        scrollNode.contains(document.activeElement)));
   const handleScroll = () => {
     if (
       scrolledUp({

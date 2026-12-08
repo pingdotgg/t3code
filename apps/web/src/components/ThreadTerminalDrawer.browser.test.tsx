@@ -20,8 +20,22 @@ import { useRightPanelStore } from "../rightPanelStore";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
 import { extractTerminalLinks } from "../terminal-links";
 import { expect, it, vi } from "vite-plus/test";
+import { page, userEvent } from "vite-plus/test/browser";
 import { act, fakeTimers, render } from "../../test/render";
+import { LayoutPaneContext } from "../layout/layoutPaneContext";
+import {
+  createLayoutLauncherContent,
+  createLayoutState,
+  THREAD_TERMINAL_SURFACE_ID,
+} from "../layout/layoutModel";
+import { useLayoutStore } from "../layout/layoutStore";
+import {
+  clearPaneTabSelection,
+  handlePaneTabClick,
+  hasPaneTabSelection,
+} from "../layout/paneTabSelection";
 import ThreadTerminalDrawer from "./ThreadTerminalDrawer";
+import type { TerminalContextSelection } from "../lib/terminalContext";
 
 const fixture = vi.hoisted(() => ({
   statusByThreadId: new Map<string, "starting" | "running" | "exited">(),
@@ -84,6 +98,10 @@ const fixture = vi.hoisted(() => ({
     string,
     Atom.Writable<AsyncResult.AsyncResult<FilesystemEntryMetadata | null>>
   >(),
+  contextMenu: undefined as ((event: MouseEvent) => void) | undefined,
+  showContextMenu: vi.fn(),
+  selection: "",
+  clearSelection: vi.fn(),
 }));
 
 // Every other surface method is a no-op; `then` stays undefined so awaiting the surface resolves to it.
@@ -100,6 +118,15 @@ const createFakeSurface = (): object =>
         const size = fixture.reportedSize;
         if (size) fixture.surfaceOptions.at(-1)!.onResize(size.cols, size.rows);
       },
+      hasSelection: () => fixture.selection.length > 0,
+      getSelection: () => fixture.selection,
+      getSelectionPosition: () => ({ start: { y: 0 }, end: { y: 1 } }),
+      getSelectionRows: () => fixture.selection,
+      getSelectionEndClientRect: () => null,
+      clearSelection: () => {
+        fixture.clearSelection();
+        fixture.selection = "";
+      },
     },
     {
       get: (target, key) =>
@@ -111,6 +138,7 @@ vi.mock("~/terminal/ghostty/surface", () => ({
     create: (mount: HTMLElement, options: GhosttyTerminalSurfaceOptions) =>
       new Promise((resolve) => {
         fixture.surfaceOptions.push(options);
+        fixture.contextMenu = options.onContextMenu;
         fixture.surfaceMounts.push(mount);
         fixture.pendingSurfaces.push(() => {
           fixture.typeIntoSurface = options.onData;
@@ -243,7 +271,8 @@ vi.mock("../state/terminalSessions", async () => {
       session(environmentId, terminal.threadId),
   };
 });
-vi.mock("../state/session", () => ({
+vi.mock("../state/session", async (importOriginal) => ({
+  ...(await importOriginal()),
   useEnvironmentScope: () => true,
   readEnvironmentScope: () => true,
 }));
@@ -286,8 +315,16 @@ vi.mock("../state/use-atom-command", () => ({
 vi.mock("../state/server", async () => {
   const Atom = await import("effect/reactivity/Atom");
   const config = Atom.make(null);
-  return { serverEnvironment: { configValueAtom: () => config } };
+  return {
+    serverEnvironment: { configValueAtom: () => config },
+    // The pane notch reads the theme (black chrome keeps the notch), which reads server themes.
+    themeServerEnvironmentThemesAtom: Atom.make([]),
+    // Tab drags register their Escape handler with the shortcut dispatcher, which reads these.
+    primaryServerKeybindingsAtom: Atom.make([]),
+  };
 });
+// The pane notch's theme loads main's theme background, which needs the real environment state.
+vi.mock("../themeBackground", () => ({ applyThemeBackground: () => {} }));
 vi.mock("../state/terminal", () => ({
   terminalEnvironment: {
     write: {},
@@ -321,9 +358,16 @@ vi.mock("../state/projects", async () => {
     },
   };
 });
+vi.mock("../layout/PaneTabs", () => ({
+  LayoutPaneTab: () => null,
+  LayoutPaneTabStrip: ({ children }: { children: React.ReactNode }) => children,
+  useLayoutPaneSiblingTabs: () => ({ before: [], after: [] }),
+}));
 vi.mock("../editorPreferences", () => ({ useOpenInPreferredEditor: () => () => {} }));
 vi.mock("./preview/openTerminalLinkInPreview", () => ({ openTerminalLinkInPreview: () => {} }));
-vi.mock("~/localApi", () => ({ readLocalApi: () => null }));
+vi.mock("~/localApi", () => ({
+  readLocalApi: () => ({ contextMenu: { show: fixture.showContextMenu } }),
+}));
 vi.mock("../hooks/useSettings", async () => {
   const { DEFAULT_CLIENT_SETTINGS } = await import("@t3tools/contracts/settings");
   return {
@@ -340,6 +384,7 @@ function Drawer(props: {
   visible?: boolean;
   onCloseTerminal: (terminalId: string, threadRef?: ScopedThreadRef) => void;
   keybindings?: ResolvedKeybindingsConfig;
+  onAddTerminalContext?: (selection: TerminalContextSelection) => Promise<boolean>;
   terminalIds?: string[];
   activeTerminalId?: string;
   onActiveTerminalChange?: (terminalId: string) => void;
@@ -362,7 +407,7 @@ function Drawer(props: {
       onActiveTerminalChange={props.onActiveTerminalChange ?? (() => {})}
       onCloseTerminal={props.onCloseTerminal}
       onHeightChange={() => {}}
-      onAddTerminalContext={() => {}}
+      onAddTerminalContext={props.onAddTerminalContext}
       keybindings={props.keybindings ?? []}
       {...(props.visible === undefined ? {} : { visible: props.visible })}
     />
@@ -400,6 +445,10 @@ function setup(originalStatus: "starting" | "running" | "exited" = "exited") {
   fixture.metadata.clear();
   useRightPanelStore.setState(useRightPanelStore.getInitialState());
   useTerminalUiStateStore.setState(useTerminalUiStateStore.getInitialState());
+  fixture.contextMenu = undefined;
+  fixture.showContextMenu.mockReset().mockResolvedValue("add-to-chat");
+  fixture.selection = "selected output";
+  fixture.clearSelection.mockReset();
   return { original, other };
 }
 
@@ -584,6 +633,106 @@ it("stops a split paste on its original process once that process is replaced", 
     { data: "after", expectedPid: undefined },
   ]);
 });
+
+it.each([false, true])("clears selected output only after chat accepts it: %s", async (added) => {
+  const { other } = setup();
+  let accept: (added: boolean) => void = () => {};
+  const onAddTerminalContext = vi.fn(
+    () =>
+      new Promise<boolean>((resolve) => {
+        accept = resolve;
+      }),
+  );
+  await using _screen = await render(
+    <Drawer
+      threadRef={other}
+      onCloseTerminal={() => {}}
+      onAddTerminalContext={onAddTerminalContext}
+    />,
+  );
+  await act(() => fixture.pendingSurfaces.shift()?.());
+  await act(() => fixture.contextMenu?.(new MouseEvent("contextmenu", { cancelable: true })));
+  expect(onAddTerminalContext).toHaveBeenCalledWith(
+    expect.objectContaining({ text: "selected output" }),
+  );
+  expect(fixture.clearSelection).not.toHaveBeenCalled();
+  await act(() => accept(added));
+  expect(fixture.clearSelection).toHaveBeenCalledTimes(added ? 1 : 0);
+});
+
+it("switches to a second internal terminal tab on plain click while pane tabs are selected", async () => {
+  const { other: threadRef } = setup();
+  const original = useLayoutStore.getState().layout;
+  useLayoutStore.setState({ layout: createLayoutState() });
+  const store = useLayoutStore.getState();
+  store.openTab(
+    { kind: "surface", threadRef, surfaceId: THREAD_TERMINAL_SURFACE_ID },
+    { placement: "active-pane", position: "end" },
+  );
+  store.openTab(createLayoutLauncherContent(null), { placement: "active-pane", position: "end" });
+  const pane = useLayoutStore.getState().layout.workspaces[0]!.columns[0]!.panes[0]!;
+  const [terminalTab, siblingTab] = pane.tabs;
+  store.focusTab(terminalTab!.id);
+  // Select both pane tabs.
+  handlePaneTabClick(
+    { shiftKey: true, metaKey: false, ctrlKey: false, altKey: false, preventDefault: () => {} },
+    siblingTab!.id,
+  );
+  expect(hasPaneTabSelection(pane.id)).toBe(true);
+
+  const onActiveTerminalChange = vi.fn();
+  using _cleanup = {
+    [Symbol.dispose]: () => {
+      clearPaneTabSelection();
+      useLayoutStore.setState({ layout: original });
+    },
+  };
+
+  await using _screen = await render(
+    <LayoutPaneContext
+      value={{
+        paneId: pane.id,
+        tabId: terminalTab!.id,
+        split: false,
+        narrow: false,
+        leadingEdge: true,
+        trailingEdge: true,
+        focused: true,
+        related: false,
+        visible: true,
+      }}
+    >
+      <ThreadTerminalDrawer
+        mode="pane"
+        threadRef={threadRef}
+        threadId={threadRef.threadId}
+        cwd="/repo"
+        height={240}
+        terminalIds={["term-1", "term-2"]}
+        activeTerminalId="term-1"
+        terminalGroups={[
+          { id: "group-1", terminalIds: ["term-1"] },
+          { id: "group-2", terminalIds: ["term-2"] },
+        ]}
+        activeTerminalGroupId="group-1"
+        onSplitTerminal={() => {}}
+        onSplitTerminalVertical={() => {}}
+        onNewTerminal={() => {}}
+        onActiveTerminalChange={onActiveTerminalChange}
+        onCloseTerminal={() => {}}
+        onHeightChange={() => {}}
+        onAddTerminalContext={undefined}
+        keybindings={[]}
+      />
+    </LayoutPaneContext>,
+  );
+
+  const tabs = page.getByRole("tab");
+  await userEvent.click(tabs.nth(1));
+  expect(hasPaneTabSelection(pane.id)).toBe(false);
+  expect(onActiveTerminalChange).toHaveBeenCalledWith("term-2");
+});
+
 it("keeps writable terminals attached while hidden so terminal replies and chunked pastes continue", async () => {
   const { other: threadRef } = setup();
   fixture.setSession(threadRef, "closed", 0);

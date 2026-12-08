@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 
 import "~/index.css";
 import { act, render } from "../../../test/render";
+import { SidebarMenu, SidebarProvider } from "../ui/sidebar";
 import { SidebarHostPressureWarning } from "./SidebarHostPressureWarning";
 
 type Machine = { readonly environment: { readonly label: string }; hostPressure: HostPressure };
@@ -10,34 +11,29 @@ const state = vi.hoisted(() => ({
   configs: new Map<string, Machine>(),
   disconnected: new Set<string>(),
   presentationsAtom: Symbol("presentationsAtom"),
-  hostPressureAtom: Symbol("hostPressureAtom"),
 }));
 vi.mock("../../state/presentation", () => ({
   environmentPresentations: { presentationsAtom: state.presentationsAtom },
-  environmentHostPressureAtom: state.hostPressureAtom,
 }));
 vi.mock("@effect/atom-react", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@effect/atom-react")>();
   return {
     ...actual,
-    useAtomValue: (atom: unknown, ...rest: ReadonlyArray<unknown>) => {
-      if (atom === state.presentationsAtom) {
-        return new Map(
-          [...state.configs.keys()].map((id) => [
-            id,
-            { connection: { phase: state.disconnected.has(id) ? "offline" : "connected" } },
-          ]),
-        );
-      }
-      if (atom === state.hostPressureAtom) {
-        return new Map([...state.configs].map(([id, config]) => [id, config.hostPressure]));
-      }
-      return (actual.useAtomValue as (...args: ReadonlyArray<unknown>) => unknown)(atom, ...rest);
-    },
+    useAtomValue: (atom: unknown, ...rest: ReadonlyArray<unknown>) =>
+      atom === state.presentationsAtom
+        ? new Map(
+            [...state.configs.keys()].map((id) => [
+              id,
+              { connection: { phase: state.disconnected.has(id) ? "offline" : "connected" } },
+            ]),
+          )
+        : (actual.useAtomValue as (...args: ReadonlyArray<unknown>) => unknown)(atom, ...rest),
   };
 });
 vi.mock("../../state/entities", () => ({
   useServerConfigs: () => state.configs,
+  useHostPressures: () =>
+    new Map([...state.configs].map(([id, machine]) => [id, machine.hostPressure])),
   useThreadShell: () => null,
 }));
 vi.mock("../chat/useForceStopThread", () => ({
@@ -72,18 +68,39 @@ function setup(machines: Record<string, Partial<HostPressure>>, disconnected: st
   );
 }
 
+function renderWarning(key?: string) {
+  return (
+    <SidebarProvider>
+      <SidebarMenu>
+        <SidebarHostPressureWarning key={key} />
+      </SidebarMenu>
+    </SidebarProvider>
+  );
+}
+
 describe("SidebarHostPressureWarning", () => {
-  it("names the machine when only one of several is strained", async () => {
+  it("renders a footer icon button with full label and opens details in a popover", async () => {
     setup({ cups: { memory: "severe" }, nucbox: {} });
-    await using screen = await render(<SidebarHostPressureWarning />);
+    await using screen = await render(renderWarning());
+    const trigger = screen.container.querySelector<HTMLButtonElement>("[data-host-pressure]");
     expect(screen.container.querySelectorAll("[data-host-pressure]")).toHaveLength(1);
-    expect(screen.container.textContent).toBe("cups is low on memory");
+    expect(trigger?.getAttribute("aria-label")).toBe("cups is low on memory");
+
+    await act(() => trigger!.click());
+    await vi.waitFor(() => {
+      expect(document.body.textContent).toContain("cups is low on memory");
+    });
   });
 
   it("stays hidden until the problem clears, then shows its return", async () => {
     using _dismissals = { [Symbol.dispose]: () => localStorage.clear() };
     setup({ cups: { cpu: "severe", severeSince: { cpu: 1_000 } } });
-    await using screen = await render(<SidebarHostPressureWarning />);
+    await using screen = await render(renderWarning());
+    expect(
+      screen.container
+        .querySelector<HTMLButtonElement>("[data-host-pressure]")
+        ?.getAttribute("aria-label"),
+    ).toBe("cups is overloaded");
     await act(() =>
       screen.container.querySelector<HTMLButtonElement>("[data-host-pressure]")!.click(),
     );
@@ -94,12 +111,17 @@ describe("SidebarHostPressureWarning", () => {
       expect(button).toBeDefined();
       return button!;
     });
+    expect(document.body.textContent).toContain("cups is overloaded");
     await act(() => untilClear.click());
-    expect(screen.container.textContent).toBe("");
+    expect(screen.container.querySelector("[data-host-pressure]")).toBeNull();
 
     setup({ cups: { cpu: "severe", severeSince: { cpu: 90_000 } } });
     // The mocked configs are not reactive, so remount to read the new episode.
-    await screen.rerender(<SidebarHostPressureWarning key="returned" />);
-    expect(screen.container.textContent).toBe("cups is overloaded");
+    await screen.rerender(renderWarning("returned"));
+    expect(
+      screen.container
+        .querySelector<HTMLButtonElement>("[data-host-pressure]")
+        ?.getAttribute("aria-label"),
+    ).toBe("cups is overloaded");
   });
 });

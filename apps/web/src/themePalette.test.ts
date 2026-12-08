@@ -12,6 +12,9 @@ import {
   replaceCustomThemeCollection,
   resolveDesktopTheme,
   resolveThemeAppearance,
+  resolveThemeHalf,
+  themeVariantHalves,
+  T3_CODE_CLASSIC_THEME,
   serializeThemeFile,
   T3_CHAT_THEME,
   updateCustomTheme,
@@ -334,5 +337,22 @@ describe("theme files", () => {
 
     vi.unstubAllGlobals();
     invalidateCustomThemes();
+  });
+});
+
+describe("stored theme preferences", () => {
+  it("follows system light and dark after switching the house colors", () => {
+    const halves = themeVariantHalves(
+      "system",
+      null,
+      [null, T3_CODE_CLASSIC_THEME.id],
+      T3_CODE_CLASSIC_THEME.id,
+    );
+    for (const systemDark of [false, true]) {
+      const appearance = resolveThemeAppearance("system", systemDark, true, "system", halves);
+      expect(appearance).toBe(systemDark ? "dark" : "light");
+      expect(resolveThemeHalf("system", halves, appearance)).toBe(T3_CODE_CLASSIC_THEME.id);
+    }
+    expect(resolveDesktopTheme("system", true, "system", halves)).toBe("system");
   });
 });

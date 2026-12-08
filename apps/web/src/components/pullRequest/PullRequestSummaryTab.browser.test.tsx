@@ -192,6 +192,55 @@ it("updates comment ages without another panel render", async () => {
   expect(time.textContent).toBe("6m ago");
 });
 
+it("grows a collapsed description into the room a sparse summary leaves", async () => {
+  const sparse = {
+    ...detail,
+    body: Array.from({ length: 40 }, (_, index) => `Description paragraph ${index + 1}.`).join(
+      "\n\n",
+    ),
+  };
+  const sized = (value: PullRequestDetailView) => <div style={{ height: 600 }}>{tab(value)}</div>;
+  await using screen = await renderUi(sized(sparse));
+  const clip = () =>
+    screen.container.querySelector<HTMLElement>("[data-pr-description] [data-comment-clip]")!;
+  const scroller = screen.container.querySelector<HTMLElement>(
+    "[data-pull-request-summary-scroll]",
+  )!;
+  await expect
+    .element(screen.getByRole("button", { name: "Read more", exact: true }))
+    .toBeVisible();
+  await vi.waitFor(() => expect(clip().getBoundingClientRect().height).toBeGreaterThan(300));
+  expect(scroller.scrollHeight).toBeLessThanOrEqual(scroller.clientHeight);
+  await userEvent.click(screen.getByRole("button", { name: "Read more", exact: true }));
+  await expect
+    .element(screen.getByText("Description paragraph 40.", { exact: true }))
+    .toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "Show less", exact: true }));
+  await expect
+    .element(screen.getByRole("button", { name: "Read more", exact: true }))
+    .toBeVisible();
+  await screen.rerender(
+    sized({
+      ...sparse,
+      commentCount: 12,
+      comments: Array.from({ length: 12 }, (_, index) => ({
+        id: `comment-${index}`,
+        kind: "issue-comment",
+        author: detail.author,
+        body: `Conversation entry ${index + 1}`,
+        createdAt: detail.createdAt,
+        url: null,
+        path: null,
+        reviewState: null,
+      })),
+    }),
+  );
+  await vi.waitFor(() => expect(clip().getBoundingClientRect().height).toBe(64));
+  await expect
+    .element(screen.getByRole("button", { name: "Read more", exact: true }))
+    .toBeVisible();
+});
+
 it("keeps an unsaved description when collapsed and reopened, and after a failed save", async () => {
   setup();
   state.update.mockResolvedValue({ _tag: "Failure", cause: new Error("offline") });
@@ -219,11 +268,14 @@ it("ticks a description checkbox placed after an attachment and edits from the t
   state.update.mockReturnValueOnce(new Promise((resolve) => (finishSave = resolve)));
   const body = "Intro\n\nhttps://example.com/shot.png\n\n## Test plan\n- [ ] First\n- [ ] Second";
   const ticked = body.replace("- [ ] Second", "- [x] Second");
-  await using screen = await render({ ...detail, body, observedAt: 1 });
+  await using screen = await renderUi(
+    <div style={{ height: 1000 }}>{tab({ ...detail, body, observedAt: 1 })}</div>,
+  );
   const boxes = () => screen.container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]');
   expect([...boxes()].map((box) => box.disabled)).toEqual([false, false]);
-  // The collapsed description clips the list that follows the attachment.
-  await userEvent.click(screen.getByRole("button", { name: "Read more" }));
+  // A collapsed description clips the list that follows the attachment.
+  const readMore = screen.getByRole("button", { name: "Read more" });
+  if (readMore.query()) await userEvent.click(readMore);
 
   await userEvent.click(boxes()[1]!);
   expect(state.update).toHaveBeenCalledWith({
@@ -238,64 +290,6 @@ it("ticks a description checkbox placed after an attachment and edits from the t
     screen.container.querySelector<HTMLButtonElement>('[aria-label="Edit description"]')!.click(),
   );
   expect(screen.container.querySelector("textarea")!.value).toBe(ticked);
-});
-
-it("filters promoted bot threads while retaining human replies and bot verdicts", async () => {
-  localStorage.removeItem("t3code:pull-request-comment-filter:v1");
-  const mixed = openThread("mixed", true);
-  await using screen = await render({
-    ...detail,
-    reviewThreads: [
-      openThread("bot-only", true),
-      {
-        ...mixed,
-        comments: [...mixed.comments, { ...openThread("human").comments[0]!, body: "Human reply" }],
-      },
-    ],
-    comments: [
-      {
-        ...openThread("verdict", true).comments[0]!,
-        kind: "review",
-        path: null,
-        reviewState: "CHANGES_REQUESTED",
-        body: "Bot verdict",
-      },
-    ],
-  });
-  await expect.element(screen.getByText("Finding bot-only")).not.toBeInTheDocument();
-  await expect.element(screen.getByText("Finding mixed")).toBeVisible();
-  await expect.element(screen.getByText("Human reply")).toBeVisible();
-  await expect.element(screen.getByText("Bot verdict")).toBeVisible();
-  await expect.element(screen.getByText("1 hidden", { exact: true })).toBeVisible();
-});
-
-it("pages promoted open threads together with the remaining conversations", async () => {
-  localStorage.removeItem("t3code:pull-request-comment-filter:v1");
-  await using screen = await render({
-    ...detail,
-    reviewThreads: Array.from({ length: 12 }, (_, index) => openThread(`thread-${index}`)),
-    comments: [
-      {
-        ...openThread("loose").comments[0]!,
-        kind: "issue-comment",
-        path: null,
-        reviewState: null,
-        body: "Loose conversation",
-      },
-    ],
-  });
-  await expect.element(screen.getByText("Finding thread-9", { exact: true })).toBeVisible();
-  await expect
-    .element(screen.getByText("Finding thread-10", { exact: true }))
-    .not.toBeInTheDocument();
-  await expect.element(screen.getByText("Loose conversation")).not.toBeInTheDocument();
-  await userEvent.click(screen.getByRole("button", { name: /Show 3 .*conversation/ }));
-  await expect.element(screen.getByText("Finding thread-11", { exact: true })).toBeVisible();
-  await expect.element(screen.getByText("Loose conversation")).toBeVisible();
-  await userEvent.click(screen.getByRole("button", { name: "Show only 10 recent conversations" }));
-  await expect
-    .element(screen.getByText("Finding thread-10", { exact: true }))
-    .not.toBeInTheDocument();
 });
 
 it.each(["review", "issue-comment", "resolved-reply"] as const)(
@@ -389,3 +383,200 @@ it.each(["review", "issue-comment", "resolved-reply"] as const)(
     await expect.element(screen.getByText("Linked reply", { exact: true })).toBeVisible();
   },
 );
+
+it("adds promoted review conversations to chat without requiring review permissions", async () => {
+  setup();
+  localStorage.removeItem("t3code:pull-request-comment-filter:v1");
+  const thread = openThread("finding");
+  const onAddToChat = vi.fn();
+  const value = { ...detail, reviewThreads: [thread] };
+  await using screen = await renderUi(
+    <PullRequestSummaryTab
+      scrollerRef={() => {}}
+      environmentId={EnvironmentId.make("environment")}
+      threadRef={null}
+      reference={value}
+      detail={value}
+      observedAt={value.observedAt}
+      activityPending={false}
+      activityError={null}
+      onRefresh={() => {}}
+      onAddToChat={onAddToChat}
+    />,
+  );
+  await userEvent.click(screen.getByRole("button", { name: "Add to chat", exact: true }));
+  expect(onAddToChat).toHaveBeenCalledWith({ kind: "thread", thread });
+});
+
+it("folds finished and automatic runs in place, counts primary comments, and reveals linked folded comments", async () => {
+  setup();
+  localStorage.setItem(
+    "t3code:pull-request-comment-filter:v1",
+    JSON.stringify({ bots: true, resolved: true }),
+  );
+  const bot = { login: "coderabbitai", name: null, avatarUrl: null, isBot: true };
+  const human = { login: "reviewer", name: null, avatarUrl: null };
+  const foldPrUrl = "https://github.com/owner/repo/pull/98";
+  const linkedUrl = `${foldPrUrl}#discussion_r99`;
+  const value: PullRequestDetailView = {
+    ...detail,
+    url: foldPrUrl,
+    commentCount: 4,
+    comments: [
+      {
+        id: "bot-rev",
+        kind: "review",
+        author: bot,
+        body: "**Actionable comments posted: 1**",
+        createdAt: "2026-09-01T10:00:00Z",
+        url: `${foldPrUrl}#pullrequestreview-1`,
+        path: null,
+        reviewState: "COMMENTED",
+      },
+      {
+        id: "bot-walkthrough",
+        kind: "issue-comment",
+        author: bot,
+        body: "Walkthrough summary body",
+        createdAt: "2026-09-01T10:02:00Z",
+        url: `${foldPrUrl}#issuecomment-bot`,
+        path: null,
+        reviewState: null,
+      },
+      {
+        id: "human-note",
+        kind: "issue-comment",
+        author: human,
+        body: "Human note stays visible",
+        createdAt: "2026-09-01T11:00:00Z",
+        url: `${foldPrUrl}#issuecomment-1`,
+        path: null,
+        reviewState: null,
+      },
+    ],
+    reviewThreads: [
+      {
+        id: "resolved-thread",
+        path: "packages/client-runtime/src/connection/connectionManager.ts",
+        line: 42,
+        side: "right",
+        isResolved: true,
+        isOutdated: false,
+        comments: [
+          {
+            id: "rt-1",
+            author: bot,
+            body: "Resolved folded finding",
+            createdAt: "2026-09-01T10:05:00Z",
+            url: linkedUrl,
+          },
+        ],
+      },
+    ],
+  };
+  try {
+    await using screen = await render(value);
+    // Heading counts primary conversations (1 human note), not folded entries.
+    const heading = screen.container.querySelector('section[aria-label="Conversation"] button')!;
+    expect(heading.textContent).toBe("Conversation1");
+    await expect
+      .element(screen.getByText("Human note stays visible", { exact: true }))
+      .toBeVisible();
+    const foldButton = screen.getByRole("button", { name: /^3 resolved or automatic/ });
+    await expect.element(foldButton).toBeVisible();
+    expect(screen.visibleText()).not.toContain("connectionManager.ts:42");
+
+    // Expanding the fold shows the resolved thread row and keeps the bot plain comment collapsed until clicked.
+    await userEvent.click(foldButton);
+    await expect
+      .element(screen.getByText("connectionManager.ts:42", { exact: true }))
+      .toBeVisible();
+    expect(screen.visibleText()).not.toContain("Walkthrough summary body");
+    const collapsedBotRows = screen.getByRole("button", { name: "Show review text" });
+    await userEvent.click(collapsedBotRows.first());
+    await expect
+      .element(screen.getByText("Walkthrough summary body", { exact: true }))
+      .toBeVisible();
+
+    // When only folded entries exist, the heading omits the count (never "Conversation 0").
+    await screen.rerender(
+      tab({
+        ...value,
+        comments: value.comments.filter((comment) => comment.id !== "human-note"),
+      }),
+    );
+    expect(
+      screen.container.querySelector('section[aria-label="Conversation"] button')!.textContent,
+    ).toBe("Conversation");
+
+    // When more than 20 quiet entries exist, one trailing fold pages inside itself at 20.
+    const manyQuiet: PullRequestDetailView = {
+      ...detail,
+      url: "https://github.com/owner/repo/pull/99",
+      commentCount: 26,
+      comments: [
+        {
+          id: "human-middle",
+          kind: "issue-comment",
+          author: human,
+          body: "Human note stays above the single fold",
+          createdAt: "2026-09-01T12:00:00Z",
+          url: null,
+          path: null,
+          reviewState: null,
+        },
+        ...Array.from({ length: 25 }, (_, index) => ({
+          id: `bot-rev-${index + 1}`,
+          kind: "review" as const,
+          author: bot,
+          body: `Quiet review ${index + 1}`,
+          createdAt: `2026-09-01T${String(index % 24).padStart(2, "0")}:${String(index).padStart(2, "0")}:00Z`,
+          url: null,
+          path: null,
+          reviewState: "COMMENTED",
+        })),
+      ],
+    };
+    await screen.rerender(tab(manyQuiet));
+    expect(screen.container.querySelectorAll("[data-pr-conversation-fold]").length).toBe(1);
+    await userEvent.click(screen.getByRole("button", { name: /^25 automatic/ }));
+    const showMoreInsideFold = screen.getByRole("button", { name: "Show 5 more" });
+    await expect.element(showMoreInsideFold).toBeVisible();
+    await userEvent.click(showMoreInsideFold);
+    await expect.element(showMoreInsideFold).not.toBeInTheDocument();
+  } finally {
+    localStorage.removeItem("t3code:pull-request-comment-filter:v1");
+  }
+
+  // A link targeting a comment inside a fold opens both the fold and the resolved thread automatically.
+  localStorage.setItem(
+    "t3code:pull-request-comment-filter:v1",
+    JSON.stringify({ bots: true, resolved: true }),
+  );
+  try {
+    const settled = vi.fn();
+    await using screen = await renderUi(
+      <div style={{ height: 600 }}>
+        <PullRequestSummaryTab
+          scrollerRef={() => {}}
+          environmentId={EnvironmentId.make("environment")}
+          threadRef={null}
+          reference={value}
+          detail={value}
+          observedAt={value.observedAt}
+          activityPending={false}
+          activityError={null}
+          onRefresh={() => {}}
+          revealUrl={linkedUrl}
+          onRevealSettled={settled}
+        />
+      </div>,
+    );
+    await expect
+      .element(screen.getByText("Resolved folded finding", { exact: true }))
+      .toBeVisible();
+    await vi.waitFor(() => expect(settled).toHaveBeenCalledWith(linkedUrl));
+  } finally {
+    localStorage.removeItem("t3code:pull-request-comment-filter:v1");
+  }
+});

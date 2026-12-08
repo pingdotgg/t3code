@@ -6,33 +6,32 @@ import {
   parsePullRequestQuery,
 } from "@t3tools/client-runtime/pull-request-query";
 import {
-  type EnvironmentId,
-  type ProjectId,
+  EnvironmentId,
+  ProjectId,
   type PullRequestInvolvement,
   type PullRequestListFilters,
   type PullRequestListResult,
   type PullRequestListState,
 } from "@t3tools/contracts";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import { useEffect, useState } from "react";
 
 import { useAllEnvironmentShellsBootstrapped, useProjects } from "~/state/entities";
 import { useEnvironments } from "~/state/environments";
 import {
   applyPullRequestOverrides,
+  displayPullRequestGroups,
   findProjectForRepository,
   findScopedProject,
   matchesPullRequestFilters,
-  readPullRequestDiffStat,
   pullRequestEntryKey,
   pullRequestEntryViewer,
   pullRequestEnvironmentSetKey,
   pullRequestHostActions,
   pullRequestProjectRefKey,
   resolveProjectScope,
-  resolveQueryEnvironmentIds,
   resolveSelectedEnvironmentId,
-  sortPullRequestGroups,
-  withDiffStat,
   type EnvironmentPullRequestEntry,
   type MergedPullRequestList,
   type PullRequestDiffStats,
@@ -40,13 +39,22 @@ import {
   type PullRequestListOverride,
 } from "./pullRequestList.logic";
 import type { PullRequestExpectedHost } from "./PullRequestListFilters";
-import type { PullRequestListPreferences, PullRequestListSort } from "./pullRequestListPreferences";
+import {
+  boundPullRequestFilterText,
+  type PullRequestListPreferences,
+  type PullRequestListSort,
+} from "./pullRequestListPreferences";
 import {
   pullRequestProjectQueries,
   type PullRequestHostAvailability,
 } from "./pullRequestProjectAssignment.logic";
-import { pullRequestFilterProjects } from "@t3tools/client-runtime/pull-request-project-filter";
+import { useSidebarProjectGroups } from "~/hooks/useSidebarProjectGroups";
+import {
+  pullRequestFilterProjects,
+  pullRequestProjectFilterQueries,
+} from "@t3tools/client-runtime/pull-request-project-filter";
 import { pullRequestListEntryId } from "./pullRequestListGroups.logic";
+import { SORT_OPTIONS } from "./pullRequestListOptions";
 
 export interface PullRequestsSearch extends PullRequestListPreferences {
   readonly selectedUrl?: string | undefined;
@@ -99,8 +107,20 @@ export function usePullRequestScope(
     environments.map((environment) => [environment.environmentId, environment.label] as const),
   );
   const scopedProjectId = resolveProjectScope(search.projectId, projects, projectsKnown);
-  const scopedProject = findScopedProject(projects, scopedEnvironmentId, scopedProjectId);
-  const scopedProjects = pullRequestFilterProjects(projects, environmentLabels, scopedProject);
+  const scopedProject = findScopedProject(
+    projects,
+    search.projectEnvironmentId ?? scopedEnvironmentId,
+    scopedProjectId,
+  );
+  const sidebarProjectGroups = useSidebarProjectGroups();
+  const scopedProjects = pullRequestFilterProjects(
+    projects,
+    sidebarProjectGroups.map((group) => ({
+      label: group.displayName,
+      memberProjectRefs: group.memberProjectRefs,
+    })),
+    scopedProject,
+  );
 
   const selectedHost = search.selectedHost ?? search.host;
   // A named server still connecting is kept named rather than falling back: falling back while it
@@ -126,18 +146,22 @@ export function usePullRequestScope(
     linkedProjectId === undefined && search.repository !== undefined
       ? projectForRepository
       : findScopedProject(projects, selectedEnvironmentId, linkedProjectId ?? scopedProjectId);
-  const queryEnvironmentIds = resolveQueryEnvironmentIds(
+  const selectedQueries = pullRequestProjectFilterQueries(
+    scopedProjects,
     environmentIds,
-    projects,
-    scopedProject,
-    scopedProjectId,
-    projectsKnown,
+    scopedProjectId === undefined
+      ? undefined
+      : {
+          id: scopedProjectId,
+          environmentId: scopedProject?.environmentId ?? search.projectEnvironmentId,
+        },
   );
   const unreachable = new Set(
     environments.flatMap((environment) =>
       UNREACHABLE_PHASES.has(environment.connection.phase) ? [environment.environmentId] : [],
     ),
   );
+  const queryEnvironmentIds = selectedQueries.map((query) => query.environmentId);
   const queriesFor = (
     availability?: PullRequestHostAvailability,
   ): ReadonlyArray<{
@@ -145,7 +169,8 @@ export function usePullRequestScope(
     readonly projectIds?: ReadonlyArray<ProjectId>;
   }> => {
     const plain = queryEnvironmentIds.map((environmentId) => ({ environmentId }));
-    if (!projectsKnown || scopedProjectId !== undefined) return plain;
+    if (!projectsKnown) return plain;
+    if (scopedProjectId !== undefined) return selectedQueries;
     return pullRequestProjectQueries(projects, queryEnvironmentIds, availability, unreachable);
   };
   const environmentQueries = queriesFor(hostAvailability);
@@ -280,6 +305,7 @@ export function usePullRequestDisplayGroups({
   expectedHosts,
   groups,
   statsByRow,
+  sortStatsByRow,
   overrides,
   state,
   localFilters,
@@ -296,6 +322,7 @@ export function usePullRequestDisplayGroups({
   expectedHosts: ReturnType<typeof usePullRequestScope>["expectedHosts"];
   groups: ReadonlyArray<PullRequestGroup<EnvironmentPullRequestEntry>>;
   statsByRow: PullRequestDiffStats;
+  sortStatsByRow: PullRequestDiffStats;
   overrides: ReadonlyMap<string, PullRequestListOverride>;
   state: PullRequestListState;
   localFilters: PullRequestListFilters;
@@ -335,7 +362,7 @@ export function usePullRequestDisplayGroups({
   const displayGroups = (() => {
     const enriched = groups.map((group) => {
       const overridden = applyPullRequestOverrides(
-        group.entries.map((entry) => withDiffStat(entry, statsByRow)),
+        group.entries,
         overrides,
         pullRequestEntryKey,
         state,
@@ -356,15 +383,7 @@ export function usePullRequestDisplayGroups({
             : overridden,
       };
     });
-    return sortPullRequestGroups(
-      enriched,
-      sort,
-      text,
-      (entry) =>
-        entry.additions + entry.deletions > 0 ||
-        readPullRequestDiffStat(statsByRow, entry) !== undefined,
-      involvement,
-    );
+    return displayPullRequestGroups(enriched, sort, text, statsByRow, sortStatsByRow, involvement);
   })();
   const shownCount = displayGroups.reduce((count, group) => count + group.entries.length, 0);
   const hostActionsOf = pullRequestHostActions(hosts);
@@ -388,5 +407,86 @@ export function usePullRequestDisplayGroups({
     hostActionsOf,
     closeSweepRows,
     listedPullRequestsBySurface,
+  };
+}
+
+const MAX_SEARCH_LABEL_CANDIDATES = 100;
+
+function pullRequestSearchLabels(raw: unknown): PullRequestsSearch["labels"] {
+  const values = (Array.isArray(raw) ? raw : typeof raw === "string" ? [raw] : []).slice(
+    0,
+    MAX_SEARCH_LABEL_CANDIDATES,
+  );
+  const labels: Array<string> = [];
+  const seen = new Set<string>();
+  for (const rawValue of values) {
+    if (typeof rawValue !== "string") continue;
+    const value = boundPullRequestFilterText(rawValue.trim());
+    const key = value.toLowerCase();
+    if (value.length === 0 || seen.has(key)) continue;
+    labels.push(value);
+    seen.add(key);
+    if (labels.length === 10) break;
+  }
+  return labels.length === 0 ? undefined : labels;
+}
+
+const decodeEnvironmentId = Schema.decodeUnknownOption(EnvironmentId);
+const decodeProjectId = Schema.decodeUnknownOption(ProjectId);
+
+function searchString(value: unknown, maxLength: number) {
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  return trimmed ? trimmed.slice(0, maxLength) : undefined;
+}
+
+// Include every optional key as explicit undefined when invalid so raw parent search values do
+// not survive the router's search merge.
+export function validatePullRequestsSearch(raw: Record<string, unknown>): PullRequestsSearch {
+  const projectEnvironmentId = Option.getOrUndefined(decodeEnvironmentId(raw.projectEnvironmentId));
+  return {
+    selectedUrl: searchString(raw.selectedUrl, 4096),
+    involvement:
+      raw.involvement === "reviewing" || raw.involvement === "authored" ? raw.involvement : "all",
+    state:
+      raw.state === "closed" || raw.state === "merged" || raw.state === "all" ? raw.state : "open",
+    sort: SORT_OPTIONS.some((option) => option.value === raw.sort)
+      ? (raw.sort as PullRequestListSort)
+      : undefined,
+    repository: searchString(raw.repository, 200),
+    number:
+      typeof raw.number === "number" && Number.isInteger(raw.number) && raw.number > 0
+        ? raw.number
+        : undefined,
+    projectId: Option.getOrUndefined(decodeProjectId(raw.projectId)),
+    environmentId: Option.getOrUndefined(decodeEnvironmentId(raw.environmentId)),
+    ...(projectEnvironmentId ? { projectEnvironmentId } : {}),
+    host:
+      typeof raw.host === "string"
+        ? boundPullRequestFilterText(raw.host.trim()) || undefined
+        : undefined,
+    selectedProjectId: Option.getOrUndefined(decodeProjectId(raw.selectedProjectId)),
+    selectedHost: searchString(raw.selectedHost, 200),
+    selectedEnvironmentId: Option.getOrUndefined(decodeEnvironmentId(raw.selectedEnvironmentId)),
+    // Keep every query as text so a numeric or structured value still searches.
+    q:
+      raw.q !== undefined && raw.q !== null && raw.q !== ""
+        ? boundPullRequestFilterText(typeof raw.q === "string" ? raw.q : JSON.stringify(raw.q)) ||
+          undefined
+        : undefined,
+    draft: raw.draft === "only" || raw.draft === "hide" ? raw.draft : undefined,
+    review:
+      raw.review === "approved" ||
+      raw.review === "changes-requested" ||
+      raw.review === "review-required" ||
+      raw.review === "none"
+        ? raw.review
+        : undefined,
+    checks: raw.checks === "passing" || raw.checks === "failing" ? raw.checks : undefined,
+    author:
+      typeof raw.author === "string"
+        ? boundPullRequestFilterText(raw.author.trim()) || undefined
+        : undefined,
+    labels: pullRequestSearchLabels(raw.labels),
   };
 }

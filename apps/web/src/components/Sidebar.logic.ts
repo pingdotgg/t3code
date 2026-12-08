@@ -341,7 +341,9 @@ export function sidebarThreadKeyAtY(list: HTMLElement, y: number): string | null
 
 export function resolveSidebarReorderableThreadKeys(input: {
   readonly threads: ReadonlyArray<Pick<SidebarThreadSummary, "environmentId" | "id">>;
-  readonly serverConfigs: ReadonlyMap<EnvironmentId, Pick<EnvironmentServerConfig, "environment">>;
+  readonly serverConfigs:
+    | ReadonlySet<EnvironmentId>
+    | ReadonlyMap<EnvironmentId, Pick<EnvironmentServerConfig, "environment">>;
   readonly connectedEnvironmentIds: readonly EnvironmentId[];
 }) {
   const connectedEnvironmentIds = new Set(input.connectedEnvironmentIds);
@@ -579,12 +581,14 @@ export function buildBulkTitleRegenerationContextMenuItem(input: {
     return {
       id: "regenerate-title",
       label: m(msg`Regenerating… (${{ count: input.supportedCount }})`),
+      icon: "refresh-cw",
       disabled: true,
     };
   }
   return {
     id: "regenerate-title",
     label: m(msg`Regenerate titles (${{ count: input.actionableCount }})`),
+    icon: "refresh-cw",
   };
 }
 
@@ -592,7 +596,7 @@ export function buildBulkUnpinContextMenuItem(input: {
   pinnedCount: number;
 }): ContextMenuItem<"unpin"> | null {
   if (input.pinnedCount === 0) return null;
-  return { id: "unpin", label: m(msg`Unpin (${{ count: input.pinnedCount }})`) };
+  return { id: "unpin", label: m(msg`Unpin (${{ count: input.pinnedCount }})`), icon: "pin-off" };
 }
 
 export interface ThreadStatusPill {
@@ -753,6 +757,15 @@ export function isSidebarNestedLinkClick(target: EventTarget | null): boolean {
       ? target.parentElement
       : null;
   return nodeClosest(parent, "a[href]") !== null;
+}
+
+/** The "New thread in" picker opens unless there is one open project or none; then the current context decides. */
+export function shouldCreateNewThreadInCurrentProject(
+  shiftKey: boolean,
+  openProjectGroupCount: number,
+  projectGroupCount: number,
+): boolean {
+  return shiftKey || openProjectGroupCount === 1 || projectGroupCount === 0;
 }
 
 /**

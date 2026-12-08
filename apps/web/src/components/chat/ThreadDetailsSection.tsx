@@ -20,35 +20,46 @@ const blockIdOf = (element: Element) => {
   return THREAD_DETAILS_BLOCKS.find((block) => block.id === id)?.id;
 };
 
+/** The rounded body cards and the workspace tray hold their rows in. */
+export const THREAD_DETAILS_COMPOSER_CLASS_NAME = "surface-composer rounded-row-card p-0.5";
+
 /** Cards remember their collapse state and move by dragging their heading. */
 export function ThreadDetailsSection({
   title,
   children,
   contentRef,
   summary,
+  collapsedSummary,
   action,
   variant = "card",
   ...props
-}: Omit<ComponentProps<"section">, "className" | "style" | "title" | "aria-labelledby"> & {
+}: Omit<
+  ComponentProps<"section">,
+  "className" | "style" | "title" | "aria-labelledby" | "hidden"
+> & {
   title: string;
   contentRef?: Ref<HTMLDivElement>;
   summary?: ReactNode;
+  /** Shown on the header when collapsed and `summary` is absent. */
+  collapsedSummary?: ReactNode;
   action?: ReactNode;
-  variant?: "card" | "workspace" | "usage";
+  variant?: "card" | "usage";
 }) {
   const contentId = useId();
-  const [collapsed, setCollapsed] = useLocalStorage(
+  const [isCollapsed, setCollapsed] = useLocalStorage(
     "thread-details:collapsed:" + title,
     false,
     Schema.Boolean,
   );
   const order = useClientSettings(resolveThreadDetailsOrder);
   const card = variant === "card";
+  const shownSummary = summary ?? (isCollapsed ? collapsedSummary : undefined);
   return (
     <section
       {...props}
       aria-label={title}
-      className={cn(card && "surface-tray rounded-pane p-1")}
+      data-thread-details-card={card || undefined}
+      className={cn(card && "surface-tray rounded-pane p-1", variant === "usage" && "contents")}
       onDragOver={
         card
           ? (event) => {
@@ -74,7 +85,7 @@ export function ThreadDetailsSection({
     >
       {card ? (
         <div
-          className={cn("flex items-center gap-1 pb-1 ps-3 pe-1", action ? "h-7.5" : "h-6.5")}
+          className={cn("flex h-7 items-center gap-1 ps-3", action ? "pe-0" : "pe-1.5")}
           draggable
           onDragStart={(event) => {
             const block: ThreadDetailsBlockId | undefined = blockIdOf(event.currentTarget);
@@ -85,30 +96,36 @@ export function ThreadDetailsSection({
         >
           <ThreadDetailsControl
             part="heading"
-            aria-expanded={!collapsed}
-            aria-controls={contentId}
-            onClick={() => setCollapsed(!collapsed)}
+            className="self-stretch"
+            aria-expanded={!isCollapsed}
+            aria-controls={children == null ? undefined : contentId}
+            onClick={() => setCollapsed(!isCollapsed)}
           >
-            <span>{title}</span>
-            {summary ? (
-              <span className="ms-auto truncate text-caption text-dim-foreground">{summary}</span>
+            <span className="shrink-0">{title}</span>
+            {shownSummary !== undefined ? (
+              <span className="ms-auto truncate text-caption text-muted-foreground">
+                {shownSummary}
+              </span>
             ) : null}
           </ThreadDetailsControl>
           {action}
         </div>
       ) : null}
-      <div
-        id={contentId}
-        ref={contentRef}
-        hidden={card && collapsed}
-        className={cn(
-          "flex flex-col",
-          card && "surface-composer rounded-lg p-0.5",
-          card && collapsed && "hidden",
-        )}
-      >
-        {children}
-      </div>
+      {/* A card with only a heading (Lineage keeping its menu) draws no empty tray. */}
+      {children == null ? null : (
+        <div
+          id={contentId}
+          ref={contentRef}
+          hidden={card && isCollapsed}
+          className={cn(
+            variant === "usage" ? "contents" : "flex flex-col",
+            card && THREAD_DETAILS_COMPOSER_CLASS_NAME,
+            card && isCollapsed && "hidden",
+          )}
+        >
+          {children}
+        </div>
+      )}
     </section>
   );
 }

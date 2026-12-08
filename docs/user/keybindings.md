@@ -66,9 +66,9 @@ Join modifiers and keys with `+` (`mod`, `cmd`/`meta`, `ctrl`/`control`, `alt`/`
 
 ### When conditions
 
-Available context keys: `terminalFocus`, `terminalOpen`, `previewFocus`, `previewOpen`, `rightPanelOpen`, `modelPickerOpen`, `usagePageOpen`, `composerFocus`, `draftThreadRoute`, `turnRunning`, `assistantSelection`, `composerEmpty`, `editableFocus`, `isMac`, `isWeb`, `isDesktop`. Unknown keys evaluate to `false`.
+Available context keys: `terminalFocus`, `terminalOpen`, `previewFocus`, `previewOpen`, `rightPanelOpen`, `modelPickerOpen`, `usagePageOpen`, `composerFocus`, `draftThreadRoute`, `turnRunning`, `assistantSelection`, `composerEmpty`, `editableFocus`, `isWeb`, `isDesktop`, `isMac`. Unknown keys evaluate to `false`.
 
-In a thread, `assistantSelection` is true while a citable passage of an assistant response is selected.
+In a thread, `rightPanelOpen` is true while a side pane is open (`mod+t` opens a new tab in the focused pane), `assistantSelection` is true while a citable passage of an assistant response is selected, and `isMac` is true on macOS.
 
 Combine with `!`, `&&`, `||`, and parentheses:
 
@@ -92,8 +92,8 @@ The last matching rule in `keybindings.json` wins, even across different command
 
 ## Reserved and platform shortcuts
 
-- `mod+w` (desktop) closes the focused terminal, the selected range of right-panel tabs, or the active tab if there is no range. On web, browsers intercept `mod+w`. Rebind `rightPanel.close` and `terminal.close` to a shortcut such as `alt+w`.
-- `mod+shift+t`: Reopens the last closed panel tab (files, diffs, PRs, browsers, devices) in order. Browser tabs reopen as fresh sessions. Rebind on web if your browser intercepts it.
+- `mod+w` (desktop) closes the focused terminal, the selected range of side-pane tabs, the active side-pane tab, or the focused tab; it never closes the window. On web, browsers intercept `mod+t`, `mod+n`, and `mod+w`; use `+`, the tab menu, or rebind `tab.new`, `tab.close`, and `terminal.close` (`mod+alt+w` also closes a tab). See [Tabs, panes and workspaces](./layout.md) for layout shortcuts.
+- `mod+shift+t`: Reopens the last closed tab across the app (files, diffs, PRs, browsers, devices) in order. Browser tabs reopen as fresh sessions, and incognito tabs can reopen until you reload or quit. Rebind on web if your browser intercepts it.
 - Keep `!terminalFocus` when remapping shortcuts that shouldn't intercept terminal input. `sidebar.toggle` ignores `Ctrl+B` inside terminals so `tmux` keeps its prefix (`Cmd+B` still works on macOS).
 
 ## Desktop quit shortcut

@@ -177,6 +177,12 @@ it.effect.each(deliveries)(
               mcpSubmitOAuthCallbackUrl: () => Effect.die("unexpected MCP sign-in"),
               reconnectMcpServer: () => Effect.die("unexpected MCP reconnect"),
               listPermissionRules: Effect.die("unexpected permission rules read"),
+              getContextUsage: Effect.fail(
+                new ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerError({
+                  method: "getContextUsage",
+                  cause: new Error("Unsupported control request subtype"),
+                }),
+              ),
               stopTask: () => Effect.void,
               interrupt: Effect.die("automatic delivery must never interrupt"),
               close: Effect.void,
@@ -607,6 +613,12 @@ it.effect("offers a continuation for a later wake after a queued continuation is
                 mcpSubmitOAuthCallbackUrl: () => Effect.die("unexpected MCP sign-in"),
                 reconnectMcpServer: () => Effect.die("unexpected MCP reconnect"),
                 listPermissionRules: Effect.die("unexpected permission rules read"),
+                getContextUsage: Effect.fail(
+                  new ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerError({
+                    method: "getContextUsage",
+                    cause: new Error("Unsupported control request subtype"),
+                  }),
+                ),
                 stopTask: () => Effect.void,
                 interrupt: Effect.void,
                 close: Effect.void,
@@ -811,6 +823,12 @@ it.effect.each(["Claude cancels it twice", "the Claude process exits"] as const)
               mcpSubmitOAuthCallbackUrl: () => Effect.die("unexpected MCP sign-in"),
               reconnectMcpServer: () => Effect.die("unexpected MCP reconnect"),
               listPermissionRules: Effect.die("unexpected permission rules read"),
+              getContextUsage: Effect.fail(
+                new ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerError({
+                  method: "getContextUsage",
+                  cause: new Error("Unsupported control request subtype"),
+                }),
+              ),
               stopTask: () => Effect.void,
               interrupt: Queue.shutdown(sdkMessages),
               close: Effect.void,
@@ -1144,6 +1162,12 @@ const exitWhileIdle = (options: {
                     mcpSubmitOAuthCallbackUrl: () => Effect.die("unexpected MCP sign-in"),
                     reconnectMcpServer: () => Effect.die("unexpected MCP reconnect"),
                     listPermissionRules: Effect.die("unexpected permission rules read"),
+                    getContextUsage: Effect.fail(
+                      new ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerError({
+                        method: "getContextUsage",
+                        cause: new Error("Unsupported control request subtype"),
+                      }),
+                    ),
                     stopTask: () => Effect.void,
                     interrupt: Effect.void,
                     close: Queue.shutdown(sdkMessages),

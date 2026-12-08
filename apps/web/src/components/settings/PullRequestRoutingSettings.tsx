@@ -127,7 +127,8 @@ export function PullRequestRoutingSettings({
             }}
           >
             <SelectTrigger
-              size="xs"
+              variant="well"
+              size="compact"
               className="w-32"
               aria-label={gt`${{ environment: environment.label }} pull request routing`}
             >

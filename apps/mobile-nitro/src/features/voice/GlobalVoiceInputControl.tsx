@@ -22,7 +22,9 @@ export function GlobalVoiceInputControl() {
     !(voice.ownerKey !== null && voice.focusedOwners.has(voice.ownerKey));
 
   const phase = voice.state.phase;
-  const openSettings = phase === "error" && voice.state.errorAction === "settings";
+  const openSettings =
+    phase === "error" &&
+    (voice.state.errorAction === "settings" || voice.state.errorCode === "microphone-blocked");
   const label = voice.label ?? m(msg({ context: "noun, the draft being dictated into" })`Draft`);
   const statusLabel = presentation.statusLabel ?? "";
   const elapsedText = formatVoiceElapsed(voice.elapsedSeconds);

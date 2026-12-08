@@ -23,6 +23,7 @@ import { environmentThreadShells, threadEnvironment } from "../../state/threads.
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
+import { SurfaceFrame } from "../../ui/SurfaceFrame.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { showAlert } from "../../ui/uikit.ts";
 
@@ -190,52 +191,86 @@ export function BackgroundWorkLine(props: {
     }
   };
 
+  const singleItem = presentation.items.length === 1 ? presentation.items[0] : undefined;
+  const hasNamedSingleItem =
+    singleItem !== undefined &&
+    presentation.title.includes(" · ") &&
+    presentation.title.endsWith(singleItem.label);
+  const statusTitle = hasNamedSingleItem
+    ? presentation.waiting
+      ? m(msg({ context: "thread status" })`Waiting`)
+      : m(msg({ context: "thread status" })`Running`)
+    : presentation.title;
+  const statusDetail = hasNamedSingleItem ? singleItem.label : undefined;
+
   return (
-    <View
-      layout={{
+    <SurfaceFrame
+      tokens={theme.surfaceTokens.card}
+      cornerRadius={16}
+      contentLayout={{
         flexDirection: "row",
         alignItems: "center",
         gap: 8,
-        minHeight: 44,
-        paddingLeft: 14,
+        minHeight: 40,
+        paddingLeft: 12,
         paddingRight: 6,
-        borderWidth: 1,
       }}
-      style={{ background: theme.glassFallback, cornerRadius: 22, borderColor: theme.border }}
     >
       <Pressable
         onPress={() => navigation.push("ThreadBackgroundWork", props.threadRef)}
-        layout={{ flex: 1, flexDirection: "row", alignItems: "center", gap: 8, minHeight: 44 }}
+        layout={{ flex: 1, flexDirection: "row", alignItems: "center", gap: 8, minHeight: 40 }}
       >
         <Icon
           name={presentation.waiting ? "person.2" : "terminal"}
           size={13}
-          color={theme.foreground}
+          color={theme.iconMuted}
         />
-        <Text
-          fontSize={13}
-          fontWeight="medium"
-          color={theme.foreground}
-          numberOfLines={1}
-          iosRenderer="label"
-          layout={{ flex: 1 }}
+        <View
+          layout={{
+            flex: 1,
+            minWidth: 0,
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 6,
+          }}
         >
-          {presentation.title}
-        </Text>
+          <Text
+            fontSize={12}
+            fontWeight="medium"
+            color={statusDetail === undefined ? theme.muted : theme.secondary}
+            numberOfLines={1}
+            iosRenderer="label"
+            layout={{ flexShrink: statusDetail === undefined ? 1 : 0 }}
+          >
+            {statusTitle}
+          </Text>
+          {statusDetail === undefined ? null : (
+            <Text
+              fontSize={12}
+              color={theme.muted}
+              numberOfLines={1}
+              iosRenderer="label"
+              ellipsizeMode="tail"
+              layout={{ flex: 1, minWidth: 0 }}
+            >
+              {statusDetail}
+            </Text>
+          )}
+        </View>
       </Pressable>
       <Pressable
         onPress={() => void runStop()}
-        layout={{ height: 32, justifyContent: "center", paddingLeft: 12, paddingRight: 12 }}
+        layout={{ height: 28, justifyContent: "center", paddingLeft: 10, paddingRight: 10 }}
         style={{
-          background: theme.secondaryButton,
-          cornerRadius: 16,
+          background: theme.subtle,
+          cornerRadius: 14,
           opacity: !props.canOperate || pending ? 0.4 : 1,
         }}
       >
-        <Text fontSize={13} fontWeight="medium" color={theme.secondaryButtonForeground}>
+        <Text fontSize={12} fontWeight="medium" color={theme.secondary}>
           {pending ? m(msg("Stopping...")) : m(msg({ context: "verb, button" })`Stop`)}
         </Text>
       </Pressable>
-    </View>
+    </SurfaceFrame>
   );
 }

@@ -18,6 +18,7 @@ import { T, useGT } from "gt-react";
 
 import { Button } from "~/components/ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "~/components/ui/input-group";
+import { StatusDot } from "~/components/ui/status-dot";
 import { Tooltip, TooltipTrigger } from "~/components/ui/tooltip";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 import { cn } from "~/lib/utils";
@@ -191,7 +192,7 @@ export function PreviewChromeRow({
                   aria-label={gt`Search or enter URL`}
                   data-workspace-focus-default
                   spellCheck={false}
-                  disabled={inputDisabled}
+                  readOnly={inputDisabled}
                   data-preview-url-input
                   size="sm"
                 />
@@ -277,7 +278,9 @@ export function PreviewChromeRow({
           >
             <Camera className={cn(recording && "text-destructive")} />
             {recording ? (
-              <span className="absolute right-0.5 top-0.5 size-1.5 motion-safe:animate-status-pulse rounded-full bg-destructive" />
+              <span className="absolute right-0.5 top-0.5 flex">
+                <StatusDot tone="danger" pulse />
+              </span>
             ) : null}
           </SharedTooltipTrigger>
         ) : null}

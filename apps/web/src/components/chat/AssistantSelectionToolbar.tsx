@@ -4,15 +4,10 @@ import {
   type AssistantCitation,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
-import { useAtomValue } from "@effect/atom-react";
-import { msg, useGT } from "gt-react";
-import { m } from "~/i18n/messages";
-import { CopyIcon, MessagesSquareIcon, TextQuoteIcon, Volume2Icon } from "lucide-react";
+import { useGT } from "gt-react";
+import { MessagesSquareIcon, QuoteIcon, Volume2Icon } from "lucide-react";
 import { use, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
-import { useStableCallback } from "~/hooks/useStableCallback";
-import { shortcutLabelForCommand } from "~/keybindings";
 import {
   captureAssistantTextSelection,
   type AssistantCitationSourceAnchor,
@@ -23,10 +18,8 @@ import {
   resolveSelectionToolbarMaxWidth,
   resolveSelectionToolbarPosition,
 } from "~/lib/selectionActions";
-import { primaryServerKeybindingsAtom } from "~/state/server";
+import { useStableCallback } from "~/hooks/useStableCallback";
 import { Button } from "../ui/button";
-import { Kbd } from "../ui/kbd";
-import { toastManager } from "../ui/toast";
 import { BackgroundThreadContext } from "./backgroundThread";
 
 // The one visible selection toolbar registers its cite action here so the
@@ -61,7 +54,6 @@ export function AssistantSelectionToolbar({
     readonly read: (messageId: MessageId, node: Node, offset: number) => void;
   };
 }) {
-  const backgroundThread = use(BackgroundThreadContext);
   const [selection, setSelection] = useState<{
     citation: AssistantCitation;
     placement: Pick<
@@ -70,9 +62,9 @@ export function AssistantSelectionToolbar({
     >;
     sourceAnchor: AssistantCitationSourceAnchor;
   } | null>(null);
-  const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const toolbarRef = useRef<HTMLDivElement>(null);
   const actionsRef = useRef<ReturnType<typeof observeSelectionActions> | null>(null);
+  const backgroundThread = use(BackgroundThreadContext);
   const gt = useGT();
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures the toolbar DOM node and places it beside the selection before paint; its size follows the actions shown
@@ -95,7 +87,7 @@ export function AssistantSelectionToolbar({
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to document selectionchange and keydown to track text selections in the viewport
   useEffect(() => {
-    if (!viewport || backgroundThread) return;
+    if (!viewport) return;
     const clear = () => setSelection(null);
     const update = () => {
       const nativeSelection = window.getSelection();
@@ -197,11 +189,11 @@ export function AssistantSelectionToolbar({
       ) {
         return;
       }
-      const firstAction = toolbar.querySelector<HTMLButtonElement>("button:enabled");
-      if (!firstAction) return;
+      const action = toolbar.querySelector<HTMLButtonElement>("button:enabled");
+      if (!action) return;
       event.preventDefault();
       event.stopPropagation();
-      firstAction.focus({ preventScroll: true });
+      action.focus({ preventScroll: true });
     };
     // Tab belongs to the foreground chat; a background timeline only follows its selection.
     if (!backgroundThread) document.addEventListener("keydown", focusActions, true);
@@ -256,97 +248,76 @@ export function AssistantSelectionToolbar({
     window.getSelection()?.removeAllRanges();
     dismiss();
   };
-  const copy = () => {
-    const text = window.getSelection()?.toString() || selection.citation.text;
-    // The native copy runs the chat's copy handlers, so markdown and citations copy like Mod+C.
-    const copied = (() => {
-      try {
-        return document.execCommand("copy");
-      } catch {
-        return false;
-      }
-    })();
-    const done = () => {
-      toastManager.add({ type: "success", title: m(msg("Copied to clipboard")) });
+  const handleKeyDown = (event: React.KeyboardEvent) => {
+    event.stopPropagation();
+    if (event.key === "Escape" && !event.nativeEvent.isComposing) {
+      event.preventDefault();
       dismiss();
-    };
-    if (copied) {
-      done();
-      return;
     }
-    void writeTextToClipboard(text, {
-      target: "selection",
-      unavailableMessage: msg("Clipboard API is unavailable while copying text."),
-      failureMessage: msg("Failed to copy text to the clipboard."),
-    }).then(done, (error: unknown) => {
-      toastManager.add({
-        type: "error",
-        title: gt`Could not copy selection`,
-        description: error instanceof Error ? error.message : gt`An error occurred.`,
-      });
-    });
   };
-  const citeShortcut = shortcutLabelForCommand(keybindings, "chat.citeSelection", {
-    context: { assistantSelection: true },
-  });
+  if (!onAskInSideChat && !readable && onCite) {
+    return createPortal(
+      <div ref={toolbarRef} className="fixed z-50">
+        <Button
+          type="button"
+          size="xs"
+          variant="floating"
+          disabled={tooLong}
+          aria-label={tooLong ? gt`Selection is too long to cite` : gt`Cite selection in composer`}
+          onPointerDown={(event) => event.preventDefault()}
+          onClick={cite}
+          onKeyDown={handleKeyDown}
+        >
+          <QuoteIcon aria-hidden="true" className="size-3.5" />
+          {tooLong
+            ? gt`Shorten selection`
+            : gt({ context: "verb, button that quotes the selected text" })`Cite`}
+        </Button>
+      </div>,
+      document.body,
+    );
+  }
   return createPortal(
     <div
       ref={toolbarRef}
       role="toolbar"
       aria-label={gt`Selection actions`}
-      className="fixed z-50 flex min-h-8 flex-wrap items-center gap-0.5 rounded-project-icon surface-popover p-0.75"
+      className="fixed z-50 flex flex-wrap items-center gap-0.5 rounded-control surface-popover p-0.5"
       onPointerDown={(event) => event.preventDefault()}
-      onKeyDown={(event) => {
-        event.stopPropagation();
-        if (event.key === "Escape" && !event.nativeEvent.isComposing) {
-          event.preventDefault();
-          dismiss();
-        }
-      }}
+      onKeyDown={handleKeyDown}
     >
-      {/* Cite is the toolbar's primary action, so it sits on the selected fill. */}
       {onCite ? (
-        <>
-          <span className={tooLong ? "flex" : "flex rounded-control surface-selected-soft"}>
-            <Button
-              variant="ghost"
-              size="xs"
-              disabled={tooLong}
-              aria-label={
-                tooLong ? gt`Selection is too long to cite` : gt`Cite selection in composer`
-              }
-              aria-keyshortcuts={citeShortcut ?? undefined}
-              onClick={cite}
-            >
-              <TextQuoteIcon aria-hidden="true" />
-              {tooLong ? gt`Shorten selection` : gt`Cite in composer`}
-              {!tooLong && citeShortcut ? <Kbd>{citeShortcut}</Kbd> : null}
-            </Button>
-          </span>
-          <span aria-hidden="true" className="h-4 w-px shrink-0 bg-divider" />
-        </>
+        <Button
+          type="button"
+          variant="ghost"
+          size="xs"
+          disabled={tooLong}
+          aria-label={tooLong ? gt`Selection is too long to cite` : gt`Cite selection in composer`}
+          onClick={cite}
+        >
+          <QuoteIcon aria-hidden="true" className="size-3.5" />
+          {tooLong
+            ? gt`Shorten selection`
+            : gt({ context: "verb, button that quotes the selected text" })`Cite`}
+        </Button>
+      ) : null}
+      {onCite && (onAskInSideChat || readable) ? (
+        <span aria-hidden="true" className="h-4 w-px shrink-0 bg-divider" />
       ) : null}
       {onAskInSideChat ? (
-        <>
-          <Button variant="ghost" size="xs" disabled={tooLong} onClick={askInSideChat}>
-            <MessagesSquareIcon aria-hidden="true" />
-            {gt`Ask in side chat`}
-          </Button>
-          <span aria-hidden="true" className="h-4 w-px shrink-0 bg-divider" />
-        </>
+        <Button type="button" variant="ghost" size="xs" disabled={tooLong} onClick={askInSideChat}>
+          <MessagesSquareIcon aria-hidden="true" className="size-3.5" />
+          {gt`Ask in side chat`}
+        </Button>
       ) : null}
-      <Button variant="ghost" size="xs" onClick={copy}>
-        <CopyIcon aria-hidden="true" />
-        {gt({ context: "verb, copies text to the clipboard" })`Copy`}
-      </Button>
+      {onAskInSideChat && readable ? (
+        <span aria-hidden="true" className="h-4 w-px shrink-0 bg-divider" />
+      ) : null}
       {readable ? (
-        <>
-          <span aria-hidden="true" className="h-4 w-px shrink-0 bg-divider" />
-          <Button variant="ghost" size="xs" onClick={read}>
-            <Volume2Icon aria-hidden="true" />
-            {gt`Read from here`}
-          </Button>
-        </>
+        <Button type="button" variant="ghost" size="xs" onClick={read}>
+          <Volume2Icon aria-hidden="true" className="size-3.5" />
+          {gt`Read from here`}
+        </Button>
       ) : null}
     </div>,
     document.body,

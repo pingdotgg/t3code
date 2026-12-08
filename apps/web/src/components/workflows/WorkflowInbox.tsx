@@ -176,6 +176,9 @@ const LETTER_WIDGETS =
 // run or linked item: those are another view's, whose own Enter must stay theirs.
 const KEY_AREAS: ReadonlySet<FocusArea> = new Set<FocusArea>(["list", "viewer", "control", "page"]);
 
+// The Workflows page in its pane; the pane host around it is the window's main landmark.
+const WORKFLOWS_PAGE = '[data-workspace-area="workflows"]';
+
 const rowId = (key: string) => `workflow-inbox-${encodeURIComponent(key)}`;
 
 interface Answered {
@@ -494,7 +497,8 @@ export function WorkflowInbox({
       if (isEditable(target)) return "field";
       return takesLetters(target) ? "widget" : "control";
     }
-    return root.current?.closest("main")?.contains(target) && !takesLetters(target)
+    // The page, not the window: other panes beside it keep their own keys.
+    return root.current?.closest(WORKFLOWS_PAGE)?.contains(target) && !takesLetters(target)
       ? "page"
       : "outside";
   };
@@ -948,7 +952,7 @@ export function WorkflowInbox({
     const idle =
       active === document.body ||
       (active instanceof Element &&
-        element.closest("main")?.contains(active) === true &&
+        element.closest(WORKFLOWS_PAGE)?.contains(active) === true &&
         !takesLetters(active));
     if (idle) element.focus({ preventScroll: true });
   };
@@ -1105,7 +1109,7 @@ export function WorkflowInbox({
           aria-label={allRuns ? gt`Workflow runs` : gt`Questions waiting on you`}
           // An attribute, not a class: focus returns to the list once it is no longer hidden.
           hidden={listHidden}
-          className="flex min-h-0 w-full flex-col border-r border-divider md:w-[42%] md:max-w-[620px] md:min-w-[340px]"
+          className="@container/list flex min-h-0 w-full flex-col border-r border-divider md:w-[42%] md:max-w-[620px] md:min-w-[340px]"
         >
           <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-divider px-2 py-1.5">
             <div className="relative min-w-36 flex-1">
@@ -1521,15 +1525,17 @@ function InboxRowItem({
         ) : (
           <ItemGlyph item={row.item} />
         )}
-        <span className={cn("min-w-0 flex-1 truncate", answered !== null && "line-through")}>
+        <span className={cn("min-w-32 flex-1 truncate", answered !== null && "line-through")}>
           {title}
         </span>
-        {node === null ? null : <WorkflowRunTrack node={node} className="hidden sm:flex" />}
+        {node === null ? null : (
+          <WorkflowRunTrack node={node} className="hidden sm:@min-[28rem]/list:flex" />
+        )}
         {answered !== null || pending !== null || asks || node === null ? (
           <>
             <span
               className={cn(
-                "w-28 shrink-0 truncate text-meta",
+                "w-28 shrink truncate text-meta",
                 failed
                   ? "text-destructive-foreground"
                   : asks && pending === null
@@ -1552,7 +1558,7 @@ function InboxRowItem({
 function RunPhase({ node, nowMs }: { readonly node: WorkflowRunNode; readonly nowMs: number }) {
   const gt = useGT();
   const phase = useWorkflowRunPhase(node, nowMs);
-  const className = cn("w-28 shrink-0 truncate text-meta", WORKFLOW_TONE_TEXT[phase.tone]);
+  const className = cn("w-28 shrink truncate text-meta", WORKFLOW_TONE_TEXT[phase.tone]);
   return (
     <>
       {phase.stalled ? (
@@ -1772,7 +1778,7 @@ function InboxPreview({
                       className={cn(
                         "flex w-full flex-col items-start gap-0.5 rounded-control px-2.5 py-2 group-focus-visible/choice:ring-2 group-focus-visible/choice:ring-ring group-focus-visible/choice:ring-inset group-disabled/choice:opacity-60",
                         isArmed
-                          ? "surface-selected ring-1 ring-primary ring-inset"
+                          ? "border border-ring surface-selected"
                           : "surface-raised group-enabled/choice:group-hover/choice:surface-raised-hover",
                       )}
                     >
@@ -1951,7 +1957,7 @@ function RunLayer({
     <div
       ref={boxRef}
       inert={covered}
-      className="absolute inset-0 isolate z-10 flex flex-col bg-background surface-grain"
+      className="absolute inset-0 isolate z-10 flex flex-col bg-(--background) surface-grain"
     >
       <div
         ref={scrollRef}
@@ -2005,7 +2011,7 @@ function LinkedViewer({
   return (
     <div
       ref={boxRef}
-      className="absolute inset-0 isolate z-20 flex flex-col bg-background surface-grain"
+      className="absolute inset-0 isolate z-20 flex flex-col bg-(--background) surface-grain"
     >
       <div className="flex h-9 shrink-0 items-center gap-1 border-b border-divider px-2">
         <Button size="compact" variant="ghost" onClick={onBack}>

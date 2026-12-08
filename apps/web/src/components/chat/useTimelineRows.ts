@@ -12,38 +12,47 @@ import {
   applyWorkingWindow,
   applyBackgroundActivityGroups,
 } from "./MessagesTimeline.logic";
-import { type HandoffTimelineRun } from "./V2LifecycleRow";
+import { visibleSwitchRunId, type HandoffTimelineRun } from "@t3tools/client-runtime/handoff";
+import type { RunId } from "@t3tools/contracts";
+import type { TimelineEntry } from "../../session-logic";
 import { type SlashCommandCatalog } from "./timelineSlashCommands";
 import { shallow } from "zustand/vanilla/shallow";
 
 const EMPTY_TIMELINE_RUNS: ReadonlyArray<HandoffTimelineRun> = [];
 
-function createHandoffRunsProjector() {
-  let source: ReadonlyArray<HandoffTimelineRun> | null = null;
-  let signature = "";
-  let value: ReadonlyArray<HandoffTimelineRun> = EMPTY_TIMELINE_RUNS;
-  return (runs: ReadonlyArray<HandoffTimelineRun>): ReadonlyArray<HandoffTimelineRun> => {
-    if (source === runs) return value;
-    const nextSignature = handoffRunsSignature(runs);
-    if (nextSignature !== signature) {
-      signature = nextSignature;
-      value = runs.map((run) => ({
-        id: run.id,
-        ordinal: run.ordinal,
-        providerInstanceId: run.providerInstanceId,
-        modelSelection: run.modelSelection,
-      }));
-    }
-    source = runs;
-    return value;
-  };
-}
-
 export function useStableHandoffRuns(
   runs: ReadonlyArray<HandoffTimelineRun>,
-): ReadonlyArray<HandoffTimelineRun> {
-  const [project] = useState(createHandoffRunsProjector);
-  return project(runs);
+  timelineEntries: ReadonlyArray<TimelineEntry>,
+) {
+  const [state, setState] = useState(() => ({
+    source: null as ReadonlyArray<HandoffTimelineRun> | null,
+    entries: null as ReadonlyArray<TimelineEntry> | null,
+    signature: "",
+    value: { runs: EMPTY_TIMELINE_RUNS, shownRunIds: new Set<RunId>() },
+  }));
+  if (state.source === runs && state.entries === timelineEntries) return state.value;
+  const shownRunIds = new Set<RunId>();
+  for (const entry of timelineEntries) {
+    if (entry.kind !== "event" && entry.kind !== "message") continue;
+    const runId = entry.projectedItem ? visibleSwitchRunId(entry.projectedItem.item) : null;
+    if (runId !== null) shownRunIds.add(runId);
+  }
+  const signature = handoffRunsSignature(runs, shownRunIds);
+  const value =
+    signature === state.signature
+      ? state.value
+      : {
+          runs: runs.map(({ id, ordinal, providerInstanceId, modelSelection, status }) => ({
+            id,
+            ordinal,
+            providerInstanceId,
+            modelSelection,
+            status,
+          })),
+          shownRunIds,
+        };
+  setState({ source: runs, entries: timelineEntries, signature, value });
+  return value;
 }
 
 interface TimelineRowsEntry {
@@ -96,9 +105,24 @@ export function useIncrementalTimelineRows(
 }
 
 function sameStableRowsInput(a: StableTimelineRowsInput, b: StableTimelineRowsInput): boolean {
-  const { expandedWorkGroupIds: aGroups, pendingApprovalRequestIds: aApprovals, ...aRest } = a;
-  const { expandedWorkGroupIds: bGroups, pendingApprovalRequestIds: bApprovals, ...bRest } = b;
-  return shallow(aGroups, bGroups) && shallow(aApprovals, bApprovals) && shallow(aRest, bRest);
+  const {
+    expandedWorkGroupIds: aGroups,
+    pendingApprovalRequestIds: aApprovals,
+    childApprovalThreadIds: aChildApprovals,
+    ...aRest
+  } = a;
+  const {
+    expandedWorkGroupIds: bGroups,
+    pendingApprovalRequestIds: bApprovals,
+    childApprovalThreadIds: bChildApprovals,
+    ...bRest
+  } = b;
+  return (
+    shallow(aGroups, bGroups) &&
+    shallow(aApprovals, bApprovals) &&
+    shallow(aChildApprovals, bChildApprovals) &&
+    shallow(aRest, bRest)
+  );
 }
 
 function createStableRowsProjector() {
@@ -106,12 +130,14 @@ function createStableRowsProjector() {
   let currentSource: MessagesTimelineRow[] | null = null;
   let currentInput: StableTimelineRowsInput | null = null;
   let currentStable: StableMessagesTimelineRowsState = { byId: new Map(), result: [] };
+  let currentHoldAnswers = false;
   const cachedBySource = new WeakMap<
     MessagesTimelineRow[],
     {
       readonly identity: string;
       readonly input: StableTimelineRowsInput;
       readonly stable: StableMessagesTimelineRowsState;
+      readonly holdAnswers: boolean;
     }
   >();
   return (
@@ -133,6 +159,7 @@ function createStableRowsProjector() {
           identity: currentIdentity,
           input: currentInput,
           stable: currentStable,
+          holdAnswers: currentHoldAnswers,
         });
       }
       const restored = cachedBySource.get(rows);
@@ -145,10 +172,21 @@ function createStableRowsProjector() {
         currentSource = rows;
         currentInput = input;
         currentStable = restored.stable;
+        currentHoldAnswers = restored.holdAnswers;
         return currentStable.result;
       }
     }
     const previous = currentIdentity === identity ? currentStable : { byId: new Map(), result: [] };
+    // Labs fold off: the running turn streams in place and wake-ups keep their rows, like main.
+    if (!input.turnWorkFold) {
+      const stable = computeStableMessagesTimelineRows(rows, previous);
+      currentIdentity = identity;
+      currentSource = rows;
+      currentInput = input;
+      currentStable = stable;
+      currentHoldAnswers = false;
+      return stable.result;
+    }
     const windowed = input.windowlessCitation
       ? rows
       : applyWorkingWindow(rows, input, input.workingHistoryKey);
@@ -157,16 +195,27 @@ function createStableRowsProjector() {
       windowed.some(
         (row) =>
           row.kind === "working" &&
-          row.window?.items.some((item) => item.id === input.activeFindEntryId),
+          (row.window?.items.some((item) => item.id === input.activeFindEntryId) ||
+            row.window?.warnings.some((warning) => warning.id === input.activeFindEntryId)),
       )
         ? rows
         : windowed;
-    const groupedRows = applyBackgroundActivityGroups(visibleRows, input, previous.result);
+    // Read when the timeline changes, so returning to the end does not pull an answer from view.
+    const holdAnswers =
+      currentIdentity === identity && currentInput?.timelineEntries === input.timelineEntries
+        ? currentHoldAnswers
+        : !input.following;
+    const groupedRows = applyBackgroundActivityGroups(
+      visibleRows,
+      { ...input, holdAnswers },
+      previous.result,
+    );
     const stable = computeStableMessagesTimelineRows(groupedRows, previous);
     currentIdentity = identity;
     currentSource = rows;
     currentInput = input;
     currentStable = stable;
+    currentHoldAnswers = holdAnswers;
     return stable.result;
   };
 }
@@ -184,6 +233,7 @@ type StableTimelineRowsInput = Parameters<typeof applyBackgroundActivityGroups>[
   readonly pendingApprovalRequestIds: NonNullable<
     MessagesTimelineRowsInput["pendingApprovalRequestIds"]
   >;
+  readonly childApprovalThreadIds: NonNullable<MessagesTimelineRowsInput["childApprovalThreadIds"]>;
   readonly isWorking: boolean;
   readonly runlessWorkActive: boolean;
   readonly toolCallVisibility: Exclude<MessagesTimelineRowsInput["toolCallVisibility"], undefined>;
@@ -191,6 +241,8 @@ type StableTimelineRowsInput = Parameters<typeof applyBackgroundActivityGroups>[
   readonly workingHistoryKey: string | null;
   readonly windowlessCitation: boolean;
   readonly activeFindEntryId: string | null;
+  readonly turnWorkFold: boolean;
+  readonly following: boolean;
 };
 
 export function useTimelineSlashCommandCatalog(

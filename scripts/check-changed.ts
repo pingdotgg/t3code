@@ -631,6 +631,10 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     ...(code.length > 0
       ? [command("lint", ["lint", "--no-error-on-unmatched-pattern", ...code])]
       : []),
+    // Lint compares each file with its ceiling; only the last pushed table shows a raise.
+    ...(files.includes("lint-ceilings.json")
+      ? [command("lint ceilings", ["exec", "node", "scripts/lint-ceilings.ts", "--check"])]
+      : []),
     ...(runKnip ? [command("knip", ["run", "knip:check"])] : []),
     ...graphql.map((dir) =>
       command(`graphql (${dir})`, ["run", "--filter", `./${dir}`, "generate", "--check"]),

@@ -12,7 +12,7 @@ import {
   ArchiveIcon,
   FlaskConicalIcon,
   BotIcon,
-  CameraIcon,
+  ScanIcon,
   PlugIcon,
   CalendarClockIcon,
   FileDiffIcon,
@@ -25,6 +25,7 @@ import {
   PanelsTopLeftIcon,
   KeyboardIcon,
   KeyRoundIcon,
+  LayoutDashboardIcon,
   MicIcon,
   PaletteIcon,
   SearchIcon,
@@ -90,9 +91,10 @@ const SETTINGS_SECTION_ICONS: Readonly<
   "/settings/appearance": PaletteIcon,
   "/settings/chat": MessageSquareTextIcon,
   "/settings/diffs": FileDiffIcon,
+  "/settings/layout": LayoutDashboardIcon,
   "/settings/projects": PanelsTopLeftIcon,
   "/settings/keybindings": KeyboardIcon,
-  "/settings/snap-shot": CameraIcon,
+  "/settings/snap-shot": ScanIcon,
   "/settings/providers": BotIcon,
   "/settings/tools": PlugIcon,
   "/settings/threads": MessagesSquareIcon,
@@ -267,6 +269,7 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
 
   return (
     <nav
+      data-chrome-scope
       {...navArea}
       role="navigation"
       aria-label={gt`Settings sections`}
@@ -280,7 +283,9 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
       <SidebarContent
         className="overflow-x-hidden"
         fixedHeader={
-          <div className={cn("px-3 pt-3 pb-3.5", !compactSearchOpen && "max-md:hidden")}>
+          <div
+            className={cn("px-3 pt-3 pb-3.5", compactSearchOpen ? "max-md:pe-24" : "max-md:hidden")}
+          >
             {/* Pen EV7oi: a search field with a trailing slash hint. */}
             <div className={compactSearchOpen ? undefined : "max-md:hidden"}>
               {/* A search landmark, so the nav holds no group without a heading. */}
@@ -388,10 +393,15 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
                     >
                       <SettingsSectionIcon to={item.to} />
                       <span className="min-w-0 flex-1">
-                        <span className="block truncate text-sm font-medium text-sidebar-foreground">
+                        <span className="block truncate text-label text-inherit">
                           {m(item.title)}
                         </span>
-                        <span className="block truncate text-2xs text-dim-foreground">
+                        <span
+                          className={cn(
+                            "block truncate text-caption",
+                            index === activeResultIndex ? "text-inherit" : "text-dim-foreground",
+                          )}
+                        >
                           {m(SETTINGS_SECTION_LABELS[item.to])}
                         </span>
                       </span>

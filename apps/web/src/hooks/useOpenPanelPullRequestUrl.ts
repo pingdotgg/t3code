@@ -7,7 +7,7 @@ import {
   resolvePullRequestReferenceHost,
 } from "../components/pullRequest/pullRequestDetail.logic";
 import { selectActiveRightPanelSurface, useRightPanelStore } from "../rightPanelStore";
-import { useProject } from "../state/entities";
+import { useProject, useQuietThreadShell } from "../state/entities";
 import { pullRequestEnvironment } from "../state/pullRequests";
 import { useEnvironmentQuery } from "../state/query";
 import { useSupportsMultiplePullRequests } from "./useSupportsMultiplePullRequests";
@@ -67,9 +67,27 @@ export function useOpenPanelPullRequestUrl(threadRef: ScopedThreadRef | null) {
           reference,
         )
       : null;
+  const threadShell = useQuietThreadShell(requestedReference ? threadRef : null);
+  const threadMatchedUrl = (() => {
+    if (!requestedReference || !threadShell) return null;
+    const repoLower = requestedReference.repository.toLowerCase();
+    const matches = (
+      entry: { readonly repository: string; readonly number: number } | null | undefined,
+    ) =>
+      entry != null &&
+      entry.number === requestedReference.number &&
+      entry.repository.toLowerCase() === repoLower;
+    return (
+      threadShell.pullRequests?.find(matches)?.url ??
+      (matches(threadShell.linkedPullRequest) ? threadShell.linkedPullRequest?.url : null) ??
+      (matches(threadShell.branchPullRequest) ? threadShell.branchPullRequest?.url : null) ??
+      null
+    );
+  })();
   const fallbackUrl = reference
     ? (requestedReference?.url ??
-      pullRequestReferenceHostTarget(reference, project?.repositoryIdentity).url)
+      pullRequestReferenceHostTarget(reference, project?.repositoryIdentity).url ??
+      threadMatchedUrl)
     : undefined;
   const detail = useEnvironmentQuery(
     reference && environmentId

@@ -49,11 +49,7 @@ export function createEnvironmentTranscriber(input: {
           check(transcribeSignal);
           const decoded = await input.decode(path);
           check(transcribeSignal);
-          if (
-            !decoded.length ||
-            decoded.length % 2 ||
-            decoded.length > maxPcmBytes + pcmBytesPerSecond
-          ) {
+          if (decoded.length % 2 || decoded.length > maxPcmBytes + pcmBytesPerSecond) {
             throw new VoiceTranscriptionError({
               code: "transcription-failed",
               message: m(msg("This recording couldn’t be read. Try recording again.")),
@@ -65,6 +61,7 @@ export function createEnvironmentTranscriber(input: {
             bytes.byteOffset % 2 === 0
               ? new Int16Array(bytes.buffer, bytes.byteOffset, bytes.byteLength / 2)
               : new Int16Array(Uint8Array.from(bytes).buffer);
+          if (!samples.some((sample) => sample !== 0)) return "";
           const pcm = new Float32Array(samples.length);
           for (let i = 0; i < samples.length; i++) pcm[i] = samples[i]! / 32768;
           const text = await input.upload(new Uint8Array(pcm.buffer), transcribeSignal);

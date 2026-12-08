@@ -38,6 +38,20 @@ describe("submitComposerDraft", () => {
     expect(validationMessage).toBeNull();
   });
 
+  it("keeps the next message while the previous send is still saving", () => {
+    const onSend = vi.fn();
+    const result = submitComposerDraft({
+      prompt: "Message B",
+      isSendBusy: true,
+      submissionTarget: "provider-turn",
+      event: { preventDefault: () => {} },
+      onSend,
+    });
+    expect(result.didDispatch).toBe(false);
+    expect(result.validationMessage).not.toBeNull();
+    expect(onSend).not.toHaveBeenCalled();
+  });
+
   it("does not finish submission when the send boundary rejects composed provider input", () => {
     const preventDefault = vi.fn();
 

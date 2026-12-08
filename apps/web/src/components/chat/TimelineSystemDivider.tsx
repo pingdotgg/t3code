@@ -2,67 +2,86 @@ import type { ReactNode } from "react";
 import type { LucideIcon } from "lucide-react";
 
 import { cn } from "~/lib/utils";
+import { observeVisibleAnimation } from "~/lib/visibleAnimation";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
+import { ActivityShimmerOverlay } from "./TimelineRowParts";
+import { WorkLogButton, WorkLogRow, WorkLogTarget, WorkLogVerb } from "./WorkLog";
 
 export function TimelineSystemDivider(props: {
   readonly label: string;
   readonly detail?: ReactNode | null;
   readonly tone?: "neutral" | "danger";
   readonly icon?: LucideIcon;
+  readonly active?: boolean;
   readonly wrapDetail?: boolean;
   readonly actionLabel?: string;
   readonly onAction?: () => void;
 }) {
   const Icon = props.icon;
-  const content = (
-    <>
-      {Icon ? <Icon className="size-3 shrink-0" /> : null}
-      <span className="flex min-w-0 flex-col items-center gap-0.5">
-        <span className="text-meta">{props.label}</span>
-        {props.detail ? (
-          <span
-            className={cn(
-              "min-w-0 text-dim-foreground",
-              props.wrapDetail ? "wrap-anywhere text-center" : "inline-flex items-center",
-              typeof props.detail === "string" &&
-                (props.wrapDetail ? "whitespace-pre-wrap" : "max-w-80 truncate"),
-            )}
-          >
+  const danger = props.tone === "danger";
+  const icon = Icon ? (
+    <Icon
+      aria-hidden
+      className={cn(
+        "size-3.5 shrink-0 stroke-2",
+        danger ? "text-error-foreground" : "text-dim-foreground",
+      )}
+    />
+  ) : undefined;
+  const verb = (
+    <WorkLogVerb tone={danger ? "error" : "muted"}>
+      {props.active ? (
+        <span
+          ref={observeVisibleAnimation}
+          className="relative inline-block overflow-hidden align-top"
+        >
+          {props.label}
+          <ActivityShimmerOverlay>{props.label}</ActivityShimmerOverlay>
+        </span>
+      ) : (
+        props.label
+      )}
+    </WorkLogVerb>
+  );
+  const hasInlineDetail = props.detail != null && typeof props.detail !== "string";
+  const wrapLabel = props.wrapDetail === true || hasInlineDetail;
+  const label = props.wrapDetail ? (
+    <span className="block min-w-0 wrap-break-word">
+      {verb}
+      {props.detail ? (
+        <>
+          {" "}
+          <span className="text-body whitespace-pre-wrap wrap-break-word text-dim-foreground">
             {props.detail}
           </span>
-        ) : null}
-      </span>
-    </>
+        </>
+      ) : null}
+    </span>
+  ) : (
+    <span className={cn("flex min-w-0 items-baseline gap-1.25", hasInlineDetail && "flex-wrap")}>
+      {verb}
+      {hasInlineDetail ? (
+        <span className="inline-flex min-w-0 items-center text-dim-foreground">{props.detail}</span>
+      ) : props.detail ? (
+        <WorkLogTarget>{props.detail}</WorkLogTarget>
+      ) : null}
+    </span>
   );
 
-  return (
-    <div
-      className={cn(
-        "flex min-w-0 items-center gap-2 py-2 text-2xs text-muted-foreground",
-        props.tone === "danger" && "text-error-foreground",
-      )}
-    >
-      <span aria-hidden="true" className="h-px flex-1 bg-border" />
-      {props.onAction ? (
-        <SharedTooltipTrigger
-          render={
-            <button
-              type="button"
-              aria-label={props.actionLabel}
-              onClick={props.onAction}
-              className="flex min-w-0 cursor-pointer items-center gap-1.5 rounded-full border border-transparent surface-timeline-divider px-2.5 py-1 transition-colors hover:surface-ghost-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
-            />
-          }
-          label={props.actionLabel}
-        >
-          {content}
-        </SharedTooltipTrigger>
-      ) : (
-        <span className="flex min-w-0 flex-wrap items-center justify-center gap-1.5 rounded-full surface-timeline-divider px-2 py-1">
-          {content}
-        </span>
-      )}
-      <span aria-hidden="true" className="h-px flex-1 bg-border" />
-    </div>
+  return props.onAction ? (
+    <SharedTooltipTrigger
+      render={
+        <WorkLogButton
+          aria-label={props.actionLabel}
+          onClick={props.onAction}
+          icon={icon}
+          label={label}
+          wrapLabel={wrapLabel}
+        />
+      }
+      label={props.actionLabel}
+    />
+  ) : (
+    <WorkLogRow icon={icon} label={label} wrapLabel={wrapLabel} />
   );
 }

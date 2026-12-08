@@ -87,11 +87,13 @@ function RailRow({
   markerClassName,
   children,
   at,
+  body,
 }: {
   marker: ReactNode;
   markerClassName?: string;
   children: ReactNode;
   at: string;
+  body?: ReactNode;
 }) {
   return (
     <li className="relative min-h-6 pb-2.5 pl-8.5 [contain-intrinsic-block-size:34px] [content-visibility:auto]">
@@ -107,6 +109,7 @@ function RailRow({
           <TimelineRelativeTime timestamp={at} />
         </SharedTooltipTrigger>
       </div>
+      {body}
     </li>
   );
 }
@@ -157,39 +160,47 @@ function ReviewRailBody({
   cwd,
   environmentId,
   threadRef,
-  savedOpen,
-  onSavedOpenChange,
+  defaultOpen,
+  open,
+  onOpenChange,
+  subject = "review",
 }: {
   body: string;
   cwd: string;
   environmentId: EnvironmentId;
   threadRef: ScopedThreadRef | null;
-  savedOpen?: boolean | undefined;
-  onSavedOpenChange?: ((open: boolean) => void) | undefined;
+  defaultOpen: boolean;
+  open: boolean | undefined;
+  onOpenChange: (open: boolean) => void;
+  subject?: "review" | "description";
 }) {
   const gt = useGT();
-  const [open, setOpenState] = useState(() => savedOpen ?? false);
-  const setOpen = (next: boolean) => {
-    setOpenState(next);
-    onSavedOpenChange?.(next);
-  };
+  const expanded = open ?? defaultOpen;
   return (
-    <Collapsible open={open} onOpenChange={setOpen}>
+    <Collapsible open={expanded} onOpenChange={onOpenChange}>
       <CollapsibleTrigger
         variant="muted"
-        aria-label={open ? gt`Hide review text` : gt`Show review text`}
+        aria-label={
+          subject === "description"
+            ? expanded
+              ? gt`Hide description`
+              : gt`Show description`
+            : expanded
+              ? gt`Hide review text`
+              : gt`Show review text`
+        }
         className="w-full min-w-0 gap-1 text-left"
       >
         <span className="min-w-0 flex-1 truncate">
-          {open ? null : pullRequestBodyPreview(body)}
+          {expanded ? null : pullRequestBodyPreview(body)}
         </span>
         <ChevronDownIcon
           aria-hidden
-          className={cn("size-3.5 shrink-0 transition-transform", open && "rotate-180")}
+          className={cn("size-3.5 shrink-0 transition-transform", expanded && "rotate-180")}
         />
       </CollapsibleTrigger>
       <CollapsiblePanel>
-        {open ? (
+        {expanded ? (
           <div className="pb-1 text-body text-muted-foreground">
             <PullRequestMarkdown
               text={body}
@@ -214,8 +225,9 @@ function RailEntry({
   onOpenCode,
   onOpenHost,
   onAddToChat,
-  savedOpen,
-  onSavedOpenChange,
+  defaultOpen,
+  open,
+  onOpenChange,
 }: {
   entry: PullRequestRailEntry;
   detail: PullRequestDetailView;
@@ -227,8 +239,9 @@ function RailEntry({
   onOpenHost: OpenOnHost;
   /** Absent where there is no composer beside the panel to add a remark to. */
   onAddToChat?: ((subject: PullRequestChatSubject) => void) | undefined;
-  savedOpen?: boolean | undefined;
-  onSavedOpenChange?: ((open: boolean) => void) | undefined;
+  defaultOpen: boolean;
+  open: boolean | undefined;
+  onOpenChange: (open: boolean) => void;
 }) {
   const gt = useGT();
   const resolve = useMessages();
@@ -236,7 +249,26 @@ function RailEntry({
   switch (entry.kind) {
     case "opened":
       return (
-        <RailRow at={entry.at} marker={<PullRequestGlyph.pullRequest className="size-3.5" />}>
+        <RailRow
+          at={entry.at}
+          marker={<PullRequestGlyph.pullRequest className="size-3.5" />}
+          body={
+            defaultOpen || open !== undefined ? (
+              visibleBody(detail.body) ? (
+                <ReviewRailBody
+                  body={detail.body}
+                  cwd={detail.workspaceRoot}
+                  environmentId={environmentId}
+                  threadRef={threadRef}
+                  defaultOpen={defaultOpen}
+                  open={open}
+                  onOpenChange={onOpenChange}
+                  subject="description"
+                />
+              ) : null
+            ) : null
+          }
+        >
           <T>
             <Var>
               <Actor actor={entry.actor} />
@@ -303,7 +335,12 @@ function RailEntry({
             className="group flex min-h-6 w-full min-w-0 cursor-pointer items-center gap-2 rounded-row text-left text-body outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
           >
             {author ? <PullRequestActorAvatar actor={author} /> : null}
-            <span className="min-w-0 flex-1 truncate text-foreground group-hover:underline">
+            <span
+              className={cn(
+                "min-w-0 flex-1 text-foreground group-hover:underline",
+                defaultOpen ? "whitespace-normal break-words" : "truncate",
+              )}
+            >
               {commit.messageHeadline || gt`Untitled commit`}
             </span>
             <code className="shrink-0 font-mono text-meta text-muted-foreground">
@@ -412,8 +449,9 @@ function RailEntry({
               cwd={detail.workspaceRoot}
               environmentId={environmentId}
               threadRef={threadRef}
-              savedOpen={savedOpen}
-              onSavedOpenChange={onSavedOpenChange}
+              defaultOpen={defaultOpen}
+              open={open}
+              onOpenChange={onOpenChange}
             />
           ) : null}
           {first ? (
@@ -553,6 +591,21 @@ export function PullRequestTimelineTab({
   onAddToChat?: (subject: PullRequestChatSubject) => void;
 }) {
   const entries = buildPullRequestRail(detail);
+  const defaultOpen = entries.length <= 3;
+  // Each order has its own position: the same offset would land on other events.
+  const viewKey = `${environmentId}:${detail.url}:${order}`;
+  const disclosureKey = `${environmentId}:${detail.url}`;
+  const [choices, setChoices] = useState<{
+    key: string;
+    rows: Record<string, boolean>;
+  }>(() => ({
+    key: disclosureKey,
+    rows: Object.fromEntries(timelineDisclosureByScopeKey.get(disclosureKey) ?? []),
+  }));
+  const rows =
+    choices.key === disclosureKey
+      ? choices.rows
+      : Object.fromEntries(timelineDisclosureByScopeKey.get(disclosureKey) ?? []);
   const ordered = order === "newest" ? entries : entries.toReversed();
   const newestCommitAt = newestPullRequestCommitAt(detail.commits);
   const lastSeen = useTimelineLastSeen(detail.url);
@@ -565,9 +618,6 @@ export function PullRequestTimelineTab({
       : order === "newest"
         ? ordered.findIndex((entry) => !isNew(entry))
         : ordered.findIndex(isNew);
-  // Each order has its own position: the same offset would land on other events.
-  const viewKey = `${environmentId}:${detail.url}:${order}`;
-  const disclosureKey = `${environmentId}:${detail.url}`;
   const listRef = useRef<LegendListRef | null>(null);
   const stopHolding = useRef<(() => void) | null>(null);
   const restoringScroll = useRef(false);
@@ -604,6 +654,8 @@ export function PullRequestTimelineTab({
         dividerIndex,
         lastSeen,
         onAddToChat,
+        defaultOpen,
+        rows,
       }}
       keyExtractor={(entry) => `${entry.kind}:${entry.id}`}
       renderItem={({ item: entry, index }) => {
@@ -611,25 +663,47 @@ export function PullRequestTimelineTab({
         return (
           <>
             {index === dividerIndex && lastSeen !== null ? (
-              <NewSinceDivider lastSeen={lastSeen} />
+              <div className="relative before:absolute before:inset-y-0 before:left-[11.5px] before:w-px before:bg-border">
+                <NewSinceDivider lastSeen={lastSeen} />
+              </div>
             ) : null}
-            <RailEntry
-              entry={entry}
-              detail={detail}
-              environmentId={environmentId}
-              threadRef={threadRef}
-              newestCommitAt={newestCommitAt}
-              onOpenCommit={onOpenCommit}
-              onOpenCode={onOpenCode}
-              onOpenHost={openOnHost}
-              onAddToChat={onAddToChat}
-              savedOpen={timelineDisclosureByScopeKey.get(disclosureKey)?.get(key)}
-              onSavedOpenChange={(open) => {
-                const saved =
-                  timelineDisclosureByScopeKey.get(disclosureKey) ?? new Map<string, boolean>();
-                timelineDisclosureByScopeKey.set(disclosureKey, saved.set(key, open));
-              }}
-            />
+            <div
+              className={cn(
+                "relative before:absolute before:left-[11.5px] before:w-px before:bg-border",
+                index === 0 ? "before:top-2" : "before:top-0",
+                index === ordered.length - 1
+                  ? index === 0
+                    ? "before:h-1"
+                    : "before:h-3"
+                  : "before:bottom-0",
+              )}
+            >
+              <RailEntry
+                entry={entry}
+                detail={detail}
+                environmentId={environmentId}
+                threadRef={threadRef}
+                newestCommitAt={newestCommitAt}
+                onOpenCommit={onOpenCommit}
+                onOpenCode={onOpenCode}
+                onOpenHost={openOnHost}
+                onAddToChat={onAddToChat}
+                defaultOpen={defaultOpen}
+                open={rows[key]}
+                onOpenChange={(open) => {
+                  const saved =
+                    timelineDisclosureByScopeKey.get(disclosureKey) ?? new Map<string, boolean>();
+                  timelineDisclosureByScopeKey.set(disclosureKey, saved.set(key, open));
+                  setChoices((current) => ({
+                    key: disclosureKey,
+                    rows: {
+                      ...(current.key === disclosureKey ? current.rows : Object.fromEntries(saved)),
+                      [key]: open,
+                    },
+                  }));
+                }}
+              />
+            </div>
           </>
         );
       }}
@@ -642,8 +716,8 @@ export function PullRequestTimelineTab({
       tabIndex={-1}
       data-workspace-focus-default
       className="h-full px-4 outline-none"
-      contentContainerClassName="relative min-w-0 before:absolute before:top-5 before:bottom-8 before:left-[11.5px] before:w-px before:bg-border"
-      ListHeaderComponent={<div className="h-3" />}
+      contentContainerClassName="relative min-w-0"
+      ListHeaderComponent={<div className="h-0.75" />}
       ListFooterComponent={<div className="h-3" />}
     />
   );

@@ -21,6 +21,7 @@ import { resolveMediaSource } from "@t3tools/client-runtime/media-source";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { viewedImagePreviewPath } from "@t3tools/shared/mediaPreview";
 import { formatTokens } from "@t3tools/shared/usageFormat";
+import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import {
   classifyToolActivity,
   collectToolFilePaths,
@@ -68,13 +69,42 @@ export function contextCompactionTokenCounts(
   item: CompactionLabelItem,
 ): { readonly before: string; readonly after: string } | null {
   if (
-    item.status === "running" ||
+    isOrchestrationV2WorkActive(item.status) ||
+    item.status === "failed" ||
+    item.status === "cancelled" ||
+    item.status === "interrupted" ||
     item.beforeTokenCount === undefined ||
     item.afterTokenCount === undefined
   ) {
     return null;
   }
   return { before: formatTokens(item.beforeTokenCount), after: formatTokens(item.afterTokenCount) };
+}
+
+export function formatMcpServerDisplayName(server: string): string {
+  const trimmed = server.trim();
+  const pluginScoped = /^plugin:[^:]+:([^:\s].*)$/.exec(trimmed);
+  if (pluginScoped?.[1]) return pluginScoped[1].trim();
+  const pluginBare = /^plugin:([^:\s][^:]*)$/.exec(trimmed);
+  if (pluginBare?.[1]) return pluginBare[1].trim();
+  return trimmed;
+}
+
+const INLINE_PLUGIN_MCP_SERVER_RE = /\bplugin:[^\s:"'`,;()[\]{}]+:([^\s:"'`,;()[\]{}]+)/g;
+
+export function formatSystemNoticeDisplayText(
+  message: string,
+  mcpSignIn?: { readonly server: string } | undefined,
+): string {
+  let formatted = message;
+  const server = mcpSignIn?.server;
+  if (server) {
+    const displayName = formatMcpServerDisplayName(server);
+    if (displayName && displayName !== server) {
+      formatted = formatted.replaceAll(server, displayName);
+    }
+  }
+  return formatted.replace(INLINE_PLUGIN_MCP_SERVER_RE, "$1");
 }
 
 export function contextCompactionLabel(item: CompactionLabelItem, resolve: M = mFallback): string {
@@ -1072,4 +1102,14 @@ export function liveThoughtLine(markdown: string): string {
   // CJK sentences end in full-width marks with no space after them.
   const end = /[.?!]["'”’)]?(?=\s)|[。！？]["'”’）」』]?/.exec(text);
   return end ? text.slice(0, end.index + end[0].length) : text;
+}
+
+/** A running command's time so far, in whole seconds so the ticking label never shows tenths. */
+export function formatRunningFor(elapsedMs: number, resolve: M = mFallback): string {
+  const seconds = Math.max(0, Math.floor(elapsedMs / 1_000));
+  const duration =
+    seconds < 60 ? resolve(msg`${{ seconds }}s`) : formatDuration(seconds * 1_000, resolve);
+  return resolve(
+    msg({ context: "how long a running command has run so far" })`for ${{ duration }}`,
+  );
 }

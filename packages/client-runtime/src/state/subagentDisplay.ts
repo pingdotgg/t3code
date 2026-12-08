@@ -9,40 +9,8 @@ import { formatModelSlugName, resolveSelectableModel } from "@t3tools/shared/mod
 import { fileDisplayName } from "@t3tools/shared/path";
 import { resolveModelShortName } from "../providerClients.ts";
 import { isTerminalSubagentStatus } from "./subagentRuntime.ts";
-import { mFallback, msg, plural, part } from "gt-i18n";
+import { mFallback, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
-
-export function subagentGroupSummary(
-  members: ReadonlyArray<{ readonly status: OrchestrationV2TurnItemStatus }>,
-  resolve: M = mFallback,
-) {
-  const active = members.some(
-    ({ status }) => status === "pending" || status === "running" || status === "waiting",
-  );
-  return {
-    label: active
-      ? resolve(
-          msg`${plural(
-            { count: members.length },
-            {
-              one: part`Kicked off ${{ count: members.length }} subagent`,
-              other: part`Kicked off ${{ count: members.length }} subagents`,
-            },
-          )}`,
-        )
-      : resolve(
-          msg`${plural(
-            { count: members.length },
-            {
-              one: part`Ran ${{ count: members.length }} subagent`,
-              other: part`Ran ${{ count: members.length }} subagents`,
-            },
-          )}`,
-        ),
-    active,
-    failed: members.some(({ status }) => status === "failed"),
-  };
-}
 
 const SUBAGENT_STATUS_COUNTS = {
   working: ({ count }: { count: number }) => msg`${{ count }} working`,
@@ -51,7 +19,6 @@ const SUBAGENT_STATUS_COUNTS = {
   stopped: ({ count }: { count: number }) => msg`${{ count }} stopped`,
   idle: ({ count }: { count: number }) => msg`${{ count }} idle`,
 };
-
 export function summarizeSubagentStatuses(
   statuses: ReadonlyArray<OrchestrationV2TurnItemStatus>,
   resolve: M = mFallback,

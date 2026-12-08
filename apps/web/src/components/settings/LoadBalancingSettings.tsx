@@ -95,7 +95,8 @@ export function LoadBalancingSettings({
             }}
           >
             <SelectTrigger
-              size="xs"
+              variant="well"
+              size="compact"
               className="w-32"
               aria-label={gt`${{ environment: environment.label }} load preference`}
             >

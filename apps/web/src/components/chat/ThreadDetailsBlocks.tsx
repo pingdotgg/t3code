@@ -18,6 +18,7 @@ import { createPortal } from "react-dom";
 import { updateClientSettings } from "../../hooks/useSettings";
 import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
+import { THREAD_DETAILS_COMPOSER_CLASS_NAME } from "./ThreadDetailsSection";
 import { THREAD_DETAILS_PANEL_LOCKED_ROW_CLASS } from "./threadDetailsPanelStyles";
 import {
   moveThreadDetailsBlock,
@@ -60,7 +61,6 @@ function sameIdsAsBefore(ids: string[]) {
 export function ThreadDetailsBlocks(props: {
   readonly order: ReadonlyArray<ThreadDetailsBlockId>;
   readonly blocks: Readonly<Record<ThreadDetailsBlockId, ReactNode>>;
-  readonly density: "full" | "compact" | "essential";
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -69,6 +69,8 @@ export function ThreadDetailsBlocks(props: {
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
   );
   const listRef = useRef<HTMLDivElement>(null);
+  // dnd-kit reports the picked-up block over its own place first; only a return there is news.
+  const leftPlace = useRef(false);
   const [hiddenWhileDragging, setHiddenWhileDragging] = useState<ReadonlySet<string>>(new Set());
   const [dragged, setDragged] = useState<Block | null>(null);
   const shown = props.order
@@ -129,7 +131,9 @@ export function ThreadDetailsBlocks(props: {
             over === null
               ? undefined
               : over.id === active.id
-                ? gt`${{ item: blockName(active.id) }} is back in its place.`
+                ? leftPlace.current
+                  ? gt`${{ item: blockName(active.id) }} is back in its place.`
+                  : undefined
                 : gt`${{ item: blockName(active.id) }} is over ${{ target: blockName(over.id) }}.`,
           onDragMove: () => undefined,
           onDragEnd: ({ active, over }) =>
@@ -142,10 +146,14 @@ export function ThreadDetailsBlocks(props: {
       collisionDetection={closestCenter}
       modifiers={[restrictToVerticalAxis, restrictToFirstScrollableAncestor]}
       onDragStart={(event) => {
+        leftPlace.current = false;
         syncHiddenBlocks();
         setDragged(THREAD_DETAILS_BLOCKS.find((block) => block.id === event.active.id) ?? null);
       }}
       onDragMove={syncHiddenBlocks}
+      onDragOver={({ active, over }) => {
+        if (over !== null && over.id !== active.id) leftPlace.current = true;
+      }}
       onDragEnd={handleDragEnd}
       onDragCancel={() => {
         setHiddenWhileDragging(new Set());
@@ -160,22 +168,35 @@ export function ThreadDetailsBlocks(props: {
       >
         <div ref={listRef} className="contents">
           {runs.map((run, index) => {
-            const blockElement = (block: Block) => (
-              // Plain DOM around the block: a wrapper component would re-render with every card render,
-              // since the block's content is a new element each time. Only the grip uses the drag state.
-              <div
-                key={block.id}
-                data-thread-details-block-id={block.id}
-                className="group/block relative has-[>div:last-child:empty]:hidden has-[>span>button[data-dragging]]:opacity-40"
-              >
-                <BlockGrip
-                  block={block}
-                  inset={BLOCK_SURFACES[block.id] === "card" ? "section" : "row"}
-                  disabled={hiddenWhileDragging.has(block.id)}
-                />
-                <div data-thread-details-block>{props.blocks[block.id]}</div>
-              </div>
-            );
+            const blockElement = (block: Block) => {
+              const isCard = BLOCK_SURFACES[block.id] === "card";
+              return (
+                // Plain DOM around the block: a wrapper component would re-render with every card render,
+                // since the block's content is a new element each time. Only the grip uses the drag state.
+                <div
+                  key={block.id}
+                  data-thread-details-block-id={block.id}
+                  className={cn(
+                    "group/block relative has-[>div:last-child:empty]:hidden has-[>span>button[data-dragging]]:opacity-40",
+                    // Meters after a meter that shows sit under a hairline.
+                    BLOCK_SURFACES[block.id] === "meter" &&
+                      "border-divider [[data-thread-details-block-id]:has(>[data-thread-details-block]:not(:empty))~&]:border-t [[data-thread-details-block-id]:has(>[data-thread-details-block]:not(:empty))~&]:pt-1.5",
+                  )}
+                >
+                  <BlockGrip
+                    block={block}
+                    inset={isCard ? "section" : "row"}
+                    disabled={hiddenWhileDragging.has(block.id)}
+                  />
+                  <div
+                    data-thread-details-block
+                    className={isCard ? "flex flex-col gap-1.5" : undefined}
+                  >
+                    {props.blocks[block.id]}
+                  </div>
+                </div>
+              );
+            };
             if (BLOCK_SURFACES[run[0]!.id] === "card") return blockElement(run[0]!);
             const parts: Block[][] = [];
             for (const block of run) {
@@ -192,18 +213,27 @@ export function ThreadDetailsBlocks(props: {
                 // Stable while blocks move within a tray, so the tray keeps its children's state.
                 key={`tray-${trays.length}`}
                 aria-label={gt`Workspace`}
+                data-thread-details-card
                 className="surface-tray rounded-pane p-1 not-has-[[data-thread-details-block]:not(:empty)]:hidden"
               >
                 {parts.map((part, partIndex) =>
                   BLOCK_SURFACES[part[0]!.id] === "row" ? (
                     <div
                       key={`rows-${parts.slice(0, partIndex).filter((other) => BLOCK_SURFACES[other[0]!.id] === "row").length}`}
-                      className="surface-composer rounded-lg p-0.5 not-has-[[data-thread-details-block]:not(:empty)]:hidden"
+                      className={cn(
+                        THREAD_DETAILS_COMPOSER_CLASS_NAME,
+                        "not-has-[[data-thread-details-block]:not(:empty)]:hidden",
+                      )}
                     >
                       {part.map(blockElement)}
                     </div>
                   ) : (
-                    part.map(blockElement)
+                    <div
+                      key={`meters-${parts.slice(0, partIndex).filter((other) => BLOCK_SURFACES[other[0]!.id] === "meter").length}`}
+                      className="flex flex-col gap-1.5 px-0.5 pt-1.5 pb-0.5 not-has-[[data-thread-details-block]:not(:empty)]:hidden"
+                    >
+                      {part.map(blockElement)}
+                    </div>
                   ),
                 )}
               </section>
@@ -218,7 +248,7 @@ export function ThreadDetailsBlocks(props: {
             <div
               className={cn(
                 THREAD_DETAILS_PANEL_LOCKED_ROW_CLASS,
-                "flex w-fit items-center surface-popover rounded-lg",
+                "flex w-fit items-center surface-popover",
               )}
             >
               <GripVerticalIcon className="size-3 text-dim-foreground" aria-hidden />
@@ -270,8 +300,10 @@ const BlockGrip = memo(function BlockGrip(props: {
         // Inline: the grip must stay out of flow even without styles, or it skews the card's measured height.
         style={{ position: "absolute" }}
         className={cn(
-          "z-10 opacity-0 group-hover/block:opacity-100 has-focus-visible:opacity-100 pointer-coarse:hidden",
-          props.inset === "section" ? "start-0.5 top-1" : "-start-2.5 top-1",
+          "z-10 flex h-7 items-center opacity-0 group-hover/block:opacity-100 has-focus-visible:opacity-100 pointer-coarse:hidden",
+          // Inside the card and clear of the row's icon, the focus ring included, centred on the first row:
+          // a card's heading, or wherever a row block's content starts (meters pad below a hairline).
+          props.inset === "section" ? "start-0.75 top-1.25" : "-start-1",
           isDragging && "opacity-100",
         )}
       >
@@ -288,9 +320,10 @@ const BlockGrip = memo(function BlockGrip(props: {
           {...attributes}
           {...listeners}
           aria-label={gt`Move ${{ name: m(props.block.label) }}`}
-          className="cursor-grab touch-none active:cursor-grabbing"
+          // Sized to the dots with even room, so the focus ring encloses them.
+          className="h-3.75 w-2.75 cursor-grab touch-none active:cursor-grabbing"
         >
-          <GripVerticalIcon aria-hidden />
+          <GripVerticalIcon aria-hidden className="size-3" />
         </Button>
       </span>
     </>

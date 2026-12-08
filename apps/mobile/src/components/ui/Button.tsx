@@ -1,9 +1,12 @@
 import type { ReactNode } from "react";
-import { SymbolView, type AppSymbolName } from "./AppSymbol";
 import { Pressable } from "react-native";
-import { AppActivityIndicator } from "./AppActivityIndicator";
-import { AppText } from "./AppText";
+
+import { useAppearancePreferences } from "../../features/settings/appearance/AppearancePreferencesProvider";
 import { cn } from "../../lib/cn";
+import { AppActivityIndicator } from "./AppActivityIndicator";
+import { SymbolView, type AppSymbolName } from "./AppSymbol";
+import { AppText } from "./AppText";
+import { SurfaceFrame } from "./SurfaceFrame";
 
 export interface ButtonProps {
   readonly label: string;
@@ -29,8 +32,58 @@ const TONE_CLASS_NAMES = {
 } as const;
 
 export function Button(props: ButtonProps) {
-  const [containerClassName, labelClassName] = TONE_CLASS_NAMES[props.tone ?? "secondary"];
+  const tone = props.tone ?? "secondary";
+  const [containerClassName, labelClassName] = TONE_CLASS_NAMES[tone];
   const disabled = Boolean(props.disabled || props.loading);
+  const { surfaceTokens } = useAppearancePreferences();
+  const sizeClassName =
+    props.size === "compact" ? "min-h-10 px-5" : "min-h-[44px] px-6 android:min-h-[48px]";
+
+  const surface =
+    !disabled && surfaceTokens
+      ? tone === "primary"
+        ? { tokens: surfaceTokens.lit, foregroundColor: surfaceTokens.litForegroundColor }
+        : tone === "secondary"
+          ? { tokens: surfaceTokens.raised, foregroundColor: surfaceTokens.raisedForegroundColor }
+          : tone === "danger"
+            ? {
+                tokens: surfaceTokens.destructive,
+                foregroundColor: surfaceTokens.destructiveForegroundColor,
+              }
+            : null
+      : null;
+
+  if (surface !== null) {
+    return (
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={props.accessibilityLabel ?? props.label}
+        accessibilityHint={props.accessibilityHint}
+        accessibilityState={{ disabled: false, busy: false }}
+        disabled={false}
+        onPress={props.onPress}
+        className={cn("active:opacity-80", props.fullWidth ? "w-full" : "max-w-full self-start")}
+      >
+        <SurfaceFrame
+          tokens={surface.tokens}
+          borderRadius={999}
+          className={props.fullWidth ? "w-full" : "max-w-full"}
+          contentClassName={cn("flex-row items-center justify-center gap-2", sizeClassName)}
+        >
+          {props.icon ? (
+            <SymbolView name={props.icon} size={18} tintColor={surface.foregroundColor} />
+          ) : null}
+          <AppText
+            className="min-w-0 shrink text-center font-t3-medium"
+            style={{ color: surface.foregroundColor }}
+          >
+            {props.label}
+          </AppText>
+        </SurfaceFrame>
+      </Pressable>
+    );
+  }
+
   return (
     <Pressable
       accessibilityRole="button"
@@ -41,7 +94,7 @@ export function Button(props: ButtonProps) {
       onPress={props.onPress}
       className={cn(
         "flex-row items-center justify-center gap-2 rounded-full active:opacity-70",
-        props.size === "compact" ? "min-h-10 px-5" : "min-h-[44px] px-6 android:min-h-[48px]",
+        sizeClassName,
         props.fullWidth ? "w-full" : "self-start",
         disabled ? "bg-subtle-strong" : containerClassName,
       )}

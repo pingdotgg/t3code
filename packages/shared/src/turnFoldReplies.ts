@@ -53,7 +53,7 @@ function isShortInterimNarration(text: string): boolean {
 }
 
 /** A short sign-off with no headings, code, tables, or real list. */
-function isThinReply(text: string): boolean {
+export function isThinReply(text: string): boolean {
   return (
     text.length <= 260 &&
     !RICH_STRUCTURE_RE.test(text) &&

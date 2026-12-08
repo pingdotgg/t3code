@@ -11,17 +11,21 @@ import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId } from "@t3tools/contracts";
 import type { AtomRegistry } from "effect/reactivity";
 import { msg } from "gt-react";
-import { useContext } from "react";
+import { useContext, useRef } from "react";
 
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
-import { m } from "~/i18n/messages";
+import { m, type MessageResolver } from "~/i18n/messages";
 import {
   type EnvironmentPresentation,
   useEnvironments,
   usePrimaryEnvironmentId,
 } from "~/state/environments";
+import { useDraftSendOnOpenStore } from "~/draftSendOnOpenStore";
 import { projectEnvironment } from "~/state/projects";
 import { type NewThreadHandler, useNewThreadHandler } from "./useHandleNewThread";
+
+// The server offers no scratch folder when its data dir sits in a git work tree.
+const SCRATCH_UNAVAILABLE_REASON = msg("Off on this server: its data folder is inside a git repo");
 
 function reportScratchFailure(title: string, error: unknown) {
   toastManager.add(
@@ -43,12 +47,31 @@ export function createScratchProjectActions(input: {
   readonly registry: AtomRegistry.AtomRegistry;
   readonly handleNewThread: NewThreadHandler;
 }) {
+  let startInFlight = false;
   const scratchWorkspaceRootFor = (environmentId: EnvironmentId | null): string | null => {
     let environment: ScratchEnvironment | undefined;
     for (const entry of input.environments()) {
       if (entry.environmentId === environmentId) environment = entry;
     }
     return availableScratchWorkspaceRoot(environment?.connection.phase, environment?.serverConfig);
+  };
+
+  /**
+   * Why "No project" is off for a connected environment whose config came
+   * without a scratch folder; null while it is available or still loading.
+   */
+  const scratchUnavailableReason = (
+    environmentId: EnvironmentId | null,
+    resolve: MessageResolver = m,
+  ): string | null => {
+    const environment = [...input.environments()].find(
+      (entry) => entry.environmentId === environmentId,
+    );
+    return environment?.connection.phase === "connected" &&
+      environment.serverConfig !== null &&
+      environment.serverConfig.scratchWorkspaceRoot === undefined
+      ? resolve(SCRATCH_UNAVAILABLE_REASON)
+      : null;
   };
 
   // The primary (local) environment wins; `fallback` only applies when it offers no scratch root.
@@ -80,18 +103,39 @@ export function createScratchProjectActions(input: {
     return null;
   };
 
-  const startScratchThread = async (environmentId: EnvironmentId) => {
-    const project = await openScratchProject(environmentId);
-    if (project) {
+  /**
+   * Opens a draft without a project. With `sendCarriedDraft`, the message
+   * typed on the no-projects home moves into it and sends from there.
+   */
+  const startScratchThread = (
+    environmentId: EnvironmentId,
+    options?: { sendCarriedDraft?: boolean },
+  ): Promise<void> => {
+    if (startInFlight) return Promise.resolve();
+    startInFlight = true;
+    return (async () => {
+      // Armed before the project exists, so the draft's move sends however it opens.
+      if (options?.sendCarriedDraft) useDraftSendOnOpenStore.setState({ armed: true });
+      const project = await openScratchProject(environmentId);
+      if (!project) return;
       await input
         .handleNewThread(scopeProjectRef(project.environmentId, project.id))
         .catch((error: unknown) =>
           reportScratchFailure(m(msg("Could not start without a project")), error),
         );
-    }
+    })().finally(() => {
+      if (options?.sendCarriedDraft) useDraftSendOnOpenStore.setState({ armed: false });
+      startInFlight = false;
+    });
   };
 
-  return { scratchWorkspaceRootFor, scratchEnvironmentId, openScratchProject, startScratchThread };
+  return {
+    scratchWorkspaceRootFor,
+    scratchEnvironmentId,
+    scratchUnavailableReason,
+    openScratchProject,
+    startScratchThread,
+  };
 }
 
 export function useScratchProject() {
@@ -99,10 +143,24 @@ export function useScratchProject() {
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const registry = useContext(RegistryContext);
   const handleNewThread = useNewThreadHandler();
-  return createScratchProjectActions({
+  const startInFlightRef = useRef(false);
+  const actions = createScratchProjectActions({
     environments: () => environments,
     primaryEnvironmentId: () => primaryEnvironmentId,
     registry,
     handleNewThread,
   });
+  return {
+    ...actions,
+    startScratchThread: (
+      environmentId: EnvironmentId,
+      options?: { sendCarriedDraft?: boolean },
+    ): Promise<void> => {
+      if (startInFlightRef.current) return Promise.resolve();
+      startInFlightRef.current = true;
+      return actions.startScratchThread(environmentId, options).finally(() => {
+        startInFlightRef.current = false;
+      });
+    },
+  };
 }

@@ -1,4 +1,5 @@
 import type { EnvironmentId, ProviderThreadId, ThreadId } from "@t3tools/contracts";
+import { formatMcpServerDisplayName } from "@t3tools/client-runtime/work-log/presentation";
 import { useAtomValue } from "@effect/atom-react";
 import { T, useGT, useMessages } from "gt-react";
 import { CheckIcon } from "lucide-react";
@@ -31,6 +32,7 @@ export function McpSignInCard({
   readonly noticeAt: number;
 }) {
   const gt = useGT();
+  const displayServer = formatMcpServerDisplayName(server);
   const allowed = useAtomValue(threadEnvironment.mcpSignInStart.permissionAtom(environmentId));
   const signedInHere = useAtomValue(
     threadEnvironment.mcpSignedInAtom(environmentId, { threadId, server, noticeAt }),
@@ -47,7 +49,7 @@ export function McpSignInCard({
   const complete = useAtomCommand(threadEnvironment.mcpSignInComplete, { reportFailure: false });
   const input = { threadId, providerThreadId, server };
   const { begin, dialog } = useMcpSignInDialog({
-    server,
+    server: displayServer,
     start: async () => {
       const result = await start({ environmentId, input });
       return result._tag === "Failure"
@@ -72,8 +74,8 @@ export function McpSignInCard({
           <span className="flex min-w-0 items-center gap-1.5 text-body text-muted-foreground">
             <span className="truncate">
               {signedIn
-                ? gt`Signed in to ${{ server }}`
-                : gt`${{ server }} needs a sign-in in T3 Code`}
+                ? gt`Signed in to ${{ server: displayServer }}`
+                : gt`${{ server: displayServer }} needs a sign-in in T3 Code`}
             </span>
             {signedIn ? (
               <CheckIcon aria-hidden className="size-3.5 shrink-0 text-success-foreground" />
@@ -89,19 +91,21 @@ export function McpSignInCard({
   return (
     <div
       data-v2-item-type="system_notice"
-      className="flex min-w-0 flex-col gap-3 rounded-xl border border-border/60 bg-card p-4"
+      className="my-1.5 flex min-w-0 flex-col gap-2.5 rounded-card surface-panel p-3 text-meta"
     >
-      <div className="flex min-w-0 items-center gap-3">
-        <span className="flex size-9 shrink-0 items-center justify-center rounded-lg border border-border/60 bg-background">
-          <McpServerIcon icon={listed?.icon} className="size-5" />
-        </span>
-        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <p className="truncate text-label text-foreground">{gt`Sign in to ${{ server }}`}</p>
+      <div className="flex min-w-0 items-start gap-2">
+        <McpServerIcon icon={listed?.icon} className="mt-0.5 size-4" />
+        <div className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2 gap-y-0.5">
+          <span className="min-w-0 text-label text-foreground wrap-break-word">
+            {gt`Sign in to ${{ server: displayServer }}`}
+          </span>
           {listed?.summary ? (
-            <p className="truncate text-meta text-muted-foreground">{listed.summary}</p>
+            <span className="min-w-0 truncate text-meta text-muted-foreground">
+              {listed.summary}
+            </span>
           ) : null}
         </div>
-        <Button type="button" size="xs" className="shrink-0" onClick={() => void begin()}>
+        <Button type="button" size="sm" className="ms-auto shrink-0" onClick={() => void begin()}>
           <T>Sign in</T>
         </Button>
       </div>

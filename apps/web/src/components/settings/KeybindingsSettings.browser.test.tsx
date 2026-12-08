@@ -2,7 +2,7 @@ import "~/index.css";
 
 import { RegistryProvider } from "@effect/atom-react";
 import { expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { userEvent, page, type Locator } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
 import { compileResolvedKeybindingsConfig } from "@t3tools/shared/keybindings";
@@ -15,9 +15,15 @@ vi.mock(import("../../state/session"), async (original) => ({
     new Set(environments.map(({ environmentId }) => environmentId))) as never,
   readEnvironmentScope: () => true,
 }));
+const { runCommand } = vi.hoisted(() => ({ runCommand: vi.fn() }));
+
+function setup() {
+  runCommand.mockReset();
+}
+
 vi.mock(import("../../state/use-atom-command"), async (original) => ({
   ...(await original()),
-  useAtomCommand: vi.fn(() => vi.fn()) as never,
+  useAtomCommand: vi.fn(() => runCommand) as never,
 }));
 vi.mock(import("./SettingsScopeContext"), async (original) => ({
   ...(await original()),
@@ -44,6 +50,15 @@ vi.mock(import("./SettingsScopeContext"), async (original) => ({
   }) as never,
 }));
 import { KeybindingsSettingsPanel } from "./KeybindingsSettings";
+import { Dialog, DialogPopup, DialogTitle } from "../ui/dialog";
+
+// The modal dialog's inert layer swallows pointer events in this harness, so drive the DOM.
+async function activate(locator: Locator, action: "click" | "focus") {
+  await expect.element(locator).toBeVisible();
+  (locator.element() as HTMLElement)[action]();
+}
+
+const newField = page.getByRole("textbox", { name: "Keybinding for new keybinding" });
 
 it("unassigns a default shortcut and restores its condition when one is assigned again", async () => {
   const mutate = vi.fn(async () => ({ _tag: "Success", value: [] }));
@@ -90,6 +105,7 @@ it("unassigns a default shortcut and restores its condition when one is assigned
 });
 
 it("re-enables Save when a When editor closes on an expression it could not parse", async () => {
+  setup();
   await using screen = await render(
     <RegistryProvider>
       <KeybindingsSettingsPanel />
@@ -99,7 +115,9 @@ it("re-enables Save when a When editor closes on an expression it could not pars
     screen.getByRole("searchbox", { name: "Search keybindings" }),
     "Toggle terminal",
   );
-  const whenTrigger = screen.getByRole("button", { name: "Edit when clause for Toggle terminal" });
+  const whenTrigger = screen
+    .getByRole("button", { name: "Edit when clause for Toggle terminal" })
+    .first();
   const expression = screen.getByRole("textbox", { name: "When expression" });
 
   await whenTrigger.click();
@@ -112,4 +130,51 @@ it("re-enables Save when a When editor closes on an expression it could not pars
 
   await expect.element(expression).toHaveValue("terminalFocus");
   await expect.element(screen.getByRole("button", { name: "Save" })).toBeEnabled();
+});
+
+it("cancels a new binding from its Command picker before closing Settings", async () => {
+  setup();
+  const onOpenChange = vi.fn();
+  await using _screen = await render(
+    <Dialog open onOpenChange={onOpenChange}>
+      <DialogPopup>
+        <DialogTitle>Settings</DialogTitle>
+        <KeybindingsSettingsPanel />
+      </DialogPopup>
+    </Dialog>,
+  );
+  await activate(page.getByRole("button", { name: "Add keybinding" }), "click");
+  await expect.element(newField).toBeVisible();
+  newField.element().closest('[role="row"]')!.querySelector<HTMLButtonElement>("button")!.focus();
+  await userEvent.keyboard("{Escape}");
+  expect(onOpenChange).not.toHaveBeenCalled();
+  await expect.element(newField).not.toBeInTheDocument();
+  await expect.element(page.getByRole("button", { name: "Add keybinding" })).toHaveFocus();
+  await userEvent.keyboard("{Escape}");
+  expect(onOpenChange).toHaveBeenCalledWith(false, expect.anything());
+});
+
+it("keeps a new binding open when Escape is pressed during its save", async () => {
+  setup();
+  let finishSave = () => {};
+  const pendingSave = new Promise<{ _tag: "Success"; value: undefined }>((resolve) => {
+    finishSave = () => resolve({ _tag: "Success", value: undefined });
+  });
+  runCommand.mockReturnValue(pendingSave);
+  await using screen = await render(<KeybindingsSettingsPanel />);
+  await screen.getByRole("button", { name: "Add keybinding" }).click();
+  await userEvent.keyboard("sidebar.toggle");
+  await page.getByRole("option", { name: /Toggle sidebar/ }).click();
+  const field = screen.getByRole("textbox", { name: "Keybinding for Toggle sidebar", exact: true });
+  await field.click();
+  await userEvent.keyboard("{Control>}k{/Control}");
+  await screen.getByRole("button", { name: "Save", exact: true }).click();
+  await expect.element(screen.getByRole("button", { name: "Saving" })).toBeDisabled();
+  await field.click();
+  const input = field.element();
+  await userEvent.keyboard("{Escape}");
+  expect(input.isConnected).toBe(true);
+  await expect.element(screen.getByRole("button", { name: "Add keybinding" })).toBeDisabled();
+  finishSave();
+  await expect.element(screen.getByRole("button", { name: "Add keybinding" })).toBeEnabled();
 });

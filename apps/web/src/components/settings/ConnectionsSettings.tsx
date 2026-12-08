@@ -1,3 +1,4 @@
+import { Link } from "@tanstack/react-router";
 import { errorDisplayMessage, thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { m as resolveMessage } from "~/i18n/messages";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
@@ -182,10 +183,14 @@ function LocalVersionStatusLabel() {
 
 /** Environments lists the machines this app connects to; access covers who may reach one of them. */
 export function ConnectionsSettings({ view }: { readonly view: "environments" | "access" }) {
-  return view === "access" ? (
-    <AccessSettings />
-  ) : (
-    <ConnectionsSettingsContent view="environments" accessEnvironmentId={null} />
+  return view === "access" ? <AccessSettings /> : <EnvironmentsSettings />;
+}
+
+/** The environments page opens with this machine's overview. */
+function EnvironmentsSettings() {
+  const primaryEnvironmentId = usePrimaryEnvironment()?.environmentId ?? null;
+  return (
+    <ConnectionsSettingsContent view="environments" accessEnvironmentId={primaryEnvironmentId} />
   );
 }
 
@@ -226,11 +231,7 @@ function AccessSettings() {
           </SelectTrigger>
           <SelectPopup alignItemWithTrigger={false}>
             {candidates.map((environment) => (
-              <SelectItem
-                hideIndicator
-                key={environment.environmentId}
-                value={environment.environmentId}
-              >
+              <SelectItem key={environment.environmentId} value={environment.environmentId}>
                 <span className="flex min-w-0 items-center gap-2">
                   <EnvironmentMachineIcon
                     aria-hidden
@@ -446,7 +447,7 @@ function ConnectionsSettingsContent({
   const canManageLocalBackend = isPrimaryAccess && !isLocalEnvironmentDisabled() && canMaintain;
   const showsAccess = view === "access";
   const authAccessChanges = useEnvironmentQuery(
-    showsAccess && canReadAccess && accessEnvironmentId !== null
+    canReadAccess && accessEnvironmentId !== null
       ? authEnvironment.accessChanges({
           environmentId: accessEnvironmentId,
           input: null,
@@ -462,11 +463,11 @@ function ConnectionsSettingsContent({
     reportFailure: false,
   });
   const desktopNetworkAccess = useEnvironmentQuery(
-    showsAccess && canManageLocalBackend && desktopBridge ? desktopNetworkAccessStateAtom : null,
+    canManageLocalBackend && desktopBridge ? desktopNetworkAccessStateAtom : null,
     m,
   );
   const desktopWsl = useEnvironmentQuery(
-    showsAccess && canManageLocalBackend && desktopBridge ? desktopWslAccessStateAtom : null,
+    canManageLocalBackend && desktopBridge ? desktopWslAccessStateAtom : null,
     m,
   );
   const desktopWslState = desktopWsl.data;
@@ -1102,7 +1103,8 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
               }}
             >
               <SelectTrigger
-                size="sm"
+                variant="well"
+                size="compact"
                 className="w-full sm:w-56"
                 aria-label={gt`WSL backend`}
                 disabled={isUpdatingWslBackend}
@@ -1110,16 +1112,16 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
                 <SelectValue>{selectLabel}</SelectValue>
               </SelectTrigger>
               <SelectPopup align="end" alignItemWithTrigger={false}>
-                <SelectItem hideIndicator value={BACKEND_VALUE_WSL_OFF}>
+                <SelectItem value={BACKEND_VALUE_WSL_OFF}>
                   {gt({ context: "WSL backend is off" })`Off`}
                 </SelectItem>
                 {desktopWslState.distros.length === 0 ? (
-                  <SelectItem hideIndicator value={BACKEND_VALUE_DEFAULT_WSL}>
+                  <SelectItem value={BACKEND_VALUE_DEFAULT_WSL}>
                     <T>Default distro</T>
                   </SelectItem>
                 ) : (
                   desktopWslState.distros.map((distro) => (
-                    <SelectItem hideIndicator key={distro.name} value={distro.name}>
+                    <SelectItem key={distro.name} value={distro.name}>
                       {distro.name}
                       {distro.isDefault ? ` ${gt`(default)`}` : ""}
                     </SelectItem>
@@ -1375,6 +1377,51 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
                 <ManagedByOrganization policy={accessServerConfig.managedPolicy} />
               </div>
             ) : null}
+            {canManageLocalBackend ? (
+              <SettingsRow
+                title={gt`Version`}
+                description={
+                  primaryServerUpdateState.status !== "idle" ? (
+                    <ServerUpdateProgress state={primaryServerUpdateState} />
+                  ) : (
+                    <Tooltip>
+                      <TooltipTrigger render={<span tabIndex={0} />}>
+                        {primaryServerConfig?.environment.serverVersion ?? gt`Loading…`}
+                      </TooltipTrigger>
+                      <TooltipPopup>{primaryEnvironment?.displayUrl ?? gt`Loading…`}</TooltipPopup>
+                    </Tooltip>
+                  )
+                }
+                control={
+                  primaryVersionMismatch &&
+                  primaryEnvironmentId !== null &&
+                  primaryServerUpdateState.status !== "running" ? (
+                    <ServerUpdateAction
+                      size="sm"
+                      environmentId={primaryEnvironmentId}
+                      serverLabel={
+                        primaryEnvironment
+                          ? gt`${{ environment: primaryEnvironment.label }} server`
+                          : gt`server`
+                      }
+                      selfUpdate={resolveServerSelfUpdateCapability(primaryServerConfig)}
+                      installation={
+                        primaryServerConfig?.environment.capabilities.serverInstallation
+                      }
+                      desktopAppUpdate={supportsDesktopAppUpdate(primaryServerConfig)}
+                      targetVersion={primaryVersionMismatch.clientVersion}
+                      label={
+                        primaryServerUpdateState.status === "failed"
+                          ? gt`Retry update`
+                          : gt`Update to ${{ version: primaryVersionMismatch.clientVersion }}`
+                      }
+                    />
+                  ) : primaryServerUpdateState.status === "idle" && primaryServerConfig ? (
+                    <LocalVersionStatusLabel />
+                  ) : undefined
+                }
+              />
+            ) : null}
             {canManageLocalBackend && desktopBridge ? (
               <>
                 {renderReachableRow()}
@@ -1421,52 +1468,32 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
                 }
               />
             ) : null}
-            {canManageLocalBackend ? (
+            {!showsAccess && (canReadAccess || canWriteAccess) ? (
               <SettingsRow
-                title={gt`Version`}
+                title={gt`Authorized clients`}
                 description={
-                  primaryServerUpdateState.status !== "idle" ? (
-                    <ServerUpdateProgress state={primaryServerUpdateState} />
-                  ) : (
-                    <Tooltip>
-                      <TooltipTrigger render={<span tabIndex={0} />}>
-                        {primaryServerConfig?.environment.serverVersion ?? gt`Loading…`}
-                      </TooltipTrigger>
-                      <TooltipPopup>{primaryEnvironment?.displayUrl ?? gt`Loading…`}</TooltipPopup>
-                    </Tooltip>
-                  )
+                  desktopAccessManagementError
+                    ? desktopAccessManagementError
+                    : isLoadingDesktopAccessManagement
+                      ? gt`Loading authorized clients…`
+                      : canReadAccess
+                        ? gt`${plural(
+                            { count: desktopClientSessions.length },
+                            {
+                              one: part`${{ count: desktopClientSessions.length }} authorized client`,
+                              other: part`${{ count: desktopClientSessions.length }} authorized clients`,
+                            },
+                          )}`
+                        : gt`Manage pairing links and client access.`
                 }
                 control={
-                  primaryVersionMismatch &&
-                  primaryEnvironmentId !== null &&
-                  primaryServerUpdateState.status !== "running" ? (
-                    <ServerUpdateAction
-                      size="sm"
-                      environmentId={primaryEnvironmentId}
-                      serverLabel={
-                        primaryEnvironment
-                          ? gt`${{ environment: primaryEnvironment.label }} server`
-                          : gt`server`
-                      }
-                      selfUpdate={resolveServerSelfUpdateCapability(primaryServerConfig)}
-                      installation={
-                        primaryServerConfig?.environment.capabilities.serverInstallation
-                      }
-                      desktopAppUpdate={supportsDesktopAppUpdate(primaryServerConfig)}
-                      targetVersion={primaryVersionMismatch.clientVersion}
-                      label={
-                        primaryServerUpdateState.status === "failed"
-                          ? gt`Retry update`
-                          : gt`Update to ${{ version: primaryVersionMismatch.clientVersion }}`
-                      }
-                    />
-                  ) : primaryServerUpdateState.status === "idle" && primaryServerConfig ? (
-                    <LocalVersionStatusLabel />
-                  ) : undefined
+                  <Button variant="secondary" size="sm" render={<Link to="/settings/access" />}>
+                    {gt({ context: "button, opens access settings" })`Manage`}
+                  </Button>
                 }
               />
             ) : null}
-            {accessEnvironment ? (
+            {showsAccess && accessEnvironment ? (
               <details className="group px-3 sm:px-4">
                 <summary className="flex min-h-11 cursor-pointer list-none items-center [&::-webkit-details-marker]:hidden">
                   <span className="text-label">
@@ -1485,7 +1512,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
             ) : null}
           </SettingsSection>
 
-          {canReadAccess || canWriteAccess ? (
+          {showsAccess && (canReadAccess || canWriteAccess) ? (
             <>
               <SettingsSection
                 id="pairing"
@@ -1845,14 +1872,14 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
             </DialogPopup>
           </Dialog>
         </>
-      ) : (
+      ) : showsAccess ? (
         <SettingsSection {...searchableSetting("connections-environment")}>
           <SettingsRow
             title={gt`No environment selected`}
             description={gt`Connect an environment to view its settings and access.`}
           />
         </SettingsSection>
-      )}
+      ) : null}
     </>
   );
 
@@ -1868,6 +1895,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
           <LocalEnvironmentSetting />
         </SettingsSection>
       ) : null}
+      {primarySettings}
       <SettingsSection
         {...searchableSetting("remote-environments")}
         title={gt`Environments`}
@@ -1947,12 +1975,12 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
               return (
                 <Fragment key={environment.environmentId}>
                   {showPinnedHeading ? (
-                    <div className="bg-muted/20 px-3 py-1.5 text-meta text-muted-foreground sm:px-4">
+                    <div className="px-3 py-1.5 text-meta text-muted-foreground surface-well first:rounded-t-card sm:px-4">
                       <T context="section heading for pinned environments">Pinned</T>
                     </div>
                   ) : null}
                   {showOtherHeading ? (
-                    <div className="bg-muted/20 px-3 py-1.5 text-meta text-muted-foreground sm:px-4">
+                    <div className="px-3 py-1.5 text-meta text-muted-foreground surface-well sm:px-4">
                       <T context="section heading for unpinned environments">Other environments</T>
                     </div>
                   ) : null}

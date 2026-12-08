@@ -1,9 +1,9 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 import { EnvironmentId, ThreadId, type TerminalSummary } from "@t3tools/contracts";
 import { selectRunningSubprocessTerminalIds } from "@t3tools/client-runtime/state/terminal";
-import { AsyncResult } from "effect/reactivity";
+import { AsyncResult, AtomRegistry } from "effect/reactivity";
 
-import { selectKnownTerminalSessions } from "./terminalSessions";
+import { runningTerminalIdsForThreadAtom, selectKnownTerminalSessions } from "./terminalSessions";
 
 const attachCalls = vi.hoisted(() => [] as unknown[]);
 const metadataAtom = await vi.hoisted(async () => {
@@ -103,5 +103,42 @@ describe("selectKnownTerminalSessions", () => {
     ).toBe("Renamed");
     expect(selectKnownTerminalSessions([other], environmentA, threadA)).toEqual([]);
     expect(selectKnownTerminalSessions([other], environmentA, threadB)).toBe(beforeB);
+  });
+});
+
+describe("runningTerminalIdsForThreadAtom", () => {
+  it("preserves array identity when another thread's terminals change", () => {
+    const registry = AtomRegistry.make();
+    const atomA = runningTerminalIdsForThreadAtom(environmentA, threadA);
+    const atomB = runningTerminalIdsForThreadAtom(environmentA, threadB);
+    const first = summary(threadA, "terminal-1", { hasRunningSubprocess: true });
+    const other = summary(threadB, "terminal-2", { hasRunningSubprocess: false });
+
+    registry.set(metadataAtom, AsyncResult.success([first, other]));
+    const beforeA = registry.get(atomA);
+    expect(beforeA).toEqual(["terminal-1"]);
+    expect(registry.get(atomB)).toEqual([]);
+
+    const notifiedA: unknown[] = [];
+    const unsubscribe = registry.subscribe(atomA, (value) => notifiedA.push(value));
+
+    registry.set(
+      metadataAtom,
+      AsyncResult.success([first, { ...other, hasRunningSubprocess: true }]),
+    );
+    expect(registry.get(atomB)).toEqual(["terminal-2"]);
+    expect(registry.get(atomA)).toBe(beforeA);
+    expect(notifiedA).toEqual([]);
+
+    registry.set(
+      metadataAtom,
+      AsyncResult.success([
+        { ...first, hasRunningSubprocess: false },
+        { ...other, hasRunningSubprocess: true },
+      ]),
+    );
+    expect(registry.get(atomA)).toEqual([]);
+    expect(notifiedA).toHaveLength(1);
+    unsubscribe();
   });
 });

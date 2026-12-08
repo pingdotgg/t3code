@@ -40,7 +40,11 @@ import {
   mergePullRequestThreadComments,
   visibleBody,
 } from "./pullRequestDetail.logic";
-import { PullRequestActorAvatar, PullRequestActorLabel } from "./pullRequestPresentation";
+import {
+  AddToChatIconButton,
+  PullRequestActorAvatar,
+  PullRequestActorLabel,
+} from "./pullRequestPresentation";
 import { PullRequestCommentBody } from "./PullRequestCommentBody";
 import { PullRequestMarkdownEditor } from "./PullRequestMarkdownEditor";
 import { PullRequestMoreReplies } from "./PullRequestMoreReplies";
@@ -489,6 +493,13 @@ export function ReviewThreadCard({
                     onClick={() => setEdit({ id: comment.id, text: comment.body })}
                   />
                 ) : null}
+                {index === 0 &&
+                onAddToChat &&
+                comments.some((comment) => visibleBody(comment.body) !== null) ? (
+                  <span className="ml-auto">
+                    <AddToChatIconButton onClick={() => onAddToChat({ ...thread, comments })} />
+                  </span>
+                ) : null}
               </div>
               {editingId === comment.id ? (
                 <PullRequestMarkdownEditor
@@ -765,7 +776,7 @@ export function ReviewThreadCard({
                       autoFocus
                       size="sm"
                       completionScope={completionScope}
-                      value={reply}
+                      value={speech.displayText}
                       placeholder={gt({ context: "noun, placeholder" })`Reply…`}
                       aria-label={gt`Reply to this conversation`}
                       onValueChange={setReply}

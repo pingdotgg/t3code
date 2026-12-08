@@ -13,7 +13,7 @@ import {
 } from "./usePullRequestDetail";
 import { PullRequestDetailCrumbs } from "./PullRequestDetailCrumbs";
 import { PullRequestTitleEditor } from "./PullRequestTitleEditor";
-import { PullRequestBaseBranch } from "./PullRequestBaseBranch";
+import { PullRequestBaseBranch, PullRequestBaseFreshnessWarning } from "./PullRequestBaseBranch";
 import {
   PullRequestCheckoutMenuItems,
   PullRequestFinishedMenuItems,
@@ -24,6 +24,10 @@ import {
 } from "./PullRequestDetailActions";
 import { PullRequestActionsMenu } from "./PullRequestActionsMenu";
 import { normalizeThreadPullRequestKey } from "@t3tools/client-runtime/thread-pull-requests";
+import { pullRequestCopyTarget } from "@t3tools/client-runtime/thread-reference";
+import { copyThreadReference } from "~/lib/copyThreadReference";
+import { useLayoutPaneFocusedRef } from "../../layout/layoutPaneContext";
+import { openPullRequestWorkspace } from "../../layout/openRules";
 import { useAtomValue } from "@effect/atom-react";
 import { usePullRequestStack } from "~/state/usePullRequestStack";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
@@ -74,7 +78,7 @@ import { m } from "~/i18n/messages";
 
 import { type DraftId, useComposerDraftStore } from "~/composerDraftStore";
 import { type PullRequestDetailTab, useRightPanelStore } from "~/rightPanelStore";
-import { useEnvironmentSettings } from "~/hooks/useSettings";
+import { useEnvironmentSettings, useScrollingWorkspacesEnabled } from "~/hooks/useSettings";
 import { usePanelAnimationSettings } from "~/panelAnimations";
 import { useNewThreadHandler } from "~/hooks/useHandleNewThread";
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
@@ -476,6 +480,8 @@ export function PullRequestDetailPanel({
   const [selectedTab, setTab] = useState<PullRequestDetailTab>(
     () => linkedTab(revealAnchor) ?? initialTab,
   );
+  const [timelineOrder, setTimelineOrder] = useState<"newest" | "oldest">("newest");
+  const scrollingWorkspaces = useScrollingWorkspacesEnabled();
   const reviewGuidesEnabled = useEnvironmentSettings(
     environmentId,
     (settings) => settings.reviewGuidesEnabled,
@@ -609,6 +615,9 @@ export function PullRequestDetailPanel({
     Partial<Record<PullRequestDetailTab, boolean>>
   >(() => condensedByScopeKey.get(tabScopeKey) ?? {});
   const condensed = condensedByTab[tab] ?? false;
+  const [scrolledByTab, setScrolledByTab] = useState<
+    Partial<Record<PullRequestDetailTab, boolean>>
+  >({});
   const scrollerByTab = useRef<Partial<Record<PullRequestDetailTab, HTMLElement | null>>>({});
   const [scrollerRefs] = useState(() => ({
     summary: (node: HTMLElement | null) => {
@@ -695,7 +704,9 @@ export function PullRequestDetailPanel({
         description: error.message,
       }),
   });
+  const paneFocusedRef = useLayoutPaneFocusedRef();
   const copyFromShortcut = useEffectEvent((event: KeyboardEvent) => {
+    if (!paneFocusedRef.current) return;
     if (
       !shortcutsEnabled ||
       backgroundThread ||
@@ -707,6 +718,14 @@ export function PullRequestDetailPanel({
     const command = resolveShortcutCommand(event, keybindings, {
       context: getShortcutContext(),
     });
+    const url = handoffSummary?.url ?? referenceHost.url;
+    if (command === "thread.copyReference" && url) {
+      event.preventDefault();
+      event.stopPropagation();
+      if (!event.repeat)
+        void copyThreadReference(pullRequestCopyTarget(url, terminology.shortLabel, m));
+      return;
+    }
     if (command !== "pullRequest.copyNumber") return;
     event.preventDefault();
     event.stopPropagation();
@@ -725,7 +744,7 @@ export function PullRequestDetailPanel({
         ),
       );
   });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- window keydown capture listener for the copy-number shortcut
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- window keydown capture listener for the copy-number and copy-link shortcuts
   useEffect(() => {
     if (!shortcutsEnabled || backgroundThread) return;
     const onKeyDown = (event: KeyboardEvent) => copyFromShortcut(event);
@@ -1725,6 +1744,10 @@ export function PullRequestDetailPanel({
           mergeMethod: selectedMergeMethod,
           stale: !nativeStackQuery.isFresh,
           canMerge: supportsStackActions && can("merge") && allowedMergeMethods.length > 0,
+          conflictsWith:
+            detail.state === "open" && detail.mergeability === "conflicting"
+              ? detail.baseBranch
+              : null,
           canRebase: supportsStackActions && detail.viewerPermissions.stackRebase === true,
           canAutoMerge:
             stackAutoMerge && can("enable-auto-merge") && allowedMergeMethods.length > 0,
@@ -1761,7 +1784,7 @@ export function PullRequestDetailPanel({
     />
   ) : null;
   const stackMergeButton =
-    stackMenuProps !== null && stackMenuProps.canMerge ? (
+    stackMenuProps !== null && stackMenuProps.canMerge && stackMenuProps.conflictsWith === null ? (
       <PullRequestStackMenu {...stackMenuProps} display="merge-button" />
     ) : null;
   const showsArmedNote = autoMergeArmed && primaryAction !== "auto-merge-armed";
@@ -1794,6 +1817,8 @@ export function PullRequestDetailPanel({
         updateMethods={updateMethods}
         showCheckout={context === "page"}
         checkoutMenuItems={checkoutMenuItems}
+        showsClose={detail.state === "open" && can("close")}
+        singular={terminology.singular}
       />
     );
   const finishedState =
@@ -1896,46 +1921,63 @@ export function PullRequestDetailPanel({
       </TooltipProvider>
     );
 
+  const receivesChangesFrom = gt({
+    context:
+      "screen reader label for an arrow between the base branch, read before it, and the head branch, read after it",
+  })`receives changes from`;
+  // One line at every width. The head branch is placed first, from the right, at its readable
+  // minimum; the base and its arrow follow only if they still fit beside it, otherwise they wrap
+  // onto a clipped second line and the head branch takes their room.
   // Each header has its own: the one scrolling swaps out closes its update popover.
   const headerBranches = (hidden: boolean) =>
     detail ? (
-      <span className="ml-auto flex min-w-0 flex-1 items-center justify-end gap-1.5 font-mono text-caption text-dim-foreground">
-        <PullRequestBaseBranch
-          compact
-          baseBranch={detail.baseBranch}
-          freshness={freshness}
-          stacked={isStackedPullRequest}
-          pending={actionPending}
-          onUpdate={(method) => void perform("update-branch", undefined, method)}
-          hidden={hidden}
-          iconClassName="size-3"
-        />
-        <ArrowLeftIcon
-          aria-label={gt({
-            context:
-              "screen reader label for an arrow between the base branch, read before it, and the head branch, read after it",
-          })`receives changes from`}
-          className="size-3 shrink-0"
-        />
-        <PullRequestCopyableCode
-          key={detail.headBranch}
-          className="min-w-12 rounded-kbd bg-secondary px-1.5 py-px text-muted-foreground"
-          value={detail.headBranch}
-          target={{
-            target: "branch name",
-            unavailableMessage: msg("Clipboard API is unavailable while copying branch name."),
-            failureMessage: msg("Failed to copy branch name to the clipboard."),
-          }}
-          copyLabel={gt`Copy ${select(
-            { term: changeRequestTermKind(terminology) },
-            {
-              mr: "merge request",
-              cr: "change request",
-              other: "pull request",
-            },
-          )} branch`}
-          copiedLabel={gt`Branch name copied`}
-        />
+      <span className="ml-auto flex h-4.5 min-w-0 max-w-max grow basis-[calc(18ch+--spacing(5))] flex-row-reverse flex-wrap items-center gap-y-1 overflow-clip ps-0.5 font-mono text-caption text-dim-foreground">
+        <span className="ms-1.5 flex shrink-0 items-center gap-1.5">
+          <PullRequestBaseBranch
+            baseBranch={detail.baseBranch}
+            stacked={isStackedPullRequest}
+            behind={freshness !== null}
+          />
+          <ArrowLeftIcon aria-label={receivesChangesFrom} className="size-3 shrink-0" />
+        </span>
+        <span className="order-first ms-1.5 flex min-w-0 max-w-max grow basis-[calc(18ch+--spacing(3))] items-center gap-1.5">
+          {freshness ? (
+            <PullRequestBaseFreshnessWarning
+              baseBranch={detail.baseBranch}
+              freshness={freshness}
+              pending={actionPending}
+              onUpdate={(method) => void perform("update-branch", undefined, method)}
+              hidden={hidden}
+              iconClassName="size-3"
+            />
+          ) : null}
+          <PullRequestCopyableCode
+            key={detail.headBranch}
+            className="rounded-kbd bg-secondary px-1.5 py-px text-muted-foreground"
+            value={detail.headBranch}
+            target={{
+              target: "branch name",
+              unavailableMessage: msg("Clipboard API is unavailable while copying branch name."),
+              failureMessage: msg("Failed to copy branch name to the clipboard."),
+            }}
+            copyLabel={gt`Copy ${select(
+              { term: changeRequestTermKind(terminology) },
+              {
+                mr: "merge request",
+                cr: "change request",
+                other: "pull request",
+              },
+            )} branch`}
+            copiedLabel={gt`Branch name copied`}
+            tooltipDetail={
+              <span className="flex items-center gap-1">
+                {detail.baseBranch}
+                <ArrowLeftIcon aria-label={receivesChangesFrom} className="size-3 shrink-0" />
+                {detail.headBranch}
+              </span>
+            }
+          />
+        </span>
       </span>
     ) : null;
 
@@ -1973,7 +2015,6 @@ export function PullRequestDetailPanel({
       <div
         className={cn(
           "@container/pr-header grid min-w-0 shrink-0 grid-cols-[minmax(0,1fr)_auto] items-start gap-x-2",
-          detail && "border-b border-(--detail-separator)",
           !detail && !onClose && "hidden",
         )}
       >
@@ -1988,35 +2029,45 @@ export function PullRequestDetailPanel({
           {detail ? (
             <>
               {detail.visibility === "private" ? <PullRequestPrivateBadge /> : null}
-              {stackMenuProps !== null ? (
-                <PullRequestStackMenu {...stackMenuProps} display="trigger" />
-              ) : supportsStackActions && nativeStackQuery.error ? (
-                <Button variant="ghost" size="micro" onClick={nativeStackQuery.refresh}>
-                  <T>Retry stack lookup</T>
-                </Button>
-              ) : null}
-              <span className="ml-auto inline-flex shrink-0 items-baseline gap-1.5 text-caption text-muted-foreground">
-                <span
-                  className="inline-flex items-baseline gap-1 tabular-nums"
-                  aria-label={gt`${plural(
-                    { count: detail.changedFiles },
-                    {
-                      one: part`${{ formattedCount: detail.changedFiles.toLocaleString() }} changed file`,
-                      other: part`${{ formattedCount: detail.changedFiles.toLocaleString() }} changed files`,
-                    },
-                  )}`}
-                >
-                  <FileDiffIcon aria-hidden className="size-3 self-center" />
-                  {detail.changedFiles.toLocaleString()}
+              {/* What no longer fits wraps onto a clipped second line: the file count, then the
+                  stat, then the stack. An empty first item lets the first real one wrap too. */}
+              <span className="flex h-5 min-w-0 grow flex-wrap items-center gap-y-1 overflow-clip [overflow-clip-margin:2px]">
+                <span aria-hidden className="h-full" />
+                {stackMenuProps !== null ? (
+                  <span className="me-1.5 inline-flex shrink-0 @max-2xs/pr-header:hidden">
+                    <PullRequestStackMenu {...stackMenuProps} display="trigger" />
+                  </span>
+                ) : supportsStackActions && nativeStackQuery.error ? (
+                  <span className="me-1.5 inline-flex shrink-0">
+                    <Button variant="ghost" size="micro" onClick={nativeStackQuery.refresh}>
+                      <T>Retry stack lookup</T>
+                    </Button>
+                  </span>
+                ) : null}
+                <span className="ml-auto flex h-lh w-min max-w-max grow flex-row-reverse flex-wrap items-baseline overflow-clip text-caption text-muted-foreground">
+                  <span aria-hidden className="h-full self-start" />
+                  <span
+                    className="order-last me-1.5 inline-flex items-baseline gap-1 tabular-nums"
+                    aria-label={gt`${plural(
+                      { count: detail.changedFiles },
+                      {
+                        one: part`${{ formattedCount: detail.changedFiles.toLocaleString() }} changed file`,
+                        other: part`${{ formattedCount: detail.changedFiles.toLocaleString() }} changed files`,
+                      },
+                    )}`}
+                  >
+                    <FileDiffIcon aria-hidden className="size-3 self-center" />
+                    {detail.changedFiles.toLocaleString()}
+                  </span>
+                  <PullRequestChangeBreakdownStat
+                    environmentId={environmentId}
+                    reference={reference}
+                    additions={detail.additions}
+                    deletions={detail.deletions}
+                    className="shrink-0 font-mono text-caption"
+                    eager
+                  />
                 </span>
-                <PullRequestChangeBreakdownStat
-                  environmentId={environmentId}
-                  reference={reference}
-                  additions={detail.additions}
-                  deletions={detail.deletions}
-                  className="shrink-0 font-mono text-caption"
-                  eager
-                />
               </span>
             </>
           ) : null}
@@ -2045,9 +2096,18 @@ export function PullRequestDetailPanel({
               linkThreadRef={
                 threadRef ?? (typeof composerDraftTarget === "object" ? composerDraftTarget : null)
               }
+              onOpenAsWorkspace={
+                threadRef !== null && context !== "page" && scrollingWorkspaces
+                  ? () => openPullRequestWorkspace(threadRef, reference.number)
+                  : undefined
+              }
               onThreadPickerOpenChange={setThreadPickerOpen}
               refreshing={refreshing}
               refreshFromHost={refreshFromHost}
+              timelineOrder={tab === "timeline" ? timelineOrder : null}
+              onToggleTimelineOrder={() =>
+                setTimelineOrder((order) => (order === "newest" ? "oldest" : "newest"))
+              }
               handoff={handoff}
               attachesToComposer={attachTarget !== null}
               askAboutPullRequest={askAboutPullRequest}
@@ -2155,7 +2215,7 @@ export function PullRequestDetailPanel({
                 <span className="shrink-0">
                   <RelativeTime timestamp={detail.updatedAt} />
                 </span>
-                <span className="hidden min-w-0 flex-1 @2xl/pr-header:flex">
+                <span className="hidden min-w-0 flex-1 items-center @2xl/pr-header:flex">
                   {headerBranches(!condensed)}
                 </span>
               </div>
@@ -2194,14 +2254,21 @@ export function PullRequestDetailPanel({
                     setTitleScope(text === null ? null : { pullRequestKey, text })
                   }
                 />
-                <div className="flex min-h-5 min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-meta text-muted-foreground">
+                {/* One line at every width. Room goes first to the author, then the age, then the
+                    branches, by grow factor; the age wraps onto a clipped line when it no longer fits. */}
+                <div className="flex min-h-5 min-w-0 items-center text-meta text-muted-foreground">
                   <PullRequestActorLabel
                     actor={detail.author}
                     profileUrl={authorProfileUrl}
                     threadRef={threadRef}
+                    className="min-w-4 max-w-max shrink-0 basis-0 grow-[1000000]"
+                    tooltipDetail={<RelativeTime timestamp={detail.updatedAt} />}
                   />
-                  <span className="shrink-0">
-                    <RelativeTime timestamp={detail.updatedAt} />
+                  <span className="flex h-5 min-w-0 max-w-max basis-0 grow-[1000] flex-wrap items-center overflow-clip">
+                    <span aria-hidden className="h-full" />
+                    <span className="ms-2 shrink-0">
+                      <RelativeTime timestamp={detail.updatedAt} />
+                    </span>
                   </span>
                   {headerBranches(condensed)}
                 </div>
@@ -2260,11 +2327,11 @@ export function PullRequestDetailPanel({
               <span
                 aria-hidden
                 className={cn(
-                  "pointer-events-none absolute top-px left-0.5 h-6 rounded-lg surface-raised",
+                  "pointer-events-none absolute top-px left-px h-6 rounded-md surface-raised",
                   tabMotionActive && "transition-transform ease-out",
                 )}
                 style={{
-                  width: `calc((100% - 0.25rem - ${visibleTabs.length - 1} * 0.125rem) / ${visibleTabs.length})`,
+                  width: `calc((100% - 2px - ${visibleTabs.length - 1} * 0.125rem) / ${visibleTabs.length})`,
                   transform: `translateX(calc(${Math.max(
                     0,
                     visibleTabs.findIndex((item) => item.value === tab),
@@ -2314,7 +2381,7 @@ export function PullRequestDetailPanel({
         )}
       >
         <div className="min-h-0 overflow-hidden" inert={tab !== "code" || !detail}>
-          <div ref={setCodeToolbarContainer} className="flex px-4 pt-3 pb-2.5" />
+          <div ref={setCodeToolbarContainer} className="flex px-4 pt-1 pb-2.5" />
         </div>
       </div>
 
@@ -2326,11 +2393,17 @@ export function PullRequestDetailPanel({
         className="border-b border-(--detail-separator)"
       />
       <div
-        className="relative flex min-h-0 flex-1 flex-col overflow-hidden"
+        className={cn(
+          "relative flex min-h-0 flex-1 flex-col overflow-hidden border-t",
+          detail && scrolledByTab[tab] ? "border-(--detail-separator)" : "border-transparent",
+        )}
         onScrollCapture={(event) => {
           const scroller = scrollerByTab.current[tab];
           if (event.target !== scroller || scroller === null || scroller === undefined) return;
           const top = scroller.scrollTop;
+          if (top > 0 !== (scrolledByTab[tab] ?? false)) {
+            setScrolledByTab({ ...scrolledByTab, [tab]: top > 0 });
+          }
           const previous = condensedByTab[tab] ?? false;
           const foldHeight = foldRef.current?.scrollHeight ?? 0;
           let next = previous;
@@ -2459,7 +2532,7 @@ export function PullRequestDetailPanel({
                     detail={detail}
                     environmentId={environmentId}
                     threadRef={threadRef}
-                    order="newest"
+                    order={timelineOrder}
                     onOpenCommit={openCommit}
                     {...(attachTarget === null ? {} : { onAddToChat: addCommentToChat })}
                     onOpenCode={openFileInCode}

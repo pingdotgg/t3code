@@ -992,6 +992,19 @@ function useChatMarkdownState(
     }
     return findAgentDirectoryMatch(workspaceRelativePath, agentRoots, searchRoot);
   };
+  const resolvePanelPath = (
+    fileLinkMeta: MarkdownFileLinkMeta,
+    panelPath: string,
+  ): string | Promise<string> => {
+    if (
+      fileLinkMeta.workspaceLookupPath === null ||
+      !cwd ||
+      workspaceLinkLookupQuery(panelPath, cwd) === null
+    ) {
+      return panelPath;
+    }
+    return findWorkspaceFileMatch(fileLinkMeta).then((match) => match ?? panelPath);
+  };
   const openFileInPanel = (fileLinkMeta: MarkdownFileLinkMeta, panelPath: string) => {
     if (!threadRef) return;
     // The panel reads relative paths from the thread's folder. A pull request body's `cwd` is the
@@ -1012,27 +1025,23 @@ function useChatMarkdownState(
             : path,
           fileLinkMeta.line,
         );
-    if (
-      fileLinkMeta.workspaceLookupPath === null ||
-      !cwd ||
-      workspaceLinkLookupQuery(panelPath, cwd) === null
-    ) {
-      openAt(panelPath);
+    const path = resolvePanelPath(fileLinkMeta, panelPath);
+    if (typeof path === "string") {
+      openAt(path);
       return;
     }
     // Anything the user opens in this panel meanwhile, such as a file from the picker, wins.
     const panelRef = rightPanelHostRef(threadRef);
     const panelKey = scopedThreadKey(panelRef);
     const userActionRevision = useRightPanelStore.getState().markUserAction(panelRef);
-    void (async () => {
-      const match = await findWorkspaceFileMatch(fileLinkMeta);
+    void path.then((resolved) => {
       if (
         scopedThreadKey(rightPanelHostRef(threadRef)) !== panelKey ||
         useRightPanelStore.getState().getUserActionRevision(panelRef) !== userActionRevision
       )
         return;
-      openAt(match ?? panelPath);
-    })();
+      openAt(resolved);
+    });
   };
   const fileLinkChip = (
     fileLinkMeta: MarkdownFileLinkMeta,
@@ -1112,6 +1121,7 @@ function useChatMarkdownState(
           markdownFileCopyPaths(fileLinkMeta, await resolveHostPath(), cwd)
         }
         onOpenInPanel={(path) => openFileInPanel(fileLinkMeta, path)}
+        resolvePanelPath={(path) => resolvePanelPath(fileLinkMeta, path)}
         onOpenMedia={
           threadRef && canPreviewMedia
             ? () => openMarkdownMedia(mediaPath, fileLinkMeta.filePath)
@@ -2104,7 +2114,7 @@ function PreviewableMarkdownFence({
           threadRef={threadRef}
           headingLevelOffset={headingLevelOffset}
           onImageExpand={expandMedia}
-          className="mt-1 border-t border-border/70 bg-background px-3 py-3"
+          className="surface-card-fill px-3 py-3"
         />
       ) : (
         children

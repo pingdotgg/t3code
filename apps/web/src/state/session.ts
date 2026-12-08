@@ -38,6 +38,23 @@ export function useEnvironmentScope(
   );
 }
 
+/** Where the environment's grant stands: still loading, failed to load, or loaded. */
+export function useEnvironmentSessionStatus(
+  environmentId: EnvironmentId | null,
+): "Initial" | "Success" | "Failure" {
+  const result = useAtomValue(
+    environmentId === null
+      ? EMPTY_SESSION_STATE_ATOM
+      : environmentSession.sessionStateAtom(environmentId),
+  );
+  return result._tag;
+}
+
+/** Whether the environment's grant has loaded, so a missing scope is real and not pending. */
+export function useEnvironmentSessionLoaded(environmentId: EnvironmentId | null): boolean {
+  return useEnvironmentSessionStatus(environmentId) !== "Initial";
+}
+
 export function useEnvironmentCanConfigureRelay(environmentId: EnvironmentId | null): boolean {
   return useAtomValue(
     environmentId === null
@@ -86,6 +103,27 @@ export function useEnvironmentsWithScope(
 ): ReadonlySet<EnvironmentId> {
   return useAtomValue(
     environmentsWithScopeAtom(
+      `${scope}\n${environmentIdsKey(environments.map(({ environmentId }) => environmentId))}`,
+    ),
+  );
+}
+
+const environmentsWithScopeDeniedAtom = Atom.family((key: string) => {
+  const [scope, idsKey = ""] = key.split(/\n(.*)/s) as [AuthEnvironmentScope, string?];
+  const ids = idsKey === "" ? [] : (idsKey.split("\n") as EnvironmentId[]);
+  const statesAtom = environmentSessionStatesAtom(idsKey);
+  return Atom.make((get) => {
+    const states = get(statesAtom);
+    return new Set(ids.filter((_, index) => sessionDeniesScope(states[index]!, scope)));
+  }).pipe(Atom.withLabel(`web-environments-with-scope-denied:${key}`));
+});
+
+export function useEnvironmentsWithScopeDenied(
+  environments: ReadonlyArray<{ readonly environmentId: EnvironmentId }>,
+  scope: AuthEnvironmentScope,
+): ReadonlySet<EnvironmentId> {
+  return useAtomValue(
+    environmentsWithScopeDeniedAtom(
       `${scope}\n${environmentIdsKey(environments.map(({ environmentId }) => environmentId))}`,
     ),
   );

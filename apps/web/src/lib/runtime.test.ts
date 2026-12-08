@@ -54,8 +54,10 @@ describe("web runtime relay telemetry policy", () => {
     vi.stubEnv("VITE_RELAY_OTLP_TRACES_DATASET", "relay-test");
     vi.stubEnv("VITE_RELAY_OTLP_TRACES_TOKEN", "test-token");
     vi.stubEnv("VITE_HOSTED_APP_URL", "https://app.example.test");
+    // The runtime graph loads stores that register page lifecycle listeners.
     vi.stubGlobal("window", {
       desktopBridge,
+      addEventListener: vi.fn(),
       location: "location" in surface ? surface.location : undefined,
     });
     const fetchFn = vi.fn<typeof fetch>(async () => new Response(null, { status: 202 }));

@@ -17,10 +17,12 @@ import type {
 } from "@t3tools/contracts";
 import {
   ArrowUpRightIcon,
+  ArrowDownUpIcon,
   BookOpenIcon,
   CopyIcon,
   HammerIcon,
   LinkIcon,
+  LayoutPanelTopIcon,
   MessageCircleQuestionIcon,
   MoreHorizontalIcon,
   RotateCcwIcon,
@@ -55,7 +57,11 @@ import {
 } from "../ui/menu";
 import { RefreshIcon } from "../ui/refresh-icon";
 import { toastManager } from "../ui/toast";
-import { ActOnEnvironmentPicker, type PerformPullRequestAction } from "./PullRequestDetailActions";
+import {
+  ActOnEnvironmentPicker,
+  PullRequestCloseMenuItem,
+  type PerformPullRequestAction,
+} from "./PullRequestDetailActions";
 import {
   PULL_REQUEST_MERGE_METHOD_LABELS,
   pullRequestActionMenuHasGroup,
@@ -80,9 +86,12 @@ export function PullRequestActionsMenu({
   terminology,
   threadRef,
   linkThreadRef,
+  onOpenAsWorkspace,
   onThreadPickerOpenChange,
   refreshing,
   refreshFromHost,
+  timelineOrder,
+  onToggleTimelineOrder,
   handoff,
   attachesToComposer,
   askAboutPullRequest,
@@ -131,9 +140,12 @@ export function PullRequestActionsMenu({
   terminology: ChangeRequestTerminology;
   threadRef: ScopedThreadRef | null;
   linkThreadRef: ScopedThreadRef | null;
+  onOpenAsWorkspace?: (() => void) | undefined;
   onThreadPickerOpenChange: (open: boolean) => void;
   refreshing: boolean;
   refreshFromHost: () => Promise<void>;
+  timelineOrder: "newest" | "oldest" | null;
+  onToggleTimelineOrder: () => void;
   handoff: string | null;
   attachesToComposer: boolean;
   askAboutPullRequest: () => void;
@@ -290,6 +302,14 @@ export function PullRequestActionsMenu({
           <RefreshIcon size="sm" refreshing={refreshing} />
           <T context="verb, menu item">Refresh</T>
         </MenuItem>
+        {timelineOrder !== null ? (
+          <MenuItem onClick={onToggleTimelineOrder}>
+            <ArrowDownUpIcon className="size-3.5" />
+            {timelineOrder === "newest"
+              ? gt`Show oldest activity first`
+              : gt`Show newest activity first`}
+          </MenuItem>
+        ) : null}
         <MenuItem disabled={handoff !== null} onClick={askAboutPullRequest}>
           <MessageCircleQuestionIcon className="mt-1 size-3.5 shrink-0 self-start sm:mt-0.5" />
           <span className="flex min-w-0 flex-col">
@@ -347,6 +367,13 @@ export function PullRequestActionsMenu({
               : !guideWritten
                 ? gt`Write guide`
                 : gt`Rewrite guide`}
+          </MenuItem>
+        ) : null}
+        {onOpenAsWorkspace ? (
+          // Its own workspace: the chat with its terminal, and this panel beside it.
+          <MenuItem onClick={onOpenAsWorkspace}>
+            <LayoutPanelTopIcon className="size-3.5" />
+            <T>Open as workspace</T>
           </MenuItem>
         ) : null}
         {showCheckout ? (
@@ -571,36 +598,12 @@ export function PullRequestActionsMenu({
         {detail.state === "open" && can("close") ? (
           <>
             <MenuSeparator />
-            <MenuItem
-              closeOnClick={inlineConfirm.isArmed("close")}
-              aria-label={
-                inlineConfirm.isArmed("close")
-                  ? gt`Confirm close?`
-                  : gt`Close ${select(
-                      { term: changeRequestTermKind(terminology) },
-                      {
-                        mr: "merge request",
-                        cr: "change request",
-                        other: "pull request",
-                      },
-                    )}`
-              }
-              variant="destructive"
-              disabled={actionPending}
-              {...inlineConfirm.props("close", () => void perform("close"))}
-            >
-              <PullRequestGlyph.closed className="size-3.5" />
-              {inlineConfirm.isArmed("close")
-                ? gt`Confirm close?`
-                : gt`Close ${select(
-                    { term: changeRequestTermKind(terminology) },
-                    {
-                      mr: "merge request",
-                      cr: "change request",
-                      other: "pull request",
-                    },
-                  )}`}
-            </MenuItem>
+            <PullRequestCloseMenuItem
+              singular={terminology.singular}
+              actionPending={actionPending}
+              perform={perform}
+              inlineConfirm={inlineConfirm}
+            />
           </>
         ) : detail.state === "closed" && can("reopen") ? (
           <>
@@ -649,7 +652,7 @@ export function PullRequestActionsMenu({
                 <span>
                   {pendingAction === "delete-branch" ? gt`Deleting branch...` : gt`Delete branch`}
                 </span>
-                <span className="truncate text-caption text-muted-foreground">
+                <span className="truncate text-meta text-muted-foreground">
                   {environmentConnected ? detail.headBranch : gt`Reconnect to delete this branch`}
                 </span>
               </span>

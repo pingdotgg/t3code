@@ -17,7 +17,7 @@ import { useSideThreadTrigger } from "../../hooks/useSideThreadTrigger";
 import { useLinkedThreadOpener } from "../../state/linkedThreadView";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { useEnvironmentQuery } from "../../state/query";
-import { Button, InlineButton } from "../ui/button";
+import { Button } from "../ui/button";
 import {
   Dialog,
   DialogHeader,
@@ -144,7 +144,9 @@ export function BackgroundWorkDetails(props: {
       <DialogTrigger
         // Opening a dialog that only repeats the line is noise, unless the line is cut off.
         render={
-          <InlineButton
+          <Button
+            size="xs"
+            variant="ghost-muted"
             className={repeatsLine ? "hidden in-data-text-cut-off:inline-flex" : undefined}
           />
         }

@@ -4,7 +4,12 @@ import {
   RelayConnectionTarget,
   type EnvironmentConnectionPhase,
 } from "@t3tools/client-runtime/connection";
-import { EnvironmentId, type KeybindingRule, type ServerConfig } from "@t3tools/contracts";
+import {
+  CALM_HOST_PRESSURE,
+  EnvironmentId,
+  type KeybindingRule,
+  type ServerConfig,
+} from "@t3tools/contracts";
 import {
   DEFAULT_KEYBINDINGS,
   DEFAULT_RESOLVED_KEYBINDINGS,
@@ -19,6 +24,7 @@ import {
   WEB_SERVER_CONFIG_SUBSCRIPTION_OPTIONS,
 } from "../connection/runtime";
 import { resolveShortcutCommand } from "../keybindings";
+import { withoutHostPressure } from "./presentation";
 import { primaryEnvironmentIdAtom } from "./primaryEnvironment";
 import {
   createProviderLastCheckedAtAtom,
@@ -307,6 +313,28 @@ it("clears relay tracing permission when the primary session ends", () => {
   registry.set(sessionConfig, config([], false));
 
   expect(answers).toEqual([true, null, false]);
+});
+
+it("keeps serverConfig reference stable across hostPressure updates", () => {
+  const base = config([], true);
+  const initial = withoutHostPressure(base, null);
+  expect(initial).toBe(base);
+
+  const severe = { ...base, hostPressure: { ...CALM_HOST_PRESSURE, memory: "severe" as const } };
+  const afterSevere = withoutHostPressure(severe, initial);
+  expect(afterSevere).toBe(initial);
+
+  const changed = {
+    ...base,
+    hostPressure: { ...CALM_HOST_PRESSURE, cpu: "severe" as const },
+  };
+  expect(withoutHostPressure(changed, afterSevere)).toBe(initial);
+
+  const cleared = { ...base };
+  expect(withoutHostPressure(cleared, afterSevere)).toBe(initial);
+
+  const updated = { ...base, providers: [] };
+  expect(withoutHostPressure(updated, afterSevere)).not.toBe(initial);
 });
 
 describe("web server config subscription options", () => {

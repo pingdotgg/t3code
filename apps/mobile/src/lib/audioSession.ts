@@ -95,13 +95,16 @@ export function releaseAudioSession(token: AudioSessionToken): Promise<void> {
       if (token.kind === "recording") await setAudioModeAsync({ allowsRecording: false });
     } finally {
       if (owner === token) {
-        if (token.kind === "recording") await setIsAudioActiveAsync(false);
-        // Expo pause releases the native session without disabling its global playback gate.
-        // Repeat it after any pending activation, even if playback never started.
-        token.onRelease?.();
-        if (owner === token) {
-          AudioModule.setAudioSessionOwner?.(false);
-          owner = null;
+        try {
+          if (token.kind === "recording") await setIsAudioActiveAsync(false);
+          // Expo pause releases the native session without disabling its global playback gate.
+          // Repeat it after any pending activation, even if playback never started.
+          token.onRelease?.();
+        } finally {
+          if (owner === token) {
+            owner = null;
+            AudioModule.setAudioSessionOwner?.(false);
+          }
         }
       }
     }

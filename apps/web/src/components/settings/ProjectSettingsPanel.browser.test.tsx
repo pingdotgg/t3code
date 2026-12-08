@@ -139,6 +139,7 @@ import { buildSidebarProjectSnapshots } from "../../sidebarProjectGrouping";
 import { ProjectSettingsPanel } from "./ProjectSettingsPanel";
 import { ProjectsSettings } from "./ProjectsSettings";
 import { SettingsScopeProvider } from "./SettingsScopeContext";
+import { SettingsBreadcrumb } from "./SettingsBreadcrumb";
 import { validateSettingsScopeSearch, type SettingsScopeSearch } from "./settingsScope";
 import { retainSettingsScope, validateSettingsRouteSearch } from "./settingsScopeNavigation";
 
@@ -280,6 +281,7 @@ async function mountSettings(search: SettingsScopeSearch) {
         search={route.useSearch()}
         onChange={(next) => void router.navigate({ to: "/settings/projects", search: () => next })}
       >
+        <SettingsBreadcrumb pathname="/settings/projects" />
         <ProjectsSettings />
       </SettingsScopeProvider>
     ),
@@ -511,6 +513,8 @@ describe("project settings permissions", () => {
 });
 
 describe("project settings scope", () => {
+  const scopeMenu = () => page.getByRole("button", { name: /^Settings scope:/ });
+
   it("lists only the selected environment's projects and keeps it when one is opened", async () => {
     setup();
     const [primaryProject, remoteProject] = state.projects;
@@ -550,11 +554,15 @@ describe("project settings scope", () => {
     const key = projectKey();
     await using screen = await mountSettings({ project: key, machine: primaryId });
 
-    await userEvent.click(page.getByRole("button", { name: "Checkout scope: All checkouts" }));
-    await userEvent.click(page.getByRole("menuitemradio", { name: /clone-b/ }));
+    await userEvent.click(scopeMenu());
+    await userEvent.click(
+      page.getByRole("group", { name: "Checkout" }).getByRole("button", { name: /^clone-b/ }),
+    );
 
     await expect
-      .element(page.getByRole("button", { name: "Checkout scope: clone-b" }))
+      .element(
+        page.getByRole("button", { name: "Settings scope: Shared repo on primary in clone-b" }),
+      )
       .toBeVisible();
     expect(screen.router.state.location.search).toMatchObject({
       project: key,
@@ -562,8 +570,12 @@ describe("project settings scope", () => {
       checkout: expect.stringContaining("clone-b"),
     });
 
-    await userEvent.click(page.getByRole("button", { name: "Checkout scope: clone-b" }));
-    await userEvent.click(page.getByRole("menuitemradio", { name: "All checkouts" }));
+    await userEvent.click(scopeMenu());
+    const checkouts = page.getByRole("group", { name: "Checkout" });
+    await expect
+      .element(checkouts.getByRole("button", { name: /^clone-b/ }))
+      .toHaveAttribute("aria-pressed", "true");
+    await userEvent.click(checkouts.getByRole("button", { name: "All checkouts" }));
 
     await vi.waitFor(() =>
       expect(screen.router.state.location.search).toEqual({ project: key, machine: primaryId }),

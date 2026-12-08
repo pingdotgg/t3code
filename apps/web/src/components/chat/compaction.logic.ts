@@ -1,5 +1,10 @@
-import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts";
-import { msg } from "gt-react";
+import type {
+  ContextBreakdownKind,
+  ProviderDriverKind,
+  ProviderInstanceId,
+} from "@t3tools/contracts";
+import type { ContextWindowSnapshot } from "@t3tools/client-runtime/state/context-window";
+import { msg, type Msg } from "gt-react";
 
 import { getActiveLocale, m, type MessageResolver } from "../../i18n/messages";
 import {
@@ -48,4 +53,85 @@ export function formatContextWindowCompactionMessage(
     );
   }
   return resolve(msg("Context compacts automatically when needed."));
+}
+
+const CONTEXT_BREAKDOWN_LABELS: Record<ContextBreakdownKind, string | Msg> = {
+  system_prompt: msg("System prompt"),
+  system_tools: msg("System tools"),
+  mcp_tools: msg("MCP tools"),
+  t3_tools: msg("T3 Code tools"),
+  memory_files: msg("Memory files"),
+  skills: msg("Skills"),
+  custom_agents: msg("Custom agents"),
+  messages: msg({ context: "context window category: conversation messages" })`Messages`,
+  other: msg({ context: "context window category" })`Other`,
+};
+
+// Rows sort largest first, so the bar steps from dark to light. The lightest stays above the track.
+const CONTEXT_BREAKDOWN_COLORS = [
+  "bg-black/80 dark:bg-white/80",
+  "bg-black/64 dark:bg-white/64",
+  "bg-black/50 dark:bg-white/50",
+  "bg-black/40 dark:bg-white/40",
+  "bg-black/32 dark:bg-white/32",
+  "bg-black/26 dark:bg-white/26",
+  "bg-black/20 dark:bg-white/20",
+] as const;
+
+/** A provider's own category breakdown wins. Otherwise cache and reasoning are subsets of
+ * input and output, and unclassified context stays visible when only part is reported. */
+export function contextWindowSegments(
+  usage: Pick<
+    ContextWindowSnapshot,
+    "usedTokens" | "inputTokens" | "cachedInputTokens" | "outputTokens" | "reasoningOutputTokens"
+  > &
+    Partial<Pick<ContextWindowSnapshot, "breakdown">>,
+  resolve: MessageResolver = m,
+) {
+  const categories = (usage.breakdown ?? [])
+    .filter((category) => category.tokens > 0)
+    .toSorted((a, b) => b.tokens - a.tokens);
+  if (categories.length > 0) {
+    return categories.map((category, index) => ({
+      label: resolve(CONTEXT_BREAKDOWN_LABELS[category.kind]),
+      tokens: category.tokens,
+      color: CONTEXT_BREAKDOWN_COLORS[Math.min(index, CONTEXT_BREAKDOWN_COLORS.length - 1)]!,
+    }));
+  }
+  const input = usage.inputTokens ?? usage.cachedInputTokens ?? 0;
+  const cached = Math.min(input, usage.cachedInputTokens ?? 0);
+  const output = usage.outputTokens ?? usage.reasoningOutputTokens ?? 0;
+  const reasoning = Math.min(output, usage.reasoningOutputTokens ?? 0);
+  const reported = [
+    { label: resolve(msg("Cached input")), tokens: cached, color: "bg-black/80 dark:bg-white/80" },
+    {
+      label: resolve(msg("New input")),
+      tokens: input - cached,
+      color: "bg-black/50 dark:bg-white/50",
+    },
+    {
+      label: resolve(msg({ context: "output tokens" })`Output`),
+      tokens: output - reasoning,
+      color: "bg-black/32 dark:bg-white/32",
+    },
+    {
+      label: resolve(msg({ context: "reasoning tokens" })`Reasoning`),
+      tokens: reasoning,
+      color: "bg-black/20 dark:bg-white/20",
+    },
+  ];
+  let remaining = usage.usedTokens;
+  const segments = reported.flatMap((segment) => {
+    const tokens = Math.max(0, Math.min(remaining, segment.tokens));
+    remaining -= tokens;
+    return tokens > 0 ? [{ ...segment, tokens }] : [];
+  });
+  if (remaining > 0 || segments.length === 0) {
+    segments.push({
+      label: segments.length ? resolve(msg("Other context")) : resolve(msg("Used context")),
+      tokens: remaining,
+      color: "bg-black/80 dark:bg-white/80",
+    });
+  }
+  return segments;
 }

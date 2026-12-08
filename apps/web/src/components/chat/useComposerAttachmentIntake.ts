@@ -525,7 +525,10 @@ It is referenced in your text; removing it also removes every reference.`,
               "Remove this image from the message?\nIt is referenced in your text; removing it also removes every reference.",
             ),
           ),
-      { variant: "destructive" },
+      {
+        variant: "destructive",
+        confirmLabel: m(msg({ context: "verb, confirms removing an attachment" })`Remove`),
+      },
     );
     if (!confirmation) {
       removeComposerImageFromDraft(imageId);

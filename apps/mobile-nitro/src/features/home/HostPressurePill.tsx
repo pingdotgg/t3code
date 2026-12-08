@@ -19,7 +19,7 @@ import {
 } from "@t3tools/contracts";
 import { formatBytes } from "@t3tools/shared/formatBytes";
 import { Atom } from "effect/reactivity";
-import { msg } from "gt-i18n";
+import { msg, part, plural } from "gt-i18n";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { Platform } from "nitro-ui-core";
 import { ScrollView, ScrollViewContent, Text, View } from "nitro-ui-renderer";
@@ -121,8 +121,22 @@ export function HostPressurePill(props: {
   if (!visible) return null;
 
   const only = strained.length === 1 ? strained[0]! : null;
-  const title =
-    only === null ? machinesTitle(m, strained) : kindTitle(m, only.kinds[0]!, only.label);
+  const compactLabel =
+    only === null ? compactMachinesLabel(m, strained) : compactKindLabel(m, only.kinds[0]!);
+  const compactDetail =
+    only === null
+      ? m(
+          msg`${plural(
+            { count: strained.length },
+            {
+              one: part`${{ count: strained.length }} machine`,
+              other: part`${{ count: strained.length }} machines`,
+            },
+          )}`,
+        )
+      : configs.size > 1
+        ? only.label
+        : null;
   const canHideUntilClear = canHideHostPressureUntilClear(strained);
 
   const hide = (choice: HostPressureHide) => {
@@ -149,8 +163,8 @@ export function HostPressurePill(props: {
       <View
         layout={{ borderWidth: 1, overflow: "hidden" }}
         style={{
-          background: theme.warningBackground,
-          borderColor: theme.warningBorder,
+          background: theme.groupedCard,
+          borderColor: theme.border,
           cornerRadius: expanded ? 18 : 22,
         }}
       >
@@ -168,20 +182,40 @@ export function HostPressurePill(props: {
           }}
         >
           <Icon name="exclamationmark.triangle" size={14} color={theme.warningForeground} />
-          <Text
-            fontSize={13}
-            fontWeight="medium"
-            color={theme.warningForeground}
-            numberOfLines={1}
-            iosRenderer="label"
-            layout={{ flex: 1, minWidth: 0 }}
+          <View
+            layout={{
+              flex: 1,
+              minWidth: 0,
+              flexDirection: "row",
+              alignItems: "center",
+              gap: 6,
+            }}
           >
-            {title}
-          </Text>
+            <Text
+              fontSize={13}
+              fontWeight="medium"
+              color={theme.foreground}
+              numberOfLines={1}
+              iosRenderer="label"
+            >
+              {compactLabel}
+            </Text>
+            {compactDetail !== null ? (
+              <Text
+                fontSize={13}
+                color={theme.muted}
+                numberOfLines={1}
+                iosRenderer="label"
+                layout={{ flexShrink: 1, minWidth: 0 }}
+              >
+                {compactDetail}
+              </Text>
+            ) : null}
+          </View>
           <Icon
             name={expanded ? "chevron.up" : "chevron.down"}
             size={11}
-            color={theme.warningForeground}
+            color={theme.iconSubtle}
           />
         </Pressable>
         {expanded ? (
@@ -260,18 +294,22 @@ const titleGroup = (kind: HostPressureKind) => (kind === "io" ? "cpu" : kind);
 const startsTitleGroup = (kinds: ReadonlyArray<HostPressureKind>, index: number) =>
   index === 0 || titleGroup(kinds[index]!) !== titleGroup(kinds[index - 1]!);
 
-function machinesTitle(resolve: MessageResolver, strained: ReadonlyArray<Strained>): string {
-  const count = strained.length;
-  const groups = new Set(strained.map((entry) => titleGroup(entry.kinds[0]!)));
-  if (groups.size > 1) return resolve(msg`${{ count }} machines need attention`);
-  switch ([...groups][0]!) {
+function compactKindLabel(resolve: MessageResolver, kind: HostPressureKind): string {
+  switch (kind) {
     case "memory":
-      return resolve(msg`${{ count }} machines are low on memory`);
+      return resolve(msg("High memory"));
     case "disk":
-      return resolve(msg`${{ count }} machines are almost out of disk space`);
-    default:
-      return resolve(msg`${{ count }} machines are overloaded`);
+      return resolve(msg("Low disk space"));
+    case "cpu":
+    case "io":
+      return resolve(msg("High load"));
   }
+}
+
+function compactMachinesLabel(resolve: MessageResolver, strained: ReadonlyArray<Strained>): string {
+  const groups = new Set(strained.map((entry) => titleGroup(entry.kinds[0]!)));
+  if (groups.size > 1) return resolve(msg("System pressure"));
+  return compactKindLabel(resolve, strained[0]!.kinds[0]!);
 }
 
 function kindTitle(resolve: MessageResolver, kind: HostPressureKind, name: string | null): string {
@@ -333,7 +371,7 @@ function SingleMachineDetails(props: {
     <>
       {props.entry.kinds.map((kind, index) => (
         <View key={kind} layout={{ gap: 4 }}>
-          {props.entry.kinds.length > 1 && startsTitleGroup(props.entry.kinds, index) ? (
+          {startsTitleGroup(props.entry.kinds, index) ? (
             <Text fontSize={13} fontWeight="medium" color={theme.foreground}>
               {kindTitle(m, kind, props.machineName)}
             </Text>
@@ -361,8 +399,8 @@ function MachinesDetails(props: {
     <>
       {kinds.map((kind, index) => (
         <View key={kind} layout={{ gap: 4 }}>
-          {kinds.length > 1 && startsTitleGroup(kinds, index) ? (
-            <Text fontSize={13} color={theme.foreground}>
+          {startsTitleGroup(kinds, index) ? (
+            <Text fontSize={13} fontWeight="medium" color={theme.foreground}>
               {kindTitle(m, kind, null)}
             </Text>
           ) : null}

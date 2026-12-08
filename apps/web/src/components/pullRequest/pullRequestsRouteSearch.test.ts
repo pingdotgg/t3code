@@ -30,6 +30,13 @@ function matchedSearch(url: string) {
 }
 
 describe("pull requests route search", () => {
+  it("keeps a project member selection without narrowing to its server", () => {
+    const search = matchedSearch("/pull-requests?projectId=main&projectEnvironmentId=env-cups");
+    expect(search?.projectId).toBe("main");
+    expect(search?.projectEnvironmentId).toBe("env-cups");
+    expect(search?.environmentId).toBeUndefined();
+  });
+
   it("keeps a q that is text, including quoted digits", () => {
     expect(matchedSearch("/pull-requests?q=fix")?.q).toBe("fix");
     expect(matchedSearch("/pull-requests?q=%224089%22")?.q).toBe("4089");

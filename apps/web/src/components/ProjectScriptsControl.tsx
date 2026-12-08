@@ -66,6 +66,8 @@ import {
 } from "./ui/menu";
 import { stackedThreadToast, toastManager } from "./ui/toast";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
+import { StatusDot } from "./ui/status-dot";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "./ui/tooltip";
 
 export type { NewProjectScriptInput, ProjectScriptActionResult };
 
@@ -464,9 +466,10 @@ export default function ProjectScriptsControl({
           )}
         </>
       ) : isPanel ? (
-        <div className="flex items-center" role="group" aria-label={gt`Project scripts`}>
+        <div className="flex min-w-0 items-center" role="group" aria-label={gt`Project scripts`}>
           {primaryScript ? (
             <ThreadDetailsControl
+              className="flex-1"
               aria-label={gt`Run ${{ name: primaryScript.name }}`}
               disabled={!onRunScript}
               onClick={() => onRunScript?.(primaryScript)}
@@ -474,13 +477,15 @@ export default function ProjectScriptsControl({
               <span className="relative shrink-0">
                 <SquareTerminalIcon className="size-4 text-muted-foreground" />
                 {runningScriptServer ? (
-                  <span className="absolute -right-0.5 -top-0.5 size-1.5 rounded-full bg-success" />
+                  <span className="absolute -right-0.5 -top-0.5 flex">
+                    <StatusDot tone="success" />
+                  </span>
                 ) : null}
               </span>
               <span className="min-w-0 flex-1 truncate">{primaryScript.name}</span>
             </ThreadDetailsControl>
           ) : (
-            <ThreadDetailsControl onClick={openAddDialog}>
+            <ThreadDetailsControl className="flex-1" onClick={openAddDialog}>
               <SquareTerminalIcon />
               <MenuItemLabel>
                 <T>Add project action…</T>
@@ -488,31 +493,47 @@ export default function ProjectScriptsControl({
             </ThreadDetailsControl>
           )}
           {supportsStop && runningScriptServer?.pid != null ? (
-            <ThreadDetailsControl
-              part="icon"
-              aria-label={gt`Stop ${{ name: primaryScript?.name ?? "" }}`}
-              disabled={!canStopServer || stoppingServer}
-              onClick={async () => {
-                setStoppingServer(true);
-                await stopServer({
-                  environmentId,
-                  input: { pid: runningScriptServer.pid!, port: runningScriptServer.port },
-                });
-                setStoppingServer(false);
-              }}
-            >
-              <SquareIcon />
-            </ThreadDetailsControl>
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <ThreadDetailsControl
+                    part="icon"
+                    aria-label={gt`Stop ${{ name: primaryScript?.name ?? "" }}`}
+                    disabled={!canStopServer || stoppingServer}
+                    onClick={async () => {
+                      setStoppingServer(true);
+                      await stopServer({
+                        environmentId,
+                        input: { pid: runningScriptServer.pid!, port: runningScriptServer.port },
+                      });
+                      setStoppingServer(false);
+                    }}
+                  />
+                }
+              >
+                <SquareIcon />
+              </TooltipTrigger>
+              <TooltipPopup>{gt`Stop ${{ name: primaryScript?.name ?? "" }}`}</TooltipPopup>
+            </Tooltip>
           ) : null}
           <Menu
             open={actionsMenuOpen.scripts}
             onOpenChange={(open) => openActionsMenu({ scripts: open, imports: false })}
           >
-            <MenuTrigger
-              render={<ThreadDetailsControl part="icon" aria-label={gt`Project actions`} />}
-            >
-              <ChevronDownIcon />
-            </MenuTrigger>
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <MenuTrigger
+                    render={<ThreadDetailsControl part="icon" aria-label={gt`Project actions`} />}
+                  />
+                }
+              >
+                <ChevronDownIcon />
+              </TooltipTrigger>
+              <TooltipPopup>
+                <T>Project actions</T>
+              </TooltipPopup>
+            </Tooltip>
             <MenuPopup side="bottom" align="end">
               {scriptItems}
             </MenuPopup>

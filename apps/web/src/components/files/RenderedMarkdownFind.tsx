@@ -442,7 +442,9 @@ export function RenderedMarkdownFind(props: {
         // after a mode change. The file tree beside the preview has its own search.
         when: () => {
           const focused = document.activeElement;
-          const host = surface.closest('[role="dialog"], [data-preview-panel-mode]');
+          const host = surface.closest(
+            '[role="dialog"], [data-preview-panel-mode], [data-layout-pane-id]',
+          );
           return (
             host?.contains(focused) === true &&
             focused?.closest("[data-file-browser-panel]") == null

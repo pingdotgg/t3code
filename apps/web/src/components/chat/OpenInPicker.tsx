@@ -1,6 +1,11 @@
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
 import {
+  THREAD_DETAILS_PANEL_ICON_CLASS,
+  THREAD_DETAILS_PANEL_SPLIT_GROUP_CLASS,
+} from "./threadDetailsPanelStyles";
+import { useLayoutPane } from "../../layout/layoutPaneContext";
+import {
   AuthOrchestrationOperateScope,
   buildRemoteOpenUrl,
   EditorId,
@@ -23,7 +28,7 @@ import {
   useRemoteOpenState,
 } from "../../remoteOpen";
 import { useEnvironment } from "../../state/environments";
-import { AppWindowIcon, CheckIcon, ChevronDownIcon, SquareArrowOutUpRightIcon } from "lucide-react";
+import { CheckIcon, ChevronDownIcon, SquareArrowOutUpRightIcon } from "lucide-react";
 
 import { Group, GroupSeparator } from "../ui/group";
 import { Kbd } from "../ui/kbd";
@@ -95,6 +100,9 @@ export const OpenInPicker = memo(function OpenInPicker({
   const gt = useGT();
   const messages = useMessages();
   const isPanel = displayMode === "panel";
+  // Compact sits in a pane's top bar beside its ghost icons: two ghost icons, no border.
+  const ghost = compact && !isPanel;
+  const ActionGroup = ghost ? "div" : Group;
   const openInEditorMutation = useAtomCommand(shellEnvironment.openInEditor, "open in editor");
   const remote = useRemoteOpenState(environmentId);
   const canOperateHost = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
@@ -150,6 +158,7 @@ export const OpenInPicker = memo(function OpenInPicker({
   );
 
   const backgroundThread = use(BackgroundThreadContext);
+  const { focused, related } = useLayoutPane();
   const options = resolveOpenInOptions(navigator.platform, effectiveEditors, messages);
   const primaryOption = options.find(({ value }) => value === preferredEditor) ?? null;
   const primaryLabel = isPanel
@@ -276,41 +285,51 @@ export const OpenInPicker = memo(function OpenInPicker({
 
   if (isPanel) {
     return (
-      <div className="flex shrink-0 items-center pe-1" role="group" aria-label={gt`Open in editor`}>
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <ThreadDetailsControl
-                part="icon"
-                aria-label={primaryLabel}
-                disabled={
-                  !preferredEditor ||
-                  !openInCwd ||
-                  !canOpenEditor ||
-                  isEditorUnavailable(preferredEditor)
-                }
-                {...(enableShortcut && !backgroundThread
-                  ? { [OPEN_FAVORITE_EDITOR_ATTRIBUTE]: "" }
-                  : {})}
-                onClick={handleOpenPreferredEditor}
-              />
-            }
-          >
-            {primaryOption ? (
-              <primaryOption.Icon className={getOpenInIconClass(primaryOption.kind)} />
-            ) : (
-              <AppWindowIcon />
-            )}
-          </TooltipTrigger>
-          <TooltipPopup>{primaryLabel}</TooltipPopup>
-        </Tooltip>
+      <div
+        className={THREAD_DETAILS_PANEL_SPLIT_GROUP_CLASS}
+        role="group"
+        aria-label={gt`Open in editor`}
+      >
+        <ThreadDetailsControl
+          className="flex-1"
+          aria-label={primaryLabel}
+          disabled={
+            !preferredEditor || !openInCwd || !canOpenEditor || isEditorUnavailable(preferredEditor)
+          }
+          {...(enableShortcut && (focused || related) && !backgroundThread
+            ? { [OPEN_FAVORITE_EDITOR_ATTRIBUTE]: "" }
+            : {})}
+          onClick={handleOpenPreferredEditor}
+        >
+          {primaryOption ? (
+            <primaryOption.Icon
+              aria-hidden
+              className={cn(
+                THREAD_DETAILS_PANEL_ICON_CLASS,
+                getOpenInIconClass(primaryOption.kind),
+              )}
+            />
+          ) : (
+            <SquareArrowOutUpRightIcon aria-hidden className={THREAD_DETAILS_PANEL_ICON_CLASS} />
+          )}
+          <MenuItemLabel>{primaryLabel}</MenuItemLabel>
+        </ThreadDetailsControl>
         <Menu open={menuOpen} onOpenChange={setMenuOpen}>
-          <MenuTrigger
-            disabled={isHostEditorDenied}
-            render={<ThreadDetailsControl part="icon" aria-label={gt`Choose editor`} />}
-          >
-            <ChevronDownIcon />
-          </MenuTrigger>
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <MenuTrigger
+                  disabled={isHostEditorDenied}
+                  render={<ThreadDetailsControl part="icon" aria-label={gt`Choose editor`} />}
+                />
+              }
+            >
+              <ChevronDownIcon />
+            </TooltipTrigger>
+            <TooltipPopup>
+              <T>Choose editor</T>
+            </TooltipPopup>
+          </Tooltip>
           <MenuPopup side="bottom" align="end">
             {editorItems}
           </MenuPopup>
@@ -321,15 +340,19 @@ export const OpenInPicker = memo(function OpenInPicker({
 
   const primaryControlLabel = compact ? gt`Open file in preferred editor` : primaryLabel;
   return (
-    <Group aria-label={gt`Open in editor`} role="group">
+    <ActionGroup
+      aria-label={gt`Open in editor`}
+      role="group"
+      {...(ghost ? { className: "flex shrink-0 items-center gap-0.5" } : {})}
+    >
       <SharedTooltipTrigger
         render={
           <ThreadDetailsControl
             aria-label={primaryControlLabel}
             // Tooltip replaces the button data-slot, so toolbar theming needs a separate hook.
             data-toolbar-control=""
-            size="xs"
-            variant="secondary"
+            size={ghost ? "icon-sm" : "xs"}
+            variant={ghost ? "ghost" : "secondary"}
             panel={false}
             disabled={
               !preferredEditor ||
@@ -337,7 +360,7 @@ export const OpenInPicker = memo(function OpenInPicker({
               !canOpenEditor ||
               isEditorUnavailable(preferredEditor)
             }
-            {...(enableShortcut && !backgroundThread
+            {...(enableShortcut && (focused || related) && !backgroundThread
               ? { [OPEN_FAVORITE_EDITOR_ATTRIBUTE]: "" }
               : {})}
             onClick={handleOpenPreferredEditor}
@@ -361,7 +384,9 @@ export const OpenInPicker = memo(function OpenInPicker({
           {primaryLabel}
         </span>
       </SharedTooltipTrigger>
-      <GroupSeparator {...(!compact ? { className: "hidden @4xl/header-actions:block" } : {})} />
+      {ghost ? null : (
+        <GroupSeparator {...(!compact ? { className: "hidden @4xl/header-actions:block" } : {})} />
+      )}
       <Menu open={menuOpen} onOpenChange={setMenuOpen}>
         <SharedTooltipTrigger
           render={
@@ -371,8 +396,8 @@ export const OpenInPicker = memo(function OpenInPicker({
                 <ThreadDetailsControl
                   aria-label={gt`Choose editor`}
                   data-toolbar-control=""
-                  size="icon-xs"
-                  variant="secondary"
+                  size={ghost ? "icon-sm" : "icon-xs"}
+                  variant={ghost ? "ghost" : "secondary"}
                   panel={false}
                 />
               }
@@ -384,7 +409,7 @@ export const OpenInPicker = memo(function OpenInPicker({
             </>
           }
         >
-          <ChevronDownIcon aria-hidden="true" className="size-4" />
+          <ChevronDownIcon aria-hidden="true" className={ghost ? "size-3.5" : "size-4"} />
         </SharedTooltipTrigger>
         <MenuPopup align="end" className="min-w-60">
           <MenuGroup>
@@ -395,6 +420,6 @@ export const OpenInPicker = memo(function OpenInPicker({
           </MenuGroup>
         </MenuPopup>
       </Menu>
-    </Group>
+    </ActionGroup>
   );
 });

@@ -39,6 +39,7 @@ export function resolveSelectionToolbarPosition(
     y: above >= minTop ? above : below <= maxTop ? below : minTop,
   };
 }
+
 type SelectionRect = { left: number; top: number; right: number; bottom: number };
 
 export function isSelectionRectVisible(rect: SelectionRect, clips: readonly SelectionRect[]) {
@@ -200,6 +201,8 @@ export function observeSelectionActions({
     cancel,
     selectionChanged() {
       if (isActionTarget(document.activeElement)) return;
+      // A caret (typing elsewhere) shows nothing, and with no actions open there is nothing to dismiss.
+      if (getActionElement && !getActionElement() && document.getSelection()?.isCollapsed) return;
       if (pointerDown || gestureActive) {
         onDismiss("cancel");
       } else if (!dismissed && timer === null && frame === null) {

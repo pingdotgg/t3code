@@ -20,6 +20,7 @@ import { sourceControlEnvironment } from "../../state/sourceControl";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
+import { InlineCodeText } from "../InlineCodeText";
 import {
   Empty,
   EmptyContent,
@@ -149,6 +150,7 @@ function itemSummary({
       : version
     : null;
   const installHint = sourceControlInstallHintText(item.installHint, resolve);
+  const renderedInstallHint = <InlineCodeText text={installHint} />;
   if (isVcsNotReady(item)) {
     return (
       <span>
@@ -163,7 +165,7 @@ function itemSummary({
     return (
       <span>
         <T>
-          Not available on this server: <Var>{installHint}</Var>
+          Not available on this server: <Var>{renderedInstallHint}</Var>
         </T>
       </span>
     );
@@ -196,7 +198,7 @@ function itemSummary({
       return (
         <span>
           <T>
-            Available. <Var>{installHint}</Var>
+            Available. <Var>{renderedInstallHint}</Var>
           </T>
         </span>
       );
@@ -219,7 +221,7 @@ function itemSummary({
         <span>
           <T>
             Sign in with{" "}
-            <code className="rounded bg-muted px-1 py-px text-2xs">
+            <code className="rounded-kbd surface-well px-1 py-px font-mono text-caption text-foreground">
               <Var>{item.executable}</Var>
             </code>{" "}
             on the server host to enable change request features.
@@ -537,14 +539,14 @@ export function SourceControlSettingsPanel() {
     />
   );
 
-  const providersTitle = gt`Source Control Providers`;
+  const providersTitle = gt`Source control providers`;
   return (
     <SettingsPageContainer className="max-w-[688px]">
       <ProjectDefaultsSettings category="source-control" />
       {environmentId === null ? (
         <SettingsSection
           id={searchableSetting("source-control").id}
-          title={gt`Source Control Providers`}
+          title={gt`Source control providers`}
         >
           <p className="px-4 py-3 text-sm text-muted-foreground">
             <T>
@@ -559,7 +561,7 @@ export function SourceControlSettingsPanel() {
           {hasVersionControlSystems ? (
             <SettingsSection
               id={searchableSetting("source-control").id}
-              title={gt`Version Control`}
+              title={gt`Version control`}
               titleAction={environmentContext}
               headerAction={scanButton}
             >
@@ -572,7 +574,7 @@ export function SourceControlSettingsPanel() {
           {result.sourceControlProviders.length > 0 ? (
             <SettingsSection
               id={hasVersionControlSystems ? undefined : searchableSetting("source-control").id}
-              title={gt`Source Control Providers`}
+              title={gt`Source control providers`}
               titleAction={hasVersionControlSystems ? null : environmentContext}
               headerAction={hasVersionControlSystems ? null : scanButton}
             >
