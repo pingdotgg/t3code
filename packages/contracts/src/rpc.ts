@@ -61,6 +61,7 @@ import {
   TrimmedNonEmptyString,
   TurnItemId,
 } from "./baseSchemas.ts";
+import { ForkUpdaterError, ForkUpdaterState } from "./forkUpdater.ts";
 import { SecretSourceCheckResult } from "./settingsSecretValue.ts";
 import { SecretReference } from "./secretReference.ts";
 import {
@@ -698,6 +699,9 @@ export const WS_METHODS = {
   scheduledTasksDelete: "scheduledTasks.delete",
   scheduledTasksRunNow: "scheduledTasks.runNow",
   scheduledTasksRotateWebhookToken: "scheduledTasks.rotateWebhookToken",
+  forkUpdaterSubscribe: "forkUpdater.subscribe",
+  forkUpdaterCheck: "forkUpdater.check",
+  forkUpdaterRestart: "forkUpdater.restart",
   secretsAnswerRequest: "secrets.answerRequest",
   agentFeedbackAnswerRequest: "agentFeedback.answerRequest",
   guestShareCreate: "guestShare.create",
@@ -2609,6 +2613,25 @@ const WsScheduledTasksSubscribeRpc = Rpc.make(WS_METHODS.scheduledTasksSubscribe
   stream: true,
 });
 
+const WsForkUpdaterSubscribeRpc = Rpc.make(WS_METHODS.forkUpdaterSubscribe, {
+  payload: Schema.Struct({}),
+  success: ForkUpdaterState,
+  error: Schema.Union([ForkUpdaterError, EnvironmentAuthorizationError]),
+  stream: true,
+});
+
+const WsForkUpdaterCheckRpc = Rpc.make(WS_METHODS.forkUpdaterCheck, {
+  payload: Schema.Struct({}),
+  success: ForkUpdaterState,
+  error: Schema.Union([ForkUpdaterError, EnvironmentAuthorizationError]),
+});
+
+const WsForkUpdaterRestartRpc = Rpc.make(WS_METHODS.forkUpdaterRestart, {
+  payload: Schema.Struct({}),
+  success: ForkUpdaterState,
+  error: Schema.Union([ForkUpdaterError, EnvironmentAuthorizationError]),
+});
+
 const WsScheduledTasksUpsertRpc = Rpc.make(WS_METHODS.scheduledTasksUpsert, {
   payload: ScheduledTaskUpsertInput,
   success: ScheduledTaskMutationResult,
@@ -2711,6 +2734,9 @@ export const WsRpcGroup = RpcGroup.make(
   WsIssueTrackersConnectRpc,
   WsIssueTrackersBindProjectRpc,
   WsGuestShareCreateRpc,
+  WsForkUpdaterSubscribeRpc,
+  WsForkUpdaterCheckRpc,
+  WsForkUpdaterRestartRpc,
   WsServerProbeRpc,
   WsServerGetConfigRpc,
   WsServerRefreshProvidersRpc,
