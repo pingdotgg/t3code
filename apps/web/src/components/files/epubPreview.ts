@@ -258,8 +258,10 @@ function cssUnescape(value: string) {
   );
 }
 
-// An @import condition is an optional supports() followed by a media query list.
-function importCondition(condition: string) {
+// An @import condition is an optional layer, an optional supports() and a media query list.
+function importCondition(condition: string): { layer?: string; supports?: string; media: string } {
+  const layer = /^layer(?:\(\s*([^()]*?)\s*\))?(?![\w-])\s*/i.exec(condition);
+  if (layer) return { ...importCondition(condition.slice(layer[0].length)), layer: layer[1] ?? "" };
   if (!/^supports\(/i.test(condition)) return { media: condition };
   let depth = 0;
   for (let i = 8; i < condition.length; i++) {
@@ -751,12 +753,13 @@ export async function openEpub(archive: JSZip) {
           base,
           cssUnescape(match[1] ?? match[2] ?? match[3] ?? ""),
         );
-        const { supports, media } = importCondition(match[5]?.trim() ?? "");
+        const { layer, supports, media } = importCondition(match[5]?.trim() ?? "");
         if (target && !stylePaths.has(target)) {
           stylePaths.add(target);
           const imported = await archive.file(target)!.async("string");
           await addStyle(imported, target, query || media, depth + 1, [
             ...nested,
+            ...(layer === undefined ? [] : [layer ? `@layer ${layer}` : "@layer"]),
             ...(supports === undefined ? [] : [`@supports (${supports})`]),
             ...(query && media ? [`@media ${media}`] : []),
           ]);
