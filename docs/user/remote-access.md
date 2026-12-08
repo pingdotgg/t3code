@@ -73,7 +73,7 @@ This installs an AppArmor profile for Chrome's sandbox plus missing libraries an
 
 Link two T3 Code machines (beta) so agents on one can launch, message, delegate to, and manage threads on the other.
 
-1. Enable **Settings → Labs → Linked environments** on **both** machines (or `"linkedEnvironmentsEnabled": true` in `userdata/settings.json`).
+1. Linked environments is on by default. To turn it off on a machine, use **Settings → Labs → Linked environments** there (or `"linkedEnvironmentsEnabled": false` in `userdata/settings.json`); both machines need it on to link.
 2. On the source machine, open **Settings → Environments → Linked environments → Link** (or drag from one machine's `+` to another on the Environments map, or run `t3 environment link <address> --pairing-code <code> --access <mode>`). Use **Link several…** or `--from <file>` for batch linking.
 3. Links are one-way (tick **Also link … back** for two-way) and do not chain. Links expire after 30 days of inactivity and can be revoked in **Settings → Sharing & access** or **Forget**.
 
