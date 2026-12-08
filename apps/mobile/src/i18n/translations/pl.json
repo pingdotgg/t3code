@@ -338,6 +338,7 @@
   "9e6a8bbcdda1e063": ["Przeniesienie na ", ["machine"], " już czeka."],
   "78349fbf7367875f": "Najpierw odrzuć powiadomienie o nieudanym przeniesieniu.",
   "fef001af6be403b4": ["Ta aplikacja nie może przenosić wątków na ", ["machine"], "."],
+  "83de9b2ccc8fe5dd": "Tego wątku nie można teraz przenieść na inny komputer.",
   "d319d23e67468719": "Nie udało się połączyć tych maszyn. Spróbuj ponownie.",
   "903dd0af9be69c75": ["Żaden adres nie prowadzi do ", ["machine"], "."],
   "380320b1296dc6f1": "Łączenie zostało przerwane.",
@@ -349,6 +350,28 @@
     ". Usuń je w Ustawienia → Połączenia na ",
     ["source"],
     "."
+  ],
+  "6b90c1117a2ac7fd": "Połącz się, aby przenieść ten wątek.",
+  "a0f6a0dbc5d114e1": "Wiadomość z tego urządzenia nadal czeka na wysłanie. Najpierw ją wyślij lub odrzuć.",
+  "ed6ccada01458be7": "Ten wątek przechowuje wiadomość, która nie została wysłana. Najpierw odzyskaj ją na komputerze lub w przeglądarce.",
+  "18daec31dd02f689": [
+    "Ta aplikacja nie może sprawdzić, czy ",
+    ["machine"],
+    " może odczytać „",
+    ["title"],
+    "”. Usuń go, aby wysłać."
+  ],
+  "062584d739230c90": [
+    "Agent tego komputera nie może odczytać „",
+    ["title"],
+    "”. Usuń go albo przełącz z powrotem na jego komputer, aby wysłać."
+  ],
+  "c23bff417172c50d": [
+    "Agent tego komputera nie może odczytać „",
+    ["title"],
+    "”. Usuń go albo przełącz z powrotem na ",
+    ["owner"],
+    ", aby wysłać."
   ],
   "ecc6d3027eee509d": "Zwykły",
   "4d4fa2e9cff279f9": [["label"], " wł."],
@@ -8791,7 +8814,6 @@
   "a2b6a9bf7a33afb7": "Zmień folder projektu",
   "e7bd97e7e42f893c": "Wybierz folder roboczy",
   "39db243430e8a76e": "Użyj folderu",
-  "a0f6a0dbc5d114e1": "Wiadomość z tego urządzenia nadal czeka na wysłanie. Najpierw ją wyślij lub odrzuć.",
   "36ece9a6a959f73c": "Nie udało się rozpocząć klonowania.",
   "314c0ce228e82d6e": "Miejsce docelowe klonowania",
   "d9923c1b9b9b32f5": "Przenieś",
@@ -12181,9 +12203,9 @@
   "6f1c7414253a4eeb": "Cofanie dokończenia...",
   "172c38e93cdcebc6": "Odrzucanie...",
   "dbf30432626b9014": ["Przeniesie się na ", ["machine"], " przy następnym wysłaniu"],
+  "0b96bf612968d405": "łączy oba komputery z pełnym dostępem",
   "bcf1025a64468ca6": "Przeniesie się na inną maszynę przy następnym wysłaniu",
   "26ae99e654c28a70": "Ten komputer",
-  "0b96bf612968d405": "łączy oba komputery z pełnym dostępem",
   "7741c39a6118bd1b": "Zostaw tutaj",
   "f65f3bee24798a3c": "Nie reaguje na Zatrzymaj",
   "5274e0fdc6fa45c5": "Zatrzymywanie…",
@@ -12486,7 +12508,8 @@
   "6dc6e15aee107fc5": ["Z ", ["origin"]],
   "41205c2f80ac7c09": "Nie udało się wznowić wątku",
   "d775066d1e25943a": "Nie udało się przywrócić szkicu",
-  "9d8661ea115638b2": ["Uruchomi się na ", ["machine"]],
+  "9d8661ea115638b2": ["Działa na ", ["machine"]],
+  "3426baf7aa7b3cfc": "Przenoszenie wątku…",
   "aaefb2f83f151149": "Domyślny",
   "0487e070e5500e83": "Starsza",
   "d034ec1ac1e1d7ae": "Ukryty",
@@ -12907,26 +12930,7 @@
   "fc03ea4f0b8998b7": "To samo co /side",
   "1569c234ac53787a": "Rozpocznij nową sesję",
   "1dababaacd5f2de7": "Pull requesty są niedostępne dla tego projektu.",
-  "6b90c1117a2ac7fd": "Połącz się, aby przenieść ten wątek.",
-  "18daec31dd02f689": [
-    "Ta aplikacja nie może sprawdzić, czy ",
-    ["machine"],
-    " może odczytać „",
-    ["title"],
-    "”. Usuń go, aby wysłać."
-  ],
-  "062584d739230c90": [
-    "Agent tego komputera nie może odczytać \\\"",
-    ["title"],
-    "\\\". Usuń go albo przełącz z powrotem na jego komputer, aby wysłać."
-  ],
-  "c23bff417172c50d": [
-    "Agent tego komputera nie może odczytać \\\"",
-    ["title"],
-    "\\\". Usuń go albo przełącz z powrotem na ",
-    ["owner"],
-    ", aby wysłać."
-  ],
+  "0005094d3280c657": "Nie udało się ustalić, czy wątek został przeniesiony. Sprawdź go przed ponownym wysłaniem.",
   "4c363d865e9f082e": "Wybierz projekt",
   "3b9a568cd929340c": [
     [

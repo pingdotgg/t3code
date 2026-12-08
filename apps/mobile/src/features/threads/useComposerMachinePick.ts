@@ -2,16 +2,20 @@ import { useAtomValue } from "@effect/atom-react";
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
 import {
   type HeldMachinePick,
-  heldMachinePickBlockReason,
   heldPickNow,
+  heldPickSendBlockReason,
   heldPickUnavailableReason,
   linkOnSendCandidates,
   linkPickOnSend,
   type MachinePickRow,
   machinePickAvailable,
   machinePickRows,
+  type MoveSendOutcome,
+  moveSendOutcome,
+  strandedThreadForMove,
+  strandedThreadMoveReason,
 } from "@t3tools/client-runtime/machine-pick";
-import { threadAwaitsAdoption } from "@t3tools/client-runtime/state/peerLinks";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { resolveProviderInstanceDisplayName } from "@t3tools/client-runtime/state/provider-instance-display";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
@@ -28,8 +32,9 @@ import {
   type RuntimeMode,
   type ThreadHandoffOption,
 } from "@t3tools/contracts";
-import { threadContextsOutsideEnvironment } from "@t3tools/shared/composerContextReferences";
+import { Atom } from "effect/reactivity";
 import { msg, useMessages } from "gt-react-native";
+import { useEffect } from "react";
 
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { useEnvironments } from "../../state/environments";
@@ -54,12 +59,14 @@ import { setComposerDraftMachinePick, useComposerDraft } from "../../state/use-c
 import { useQueuedThreadKeys } from "../../state/use-thread-outbox";
 import { environmentServerConfigsAtom } from "../../state/server";
 import { orchestrationEnvironment } from "../../state/orchestration";
-import { threadEnvironment } from "../../state/threads";
+import { environmentThreadDetails, threadEnvironment } from "../../state/threads";
 
 /** Linking on send makes full-access links both ways, so this app needs these on each machine. */
 const LINK_ON_SEND_SCOPES = [AuthAccessWriteScope, ...mcpClientScopes("full-access")];
 
 export type ComposerMachinePick = ReturnType<typeof useComposerMachinePick>;
+
+const NO_THREAD_DETAIL = Atom.make(null).pipe(Atom.withLabel("machine-pick:no-thread"));
 
 /**
  * A started thread's machine, picked in the composer like its model: held in the thread's draft
@@ -70,12 +77,20 @@ export function useComposerMachinePick(input: {
   readonly thread: EnvironmentThreadShell | null;
   /** The thread has started, so its machine is otherwise fixed. */
   readonly started: boolean;
-  /** An agent's move card is waiting in the thread. */
-  readonly openMoveRequest: boolean;
   readonly listing: boolean;
 }) {
   const m = useMessages();
   const thread = input.thread;
+  // An agent's move card is waiting in the thread: it is answered first.
+  const openMoveRequest = useAtomValue(
+    thread === null
+      ? NO_THREAD_DETAIL
+      : environmentThreadDetails.threadAtom(scopeThreadRef(thread.environmentId, thread.id)),
+    (detail) =>
+      detail?.projection.turnItems.some(
+        (item) => item.type === "handoff_request" && item.handoffStatus === "pending",
+      ) === true,
+  );
   const sourceId = thread?.environmentId ?? null;
   const threadKey = thread === null ? null : scopedThreadKey(thread.environmentId, thread.id);
   const draft = useComposerDraft(threadKey);
@@ -100,12 +115,12 @@ export function useComposerMachinePick(input: {
       canMove,
       sourceConnected,
       archived: thread.archivedAt != null,
-      awaitingAdoption: threadAwaitsAdoption(thread),
+      linkOrigin: thread.linkOrigin,
       sideChat: thread.lineage.sideChat === true,
       subagent: thread.lineage.relationshipToParent === "subagent",
       handoff,
       failureDismissed,
-      openMoveRequest: input.openMoveRequest,
+      openMoveRequest,
     });
   // While a message is moving the thread, or once it has moved, the move's own notices show where.
   const settledElsewhere =
@@ -114,6 +129,12 @@ export function useComposerMachinePick(input: {
     (handoff?.state === "pending" && handoff.message !== undefined);
   // A stored pick holds the next message even when the chip cannot open, so it never runs here.
   const pick = input.started && !settledElsewhere ? (draft.machinePick ?? null) : null;
+  const departed = handoff?.state === "departed";
+  const storesPick = draft.machinePick !== undefined;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the server settles the move: a thread that moved away drops this device's pick, as web's does
+  useEffect(() => {
+    if (departed && storesPick && threadKey !== null) setComposerDraftMachinePick(threadKey, null);
+  }, [departed, storesPick, threadKey]);
   const asking = available && (input.listing || pick !== null);
 
   const selection = draft.modelSelection ?? thread?.modelSelection ?? null;
@@ -213,11 +234,9 @@ export function useComposerMachinePick(input: {
             sourceId: source.environmentId,
             sourceUrls,
             linksUnlessLinked,
+            offersLinks,
             mayLink: (environmentId) =>
-              writable.has(source.environmentId) &&
-              writable.has(environmentId) &&
-              offersLinks(source.environmentId) &&
-              offersLinks(environmentId),
+              writable.has(source.environmentId) && writable.has(environmentId),
             linkBackAccess: (environmentId) => linkBack(environmentId)?.access,
           }),
           machines,
@@ -232,46 +251,47 @@ export function useComposerMachinePick(input: {
   const rows = rowsFor(linkedQuery.data?.options ?? null);
   const held = heldPickNow(pick, rows);
   const optionsError = linkedQuery.data === null ? linkedQuery.error : null;
-  const unavailableReason = (machine: string) =>
-    heldPickUnavailableReason(
+  const unavailable = {
+    openMoveRequest,
+    handoff,
+    failureDismissed,
+    canMove,
+    source:
+      sourceLabel === null || sourceId === null
+        ? null
+        : { label: sourceLabel, offersLinks: offersLinks(sourceId) },
+  };
+  // This app cannot take back a failed move's message, and moving again would replace it.
+  const keptMessage = handoff?.state === "failed" && handoff.message !== undefined;
+  const blockFor = (
+    candidate: HeldMachinePick | null,
+    answered: ReadonlyArray<MachinePickRow> | null,
+    error: string | null,
+  ) =>
+    heldPickSendBlockReason(
       {
-        machine,
-        openMoveRequest: input.openMoveRequest,
-        handoff,
-        failureDismissed,
-        canMove,
-        source:
-          sourceLabel === null || sourceId === null
-            ? null
-            : { label: sourceLabel, offersLinks: offersLinks(sourceId) },
+        held: candidate,
+        rows: answered,
+        available,
+        unavailable,
+        optionsError: error,
+        device: { sourceConnected, outboxWaiting },
+        keepsFailedMessage: true,
       },
       m,
     );
-  // A move cannot wait in the device outbox, and messages still in it would be stranded by it.
-  const deviceReason = !sourceConnected
-    ? m(msg("Connect to move this thread."))
-    : outboxWaiting
-      ? m(msg("A message is still waiting to send from this device. Send or discard it first."))
-      : null;
-  const blockReason =
-    held === null
-      ? null
-      : (deviceReason ??
-        (!available
-          ? unavailableReason(held.label)
-          : optionsError !== null
-            ? optionsError
-            : heldMachinePickBlockReason(held, rows, m)));
+  const blockReason = blockFor(held, rows, optionsError);
   /**
    * Why the held pick cannot go now. A reason from the machines' answer may be stale (one that
    * was off is back), so it is asked afresh once before refusing; any other reason holds at once.
    */
   const blockReasonNow = async (): Promise<string | null> => {
     if (
-      held === null ||
       blockReason === null ||
-      deviceReason !== null ||
       !available ||
+      !sourceConnected ||
+      outboxWaiting ||
+      keptMessage ||
       optionsTarget === null
     ) {
       return blockReason;
@@ -279,9 +299,14 @@ export function useComposerMachinePick(input: {
     const fresh = await readOptions(optionsTarget);
     if (fresh._tag === "Failure") return formatEnvironmentQueryError(fresh.cause, m);
     const freshRows = rowsFor(fresh.value.options);
-    const freshHeld = heldPickNow(pick, freshRows);
-    return freshHeld === null ? null : heldMachinePickBlockReason(freshHeld, freshRows, m);
+    return blockFor(heldPickNow(pick, freshRows), freshRows, null);
   };
+  /** Why the chip offers no machines now, for a picker left open as that changed. */
+  const unavailableReason = available
+    ? null
+    : !sourceConnected
+      ? m(msg("Connect to move this thread."))
+      : heldPickUnavailableReason({ ...unavailable, machine: null }, m);
 
   // The machines the picked one can read threads on; unknown while this app cannot ask it.
   const targetId = held?.environmentId ?? null;
@@ -296,35 +321,20 @@ export function useComposerMachinePick(input: {
     records: ReadonlyArray<ComposerContextRecord>,
   ): string | null => {
     if (held === null || sourceId === null) return null;
-    // A pick that links on send links back to this thread's machine before the message goes.
-    // When this app cannot read the target's links, the thread's own machine is given the
-    // benefit of the doubt; any other machine's thread is refused, since nothing here can check.
-    const linked =
-      held.linksOnSend === true || !targetKnown
-        ? new Map([...targetLinks, [sourceId, ""]])
-        : targetLinks;
-    const stranded = threadContextsOutsideEnvironment({
+    const stranded = strandedThreadForMove({
       text,
       records,
-      environmentId: held.environmentId,
-      linkedEnvironments: linked,
-    })[0];
-    if (stranded === undefined) return null;
-    if (!targetKnown) {
-      return m(
-        msg`This app can't check whether ${{ machine: held.label }} can read "${{ title: stranded.title }}". Remove it to send.`,
-      );
-    }
-    const owner = environments.find(
-      (environment) => environment.environmentId === stranded.environmentId,
-    )?.label;
-    return owner === undefined
-      ? m(
-          msg`This machine's agent can't read "${{ title: stranded.title }}". Remove it, or switch back to its machine to send.`,
-        )
-      : m(
-          msg`This machine's agent can't read "${{ title: stranded.title }}". Remove it, or switch back to ${{ owner }} to send.`,
-        );
+      sourceId,
+      pick: held,
+      targetLinks,
+      targetLinksKnown: targetKnown,
+    });
+    if (stranded === null) return null;
+    const owner =
+      environments.find(
+        (environment) => environment.environmentId === stranded.thread.environmentId,
+      )?.label ?? null;
+    return strandedThreadMoveReason(stranded, { pick: held.label, owner }, m);
   };
 
   const setPick = (next: HeldMachinePick | null) => {
@@ -369,10 +379,8 @@ export function useComposerMachinePick(input: {
     refresh: true,
   });
   /**
-   * Moves the thread to the held pick with `message`, linking first when the pick needs it.
-   * `moving`: the server has the message and delivers it once. `kept`: the move failed and the
-   * server keeps the message for desktop or web to take back. `failed`: nothing went; the draft
-   * is the sender's to give back, with why.
+   * Moves the thread to the held pick with `message`, linking first when the pick needs it, and
+   * says how it stands (`moveSendOutcome`); `reason` says why when it is not moving.
    */
   const moveWithMessage = async (
     message: OrchestrationV2ThreadHandoffMessage,
@@ -380,23 +388,17 @@ export function useComposerMachinePick(input: {
       readonly runtimeMode: RuntimeMode;
       readonly interactionMode: ProviderInteractionMode;
     },
-  ): Promise<
-    | { readonly outcome: "moving" }
-    | { readonly outcome: "kept" }
-    | { readonly outcome: "failed"; readonly reason: string }
-  > => {
-    if (held === null || thread === null) {
-      return { outcome: "failed", reason: m(msg("The thread could not be moved.")) };
-    }
+  ): Promise<{ readonly outcome: MoveSendOutcome; readonly reason: string }> => {
+    const couldNotMove = m(msg("The thread could not be moved."));
     const failed = (failure: unknown) => ({
       outcome: "failed" as const,
       reason:
         (failure instanceof Error && failure.message.trim().length > 0 ? failure.message : null) ??
-        m(msg("The thread could not be moved.")),
+        couldNotMove,
     });
+    if (held === null || thread === null) return { outcome: "failed", reason: couldNotMove };
     const linkFailure = await linkBeforeSend();
     if (linkFailure !== null) return { outcome: "failed", reason: linkFailure };
-    const threadRef = { environmentId: thread.environmentId, input: { threadId: thread.id } };
     const createdAt = new Date().toISOString();
     // The draft's permission and plan modes ride the move, like its model.
     if (settings.runtimeMode !== thread.runtimeMode) {
@@ -422,28 +424,29 @@ export function useComposerMachinePick(input: {
         message,
       },
     });
-    // A failed or cut-off start may still have reached the server, so ask it how the move stands.
-    const handoffNow =
-      started._tag === "Success"
-        ? started.value
-        : await readThreadFamily(threadRef).then((family) =>
-            family._tag === "Success"
-              ? (family.value.threads.find((candidate) => candidate.id === thread.id)?.handoff ??
-                null)
-              : null,
-          );
-    const carries =
-      handoffNow !== null &&
-      "message" in handoffNow &&
-      handoffNow.message?.messageId === message.messageId;
-    // The server holds this message and delivers it once; giving it back could send it twice.
-    if (carries && (handoffNow?.state === "pending" || handoffNow?.state === "departing")) {
-      return { outcome: "moving" };
-    }
-    if (carries && handoffNow?.state === "failed") return { outcome: "kept" };
-    return started._tag === "Failure"
-      ? failed(squashAtomCommandFailure(started))
-      : { outcome: "failed", reason: m(msg("The thread could not be moved.")) };
+    const { outcome } = await moveSendOutcome({
+      messageId: message.messageId,
+      answer: started._tag === "Success" ? started.value : null,
+      read: () =>
+        readThreadFamily({
+          environmentId: thread.environmentId,
+          input: { threadId: thread.id },
+        }).then((family) =>
+          family._tag === "Success"
+            ? (family.value.threads.find((candidate) => candidate.id === thread.id)?.handoff ??
+              null)
+            : undefined,
+        ),
+    });
+    const startFailure =
+      started._tag === "Failure" ? failed(squashAtomCommandFailure(started)) : null;
+    return {
+      outcome,
+      reason:
+        outcome === "unknown"
+          ? m(msg("Could not tell whether the thread moved. Check it before sending again."))
+          : (startFailure?.reason ?? couldNotMove),
+    };
   };
 
   const offersOtherMachines =
@@ -467,6 +470,7 @@ export function useComposerMachinePick(input: {
     sourceMachine: resolveEnvironmentMachineKind(source?.serverConfig ?? null),
     blockReason,
     blockReasonNow,
+    unavailableReason,
     strandedThreadReason,
     moveWithMessage,
     pickRow,

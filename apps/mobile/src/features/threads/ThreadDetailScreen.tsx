@@ -253,6 +253,8 @@ export interface ThreadDetailScreenProps {
   readonly worktreeSetup?: WorktreeSetupCardProps | null;
   /** The composer's machine chip, beside its model control. */
   readonly machineChip?: ComposerMachineChipModel | null;
+  /** The composer waits, saying why, while its message is on its way. */
+  readonly composerLockedReason?: string | null;
   /** A machine held for the next message: the feed says where it goes, with a way to keep it here. */
   readonly machinePickNotice?: {
     readonly from: string | null;
@@ -867,7 +869,10 @@ function ThreadDetailBody(
       : {
           key: "machine-pick",
           icon: "arrow.left.arrow.right",
-          label: gt`Moves to ${{ machine: machinePickNotice.to }} on next send`,
+          label: machinePickNotice.linksOnSend
+            ? `${gt`Moves to ${{ machine: machinePickNotice.to }} on next send`} · ${gt`links both machines with full access`}`
+            : gt`Moves to ${{ machine: machinePickNotice.to }} on next send`,
+          lines: 2,
           accessibilityLabel: [
             gt`Moves to another machine on next send`,
             `${machinePickNotice.from ?? gt`This machine`} → ${machinePickNotice.to}`,
@@ -2059,14 +2064,19 @@ function ThreadDetailBody(
                         sendBlockedReason={
                           props.draftMode
                             ? props.draftMode.sendBlockedReason
-                            : props.missingWorkspace && props.queuedRunEdit === null
-                              ? gt`Workspace folder missing`
-                              : props.creationState?.kind === "preparing" &&
-                                  !props.creationState.serverOwned
-                                ? gt`Starting the task…`
-                                : null
+                            : (props.composerLockedReason ?? null) !== null
+                              ? props.composerLockedReason
+                              : props.missingWorkspace && props.queuedRunEdit === null
+                                ? gt`Workspace folder missing`
+                                : props.creationState?.kind === "preparing" &&
+                                    !props.creationState.serverOwned
+                                  ? gt`Starting the task…`
+                                  : null
                         }
-                        interactionLocked={props.draftMode?.interactionLocked}
+                        interactionLocked={
+                          props.draftMode?.interactionLocked ??
+                          (props.composerLockedReason ?? null) !== null
+                        }
                         draftKey={props.composerDraftKey ?? undefined}
                         followUpBehavior={
                           props.activePendingApprovals.length > 0 &&

@@ -330,6 +330,7 @@
   "9e6a8bbcdda1e063": ["Ein Umzug nach ", ["machine"], " wartet bereits."],
   "78349fbf7367875f": "Verwirf zuerst den Hinweis zur fehlgeschlagenen Verschiebung.",
   "fef001af6be403b4": ["Diese App darf auf ", ["machine"], " keine Threads verschieben."],
+  "83de9b2ccc8fe5dd": "Dieser Thread kann gerade auf keinen anderen Rechner verschoben werden.",
   "d319d23e67468719": "Diese Maschinen konnten nicht verknüpft werden. Versuche es erneut.",
   "903dd0af9be69c75": ["Keine Adresse erreicht ", ["machine"], "."],
   "380320b1296dc6f1": "Die Verknüpfung wurde unterbrochen.",
@@ -340,6 +341,28 @@
     ["machine"],
     " ist geblieben. Entferne sie unter Einstellungen → Verbindungen auf ",
     ["source"],
+    "."
+  ],
+  "6b90c1117a2ac7fd": "Stelle eine Verbindung her, um diesen Thread zu verschieben.",
+  "a0f6a0dbc5d114e1": "Auf diesem Gerät wartet noch eine Nachricht auf den Versand. Sende oder verwirf sie zuerst.",
+  "ed6ccada01458be7": "Dieser Thread hält eine Nachricht, die nicht gesendet wurde. Hole sie zuerst auf dem Desktop oder im Web zurück.",
+  "18daec31dd02f689": [
+    "Diese App kann nicht prüfen, ob ",
+    ["machine"],
+    " „",
+    ["title"],
+    "“ lesen kann. Entferne ihn, um zu senden."
+  ],
+  "062584d739230c90": [
+    "Der Agent dieses Rechners kann „",
+    ["title"],
+    "“ nicht lesen. Entferne ihn oder wechsle zum Senden zurück zu seinem Rechner."
+  ],
+  "c23bff417172c50d": [
+    "Der Agent dieses Rechners kann „",
+    ["title"],
+    "“ nicht lesen. Entferne ihn oder wechsle zum Senden zurück zu ",
+    ["owner"],
     "."
   ],
   "ecc6d3027eee509d": "Normal",
@@ -7944,7 +7967,6 @@
   "a2b6a9bf7a33afb7": "Projektordner ändern",
   "e7bd97e7e42f893c": "Arbeitsordner auswählen",
   "39db243430e8a76e": "Ordner verwenden",
-  "a0f6a0dbc5d114e1": "Auf diesem Gerät wartet noch eine Nachricht auf den Versand. Sende oder verwirf sie zuerst.",
   "36ece9a6a959f73c": "Das Klonen konnte nicht gestartet werden.",
   "314c0ce228e82d6e": "Klonziel",
   "d9923c1b9b9b32f5": "Verschieben",
@@ -11209,9 +11231,9 @@
   "6f1c7414253a4eeb": "Erledigt wird aufgehoben...",
   "172c38e93cdcebc6": "Wird geschlossen...",
   "dbf30432626b9014": ["Wechselt beim nächsten Senden zu ", ["machine"]],
+  "0b96bf612968d405": "verknüpft beide Rechner mit vollem Zugriff",
   "bcf1025a64468ca6": "Wechselt beim nächsten Senden auf eine andere Maschine",
   "26ae99e654c28a70": "Dieser Rechner",
-  "0b96bf612968d405": "verknüpft beide Rechner mit vollem Zugriff",
   "7741c39a6118bd1b": "Hier behalten",
   "f65f3bee24798a3c": "Reagiert nicht auf Stopp",
   "5274e0fdc6fa45c5": "Wird gestoppt…",
@@ -11513,6 +11535,7 @@
   "41205c2f80ac7c09": "Thread konnte nicht fortgesetzt werden",
   "d775066d1e25943a": "Entwurf konnte nicht wiederhergestellt werden",
   "9d8661ea115638b2": ["Läuft auf ", ["machine"]],
+  "3426baf7aa7b3cfc": "Thread wird verschoben…",
   "aaefb2f83f151149": "Standard",
   "0487e070e5500e83": "Veraltet",
   "d034ec1ac1e1d7ae": "Ausgeblendet",
@@ -11913,26 +11936,7 @@
   "fc03ea4f0b8998b7": "Wie /side",
   "1569c234ac53787a": "Neue Sitzung starten",
   "1dababaacd5f2de7": "Pull Requests sind für dieses Projekt nicht verfügbar.",
-  "6b90c1117a2ac7fd": "Stelle eine Verbindung her, um diesen Thread zu verschieben.",
-  "18daec31dd02f689": [
-    "Diese App kann nicht prüfen, ob ",
-    ["machine"],
-    " „",
-    ["title"],
-    "“ lesen kann. Entferne es, um zu senden."
-  ],
-  "062584d739230c90": [
-    "Der Agent dieses Rechners kann „",
-    ["title"],
-    "“ nicht lesen. Entferne es oder wechsle zum Senden zurück zu seinem Rechner."
-  ],
-  "c23bff417172c50d": [
-    "Der Agent dieses Rechners kann „",
-    ["title"],
-    "“ nicht lesen. Entferne es oder wechsle zum Senden zurück zu ",
-    ["owner"],
-    "."
-  ],
+  "0005094d3280c657": "Es ließ sich nicht feststellen, ob der Thread verschoben wurde. Prüfe ihn, bevor du erneut sendest.",
   "4c363d865e9f082e": "Projekt auswählen",
   "3b9a568cd929340c": [
     [

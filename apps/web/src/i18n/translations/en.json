@@ -302,6 +302,7 @@
   "9e6a8bbcdda1e063": ["A move to ", ["machine"], " is already waiting."],
   "78349fbf7367875f": "Dismiss the notice of the move that failed first.",
   "fef001af6be403b4": ["This app may not move threads on ", ["machine"], "."],
+  "83de9b2ccc8fe5dd": "This thread cannot move to another machine now.",
   "d319d23e67468719": "Could not link these machines. Try again.",
   "903dd0af9be69c75": ["No address reaches ", ["machine"], "."],
   "380320b1296dc6f1": "Linking was interrupted.",
@@ -313,6 +314,28 @@
     " was left. Remove it in Settings → Connections on ",
     ["source"],
     "."
+  ],
+  "6b90c1117a2ac7fd": "Connect to move this thread.",
+  "a0f6a0dbc5d114e1": "A message is still waiting to send from this device. Send or discard it first.",
+  "ed6ccada01458be7": "This thread holds a message that was not sent. Get it back on desktop or web first.",
+  "18daec31dd02f689": [
+    "This app can't check whether ",
+    ["machine"],
+    " can read \"",
+    ["title"],
+    "\". Remove it to send."
+  ],
+  "062584d739230c90": [
+    "This machine's agent can't read \"",
+    ["title"],
+    "\". Remove it, or switch back to its machine to send."
+  ],
+  "c23bff417172c50d": [
+    "This machine's agent can't read \"",
+    ["title"],
+    "\". Remove it, or switch back to ",
+    ["owner"],
+    " to send."
   ],
   "ecc6d3027eee509d": "Normal",
   "4d4fa2e9cff279f9": [["label"], " On"],
@@ -6173,6 +6196,8 @@
   ],
   "d4b2f7ee5a355f8b": "Workspace",
   "52fe31800606ec22": "Add to another machine",
+  "182f7913fb8c951c": ["Run on: ", ["machine"]],
+  "e44330dddf9a57a2": ["Run on: ", ["current"], ", moves to ", ["machine"], " on next send"],
   "dbf30432626b9014": ["Moves to ", ["machine"], " on next send"],
   "73aa44f35aa128cb": "Insight",
   "2336aeedb9bb9c14": "Note",
@@ -11405,25 +11430,6 @@
   "9bdfe3b2dfeb36f3": "Reconnecting to the environment. Try again once it is connected.",
   "13e193600720c760": "Side chat not started",
   "730c223883093527": "Attached thread is on another machine",
-  "18daec31dd02f689": [
-    "This app can't check whether ",
-    ["machine"],
-    " can read \"",
-    ["title"],
-    "\". Remove it to send."
-  ],
-  "062584d739230c90": [
-    "This machine's agent can't read \"",
-    ["title"],
-    "\". Remove it, or switch back to its machine to send."
-  ],
-  "c23bff417172c50d": [
-    "This machine's agent can't read \"",
-    ["title"],
-    "\". Remove it, or switch back to ",
-    ["owner"],
-    " to send."
-  ],
   "ea46833a09cc8dd7": "Remove the attachments and context, then send it again.",
   "d55b31cfbd775004": "Could not start a side chat.",
   "1bd98f59414358a4": "Update this server before starting multiple models.",

@@ -266,6 +266,8 @@ export function useThreadComposerState(input: {
   const [isSavingQueuedEdit, setIsSavingQueuedEdit] = useState(false);
   const savingQueuedEditRef = useRef(false);
   const startingSideChatRef = useRef(false);
+  // The thread whose message is moving it to a picked machine; its composer waits meanwhile.
+  const [movingThreadKey, setMovingThreadKey] = useState<string | null>(null);
 
   const selectedThreadKey = selectedThreadShell
     ? scopedThreadKey(selectedThreadShell.environmentId, selectedThreadShell.id)
@@ -880,12 +882,9 @@ export function useThreadComposerState(input: {
       }
       onWillEnqueue?.();
       clearThreadComposerError(threadKey);
-      // Cleared at send so nothing in it can change mid-move; the holds keep the local files
-      // until the move has them or the draft has them back.
-      const fileHolds = attachments
-        .filter(isFileBackedComposerAttachment)
-        .map(retainComposerAttachmentFileForPreview);
-      clearComposerDraftContent(threadKey, { deferAttachmentCleanup: true });
+      // The draft keeps the message until the server has it, so a closed app loses nothing;
+      // the composer is locked meanwhile so the draft stays what was sent.
+      setMovingThreadKey(threadKey);
       const messageId = MessageId.make(makeQueuedMessageMetadata().messageId);
       const moved = await settlePromise(async () => {
         const prepared = await Effect.runPromise(
@@ -925,8 +924,8 @@ export function useThreadComposerState(input: {
           },
         );
       });
-      for (const release of fileHolds) release();
-      const outcome = AsyncResult.isSuccess(moved)
+      setMovingThreadKey(null);
+      const result = AsyncResult.isSuccess(moved)
         ? moved.value
         : {
             outcome: "failed" as const,
@@ -936,18 +935,12 @@ export function useThreadComposerState(input: {
           };
       // The server has the message: it runs on the other machine, or a failed move keeps it for
       // desktop or web. Either way it never shows in this thread, so nothing anchors to it here.
-      if (outcome.outcome !== "failed") {
-        scheduleUnusedComposerAttachmentCleanup(attachments);
+      if (result.outcome === "moving" || result.outcome === "kept") {
+        clearComposerDraftContent(threadKey);
         return null;
       }
-      // Nothing went, so the whole message comes back, with uncapped append for its attachments.
-      await mergeComposerDraftContent(threadKey, {
-        text: draft.text,
-        context: draft.context,
-        attachments: [],
-      }).catch(() => undefined);
-      appendComposerDraftAttachments(threadKey, attachments, { restore: true });
-      setThreadComposerError(threadKey, outcome.reason);
+      // Not taken, or not known to be: the message stays in the draft, with why.
+      setThreadComposerError(threadKey, result.reason);
       return null;
     }
 
@@ -1202,5 +1195,6 @@ export function useThreadComposerState(input: {
     onSendMessage,
     onSendCommand,
     sideChatUnavailableReason,
+    movingWithPick: movingThreadKey !== null && movingThreadKey === selectedThreadKey,
   };
 }

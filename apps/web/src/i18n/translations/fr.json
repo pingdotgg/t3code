@@ -336,6 +336,7 @@
   "9e6a8bbcdda1e063": ["Un déplacement vers ", ["machine"], " est déjà en attente."],
   "78349fbf7367875f": "Ignorez d’abord l’avis du déplacement qui a échoué.",
   "fef001af6be403b4": ["Cette app n’est pas autorisée à déplacer des fils sur ", ["machine"], "."],
+  "83de9b2ccc8fe5dd": "Ce fil ne peut pas être déplacé vers une autre machine pour le moment.",
   "d319d23e67468719": "Impossible de lier ces machines. Réessayez.",
   "903dd0af9be69c75": ["Aucune adresse n’atteint ", ["machine"], "."],
   "380320b1296dc6f1": "La liaison a été interrompue.",
@@ -347,6 +348,28 @@
     " est resté. Supprimez-le dans Réglages → Connexions sur ",
     ["source"],
     "."
+  ],
+  "6b90c1117a2ac7fd": "Connectez-vous pour déplacer ce fil.",
+  "a0f6a0dbc5d114e1": "Un message attend encore d’être envoyé depuis cet appareil. Envoyez-le ou supprimez-le d’abord.",
+  "ed6ccada01458be7": "Ce fil conserve un message qui n’a pas été envoyé. Récupérez-le d’abord sur ordinateur ou sur le web.",
+  "18daec31dd02f689": [
+    "Cette app ne peut pas vérifier si ",
+    ["machine"],
+    " peut lire « ",
+    ["title"],
+    " ». Retirez-le pour envoyer."
+  ],
+  "062584d739230c90": [
+    "L’agent de cette machine ne peut pas lire « ",
+    ["title"],
+    " ». Retirez-le, ou revenez sur sa machine pour l’envoyer."
+  ],
+  "c23bff417172c50d": [
+    "L’agent de cette machine ne peut pas lire « ",
+    ["title"],
+    " ». Retirez-le, ou revenez à ",
+    ["owner"],
+    " pour envoyer."
   ],
   "ecc6d3027eee509d": "Normal",
   "4d4fa2e9cff279f9": [["label"], " activé"],
@@ -6350,6 +6373,14 @@
   ],
   "d4b2f7ee5a355f8b": "Espace de travail",
   "52fe31800606ec22": "Ajouter à une autre machine",
+  "182f7913fb8c951c": ["Exécuter sur : ", ["machine"]],
+  "e44330dddf9a57a2": [
+    "Exécuter sur : ",
+    ["current"],
+    ", passe sur ",
+    ["machine"],
+    " au prochain envoi"
+  ],
   "dbf30432626b9014": ["Passe sur ", ["machine"], " au prochain envoi"],
   "73aa44f35aa128cb": "Analyse",
   "2336aeedb9bb9c14": "Remarque",
@@ -11658,25 +11689,6 @@
   "9bdfe3b2dfeb36f3": "Reconnexion à l’environnement. Réessayez une fois la connexion établie.",
   "13e193600720c760": "Discussion annexe non démarrée",
   "730c223883093527": "Le fil joint se trouve sur une autre machine",
-  "18daec31dd02f689": [
-    "Cette app ne peut pas vérifier si ",
-    ["machine"],
-    " peut lire « ",
-    ["title"],
-    " ». Retirez-le pour envoyer."
-  ],
-  "062584d739230c90": [
-    "L’agent de cette machine ne peut pas lire « ",
-    ["title"],
-    " ». Retirez-le, ou revenez sur sa machine pour l’envoyer."
-  ],
-  "c23bff417172c50d": [
-    "L’agent de cette machine ne peut pas lire « ",
-    ["title"],
-    " ». Retirez-le, ou revenez à ",
-    ["owner"],
-    " pour envoyer."
-  ],
   "ea46833a09cc8dd7": "Retirez les pièces jointes et le contexte, puis renvoyez.",
   "d55b31cfbd775004": "Impossible de démarrer une discussion annexe.",
   "1bd98f59414358a4": "Mettez à jour ce serveur avant de lancer plusieurs modèles.",

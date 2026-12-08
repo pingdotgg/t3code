@@ -330,6 +330,7 @@
   "9e6a8bbcdda1e063": ["Ein Umzug nach ", ["machine"], " wartet bereits."],
   "78349fbf7367875f": "Verwirf zuerst den Hinweis zur fehlgeschlagenen Verschiebung.",
   "fef001af6be403b4": ["Diese App darf auf ", ["machine"], " keine Threads verschieben."],
+  "83de9b2ccc8fe5dd": "Dieser Thread kann gerade auf keinen anderen Rechner verschoben werden.",
   "d319d23e67468719": "Diese Maschinen konnten nicht verknüpft werden. Versuche es erneut.",
   "903dd0af9be69c75": ["Keine Adresse erreicht ", ["machine"], "."],
   "380320b1296dc6f1": "Die Verknüpfung wurde unterbrochen.",
@@ -340,6 +341,28 @@
     ["machine"],
     " ist geblieben. Entferne sie unter Einstellungen → Verbindungen auf ",
     ["source"],
+    "."
+  ],
+  "6b90c1117a2ac7fd": "Stelle eine Verbindung her, um diesen Thread zu verschieben.",
+  "a0f6a0dbc5d114e1": "Auf diesem Gerät wartet noch eine Nachricht auf den Versand. Sende oder verwirf sie zuerst.",
+  "ed6ccada01458be7": "Dieser Thread hält eine Nachricht, die nicht gesendet wurde. Hole sie zuerst auf dem Desktop oder im Web zurück.",
+  "18daec31dd02f689": [
+    "Diese App kann nicht prüfen, ob ",
+    ["machine"],
+    " „",
+    ["title"],
+    "“ lesen kann. Entferne ihn, um zu senden."
+  ],
+  "062584d739230c90": [
+    "Der Agent dieses Rechners kann „",
+    ["title"],
+    "“ nicht lesen. Entferne ihn oder wechsle zum Senden zurück zu seinem Rechner."
+  ],
+  "c23bff417172c50d": [
+    "Der Agent dieses Rechners kann „",
+    ["title"],
+    "“ nicht lesen. Entferne ihn oder wechsle zum Senden zurück zu ",
+    ["owner"],
     "."
   ],
   "ecc6d3027eee509d": "Normal",
@@ -6363,6 +6386,13 @@
   ],
   "d4b2f7ee5a355f8b": "Arbeitsbereich",
   "52fe31800606ec22": "Zu einem anderen Rechner hinzufügen",
+  "182f7913fb8c951c": ["Ausführen auf: ", ["machine"]],
+  "e44330dddf9a57a2": [
+    "Ausführen auf: ",
+    ["current"],
+    ", wechselt beim nächsten Senden zu ",
+    ["machine"]
+  ],
   "dbf30432626b9014": ["Wechselt beim nächsten Senden zu ", ["machine"]],
   "73aa44f35aa128cb": "Erkenntnis",
   "2336aeedb9bb9c14": "Hinweis",
@@ -11701,25 +11731,6 @@
   "9bdfe3b2dfeb36f3": "Verbindung zur Umgebung wird wiederhergestellt. Versuche es erneut, sobald sie verbunden ist.",
   "13e193600720c760": "Nebenchat nicht gestartet",
   "730c223883093527": "Angehängter Thread liegt auf einem anderen Rechner",
-  "18daec31dd02f689": [
-    "Diese App kann nicht prüfen, ob ",
-    ["machine"],
-    " „",
-    ["title"],
-    "“ lesen kann. Entferne es, um zu senden."
-  ],
-  "062584d739230c90": [
-    "Der Agent dieses Rechners kann „",
-    ["title"],
-    "“ nicht lesen. Entferne es oder wechsle zum Senden zurück zu seinem Rechner."
-  ],
-  "c23bff417172c50d": [
-    "Der Agent dieses Rechners kann „",
-    ["title"],
-    "“ nicht lesen. Entferne es oder wechsle zum Senden zurück zu ",
-    ["owner"],
-    "."
-  ],
   "ea46833a09cc8dd7": "Entferne die Anhänge und den Kontext und sende dann erneut.",
   "d55b31cfbd775004": "Nebenchat konnte nicht gestartet werden.",
   "1bd98f59414358a4": "Aktualisiere diesen Server, bevor du mehrere Modelle startest.",

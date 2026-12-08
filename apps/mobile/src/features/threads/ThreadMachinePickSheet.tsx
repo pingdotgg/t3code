@@ -3,8 +3,8 @@ import type { MachinePickRow } from "@t3tools/client-runtime/machine-pick";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import * as Haptics from "expo-haptics";
 import { msg, T, useGT, useMessages } from "gt-react-native";
-import { useState } from "react";
-import { Platform, ScrollView, View } from "react-native";
+import { useRef, useState } from "react";
+import { Platform, ScrollView, type ScrollViewInstance, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { EnvironmentMachineSymbol } from "../../components/EnvironmentMachineSymbol";
@@ -39,11 +39,11 @@ export function ThreadMachinePickSheet({ route }: StaticScreenProps<MachinePickT
   const pick = useComposerMachinePick({
     thread,
     started: true,
-    openMoveRequest: false,
     listing: true,
   });
   // A machine that has none or several projects for this thread asks which one first.
   const [projectFor, setProjectFor] = useState<MachinePickRow | null>(null);
+  const scrollRef = useRef<ScrollViewInstance>(null);
   const project = useHandoffProject(
     threadRef,
     projectFor?.environmentId,
@@ -69,6 +69,7 @@ export function ThreadMachinePickSheet({ route }: StaticScreenProps<MachinePickT
 
   const content = (
     <ScrollView
+      ref={scrollRef}
       className="flex-1"
       contentInsetAdjustmentBehavior={Platform.OS === "ios" ? "automatic" : "never"}
       contentContainerClassName="gap-4 px-5 pt-4"
@@ -80,7 +81,12 @@ export function ThreadMachinePickSheet({ route }: StaticScreenProps<MachinePickT
           This copy becomes read-only.
         </T>
       </Text>
-      {pick.rows === null ? (
+      {pick.unavailableReason !== null ? (
+        // The thread stopped being able to move while this was open.
+        <Text accessibilityRole="alert" className="text-sm text-foreground-muted">
+          {pick.unavailableReason}
+        </Text>
+      ) : pick.rows === null ? (
         <View className="gap-2">
           <Text
             accessibilityRole={pick.error === null ? undefined : "alert"}
@@ -97,7 +103,7 @@ export function ThreadMachinePickSheet({ route }: StaticScreenProps<MachinePickT
           )}
         </View>
       ) : (
-        <SettingsSection title={m(TITLE)}>
+        <SettingsSection>
           {[...(current === undefined ? [] : [current]), ...rows.filter((row) => !row.current)].map(
             (row, index) => (
               <ListChoiceRow
@@ -111,7 +117,13 @@ export function ThreadMachinePickSheet({ route }: StaticScreenProps<MachinePickT
                   />
                 }
                 description={row.reason ?? (row.linksOnSend ? gt`Links on send` : undefined)}
-                selected={row.current ? picked === null : picked === row.environmentId}
+                selected={
+                  projectFor !== null
+                    ? projectFor.environmentId === row.environmentId
+                    : row.current
+                      ? picked === null
+                      : picked === row.environmentId
+                }
                 separated={index > 0}
                 disabled={row.reason !== null}
                 onPress={() => choose(row)}
@@ -121,7 +133,8 @@ export function ThreadMachinePickSheet({ route }: StaticScreenProps<MachinePickT
         </SettingsSection>
       )}
       {projectFor === null ? null : (
-        <View className="gap-3">
+        // The half sheet would leave the project choice below its fold.
+        <View className="gap-3" onLayout={() => scrollRef.current?.scrollToEnd({ animated: true })}>
           {project.picker ??
             (project.clone ? null : (
               <Text className="text-sm text-foreground-muted">

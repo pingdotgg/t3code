@@ -1,3 +1,4 @@
+import { KeyboardController } from "react-native-keyboard-controller";
 import * as Dialog from "../../components/ui/Dialog";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { useRememberThreadProject } from "./useRememberThreadProject";
@@ -619,9 +620,6 @@ function ThreadRouteContent(
   const machinePick = useComposerMachinePick({
     thread: selectedThread,
     started: selectedThread !== null && selectedThreadCreation === null,
-    openMoveRequest: (selectedThreadDetail?.turnItems ?? []).some(
-      (item) => item.type === "handoff_request" && item.handoffStatus === "pending",
-    ),
     listing: false,
   });
   const composer = useThreadComposerState({
@@ -1375,11 +1373,13 @@ function ThreadRouteContent(
                     ? gt`Runs on ${{ machine: machinePick.sourceLabel ?? gt`This machine` }}`
                     : gt`Moves to ${{ machine: machinePick.held.label }} on next send`,
                 onPress: machinePick.interactive
-                  ? () =>
+                  ? () => {
+                      void KeyboardController.dismiss({ animated: true });
                       navigation.navigate("ThreadMachinePick", {
                         environmentId: selectedThread.environmentId,
                         threadId: selectedThread.id,
-                      })
+                      });
+                    }
                   : null,
               }
             : null
@@ -1394,6 +1394,7 @@ function ThreadRouteContent(
                 onKeepHere: machinePick.keepHere,
               }
         }
+        composerLockedReason={composer.movingWithPick ? gt`Moving the thread…` : null}
         canOperateThread={canOperateThread}
         selectedThread={selectedThreadWithDraftSettings ?? selectedThread}
         selectedThreadDetailRef={selectedThreadDetailRef}

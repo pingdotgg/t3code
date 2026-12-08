@@ -322,6 +322,7 @@
   "9e6a8bbcdda1e063": ["Ya hay un traslado a ", ["machine"], " en espera."],
   "78349fbf7367875f": "Descarta primero el aviso del traslado que falló.",
   "fef001af6be403b4": ["Esta app no tiene permiso para mover hilos en ", ["machine"], "."],
+  "83de9b2ccc8fe5dd": "Este hilo no puede moverse a otra máquina ahora.",
   "d319d23e67468719": "No se pudieron vincular estas máquinas. Inténtalo de nuevo.",
   "903dd0af9be69c75": ["Ninguna dirección llega a ", ["machine"], "."],
   "380320b1296dc6f1": "Se interrumpió la vinculación.",
@@ -333,6 +334,28 @@
     ". Quítalo en Ajustes → Conexiones en ",
     ["source"],
     "."
+  ],
+  "6b90c1117a2ac7fd": "Conéctate para mover este hilo.",
+  "a0f6a0dbc5d114e1": "Todavía hay un mensaje pendiente de envío en este dispositivo. Envíalo o descártalo primero.",
+  "ed6ccada01458be7": "Este hilo guarda un mensaje que no se envió. Recupéralo primero en escritorio o en la web.",
+  "18daec31dd02f689": [
+    "Esta app no puede comprobar si ",
+    ["machine"],
+    " puede leer \"",
+    ["title"],
+    "\". Quítalo para enviar."
+  ],
+  "062584d739230c90": [
+    "El agente de esta máquina no puede leer \"",
+    ["title"],
+    "\". Quítalo o vuelve a su máquina para enviarlo."
+  ],
+  "c23bff417172c50d": [
+    "El agente de esta máquina no puede leer \"",
+    ["title"],
+    "\". Quítalo o vuelve a ",
+    ["owner"],
+    " para enviar."
   ],
   "ecc6d3027eee509d": "Normal",
   "4d4fa2e9cff279f9": [["label"], " activado"],
@@ -7880,7 +7903,6 @@
   "a2b6a9bf7a33afb7": "Cambiar la carpeta del proyecto",
   "e7bd97e7e42f893c": "Elegir una carpeta de trabajo",
   "39db243430e8a76e": "Usar esta carpeta",
-  "a0f6a0dbc5d114e1": "Todavía hay un mensaje pendiente de envío en este dispositivo. Envíalo o descártalo primero.",
   "36ece9a6a959f73c": "No se pudo iniciar la clonación.",
   "314c0ce228e82d6e": "Destino del clon",
   "d9923c1b9b9b32f5": "Mover",
@@ -11174,9 +11196,9 @@
   "6f1c7414253a4eeb": "Quitando de resueltos...",
   "172c38e93cdcebc6": "Descartando...",
   "dbf30432626b9014": ["Se mueve a ", ["machine"], " en el próximo envío"],
+  "0b96bf612968d405": "vincula ambas máquinas con acceso completo",
   "bcf1025a64468ca6": "Se mueve a otra máquina en el próximo envío",
   "26ae99e654c28a70": "Esta máquina",
-  "0b96bf612968d405": "vincula ambas máquinas con acceso completo",
   "7741c39a6118bd1b": "Dejarlo aquí",
   "f65f3bee24798a3c": "No responde a Detener",
   "5274e0fdc6fa45c5": "Deteniendo…",
@@ -11478,6 +11500,7 @@
   "41205c2f80ac7c09": "No se pudo reanudar el hilo",
   "d775066d1e25943a": "No se pudo restaurar el borrador",
   "9d8661ea115638b2": ["Se ejecuta en ", ["machine"]],
+  "3426baf7aa7b3cfc": "Moviendo el hilo…",
   "aaefb2f83f151149": "Predeterminado",
   "0487e070e5500e83": "Antiguo",
   "d034ec1ac1e1d7ae": "Oculto",
@@ -11879,26 +11902,7 @@
   "fc03ea4f0b8998b7": "Igual que /side",
   "1569c234ac53787a": "Iniciar una sesión nueva",
   "1dababaacd5f2de7": "Las pull requests no están disponibles para este proyecto.",
-  "6b90c1117a2ac7fd": "Conéctate para mover este hilo.",
-  "18daec31dd02f689": [
-    "Esta app no puede comprobar si ",
-    ["machine"],
-    " puede leer \"",
-    ["title"],
-    "\". Quítalo para enviar."
-  ],
-  "062584d739230c90": [
-    "El agente de esta máquina no puede leer \"",
-    ["title"],
-    "\". Quítalo o vuelve a su máquina para enviarlo."
-  ],
-  "c23bff417172c50d": [
-    "El agente de esta máquina no puede leer \"",
-    ["title"],
-    "\". Quítalo o vuelve a ",
-    ["owner"],
-    " para enviar."
-  ],
+  "0005094d3280c657": "No se pudo saber si el hilo se movió. Revísalo antes de volver a enviar.",
   "4c363d865e9f082e": "Elige un proyecto",
   "3b9a568cd929340c": [
     [

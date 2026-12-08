@@ -328,6 +328,7 @@
   "9e6a8bbcdda1e063": ["Uma mudança para ", ["machine"], " já está aguardando."],
   "78349fbf7367875f": "Primeiro dispense o aviso da mudança que falhou.",
   "fef001af6be403b4": ["Este app não tem permissão para mover conversas em ", ["machine"], "."],
+  "83de9b2ccc8fe5dd": "Esta thread não pode ser movida para outra máquina agora.",
   "d319d23e67468719": "Não foi possível vincular estas máquinas. Tente novamente.",
   "903dd0af9be69c75": ["Nenhum endereço alcança ", ["machine"], "."],
   "380320b1296dc6f1": "A vinculação foi interrompida.",
@@ -339,6 +340,28 @@
     ". Remova-o em Configurações → Conexões em ",
     ["source"],
     "."
+  ],
+  "6b90c1117a2ac7fd": "Conecte-se para mover esta thread.",
+  "a0f6a0dbc5d114e1": "Ainda há uma mensagem aguardando envio neste dispositivo. Envie ou descarte-a primeiro.",
+  "ed6ccada01458be7": "Esta thread guarda uma mensagem que não foi enviada. Recupere-a primeiro no desktop ou na web.",
+  "18daec31dd02f689": [
+    "Este app não consegue verificar se ",
+    ["machine"],
+    " pode ler \"",
+    ["title"],
+    "\". Remova-o para enviar."
+  ],
+  "062584d739230c90": [
+    "O agente desta máquina não consegue ler \"",
+    ["title"],
+    "\". Remova-o ou volte para a máquina dele para enviar."
+  ],
+  "c23bff417172c50d": [
+    "O agente desta máquina não consegue ler \"",
+    ["title"],
+    "\". Remova-a ou volte para ",
+    ["owner"],
+    " para enviar."
   ],
   "ecc6d3027eee509d": "Normal",
   "4d4fa2e9cff279f9": [["label"], " ativado"],
@@ -7880,7 +7903,6 @@
   "a2b6a9bf7a33afb7": "Alterar pasta do projeto",
   "e7bd97e7e42f893c": "Escolher uma pasta de trabalho",
   "39db243430e8a76e": "Usar pasta",
-  "a0f6a0dbc5d114e1": "Ainda há uma mensagem aguardando envio neste dispositivo. Envie ou descarte-a primeiro.",
   "36ece9a6a959f73c": "Não foi possível iniciar a clonagem.",
   "314c0ce228e82d6e": "Destino do clone",
   "d9923c1b9b9b32f5": "Mover",
@@ -11187,9 +11209,9 @@
   "6f1c7414253a4eeb": "Reabrindo...",
   "172c38e93cdcebc6": "Dispensando...",
   "dbf30432626b9014": ["Vai para ", ["machine"], " no próximo envio"],
+  "0b96bf612968d405": "vincula as duas máquinas com acesso total",
   "bcf1025a64468ca6": "Vai para outra máquina no próximo envio",
   "26ae99e654c28a70": "Esta máquina",
-  "0b96bf612968d405": "vincula as duas máquinas com acesso total",
   "7741c39a6118bd1b": "Manter aqui",
   "f65f3bee24798a3c": "Não está respondendo a Parar",
   "5274e0fdc6fa45c5": "Parando…",
@@ -11491,6 +11513,7 @@
   "41205c2f80ac7c09": "Não foi possível retomar a thread",
   "d775066d1e25943a": "Não foi possível restaurar o rascunho",
   "9d8661ea115638b2": ["Roda em ", ["machine"]],
+  "3426baf7aa7b3cfc": "Movendo a thread…",
   "aaefb2f83f151149": "Padrão",
   "0487e070e5500e83": "Legado",
   "d034ec1ac1e1d7ae": "Oculto",
@@ -11886,26 +11909,7 @@
   "fc03ea4f0b8998b7": "Igual a /side",
   "1569c234ac53787a": "Iniciar uma sessão nova",
   "1dababaacd5f2de7": "Os pull requests não estão disponíveis para este projeto.",
-  "6b90c1117a2ac7fd": "Conecte-se para mover esta thread.",
-  "18daec31dd02f689": [
-    "Este app não consegue verificar se ",
-    ["machine"],
-    " pode ler \"",
-    ["title"],
-    "\". Remova-o para enviar."
-  ],
-  "062584d739230c90": [
-    "O agente desta máquina não consegue ler \"",
-    ["title"],
-    "\". Remova-o ou volte para a máquina dele para enviar."
-  ],
-  "c23bff417172c50d": [
-    "O agente desta máquina não consegue ler \"",
-    ["title"],
-    "\". Remova-a ou volte para ",
-    ["owner"],
-    " para enviar."
-  ],
+  "0005094d3280c657": "Não foi possível saber se a thread foi movida. Verifique antes de enviar de novo.",
   "4c363d865e9f082e": "Escolha um projeto",
   "3b9a568cd929340c": [
     [

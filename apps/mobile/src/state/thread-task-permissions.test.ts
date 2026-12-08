@@ -555,6 +555,52 @@ describe("mobile task permissions", () => {
     expect(Alert.alert).toHaveBeenCalledOnce();
   });
 
+  it("with a machine pick held, only a message turn moves the thread, and its draft waits for the server", async () => {
+    state.grantedEnvironments.add("secondary");
+    state.serverConfig = {
+      ...state.serverConfig,
+      environment: { capabilities: { freshContext: true, sideChats: true } },
+    } as ServerConfig;
+    state.thread.latestRun = { runId: "run" };
+    const held = { environmentId: EnvironmentId.make("studio"), label: "Studio" };
+    let draftAtMove: string | null = null;
+    const moveWithMessage = vi.fn(async (_message: { readonly text: string }) => {
+      // The draft still holds the message while the move is under way.
+      draftAtMove = state.clearDraft.mock.calls.length === 0 ? state.draft.text : null;
+      return { outcome: "moving" as const, reason: "" };
+    });
+    const machinePick = {
+      held,
+      blockReason: null,
+      blockReasonNow: async () => null,
+      strandedThreadReason: () => null,
+      moveWithMessage,
+    };
+    const startSideChat = vi.fn(async () => true);
+    const send = (text: string, beforeDispatch?: Parameters<typeof composer.onSendMessage>[1]) => {
+      state.draft = { ...state.draft, text, machinePick: held } as typeof state.draft;
+      return composer.onSendMessage(undefined, beforeDispatch);
+    };
+    const composer = useThreadComposerState({ startSideChat, machinePick });
+
+    // An approval reply answers here.
+    expect(await send("Not that one", async () => "responded" as const)).toBeNull();
+    // `/clear` arms a fresh session here, and `/side` starts a side chat from here.
+    expect(await send("/clear")).toBeNull();
+    expect(state.setFreshPending).toHaveBeenCalledWith(expect.anything(), true);
+    expect(await send("/side why?")).toBeNull();
+    expect(startSideChat).toHaveBeenCalledOnce();
+    expect(moveWithMessage).not.toHaveBeenCalled();
+
+    state.clearDraft.mockClear();
+    expect(await send("Carry on there")).toBeNull();
+    expect(moveWithMessage).toHaveBeenCalledOnce();
+    expect(moveWithMessage.mock.calls[0]![0]).toMatchObject({ text: "Carry on there" });
+    expect(draftAtMove).toBe("Carry on there");
+    expect(state.clearDraft).toHaveBeenCalledOnce();
+    expect(state.enqueue).not.toHaveBeenCalled();
+  });
+
   it("rechecks a retained send callback before clearing or queueing the draft", async () => {
     state.grantedEnvironments.add("secondary");
     const composer = useThreadComposerState(NO_SIDE_CHATS);

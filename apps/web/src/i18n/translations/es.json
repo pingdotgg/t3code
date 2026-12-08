@@ -322,6 +322,7 @@
   "9e6a8bbcdda1e063": ["Ya hay un traslado a ", ["machine"], " en espera."],
   "78349fbf7367875f": "Descarta primero el aviso del traslado que falló.",
   "fef001af6be403b4": ["Esta app no tiene permiso para mover hilos en ", ["machine"], "."],
+  "83de9b2ccc8fe5dd": "Este hilo no puede moverse a otra máquina ahora.",
   "d319d23e67468719": "No se pudieron vincular estas máquinas. Inténtalo de nuevo.",
   "903dd0af9be69c75": ["Ninguna dirección llega a ", ["machine"], "."],
   "380320b1296dc6f1": "Se interrumpió la vinculación.",
@@ -333,6 +334,28 @@
     ". Quítalo en Ajustes → Conexiones en ",
     ["source"],
     "."
+  ],
+  "6b90c1117a2ac7fd": "Conéctate para mover este hilo.",
+  "a0f6a0dbc5d114e1": "Todavía hay un mensaje pendiente de envío en este dispositivo. Envíalo o descártalo primero.",
+  "ed6ccada01458be7": "Este hilo guarda un mensaje que no se envió. Recupéralo primero en escritorio o en la web.",
+  "18daec31dd02f689": [
+    "Esta app no puede comprobar si ",
+    ["machine"],
+    " puede leer \"",
+    ["title"],
+    "\". Quítalo para enviar."
+  ],
+  "062584d739230c90": [
+    "El agente de esta máquina no puede leer \"",
+    ["title"],
+    "\". Quítalo o vuelve a su máquina para enviarlo."
+  ],
+  "c23bff417172c50d": [
+    "El agente de esta máquina no puede leer \"",
+    ["title"],
+    "\". Quítalo o vuelve a ",
+    ["owner"],
+    " para enviar."
   ],
   "ecc6d3027eee509d": "Normal",
   "4d4fa2e9cff279f9": [["label"], " activado"],
@@ -6298,6 +6321,14 @@
   ],
   "d4b2f7ee5a355f8b": "Espacio de trabajo",
   "52fe31800606ec22": "Añadir a otra máquina",
+  "182f7913fb8c951c": ["Ejecutar en: ", ["machine"]],
+  "e44330dddf9a57a2": [
+    "Ejecutar en: ",
+    ["current"],
+    ", se mueve a ",
+    ["machine"],
+    " en el próximo envío"
+  ],
   "dbf30432626b9014": ["Se mueve a ", ["machine"], " en el próximo envío"],
   "73aa44f35aa128cb": "Observación",
   "2336aeedb9bb9c14": "Nota",
@@ -11572,25 +11603,6 @@
   "9bdfe3b2dfeb36f3": "Reconectando con el entorno. Vuelve a intentarlo cuando esté conectado.",
   "13e193600720c760": "Chat lateral no iniciado",
   "730c223883093527": "El hilo adjunto está en otra máquina",
-  "18daec31dd02f689": [
-    "Esta app no puede comprobar si ",
-    ["machine"],
-    " puede leer \"",
-    ["title"],
-    "\". Quítalo para enviar."
-  ],
-  "062584d739230c90": [
-    "El agente de esta máquina no puede leer \"",
-    ["title"],
-    "\". Quítalo o vuelve a su máquina para enviarlo."
-  ],
-  "c23bff417172c50d": [
-    "El agente de esta máquina no puede leer \"",
-    ["title"],
-    "\". Quítalo o vuelve a ",
-    ["owner"],
-    " para enviar."
-  ],
   "ea46833a09cc8dd7": "Quita los adjuntos y el contexto, y vuelve a enviarlo.",
   "d55b31cfbd775004": "No se pudo iniciar un chat lateral.",
   "1bd98f59414358a4": "Actualiza este servidor antes de iniciar varios modelos.",

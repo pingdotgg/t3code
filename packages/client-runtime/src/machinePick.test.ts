@@ -1,16 +1,32 @@
 import {
+  ComposerContextId,
   EnvironmentId,
   MessageId,
   ProjectId,
   ProviderInstanceId,
+  type ThreadContextRecord,
   type ThreadHandoffOption,
+  ThreadId,
 } from "@t3tools/contracts";
+import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
+import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
+import { AsyncResult } from "effect/reactivity";
+import * as Result from "effect/Result";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   heldMachinePickBlockReason,
+  heldPickNow,
+  heldPickSendBlockReason,
+  heldPickUnavailableReason,
   linkableUrls,
+  linkOnSendCandidates,
+  linkPickOnSend,
+  type MachinePickRow,
+  moveSendOutcome,
+  strandedThreadForMove,
+  strandedThreadMoveReason,
   linkBothWays,
   linkOnSendBlock,
   linkOnSendRequest,
@@ -257,7 +273,7 @@ describe("whether a started thread offers other machines", () => {
     canMove: true,
     sourceConnected: true,
     archived: false,
-    awaitingAdoption: false,
+    linkOrigin: null,
     sideChat: false,
     subagent: false,
     handoff: null,
@@ -267,11 +283,25 @@ describe("whether a started thread offers other machines", () => {
 
   it("offers them only when the thread can move and no other move is open", () => {
     expect(machinePickAvailable(base)).toBe(true);
+    expect(
+      machinePickAvailable({
+        ...base,
+        linkOrigin: { sessionId: "s", label: "Laptop", access: "full-access" },
+      }),
+    ).toBe(true);
+    expect(
+      machinePickAvailable({
+        ...base,
+        linkOrigin: { sessionId: "s", label: "Laptop", access: "read-only", adopted: true },
+      }),
+    ).toBe(true);
     for (const blocked of [
       { canMove: false },
       { sourceConnected: false },
       { archived: true },
-      { awaitingAdoption: true },
+      // Started here by an agent over a limited link, moved here or not: the server refuses it.
+      { linkOrigin: { sessionId: "s", label: "Laptop", access: "read-only" as const } },
+      { linkOrigin: { sessionId: "s", label: "Laptop" } },
       { sideChat: true },
       { subagent: true },
       { openMoveRequest: true },
@@ -579,7 +609,11 @@ describe("the requests linking on send makes", () => {
 });
 
 describe("why a machine cannot link on send", () => {
-  const reachable = { linksUnlessLinked: true, urls: ["https://box.example.com/"] };
+  const reachable = {
+    linksUnlessLinked: true,
+    offersLinks: true,
+    urls: ["https://box.example.com/"],
+  };
   const block = (overrides: Partial<Parameters<typeof linkOnSendBlock>[0]> = {}) =>
     linkOnSendBlock({
       source: reachable,
@@ -593,19 +627,19 @@ describe("why a machine cannot link on send", () => {
     expect(block()).toBeNull();
     expect(block({ linkBackAccess: "full-access" })).toBeNull();
     expect(
-      block({ target: { linksUnlessLinked: true, urls: ["http://box.tail1234.ts.net:4773/"] } }),
+      block({ target: { ...reachable, urls: ["http://box.tail1234.ts.net:4773/"] } }),
     ).toBeNull();
   });
 
   it("greys out a machine reached only over plain http on the LAN, either way", () => {
-    const lanOnly = { linksUnlessLinked: true, urls: ["http://192.168.1.30:4773/"] };
+    const lanOnly = { ...reachable, urls: ["http://192.168.1.30:4773/"] };
     expect(block({ target: lanOnly })).toBe("no-safe-address");
     expect(block({ source: lanOnly })).toBe("no-safe-address-back");
     // A Tailscale IPv4 address without Serve is plain http too.
-    const tailnetIp = { linksUnlessLinked: true, urls: ["http://100.101.102.103:4773/"] };
+    const tailnetIp = { ...reachable, urls: ["http://100.101.102.103:4773/"] };
     expect(block({ target: tailnetIp })).toBe("no-safe-address");
-    expect(block({ target: { linksUnlessLinked: true, urls: [] } })).toBe("no-address");
-    expect(block({ source: { linksUnlessLinked: true, urls: [] } })).toBe("no-address-back");
+    expect(block({ target: { ...reachable, urls: [] } })).toBe("no-address");
+    expect(block({ source: { ...reachable, urls: [] } })).toBe("no-address-back");
   });
 
   it("says why in order: versions, permission, addresses, then the link back", () => {
@@ -615,9 +649,316 @@ describe("why a machine cannot link on send", () => {
     expect(block({ target: { ...reachable, linksUnlessLinked: false }, mayLink: false })).toBe(
       "update",
     );
-    expect(block({ mayLink: false, target: { linksUnlessLinked: true, urls: [] } })).toBe(
-      "permission",
-    );
+    expect(block({ mayLink: false, target: { ...reachable, urls: [] } })).toBe("permission");
     expect(block({ linkBackAccess: "read-only" })).toBe("restricted-back");
+  });
+
+  it("names a machine whose Linked environments is off before blaming this device", () => {
+    const off = { ...reachable, offersLinks: false };
+    expect(block({ target: off, mayLink: false })).toBe("links-off");
+    expect(block({ source: off, mayLink: false })).toBe("links-off-source");
+  });
+});
+
+const row = (environmentId: EnvironmentId, label: string, extra: Partial<MachinePickRow> = {}) =>
+  ({
+    environmentId,
+    label,
+    machine: "server",
+    current: false,
+    linksOnSend: false,
+    reason: null,
+    projectId: null,
+    projectSelectionRequired: false,
+    ...extra,
+  }) satisfies MachinePickRow;
+
+describe("a held pick as the machines answer it", () => {
+  const pick = { environmentId: studio, label: "Studio", linksOnSend: true as const };
+
+  it("moves as a linked pick once its machine has been linked", () => {
+    expect(heldPickNow(pick, [row(studio, "Studio")])).toEqual({
+      environmentId: studio,
+      label: "Studio",
+    });
+    expect(heldPickNow(pick, [row(studio, "Studio", { linksOnSend: true })])).toBe(pick);
+    // Before the machines answer, the pick stays as it was made.
+    expect(heldPickNow(pick, null)).toBe(pick);
+    expect(heldPickNow(null, [row(studio, "Studio")])).toBeNull();
+  });
+});
+
+describe("connected machines a pick could link on send", () => {
+  it("asks each machine, and the thread's own, why not", () => {
+    const candidates = linkOnSendCandidates({
+      candidates: [
+        { environmentId: studio, label: "Studio", machine: "laptop", urls: ["https://s.example/"] },
+        { environmentId: box, label: "Box", machine: "server", urls: ["https://b.example/"] },
+        { environmentId: vps, label: "VPS", machine: "server", urls: ["https://v.example/"] },
+      ],
+      sourceId: laptop,
+      sourceUrls: ["https://l.example/"],
+      linksUnlessLinked: (id) => id !== vps,
+      offersLinks: (id) => id !== box,
+      mayLink: () => true,
+      linkBackAccess: () => undefined,
+    });
+    expect(
+      candidates.map(({ environmentId, machine, blocked }) => [environmentId, machine, blocked]),
+    ).toEqual([
+      [studio, "laptop", null],
+      [box, "server", "links-off"],
+      [vps, "server", "update"],
+    ]);
+  });
+});
+
+describe("why a held pick cannot go while the thread cannot move at all", () => {
+  const base = {
+    machine: "Studio",
+    openMoveRequest: false,
+    handoff: null,
+    failureDismissed: false,
+    canMove: false,
+    source: { label: "Laptop", offersLinks: true },
+  };
+
+  it("tells a device without the right apart from a machine with links off", () => {
+    expect(heldPickUnavailableReason(base)).toBe("This app may not move threads on Laptop.");
+    expect(
+      heldPickUnavailableReason({ ...base, source: { label: "Laptop", offersLinks: false } }),
+    ).toBe("Linked environments is off on Laptop");
+    expect(heldPickUnavailableReason({ ...base, canMove: true })).toBe(
+      "Studio can no longer take this thread.",
+    );
+    expect(heldPickUnavailableReason({ ...base, openMoveRequest: true })).toBe(
+      "Answer the agent's request to move this thread first.",
+    );
+  });
+});
+
+describe("the reason a held pick blocks the next message", () => {
+  const held = { environmentId: studio, label: "Studio", projectId: ProjectId.make("p") };
+  const failedWithMessage = {
+    state: "failed" as const,
+    handoffId: "h1",
+    environmentId: studio,
+    label: "Studio",
+    lastError: "No answer.",
+    message: { messageId: MessageId.make("m") },
+  };
+  const input = {
+    held,
+    rows: [row(laptop, "Laptop", { current: true }), row(studio, "Studio")],
+    available: true,
+    unavailable: {
+      openMoveRequest: false,
+      handoff: null,
+      failureDismissed: false,
+      canMove: true,
+      source: { label: "Laptop", offersLinks: true },
+    },
+    optionsError: null,
+  };
+
+  it("lets a pick the machines accept go", () => {
+    expect(heldPickSendBlockReason(input)).toBeNull();
+    expect(heldPickSendBlockReason({ ...input, held: null, available: false })).toBeNull();
+  });
+
+  it("puts what this device knows first: offline, then its outbox", () => {
+    expect(
+      heldPickSendBlockReason({
+        ...input,
+        device: { sourceConnected: false, outboxWaiting: true },
+      }),
+    ).toBe("Connect to move this thread.");
+    expect(
+      heldPickSendBlockReason({ ...input, device: { sourceConnected: true, outboxWaiting: true } }),
+    ).toBe("A message is still waiting to send from this device. Send or discard it first.");
+  });
+
+  it("keeps a failed move's message from being replaced where it cannot come back", () => {
+    const unavailable = { ...input.unavailable, handoff: failedWithMessage };
+    expect(heldPickSendBlockReason({ ...input, unavailable, keepsFailedMessage: true })).toBe(
+      "This thread holds a message that was not sent. Get it back on desktop or web first.",
+    );
+    // A client that takes the message back retries by sending.
+    expect(heldPickSendBlockReason({ ...input, unavailable })).toBeNull();
+  });
+
+  it("then says why the thread cannot move, why asking failed, or what the machine said", () => {
+    expect(heldPickSendBlockReason({ ...input, available: false })).toBe(
+      "Studio can no longer take this thread.",
+    );
+    expect(heldPickSendBlockReason({ ...input, optionsError: "Box stopped answering." })).toBe(
+      "Box stopped answering.",
+    );
+    expect(heldPickSendBlockReason({ ...input, rows: null })).toBe("Checking Studio…");
+  });
+});
+
+describe("thread chips a moving message cannot take along", () => {
+  const chip = (environmentId: EnvironmentId, title: string): ThreadContextRecord => ({
+    version: 1,
+    kind: "thread",
+    contextId: ComposerContextId.make(`ctx-${title}`),
+    label: title,
+    environmentId,
+    threadId: ThreadId.make(`thread-${title}`),
+    title,
+  });
+  const reference = (record: ThreadContextRecord) =>
+    formatComposerContextReference({
+      kind: "thread",
+      contextId: record.contextId,
+      label: record.label,
+    });
+  const here = chip(laptop, "Here");
+  const there = chip(box, "There");
+  const stranded = (
+    records: ReadonlyArray<ThreadContextRecord>,
+    extra: Partial<Parameters<typeof strandedThreadForMove>[0]> = {},
+  ) =>
+    strandedThreadForMove({
+      text: records.map(reference).join(" "),
+      records,
+      sourceId: laptop,
+      pick: { environmentId: studio, label: "Studio" },
+      targetLinks: new Map(),
+      targetLinksKnown: true,
+      ...extra,
+    });
+
+  it("checks them against what the picked machine reads", () => {
+    expect(stranded([there])).toEqual({ thread: there, unchecked: false });
+    expect(stranded([there], { targetLinks: new Map([[box, "Box"]]) })).toBeNull();
+    expect(stranded([here])?.thread).toEqual(here);
+    // Linking on send links the picked machine back to the thread's.
+    expect(
+      stranded([here], { pick: { environmentId: studio, label: "Studio", linksOnSend: true } }),
+    ).toBeNull();
+  });
+
+  it("trusts only the thread's own machine when the picked one cannot be asked", () => {
+    expect(stranded([here], { targetLinksKnown: false })).toBeNull();
+    const unchecked = stranded([there], { targetLinksKnown: false });
+    expect(unchecked).toEqual({ thread: there, unchecked: true });
+    expect(strandedThreadMoveReason(unchecked!, { pick: "Studio", owner: "Box" })).toBe(
+      'This app can\'t check whether Studio can read "There". Remove it to send.',
+    );
+    expect(
+      strandedThreadMoveReason(
+        { thread: there, unchecked: false },
+        { pick: "Studio", owner: null },
+      ),
+    ).toBe(
+      "This machine's agent can't read \"There\". Remove it, or switch back to its machine to send.",
+    );
+  });
+});
+
+describe("how a move that carries a message stands once its start settles", () => {
+  const messageId = "message-1";
+  const moving = {
+    state: "pending" as const,
+    handoffId: "h1",
+    environmentId: studio,
+    label: "Studio",
+    message: { messageId: MessageId.make(messageId) },
+  };
+  const failed = {
+    state: "failed" as const,
+    handoffId: "h1",
+    environmentId: studio,
+    label: "Studio",
+    lastError: "Refused.",
+  };
+  const departed = {
+    state: "departed" as const,
+    handoffId: "h1",
+    environmentId: studio,
+    label: "Studio",
+    threadId: ThreadId.make("thread:import:1"),
+  };
+  const outcome = (answer: Parameters<typeof moveSendOutcome>[0]["answer"], read?: unknown) =>
+    moveSendOutcome({
+      messageId,
+      answer,
+      read: async () => {
+        if (read === "unasked") throw new Error("asked");
+        return read as Awaited<ReturnType<Parameters<typeof moveSendOutcome>[0]["read"]>>;
+      },
+    }).then((result) => result.outcome);
+
+  it("trusts the start's answer, an idle thread's finished move included", async () => {
+    expect(await outcome(moving, "unasked")).toBe("moving");
+    expect(await outcome(departed, "unasked")).toBe("moving");
+    expect(await outcome({ ...failed, message: moving.message }, "unasked")).toBe("kept");
+    expect(await outcome(failed, "unasked")).toBe("failed");
+  });
+
+  it("asks the server after a cut-off start, and says when it cannot tell", async () => {
+    expect(await outcome(null, moving)).toBe("moving");
+    expect(await outcome(null, { ...failed, message: moving.message })).toBe("kept");
+    expect(await outcome(null, null)).toBe("failed");
+    expect(await outcome(null, failed)).toBe("failed");
+    expect(await outcome(null, undefined)).toBe("unknown");
+    // A thread that left carries no message, so the start may have been this one.
+    expect(await outcome(null, departed)).toBe("unknown");
+  });
+});
+
+describe("linking on send", () => {
+  const pick = { environmentId: studio, label: "Studio", linksOnSend: true as const };
+  const source = { environmentId: laptop, label: "Laptop", urls: ["https://l.example/"] };
+  const there = { environmentId: studio, label: "Studio", urls: ["https://s.example/"] };
+  const linked = AsyncResult.success({
+    environmentId: studio,
+    label: "Studio",
+    access: "full-access" as const,
+    linkedAt: "2026-12-01T00:00:00.000Z",
+  });
+  const run = (overrides: Partial<Parameters<typeof linkPickOnSend>[0]> = {}) =>
+    linkPickOnSend({
+      pick,
+      source,
+      there,
+      mintCode: async () => Result.succeed("code"),
+      link: async () => linked as never,
+      unlink: async () => AsyncResult.success({ removed: true }) as never,
+      ...overrides,
+    });
+
+  it("says why it could not link, in words for each cause", async () => {
+    expect(await run({ there: undefined })).toBe("Studio can no longer take this thread.");
+    expect(
+      await run({
+        mintCode: async () => Result.fail({ _tag: "PeerPairingCodeError", reason: "not_allowed" }),
+      }),
+    ).toBe("This device cannot link these machines.");
+    expect(await run({ mintCode: async () => Result.fail({ _tag: "PeerPairingCodeError" }) })).toBe(
+      "Could not link these machines. Try again.",
+    );
+    expect(await run({ link: async () => AsyncResult.failure(Cause.interrupt()) })).toBe(
+      "Linking was interrupted.",
+    );
+    expect(await run({ there: { ...there, urls: ["http://192.168.1.4:4773/"] } })).toBe(
+      "No address reaches Studio.",
+    );
+  });
+
+  it("links nothing for a pick that is already linked", async () => {
+    let linkedOnce = false;
+    expect(
+      await run({
+        pick: { environmentId: studio, label: "Studio" },
+        link: async () => {
+          linkedOnce = true;
+          return linked as never;
+        },
+      }),
+    ).toBeNull();
+    expect(linkedOnce).toBe(false);
   });
 });

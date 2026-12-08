@@ -1813,11 +1813,13 @@ export function AddProjectDestinationScreen(props: {
           <ProjectPathInput value={pathInput} onChangeText={setPathInput} onSubmit={submitPath} />
           <PrimaryActionButton
             label={
-              clonedProject
-                ? gt`Move`
-                : props.handoff
-                  ? gt`Add project and move`
-                  : gt`Clone project`
+              props.handoff?.holdUntilSend !== undefined
+                ? gt`Add project`
+                : clonedProject
+                  ? gt`Move`
+                  : props.handoff
+                    ? gt`Add project and move`
+                    : gt`Clone project`
             }
             disabled={!canCloneProject || isBrowseNavigating || isSubmitting || !remoteUrl}
             onPress={submitPath}

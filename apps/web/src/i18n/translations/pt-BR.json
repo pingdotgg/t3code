@@ -328,6 +328,7 @@
   "9e6a8bbcdda1e063": ["Uma mudança para ", ["machine"], " já está aguardando."],
   "78349fbf7367875f": "Primeiro dispense o aviso da mudança que falhou.",
   "fef001af6be403b4": ["Este app não tem permissão para mover conversas em ", ["machine"], "."],
+  "83de9b2ccc8fe5dd": "Esta thread não pode ser movida para outra máquina agora.",
   "d319d23e67468719": "Não foi possível vincular estas máquinas. Tente novamente.",
   "903dd0af9be69c75": ["Nenhum endereço alcança ", ["machine"], "."],
   "380320b1296dc6f1": "A vinculação foi interrompida.",
@@ -339,6 +340,28 @@
     ". Remova-o em Configurações → Conexões em ",
     ["source"],
     "."
+  ],
+  "6b90c1117a2ac7fd": "Conecte-se para mover esta thread.",
+  "a0f6a0dbc5d114e1": "Ainda há uma mensagem aguardando envio neste dispositivo. Envie ou descarte-a primeiro.",
+  "ed6ccada01458be7": "Esta thread guarda uma mensagem que não foi enviada. Recupere-a primeiro no desktop ou na web.",
+  "18daec31dd02f689": [
+    "Este app não consegue verificar se ",
+    ["machine"],
+    " pode ler \"",
+    ["title"],
+    "\". Remova-o para enviar."
+  ],
+  "062584d739230c90": [
+    "O agente desta máquina não consegue ler \"",
+    ["title"],
+    "\". Remova-o ou volte para a máquina dele para enviar."
+  ],
+  "c23bff417172c50d": [
+    "O agente desta máquina não consegue ler \"",
+    ["title"],
+    "\". Remova-a ou volte para ",
+    ["owner"],
+    " para enviar."
   ],
   "ecc6d3027eee509d": "Normal",
   "4d4fa2e9cff279f9": [["label"], " ativado"],
@@ -6309,6 +6332,14 @@
   ],
   "d4b2f7ee5a355f8b": "Workspace",
   "52fe31800606ec22": "Adicionar a outra máquina",
+  "182f7913fb8c951c": ["Executar em: ", ["machine"]],
+  "e44330dddf9a57a2": [
+    "Executar em: ",
+    ["current"],
+    ", vai para ",
+    ["machine"],
+    " no próximo envio"
+  ],
   "dbf30432626b9014": ["Vai para ", ["machine"], " no próximo envio"],
   "73aa44f35aa128cb": "Insight",
   "2336aeedb9bb9c14": "Nota",
@@ -11618,25 +11649,6 @@
   "9bdfe3b2dfeb36f3": "Reconectando ao ambiente. Tente novamente quando estiver conectado.",
   "13e193600720c760": "Chat paralelo não iniciado",
   "730c223883093527": "A thread anexada está em outra máquina",
-  "18daec31dd02f689": [
-    "Este app não consegue verificar se ",
-    ["machine"],
-    " pode ler \"",
-    ["title"],
-    "\". Remova-o para enviar."
-  ],
-  "062584d739230c90": [
-    "O agente desta máquina não consegue ler \"",
-    ["title"],
-    "\". Remova-o ou volte para a máquina dele para enviar."
-  ],
-  "c23bff417172c50d": [
-    "O agente desta máquina não consegue ler \"",
-    ["title"],
-    "\". Remova-a ou volte para ",
-    ["owner"],
-    " para enviar."
-  ],
   "ea46833a09cc8dd7": "Remova os anexos e o contexto e envie novamente.",
   "d55b31cfbd775004": "Não foi possível iniciar um chat paralelo.",
   "1bd98f59414358a4": "Atualize este servidor antes de iniciar vários modelos.",

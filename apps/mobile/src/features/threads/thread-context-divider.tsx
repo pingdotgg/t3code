@@ -55,6 +55,8 @@ export interface ThreadStatusLineModel {
   readonly icon: AppSymbolName;
   readonly label: string;
   readonly accessibilityLabel?: string;
+  /** Lines the label may take before it truncates; one by default. */
+  readonly lines?: number;
   /** Tapping the label opens the state's detail. */
   readonly onOpen?: () => void;
   readonly action: {
@@ -75,7 +77,10 @@ export function ThreadStatusLine(props: {
   const body = (
     <>
       <SymbolView name={line.icon} size={13} tintColor={props.iconColor} type="monochrome" />
-      <Text className="shrink font-t3-medium text-xs text-foreground-muted" numberOfLines={1}>
+      <Text
+        className="shrink font-t3-medium text-xs text-foreground-muted"
+        numberOfLines={line.lines ?? 1}
+      >
         {line.label}
       </Text>
     </>

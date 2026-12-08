@@ -42,6 +42,7 @@ import { AppAtomRegistryProvider, appAtomRegistry } from "~/rpc/atomRegistry";
 import { readThreadHandoff, readThreadShell } from "~/state/entities";
 import { environmentSession, useEnvironmentsWithScopes } from "~/state/session";
 import { MachinePickMenuGroup } from "~/components/BranchToolbar";
+import { measureRestingComposerControls } from "~/components/chat/restingComposerControlsMeasurement";
 import {
   LINK_ON_SEND_SCOPES,
   type MachinePickControl,
@@ -174,10 +175,15 @@ const boxNotOffered = () => {
   };
 };
 
-const openThread = async (threadId: string, waitFor: string) => {
+const openThread = async (
+  threadId: string,
+  waitFor: string,
+  settings: Partial<typeof DEFAULT_CLIENT_SETTINGS> = {},
+) => {
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+    ...settings,
   });
   const router = getRouter(
     createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${threadId}`] }),
@@ -237,7 +243,7 @@ it("a held machine pick moves the thread with the next message and keeps it when
   await using _app = await openThread(thread.id, "Answer 0 for thread-machine-pick.");
 
   // A failed ask says why and offers to ask again; a machine that cannot take it says why.
-  await page.getByRole("combobox", { name: "Run on" }).click();
+  await page.getByRole("combobox", { name: /^Run on/ }).click();
   await expect.element(page.getByText("Asking linked machines…")).toBeVisible();
   endFirstAsk();
   await expect.element(page.getByText("Box stopped answering.")).toBeVisible();
@@ -786,7 +792,7 @@ it("reopening the picker asks the machines again", async () => {
     Effect.succeed({ options: [answering ? box : { ...box, reason: "Not answering right now." }] }),
   );
   await using _app = await openThread(thread.id, "Answer 0 for thread-machine-reopen.");
-  const picker = page.getByRole("combobox", { name: "Run on" });
+  const picker = page.getByRole("combobox", { name: /^Run on/ });
   const boxRow = page.getByRole("option", { name: /Box/ });
 
   await picker.click();
@@ -1033,9 +1039,15 @@ it("the machine chip is the composer's one machine control, just before the mode
   const thread = threadWithHistory("thread-machine-footer", 1);
   using _environment = installFakeEnvironment([thread], MOVES);
   using _machines = linkedMachines();
-  await using _app = await openThread(thread.id, "Answer 0 for thread-machine-footer.");
-  const chip = page.getByRole("combobox", { name: "Run on" });
+  // The strip under the composer shows too, so a machine control left in it would be counted.
+  await using _app = await openThread(thread.id, "Answer 0 for thread-machine-footer.", {
+    persistComposerContextStrip: true,
+  });
+  const chip = page.getByRole("combobox", { name: "Run on: Render scenarios" });
   await expect.element(chip).toBeVisible();
+  await expect
+    .element(page.elementLocator(document.querySelector('[data-slot="composer-context-strip"]')!))
+    .toBeVisible();
   const footer = document.querySelector('[data-chat-composer-footer-controls="true"]');
   const model = footer?.querySelector('[data-composer-shortcut~="composer.effort"]');
   expect(footer?.contains(chip.element())).toBe(true);
@@ -1045,6 +1057,13 @@ it("the machine chip is the composer's one machine control, just before the mode
   );
   // Nothing under the composer names the machine a second time.
   expect(document.querySelectorAll('[data-composer-shortcut~="composer.host"]')).toHaveLength(1);
+  // The footer's controls collapse with the chip counted beside the model picker.
+  const controls = footer as HTMLElement;
+  const measured = measureRestingComposerControls(controls)!;
+  expect(measured.naturalFixedWidth).toBeGreaterThanOrEqual(
+    chip.element().getBoundingClientRect().width +
+      (model as HTMLElement).getBoundingClientRect().width,
+  );
 });
 
 it("Keep it here and picking this machine both clear the pick", async () => {
@@ -1061,7 +1080,7 @@ it("Keep it here and picking this machine both clear the pick", async () => {
     .not.toBeInTheDocument();
 
   useComposerDraftStore.getState().setMachinePick(threadRef, { environmentId: BOX, label: "Box" });
-  await page.getByRole("combobox", { name: "Run on" }).click();
+  await page.getByRole("combobox", { name: /^Run on/ }).click();
   await page.getByRole("option", { name: "Render scenarios" }).click();
   await vi.waitFor(() => expect(pickedMachine(thread.id)).toBeUndefined());
 });
@@ -1189,7 +1208,7 @@ it("a viewer who may not move the thread gets no failed move's message back and 
   await using _app = await openThread(thread.id, "Answer 0 for thread-machine-follow-viewer.");
   refreshSession();
   // The machine control goes once the session says this viewer may not move the thread.
-  await expect.element(page.getByRole("combobox", { name: "Run on" })).not.toBeInTheDocument();
+  await expect.element(page.getByRole("combobox", { name: /^Run on/ })).not.toBeInTheDocument();
   await setThreadHandoff(
     thread.id,
     failedMove("handoff-viewer-a", { message: { messageId: "message-viewer-a", text: "First" } }),
@@ -1805,7 +1824,7 @@ it("a project asked for on one thread is not asked for on the next thread shown"
     router: false,
   });
   await expect.element(page.getByText("Answer 0 for thread-machine-project-a.")).toBeVisible();
-  await page.getByRole("combobox", { name: "Run on" }).click();
+  await page.getByRole("combobox", { name: /^Run on/ }).click();
   await page.getByRole("option", { name: /Box/ }).click();
   await expect.element(page.getByText("Move to Box on next send")).toBeVisible();
 
@@ -1867,7 +1886,7 @@ it("choosing a project for a machine that has several sets the pick with it", as
     }),
   );
   await using _app = await openThread(thread.id, "Answer 0 for thread-machine-project.");
-  await page.getByRole("combobox", { name: "Run on" }).click();
+  await page.getByRole("combobox", { name: /^Run on/ }).click();
   await page.getByRole("option", { name: /Box/ }).click();
   await expect.element(page.getByText("Move to Box on next send")).toBeVisible();
   expect(pickedMachine(thread.id)).toBeUndefined();

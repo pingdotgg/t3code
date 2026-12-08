@@ -29,7 +29,6 @@ import {
   type EnvironmentId,
   type ModelSelection,
   type OrchestrationV2ThreadHandoff,
-  type OrchestrationV2ThreadShellHandoff,
   type PreviewAnnotationPayload,
   type ResponseContextRecord,
   type ScopedThreadRef,
@@ -117,7 +116,10 @@ import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
 import {
   type HeldMachinePick,
   moveMessageTakenBack,
+  moveSendOutcome,
   pickOfMove,
+  strandedThreadForMove,
+  strandedThreadMoveReason,
 } from "@t3tools/client-runtime/machine-pick";
 import { vcsEnvironment } from "../../state/vcs";
 import { runMobileComposerTransition } from "./draftHeroTransition";
@@ -421,13 +423,6 @@ export function useComposerSend(input: ComposerSendInput) {
   } = input;
   const linkedEnvironments = useLinkedEnvironments(environmentId);
   const moveTargetLinks = useLinkedEnvironmentsRead(machinePick.held?.environmentId ?? null);
-  // A pick that links on send links back to this thread's machine before the message goes. When
-  // this app cannot read the target's links, the thread's own machine is given the benefit of the
-  // doubt; any other machine's thread is refused, since nothing here can check it.
-  const moveTargetLinkedEnvironments =
-    machinePick.held?.linksOnSend === true || !moveTargetLinks.known
-      ? new Map([...moveTargetLinks.names, [environmentId, ""]])
-      : moveTargetLinks.names;
   const startMove = useAtomCommand(threadHandoffEnvironment.start, { reportFailure: false });
   const cancelMove = useAtomCommand(threadHandoffEnvironment.cancel, { reportFailure: false });
   // Read fresh from the server: the shell this client holds can lag a failed start.
@@ -652,38 +647,32 @@ export function useComposerSend(input: ComposerSendInput) {
       text: string,
       records: ReadonlyArray<ThreadContextRecord>,
       // A message that moves the thread is read there, so its chips are checked there.
-      readBy: EnvironmentId = environmentId,
+      pick: HeldMachinePick | null = null,
     ) => {
-      const strandedThread = threadContextsOutsideEnvironment({
-        text,
-        records,
-        environmentId: readBy,
-        linkedEnvironments:
-          readBy === environmentId ? linkedEnvironments : moveTargetLinkedEnvironments,
-      })[0];
-      if (!strandedThread) return false;
+      const stranded =
+        pick === null
+          ? (threadContextsOutsideEnvironment({
+              text,
+              records,
+              environmentId,
+              linkedEnvironments,
+            }).map((thread) => ({ thread, unchecked: false }))[0] ?? null)
+          : strandedThreadForMove({
+              text,
+              records,
+              sourceId: environmentId,
+              pick,
+              targetLinks: moveTargetLinks.names,
+              targetLinksKnown: moveTargetLinks.known,
+            });
+      if (stranded === null) return false;
       const owner =
-        readEnvironmentPresentation(strandedThread.environmentId)?.entry.target.label ?? null;
-      const unchecked =
-        readBy !== environmentId && !moveTargetLinks.known
-          ? (machinePick.held?.label ?? null)
-          : null;
+        readEnvironmentPresentation(stranded.thread.environmentId)?.entry.target.label ?? null;
       toastManager.add(
         stackedThreadToast({
           type: "warning",
           title: m(msg("Attached thread is on another machine")),
-          description:
-            unchecked !== null
-              ? m(
-                  msg`This app can't check whether ${{ machine: unchecked }} can read "${{ title: strandedThread.title }}". Remove it to send.`,
-                )
-              : owner === null
-                ? m(
-                    msg`This machine's agent can't read "${{ title: strandedThread.title }}". Remove it, or switch back to its machine to send.`,
-                  )
-                : m(
-                    msg`This machine's agent can't read "${{ title: strandedThread.title }}". Remove it, or switch back to ${{ owner }} to send.`,
-                  ),
+          description: strandedThreadMoveReason(stranded, { pick: pick?.label ?? "", owner }, m),
         }),
       );
       return true;
@@ -901,14 +890,7 @@ export function useComposerSend(input: ComposerSendInput) {
       !isClearComposerCommand(promptAtSend.trim())
         ? machinePick.held
         : null;
-    if (
-      warnStrandedThreadContext(
-        promptForSend,
-        composerThreadContexts,
-        moveTarget?.environmentId ?? environmentId,
-      )
-    )
-      return;
+    if (warnStrandedThreadContext(promptForSend, composerThreadContexts, moveTarget)) return;
     if (queuedRunEdit.isEditing) {
       // A queued message stays in its thread, so saving `/side` would send it to main.
       if (!directAnnotation && parseSideChatCommand(promptAtSend)) {
@@ -1240,36 +1222,22 @@ export function useComposerSend(input: ComposerSendInput) {
         failedSince.message?.messageId === movingMessageId
           ? failedSince
           : (start.answer ?? null);
-      if (moved._tag === "Success" && startedMove?.state !== "failed") {
-        sendInFlightRef.current = false;
-        releaseDraftAttachments(composerAttachmentsSnapshot);
-        acknowledgeActiveThreadWoke();
-        return;
-      }
       // A failed or cut-off start may still have reached the server. Asked of the server, not the
       // lagging shell, while still in flight so the pick's follower stays out.
-      const read: { readonly handoff: OrchestrationV2ThreadShellHandoff | null } | null =
-        startedMove !== null
-          ? { handoff: startedMove }
-          : await readThreadFamily({
-              environmentId,
-              input: { threadId: threadIdForSend },
-            }).then((family) =>
-              family._tag === "Success"
-                ? {
-                    handoff:
-                      family.value.threads.find((thread) => thread.id === threadIdForSend)
-                        ?.handoff ?? null,
-                  }
-                : null,
-            );
+      const { outcome, handoff: handoffNow } = await moveSendOutcome({
+        messageId: movingMessageId,
+        answer: moved._tag === "Success" ? startedMove : null,
+        read: () =>
+          readThreadFamily({ environmentId, input: { threadId: threadIdForSend } }).then((family) =>
+            family._tag === "Success"
+              ? (family.value.threads.find((thread) => thread.id === threadIdForSend)?.handoff ??
+                null)
+              : undefined,
+          ),
+      });
       sendInFlightRef.current = false;
-      const handoffNow = read?.handoff ?? null;
       // The server holds this message and delivers it once; giving it back could send it twice.
-      if (
-        (handoffNow?.state === "pending" || handoffNow?.state === "departing") &&
-        handoffNow.message?.messageId === movingMessageId
-      ) {
+      if (outcome === "moving") {
         releaseDraftAttachments(composerAttachmentsSnapshot);
         acknowledgeActiveThreadWoke();
         return;
@@ -1283,7 +1251,7 @@ export function useComposerSend(input: ComposerSendInput) {
       ) {
         restoreSendDraft();
       }
-      if (handoffNow?.state === "failed" && handoffNow.message?.messageId === movingMessageId) {
+      if (outcome === "kept" && handoffNow !== null) {
         // This device has the message back, so the thread can let it go.
         void cancelMove(
           moveMessageTakenBack(sendThreadRef, {

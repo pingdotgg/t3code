@@ -320,6 +320,7 @@
   "9e6a8bbcdda1e063": ["En flytt till ", ["machine"], " väntar redan."],
   "78349fbf7367875f": "Stäng först meddelandet om flytten som misslyckades.",
   "fef001af6be403b4": ["Den här appen får inte flytta trådar på ", ["machine"], "."],
+  "83de9b2ccc8fe5dd": "Den här tråden kan inte flyttas till en annan dator just nu.",
   "d319d23e67468719": "Det gick inte att länka de här maskinerna. Försök igen.",
   "903dd0af9be69c75": ["Ingen adress når ", ["machine"], "."],
   "380320b1296dc6f1": "Länkningen avbröts.",
@@ -331,6 +332,28 @@
     " blev kvar. Ta bort den under Inställningar → Anslutningar på ",
     ["source"],
     "."
+  ],
+  "6b90c1117a2ac7fd": "Anslut för att flytta den här tråden.",
+  "a0f6a0dbc5d114e1": "Ett meddelande väntar fortfarande på att skickas från den här enheten. Skicka eller kasta det först.",
+  "ed6ccada01458be7": "Den här tråden har ett meddelande som inte skickades. Hämta tillbaka det på datorn eller webben först.",
+  "18daec31dd02f689": [
+    "Den här appen kan inte kontrollera om ",
+    ["machine"],
+    " kan läsa ”",
+    ["title"],
+    "”. Ta bort den för att skicka."
+  ],
+  "062584d739230c90": [
+    "Agenten på den här datorn kan inte läsa ”",
+    ["title"],
+    "”. Ta bort den eller byt tillbaka till dess dator för att skicka."
+  ],
+  "c23bff417172c50d": [
+    "Den här datorns agent kan inte läsa ”",
+    ["title"],
+    "”. Ta bort den eller byt tillbaka till ",
+    ["owner"],
+    " för att skicka."
   ],
   "ecc6d3027eee509d": "Normal",
   "4d4fa2e9cff279f9": [["label"], " på"],
@@ -6246,6 +6269,14 @@
   ],
   "d4b2f7ee5a355f8b": "Arbetsyta",
   "52fe31800606ec22": "Lägg till på en annan dator",
+  "182f7913fb8c951c": ["Kör på: ", ["machine"]],
+  "e44330dddf9a57a2": [
+    "Kör på: ",
+    ["current"],
+    ", flyttas till ",
+    ["machine"],
+    " vid nästa sändning"
+  ],
   "dbf30432626b9014": ["Flyttas till ", ["machine"], " när du skickar nästa gång"],
   "73aa44f35aa128cb": "Insikt",
   "2336aeedb9bb9c14": "Obs",
@@ -11536,25 +11567,6 @@
   "9bdfe3b2dfeb36f3": "Återansluter till miljön. Försök igen när den är ansluten.",
   "13e193600720c760": "Sidochatten startades inte",
   "730c223883093527": "Den bifogade tråden finns på en annan dator",
-  "18daec31dd02f689": [
-    "Den här appen kan inte kontrollera om ",
-    ["machine"],
-    " kan läsa ”",
-    ["title"],
-    "”. Ta bort den för att skicka."
-  ],
-  "062584d739230c90": [
-    "Agenten på den här datorn kan inte läsa ”",
-    ["title"],
-    "”. Ta bort den eller byt tillbaka till dess dator för att skicka."
-  ],
-  "c23bff417172c50d": [
-    "Den här datorns agent kan inte läsa ”",
-    ["title"],
-    "”. Ta bort den eller byt tillbaka till ",
-    ["owner"],
-    " för att skicka."
-  ],
   "ea46833a09cc8dd7": "Ta bort bilagorna och kontexten och skicka sedan igen.",
   "d55b31cfbd775004": "Kunde inte starta en sidochatt.",
   "1bd98f59414358a4": "Uppdatera den här servern innan du startar flera modeller.",

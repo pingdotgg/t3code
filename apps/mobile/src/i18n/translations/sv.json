@@ -320,6 +320,7 @@
   "9e6a8bbcdda1e063": ["En flytt till ", ["machine"], " väntar redan."],
   "78349fbf7367875f": "Stäng först meddelandet om flytten som misslyckades.",
   "fef001af6be403b4": ["Den här appen får inte flytta trådar på ", ["machine"], "."],
+  "83de9b2ccc8fe5dd": "Den här tråden kan inte flyttas till en annan dator just nu.",
   "d319d23e67468719": "Det gick inte att länka de här maskinerna. Försök igen.",
   "903dd0af9be69c75": ["Ingen adress når ", ["machine"], "."],
   "380320b1296dc6f1": "Länkningen avbröts.",
@@ -331,6 +332,28 @@
     " blev kvar. Ta bort den under Inställningar → Anslutningar på ",
     ["source"],
     "."
+  ],
+  "6b90c1117a2ac7fd": "Anslut för att flytta den här tråden.",
+  "a0f6a0dbc5d114e1": "Ett meddelande väntar fortfarande på att skickas från den här enheten. Skicka eller kasta det först.",
+  "ed6ccada01458be7": "Den här tråden har ett meddelande som inte skickades. Hämta tillbaka det på datorn eller webben först.",
+  "18daec31dd02f689": [
+    "Den här appen kan inte kontrollera om ",
+    ["machine"],
+    " kan läsa ”",
+    ["title"],
+    "”. Ta bort den för att skicka."
+  ],
+  "062584d739230c90": [
+    "Agenten på den här datorn kan inte läsa ”",
+    ["title"],
+    "”. Ta bort den eller byt tillbaka till dess dator för att skicka."
+  ],
+  "c23bff417172c50d": [
+    "Den här datorns agent kan inte läsa ”",
+    ["title"],
+    "”. Ta bort den eller byt tillbaka till ",
+    ["owner"],
+    " för att skicka."
   ],
   "ecc6d3027eee509d": "Normal",
   "4d4fa2e9cff279f9": [["label"], " på"],
@@ -7823,7 +7846,6 @@
   "a2b6a9bf7a33afb7": "Byt projektmapp",
   "e7bd97e7e42f893c": "Välj en arbetsmapp",
   "39db243430e8a76e": "Använd mapp",
-  "a0f6a0dbc5d114e1": "Ett meddelande väntar fortfarande på att skickas från den här enheten. Skicka eller kasta det först.",
   "36ece9a6a959f73c": "Det gick inte att starta kloningen.",
   "314c0ce228e82d6e": "Mål för kloning",
   "d9923c1b9b9b32f5": "Flytta",
@@ -11086,9 +11108,9 @@
   "6f1c7414253a4eeb": "Markerar som ej klar...",
   "172c38e93cdcebc6": "Stänger...",
   "dbf30432626b9014": ["Flyttas till ", ["machine"], " när du skickar nästa gång"],
+  "0b96bf612968d405": "länkar båda datorerna med full åtkomst",
   "bcf1025a64468ca6": "Flyttas till en annan maskin när du skickar nästa gång",
   "26ae99e654c28a70": "Den här datorn",
-  "0b96bf612968d405": "länkar båda datorerna med full åtkomst",
   "7741c39a6118bd1b": "Behåll den här",
   "f65f3bee24798a3c": "Svarar inte på Stoppa",
   "5274e0fdc6fa45c5": "Stoppar…",
@@ -11390,6 +11412,7 @@
   "41205c2f80ac7c09": "Kunde inte återuppta tråden",
   "d775066d1e25943a": "Kunde inte återställa utkastet",
   "9d8661ea115638b2": ["Körs på ", ["machine"]],
+  "3426baf7aa7b3cfc": "Flyttar tråden…",
   "aaefb2f83f151149": "Standard",
   "0487e070e5500e83": "Äldre",
   "d034ec1ac1e1d7ae": "Dold",
@@ -11782,26 +11805,7 @@
   "fc03ea4f0b8998b7": "Samma som /side",
   "1569c234ac53787a": "Starta en ny session",
   "1dababaacd5f2de7": "Pull requests är inte tillgängliga för det här projektet.",
-  "6b90c1117a2ac7fd": "Anslut för att flytta den här tråden.",
-  "18daec31dd02f689": [
-    "Den här appen kan inte kontrollera om ",
-    ["machine"],
-    " kan läsa ”",
-    ["title"],
-    "”. Ta bort den för att skicka."
-  ],
-  "062584d739230c90": [
-    "Agenten på den här datorn kan inte läsa ”",
-    ["title"],
-    "”. Ta bort den eller byt tillbaka till dess dator för att skicka."
-  ],
-  "c23bff417172c50d": [
-    "Den här datorns agent kan inte läsa ”",
-    ["title"],
-    "”. Ta bort den eller byt tillbaka till ",
-    ["owner"],
-    " för att skicka."
-  ],
+  "0005094d3280c657": "Det gick inte att avgöra om tråden flyttades. Kontrollera den innan du skickar igen.",
   "4c363d865e9f082e": "Välj ett projekt",
   "3b9a568cd929340c": [
     [

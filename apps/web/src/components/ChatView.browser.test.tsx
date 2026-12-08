@@ -49,6 +49,8 @@ import {
   acceptAttachmentUploads,
   answerAssetUrls,
   answerRpc,
+  setProviders,
+  CODEX_PROVIDER,
   assistantItem,
   dispatchedCommands,
   emitThreadEvent,
@@ -1004,6 +1006,36 @@ it("with no other machine, the composer names the thread's machine without offer
   );
   await expect.element(footer.getByText("Render scenarios")).toBeVisible();
   await expect.element(page.getByRole("combobox", { name: "Run on" })).not.toBeInTheDocument();
+});
+
+it("a machine with no provider still shows the machine chip beside the provider notice", async () => {
+  const thread = threadWithHistory("no-provider", 1);
+  using _environment = installFakeEnvironment([thread]);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  await expect.element(page.getByText("Answer 0 for no-provider.")).toBeVisible();
+  // The app keeps one config subscription across tests, so the providers go away on it.
+  await using _providers = {
+    [Symbol.asyncDispose]: () => setProviders([CODEX_PROVIDER]),
+  };
+  await setProviders([]);
+  await vi.waitFor(() => {
+    const footer = document.querySelector('[data-chat-composer-footer-controls="true"]');
+    expect(footer?.querySelector('[data-chat-provider-unavailable="true"]')).toBeTruthy();
+    expect(footer?.querySelector("[data-composer-machine-control]")?.textContent).toBe(
+      "Render scenarios",
+    );
+  });
 });
 
 it("opening a thread or returning to the window on a touch tablet does not focus the composer", async () => {

@@ -62,13 +62,17 @@ export function ComposerInlineControl(props: {
       <Pressable
         accessibilityLabel={props.accessibilityLabel ?? props.label}
         accessibilityHint={props.accessibilityHint}
-        accessibilityRole={props.static ? undefined : "button"}
+        // Static is a label, read as text rather than as a button that is turned off.
+        accessibilityRole={props.static ? "text" : "button"}
         accessibilityState={
           props.static ? undefined : { disabled: props.disabled, selected: props.selected }
         }
-        className="h-[44px] flex-row items-center gap-2 rounded-xl px-2 active:bg-subtle"
-        disabled={props.disabled || props.static}
-        onPress={props.onPress}
+        className={cn(
+          "h-[44px] flex-row items-center gap-2 rounded-xl px-2",
+          !props.static && "active:bg-subtle",
+        )}
+        disabled={props.static ? undefined : props.disabled}
+        onPress={props.static ? undefined : props.onPress}
         style={{ opacity: props.disabled ? 0.45 : 1 }}
       >
         {props.renderIcon ? (

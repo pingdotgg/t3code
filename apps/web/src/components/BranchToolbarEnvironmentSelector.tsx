@@ -113,7 +113,7 @@ export const BranchToolbarEnvironmentSelector = memo(function BranchToolbarEnvir
           "inline-flex h-7 min-w-0 max-w-full shrink items-center border border-transparent text-muted-foreground",
           size === "xs" ? "gap-1.5 px-1.75 text-sm sm:h-6 sm:text-xs" : "gap-1.5 px-2 sm:text-sm",
         )}
-        data-composer-machine-label
+        data-composer-machine-control
       >
         <EnvironmentMachineIcon
           kind={activeEnvironment?.machine ?? "server"}
@@ -147,8 +147,9 @@ export const BranchToolbarEnvironmentSelector = memo(function BranchToolbarEnvir
           <ComposerSelectControl
             size={size}
             className="min-w-0 max-w-full shrink"
-            aria-label={gt`Run on`}
+            aria-label={gt`Run on: ${{ machine: autoEnvironmentLabel ?? activeEnvironment?.label ?? "" }}`}
             data-composer-shortcut="composer.host"
+            data-composer-machine-control
           />
         }
         label={
@@ -268,8 +269,13 @@ function MachinePickSelect(props: {
           <ComposerSelectControl
             size={props.size}
             className="min-w-0 max-w-full shrink"
-            aria-label={gt`Run on`}
+            aria-label={
+              control.pickedLabel === null
+                ? gt`Run on: ${{ machine: current?.label ?? "" }}`
+                : gt`Run on: ${{ current: current?.label ?? "" }}, moves to ${{ machine: control.pickedLabel }} on next send`
+            }
             data-composer-shortcut="composer.host"
+            data-composer-machine-control
           />
         }
         label={

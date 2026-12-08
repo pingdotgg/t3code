@@ -75,6 +75,7 @@ import {
   COMPOSER_TRANSITION_DURATION_MS,
   ComposerSurface,
   INLINE_EDITOR_MIN_WIDTH,
+  INLINE_EDITOR_MIN_WIDTH_BESIDE_MACHINE,
   useComposerChrome,
   useCompactComposerEditor,
 } from "../../components/ComposerSurface";
@@ -755,22 +756,26 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
           size={usesLargeControls ? "large" : "regular"}
           accessibilityLabel={machineChip.accessibilityLabel}
           renderIcon={(size) => (
-            <EnvironmentMachineSymbol
-              kind={machineChip.machine}
-              size={size}
-              tintColorClassName={machineChip.picked ? "accent-icon" : "accent-icon-muted"}
-            />
+            <View>
+              <EnvironmentMachineSymbol
+                kind={machineChip.machine}
+                size={size}
+                tintColorClassName={machineChip.picked ? "accent-icon" : "accent-icon-muted"}
+              />
+              {/* On the icon, so it stays when the one-row composer hides the label. */}
+              {machineChip.offline ? (
+                <View className="absolute -right-1 -top-1">
+                  <ConnectionStatusDot state="error" pulse={false} size={6} />
+                </View>
+              ) : null}
+            </View>
           )}
           label={machineChip.label}
           selected={machineChip.picked}
           iconOnly={!compactEditor.isExpanded}
           static={machineChip.onPress === null}
-          showChevron={machineChip.onPress !== null}
-          suffix={
-            machineChip.offline ? (
-              <ConnectionStatusDot state="error" pulse={false} size={6} />
-            ) : undefined
-          }
+          // The one-row composer keeps only the icon, so the editor keeps its share.
+          showChevron={machineChip.onPress !== null && compactEditor.isExpanded}
           maxWidth="100%"
           onPress={machineChip.onPress ?? undefined}
         />
@@ -929,7 +934,9 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                       stripAttachments.length > 0 ||
                       compactControl !== null
                         ? 0
-                        : INLINE_EDITOR_MIN_WIDTH,
+                        : machineControl !== null
+                          ? INLINE_EDITOR_MIN_WIDTH_BESIDE_MACHINE
+                          : INLINE_EDITOR_MIN_WIDTH,
                   },
                   compactEditor.containerStyle,
                   compactEditor.isExpanded ? { flex: 0, width: 0 } : undefined,

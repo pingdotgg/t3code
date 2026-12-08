@@ -5,7 +5,7 @@ import {
   type HeldMachinePick,
   heldMachinePickBlockReason,
   heldPickNow,
-  heldPickUnavailableReason,
+  heldPickSendBlockReason,
   linkOnSendCandidates,
   linkPickOnSend,
   type MachinePickRow,
@@ -14,7 +14,6 @@ import {
   moveMessageTakenBack,
   returnedMoveMessage,
 } from "@t3tools/client-runtime/machine-pick";
-import { threadAwaitsAdoption } from "@t3tools/client-runtime/state/peerLinks";
 import {
   AuthAccessWriteScope,
   type EnvironmentId,
@@ -203,7 +202,7 @@ export function useComposerMachinePick(input: {
       canMove,
       sourceConnected: source?.connection.phase === "connected",
       archived: shell.archivedAt != null,
-      awaitingAdoption: threadAwaitsAdoption(shell),
+      linkOrigin: shell.linkOrigin,
       sideChat: shell.lineage?.sideChat === true,
       subagent: shell.lineage?.relationshipToParent === "subagent",
       handoff: shell.handoff,
@@ -313,11 +312,9 @@ export function useComposerMachinePick(input: {
             sourceId: source.environmentId,
             sourceUrls,
             linksUnlessLinked,
+            offersLinks,
             mayLink: (environmentId) =>
-              writable.has(source.environmentId) &&
-              writable.has(environmentId) &&
-              offersLinks(source.environmentId) &&
-              offersLinks(environmentId),
+              writable.has(source.environmentId) && writable.has(environmentId),
             linkBackAccess: (environmentId) => linkBack(environmentId)?.access,
           }),
           machines,
@@ -330,10 +327,12 @@ export function useComposerMachinePick(input: {
   const optionsError = linkedQuery.data === null ? linkedQuery.error : null;
   const sourceLabel = source?.entry.target.label ?? null;
   // Why a stored pick cannot go now, when what is blocking it is known here.
-  const unavailableReason = (machine: string) =>
-    heldPickUnavailableReason(
-      {
-        machine,
+  const blockReason = heldPickSendBlockReason(
+    {
+      held,
+      rows,
+      available,
+      unavailable: {
         openMoveRequest: input.openMoveRequest,
         handoff,
         failureDismissed: handoff?.state === "failed" && dismissed.has(handoff.handoffId),
@@ -343,16 +342,10 @@ export function useComposerMachinePick(input: {
             ? null
             : { label: sourceLabel, offersLinks: offersLinks(sourceId) },
       },
-      m,
-    );
-  const blockReason =
-    held === null
-      ? null
-      : !available
-        ? unavailableReason(held.label)
-        : asking && optionsError !== null
-          ? optionsError
-          : heldMachinePickBlockReason(held, rows, m);
+      optionsError: asking ? optionsError : null,
+    },
+    m,
+  );
   /**
    * Why the held pick cannot go now. A reason from the machines' answer may be stale (one that was
    * off is back), so it is asked afresh once before refusing; any other reason holds at once.

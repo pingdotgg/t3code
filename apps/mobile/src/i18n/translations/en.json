@@ -302,6 +302,7 @@
   "9e6a8bbcdda1e063": ["A move to ", ["machine"], " is already waiting."],
   "78349fbf7367875f": "Dismiss the notice of the move that failed first.",
   "fef001af6be403b4": ["This app may not move threads on ", ["machine"], "."],
+  "83de9b2ccc8fe5dd": "This thread cannot move to another machine now.",
   "d319d23e67468719": "Could not link these machines. Try again.",
   "903dd0af9be69c75": ["No address reaches ", ["machine"], "."],
   "380320b1296dc6f1": "Linking was interrupted.",
@@ -313,6 +314,28 @@
     " was left. Remove it in Settings → Connections on ",
     ["source"],
     "."
+  ],
+  "6b90c1117a2ac7fd": "Connect to move this thread.",
+  "a0f6a0dbc5d114e1": "A message is still waiting to send from this device. Send or discard it first.",
+  "ed6ccada01458be7": "This thread holds a message that was not sent. Get it back on desktop or web first.",
+  "18daec31dd02f689": [
+    "This app can't check whether ",
+    ["machine"],
+    " can read \"",
+    ["title"],
+    "\". Remove it to send."
+  ],
+  "062584d739230c90": [
+    "This machine's agent can't read \"",
+    ["title"],
+    "\". Remove it, or switch back to its machine to send."
+  ],
+  "c23bff417172c50d": [
+    "This machine's agent can't read \"",
+    ["title"],
+    "\". Remove it, or switch back to ",
+    ["owner"],
+    " to send."
   ],
   "ecc6d3027eee509d": "Normal",
   "4d4fa2e9cff279f9": [["label"], " On"],
@@ -7731,7 +7754,6 @@
   "a2b6a9bf7a33afb7": "Change project folder",
   "e7bd97e7e42f893c": "Choose a workspace folder",
   "39db243430e8a76e": "Use folder",
-  "a0f6a0dbc5d114e1": "A message is still waiting to send from this device. Send or discard it first.",
   "36ece9a6a959f73c": "Could not start the clone.",
   "314c0ce228e82d6e": "Clone destination",
   "d9923c1b9b9b32f5": "Move",
@@ -10984,9 +11006,9 @@
   "6f1c7414253a4eeb": "Un-settling...",
   "172c38e93cdcebc6": "Dismissing...",
   "dbf30432626b9014": ["Moves to ", ["machine"], " on next send"],
+  "0b96bf612968d405": "links both machines with full access",
   "bcf1025a64468ca6": "Moves to another machine on next send",
   "26ae99e654c28a70": "This machine",
-  "0b96bf612968d405": "links both machines with full access",
   "7741c39a6118bd1b": "Keep it here",
   "f65f3bee24798a3c": "Not responding to Stop",
   "5274e0fdc6fa45c5": "Stopping…",
@@ -11288,6 +11310,7 @@
   "41205c2f80ac7c09": "Could not resume thread",
   "d775066d1e25943a": "Could not restore draft",
   "9d8661ea115638b2": ["Runs on ", ["machine"]],
+  "3426baf7aa7b3cfc": "Moving the thread…",
   "aaefb2f83f151149": "Default",
   "0487e070e5500e83": "Legacy",
   "d034ec1ac1e1d7ae": "Hidden",
@@ -11680,26 +11703,7 @@
   "fc03ea4f0b8998b7": "Same as /side",
   "1569c234ac53787a": "Start a fresh session",
   "1dababaacd5f2de7": "Pull requests are unavailable for this project.",
-  "6b90c1117a2ac7fd": "Connect to move this thread.",
-  "18daec31dd02f689": [
-    "This app can't check whether ",
-    ["machine"],
-    " can read \"",
-    ["title"],
-    "\". Remove it to send."
-  ],
-  "062584d739230c90": [
-    "This machine's agent can't read \"",
-    ["title"],
-    "\". Remove it, or switch back to its machine to send."
-  ],
-  "c23bff417172c50d": [
-    "This machine's agent can't read \"",
-    ["title"],
-    "\". Remove it, or switch back to ",
-    ["owner"],
-    " to send."
-  ],
+  "0005094d3280c657": "Could not tell whether the thread moved. Check it before sending again.",
   "4c363d865e9f082e": "Choose a project",
   "3b9a568cd929340c": [
     [

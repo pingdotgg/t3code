@@ -18,6 +18,7 @@ import {
   RunId,
   RuntimeRequestId,
   ServerConfig,
+  type ServerConfigStreamEvent,
   ThreadId,
   toThreadShellHandoff,
   TurnItemId,
@@ -455,11 +456,18 @@ let configGate: Deferred.Deferred<void> | null = null;
 const awaitConfig = Effect.suspend(() =>
   configGate === null ? Effect.void : Deferred.await(configGate),
 );
+const configSubscribers = new Set<Queue.Queue<ServerConfigStreamEvent>>();
 const subscribeConfig = () =>
   Stream.unwrap(
     awaitConfig.pipe(
       Effect.as(
-        subscribe([{ version: 1 as const, type: "snapshot" as const, config: serverConfig() }]),
+        subscribe<ServerConfigStreamEvent>(
+          [{ version: 1 as const, type: "snapshot" as const, config: serverConfig() }],
+          (queue) => {
+            configSubscribers.add(queue);
+            return () => configSubscribers.delete(queue);
+          },
+        ),
       ),
     ),
   );
@@ -715,6 +723,18 @@ export function installFakeEnvironment(
       pendingAssetUrls = [];
     },
   };
+}
+
+/** Tells the app the environment's providers changed, as the server does when one goes away. */
+export async function setProviders(fixtures: ReadonlyArray<unknown>): Promise<void> {
+  // Decoded as the config is, so loose fixtures get the fields the app reads.
+  const { providers } = makeServerConfig(fixtures);
+  baseServerConfig = { ...baseServerConfig, providers };
+  for (const queue of configSubscribers) {
+    await Effect.runPromise(
+      Queue.offer(queue, { version: 1, type: "providerStatuses", payload: { providers } }),
+    );
+  }
 }
 
 export async function releaseConfig(): Promise<void> {

@@ -165,6 +165,8 @@ const composerHeightTransition: LayoutAnimationFunction = (values) => {
 const COMPOSER_LAYOUT_TRANSITION = Platform.OS === "android" ? undefined : composerHeightTransition;
 // Share of the one-row composer the draft keeps; a long model name truncates first.
 export const INLINE_EDITOR_MIN_WIDTH = "40%";
+// With the machine chip beside the model control as well, so the row still fits a 360pt phone.
+export const INLINE_EDITOR_MIN_WIDTH_BESIDE_MACHINE = "30%";
 const INLINE_EDITOR_HEIGHT = 36;
 
 const AnimatedGlassSurface = Animated.createAnimatedComponent(GlassSurface);
