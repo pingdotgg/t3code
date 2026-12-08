@@ -2392,6 +2392,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       const members = outline.members.filter((member) => !pinned || member.pinnedAt != null);
       const assignments = planSidebarGroupMove({
         members: members.map(threadShellKey),
+        order: pinned ? order.filter((key) => threadByKey.get(key)?.pinnedAt != null) : order,
         target,
         keysById: pinned ? pinnedKeysById : activeKeysById,
         reorderableKeys,

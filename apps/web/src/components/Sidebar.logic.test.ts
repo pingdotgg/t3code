@@ -729,6 +729,7 @@ describe("Working shelf (beta)", () => {
         expect(target.activeOrder).toEqual(["a", "b", "h1", "g1", "g2", "c"]);
         const assignments = planSidebarGroupMove({
           members: ["g1", "g2"],
+          order: target.activeOrder,
           target,
           keysById,
           reorderableKeys: writable,
@@ -738,6 +739,7 @@ describe("Working shelf (beta)", () => {
         expect(
           planSidebarGroupMove({
             members: ["g1", "g2"],
+            order: target.activeOrder,
             target,
             keysById,
             reorderableKeys: new Set(["g1"]),
@@ -755,6 +757,7 @@ describe("Working shelf (beta)", () => {
         expect(target.bounds).toEqual({ before: null, after: "a" });
         const [first, second] = planSidebarGroupMove({
           members: ["g1", "g2"],
+          order: target.activeOrder,
           target,
           keysById,
           reorderableKeys: writable,

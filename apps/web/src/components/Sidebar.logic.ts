@@ -44,6 +44,7 @@ import {
   getThreadSortTimestamp,
   pinOrderKeyBetween,
   planPinnedReorder,
+  planSpreadOrderKeys,
   sortThreads,
   toSortableTimestamp,
   type ThreadSortInput,
@@ -525,9 +526,11 @@ function orderKeysWithin(
 /**
  * The key writes that move a group to `target`. `members` are the group's threads that hold a
  * place in the section, in order. They take new keys in a row, so the group stays one block.
+ * `order` is every row holding a place in the section after the drop.
  */
 export function planSidebarGroupMove(input: {
   readonly members: readonly string[];
+  readonly order: readonly string[];
   readonly target: Pick<SidebarDropTarget, "section" | "bounds">;
   readonly keysById: ReadonlyMap<string, string | null | undefined>;
   readonly reorderableKeys: ReadonlySet<string>;
@@ -535,7 +538,11 @@ export function planSidebarGroupMove(input: {
   const { members, target } = input;
   if (!target.bounds || members.some((key) => !input.reorderableKeys.has(key))) return null;
   const keys = orderKeysWithin(target.bounds, input.keysById, members.length, target.section);
-  return keys && keys.map((orderKey, index) => ({ id: members[index]!, orderKey }));
+  if (keys) return keys.map((orderKey, index) => ({ id: members[index]!, orderKey }));
+  // A keyless bound (an older pin) or no room between keys: rekey the whole section, as a single
+  // thread drop does.
+  if (input.order.some((key) => !input.reorderableKeys.has(key))) return null;
+  return planSpreadOrderKeys(input.order, input.keysById);
 }
 
 export function planSidebarThreadDrop(input: {

@@ -246,6 +246,18 @@ export function planPinnedReorder(input: {
       if (assignments.length === end - start + 1) return assignments;
     }
   }
+  return planSpreadOrderKeys(orderedIds, keysById);
+}
+
+/** Fresh evenly spread keys for every row in `orderedIds`, avoiding keys held by other rows. */
+export function planSpreadOrderKeys(
+  orderedIds: readonly string[],
+  keysById: ReadonlyMap<string, string | null | undefined>,
+): ReadonlyArray<{ readonly id: string; readonly orderKey: string }> {
+  const visibleIds = new Set(orderedIds);
+  const reservedKeys = new Set(
+    [...keysById].flatMap(([id, key]) => (!visibleIds.has(id) && key != null ? [key] : [])),
+  );
   const keys = generateSpreadPinOrderKeys(orderedIds.length + reservedKeys.size)
     .filter((key) => !reservedKeys.has(key))
     .slice(0, orderedIds.length);
