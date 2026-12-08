@@ -162,34 +162,41 @@ export const make = Effect.gen(function* () {
       return yield* refuse("TWG's session has expired. Run twg login on this environment.");
     }
     // The gateway addresses a site by its cloud id; the token's grants list the ids it reaches.
-    const response = yield* http
-      .execute(
-        HttpClientRequest.get(`${GATEWAY}/oauth/token/accessible-resources`).pipe(
-          HttpClientRequest.bearerToken(Redacted.make(oauth)),
-          HttpClientRequest.acceptJson,
-        ),
-      )
-      .pipe(
-        Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
-        Effect.timeout("30 seconds"),
-        Effect.mapError((cause) =>
-          JiraApi.fail("authenticate", "failed", "Atlassian could not be reached.", { cause }),
-        ),
+    const resources = yield* Effect.gen(function* () {
+      const response = yield* http
+        .execute(
+          HttpClientRequest.get(`${GATEWAY}/oauth/token/accessible-resources`).pipe(
+            HttpClientRequest.bearerToken(Redacted.make(oauth)),
+            HttpClientRequest.acceptJson,
+          ),
+        )
+        .pipe(
+          Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
+          Effect.mapError((cause) =>
+            JiraApi.fail("authenticate", "failed", "Atlassian could not be reached.", { cause }),
+          ),
+        );
+      if (response.status === 429) {
+        const delay = Number(response.headers["retry-after"]);
+        return yield* JiraApi.fail(
+          "authenticate",
+          "rate-limited",
+          "Jira's rate limit was reached.",
+          Number.isFinite(delay) && delay >= 0 ? { retryAt: now + delay * 1_000 } : {},
+        );
+      }
+      if (response.status !== 200) {
+        return yield* refuse("TWG's session cannot reach Jira. Check its login and permissions.");
+      }
+      return yield* HttpClientResponse.schemaBodyJson(Resources)(response).pipe(
+        Effect.mapError(() => refuse("Atlassian returned unreadable site access.")),
       );
-    if (response.status === 429) {
-      const delay = Number(response.headers["retry-after"]);
-      return yield* JiraApi.fail(
-        "authenticate",
-        "rate-limited",
-        "Jira's rate limit was reached.",
-        Number.isFinite(delay) && delay >= 0 ? { retryAt: now + delay * 1_000 } : {},
-      );
-    }
-    if (response.status !== 200) {
-      return yield* refuse("TWG's session cannot reach Jira. Check its login and permissions.");
-    }
-    const resources = yield* HttpClientResponse.schemaBodyJson(Resources)(response).pipe(
-      Effect.mapError(() => refuse("Atlassian returned unreadable site access.")),
+    }).pipe(
+      Effect.timeoutOrElse({
+        duration: "30 seconds",
+        orElse: () =>
+          Effect.fail(JiraApi.fail("authenticate", "failed", "Atlassian could not be reached.")),
+      }),
     );
     const matches = resources.filter((resource) => JiraApi.siteOrigin(resource.url) === origin);
     const cloud = matches.length === 1 ? matches[0]!.id : undefined;

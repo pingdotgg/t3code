@@ -150,7 +150,9 @@ function TrackerRow({
   const [drafts, setDrafts] = useState<Readonly<Record<string, string>>>(tracker.fields ?? {});
 
   const submit = async (token: string | null | undefined, values = drafts, addAccount = false) => {
-    const missing = fields.find((field) => !values[field.key]?.trim());
+    const submittedFields =
+      token === undefined ? (login?.fields ?? []) : (tracker.credential.fields ?? []);
+    const missing = submittedFields.find((field) => !values[field.key]?.trim());
     if (token !== null && missing !== undefined) {
       setFailure({
         adding: addAccount,
@@ -166,11 +168,11 @@ function TrackerRow({
         tracker: tracker.tracker,
         ...(token === undefined ? { authentication: "environment" as const } : { token }),
         ...(addAccount ? { addAccount } : { accountId: tracker.accountId }),
-        ...(token === null || fields.length === 0
+        ...(token === null || submittedFields.length === 0
           ? {}
           : {
               fields: Object.fromEntries(
-                fields.map((field) => [field.key, values[field.key]!.trim()]),
+                submittedFields.map((field) => [field.key, values[field.key]!.trim()]),
               ),
             }),
       },

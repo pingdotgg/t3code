@@ -323,11 +323,47 @@ const make = Effect.gen(function* () {
             detail: "This credential is already connected as another account.",
           });
         }
+        const secretName = issueTrackerSecretName(api.kind, accountId);
+        if (!addAccount && api.kind === "jira") {
+          const { siteOrigin } = yield* Effect.promise(
+            () => import("@t3tools/issue-tracker-jira/server/driver"),
+          );
+          const saved = yield* secrets
+            .get(secretName)
+            .pipe(
+              Effect.mapError(secretFailure(api.kind, "The stored credential could not be read.")),
+            );
+          if (Option.isSome(saved)) {
+            const previous = decodeIssueTrackerCredential(saved.value);
+            if (
+              siteOrigin(previous.fields["site"] ?? "") !==
+              siteOrigin(credential.fields["site"] ?? "")
+            ) {
+              const current = yield* bindings
+                .list()
+                .pipe(
+                  Effect.mapError(
+                    secretFailure(api.kind, "The project bindings could not be read."),
+                  ),
+                );
+              if (
+                Array.from(current.values()).some(
+                  (binding) =>
+                    binding.tracker === api.kind && (binding.accountId ?? null) === accountId,
+                )
+              ) {
+                return yield* new IssueTrackerConnectionError({
+                  tracker: input.tracker,
+                  reason: "rejected",
+                  detail:
+                    "Add a separate account or unbind the projects before changing this Jira site.",
+                });
+              }
+            }
+          }
+        }
         yield* secrets
-          .set(
-            issueTrackerSecretName(api.kind, accountId),
-            encodeIssueTrackerCredential(credential),
-          )
+          .set(secretName, encodeIssueTrackerCredential(credential))
           .pipe(Effect.mapError(secretFailure(api.kind, "The credential could not be stored.")));
         if (addAccount && accountId !== null) {
           const createdAt = DateTime.formatIso(yield* DateTime.now);

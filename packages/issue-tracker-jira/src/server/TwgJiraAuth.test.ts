@@ -1,6 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as TestClock from "effect/testing/TestClock";
@@ -144,6 +145,22 @@ function setup() {
 const resources = (seen: Seen) => (seen.url === RESOURCES ? [{ id: CLOUD, url: SITE }] : null);
 
 describe("TwgJiraAuth", () => {
+  it.effect("releases session acquisition when the accessible resources body stalls", () =>
+    Effect.gen(function* () {
+      const mock = setup();
+      mock.state.respond = (seen) =>
+        seen.url === RESOURCES ? new Response(new ReadableStream()) : SAM;
+      const tracker = yield* mock.driver;
+      const opening = yield* Effect.forkChild(tracker.getViewer(target).pipe(Effect.flip));
+      yield* TestClock.adjust("30 seconds");
+      const failure = yield* Fiber.join(opening);
+      expect(failure.detail).toBe("Atlassian could not be reached.");
+      mock.state.respond = (seen) => resources(seen) ?? SAM;
+      yield* TestClock.adjust("10 seconds");
+      expect(yield* tracker.getViewer(target)).toBe("Sam Rivera");
+    }),
+  );
+
   it.effect.each(PROFILES)(
     "connects with one export shared by the check's concurrent reads ($name profile)",
     ({ profile }) =>

@@ -12,6 +12,8 @@ import * as JiraApi from "./JiraApi.ts";
 import * as JiraIssueTracker from "./JiraIssueTracker.ts";
 import * as TwgJiraAuth from "./TwgJiraAuth.ts";
 
+export { siteOrigin } from "./JiraApi.ts";
+
 /**
  * The Jira Cloud tracker over its own REST client. Needs the platform HttpClient, the server's
  * `IssueTrackerHost` for what was saved in Settings, and `SourceControlHost` to run TWG. Each

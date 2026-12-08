@@ -6,7 +6,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as SqlClient from "effect/sql/SqlClient";
-import { IssueTrackerKind, type ProjectId } from "@t3tools/contracts";
+import { IssueTrackerKind, ProjectId } from "@t3tools/contracts";
 import {
   IssueTrackerError,
   type IssueTrackerCredential,
@@ -193,6 +193,7 @@ function harness(options: { readonly environmentLogin?: boolean; readonly refuse
             },
           }),
     },
+    parseIssueUrl: () => null,
     getViewer: unexpected,
     listIssues: unexpected,
     getIssue: unexpected,
@@ -238,6 +239,30 @@ function harness(options: { readonly environmentLogin?: boolean; readonly refuse
 }
 
 describe("IssueTrackerConnections environment login", () => {
+  it.effect("preserves bound projects when a Jira account changes sites", () => {
+    const h = harness({});
+    return Effect.gen(function* () {
+      const service = yield* IssueTrackerConnections.IssueTrackerConnections;
+      const projectId = ProjectId.make("project-1");
+      const login = { tracker: JIRA, authentication: "environment" as const };
+      yield* service.connect({ ...login, fields: SITE });
+      yield* service.bindProject({ projectId, binding: { tracker: JIRA, scope: "ENG" } });
+      yield* service.connect({ ...login, fields: { site: "acme" } });
+      const otherSite = { site: "other.atlassian.net" };
+      const error = yield* service.connect({ ...login, fields: otherSite }).pipe(Effect.flip);
+      expect(error.detail).toContain("before changing this Jira site");
+      expect((yield* service.list).bindings[projectId]).toMatchObject({
+        tracker: JIRA,
+        scope: "ENG",
+      });
+      expect([...h.saved.values()].map(decodeIssueTrackerCredential)).toEqual([
+        { authentication: "environment", token: "", fields: { site: "acme" } },
+      ]);
+      yield* service.bindProject({ projectId, binding: null });
+      yield* service.connect({ ...login, fields: otherSite });
+    }).pipe(Effect.provide(h.layer));
+  });
+
   it.effect("stores a vetted environment login with no secret, then disconnects it", () => {
     const h = harness({});
     return Effect.gen(function* () {
