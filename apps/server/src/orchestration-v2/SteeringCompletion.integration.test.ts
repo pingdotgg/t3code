@@ -1176,7 +1176,7 @@ it.effect.each(
   }),
 );
 
-it.effect("delivers a deferred steer held for editing when its edit is cancelled", () =>
+it.effect("delivers deferred steers held behind an edit in order once the edit is cancelled", () =>
   Effect.gen(function* () {
     const { steered, layer, startFirstTurn, events } = yield* nextTurnSelectionHarness(
       "deferred-steer-edit-hold",
@@ -1217,13 +1217,30 @@ it.effect("delivers a deferred steer held for editing when its edit is cancelled
       )!;
       assert.equal(queued.steerWhenReadyRunId, run.id);
       yield* orchestrator.dispatch({
-        type: "queued-run.edit-hold",
-        commandId: CommandId.make("held-steer:hold"),
+        type: "message.dispatch",
+        commandId: CommandId.make("held-steer:queue-later"),
         threadId,
-        runId: queued.id,
-        held: true,
+        messageId: MessageId.make("message:later-steer"),
+        text: "later steer",
+        attachments: [],
+        deliveryIntent: "steer",
+        dispatchMode: { type: "queue_after_active" },
+        createdBy: "user",
+        creationSource: "web",
       });
-      // The turn starts while the steer is held, so the steer waits for its edit to end.
+      const later = (yield* orchestrator.getThreadProjection(threadId)).runs.find(
+        (candidate) => candidate.userMessageId === MessageId.make("message:later-steer"),
+      )!;
+      for (const held of [queued, later]) {
+        yield* orchestrator.dispatch({
+          type: "queued-run.edit-hold",
+          commandId: CommandId.make(`held-steer:hold:${held.id}`),
+          threadId,
+          runId: held.id,
+          held: true,
+        });
+      }
+      // The turn starts while both steers are held, so neither joins it yet.
       const turnRunning = yield* orchestrator.streamDomainEvents.pipe(
         Stream.filter(
           (event) => event.type === "provider-turn.updated" && event.payload.status === "running",
@@ -1236,6 +1253,17 @@ it.effect("delivers a deferred steer held for editing when its edit is cancelled
       yield* Fiber.join(turnRunning);
       assert.deepEqual(steered, []);
 
+      // The later steer waits behind the earlier one that is still being edited.
+      yield* orchestrator.dispatch({
+        type: "queued-run.edit-hold",
+        commandId: CommandId.make("held-steer:release-later"),
+        threadId,
+        runId: later.id,
+        held: false,
+      });
+      yield* (yield* EffectWorker.OrchestrationEffectWorkerV2).drain();
+      assert.deepEqual(steered, []);
+
       yield* orchestrator.dispatch({
         type: "queued-run.edit-hold",
         commandId: CommandId.make("held-steer:release"),
@@ -1244,7 +1272,7 @@ it.effect("delivers a deferred steer held for editing when its edit is cancelled
         held: false,
       });
       yield* (yield* EffectWorker.OrchestrationEffectWorkerV2).drain();
-      assert.deepEqual(steered, ["held steer"]);
+      assert.deepEqual(steered, ["held steer", "later steer"]);
       const after = yield* orchestrator.getThreadProjection(threadId);
       assert.equal(after.runs.find((candidate) => candidate.id === queued.id)?.status, "cancelled");
       assert.equal(
