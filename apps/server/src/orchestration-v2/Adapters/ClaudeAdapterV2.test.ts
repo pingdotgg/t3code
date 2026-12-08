@@ -6901,11 +6901,14 @@ describe("ClaudeAdapterV2 background wake turns", () => {
   );
 
   // regression: #40477 a changed repository list was refused as a model or setting change.
-  it.effect(
-    "keeps a process running a background shell when the project's repositories change",
-    () =>
+  it.effect.each(["running", "finished before notification"] as const)(
+    "keeps background shell work when the project's repositories change (%s)",
+    (taskState) =>
       Effect.gen(function* () {
-        const harness = yield* makeWakeHarness;
+        const harness = yield* makeWakeHarnessWithOptions({
+          close: Queue.shutdown,
+          freshQueueOnReopen: true,
+        });
         const now = yield* DateTime.now;
         const turn = (
           ordinal: number,
@@ -6934,7 +6937,21 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         yield* harness.offerAndWait(wakeTaskStarted);
         yield* harness.offerAndWait(turnOneResult);
         yield* Queue.take(harness.terminalReceipts);
-        assert.isTrue(yield* harness.hasPendingBackgroundWork);
+        if (taskState === "finished before notification") {
+          yield* harness.offerAndWait(
+            claudeSdkFrame({
+              type: "system",
+              subtype: "background_tasks_changed",
+              tasks: [],
+              uuid: "00000000-0000-4000-8000-000000002021",
+              session_id: WAKE_NATIVE_SESSION,
+            }),
+          );
+        }
+        assert.deepEqual(
+          publishedRoster(harness).map((task) => task.taskId),
+          [WAKE_TASK_ID],
+        );
 
         // t3.json now ignores vendor/foo, so discovery returns no folders.
         const sent = yield* harness.runtime.startTurn(turn(2)).pipe(Effect.result);
@@ -6943,6 +6960,14 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           ClaudeAdapterV2.ClaudeBackgroundWorkBlocksQueryReplacementError,
         );
         assert.equal(sent._tag, "Success");
+        yield* harness.offerAndWait(
+          makeResultFrame({ uuid: "00000000-0000-4000-8000-000000002022", result: "Understood." }),
+        );
+        yield* harness.awaitTerminal(2);
+        assert.deepEqual(
+          publishedRoster(harness).map((task) => task.taskId),
+          [WAKE_TASK_ID],
+        );
         assert.strictEqual(harness.getOpenedOptions(), originalOptions);
         assert.lengthOf(harness.offeredMessages, 2);
       }).pipe(

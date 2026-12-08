@@ -327,7 +327,7 @@ describe("chunked Markdown footnotes", () => {
         `Paragraph ${i}. ${"Lorem ipsum dolor sit amet, consectetur adipiscing elit. ".repeat(2)}`,
     );
     const text = [
-      "A footnote reference.[^1] Escaped \\[^1], code `[^1]`, [link](https://example.com/[^1]).",
+      "A footnote reference.[^1] Escaped \\[^1], code `[^1]`, [link](https://example.com/[^1]), HTML <?x [^1] ?><![CDATA[ [^1] ]]><!X [^1]>.",
       "",
       ...paragraphs.slice(0, 35).flatMap((p) => [p, ""]),
       "Second ref[^note] and repeat[^1].",
