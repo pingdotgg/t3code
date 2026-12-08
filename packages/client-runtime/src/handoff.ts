@@ -11,6 +11,7 @@ import {
   type ServerProviderModel,
 } from "@t3tools/contracts";
 import {
+  DEFAULT_VARIANT_CHOICE_ID,
   formatModelSlugName,
   getModelSelectionStringOptionValue,
   getProviderOptionCurrentValue,
@@ -308,9 +309,10 @@ function resolveEffort(
   descriptor: Extract<ProviderOptionDescriptor, { type: "select" }> | undefined,
 ) {
   if (descriptor === undefined) {
-    for (const id of REASONING_EFFORT_OPTION_IDS) {
+    // Pi states its effort as `thinking`; the catalog would otherwise mark it a reasoning control.
+    for (const id of [...REASONING_EFFORT_OPTION_IDS, "thinking"]) {
       const value = getModelSelectionStringOptionValue(selection, id)?.trim();
-      if (value) return value;
+      if (value) return statedEffortLabel(value);
     }
     return null;
   }
@@ -318,8 +320,12 @@ function resolveEffort(
     getModelSelectionStringOptionValue(selection, descriptor.id) ??
     getProviderOptionCurrentValue(descriptor, selection);
   if (typeof value !== "string" || !value.trim()) return null;
+  const trimmed = value.trim();
   const label = descriptor.options
-    .find((option) => normalizeLabel(option.id) === normalizeLabel(value))
+    .find((option) => normalizeLabel(option.id) === normalizeLabel(trimmed))
     ?.label.trim();
-  return label || value.trim();
+  return label || statedEffortLabel(trimmed);
 }
+
+const statedEffortLabel = (value: string) =>
+  value === DEFAULT_VARIANT_CHOICE_ID ? "Default" : value;

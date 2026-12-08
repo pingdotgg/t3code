@@ -633,7 +633,9 @@ function StatusRow({
       >
         {icon}
         <span className="min-w-0 truncate">{label}</span>
-        <span className="ms-auto shrink-0 text-muted-foreground tabular-nums">{value}</span>
+        <span className="ms-auto shrink-0 whitespace-nowrap text-muted-foreground tabular-nums">
+          {value}
+        </span>
         {description ? (
           <span id={descriptionId} hidden>
             {description}

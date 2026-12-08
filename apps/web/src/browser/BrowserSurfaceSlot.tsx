@@ -314,13 +314,17 @@ export function BrowserSurfaceSlot(props: {
     if (panel) observed.push(panel);
     // Sidebar width changes move the slot without changing its size or column offset.
     observed.push(...document.querySelectorAll('[data-slot="sidebar-gap"]'));
-    const stopObserving = observeResize(observed, () => {
+    const onGeometryChange = () => {
       update("start");
       kickBrowserSurfaceTracking();
-    });
+    };
+    const stopObserving = observeResize(observed, onGeometryChange);
+    // A sheet slides in with a transform, which moves the slot without resizing anything.
+    sheet?.addEventListener("transitionend", onGeometryChange);
     return () => {
       if (slotRef.current === element) slotRef.current = null;
       stopObserving();
+      sheet?.removeEventListener("transitionend", onGeometryChange);
       stopTracking();
       if (updateRef.current === update) updateRef.current = null;
       lease.release();
