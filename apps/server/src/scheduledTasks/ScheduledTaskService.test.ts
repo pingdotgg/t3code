@@ -894,7 +894,7 @@ it.effect.each([
                       new Orchestrator.OrchestratorThreadMovedError({
                         commandId: input.commandId,
                         threadId: input.threadId,
-                        label: "lenovolinux",
+                        label: "Work laptop",
                         state: move.state,
                       }),
                     ),
@@ -937,7 +937,7 @@ it.effect.each([
 
         const [stored] = (yield* service.list()).tasks;
         assert.equal(stored?.lastRunStatus, "failed");
-        assert.match(stored?.lastRunError ?? "", /lenovolinux/);
+        assert.match(stored?.lastRunError ?? "", /Work laptop/);
         assert.equal(stored?.threadId, move.retarget ? "thread:here" : "thread:moved");
         assert.equal(stored?.enabled, move.enabled);
         assert.equal(stored?.nextRunAt === null, !move.enabled);
