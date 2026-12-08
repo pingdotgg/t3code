@@ -39,6 +39,10 @@ describe("scoreThreadSearch", () => {
         thread("Share auth across worktrees"),
       ]),
     ).toEqual(["Share auth across worktrees", "Authentication cleanup", "Fix oauth redirect"]);
+    // A vowel sign continues the word, so "किताबें" is a prefix match for "किताब".
+    expect(
+      rankTitles("किताब", [thread("मेरी किताबें", { activityAt: NOW }), thread("मेरी किताब")]),
+    ).toEqual(["मेरी किताब", "मेरी किताबें"]);
     expect(
       rankTitles("share auth", [
         thread("Share authentication cleanup", {
@@ -117,6 +121,23 @@ describe("scoreThreadSearch", () => {
         }),
       ]),
     ).toEqual(["Goldbug notes", "Goldbug processes"]);
+  });
+
+  it("orders equal matches by use even when both reach the use cap", () => {
+    const settledOld = thread("Verification rules: pre-merge fresh base", {
+      activityAt: NOW - 2 * DAY,
+      settled: true,
+      opens: { openedAt: NOW - 2 * DAY, score: 4, picks: [] },
+    });
+    const pinnedBusy = thread("Merge queue", {
+      activityAt: NOW - DAY / 12,
+      pinned: true,
+      opens: { openedAt: NOW, score: 53, picks: [] },
+    });
+    expect(rankTitles("merge", [settledOld, pinnedBusy])).toEqual([
+      "Merge queue",
+      "Verification rules: pre-merge fresh base",
+    ]);
   });
 
   it("puts the thread picked for a query first when that query is typed again", () => {
