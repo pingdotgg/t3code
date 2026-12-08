@@ -49,9 +49,23 @@ describe("inline code that names a file", () => {
     ],
   ])(
     "matches the separate file-link and table passes for every streamed prefix: %s",
-    (_name, fixture) => {
+    (name, fixture) => {
       for (const ending of ["\n", "\r\n", "\r"]) {
         const document = fixture.replaceAll("\n", ending);
+        if (name === "tables") {
+          const delimiter = "|---|---|";
+          const end = document.indexOf(`${ending}${delimiter}`) + ending.length + delimiter.length;
+          expect(
+            markdownForNativeRendering(document.slice(0, end), ENRICHED_INLINE_FILE_LINK_REGEX),
+          ).toBe(
+            [
+              "Intro [src/math.ts:2](<src/math.ts:2>)",
+              "",
+              "| [./README.md](<./README.md>) | Fit |",
+              delimiter,
+            ].join(ending),
+          );
+        }
         for (let length = 0; length <= document.length; length++) {
           const prefix = document.slice(0, length);
           const expected = markdownWithTableBreaks(

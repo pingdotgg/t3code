@@ -174,10 +174,9 @@ function isFenceOpening(content: string, opening: RegExpExecArray): boolean {
   return BACKTICK_FENCE_INFO.test(content);
 }
 
-export function markdownHtmlTags(content: string): RegExpExecArray[] {
+function htmlCodeRanges(content: string, tags: RegExpExecArray[]) {
   // An HTML block such as <details> can also contain Markdown fences and code spans.
   const codeRanges: Array<{ start: number; end: number }> = [];
-  const tags = [...content.matchAll(HTML_TAG)];
   const delimiters = [...content.matchAll(/`+|~{3,}/g)];
   let tagIndex = 0;
   let lastCodeEnd = 0;
@@ -223,6 +222,12 @@ export function markdownHtmlTags(content: string): RegExpExecArray[] {
     codeRanges.push({ start: openerStart, end: lastCodeEnd });
     index = closingIndex;
   }
+  return codeRanges;
+}
+
+export function markdownHtmlTags(content: string): RegExpExecArray[] {
+  const tags = [...content.matchAll(HTML_TAG)];
+  const codeRanges = htmlCodeRanges(content, tags);
   return tags.filter(
     (tag) => !codeRanges.some((range) => tag.index >= range.start && tag.index < range.end),
   );
@@ -609,7 +614,7 @@ function mayNeedTableNormalization(markdown: string): boolean {
   return false;
 }
 
-/** Source offsets for code the image rewriter must leave literal, including multiline spans. */
+/** Source offsets image scans must leave literal: code and complete HTML comments. */
 export function markdownCodeRanges(markdown: string): ReadonlyArray<readonly [number, number]> {
   const [bom, source] = splitLeadingBom(markdown);
   const ranges: Array<readonly [number, number]> = [];
@@ -619,10 +624,23 @@ export function markdownCodeRanges(markdown: string): ReadonlyArray<readonly [nu
         bom.length + node.position.start.offset!,
         bom.length + node.position.end.offset!,
       ]);
+    } else if (node.type === "html" && node.position) {
+      const offset = node.position.start.offset!;
+      const content = source.slice(offset, node.position.end.offset);
+      const tags = [...content.matchAll(HTML_TAG)];
+      // Raw HTML hides Markdown examples from the outer AST; use the HTML pass's code exclusions.
+      for (const range of htmlCodeRanges(content, tags))
+        ranges.push([bom.length + offset + range.start, bom.length + offset + range.end]);
+      for (const tag of tags)
+        if (tag[0].startsWith("<!--"))
+          ranges.push([
+            bom.length + offset + tag.index,
+            bom.length + offset + tag.index + tag[0].length,
+          ]);
     } else if ("children" in node) node.children.forEach(visit);
   };
   visit(parse(source));
-  return ranges;
+  return ranges.sort(([a], [b]) => a - b);
 }
 
 /** Keep tables and their containing list items together when splitting around images. */

@@ -531,7 +531,7 @@ const collectReferenceDefinitions = cached(markdownReferenceDefinitionUrls);
 const imageCodeRanges = cached(markdownCodeRanges);
 
 function codeSkipper(markdown: string) {
-  if (!/[`~\t]| {4}/.test(markdown)) return (position: number) => position;
+  if (!/[`~\t]| {4}|<!--/.test(markdown)) return (position: number) => position;
   const ranges = imageCodeRanges(markdown);
   let index = 0;
   return (position: number) => {
@@ -700,6 +700,7 @@ export const markdownParts = cached((markdown: string): ReadonlyArray<MarkdownPa
     lines.push(line);
   }
   flush();
+  if (parts.length === 1) return parts;
   const fragments = retainedTables.map((index) =>
     parts[index]?.kind === "markdown" ? parts[index].text : "",
   );
