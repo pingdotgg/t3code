@@ -43,6 +43,8 @@ const SCROLL_KEYS = new Set(["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home
 const MATH_SELECTOR = "[data-speech-math-start]";
 /** The timeline's scroller, which following scrolls. */
 const SCROLLER_SELECTOR = "[data-thread-timeline]";
+/** On the root while a reply is read aloud; the `::highlight` rules match only under it. */
+const HIGHLIGHT_MARKER = "data-read-aloud-highlights";
 
 /**
  * apps/web's readAloudHighlight: paints the block and word being read in the reply's rendered
@@ -352,6 +354,16 @@ export function createReadAloudHighlight(controller: ReadAloudController) {
         CSS.highlights.set(WORD_HIGHLIGHT, highlights.word);
         CSS.highlights.set(HOVER_HIGHLIGHT, highlights.hover);
         controller.subscribeHighlight(paint);
+        // The hover underline shows as soon as a reply is being read, before its first word.
+        const markReading = () => {
+          const { status } = controller.getSnapshot();
+          element.ownerDocument.documentElement.toggleAttribute(
+            HIGHLIGHT_MARKER,
+            status !== "idle" && status !== "error",
+          );
+        };
+        controller.subscribe(markReading);
+        markReading();
       }
       roots.set(id, element);
       paint();

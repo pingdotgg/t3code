@@ -1432,8 +1432,13 @@ code {
   --diffs-header-font-family: var(--font-sans);
 }
 
+/* A bare ::highlight rule makes every element compute a highlight style each time it restyles,
+   such as a reply under the pointer during a scroll. Each rule here sits under a marker that its
+   feature sets only while it paints (apps/web). */
+
 /* Paint find results without changing rendered markdown or copied text. */
-::highlight(t3-thread-find) {
+[data-thread-find-highlights]::highlight(t3-thread-find),
+[data-thread-find-highlights] ::highlight(t3-thread-find) {
   color: var(--app-theme-search-match-foreground, oklch(0.216164 0.028283 77.423));
   background-color: var(--app-theme-search-match-background, oklch(0.915 0.11 85));
 
@@ -1443,7 +1448,8 @@ code {
   }
 }
 
-::highlight(t3-thread-find-active) {
+[data-thread-find-highlights]::highlight(t3-thread-find-active),
+[data-thread-find-highlights] ::highlight(t3-thread-find-active) {
   color: var(--app-theme-search-match-active-foreground, oklch(0.216164 0.028283 77.423));
   background-color: var(
     --app-theme-search-match-active-background,
@@ -1452,22 +1458,22 @@ code {
 }
 
 /* A quote a citation revealed in its response, at apps/web's peak highlight. */
-::highlight(t3-assistant-citation) {
+:root[data-citation-highlights] ::highlight(t3-assistant-citation) {
   background-color: color-mix(in oklab, var(--primary) 45%, transparent);
 }
 
 /* The quote a comment is being written on, while its editor is open (apps/web). */
-::highlight(t3-assistant-citation-comment) {
+:root[data-citation-comment-highlights] ::highlight(t3-assistant-citation-comment) {
   background-color: color-mix(in oklab, var(--primary) 45%, transparent);
 }
 
 /* Read aloud keeps the text's own colour, so it stays legible under find matches on either theme.
    The tokens carry the theme because a highlight selector cannot take the dark variant. */
-::highlight(t3-read-aloud-block) {
+:root[data-read-aloud-highlights] ::highlight(t3-read-aloud-block) {
   background-color: var(--read-aloud-block);
 }
 
-::highlight(t3-read-aloud-word) {
+:root[data-read-aloud-highlights] ::highlight(t3-read-aloud-word) {
   background-color: var(--read-aloud-word);
 }
 
@@ -1480,7 +1486,7 @@ code {
 }
 
 /* The word a click reads from while a reply is read aloud. */
-::highlight(t3-read-aloud-hover) {
+:root[data-read-aloud-highlights] ::highlight(t3-read-aloud-hover) {
   text-decoration-line: underline;
   text-decoration-thickness: 2px;
   text-decoration-color: var(--read-aloud-word);

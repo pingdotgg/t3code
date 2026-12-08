@@ -41,6 +41,8 @@ import { readAloudId, readAloudJumpFailed } from "./ReadAloud.ts";
 import { AsyncResult } from "effect/reactivity";
 
 const FIND_HIGHLIGHT = "t3-thread-find";
+/** On the timeline while it shows find matches; the find `::highlight` rules match only under it. */
+const FIND_HIGHLIGHT_MARKER = "data-thread-find-highlights";
 const FIND_ACTIVE_HIGHLIGHT = "t3-thread-find-active";
 const FIND_MATCH_VIEW_MARGIN = 96;
 
@@ -182,6 +184,7 @@ export const HighlightFindMatches = Mount.make(
       const clear = () => {
         api.registry.delete(FIND_HIGHLIGHT);
         api.registry.delete(FIND_ACTIVE_HIGHLIGHT);
+        node.removeAttribute(FIND_HIGHLIGHT_MARKER);
       };
       const reveal = (range: Range) => {
         const viewport = node.closest<HTMLElement>("[data-thread-timeline]");
@@ -230,6 +233,7 @@ export const HighlightFindMatches = Mount.make(
           return;
         }
         api.registry.set(FIND_HIGHLIGHT, api.make(ranges));
+        node.setAttribute(FIND_HIGHLIGHT_MARKER, "");
         if (active === null) api.registry.delete(FIND_ACTIVE_HIGHLIGHT);
         else api.registry.set(FIND_ACTIVE_HIGHLIGHT, api.make([active]));
         // The list's own jump to the row lands first; the match is placed a frame later.
@@ -674,6 +678,8 @@ const readAloudSettingsOf = (
 ) => (AsyncResult.isSuccess(settings) ? settings.value.readAloud : null);
 
 const CITATION_HIGHLIGHT = "t3-assistant-citation";
+/** On the root while a cited quote is painted; its `::highlight` rule matches only under it. */
+const CITATION_HIGHLIGHT_MARKER = "data-citation-highlights";
 const CITATION_HIGHLIGHT_MS = 3000;
 
 /**
@@ -711,7 +717,11 @@ export const RevealCitation = Mount.makeStream(
           // The highlight outlives this mount, which ends as soon as it reports.
           if (range !== null && api !== null) {
             api.registry.set(CITATION_HIGHLIGHT, api.make([range]));
-            window.setTimeout(() => api.registry.delete(CITATION_HIGHLIGHT), CITATION_HIGHLIGHT_MS);
+            node.ownerDocument.documentElement.setAttribute(CITATION_HIGHLIGHT_MARKER, "");
+            window.setTimeout(() => {
+              api.registry.delete(CITATION_HIGHLIGHT);
+              node.ownerDocument.documentElement.removeAttribute(CITATION_HIGHLIGHT_MARKER);
+            }, CITATION_HIGHLIGHT_MS);
           }
           Queue.offerUnsafe(events, "Revealed");
           return true;

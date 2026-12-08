@@ -155,6 +155,8 @@ const commentEditor = (h: H, m: M, draft: string, speech: CommentVoice) => {
 };
 
 const COMMENT_HIGHLIGHT = "t3-assistant-citation-comment";
+/** On the root while a comment quote is painted; its `::highlight` rule matches only under it. */
+const COMMENT_HIGHLIGHT_MARKER = "data-citation-comment-highlights";
 
 /**
  * apps/web's popupAnchor over the cited text, under which the comment editor opens; the quote is
@@ -194,13 +196,17 @@ export const TrackCitationSource = Mount.makeStream(
             const existing = registry.get(COMMENT_HIGHLIGHT);
             highlight = existing ?? new Highlight();
             highlight.add(range);
-            if (existing === undefined) registry.set(COMMENT_HIGHLIGHT, highlight);
+            if (existing === undefined) {
+              registry.set(COMMENT_HIGHLIGHT, highlight);
+              node.ownerDocument.documentElement.setAttribute(COMMENT_HIGHLIGHT_MARKER, "");
+            }
           }
           const unhighlight = () => {
             if (highlight === null || range === null) return;
             highlight.delete(range);
             if (highlight.size === 0 && registry?.get(COMMENT_HIGHLIGHT) === highlight) {
               registry.delete(COMMENT_HIGHLIGHT);
+              node.ownerDocument.documentElement.removeAttribute(COMMENT_HIGHLIGHT_MARKER);
             }
             highlight = null;
           };
