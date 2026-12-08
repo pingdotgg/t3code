@@ -371,9 +371,8 @@ interface TerminalSessionState {
   unsubscribeData: (() => void) | null;
   unsubscribeExit: (() => void) | null;
   hasRunningSubprocess: boolean;
-  hasUserInput: boolean;
-  // Only a project action's own command can move a shell without counting as user input.
-  ranProjectScript: boolean;
+  hasPendingInput: boolean;
+  // Set by any line the shell ran, until a live cwd read matches the launch directory.
   cwdChanged: boolean;
   childCommandLabel: string | null;
   runtimeEnv: Record<string, string> | null;
@@ -599,7 +598,7 @@ function summary(session: TerminalSessionState): TerminalSummary {
     exitCode: session.exitCode,
     exitSignal: session.exitSignal,
     hasRunningSubprocess: session.hasRunningSubprocess,
-    hasUserInput: session.hasUserInput,
+    hasPendingInput: session.hasPendingInput,
     cwdChanged: session.cwdChanged,
     label: terminalWireLabel(session),
     updatedAt: session.updatedAt,
@@ -2247,7 +2246,22 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     ((terminalPid: number) =>
       platform === "linux"
         ? fileSystem.readLink(`/proc/${terminalPid}/cwd`).pipe(Effect.orElseSucceed(() => null))
-        : Effect.succeed(null));
+        : platform === "darwin"
+          ? processRunner
+              .run({
+                command: "lsof",
+                args: ["-a", "-w", "-p", String(terminalPid), "-d", "cwd", "-Fn"],
+                timeout: CLOSE_IDLE_QUERY_TIMEOUT.posix,
+                timeoutBehavior: "timedOutResult",
+              })
+              .pipe(
+                Effect.map((result) => {
+                  const line = result.stdout.split("\n").find((entry) => entry.startsWith("n"));
+                  return result.code === 0 && !result.timedOut && line ? line.slice(1) : null;
+                }),
+                Effect.orElseSucceed(() => null),
+              )
+          : Effect.succeed(null));
   const foregroundProcessGroup =
     options.foregroundProcessGroup ??
     ((terminalPid: number) =>
@@ -3550,8 +3564,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
             };
             yield* modifyManagerState((state) => {
               session.process = ptyProcess;
-              session.hasUserInput = false;
-              session.ranProjectScript = false;
+              session.hasPendingInput = false;
               session.cwdChanged = false;
               session.shell = spawnResult.shell;
               session.pid = processPid;
@@ -3712,7 +3725,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
   const checkShellCwd = Effect.fn("terminal.checkShellCwd")(function* (
     session: TerminalSessionState & { pid: number },
   ) {
-    const { process } = session;
+    const { process, inputCount } = session;
     const current = yield* shellCwd(session.pid);
     if (current === null) return;
     // Linux reports a deleted directory with a suffix, so it never matches the launch path.
@@ -3723,6 +3736,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     if (
       changed === session.cwdChanged ||
       session.process !== process ||
+      session.inputCount !== inputCount ||
       session.status !== "running"
     ) {
       return;
@@ -3758,8 +3772,11 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       return { snapshotSucceeded: true, queryElapsedMs: 0 };
     }
     skippedQuietTicks = 0;
-    const scriptSessions = runningSessions.filter(({ session }) => session.ranProjectScript);
-    yield* Effect.forEach(scriptSessions, ({ session }) => checkShellCwd(session), {
+    // A foreground program cannot move the shell; it is verified once the program exits.
+    const unverifiedSessions = runningSessions.filter(
+      ({ session }) => session.cwdChanged && !session.hasRunningSubprocess,
+    );
+    yield* Effect.forEach(unverifiedSessions, ({ session }) => checkShellCwd(session), {
       concurrency: "unbounded",
       discard: true,
     });
@@ -4007,8 +4024,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         unsubscribeData: null,
         unsubscribeExit: null,
         hasRunningSubprocess: false,
-        hasUserInput: false,
-        ranProjectScript: false,
+        hasPendingInput: false,
         cwdChanged: false,
         childCommandLabel: null,
         runtimeEnv: normalizedRuntimeEnv(input.env),
@@ -4648,9 +4664,16 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
           process.write(PtyAdapter.ptyInput(data, binary));
           // Renderers send DEC 1004 focus reports on their own; ConPTY turns that mode on.
           const focusReport = data === "\x1b[I" || data === "\x1b[O";
-          if (input.projectScript) session.ranProjectScript = true;
-          if (!input.reply && !input.projectScript && !focusReport && !session.hasUserInput) {
-            session.hasUserInput = true;
+          // Keys sent while a program runs reach that program, not the shell's prompt.
+          const atPrompt = !input.reply && !focusReport && !session.hasRunningSubprocess;
+          const hasPendingInput =
+            atPrompt && !input.projectScript
+              ? !/[\r\n\x03\x04]$/.test(data)
+              : session.hasPendingInput;
+          const cwdChanged = session.cwdChanged || (atPrompt && /[\r\n]/.test(data));
+          if (hasPendingInput !== session.hasPendingInput || cwdChanged !== session.cwdChanged) {
+            session.hasPendingInput = hasPendingInput;
+            session.cwdChanged = cwdChanged;
             enqueueMetadataChange({ type: "changed", threadId: input.threadId, terminalId });
           }
         },

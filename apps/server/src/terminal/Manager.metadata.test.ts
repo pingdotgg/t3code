@@ -8,7 +8,6 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
-import * as Queue from "effect/Queue";
 import * as TestClock from "effect/testing/TestClock";
 import { expect } from "vite-plus/test";
 import * as ProcessRunner from "../processRunner.ts";
@@ -115,62 +114,64 @@ it.layer(services, { excludeTestServices: true })("terminal metadata", (it) => {
     }),
   );
 
-  it.effect(
-    "marks a shell typed into, but not one that only ran a project script or got focus reports",
-    () =>
-      Effect.gen(function* () {
-        const { manager, input } = yield* createManager();
-        const typed = input("typed");
-        const scripted = input("scripted");
-        yield* manager.open(typed);
-        yield* manager.open(scripted);
-        yield* manager.write({ ...typed, data: "c" });
-        yield* manager.write({ ...scripted, data: " pwd\r", projectScript: true });
-        yield* manager.write({ ...scripted, data: "\x1b[I" });
-        yield* manager.write({ ...scripted, data: "\x1b[O" });
+  it.effect("marks a prompt holding typed text until it is submitted or cancelled", () =>
+    Effect.gen(function* () {
+      const { manager, input } = yield* createManager();
+      const typed = input("typed");
+      const cancelled = input("cancelled");
+      const scripted = input("scripted");
+      yield* manager.open(typed);
+      yield* manager.open(cancelled);
+      yield* manager.open(scripted);
+      yield* manager.write({ ...typed, data: "c" });
+      yield* manager.write({ ...cancelled, data: "c" });
+      yield* manager.write({ ...cancelled, data: "\x03" });
+      yield* manager.write({ ...scripted, data: " pwd\r", projectScript: true });
+      yield* manager.write({ ...scripted, data: "\x1b[I" });
 
-        const summaries = yield* manager.listMetadata;
-        const hasUserInput = (threadId: string) =>
-          summaries.find((summary) => summary.threadId === threadId)?.hasUserInput;
-        expect(hasUserInput(typed.threadId)).toBe(true);
-        expect(hasUserInput(scripted.threadId)).toBe(false);
-      }),
+      const summaries = yield* manager.listMetadata;
+      const hasPendingInput = (threadId: string) =>
+        summaries.find((summary) => summary.threadId === threadId)?.hasPendingInput;
+      expect(hasPendingInput(typed.threadId)).toBe(true);
+      expect(hasPendingInput(cancelled.threadId)).toBe(false);
+      expect(hasPendingInput(scripted.threadId)).toBe(false);
+    }),
   );
 
-  it.effect(
-    "marks a shell that a project action moved out of its starting directory, until it returns",
-    () =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        let shellCwd: string | null = null;
-        const { manager, input, cwd } = yield* createManager({
-          shellCwd: () => Effect.succeed(shellCwd),
-          subprocessInspector: () =>
-            Effect.succeed({ hasRunningSubprocess: false, childCommand: null, processIds: [] }),
-        });
-        const moved = input("moved");
-        const home = yield* fs.realPath(cwd);
-        yield* fs.makeDirectory(`${home}/sub`);
-        shellCwd = `${home}/sub (deleted)`;
-        const changes = yield* Queue.unbounded<boolean | undefined>();
-        yield* Effect.acquireRelease(
-          manager.subscribeMetadata((event) =>
-            event.type === "upsert" && event.terminal.threadId === moved.threadId
-              ? Queue.offer(changes, event.terminal.cwdChanged).pipe(Effect.asVoid)
-              : Effect.void,
-          ),
-          (unsubscribe) => Effect.sync(unsubscribe),
+  it.effect("treats a shell that ran a line as moved until its live cwd is the launch one", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      let shellCwd: string | null = null;
+      let cwdReads = 0;
+      const { manager, input, cwd } = yield* createManager({
+        shellCwd: () => Effect.sync(() => (cwdReads++, shellCwd)),
+        subprocessInspector: () =>
+          Effect.succeed({ hasRunningSubprocess: false, childCommand: null, processIds: [] }),
+      });
+      const moved = input("moved");
+      const home = yield* fs.realPath(cwd);
+      const cwdChanged = Effect.map(
+        manager.listMetadata,
+        (summaries) => summaries.find((summary) => summary.threadId === moved.threadId)?.cwdChanged,
+      );
+      // Each poll also queries the real process table, so step the clock until one has run.
+      const tickUntil = (done: () => Effect.Effect<boolean>) =>
+        TestClock.adjust("1 second").pipe(
+          Effect.andThen(Effect.yieldNow),
+          Effect.andThen(Effect.suspend(done)),
+          Effect.repeat({ until: (value) => value }),
         );
-        const awaitCwdChanged = (expected: boolean) =>
-          Queue.take(changes).pipe(Effect.repeat({ until: (value) => value === expected }));
 
-        yield* manager.open(moved);
-        yield* manager.write({ ...moved, data: "cd sub\r", projectScript: true });
-        yield* TestClock.adjust("2 minutes");
-        yield* awaitCwdChanged(true);
-        shellCwd = home;
-        yield* TestClock.adjust("2 minutes");
-        yield* awaitCwdChanged(false);
-      }).pipe(Effect.provide(TestClock.layer())),
+      yield* manager.open(moved);
+      yield* manager.write({ ...moved, data: " cd sub\r", projectScript: true });
+      expect(yield* cwdChanged).toBe(true);
+      // A platform that cannot read the shell's cwd never clears it.
+      yield* tickUntil(() => Effect.succeed(cwdReads > 0));
+      expect(yield* cwdChanged).toBe(true);
+      shellCwd = home;
+      yield* tickUntil(() => Effect.map(cwdChanged, (value) => value === false));
+      yield* manager.write({ ...moved, data: "cd sub\r" });
+      expect(yield* cwdChanged).toBe(true);
+    }).pipe(Effect.provide(TestClock.layer())),
   );
 });

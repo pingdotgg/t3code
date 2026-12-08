@@ -1211,7 +1211,7 @@ export default function ChatView(props: ChatViewProps) {
   );
   const changedTerminalIds = activeThreadKnownSessions
     .filter(
-      ({ state }) => state.summary?.hasUserInput === true || state.summary?.cwdChanged === true,
+      ({ state }) => state.summary?.hasPendingInput === true || state.summary?.cwdChanged === true,
     )
     .map((session) => session.target.terminalId);
   const activeTerminalLabelsById = (() => {

@@ -391,9 +391,10 @@ export const TerminalSummary = Schema.Struct({
   exitCode: Schema.NullOr(Schema.Int),
   exitSignal: Schema.NullOr(Schema.Int),
   hasRunningSubprocess: Schema.Boolean,
-  // Someone typed into the shell since it started, so its prompt or cwd may differ from launch.
-  hasUserInput: Schema.optional(Schema.Boolean),
-  // The shell left the directory it started in. Only Linux servers report it.
+  // The shell's prompt may hold text someone typed but did not submit.
+  hasPendingInput: Schema.optional(Schema.Boolean),
+  // The shell ran a line since launch and its cwd is not known to match the launch directory.
+  // Only Linux and macOS servers can verify it again.
   cwdChanged: Schema.optional(Schema.Boolean),
   label: Schema.String.check(Schema.isMaxLength(128)),
   updatedAt: Schema.String,
