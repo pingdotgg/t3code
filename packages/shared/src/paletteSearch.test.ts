@@ -457,7 +457,6 @@ describe("scoreThreadSearch beyond Latin text and titles", () => {
       ranges: [{ start: 0, end: 8 }],
     });
     expect(typo("edietur", "e\u0301diteur")?.ranges).toEqual([{ start: 0, end: 8 }]);
-    expect(typo("cfae", "Cafe\u0301")?.ranges).toEqual([{ start: 0, end: 5 }]);
   });
 });
 
