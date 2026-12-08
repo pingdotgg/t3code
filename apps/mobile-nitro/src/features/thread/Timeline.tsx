@@ -148,6 +148,8 @@ export interface TimelineRow {
   readonly compactionActive: boolean;
   readonly foldLoadFailed?: boolean;
   readonly worktreeSetupFold?: WorktreeSetupCardProps | null;
+  /** The cached entry can be out of date while the thread checks in. */
+  readonly dimmed?: boolean;
 }
 
 // toLocaleString builds a new ICU formatter per call, which is slow on Hermes.
@@ -1510,8 +1512,20 @@ const ActivityGroup = memo(function ActivityGroup(props: {
   );
 });
 
+const SYNC_DIMMED_STYLE = { opacity: 0.76 } as const;
+const UNDIMMED_STYLE = { opacity: 1 } as const;
+
 /** One timeline cell, as apps/mobile's renderFeedEntry draws each entry kind. */
 export const TimelineEntry = memo(function TimelineEntry(props: { readonly row: TimelineRow }) {
+  // Always wrapped, so a sync that starts or ends does not rebuild the cell.
+  return (
+    <View style={props.row.dimmed ? SYNC_DIMMED_STYLE : UNDIMMED_STYLE}>
+      <TimelineEntryContent row={props.row} />
+    </View>
+  );
+});
+
+function TimelineEntryContent(props: { readonly row: TimelineRow }) {
   const { entry } = props.row;
   switch (entry.type) {
     case "message":
@@ -1543,7 +1557,7 @@ export const TimelineEntry = memo(function TimelineEntry(props: { readonly row: 
     case "mcp-app":
       return <McpAppEntry entry={entry} />;
   }
-});
+}
 
 function SentMessageEntry(props: { readonly text: string }) {
   const { threadRef } = useActions();
