@@ -289,6 +289,12 @@ export const IssueTeamTeam = Schema.Struct({
 })
 export interface IssueTeamTeam extends Schema.Struct.Type<typeof IssueTeamTeam.fields> {}
 
+export const IssueLabelsIssueLabelConnection = Schema.Struct({
+  nodes: Schema.Array(LinearLabel),
+  pageInfo: LinearPageInfo
+})
+export interface IssueLabelsIssueLabelConnection extends Schema.Struct.Type<typeof IssueLabelsIssueLabelConnection.fields> {}
+
 export const CommentConnection = Schema.Struct({
   nodes: Schema.Array(LinearComment),
   pageInfo: LinearPageInfo
@@ -381,7 +387,7 @@ export const T3IssueIssueIssue = Schema.Struct({
   /** The user to whom the issue is assigned. Null if the issue is unassigned. */
   assignee: Schema.NullOr(LinearUser),
   /** Labels associated with this issue. */
-  labels: LinearIssueLabelsIssueLabelConnection,
+  labels: IssueLabelsIssueLabelConnection,
   /** The issue's description in markdown format. */
   description: Schema.NullOr(Schema.String),
   /** Comments associated with the issue, including inline comments on the issue's description. */
@@ -403,13 +409,13 @@ export const T3Issue = GraphQL.query("T3Issue", {
       { name: "comments", body: "Int!" }
     ],
     selections: [
-      { name: "issue", body: ["(id:$", "id", "){...LinearIssue description team{states(first:100){nodes{...LinearWorkflowState}}}comments(first:$", "comments", " orderBy:createdAt){nodes{...LinearComment}pageInfo{...LinearPageInfo}}reactions{...LinearReaction}attachments(first:50){nodes{url title sourceType metadata}}history(first:100 orderBy:createdAt){nodes{id createdAt actor{...LinearUser}botActor{...LinearBot}fromState{...LinearWorkflowState}toState{...LinearWorkflowState}fromAssignee{...LinearUser}toAssignee{...LinearUser}addedLabels{...LinearLabel}removedLabels{...LinearLabel}fromTitle toTitle}}}"] }
+      { name: "issue", body: ["(id:$", "id", "){...LinearIssue labels{pageInfo{...LinearPageInfo}}description team{states(first:100){nodes{...LinearWorkflowState}}}comments(first:$", "comments", " orderBy:createdAt){nodes{...LinearComment}pageInfo{...LinearPageInfo}}reactions{...LinearReaction}attachments(first:50){nodes{url title sourceType metadata}}history(first:100 orderBy:createdAt){nodes{id createdAt actor{...LinearUser}botActor{...LinearBot}fromState{...LinearWorkflowState}toState{...LinearWorkflowState}fromAssignee{...LinearUser}toAssignee{...LinearUser}addedLabels{...LinearLabel}removedLabels{...LinearLabel}fromTitle toTitle}}}"] }
     ],
     fragments: [
       { name: "LinearIssue", body: ["on Issue{id identifier number title url createdAt updatedAt completedAt canceledAt state{...LinearWorkflowState}team{key}creator{...LinearUser}botActor{...LinearBot}assignee{...LinearUser}labels{nodes{...LinearLabel}}}"] },
+      { name: "LinearPageInfo", body: ["on PageInfo{hasNextPage endCursor}"] },
       { name: "LinearWorkflowState", body: ["on WorkflowState{id name type position}"] },
       { name: "LinearComment", body: ["on Comment{id body createdAt url user{...LinearUser}botActor{...LinearBot}reactions{...LinearReaction}}"] },
-      { name: "LinearPageInfo", body: ["on PageInfo{hasNextPage endCursor}"] },
       { name: "LinearReaction", body: ["on Reaction{id emoji user{...LinearUser}}"] },
       { name: "LinearUser", body: ["on User{id name displayName email avatarUrl}"] },
       { name: "LinearBot", body: ["on ActorBot{name userDisplayName avatarUrl}"] },
@@ -428,6 +434,44 @@ export const T3Issue = GraphQL.query("T3Issue", {
 export declare namespace T3Issue {
   export type Variables = typeof T3Issue.variables.Type
   export type Result = typeof T3Issue.result.Type
+}
+
+/** An issue is the core work item in Linear. Issues belong to a team, have a workflow status, can be assigned to users, carry a priority level, and can be organized into projects and cycles. Issues support sub-issues (parent-child hierarchy up to 10 levels deep), labels, due dates, estimates, and SLA tracking. They can also be linked to other issues via relations, attached to releases, and tracked through their full history of changes. */
+export const T3IssueLabelsIssueIssue = Schema.Struct({
+  /** Labels associated with this issue. */
+  labels: IssueLabelsIssueLabelConnection
+})
+export interface T3IssueLabelsIssueIssue extends Schema.Struct.Type<typeof T3IssueLabelsIssueIssue.fields> {}
+
+/** `query T3IssueLabels` */
+export const T3IssueLabels = GraphQL.query("T3IssueLabels", {
+  document: {
+    variables: [
+      { name: "id", body: "String!" },
+      { name: "first", body: "Int!" },
+      { name: "after", body: "String" }
+    ],
+    selections: [
+      { name: "issue", body: ["(id:$", "id", "){labels(first:$", "first", " after:$", "after", "){nodes{...LinearLabel}pageInfo{...LinearPageInfo}}}"] }
+    ],
+    fragments: [
+      { name: "LinearLabel", body: ["on IssueLabel{id name color}"] },
+      { name: "LinearPageInfo", body: ["on PageInfo{hasNextPage endCursor}"] }
+    ]
+  },
+  variables: {
+    id: Schema.String,
+    first: Shared.Int,
+    after: Schema.optional(Schema.NullOr(Schema.String))
+  },
+  result: Schema.Struct({
+    /** One specific issue, looked up by its unique identifier. */
+    issue: T3IssueLabelsIssueIssue
+  })
+})
+export declare namespace T3IssueLabels {
+  export type Variables = typeof T3IssueLabels.variables.Type
+  export type Result = typeof T3IssueLabels.result.Type
 }
 
 /** An issue is the core work item in Linear. Issues belong to a team, have a workflow status, can be assigned to users, carry a priority level, and can be organized into projects and cycles. Issues support sub-issues (parent-child hierarchy up to 10 levels deep), labels, due dates, estimates, and SLA tracking. They can also be linked to other issues via relations, attached to releases, and tracked through their full history of changes. */
@@ -816,4 +860,4 @@ export declare namespace T3CommentReactions {
 }
 
 /** Every operation in LinearApi.graphql. */
-export const LinearApiGraphQLGroup = GraphQLGroup.make(T3Viewer, T3Issues, T3Issue, T3Comments, T3Team, T3IssueCreate, T3IssueUpdate, T3CommentCreate, T3ReactionCreate, T3ReactionDelete, T3IssueReactions, T3CommentReactions)
+export const LinearApiGraphQLGroup = GraphQLGroup.make(T3Viewer, T3Issues, T3Issue, T3IssueLabels, T3Comments, T3Team, T3IssueCreate, T3IssueUpdate, T3CommentCreate, T3ReactionCreate, T3ReactionDelete, T3IssueReactions, T3CommentReactions)

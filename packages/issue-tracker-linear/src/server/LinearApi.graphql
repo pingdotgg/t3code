@@ -121,6 +121,11 @@ query T3Issues($first: Int!, $after: String, $filter: IssueFilter!, $orderBy: Pa
 query T3Issue($id: String!, $comments: Int!) {
   issue(id: $id) {
     ...LinearIssue
+    labels {
+      pageInfo {
+        ...LinearPageInfo
+      }
+    }
     description
     team {
       states(first: 100) {
@@ -178,6 +183,19 @@ query T3Issue($id: String!, $comments: Int!) {
         }
         fromTitle
         toTitle
+      }
+    }
+  }
+}
+
+query T3IssueLabels($id: String!, $first: Int!, $after: String) {
+  issue(id: $id) {
+    labels(first: $first, after: $after) {
+      nodes {
+        ...LinearLabel
+      }
+      pageInfo {
+        ...LinearPageInfo
       }
     }
   }

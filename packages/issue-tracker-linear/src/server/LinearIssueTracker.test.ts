@@ -57,7 +57,10 @@ const issue = (
   creator: JULIUS,
   botActor: null,
   assignee: THEO,
-  labels: { nodes: [{ id: "lbl_bug", name: "Bug", color: "#f00" }] },
+  labels: {
+    nodes: [{ id: "lbl_bug", name: "Bug", color: "#f00" }],
+    pageInfo: { hasNextPage: false, endCursor: null },
+  },
   ...overrides,
 });
 
@@ -363,6 +366,72 @@ describe("LinearIssueTracker", () => {
 
       const missing = yield* Effect.flip(api.getIssue({ ...target, key: "123" }));
       expect(missing.reason).toBe("not-found");
+    }),
+  );
+
+  it.effect("reads every label before the label picker replaces the issue's labels", () =>
+    Effect.gen(function* () {
+      const labels = Array.from({ length: 51 }, (_, index) => ({
+        id: `label_${index}`,
+        name: `Label ${index}`,
+        color: "#f00",
+      }));
+      const pageInfo = { hasNextPage: false, endCursor: null };
+      const updates: Array<unknown> = [];
+      const { tracker } = fakeLinear({
+        T3Viewer: () => ({
+          viewer: JULIUS,
+          organization: { urlKey: "acme" },
+          teams: { nodes: [] },
+        }),
+        T3Issue: () => ({
+          issue: {
+            ...bareDetail("ENG-7"),
+            labels: {
+              nodes: labels.slice(0, 50),
+              pageInfo: { hasNextPage: true, endCursor: "label_49" },
+            },
+          },
+        }),
+        T3IssueLabels: (variables) => {
+          expect(variables).toEqual({ id: "iss_ENG-7", first: 250, after: "label_49" });
+          return { issue: { labels: { nodes: labels.slice(50), pageInfo } } };
+        },
+        T3Team: () => ({
+          teams: {
+            nodes: [
+              {
+                id: "team_eng",
+                key: "ENG",
+                name: "Engineering",
+                states: { nodes: [], pageInfo },
+                labels: {
+                  nodes: labels.map((label) => ({ ...label, description: null })),
+                  pageInfo,
+                },
+                members: { nodes: [], pageInfo },
+                templates: { nodes: [] },
+              },
+            ],
+          },
+          issueLabels: { nodes: [], pageInfo },
+        }),
+        T3IssueUpdate: (variables) => {
+          updates.push(variables.input);
+          return { issueUpdate: { success: true } };
+        },
+      });
+      const api = yield* tracker;
+      const detail = yield* api.getIssue({ ...target, key: "ENG-7" });
+      // Both clients remove a picked label from the names in the issue detail, then replace all labels.
+      yield* api.update({
+        ...target,
+        key: "ENG-7",
+        labels: detail.labels
+          .filter((label) => label.name !== "Label 0")
+          .map((label) => label.name),
+      });
+      expect(updates).toEqual([{ labelIds: labels.slice(1).map((label) => label.id) }]);
     }),
   );
 
