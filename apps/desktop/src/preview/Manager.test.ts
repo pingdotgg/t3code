@@ -33,12 +33,7 @@ import * as BrowserSession from "./BrowserSession.ts";
 import * as DesktopBrowserHost from "./DesktopBrowserHost.ts";
 import * as PreviewManager from "./Manager.ts";
 import * as PreviewPasskeys from "./Passkeys.ts";
-import {
-  ANNOTATION_CAPTURED_CHANNEL,
-  CANCEL_PICK_CHANNEL,
-  ELEMENT_PICKED_CHANNEL,
-  START_PICK_CHANNEL,
-} from "./GuestProtocol.ts";
+import { ELEMENT_PICKED_CHANNEL, START_PICK_CHANNEL } from "./GuestProtocol.ts";
 
 describe("previewWindowOpenAction", () => {
   const details = (overrides: {
@@ -2064,81 +2059,127 @@ describe("PreviewManager", () => {
     ),
   );
 
-  effectIt.effect.each(["new document", "same document"] as const)(
-    "keeps the annotation toolbar usable on navigation to a %s",
-    (documentChange) =>
-      withManager((manager) =>
-        Effect.gen(function* () {
-          const guest = new NodeEvents.EventEmitter();
-          const ipc = new NodeEvents.EventEmitter();
-          const started = yield* Deferred.make<void>();
-          let overlayOpen = false;
-          const capturePage = async () => ({
-            ...makeStillImage(),
-            getSize: () => ({ width: 0, height: 0 }),
-          });
-          const preview = Object.assign(makeTestPreviewWebContents(capturePage), {
+  effectIt.effect("keeps element picking active during subframe navigation", () =>
+    withManager((manager) =>
+      Effect.gen(function* () {
+        const listeners = new Map<string, (...args: unknown[]) => void>();
+        fromId.mockReturnValue({
+          id: 42,
+          isDestroyed: () => false,
+          getType: () => "webview",
+          getURL: () => "https://example.com",
+          getTitle: () => "Example",
+          isLoadingMainFrame: () => false,
+          isFocused: () => true,
+          getZoomFactor: () => 1,
+          setZoomFactor: vi.fn(),
+          setAudioMuted: vi.fn(),
+          isCurrentlyAudible: () => false,
+          on: vi.fn((event: string, listener: (...args: unknown[]) => void) => {
+            listeners.set(event, listener);
+          }),
+          once: vi.fn((event: string, listener: (...args: unknown[]) => void) => {
+            listeners.set(event, (...args) => {
+              listeners.delete(event);
+              listener(...args);
+            });
+          }),
+          off: vi.fn(),
+          ipc: { on: vi.fn(), off: vi.fn(), removeListener: vi.fn() },
+          send: webviewSend,
+          navigationHistory: { canGoBack: () => false, canGoForward: () => false },
+          setIgnoreMenuShortcuts: vi.fn(),
+          setWindowOpenHandler: vi.fn(),
+          debugger: {
+            isAttached: () => false,
+            attach: vi.fn(),
+            sendCommand: vi.fn(async () => undefined),
+            on: vi.fn(),
+            off: vi.fn(),
+          },
+        } as never);
+
+        yield* manager.createTab("tab_1");
+        yield* manager.registerWebview("tab_1", 42);
+        const pick = yield* manager.pickElement("tab_1").pipe(Effect.forkChild);
+        yield* Effect.yieldNow;
+
+        listeners.get("did-start-navigation")?.({
+          url: "about:blank",
+          isSameDocument: false,
+          isMainFrame: false,
+          frame: null,
+        });
+        yield* Effect.yieldNow;
+        expect(pick.pollUnsafe()).toBeUndefined();
+
+        listeners.get("did-start-navigation")?.({
+          url: "https://example.com/next",
+          isSameDocument: false,
+          isMainFrame: true,
+          frame: null,
+        });
+        yield* Effect.yieldNow;
+        expect(pick.pollUnsafe()).toBeDefined();
+        expect(yield* Fiber.join(pick)).toBeNull();
+      }),
+    ),
+  );
+
+  effectIt.effect("keeps an annotation open across a same-document navigation", () =>
+    withManager((manager) =>
+      Effect.gen(function* () {
+        const guest = new NodeEvents.EventEmitter();
+        const ipc = new NodeEvents.EventEmitter();
+        const started = yield* Deferred.make<void>();
+        const capturePage = async () => ({
+          ...makeStillImage(),
+          getSize: () => ({ width: 0, height: 0 }),
+        });
+        fromId.mockReturnValue(
+          Object.assign(makeTestPreviewWebContents(capturePage), {
             on: guest.on.bind(guest),
             once: guest.once.bind(guest),
             off: guest.off.bind(guest),
             ipc,
             isFocused: () => true,
             send: (channel: string) => {
-              if (channel === START_PICK_CHANNEL) {
-                overlayOpen = true;
-                Deferred.doneUnsafe(started, Effect.void);
-              }
-              if (channel === CANCEL_PICK_CHANNEL || channel === ANNOTATION_CAPTURED_CHANNEL)
-                overlayOpen = false;
+              if (channel === START_PICK_CHANNEL) Deferred.doneUnsafe(started, Effect.void);
             },
-          });
-          fromId.mockReturnValue(preview);
-          yield* manager.createTab("tab_1");
-          yield* manager.registerWebview("tab_1", 42);
-          const pick = yield* manager.pickElement("tab_1").pipe(Effect.forkChild);
-          yield* Deferred.await(started);
+          }),
+        );
+        yield* manager.createTab("tab_1");
+        yield* manager.registerWebview("tab_1", 42);
+        const pick = yield* manager.pickElement("tab_1").pipe(Effect.forkChild);
+        yield* Deferred.await(started);
 
-          guest.emit("did-start-navigation", { isMainFrame: false, isSameDocument: false });
-          expect(pick.pollUnsafe()).toBeUndefined();
+        const url = "https://example.com/#details";
+        guest.emit("did-start-navigation", { url, isMainFrame: true, isSameDocument: true });
+        yield* Effect.yieldNow;
+        expect(pick.pollUnsafe()).toBeUndefined();
 
-          const sameDocument = documentChange === "same document";
-          const url = sameDocument ? "https://example.com/#details" : "https://example.com/next";
-          guest.emit("did-start-navigation", {
-            url,
-            isMainFrame: true,
-            isSameDocument: sameDocument,
-          });
-          if (!sameDocument) {
-            expect(yield* Fiber.join(pick)).toBeNull();
-            return;
-          }
-
-          const comment = "Check this section";
-          const shownComment = overlayOpen ? comment : undefined;
-          if (overlayOpen) {
-            const rect = { x: 10, y: 10, width: 100, height: 80 };
-            ipc.emit(
-              ELEMENT_PICKED_CHANNEL,
-              {},
-              {
-                id: "annotation_1",
-                pageUrl: url,
-                pageTitle: "Example",
-                comment,
-                elements: [],
-                regions: [{ id: "region_1", rect }],
-                strokes: [],
-                styleChanges: [],
-                screenshot: null,
-                createdAt: "2026-09-05T00:00:00.000Z",
-              } satisfies PreviewAnnotationPayload,
-              rect,
-              "attach",
-            );
-          }
-          expect((yield* Fiber.join(pick))?.annotation.comment).toBe(shownComment);
-        }),
-      ),
+        const rect = { x: 10, y: 10, width: 100, height: 80 };
+        ipc.emit(
+          ELEMENT_PICKED_CHANNEL,
+          {},
+          {
+            id: "annotation_1",
+            pageUrl: url,
+            pageTitle: "Example",
+            comment: "Check this section",
+            elements: [],
+            regions: [{ id: "region_1", rect }],
+            strokes: [],
+            styleChanges: [],
+            screenshot: null,
+            createdAt: "2026-09-05T00:00:00.000Z",
+          } satisfies PreviewAnnotationPayload,
+          rect,
+          "attach",
+        );
+        expect((yield* Fiber.join(pick))?.annotation.comment).toBe("Check this section");
+      }),
+    ),
   );
 
   effectIt.effect("keeps annotation send grants isolated and updates an active pick", () =>
