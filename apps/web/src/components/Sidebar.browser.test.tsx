@@ -911,17 +911,24 @@ describe("sidebar thread card layout", () => {
       const issueKey = card.querySelector<HTMLElement>(
         '[aria-label^="Issue ABCDE-1234"] span > span',
       );
-      // The key shows in full unless every flexible item on its line is already at its minimum.
+      // A key is clipped only on a full line, and then it still got an even share: no other text
+      // on its line is wider than it, unless that text is already at its minimum.
       if (issueKey && issueKey.scrollWidth > issueKey.clientWidth) {
-        const line = issueKey.closest("button")!.parentElement!;
-        const roomLeft = [...line.children]
-          .filter((child) => child.classList.contains("basis-0"))
-          .map(
-            (child) =>
-              child.getBoundingClientRect().width / scale -
-              (Number.parseFloat(getComputedStyle(child).minWidth) || 0),
-          );
-        expect(Math.max(0, ...roomLeft), `${state}: issue key clipped`).toBeLessThan(0.5);
+        const button = issueKey.closest("button")!;
+        const keyWidth = button.getBoundingClientRect().width / scale;
+        const siblings = [...button.parentElement!.children];
+        const freeRoom = siblings
+          .filter((child) => child.classList.contains("flex-1"))
+          .reduce((sum, child) => sum + child.getBoundingClientRect().width / scale, 0);
+        expect(freeRoom, `${state}: issue key clipped beside free room`).toBeLessThan(0.5);
+        const wider = siblings
+          .filter((child) => child !== button && child.classList.contains("basis-0"))
+          .map((child) => ({
+            width: child.getBoundingClientRect().width / scale,
+            min: Number.parseFloat(getComputedStyle(child).minWidth) || 0,
+          }))
+          .filter(({ width, min }) => width > keyWidth + 0.5 && width > min + 0.5);
+        expect(wider, `${state}: issue key clipped`).toEqual([]);
       }
       if ("top" in layout && layout.top.at(-1) === "time") {
         const inlineTime = card.querySelector(":scope > div:first-child > .tabular-nums");
