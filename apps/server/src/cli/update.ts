@@ -238,7 +238,8 @@ export const repointLauncher = Effect.fn("cli.update.repoint_launcher")(function
     const repointed: Array<string> = [];
     for (const shimPath of yield* findWindowsShims(input.launchedAs, versionsDir)) {
       const current = yield* fs.readFileString(shimPath).pipe(Effect.option);
-      const quoted = Option.isSome(current) ? windowsShimTarget(current.value) : undefined;
+      // Only a shim exactly as written; an edited one is the user's own wrapper.
+      const quoted = Option.isSome(current) ? generatedWindowsShimTarget(current.value) : undefined;
       if (quoted === undefined || !ownsTarget(quoted)) continue;
       yield* remember(shimPath);
       yield* fs

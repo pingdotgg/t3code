@@ -213,6 +213,9 @@ it.layer(NodeServices.layer)("t3 update launcher", (it) => {
       }
       yield* fs.makeDirectory(path.dirname(launcher), { recursive: true });
       yield* fs.symlink(oldExe, launcher);
+      const script = path.join(root, "bin/t3-script");
+      yield* fs.writeFileString(script, posixLauncherScript(oldExe), { mode: 0o755 });
+      yield* fs.writeFileString(path.join(root, "runtime/launchers"), `${script}\n`);
 
       const repointed = yield* repointLauncher({
         launchedAs: launcher,
@@ -221,7 +224,9 @@ it.layer(NodeServices.layer)("t3 update launcher", (it) => {
       });
 
       assert.deepStrictEqual(Option.getOrUndefined(repointed), launcher);
-      assert.equal(yield* fs.readFileString(launcher), posixLauncherScript(newExe));
+      for (const file of [launcher, script]) {
+        assert.equal(yield* fs.readFileString(file), posixLauncherScript(newExe));
+      }
       // Replaced, not written through.
       assert.equal(yield* fs.readFileString(oldExe), "");
     }).pipe(Effect.scoped, Effect.provideService(HostProcess.Platform, "linux")),
@@ -245,15 +250,23 @@ it.layer(NodeServices.layer)("t3 update launcher", (it) => {
       const onPath = path.join(root, "path bin", "t3.cmd");
       yield* fs.makeDirectory(path.dirname(onPath), { recursive: true });
       yield* fs.writeFileString(onPath, `@echo off\r\n"${launchedAs}" %*`);
+      // An edited shim is the user's own wrapper.
+      const wrapper = path.join(root, "wrapper bin", "t3.cmd");
+      const wrapped = `@echo off\r\nset T3_FLAG=1\r\n"${launchedAs}" %*`;
+      yield* fs.makeDirectory(path.dirname(wrapper), { recursive: true });
+      yield* fs.writeFileString(wrapper, wrapped);
 
       const repointed = yield* repointLauncher({ launchedAs, baseDir, targetEntryPath }).pipe(
-        Effect.provideService(HostProcess.Environment, { PATH: path.dirname(onPath) }),
+        Effect.provideService(HostProcess.Environment, {
+          PATH: `${path.dirname(wrapper)};${path.dirname(onPath)}`,
+        }),
       );
 
       assert.equal(Option.getOrUndefined(repointed), onPath);
       for (const shim of [launcher, onPath]) {
         assert.equal(yield* fs.readFileString(shim), `@echo off\r\n"${targetEntryPath}" %*`);
       }
+      assert.equal(yield* fs.readFileString(wrapper), wrapped);
     }).pipe(Effect.scoped, Effect.provideService(HostProcess.Platform, "win32")),
   );
 
@@ -272,11 +285,9 @@ it.layer(NodeServices.layer)("t3 update launcher", (it) => {
         const entry = (version: string) => path.join(home, "runtime/versions", version, "t3");
         for (const version of ["1.0.0", "2.0.0"]) {
           yield* fs.makeDirectory(path.dirname(entry(version)), { recursive: true });
-          yield* fs.writeFileString(
-            entry(version),
-            `#!/bin/sh\nif [ "$1" = --version ]; then echo ${version}; else printf '[%s]\\n' "$0" "$@"; fi\n`,
-            { mode: 0o755 },
-          );
+          yield* fs.writeFileString(entry(version), '#!/bin/sh\nprintf \'[%s]\\n\' "$0" "$@"\n', {
+            mode: 0o755,
+          });
         }
         const launcher = path.join(root, "bin/t3");
         const alias = path.join(root, "alias/t3");
@@ -335,10 +346,7 @@ it.layer(NodeServices.layer)("t3 update launcher", (it) => {
         }
         yield* fs.writeFileString(path.join(home, "runtime/launchers"), `${launcher}\n${custom}\n`);
         yield* repoint({ PATH: path.dirname(launcher) });
-        assert.equal(
-          (yield* spawner.string(ChildProcess.make(custom, ["--version"]))).trim(),
-          "2.0.0",
-        );
+        assert.equal(yield* fs.readFileString(custom), posixLauncherScript(entry("2.0.0")));
       }).pipe(Effect.scoped, Effect.provideService(HostProcess.Platform, "linux")),
   );
 
