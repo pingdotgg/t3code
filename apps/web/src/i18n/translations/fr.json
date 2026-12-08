@@ -23183,5 +23183,10 @@
   "cae9a2562d292fb2": "Supprimé lorsque vous vous déconnectez de T3 Connect ou changez de compte.",
   "d26940b4c84bc412": "Impossible d’associer directement",
   "cf60d69dc03bf548": "Cette route a été modifiée ou supprimée pendant l’association.",
-  "7fb949a3145125c8": "Association…"
+  "7fb949a3145125c8": "Association…",
+  "b5064aa9e445b28f": "Chargez l’interface depuis un serveur de développement Vite ou un dossier de build, comme votre propre fork. N’utilisez que du code de confiance.",
+  "481fdf6aa9c70252": "Utiliser celui fourni",
+  "32eb4273c43a5e00": "Choisir…",
+  "cfbdf75fdb0c8102": "Frontend personnalisé",
+  "746d00d8ba5c8c13": "fork vite serveur de développement dossier de build rechargement à chaud interface ui"
 }

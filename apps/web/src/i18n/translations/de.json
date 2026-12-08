@@ -23147,5 +23147,10 @@
   "cae9a2562d292fb2": "Wird entfernt, wenn du dich von T3 Connect abmeldest oder das Konto wechselst.",
   "d26940b4c84bc412": "Direkte Kopplung fehlgeschlagen",
   "cf60d69dc03bf548": "Diese Route wurde während der Kopplung geändert oder entfernt.",
-  "7fb949a3145125c8": "Wird gekoppelt…"
+  "7fb949a3145125c8": "Wird gekoppelt…",
+  "b5064aa9e445b28f": "Lade die Oberfläche von einem Vite-Entwicklungsserver oder einem Build-Ordner, etwa aus deinem eigenen Fork. Verwende nur Code, dem du vertraust.",
+  "481fdf6aa9c70252": "Mitgeliefertes verwenden",
+  "32eb4273c43a5e00": "Auswählen…",
+  "cfbdf75fdb0c8102": "Eigenes Frontend",
+  "746d00d8ba5c8c13": "fork vite entwicklungsserver build ordner hot reload oberfläche ui"
 }

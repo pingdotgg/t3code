@@ -23072,5 +23072,10 @@
   "cae9a2562d292fb2": "Se elimina cuando cierras sesión en T3 Connect o cambias de cuenta.",
   "d26940b4c84bc412": "No se pudo emparejar directamente",
   "cf60d69dc03bf548": "Esta ruta se modificó o se eliminó durante el emparejamiento.",
-  "7fb949a3145125c8": "Emparejando…"
+  "7fb949a3145125c8": "Emparejando…",
+  "b5064aa9e445b28f": "Carga la interfaz desde un servidor de desarrollo de Vite o una carpeta de compilación, como tu propio fork. Usa solo código en el que confíes.",
+  "481fdf6aa9c70252": "Usar el incluido",
+  "32eb4273c43a5e00": "Elegir…",
+  "cfbdf75fdb0c8102": "Frontend personalizado",
+  "746d00d8ba5c8c13": "fork vite servidor de desarrollo carpeta de compilación recarga en caliente interfaz ui"
 }

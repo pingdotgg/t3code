@@ -25,6 +25,7 @@ import { useEnvironmentIdentificationMode } from "../../hooks/useSettings";
 import { useTheme } from "../../hooks/useTheme";
 import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
+import { Button } from "../ui/button";
 import { Switch } from "../ui/switch";
 import { ThemeLibrary } from "./ThemeSettings";
 import {
@@ -92,6 +93,39 @@ const EFFORT_DISPLAY_LABELS: Record<EffortDisplay, string | Msg> = {
   label: msg({ context: "show effort as a word" })`Word`,
   bars: msg({ context: "show effort as bars" })`Bars`,
 };
+
+function CustomFrontendRow() {
+  const searchableSetting = useSearchableSetting();
+  const gt = useGT();
+  const bridge = window.desktopBridge;
+  const choose = bridge?.chooseCustomFrontend;
+  if (!choose) return null;
+  const restore = bridge.isCustomFrontend?.() ? bridge.restoreBundledFrontend : undefined;
+  return (
+    <SettingsRow
+      {...searchableSetting("custom-frontend")}
+      description={gt`Load the interface from a Vite dev server or a build folder, such as your own fork. Only use code you trust.`}
+      control={
+        <div className="flex w-full gap-2 sm:w-auto">
+          {restore ? (
+            <Button type="button" variant="outline" size="sm" onClick={() => void restore()}>
+              {gt`Use bundled`}
+            </Button>
+          ) : null}
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="flex-1 sm:w-40 sm:flex-none"
+            onClick={() => void choose()}
+          >
+            {gt`Choose…`}
+          </Button>
+        </div>
+      }
+    />
+  );
+}
 
 export function AppearanceSettingsPanel() {
   const searchableSetting = useSearchableSetting();
@@ -402,6 +436,7 @@ export function AppearanceSettingsPanel() {
             />
           }
         />
+        <CustomFrontendRow />
         <AdvancedSettings
           targetIds={[
             searchableSetting("panel-animations").id,

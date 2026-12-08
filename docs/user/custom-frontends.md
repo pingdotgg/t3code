@@ -16,11 +16,11 @@ Send me the exact Local URL as soon as Vite is ready, and keep Vite
 running while you work.
 ```
 
-**If you’re an agent following this guide**, send the URL with instructions to open **View → Use Custom Frontend…** in the desktop app, paste the URL, and choose **Trust and Use** if the user trusts the checkout. For [Tailscale or LAN](#connect-over-tailscale-or-a-lan), also send the fingerprint when it appears in the server terminal so the user can compare it before confirming.
+**If you’re an agent following this guide**, send the URL with instructions to open **Settings → Appearance → Custom frontend** in the desktop app, choose **Choose…**, paste the URL, and choose **Trust and Use** if the user trusts the checkout. For [Tailscale or LAN](#connect-over-tailscale-or-a-lan), also send the fingerprint when it appears in the server terminal so the user can compare it before confirming.
 
 ## Choose a frontend
 
-Open **View → Use Custom Frontend…** in the desktop app. Paste a development server URL or a build folder path, then choose **Trust and Use**. T3 Code remembers this choice on this device.
+In the desktop app, open **Settings → Appearance** and choose **Choose…** beside **Custom frontend**. **View → Use Custom Frontend…** opens the same picker. Paste a development server URL or a build folder path, then choose **Trust and Use**. T3 Code remembers this choice on this device.
 
 - **Live edits** — In a compatible T3 Code checkout, run `vp run dev:web` and paste the **Local** URL. React and CSS changes usually appear without a page reload. Changes outside a component can reload the whole window.
 - **Built files** — Paste the full path to the folder containing `index.html`, such as `~/projects/t3code/apps/web/dist`, or choose **Browse…**. T3 Code watches the folder and reloads when the build changes.
@@ -39,7 +39,7 @@ cd apps/web
 vp build --watch
 ```
 
-After the first build, choose **View → Use Custom Frontend…** and browse to `apps/web/dist` or paste its absolute path. Leave the command running to rebuild on edits. For a one-off build, use `vp build` without `--watch`.
+After the first build, open the picker from **Settings → Appearance** and browse to `apps/web/dist` or paste its absolute path. Leave the command running to rebuild on edits. For a one-off build, use `vp build` without `--watch`.
 
 Keep these parts of the web app intact when customizing it.
 

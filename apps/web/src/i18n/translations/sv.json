@@ -22921,5 +22921,10 @@
   "cae9a2562d292fb2": "Tas bort när du loggar ut från T3 Connect eller byter konto.",
   "d26940b4c84bc412": "Det gick inte att parkoppla direkt",
   "cf60d69dc03bf548": "Den här rutten ändrades eller togs bort under parkopplingen.",
-  "7fb949a3145125c8": "Parkopplar…"
+  "7fb949a3145125c8": "Parkopplar…",
+  "b5064aa9e445b28f": "Läs in gränssnittet från en Vite-utvecklingsserver eller en byggmapp, till exempel din egen fork. Använd bara kod du litar på.",
+  "481fdf6aa9c70252": "Använd inbyggt",
+  "32eb4273c43a5e00": "Välj…",
+  "cfbdf75fdb0c8102": "Eget frontend",
+  "746d00d8ba5c8c13": "fork vite utvecklingsserver byggmapp hot reload gränssnitt ui"
 }

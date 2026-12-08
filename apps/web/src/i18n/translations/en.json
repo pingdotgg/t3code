@@ -22786,5 +22786,10 @@
   "cae9a2562d292fb2": "Removed when you sign out of T3 Connect or switch accounts.",
   "d26940b4c84bc412": "Could not pair directly",
   "cf60d69dc03bf548": "This route changed or was removed while pairing.",
-  "7fb949a3145125c8": "Pairing…"
+  "7fb949a3145125c8": "Pairing…",
+  "b5064aa9e445b28f": "Load the interface from a Vite dev server or a build folder, such as your own fork. Only use code you trust.",
+  "481fdf6aa9c70252": "Use bundled",
+  "32eb4273c43a5e00": "Choose…",
+  "cfbdf75fdb0c8102": "Custom frontend",
+  "746d00d8ba5c8c13": "fork vite dev server build folder hot reload interface ui"
 }
