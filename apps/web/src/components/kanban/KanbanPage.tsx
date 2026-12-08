@@ -175,6 +175,7 @@ export function KanbanPage() {
               <section
                 key={column}
                 aria-label={labels[column]}
+                data-zebra={index % 2 === 0 ? undefined : "shade"}
                 onDragOver={(event) => {
                   if (!event.dataTransfer.types.includes(DRAG_MIME)) return;
                   event.preventDefault();
@@ -607,7 +608,7 @@ function KanbanCard(props: { readonly card: BoardCard }) {
           setDetailsOpen(true);
         }}
         onContextMenu={showMenu}
-        className="flex cursor-grab flex-col gap-1.5 rounded-md border bg-background p-2 text-sm shadow-xs hover:border-foreground/20 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset focus-visible:outline-none active:cursor-grabbing"
+        className="flex cursor-grab flex-col gap-1.5 rounded-md border bg-background p-2 text-sm shadow-xs in-data-[zebra=shade]:bg-card hover:border-foreground/20 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset focus-visible:outline-none active:cursor-grabbing"
       >
         <span className="flex items-start gap-1.5 font-medium">
           {task.task !== null ? (

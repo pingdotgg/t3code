@@ -2319,6 +2319,7 @@ code {
 
 .chat-markdown strong {
   font-weight: 700;
+  color: var(--contrast-foreground);
 }
 
 .chat-markdown pre {
