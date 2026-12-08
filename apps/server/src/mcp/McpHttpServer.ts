@@ -21,6 +21,7 @@ import { AiError, McpProtocol, McpSchema, McpServer, Tool, Toolkit } from "effec
 import { HttpBody, HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import {
   AuthSessionId,
+  DesktopToolError,
   DeviceToolError,
   OrchestratorMcpFailure,
   PreviewAutomationError,
@@ -119,6 +120,15 @@ import {
   DeviceScreenshotToolkit,
   DeviceStandardToolkit,
 } from "./toolkits/device/tools.ts";
+import * as DesktopActions from "../vanator/desktop/DesktopActions.ts";
+import * as DesktopHandlers from "./toolkits/desktop/handlers.ts";
+import {
+  DesktopImageToolkit,
+  type DesktopImageToolResult,
+  DesktopScreenshotTool,
+  DesktopSnapshotTool,
+  DesktopStandardToolkit,
+} from "./toolkits/desktop/tools.ts";
 import * as HtmlHandlers from "./toolkits/html/handlers.ts";
 import { MessageToolkit } from "./toolkits/message/tools.ts";
 import * as MessageHandlers from "./toolkits/message/handlers.ts";
@@ -1053,6 +1063,82 @@ const registerDeviceScreenshot = Effect.fn("McpHttpServer.registerDeviceScreensh
 
 const isOrchestratorMcpFailure = Schema.is(OrchestratorMcpFailure);
 const isDeviceToolError = Schema.is(DeviceToolError);
+const isDesktopToolError = Schema.is(DesktopToolError);
+
+const registerDesktopImageTools = Effect.fn("McpHttpServer.registerDesktopImageTools")(
+  function* () {
+    const server = yield* McpServer.McpServer;
+    const desktopActions = yield* DesktopActions.DesktopActions;
+    const threads = yield* ThreadManagementService.ThreadManagementService;
+    const built = yield* decodeAsAdvertised(DesktopImageToolkit);
+
+    const registerOne = (
+      tool: typeof DesktopSnapshotTool | typeof DesktopScreenshotTool,
+      operation: "snapshot" | "screenshot",
+    ) =>
+      server.addTool({
+        tool: new McpSchema.Tool({
+          name: tool.name,
+          description: Tool.getDescription(tool),
+          inputSchema: advertisedJsonSchema(tool),
+          annotations: {
+            ...Context.getOption(tool.annotations, Tool.Title).pipe(
+              Option.map((title) => ({ title })),
+              Option.getOrUndefined,
+            ),
+            readOnlyHint: Context.get(tool.annotations, Tool.Readonly),
+            destructiveHint: Context.get(tool.annotations, Tool.Destructive),
+            idempotentHint: Context.get(tool.annotations, Tool.Idempotent),
+            openWorldHint: Context.get(tool.annotations, Tool.OpenWorld),
+          },
+        }),
+        annotations: tool.annotations,
+        handle: (payload) =>
+          Effect.withFiber((fiber) => {
+            const invocation = Context.getUnsafe(
+              fiber.context,
+              McpInvocationContext.McpInvocationContext,
+            );
+            return built.handle(tool.name, payload).pipe(
+              Stream.unwrap,
+              Stream.run(Sink.last()),
+              Effect.flatMap(Effect.fromOption),
+              Effect.provideService(DesktopActions.DesktopActions, desktopActions),
+              Effect.provideService(ThreadManagementService.ThreadManagementService, threads),
+              Effect.provideService(McpInvocationContext.McpInvocationContext, invocation),
+              Effect.matchCauseEffect({
+                onFailure: imageToolFailure(tool.name, operation, (error) =>
+                  isDesktopToolError(error) || isOrchestratorMcpFailure(error)
+                    ? error.message
+                    : (parameterValidationMessage(error) ?? `${tool.name} failed.`),
+                ),
+                onSuccess: ({ encodedResult }) => {
+                  const { text, images } = encodedResult as DesktopImageToolResult;
+                  const metadata = { text, imageCount: images.length };
+                  return Effect.succeed(
+                    new McpSchema.CallToolResult({
+                      isError: false,
+                      structuredContent: metadata,
+                      content: [
+                        { type: "text" as const, text },
+                        ...images.map((image) => ({
+                          type: "image" as const,
+                          data: new Uint8Array(Buffer.from(image.data, "base64")),
+                          mimeType: image.mimeType,
+                        })),
+                      ],
+                    }),
+                  );
+                },
+              }),
+            );
+          }),
+      });
+
+    yield* registerOne(DesktopSnapshotTool, "snapshot");
+    yield* registerOne(DesktopScreenshotTool, "screenshot");
+  },
+);
 
 const registerHtmlPreview = Effect.fn("McpHttpServer.registerHtmlPreview")(function* () {
   const htmlRender = yield* HtmlRender.HtmlRender;
@@ -1313,6 +1399,8 @@ const withToolAnalytics =
 const SCREENSHOT_TOOLS: ReadonlySet<string> = new Set([
   "preview_snapshot",
   "device_screenshot",
+  "desktop_snapshot",
+  "desktop_screenshot",
   "html_preview",
 ]);
 
@@ -1638,6 +1726,21 @@ export const layerDeviceToolkit = Layer.mergeAll(
   layerDeviceScreenshotRegistration,
 );
 
+const layerDesktopStandardToolkitRegistration = toolkitRegistration(
+  DesktopStandardToolkit,
+  DesktopHandlers.layerStandard,
+);
+
+const layerDesktopImageRegistration = imageToolRegistration(
+  registerDesktopImageTools(),
+  DesktopHandlers.layerImage,
+);
+
+export const layerDesktopToolkit = Layer.mergeAll(
+  layerDesktopStandardToolkitRegistration,
+  layerDesktopImageRegistration,
+).pipe(Layer.provide(DesktopActions.layer));
+
 /**
  * `McpServer` for in-process calls, which provide `McpInvocationContext`
  * around `callTool` as the auth middleware does for each /mcp request.
@@ -1683,6 +1786,7 @@ export const layerTools = Layer.mergeAll(
   layerPullRequestsToolkit,
   layerIssuesToolkit,
   layerDeviceToolkit,
+  layerDesktopToolkit,
   layerHtmlToolkit,
   layerMessageToolkit,
 );

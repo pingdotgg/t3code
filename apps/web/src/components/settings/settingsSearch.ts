@@ -1245,6 +1245,27 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("allow simulator emulator ios android drive tools sessions")],
   },
   {
+    id: "agent-desktop-access",
+    title: msg("Agent desktop control (Windows)"),
+    to: "/settings/devices",
+    targetId: "devices",
+    searchTerms: [msg("windows desktop computer use control vanator policy")],
+  },
+  {
+    id: "desktop-allowlist",
+    title: msg("Desktop allowlist"),
+    to: "/settings/devices",
+    targetId: "devices",
+    searchTerms: [msg("windows desktop allowlist process notepad write execute")],
+  },
+  {
+    id: "desktop-sensitive-apps",
+    title: msg("Sensitive desktop apps"),
+    to: "/settings/devices",
+    targetId: "devices",
+    searchTerms: [msg("windows desktop sensitive apps confirm approval floor")],
+  },
+  {
     id: "device-hub",
     title: msg("Use devices"),
     to: "/settings/devices",

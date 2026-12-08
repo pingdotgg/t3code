@@ -4,6 +4,7 @@ import { DeviceToolVersions } from "../device/DeviceToolVersions";
 import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
 import { ScopedSwitch } from "./ScopedSwitch";
 import { DeviceSourcesSettings } from "./DeviceSourcesSettings";
+import { DesktopControlSettings } from "./DesktopControlSettings";
 import {
   AuthSettingsWriteScope,
   BrowserImportFailureReason,
@@ -879,6 +880,7 @@ function DeviceIntegrationSettings() {
           enabled={settings.enableDeviceSupport}
           agentAccessEnabled={settings.enableAgentDeviceAccess}
         />
+        <DesktopControlSettings environmentId={environmentId} />
       </SettingsSection>
       <DeviceSourcesSettings
         supportsEas={state.supportsEasHosts === true}

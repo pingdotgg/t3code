@@ -114,6 +114,7 @@ import * as ServerEnvironment from "../src/environment/ServerEnvironment.ts";
 import * as EnvironmentTheme from "../src/environmentTheme.ts";
 import { eventStreamResponse } from "../src/eventStreamResponse.ts";
 import * as FeedbackStore from "../src/feedback/FeedbackStore.ts";
+import * as DesktopPolicyService from "../src/vanator/policy/DesktopPolicyService.ts";
 import * as PolicyCheckpoint from "../src/vanator/policy/PolicyCheckpoint.ts";
 import * as GitWorkflowService from "../src/git/GitWorkflowService.ts";
 import * as GuestShareService from "../src/guest/GuestShareService.ts";
@@ -1383,6 +1384,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
         Layer.mock(SecretRequests.SecretRequests)({}),
         Layer.mock(FeedbackStore.FeedbackStore)({}),
         Layer.mock(PolicyCheckpoint.PolicyCheckpoint)({}),
+        Layer.mock(DesktopPolicyService.DesktopPolicyService)({}),
         Layer.mock(SecretResolver.SecretResolver)({}),
         Layer.mock(GuestShareService.GuestShareService)({}),
         Layer.mock(ServerRuntimeStartup.ServerRuntimeStartup)({

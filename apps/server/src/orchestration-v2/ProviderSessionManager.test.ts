@@ -957,6 +957,7 @@ function runBrowserAccessScenario(input: {
   readonly projectOverride: boolean;
   readonly deviceOverride?: boolean;
   readonly enableAgentDeviceAccess?: boolean;
+  readonly enableAgentDesktopAccess?: boolean;
   readonly enableDeviceSupport?: boolean;
   readonly createThread?: boolean;
   readonly projectExists?: boolean;
@@ -1024,6 +1025,9 @@ function runBrowserAccessScenario(input: {
               ...(input.enableAgentDeviceAccess === undefined
                 ? {}
                 : { enableAgentDeviceAccess: input.enableAgentDeviceAccess }),
+              ...(input.enableAgentDesktopAccess === undefined
+                ? {}
+                : { enableAgentDesktopAccess: input.enableAgentDesktopAccess }),
               ...(input.enableDeviceSupport === undefined
                 ? {}
                 : { enableDeviceSupport: input.enableDeviceSupport }),
@@ -5216,6 +5220,112 @@ it.effect("ProviderSessionManagerV2 withholds device tools while device support 
       "agent device access granted device tools with device support off for a missing project",
     );
   }),
+);
+
+it.effect(
+  "ProviderSessionManagerV2 grants desktop capability only on Windows when enabled and not for subagents, and rotates credentials when toggled",
+  () =>
+    Effect.gen(function* () {
+      const enabledOnWin = yield* runBrowserAccessScenario({
+        enableAgentBrowserAccess: false,
+        projectOverride: false,
+        enableAgentDesktopAccess: true,
+      }).pipe(Effect.provideService(HostProcess.Platform, "win32"));
+      assert.isTrue(enabledOnWin?.capabilities?.has("desktop"));
+
+      const disabledOnWin = yield* runBrowserAccessScenario({
+        enableAgentBrowserAccess: false,
+        projectOverride: false,
+        enableAgentDesktopAccess: false,
+      }).pipe(Effect.provideService(HostProcess.Platform, "win32"));
+      assert.isFalse(disabledOnWin?.capabilities?.has("desktop"));
+
+      const enabledOnMac = yield* runBrowserAccessScenario({
+        enableAgentBrowserAccess: false,
+        projectOverride: false,
+        enableAgentDesktopAccess: true,
+      }).pipe(Effect.provideService(HostProcess.Platform, "darwin"));
+      assert.isFalse(enabledOnMac?.capabilities?.has("desktop"));
+
+      const subagentOnWin = yield* runBrowserAccessScenario({
+        enableAgentBrowserAccess: false,
+        projectOverride: false,
+        enableAgentDesktopAccess: true,
+        delegatedBy: ThreadId.make("parent-thread-desktop"),
+      }).pipe(Effect.provideService(HostProcess.Platform, "win32"));
+      assert.isFalse(subagentOnWin?.capabilities?.has("desktop"));
+
+      // Credential reuse must check the desktop capability and rotate when toggled.
+      const state = yield* Ref.make(emptyState);
+      const mcpConfigs = yield* Ref.make<
+        ReadonlyArray<McpProviderSession.McpProviderSessionConfig | undefined>
+      >([]);
+      const projectId = ProjectId.make("project-desktop-rotate");
+      const threadId = ThreadId.make("thread-desktop-rotate");
+      const settingsLayer = ServerSettings.layerTest({
+        enableAgentDesktopAccess: false,
+      });
+      yield* Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+        const serverSettings = yield* ServerSettings.ServerSettingsService;
+        const now = yield* DateTime.now;
+        const providerSessionId = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId,
+        });
+        yield* eventSink.write({
+          events: [
+            yield* makeThreadCreatedEvent({
+              idAllocator,
+              threadId,
+              now,
+              projectId,
+            }),
+          ],
+        });
+        yield* manager
+          .open({ threadId, providerSessionId, modelSelection, runtimePolicy })
+          .pipe(Effect.ignore);
+        const first = yield* mcpSessions.read(threadId);
+        assert.isDefined(first);
+        assert.isFalse(first?.capabilities?.has("desktop"));
+
+        yield* manager.detach({ providerSessionId, threadId, detail: "Re-attach check." });
+        yield* manager
+          .open({ threadId, providerSessionId, modelSelection, runtimePolicy })
+          .pipe(Effect.ignore);
+        const second = yield* mcpSessions.read(threadId);
+        assert.equal(second?.providerSessionId, first?.providerSessionId);
+        assert.equal(second?.authorizationHeader, first?.authorizationHeader);
+
+        yield* manager.detach({ providerSessionId, threadId, detail: "Desktop setting toggled." });
+        yield* serverSettings.updateSettings({ enableAgentDesktopAccess: true });
+        yield* manager
+          .open({ threadId, providerSessionId, modelSelection, runtimePolicy })
+          .pipe(Effect.ignore);
+        const third = yield* mcpSessions.read(threadId);
+        assert.isDefined(third);
+        assert.isTrue(third?.capabilities?.has("desktop"));
+        assert.notEqual(third?.providerSessionId, second?.providerSessionId);
+        assert.notEqual(third?.authorizationHeader, second?.authorizationHeader);
+      }).pipe(
+        Effect.provide(
+          Layer.merge(
+            settingsLayer,
+            layerTest({
+              state,
+              idleTimeoutMs: 1_000,
+              mcpConfigs,
+              serverSettingsLayer: settingsLayer,
+            }),
+          ),
+        ),
+        Effect.provideService(HostProcess.Platform, "win32"),
+      );
+    }),
 );
 
 // regression: #49432 the four-hour idle pin cap killed background work that dies with its process

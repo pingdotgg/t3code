@@ -1,3 +1,4 @@
+import type { DesktopRuntimeState, DesktopRuntimeStatus } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as McpClient from "effect/ai/McpClient";
 import * as McpProtocol from "effect/ai/McpProtocol";
@@ -23,13 +24,7 @@ import { WINDOWS_MCP_EXCLUDED_TOOLS, ensureWindowsMcpInstalled } from "./windows
 const STARTUP_TIMEOUT = Duration.seconds(30);
 const EXIT_SETTLE_TIMEOUT = Duration.seconds(2);
 
-export type DesktopRuntimeState = "stopped" | "installing" | "starting" | "running" | "crashed";
-
-export interface DesktopRuntimeStatus {
-  readonly state: DesktopRuntimeState;
-  readonly pid?: number;
-  readonly lastError?: string;
-}
+export type { DesktopRuntimeState, DesktopRuntimeStatus };
 
 /**
  * Runs the pinned Windows-MCP as a stdio MCP child of the server, started on first use. The

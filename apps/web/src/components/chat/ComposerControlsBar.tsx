@@ -2,10 +2,13 @@ import type { ChatComposerProps } from "./ChatComposer";
 import type { PromptUltrathink } from "./TraitsPicker";
 import type { ProviderInstanceEntry } from "../../providerInstances";
 import { type AppModelOption } from "../../modelSelection";
+import { useAtomValue } from "@effect/atom-react";
 import { useGT, useMessages } from "gt-react";
 import { CircleAlertIcon } from "lucide-react";
 import { CompactComposerControlsMenu } from "./CompactComposerControlsMenu";
 import { ComposerControl } from "./ComposerControl";
+import { ComposerDesktopControlChip } from "./ComposerDesktopControlChip";
+import { serverEnvironment } from "../../state/server";
 import {
   ComposerFooterModeControls,
   ComposerModelPicker,
@@ -150,6 +153,10 @@ export function ComposerControlsBar(props: {
   const controlSize = composerControlsCollapsed ? "xs" : "sm";
   const gt = useGT();
   const m = useMessages();
+  const desktopAccessEnabled =
+    useAtomValue(serverEnvironment.settingsValueAtom(environmentId))?.enableAgentDesktopAccess ===
+    true;
+  const showDesktopControlChip = desktopAccessEnabled && routeKind === "server";
   const applyThreadModelPick = useApplyThreadModelPick();
   const applyRouteThreadModelPick = useStableCallback(() => applyThreadModelPick(routeThreadRef));
   const traitsInput = resolveComposerTraitsInput({
@@ -269,6 +276,14 @@ export function ComposerControlsBar(props: {
   ) : (
     <>
       {composerModelPicker}
+      {showDesktopControlChip ? (
+        <ComposerDesktopControlChip
+          environmentId={environmentId}
+          threadId={routeThreadRef.threadId}
+          size={controlSize}
+          hidden={composerControlsHidden}
+        />
+      ) : null}
 
       <>
         {restingBlockDefs.map((def, index) => {

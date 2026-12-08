@@ -503,6 +503,30 @@ describe("PolicyCheckpoint", () => {
     }),
   );
 
+  it.effect("names the resolved Start Menu launch target on the card", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness;
+      yield* Effect.gen(function* () {
+        const checkpoint = yield* PolicyCheckpoint.PolicyCheckpoint;
+        const fiber = yield* checkpoint
+          .authorize({
+            threadId: THREAD_ID,
+            runId: RUN_ID,
+            nodeId: NODE_ID,
+            tool: "App",
+            args: { mode: "launch", name: "notepad", app_id: "notepad-id" },
+            target: { processName: "notepad.exe" },
+            launchIdentity: "C:\\Windows\\system32\\notepad.exe",
+          })
+          .pipe(Effect.forkChild);
+
+        const card = yield* Deferred.await(harness.pendingSignal);
+        expect(card.summary).toContain("Launches: C:\\Windows\\system32\\notepad.exe");
+        yield* Fiber.interrupt(fiber);
+      }).pipe(Effect.provide(harness.fullLayer));
+    }),
+  );
+
   it.effect(
     "raises and answers the server card for an OpenCode thread with no provider elicitation",
     () =>
@@ -549,6 +573,105 @@ describe("PolicyCheckpoint", () => {
               floor_rule: "clipboard_read",
               outcome: "approved",
             },
+          ]);
+        }).pipe(Effect.provide(harness.fullLayer));
+      }),
+  );
+
+  it.effect(
+    "resolves concurrent approval cards in one thread independently and rejects late answers",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness;
+        yield* Effect.gen(function* () {
+          const checkpoint = yield* PolicyCheckpoint.PolicyCheckpoint;
+          const sql = yield* SqlClient.SqlClient;
+
+          const fiberA = yield* checkpoint
+            .authorize({
+              threadId: THREAD_ID,
+              runId: RUN_ID,
+              nodeId: NODE_ID,
+              tool: "Click",
+              args: { loc: [10, 10] },
+              target: { processName: "notepad.exe" },
+            })
+            .pipe(Effect.forkChild);
+
+          const fiberB = yield* checkpoint
+            .authorize({
+              threadId: THREAD_ID,
+              runId: RUN_ID,
+              nodeId: NODE_ID,
+              tool: "Click",
+              args: { loc: [20, 20] },
+              target: { processName: "calc.exe" },
+            })
+            .pipe(Effect.forkChild);
+
+          yield* TestClock.adjust(Duration.millis(10));
+          const pendingCards = (yield* Ref.get(harness.dispatched)).filter(
+            (entry) => entry.approvalStatus === "pending",
+          );
+          expect(pendingCards).toHaveLength(2);
+          const cardNotepad = pendingCards.find((card) => card.targetProcess === "notepad")!;
+          const cardCalc = pendingCards.find((card) => card.targetProcess === "calc")!;
+          expect(cardNotepad.turnItemId).not.toBe(cardCalc.turnItemId);
+
+          // Decline card A and approve card B; each resolves independently.
+          yield* checkpoint.answer({
+            threadId: THREAD_ID,
+            turnItemId: cardNotepad.turnItemId,
+            answer: "decline",
+          });
+          yield* checkpoint.answer({
+            threadId: THREAD_ID,
+            turnItemId: cardCalc.turnItemId,
+            answer: "approve",
+          });
+          yield* TestClock.adjust(Duration.millis(250));
+
+          const [resultA, resultB] = yield* Effect.all([Fiber.join(fiberA), Fiber.join(fiberB)]);
+          expect(resultA.allowed).toBe(false);
+          expect(resultB.allowed).toBe(true);
+
+          // Late answer on a timed-out card fails with already_answered.
+          const fiberTimeout = yield* checkpoint
+            .authorize({
+              threadId: THREAD_ID,
+              runId: RUN_ID,
+              nodeId: NODE_ID,
+              tool: "Click",
+              args: { loc: [30, 30] },
+              target: { processName: "mspaint.exe" },
+              timeoutMs: 1_000,
+            })
+            .pipe(Effect.forkChild);
+
+          yield* TestClock.adjust(Duration.millis(10));
+          const paintCard = (yield* Ref.get(harness.dispatched)).find(
+            (entry) => entry.targetProcess === "mspaint" && entry.approvalStatus === "pending",
+          )!;
+          yield* TestClock.adjust(Duration.millis(1_000));
+          const timeoutRes = yield* Fiber.join(fiberTimeout);
+          expect(timeoutRes.allowed).toBe(false);
+
+          const lateAnswer = yield* checkpoint
+            .answer({
+              threadId: THREAD_ID,
+              turnItemId: paintCard.turnItemId,
+              answer: "approve",
+            })
+            .pipe(Effect.flip);
+          expect(lateAnswer.reason).toBe("already_answered");
+
+          const rows = yield* sql<{ readonly target_process: string; readonly outcome: string }>`
+          SELECT target_process, outcome FROM desktop_actions ORDER BY id ASC
+        `;
+          expect(rows).toEqual([
+            { target_process: "notepad", outcome: "declined" },
+            { target_process: "calc", outcome: "approved" },
+            { target_process: "mspaint", outcome: "timed_out" },
           ]);
         }).pipe(Effect.provide(harness.fullLayer));
       }),
