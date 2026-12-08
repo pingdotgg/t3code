@@ -499,6 +499,8 @@ import {
   DesktopPolicyGetResult,
   DesktopPolicySetLevelInput,
   DesktopPolicySetListsInput,
+  DesktopStopAllInput,
+  DesktopStopAllResult,
 } from "./desktopPolicy.ts";
 import { AgentFeedbackAnswerInput, AgentFeedbackRequestError } from "./agentFeedback.ts";
 import {
@@ -718,6 +720,7 @@ export const WS_METHODS = {
   desktopPolicySetLevel: "desktop.policy.setLevel",
   desktopPolicySetLists: "desktop.policy.setLists",
   desktopConsentSet: "desktop.consent.set",
+  desktopStopAll: "desktop.stopAll",
   agentFeedbackAnswerRequest: "agentFeedback.answerRequest",
   guestShareCreate: "guestShare.create",
   scheduledTasksListWebhookDeliveries: "scheduledTasks.listWebhookDeliveries",
@@ -2699,6 +2702,12 @@ const WsDesktopConsentSetRpc = Rpc.make(WS_METHODS.desktopConsentSet, {
   error: Schema.Union([DesktopPolicyError, EnvironmentAuthorizationError]),
 });
 
+const WsDesktopStopAllRpc = Rpc.make(WS_METHODS.desktopStopAll, {
+  payload: DesktopStopAllInput,
+  success: DesktopStopAllResult,
+  error: EnvironmentAuthorizationError,
+});
+
 const WsAgentFeedbackAnswerRequestRpc = Rpc.make(WS_METHODS.agentFeedbackAnswerRequest, {
   payload: AgentFeedbackAnswerInput,
   error: Schema.Union([AgentFeedbackRequestError, EnvironmentAuthorizationError]),
@@ -2853,6 +2862,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsDesktopPolicySetLevelRpc,
   WsDesktopPolicySetListsRpc,
   WsDesktopConsentSetRpc,
+  WsDesktopStopAllRpc,
   WsAgentFeedbackAnswerRequestRpc,
   WsScheduledTasksListWebhookDeliveriesRpc,
   WsScheduledTasksGetWebhookDeliveryRpc,

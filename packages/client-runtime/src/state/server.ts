@@ -2648,6 +2648,10 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:desktop-consent:set",
       tag: WS_METHODS.desktopConsentSet,
     }),
+    stopDesktopAll: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:desktop:stop-all",
+      tag: WS_METHODS.desktopStopAll,
+    }),
     answerFeedbackRequest: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:agent-feedback:answer-request",
       tag: WS_METHODS.agentFeedbackAnswerRequest,

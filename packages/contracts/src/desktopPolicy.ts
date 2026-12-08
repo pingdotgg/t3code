@@ -57,6 +57,14 @@ export const DesktopConsentSetInput = Schema.Struct({
 });
 export type DesktopConsentSetInput = typeof DesktopConsentSetInput.Type;
 
+export const DesktopStopAllInput = Schema.Struct({});
+export type DesktopStopAllInput = typeof DesktopStopAllInput.Type;
+
+export const DesktopStopAllResult = Schema.Struct({
+  stoppedThreads: Schema.Number,
+});
+export type DesktopStopAllResult = typeof DesktopStopAllResult.Type;
+
 const DESKTOP_POLICY_FAILURE_MESSAGES = {
   store_failed: "Could not read or update desktop policy.",
   too_many_entries: `Desktop app lists support at most ${MAX_DESKTOP_POLICY_LIST_ENTRIES} entries.`,
@@ -89,6 +97,7 @@ export const DesktopToolErrorCode = Schema.Literals([
   "resolution_failed",
   "policy_denied",
   "target_changed",
+  "stopped",
   "runtime_failed",
   "checkpoint_failed",
 ]);
