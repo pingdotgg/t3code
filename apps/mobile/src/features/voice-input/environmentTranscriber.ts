@@ -13,7 +13,7 @@ const maxPcmBytes = pcmBytesPerSecond * VOICE_RECORDING_LIMIT_SECONDS;
 
 export function createEnvironmentTranscriber(input: {
   readonly canSend: () => boolean;
-  readonly prepare: (signal: AbortSignal) => Promise<string>;
+  readonly prepare: (signal: AbortSignal, checkCurrent: () => void) => Promise<string>;
   readonly decode: (uri: string) => Promise<Uint8Array>;
   readonly upload: (pcm: Uint8Array, signal: AbortSignal, locale: string) => Promise<string>;
 }): VoiceTranscriber {
@@ -30,10 +30,12 @@ export function createEnvironmentTranscriber(input: {
     async prepare({ signal }) {
       check(signal);
       let locale = "auto";
-      const ready = input.prepare(signal).then((resolved) => {
-        check(signal);
-        locale = resolved;
-      });
+      const ready = input
+        .prepare(signal, () => check(signal))
+        .then((resolved) => {
+          check(signal);
+          locale = resolved;
+        });
       void ready.catch(() => {});
       return {
         get locale() {

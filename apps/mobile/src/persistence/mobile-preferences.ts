@@ -243,6 +243,17 @@ const isToolCallVisibility = Schema.is(ToolCallVisibility);
 const isPullRequestMergeMethod = Schema.is(PullRequestMergeMethod);
 const isSpeechLanguage = Schema.is(SpeechLanguage);
 
+function normalizeSpeechLanguage(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  if (value === "auto") return value;
+  try {
+    const [canonical] = Intl.getCanonicalLocales(value.trim().replaceAll("_", "-"));
+    return isSpeechLanguage(canonical) ? canonical : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 function sanitizePreferences(parsed: Preferences): Preferences {
   const preferences: {
     readAloud?: ReadAloudSettings;
@@ -429,7 +440,8 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     preferences.streamingHapticsEnabled = parsed.streamingHapticsEnabled;
   }
   if (typeof parsed.language === "string") preferences.language = parsed.language;
-  if (isSpeechLanguage(parsed.speechLanguage)) preferences.speechLanguage = parsed.speechLanguage;
+  const speechLanguage = normalizeSpeechLanguage(parsed.speechLanguage);
+  if (speechLanguage !== undefined) preferences.speechLanguage = speechLanguage;
   if (Array.isArray(parsed.microphones)) {
     preferences.microphones = parsed.microphones.flatMap((entry): MicrophoneEntry[] => {
       if (typeof entry !== "object" || entry === null || !isMicrophoneKind(entry.kind)) return [];
@@ -704,7 +716,10 @@ const make = Effect.fn("MobilePreferencesStore.make")(function* () {
               try: () => transform(current),
               catch: (cause) => new MobilePreferencesSaveError({ cause }),
             });
-            const next: Preferences = { ...current, ...patch };
+            const { speechLanguage, ...preferences } = { ...current, ...patch };
+            const language = normalizeSpeechLanguage(speechLanguage);
+            const next: Preferences =
+              language === undefined ? preferences : { ...preferences, speechLanguage: language };
             const payload = yield* encode(PREFERENCES_KEY, next);
             yield* saveJson(payload);
             return next;

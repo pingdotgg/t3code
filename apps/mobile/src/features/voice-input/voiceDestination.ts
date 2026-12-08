@@ -139,23 +139,29 @@ export function runSpeech<A, E>(
     { signal },
   );
 }
-function readSpeechLanguage(): string {
-  const preferences = appAtomRegistry.get(mobilePreferencesAtom);
-  return AsyncResult.isSuccess(preferences) ? (preferences.value.speechLanguage ?? "auto") : "auto";
+function readSpeechLanguage(registry: AtomRegistry.AtomRegistry, signal: AbortSignal) {
+  return Effect.runPromise(
+    AtomRegistry.getResult(registry, mobilePreferencesAtom, { suspendOnWaiting: true }).pipe(
+      Effect.map((preferences) => preferences.speechLanguage ?? "auto"),
+      Effect.orElseSucceed(() => "auto"),
+    ),
+    { signal },
+  );
 }
 
 function environmentTranscriber(
   prepared: PreparedConnection,
   canSend: () => boolean,
-  getSpeechLanguage: () => string,
+  getSpeechLanguage: (signal: AbortSignal) => Promise<string>,
   cloud?: CloudDestination,
 ) {
   const provider = cloud?.provider;
   const model = cloud?.provider === "openrouter" ? cloud.model : undefined;
   return createEnvironmentTranscriber({
     canSend,
-    prepare: async (signal) => {
-      const requestedLanguage = getSpeechLanguage();
+    prepare: async (signal, checkCurrent) => {
+      const requestedLanguage = await getSpeechLanguage(signal);
+      checkCurrent();
       if (provider) {
         await runSpeech(requireCloudSpeechKey(prepared, provider), signal, canSend);
         return effectiveSpeechLanguage(cloudSpeechLanguages, requestedLanguage);
@@ -269,7 +275,7 @@ export const voiceRouteAtom = Atom.make((get) => {
       environmentTranscriber(
         connection,
         () => registry.get(voiceGrantAtom) === grant && registry.get(connectionAtom) === connection,
-        () => readSpeechLanguage(),
+        (signal) => readSpeechLanguage(registry, signal),
         cloud,
       ),
   };

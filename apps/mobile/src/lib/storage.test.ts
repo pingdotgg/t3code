@@ -121,12 +121,21 @@ describe("mobile connection storage", () => {
     });
   });
 
-  it("persists the dictation language and drops a malformed one", async () => {
-    await savePreferencesPatch({ speechLanguage: "de" });
-    await savePreferencesPatch({ baseFontSize: 18 });
-    await expect(loadPreferences()).resolves.toEqual({ speechLanguage: "de", baseFontSize: 18 });
-    mocks.setPreferencesJson(JSON.stringify({ speechLanguage: 3, baseFontSize: 18 }), 100);
+  it("normalizes a stored or patched dictation language", async () => {
+    mocks.setPreferencesJson(JSON.stringify({ speechLanguage: "en_US", baseFontSize: 18 }), 100);
+    await expect(loadPreferences()).resolves.toEqual({ speechLanguage: "en-US", baseFontSize: 18 });
+    await expect(savePreferencesPatch({ speechLanguage: "pt_br" })).resolves.toEqual({
+      speechLanguage: "pt-BR",
+      baseFontSize: 18,
+    });
+    await expect(savePreferencesPatch({ speechLanguage: "en-" })).resolves.toEqual({
+      baseFontSize: 18,
+    });
     await expect(loadPreferences()).resolves.toEqual({ baseFontSize: 18 });
+    await expect(savePreferencesPatch({ speechLanguage: "auto" })).resolves.toEqual({
+      speechLanguage: "auto",
+      baseFontSize: 18,
+    });
   });
 
   it("falls back to secure storage when SQLite cannot save preferences", async () => {
