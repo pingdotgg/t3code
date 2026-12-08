@@ -3,6 +3,7 @@ import { createModelSelection } from "@t3tools/shared/model";
 import { T, useGT, useMessages } from "gt-react";
 import { type ComponentProps, memo, use, useId, useRef, useState } from "react";
 
+import { cn } from "~/lib/utils";
 import { Menu as MenuPrimitive } from "@base-ui/react/menu";
 import { Menu, MenuPopup, MenuTrigger } from "../ui/menu";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
@@ -172,21 +173,30 @@ export function ComposerPermissionsSection(props: {
           {option.disabledReason ?? option.description}
         </span>
       ))}
-      <div className="grid gap-0.5" aria-hidden="true">
-        <span
-          className={
-            shownMode === props.runtimeMode
-              ? "text-foreground text-sm"
-              : "text-muted-foreground text-sm"
-          }
-        >
-          {shown.label}
-        </span>
-        {/* Two lines reserved so the menu does not shift while you preview modes. */}
-        <span className="min-h-8 text-muted-foreground text-xs leading-4">
-          {shown.disabledReason ?? shown.description}
-        </span>
+      {/* All previews share one cell so the tallest translation sets the height: the menu opens
+          upward, and growing on hover would move the row out from under the pointer. */}
+      <div className="grid" aria-hidden="true">
+        {props.runtimeModeOptions.map((option) => (
+          <PermissionPreview key={option.mode} option={option} className="invisible" />
+        ))}
+        <PermissionPreview
+          option={shown}
+          className={shownMode === props.runtimeMode ? "text-foreground" : undefined}
+        />
       </div>
+    </div>
+  );
+}
+
+function PermissionPreview(props: { option: RuntimeModeOption; className?: string | undefined }) {
+  return (
+    <div
+      className={cn("col-start-1 row-start-1 grid gap-0.5 text-muted-foreground", props.className)}
+    >
+      <span className="text-sm">{props.option.label}</span>
+      <span className="min-h-8 text-muted-foreground text-xs leading-4">
+        {props.option.disabledReason ?? props.option.description}
+      </span>
     </div>
   );
 }
