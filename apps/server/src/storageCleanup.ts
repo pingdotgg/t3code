@@ -1900,7 +1900,7 @@ const make = Effect.gen(function* () {
             .execute({
               operation: "StorageCleanup.gitCommonDir",
               cwd,
-              args: ["rev-parse", "--git-common-dir"],
+              args: ["rev-parse", "--path-format=absolute", "--git-common-dir"],
             })
             .pipe(
               Effect.flatMap((result) => canonical(path.resolve(cwd, result.stdout.trim()))),
@@ -1945,13 +1945,15 @@ const make = Effect.gen(function* () {
               .pipe(Effect.orElseSucceed(() => null));
             const parentHead = parentRef?.exitCode === 0 ? parentRef.stdout.trim() : "";
             if (!parentHead) continue;
-            const ancestry = yield* git.execute({
-              operation: "StorageCleanup.parentBranchContainsHead",
-              cwd: worktreePath,
-              args: ["merge-base", "--is-ancestor", head.commitSha, parentHead],
-              allowNonZeroExit: true,
-            });
-            if (ancestry.exitCode === 0) return true;
+            const ancestry = yield* git
+              .execute({
+                operation: "StorageCleanup.parentBranchContainsHead",
+                cwd: worktreePath,
+                args: ["merge-base", "--is-ancestor", head.commitSha, parentHead],
+                allowNonZeroExit: true,
+              })
+              .pipe(Effect.orElseSucceed(() => null));
+            if (ancestry?.exitCode === 0) return true;
           }
           return false;
         });
@@ -2012,48 +2014,57 @@ const make = Effect.gen(function* () {
               const defaultBranchKey = `${repositoryCwd}\0${remote}`;
               branch = defaultBranches.get(defaultBranchKey);
               if (branch === undefined) {
-                branch = yield* git.resolveDefaultBranchName(repositoryCwd, remote);
-                // Without a local HEAD ref, only the remote can identify its default;
-                // a conventional name may be a feature branch.
-                if (branch === null) {
-                  branch = yield* git
-                    .execute({
-                      operation: "StorageCleanup.resolveDefaultBranch",
-                      cwd: repositoryCwd,
-                      args: ["ls-remote", "--symref", "--", remote, "HEAD"],
-                      timeoutMs: 20_000,
-                    })
-                    .pipe(
-                      Effect.map(
-                        (result) =>
-                          /^ref: refs\/heads\/(.+)\tHEAD\r?$/m.exec(result.stdout)?.[1] ?? null,
-                      ),
-                      Effect.orElseSucceed(() => null),
-                    );
+                const defaultBranchExit = yield* Effect.exit(
+                  git.resolveDefaultBranchName(repositoryCwd, remote),
+                );
+                if (Exit.isFailure(defaultBranchExit)) {
+                  if (!(yield* checkParentBranches)) yield* defaultBranchExit;
+                } else {
+                  branch = defaultBranchExit.value;
+                  // Without a local HEAD ref, only the remote can identify its default;
+                  // a conventional name may be a feature branch.
+                  if (branch === null) {
+                    branch = yield* git
+                      .execute({
+                        operation: "StorageCleanup.resolveDefaultBranch",
+                        cwd: repositoryCwd,
+                        args: ["ls-remote", "--symref", "--", remote, "HEAD"],
+                        timeoutMs: 20_000,
+                      })
+                      .pipe(
+                        Effect.map(
+                          (result) =>
+                            /^ref: refs\/heads\/(.+)\tHEAD\r?$/m.exec(result.stdout)?.[1] ?? null,
+                        ),
+                        Effect.orElseSucceed(() => null),
+                      );
+                  }
+                  defaultBranches.set(defaultBranchKey, branch);
                 }
-                defaultBranches.set(defaultBranchKey, branch);
               }
-              if (branch === null) {
-                if (!(yield* checkParentBranches)) return keep("default branch is unavailable");
-              } else {
-                defaultRef = `refs/remotes/${remote}/${branch}`;
-                const refreshed =
-                  refreshedDefaultRefs.get(repositoryCwd) ??
-                  new Map<string, Exit.Exit<void, GitCommandError>>();
-                let refresh = refreshed.get(defaultRef);
-                if (refresh === undefined) {
-                  refresh = yield* Effect.exit(
-                    git.fetchRemoteTrackingBranch({
-                      cwd: repositoryCwd,
-                      remoteName: remote,
-                      remoteBranch: branch,
-                    }),
-                  );
-                  refreshed.set(defaultRef, refresh);
-                  refreshedDefaultRefs.set(repositoryCwd, refreshed);
-                }
-                if (Exit.isFailure(refresh)) {
-                  if (!(yield* checkParentBranches)) yield* refresh;
+              if (!eligible) {
+                if (branch == null) {
+                  if (!(yield* checkParentBranches)) return keep("default branch is unavailable");
+                } else {
+                  defaultRef = `refs/remotes/${remote}/${branch}`;
+                  const refreshed =
+                    refreshedDefaultRefs.get(repositoryCwd) ??
+                    new Map<string, Exit.Exit<void, GitCommandError>>();
+                  let refresh = refreshed.get(defaultRef);
+                  if (refresh === undefined) {
+                    refresh = yield* Effect.exit(
+                      git.fetchRemoteTrackingBranch({
+                        cwd: repositoryCwd,
+                        remoteName: remote,
+                        remoteBranch: branch,
+                      }),
+                    );
+                    refreshed.set(defaultRef, refresh);
+                    refreshedDefaultRefs.set(repositoryCwd, refreshed);
+                  }
+                  if (Exit.isFailure(refresh)) {
+                    if (!(yield* checkParentBranches)) yield* refresh;
+                  }
                 }
               }
             }
