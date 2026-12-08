@@ -8,6 +8,7 @@ import type {
   ServerProviderModel,
 } from "@t3tools/contracts";
 import {
+  DEFAULT_VARIANT_CHOICE_ID,
   getModelSelectionStringOptionValue,
   getProviderOptionCurrentValue,
 } from "@t3tools/shared/model";
@@ -126,7 +127,7 @@ function resolveEffort(
     const value = [...REASONING_EFFORT_OPTION_IDS, "thinking"]
       .map((id) => getModelSelectionStringOptionValue(selection, id))
       .find((candidate) => candidate !== undefined);
-    return value === undefined ? undefined : { value, label: value };
+    return value === undefined ? undefined : { value, label: statedEffortLabel(value) };
   }
   const descriptor = model.capabilities?.optionDescriptors?.find(isReasoningSelect);
   if (descriptor === undefined) return undefined;
@@ -134,5 +135,12 @@ function resolveEffort(
     getModelSelectionStringOptionValue(selection, descriptor.id) ??
     getProviderOptionCurrentValue(descriptor, selection);
   if (typeof value !== "string") return undefined;
-  return { value, label: descriptor.options.find((option) => option.id === value)?.label ?? value };
+  return {
+    value,
+    label:
+      descriptor.options.find((option) => option.id === value)?.label ?? statedEffortLabel(value),
+  };
 }
+
+const statedEffortLabel = (value: string) =>
+  value === DEFAULT_VARIANT_CHOICE_ID ? "Default" : value;
