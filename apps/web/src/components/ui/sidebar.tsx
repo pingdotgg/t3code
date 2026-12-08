@@ -39,6 +39,8 @@ type SidebarContextProps = {
   state: ResponsiveSidebarState;
   open: boolean;
   setOpen: (open: boolean) => void;
+  /** Collapses the desktop sidebar without saving it; the returned function restores the saved state. */
+  collapseTemporarily: () => () => void;
   openMobile: boolean;
   mobileSheetMounted: boolean;
   setMobileSheetMounted: (mounted: boolean) => void;
@@ -169,7 +171,7 @@ function createSidebarOpenStore(defaultOpen: boolean, storageKey: string | undef
     state = next;
     for (const listener of listeners) listener();
   };
-  const setOpen = (open: boolean) => {
+  const applyOpen = (open: boolean) => {
     if (!open && state.open) {
       for (const listener of collapseListeners) listener();
       moveFocusOutOfCollapsingSidebar();
@@ -178,7 +180,16 @@ function createSidebarOpenStore(defaultOpen: boolean, storageKey: string | undef
       if (!isMobileViewport()) announceSidebarVisibility(open);
       publish({ ...state, open });
     }
+  };
+  const setOpen = (open: boolean) => {
+    applyOpen(open);
     if (storageKey) writeLocalStorageValue(storageKey, open, defaultOpen, Schema.Boolean);
+  };
+  // Leaves the saved choice alone, so a reload mid-collapse keeps it and a toggle meanwhile wins.
+  const collapseTemporarily = () => {
+    if (!state.open || isMobileViewport()) return () => {};
+    applyOpen(false);
+    return () => applyOpen(readStoredSidebarOpen(storageKey) ?? true);
   };
   const setOpenMobile = (openMobile: boolean) => {
     if (openMobile !== state.openMobile) publish({ ...state, openMobile });
@@ -193,6 +204,7 @@ function createSidebarOpenStore(defaultOpen: boolean, storageKey: string | undef
     getSnapshot: () => state,
     setOpen,
     setOpenMobile,
+    collapseTemporarily,
     toggle: () => (isMobileViewport() ? setOpenMobile(!state.openMobile) : setOpen(!state.open)),
     onCollapse: (listener: () => void) => {
       collapseListeners.add(listener);
@@ -239,6 +251,7 @@ function SidebarProvider({
     mobileSheetMounted,
     setMobileSheetMounted,
     setOpen: store.setOpen,
+    collapseTemporarily: store.collapseTemporarily,
     setOpenMobile: store.setOpenMobile,
     state,
     toggleSidebar: store.toggle,
