@@ -45,8 +45,10 @@ export function exhaustedUsageWindow(
   switch (provider?.driver) {
     case "cursor": {
       const api = exhausted.find((window) => window.id === "apiPercentUsed");
+      if (!/^(auto|default|grok|composer)/.test(model)) return api;
+      const weekly = exhausted.find((window) => window.id === CURSOR_WEEKLY_INCLUDED_WINDOW.id);
       const auto = exhausted.find((window) => window.id === "autoPercentUsed");
-      return /^(auto|default|grok|composer)/.test(model) ? auto && api : api;
+      return weekly ?? (auto && api);
     }
     case "antigravity": {
       // `agy usage` meters Gemini and Claude/GPT ("3p-") models in separate buckets.
@@ -130,6 +132,12 @@ export function usesChatGptSharing(provider: ServerProvider | null | undefined):
   return provider?.auth.status === "authenticated" && provider.auth.subscriptionSharing === true;
 }
 
+export const CURSOR_WEEKLY_INCLUDED_WINDOW = {
+  id: "weeklyIncluded",
+  label: "Weekly included usage",
+  description: "Grok, Composer, and Auto use this allowance.",
+} as const;
+
 export const CURSOR_USAGE_WINDOWS = [
   {
     id: "totalPercentUsed",
@@ -149,6 +157,7 @@ export const CURSOR_USAGE_WINDOWS = [
 ] as const;
 
 export function cursorUsageWindowDetails(id: string, pool: LimitPool) {
+  if (id === CURSOR_WEEKLY_INCLUDED_WINDOW.id) return CURSOR_WEEKLY_INCLUDED_WINDOW;
   const details = CURSOR_USAGE_WINDOWS.find((window) => window.id === id);
   return details &&
     ((pool.windows.length === 1 && id === "totalPercentUsed") || hasDuplicateCursorTotal(pool))
