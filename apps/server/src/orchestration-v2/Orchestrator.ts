@@ -8839,14 +8839,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       command.scheduledTaskId === undefined;
     const heldRunsToRelease =
       sentByUserFromClient && startsOrQueuesRun && !worktreeSetupUnresolved
-        ? projection.runs.filter(
-            (run) =>
-              run.status === "queued" &&
-              run.queueHeld === true &&
-              (shouldQueue ||
-                projection.thread.providerInstanceId === modelSelection.instanceId ||
-                !isStaleBufferedProviderWake(projection, run, modelSelection.instanceId)),
-          )
+        ? projection.runs.filter((run) => run.status === "queued" && run.queueHeld === true)
         : [];
     const releasedAt = yield* DateTime.now;
     for (const held of heldRunsToRelease) {
