@@ -13,6 +13,7 @@ import {
   EyeOffIcon,
   HistoryIcon,
   ListTodoIcon,
+  ListTreeIcon,
   MessageCircleQuestionIcon,
   NetworkIcon,
   ReplyIcon,
@@ -44,6 +45,7 @@ import {
   botRowState,
   resolveBotsSection,
   forkBotSessionTargets,
+  ownedThreadsByBot,
 } from "./Sidebar.forkBots.logic";
 import type { SidebarListItem, SidebarListMarker } from "./Sidebar.logic";
 import { ScheduledRelativeLabel } from "./settings/ScheduledRelativeLabel";
@@ -63,17 +65,35 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "./ui/tooltip";
 const BOTS_EXPANDED_KEY = "t3code:sidebar:bots-expanded";
 const BOT_GROUPS_EXPANDED_KEY = "t3code:sidebar:bot-groups-expanded";
 const BOT_GROUPS_REVEALED_KEY = "t3code:sidebar:bot-groups-revealed";
+const BOTS_NEST_OWNED_KEY = "t3code:sidebar:bots-nest-owned";
 const GroupNames = Schema.Array(Schema.String);
 
 const botGroupMarker = (name: string): SidebarListMarker => `bot-group:${name}`;
 const threadKeyOf = (thread: BotThread) =>
   scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
 
+/** An owned thread under its bot keeps its own status and drops the bot-only items. */
+const OWNED_ROW_VIEW = {
+  indent: 1,
+  dimmed: false,
+  urgent: true,
+  status: null,
+  item: () => null,
+  tooltipLine: null,
+} satisfies ForkBotRowView;
+const OWNED_UNDER_MEMBER_ROW_VIEW = { ...OWNED_ROW_VIEW, indent: 2 } satisfies ForkBotRowView;
+
+/**
+ * `nestable` are the open threads that may move under their owning bot while nesting is on.
+ * Only the ones the section actually lists leave their own sections, so none drops out of sight.
+ */
 export function useBotsSection(
   bots: readonly EnvironmentThreadShell[],
   routeThreadKey: string | null,
+  nestable: readonly EnvironmentThreadShell[],
 ) {
   const [expanded, setExpanded] = useLocalStorage(BOTS_EXPANDED_KEY, true, Schema.Boolean);
+  const [nestOwned, setNestOwned] = useLocalStorage(BOTS_NEST_OWNED_KEY, false, Schema.Boolean);
   const [showAll, setShowAll] = useState(false);
   const [expandedGroups, setExpandedGroups] = useLocalStorage(
     BOT_GROUPS_EXPANDED_KEY,
@@ -99,9 +119,16 @@ export function useBotsSection(
     grouping,
     expandedGroups: new Set(expandedGroups),
     revealedGroups: new Set(revealedGroups),
+    owned: nestOwned ? ownedThreadsByBot(nestable) : undefined,
   });
   const groupHeaders = new Map<string, BotGroupView<EnvironmentThreadShell>>();
+  const ownedViews = new Map<string, ForkBotRowView>();
   const listItems = section.entries.map((entry): SidebarListItem => {
+    if (entry.kind === "owned") {
+      const key = threadKeyOf(entry.thread);
+      ownedViews.set(key, entry.underMember ? OWNED_UNDER_MEMBER_ROW_VIEW : OWNED_ROW_VIEW);
+      return { kind: "thread", key, section: "bots" };
+    }
     if (entry.kind === "row") {
       return { kind: "thread", key: threadKeyOf(entry.row.thread), section: "bots" };
     }
@@ -116,6 +143,7 @@ export function useBotsSection(
     setRevealedGroups((names) =>
       names.includes(name) ? names.filter((shown) => shown !== name) : [...names, name],
     );
+  const nestedKeys = new Set(ownedViews.keys());
   const rowsByKey = new Map(section.rows.map((row) => [threadKeyOf(row.thread), row]));
   return {
     ...section,
@@ -125,13 +153,19 @@ export function useBotsSection(
     listItems,
     layout,
     groupHeaders,
-    groupsKey: `${expandedGroups.join("\n")}\n\n${revealedGroups.join("\n")}`,
+    groupsKey: `${nestOwned}\n${expandedGroups.join("\n")}\n\n${revealedGroups.join("\n")}`,
+    nestOwned,
+    toggleNestOwned: () => setNestOwned((value) => !value),
+    /** A list with the threads nested here taken out. */
+    withoutNested: (list: readonly EnvironmentThreadShell[]) =>
+      nestedKeys.size === 0 ? list : list.filter((thread) => !nestedKeys.has(threadKeyOf(thread))),
     toggleGroup,
     toggleReveal,
     toggle: () => setExpanded((value) => !value),
     toggleShowAll: () => setShowAll((value) => !value),
     /** The bot-only parts of one bot thread's row. */
     rowView: (thread: EnvironmentThreadShell) =>
+      ownedViews.get(threadKeyOf(thread)) ??
       sidebarBotRow(thread, {
         row: rowsByKey.get(threadKeyOf(thread)),
         grouping,
@@ -167,6 +201,13 @@ export function BotsHeader(props: {
   const showAllLabel = section.showAll
     ? gt({ context: "sidebar bots section" })`Showing all bots. Click to hide quiet ones`
     : gt({ context: "sidebar bots section" })`Quiet bots hidden. Click to show all`;
+  const nestLabel = section.nestOwned
+    ? gt({
+        context: "sidebar bots section",
+      })`Owned threads nest under their bots. Click to list them in place`
+    : gt({
+        context: "sidebar bots section",
+      })`Owned threads listed in place. Click to nest them under their bots`;
   const mapLabel = gt({ context: "sidebar bots section" })`Open the bots map`;
   const sessionLabel = gt({ context: "sidebar bots section" })`Start /here with every bot`;
   const questionsLabel = gt({ context: "sidebar bots section" })`Answer every bot's questions`;
@@ -262,6 +303,25 @@ export function BotsHeader(props: {
           <NetworkIcon className="size-3" />
         </TooltipTrigger>
         <TooltipPopup side="top">{mapLabel}</TooltipPopup>
+      </Tooltip>
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <button
+              type="button"
+              aria-label={nestLabel}
+              aria-pressed={section.nestOwned}
+              onClick={section.toggleNestOwned}
+              className={cn(
+                "inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md hover:text-sidebar-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70",
+                section.nestOwned ? "text-sidebar-foreground" : "text-sidebar-muted-foreground",
+              )}
+            />
+          }
+        >
+          <ListTreeIcon className="size-3" />
+        </TooltipTrigger>
+        <TooltipPopup side="top">{nestLabel}</TooltipPopup>
       </Tooltip>
       <Tooltip>
         <TooltipTrigger
@@ -712,7 +772,7 @@ export function sidebarBotRow(
           {group.label}
         </span>
       ),
-    inGroup: row?.inGroup ?? false,
+    indent: row?.inGroup ? 1 : 0,
     dimmed: row?.dimmed ?? state === "quiet",
     urgent: state === "asking",
     status:

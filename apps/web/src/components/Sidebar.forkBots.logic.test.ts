@@ -287,7 +287,9 @@ describe("bot groups", () => {
     section.entries.map((entry) =>
       entry.kind === "group-header"
         ? `[${entry.group.name}]`
-        : `${entry.row.inGroup ? "  " : ""}${entry.row.group ? `<${entry.row.group.name}> ` : ""}${entry.row.thread.title}`,
+        : entry.kind === "owned"
+          ? `${entry.underMember ? "    " : "  "}- ${entry.thread.title}`
+          : `${entry.row.inGroup ? "  " : ""}${entry.row.group ? `<${entry.row.group.name}> ` : ""}${entry.row.thread.title}`,
     );
 
   it("collapses each group to one row that sums its members' asks, skipping settled helpers", () => {
@@ -372,7 +374,11 @@ describe("bot groups", () => {
     });
     expect(
       section.entries.map((entry) =>
-        entry.kind === "row" ? entry.row.group?.label : entry.group.label,
+        entry.kind === "row"
+          ? entry.row.group?.label
+          : entry.kind === "group-header"
+            ? entry.group.label
+            : null,
       ),
     ).toEqual(["Finance", "Umbrella Weekend"]);
   });
@@ -446,6 +452,46 @@ describe("bot groups", () => {
       grouping,
     });
     expect(shape(folded)).toEqual(["Bookings"]);
+  });
+
+  it("nests owned threads under the bot row that lists them, and nowhere it does not", () => {
+    const quiet = bot("Quiet");
+    const task = (title: string) => bot(title, { botId: null });
+    const owned = new Map([
+      [keyOf(lead), [task("Lineup")]],
+      [keyOf(bookings), [task("Avails")]],
+      [keyOf(reconciler), [task("Receipts")]],
+      [keyOf(quiet), [task("Draft")]],
+    ]);
+    const all = [...threads, quiet];
+    const closedGroups = resolveBotsSection(all, { ...closed, grouping, owned });
+    expect(shape(closedGroups)).toEqual([
+      "Asks",
+      "[Finance]",
+      "Quiet",
+      "  - Draft",
+      "<UW27> UW27",
+      "  - Lineup",
+    ]);
+    expect(closedGroups.nested.map((thread) => thread.title)).toEqual(["Draft", "Lineup"]);
+
+    const openGroups = resolveBotsSection(all, {
+      ...closed,
+      grouping,
+      owned,
+      expandedGroups: new Set(["UW27", "Finance"]),
+    });
+    expect(shape(openGroups)).toEqual(
+      expect.arrayContaining([
+        "  Bookings",
+        "    - Avails",
+        "  Expense Reconciliation",
+        "    - Receipts",
+      ]),
+    );
+
+    const collapsed = resolveBotsSection(all, { ...closed, expanded: false, grouping, owned });
+    expect(collapsed.nested).toEqual([]);
   });
 });
 

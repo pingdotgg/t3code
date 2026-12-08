@@ -524,8 +524,16 @@ function useSidebarThreads(input: {
     clockKey: `${nowMinute}:${snoozeWakeClock}:${inboxReturnsVersion}`,
   });
 
-  const { pinnedThreads, activeThreads, workingThreads, snoozedThreads, settledThreads } =
-    partition;
+  // fork: bots. Threads nested under their bot leave the sections they would otherwise sit in.
+  const botsSection = useBotsSection(partition.botThreads, shelfRouteThreadKey, [
+    ...partition.pinnedThreads,
+    ...partition.activeThreads,
+    ...partition.workingThreads,
+  ]);
+  const { snoozedThreads, settledThreads } = partition;
+  const pinnedThreads = botsSection.withoutNested(partition.pinnedThreads); // fork: bots
+  const activeThreads = botsSection.withoutNested(partition.activeThreads); // fork: bots
+  const workingThreads = botsSection.withoutNested(partition.workingThreads); // fork: bots
   // Older settled threads load in pages; the shelf lists them only as far as they are loaded.
   const olderSettledShelf = useOlderSettledShelf({
     scopes: resolveOlderSettledScopes({
@@ -536,7 +544,6 @@ function useSidebarThreads(input: {
     visibleCount: settledVisibleCount,
   });
   const laterShelf = useLaterShelf(snoozedThreads, shelfRouteThreadKey); // fork: later-shelf
-  const botsSection = useBotsSection(partition.botThreads, shelfRouteThreadKey); // fork: bots
   const shelves = deriveThreadListShelves({
     workingThreads,
     snoozedThreads: laterShelf.timed, // fork: later-shelf
@@ -586,7 +593,7 @@ function useSidebarThreads(input: {
           };
         });
   const orderedThreads = [
-    ...botsSection.rows.map(({ thread }) => thread), // fork: bots
+    ...botsSection.ordered, // fork: bots
     ...pinnedThreads,
     ...(projectFolders === null
       ? activeThreads
@@ -599,6 +606,7 @@ function useSidebarThreads(input: {
   const sectionByThreadKey = new Map<string, SidebarSection>();
   for (const [list, section] of [
     [partition.botThreads, "bots"], // fork: bots
+    [botsSection.nested, "bots"], // fork: bots
     [pinnedThreads, "pinned"],
     [activeThreads, "active"],
     [workingThreads, "working"],
@@ -609,9 +617,13 @@ function useSidebarThreads(input: {
   }
   return {
     ...partition,
+    pinnedThreads, // fork: bots
+    activeThreads, // fork: bots
+    workingThreads, // fork: bots
     threads,
     searchableThreads: [
       ...partition.botThreads, // fork: bots
+      ...botsSection.nested, // fork: bots
       ...pinnedThreads,
       ...activeThreads,
       ...workingThreads,
@@ -3816,10 +3828,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           }
                           settlementSupported={serverConfigs.has(thread.environmentId)}
                           snoozeSupported={
-                            section !== "bots" && serverConfigs.has(thread.environmentId) // fork: bots
+                            thread.botId === null && serverConfigs.has(thread.environmentId) // fork: bots
                           }
                           pinningSupported={
-                            section !== "bots" && serverConfigs.has(thread.environmentId) // fork: bots
+                            thread.botId === null && serverConfigs.has(thread.environmentId) // fork: bots
                           }
                           multiplePullRequestsSupported={serverConfigs.has(thread.environmentId)}
                           isPinned={thread.pinnedAt != null}

@@ -145,10 +145,27 @@ export interface BotSectionRow<T> {
   readonly gutter: boolean;
 }
 
-/** The bots block in display order: thread rows, and a header for each group with no lead. */
+/**
+ * The bots block in display order: thread rows, a header for each group with no lead, and, while
+ * nesting is on, each bot's owned threads right under its row.
+ */
 export type BotSectionEntry<T> =
   | { readonly kind: "row"; readonly row: BotSectionRow<T> }
-  | { readonly kind: "group-header"; readonly group: BotGroupView<T> };
+  | { readonly kind: "group-header"; readonly group: BotGroupView<T> }
+  | { readonly kind: "owned"; readonly thread: T; readonly underMember: boolean };
+
+/** Open threads each bot thread owns, keyed by the owner's thread key, in the order given. */
+export function ownedThreadsByBot<
+  T extends Pick<EnvironmentThreadShell, "environmentId" | "ownerBotThreadId">,
+>(threads: readonly T[]): Map<string, T[]> {
+  const owned = new Map<string, T[]>();
+  for (const thread of threads) {
+    if (!thread.ownerBotThreadId) continue;
+    const key = scopedThreadKey(scopeThreadRef(thread.environmentId, thread.ownerBotThreadId));
+    owned.set(key, [...(owned.get(key) ?? []), thread]);
+  }
+  return owned;
+}
 
 export function resolveBotsSection<T extends BotThread>(
   bots: readonly T[],
@@ -160,15 +177,29 @@ export function resolveBotsSection<T extends BotThread>(
     readonly expandedGroups?: ReadonlySet<string>;
     /** Groups whose quiet members the user chose to see; the section's Show all overrides it. */
     readonly revealedGroups?: ReadonlySet<string>;
+    /** Threads to nest under their owning bot's row, keyed by the owner's thread key. */
+    readonly owned?: ReadonlyMap<string, readonly T[]> | undefined;
   },
 ) {
   const byTitle = (left: { thread: T }, right: { thread: T }) =>
     left.thread.title.localeCompare(right.thread.title);
   const states = bots.map((thread) => ({ thread, state: botRowState(thread) })).toSorted(byTitle);
-  const isRoute = (thread: T) =>
-    scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)) === input.routeThreadKey;
+  const keyOf = (thread: T) => scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
+  const isRoute = (thread: T) => keyOf(thread) === input.routeThreadKey;
+  // A collapsed section lists no owned threads, so they stay in their own sections.
+  const ownedBy = (thread: T) => (input.expanded ? (input.owned?.get(keyOf(thread)) ?? []) : []);
+  const hostsOwned = (thread: T) => ownedBy(thread).length > 0;
+  const withOwned = (row: BotSectionRow<T>): BotSectionEntry<T>[] => [
+    { kind: "row", row },
+    ...ownedBy(row.thread).map((thread) => ({
+      kind: "owned" as const,
+      thread,
+      underMember: row.inGroup,
+    })),
+  ];
   const shown = ({ thread, state }: { thread: T; state: BotRowState }) =>
-    isRoute(thread) || (input.expanded && (input.showAll || botWantsYou(state)));
+    isRoute(thread) ||
+    (input.expanded && (input.showAll || botWantsYou(state) || hostsOwned(thread)));
   const plain = ({ thread, state }: { thread: T; state: BotRowState }): BotSectionRow<T> => ({
     thread,
     state,
@@ -188,7 +219,7 @@ export function resolveBotsSection<T extends BotThread>(
         units.push({
           name: entry.thread.title,
           asking: entry.state === "asking",
-          entries: [{ kind: "row", row: plain(entry) }],
+          entries: withOwned(plain(entry)),
         });
       continue;
     }
@@ -200,12 +231,15 @@ export function resolveBotsSection<T extends BotThread>(
     const lead = leads.find(({ thread }) => thread.settledOverride !== "settled") ?? leads[0];
     const wantsYou = members.some(({ state }) => botWantsYou(state));
     const quiet = members.every(({ state }) => state === "quiet");
-    if (!input.showAll && !wantsYou && !members.some(({ thread }) => isRoute(thread))) continue;
+    if (
+      !input.showAll &&
+      !wantsYou &&
+      !members.some(({ thread }) => isRoute(thread) || hostsOwned(thread))
+    )
+      continue;
     const open = input.expandedGroups?.has(name) ?? false;
     const revealed = !input.showAll && (input.revealedGroups?.has(name) ?? false);
-    const hiddenMembers = members.filter(
-      (member) => member !== lead && !isRoute(member.thread) && !botWantsYou(member.state),
-    );
+    const hiddenMembers = members.filter((member) => member !== lead && !shown(member));
     const group: BotGroupView<T> = {
       name,
       label: (lead && input.grouping?.(lead.thread)?.name) || name,
@@ -219,18 +253,9 @@ export function resolveBotsSection<T extends BotThread>(
       canReveal: open && !input.showAll && hiddenMembers.length > 0,
       revealed,
     };
-    const entries: BotSectionEntry<T>[] = [
-      lead
-        ? {
-            kind: "row",
-            row: {
-              ...plain(lead),
-              dimmed: open ? lead.state === "quiet" : quiet,
-              group,
-            },
-          }
-        : { kind: "group-header", group },
-    ];
+    const entries: BotSectionEntry<T>[] = lead
+      ? withOwned({ ...plain(lead), dimmed: open ? lead.state === "quiet" : quiet, group })
+      : [{ kind: "group-header", group }];
     if (open) {
       for (const member of members.toSorted(
         (left, right) =>
@@ -238,7 +263,7 @@ export function resolveBotsSection<T extends BotThread>(
           byTitle(left, right),
       )) {
         if (member !== lead && (shown(member) || revealed))
-          entries.push({ kind: "row", row: { ...plain(member), inGroup: true } });
+          entries.push(...withOwned({ ...plain(member), inGroup: true }));
       }
     }
     units.push({
@@ -253,13 +278,16 @@ export function resolveBotsSection<T extends BotThread>(
         Number(right.asking) - Number(left.asking) || left.name.localeCompare(right.name),
     )
     .flatMap((unit) => unit.entries);
-  const hasGroups = sorted.some((entry) => entry.kind === "group-header" || entry.row.group);
+  const hasGroups = sorted.some(
+    (entry) => entry.kind === "group-header" || (entry.kind === "row" && entry.row.group),
+  );
   const entries = sorted.map((entry): BotSectionEntry<T> =>
     entry.kind === "row" && hasGroups && !entry.row.inGroup && !entry.row.group
       ? { kind: "row", row: { ...entry.row, gutter: true } }
       : entry,
   );
   const rows = entries.flatMap((entry) => (entry.kind === "row" ? [entry.row] : []));
+  const nested = entries.flatMap((entry) => (entry.kind === "owned" ? [entry.thread] : []));
   const needsYou = states
     .filter(({ state }) => botWantsYou(state))
     .toSorted((left, right) => Number(right.state === "asking") - Number(left.state === "asking"))
@@ -267,6 +295,12 @@ export function resolveBotsSection<T extends BotThread>(
   return {
     entries,
     rows,
+    /** Owned threads listed here, which every other section leaves out. */
+    nested,
+    /** Every listed thread, bots and nested ones, top to bottom. */
+    ordered: entries.flatMap((entry) =>
+      entry.kind === "row" ? [entry.row.thread] : entry.kind === "owned" ? [entry.thread] : [],
+    ),
     needsYou,
     needsYouCount: needsYou.length,
     working: states.some(({ state }) => state === "working"),
