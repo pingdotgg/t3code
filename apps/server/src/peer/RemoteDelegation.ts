@@ -27,12 +27,17 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Ref from "effect/Ref";
 import * as Schedule from "effect/Schedule";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as Tool from "effect/ai/Tool";
 import { withExecutedModelNote } from "@t3tools/provider-core/server/subagentProjection";
-import { isDelegateRoleDisabled, resolveDelegateRolePrompt } from "@t3tools/shared/delegateRoles";
+import {
+  isDelegateRoleDisabled,
+  listAllDelegateRoles,
+  resolveDelegateRolePrompt,
+} from "@t3tools/shared/delegateRoles";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 
 import type * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
@@ -170,6 +175,9 @@ const make = Effect.gen(function* () {
   const repositoryIdentities = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
   const random = yield* SecureRandom.SecureRandom;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
+  // A launch whose reply was lost has no local receipt yet. Its key stays here
+  // until a retry records it, so that retry can still recover the accepted launch.
+  const pendingLaunches = yield* Ref.make(new Set<CommandId>());
   const hereId = yield* ServerEnvironment.ServerEnvironment.pipe(
     Effect.flatMap((environment) => environment.getEnvironmentId),
   );
@@ -373,13 +381,20 @@ const make = Effect.gen(function* () {
         `command:mcp:${encodeURIComponent(scope.requestNamespace)}:remote-delegate:${encodeURIComponent(key)}`,
       );
       const isRetryOfAcceptedDelegation = yield* threads.hasReceipt(commandId);
-      // The peer runs the task elsewhere, but role enablement and prompt resolve from the LOCAL parent project.
-      const { roleDisabled, rolePrefix } = yield* serverSettings.getSettings.pipe(
+      const hasPendingLaunch = yield* Ref.get(pendingLaunches).pipe(
+        Effect.map((keys) => keys.has(commandId)),
+      );
+      const isReplay = isRetryOfAcceptedDelegation || hasPendingLaunch;
+      // The peer runs the task elsewhere, but role checks and prompt resolve from the LOCAL parent project.
+      const { roleDisabled, roleUnknown, rolePrefix } = yield* serverSettings.getSettings.pipe(
         Effect.map((settings) => {
           const resolved = resolveProjectSettings(settings, parent.thread.projectId).settings;
           return {
-            roleDisabled:
-              !isRetryOfAcceptedDelegation && isDelegateRoleDisabled(resolved, input.role),
+            roleDisabled: !isReplay && isDelegateRoleDisabled(resolved, input.role),
+            roleUnknown:
+              !isReplay &&
+              input.role !== undefined &&
+              !listAllDelegateRoles(resolved).some((role) => role.id === input.role),
             rolePrefix: resolveDelegateRolePrompt(settings, parent.thread.projectId, input.role),
           };
         }),
@@ -399,8 +414,17 @@ const make = Effect.gen(function* () {
           }),
         );
       }
+      if (roleUnknown) {
+        return yield* Effect.fail(
+          new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: `Delegation role "${input.role}" is not configured.`,
+          }),
+        );
+      }
       const task = taskPrompt(input, rolePrefix);
       const title = input.title ?? parent.thread.title;
+      yield* Ref.update(pendingLaunches, (keys) => new Set([...keys, commandId]));
       const launched = yield* forwarding.call(
         scope,
         ProjectToolkit.tools.t3_thread_launch,
@@ -491,6 +515,12 @@ const make = Effect.gen(function* () {
           message: "The delegated task was not recorded.",
         });
       }
+      yield* Ref.update(pendingLaunches, (keys) => {
+        if (!keys.has(commandId)) return keys;
+        const next = new Set(keys);
+        next.delete(commandId);
+        return next;
+      });
       yield* followOne(scope.thread.threadId, taskId).pipe(Effect.forkIn(followers));
       return { taskId };
     },
