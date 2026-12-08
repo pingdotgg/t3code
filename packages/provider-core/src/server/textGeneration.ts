@@ -54,6 +54,8 @@ export interface BranchNameGenerationInput {
   message: string;
   attachments?: ReadonlyArray<ChatAttachment> | undefined;
   modelSelection: ModelSelection;
+  /** The thread's own model, preferred when the configured one cannot run. */
+  threadModelSelection?: ModelSelection | undefined;
   projectId?: ProjectId | null | undefined;
 }
 
@@ -71,6 +73,8 @@ export interface ThreadTitleGenerationInput {
   attachments?: ReadonlyArray<ChatAttachment> | undefined;
   instructions?: string | undefined;
   modelSelection: ModelSelection;
+  /** The thread's own model, preferred when the configured one cannot run. */
+  threadModelSelection?: ModelSelection | undefined;
   projectId?: ProjectId | null | undefined;
 }
 

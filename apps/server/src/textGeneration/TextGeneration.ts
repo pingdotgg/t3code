@@ -85,6 +85,7 @@ export const make = Effect.gen(function* () {
       service: ProviderTextGeneration,
       modelSelection: ModelSelection,
     ) => Effect.Effect<A, TextGenerationError>,
+    threadSelection?: ModelSelection | undefined,
   ) {
     const textGenerator = yield* textGenerators.runner(selection.instanceId);
     // A review guide reaches a text generator only through a fallback; it needs an agent instead.
@@ -127,6 +128,26 @@ export const make = Effect.gen(function* () {
         ),
       );
       const rejected = selection;
+      const threadProvider =
+        threadSelection === undefined
+          ? undefined
+          : snapshots.find((provider) => provider.instanceId === threadSelection.instanceId);
+      const threadUsable =
+        threadSelection !== undefined &&
+        threadProvider?.enabled === true &&
+        (threadSelection.instanceId !== rejected.instanceId ||
+          threadSelection.model !== rejected.model) &&
+        resolveProjectProviderInstanceEnabled(
+          settings,
+          projectId ?? null,
+          threadSelection.instanceId,
+        ) &&
+        threadProvider.installed &&
+        threadProvider.auth.status !== "unauthenticated" &&
+        threadProvider.status !== "error" &&
+        isProviderAvailable(threadProvider) &&
+        isProviderTextGenerationCapable(threadProvider) &&
+        operation !== "generateReviewGuide";
       const fallbackWhere = (sameInstance: boolean) =>
         fallbackTextGenerationModelSelection(
           settings.providerInstances,
@@ -150,7 +171,22 @@ export const make = Effect.gen(function* () {
           { defaultModelSelection: settings.defaultModelSelection },
         );
       // Another instance first; the rejected instance's other models only when none qualifies.
-      selection = fallbackWhere(false) ?? fallbackWhere(true) ?? selection;
+      selection =
+        (threadUsable ? threadSelection : undefined) ??
+        fallbackWhere(false) ??
+        fallbackWhere(true) ??
+        selection;
+    }
+    // A custom endpoint (a non-Anthropic gateway) rejects the CLI's built-in model names; the
+    // thread's model already runs there. A custom model picked for text generation is kept.
+    const target = snapshots.find((provider) => provider.instanceId === selection.instanceId);
+    if (
+      threadSelection !== undefined &&
+      target?.auth.endpoint !== undefined &&
+      threadSelection.instanceId === selection.instanceId &&
+      target.models.find((model) => model.slug === selection.model)?.isCustom !== true
+    ) {
+      selection = threadSelection;
     }
     if (textGeneratorCannotRun && selection.instanceId === textGeneratorId) {
       return yield* new TextGenerationError({
@@ -196,6 +232,7 @@ export const make = Effect.gen(function* () {
         input.modelSelection,
         input.projectId,
         (service, modelSelection) => service.generateBranchName({ ...input, modelSelection }),
+        input.threadModelSelection,
       );
     }),
     generateReviewGuide: Effect.fn("TextGeneration.generateReviewGuide")(function (input) {
@@ -238,6 +275,7 @@ export const make = Effect.gen(function* () {
               modelSelection,
             });
           }),
+        input.threadModelSelection,
       );
     }),
   });
