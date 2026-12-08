@@ -10,12 +10,13 @@ import {
 import * as Effect from "effect/Effect";
 import * as Cause from "effect/Cause";
 import { AsyncResult, type Atom } from "effect/reactivity";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { threadOutboxRetryDelayMs, type QueuedThreadMessage } from "./thread-outbox-model";
 
 const state = vi.hoisted(() => ({
   draftText: "Keep this draft separate",
-  deleteConfirmation: null as (() => void) | null,
   cleanups: [] as Array<() => void>,
   delivery: null as {
     readonly drain: () => void;
@@ -27,6 +28,8 @@ const state = vi.hoisted(() => ({
   interaction: vi.fn(),
   prepare: vi.fn(),
   checkout: vi.fn(),
+  removeStoredMessage: vi.fn(async () => {}),
+  pendingTaskConfirm: vi.fn<(request: { onConfirm: () => void }) => void>(),
   // Delivery runs commands as Effects; tests steer them with the settled results the mocks return.
   command: (Effect: typeof import("effect/Effect"), settle: (input: unknown) => unknown) => ({
     label: "command",
@@ -63,18 +66,8 @@ const state = vi.hoisted(() => ({
   },
 }));
 vi.mock("react-native", () => ({ Alert: { alert: vi.fn() } }));
-vi.mock("react", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("react")>()),
-  useCallback: (callback: unknown) => callback,
-}));
-vi.mock("../components/ui/Dialog", () => ({
-  alert: (_title: string, _message: string, buttons?: { onPress?: () => void }[]) => {
-    state.deleteConfirmation = buttons?.at(-1)?.onPress ?? null;
-  },
-  confirm: (dialog: { onConfirm: () => void }) => {
-    state.deleteConfirmation = dialog.onConfirm;
-  },
-}));
+vi.mock("../components/ui/Dialog", () => ({ alert: vi.fn(), confirm: state.pendingTaskConfirm }));
+vi.mock("./shell", () => ({ environmentShell: {} }));
 vi.mock("./session", async () => {
   const { Atom } = await import("effect/reactivity");
   const { appAtomRegistry } = await import("./atom-registry");
@@ -146,7 +139,7 @@ vi.mock("./thread-outbox", async () => {
     storage: {
       load: async () => ({ messages: [], errors: [] }),
       write: async () => {},
-      remove: async () => {},
+      remove: state.removeStoredMessage,
     },
   });
   return {
@@ -157,17 +150,6 @@ vi.mock("./thread-outbox", async () => {
     updateThreadOutboxMessage: (message: QueuedThreadMessage, revision?: number) =>
       state.manager.update(message, revision),
   };
-});
-vi.mock("./thread-outbox-removal", () => ({
-  removeThreadOutboxMessage: async (
-    message: QueuedThreadMessage,
-    revision?: number,
-    canRemove?: () => boolean,
-  ) => (await state.manager.remove(message, revision, canRemove)) !== null,
-}));
-vi.mock("./shell", async () => {
-  const { Atom } = await import("effect/reactivity");
-  return { environmentShell: { stateValueAtom: Atom.family(() => Atom.make({ status: "live" })) } };
 });
 vi.mock("./use-thread-outbox", async (importOriginal) => {
   const { Atom } = await import("effect/reactivity");
@@ -182,12 +164,15 @@ vi.mock("./use-composer-drafts", async () => {
     composerDraftsAtom: Atom.make({}),
     removeDeliveredCloudQueuedMessage: async () => {},
     appendComposerDraftAttachments: vi.fn(),
+    clearComposerDraft: vi.fn(),
+    clearComposerDraftContent: vi.fn(),
     flushComposerDrafts: vi.fn(async () => {}),
     getComposerDraftSnapshot: vi.fn(() => ({ text: state.draftText, attachments: [] })),
     mergeComposerDraftContent: vi.fn(async (_key: string, input: { text: string }) => {
       state.draftText += `\n${input.text}`;
     }),
     replaceComposerDraftAttachments: vi.fn(),
+    scheduleUnusedComposerAttachmentCleanup: vi.fn(),
     setFreshSessionPending: vi.fn(),
     undoComposerDraftMerge: vi.fn(),
     updateComposerDraftSettings: vi.fn(),
@@ -222,6 +207,29 @@ const environments = workspaceConnections.environmentsAtom as unknown as Atom.Wr
   ReadonlyArray<{ environmentId: string; connectionState: string }>
 >;
 
+/** Opens a queued task's Delete confirmation from the pending task list and returns its Delete action. */
+function openDeleteConfirmation(queued: QueuedThreadMessage): () => void {
+  const [task] = buildPendingNewTasks({
+    queuedMessages: [queued],
+    drafts: {},
+    sendGate: {
+      connectedEnvironmentIds: new Set(),
+      operableEnvironmentIds: new Set(),
+      shellStatuses: new Map(),
+      retryingMessageIds: {},
+    },
+  });
+  if (!task) throw new Error("Missing pending task");
+  function PendingTaskActions() {
+    usePendingTaskListActions(() => {}).confirmDeletePendingTask(task!);
+    return null;
+  }
+  renderToStaticMarkup(createElement(PendingTaskActions));
+  const confirmDeletion = state.pendingTaskConfirm.mock.lastCall?.[0].onConfirm;
+  if (!confirmDeletion) throw new Error("Missing confirmation action");
+  return confirmDeletion;
+}
+
 function setOperateGrant(environmentId: string, granted: boolean): void {
   // The mocked session atom holds the grant itself (see the ./session mock).
   const sessionAtom = environmentSession.sessionStateAtom(EnvironmentId.make(environmentId));
@@ -252,8 +260,6 @@ function startDelivery(): void {
 }
 
 beforeEach(() => {
-  state.deleteConfirmation = null;
-  appAtomRegistry.set(pendingThreadCreationOutcomesAtom, {});
   setOperateGrant("primary", true);
   setOperateGrant("secondary", false);
   state.draftText = "Keep this draft separate";
@@ -264,6 +270,7 @@ beforeEach(() => {
   appAtomRegistry.set(state.manager.queuedMessagesByThreadKeyAtom, {});
   appAtomRegistry.set(dispatchingQueuedMessageIdsAtom, {});
   appAtomRegistry.set(editingQueuedMessageIdsAtom, {});
+  appAtomRegistry.set(pendingThreadCreationOutcomesAtom, {});
   for (const command of [
     state.start,
     state.metadata,
@@ -344,6 +351,49 @@ describe("queued PR checkout", () => {
     expect(state.start).not.toHaveBeenCalled();
     expect(remaining()).toEqual([queued]);
   });
+
+  it("does not deliver a pending PR task deleted while checkout is running", async () => {
+    const queued = queuedPullRequest();
+    const connected = [{ environmentId: "secondary", connectionState: "connected" }];
+    appAtomRegistry.set(environments, [
+      { environmentId: "secondary", connectionState: "disconnected" },
+    ]);
+    state.cleanups.push(() => appAtomRegistry.set(environments, connected));
+    setOperateGrant("secondary", true);
+    await state.manager.enqueue(queued);
+    const checkoutStarted = Promise.withResolvers<void>();
+    const checkout =
+      Promise.withResolvers<AsyncResult.AsyncResult<typeof preparedCheckout, Error>>();
+    state.checkout.mockImplementationOnce(() => {
+      checkoutStarted.resolve();
+      return checkout.promise;
+    });
+    const removalStarted = Promise.withResolvers<void>();
+    const removal = Promise.withResolvers<void>();
+    state.removeStoredMessage.mockImplementationOnce(() => {
+      removalStarted.resolve();
+      return removal.promise;
+    });
+    const drained = runDrain();
+    appAtomRegistry.set(environments, connected);
+    await checkoutStarted.promise;
+    openDeleteConfirmation(queued)();
+    const removed = Promise.withResolvers<void>();
+    const unsubscribe = appAtomRegistry.subscribe(editingQueuedMessageIdsAtom, (ids) => {
+      if (!ids[queued.messageId]) removed.resolve();
+    });
+    await removalStarted.promise;
+    checkout.resolve(AsyncResult.success(preparedCheckout));
+    await drained;
+    removal.resolve();
+    await removed.promise.finally(unsubscribe);
+
+    expect(remaining()).toEqual([]);
+    const outcomes = appAtomRegistry.get(pendingThreadCreationOutcomesAtom);
+    expect(
+      Object.values(outcomes).find(({ message }) => message.messageId === queued.messageId)?.kind,
+    ).toBeUndefined();
+  });
 });
 afterEach(() => {
   state.cleanups.splice(0).forEach((cleanup) => cleanup());
@@ -418,18 +468,7 @@ describe("queued task launches", () => {
     state.cleanups.push(() => appAtomRegistry.set(environments, [environment]));
     setOperateGrant("secondary", true);
     await state.manager.enqueue(queued);
-    const [row] = buildPendingNewTasks({
-      queuedMessages: remaining(),
-      drafts: {},
-      sendGate: {
-        connectedEnvironmentIds: new Set(),
-        operableEnvironmentIds: new Set([queued.environmentId]),
-        shellStatuses: new Map([[queued.environmentId, "live"]]),
-        retryingMessageIds: {},
-      },
-    });
-    usePendingTaskListActions(() => {}).confirmDeletePendingTask(row!);
-    const confirm = state.deleteConfirmation!;
+    const confirm = openDeleteConfirmation(queued);
 
     // A second queued message lets us wait for the real delivery drain even if the task is held.
     await state.manager.enqueue(
