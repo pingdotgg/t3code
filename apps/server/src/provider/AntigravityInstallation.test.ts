@@ -1214,13 +1214,13 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
           source: "path",
           version: "1.5.18",
         });
-        // A cached resolution spawns nothing, so only resolution itself reads the environment.
+        // The script is a launcher: a cached resolution reads PATH and reuses its env hash.
         enumerations = 0;
         expect(yield* installation.resolve(undefined, environment)).toMatchObject({
           source: "path",
           version: "1.5.18",
         });
-        expect(enumerations).toBeLessThanOrEqual(1);
+        expect(enumerations).toBe(0);
       }),
   );
 

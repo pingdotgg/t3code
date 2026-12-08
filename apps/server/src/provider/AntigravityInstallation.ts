@@ -674,6 +674,17 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
     Effect.orElseSucceed(() => ({ output: null, retryable: true })),
   );
 
+  // Hashing reads every process.env value, each a scan of the environment. Launcher results
+  // expire after their TTL and rerun with the live env, so an env object's hash can be reused.
+  const launcherEnvironmentHashes = new WeakMap<NodeJS.ProcessEnv, string | null>();
+  const launcherEnvironmentHash = (processEnvironment: NodeJS.ProcessEnv) => {
+    const cached = launcherEnvironmentHashes.get(processEnvironment);
+    if (cached !== undefined) return cached;
+    const hash = hashProbeEnvironment(processEnvironment);
+    launcherEnvironmentHashes.set(processEnvironment, hash);
+    return hash;
+  };
+
   const probeExternalVersion = Effect.fn("AntigravityInstallation.probeExternalVersion")(
     function* (
       executablePath: string,
@@ -685,7 +696,7 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
       // Instances share this cache, so scope results to what can change them: the whole env for
       // launchers, and an instance's env overrides (such as LD_LIBRARY_PATH) for native binaries.
       const envHash = launcher
-        ? hashProbeEnvironment(processEnvironment)
+        ? launcherEnvironmentHash(processEnvironment)
         : hashProbeEnvironment(processEnvironment, environment);
       const fingerprint = localBinaryFingerprint({ realExecutablePath, info, extra: envHash });
       const probed = yield* localProbeCache.probe({
