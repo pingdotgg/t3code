@@ -31,7 +31,12 @@ function fileWrite(result: unknown) {
 
 // Claude Code stamps a note's frontmatter `modified:` line on every write, after the content the
 // transcript records.
-const withoutModifiedStamp = (content: string) => content.replace(/^[ \t]*modified:[^\n]*$/gm, "");
+const withoutModifiedStamp = (content: string) => {
+  if (!content.startsWith("---\n")) return content;
+  const end = content.indexOf("\n---", 3);
+  if (end === -1) return content;
+  return content.slice(0, end).replace(/^[ \t]*modified:[^\n]*$/gm, "") + content.slice(end);
+};
 
 export function isUnchangedSinceRemovedWrite(
   current: string | undefined,
@@ -86,8 +91,19 @@ export function claudeAutoMemoryRestores(input: {
   if (input.cursorUuid !== null && uuid !== input.cursorUuid) return [];
 
   const restores = new Map<string, ClaudeAutoMemoryRestore>();
+  // Another session wrote between two removed writes; undo only the removed writes after it.
+  const interleaved = new Set<string>();
   for (const write of removed) {
+    if (interleaved.has(write.filePath)) continue;
     const newer = restores.get(write.filePath);
+    if (
+      newer !== undefined &&
+      (newer.restore === null ||
+        withoutModifiedStamp(newer.restore) !== withoutModifiedStamp(write.after))
+    ) {
+      interleaved.add(write.filePath);
+      continue;
+    }
     restores.set(write.filePath, {
       filePath: write.filePath,
       expected: newer?.expected ?? write.after,

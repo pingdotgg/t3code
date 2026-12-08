@@ -94,5 +94,28 @@ describe("claudeAutoMemoryRestores", () => {
       false,
     );
     expect(isUnchangedSinceRemovedWrite(undefined, restore)).toBe(false);
+    const body = { ...restore, expected: "pineapple\nmodified: false\n" };
+    expect(isUnchangedSinceRemovedWrite("pineapple\nmodified: true\n", body)).toBe(false);
+  });
+
+  it("keeps another session's write that landed between two removed writes", () => {
+    const interleaved = [
+      line("cursor", null),
+      line("a", "cursor", {
+        type: "update",
+        filePath: `${MEMORY}/MEMORY.md`,
+        content: "a",
+        originalFile: "old",
+      }),
+      line("b", "a", {
+        type: "update",
+        filePath: `${MEMORY}/MEMORY.md`,
+        content: "c",
+        originalFile: "b",
+      }),
+    ];
+    expect(restores(interleaved, "cursor")).toEqual([
+      { filePath: `${MEMORY}/MEMORY.md`, expected: "c", restore: "b" },
+    ]);
   });
 });
