@@ -16,6 +16,7 @@ import {
   OrchestratorMcpFailure,
   OrchestrationV2DispatchCommandResult,
   ThreadGroup,
+  ThreadGroupRule,
   ThreadId,
   RunId,
   NonNegativeInt,
@@ -81,12 +82,13 @@ const commandTool = {
 const ThreadGroupTool = Tool.make("t3_thread_group", {
   ...commandTool,
   description:
-    "Put a thread in a group, or take it out. Omit `threadId` for this thread. `group` needs `group` {id, name}: threads that share an id form one group across projects and machines. Reuse a group that `t3_thread_list` shows, or use a new UUID and a short topic name. To organize loose threads, list with `allProjects` and group only threads that have no group. A thread in another group needs `ungroup` first.",
+    "Put a thread in a group, or take it out. Omit `threadId` for this thread. `group` needs `group` {id, name}: threads that share an id form one group across projects and machines. Reuse a group that `t3_thread_list` shows, or use a new UUID and a short topic name. To organize loose threads, list with `allProjects` and group only threads that have no group. A thread in another group needs `ungroup` first. set_rule: the thread's group collects new ungrouped threads here whose branch or worktree matches `rule` globs; omit `rule` to stop.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     threadId: Schema.optional(ThreadId),
-    action: Schema.Literals(["group", "ungroup"]),
+    action: Schema.Literals(["group", "ungroup", "set_rule"]),
     group: Schema.optional(ThreadGroup),
+    rule: Schema.optional(ThreadGroupRule),
   }),
 })
   .annotate(Tool.Title, "Group a thread")

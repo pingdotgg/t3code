@@ -208,6 +208,10 @@ export function createOrchestrationEnvironmentAtoms<R, E>(
       label: "environment-data:orchestration:force-stop-thread",
       tag: ORCHESTRATION_V2_WS_METHODS.forceStopThread,
     }),
+    setGroupRule: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:orchestration:set-group-rule",
+      tag: ORCHESTRATION_V2_WS_METHODS.setGroupRule,
+    }),
     turnItem: (target: {
       readonly environmentId: EnvironmentId;
       readonly input: OrchestrationV2GetTurnItemInput;

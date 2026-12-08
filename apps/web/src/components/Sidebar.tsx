@@ -72,6 +72,7 @@ import {
 } from "@t3tools/client-runtime/environment";
 import {
   AuthOrchestrationOperateScope,
+  AuthSettingsWriteScope,
   type ContextMenuSource,
   type ScopedThreadRef,
   type ThreadGroup,
@@ -165,6 +166,7 @@ import {
 } from "../state/environments";
 import {
   readThreadShell,
+  readThreadShells,
   useAllEnvironmentProjectSnapshotsReady,
   useDelegatedUnderParent,
   useProjects,
@@ -287,6 +289,7 @@ import {
 } from "./ui/combobox";
 import { SidebarContent, SidebarGroup, useSidebarMobile } from "./ui/sidebar";
 import {
+  groupRuleMachines,
   joinableGroups,
   openThreadGroupDialog,
   ungrouped,
@@ -4160,6 +4163,22 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             key={outline.id}
                             outline={outline}
                             canEdit={canOperateThreads(outline.members)}
+                            canSetRule={() => {
+                              // The machines the save writes to, from the shells the dialog reads.
+                              const { ruleSource, memberEnvironmentIds } = groupRuleMachines(
+                                outline.group.id,
+                                readThreadShells(),
+                              );
+                              return (
+                                ruleSource ? [ruleSource.environmentId] : memberEnvironmentIds
+                              ).every(
+                                (environmentId) =>
+                                  readEnvironmentScope(
+                                    environmentId,
+                                    AuthOrchestrationOperateScope,
+                                  ) && readEnvironmentScope(environmentId, AuthSettingsWriteScope),
+                              );
+                            }}
                             canSettle={canOperateThreads(outline.members, true)}
                             canPin={
                               pinTargets.length > 0 &&
@@ -4224,10 +4243,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               const members = threads.filter(
                                 (t) => t.group?.id === outline.group.id && t.archivedAt === null,
                               );
-                              if (checkThreadOperations(members))
+                              // A rule edit writes only where canSetRule checked, not to every member.
+                              if (kind === "rule" || checkThreadOperations(members))
                                 openThreadGroupDialog({
                                   kind,
-                                  group: outline.group,
+                                  group: members.find((t) => t.group?.rule)?.group ?? outline.group,
                                   threads: members,
                                 });
                             }}

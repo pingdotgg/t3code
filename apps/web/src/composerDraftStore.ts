@@ -2561,10 +2561,11 @@ export function partializeComposerDraftStoreState(
     if (!keptSessionKeys.has(threadKey)) {
       continue;
     }
-    const { worktreeRepositories, ...persistedDraftThread } = draftThread;
+    const { worktreeRepositories, group, ...persistedDraftThread } = draftThread;
     persistedDraftThreadsByThreadKey[threadKey] = {
       ...persistedDraftThread,
       ...(worktreeRepositories ? { worktreeRepositories: [...worktreeRepositories] } : {}),
+      ...(group ? { group: group as DeepMutable<ThreadGroup> } : {}),
     };
   }
   return {

@@ -847,17 +847,26 @@ it.effect("requires provider management to send /logout through chat", () =>
           tag,
         ): tag is Exclude<
           keyof typeof RPC_REQUIRED_SCOPES,
-          typeof ORCHESTRATION_V2_WS_METHODS.dispatchCommand
-        > => tag !== ORCHESTRATION_V2_WS_METHODS.dispatchCommand,
+          | typeof ORCHESTRATION_V2_WS_METHODS.dispatchCommand
+          | typeof ORCHESTRATION_V2_WS_METHODS.setGroupRule
+        > =>
+          tag !== ORCHESTRATION_V2_WS_METHODS.dispatchCommand &&
+          tag !== ORCHESTRATION_V2_WS_METHODS.setGroupRule,
       ),
     );
     const handled: string[] = [];
-    const handler = group.toLayerHandler(ORCHESTRATION_V2_WS_METHODS.dispatchCommand, (command) =>
-      Effect.sync(() => {
-        handled.push(command.commandId);
-        return { sequence: 1 };
-      }),
-    );
+    const handler = group.toLayer({
+      [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: (command) =>
+        Effect.sync(() => {
+          handled.push(command.commandId);
+          return { sequence: 1 };
+        }),
+      [ORCHESTRATION_V2_WS_METHODS.setGroupRule]: () =>
+        Effect.sync(() => {
+          handled.push("set-rule");
+          return { sequence: 1 };
+        }),
+    });
     const message = (commandId: string, text: string) => ({
       type: "message.dispatch" as const,
       createdBy: "user" as const,
@@ -910,5 +919,69 @@ it.effect("requires provider management to send /logout through chat", () =>
       "kept-attachments-edit",
       "manager",
     ]);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("requires settings write to set a group's rule", () =>
+  Effect.gen(function* () {
+    const group = WsRpcGroup.omit(
+      ...[...WsRpcGroup.requests.keys()].filter(
+        (
+          tag,
+        ): tag is Exclude<
+          keyof typeof RPC_REQUIRED_SCOPES,
+          | typeof ORCHESTRATION_V2_WS_METHODS.dispatchCommand
+          | typeof ORCHESTRATION_V2_WS_METHODS.setGroupRule
+        > =>
+          tag !== ORCHESTRATION_V2_WS_METHODS.dispatchCommand &&
+          tag !== ORCHESTRATION_V2_WS_METHODS.setGroupRule,
+      ),
+    );
+    const handled: string[] = [];
+    const handler = group.toLayer({
+      [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: (command) =>
+        Effect.sync(() => {
+          handled.push(command.commandId);
+          return { sequence: 1 };
+        }),
+      [ORCHESTRATION_V2_WS_METHODS.setGroupRule]: () =>
+        Effect.sync(() => {
+          handled.push("set-rule");
+          return { sequence: 1 };
+        }),
+    });
+    const setGroup = (commandId: string, rule?: null) => ({
+      type: "thread.group.set" as const,
+      commandId: CommandId.make(commandId),
+      threadId: ThreadId.make("thread"),
+      group: { id: "group", name: "Group" },
+      ...(rule === undefined ? {} : { rule }),
+    });
+    const operator = yield* RpcTest.makeClient(group).pipe(
+      Effect.provide(Layer.merge(handler, RpcAuthorization.layer([AuthOrchestrationOperateScope]))),
+    );
+    yield* operator[ORCHESTRATION_V2_WS_METHODS.dispatchCommand](setGroup("rename"));
+    expect(
+      yield* operator[ORCHESTRATION_V2_WS_METHODS.dispatchCommand](setGroup("clear", null)).pipe(
+        Effect.flip,
+      ),
+    ).toMatchObject({ requiredPermission: AuthSettingsWriteScope });
+    const owner = yield* RpcTest.makeClient(group).pipe(
+      Effect.provide(
+        Layer.merge(
+          handler,
+          RpcAuthorization.layer([AuthOrchestrationOperateScope, AuthSettingsWriteScope]),
+        ),
+      ),
+    );
+    yield* owner[ORCHESTRATION_V2_WS_METHODS.dispatchCommand](setGroup("owner-clear", null));
+    yield* owner[ORCHESTRATION_V2_WS_METHODS.setGroupRule]({ groupId: "group", rule: null });
+    expect(handled).toEqual(["rename", "owner-clear", "set-rule"]);
+    expect(
+      yield* operator[ORCHESTRATION_V2_WS_METHODS.setGroupRule]({
+        groupId: "group",
+        rule: null,
+      }).pipe(Effect.flip),
+    ).toMatchObject({ requiredPermission: AuthSettingsWriteScope });
   }).pipe(Effect.scoped),
 );
