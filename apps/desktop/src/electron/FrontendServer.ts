@@ -43,9 +43,10 @@ const fetchWithTransientRetry = (url: string, init: RequestInit) =>
 
 const readLimited = (body: ReadableStream<Uint8Array> | null) =>
   Effect.tryPromise({
-    try: async () => {
+    try: async (signal) => {
       if (!body) return new Uint8Array();
       const reader = body.getReader();
+      signal.addEventListener("abort", () => void reader.cancel().catch(() => {}), { once: true });
       const chunks: Uint8Array[] = [];
       let size = 0;
       for (;;) {
@@ -61,6 +62,15 @@ const readLimited = (body: ReadableStream<Uint8Array> | null) =>
     },
     catch: (cause) => new ElectronProtocolFetchError({ cause }),
   });
+
+// A stalled dev server must still let the protocol answer with the recovery page.
+const withDeadline = <A>(effect: Effect.Effect<A, ElectronProtocolFetchError>) =>
+  effect.pipe(
+    Effect.timeoutOrElse({
+      duration: "30 seconds",
+      orElse: () => Effect.fail(new ElectronProtocolFetchError({ cause: "Timed out" })),
+    }),
+  );
 
 const frontendRequest = {
   credentials: "omit",
@@ -169,13 +179,15 @@ export const proxyRequest = Effect.fn("desktop.protocol.proxyRequest")(function*
       return new Response(null, { status: 404 });
     }
     const challenge = NodeCrypto.randomBytes(16).toString("hex");
-    const response = yield* fetchWithTransientRetry(targetUrl.href, {
-      ...frontendRequest,
-      headers: {
-        [DESKTOP_FRONTEND_HEADER]: challenge,
-        accept: request.headers.get("accept") ?? "*/*",
-      },
-    });
+    const response = yield* withDeadline(
+      fetchWithTransientRetry(targetUrl.href, {
+        ...frontendRequest,
+        headers: {
+          [DESKTOP_FRONTEND_HEADER]: challenge,
+          accept: request.headers.get("accept") ?? "*/*",
+        },
+      }),
+    );
     const { instance, key } = source.identity;
     const type = response.headers.get("content-type") ?? "";
     const signature = response.headers.get(DESKTOP_FRONTEND_PROOF);
@@ -187,7 +199,7 @@ export const proxyRequest = Effect.fn("desktop.protocol.proxyRequest")(function*
       yield* Effect.promise(() => response.body?.cancel().catch(() => {}) ?? Promise.resolve());
       return new Response(null, { status: 503 });
     }
-    const bytes = yield* readLimited(response.body);
+    const bytes = yield* withDeadline(readLimited(response.body));
     if (!bytes) return new Response(null, { status: 502 });
     const digest = NodeCrypto.createHash("sha256").update(bytes).digest("hex");
     const proof = frontendProof(

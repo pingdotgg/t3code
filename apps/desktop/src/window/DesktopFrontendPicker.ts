@@ -17,9 +17,10 @@ import * as Pages from "./DesktopFrontendPages.ts";
 const PICKER_HEIGHT = 355;
 
 export const pickCustomFrontend = Effect.fn("desktop.menu.pickCustomFrontend")(function* (
-  saved: CustomFrontend | null,
+  getSaved: Effect.Effect<CustomFrontend | null>,
   choose: DesktopCustomFrontend["Service"]["choose"],
 ) {
+  const saved = yield* getSaved;
   const windows = yield* ElectronWindow.ElectronWindow;
   const dialog = yield* ElectronDialog.ElectronDialog;
   const shell = yield* ElectronShell.ElectronShell;
@@ -51,6 +52,8 @@ export const pickCustomFrontend = Effect.fn("desktop.menu.pickCustomFrontend")(f
   const approve = Effect.fn("desktop.menu.approveFrontend")(
     function* (candidate: CustomFrontend) {
       if (!("server" in candidate)) return true;
+      // Another picker may have saved a different checkout since this one opened.
+      const saved = yield* getSaved;
       const known = saved && "server" in saved && saved.server === candidate.server;
       const changed = known && saved.publicKey !== candidate.publicKey;
       const url = new URL(candidate.server);

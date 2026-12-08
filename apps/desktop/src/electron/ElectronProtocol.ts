@@ -171,14 +171,15 @@ const serveDesktopAsset = Effect.fn("desktop.protocol.serveAsset")(function* (
     const stat = yield* fileSystem.stat(assetPath).pipe(Effect.orElseSucceed(() => null));
     if (stat?.type !== "File") filePath = path.join(root, "index.html");
   }
+  let readPath = filePath;
   if (local) {
     const resolved = yield* fileSystem.realPath(filePath).pipe(Effect.orElseSucceed(() => null));
     if (resolved === null || !resolved.startsWith(root + path.sep)) {
       return new Response(null, { status: 404 });
     }
-    filePath = resolved;
+    readPath = resolved;
   }
-  const contents = yield* fileSystem.readFile(filePath).pipe(Effect.orElseSucceed(() => null));
+  const contents = yield* fileSystem.readFile(readPath).pipe(Effect.orElseSucceed(() => null));
   if (contents === null) return new Response(null, { status: 404 });
   // Slice the exact view instead of copying, without exposing the rest of a pooled Buffer slab.
   const body =

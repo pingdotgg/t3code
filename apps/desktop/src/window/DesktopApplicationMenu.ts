@@ -209,7 +209,10 @@ export const make = Effect.gen(function* () {
     const saved = (yield* settings.get).customFrontend;
     const active = frontend.current() !== undefined;
     const source = saved && ("server" in saved ? saved.server : saved.directory);
-    const chooseFrontend = pickCustomFrontend(saved, frontend.choose);
+    const chooseFrontend = pickCustomFrontend(
+      settings.get.pipe(Effect.map((current) => current.customFrontend)),
+      frontend.choose,
+    );
 
     const checkForUpdatesClick = () => {
       runMenuEffect("check-for-updates", handleCheckForUpdatesMenuClick);

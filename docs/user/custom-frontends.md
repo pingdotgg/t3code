@@ -71,7 +71,7 @@ conflicts you resolved before I reload.
 
 The desktop app keeps your sign-in when you switch frontends. If your frontend has no T3 Connect settings, it uses the public settings bundled with the desktop app. This works with both `vp run dev:web` and a build folder. You can leave `.env` alone.
 
-If your fork configures its own deployment, supply the full set of Clerk and relay settings. T3 Code keeps the two deployments separate. Older frontends need a rebuild from a version that supports desktop defaults.
+If your fork configures its own deployment, supply the full set of Clerk and relay settings, and use a desktop build configured for that deployment too. The installed app only allows sign-in scripts from its own Clerk deployment. T3 Code keeps the two deployments separate. Older frontends need a rebuild from a version that supports desktop defaults.
 
 ## Connect over Tailscale or a LAN
 

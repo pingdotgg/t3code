@@ -1,4 +1,4 @@
-import { msg } from "gt-i18n";
+import { getLocale, msg } from "gt-i18n";
 
 import type { CustomFrontendSource } from "../app/DesktopCustomFrontend.ts";
 import { m } from "../i18n/messages.ts";
@@ -44,7 +44,7 @@ a:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outlin
 `;
 
 export function pickerHtml(source: string, error?: string) {
-  return `<!doctype html><html><head><meta charset="utf-8">
+  return `<!doctype html><html lang="${escapeHtml(getLocale())}"><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; form-action ${PICKER_ORIGIN}">
 <title>${escapeHtml(m(msg("Custom frontend")))}</title>
 <style>
@@ -124,7 +124,7 @@ export function unavailableHtml(source: CustomFrontendSource) {
       ? m(msg("Check the dev server, then try again."))
       : m(msg("Build the web app into this folder. The window reloads when index.html appears."));
   return `<!doctype html>
-<html><head><meta charset="utf-8"><title>${title}</title>
+<html lang="${escapeHtml(getLocale())}"><head><meta charset="utf-8"><title>${title}</title>
 <style>
 ${styles}
 body { min-height: 100vh; display: grid; place-items: center; }

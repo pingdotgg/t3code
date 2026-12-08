@@ -113,7 +113,12 @@ const make = Effect.gen(function* () {
       next = reopened;
       yield* Effect.sync(() => {
         current = next.source;
-      }).pipe(Effect.andThen(notify), Effect.andThen(reload), switches.withPermits(1));
+      }).pipe(
+        Effect.andThen(notify),
+        Effect.andThen(reload),
+        switches.withPermits(1),
+        Effect.onInterrupt(() => reopened.cancel),
+      );
     }
   });
 
