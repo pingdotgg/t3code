@@ -133,6 +133,7 @@ import {
   SlimRow,
   ThreadCard,
   avatarProject,
+  threadOfDomKey,
   threadPreviewTriggerId,
 } from "./sidebar/SidebarRows.ts";
 import {
@@ -529,28 +530,41 @@ const prefetchThread = ({
 };
 
 /**
- * apps/web's intent prefetch at pointerdown: a pressed row loads its thread at once, so the thread
- * syncs while its view mounts and the click paints its timeline in the first frame.
+ * apps/web's intent prefetch at pointerdown: a pressed row starts loading its thread in the press
+ * itself, so the thread syncs while its view mounts and the click paints its timeline in the first
+ * frame. A message's Command would run only after the click's render, too late to overlap it.
  */
-export class PrefetchThread extends Command.Service<PrefetchThread>()("sidebar/PrefetchThread", {
-  args: { thread: ScopedThreadRef },
-  success: Component.Noop,
-}) {
-  static readonly layer = this.toLayer(
-    Effect.map(
-      Effect.context<ThreadApi.ThreadApi | EnvironmentServices.EnvironmentServices>(),
-      (context) =>
-        ({ thread }) =>
+const PrefetchPressedThreads = Mount.make(
+  "PrefetchPressedThreads",
+  { args: { selected: Schema.NullOr(Schema.String) } },
+  (node: HTMLElement, initial, changes) =>
+    Effect.gen(function* () {
+      const runFork = Effect.runForkWith(
+        yield* Effect.context<ThreadApi.ThreadApi | EnvironmentServices.EnvironmentServices>(),
+      );
+      let selected = initial.selected;
+      const onDown = (event: PointerEvent) => {
+        if (event.button !== 0 || !(event.target instanceof Element)) return;
+        const key = event.target.closest("[data-sidebar-row]")?.getAttribute("data-sidebar-row");
+        const thread = threadOfDomKey(key ?? undefined);
+        if (thread === undefined || key === selected) return;
+        runFork(
           Effect.flatMap(Effect.service(ThreadApi.ThreadApi), (api) =>
             api.prefetch(thread.threadId),
-          ).pipe(
-            EnvironmentServices.inEnvironment(thread.environmentId),
-            Effect.provideContext(context),
-            Effect.as(Component.noop),
-          ),
-    ),
-  );
-}
+          ).pipe(EnvironmentServices.inEnvironment(thread.environmentId)),
+        );
+      };
+      yield* Effect.acquireRelease(
+        Effect.sync(() => node.addEventListener("pointerdown", onDown, { capture: true })),
+        () => Effect.sync(() => node.removeEventListener("pointerdown", onDown, { capture: true })),
+      );
+      return yield* Stream.runForEach(changes, (next) =>
+        Effect.sync(() => {
+          selected = next.selected;
+        }),
+      ).pipe(Effect.as(Component.noop));
+    }),
+);
 
 /** The projects to scan, as `[projectKey, cwd, faviconPath]` entries in JSON. */
 const faviconScanKey = (
@@ -1067,8 +1081,6 @@ export const SidebarNoDeps = SidebarDef.make({
     LeftThreadRow: ($, { row }) => $.combine(leftThreadRow(row)),
     MovedFocusedThread: ($, { shelf }) => $.combine(movedFocusedThread(shelf)),
     RestedOnThread: ($, { thread }) => $.evolve({ intentThread: thread }),
-    PressedThreadRow: ($, { thread }) =>
-      sameThreadRef(thread, $.props.selectedThread) ? $ : $.run(PrefetchThread.make({ thread })),
     DoubleClickedThread: ($, { thread }) => $.combine(startRename(thread)),
     RightClickedThread: ($, { thread, x, y }) => $.combine(openedThreadMenu(thread, x, y)),
     RightClickedProject: ($, { project, x, y }) => {
@@ -1903,6 +1915,11 @@ export const SidebarNoDeps = SidebarDef.make({
       h.aside
         .attr("aria-label", m(msg("Sidebar")))
         .attr("data-app-sidebar", "")
+        .onMount(
+          PrefetchPressedThreads({
+            selected: h.props.selectedThread === null ? null : threadKey(h.props.selectedThread),
+          }),
+        )
         // F6 stops here first, as apps/web's AppSidebarLayout marks it.
         .attrs(workspaceAreaAttrs("sidebar", 0))
         // The main column keeps its own minimum, as apps/web's maximum sidebar width leaves it.
@@ -2370,6 +2387,5 @@ export const Sidebar = SidebarNoDeps.pipe(
   Component.provide(CreateGuestShare.layer),
   Component.provide(LoadOlderSettled.layer),
   Component.provide(AttachDroppedFiles.layer),
-  Component.provide(PrefetchThread.layer),
   Component.provide(OpenDroppedFolders.layer),
 );

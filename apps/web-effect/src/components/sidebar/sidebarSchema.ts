@@ -401,7 +401,6 @@ export const SidebarMessage = UiSchema.TaggedEnum({
   MovedFocusedThread: { shelf: Schema.String },
   DoubleClickedThread: { thread: ScopedThreadRef },
   RestedOnThread: { thread: ScopedThreadRef },
-  PressedThreadRow: { thread: ScopedThreadRef },
   RightClickedThread: { thread: ScopedThreadRef, x: Schema.Number, y: Schema.Number },
   RightClickedProject: { project: ScopedProjectRef, x: Schema.Number, y: Schema.Number },
   RightClickedDraft: { key: Schema.String, x: Schema.Number, y: Schema.Number },
