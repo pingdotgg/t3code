@@ -31,7 +31,7 @@ A run that is still going holds `.git/s3-sync.lock`. If that file is under three
 
 ## 2. Decide what there is to do
 
-- `git merge-base --is-ancestor upstream/main origin/main` succeeds: upstream is already merged. Skip to [step 5](#5-release) and release only if `origin/main` has commits since the newest `s3-v*` tag (`git ls-remote --tags origin 'refs/tags/s3-v*'`).
+- `git merge-base --is-ancestor upstream/main origin/main` succeeds: upstream is already merged. Skip to [step 5](#5-release) and release only if `origin/main` has commits since the newest `s3-v*` tag (`git ls-remote --tags origin 'refs/tags/s3-v*'`) that change something that ships: a range touching only `docs/` and `*.md` files is not worth a release.
 - Otherwise merge.
 
 ## 3. Merge
@@ -64,13 +64,18 @@ The fork has no CI of its own (upstream's runs on runners the fork does not have
 
 ```sh
 vp i
-vp run typecheck
+vp run typecheck --concurrency-limit 2
 vp run check:changed          # against origin/main: format, lint, knip, i18n, the affected tests
-vp run -r test
+vp run --filter <package> test   # every package that has tests, one at a time
 vp run --filter t3 build      # the server and web client the release will build
 ```
 
-A failure the merge caused is yours to fix, in the merge commit or a commit after it. A failure that also happens on `origin/main` before the merge is not: confirm it there, list it in the report, and go on. Do not spend the run on a test that was already broken.
+The sandbox has 16 GiB. At the default concurrency, typecheck and a whole-workspace `vp run -r test` get tasks killed for memory, which reads like a failure and is not one. Hence the limit and the one package at a time.
+
+A failure the merge caused is yours to fix, in the merge commit or a commit after it. Two kinds are not yours, and neither holds up a release:
+
+- **Already broken.** It also fails on `origin/main` before the merge: confirm it there, list it in the report, and go on. Do not spend the run on it.
+- **The sandbox's.** The sandbox runs as root (so a file meant to be read-only is writable), has no browser for Playwright and no libsecret. A test that fails for one of those reasons, shown by its own output, is listed with the reason. This covers a test upstream just added, which cannot be compared with `origin/main`.
 
 ## 5. Release
 
