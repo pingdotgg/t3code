@@ -496,6 +496,32 @@ it.live("finds non-ASCII capitals as typed with match case off", () =>
   }).pipe(Effect.scoped, Effect.provide(testLayer)),
 );
 
+it.live(
+  "whole-word regex search finds a word past 100 lines that hold it inside longer words",
+  () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-search-regex-cap-" });
+      yield* fileSystem.writeFileString(
+        path.join(cwd, "words.ts"),
+        `${"getUserName\n".repeat(110)}getUser\n`,
+      );
+
+      const searchIndex = yield* WorkspaceSearchIndex.make(cwd, "content");
+      const result = yield* searchIndex.searchContents({
+        query: "get[U]ser",
+        limit: 10,
+        caseSensitive: true,
+        wholeWord: true,
+        useRegex: true,
+      });
+      expect(result.matches.map((match) => [match.lineNumber, match.matchRanges])).toEqual([
+        [111, [{ start: 0, end: 7 }]],
+      ]);
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
+);
+
 it.live("maps fff content match ranges on non-UTF-8 lines", () =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
