@@ -156,6 +156,17 @@ it.effect("sets the selected browser session cookies through the HTTP route", ()
             requestContext,
           );
           expect(pairingResponse.status).toBe(200);
+          // Only a session with a proof key can bind a code to it.
+          const unboundKeyResponse = await environmentA.handler(
+            postJson(
+              "/api/auth/pairing-token",
+              { bindToSessionKey: true },
+              { cookie: devCookieHeader },
+            ),
+            requestContext,
+          );
+          expect(unboundKeyResponse.status).toBe(400);
+          expect(await unboundKeyResponse.json()).toMatchObject({ reason: "session_key_required" });
           const pairing = (await pairingResponse.json()) as { credential: string };
           const restrictedResponse = await environmentA.handler(
             postJson("/api/auth/browser-session", { credential: pairing.credential }),
