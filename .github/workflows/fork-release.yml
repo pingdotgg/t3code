@@ -301,12 +301,21 @@ jobs:
             fi
           done
           release_tag="v${VERSION}"
-          gh release create "$release_tag" "${release_assets[@]}" \
-            --repo "$GITHUB_REPOSITORY" \
-            --target "$GITHUB_SHA" \
-            --title "T3 Code ${VERSION}" \
-            --notes-file notes.md \
-            --prerelease --latest=false
+          # A retry may only need to finish updating the feed after publishing the release.
+          if [[ "$GITHUB_RUN_ATTEMPT" -gt 1 ]] &&
+            existing="$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$release_tag" 2>/dev/null)"; then
+            if ! jq -e --arg sha "$GITHUB_SHA" '.draft == false and .target_commitish == $sha' <<< "$existing" >/dev/null; then
+              echo "::error::Existing release $release_tag is not published for commit $GITHUB_SHA."
+              exit 1
+            fi
+          else
+            gh release create "$release_tag" "${release_assets[@]}" \
+              --repo "$GITHUB_REPOSITORY" \
+              --target "$GITHUB_SHA" \
+              --title "T3 Code ${VERSION}" \
+              --notes-file notes.md \
+              --prerelease --latest=false
+          fi
 
           # The updater uses this pointer when unrelated tags hide Nightly in releases.atom.
           gh api "repos/$GITHUB_REPOSITORY/releases/tags/$release_tag" --jq '{tag_name, name, body}' > nightly.json

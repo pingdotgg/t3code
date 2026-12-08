@@ -1,0 +1,58 @@
+name: Retry fork release
+
+on:
+  workflow_run:
+    workflows: [Fork release]
+    types: [completed]
+    branches: [main]
+
+permissions: {}
+
+jobs:
+  retry:
+    if: >-
+      github.repository != 'pingdotgg/t3code' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.path == '.github/workflows/fork-release.yml' &&
+      github.event.workflow_run.conclusion == 'failure' &&
+      github.event.workflow_run.run_attempt < 3
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      contents: read
+    concurrency:
+      group: fork-release-retry-${{ github.event.workflow_run.id }}
+      cancel-in-progress: false
+    steps:
+      - name: Rerun unsuccessful jobs for current main
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
+        with:
+          script: |
+            const completed = context.payload.workflow_run;
+            const { data: { workflow_runs: [latest] } } = await github.rest.actions.listWorkflowRuns({
+              ...context.repo,
+              workflow_id: "fork-release.yml",
+              branch: "main",
+              event: "push",
+              per_page: 1,
+            });
+            if (
+              latest?.id !== completed.id ||
+              latest.run_attempt !== completed.run_attempt ||
+              latest.status !== "completed" ||
+              latest.conclusion !== "failure"
+            ) {
+              core.info("The release run has already been retried or superseded.");
+              return;
+            }
+
+            const { data: main } = await github.rest.git.getRef({ ...context.repo, ref: "heads/main" });
+            if (main.object.sha !== completed.head_sha) {
+              core.info("A newer commit is on main; skipping the retry.");
+              return;
+            }
+
+            core.info(`Retrying unsuccessful jobs in run ${latest.id} (attempt ${latest.run_attempt + 1} of 3).`);
+            await github.rest.actions.reRunWorkflowFailedJobs({ ...context.repo, run_id: latest.id });
