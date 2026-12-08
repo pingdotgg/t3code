@@ -1,5 +1,4 @@
 import type { EnvironmentId } from "@t3tools/contracts";
-import type { SandboxCreateRequest } from "@t3tools/contracts/sandbox";
 import * as Schema from "effect/Schema";
 
 import {
@@ -8,6 +7,7 @@ import {
   DAYTONA_V2_OWNER_LABEL,
   DAYTONA_V2_PROVIDER_KIND,
 } from "../daytona/DaytonaV2SandboxProvider.ts";
+import type { SandboxCreateRequest } from "../SandboxProvider.ts";
 
 export const SANDBOX_LOOPBACK_HOST = "127.0.0.1";
 export const SANDBOX_DEFAULT_PORT = 3773;

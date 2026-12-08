@@ -5,7 +5,6 @@ import {
   EnvironmentWakeRpcError,
   EnvironmentWakeRpcs,
   type SandboxEnsureRequest,
-  type SandboxProviderRef,
 } from "@t3tools/contracts/sandbox";
 import { sandboxEnvironmentIdForUser } from "@t3tools/shared/sandboxEnvironmentId";
 import type * as Alchemy from "alchemy";
@@ -26,7 +25,7 @@ import * as DaytonaV2SandboxProvider from "../daytona/DaytonaV2SandboxProvider.t
 import * as SandboxProvider from "../SandboxProvider.ts";
 import * as SandboxWakeWorker from "./SandboxWakeWorker.ts";
 
-const SANDBOX_REF: SandboxProviderRef = {
+const SANDBOX_REF: SandboxProvider.SandboxProviderRef = {
   providerKind: "daytona_v2",
   providerInstanceId: "plana-prod-acme",
   externalId: "daytona-sbx-99",
@@ -35,7 +34,9 @@ const SANDBOX_REF: SandboxProviderRef = {
 const FAKE_RUNTIME_CONTEXT = {} as Alchemy.BaseRuntimeContext;
 const isEnvironmentWakeRpcError = Schema.is(EnvironmentWakeRpcError);
 
-const layerStaticSandboxRegistry = (entries: Readonly<Record<string, SandboxProviderRef>>) =>
+const layerStaticSandboxRegistry = (
+  entries: Readonly<Record<string, SandboxProvider.SandboxProviderRef>>,
+) =>
   Layer.succeed(
     SandboxWakeWorker.EnvironmentSandboxRegistry,
     SandboxWakeWorker.EnvironmentSandboxRegistry.of({
@@ -197,7 +198,6 @@ const makeEnsureHarness = (options: {
   );
   const calls: Array<string> = [];
   const provider = SandboxProvider.SandboxProvider.of({
-    capabilities: () => SandboxProvider.UNSUPPORTED_SANDBOX_CAPABILITIES,
     create: (request) => {
       const userId = request.labels?.["t3.user_id"] ?? "";
       calls.push(`create:${userId}:${request.environmentId}`);
@@ -218,7 +218,6 @@ const makeEnsureHarness = (options: {
             environmentId: request.environmentId,
             ref: sandboxes.get(userId)!.ref,
             state: "running",
-            capabilities: SandboxProvider.UNSUPPORTED_SANDBOX_CAPABILITIES,
             createdAt: "2026-12-04T00:00:00.000Z",
           });
     },
@@ -237,9 +236,6 @@ const makeEnsureHarness = (options: {
         wokeAt: "2026-12-04T00:00:00.000Z",
       });
     },
-    pause: () => Effect.die("unused"),
-    status: () => Effect.die("unused"),
-    destroy: () => Effect.die("unused"),
   });
   const layer = SandboxWakeWorker.layerEnvironmentWakeRpcHandlers.pipe(
     Layer.provide(

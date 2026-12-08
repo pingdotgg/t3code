@@ -5,11 +5,9 @@ import {
   EnvironmentWakeRpcError,
   EnvironmentWakeRpcs,
   type EnvironmentWakeTarget,
-  type SandboxCreateRequest,
   SandboxEnsureRpcError,
   type SandboxEnsureErrorReason,
   type SandboxEnsureRequest,
-  type SandboxProviderRef,
 } from "@t3tools/contracts/sandbox";
 import { sandboxEnvironmentIdForUser } from "@t3tools/shared/sandboxEnvironmentId";
 import * as Context from "effect/Context";
@@ -45,7 +43,10 @@ export class EnvironmentSandboxRegistry extends Context.Service<
   {
     readonly findByEnvironment: (
       target: EnvironmentWakeTarget,
-    ) => Effect.Effect<Option.Option<SandboxProviderRef>, EnvironmentSandboxRegistryError>;
+    ) => Effect.Effect<
+      Option.Option<SandboxProvider.SandboxProviderRef>,
+      EnvironmentSandboxRegistryError
+    >;
   }
 >()("@t3tools/sandbox-core/wake/SandboxWakeWorker/EnvironmentSandboxRegistry") {}
 
@@ -59,7 +60,7 @@ export class SandboxProvisioner extends Context.Service<
     readonly createRequest: (input: {
       readonly userId: string;
       readonly environmentId: EnvironmentId;
-    }) => SandboxCreateRequest;
+    }) => SandboxProvider.SandboxCreateRequest;
     /**
      * Starts the sandbox's server unless it runs. With `requestLinkFor`, a verified address of
      * the account, the sandbox also asks to join it (`t3 connect --for`) unless it is linked or
@@ -68,7 +69,7 @@ export class SandboxProvisioner extends Context.Service<
      */
     readonly serve: (input: {
       readonly environmentId: EnvironmentId;
-      readonly ref: SandboxProviderRef;
+      readonly ref: SandboxProvider.SandboxProviderRef;
       readonly requestLinkFor?: string;
     }) => Effect.Effect<{ readonly requestId: string; readonly code: string } | null, Error>;
   }

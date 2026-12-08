@@ -1,18 +1,4 @@
 import type * as DaytonaSandboxes from "@distilled.cloud/daytona-v2/sandboxes";
-import type {
-  SandboxCapabilities,
-  SandboxCreateRequest,
-  SandboxCreateResponse,
-  SandboxDestroyRequest,
-  SandboxDestroyResponse,
-  SandboxPauseRequest,
-  SandboxPauseResponse,
-  SandboxState,
-  SandboxStatusRequest,
-  SandboxStatusResponse,
-  SandboxWakeRequest,
-  SandboxWakeResponse,
-} from "@t3tools/contracts/sandbox";
 import * as Alchemy from "alchemy";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -36,13 +22,6 @@ export const DAYTONA_V2_DEFAULT_IDLE_TIMEOUT_SECONDS = 300;
 export const DAYTONA_V2_DEFAULT_MAX_SESSION_TIMEOUT_SECONDS = 86_400;
 export const DAYTONA_V2_DEFAULT_WAKE_TIMEOUT_MS = 30_000;
 export const DAYTONA_V2_DEFAULT_WAKE_POLL_INTERVAL_MS = 200;
-
-export const DAYTONA_V2_CAPABILITIES: SandboxCapabilities = {
-  supportsPause: true,
-  supportsResume: true,
-  supportsPersistentStorage: true,
-  supportsPrivateNetworking: true,
-};
 
 export type DaytonaV2SandboxStatus = DaytonaSandboxes.SandboxStatus;
 
@@ -92,60 +71,12 @@ function normalizeStatus(status: string): DaytonaV2SandboxStatus {
   return KNOWN_STATUSES.has(status) ? (status as DaytonaV2SandboxStatus) : "failed";
 }
 
-export function mapDaytonaV2State(status: DaytonaV2SandboxStatus): SandboxState {
-  switch (status) {
-    case "queued":
-    case "pending":
-    case "assigned":
-    case "booting":
-      return "creating";
-    case "running":
-      return "running";
-    case "pausing":
-    case "paused":
-      return "paused";
-    case "stopping":
-    case "stopped":
-    case "deleting":
-    case "deleted":
-      return "stopped";
-    case "failed":
-    case "lost":
-      return "error";
-  }
-}
-
 function isNotFoundCause(cause: unknown): boolean {
   if (typeof cause !== "object" || cause === null) return false;
   if ("_tag" in cause && (cause._tag === "NotFound" || cause._tag === "SandboxNotFound")) {
     return true;
   }
   return "status" in cause && cause.status === 404;
-}
-
-function mapProvisionError(
-  operation: SandboxProvider.SandboxProvisionOperation,
-  environmentId: string,
-  externalId: string | undefined,
-) {
-  return (
-    cause: unknown,
-  ): SandboxProvider.SandboxNotFoundError | SandboxProvider.SandboxProvisionError =>
-    isNotFoundCause(cause) && externalId !== undefined
-      ? new SandboxProvider.SandboxNotFoundError({
-          environmentId,
-          providerKind: DAYTONA_V2_PROVIDER_KIND,
-          externalId,
-          cause,
-        })
-      : new SandboxProvider.SandboxProvisionError({
-          environmentId,
-          providerKind: DAYTONA_V2_PROVIDER_KIND,
-          operation,
-          reason: "provider_failure",
-          ...(externalId === undefined ? {} : { externalId }),
-          cause,
-        });
 }
 
 function mapWakeCause(environmentId: string, externalId: string) {
@@ -168,17 +99,16 @@ function mapWakeCause(environmentId: string, externalId: string) {
         });
 }
 
-export const makeAdapter: Effect.Effect<
-  SandboxProvider.SandboxProviderAdapter,
-  never,
-  DaytonaV2SandboxPool.DaytonaV2SandboxPool | DaytonaV2Config
-> = Effect.gen(function* () {
+const make = Effect.gen(function* () {
   const pool = yield* DaytonaV2SandboxPool.DaytonaV2SandboxPool;
   const config = yield* DaytonaV2Config;
 
   const create = Effect.fn("DaytonaV2SandboxProvider.create")(function* (
-    request: SandboxCreateRequest,
-  ): Effect.fn.Return<SandboxCreateResponse, SandboxProvider.SandboxProvisionError> {
+    request: SandboxProvider.SandboxCreateRequest,
+  ): Effect.fn.Return<
+    SandboxProvider.SandboxCreateResponse,
+    SandboxProvider.SandboxProvisionError
+  > {
     const regionId = request.region ?? config.defaultRegion;
     const image = request.image ?? config.defaultImage;
     const { client, runtimeContext } = yield* pool.resolve(request.providerInstanceId).pipe(
@@ -239,7 +169,6 @@ export const makeAdapter: Effect.Effect<
       },
       // `CreateSandboxClient.create` waits until the sandbox reaches `running`.
       state: "running",
-      capabilities: DAYTONA_V2_CAPABILITIES,
       createdAt,
       ...(resolvedRegion ? { region: resolvedRegion } : {}),
     };
@@ -247,8 +176,8 @@ export const makeAdapter: Effect.Effect<
 
   // Bounds the whole wake, the reads before the resume included, so a caller can budget for it.
   const withWakeDeadline = <E, R>(
-    effect: Effect.Effect<SandboxWakeResponse, E, R>,
-    request: SandboxWakeRequest,
+    effect: Effect.Effect<SandboxProvider.SandboxWakeResponse, E, R>,
+    request: SandboxProvider.SandboxWakeRequest,
   ) =>
     effect.pipe(
       Effect.timeoutOption(Duration.millis(request.timeoutMs ?? config.defaultWakeTimeoutMs)),
@@ -269,9 +198,9 @@ export const makeAdapter: Effect.Effect<
     );
 
   const wake = Effect.fn("DaytonaV2SandboxProvider.wake")(function* (
-    request: SandboxWakeRequest,
+    request: SandboxProvider.SandboxWakeRequest,
   ): Effect.fn.Return<
-    SandboxWakeResponse,
+    SandboxProvider.SandboxWakeResponse,
     SandboxProvider.SandboxNotFoundError | SandboxProvider.SandboxWakeError
   > {
     const timeoutMs = request.timeoutMs ?? config.defaultWakeTimeoutMs;
@@ -377,117 +306,7 @@ export const makeAdapter: Effect.Effect<
     return yield* wakeUntilRunning;
   }, withWakeDeadline);
 
-  const pause = Effect.fn("DaytonaV2SandboxProvider.pause")(function* (
-    request: SandboxPauseRequest,
-  ): Effect.fn.Return<
-    SandboxPauseResponse,
-    SandboxProvider.SandboxNotFoundError | SandboxProvider.SandboxProvisionError
-  > {
-    const mapError = mapProvisionError("pause", request.environmentId, request.ref.externalId);
-    const { client, runtimeContext } = yield* pool
-      .resolve(request.ref.providerInstanceId)
-      .pipe(Effect.mapError(mapError));
-    const handle = yield* client
-      .get(request.ref.externalId)
-      .pipe(
-        Effect.provideService(Alchemy.RuntimeContext, runtimeContext),
-        Effect.mapError(mapError),
-      );
-    if (handle === undefined) {
-      return yield* new SandboxProvider.SandboxNotFoundError({
-        environmentId: request.environmentId,
-        providerKind: DAYTONA_V2_PROVIDER_KIND,
-        externalId: request.ref.externalId,
-      });
-    }
-    const op = yield* handle
-      .pauseSandbox()
-      .pipe(
-        Effect.provideService(Alchemy.RuntimeContext, runtimeContext),
-        Effect.mapError(mapError),
-      );
-    return {
-      environmentId: request.environmentId,
-      ref: request.ref,
-      state: mapDaytonaV2State(normalizeStatus(op.status)),
-      pausedAt: DateTime.formatIso(yield* DateTime.now),
-    };
-  });
-
-  const status = Effect.fn("DaytonaV2SandboxProvider.status")(function* (
-    request: SandboxStatusRequest,
-  ): Effect.fn.Return<
-    SandboxStatusResponse,
-    SandboxProvider.SandboxNotFoundError | SandboxProvider.SandboxProvisionError
-  > {
-    const mapError = mapProvisionError("status", request.environmentId, request.ref.externalId);
-    const { client, runtimeContext } = yield* pool
-      .resolve(request.ref.providerInstanceId)
-      .pipe(Effect.mapError(mapError));
-    const handle = yield* client
-      .get(request.ref.externalId)
-      .pipe(
-        Effect.provideService(Alchemy.RuntimeContext, runtimeContext),
-        Effect.mapError(mapError),
-      );
-    if (handle === undefined) {
-      return yield* new SandboxProvider.SandboxNotFoundError({
-        environmentId: request.environmentId,
-        providerKind: DAYTONA_V2_PROVIDER_KIND,
-        externalId: request.ref.externalId,
-      });
-    }
-    const record = yield* handle
-      .getSandbox()
-      .pipe(
-        Effect.provideService(Alchemy.RuntimeContext, runtimeContext),
-        Effect.mapError(mapError),
-      );
-    return {
-      environmentId: request.environmentId,
-      ref: request.ref,
-      state: mapDaytonaV2State(normalizeStatus(record.status)),
-      capabilities: DAYTONA_V2_CAPABILITIES,
-      updatedAt: record.updated_at ?? DateTime.formatIso(yield* DateTime.now),
-      ...(record.region_id ? { region: record.region_id } : {}),
-    };
-  });
-
-  const destroy = Effect.fn("DaytonaV2SandboxProvider.destroy")(function* (
-    request: SandboxDestroyRequest,
-  ): Effect.fn.Return<
-    SandboxDestroyResponse,
-    SandboxProvider.SandboxNotFoundError | SandboxProvider.SandboxProvisionError
-  > {
-    const mapError = mapProvisionError("destroy", request.environmentId, request.ref.externalId);
-    const { client, runtimeContext } = yield* pool
-      .resolve(request.ref.providerInstanceId)
-      .pipe(Effect.mapError(mapError));
-    yield* client
-      .delete(request.ref.externalId)
-      .pipe(
-        Effect.provideService(Alchemy.RuntimeContext, runtimeContext),
-        Effect.mapError(mapError),
-      );
-    return {
-      environmentId: request.environmentId,
-      ref: request.ref,
-      destroyed: true,
-    };
-  });
-
-  return {
-    providerKind: DAYTONA_V2_PROVIDER_KIND,
-    capabilities: DAYTONA_V2_CAPABILITIES,
-    create,
-    wake,
-    pause,
-    status,
-    destroy,
-  };
+  return SandboxProvider.SandboxProvider.of({ create, wake });
 });
 
-export const layer = Layer.effect(
-  SandboxProvider.SandboxProvider,
-  Effect.map(makeAdapter, (adapter) => SandboxProvider.makeDispatcher([adapter])),
-);
+export const layer = Layer.effect(SandboxProvider.SandboxProvider, make);

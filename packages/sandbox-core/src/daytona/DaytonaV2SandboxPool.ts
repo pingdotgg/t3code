@@ -23,11 +23,7 @@ export interface BoundDaytonaV2CreateSandbox {
   readonly runtimeContext: Alchemy.BaseRuntimeContext;
 }
 
-/**
- * Resolves the Alchemy `DaytonaV2.CreateSandboxClient` binding for a `providerInstanceId`.
- * Use `layerCreateSandbox` when a Worker binds `DaytonaV2.CreateSandbox(PlanaImage, { prefix })`
- * directly, or `layerCreateSandboxByInstance` when routing across multiple per-org pools.
- */
+/** Resolves the Alchemy `DaytonaV2.CreateSandboxClient` binding for a `providerInstanceId`. */
 export class DaytonaV2SandboxPool extends Context.Service<
   DaytonaV2SandboxPool,
   {
@@ -47,26 +43,5 @@ export const layerCreateSandbox = (
       resolve: Effect.fn("DaytonaV2SandboxPool.resolve")(() =>
         Effect.succeed({ client, runtimeContext }),
       ),
-    }),
-  );
-
-export const layerCreateSandboxByInstance = (
-  pools: Readonly<Record<string, BoundDaytonaV2CreateSandbox>>,
-) =>
-  Layer.succeed(
-    DaytonaV2SandboxPool,
-    DaytonaV2SandboxPool.of({
-      resolve: Effect.fn("DaytonaV2SandboxPool.resolve")(function* (providerInstanceId) {
-        const entry = Object.hasOwn(pools, providerInstanceId)
-          ? pools[providerInstanceId]
-          : undefined;
-        if (entry === undefined) {
-          return yield* new DaytonaV2SandboxPoolError({
-            providerInstanceId,
-            reason: "not_found",
-          });
-        }
-        return entry;
-      }),
     }),
   );

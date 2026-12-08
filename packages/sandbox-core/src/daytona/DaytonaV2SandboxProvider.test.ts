@@ -31,12 +31,9 @@ function makeSandboxHandle(
     }) => Effect.Effect<{
       readonly id: string;
       readonly status: string;
-      readonly region_id?: string;
-      readonly updated_at?: string;
     }>;
     readonly resumeSandbox?: () => Effect.Effect<{ readonly id: string; readonly status: string }>;
     readonly startSandbox?: () => Effect.Effect<{ readonly id: string; readonly status: string }>;
-    readonly pauseSandbox?: () => Effect.Effect<{ readonly id: string; readonly status: string }>;
   } = {},
 ): DaytonaV2.ScopedDaytonaV2Sandbox {
   return {
@@ -50,8 +47,6 @@ function makeSandboxHandle(
       overrides.resumeSandbox ?? (() => Effect.succeed({ id: sandboxId, status: "running" })),
     startSandbox:
       overrides.startSandbox ?? (() => Effect.succeed({ id: sandboxId, status: "running" })),
-    pauseSandbox:
-      overrides.pauseSandbox ?? (() => Effect.succeed({ id: sandboxId, status: "pausing" })),
   } as unknown as DaytonaV2.ScopedDaytonaV2Sandbox;
 }
 
@@ -60,7 +55,6 @@ function makeFakeCreateSandboxClient(overrides: {
     input?: DaytonaV2.CreateSandboxInput,
   ) => Effect.Effect<DaytonaV2.ScopedDaytonaV2Sandbox>;
   readonly get?: (sandboxId: string) => Effect.Effect<DaytonaV2.ScopedDaytonaV2Sandbox | undefined>;
-  readonly delete?: (sandboxId: string) => Effect.Effect<void, unknown>;
 }): DaytonaV2.CreateSandboxClient {
   return {
     create: overrides.create ?? (() => Effect.die("unused create")),
@@ -71,7 +65,7 @@ function makeFakeCreateSandboxClient(overrides: {
     search: () => Effect.die("unused search"),
     waitMany: () => Effect.die("unused waitMany"),
     connectEvents: () => Effect.die("unused connectEvents"),
-    delete: overrides.delete ?? (() => Effect.die("unused delete")),
+    delete: () => Effect.die("unused delete"),
   } as unknown as DaytonaV2.CreateSandboxClient;
 }
 
@@ -136,7 +130,6 @@ describe("DaytonaV2SandboxProvider", () => {
             externalId: "daytona-sbx-new",
           },
           state: "running",
-          capabilities: DaytonaV2SandboxProvider.DAYTONA_V2_CAPABILITIES,
           region: "us-east-ash-1",
         });
       }).pipe(Effect.provide(layerProviderTest(client)));
@@ -371,64 +364,4 @@ describe("DaytonaV2SandboxProvider", () => {
       });
     },
   );
-
-  it.effect("supports pause, status, and destroy and maps missing / failure errors cleanly", () => {
-    let destroyedId: string | undefined;
-    const client = makeFakeCreateSandboxClient({
-      get: (sandboxId) =>
-        sandboxId === "missing"
-          ? Effect.undefined
-          : Effect.succeed(
-              makeSandboxHandle(sandboxId, {
-                pauseSandbox: () => Effect.succeed({ id: sandboxId, status: "pausing" }),
-                getSandbox: () =>
-                  Effect.succeed({
-                    id: sandboxId,
-                    status: "paused",
-                    region_id: "us-east-ash-1",
-                    updated_at: "2026-12-03T12:11:00.000Z",
-                  }),
-              }),
-            ),
-      delete: (sandboxId) =>
-        sandboxId === "boom"
-          ? Effect.fail({ status: 500, message: "upstream error" })
-          : Effect.sync(() => {
-              destroyedId = sandboxId;
-            }),
-    });
-
-    return Effect.gen(function* () {
-      const provider = yield* SandboxProvider.SandboxProvider;
-      const paused = yield* provider.pause({ environmentId: ENV_ID, ref: REF });
-      expect(paused).toMatchObject({ state: "paused" });
-
-      const status = yield* provider.status({ environmentId: ENV_ID, ref: REF });
-      expect(status).toMatchObject({ state: "paused", region: "us-east-ash-1" });
-
-      const missingStatus = yield* Effect.result(
-        provider.status({ environmentId: ENV_ID, ref: { ...REF, externalId: "missing" } }),
-      );
-      expect(Result.isFailure(missingStatus)).toBe(true);
-      if (Result.isFailure(missingStatus)) {
-        expect(SandboxProvider.isSandboxNotFoundError(missingStatus.failure)).toBe(true);
-      }
-
-      const destroyed = yield* provider.destroy({ environmentId: ENV_ID, ref: REF });
-      expect(destroyed.destroyed).toBe(true);
-      expect(destroyedId).toBe(REF.externalId);
-
-      const failedDestroy = yield* Effect.result(
-        provider.destroy({ environmentId: ENV_ID, ref: { ...REF, externalId: "boom" } }),
-      );
-      expect(Result.isFailure(failedDestroy)).toBe(true);
-      if (Result.isFailure(failedDestroy)) {
-        expect(SandboxProvider.isSandboxProvisionError(failedDestroy.failure)).toBe(true);
-        expect(failedDestroy.failure).toMatchObject({
-          operation: "destroy",
-          reason: "provider_failure",
-        });
-      }
-    }).pipe(Effect.provide(layerProviderTest(client)));
-  });
 });

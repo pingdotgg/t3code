@@ -1,39 +1,65 @@
-import {
-  type SandboxCapabilities,
-  type SandboxCreateRequest,
-  type SandboxCreateResponse,
-  type SandboxDestroyRequest,
-  type SandboxDestroyResponse,
-  type SandboxPauseRequest,
-  type SandboxPauseResponse,
-  SandboxProviderKind,
-  type SandboxStatusRequest,
-  type SandboxStatusResponse,
-  type SandboxWakeRequest,
-  type SandboxWakeResponse,
-} from "@t3tools/contracts/sandbox";
+import type { EnvironmentId } from "@t3tools/contracts";
 import * as Context from "effect/Context";
-import * as Effect from "effect/Effect";
-import * as Layer from "effect/Layer";
+import type * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
+export const SandboxProviderKind = Schema.Literal("daytona_v2");
+export type SandboxProviderKind = typeof SandboxProviderKind.Type;
+
+export type SandboxState = "creating" | "running" | "paused" | "stopped" | "error";
+
+/** A sandbox in a provider project: `externalId` is scoped to `providerInstanceId`. */
+export interface SandboxProviderRef {
+  readonly providerKind: SandboxProviderKind;
+  readonly providerInstanceId: string;
+  readonly externalId: string;
+}
+
+export interface SandboxCreateRequest {
+  readonly environmentId: EnvironmentId;
+  readonly providerKind: SandboxProviderKind;
+  readonly providerInstanceId: string;
+  readonly region?: string;
+  readonly image?: string;
+  readonly env?: Readonly<Record<string, string>>;
+  readonly idleTimeoutSeconds?: number;
+  readonly persistent?: boolean;
+  readonly labels?: Readonly<Record<string, string>>;
+}
+
+export interface SandboxCreateResponse {
+  readonly environmentId: EnvironmentId;
+  readonly ref: SandboxProviderRef;
+  readonly state: SandboxState;
+  readonly createdAt: string;
+  readonly region?: string;
+}
+
+export interface SandboxWakeRequest {
+  readonly environmentId: EnvironmentId;
+  readonly ref: SandboxProviderRef;
+  readonly timeoutMs?: number;
+}
+
+export interface SandboxWakeResponse {
+  readonly environmentId: EnvironmentId;
+  readonly ref: SandboxProviderRef;
+  readonly state: SandboxState;
+  readonly outcome: "already_running" | "woken";
+  readonly wokeAt: string;
+}
+
 export const SandboxWakeErrorReason = Schema.Literals([
-  "unsupported",
   "timeout",
   "provider_failure",
   "invalid_state",
 ]);
 export type SandboxWakeErrorReason = typeof SandboxWakeErrorReason.Type;
 
-export const SandboxProvisionOperation = Schema.Literals(["create", "pause", "status", "destroy"]);
+export const SandboxProvisionOperation = Schema.Literals(["create"]);
 export type SandboxProvisionOperation = typeof SandboxProvisionOperation.Type;
 
-export const SandboxProvisionErrorReason = Schema.Literals([
-  "unsupported",
-  "provider_failure",
-  "invalid_configuration",
-  "invalid_response",
-]);
+export const SandboxProvisionErrorReason = Schema.Literals(["provider_failure"]);
 export type SandboxProvisionErrorReason = typeof SandboxProvisionErrorReason.Type;
 
 export class SandboxNotFoundError extends Schema.TaggedError<SandboxNotFoundError>()(
@@ -81,192 +107,15 @@ export class SandboxProvisionError extends Schema.TaggedError<SandboxProvisionEr
 
 export const isSandboxNotFoundError = Schema.is(SandboxNotFoundError);
 export const isSandboxWakeError = Schema.is(SandboxWakeError);
-export const isSandboxProvisionError = Schema.is(SandboxProvisionError);
-
-export type SandboxProviderError = SandboxNotFoundError | SandboxWakeError | SandboxProvisionError;
-
-export const UNSUPPORTED_SANDBOX_CAPABILITIES: SandboxCapabilities = {
-  supportsPause: false,
-  supportsResume: false,
-  supportsPersistentStorage: false,
-  supportsPrivateNetworking: false,
-};
-
-/**
- * Single-provider sandbox implementation registered into the multi-provider
- * dispatcher. Callers consume `SandboxProvider`, never concrete adapters.
- */
-export interface SandboxProviderAdapter {
-  readonly providerKind: SandboxProviderKind;
-  readonly capabilities: SandboxCapabilities;
-  readonly create: (
-    request: SandboxCreateRequest,
-  ) => Effect.Effect<SandboxCreateResponse, SandboxProvisionError>;
-  readonly wake: (
-    request: SandboxWakeRequest,
-  ) => Effect.Effect<SandboxWakeResponse, SandboxNotFoundError | SandboxWakeError>;
-  readonly pause: (
-    request: SandboxPauseRequest,
-  ) => Effect.Effect<SandboxPauseResponse, SandboxNotFoundError | SandboxProvisionError>;
-  readonly status: (
-    request: SandboxStatusRequest,
-  ) => Effect.Effect<SandboxStatusResponse, SandboxNotFoundError | SandboxProvisionError>;
-  readonly destroy: (
-    request: SandboxDestroyRequest,
-  ) => Effect.Effect<SandboxDestroyResponse, SandboxNotFoundError | SandboxProvisionError>;
-}
 
 export class SandboxProvider extends Context.Service<
   SandboxProvider,
   {
-    readonly capabilities: (providerKind: SandboxProviderKind) => SandboxCapabilities;
     readonly create: (
       request: SandboxCreateRequest,
     ) => Effect.Effect<SandboxCreateResponse, SandboxProvisionError>;
     readonly wake: (
       request: SandboxWakeRequest,
     ) => Effect.Effect<SandboxWakeResponse, SandboxNotFoundError | SandboxWakeError>;
-    readonly pause: (
-      request: SandboxPauseRequest,
-    ) => Effect.Effect<SandboxPauseResponse, SandboxNotFoundError | SandboxProvisionError>;
-    readonly status: (
-      request: SandboxStatusRequest,
-    ) => Effect.Effect<SandboxStatusResponse, SandboxNotFoundError | SandboxProvisionError>;
-    readonly destroy: (
-      request: SandboxDestroyRequest,
-    ) => Effect.Effect<SandboxDestroyResponse, SandboxNotFoundError | SandboxProvisionError>;
   }
 >()("@t3tools/sandbox-core/SandboxProvider") {}
-
-export function makeDispatcher(
-  adapters: ReadonlyArray<SandboxProviderAdapter>,
-): SandboxProvider["Service"] {
-  const byKind = new Map<SandboxProviderKind, SandboxProviderAdapter>(
-    adapters.map((adapter) => [adapter.providerKind, adapter]),
-  );
-
-  const capabilities: SandboxProvider["Service"]["capabilities"] = (providerKind) =>
-    byKind.get(providerKind)?.capabilities ?? UNSUPPORTED_SANDBOX_CAPABILITIES;
-
-  const create: SandboxProvider["Service"]["create"] = Effect.fn("SandboxProvider.create")(
-    function* (request) {
-      yield* Effect.annotateCurrentSpan({
-        "sandbox.environment_id": request.environmentId,
-        "sandbox.provider_kind": request.providerKind,
-        "sandbox.provider_instance_id": request.providerInstanceId,
-      });
-      const adapter = byKind.get(request.providerKind);
-      if (adapter === undefined) {
-        return yield* new SandboxProvisionError({
-          environmentId: request.environmentId,
-          providerKind: request.providerKind,
-          operation: "create",
-          reason: "unsupported",
-        });
-      }
-      return yield* adapter.create(request);
-    },
-  );
-
-  const wake: SandboxProvider["Service"]["wake"] = Effect.fn("SandboxProvider.wake")(
-    function* (request) {
-      yield* Effect.annotateCurrentSpan({
-        "sandbox.environment_id": request.environmentId,
-        "sandbox.provider_kind": request.ref.providerKind,
-        "sandbox.provider_instance_id": request.ref.providerInstanceId,
-        "sandbox.external_id": request.ref.externalId,
-      });
-      const adapter = byKind.get(request.ref.providerKind);
-      if (adapter === undefined) {
-        return yield* new SandboxWakeError({
-          environmentId: request.environmentId,
-          providerKind: request.ref.providerKind,
-          externalId: request.ref.externalId,
-          reason: "unsupported",
-        });
-      }
-      return yield* adapter.wake(request);
-    },
-  );
-
-  const pause: SandboxProvider["Service"]["pause"] = Effect.fn("SandboxProvider.pause")(
-    function* (request) {
-      yield* Effect.annotateCurrentSpan({
-        "sandbox.environment_id": request.environmentId,
-        "sandbox.provider_kind": request.ref.providerKind,
-        "sandbox.provider_instance_id": request.ref.providerInstanceId,
-        "sandbox.external_id": request.ref.externalId,
-      });
-      const adapter = byKind.get(request.ref.providerKind);
-      if (adapter === undefined || !adapter.capabilities.supportsPause) {
-        return yield* new SandboxProvisionError({
-          environmentId: request.environmentId,
-          providerKind: request.ref.providerKind,
-          externalId: request.ref.externalId,
-          operation: "pause",
-          reason: "unsupported",
-        });
-      }
-      return yield* adapter.pause(request);
-    },
-  );
-
-  const status: SandboxProvider["Service"]["status"] = Effect.fn("SandboxProvider.status")(
-    function* (request) {
-      yield* Effect.annotateCurrentSpan({
-        "sandbox.environment_id": request.environmentId,
-        "sandbox.provider_kind": request.ref.providerKind,
-        "sandbox.provider_instance_id": request.ref.providerInstanceId,
-        "sandbox.external_id": request.ref.externalId,
-      });
-      const adapter = byKind.get(request.ref.providerKind);
-      if (adapter === undefined) {
-        return yield* new SandboxProvisionError({
-          environmentId: request.environmentId,
-          providerKind: request.ref.providerKind,
-          externalId: request.ref.externalId,
-          operation: "status",
-          reason: "unsupported",
-        });
-      }
-      return yield* adapter.status(request);
-    },
-  );
-
-  const destroy: SandboxProvider["Service"]["destroy"] = Effect.fn("SandboxProvider.destroy")(
-    function* (request) {
-      yield* Effect.annotateCurrentSpan({
-        "sandbox.environment_id": request.environmentId,
-        "sandbox.provider_kind": request.ref.providerKind,
-        "sandbox.provider_instance_id": request.ref.providerInstanceId,
-        "sandbox.external_id": request.ref.externalId,
-      });
-      const adapter = byKind.get(request.ref.providerKind);
-      if (adapter === undefined) {
-        return yield* new SandboxProvisionError({
-          environmentId: request.environmentId,
-          providerKind: request.ref.providerKind,
-          externalId: request.ref.externalId,
-          operation: "destroy",
-          reason: "unsupported",
-        });
-      }
-      return yield* adapter.destroy(request);
-    },
-  );
-
-  return SandboxProvider.of({ capabilities, create, wake, pause, status, destroy });
-}
-
-export const layerDispatcher = (adapters: ReadonlyArray<SandboxProviderAdapter>) =>
-  Layer.succeed(SandboxProvider, makeDispatcher(adapters));
-
-export const layerDispatcherEffect = <E, R>(
-  adapters: ReadonlyArray<Effect.Effect<SandboxProviderAdapter, E, R>>,
-) =>
-  Layer.effect(
-    SandboxProvider,
-    Effect.forEach(adapters, (adapter) => adapter, { concurrency: "unbounded" }).pipe(
-      Effect.map(makeDispatcher),
-    ),
-  );
