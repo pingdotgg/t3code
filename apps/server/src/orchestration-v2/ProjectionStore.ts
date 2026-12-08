@@ -8520,6 +8520,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       "error",
     ]);
 
+    const EXPORT_PAYLOAD_BATCH_SIZE = 200;
+
     const getThreadExportProjection: ProjectionStoreV2Shape["getThreadExportProjection"] = (
       threadId,
       options,
@@ -8531,7 +8533,15 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             if (thread.deletedAt !== null) {
               return yield* new ProjectionStoreThreadNotFoundError({ threadId });
             }
-            const index = yield* readSnapshotTimelineIndex(threadId, false);
+            const cacheKey = timelineIndexCacheKey(threadId, false);
+            const cachedIndex = timelineIndexes.get(cacheKey);
+            // Reuse a warm index when valid, but do not populate the paging cache on a miss.
+            const index =
+              cachedIndex !== undefined &&
+              (yield* latestThreadEventSequence(threadId, cachedIndex.index.threadIds)) ===
+                cachedIndex.sequence
+                ? cachedIndex.index
+                : yield* readTimelineIndex(threadId, new Set(), false);
             const allowedTypes = options.includeTools
               ? EXPORT_TOOL_ITEM_TYPES
               : EXPORT_MESSAGE_ITEM_TYPES;
@@ -8568,16 +8578,40 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                               THEN json_extract(item.payload_json, '$.text') ELSE '' END,
                             char(13) || char(10), char(10)
                           ),
-                          ' ' || char(9) || char(10) || char(13)
+                          ${JAVASCRIPT_TRIM_WHITESPACE}
                         )), 0)
-                        + COALESCE(octet_length(replace(
-                            CASE WHEN json_type(item.payload_json, '$.diffStr') = 'text'
-                              THEN json_extract(item.payload_json, '$.diffStr') ELSE '' END,
-                            char(13) || char(10), char(10)
-                          )), 0)
+                        + CASE
+                            WHEN json_type(item.payload_json, '$.diffStr') = 'text'
+                              AND length(json_extract(item.payload_json, '$.diffStr')) > 0
+                              THEN COALESCE(octet_length(replace(
+                                json_extract(item.payload_json, '$.diffStr'),
+                                char(13) || char(10), char(10)
+                              )), 0)
+                            ELSE
+                              COALESCE(octet_length(replace(
+                                CASE WHEN json_type(item.payload_json, '$.oldStr') = 'text'
+                                  THEN json_extract(item.payload_json, '$.oldStr') ELSE '' END,
+                                char(13) || char(10), char(10)
+                              )), 0)
+                              + COALESCE(octet_length(replace(
+                                CASE WHEN json_type(item.payload_json, '$.newStr') = 'text'
+                                  THEN json_extract(item.payload_json, '$.newStr') ELSE '' END,
+                                char(13) || char(10), char(10)
+                              )), 0)
+                          END
                         + COALESCE(octet_length(replace(
                             CASE WHEN json_type(item.payload_json, '$.markdown') = 'text'
                               THEN json_extract(item.payload_json, '$.markdown') ELSE '' END,
+                            char(13) || char(10), char(10)
+                          )), 0)
+                        + COALESCE(octet_length(replace(
+                            CASE WHEN json_type(item.payload_json, '$.prompt') = 'text'
+                              THEN json_extract(item.payload_json, '$.prompt') ELSE '' END,
+                            char(13) || char(10), char(10)
+                          )), 0)
+                        + COALESCE(octet_length(replace(
+                            CASE WHEN json_type(item.payload_json, '$.result') = 'text'
+                              THEN json_extract(item.payload_json, '$.result') ELSE '' END,
                             char(13) || char(10), char(10)
                           )), 0)
                         + COALESCE((
@@ -8607,8 +8641,24 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                             THEN json_extract(item.payload_json, '$.diffStr') ELSE '' END
                         ), 0)
                         + COALESCE(octet_length(
+                          CASE WHEN json_type(item.payload_json, '$.oldStr') = 'text'
+                            THEN json_extract(item.payload_json, '$.oldStr') ELSE '' END
+                        ), 0)
+                        + COALESCE(octet_length(
+                          CASE WHEN json_type(item.payload_json, '$.newStr') = 'text'
+                            THEN json_extract(item.payload_json, '$.newStr') ELSE '' END
+                        ), 0)
+                        + COALESCE(octet_length(
                           CASE WHEN json_type(item.payload_json, '$.markdown') = 'text'
                             THEN json_extract(item.payload_json, '$.markdown') ELSE '' END
+                        ), 0)
+                        + COALESCE(octet_length(
+                          CASE WHEN json_type(item.payload_json, '$.prompt') = 'text'
+                            THEN json_extract(item.payload_json, '$.prompt') ELSE '' END
+                        ), 0)
+                        + COALESCE(octet_length(
+                          CASE WHEN json_type(item.payload_json, '$.result') = 'text'
+                            THEN json_extract(item.payload_json, '$.result') ELSE '' END
                         ), 0)
                         + COALESCE((
                             SELECT SUM(octet_length(leaf.value))
@@ -8632,33 +8682,45 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               }
             }
 
-            const payloads =
-              persistedRows.length === 0
-                ? []
-                : yield* sql<{
-                    readonly thread_id: string;
-                    readonly turn_item_id: string;
-                    readonly payload_json: string;
-                  }>`
-                    SELECT item.thread_id, item.turn_item_id, item.payload_json
-                    FROM orchestration_v2_projection_turn_items item
-                    JOIN json_each(${sources}) wanted
-                      ON item.thread_id = json_extract(wanted.value, '$.threadId')
-                     AND item.turn_item_id = json_extract(wanted.value, '$.id')
-                  `;
-            const byIdentity = new Map(
-              payloads.map((row) => [`${row.thread_id}:${row.turn_item_id}`, row.payload_json]),
-            );
-            const visibleTurnItems = yield* Effect.forEach(selected, (row) =>
-              Effect.gen(function* () {
+            const visibleTurnItems: Array<OrchestrationV2ProjectedTurnItem> = [];
+            for (let offset = 0; offset < selected.length; offset += EXPORT_PAYLOAD_BATCH_SIZE) {
+              const batch = selected.slice(offset, offset + EXPORT_PAYLOAD_BATCH_SIZE);
+              const batchPersisted = batch.filter((row) => row.synthetic === undefined);
+              const batchPayloads =
+                batchPersisted.length === 0
+                  ? []
+                  : yield* sql<{
+                      readonly thread_id: string;
+                      readonly turn_item_id: string;
+                      readonly payload_json: string;
+                    }>`
+                      SELECT item.thread_id, item.turn_item_id, item.payload_json
+                      FROM orchestration_v2_projection_turn_items item
+                      JOIN json_each(${yield* encodeTimelineSources(
+                        batchPersisted.map((row) => ({
+                          threadId: row.sourceThreadId,
+                          id: row.sourceItemId,
+                        })),
+                      )}) wanted
+                        ON item.thread_id = json_extract(wanted.value, '$.threadId')
+                       AND item.turn_item_id = json_extract(wanted.value, '$.id')
+                    `;
+              const byIdentity = new Map(
+                batchPayloads.map((row) => [
+                  `${row.thread_id}:${row.turn_item_id}`,
+                  row.payload_json,
+                ]),
+              );
+              for (const row of batch) {
                 if (row.synthetic !== undefined) {
-                  return {
+                  visibleTurnItems.push({
                     position: row.position,
                     sourceThreadId: row.sourceThreadId,
                     sourceItemId: row.sourceItemId,
                     visibility: row.visibility,
                     item: row.synthetic,
-                  } satisfies OrchestrationV2ProjectedTurnItem;
+                  });
+                  continue;
                 }
                 const payload = byIdentity.get(`${row.sourceThreadId}:${row.sourceItemId}`);
                 if (payload === undefined) {
@@ -8673,15 +8735,15 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                       new ProjectionStoreReadError({ threadId: row.sourceThreadId, cause }),
                   ),
                 );
-                return {
+                visibleTurnItems.push({
                   position: row.position,
                   sourceThreadId: row.sourceThreadId,
                   sourceItemId: row.sourceItemId,
                   visibility: row.visibility,
                   item,
-                } satisfies OrchestrationV2ProjectedTurnItem;
-              }),
-            );
+                });
+              }
+            }
             return {
               _tag: "ready" as const,
               thread,

@@ -1965,6 +1965,19 @@ it.effect(
       expect((yield* requestExport(thread.id, "?format=md&includeTools=1")).status).toBe(200);
       expect((yield* requestExport(thread.id, "?format=json&includeTools=1")).status).toBe(400);
 
+      // Trailing NBSPs trim away in Markdown (`trimEnd`) but remain in JSON.
+      yield* sql`
+        UPDATE orchestration_v2_projection_turn_items
+        SET payload_json = json_set(
+          payload_json,
+          '$.text',
+          'Hi' || replace(printf('%.*c', 27000000, 'x'), 'x', char(160))
+        )
+        WHERE turn_item_id = ${userMessage.id}
+      `;
+      expect((yield* requestExport(thread.id, "?format=md")).status).toBe(200);
+      expect((yield* requestExport(thread.id, "?format=json")).status).toBe(400);
+
       permitted = false;
       expect((yield* requestExport(thread.id)).status).toBe(403);
     }),
