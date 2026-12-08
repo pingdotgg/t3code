@@ -119,6 +119,8 @@ interface CacheEntry {
 
 type TwgLogin = Omit<JiraApi.JiraSession, "apiOrigin">;
 
+class TwgLoginChanged extends Schema.TaggedError<TwgLoginChanged>()("TwgLoginChanged", {}) {}
+
 // A fresh probe can wrap the same token in a different session.
 function sameAuthorization(left: JiraApi.JiraSession, right: JiraApi.JiraSession): boolean {
   return (
@@ -143,6 +145,7 @@ export const make = Effect.gen(function* () {
   let cache: CacheEntry | undefined;
 
   const refuse = (detail: string) => JiraApi.fail("authenticate", "unauthenticated", detail);
+  const accountChanged = () => refuse("The TWG account changed during this operation. Try again.");
 
   const run = Effect.fn("TwgJiraAuth.run")(function* (args: ReadonlyArray<string>) {
     const result = yield* host.process
@@ -310,7 +313,7 @@ export const make = Effect.gen(function* () {
       login.identity !== previous.identity ||
       login.profile !== previous.profile
     ) {
-      return yield* refuse("The TWG account changed during this operation. Try again.");
+      return yield* new TwgLoginChanged();
     }
     return login;
   });
@@ -412,8 +415,17 @@ export const make = Effect.gen(function* () {
     ) {
       return yield* Effect.fromResult(entry.result);
     }
-    const refused = rejected ?? entry?.refused ?? null;
-    const result = yield* load(origin, refused).pipe(Effect.result);
+    let refused = rejected ?? entry?.refused ?? null;
+    const result = yield* load(origin, refused).pipe(
+      Effect.catchTags({
+        TwgLoginChanged: () => {
+          // A new operation can use the site's current login after the failure cooldown.
+          refused = null;
+          return accountChanged();
+        },
+      }),
+      Effect.result,
+    );
     const loadedAt = yield* Clock.currentTimeMillis;
     cache = {
       origin,
@@ -444,7 +456,7 @@ export const make = Effect.gen(function* () {
               pinned.profile !== session.profile ||
               pinned.apiOrigin !== session.apiOrigin)
           ) {
-            return yield* refuse("The TWG account changed during this operation. Try again.");
+            return yield* accountChanged();
           }
           pinned = session;
           return session;

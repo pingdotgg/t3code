@@ -355,21 +355,31 @@ describe("TwgJiraAuth", () => {
   );
 
   it.effect.each(PROFILES)(
-    "fails rather than continue an operation as another account ($name profile)",
+    "refuses an account change mid-operation and uses the new login next time ($name profile)",
     ({ profile }) =>
       Effect.gen(function* () {
         const mock = setup();
         mock.state.profile = profile;
+        const replacement = jwt("someone-else");
         mock.state.onRefresh = () => {
-          mock.state.token = jwt("someone-else");
+          mock.state.token = replacement;
         };
-        mock.state.respond = (seen) => resources(seen) ?? new Response(null, { status: 401 });
+        mock.state.respond = (seen) =>
+          resources(seen) ??
+          (seen.authorization === `Bearer ${mock.first}`
+            ? new Response(null, { status: 401 })
+            : SAM);
         const driver = yield* mock.driver;
         const error = yield* driver.getViewer(target).pipe(Effect.flip);
         expect(error.detail).toContain("account changed");
         expect(mock.requests.filter((seen) => seen.url.endsWith("/myself"))).toHaveLength(1);
         expect(JSON.stringify(error)).not.toContain(mock.first);
-        expect(JSON.stringify(error)).not.toContain(mock.state.token);
+        expect(JSON.stringify(error)).not.toContain(replacement);
+
+        yield* TestClock.adjust("10 seconds");
+        expect(yield* driver.getViewer(target)).toBe("Sam Rivera");
+        expect(mock.requests.at(-1)?.authorization).toBe(`Bearer ${replacement}`);
+        expect(mock.processes.filter((call) => call.args[0] === "auth")).toHaveLength(1);
       }),
   );
 
