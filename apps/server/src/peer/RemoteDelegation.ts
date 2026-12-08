@@ -951,8 +951,8 @@ const make = Effect.gen(function* () {
     }
     if (!isTerminal(waited.status)) return false;
     // The thread there names the run that answers for this one, leaving out runs other sends
-    // started. An older peer may still name another follow-up's run; then this task's answer is
-    // its own run's latest restart, the one waited on.
+    // started. A peer from before that may name another follow-up's run; then this task's answer
+    // is its own run's latest restart, the one waited on.
     const resultRunId = waited.resultRun?.runId;
     const anotherTasks =
       resultRunId !== undefined &&

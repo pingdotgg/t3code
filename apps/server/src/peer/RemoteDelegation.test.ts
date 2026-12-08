@@ -2493,7 +2493,10 @@ it.effect("a follow-up whose run there waits on its own task ends with the answe
       yield* send("Then the e2e suite.", "queue");
       yield* Ref.set(thread.nestedReply, "The review found nothing.");
       yield* Deferred.succeed(thread.nestedSettled, undefined);
-      expect((yield* taskResult(a, started))?.result).toBe("The review found nothing.");
+      expect(yield* taskResult(a, started)).toMatchObject({
+        status: "completed",
+        result: "The review found nothing.",
+      });
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
