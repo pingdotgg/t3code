@@ -388,11 +388,10 @@ function spokenParts(node: Text, block: HTMLElement) {
     parent?.localName === "code"
       ? parent
       : parent?.hasAttribute("data-markdown-wrap-anywhere") &&
-          parent.parentElement?.localName === "code" &&
-          parent.parentElement.textContent === node.data
+          parent.parentElement?.localName === "code"
         ? parent.parentElement
         : null;
-  const path = code !== null && !code.closest("pre");
+  const path = code !== null && code.textContent === node.data && !code.closest("pre");
   return (path && readAloudFileParts(node.data)) || [{ start: 0, end: node.length }];
 }
 

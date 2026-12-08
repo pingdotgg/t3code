@@ -85,9 +85,7 @@ export function rehypeWrapLongTableTokens() {
       return;
     }
     const childCell = inCell || tag === "th" || tag === "td";
-    const childInlineCode =
-      inInlineCode ||
-      (childCell && tag === "code" && node.properties?.dataInlineCode !== undefined);
+    const childInlineCode = inInlineCode || (childCell && tag === "code");
 
     let rebuilt: HastNode[] | undefined;
     for (let index = 0; index < children.length; index++) {

@@ -201,6 +201,9 @@ describe("wordsHast", () => {
     expect(wordsHtml(table("[contract_number_sequences](#section)"))).toContain(
       '<a href="#section"><span data-markdown-wrap-anywhere="">contract_number_sequences</span></a>',
     );
+    expect(wordsHtml(table("[`abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMN`](#section)"))).toContain(
+      '<a href="#section"><code dir="ltr"><span data-markdown-wrap-anywhere="">abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMN</span></code></a>',
+    );
 
     // Short code, CJK/German prose, trailing sentence periods, external links, math, pre, and non-tables stay untouched.
     for (const markdown of [
