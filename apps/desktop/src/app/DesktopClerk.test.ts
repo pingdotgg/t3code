@@ -209,6 +209,48 @@ describe("DesktopClerk", () => {
     },
   );
 
+  it.effect("does not reveal the running window for a dev supervisor relaunch", () => {
+    storageMock.mockReturnValue(storageAdapter);
+    createClerkBridgeMock.mockReturnValue({ cleanup: vi.fn(), isPrimaryInstance: true });
+    const listeners = new Map<string, (...args: unknown[]) => void>();
+    let reveals = 0;
+    const revealed = Promise.withResolvers<unknown>();
+    const window = { id: 1 };
+    const electronApp = {
+      quit: Effect.void,
+      on: (eventName: string, listener: (...args: unknown[]) => void) =>
+        Effect.sync(() => {
+          listeners.set(eventName, listener);
+        }),
+    } as unknown as ElectronApp.ElectronApp["Service"];
+    const electronWindow = {
+      currentMainOrFirst: Effect.succeedSome(window),
+      reveal: (value: unknown) =>
+        Effect.sync(() => {
+          reveals += 1;
+          revealed.resolve(value);
+        }),
+    } as unknown as ElectronWindow.ElectronWindow["Service"];
+
+    return Effect.gen(function* () {
+      const clerk = yield* DesktopClerk.DesktopClerk;
+      yield* clerk.configure;
+
+      listeners.get("second-instance")!({}, ["t3", "--t3code-dev-supervised"]);
+      listeners.get("second-instance")!({}, ["t3"]);
+      yield* Effect.promise(() => revealed.promise);
+      // Let any reveal the supervised launch queued run before counting.
+      for (let turn = 0; turn < 20; turn += 1) yield* Effect.yieldNow;
+      assert.equal(reveals, 1);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(layerDesktopClerk(true, [], "darwin", undefined, undefined, listeners)),
+      Effect.provideService(ElectronApp.ElectronApp, electronApp),
+      Effect.provideService(ElectronWindow.ElectronWindow, electronWindow),
+      Effect.provideService(DesktopWebLinks.DesktopWebLinks, ignoreWebLinks),
+    );
+  });
+
   it.effect("delivers each queued startup link once, before later links", () => {
     storageMock.mockReturnValue(storageAdapter);
     createClerkBridgeMock.mockReturnValue({ cleanup: vi.fn(), isPrimaryInstance: true });
