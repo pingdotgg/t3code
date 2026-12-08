@@ -140,6 +140,7 @@ const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
     readonly enabled?: boolean;
     readonly safe?: boolean;
     readonly probeUsage?: Effect.Effect<ServerProviderUsageLimits>;
+    readonly readAccountEmail?: Effect.Effect<string | undefined>;
     readonly usageAccess?: Effect.Effect<boolean>;
     readonly rememberedRuntimeModes?: ReadonlyArray<RuntimeMode>;
   } = {},
@@ -158,6 +159,7 @@ const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
       stampIdentity: (snapshot) => Effect.succeed({ ...snapshot, instanceId, driver }),
       ...(options.auth ? { auth: options.auth } : {}),
       ...(options.probeUsage ? { probeUsage: options.probeUsage } : {}),
+      ...(options.readAccountEmail ? { readAccountEmail: options.readAccountEmail } : {}),
       usageAccess: options.usageAccess ?? Effect.succeed(true),
       ...(options.rememberedRuntimeModes
         ? { rememberedRuntimeModes: options.rememberedRuntimeModes }
@@ -992,6 +994,87 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
         yield* refreshUsage();
         yield* Effect.yieldNow;
         expect(yield* Ref.get(reads)).toBe(3);
+      }),
+  );
+
+  it.effect(
+    "publishes account email with usage access, clears it on revocation and sign-out, and restores on re-grant",
+    () =>
+      Effect.gen(function* () {
+        const limits: ServerProviderUsageLimits = {
+          checkedAt: "2026-10-09T12:00:00.000Z",
+          windows: [
+            { id: "gemini-weekly", kind: "weekly", label: "Gemini · Weekly", usedPercent: 25 },
+          ],
+        };
+        let allowed = true;
+        let email: string | undefined = "alice@example.com";
+        const emailReads = yield* Ref.make(0);
+        const harness = yield* makeHarness({
+          usageAccess: Effect.sync(() => allowed),
+          probeUsage: Effect.succeed(limits),
+          readAccountEmail: Ref.update(emailReads, (count) => count + 1).pipe(
+            Effect.andThen(Effect.sync(() => email)),
+          ),
+        });
+
+        // Initial health check populates auth.email even before any session starts.
+        yield* harness.initialize;
+        expect((yield* harness.provider.snapshot.getSnapshot).auth).toEqual({
+          status: "unknown",
+          email: "alice@example.com",
+        });
+
+        // Starting a session preserves auth.email alongside authenticated status.
+        yield* harness.provider.onSessionStarted(started, "/workspace");
+        expect((yield* harness.provider.snapshot.getSnapshot).auth).toEqual({
+          status: "authenticated",
+          type: "oauth-personal",
+          label: "Google account",
+          email: "alice@example.com",
+        });
+
+        // Revoking usage access clears auth.email and stops reading the sign-in file.
+        yield* Ref.set(harness.probe, Effect.succeed(initializeResult));
+        const readsBeforeRevoke = yield* Ref.get(emailReads);
+        allowed = false;
+        const denied = yield* harness.nextPublish(
+          (snapshot) => snapshot.usageLimits?.needsUsageAccess === true,
+        );
+        yield* harness.provider.snapshot.refreshUsage!({ fresh: true });
+        expect((yield* denied)?.auth.email).toBeUndefined();
+        expect((yield* harness.provider.snapshot.getSnapshot).auth.email).toBeUndefined();
+        expect(yield* Ref.get(emailReads)).toBe(readsBeforeRevoke);
+
+        // Re-granting usage access restores auth.email on the next usage refresh.
+        allowed = true;
+        const restored = yield* harness.nextPublish(
+          (snapshot) => snapshot.auth.email === "alice@example.com",
+        );
+        yield* harness.provider.snapshot.refreshUsage!({ fresh: true });
+        expect((yield* restored)?.auth.email).toBe("alice@example.com");
+
+        // Switching accounts clears the previous email before publishing the new one.
+        email = "bob@example.com";
+        yield* harness.provider.onSignedIn;
+        expect((yield* harness.provider.snapshot.getSnapshot).auth.email).toBe("bob@example.com");
+
+        // Sign-out clears auth.email and keeps it cleared across health checks.
+        yield* harness.provider.onSignedOut;
+        expect((yield* harness.provider.snapshot.getSnapshot).auth.email).toBeUndefined();
+        const refreshedAfterSignOut = yield* harness.provider.snapshot.refresh;
+        expect(refreshedAfterSignOut.auth.email).toBeUndefined();
+
+        // Missing installation clears auth.email too.
+        yield* harness.provider.onSessionStarted(started, "/workspace");
+        expect((yield* harness.provider.snapshot.getSnapshot).auth.email).toBe("bob@example.com");
+        yield* Ref.set(
+          harness.probe,
+          Effect.fail(new EffectAcpErrors.AcpSpawnError({ cause: { code: "ENOENT" } })),
+        );
+        const missing = yield* harness.provider.snapshot.refresh;
+        expect(missing.installed).toBe(false);
+        expect(missing.auth.email).toBeUndefined();
       }),
   );
 });

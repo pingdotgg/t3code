@@ -1898,6 +1898,23 @@ it.layer(
           ProviderRegistry.mergeProviderSnapshot(merged, restartProbe),
           merged,
         );
+
+        const withEmail = ProviderRegistry.mergeProviderSnapshot(signedIn, {
+          ...restartProbe,
+          auth: { status: "unknown", email: "alice@example.com" },
+        });
+        assert.strictEqual(withEmail.auth.email, "alice@example.com");
+        assert.strictEqual(withEmail.auth.status, "authenticated");
+
+        const revoked = ProviderRegistry.mergeProviderSnapshot(withEmail, {
+          ...restartProbe,
+          usageLimits: {
+            checkedAt: "2026-09-05T00:02:00.000Z",
+            windows: [],
+            needsUsageAccess: true,
+          },
+        });
+        assert.strictEqual(revoked.auth.email, undefined);
       });
     });
 

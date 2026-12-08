@@ -113,6 +113,36 @@ function antigravityUsageOutputToLimits(
       });
 }
 
+const OAuthTokenFile = Schema.Struct({
+  id_token_email: Schema.optional(Schema.String),
+});
+const decodeOAuthTokenFile = Schema.decodeUnknownOption(Schema.fromJsonString(OAuthTokenFile));
+
+const isOAuthAuthMethod = (authMethod: AntigravitySettings["authMethod"]): boolean =>
+  authMethod === "oauth-personal" || authMethod === "oauth-business";
+
+const antigravityOAuthTokenPath = (path: Path.Path, profileDirectory: string): string =>
+  path.join(profileDirectory, "antigravity-acp", "antigravity-oauth-token");
+
+export const readAntigravityAccountEmail = Effect.fn("readAntigravityAccountEmail")(
+  function* (input: {
+    readonly profileDirectory: string;
+    readonly authMethod: AntigravitySettings["authMethod"];
+  }) {
+    if (!isOAuthAuthMethod(input.authMethod)) return undefined;
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const contents = yield* fs
+      .readFileString(antigravityOAuthTokenPath(path, input.profileDirectory))
+      .pipe(Effect.orElseSucceed(() => undefined));
+    if (contents === undefined) return undefined;
+    return decodeOAuthTokenFile(contents).pipe(
+      Option.map((token) => token.id_token_email?.trim() || undefined),
+      Option.getOrUndefined,
+    );
+  },
+);
+
 export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(function* (input: {
   readonly profileDirectory: string;
   readonly authMethod: AntigravitySettings["authMethod"];
@@ -131,7 +161,7 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
     yield* HostProcess.Platform,
     input.environment,
   );
-  const tokenPath = path.join(input.profileDirectory, "antigravity-acp", "antigravity-oauth-token");
+  const tokenPath = antigravityOAuthTokenPath(path, input.profileDirectory);
   const usageHome = path.join(input.profileDirectory, "usage-home");
   const usageTokenPath = path.join(
     usageHome,
@@ -143,7 +173,7 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
   const read = Effect.gen(function* () {
     const checkedAt = DateTime.formatIso(yield* DateTime.now);
     // API-key and Agent Platform sign-ins have no account quota.
-    if (input.authMethod !== "oauth-personal" && input.authMethod !== "oauth-business") {
+    if (!isOAuthAuthMethod(input.authMethod)) {
       return makeUnavailableUsageLimits({ checkedAt, reason: "unsupported" });
     }
     if (!(yield* fs.exists(tokenPath))) {

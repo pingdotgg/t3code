@@ -5,7 +5,10 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
-import { makeAntigravityUsageProbe } from "./antigravityUsageLimits.ts";
+import {
+  makeAntigravityUsageProbe,
+  readAntigravityAccountEmail,
+} from "./antigravityUsageLimits.ts";
 
 // Recorded from `agy usage --json` 1.5.22 (descriptions trimmed).
 const USAGE_OUTPUT = {
@@ -206,6 +209,54 @@ describe("Antigravity usage limits", () => {
         const limits = yield* probeWith({ script, ...(version === undefined ? {} : { version }) });
         expect(limits.windows).toEqual([]);
         expect(limits.unavailable).toMatchObject(expected);
+      }).pipe(Effect.scoped),
+    );
+    it.effect("reads trimmed account email only from OAuth token JSON files", () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-email-" });
+        const profileDirectory = path.join(root, "profile");
+        const tokenPath = path.join(profileDirectory, "antigravity-acp", "antigravity-oauth-token");
+
+        // Missing file returns undefined.
+        expect(
+          yield* readAntigravityAccountEmail({ profileDirectory, authMethod: "oauth-personal" }),
+        ).toBeUndefined();
+
+        yield* fs.makeDirectory(path.dirname(tokenPath), { recursive: true });
+        yield* fs.writeFileString(
+          tokenPath,
+          JSON.stringify({
+            token: { access_token: "tok" },
+            auth_method: "oauth-personal",
+            id_token_email: "  alice@example.com  ",
+          }),
+        );
+        expect(
+          yield* readAntigravityAccountEmail({ profileDirectory, authMethod: "oauth-personal" }),
+        ).toBe("alice@example.com");
+        expect(
+          yield* readAntigravityAccountEmail({ profileDirectory, authMethod: "oauth-business" }),
+        ).toBe("alice@example.com");
+        expect(
+          yield* readAntigravityAccountEmail({ profileDirectory, authMethod: "gemini-api-key" }),
+        ).toBeUndefined();
+        expect(
+          yield* readAntigravityAccountEmail({ profileDirectory, authMethod: "agent-platform" }),
+        ).toBeUndefined();
+
+        for (const contents of [
+          "not-json",
+          JSON.stringify({ token: {} }),
+          JSON.stringify({ id_token_email: "   " }),
+          JSON.stringify({ id_token_email: null }),
+        ]) {
+          yield* fs.writeFileString(tokenPath, contents);
+          expect(
+            yield* readAntigravityAccountEmail({ profileDirectory, authMethod: "oauth-personal" }),
+          ).toBeUndefined();
+        }
       }).pipe(Effect.scoped),
     );
   });

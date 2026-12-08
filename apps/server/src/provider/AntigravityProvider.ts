@@ -202,6 +202,16 @@ function isMissingInstallation(
   );
 }
 
+function withAuthEmail(
+  auth: ServerProviderDraft["auth"],
+  email: string | undefined,
+): ServerProviderDraft["auth"] {
+  if (email) return auth.email === email ? auth : { ...auth, email };
+  if (auth.email === undefined) return auth;
+  const { email: _previous, ...rest } = auth;
+  return rest;
+}
+
 interface AntigravityProviderState {
   readonly draft: ServerProviderDraft;
   readonly authRevision: number;
@@ -221,7 +231,8 @@ interface AntigravityProviderOptions {
   >;
   readonly supportsTextGeneration: Effect.Effect<boolean>;
   readonly probeUsage?: Effect.Effect<ServerProviderUsageLimits>;
-  /** Whether the user lets `probeUsage` read the sign-in. Absent means not allowed. */
+  readonly readAccountEmail?: Effect.Effect<string | undefined>;
+  /** Whether the user lets `probeUsage` and `readAccountEmail` read the sign-in. Absent means not allowed. */
   readonly usageAccess?: Effect.Effect<boolean>;
   readonly clearUsage?: Effect.Effect<void>;
   readonly resolveMaintenance?: Effect.Effect<ProviderMaintenanceCapabilities>;
@@ -343,7 +354,15 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
   const usageAccess = usesCredentials
     ? Effect.succeed(true)
     : (options.usageAccess ?? Effect.succeed(false));
+  // The Google email comes from Antigravity's sign-in file, which T3 reads only with usage access.
+  const readAccountEmail =
+    !usesCredentials && options.readAccountEmail
+      ? usageAccess.pipe(
+          Effect.flatMap((allowed) => (allowed ? options.readAccountEmail! : Effect.undefined)),
+        )
+      : Effect.undefined;
   let lastUsageReadAt: number | undefined;
+  let publishDraft: ((snapshot: ServerProvider) => Effect.Effect<void>) | undefined;
   const refreshUsage = Effect.fn("AntigravityProvider.refreshUsage")(function* (throttled = false) {
     if (!options.probeUsage || (yield* PublishingUsage)) return;
     if (!(yield* usageAccess)) return yield* denyUsage;
@@ -396,12 +415,16 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     yield* resetUsage;
     const checkedAt = DateTime.formatIso(yield* DateTime.now);
     const denied = { checkedAt, windows: [], needsUsageAccess: true } as const;
-    const changed = yield* SubscriptionRef.modify(metadata, (state) =>
-      state.draft.usageLimits?.needsUsageAccess
+    const changed = yield* SubscriptionRef.modify(metadata, (state) => {
+      const auth = withAuthEmail(state.draft.auth, undefined);
+      return state.draft.usageLimits?.needsUsageAccess && auth === state.draft.auth
         ? ([false, state] as const)
-        : ([true, { ...state, draft: { ...state.draft, usageLimits: denied } }] as const),
-    );
-    if (changed) yield* (yield* Deferred.await(applyUsageLimits))(denied);
+        : ([true, { ...state, draft: { ...state.draft, auth, usageLimits: denied } }] as const);
+    });
+    if (changed) {
+      if (publishDraft) yield* getSnapshot.pipe(Effect.flatMap(publishDraft));
+      yield* (yield* Deferred.await(applyUsageLimits))(denied);
+    }
   });
 
   const checkProvider = Effect.fn("checkAntigravityProvider")(function* () {
@@ -432,6 +455,10 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
               : `Antigravity did not respond to its local health check within ${timeoutMs / 1_000} seconds.`;
     const supportsTextGeneration =
       initialized !== undefined ? yield* options.supportsTextGeneration : false;
+    const accountEmail =
+      initialized !== undefined && before.draft.auth.status !== "unauthenticated"
+        ? yield* readAccountEmail
+        : undefined;
     const updatedAt = DateTime.formatIso(yield* DateTime.now);
     const applyCheck = (state: AntigravityProviderState) => {
       if (state.authRevision !== before.authRevision) return state;
@@ -439,6 +466,11 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       const previousVersion =
         initialized?.invalidatedVersion === draft.version ? null : draft.version;
       const authenticated = draft.auth.status === "authenticated";
+      const auth = missingInstallation
+        ? withAuthEmail(draft.auth, undefined)
+        : initialized !== undefined && draft.auth.status !== "unauthenticated"
+          ? withAuthEmail(draft.auth, accountEmail)
+          : draft.auth;
       const message =
         errorMessage ??
         (authenticated
@@ -454,6 +486,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
           // Lightweight custom-launcher probes lack versions; preserve the real handshake's version.
           version: version === "unknown" ? previousVersion : version || previousVersion,
           status: errorMessage ? "error" : authenticated ? "ready" : "warning",
+          auth,
           checkedAt: updatedAt,
           usageLimits: missingInstallation ? undefined : draft.usageLimits,
           ...(missingInstallation
@@ -482,7 +515,10 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       const stored = deferFailure && state.draft.status === "ready" ? state : checked;
       return [checked, stored === state ? Option.none() : Option.some(stored)];
     });
-    if (initialized !== undefined) yield* refreshUsage(true);
+    if (initialized !== undefined) {
+      yield* refreshUsage(true);
+      return yield* getSnapshot;
+    }
     return yield* options.stampIdentity(next.draft);
   });
 
@@ -501,8 +537,9 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     haveSettingsChanged: () => false,
     initialSnapshot: () => getSnapshot,
     checkProvider: checkProvider(),
-    enrichSnapshot: ({ publishSnapshot }) =>
-      Stream.merge(
+    enrichSnapshot: ({ publishSnapshot }) => {
+      publishDraft = publishSnapshot;
+      return Stream.merge(
         SubscriptionRef.changes(metadata),
         Stream.mapEffect(options.snapshotInputChanges ?? Stream.empty, () =>
           SubscriptionRef.get(metadata),
@@ -511,7 +548,8 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
         Stream.runForEach((state) =>
           options.stampIdentity(state.draft).pipe(Effect.flatMap(publishSnapshot)),
         ),
-      ),
+      );
+    },
   });
   yield* Deferred.succeed(republish, managed.refresh);
   yield* Deferred.succeed(applyUsageLimits, managed.applyUsageLimits);
@@ -530,6 +568,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     observeThinkingLevels(started.sessionSetupResult.configOptions, authoritative);
     const before = yield* SubscriptionRef.get(metadata);
     const supportsTextGeneration = yield* options.supportsTextGeneration;
+    const accountEmail = yield* readAccountEmail;
     const updatedAt = DateTime.formatIso(yield* DateTime.now);
     const supportedRuntimeModes = antigravityRuntimeModes(started.sessionSetupResult);
     const previousModes = yield* SubscriptionRef.modify(metadata, (state) => {
@@ -550,11 +589,14 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
           installed: true,
           status: "ready",
           version: started.initializeResult.agentInfo?.version || draft.version,
-          auth: {
-            status: "authenticated",
-            type: options.auth?.type ?? "oauth-personal",
-            label: options.auth?.label ?? "Google account",
-          },
+          auth: withAuthEmail(
+            {
+              status: "authenticated",
+              type: options.auth?.type ?? "oauth-personal",
+              label: options.auth?.label ?? "Google account",
+            },
+            accountEmail,
+          ),
           checkedAt: updatedAt,
           models: buildAntigravityModelsFromSession(started.sessionSetupResult, thinkingLevels, {
             defaultModel: defaultModelSlug,
@@ -737,7 +779,13 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       Effect.andThen(
         SubscriptionRef.update(metadata, (state) => {
           const { usageLimits: _previousAccount, ...draft } = state.draft;
-          return { ...state, draft };
+          return {
+            ...state,
+            draft: {
+              ...draft,
+              auth: withAuthEmail(draft.auth, undefined),
+            },
+          };
         }),
       ),
       Effect.andThen(
