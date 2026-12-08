@@ -374,7 +374,11 @@ function emptyListItemOpener(column: number): string {
   return remaining <= 2 ? `${prefix}-` : `${prefix}1${"0".repeat(remaining - 3)}.`;
 }
 
-function interruptsFootnoteDefinition(line: string, math: boolean): boolean {
+function interruptsFootnoteDefinition(
+  line: string,
+  math: boolean,
+  paragraphOpen: boolean,
+): boolean {
   return (
     (line.includes("[^") && FOOTNOTE_DEFINITION_START.test(line)) ||
     ATX_HEADING.test(line) ||
@@ -383,8 +387,14 @@ function interruptsFootnoteDefinition(line: string, math: boolean): boolean {
     FOOTNOTE_BLOCK_INTERRUPT.test(line) ||
     HTML_BLOCK_TAG.test(line) ||
     HTML_STANDALONE_TAG.test(line) ||
-    isSpanningBlockOpen(line, math)
+    // Inline `$$` math only continues a footnote lazily when a paragraph is open to take it.
+    (isSpanningBlockOpen(line, math) && !(paragraphOpen && INLINE_MATH_LINE.test(line)))
   );
+}
+
+function opensFootnoteParagraph(content: string, math: boolean): boolean {
+  const block = content.trimStart();
+  return block !== "" && !interruptsFootnoteDefinition(block, math, true);
 }
 
 /** End of a link destination's `)` from `start`, or -1 for titles and nested parentheses. */
@@ -1059,6 +1069,7 @@ function splitMarkdownBlocks(
   // Content column of a list item whose fence closed, so its later lines stay in one container.
   let closedListFenceIndent = 0;
   let pendingFootnoteBlanks: string[] = [];
+  let footnoteParagraphOpen = false;
 
   const finishFootnoteDef = () => {
     if (activeFootnoteLabel !== null && activeFootnoteLines !== null) {
@@ -1302,15 +1313,17 @@ function splitMarkdownBlocks(
               activeFootnoteLines.push(...pendingFootnoteBlanks, line);
             }
             pendingFootnoteBlanks = [];
+            footnoteParagraphOpen = opensFootnoteParagraph(line, math);
             handledAsFootnote = true;
           } else {
             finishFootnoteDef();
             afterBlankLine = true;
           }
-        } else if (
-          FOOTNOTE_CONTINUATION_INDENT.test(line) ||
-          !interruptsFootnoteDefinition(line, math)
-        ) {
+        } else if (FOOTNOTE_CONTINUATION_INDENT.test(line)) {
+          if (activeFootnoteLines !== null) activeFootnoteLines.push(line);
+          footnoteParagraphOpen = opensFootnoteParagraph(line, math);
+          handledAsFootnote = true;
+        } else if (!interruptsFootnoteDefinition(line, math, footnoteParagraphOpen)) {
           if (activeFootnoteLines !== null) activeFootnoteLines.push(line);
           handledAsFootnote = true;
         } else {
@@ -1414,6 +1427,10 @@ function splitMarkdownBlocks(
           const label = fnMatch[1]!;
           const key = footnoteLabelKey(label);
           inFootnoteDef = true;
+          footnoteParagraphOpen = opensFootnoteParagraph(
+            fnMatch.input.slice(fnMatch[0].length),
+            math,
+          );
           if (!seenFootnoteKeys.has(key)) {
             seenFootnoteKeys.add(key);
             activeFootnoteLabel = label;
