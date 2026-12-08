@@ -23,6 +23,10 @@
       "types": "./src/bootstrap/sandboxBlueprint.ts",
       "import": "./src/bootstrap/sandboxBlueprint.ts"
     },
+    "./bootstrap/sandboxImage": {
+      "types": "./src/bootstrap/sandboxImage.ts",
+      "import": "./src/bootstrap/sandboxImage.ts"
+    },
     "./wake/SandboxWakeWorker": {
       "types": "./src/wake/SandboxWakeWorker.ts",
       "import": "./src/wake/SandboxWakeWorker.ts"

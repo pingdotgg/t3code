@@ -22,8 +22,11 @@ import { orgPolicyPath } from "./api.ts";
 /** Every sandbox this worker wakes lives in the Daytona project its API key belongs to. */
 const PROVIDER_INSTANCE_ID = "plana-daytona";
 
-/** Passed to the `t3` process in a new sandbox when set here. Values are never logged. */
-const SANDBOX_PROCESS_ENV_NAMES = [
+/** The `DaytonaV2.Image` this stack builds; new sandboxes boot from it. */
+export const SANDBOX_IMAGE_ID = "PlanaSandboxImage";
+
+/** Set in a new sandbox's env when set here. Values are never logged. */
+const SANDBOX_ENV_NAMES = [
   "T3CODE_CLERK_PUBLISHABLE_KEY",
   "T3CODE_CLERK_JWT_TEMPLATE",
   "T3CODE_CLERK_CLI_OAUTH_CLIENT_ID",
@@ -52,7 +55,6 @@ const makeProvisionerLayer = Effect.gen(function* () {
     yield* Effect.logWarning("PLANA_SANDBOX_PROVISIONING is on but T3CODE_RELAY_URL is not set");
     return Layer.empty;
   }
-  const image = yield* Config.option(Config.NonEmptyString("PLANA_SANDBOX_IMAGE"));
   const orgId = yield* Config.option(Config.NonEmptyString("PLANA_SANDBOX_ORG_ID"));
   // The org's read token from PLANA_POLICY_ORG_TOKENS, never PLANA_POLICY_READ_TOKEN, which
   // reads every org's policy.
@@ -62,22 +64,24 @@ const makeProvisionerLayer = Effect.gen(function* () {
       "PLANA_SANDBOX_PROVISIONING is on, so set PLANA_SANDBOX_ORG_ID and PLANA_SANDBOX_POLICY_TOKEN (that org's read token from PLANA_POLICY_ORG_TOKENS); without them new sandboxes would run unmanaged",
     );
   }
-  // Read when a request builds the provisioner: the plan phase has no deployed URL to give.
+  // Read when a request builds the provisioner: the plan phase has no deployed URL or name to give.
   const policyApiUrl = yield* (yield* Cloudflare.Worker.ref("PlanaPolicyApi", {
     stack: "PlanaPolicy",
   })).url;
-  const processEnv: Record<string, string> = {
+  const imageName = yield* (yield* DaytonaV2.Image.ref(SANDBOX_IMAGE_ID)).name;
+  const env: Record<string, string> = {
     T3CODE_POLICY_TOKEN: Redacted.value(policyToken.value),
   };
-  for (const name of SANDBOX_PROCESS_ENV_NAMES) {
+  for (const name of SANDBOX_ENV_NAMES) {
     const value = yield* Config.option(Config.Redacted(name));
     if (Option.isSome(value)) {
-      processEnv[name] = Redacted.value(value.value);
+      env[name] = Redacted.value(value.value);
     }
   }
   return Layer.unwrap(
     Effect.gen(function* () {
       const baseUrl = yield* policyApiUrl;
+      const image = yield* imageName;
       if (baseUrl === undefined) {
         return yield* Effect.die(
           "The PlanaPolicy Worker of this stage has no URL; deploy PlanaPolicy first",
@@ -87,11 +91,11 @@ const makeProvisionerLayer = Effect.gen(function* () {
         providerInstanceId: PROVIDER_INSTANCE_ID,
         orgId: orgId.value,
         relayUrl: relayUrl.value,
-        processEnv: {
-          ...processEnv,
+        env: {
+          ...env,
           T3CODE_POLICY_URL: new URL(orgPolicyPath(orgId.value), baseUrl).href,
         },
-        ...(Option.isSome(image) ? { image: image.value } : {}),
+        image,
       });
     }),
   ).pipe(Layer.provide(DaytonaV2SandboxBootstrap.layer));

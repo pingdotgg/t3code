@@ -276,14 +276,15 @@ export const layer = Layer.effect(DaytonaV2SandboxBootstrap, makeBootstrap);
 
 /**
  * `SandboxProvisioner` for one Daytona project: every account gets a sandbox there.
- * `processEnv` reaches only the `t3` processes, not the sandbox's own env.
+ * `env` joins the sandbox's env at create, which every process in it inherits. Daytona keeps a
+ * sandbox's env for its lifetime, so a changed value reaches only sandboxes created after it.
  */
 export const layerProvisioner = (options: {
   readonly providerInstanceId: string;
   readonly orgId: string;
   readonly relayUrl: string;
   readonly image?: string;
-  readonly processEnv?: Readonly<Record<string, string>>;
+  readonly env?: Readonly<Record<string, string>>;
 }) =>
   Layer.effect(
     SandboxProvisioner,
@@ -298,6 +299,7 @@ export const layerProvisioner = (options: {
             orgId: options.orgId,
             relayUrl: options.relayUrl,
             ...(options.image === undefined ? {} : { image: options.image }),
+            ...(options.env === undefined ? {} : { extraEnv: options.env }),
           }),
         serve: Effect.fn("SandboxProvisioner.serve")(function* ({
           environmentId,
@@ -310,7 +312,7 @@ export const layerProvisioner = (options: {
             orgId: options.orgId,
             relayUrl: options.relayUrl,
             ...(requestLinkFor === undefined ? {} : { requestLinkFor }),
-            ...(options.processEnv === undefined ? {} : { extraEnv: options.processEnv }),
+            ...(options.env === undefined ? {} : { extraEnv: options.env }),
           });
           return served.approval;
         }),

@@ -66,7 +66,7 @@ export function buildSandboxContainerEnv(
     T3CODE_NO_BROWSER: "true",
     T3CODE_RELAY_URL: input.relayUrl,
     T3CODE_CLOUDFLARED_PATH: input.cloudflaredPath ?? SANDBOX_CLOUDFLARED_PATH,
-    PLANA_ENVIRONMENT_ID: input.environmentId,
+    T3CODE_ENVIRONMENT_ID: input.environmentId,
     PLANA_ORG_ID: input.orgId,
   };
 }

@@ -34,7 +34,7 @@ describe("sandbox blueprint", () => {
       T3CODE_NO_BROWSER: "true",
       T3CODE_RELAY_URL: "https://relay.planasolutions.ai",
       T3CODE_CLOUDFLARED_PATH: SANDBOX_CLOUDFLARED_PATH,
-      PLANA_ENVIRONMENT_ID: "env-user-sandbox-1",
+      T3CODE_ENVIRONMENT_ID: "env-user-sandbox-1",
       PLANA_ORG_ID: "org_123",
     });
 
