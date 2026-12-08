@@ -448,6 +448,108 @@ describe("AntigravityAdapterV2 profile MCP wait", () => {
   );
 });
 
+describe("AntigravityAdapterV2 profile MCP failures", () => {
+  it.live("tells the thread when a profile MCP server needs a sign-in agy cannot use", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const random = yield* SecureRandom.SecureRandom;
+      const profileDirectory = yield* fileSystem.makeTempDirectoryScoped();
+      yield* fileSystem.makeDirectory(path.join(profileDirectory, "config"));
+      yield* fileSystem.writeFileString(
+        path.join(profileDirectory, "config", "mcp_config.json"),
+        '{"mcpServers":{"executor":{"serverUrl":"http://127.0.0.1:4312/mcp"},"plain":{"command":"x"}}}',
+      );
+      const server = yield* Effect.acquireRelease(
+        Effect.promise(
+          () =>
+            new Promise<NodeHttp.Server>((resolve) => {
+              const server = NodeHttp.createServer((_request, response) => {
+                response.setHeader("Content-Type", "application/json");
+                response.end(
+                  JSON.stringify({
+                    states: [
+                      {
+                        spec: { serverName: "executor" },
+                        status: "MCP_SERVER_STATUS_ERROR",
+                        error: 'calling "initialize": sending "initialize": Unauthorized',
+                      },
+                      { spec: { serverName: "plain" }, status: "MCP_SERVER_STATUS_READY" },
+                    ],
+                  }),
+                );
+              });
+              server.listen(0, "127.0.0.1", () => resolve(server));
+            }),
+        ),
+        (server) =>
+          Effect.sync(() => {
+            server.close();
+            server.closeAllConnections();
+          }),
+      );
+      const address = server.address();
+      if (!address || typeof address === "string") throw new Error("Expected an HTTP listener");
+
+      type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
+      const calls: Array<unknown> = [];
+      const inner = {
+        start: () => Effect.succeed({ sessionId: "session-1" }),
+        handleSessionUpdate: () => Effect.void,
+        prompt: () =>
+          Effect.sync(() => calls.push("prompt")).pipe(Effect.as({ stopReason: "end_turn" })),
+      } as unknown as RuntimeService;
+      const flavor = makeAntigravityAcpAdapterFlavor({
+        instanceId: ProviderInstanceId.make("antigravity-mcp-failure-test"),
+        random,
+        fileSystem,
+        path,
+        host: undefined as never,
+        selfInvocation: undefined as never,
+        makeRuntime: ({ profileMcpLogFile }) =>
+          Effect.gen(function* () {
+            yield* fileSystem.makeDirectory(path.dirname(profileMcpLogFile!), {
+              recursive: true,
+            });
+            yield* fileSystem.writeFileString(
+              profileMcpLogFile!,
+              `I1207 12:00:00.000000      50 server.go:1427] Language server listening on random port at ${address.port} for HTTP\n`,
+            );
+            return inner;
+          }).pipe(Effect.orDie),
+        withProcess: (_stop, task) => task,
+        defaultModel: Effect.undefined,
+        profileDirectory,
+      });
+      const runtime = yield* flavor.makeRuntime({
+        cwd: profileDirectory,
+        mcpServers: [],
+      } as unknown as Parameters<typeof flavor.makeRuntime>[0]);
+      yield* runtime.handleSessionUpdate((notification) =>
+        Effect.sync(() => void calls.push(notification)),
+      );
+      yield* runtime.start();
+
+      assert.deepEqual(yield* runtime.prompt({ prompt: [] }), { stopReason: "end_turn" });
+      assert.deepEqual(yield* runtime.prompt({ prompt: [] }), { stopReason: "end_turn" });
+      assert.deepEqual(calls, [
+        {
+          sessionId: "session-1",
+          update: {
+            sessionUpdate: "notice",
+            severity: "warning",
+            title: 'MCP server "executor" did not load',
+            description:
+              "It needs a sign-in, and Antigravity threads in T3 Code cannot sign in to MCP servers yet.",
+          },
+        },
+        "prompt",
+        "prompt",
+      ]);
+    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  );
+});
+
 describe("AntigravityAdapterV2 session open", () => {
   it.effect.each([
     {

@@ -503,35 +503,6 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
       }),
   );
 
-  it.effect("gives the profile the user's MCP OAuth sign-ins for linked MCP servers", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const temporaryDirectory = yield* fs.makeTempDirectoryScoped();
-      const userHome = path.join(temporaryDirectory, "home");
-      const userGemini = path.join(userHome, ".gemini");
-      const userTokens = path.join(userGemini, "antigravity-cli", "mcp_oauth_tokens.json");
-      yield* fs.makeDirectory(path.join(userGemini, "config"), { recursive: true });
-      yield* fs.makeDirectory(path.dirname(userTokens), { recursive: true });
-      yield* fs.writeFileString(
-        path.join(userGemini, "config", "mcp_config.json"),
-        JSON.stringify({ mcpServers: { executor: { serverUrl: "http://127.0.0.1:4312/mcp" } } }),
-      );
-      yield* fs.writeFileString(userTokens, '{"http://127.0.0.1:4312/mcp":"synthetic"}');
-
-      const profile = yield* prepareAntigravityProfile({
-        profileDirectory: path.join(temporaryDirectory, "profile"),
-        userHome,
-      });
-
-      expect(
-        yield* fs
-          .readFileString(path.join(profile.acpDirectory, "mcp_oauth_tokens.json"))
-          .pipe(Effect.orElseSucceed(() => undefined)),
-      ).toBe('{"http://127.0.0.1:4312/mcp":"synthetic"}');
-    }),
-  );
-
   it.effect("copies the user's global rule files on Windows and keeps the profile's own", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;

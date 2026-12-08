@@ -599,6 +599,7 @@ const AntigravityMcpStates = Schema.Struct({
       Schema.Struct({
         spec: Schema.Struct({ serverName: Schema.String }),
         status: Schema.String,
+        error: Schema.optionalKey(Schema.String),
       }),
     ),
   ),
@@ -610,22 +611,36 @@ const terminalProfileMcpStatuses = new Set([
   "MCP_SERVER_STATUS_DISABLED_BY_ADMIN",
 ]);
 
+export interface AntigravityProfileMcpFailure {
+  readonly name: string;
+  readonly error: string;
+}
+
 // agy registers profile MCP tools asynchronously. The language server in this process knows
 // which servers have settled; the shared schema cache belongs to the whole profile.
+// agy drops a server that fails to start without telling the session, so failures are returned.
 export const waitForAntigravityProfileMcpServers = Effect.fn("waitForAntigravityProfileMcpServers")(
-  function* (profileDirectory: string, logFile: string) {
+  function* (
+    profileDirectory: string,
+    logFile: string,
+  ): Effect.fn.Return<
+    ReadonlyArray<AntigravityProfileMcpFailure>,
+    never,
+    FileSystem.FileSystem | Path.Path
+  > {
     const fs = yield* FileSystem.FileSystem;
     const names = yield* readAntigravityProfileMcpNames(profileDirectory);
-    if (names.length === 0) return;
+    if (names.length === 0) return [];
 
     const log = yield* fs.readFileString(logFile).pipe(Effect.option);
-    if (Option.isNone(log)) return;
+    if (Option.isNone(log)) return [];
     const port = Number(
       /^I.* server\.go:\d+\] Language server listening on random port at (\d+) for HTTP\r?$/m.exec(
         log.value,
       )?.[1],
     );
-    if (!Number.isInteger(port) || port < 1 || port > 65_535) return;
+    if (!Number.isInteger(port) || port < 1 || port > 65_535) return [];
+    let failures: ReadonlyArray<AntigravityProfileMcpFailure> = [];
 
     const settled = HttpClient.post(
       `http://127.0.0.1:${port}/exa.language_server_pb.LanguageServerService/GetMcpServerStates`,
@@ -637,6 +652,11 @@ export const waitForAntigravityProfileMcpServers = Effect.fn("waitForAntigravity
       Effect.flatMap(HttpClientResponse.filterStatusOk),
       Effect.flatMap(HttpClientResponse.schemaBodyJson(AntigravityMcpStates)),
       Effect.map(({ states = [] }) => {
+        failures = states.flatMap(({ spec, status, error }) =>
+          status === "MCP_SERVER_STATUS_ERROR" && names.includes(spec.serverName)
+            ? [{ name: spec.serverName, error: error ?? "" }]
+            : [],
+        );
         const complete = new Set(
           states
             .filter(({ status }) => terminalProfileMcpStatuses.has(status))
@@ -653,5 +673,6 @@ export const waitForAntigravityProfileMcpServers = Effect.fn("waitForAntigravity
       Effect.provideService(HttpClient.TracerPropagationEnabled, false),
       Effect.provide(FetchHttpClient.layer),
     );
+    return failures;
   },
 );

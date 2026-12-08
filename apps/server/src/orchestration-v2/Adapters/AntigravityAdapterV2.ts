@@ -29,6 +29,7 @@ import {
   applyAntigravityAcpModelSelection,
   buildAntigravityPrompt,
   type AntigravityAcpRuntimeInput,
+  type AntigravityProfileMcpFailure,
   waitForAntigravityProfileMcpServers,
 } from "../../provider/acp/AntigravityAcpSupport.ts";
 import {
@@ -159,6 +160,20 @@ interface AntigravityFlavorServices {
   readonly host: ProviderHost.ProviderHost["Service"];
 }
 
+// The profile has the user's MCP config but not the standalone CLI's MCP sign-ins.
+function profileMcpFailureNotice(failure: AntigravityProfileMcpFailure) {
+  const needsSignIn = failure.error.toLowerCase().includes("unauthorized");
+  const description = needsSignIn
+    ? "It needs a sign-in, and Antigravity threads in T3 Code cannot sign in to MCP servers yet."
+    : failure.error;
+  return {
+    sessionUpdate: "notice" as const,
+    severity: "warning",
+    title: `MCP server "${failure.name}" did not load`,
+    ...(description === "" ? {} : { description }),
+  };
+}
+
 export function makeAntigravityAcpAdapterFlavor(
   options: AntigravityAdapterV2Options & AntigravityFlavorServices,
 ): AcpAdapterV2Flavor {
@@ -199,6 +214,7 @@ export function makeAntigravityAcpAdapterFlavor(
       // Served reads are reported from the read handler, so they take turns with agent updates.
       const updates = yield* Semaphore.make(1);
       let projectUpdate: Parameters<typeof runtime.handleSessionUpdate>[0] | undefined;
+      let sessionId: string | undefined;
       return {
         ...runtime,
         handleReadTextFile: (handler) =>
@@ -233,17 +249,16 @@ export function makeAntigravityAcpAdapterFlavor(
           ) {
             const stopped = yield* Deferred.make<void>();
             stopProfileMcpWait = stopped;
-            const ready = yield* waitForAntigravityProfileMcpServers(
+            const failures = yield* waitForAntigravityProfileMcpServers(
               profileDirectory,
               profileMcpLogFile,
             ).pipe(
               Effect.provideService(FileSystem.FileSystem, options.fileSystem),
               Effect.provideService(Path.Path, options.path),
-              Effect.as(true),
-              Effect.raceFirst(Deferred.await(stopped).pipe(Effect.as(false))),
+              Effect.raceFirst(Deferred.await(stopped).pipe(Effect.as(undefined))),
               Effect.ensuring(Effect.sync(() => (stopProfileMcpWait = undefined))),
             );
-            if (!ready) {
+            if (failures === undefined) {
               // Stop came before the prompt reached agy, so its cancel had nothing to target.
               if (promptOptions?.dispatched) {
                 yield* Deferred.succeed(promptOptions.dispatched, undefined);
@@ -251,6 +266,19 @@ export function makeAntigravityAcpAdapterFlavor(
               return { stopReason: "cancelled" as const };
             }
             profileMcpChecked = true;
+            const project = projectUpdate;
+            if (project !== undefined && sessionId !== undefined) {
+              for (const failure of failures) {
+                yield* updates
+                  .withPermit(
+                    project({
+                      sessionId,
+                      update: profileMcpFailureNotice(failure),
+                    }),
+                  )
+                  .pipe(Effect.ignore);
+              }
+            }
           }
           reads.reset();
           return yield* runtime.prompt(payload, promptOptions);
@@ -269,6 +297,7 @@ export function makeAntigravityAcpAdapterFlavor(
         },
         start: () =>
           runtime.start().pipe(
+            Effect.tap((started) => Effect.sync(() => (sessionId = started.sessionId))),
             Effect.tap(
               (started) =>
                 options.onSessionStarted?.(started, input.cwd, {
