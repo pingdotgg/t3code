@@ -449,7 +449,7 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
                                 </View>
                               );
                             })}
-                            {field}
+                            {openQuestion.allowCustomAnswer !== false ? field : null}
                           </ScrollView>
                           {toolbar}
                         </>

@@ -136,7 +136,7 @@ export function QuestionAttachments(props: {
   if (!selectedThread) return null;
   const { environmentId, id: threadId } = selectedThread;
   const capabilities = configs.get(environmentId)?.environment.capabilities;
-  const canAttach = capabilities !== undefined;
+  const canAttach = capabilities !== undefined && props.question.allowCustomAnswer !== false;
   const key = questionAttachmentDraftKey(
     environmentId,
     threadId,
