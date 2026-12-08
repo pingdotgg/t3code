@@ -1970,7 +1970,27 @@ const make = Effect.gen(function* () {
             args: ["merge-base", "--is-ancestor", head.commitSha, base.commitSha],
             allowNonZeroExit: true,
           });
-          const integrated = ancestor.exitCode === 0;
+          // A rebase or cherry-pick land rewrites SHAs; patch-equivalent commits still count.
+          // Merge commits have no patch id, so `--cherry-pick` never drops them.
+          const integrated =
+            ancestor.exitCode === 0 ||
+            (yield* git
+              .execute({
+                operation: "StorageCleanup.integratedPatches",
+                cwd: worktreePath,
+                args: [
+                  "rev-list",
+                  "--cherry-pick",
+                  "--right-only",
+                  `${base.commitSha}...${head.commitSha}`,
+                ],
+                allowNonZeroExit: true,
+              })
+              .pipe(
+                Effect.map(
+                  (result) => result.exitCode === 0 && trimAsciiWhitespace(result.stdout) === "",
+                ),
+              ));
           eligible = integrated && unchangedApplies;
           if (eligible)
             removalReason =
