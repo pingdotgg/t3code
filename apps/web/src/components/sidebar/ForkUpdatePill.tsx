@@ -80,9 +80,9 @@ export function ForkUpdatePill({ state }: { readonly state: ForkUpdaterState }) 
               className={cn(
                 "relative inline-flex size-7 items-center justify-center rounded-full transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
                 isReady
-                  ? "bg-info text-info-foreground shadow-sm hover:bg-info/90"
+                  ? "bg-info text-white shadow-sm hover:bg-info/90"
                   : isRebuilding
-                    ? "bg-info/60 text-info-foreground"
+                    ? "bg-info text-white"
                     : "text-muted-foreground hover:bg-accent hover:text-foreground",
               )}
             >
