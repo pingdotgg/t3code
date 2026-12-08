@@ -501,7 +501,8 @@ export function buildDiffReviewComment(input: {
 }
 
 export function buildReviewCommentRenderablePatch(comment: ReviewCommentContext): string {
-  if ((comment.fenceLanguage ?? "diff") !== "diff") {
+  // A Files panel comment quotes file lines, not hunks, even when the file is a `.diff`.
+  if ((comment.fenceLanguage ?? "diff") !== "diff" || comment.sectionId.startsWith("file:")) {
     return "";
   }
   if (comment.diff.trim().length === 0) {
