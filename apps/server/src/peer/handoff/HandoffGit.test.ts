@@ -221,6 +221,33 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
     ),
   );
 
+  it.effect("refuses to move a thread mid-merge and keeps the conflict", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const handoff = yield* HandoffGit.HandoffGit;
+        const { laptop, outDir } = yield* repos;
+        const app = path.join(laptop, "app.ts");
+        yield* sh(laptop, ["checkout", "-qb", "incoming"]);
+        yield* fileSystem.writeFileString(app, "export const version = 2;\n");
+        yield* sh(laptop, ["commit", "-qam", "incoming change"]);
+        yield* sh(laptop, ["checkout", "-qb", "fix/login", "main"]);
+        yield* fileSystem.writeFileString(app, "export const version = 3;\n");
+        yield* sh(laptop, ["commit", "-qam", "local change"]);
+        yield* Effect.exit(sh(laptop, ["merge", "-q", "incoming"]));
+        const unmerged = yield* sh(laptop, ["ls-files", "--unmerged"]);
+        assert.include(unmerged, "app.ts");
+
+        const refused = yield* Effect.flip(
+          handoff.pack({ cwd: laptop, handoffId: "unresolved-merge", outDir }),
+        );
+        assert.match(refused.message, /Resolve the merge conflicts in app\.ts, then move again\./);
+        assert.equal(yield* sh(laptop, ["ls-files", "--unmerged"]), unmerged);
+      }),
+    ),
+  );
+
   it.effect("refuses files inside an uninitialized orphan gitlink directory", () =>
     Effect.scoped(
       Effect.gen(function* () {
