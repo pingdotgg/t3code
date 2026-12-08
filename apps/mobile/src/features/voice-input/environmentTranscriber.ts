@@ -13,9 +13,9 @@ const maxPcmBytes = pcmBytesPerSecond * VOICE_RECORDING_LIMIT_SECONDS;
 
 export function createEnvironmentTranscriber(input: {
   readonly canSend: () => boolean;
-  readonly prepare: (signal: AbortSignal) => Promise<string>;
+  readonly prepare: (signal: AbortSignal, checkCurrent: () => void) => Promise<string>;
   readonly decode: (uri: string) => Promise<Uint8Array>;
-  readonly upload: (pcm: Uint8Array, signal: AbortSignal) => Promise<string>;
+  readonly upload: (pcm: Uint8Array, signal: AbortSignal, locale: string) => Promise<string>;
 }): VoiceTranscriber {
   function check(signal: AbortSignal) {
     throwIfVoiceTranscriptionAborted(signal);
@@ -30,10 +30,12 @@ export function createEnvironmentTranscriber(input: {
     async prepare({ signal }) {
       check(signal);
       let locale = "auto";
-      const ready = input.prepare(signal).then((resolved) => {
-        check(signal);
-        locale = resolved;
-      });
+      const ready = input
+        .prepare(signal, () => check(signal))
+        .then((resolved) => {
+          check(signal);
+          locale = resolved;
+        });
       void ready.catch(() => {});
       return {
         get locale() {
@@ -67,7 +69,7 @@ export function createEnvironmentTranscriber(input: {
               : new Int16Array(Uint8Array.from(bytes).buffer);
           const pcm = new Float32Array(samples.length);
           for (let i = 0; i < samples.length; i++) pcm[i] = samples[i]! / 32768;
-          const text = await input.upload(new Uint8Array(pcm.buffer), signal);
+          const text = await input.upload(new Uint8Array(pcm.buffer), signal, locale);
           check(signal);
           return text;
         },

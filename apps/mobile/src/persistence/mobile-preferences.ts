@@ -24,6 +24,7 @@ import {
   type ProviderInstanceId,
   PullRequestMergeMethod,
   type SidebarProjectGroupingMode,
+  SpeechLanguage,
 } from "@t3tools/contracts";
 import { ToolCallVisibility } from "@t3tools/contracts/settings";
 import type { AndroidNavigationStyle } from "../lib/androidNavigationStyle";
@@ -168,6 +169,8 @@ export interface Preferences {
   readonly streamingHapticsEnabled?: boolean;
   /** The client `language` setting: a locale code or "system". Unset means English. */
   readonly language?: string;
+  /** Spoken language for environment and cloud dictation: a model language code, or "auto". */
+  readonly speechLanguage?: string;
   readonly microphones?: ReadonlyArray<MicrophoneEntry>;
   readonly projectGroupingEnabled?: boolean;
   readonly projectGroupingMode?: SidebarProjectGroupingMode;
@@ -238,6 +241,21 @@ export class MobilePreferencesStore extends Context.Service<
 const isReadAloudSettings = Schema.is(ReadAloudSettings);
 const isToolCallVisibility = Schema.is(ToolCallVisibility);
 const isPullRequestMergeMethod = Schema.is(PullRequestMergeMethod);
+const isSpeechLanguage = Schema.is(SpeechLanguage);
+
+function normalizeSpeechLanguage(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const code = value.trim().replaceAll("_", "-");
+  const lower = code.toLowerCase();
+  // These are model identifiers as well as language tags; Intl rewrites them.
+  if (lower === "auto" || lower === "tl" || lower === "jw") return lower;
+  try {
+    const [canonical] = Intl.getCanonicalLocales(code);
+    return isSpeechLanguage(canonical) ? canonical : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 function sanitizePreferences(parsed: Preferences): Preferences {
   const preferences: {
@@ -274,6 +292,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     followUpBehavior?: FollowUpBehavior;
     streamingHapticsEnabled?: boolean;
     language?: string;
+    speechLanguage?: string;
     microphones?: ReadonlyArray<MicrophoneEntry>;
     projectGroupingEnabled?: boolean;
     projectGroupingMode?: SidebarProjectGroupingMode;
@@ -424,6 +443,8 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     preferences.streamingHapticsEnabled = parsed.streamingHapticsEnabled;
   }
   if (typeof parsed.language === "string") preferences.language = parsed.language;
+  const speechLanguage = normalizeSpeechLanguage(parsed.speechLanguage);
+  if (speechLanguage !== undefined) preferences.speechLanguage = speechLanguage;
   if (Array.isArray(parsed.microphones)) {
     preferences.microphones = parsed.microphones.flatMap((entry): MicrophoneEntry[] => {
       if (typeof entry !== "object" || entry === null || !isMicrophoneKind(entry.kind)) return [];
@@ -698,7 +719,10 @@ const make = Effect.fn("MobilePreferencesStore.make")(function* () {
               try: () => transform(current),
               catch: (cause) => new MobilePreferencesSaveError({ cause }),
             });
-            const next: Preferences = { ...current, ...patch };
+            const { speechLanguage, ...preferences } = { ...current, ...patch };
+            const language = normalizeSpeechLanguage(speechLanguage);
+            const next: Preferences =
+              language === undefined ? preferences : { ...preferences, speechLanguage: language };
             const payload = yield* encode(PREFERENCES_KEY, next);
             yield* saveJson(payload);
             return next;

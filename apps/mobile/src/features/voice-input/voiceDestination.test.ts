@@ -1,9 +1,17 @@
 import { EnvironmentId } from "@t3tools/contracts";
-import { Atom } from "effect/reactivity";
+import { decodeSpeechPcmRequest } from "@t3tools/shared/speech";
+import { AsyncResult, Atom } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { chooseVoiceDestination, voiceGrantAtom, voiceRouteAtom } from "./voiceDestination";
 import { readVoiceGrant } from "./voiceGrantStorage";
+import speechCatalog from "../../../../server/src/speech/catalog.json";
+
+const testPreferences = Atom.make(
+  AsyncResult.success({ speechLanguage: "de" }) as AsyncResult.AsyncResult<{
+    speechLanguage: string;
+  }>,
+);
 
 const mocks = vi.hoisted(() => ({
   read: vi.fn<() => Promise<string | null>>(async () => null),
@@ -17,6 +25,11 @@ vi.mock("expo", () => ({
   requireOptionalNativeModule: () => ({ decodeRecording: async () => new Uint8Array([0, 0]) }),
 }));
 vi.mock("expo/fetch", () => ({ fetch: mocks.fetch }));
+vi.mock("../../state/preferences", () => ({
+  get mobilePreferencesAtom() {
+    return testPreferences;
+  },
+}));
 vi.mock("expo-file-system", () => ({
   Paths: { document: "file:///app/" },
   File: class {
@@ -158,12 +171,22 @@ it("keeps local as the default and never reuses consent for an offline or resele
       )
       .mockResolvedValueOnce(Response.json({ text: "hello" }));
     const options = { signal: new AbortController().signal };
+    appAtomRegistry.set(testPreferences, AsyncResult.initial(true));
     const recording = await current!.prepare(options);
+    const starting = recording.start?.("file:///voice.m4a", options);
+    appAtomRegistry.set(testPreferences, AsyncResult.success({ speechLanguage: "de" }));
+    await starting;
+    appAtomRegistry.set(testPreferences, AsyncResult.success({ speechLanguage: "fr" }));
     await expect(recording.transcribe("file:///voice.m4a", options)).resolves.toBe("hello");
+    expect(
+      decodeSpeechPcmRequest(new Uint8Array(mocks.fetch.mock.calls[1]![1]!.body as ArrayBuffer))
+        .options.speechLanguage,
+    ).toBe("de");
     expect(mocks.fetch.mock.calls.map(([url, init]) => [String(url), init?.redirect])).toEqual([
       ["https://my-server.test/api/voice/status", "error"],
       ["https://my-server.test/api/voice/transcribe", "error"],
     ]);
+    appAtomRegistry.set(testPreferences, AsyncResult.success({ speechLanguage: "de" }));
     chooseVoiceDestination(host, "openai");
     const cloud = appAtomRegistry.get(voiceRouteAtom)!.transcriber!;
     mocks.fetch.mockResolvedValueOnce(Response.json({ openai: false, xai: true }));
@@ -174,6 +197,7 @@ it("keeps local as the default and never reuses consent for an offline or resele
     });
     mocks.fetch.mockResolvedValueOnce(Response.json({ openai: true, xai: true }));
     const recorded = await cloud.prepare(options);
+    await recorded.start?.("file:///voice.m4a", options);
     chooseVoiceDestination(host, "xai");
     await expect(recorded.transcribe("file:///voice.m4a", options)).rejects.toThrow(
       "Your transcription choice changed.",
@@ -183,6 +207,10 @@ it("keeps local as the default and never reuses consent for an offline or resele
       .mockResolvedValueOnce(Response.json({ text: "cloud" }));
     const next = await appAtomRegistry.get(voiceRouteAtom)!.transcriber!.prepare(options);
     await expect(next.transcribe("file:///voice.m4a", options)).resolves.toBe("cloud");
+    expect(
+      decodeSpeechPcmRequest(new Uint8Array(mocks.fetch.mock.lastCall![1]!.body as ArrayBuffer))
+        .options.speechLanguage,
+    ).toBe("de");
     mocks.fetch.mockResolvedValueOnce(
       Response.json(
         {
@@ -226,6 +254,48 @@ it("keeps local as the default and never reuses consent for an offline or resele
     expect(appAtomRegistry.get(voiceGrantAtom)).toBeNull();
     await expect(current!.prepare(options)).rejects.toThrow("Your transcription choice changed.");
   } finally {
+    unmount();
+    appAtomRegistry.reset();
+  }
+});
+
+it.each([
+  ["Fun-ASR Nano Multilingual", "fil", "tl"],
+  ["Whisper Large v3 Turbo", "jv", "jw"],
+])("sends the %s model code for a saved %s alias", async (modelName, preference, expected) => {
+  const model = speechCatalog.models.find((entry) => entry.name === modelName)!;
+  const unmount = appAtomRegistry.mount(voiceRouteAtom);
+  try {
+    appAtomRegistry.set(testPreferences, AsyncResult.success({ speechLanguage: preference }));
+    chooseVoiceDestination(EnvironmentId.make("my-server"));
+    mocks.fetch
+      .mockResolvedValueOnce(
+        Response.json({
+          supported: true,
+          state: "ready",
+          modelId: model.id,
+          model: model.name,
+          size: model.size,
+          languages: model.languages,
+          supportsLanguageDetection: model.supportsLanguageDetection,
+          supportsStreaming: model.supportsStreaming,
+          supportsTranslation: model.supportsTranslation,
+          acceleration: "cpu",
+          modelUnloadTimeout: "never",
+          gpuDevices: [],
+          benchmarkTier: "cpu",
+        }),
+      )
+      .mockResolvedValueOnce(Response.json({ text: "transcript" }));
+    const options = { signal: new AbortController().signal };
+    const recording = await appAtomRegistry.get(voiceRouteAtom)!.transcriber!.prepare(options);
+    await expect(recording.transcribe("file:///voice.m4a", options)).resolves.toBe("transcript");
+    expect(
+      decodeSpeechPcmRequest(new Uint8Array(mocks.fetch.mock.lastCall![1]!.body as ArrayBuffer))
+        .options.speechLanguage,
+    ).toBe(expected);
+  } finally {
+    mocks.fetch.mockReset();
     unmount();
     appAtomRegistry.reset();
   }

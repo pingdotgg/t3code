@@ -26,7 +26,8 @@ it("never uploads a recording whose grant changed while the phone decoded it", a
 });
 
 it("uploads normalized mono samples only after the recording is finished", async () => {
-  const upload = vi.fn(async (bytes: Uint8Array) => {
+  const upload = vi.fn(async (bytes: Uint8Array, _signal: AbortSignal, locale: string) => {
+    expect(locale).toBe("en");
     expect(Array.from(new Float32Array(Uint8Array.from(bytes).buffer))).toEqual([-1, 0.5]);
     return "hello";
   });
