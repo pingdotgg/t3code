@@ -1510,12 +1510,13 @@ it.live.each([
 
 const mergedTaskFolderWithNestedCheckout = (
   unregisteredGitlinkFiles: boolean,
-  withTeardown?: "gitlink" | "ignored checkout",
+  withTeardown?: "gitlink" | "ignored checkout" | "clone in ignored checkout",
   deleteWhileEdited = false,
 ) =>
   runCleanupTest(
     Effect.gen(function* () {
-      const ignoredNestedCheckout = withTeardown === "ignored checkout";
+      const teardownClone = withTeardown === "clone in ignored checkout";
+      const ignoredNestedCheckout = withTeardown === "ignored checkout" || teardownClone;
       const {
         service,
         fs,
@@ -1572,6 +1573,10 @@ if (operation === "create") {
 } else {
   statSync(join(nested, requiredFile));
   unlinkSync("task-cache");
+  if (process.env.CLONE_INTO) {
+    unlinkSync(join(nested, "task-cache"));
+    execFileSync("git", ["clone", "-q", process.env.CLONE_INTO, join(nested, "task-cache")]);
+  }
 }`,
         );
         yield* fs.writeFileString(
@@ -1579,7 +1584,7 @@ if (operation === "create") {
           JSON.stringify({
             worktreeLayout: {
               create: "node layout.cjs create",
-              remove: `node layout.cjs remove ${ignoredNestedCheckout ? "task-cache" : "tracked.txt"}`,
+              remove: `${teardownClone ? `CLONE_INTO=${folder} ` : ""}node layout.cjs remove ${ignoredNestedCheckout ? "task-cache" : "tracked.txt"}`,
             },
           }),
         );
@@ -1661,6 +1666,16 @@ if (operation === "create") {
       const report = yield* service.runNow;
 
       if (withTeardown) expect(yield* fs.exists(`${repo}/task-cache`)).toBe(false);
+      if (teardownClone) {
+        expect(
+          report.entries.find((entry) => entry.path === `${projectCheckout}/nested`),
+        ).toMatchObject({
+          outcome: "kept",
+          reason: "Contains a nested Git repository",
+        });
+        expect(yield* fs.exists(`${projectCheckout}/nested/task-cache/.git`)).toBe(true);
+        return;
+      }
       if (unregisteredGitlinkFiles) {
         expect(report.entries.find((entry) => entry.path === root)).toMatchObject({
           outcome: "kept",
@@ -1688,6 +1703,10 @@ it.live(
 it.live.each(["gitlink", "ignored checkout"] as const)(
   "runs the approved layout teardown before removing a merged nested checkout (%s)",
   (layout) => mergedTaskFolderWithNestedCheckout(false, layout),
+);
+
+it.live("keeps a task folder checkout that its layout teardown cloned a repository into", () =>
+  mergedTaskFolderWithNestedCheckout(false, "clone in ignored checkout"),
 );
 
 it.live("finishes deleting a task folder after edits in the outer checkout are reverted", () =>
