@@ -358,20 +358,15 @@ function ValueRow(props: {
         minHeight: 52,
         paddingLeft: 18,
         paddingRight: 18,
+        paddingTop: 8,
+        paddingBottom: 8,
       }}
       style={{ opacity: disabled ? 0.5 : 1 }}
     >
       <Text fontSize={17} color={theme.foreground}>
         {props.label}
       </Text>
-      <Text
-        fontSize={15}
-        color={theme.secondary}
-        numberOfLines={1}
-        iosRenderer="label"
-        textAlign="end"
-        layout={{ flex: 1 }}
-      >
+      <Text fontSize={15} color={theme.secondary} textAlign="end" layout={{ flex: 1 }}>
         {props.value}
       </Text>
       <Icon
