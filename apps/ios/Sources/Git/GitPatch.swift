@@ -14,6 +14,7 @@ struct GitPatch: Sendable {
     var lines: [Line] = []
     var additions = 0
     var deletions = 0
+    var isDeleted = false
 
     func location(for line: Line) -> String {
         let source = line.kind == .deletion ? previousPath ?? path : path
@@ -94,8 +95,11 @@ struct GitPatch: Sendable {
                 if path != "/dev/null" {
                     file.path = path.hasPrefix("a/") || path.hasPrefix("b/") ? String(path.dropFirst(2)) : path
                     if line.hasPrefix("--- ") { file.previousPath = file.path }
+                } else if line.hasPrefix("+++ ") {
+                    file.isDeleted = true
                 }
             } else if !line.hasPrefix("index ") {
+                if !inHunk && line.hasPrefix("deleted file mode ") { file.isDeleted = true }
                 if line.hasPrefix("rename from ") { file.previousPath = unquote(line.dropFirst(12)) }
                 if line.hasPrefix("rename to ") { file.path = unquote(line.dropFirst(10)) }
                 file.lines.append(.init(kind: .note, number: nil, text: line))

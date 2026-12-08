@@ -3,6 +3,7 @@ import UIKit
 final class TerminalKeyboard: UITextField, UITextFieldDelegate {
     var onInput: ((String) -> Void)?
     var onPaste: (() -> Void)?
+    weak var page: UIViewController?
     let keys = UIStackView()
     private lazy var keyHeight = keys.heightAnchor.constraint(equalToConstant: 44)
 
@@ -35,8 +36,10 @@ final class TerminalKeyboard: UITextField, UITextFieldDelegate {
 
     func textFieldDidBeginEditing(_ textField: UITextField) {
         reset()
-        // Expand the prepared rows before the keyboard animates the stack upward.
+        // The first controller layout can precede the surface's first nonzero width.
+        // Fit again before UIKit animates the keys up from the command review.
         UIView.performWithoutAnimation {
+            fitKeys()
             keys.isHidden = false
             keys.superview?.layoutIfNeeded()
         }
@@ -133,8 +136,9 @@ final class TerminalKeyboard: UITextField, UITextFieldDelegate {
 
     private var toolKeys: (tools: UIButton, thread: UIButton, shortcuts: [(WorkspaceAction, UIButton)], keys: [UIView])?
 
-    func fitKeys(width: CGFloat, page: UIViewController) {
-        guard width > 0, let nav = page.navigationController as? ThreadTools else { return }
+    func fitKeys() {
+        guard let width = superview?.bounds.width, width > 0,
+              let page, let nav = page.navigationController as? ThreadTools else { return }
         if toolKeys == nil {
             let current = { [weak page] in page }
             let buttons = ThreadTools.keyboardButtons("terminal", page: current)

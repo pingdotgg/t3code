@@ -105,13 +105,38 @@ extension WorkspaceController {
         return RecentChatID(machine: environment.id, target: .init(chat))
     }
 
+    // Keep only a route after dropping a stack. The file store owns the text and caret.
+    struct RecentFile {
+        let id = UUID()
+        let project: String
+        let context: ThreadTools.Context
+        let path: String
+    }
+
+    func rememberFile(in tools: ThreadTools, project: String) {
+        guard let context = tools.context, case .draft(let id) = context.target,
+              sessions?.recentThreads.contains(.init(machine: environment.id, target: context.target)) == true,
+              let draft = ComposerDrafts.readIfValid(id), !draft.hasContent, draft.pendingSend == nil,
+              let path = tools.draftFile?.draftFileKey?.path(in: environment.id, cwd: context.directory) else { return }
+        recentFiles[id] = RecentFile(project: project, context: context, path: path)
+    }
+
+    @objc func fileDraftChanged(_ note: Notification) {
+        guard !recentFiles.isEmpty, let removed = note.object as? FileEdits.Key else { return }
+        recentFiles = recentFiles.filter { _, file in
+            removed.path(in: environment.id, cwd: file.context.directory)?.utf8.elementsEqual(file.path.utf8) != true
+        }
+    }
+
     func recentDraft(_ id: String) -> SavedDraft? {
         guard let draft = ComposerDrafts.readIfValid(id) else { return nil }
         let tools = retainedTools.first { $0.context?.target == .draft(id) }
+        let saved = tools == nil ? recentFiles[id] : nil
+        let projectID = tools.flatMap { retainedProject(for: $0) } ?? saved?.project
         var file: String?
-        if let tools, let projectID = retainedProject(for: tools), let project = project(projectID),
-           tools.context == .init(target: .draft(id), directory: draft.workspace?["worktreePath"].string ?? project.workspaceRoot) {
-            file = tools.draftFilePath
+        if let projectID, let project = project(projectID), let context = tools?.context ?? saved?.context,
+           context == .init(target: .draft(id), directory: draft.workspace?["worktreePath"].string ?? project.workspaceRoot) {
+            file = tools?.draftFile?.recentFilePath ?? saved?.path
         }
         guard draft.hasContent || draft.pendingSend != nil || file != nil else { return nil }
         return SavedDraft.read(id, environmentID: environment.id, value: draft, file: file)
@@ -131,7 +156,7 @@ extension WorkspaceController {
     private struct RecentChat {
         enum Content: Equatable {
             case thread(ThreadSummary)
-            case draft(SidebarDraft, ObjectIdentifier?)
+            case draft(SidebarDraft, UUID?)
 
             func matches(_ other: Self) -> Bool {
                 // A thread can update. A discarded draft slot can belong to another editor.
@@ -170,7 +195,8 @@ extension WorkspaceController {
                           shell.projects.contains(where: { $0.id == projectID && $0.raw["archivedAt"] == .null }) else { continue }
                     let context = ThreadTools.Context(target: id.target, directory: draft.worktreePath ?? project.workspaceRoot)
                     let tools = machine.retainedTools.first { $0.context == context }
-                    rows[id] = RecentChat(id: id, content: .draft(draft.preview, tools.map(ObjectIdentifier.init)),
+                    let owner = tools?.recentID ?? machine.recentFiles[key]?.id
+                    rows[id] = RecentChat(id: id, content: .draft(draft.preview, owner),
                                           project: project, context: context)
                 }
             }
@@ -206,7 +232,7 @@ extension WorkspaceController {
                 title = thread.title.isEmpty ? String(localized: "Untitled thread") : thread.title
                 status = offline ? String(localized: "Offline") : thread.sidebarState(at: Date()).appearance.label
                 let tools = machine.retainedTools.first { $0.context == row.context }
-                draft = machine.sidebar.hasReplyDraft(thread.id) || tools?.draftFilePath != nil
+                draft = machine.sidebar.hasReplyDraft(thread.id) || tools?.draftFile != nil
                 let file = tools?.viewControllers.last { $0 is SourceFileViewController || $0 is FilesViewController }
                 path = (file as? SourceFileViewController)?.recentFilePath
                 symbol = tools?.selected?.label.symbol ?? "bubble.left"

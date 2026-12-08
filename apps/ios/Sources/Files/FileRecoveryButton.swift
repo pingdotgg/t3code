@@ -125,12 +125,19 @@ final class FileRecoveryButton: UIStackView {
                   directory.utf8.elementsEqual(chat.cwd.utf8),
                   resumablePaths.contains(where: { $0.utf8.elementsEqual(path.utf8) }) else { return }
             if let sessions = workspace.sessions, sessions.active?.visibleWorkspace !== workspace { return }
-            if chat.threadTools?.resumeEditor(path: path, from: chat) == true { return }
-            workspace.showTool(.files, from: chat, replacing: true) {
-                let files = FilesViewController(rpc: chat.rpc, environment: chat.environment, cwd: directory)
-                files.open(path: path, resumeEdit: true)
-                return files
-            }
+            workspace.resumeEditor(path: path, from: chat)
+        }
+    }
+}
+
+extension WorkspaceController {
+    func resumeEditor(path: String, from chat: ChatController) {
+        guard self.chat === chat, chat.environment.permissions.contains("filesystem:read") else { return }
+        if chat.threadTools?.resumeEditor(path: path, from: chat) == true { return }
+        showTool(.files, from: chat, replacing: true) {
+            let files = FilesViewController(rpc: chat.rpc, environment: chat.environment, cwd: chat.cwd)
+            files.open(path: path, resumeEdit: true)
+            return files
         }
     }
 }

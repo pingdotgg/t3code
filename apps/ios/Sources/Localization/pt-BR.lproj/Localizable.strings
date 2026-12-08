@@ -1150,6 +1150,7 @@
 "Save result as a copy…" = "Salvar uma cópia do resultado…";
 "Save result to Files" = "Salvar resultado em Arquivos";
 "Save This File Once" = "Salvar este arquivo só desta vez";
+"Save stopped. The server file may contain part of your edit. Check it before saving again." = "O salvamento foi interrompido. O arquivo no servidor pode conter parte das suas alterações. Confira o arquivo antes de salvar de novo.";
 "Save to Files" = "Salvar em Arquivos";
 "Save to workspace…" = "Salvar no workspace…";
 "Saved %@" = "%@ salvo";
@@ -1157,7 +1158,6 @@
 "Saved on the server. Recovery copies are on this device." = "Salvo no servidor. As cópias de recuperação estão neste dispositivo.";
 "Saved on this device" = "Salvo neste dispositivo";
 "Save…" = "Salvar…";
-"Saving here can overwrite another edit. Save a separate copy to keep both versions." = "Salvar aqui pode sobrescrever outras alterações. Salve uma cópia separada para manter as duas versões.";
 "Saving…" = "Salvando…";
 "Schedule" = "Agendamento";
 "Scheduled task" = "Tarefa agendada";

@@ -160,6 +160,7 @@ final class FileComparisonViewController: UIViewController, UITableViewDataSourc
         case repair(DamagedFile, draft: FileEdits.Draft, (FileComparisonViewController) -> Void)
     }
     private let mode: Mode
+    var writeWarning: String?
     var saveCopy: ((FileComparisonViewController, FileCopyViewController.Contents) -> Void)?
     private var canResolve: Bool { if case .merge = mode { return true }; return false }
     private var canCopyResult: Bool { canResolve && !choices.contains(nil) && choices.contains { $0 != .draft } }
@@ -243,6 +244,7 @@ final class FileComparisonViewController: UIViewController, UITableViewDataSourc
         tableView.delegate = self
         tableView.backgroundColor = .black
         tableView.separatorStyle = .none
+        if let writeWarning { tableView.tableHeaderView = ExportHeader(writeWarning, in: tableView) }
         tableView.sectionHeaderTopPadding = 0
         tableView.estimatedRowHeight = 36
         tableView.register(GitLineCell.self, forCellReuseIdentifier: "line")

@@ -64,6 +64,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
     private weak var parkedTool: ThreadTools?
     // Keep a few editors and their Undo history without retaining whole conversations.
     private var recentTools: [(project: String, tools: ThreadTools)] = []
+    var recentFiles: [String: RecentFile] = [:]
 
     var retainedTools: [ThreadTools] {
         openChats.compactMap(\.threadTools) + recentTools.map(\.tools)
@@ -122,6 +123,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
     }
 
     func showThreadList() {
+        (chat?.threadTools?.topViewController as? SourceFileViewController)?.rememberEditorFocus()
         view.endEditing(true)
         if isCollapsed, hasInspector { parkTool() }
         show(.primary)
@@ -165,6 +167,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
         data = WorkspaceData(rpc: rpc, environmentID: environment.id)
         commands = ChatCommands(rpc: rpc)
         super.init(style: .doubleColumn)
+        NotificationCenter.default.addObserver(self, selector: #selector(fileDraftChanged(_:)), name: FileEdits.didChange, object: nil)
         delegate = self
         primaryBackgroundStyle = .sidebar
         preferredDisplayMode = .oneBesideSecondary
@@ -443,6 +446,8 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
     private func rememberTools(_ page: ChatController, detached: Bool = true) {
         guard let tools = page.threadTools else { return }
         if page === chat {
+            page.rememberFocus()
+            tools.returnToComposer = page.focusOnAppear
             tools.reopenOnReturn = inspector === tools || parkedTool === tools
             parkedTool = nil
         }
@@ -452,7 +457,10 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
         if case .draft(let id) = target, recentDraft(id) == nil { return }
         recentTools.removeAll { $0.tools.context?.target == target }
         recentTools.insert((page.project.id, tools), at: 0)
-        if recentTools.count > 3 { recentTools.removeLast() }
+        if recentTools.count > 3 {
+            let evicted = recentTools.removeLast()
+            rememberFile(in: evicted.tools, project: evicted.project)
+        }
         page.threadTools = nil
         page.git = nil
         // A first send can complete after navigation. Keep its weak source for promotion.
@@ -471,6 +479,10 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
         let target = RecentChatID.Target(controller)
         let previous = recentTools.firstIndex { $0.tools.context?.target == target }
             .map { recentTools.remove(at: $0) }
+        let file = controller.thread == nil ? recentFiles.removeValue(forKey: controller.draftID) : nil
+        // UIKit can run viewDidAppear before the returning inspector is attached.
+        if let previous { controller.focusOnAppear = previous.tools.returnToComposer }
+        else if file != nil { controller.focusOnAppear = false }
         // Linked pages below the destination stay on UIKit's Back stack and keep their own tools.
         var removing = !linked
         for page in openChats {
@@ -492,7 +504,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
         showing(controller)
         if !linked || !visible { revealChat() }
         // showing() refreshes the project root. Check it before reattaching an editor or terminal.
-        if previous != nil, controller.thread == nil { controller.loadViewIfNeeded() }
+        if controller.thread == nil, previous != nil || file != nil { controller.loadViewIfNeeded() }
         if let previous, chat === controller, controller.threadTools == nil,
            previous.tools.viewIfLoaded?.window == nil, controller.thread?.archivedAt == nil,
            previous.project == controller.project.id, controller.thread == nil || controller.thread?.projectId == previous.project,
@@ -503,6 +515,10 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
             controller.git = previous.tools.git
             controller.git?.isRunning = controller.thread?.isRunning == true
             parkReturningTools(controller)
+        } else if let file, chat === controller, controller.threadTools == nil,
+                  controller.project.raw["archivedAt"] == .null, controller.project.id == file.project,
+                  file.context == .init(target: target, directory: controller.cwd) {
+            resumeEditor(path: file.path, from: controller)
         }
         if canShowInspector, !linked, let parkedTool, parkedTool.source === controller {
             presentInspector(parkedTool)
@@ -728,7 +744,10 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
                         linkReview?.update(projects: projects, threads: value.threads, catalog: catalog)
                         sidebar.display(value)
                         if statusChanged { updateStatus() }
-                        else { sessions?.changed(self) }
+                        else {
+                            (chat?.threadTools?.topViewController as? SourceFileViewController)?.refreshAgentActivity()
+                            sessions?.changed(self)
+                        }
                         if let target = pendingThread { openThread(target) }
                         if projectsChanged {
                             recentTools.removeAll { self.project($0.project)?.raw["archivedAt"] != .null }
@@ -804,9 +823,11 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
 
     override func didReceiveMemoryWarning() {
         super.didReceiveMemoryWarning()
+        for item in recentTools { rememberFile(in: item.tools, project: item.project) }
         recentTools.removeAll()
         parkedTool = nil
         for page in openChats where page.threadTools !== inspector && page.threadTools?.viewIfLoaded?.window == nil {
+            if let tools = page.threadTools { rememberFile(in: tools, project: page.project.id) }
             page.threadTools = nil
             page.git = nil
             page.viewIfLoaded?.setNeedsLayout()
@@ -817,6 +838,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
     private func updateStatus() {
         let wasWritable = sidebar.canWrite
         sidebar.setOnline(shellReady)
+        (chat?.threadTools?.topViewController as? SourceFileViewController)?.refreshAgentActivity()
         updateWorkspaceButtons()
         for page in openChats { page.threadTools?.updateButtons() }
         sidebar.statusMessage = transportError ?? shellError ?? catalogError ?? cachedMessage
@@ -848,6 +870,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
         guard !stopped else { return }
         stopped = true
         recentTools.removeAll()
+        recentFiles.removeAll()
         sidebar.stop()
         if let child = presentedViewController as? WorkspaceController, child.sessions == nil { child.stop() }
         cancelOpening()

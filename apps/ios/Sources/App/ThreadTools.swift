@@ -12,7 +12,9 @@ final class ThreadTools: WorkspaceColumn, UINavigationControllerDelegate {
     private(set) var availableTools: [WorkspaceAction] = []
     private(set) var context: Context?
     private(set) var isVisible = false
+    let recentID = UUID()
     var reopenOnReturn = false
+    var returnToComposer = false
 
     var git: GitViewController? {
         stack(.changes).first as? GitViewController
@@ -111,10 +113,11 @@ final class ThreadTools: WorkspaceColumn, UINavigationControllerDelegate {
         action == selected ? viewControllers : saved[action] ?? []
     }
 
-    var draftFilePath: String? {
-        for action in [WorkspaceAction.files, .changes] {
+    var draftFile: SourceFileViewController? {
+        let actions: [WorkspaceAction] = selected == .changes ? [.changes, .files] : [.files, .changes]
+        for action in actions {
             for case let file as SourceFileViewController in stack(action).reversed() where file.hasFileDraft {
-                return file.recentFilePath
+                return file
             }
         }
         return nil

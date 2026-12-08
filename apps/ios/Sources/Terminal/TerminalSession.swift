@@ -31,10 +31,13 @@ struct TerminalLocation: Equatable {
         var result: [Self] = []
         for row in text.split(separator: "\n") {
             var source = row.drop(while: { $0 == " " })
+            let rust = source.hasPrefix("--> ")
+            source = source.trimmingPrefix(rust ? "--> " : "In file included from ")
             let absolute = source.utf8.starts(with: root.utf8)
             if absolute { source = String(decoding: source.utf8.dropFirst(root.utf8.count), as: UTF8.self)[...] }
             if source.hasPrefix("./") { source = source.dropFirst(2) }
-            guard let match = source.prefixMatch(of: #/([^:]+):([0-9]+):(?:[0-9]+:)?(?:\s|$)/#),
+            let diagnostic = rust ? #/([^:]+):([0-9]+):[0-9]+$/# : #/([^:]+):([0-9]+):(?:[0-9]+:)?(?:\s|$)/#
+            guard let match = source.prefixMatch(of: diagnostic),
                   let line = Int32(match.2), line > 0 else { continue }
             let file = String(match.1)
             // Don't treat a shell prompt and the command after it as a relative filename.

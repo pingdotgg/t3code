@@ -84,9 +84,9 @@ final class InlineEditorTests: XCTestCase {
                        "850f7dc43910ff890f8879c0ed26fe697c93a067ad93a7d50f466a7028a9bf4e")
 
         guard case .confirm = original.save(draft, cwd: "/project", path: "main.swift", agentWorking: true),
-              case .write = original.save(draft, cwd: "/project", path: "main.swift", agentWorking: true,
+              case .confirm = original.save(draft, cwd: "/project", path: "main.swift", agentWorking: true,
                                           confirmation: .overwrite(original.bytes, conditional: true)) else {
-            return XCTFail("An active checkout needs confirmation before overwriting the reviewed bytes")
+            return XCTFail("An earlier confirmation must not permit a write while an agent is working")
         }
         let older = try WorkspaceDocument(["contents": "café", "byteLength": 5, "truncated": false])
         guard case .confirm = older.save(draft, cwd: "/project", path: "main.swift"),

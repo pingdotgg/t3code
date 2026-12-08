@@ -1150,6 +1150,7 @@
 "Save result as a copy…" = "保存结果副本…";
 "Save result to Files" = "将结果保存到“文件”";
 "Save This File Once" = "仅本次保存此文件";
+"Save stopped. The server file may contain part of your edit. Check it before saving again." = "保存已中断。服务器上的文件可能已包含你的部分修改。请先检查文件，再重新保存。";
 "Save to Files" = "保存到“文件”";
 "Save to workspace…" = "保存到工作区…";
 "Saved %@" = "已保存 %@";
@@ -1157,7 +1158,6 @@
 "Saved on the server. Recovery copies are on this device." = "已保存到服务器。恢复副本保存在此设备上。";
 "Saved on this device" = "已保存在此设备上";
 "Save…" = "保存…";
-"Saving here can overwrite another edit. Save a separate copy to keep both versions." = "保存在此处可能会覆盖其他更改。如需保留两个版本，请另存一份副本。";
 "Saving…" = "正在保存…";
 "Schedule" = "定时规则";
 "Scheduled task" = "定时任务";

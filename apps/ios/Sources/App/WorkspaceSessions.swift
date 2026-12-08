@@ -135,6 +135,7 @@ final class WorkspaceSessions {
     func finishDraft(_ id: String, sentTo thread: String? = nil) {
         guard let index = recentThreads.firstIndex(where: { $0.target == .draft(id) }) else { return }
         let draft = recentThreads.remove(at: index)
+        machine(draft.machine)?.recentFiles[id] = nil
         if let thread {
             let next = RecentChatID(machine: draft.machine, target: .thread(thread))
             if !recentThreads.contains(next) { recentThreads.insert(next, at: index) }
@@ -151,17 +152,24 @@ final class WorkspaceSessions {
         if let previous = recentThreads.first, case .draft(let key) = previous.target,
            machine(previous.machine)?.recentDraft(key) == nil {
             recentThreads.removeFirst()
+            machine(previous.machine)?.recentFiles[key] = nil
         }
         guard let id else { return }
         recentThreads.removeAll { $0 == id }
         recentThreads.insert(id, at: 0)
-        if recentThreads.count > 8 { recentThreads.removeLast() }
+        if recentThreads.count > 8 {
+            let removed = recentThreads.removeLast()
+            if case .draft(let key) = removed.target { machine(removed.machine)?.recentFiles[key] = nil }
+        }
         workspace.chat?.viewIfLoaded?.setNeedsLayout()
     }
 
     func display(_ controller: WorkspaceController?) {
         if active !== controller {
-            if let active { recordSelection(in: active.visibleWorkspace) }
+            if let active {
+                active.visibleWorkspace.chat?.rememberFocus()
+                recordSelection(in: active.visibleWorkspace)
+            }
             active?.setInbox(nil)
         }
         active = controller

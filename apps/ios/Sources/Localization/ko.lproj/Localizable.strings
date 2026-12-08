@@ -1150,6 +1150,7 @@
 "Save result as a copy…" = "결과 사본 저장…";
 "Save result to Files" = "결과를 파일 앱에 저장";
 "Save This File Once" = "이번에만 이 파일 저장";
+"Save stopped. The server file may contain part of your edit. Check it before saving again." = "저장이 중단되었습니다. 서버 파일에 편집 내용의 일부가 반영되었을 수 있습니다. 다시 저장하기 전에 확인하세요.";
 "Save to Files" = "파일 앱에 저장";
 "Save to workspace…" = "작업 영역에 저장…";
 "Saved %@" = "%@ 저장됨";
@@ -1157,7 +1158,6 @@
 "Saved on the server. Recovery copies are on this device." = "서버에 저장했습니다. 복구용 사본은 이 기기에 있습니다.";
 "Saved on this device" = "이 기기에 저장됨";
 "Save…" = "저장…";
-"Saving here can overwrite another edit. Save a separate copy to keep both versions." = "여기에 저장하면 다른 변경 사항을 덮어쓸 수 있습니다. 두 버전을 모두 유지하려면 사본을 따로 저장하세요.";
 "Saving…" = "저장하는 중…";
 "Schedule" = "일정";
 "Scheduled task" = "예약된 작업";

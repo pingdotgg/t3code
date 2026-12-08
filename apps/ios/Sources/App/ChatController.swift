@@ -84,7 +84,7 @@ final class ChatController: UIViewController {
     private var loadingHistory: TimelineRequest?
     private var streamError: String?
     private(set) var connectionMessage: String?
-    private var focusOnAppear: Bool
+    var focusOnAppear: Bool
     private lazy var showList = UIBarButtonItem(primaryAction: UIAction(
         title: String(localized: "Threads"), image: UIImage(systemName: "sidebar.left")
     ) { [weak self] _ in self?.workspace?.showThreadList() })
@@ -264,6 +264,11 @@ final class ChatController: UIViewController {
 
     func focusComposerIfVisible() {
         if canCompose, !finding, composer.viewIfLoaded?.window != nil { composer.focus() }
+    }
+
+    func rememberFocus() {
+        focusOnAppear = composer.hasFocus
+        (threadTools?.topViewController as? SourceFileViewController)?.rememberEditorFocus()
     }
 
     var showsFilesButton: Bool {

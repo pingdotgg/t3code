@@ -38,6 +38,8 @@ final class GitDiffViewController: UITableViewController {
         tableView.separatorStyle = .none
         tableView.estimatedRowHeight = ceil(fonts.code.lineHeight) + 4
         tableView.sectionHeaderTopPadding = 0
+        tableView.estimatedSectionHeaderHeight = 44
+        tableView.register(GitFileHeader.self, forHeaderFooterViewReuseIdentifier: "file")
         tableView.register(GitLineCell.self, forCellReuseIdentifier: "line")
         registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (self: GitDiffViewController, _) in
             self.updateFonts()
@@ -193,10 +195,45 @@ final class GitDiffViewController: UITableViewController {
         files[section].lines.count
     }
 
-    override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
+    override func tableView(_ tableView: UITableView, viewForHeaderInSection section: Int) -> UIView? {
+        let header = tableView.dequeueReusableHeaderFooterView(withIdentifier: "file") as! GitFileHeader
         let file = files[section]
-        let previous = file.previousPath.map { $0 + " → " } ?? ""
-        return "\(previous)\(file.path)   +\(file.additions)  −\(file.deletions)"
+        header.display(file, canOpen: canOpen(file)) { [weak self] in
+            guard let self, files.indices.contains(section) else { return }
+            open(files[section], line: visibleLine(in: section))
+        }
+        return header
+    }
+
+    private func canOpen(_ file: GitPatch) -> Bool {
+        !file.isDeleted && !file.path.isEmpty && workspace?.environment.permissions.contains("filesystem:read") == true
+    }
+
+    private func visibleLine(in section: Int) -> Int? {
+        let top = tableView.headerView(forSection: section)?.frame.maxY ?? tableView.bounds.minY
+        let bottom = tableView.bounds.maxY - tableView.adjustedContentInset.bottom
+        var context: Int?
+        for index in tableView.indexPathsForVisibleRows ?? [] where index.section == section {
+            let rect = tableView.rectForRow(at: index)
+            guard rect.maxY > top, rect.minY < bottom else { continue }
+            let line = files[section].lines[index.row]
+            if line.kind == .addition { return line.number }
+            if line.kind == .context, context == nil { context = line.number }
+        }
+        return context
+    }
+
+    private func open(_ file: GitPatch, line: Int?) {
+        guard let workspace, canOpen(file) else { return }
+        // Git reports paths from the repository root. Files uses the chat's checkout.
+        if let chat = (navigationController as? ThreadTools)?.activeSource,
+           chat.rpc === workspace.rpc, chat.environment.id == workspace.environment.id,
+           let path = CheckoutPath.relative(file.path, from: workspace.cwd, in: chat.cwd) {
+            WorkspaceFiles(rpc: chat.rpc, environment: chat.environment, cwd: chat.cwd)
+                .open(path: path, line: line, from: self)
+        } else {
+            workspace.open(path: file.path, line: line, from: self)
+        }
     }
 
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
@@ -293,19 +330,10 @@ final class GitDiffViewController: UITableViewController {
                         self?.comment(file, row: indexPath.row)
                     }, at: 0)
             }
-            if let workspace = self?.workspace, line.kind != .deletion {
+            if self?.canOpen(file) == true, line.kind != .deletion {
                 actions.append(
                     UIAction(title: String(localized: "Open file"), image: UIImage(systemName: "doc")) { [weak self] _ in
-                        guard let self else { return }
-                        // Git reports paths from the repository root. Files uses the chat's checkout.
-                        if let chat = (navigationController as? ThreadTools)?.activeSource,
-                           chat.rpc === workspace.rpc, chat.environment.id == workspace.environment.id,
-                           let path = CheckoutPath.relative(file.path, from: workspace.cwd, in: chat.cwd) {
-                            WorkspaceFiles(rpc: chat.rpc, environment: chat.environment, cwd: chat.cwd)
-                                .open(path: path, line: line.number, from: self)
-                        } else {
-                            workspace.open(path: file.path, line: line.number, from: self)
-                        }
+                        self?.open(file, line: line.number)
                     })
             }
             actions.append(
@@ -320,6 +348,48 @@ final class GitDiffViewController: UITableViewController {
             }
             return UIMenu(children: actions)
         }
+    }
+}
+
+private final class GitFileHeader: UITableViewHeaderFooterView {
+    private let button = UIButton(configuration: .plain())
+    private var open: (() -> Void)?
+
+    override init(reuseIdentifier: String?) {
+        super.init(reuseIdentifier: reuseIdentifier)
+        isAccessibilityElement = false
+        contentView.backgroundColor = .black
+        button.translatesAutoresizingMaskIntoConstraints = false
+        button.contentHorizontalAlignment = .leading
+        button.addAction(UIAction { [weak self] _ in self?.open?() }, for: .primaryActionTriggered)
+        contentView.addSubview(button)
+        NSLayoutConstraint.activate([
+            button.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
+            button.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
+            button.topAnchor.constraint(equalTo: contentView.topAnchor),
+            button.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
+            button.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
+        ])
+    }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+
+    func display(_ file: GitPatch, canOpen: Bool, open: @escaping () -> Void) {
+        self.open = canOpen ? open : nil
+        let previous = file.previousPath.map { $0 + " → " } ?? ""
+        var config = UIButton.Configuration.plain()
+        config.buttonSize = .small
+        config.title = "\(previous)\(file.path)   +\(file.additions)  −\(file.deletions)"
+        config.titleLineBreakMode = .byTruncatingMiddle
+        config.image = canOpen ? UIImage(systemName: "arrow.up.forward.square") : nil
+        config.imagePadding = 6
+        config.baseForegroundColor = canOpen ? .tintColor : .secondaryLabel
+        button.configuration = config
+        button.isUserInteractionEnabled = canOpen
+        button.accessibilityIdentifier = canOpen ? "diff.openFile" : nil
+        button.accessibilityLabel = canOpen ? String(localized: "Open file") + ", " + file.path : config.title
+        button.accessibilityValue = canOpen ? "+\(file.additions)  −\(file.deletions)" : nil
+        button.accessibilityTraits = canOpen ? [.header, .button] : [.header, .staticText]
     }
 }
 

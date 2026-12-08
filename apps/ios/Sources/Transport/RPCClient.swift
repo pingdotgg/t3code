@@ -352,6 +352,9 @@ actor RPCClient {
         let message: String
         var reason = DisconnectReason.error
         switch error {
+        case EnvironmentAuthError.http(502), EnvironmentAuthError.http(503), EnvironmentAuthError.http(504):
+            message = String(localized: "Reconnecting…")
+            reason = .reconnecting
         case let error as EnvironmentAuthError: message = error.localizedDescription
         case let error as ConnectError: message = error.localizedDescription
         case let error as RPCError: message = error.message

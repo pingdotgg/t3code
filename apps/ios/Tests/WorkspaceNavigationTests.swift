@@ -425,17 +425,6 @@ final class WorkspaceNavigationTests: XCTestCase, UINavigationControllerDelegate
             await layout(workspace)
             XCTAssertNil(moved.threadTools)
             XCTAssertNil(editor.viewIfLoaded?.window)
-
-            workspace.newThread(draft.project)
-            let unsent = try XCTUnwrap(workspace.chat)
-            workspace.showTool(.files) { UIViewController() }
-            let draftTools = try XCTUnwrap(unsent.threadTools)
-            let another = ChatController(workspace: workspace, project: draft.project, thread: nil)
-            another.newDraftKey = "checkout/0/" + draft.project.id
-            workspace.showChat(another, linked: false)
-            XCTAssertNil(another.threadTools)
-            workspace.newThread(draft.project)
-            XCTAssertTrue(workspace.chat?.threadTools === draftTools)
         }
     }
 

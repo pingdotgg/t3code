@@ -73,7 +73,8 @@ final class TerminalSurface: UIView, UIScrollViewDelegate, UIContextMenuInteract
     required init?(coder: NSCoder) { nil }
 
     func fitKeys(for page: UIViewController) {
-        keyboard.fitKeys(width: bounds.width, page: page)
+        keyboard.page = page
+        keyboard.fitKeys()
     }
 
     override var accessibilityValue: String? {

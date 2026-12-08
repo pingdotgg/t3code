@@ -268,7 +268,7 @@ extension WorkspaceController {
 
     // An inactive editor can own an otherwise empty slot. A fresh chat must not reuse it.
     fileprivate var reservedDraftIDs: Set<String> {
-        openDraftIDs.union(retainedTools.compactMap {
+        openDraftIDs.union(recentFiles.keys).union(retainedTools.compactMap {
             guard case .draft(let id) = $0.context?.target else { return nil }
             return id
         })

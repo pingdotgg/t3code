@@ -1150,6 +1150,7 @@
 "Save result as a copy…" = "Сохранить копию результата…";
 "Save result to Files" = "Сохранить результат в «Файлы»";
 "Save This File Once" = "Сохранить этот файл один раз";
+"Save stopped. The server file may contain part of your edit. Check it before saving again." = "Сохранение прервано. В файле на сервере уже может быть часть ваших изменений. Проверьте его перед повторным сохранением.";
 "Save to Files" = "Сохранить в «Файлы»";
 "Save to workspace…" = "Сохранить в рабочую область…";
 "Saved %@" = "Сохранено %@";
@@ -1157,7 +1158,6 @@
 "Saved on the server. Recovery copies are on this device." = "Файл сохранён на сервере. Резервные копии находятся на этом устройстве.";
 "Saved on this device" = "Сохранено на этом устройстве";
 "Save…" = "Сохранить…";
-"Saving here can overwrite another edit. Save a separate copy to keep both versions." = "Если сохранить файл здесь, можно затереть другие изменения. Чтобы оставить обе версии, сохраните отдельную копию.";
 "Saving…" = "Сохранение…";
 "Schedule" = "Расписание";
 "Scheduled task" = "Запланированная задача";
