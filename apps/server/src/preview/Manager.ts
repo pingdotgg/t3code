@@ -273,6 +273,8 @@ export const make = Effect.gen(function* PreviewManagerMake() {
                 ...(input.navStatus.download === undefined
                   ? {}
                   : { download: input.navStatus.download }),
+                canGoBack: input.canGoBack,
+                canGoForward: input.canGoForward,
               }
             : {
                 type: "navigated",

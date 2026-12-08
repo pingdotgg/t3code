@@ -2,6 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import {
   type ComposerEnvironmentCandidate,
   matchComposerEnvironmentItems,
+  matchComposerProjectItems,
   matchComposerThreadItems,
 } from "@t3tools/client-runtime/composerThreadItems";
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
@@ -174,6 +175,7 @@ const NO_WORKTREE = Atom.make<string | null>(null);
 const NO_ENTRIES = Atom.make(AsyncResult.initial<ProjectSearchEntriesResult, never>(false));
 const NO_PULL_REQUESTS = Atom.make(AsyncResult.initial<PullRequestListResult, never>(false));
 const NO_SHELLS = Atom.make([]);
+const NO_PROJECTS = Atom.make([]);
 const NO_PRESENTATIONS = Atom.make(new Map());
 const NO_PEER_LINK_NAMES = Atom.make(
   AsyncResult.initial<{
@@ -628,10 +630,22 @@ function Row(props: {
       <ItemIcon item={item} theme={theme} />
       {props.slashSkill && item.type === "skill" ? (
         <View layout={{ flexDirection: "row", flexShrink: 0 }}>
-          <Text fontSize={16} fontWeight="medium" color={theme.muted} numberOfLines={1}>
+          <Text
+            fontSize={16}
+            fontWeight="medium"
+            color={theme.muted}
+            numberOfLines={1}
+            iosRenderer="label"
+          >
             skill:
           </Text>
-          <Text fontSize={16} fontWeight="medium" color={theme.foreground} numberOfLines={1}>
+          <Text
+            fontSize={16}
+            fontWeight="medium"
+            color={theme.foreground}
+            numberOfLines={1}
+            iosRenderer="label"
+          >
             {formatProviderSkillDisplayName(item.skill)}
           </Text>
         </View>
@@ -641,6 +655,7 @@ function Row(props: {
           fontWeight="medium"
           color={theme.foreground}
           numberOfLines={1}
+          iosRenderer="core-text"
           layout={{ flexShrink: item.type === "thread" ? 1 : 0 }}
         >
           {item.label}
@@ -651,6 +666,7 @@ function Row(props: {
           fontSize={13}
           color={theme.muted}
           numberOfLines={1}
+          iosRenderer="core-text"
           ellipsizeMode="tail"
           layout={{ flex: 1, minWidth: 0 }}
         >
@@ -703,6 +719,11 @@ function MenuPopover(props: {
     trigger.kind === "path" && trigger.query.trim() !== ""
       ? environmentThreadShells.threadShellsAtom
       : NO_SHELLS,
+  );
+  const projects = useAtomValue(
+    trigger.kind === "path" && trigger.query.trim() !== ""
+      ? environmentProjects.projectsAtom
+      : NO_PROJECTS,
   );
   const presentations = useAtomValue(
     trigger.kind === "path" && props.mentionsEnvironments
@@ -781,6 +802,11 @@ function MenuPopover(props: {
                 m,
               ),
               ...modelItems(props.options, props.providers, trigger.query),
+              ...matchComposerProjectItems({
+                projects,
+                environmentId,
+                query: trigger.query,
+              }).map((item): CommandItem => ({ ...item, kind: "directory" })),
               ...pathEntries.map((entry): CommandItem => {
                 const parts = entry.path.normalize("NFC").split("/");
                 return {
