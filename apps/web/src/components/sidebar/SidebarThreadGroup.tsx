@@ -19,7 +19,7 @@ import {
   type SnoozePreset,
 } from "../Sidebar.snooze";
 import { requestCustomSnooze } from "../customSnoozeDialogStore";
-import type { ThreadGroup } from "@t3tools/contracts";
+import type { ScopedProjectRef, ThreadGroup } from "@t3tools/contracts";
 import { T, useGT, useMessages } from "gt-react";
 import {
   AlarmClockOffIcon,
@@ -29,6 +29,7 @@ import {
   EllipsisIcon,
   ListTreeIcon,
   PencilIcon,
+  SquarePenIcon,
   Undo2Icon,
   UngroupIcon,
 } from "lucide-react";
@@ -37,6 +38,7 @@ import {
   animateSidebarLayoutChanges,
   resolveSidebarFolderDot,
   type SidebarSection,
+  type ThreadGroupDestination,
 } from "../Sidebar.logic";
 import {
   SIDEBAR_GROUP_DRAG_OFFSET,
@@ -61,6 +63,8 @@ interface Outline {
   readonly id: string;
   readonly group: ThreadGroup;
   readonly members: readonly Thread[];
+  /** The Settled page lists only some of the group's loaded settled threads. */
+  readonly partial: boolean;
   readonly section: SidebarSection;
   readonly differences: GroupDifferences;
   readonly active: boolean;
@@ -79,8 +83,10 @@ function sidebarOutlines(
   collapsed: ReadonlySet<string>,
   activeKey: string | null,
   projects: ReadonlyMap<string, string>,
+  settledThreads: readonly Thread[],
 ) {
   const result = new Map<string, Outline>();
+  const settledGroups = threadGroups(settledThreads);
   const projectKey = (t: Thread) => {
     const key = `${t.environmentId}:${t.projectId}`;
     return projects.get(key) ?? key;
@@ -94,6 +100,8 @@ function sidebarOutlines(
         group: members[0]!.group!,
         section,
         members,
+        partial:
+          section === "settled" && (settledGroups.get(groupId)?.length ?? 0) > members.length,
         active: activeKey !== null && keys.includes(activeKey),
         collapsed: collapsed.has(groupId),
         differences: groupDifferences(members, projectKey),
@@ -125,6 +133,8 @@ export function useSidebarOutlines(input: {
   readonly threadKeys: readonly string[];
   /** The logical project of each `environmentId:projectId`. */
   readonly projects: ReadonlyMap<string, string>;
+  /** Every loaded settled thread, to tell a group the Settled page shows in part. */
+  readonly settledThreads: readonly Thread[];
 }) {
   const { routeKey, threadKeys } = input;
   const [stored, setStored] = useLocalStorage(
@@ -145,7 +155,13 @@ export function useSidebarOutlines(input: {
       setStored((ids) => [...ids, groupId].slice(-MAX_COLLAPSED_GROUPS));
     }
   };
-  const outlines = sidebarOutlines(input.sections, collapsed, routeKey, input.projects);
+  const outlines = sidebarOutlines(
+    input.sections,
+    collapsed,
+    routeKey,
+    input.projects,
+    input.settledThreads,
+  );
   // The route can arrive before its thread loads, so it stays pending until its row is listed.
   const [previousRoute, setPreviousRoute] = useState<string | null>(null);
   if (previousRoute !== routeKey) {
@@ -186,6 +202,9 @@ export function SidebarThreadGroup(props: {
   onSnooze: (choice: Pick<SnoozePreset, "snoozedUntil">) => void;
   onWake: () => void;
   onEdit: (action: "rename" | "dissolve") => void;
+  /** Read when the menu opens: the projects and machines a new thread in the group can start in. */
+  newThreadDestinations: () => readonly ThreadGroupDestination[];
+  onNewThread: (projectRef: ScopedProjectRef) => void;
 }) {
   const gt = useGT();
   const { group, active, collapsed, members, id, section } = props.outline;
@@ -193,6 +212,7 @@ export function SidebarThreadGroup(props: {
   const snoozed = section === "snoozed";
   const m = useMessages();
   const [presets, setPresets] = useState<readonly SnoozePreset[]>([]);
+  const [destinations, setDestinations] = useState<readonly ThreadGroupDestination[]>([]);
   const { environmentId } = members[0]!;
   const sharedWake = props.outline.sharedWakeAt
     ? snoozeWakeLabel(props.outline.sharedWakeAt, { now: props.snoozeNow }, m)
@@ -274,11 +294,14 @@ export function SidebarThreadGroup(props: {
         ) : null}
         <span className="text-xs font-normal text-secondary-label tabular-nums">
           {members.length}
+          {props.outline.partial ? "+" : null}
         </span>
       </button>
       <Menu
         onOpenChange={(open) => {
-          if (open && !snoozed)
+          if (!open) return;
+          setDestinations(props.newThreadDestinations());
+          if (!snoozed)
             setPresets(resolveSnoozePresets(new Date(), props.timestampFormat, environmentId, m));
         }}
       >
@@ -295,6 +318,37 @@ export function SidebarThreadGroup(props: {
           <EllipsisIcon />
         </MenuTrigger>
         <MenuPopup align="end">
+          {destinations.length > 1 ? (
+            <MenuSub>
+              <MenuSubTrigger>
+                <SquarePenIcon />
+                <T>New thread in group</T>
+              </MenuSubTrigger>
+              <MenuSubPopup>
+                {destinations.map(({ projectRef, projectLabel, environmentLabel }) => (
+                  <MenuItem
+                    key={`${projectRef.environmentId}:${projectRef.projectId}`}
+                    onClick={() => props.onNewThread(projectRef)}
+                  >
+                    {projectLabel}
+                    {environmentLabel ? <MenuItemDetail>{environmentLabel}</MenuItemDetail> : null}
+                  </MenuItem>
+                ))}
+              </MenuSubPopup>
+            </MenuSub>
+          ) : (
+            <MenuItem
+              disabled={destinations.length === 0}
+              onClick={() => {
+                const [destination] = destinations;
+                if (destination) props.onNewThread(destination.projectRef);
+              }}
+            >
+              <SquarePenIcon />
+              <T>New thread in group</T>
+            </MenuItem>
+          )}
+          <MenuSeparator />
           <MenuItem disabled={!props.canSettle} onClick={props.onSettle}>
             {settled ? <Undo2Icon /> : <CircleCheckIcon />}
             {settled ? <T>Reopen group</T> : <T>Settle group</T>}

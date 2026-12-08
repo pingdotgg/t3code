@@ -21424,6 +21424,8 @@
   "4f6d4b853f5e7adc": "Gruppe zurückstellen",
   "9061c9db0c7c9863": "Gruppe umbenennen",
   "67f766e89d72d0c8": "Gruppierung aufheben",
+  "fff4e0dabbb7668d": "Neuer Thread in Gruppe",
+  "3054a3b9fe618eeb": ["In Gruppe ", ["name"]],
   "689aaab6a2ebc383": ["Neuer Thread (", ["shortcut"], ")"],
   "ec7b0cdfbad3781b": "Letzte Suchanfragen",
   "864ca44018ff0359": "Suchverlauf löschen",

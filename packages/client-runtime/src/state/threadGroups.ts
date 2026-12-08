@@ -196,14 +196,21 @@ export function groupRowsEqual(a: ThreadGroupRow | undefined, b: ThreadGroupRow 
 }
 
 // Native virtual lists render a heading with the first row so that shelf offsets
-// and swipe targets still refer to individual threads.
-export function threadGroupRows(threads: readonly EnvironmentThreadShell[]) {
+// and swipe targets still refer to individual threads. `loaded` is every loaded thread of the
+// shelf when `threads` is one page of it: a group with members below the page counts as "3+".
+export function threadGroupRows(
+  threads: readonly EnvironmentThreadShell[],
+  loaded: readonly EnvironmentThreadShell[] = threads,
+) {
   const rows = new Map<EnvironmentThreadShell, ThreadGroupRow>();
-  for (const members of threadGroups(threads).values()) {
+  const loadedGroups = loaded === threads ? null : threadGroups(loaded);
+  for (const [id, members] of threadGroups(threads)) {
     const differences = groupDifferences(members, (t) => `${t.environmentId}:${t.projectId}`);
+    const more = (loadedGroups?.get(id)?.length ?? 0) > members.length ? "+" : "";
     for (const thread of members) {
       rows.set(thread, {
-        heading: thread === members[0] ? `${thread.group!.name}  ·  ${members.length}` : null,
+        heading:
+          thread === members[0] ? `${thread.group!.name}  ·  ${members.length}${more}` : null,
         differences,
       });
     }

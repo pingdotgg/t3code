@@ -21456,6 +21456,8 @@
   "4f6d4b853f5e7adc": "Mettre le groupe en veille",
   "9061c9db0c7c9863": "Renommer le groupe",
   "67f766e89d72d0c8": "Dissocier les fils",
+  "fff4e0dabbb7668d": "Nouveau fil dans le groupe",
+  "3054a3b9fe618eeb": ["Dans le groupe ", ["name"]],
   "689aaab6a2ebc383": ["Nouveau fil (", ["shortcut"], ")"],
   "ec7b0cdfbad3781b": "Recherches récentes",
   "864ca44018ff0359": "Effacer l'historique de recherche",

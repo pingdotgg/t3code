@@ -96,13 +96,12 @@ export function showMoreOlderSettled(
 /** Reads the next pages while the shelf lists fewer rows than it shows. */
 export function useOlderSettledShelfGrowth(
   shelf: ReturnType<typeof useOlderSettledShelf>,
-  /** In the units the caller pages by: rows, or `settledPageUnits` where a group counts once. */
-  listedCount: number,
+  listedSettledThreads: ReadonlyArray<EnvironmentThreadShell>,
 ) {
   const wanted = wantedOlderSettledPages({
     requested: shelf.pages,
     environments: shelf.environments,
-    listedCount,
+    listedCount: listedSettledThreads.length,
     visibleCount: shelf.visibleCount,
   });
   const { grow, pages } = shelf;

@@ -518,6 +518,43 @@ describe("buildThreadListV2Items settled paging", () => {
     ]);
   });
 
+  it("pages a large group by thread and keeps the rows it showed when older members load", () => {
+    const group = { id: "g", name: "Group" };
+    const modelSelection = makeRawThreadShell({}).modelSelection;
+    const settled = (id: string, minute: number, grouped = false) =>
+      makeThread({
+        id: ThreadId.make(id),
+        title: id,
+        modelSelection,
+        settledOverride: "settled",
+        settledAt: new Date(Date.UTC(2026, 4, 1, 0, minute)).toISOString(),
+        ...(grouped ? { group } : {}),
+      });
+    const shown = [settled("g-new", 99, true), settled("a", 98), settled("b", 97)];
+    const older = Array.from({ length: 40 }, (_, index) => settled(`g-${index}`, index, true));
+    const page = (settledLimit: number, selected?: string) => {
+      const layout = buildThreadListV2Items({
+        threads: [...shown, ...older],
+        environmentId: null,
+        searchQuery: "",
+        settledLimit,
+        now: NOW,
+        ...(selected ? { selectedThreadKey: `${environmentId}:${selected}` } : {}),
+      });
+      return { layout, ids: layout.items.map((item) => item.thread.id) };
+    };
+
+    // The group's 40 older members do not join the page or push "a" and "b" off it.
+    const first = page(3);
+    expect(first.ids).toEqual(["g-new", "a", "b"]);
+    expect(first.layout.hiddenSettledCount).toBe(40);
+    expect(first.layout.items[0]?.outline?.heading).toBe("Group  ·  1+");
+    // Show more adds threads in settled order; members gather under the one heading.
+    expect(page(5).ids).toEqual(["g-new", "g-39", "g-38", "a", "b"]);
+    // The open thread stays listed with its group when it is below the page.
+    expect(page(3, "g-0").ids).toEqual(["g-new", "g-0", "a", "b"]);
+  });
+
   it("lists only loaded settled rows and counts the threads the shell left out", () => {
     const settled = (index: number) =>
       makeThread({
