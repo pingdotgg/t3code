@@ -10209,8 +10209,8 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       });
       yield* orchestrator.dispatch({
         type: "message.dispatch",
-        createdBy: "agent",
-        creationSource: "mcp",
+        createdBy: "user",
+        creationSource: "web",
         commandId: CommandId.make("runtime-layer-queued-edit-queued-message"),
         threadId,
         messageId: MessageId.make("runtime-layer-queued-edit-queued-message"),
