@@ -1,4 +1,5 @@
 import {
+  MAX_HANDOFF_SUBAGENT_BRANCHES,
   T3_PROJECT_FILE_NAME,
   VcsProcessTimeoutError,
   type WorktreeSubmodules,
@@ -12,6 +13,7 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
@@ -23,6 +25,10 @@ export const MAX_HANDOFF_BUNDLE_BYTES = 50 * 1024 * 1024;
 
 const SUBMODULE_CHECKOUT_TIMEOUT_MS = 120_000;
 const MAX_SUBMODULE_DEPTH = 16;
+
+const LFS_POINTER_MAX_BYTES = 1024;
+// 250 SHA-256 ids are about 16,000 characters, well under Windows' 32,767-character command line.
+const LFS_GREP_BATCH = 250;
 
 const NON_INTERACTIVE_ENV: NodeJS.ProcessEnv = {
   GCM_INTERACTIVE: "never",
@@ -48,7 +54,31 @@ export interface HandoffPackage {
   readonly snapshot: string;
   /** The remote commit the bundle builds on, for a peer to fetch when it lacks it. */
   readonly baseRemoteUrl: string | null;
+  /** Whether the work holds Git LFS pointers; the files they stand for come from the remote. */
+  readonly lfs: boolean;
+  /** The other checkouts asked for, in order: what the bundle holds of each. */
+  readonly extras: ReadonlyArray<HandoffExtra>;
 }
+
+/**
+ * Another checkout's work in the same bundle. `commit` is its branch tip, or a commit on top
+ * holding its uncommitted work; null when it has nothing the remote or the thread lacks, or
+ * `left` says why it stays behind.
+ */
+export interface HandoffExtra {
+  readonly branch: string;
+  readonly cwd?: string;
+  readonly commit: string | null;
+  readonly uncommitted: boolean;
+  /** Work outside the main thread's history that the peer can fetch from the remote. */
+  readonly pushedCommit?: string;
+  readonly separateIndex?: boolean;
+  readonly lfs?: boolean;
+  readonly left?: string;
+}
+
+/** Branches a move makes there for work that came from a subagent's own checkout. */
+export const MOVED_BRANCH_PREFIX = "t3code/moved/";
 
 /** `cwd` has no commit to hand off. */
 export class HandoffNotARepositoryError extends Schema.TaggedError<HandoffNotARepositoryError>()(
@@ -133,11 +163,17 @@ export type HandoffGitError =
 export class HandoffGit extends Context.Service<
   HandoffGit,
   {
-    /** Packages `cwd`'s branch and working tree into a bundle in `outDir`. */
+    /**
+     * Packages `cwd`'s branch and working tree into a bundle in `outDir`. Refuses when a
+     * separate repository among `trackedFolders` has uncommitted changes the bundle leaves behind.
+     */
     readonly pack: (input: {
       readonly cwd: string;
       readonly handoffId: string;
       readonly outDir: string;
+      readonly trackedFolders?: ReadonlyArray<{ readonly path: string; readonly name: string }>;
+      /** A new subagent checkout, or a branch carried by a previous move. */
+      readonly extras?: ReadonlyArray<Pick<HandoffExtra, "branch" | "cwd">>;
     }) => Effect.Effect<HandoffPackage, HandoffGitError>;
     /**
      * Applies a package in `repoRoot`: a new worktree at `worktreePath` on its
@@ -155,6 +191,10 @@ export class HandoffGit extends Context.Service<
       readonly submodules?: WorktreeSubmodules | null | undefined;
       /** True when the move arrived over a non-full-access peer link. */
       readonly fenced?: boolean | undefined;
+      /** Commits the bundle also holds, each to become a new branch here. */
+      readonly extras?:
+        | ReadonlyArray<{ readonly branch: string; readonly commit: string }>
+        | undefined;
     }) => Effect.Effect<
       /** `undo` takes the checkout and the branch change back out, for a caller that fails later. */
       { readonly branch: string | null; readonly undo: Effect.Effect<void> },
@@ -398,15 +438,13 @@ const make = Effect.gen(function* () {
     cwd: string,
     args: ReadonlyArray<string>,
     onRecord: (record: string) => void,
-    options: { readonly allowNonZeroExit?: boolean } = {},
+    options: { readonly env?: NodeJS.ProcessEnv } = {},
   ) =>
     Effect.suspend(() => {
       const decoder = new TextDecoder("utf-8");
       let partial = "";
       return git(cwd, args, {
-        ...(options.allowNonZeroExit === undefined
-          ? {}
-          : { allowNonZeroExit: options.allowNonZeroExit }),
+        ...options,
         onStdoutChunk: (chunk) => {
           const text = partial + decoder.decode(chunk, { stream: true });
           const parts = text.split("\0");
@@ -438,22 +476,42 @@ const make = Effect.gen(function* () {
       }).pipe(Effect.as(gitlinks));
     });
 
-  const listIndexGitlinks = (repoRoot: string) =>
+  const listIndexGitlinks = (repoRoot: string, env: NodeJS.ProcessEnv) =>
     Effect.suspend(() => {
       const staged = new Map<string, string>();
       const unmerged = new Set<string>();
-      return streamNullRecords(repoRoot, ["ls-files", "--stage", "-z", "--full-name"], (entry) => {
-        if (!entry.startsWith("160000 ")) return;
-        const tab = entry.indexOf("\t");
-        if (tab === -1) return;
-        const header = entry.slice(0, tab).split(" ");
-        const sha = header[1];
-        const stage = header[2];
-        const entryPath = entry.slice(tab + 1);
-        if (!sha || !entryPath) return;
-        if (stage !== "0") unmerged.add(entryPath);
-        else staged.set(entryPath, sha);
-      }).pipe(Effect.map(() => ({ staged, unmerged: [...unmerged].sort() })));
+      const unmergedFiles = new Set<string>();
+      let flagged = false;
+      return streamNullRecords(
+        repoRoot,
+        ["ls-files", "-v", "--stage", "-z", "--full-name"],
+        (record) => {
+          // A copied index must not let assume-unchanged or skip-worktree hide edits.
+          if (record[0] !== "H") flagged = true;
+          const entry = record.slice(2);
+          const tab = entry.indexOf("\t");
+          if (tab === -1) return;
+          const header = entry.slice(0, tab).split(" ");
+          const sha = header[1];
+          const stage = header[2];
+          const entryPath = entry.slice(tab + 1);
+          if (!sha || !entryPath) return;
+          if (header[0] !== "160000") {
+            if (stage !== "0") unmergedFiles.add(entryPath);
+            return;
+          }
+          if (stage !== "0") unmerged.add(entryPath);
+          else staged.set(entryPath, sha);
+        },
+        { env },
+      ).pipe(
+        Effect.map(() => ({
+          staged,
+          unmerged: [...unmerged].sort(),
+          unmergedFiles: [...unmergedFiles].sort(),
+          flagged,
+        })),
+      );
     });
 
   const readGitmodules = Effect.fn("HandoffGit.readGitmodules")(function* (
@@ -687,37 +745,171 @@ const make = Effect.gen(function* () {
     );
   });
 
-  const requireNoLfsPointers = Effect.fn("HandoffGit.requireNoLfsPointers")(function* (
+  /**
+   * The blobs in `tree` that are Git LFS pointers. Pointer files are under 1024 bytes (the
+   * spec's limit, and git-lfs's own cutoff), so only blobs that small are read: grepping the
+   * whole tree costs seconds of CPU and gigabytes of memory on a repository with large binaries.
+   */
+  const lfsPointerBlobs = Effect.fn("HandoffGit.lfsPointerBlobs")(function* (
     repoRoot: string,
     tree: string,
   ) {
-    const lfs = yield* git(
+    const candidates = new Set<string>();
+    yield* streamNullRecords(
       repoRoot,
-      [
-        "grep",
-        "--quiet",
-        "--all-match",
-        "--extended-regexp",
-        "-e",
-        "^version https://(git-lfs[.]github[.]com|hawser[.]github[.]com)/spec/v1\r?$",
-        "-e",
-        "^oid sha256:[0-9a-f]{64}\r?$",
-        "-e",
-        "^size [0-9]+\r?$",
-        tree,
-        "--",
-      ],
-      { allowNonZeroExit: true },
+      ["ls-tree", "-r", "-l", "-z", "--full-tree", tree],
+      (entry) => {
+        const tab = entry.indexOf("\t");
+        if (tab === -1) return;
+        const [, type, oid, size] = entry.slice(0, tab).split(/ +/);
+        if (type === "blob" && oid !== undefined && Number(size) < LFS_POINTER_MAX_BYTES) {
+          candidates.add(oid);
+        }
+      },
     );
-    if (lfs.exitCode !== 1) {
+    const blobs = [...candidates];
+    const pointers = new Set<string>();
+    for (let start = 0; start < blobs.length; start += LFS_GREP_BATCH) {
+      const lfs = yield* git(
+        repoRoot,
+        [
+          "grep",
+          "--name-only",
+          "-z",
+          "--all-match",
+          "--extended-regexp",
+          "-e",
+          "^version https://(git-lfs[.]github[.]com|hawser[.]github[.]com)/spec/v1\r?$",
+          "-e",
+          "^oid sha256:[0-9a-f]{64}\r?$",
+          "-e",
+          "^size [0-9]+\r?$",
+          ...blobs.slice(start, start + LFS_GREP_BATCH),
+          "--",
+        ],
+        { allowNonZeroExit: true },
+      );
+      if (lfs.exitCode > 1 || lfs.stdoutTruncated) {
+        return yield* new HandoffGitStepError({
+          step: "grep",
+          detail: "The checkout could not be checked for Git LFS files.",
+        });
+      }
+      for (const blob of lfs.stdout.split("\0")) {
+        if (blob !== "") pointers.add(blob);
+      }
+    }
+    return pointers;
+  });
+
+  /** A submodule is cloned there under its own LFS settings, which a move does not vet. */
+  const requireNoLfsPointers = (repoRoot: string, tree: string) =>
+    lfsPointerBlobs(repoRoot, tree).pipe(
+      Effect.flatMap((pointers) =>
+        pointers.size === 0
+          ? Effect.void
+          : Effect.fail(
+              new HandoffGitStepError({
+                step: "grep",
+                detail: "Thread moves do not support Git LFS files inside submodules.",
+              }),
+            ),
+      ),
+    );
+
+  const revList = Effect.fn("HandoffGit.revList")(function* (
+    cwd: string,
+    args: ReadonlyArray<string>,
+    take: (oid: string) => void,
+  ) {
+    let partial = "";
+    yield* git(cwd, ["rev-list", ...args], {
+      onStdoutChunk: (chunk) => {
+        const lines = (partial + Buffer.from(chunk).toString("ascii")).split("\n");
+        partial = lines.pop() ?? "";
+        for (const line of lines) take(line.trim());
+      },
+    });
+    if (partial !== "") take(partial.trim());
+  });
+
+  const requireLfsOnRemote = Effect.fn("HandoffGit.requireLfsOnRemote")(function* (
+    topLevel: string,
+    tip: string,
+    remote: string | null,
+    trees: ReadonlyArray<string>,
+    checkout?: { readonly index: string; readonly working: string },
+  ) {
+    const pointers = new Set<string>();
+    for (const tree of new Set(trees)) {
+      for (const oid of yield* lfsPointerBlobs(topLevel, tree)) pointers.add(oid);
+    }
+    if (pointers.size === 0) return false;
+
+    // Pull hydrates the index. An unstaged rename would recreate the old path and leave
+    // the new one as a pointer. Compare paths as well as blobs, even for a copy.
+    let unstaged = false;
+    if (checkout && checkout.index !== checkout.working) {
+      let header = true;
+      yield* streamNullRecords(
+        topLevel,
+        [
+          "diff-tree",
+          "-r",
+          "--raw",
+          "--no-abbrev",
+          "--no-renames",
+          "-z",
+          checkout.index,
+          checkout.working,
+        ],
+        (record) => {
+          if (header) {
+            const [, , before = "", after = ""] = record.split(" ");
+            if (before !== after && (pointers.has(before) || pointers.has(after))) unstaged = true;
+          }
+          header = !header;
+        },
+      );
+    }
+    if (remote !== null) {
+      const bases: string[] = [];
+      let pushed = true;
+      yield* revList(topLevel, ["--boundary", tip, "--not", `--remotes=${remote}`], (line) => {
+        pushed = false;
+        if (line.startsWith("-")) bases.push(line.slice(1));
+      });
+      if (pushed) bases.push(tip);
+      for (const base of bases) {
+        if (pointers.size === 0) break;
+        yield* streamNullRecords(
+          topLevel,
+          ["ls-tree", "-r", "-z", "--full-tree", "--format=%(objectname)", base],
+          (blob) => pointers.delete(blob),
+        );
+      }
+      // A restored file can be absent from every boundary tree but still in remote history.
+      if (pointers.size > 0) {
+        yield* revList(topLevel, ["--objects", "--no-object-names", `--remotes=${remote}`], (oid) =>
+          pointers.delete(oid),
+        );
+      }
+    }
+    if (pointers.size > 0) {
       return yield* new HandoffGitStepError({
-        step: "grep",
+        step: "lfs",
         detail:
-          lfs.exitCode === 0
-            ? "Thread moves do not support repositories with Git LFS files."
-            : "The checkout could not be checked for Git LFS files.",
+          "Git LFS files changed here are not on the remote yet. Commit and push them, then move again.",
       });
     }
+    if (unstaged) {
+      return yield* new HandoffGitStepError({
+        step: "lfs",
+        detail:
+          "Stage the changes to Git LFS files before moving, so git lfs pull preserves the same files there.",
+      });
+    }
+    return true;
   });
 
   const hasNonEmptyDirectory = (dir: string) =>
@@ -814,6 +1006,9 @@ const make = Effect.gen(function* () {
         dir,
         [
           "--no-optional-locks",
+          "-c",
+          // A stash header is not a change in the working tree.
+          "status.showStash=false",
           "status",
           "--porcelain=v2",
           "-z",
@@ -843,42 +1038,159 @@ const make = Effect.gen(function* () {
     },
   );
 
-  const pack: HandoffGit["Service"]["pack"] = Effect.fn("HandoffGit.pack")(function* (input) {
-    if (!(yield* ok(input.cwd, ["rev-parse", "--verify", "HEAD"]))) {
-      return yield* new HandoffNotARepositoryError({ cwd: input.cwd });
-    }
-    // Resolve the repository root first so every whole-tree check covers sibling directories too.
-    const topLevel = yield* outPath(input.cwd, ["rev-parse", "--show-toplevel"]);
-    const tip = yield* out(topLevel, ["rev-parse", "HEAD"]);
-    yield* requireNoLfsPointers(topLevel, tip);
-    const indexGitlinks = yield* listIndexGitlinks(topLevel);
-    if (indexGitlinks.unmerged.length > 0) {
-      return yield* new HandoffGitStepError({
-        step: "status",
-        detail: `Submodule ${indexGitlinks.unmerged.join(", ")} has merge conflicts. Resolve them, then move again.`,
+  const requireCleanTrackedRepository = Effect.fn("HandoffGit.requireCleanTrackedRepository")(
+    function* (folder: { readonly path: string; readonly name: string }, packedTopLevel: string) {
+      const present = yield* fileSystem
+        .exists(folder.path)
+        .pipe(Effect.mapError((cause) => new HandoffGitStepError({ step: "status", cause })));
+      if (!present) return;
+      const topLevel = yield* git(folder.path, ["rev-parse", "--show-toplevel"], {
+        allowNonZeroExit: true,
       });
-    }
-    const branchName = yield* git(topLevel, ["symbolic-ref", "--quiet", "HEAD"], {
-      allowNonZeroExit: true,
-    });
-    const branch = branchName.exitCode === 0 ? branchNameFromHeadRef(branchName.stdout) : null;
-    const gitDir = yield* outPath(topLevel, ["rev-parse", "--path-format=absolute", "--git-dir"]);
-    const packHookDisables = yield* readConfiguredHookDisables(topLevel);
-    const packNoHooksEnv = withGitConfigs(
-      {},
-      [["core.hooksPath", "/dev/null"], ...HOOK_EVENT_DISABLES, ...packHookDisables],
-      hostPlatform,
+      if (topLevel.exitCode !== 0) return;
+      if (topLevel.stdout.replace(/\r?\n$/, "") === packedTopLevel) return;
+      const status = yield* git(
+        folder.path,
+        [
+          "--no-optional-locks",
+          "-c",
+          // A stash header is not a change in the working tree.
+          "status.showStash=false",
+          "status",
+          "--porcelain=v2",
+          "-z",
+          "--ignore-submodules=none",
+          "--untracked-files=normal",
+        ],
+        { env: { GIT_OPTIONAL_LOCKS: "0" }, outputMode: "truncate" },
+      );
+      if (status.stdout !== "" || status.stdoutTruncated) {
+        return yield* new HandoffGitStepError({
+          step: "status",
+          detail: `Tracked repository ${folder.name} has uncommitted changes that a move would leave behind. Commit and push them there, then move again.`,
+        });
+      }
+    },
+  );
+
+  const noHooksEnvFor = (topLevel: string) =>
+    readConfiguredHookDisables(topLevel).pipe(
+      Effect.map((disables) =>
+        withGitConfigs(
+          {},
+          [["core.hooksPath", "/dev/null"], ...HOOK_EVENT_DISABLES, ...disables],
+          hostPlatform,
+        ),
+      ),
     );
-    const indexPath = path.join(gitDir, `t3-handoff-index-${input.handoffId}`);
-    // The working tree as a commit on top of the tip, in a private index so
-    // the user's staging is untouched. Ignored files stay behind.
-    const snapshot = yield* Effect.gen(function* () {
-      const env = { ...packNoHooksEnv, GIT_INDEX_FILE: indexPath, ...IDENTITY };
-      yield* git(topLevel, [...NO_HOOKS_ARGS, "read-tree", "HEAD"], { env });
+
+  /**
+   * `topLevel`'s working tree as a commit on top of `tip`, in a private index so the user's
+   * staging is untouched. Ignored files stay behind unless the index tracks them.
+   */
+  const snapshotWorkingTree = Effect.fn("HandoffGit.snapshotWorkingTree")(function* (input: {
+    readonly topLevel: string;
+    readonly tip: string;
+    readonly indexPath: string;
+    readonly message: string;
+    readonly extra?: boolean;
+    readonly env: NodeJS.ProcessEnv;
+  }) {
+    const { topLevel, tip, indexPath } = input;
+    const forceAddedPathsFile = `${indexPath}-force-added`;
+    return yield* Effect.gen(function* () {
+      const env = { ...input.env, GIT_INDEX_FILE: indexPath, ...IDENTITY };
+      const tipTree = yield* out(topLevel, ["rev-parse", `${tip}^{tree}`]);
+      const userIndex = yield* outPath(topLevel, [
+        "rev-parse",
+        "--path-format=absolute",
+        "--git-path",
+        "index",
+      ]);
+      let indexTree = tipTree;
+      const stat = yield* fileSystem.stat(userIndex).pipe(
+        Effect.catchIf(
+          (error) => error.reason._tag === "NotFound",
+          () => Effect.undefined,
+        ),
+        Effect.mapError((cause) => new HandoffGitStepError({ step: "index", cause })),
+      );
+      yield* (
+        stat
+          ? fileSystem.copyFile(userIndex, indexPath)
+          : fileSystem.remove(indexPath, { force: true })
+      ).pipe(Effect.mapError((cause) => new HandoffGitStepError({ step: "index", cause })));
+      const indexGitlinks = yield* listIndexGitlinks(topLevel, env);
+      if (indexGitlinks.unmerged.length > 0) {
+        return yield* new HandoffGitStepError({
+          step: "status",
+          detail: `Submodule ${indexGitlinks.unmerged.join(", ")} has merge conflicts. Resolve them, then move again.`,
+        });
+      }
+      if (indexGitlinks.unmergedFiles.length > 0) {
+        return yield* new HandoffGitStepError({
+          step: "status",
+          detail: `Resolve the merge conflicts in ${indexGitlinks.unmergedFiles.join(", ")}, then move again.`,
+        });
+      }
+      const forceAdded: Array<string> = [];
+      yield* streamNullRecords(
+        topLevel,
+        ["ls-files", "-z", "--cached", "--ignored", "--exclude-standard", "--full-name"],
+        (entry) => forceAdded.push(entry),
+        { env },
+      );
+      if (stat) {
+        const written = yield* git(topLevel, [...NO_HOOKS_ARGS, "write-tree"], {
+          env,
+          allowNonZeroExit: true,
+        });
+        if (written.exitCode === 0) indexTree = written.stdout.trim();
+        else if (input.extra)
+          return yield* new HandoffGitStepError({
+            step: "write-tree",
+            detail: "Its staged changes could not be read.",
+          });
+      }
+      const mtime = stat && Option.getOrUndefined(stat.mtime);
+      if (mtime && !indexGitlinks.flagged) {
+        // Keep unchanged entries' stat cache so add need not clean every large LFS asset.
+        // Preserve Git's racy-file check even if copying or read-tree advanced the timestamp.
+        yield* git(topLevel, [...NO_HOOKS_ARGS, "read-tree", "--reset", tip], { env });
+        const seconds = (mtime.getTime() - 1) / 1000;
+        yield* fileSystem
+          .utimes(indexPath, seconds, seconds)
+          .pipe(Effect.mapError((cause) => new HandoffGitStepError({ step: "index", cause })));
+      } else {
+        yield* git(topLevel, [...NO_HOOKS_ARGS, "read-tree", tip], { env });
+      }
       // `:/` is the whole working tree, wherever in it the thread's checkout sits.
       yield* git(topLevel, [...NO_HOOKS_ARGS, "add", "--all", "--", ":/"], { env });
+      // `add --all` skips ignored paths that HEAD lacks, even when the user force-added them.
+      // A directory now at a force-added path would pull in every ignored file beneath it.
+      const onDisk = yield* Effect.filter(forceAdded, (entry) =>
+        fileSystem.stat(path.join(topLevel, entry)).pipe(
+          Effect.map((info) => info.type !== "Directory"),
+          Effect.orElseSucceed(() => false),
+        ),
+      );
+      if (onDisk.length > 0) {
+        yield* fileSystem
+          .writeFileString(forceAddedPathsFile, `${onDisk.join("\0")}\0`)
+          .pipe(Effect.mapError((cause) => new HandoffGitStepError({ step: "add", cause })));
+        yield* git(
+          topLevel,
+          [
+            ...NO_HOOKS_ARGS,
+            "add",
+            "--force",
+            `--pathspec-from-file=${forceAddedPathsFile}`,
+            "--pathspec-file-nul",
+          ],
+          { env: { ...env, GIT_LITERAL_PATHSPECS: "1" } },
+        );
+      }
       const tree = (yield* git(topLevel, [...NO_HOOKS_ARGS, "write-tree"], { env })).stdout.trim();
-      yield* requireNoLfsPointers(topLevel, tree);
       const snapshotGitlinks = yield* listTreeGitlinks(topLevel, tree);
       const tipGitlinks =
         snapshotGitlinks.size > 0 || indexGitlinks.staged.size > 0
@@ -919,99 +1231,320 @@ const make = Effect.gen(function* () {
           depth: 0,
         });
       }
-      return (yield* git(
-        topLevel,
-        [
-          ...NO_HOOKS_ARGS,
-          "commit-tree",
-          tree,
-          "-p",
-          tip,
-          "-m",
-          `T3 Code handoff ${input.handoffId}`,
-        ],
-        { env },
-      )).stdout.trim();
+      const commitTree = (treeId: string, parent: string, message: string) =>
+        git(topLevel, [...NO_HOOKS_ARGS, "commit-tree", treeId, "-p", parent, "-m", message], {
+          env,
+        }).pipe(Effect.map((result) => result.stdout.trim()));
+      // The main checkout restores its index separately. On a branch, a distinct staged
+      // version lives in the commit immediately before the working tree.
+      const staged =
+        indexTree === tipTree || (input.extra && indexTree === tree)
+          ? null
+          : yield* commitTree(indexTree, tip, "T3 Code handoff index");
+      const uncommitted = tree !== tipTree || staged !== null;
+      const snapshot =
+        input.extra && !uncommitted
+          ? tip
+          : yield* commitTree(tree, input.extra ? (staged ?? tip) : tip, input.message);
+      return { snapshot, staged, uncommitted, tipTree, indexTree, tree };
     }).pipe(
       Effect.ensuring(
-        Effect.forEach([indexPath, `${indexPath}.lock`], (file) =>
+        Effect.forEach([indexPath, `${indexPath}.lock`, forceAddedPathsFile], (file) =>
           fileSystem.remove(file, { force: true }).pipe(Effect.ignore),
         ),
       ),
     );
-    const snapshotRef = handoffRef(input.handoffId, "snapshot");
-    yield* git(topLevel, [...NO_HOOKS_ARGS, "update-ref", snapshotRef, snapshot], {
+  });
+
+  const commonDirOf = (topLevel: string) =>
+    outPath(topLevel, ["rev-parse", "--path-format=absolute", "--git-common-dir"]);
+
+  /** What another checkout adds to the bundle: nothing when the remote or the thread has it. */
+  const packExtra = Effect.fn("HandoffGit.packExtra")(function* (
+    main: {
+      readonly topLevel: string;
+      readonly repository: string;
+      readonly snapshot: string;
+      readonly remote: string | null;
+    },
+    extra: Pick<HandoffExtra, "branch" | "cwd">,
+    indexName: string,
+  ) {
+    const nothing: HandoffExtra = { ...extra, commit: null, uncommitted: false };
+    const { cwd, branch } = extra;
+    if (cwd === undefined) {
+      const ref = `refs/heads/${branch}`;
+      const found = yield* git(main.topLevel, ["rev-parse", "--verify", "--quiet", ref], {
+        allowNonZeroExit: true,
+      });
+      if (found.exitCode !== 0) return { ...nothing, left: "The branch no longer exists here." };
+      const commit = found.stdout.trim();
+      const lfs = yield* requireLfsOnRemote(main.topLevel, commit, main.remote, [commit]);
+      return { ...nothing, commit, lfs };
+    }
+    if (
+      !(yield* fileSystem.exists(cwd).pipe(Effect.orElseSucceed(() => false))) ||
+      !(yield* ok(cwd, ["rev-parse", "--verify", "HEAD"]))
+    ) {
+      return { ...nothing, left: "The checkout is no longer available." };
+    }
+    const topLevel = yield* outPath(cwd, ["rev-parse", "--show-toplevel"]);
+    if (topLevel === main.topLevel) return nothing;
+    if ((yield* commonDirOf(topLevel)) !== main.repository) {
+      return { ...nothing, left: "It is a checkout of another repository." };
+    }
+    const tip = yield* out(topLevel, ["rev-parse", "HEAD"]);
+    const gitDir = yield* outPath(topLevel, ["rev-parse", "--path-format=absolute", "--git-dir"]);
+    const taken = yield* snapshotWorkingTree({
+      topLevel,
+      tip,
+      indexPath: path.join(gitDir, `t3-handoff-index-${indexName}`),
+      message: "Uncommitted work when its thread moved",
+      extra: true,
+      env: yield* noHooksEnvFor(topLevel),
+    });
+    const commit = taken.snapshot;
+    if (!taken.uncommitted) {
+      if (yield* ok(main.topLevel, ["merge-base", "--is-ancestor", commit, main.snapshot])) {
+        return nothing;
+      }
+      if (main.remote !== null) {
+        const unpushed = yield* out(main.topLevel, [
+          "rev-list",
+          "-n",
+          "1",
+          commit,
+          "--not",
+          `--remotes=${main.remote}`,
+        ]);
+        if (unpushed === "") return { ...nothing, pushedCommit: commit };
+      }
+    }
+    const lfs = yield* requireLfsOnRemote(topLevel, tip, main.remote, [
+      taken.tipTree,
+      taken.indexTree,
+      taken.tree,
+    ]);
+    return {
+      ...extra,
+      commit,
+      lfs,
+      uncommitted: taken.uncommitted,
+      separateIndex: taken.staged !== null,
+    };
+  });
+
+  const pack: HandoffGit["Service"]["pack"] = Effect.fn("HandoffGit.pack")(function* (input) {
+    if (!(yield* ok(input.cwd, ["rev-parse", "--verify", "HEAD"]))) {
+      return yield* new HandoffNotARepositoryError({ cwd: input.cwd });
+    }
+    // Resolve the repository root first so every whole-tree check covers sibling directories too.
+    const topLevel = yield* outPath(input.cwd, ["rev-parse", "--show-toplevel"]);
+    const tip = yield* out(topLevel, ["rev-parse", "HEAD"]);
+    for (const folder of input.trackedFolders ?? []) {
+      yield* requireCleanTrackedRepository(folder, topLevel);
+    }
+    const branchName = yield* git(topLevel, ["symbolic-ref", "--quiet", "HEAD"], {
+      allowNonZeroExit: true,
+    });
+    const branch = branchName.exitCode === 0 ? branchNameFromHeadRef(branchName.stdout) : null;
+    const gitDir = yield* outPath(topLevel, ["rev-parse", "--path-format=absolute", "--git-dir"]);
+    const packNoHooksEnv = yield* noHooksEnvFor(topLevel);
+    const indexPath = path.join(gitDir, `t3-handoff-index-${input.handoffId}`);
+    const { snapshot, staged, indexTree, tree, tipTree } = yield* snapshotWorkingTree({
+      topLevel,
+      tip,
+      indexPath,
+      message: `T3 Code handoff ${input.handoffId}`,
       env: packNoHooksEnv,
     });
-    const bundlePath = path.join(input.outDir, `${input.handoffId}.bundle`);
-    // Only what `origin` lacks: that is the one remote the peer fetches the rest from.
-    yield* git(topLevel, [
-      "bundle",
-      "create",
-      bundlePath,
-      snapshotRef,
-      "--not",
-      "--remotes=origin",
-    ]).pipe(
-      Effect.ensuring(
-        git(topLevel, [...NO_HOOKS_ARGS, "update-ref", "-d", snapshotRef], {
-          env: packNoHooksEnv,
-        }).pipe(Effect.ignore),
-      ),
-    );
-    const bundleBytes = Number(
-      (yield* fileSystem.stat(bundlePath).pipe(
-        Effect.mapError(
-          (cause) =>
-            new HandoffGitStepError({
-              step: "bundle",
-              detail: "The bundle was not written.",
-              cause,
-            }),
+    // `origin` first: the peer most likely has it. The branch's own remote covers a clone without one.
+    const baseRemote = yield* readFirstRemote(topLevel, [
+      "origin",
+      yield* readConfiguredRemote(topLevel, branch),
+    ]);
+    const remote = baseRemote?.name ?? null;
+    const lfs = yield* requireLfsOnRemote(topLevel, tip, remote, [tipTree, indexTree, tree], {
+      index: indexTree,
+      working: tree,
+    });
+    const repository = yield* commonDirOf(topLevel);
+    // One that cannot travel stays behind with its reason; the thread still moves.
+    const asked: HandoffExtra[] = [];
+    // Leave room for git commit-tree's -p arguments on Windows with SHA-256 repositories.
+    const limit =
+      hostPlatform === "win32" && tip.length === 64 ? 450 : MAX_HANDOFF_SUBAGENT_BRANCHES;
+    let carried = 0;
+    for (const extra of input.extras ?? []) {
+      if (carried >= limit) {
+        asked.push({
+          ...extra,
+          commit: null,
+          uncommitted: false,
+          left: `A move carries at most ${limit} subagent branches.`,
+        });
+        continue;
+      }
+      const packed = yield* packExtra(
+        { topLevel, repository, snapshot, remote },
+        extra,
+        `${input.handoffId}-${asked.length}`,
+      ).pipe(
+        Effect.catch((error) =>
+          Effect.succeed<HandoffExtra>({
+            ...extra,
+            commit: null,
+            uncommitted: false,
+            left: error.message.slice(0, 512),
+          }),
         ),
-      )).size,
-    );
+      );
+      if (packed.commit !== null) carried++;
+      asked.push(packed);
+    }
+    const bundlePath = path.join(input.outDir, `${input.handoffId}.bundle`);
+    const bundle = Effect.fn("HandoffGit.bundle")(function* (extras: ReadonlyArray<HandoffExtra>) {
+      const refs = [
+        { ref: handoffRef(input.handoffId, "snapshot"), commit: snapshot },
+        ...(staged === null ? [] : [{ ref: handoffRef(input.handoffId, "index"), commit: staged }]),
+      ];
+      // A single temporary commit keeps every branch tip reachable, including tips that
+      // git bundle would otherwise omit because they have since been pushed.
+      const parents = new Set(extras.flatMap(({ commit }) => (commit === null ? [] : [commit])));
+      if (parents.size > 0) {
+        const held = yield* git(
+          topLevel,
+          [
+            ...NO_HOOKS_ARGS,
+            "commit-tree",
+            tree,
+            ...[...parents].flatMap((id) => ["-p", id]),
+            "-m",
+            `T3 Code handoff branches ${input.handoffId}`,
+          ],
+          { env: { ...packNoHooksEnv, ...IDENTITY } },
+        );
+        refs.push({ ref: handoffRef(input.handoffId, "branches"), commit: held.stdout.trim() });
+      }
+      yield* Effect.forEach(
+        refs,
+        ({ ref, commit }) =>
+          git(topLevel, [...NO_HOOKS_ARGS, "update-ref", ref, commit], { env: packNoHooksEnv }),
+        { discard: true },
+      ).pipe(
+        Effect.andThen(
+          // Only what the base remote lacks: the peer fetches the rest from it.
+          git(topLevel, [
+            "bundle",
+            "create",
+            bundlePath,
+            ...refs.map(({ ref }) => ref),
+            ...(remote === null ? [] : ["--not", `--remotes=${remote}`]),
+          ]),
+        ),
+        Effect.ensuring(
+          Effect.forEach(
+            refs,
+            ({ ref }) =>
+              git(topLevel, [...NO_HOOKS_ARGS, "update-ref", "-d", ref], {
+                env: packNoHooksEnv,
+              }).pipe(Effect.ignore),
+            { discard: true },
+          ),
+        ),
+      );
+      return Number(
+        (yield* fileSystem.stat(bundlePath).pipe(
+          Effect.mapError(
+            (cause) =>
+              new HandoffGitStepError({
+                step: "bundle",
+                detail: "The bundle was not written.",
+                cause,
+              }),
+          ),
+        )).size,
+      );
+    });
+    let extras = asked;
+    let bundleBytes = yield* bundle(extras);
+    // The thread's own work moves even when the subagents' work does not fit beside it.
+    if (bundleBytes > MAX_HANDOFF_BUNDLE_BYTES && extras.some((extra) => extra.commit !== null)) {
+      extras = extras.map((extra) =>
+        extra.commit === null
+          ? extra
+          : {
+              ...extra,
+              commit: null,
+              uncommitted: false,
+              lfs: false,
+              left: "It did not fit in the move beside the thread's own work.",
+            },
+      );
+      bundleBytes = yield* bundle(extras);
+    }
     if (bundleBytes > MAX_HANDOFF_BUNDLE_BYTES) {
       yield* fileSystem.remove(bundlePath, { force: true }).pipe(Effect.ignore);
       return yield* new HandoffTooLargeError({ bundleBytes });
     }
-    const remote = yield* git(topLevel, ["remote", "get-url", "origin"], {
-      allowNonZeroExit: true,
-    });
     return {
       bundlePath,
       bundleBytes,
       branch,
       tip,
       snapshot,
-      baseRemoteUrl: remote.exitCode === 0 ? remote.stdout.trim() : null,
+      baseRemoteUrl: baseRemote?.url ?? null,
+      lfs,
+      extras,
     };
   });
 
+  const readRemoteUrl = Effect.fn("HandoffGit.readRemoteUrl")(function* (
+    repoRoot: string,
+    name: string,
+  ) {
+    const remoteUrl = yield* git(repoRoot, ["remote", "get-url", name], {
+      allowNonZeroExit: true,
+    });
+    return remoteUrl.exitCode === 0 && remoteUrl.stdout.trim() !== ""
+      ? remoteUrl.stdout.trim()
+      : null;
+  });
+
+  const readConfiguredRemote = Effect.fn("HandoffGit.readConfiguredRemote")(function* (
+    repoRoot: string,
+    branch: string | null,
+  ) {
+    if (branch === null) return null;
+    const configured = yield* git(repoRoot, ["config", "--get", `branch.${branch}.remote`], {
+      allowNonZeroExit: true,
+    });
+    const name = configured.exitCode === 0 ? configured.stdout.trim() : "";
+    return name === "" ? null : name;
+  });
+
+  const readFirstRemote = Effect.fn("HandoffGit.readFirstRemote")(function* (
+    repoRoot: string,
+    names: ReadonlyArray<string | null>,
+  ) {
+    for (const name of names) {
+      if (name === null) continue;
+      const url = yield* readRemoteUrl(repoRoot, name);
+      if (url !== null) return { name, url };
+    }
+    return null;
+  });
+
+  /** The branch's upstream remote, else `origin`. */
   const readBaseRemoteUrl = Effect.fn("HandoffGit.readBaseRemoteUrl")(function* (
     repoRoot: string,
     branch: string | null,
   ) {
-    if (branch !== null) {
-      const configuredRemote = yield* git(
-        repoRoot,
-        ["config", "--get", `branch.${branch}.remote`],
-        { allowNonZeroExit: true },
-      );
-      const remoteName = configuredRemote.exitCode === 0 ? configuredRemote.stdout.trim() : "";
-      if (remoteName !== "") {
-        const remoteUrl = yield* git(repoRoot, ["remote", "get-url", remoteName], {
-          allowNonZeroExit: true,
-        });
-        if (remoteUrl.exitCode === 0 && remoteUrl.stdout.trim() !== "") {
-          return remoteUrl.stdout.trim();
-        }
-      }
-    }
-    const origin = yield* git(repoRoot, ["remote", "get-url", "origin"], {
-      allowNonZeroExit: true,
-    });
-    return origin.exitCode === 0 && origin.stdout.trim() !== "" ? origin.stdout.trim() : null;
+    const remote = yield* readFirstRemote(repoRoot, [
+      yield* readConfiguredRemote(repoRoot, branch),
+      "origin",
+    ]);
+    return remote?.url ?? null;
   });
 
   const resolveDestinationSubmoduleMode = Effect.fn("HandoffGit.resolveDestinationSubmoduleMode")(
@@ -1314,6 +1847,8 @@ const make = Effect.gen(function* () {
           subDir,
           [
             "--no-optional-locks",
+            "-c",
+            "status.showStash=false",
             "status",
             "--porcelain=v2",
             "-z",
@@ -1370,6 +1905,10 @@ const make = Effect.gen(function* () {
 
   const apply: HandoffGit["Service"]["apply"] = Effect.fn("HandoffGit.apply")(function* (input) {
     const fetched = handoffRef(input.handoffId, "snapshot");
+    const fetchedStaged = handoffRef(input.handoffId, "index");
+    const fetchedBranches = handoffRef(input.handoffId, "branches");
+    const extras = input.extras ?? [];
+    const temporaryRefs = [fetched, fetchedStaged, ...(extras.length ? [fetchedBranches] : [])];
     const undo: Array<Effect.Effect<void>> = [];
     let rolledBack = false;
     let commonDir: string | null = null;
@@ -1398,22 +1937,48 @@ const make = Effect.gen(function* () {
         ],
         hostPlatform,
       );
-      // The bundle builds on commits the remote has; fetch them if missing.
+      // The bundle builds on commits the sender's base remote has; fetch them if missing.
+      // This checkout may not track the branch yet, so try its other remotes after that one.
       if (!(yield* ok(repoRoot, ["bundle", "verify", input.bundlePath]))) {
-        yield* git(
-          repoRoot,
-          [...NO_HOOKS_ARGS, "fetch", "--quiet", "--no-recurse-submodules", "origin"],
-          { allowNonZeroExit: true, env: noHooksEnv },
-        );
-        if (!(yield* ok(repoRoot, ["bundle", "verify", input.bundlePath]))) {
+        const remotes = (yield* out(repoRoot, ["remote"]))
+          .split(/\r?\n/)
+          .filter((name) => name !== "");
+        const preferred = [yield* readConfiguredRemote(repoRoot, input.branch), "origin"];
+        const candidates = [
+          ...new Set([...preferred.filter((name) => name !== null), ...remotes]),
+        ].filter((name) => remotes.includes(name));
+        let verified = false;
+        for (const name of candidates) {
+          yield* git(
+            repoRoot,
+            [...NO_HOOKS_ARGS, "fetch", "--quiet", "--no-recurse-submodules", name],
+            { allowNonZeroExit: true, env: noHooksEnv },
+          ).pipe(
+            // A remote that stops answering should not keep the others from being tried.
+            Effect.catchIf(
+              (error) => isTimeoutError(error.cause),
+              () => Effect.void,
+            ),
+          );
+          verified = yield* ok(repoRoot, ["bundle", "verify", input.bundlePath]);
+          if (verified) break;
+        }
+        if (!verified) {
           return yield* new HandoffMissingBaseError();
         }
       }
-      // Registered before fetch: a failing fetch can still leave the ref behind.
+      // Older senders bundle no index; their moves reset the index to the tip as before.
+      const hasStaged =
+        (yield* git(repoRoot, ["bundle", "list-heads", input.bundlePath, fetchedStaged], {
+          allowNonZeroExit: true,
+        })).stdout.trim() !== "";
+      // Registered before fetch: a failing fetch can still leave the refs behind.
       undo.push(
-        git(repoRoot, [...NO_HOOKS_ARGS, "update-ref", "-d", fetched], {
-          env: noHooksEnv,
-        }).pipe(Effect.ignore),
+        Effect.forEach(temporaryRefs, (ref) =>
+          git(repoRoot, [...NO_HOOKS_ARGS, "update-ref", "-d", ref], {
+            env: noHooksEnv,
+          }).pipe(Effect.ignore),
+        ),
       );
       yield* git(
         repoRoot,
@@ -1424,7 +1989,11 @@ const make = Effect.gen(function* () {
           "--no-tags",
           "--no-recurse-submodules",
           input.bundlePath,
-          `${handoffRef(input.handoffId, "snapshot")}:${fetched}`,
+          // Forced: a try cut off mid-apply (a quit or crash) leaves this ref behind, and a
+          // retry's new snapshot is not a fast-forward of it.
+          `+${handoffRef(input.handoffId, "snapshot")}:${fetched}`,
+          ...(hasStaged ? [`+${fetchedStaged}:${fetchedStaged}`] : []),
+          ...(extras.length ? [`+${fetchedBranches}:${fetchedBranches}`] : []),
         ],
         { env: noHooksEnv },
       );
@@ -1442,7 +2011,33 @@ const make = Effect.gen(function* () {
           detail: "The snapshot was not made on the commit it was sent with.",
         });
       }
-      yield* requireNoLfsPointers(repoRoot, input.snapshot);
+      const stagedCommit = hasStaged ? yield* out(repoRoot, ["rev-parse", fetchedStaged]) : null;
+      if (
+        stagedCommit !== null &&
+        (yield* out(repoRoot, ["rev-list", "--parents", "-n", "1", stagedCommit])) !==
+          `${stagedCommit} ${input.tip}`
+      ) {
+        return yield* new HandoffGitStepError({
+          step: "fetch",
+          detail: "The staged changes were not made on the commit they were sent with.",
+        });
+      }
+      if (extras.length > 0) {
+        const parents = yield* out(repoRoot, ["rev-list", "--parents", "-n", "1", fetchedBranches]);
+        const sent = new Set(parents.split(" ").slice(1));
+        for (const extra of extras) {
+          if (
+            !sent.has(extra.commit) ||
+            !extra.branch.startsWith(MOVED_BRANCH_PREFIX) ||
+            !(yield* ok(repoRoot, ["check-ref-format", `refs/heads/${extra.branch}`]))
+          ) {
+            return yield* new HandoffGitStepError({
+              step: "fetch",
+              detail: "The bundle does not hold the subagent work it was sent with.",
+            });
+          }
+        }
+      }
 
       // Plan and validate submodules before touching any branch or creating the worktree.
       const snapshotGitlinks = yield* listTreeGitlinks(repoRoot, input.snapshot);
@@ -1551,64 +2146,61 @@ const make = Effect.gen(function* () {
       const branch = yield* repoLocks.withLock(
         resolvedCommonDir,
         Effect.gen(function* () {
-          // The branch here may only move forward to the tip, and only when no
-          // checkout has it, so nobody's work is overwritten.
+          // A returning subagent branch follows the same fast-forward and rollback rules
+          // as the thread's own branch. A matching branch already checked out stays there.
           let targetBranch = input.branch;
-          if (targetBranch !== null) {
-            const ref = `refs/heads/${targetBranch}`;
+          const branches = [
+            ...extras,
+            ...(input.branch === null ? [] : [{ branch: input.branch, commit: input.tip }]),
+          ];
+          for (const { branch: name, commit } of branches) {
+            const ref = `refs/heads/${name}`;
+            // A checkout can claim the branch without moving its tip. Check again on undo.
+            const branchAvailable = Effect.gen(function* () {
+              let available = true;
+              yield* streamNullRecords(
+                repoRoot,
+                ["worktree", "list", "--porcelain", "-z"],
+                (field) => {
+                  if (field === `branch ${ref}`) available = false;
+                },
+              );
+              return available;
+            });
             const existing = yield* git(repoRoot, ["rev-parse", "--verify", "--quiet", ref], {
               allowNonZeroExit: true,
             });
-            if (existing.exitCode === 0) {
-              const current = existing.stdout.trim();
-              const worktrees = yield* git(repoRoot, ["worktree", "list", "--porcelain"]);
-              const checkedOut = worktrees.stdout
-                .split("\n")
-                .some((line) => line === `branch ${ref}`);
-              if (checkedOut && current !== input.tip) {
-                return yield* new HandoffBranchCheckedOutError({ branch: targetBranch });
-              }
-              if (current !== input.tip) {
-                if (!(yield* ok(repoRoot, ["merge-base", "--is-ancestor", current, input.tip]))) {
-                  return yield* new HandoffBranchDivergedError({ branch: targetBranch });
-                }
-                // Compare-and-swap and undo registration run uninterruptibly so rollback only fires
-                // if this update-ref actually moved the branch.
-                yield* Effect.uninterruptible(
-                  git(repoRoot, [...NO_HOOKS_ARGS, "update-ref", ref, input.tip, current], {
-                    env: noHooksEnv,
-                  }).pipe(
-                    Effect.tap(() =>
-                      Effect.sync(() => {
-                        undo.push(
-                          git(repoRoot, [...NO_HOOKS_ARGS, "update-ref", ref, current, input.tip], {
-                            env: noHooksEnv,
-                          }).pipe(Effect.ignore),
-                        );
-                      }),
-                    ),
-                  ),
-                );
-              }
-              if (checkedOut) targetBranch = null;
-            } else {
-              // Only while it is still the tip: a branch someone moved on since keeps their commits.
-              yield* Effect.uninterruptible(
-                git(repoRoot, [...NO_HOOKS_ARGS, "update-ref", ref, input.tip, ""], {
-                  env: noHooksEnv,
-                }).pipe(
-                  Effect.tap(() =>
-                    Effect.sync(() => {
-                      undo.push(
-                        git(repoRoot, [...NO_HOOKS_ARGS, "update-ref", "-d", ref, input.tip], {
-                          env: noHooksEnv,
-                        }).pipe(Effect.ignore),
-                      );
-                    }),
-                  ),
-                ),
-              );
+            const previous = existing.exitCode === 0 ? existing.stdout.trim() : null;
+            if (previous === commit) {
+              if (name === targetBranch && !(yield* branchAvailable)) targetBranch = null;
+              continue;
             }
+            const canAdvance =
+              previous === null ||
+              (yield* ok(repoRoot, ["merge-base", "--is-ancestor", previous, commit]));
+            if (!(yield* branchAvailable)) {
+              return yield* new HandoffBranchCheckedOutError({ branch: name });
+            }
+            if (!canAdvance) {
+              return yield* new HandoffBranchDivergedError({ branch: name });
+            }
+            // Register undo only for a successful compare-and-swap. A later change wins.
+            const restore = previous === null ? ["-d", ref, commit] : [ref, previous, commit];
+            yield* Effect.uninterruptible(
+              git(repoRoot, [...NO_HOOKS_ARGS, "update-ref", ref, commit, previous ?? ""], {
+                env: noHooksEnv,
+              }).pipe(
+                Effect.tap(() =>
+                  Effect.sync(() => {
+                    undo.push(
+                      git(repoRoot, [...NO_HOOKS_ARGS, "update-ref", ...restore], {
+                        env: noHooksEnv,
+                      }).pipe(Effect.when(branchAvailable), Effect.ignore),
+                    );
+                  }),
+                ),
+              ),
+            );
           }
           // The removal below is forced, so it must never meet a checkout that was already there.
           if (yield* fileSystem.exists(input.worktreePath).pipe(Effect.orElseSucceed(() => true))) {
@@ -1657,11 +2249,20 @@ const make = Effect.gen(function* () {
       );
       const worktreeNoHooksEnv = withGitConfigs(
         { GIT_LFS_SKIP_SMUDGE: "1" },
-        [["core.hooksPath", "/dev/null"], ...worktreeHookDisables, ["submodule.recurse", "false"]],
+        [
+          ["core.hooksPath", "/dev/null"],
+          ...worktreeHookDisables,
+          ["submodule.recurse", "false"],
+          // LFS files land as pointers: no filter runs, so nothing is downloaded from an
+          // address the sent `.lfsconfig` names, and a machine without git-lfs still checks out.
+          ["filter.lfs.smudge", ""],
+          ["filter.lfs.process", ""],
+          ["filter.lfs.required", "false"],
+        ],
         hostPlatform,
       );
       // The working tree as it was, untracked files included, then submodules, then
-      // the index back on the tip so the changes show as uncommitted.
+      // the index as the sender had it staged (or the tip) so the changes show as uncommitted.
       // A sparse checkout would otherwise leave out handed-off files outside its patterns.
       const snapshotHasFiles =
         (yield* git(input.worktreePath, ["ls-tree", "-z", "--name-only", input.snapshot]))
@@ -1702,15 +2303,17 @@ const make = Effect.gen(function* () {
           ...(snapshotHasFiles ? [] : ["-c", "core.sparseCheckout=false"]),
           "reset",
           "--quiet",
-          input.tip,
+          stagedCommit ?? input.tip,
           "--",
           ".",
         ],
         { env: worktreeNoHooksEnv },
       );
-      yield* git(repoRoot, [...NO_HOOKS_ARGS, "update-ref", "-d", fetched], {
-        env: noHooksEnv,
-      }).pipe(Effect.ignore);
+      yield* Effect.forEach(temporaryRefs, (ref) =>
+        git(repoRoot, [...NO_HOOKS_ARGS, "update-ref", "-d", ref], {
+          env: noHooksEnv,
+        }).pipe(Effect.ignore),
+      );
       return { branch, undo: repoLocks.withLock(resolvedCommonDir, rollback) };
       // An interrupted apply is taken back like a failed one.
     }).pipe(
