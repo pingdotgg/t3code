@@ -357,20 +357,72 @@ const make = Effect.gen(function* () {
     return Option.isSome(userData) && (yield* isUserDataLocked(userData.value));
   });
 
-  // The server's default worktree folder is `<home>/worktrees/<project>/<worktree>`, and deleting
-  // the home would take any uncommitted work in them along.
-  const hasWorktrees = Effect.fn("desktop.profiles.hasWorktrees")(function* (id: string) {
-    const root = path.join(homeOf(id), "worktrees");
-    const list = (directory: string) =>
-      fs.readDirectory(directory).pipe(
-        Effect.map((names) => names.filter((name) => !name.startsWith("."))),
-        Effect.orElseSucceed(() => []),
+  const readJsonObject = (filePath: string) =>
+    fs.readFileString(filePath).pipe(
+      Effect.option,
+      Effect.map((raw) =>
+        Option.getOrElse(
+          Option.flatMap(raw, decodeJsonObject),
+          (): Readonly<Record<string, unknown>> => ({}),
+        ),
+      ),
+    );
+
+  const subdirectories = (directory: string) =>
+    fs.readDirectory(directory).pipe(
+      Effect.catchIf(
+        (error) => error.reason._tag === "NotFound",
+        () => Effect.succeed([]),
+      ),
+      Effect.flatMap((names) =>
+        Effect.forEach(names, (name) =>
+          fs
+            .stat(path.join(directory, name))
+            .pipe(
+              Effect.map((info) => (info.type === "Directory" ? [path.join(directory, name)] : [])),
+            ),
+        ),
+      ),
+      Effect.map((found) => found.flat()),
+    );
+
+  // Worktrees live in `<folder>/<project>/<worktree>`. The default folder is `<home>/worktrees`, and
+  // a current or earlier custom one can sit inside the home too; deleting the home would take any
+  // uncommitted work in them along.
+  const hasWorktrees = Effect.fn("desktop.profiles.hasWorktrees")(
+    function* (id: string) {
+      const home = homeOf(id);
+      const settings = yield* readJsonObject(path.join(stateDirOf(id), "settings.json"));
+      const previous = Array.isArray(settings.previousWorktreesDirectories)
+        ? settings.previousWorktreesDirectories
+        : [];
+      const custom = [settings.worktreesDirectory, ...previous].flatMap((setting) => {
+        if (typeof setting !== "string" || setting.trim() === "") return [];
+        const value = setting.trim();
+        const expanded =
+          value === "~"
+            ? environment.homeDirectory
+            : /^~[/\\]/.test(value)
+              ? path.join(environment.homeDirectory, value.slice(2))
+              : value;
+        return path.isAbsolute(expanded) ? [path.resolve(expanded)] : [];
+      });
+      const roots = new Set(
+        [path.join(home, "worktrees"), ...custom].filter((root) => {
+          const relative = path.relative(home, root);
+          return !relative.startsWith("..") && !path.isAbsolute(relative);
+        }),
       );
-    for (const project of yield* list(root)) {
-      if ((yield* list(path.join(root, project))).length > 0) return true;
-    }
-    return false;
-  });
+      for (const root of roots) {
+        for (const project of yield* subdirectories(root)) {
+          if ((yield* subdirectories(project)).length > 0) return true;
+        }
+      }
+      return false;
+    },
+    // A folder that can't be read may still hold work; keep the profile.
+    Effect.orElseSucceed(() => true),
+  );
 
   const toProfile = (record: ProfileRecord) =>
     Effect.map(isRunning(record.id), (running): DesktopProfile => ({
@@ -399,12 +451,6 @@ const make = Effect.gen(function* () {
       ? Effect.fail(new DesktopProfilesError({ reason: "not-found", profileId: id }))
       : Effect.succeed(record);
   };
-
-  const readJsonObject = (filePath: string) =>
-    fs.readFileString(filePath).pipe(
-      Effect.option,
-      Effect.map((raw) => Option.getOrElse(Option.flatMap(raw, decodeJsonObject), () => ({}))),
-    );
 
   const copyIfPresent = Effect.fn("desktop.profiles.copyIfPresent")(function* (
     from: string,
