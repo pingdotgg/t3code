@@ -18,14 +18,15 @@ import { hasRightToLeftLetter, textDirection } from "@t3tools/shared/textDirecti
 const parser = unified().use(remarkParse).use(remarkGfm).use(remarkKeepWindowsProsePaths);
 export type MarkdownNode = Root | RootContent;
 
-// A message usually reaches native unchanged by the HTML pass, so the file link pass after it
-// would parse the same text again (~20 ms for a long reply on Android). These passes only read
-// the tree; parseMarkdownDocument hands its tree out, so it parses its own.
+// The renderer's preprocessing passes share their last parse when the Markdown stays the same.
 let lastParse: { readonly markdown: string; readonly root: Root } | null = null;
 function parse(markdown: string): Root {
   if (lastParse?.markdown !== markdown) lastParse = { markdown, root: parser.parse(markdown) };
   return lastParse.root;
 }
+
+/** The source AST is cached and shared with the native renderer's preprocessing passes. */
+export { parse as parseMarkdownSource };
 
 interface MarkdownEdit {
   readonly start: number;
@@ -660,8 +661,9 @@ export function markdownForNativeParsing(markdown: string): string {
   return markdownWithImageParagraphs(markdownWithNativeAutolinks(normalizedMarkdown(markdown)));
 }
 
-export function parseMarkdownDocument(markdown: string): Root {
-  return parser.parse(normalizedMarkdown(markdown));
+export function parseMarkdownDocument(markdown: string, sourceTree?: Root): Root {
+  const normalized = normalizedMarkdown(markdown);
+  return normalized === markdown && sourceTree ? sourceTree : parser.parse(normalized);
 }
 
 export function markdownForNativeRendering(markdown: string, fileLink: RegExp): string {

@@ -1,5 +1,6 @@
+import { loadMarkdownHtmlParser } from "@t3tools/client-runtime/markdown-html";
 import { expect, it } from "vite-plus/test";
-import { collectMobileAssistantTextSelectors } from "./assistantCitationSelection";
+import { collectMobileAssistantTextSelectors as collect } from "./assistantCitationSelection";
 import {
   findAssistantCitationText,
   serializeAssistantCitation,
@@ -7,7 +8,10 @@ import {
 } from "@t3tools/shared/assistantCitations";
 import { EnvironmentId, ThreadId, MessageId } from "@t3tools/contracts";
 
-it("offers distinct source choices within a block and maps recursive folds without merging occurrences", () => {
+it("offers distinct source choices within a block and maps recursive folds without merging occurrences", async () => {
+  const html = await loadMarkdownHtmlParser();
+  const collectMobileAssistantTextSelectors = (markdown: string, path: string, text: string) =>
+    collect(markdown, path, text, html);
   const paragraph = `${"x".repeat(40)}**quote**${"x".repeat(40)}`;
   const markdown = `${paragraph}\n\n<details><summary>Outer</summary>\n\n<details><summary>Inner</summary>\n\n${paragraph}\n\n</details>\n\n</details>`;
   const [first] = collectMobileAssistantTextSelectors(markdown, "0:0", "quote");

@@ -4,7 +4,7 @@ import { mediaReferenceFileName } from "@t3tools/client-runtime/media-reference"
 import {
   expandGithubEmojiAliases,
   makePullRequestMediaKindAtom,
-  splitPullRequestBody,
+  pullRequestBodySegmentsAtom,
   type PullRequestBodySegment,
 } from "@t3tools/client-runtime/pull-request-markdown";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
@@ -39,28 +39,6 @@ import { openImagePreview } from "../files/openImagePreview.ts";
 
 const WEB_URL = /^(?:https?:)?\/\//i;
 const pullRequestMediaKind = makePullRequestMediaKindAtom(fetch);
-
-/** Collects Markdown link reference definitions outside fenced code blocks without pulling remark into Nitro. */
-function findMarkdownReferenceDefinitions(markdown: string): string[] {
-  if (!markdown.includes("]:")) return [];
-  const definitions: string[] = [];
-  let fence: string | null = null;
-  for (const line of markdown.split(/\r?\n/u)) {
-    const fenceMatch = /^[ \t]{0,3}(`{3,}|~{3,})/u.exec(line);
-    if (fenceMatch !== null) {
-      const marker = fenceMatch[1]!;
-      if (fence === null) fence = marker;
-      else if (marker[0] === fence[0] && marker.length >= fence.length) fence = null;
-      continue;
-    }
-    if (fence !== null) continue;
-    const stripped = line.replace(/^(?:[ \t]*>)+/u, "");
-    if (/^[ \t]{0,3}\[[^\]]+\]:[ \t]*\S+/u.test(stripped)) {
-      definitions.push(stripped.trim());
-    }
-  }
-  return definitions;
-}
 
 export const ForgeMediaContext = createContext<ForgeMediaLocation | null>(null);
 
@@ -291,10 +269,8 @@ export const ForgeMarkdown = memo(function ForgeMarkdown(props: {
   );
 
   const expanded = useMemo(() => expandGithubEmojiAliases(props.text), [props.text]);
-  const segments = useMemo(
-    () => splitPullRequestBody(expanded, findMarkdownReferenceDefinitions),
-    [expanded],
-  );
+  const segmentsAtom = useMemo(() => pullRequestBodySegmentsAtom(expanded), [expanded]);
+  const segments = useAtomValue(segmentsAtom);
   const gallery = useMemo(() => collectGalleryItems(segments, location), [segments, location]);
 
   const renderImage = useCallback(

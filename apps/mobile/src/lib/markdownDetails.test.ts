@@ -1,6 +1,10 @@
+import { loadMarkdownHtmlParser } from "@t3tools/client-runtime/markdown-html";
 import { describe, expect, it } from "vite-plus/test";
 
-import { splitMarkdownDetails } from "./markdownDetails";
+import { splitMarkdownDetails as split } from "./markdownDetails";
+
+const html = await loadMarkdownHtmlParser();
+const splitMarkdownDetails = (markdown: string) => split(markdown, html);
 
 describe("splitMarkdownDetails", () => {
   // regression: #28059 mobile chat showed every <details> fold open
@@ -18,6 +22,9 @@ describe("splitMarkdownDetails", () => {
       },
       { kind: "markdown", markdown: "\n\nAfter.", sourceOffset: 87 },
     ]);
+    expect(split(markdown, null)).toEqual([
+      { kind: "markdown", markdown: "Short answer.\n\n", sourceOffset: 0 },
+    ]);
   });
 
   it("leaves folds in code and inline tags as markdown", () => {
@@ -30,6 +37,7 @@ describe("splitMarkdownDetails", () => {
       expect(splitMarkdownDetails(markdown)).toEqual([
         { kind: "markdown", markdown, sourceOffset: 0 },
       ]);
+      expect(split(markdown, null)).toEqual([{ kind: "markdown", markdown, sourceOffset: 0 }]);
     }
   });
 
@@ -38,7 +46,11 @@ describe("splitMarkdownDetails", () => {
       { kind: "details", summary: "Plan", body: "\n\nStep one", open: false, sourceOffset: 0 },
     ]);
     expect(
-      splitMarkdownDetails("<details>\n<summary>Plan</summary>\n\n```html\n</details>"),
-    ).toMatchObject([{ kind: "details", body: "\n\n```html\n</details>" }]);
+      splitMarkdownDetails(
+        '<details>\n<summary title="a > b"><b>Step &amp; check</b></summary>\n\n```html\n</details>',
+      ),
+    ).toMatchObject([
+      { kind: "details", summary: "Step & check", body: "\n\n```html\n</details>" },
+    ]);
   });
 });

@@ -10,7 +10,7 @@ import { fileBasename } from "@t3tools/shared/path";
 
 import type { ImageGalleryItem } from "../files/FilePreviews.tsx";
 import { forgeMediaSource } from "../forge/forgeMediaSource.ts";
-import type { MarkdownImage } from "../markdown/markdownDocument.ts";
+import type { MarkdownImage } from "../markdown/markdownImages.ts";
 
 const DIRECT_SVG_DATA_URL = /^data:image\/svg\+xml\b/i;
 

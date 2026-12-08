@@ -3,7 +3,7 @@ import { sourceControlClients } from "@t3tools/client-runtime/source-control-cli
 import type { Nodes } from "hast";
 
 import {
-  splitPullRequestBody as splitBody,
+  pullRequestBodySegmentsAtom,
   type PullRequestBodySegment as BodySegment,
 } from "@t3tools/client-runtime/pull-request-markdown";
 import {
@@ -21,14 +21,19 @@ export type PullRequestBodySegment = BodySegment & { readonly footnotes?: Footno
 
 /** How much text the footnote stubs and seeds may add across all segments. */
 const FOOTNOTE_PREFIX_MAX_ADDED_LENGTH = 256 * 1024;
+export function pullRequestHtmlBodySegments(body: string | null) {
+  return pullRequestBodySegmentsAtom(body, { findDefinitions: markdownReferenceDefinitions });
+}
 
 /**
  * Lifted media renders each markdown segment as its own document. A segment that cites footnotes
  * leads with one-line stubs and the citations before it, so numbers and ids match the whole body,
  * and one trailing segment renders the body's notes.
  */
-export function splitPullRequestBody(body: string): ReadonlyArray<PullRequestBodySegment> {
-  const segments = splitBody(body, markdownReferenceDefinitions);
+export function withPullRequestFootnotes(
+  body: string,
+  segments: ReadonlyArray<BodySegment>,
+): ReadonlyArray<PullRequestBodySegment> {
   if (segments.length < 2 || !body.includes("[^")) return segments;
   const labels = markdownFootnoteLabels(body);
   if (labels.length === 0) return segments;
@@ -82,6 +87,17 @@ export function splitPullRequestBody(body: string): ReadonlyArray<PullRequestBod
 }
 
 const NO_EXTENSIONS: MarkdownExtensions = {};
+const inlineMediaExtensions = new WeakMap<MarkdownExtensions, MarkdownExtensions>();
+
+export function pullRequestInlineMediaExtensions(extensions = NO_EXTENSIONS): MarkdownExtensions {
+  let withMedia = inlineMediaExtensions.get(extensions);
+  if (withMedia === undefined) {
+    withMedia = { ...extensions, pullRequestMedia: true };
+    inlineMediaExtensions.set(extensions, withMedia);
+  }
+  return withMedia;
+}
+
 const footnoteExtensions = new WeakMap<MarkdownExtensions, Map<FootnoteMode, MarkdownExtensions>>();
 
 /** Kept per extension object, so a segment keeps sharing its renderer's parse cache. */

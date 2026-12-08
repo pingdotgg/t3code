@@ -15,7 +15,7 @@ describe("PR attachments", () => {
     } as MarkdownNode;
     const media = splitPullRequestBody(
       `${uri}\n\nhttps://drop.example.com/demo.mp4\n\nhttps://github.com/user-attachments/assets/123-abc`,
-      markdownReferenceDefinitions,
+      { findDefinitions: markdownReferenceDefinitions },
     );
     expect(pullRequestDescriptionContent(document, media).attachments).toEqual([
       { uri, caption: "Screenshot", kind: "image" },

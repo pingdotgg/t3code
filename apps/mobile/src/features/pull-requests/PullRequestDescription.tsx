@@ -1,5 +1,4 @@
 import { mediaReferenceFileName } from "@t3tools/client-runtime/media-reference";
-import { splitPullRequestBody } from "@t3tools/client-runtime/pull-request-markdown";
 import {
   PullRequestImageAttachment,
   PullRequestMedia,
@@ -11,13 +10,13 @@ import { useContext, useMemo, useState, type ComponentProps, type ReactNode } fr
 import { Platform, Pressable, ScrollView, StyleSheet, View } from "react-native";
 import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 import { pullRequestImageSource } from "./pullRequestMediaSource";
-import { markdownReferenceDefinitions, parseMarkdownDocument } from "../../lib/markdownDocument";
+import { parseMarkdownDocument, parseMarkdownSource } from "../../lib/markdownDocument";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import type { FilePreviewItem } from "../../components/ui/FilePreviewModal";
 import { isBotBadgeImage } from "./botBadgeImages";
-import { PullRequestMarkdown } from "./PullRequestMarkdown";
+import { PullRequestMarkdown, usePullRequestBodySegments } from "./PullRequestMarkdown";
 import { pullRequestDescriptionContent } from "./pullRequestDescriptionContent";
 
 const COLLAPSED_HEIGHT = 240;
@@ -41,18 +40,18 @@ export function PullRequestDescription(props: {
   const mediaContext = useContext(PullRequestMediaContext);
   const { themeVariables: colors } = useAppearancePreferences();
   const fadeColor = colors[Platform.OS === "android" ? "--color-sheet-solid" : "--color-screen"];
+  const segments = usePullRequestBodySegments(props.markdown);
+  const document = useMemo(
+    () => parseMarkdownDocument(props.markdown, parseMarkdownSource(props.markdown)),
+    [props.markdown],
+  );
   const content = useMemo(() => {
-    const document = parseMarkdownDocument(props.markdown);
-    const content = pullRequestDescriptionContent(
-      document,
-      splitPullRequestBody(props.markdown, markdownReferenceDefinitions),
-      messages,
-    );
+    const content = pullRequestDescriptionContent(document, segments, messages);
     return {
       ...content,
       attachments: content.attachments.filter((attachment) => !isBotBadgeImage(attachment.uri)),
     };
-  }, [props.markdown, messages]);
+  }, [document, segments, messages]);
   const gallery: FilePreviewItem[] = content.attachments
     .filter((attachment) => attachment.kind === "image")
     .map((attachment) => {
@@ -83,6 +82,8 @@ export function PullRequestDescription(props: {
               >
                 <PullRequestMarkdown
                   markdown={props.markdown}
+                  segments={segments}
+                  imageDocument={document}
                   onTaskListChange={props.onTaskListChange}
                 />
               </View>

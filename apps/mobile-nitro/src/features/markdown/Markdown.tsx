@@ -1,4 +1,5 @@
 import { T3MarkdownView } from "app-t3markdown";
+import { markdownHtmlParserAtom } from "@t3tools/client-runtime/markdown-html";
 import { memo, type ReactNode, useCallback, useContext } from "react";
 import {
   registerView,
@@ -14,11 +15,16 @@ import { appearanceTypographyAtom, useAppearanceTypography } from "../../ui/font
 import { type Theme, useTheme } from "../../ui/theme.ts";
 import {
   joinLinksJson,
-  type MarkdownImage,
   markdownLinksJson,
-  markdownParts,
   markdownWithMultilineFileLinks,
 } from "./markdownDocument.ts";
+import {
+  markdownImageDocument,
+  markdownImageHtmlNeeded,
+  useMarkdownImageDocument,
+  type MarkdownImage,
+  type MarkdownPart,
+} from "./markdownImages.ts";
 import { fileLinkColor, markdownStyleJson, type MarkdownStyleVariant } from "./markdownStyle.ts";
 
 interface NativeMarkdownProps extends SharedViewProps {
@@ -82,7 +88,8 @@ export function prewarmMarkdown(
   const fileColor = fileLinkColor(theme);
   const width = options?.width ?? 0;
   if (options?.splitImages) {
-    const parts = markdownParts(text);
+    const html = appAtomRegistry.get(markdownHtmlParserAtom(markdownImageHtmlNeeded(text)));
+    const { parts } = markdownImageDocument(text, html ?? undefined);
     for (const part of parts) {
       if (part.kind !== "markdown" || part.text.trim().length === 0) continue;
       const prepared = markdownWithMultilineFileLinks(part.text);
@@ -121,6 +128,7 @@ export interface MarkdownProps {
   readonly onBlockSlotsLayout?: (layoutJson: string) => void;
   /** Draws images alone on a line, as apps/mobile's image renderer does; else the renderer does. */
   readonly renderImage?: (image: MarkdownImage, index: number) => ReactNode;
+  readonly imageParts?: readonly MarkdownPart[] | undefined;
 }
 
 const PARTS_LAYOUT = { gap: 8, alignItems: "stretch" } as const;
@@ -128,14 +136,17 @@ const IMAGE_PART_LAYOUT = { alignItems: "flex-start" } as const;
 
 /** Markdown drawn by the enriched-markdown renderer, the one the React Native app uses. */
 export const Markdown = memo(function Markdown(props: MarkdownProps) {
-  const parts = props.renderImage ? markdownParts(props.text) : null;
-  if (parts === null || parts.length === 1) {
+  const document = useMarkdownImageDocument(
+    props.renderImage && !props.imageParts ? props.text : null,
+  );
+  const parts = props.imageParts ?? document?.parts;
+  if (parts === undefined || parts.length === 1) {
     const only = parts?.[0];
     return only?.kind === "image" ? (
       props.renderImage!(only.image, 0)
     ) : (
       <MarkdownText
-        text={props.text}
+        text={only?.text ?? props.text}
         streaming={props.streaming}
         onLinkPress={props.onLinkPress}
         linkMenusJson={props.linkMenusJson}

@@ -52,13 +52,12 @@ import { forgeMediaUri } from "../forge/forgeMediaSource.ts";
 import { Markdown, type MarkdownImage } from "../markdown/Markdown.tsx";
 import type { MarkdownStyleVariant } from "../markdown/markdownStyle.ts";
 import { settingsTargetsAtom } from "../settings/EnvironmentPicker.tsx";
+import { joinLinksJson, markdownLinkUrls } from "../markdown/markdownDocument.ts";
 import {
-  extractInlineMarkdownImageUrls,
-  joinLinksJson,
-  markdownLinkUrls,
-  markdownParts,
-  rewriteInlineMarkdownImageUrls,
-} from "../markdown/markdownDocument.ts";
+  rewriteInlineMarkdownImages,
+  useMarkdownImageDocument,
+  type ImageDocument,
+} from "../markdown/markdownImages.ts";
 import { useTimelineEmbedWidth } from "./embedWidth.ts";
 import { openThreadPullRequest } from "./git/threadGit.ts";
 import { hasMentionCandidates, type MentionLinkTarget, useMentionLinks } from "./mentionLinks.ts";
@@ -562,6 +561,7 @@ interface InlineAssetEntry {
  */
 function InlineResolvedMarkdown(props: {
   readonly text: string;
+  readonly images: ImageDocument;
   readonly streaming?: boolean | undefined;
   readonly environmentId: EnvironmentId;
   readonly inlineAssets: ReadonlyArray<InlineAssetEntry>;
@@ -589,9 +589,9 @@ function InlineResolvedMarkdown(props: {
     });
   }, []);
 
-  const rewrittenText = useMemo(
-    () => rewriteInlineMarkdownImageUrls(props.text, signedByHref),
-    [props.text, signedByHref],
+  const imageParts = useMemo(
+    () => rewriteInlineMarkdownImages(props.images, signedByHref),
+    [props.images, signedByHref],
   );
 
   return (
@@ -607,7 +607,8 @@ function InlineResolvedMarkdown(props: {
         />
       ))}
       <Markdown
-        text={rewrittenText}
+        text={props.text}
+        imageParts={imageParts}
         streaming={props.streaming}
         onLinkPress={props.onLinkPress}
         linkMenusJson={props.linkMenusJson}
@@ -683,6 +684,7 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
     [mentionTarget, openLink, navigation, threadRef],
   );
   const text = useMemo(() => renderCodexInlineDirectivesAsMarkdown(props.text), [props.text]);
+  const imageDocument = useMarkdownImageDocument(text);
   // A streaming message keeps the default menus until it settles, so a tick does not rescan it.
   const linkMenusJson = useMemo(
     () =>
@@ -705,18 +707,19 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
   );
 
   const { gallery, inlineAssets } = useMemo(() => {
-    const parts = markdownParts(text);
     const images: MarkdownImage[] = [];
     const nestedAssets: InlineAssetEntry[] = [];
     const seenNested = new Set<string>();
-    for (const part of parts) {
+    let imageIndex = 0;
+    for (const [index, part] of imageDocument.parts.entries()) {
       if (part.kind === "image") {
         images.push(part.image);
       } else {
-        for (const href of extractInlineMarkdownImageUrls(part.text)) {
+        while (imageDocument.inlineImages[imageIndex]?.partIndex === index) {
+          const { url: href, alt } = imageDocument.inlineImages[imageIndex++]!.image;
           if (seenNested.has(href)) continue;
           seenNested.add(href);
-          const resolved = resolveMessageMedia(href, "", mediaContext);
+          const resolved = resolveMessageMedia(href, alt, mediaContext);
           if (resolved.kind === "environment-image") {
             nestedAssets.push({
               href,
@@ -731,7 +734,7 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
             });
           }
           if (resolved.kind === "environment-image" || resolved.kind === "direct-image") {
-            images.push({ url: href, alt: "" });
+            images.push({ url: href, alt });
           }
         }
       }
@@ -740,7 +743,7 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
       gallery: buildMessageImageGallery(images, mediaContext),
       inlineAssets: nestedAssets,
     };
-  }, [text, mediaContext]);
+  }, [imageDocument, mediaContext]);
 
   const onImagePress = useCallback(
     (href: string) => {
@@ -795,6 +798,7 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
     return (
       <InlineResolvedMarkdown
         text={text}
+        images={imageDocument}
         streaming={props.streaming}
         environmentId={threadRef.environmentId}
         inlineAssets={inlineAssets}
@@ -812,6 +816,7 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
   return (
     <Markdown
       text={text}
+      imageParts={imageDocument.parts}
       streaming={props.streaming}
       onLinkPress={onLinkPress}
       linkMenusJson={linkMenusJson}

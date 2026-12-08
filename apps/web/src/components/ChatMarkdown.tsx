@@ -214,6 +214,8 @@ import { IssueLinkPreview, IssueLinkPreviewFallback } from "./issue/IssueLinkPre
 import { MarkdownCodeBlock, SuspenseShikiCodeBlock } from "./chat/MarkdownCodeBlock";
 import { createMarkdownRenderer } from "./chat/markdownRenderer";
 import type { MarkdownExtensions, WordsHastOptions } from "../markdown/wordsHast";
+import type { PullRequestAttachment } from "@t3tools/client-runtime/pull-request-markdown";
+import { pullRequestAttachmentFromNode } from "../markdown/pullRequestMedia";
 import {
   type MarkdownIslandOptions,
   renderHastWithIslands,
@@ -285,6 +287,9 @@ interface ChatMarkdownProps {
   sourceControlMedia?: boolean | undefined;
   /** The change request's repository, when it can differ from the checkout at `cwd`. */
   sourceControlMediaRepository?: string | undefined;
+  renderAttachment?:
+    | ((attachment: PullRequestAttachment, image: ReactNode) => ReactNode)
+    | undefined;
   headingLevelOffset?: number | undefined;
 }
 
@@ -620,6 +625,7 @@ function useChatMarkdownState(
     headingLevelOffset = 0,
     sourceControlMedia = false,
     sourceControlMediaRepository,
+    renderAttachment,
   }: ChatMarkdownProps,
   streamingBlocks: ReadonlyArray<string> | null,
 ) {
@@ -1152,6 +1158,7 @@ function useChatMarkdownState(
     fileLinkChip,
     sourceControlMedia,
     sourceControlMediaRepository,
+    renderAttachment,
     renderContextReference,
     headingLevelOffset,
     imageBaseDir,
@@ -1264,7 +1271,11 @@ const CHAT_MARKDOWN_COMPONENTS = {
   h5: markdownHeadingRenderer(5),
   h6: markdownHeadingRenderer(6),
   div: function MarkdownDiv({ node, children, ...props }) {
-    const { onUseArtifactTemplate } = use(ChatMarkdownRendererContext);
+    const { onUseArtifactTemplate, renderAttachment } = use(ChatMarkdownRendererContext);
+    const attachment = pullRequestAttachmentFromNode(node);
+    if (attachment && renderAttachment) {
+      return <div className="my-3">{renderAttachment(attachment, children)}</div>;
+    }
     const artifactTemplate = artifactTemplateFromHastProperties(node?.properties);
     if (artifactTemplate) {
       return (
@@ -2199,7 +2210,10 @@ function markdownIslandOptions(state: ChatMarkdownComponentState): MarkdownIslan
         case "blockquote":
           return GITHUB_ALERT_PRESENTATIONS[String(node.properties.dataAlert ?? "")] !== undefined;
         case "div":
-          return artifactTemplateFromHastProperties(node.properties) !== null;
+          return (
+            pullRequestAttachmentFromNode(node) !== undefined ||
+            artifactTemplateFromHastProperties(node.properties) !== null
+          );
         case "input":
           return node.properties.type === "checkbox" && onTaskListChange !== undefined;
         case "code": {

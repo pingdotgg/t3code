@@ -712,6 +712,10 @@
       "types": "./src/state/queryPersistence.ts",
       "default": "./src/state/queryPersistence.ts"
     },
+    "./markdown-html": {
+      "types": "./src/markdownHtml.ts",
+      "default": "./src/markdownHtml.ts"
+    },
     "./pull-request-markdown": {
       "types": "./src/pullRequestMarkdown.ts",
       "default": "./src/pullRequestMarkdown.ts"
@@ -810,16 +814,18 @@
     "emojibase-data": "18.0.0",
     "gt-i18n": "2.0.0-samsara.15",
     "jszip": "3.10.1",
+    "mdast-util-to-markdown": "^2.1.2",
+    "parse5": "8.0.1",
+    "remark-gfm": "catalog:",
+    "remark-parse": "catalog:",
     "three": "0.180.0",
-    "unbash": "^5.0.0"
+    "unbash": "^5.0.0",
+    "unified": "catalog:"
   },
   "devDependencies": {
     "@effect/vitest": "catalog:",
     "@types/mdast": "^4.0.4",
     "@types/three": "0.180.0",
-    "remark-gfm": "catalog:",
-    "remark-parse": "catalog:",
-    "unified": "catalog:",
     "vite-plus": "catalog:"
   }
 }

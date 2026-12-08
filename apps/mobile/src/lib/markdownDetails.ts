@@ -1,10 +1,11 @@
-import type { RootContent } from "mdast";
-import { unified } from "unified";
-import remarkParse from "remark-parse";
+import {
+  parseMarkdownHtmlRanges,
+  type MarkdownHtmlParser,
+} from "@t3tools/client-runtime/markdown-html";
+import type { Root, RootContent } from "mdast";
 import { msg } from "gt-react-native";
 import { m, type MessageResolver } from "../i18n/messages";
-
-import { decodeHtmlEntities, markdownHtmlTags, splitLeadingBom } from "./markdownDocument";
+import { parseMarkdownSource, splitLeadingBom } from "./markdownDocument";
 
 export type MarkdownDetailsSegment =
   | { readonly kind: "markdown"; readonly markdown: string; readonly sourceOffset: number }
@@ -16,93 +17,102 @@ export type MarkdownDetailsSegment =
       readonly sourceOffset: number;
     };
 
-type OpenFold = { start: number; openTagEnd: number; open: boolean };
+export function mayHaveMarkdownDetails(markdown: string): boolean {
+  return /<details(?=[\t\r\n />])/iu.test(markdown);
+}
 
-const parser = unified().use(remarkParse);
-const DETAILS_TAG = /^<(\/?)details\b/i;
-const ATTRIBUTE =
-  /([^\t\n\f\r <>/][^\t\n\f\r <>/=]*)(?:[\t\n\f\r ]*=[\t\n\f\r ]*(?:"[^"]*"|'[^']*'|[^\t\n\f\r >]+))?/g;
-const SUMMARY = /^\s*<summary\b[^>]*>([\s\S]*?)<\/summary\s*>/i;
-
-/**
- * Splits top-level `<details>` blocks out of chat Markdown so they can render as folds.
- * Tags inside code, or a fold opened inline in a paragraph, stay Markdown. A fold whose
- * closing tag has not streamed yet runs to the end.
- */
+/** Reads folds from actual HTML while using Markdown positions to keep tags in code literal. */
 export function splitMarkdownDetails(
   markdown: string,
+  parser: MarkdownHtmlParser | null | undefined,
   resolve: MessageResolver = m,
 ): ReadonlyArray<MarkdownDetailsSegment> {
-  if (!/<details\b/i.test(markdown)) return [{ kind: "markdown", markdown, sourceOffset: 0 }];
+  const whole = [{ kind: "markdown", markdown, sourceOffset: 0 }] as const;
+  if (parser === undefined || !mayHaveMarkdownDetails(markdown)) return whole;
 
   const [bom] = splitLeadingBom(markdown);
-  const folds: Array<OpenFold & { end: number; closeTagLength: number }> = [];
-  let depth = 0;
-  // Asserted so the scan closure's writes are not narrowed away after the loop.
-  let current = null as OpenFold | null;
-  // A fold opens only at block level; once open, a tag inside a paragraph can close it.
-  const scan = (node: RootContent, inline: boolean) => {
-    if (node.type !== "html") {
-      if (depth > 0 && "children" in node) {
-        for (const child of node.children) scan(child, true);
-      }
+  const tree = parseMarkdownSource(markdown);
+  const ranges: { start: number; end: number; block: boolean }[] = [];
+  function collect(parent: Root | RootContent) {
+    if (!("children" in parent) || parent.type === "link" || parent.type === "linkReference")
       return;
-    }
-    if (node.position?.start.offset === undefined) return;
-    const nodeStart = bom.length + node.position.start.offset;
-    for (const tag of markdownHtmlTags(node.value)) {
-      const details = DETAILS_TAG.exec(tag[0]);
-      if (!details || (inline && depth === 0)) continue;
-      const start = nodeStart + tag.index;
-      if (details[1] !== "/") {
-        if (depth === 0) {
-          const attributes = tag[0].slice(details[0].length).matchAll(ATTRIBUTE);
-          current = {
-            start,
-            openTagEnd: start + tag[0].length,
-            open: Array.from(attributes).some(
-              (attribute) => attribute[1]!.toLowerCase() === "open",
-            ),
-          };
+    for (const child of parent.children) {
+      if (child.type === "html") {
+        const start = child.position?.start.offset;
+        const end = child.position?.end.offset;
+        if (start !== undefined && end !== undefined) {
+          ranges.push({ start: start + bom.length, end: end + bom.length, block: parent === tree });
         }
-        depth += 1;
-      } else if (depth > 0) {
-        depth -= 1;
-        if (depth === 0 && current) {
-          folds.push({ ...current, end: start + tag[0].length, closeTagLength: tag[0].length });
-          current = null;
-        }
+      } else {
+        collect(child);
       }
     }
-  };
-  for (const node of parser.parse(markdown).children) scan(node, false);
-  if (current) folds.push({ ...current, end: markdown.length, closeTagLength: 0 });
-  if (folds.length === 0) return [{ kind: "markdown", markdown, sourceOffset: 0 }];
+  }
+  collect(tree);
+  if (!ranges.some((range) => range.block)) return whole;
+  if (parser === null) {
+    // Keep the visible introduction while the HTML parser loads, so fold contents never flash.
+    const firstFold = ranges.find(
+      ({ start, end, block }) =>
+        block && /^<details(?=[\t\r\n />])/iu.test(markdown.slice(start, end)),
+    );
+    return firstFold
+      ? [{ kind: "markdown", markdown: markdown.slice(0, firstFold.start), sourceOffset: 0 }]
+      : whole;
+  }
+
+  const { defaultTreeAdapter: adapter } = parser;
+  const root = parseMarkdownHtmlRanges(markdown, ranges, parser);
+  function plainText(node: (typeof root)[number]): string {
+    if (adapter.isTextNode(node)) return node.value;
+    return adapter.isElementNode(node) ? node.childNodes.map(plainText).join("") : "";
+  }
 
   const segments: MarkdownDetailsSegment[] = [];
   let cursor = 0;
-  for (const fold of folds) {
-    if (fold.start > cursor) {
+  let rangeIndex = 0;
+  for (const node of root) {
+    if (!adapter.isElementNode(node) || node.tagName !== "details") continue;
+    const open = node.sourceCodeLocation?.startTag;
+    if (!open) continue;
+    while (ranges[rangeIndex] && ranges[rangeIndex]!.end <= open.startOffset) rangeIndex++;
+    const range = ranges[rangeIndex];
+    if (!range?.block || range.start > open.startOffset) continue;
+
+    if (cursor < open.startOffset) {
       segments.push({
         kind: "markdown",
-        markdown: markdown.slice(cursor, fold.start),
+        markdown: markdown.slice(cursor, open.startOffset),
         sourceOffset: cursor,
       });
     }
-    let body = markdown.slice(fold.openTagEnd, fold.end - fold.closeTagLength);
-    const summary = SUMMARY.exec(body);
-    if (summary) body = body.slice(summary[0].length);
-    const label = summary ? decodeHtmlEntities(summary[1]!.replace(/<[^>]*>/g, "")).trim() : "";
+    let bodyStart = open.endOffset;
+    let label = "";
+    const summary = node.childNodes.find(adapter.isElementNode);
+    const summaryStart = summary?.sourceCodeLocation?.startTag?.startOffset;
+    const summaryEnd = summary?.sourceCodeLocation?.endTag?.endOffset;
+    if (
+      summary?.tagName === "summary" &&
+      summaryStart !== undefined &&
+      summaryEnd !== undefined &&
+      !markdown.slice(bodyStart, summaryStart).trim()
+    ) {
+      const labelHtml = parser.parseFragment(markdown.slice(summaryStart, summaryEnd));
+      label = labelHtml.childNodes.map(plainText).join("").trim();
+      bodyStart = summaryEnd;
+    }
+    const close = node.sourceCodeLocation?.endTag;
     segments.push({
       kind: "details",
       summary:
         label || resolve(msg({ context: "fallback summary of a collapsed section" })`Details`),
-      body,
-      open: fold.open,
-      sourceOffset: fold.start,
+      body: markdown.slice(bodyStart, close?.startOffset ?? markdown.length),
+      open: node.attrs.some((attribute) => attribute.name === "open"),
+      sourceOffset: open.startOffset,
     });
-    cursor = fold.end;
+    cursor = close?.endOffset ?? markdown.length;
   }
+  if (segments.length === 0) return whole;
   if (cursor < markdown.length) {
     segments.push({ kind: "markdown", markdown: markdown.slice(cursor), sourceOffset: cursor });
   }

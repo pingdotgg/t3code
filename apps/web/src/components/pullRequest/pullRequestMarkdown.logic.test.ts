@@ -1,12 +1,15 @@
+import { splitPullRequestBody } from "@t3tools/client-runtime/pull-request-markdown";
 import type { Element, Root } from "hast";
 import { describe, expect, it } from "vite-plus/test";
 
 import { wordsHast } from "~/markdown/wordsHast";
+import { pullRequestAttachmentFromNode } from "~/markdown/pullRequestMedia";
 import {
   pullRequestCommentPreview,
   pullRequestFootnoteExtensions,
+  pullRequestInlineMediaExtensions,
   pullRequestMarkdownExtensions,
-  splitPullRequestBody,
+  withPullRequestFootnotes,
 } from "./pullRequestMarkdown.logic";
 
 function links(markdown: string) {
@@ -40,7 +43,7 @@ function links(markdown: string) {
   return found;
 }
 
-describe("splitPullRequestBody", () => {
+describe("withPullRequestFootnotes", () => {
   it("numbers footnotes across lifted video once, from one trailing section", () => {
     const body = [
       "See[^a].",
@@ -50,7 +53,7 @@ describe("splitPullRequestBody", () => {
       "> [^a]: First note",
       "- [^b]: Second note",
     ].join("\n\n");
-    const segments = splitPullRequestBody(body);
+    const segments = withPullRequestFootnotes(body, splitPullRequestBody(body));
     expect(segments.map((segment) => [segment.kind, segment.footnotes])).toEqual([
       ["markdown", "omit"],
       ["attachment", undefined],
@@ -100,6 +103,46 @@ describe("splitPullRequestBody", () => {
     const offset =
       after?.kind === "markdown" ? after.sourceOffset + after.text.indexOf("Also") : -1;
     expect(offset).toBe(body.indexOf("Also"));
+  });
+});
+
+describe("inline PR media", () => {
+  it("lifts only standalone media links and retains footnotes and task positions in the same tree", () => {
+    const media = "https://example.com/demo.mp4";
+    const body = [
+      "Before[^note].",
+      `[**Demo**][video]\nAfter the demo.`,
+      "- [ ] Verify playback",
+      `See [the recording](${media}) for context.\n\n\`\`\`md\n${media}\n\`\`\``,
+      `[video]: ${media}\n[^note]: First note`,
+    ].join("\n\n");
+    const tree = wordsHast(body, {
+      math: false,
+      breaks: true,
+      escapeHtml: false,
+      insights: false,
+      extensions: pullRequestInlineMediaExtensions(),
+    });
+    const blocks = tree.children.filter((node): node is Element => node.type === "element");
+    expect(blocks.map((node) => node.tagName)).toEqual([
+      "p",
+      "div",
+      "p",
+      "ul",
+      "p",
+      "pre",
+      "section",
+    ]);
+    expect(pullRequestAttachmentFromNode(blocks[1])).toEqual({
+      kind: "attachment",
+      media: "video",
+      url: media,
+      label: "Demo",
+    });
+    expect(blocks[2]?.children).toEqual([{ type: "text", value: "After the demo." }]);
+    expect(
+      blocks[3]?.children.find((node) => node.type === "element")?.position?.start.offset,
+    ).toBe(body.indexOf("- [ ]"));
   });
 });
 

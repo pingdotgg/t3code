@@ -2,7 +2,11 @@ import { T, useGT, Var } from "gt-react";
 import { ExternalLinkIcon, PaperclipIcon } from "lucide-react";
 import { useAtomValue } from "@effect/atom-react";
 import { markdownImageSourceFragment } from "@t3tools/client-runtime/markdown-images";
-import { makePullRequestMediaKindAtom } from "@t3tools/client-runtime/pull-request-markdown";
+import {
+  makePullRequestMediaKindAtom,
+  mayContainPullRequestHtmlMedia,
+  type PullRequestAttachment,
+} from "@t3tools/client-runtime/pull-request-markdown";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import {
   SOURCE_CONTROL_MEDIA_ASSET,
@@ -22,7 +26,9 @@ import { markdownImageCopy } from "../chat/ChatMarkdownMedia";
 import { MediaVideoPlayer } from "../media/MediaVideoPlayer";
 import {
   pullRequestFootnoteExtensions,
-  splitPullRequestBody,
+  pullRequestHtmlBodySegments,
+  pullRequestInlineMediaExtensions,
+  withPullRequestFootnotes,
   type PullRequestBodySegment,
 } from "./pullRequestMarkdown.logic";
 
@@ -110,7 +116,6 @@ function PullRequestBodySegmentView({
   lineBreaks: boolean;
   onTaskListChange: ((input: { markerOffset: number; checked: boolean }) => void) | undefined;
 }) {
-  const gt = useGT();
   const context = useContext(PullRequestMarkdownContext);
   const listPanelRef = useContext(PullRequestMarkdownPanelContext);
   const repository = context?.repository ?? undefined;
@@ -148,59 +153,90 @@ function PullRequestBodySegmentView({
       </div>
     );
   }
-  const hostMedia =
-    segment.kind === "attachment" ? sourceControlClients.mediaUrl(segment.url) : null;
-  if (segment.kind === "markdown" || segment.media !== "video") {
-    const markdown = (
+  if (segment.kind === "markdown") {
+    return (
       <ChatMarkdown
-        text={
-          segment.kind === "markdown"
-            ? segment.text
-            : markdownImageCopy(segment.label ?? "", segment.url, undefined)
-        }
+        text={segment.text}
         cwd={cwd}
         threadRef={threadRef}
         pullRequestPanelRef={threadRef ?? listPanelRef}
         environmentId={environmentId}
-        {...(segment.kind === "markdown" && segment.footnotes
-          ? { extensions: pullRequestFootnoteExtensions(context?.extensions, segment.footnotes) }
-          : context
-            ? { extensions: context.extensions }
-            : {})}
+        extensions={
+          segment.footnotes
+            ? pullRequestFootnoteExtensions(context?.extensions, segment.footnotes)
+            : context?.extensions
+        }
         lineBreaks={lineBreaks}
         sourceControlMedia
         sourceControlMediaRepository={repository}
         onTaskListChange={
-          onTaskListChange && segment.kind === "markdown"
-            ? ({ markerOffset, checked }) =>
-                onTaskListChange({
-                  markerOffset: segment.sourceOffset + markerOffset,
-                  checked,
-                })
-            : undefined
+          onTaskListChange &&
+          (({ markerOffset, checked }) =>
+            onTaskListChange({ markerOffset: segment.sourceOffset + markerOffset, checked }))
         }
       />
     );
-    if (segment.kind === "markdown" || segment.media === "image") return markdown;
+  }
+  return (
+    <PullRequestAttachmentView
+      attachment={segment}
+      cwd={cwd}
+      environmentId={environmentId}
+      image={
+        segment.media !== "video" ? (
+          <ChatMarkdown
+            text={markdownImageCopy(segment.label ?? "", segment.url, undefined)}
+            cwd={cwd}
+            threadRef={threadRef}
+            pullRequestPanelRef={threadRef ?? listPanelRef}
+            environmentId={environmentId}
+            extensions={context?.extensions}
+            lineBreaks={lineBreaks}
+            sourceControlMedia
+            sourceControlMediaRepository={repository}
+          />
+        ) : undefined
+      }
+    />
+  );
+}
+
+function PullRequestAttachmentView({
+  attachment,
+  cwd,
+  environmentId,
+  image,
+}: {
+  attachment: PullRequestAttachment;
+  cwd: string;
+  environmentId: EnvironmentId;
+  image: ReactNode;
+}) {
+  const gt = useGT();
+  const repository = useContext(PullRequestMarkdownContext)?.repository ?? undefined;
+  const { url, media, label } = attachment;
+  const hostMedia = sourceControlClients.mediaUrl(url);
+  if (media === "image") return image;
+  if (media === "unknown") {
     const fallback = (
       <PullRequestAttachmentLink
-        attachmentUrl={segment.url}
+        attachmentUrl={url}
         sourceControlHostLabel={hostMedia?.definition.label}
-        label={segment.label}
+        label={label}
       />
     );
     return hostMedia === null ? (
       fallback
     ) : (
       <PullRequestHostMedia
-        key={segment.url}
+        key={url}
         environmentId={environmentId}
         cwd={cwd}
-        url={segment.url}
+        url={url}
         fetchUrl={hostMedia.fetchUrl}
         repository={repository}
-        label={segment.label}
-        image={markdown}
+        label={label}
+        image={image}
         fallback={fallback}
       />
     );
@@ -208,22 +244,22 @@ function PullRequestBodySegmentView({
   if (hostMedia !== null) {
     return (
       <PullRequestHostMedia
-        key={`${segment.id}:${segment.url}`}
+        key={url}
         environmentId={environmentId}
         cwd={cwd}
-        url={segment.url}
+        url={url}
         fetchUrl={hostMedia.fetchUrl}
         repository={repository}
-        label={segment.label}
+        label={label}
       />
     );
   }
   return (
     <MediaVideoPlayer
-      key={`${segment.id}:${segment.url}`}
-      src={segment.url}
-      originalUrl={segment.url}
-      label={segment.label ?? gt`Pull request video`}
+      key={url}
+      src={url}
+      originalUrl={url}
+      label={label ?? gt`Pull request video`}
       className="w-full"
       videoClassName="rounded-lg border border-border/60"
     />
@@ -279,9 +315,12 @@ export function PullRequestMarkdown({
   /** `markerOffset` is into `text`. Checkboxes stay read-only without it. */
   onTaskListChange?: ((input: { markerOffset: number; checked: boolean }) => void) | undefined;
 }) {
-  const segments = splitPullRequestBody(text);
+  const hasHtmlMedia = mayContainPullRequestHtmlMedia(text);
+  const htmlSegments = useAtomValue(pullRequestHtmlBodySegments(hasHtmlMedia ? text : null));
   const context = useContext(PullRequestMarkdownContext);
+  const listPanelRef = useContext(PullRequestMarkdownPanelContext);
   const resolvedThreadRef = threadRef ?? context?.threadRef ?? undefined;
+  const resolvedBreaks = lineBreaks ?? context?.lineBreaks ?? false;
   return (
     <div
       className={cn(
@@ -290,17 +329,40 @@ export function PullRequestMarkdown({
       )}
       data-image-gallery
     >
-      {segments.map((segment) => (
-        <PullRequestBodySegmentView
-          key={segment.id}
-          segment={segment}
+      {hasHtmlMedia ? (
+        withPullRequestFootnotes(text, htmlSegments).map((segment) => (
+          <PullRequestBodySegmentView
+            key={segment.id}
+            segment={segment}
+            cwd={cwd}
+            environmentId={environmentId}
+            threadRef={resolvedThreadRef}
+            lineBreaks={resolvedBreaks}
+            onTaskListChange={onTaskListChange}
+          />
+        ))
+      ) : (
+        <ChatMarkdown
+          text={text}
           cwd={cwd}
-          environmentId={environmentId}
           threadRef={resolvedThreadRef}
-          lineBreaks={lineBreaks ?? context?.lineBreaks ?? false}
+          pullRequestPanelRef={resolvedThreadRef ?? listPanelRef}
+          environmentId={environmentId}
+          extensions={pullRequestInlineMediaExtensions(context?.extensions)}
+          lineBreaks={resolvedBreaks}
+          sourceControlMedia
+          sourceControlMediaRepository={context?.repository ?? undefined}
           onTaskListChange={onTaskListChange}
+          renderAttachment={(attachment, image) => (
+            <PullRequestAttachmentView
+              attachment={attachment}
+              cwd={cwd}
+              environmentId={environmentId}
+              image={image}
+            />
+          )}
         />
-      ))}
+      )}
     </div>
   );
 }

@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import {
-  extractInlineMarkdownImageUrls,
-  markdownLinksJson,
-  markdownParts,
-  markdownWithMultilineFileLinks,
-  rewriteInlineMarkdownImageUrls,
-} from "./markdownDocument.ts";
+import { loadMarkdownHtmlParser } from "@t3tools/client-runtime/markdown-html";
+import { markdownLinksJson, markdownWithMultilineFileLinks } from "./markdownDocument.ts";
+import { markdownImageDocument, rewriteInlineMarkdownImages } from "./markdownImages.ts";
+
+const markdownParts = (source: string) => markdownImageDocument(source).parts;
+const inlineImageUrls = (source: string) =>
+  markdownImageDocument(source).inlineImages.map(({ image }) => image.url);
 
 describe("markdownParts", () => {
   it("splits out images alone on a line, but not ones in code or lists", () => {
@@ -24,6 +24,16 @@ describe("markdownParts", () => {
       {
         kind: "markdown",
         line: 2,
+        text: "```\n![code](./code.png)\n```\n- ![listed](./listed.png)",
+      },
+    ]);
+    const longPrefix = "An earlier paragraph in a long reply.\r\n\r\n".repeat(150);
+    expect(markdownParts(longPrefix + markdown)).toEqual([
+      { kind: "markdown", line: 0, text: longPrefix + "Before" },
+      { kind: "image", line: 301, image: { alt: "shot", url: "./shot.png" } },
+      {
+        kind: "markdown",
+        line: 302,
         text: "```\n![code](./code.png)\n```\n- ![listed](./listed.png)",
       },
     ]);
@@ -53,13 +63,14 @@ describe("markdownParts", () => {
     ]);
   });
 
-  it("splits multiple images on the same line, trailing images after prose, and HTML img tags", () => {
+  it("splits multiple images on the same line, trailing images after prose, and HTML img tags", async () => {
     const markdown = [
       "![Before](/tmp/before.png) ![After](/tmp/after.png)",
       "Result: ![Shot](file:///Users/julius/shot(1).png)",
-      '<img src="/Users/julius/html.png" alt="HTML Shot" />',
+      '<img title="More > less" src="/Users/julius/html.png" alt="HTML Shot" />',
     ].join("\n");
-    expect(markdownParts(markdown)).toEqual([
+    const html = await loadMarkdownHtmlParser();
+    expect(markdownImageDocument(markdown, html).parts).toEqual([
       { kind: "image", line: 0, image: { alt: "Before", url: "/tmp/before.png" } },
       { kind: "image", line: 0, slot: 1, image: { alt: "After", url: "/tmp/after.png" } },
       { kind: "markdown", line: 1, text: "Result:" },
@@ -89,6 +100,14 @@ describe("markdownParts", () => {
         ].join("\n"),
       },
     ]);
+    expect(
+      markdownParts(
+        "See [the docs][docs].\n\n![Shot](./shot.png)\n\n[docs]: https://example.com/docs",
+      )[0],
+    ).toMatchObject({
+      kind: "markdown",
+      text: "[docs]: https://example.com/docs\n\nSee [the docs][docs].\n",
+    });
   });
 
   it("handles angle-bracketed paths with spaces, titles, and CRLF line endings", () => {
@@ -103,22 +122,29 @@ describe("markdownParts", () => {
 describe("inline markdown image extraction and rewriting", () => {
   it("extracts and rewrites nested images in lists and tables without touching code", () => {
     const markdown = [
-      "- ![Shot](/Users/julius/a.png)",
+      '- ![Shot](/Users/julius/a.png "Screenshot")',
       "| ![Table](./b.png) | `![Ignored](/Users/julius/c.png)` |",
       "```md",
       "![Code](/Users/julius/d.png)",
       "```",
+      "> ```md",
+      "> ![Quoted code](./quoted.png)",
+      "> ```",
     ].join("\n");
-    expect(extractInlineMarkdownImageUrls(markdown)).toEqual(["/Users/julius/a.png", "./b.png"]);
-    const rewritten = rewriteInlineMarkdownImageUrls(
-      markdown,
+    expect(inlineImageUrls(markdown)).toEqual(["/Users/julius/a.png", "./b.png"]);
+    const rewritten = rewriteInlineMarkdownImages(
+      markdownImageDocument(markdown),
       new Map([
         ["/Users/julius/a.png", "http://127.0.0.1:4100/api/assets/signed-a"],
         ["./b.png", "http://127.0.0.1:4100/api/assets/signed-b"],
       ]),
+    )
+      .flatMap((part) => (part.kind === "markdown" ? [part.text] : []))
+      .join("\n");
+    expect(rewritten).toContain(
+      '- ![Shot](http://127.0.0.1:4100/api/assets/signed-a "Screenshot")',
     );
-    expect(rewritten).toContain("- ![Shot](<http://127.0.0.1:4100/api/assets/signed-a>)");
-    expect(rewritten).toContain("| ![Table](<http://127.0.0.1:4100/api/assets/signed-b>) |");
+    expect(rewritten).toContain("| ![Table](http://127.0.0.1:4100/api/assets/signed-b) |");
     expect(rewritten).toContain("`![Ignored](/Users/julius/c.png)`");
     expect(rewritten).toContain("![Code](/Users/julius/d.png)");
   });
@@ -127,10 +153,13 @@ describe("inline markdown image extraction and rewriting", () => {
     for (const fence of ["~~~", "```"]) {
       const markdown = [fence, `${fence}not-a-close`, "![code](./code.png)", fence].join("\n");
       expect(markdownParts(markdown)).toEqual([{ kind: "markdown", line: 0, text: markdown }]);
-      expect(extractInlineMarkdownImageUrls(markdown)).toEqual([]);
+      expect(inlineImageUrls(markdown)).toEqual([]);
       expect(
-        rewriteInlineMarkdownImageUrls(markdown, new Map([["./code.png", "https://signed"]])),
-      ).toBe(markdown);
+        rewriteInlineMarkdownImages(
+          markdownImageDocument(markdown),
+          new Map([["./code.png", "https://signed"]]),
+        ),
+      ).toEqual(markdownParts(markdown));
     }
   });
 
@@ -140,7 +169,7 @@ describe("inline markdown image extraction and rewriting", () => {
       { kind: "markdown", line: 0, text: "~~~md\n![code](./code.png)\n~~~ \t" },
       { kind: "image", line: 3, image: { alt: "shot", url: "./shot.png" } },
     ]);
-    expect(extractInlineMarkdownImageUrls(markdown)).toEqual(["./shot.png"]);
+    expect(inlineImageUrls(markdown)).toEqual([]);
   });
 });
 

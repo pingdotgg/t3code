@@ -1,4 +1,5 @@
 import { markdownMathRanges } from "@t3tools/shared/markdownMath";
+import type { MarkdownHtmlParser } from "@t3tools/client-runtime/markdown-html";
 import { createAssistantTextSelector } from "@t3tools/shared/assistantCitations";
 import {
   splitCodexArtifactTemplateMarkdown,
@@ -63,12 +64,13 @@ function citationText(markdown: string): string {
 
 function citationSegments(
   markdown: string,
+  htmlParser: MarkdownHtmlParser | null | undefined,
   path = "",
   definitions = markdownReferenceDefinitions(markdown),
 ): Array<{ path: string; text: string }> {
-  return splitMarkdownDetails(markdown).flatMap((block, index) => {
+  return splitMarkdownDetails(markdown, htmlParser).flatMap((block, index) => {
     if (block.kind === "details")
-      return citationSegments(block.body, `${path}${index}/`, definitions);
+      return citationSegments(block.body, htmlParser, `${path}${index}/`, definitions);
     return splitCodexArtifactTemplateMarkdown(block.markdown).flatMap((segment, segmentIndex) =>
       segment.kind === "markdown"
         ? [
@@ -93,11 +95,18 @@ function occurrences(text: string, quote: string): number[] {
   return result;
 }
 
-export function collectMobileAssistantTextSelectors(markdown: string, path: string, text: string) {
+export function collectMobileAssistantTextSelectors(
+  markdown: string,
+  path: string,
+  text: string,
+  htmlParser?: MarkdownHtmlParser | null,
+) {
   if (!text.trim()) return [];
   const normalize = (value: string) => value.replace(/\s+/g, " ");
   const quote = normalize(text);
-  const segments = citationSegments(markdown).filter((segment) => segment.text.trim().length > 0);
+  const segments = citationSegments(markdown, htmlParser).filter(
+    (segment) => segment.text.trim().length > 0,
+  );
   const segmentIndex = segments.findIndex((segment) => segment.path === path);
   const segment = segments[segmentIndex];
   if (!segment) return [];

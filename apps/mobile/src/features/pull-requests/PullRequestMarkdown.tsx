@@ -1,7 +1,8 @@
 import {
-  splitPullRequestBody,
+  pullRequestBodySegmentsAtom,
   type PullRequestBodySegment,
 } from "@t3tools/client-runtime/pull-request-markdown";
+import { useAtomValue } from "@effect/atom-react";
 import { markdownTaskMarkerOffset } from "@t3tools/shared/markdownTaskList";
 import type { ReactNode } from "react";
 import { View } from "react-native";
@@ -28,7 +29,11 @@ import { useOpenPullRequest } from "../../native/useOpenPullRequest";
 import { SelectableMarkdownText } from "../../native/SelectableMarkdownText";
 import { useMarkdownPreviewStyles } from "../files/FileMarkdownPreview";
 import { markdownImageSources } from "../../lib/markdownImageSources";
-import { markdownReferenceDefinitions } from "../../lib/markdownDocument";
+import {
+  markdownReferenceDefinitions,
+  parseMarkdownSource,
+  type MarkdownNode,
+} from "../../lib/markdownDocument";
 import { FilePreviewGallery, useFilePreviewGallery } from "../../components/ui/FilePreviewGallery";
 import { pullRequestImageSource } from "./pullRequestMediaSource";
 import {
@@ -46,6 +51,17 @@ const AutolinksContext = createContext<((text: string) => ReadonlyArray<Referenc
 const LineBreaksContext = createContext(false);
 const GithubEmojiContext = createContext(false);
 const ChangeRequestUrlContext = createContext<string | null>(null);
+export function usePullRequestBodySegments(markdown: string | null) {
+  const segments = useMemo(
+    () =>
+      pullRequestBodySegmentsAtom(markdown, {
+        parse: parseMarkdownSource,
+        findDefinitions: markdownReferenceDefinitions,
+      }),
+    [markdown],
+  );
+  return useAtomValue(segments);
+}
 
 export function PullRequestMarkdownRepository(props: {
   /** The change request the markdown belongs to, whose host decides what its text links. */
@@ -112,6 +128,8 @@ function MarkdownImage(props: {
 
 export function PullRequestMarkdown(props: {
   readonly markdown: string;
+  readonly segments?: ReadonlyArray<PullRequestBodySegment>;
+  readonly imageDocument?: MarkdownNode;
   readonly imageGroupMarkdown?: string;
   readonly lineBreaks?: boolean;
   /**
@@ -125,13 +143,14 @@ export function PullRequestMarkdown(props: {
 }) {
   const mediaContext = useContext(PullRequestMediaContext);
   const changeRequestUrl = useContext(ChangeRequestUrlContext);
-  const segments = useMemo(
-    () => splitPullRequestBody(props.markdown, markdownReferenceDefinitions),
-    [props.markdown],
+  const ownSegments = usePullRequestBodySegments(
+    props.segments === undefined ? props.markdown : null,
   );
+  const segments = props.segments ?? ownSegments;
   const [undoneTicks, setUndoneTicks] = useState(0);
   const gallery: FilePreviewItem[] = markdownImageSources(
     props.imageGroupMarkdown ?? props.markdown,
+    props.imageGroupMarkdown === undefined ? props.imageDocument : undefined,
   )
     .map((href) => (changeRequestUrl ? resolveChangeRequestMediaUrl(href, changeRequestUrl) : href))
     .filter(

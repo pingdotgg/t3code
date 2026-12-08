@@ -35,6 +35,7 @@
     "diff": "8.0.3",
     "effect": "catalog:",
     "gt-i18n": "2.0.0-samsara.15",
+    "mdast-util-to-markdown": "^2.1.2",
     "nitro-networking": "0.4.0",
     "nitro-ui-cli": "0.4.0",
     "nitro-ui-core": "0.4.0",
@@ -42,10 +43,14 @@
     "nitro-ui-navigation": "0.4.0",
     "nitro-ui-renderer": "0.4.0",
     "nitro-ui-runtime": "0.4.0",
-    "react": "catalog:"
+    "react": "catalog:",
+    "remark-gfm": "catalog:",
+    "remark-parse": "catalog:",
+    "unified": "catalog:"
   },
   "devDependencies": {
     "@effect/vitest": "catalog:",
+    "@types/mdast": "^4.0.4",
     "@types/react": "catalog:",
     "vite-plus": "catalog:"
   }

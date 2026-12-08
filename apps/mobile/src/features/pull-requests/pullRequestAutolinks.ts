@@ -1,10 +1,6 @@
 import { githubEmojiAliases } from "@t3tools/client-runtime/pull-request-markdown";
 import type { ReferenceAutolink } from "@t3tools/client-runtime/source-control-clients";
-import remarkGfm from "remark-gfm";
-import remarkParse from "remark-parse";
-import { unified } from "unified";
-
-import { splitLeadingBom } from "../../lib/markdownDocument";
+import { parseMarkdownSource, splitLeadingBom } from "../../lib/markdownDocument";
 
 type MarkdownNode = {
   readonly type: string;
@@ -17,7 +13,6 @@ type MarkdownNode = {
   readonly children?: readonly MarkdownNode[] | undefined;
 };
 
-const parser = unified().use(remarkParse).use(remarkGfm);
 const HTML_BLOCK_PARENTS = new Set(["root", "blockquote", "listItem", "footnoteDefinition"]);
 const UNLINKED_TYPES = new Set([
   "link",
@@ -94,7 +89,7 @@ export function nativePullRequestMarkdown(
       }
     }
   };
-  visit(parser.parse(markdown), false);
+  visit(parseMarkdownSource(markdown), false);
   if (edits.length === 0) return unchanged;
   let rewritten = "";
   let cursor = 0;
