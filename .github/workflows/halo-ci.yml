@@ -98,7 +98,8 @@ jobs:
     name: iOS prebuild and Swift syntax
     needs: changes
     if: needs.changes.outputs.ios == 'true'
-    runs-on: macos-26
+    # Prebuild and syntax parsing need no Xcode, and hosted macOS runners are often unavailable.
+    runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
       - *checkout
@@ -106,7 +107,9 @@ jobs:
       - name: Install locked mobile dependencies
         run: vp install --frozen-lockfile --filter @t3tools/mobile...
       - name: Parse tracked iOS Swift sources
-        run: git ls-files -z -- ':(glob)apps/mobile/**/*.swift' | xargs -0 -n 1 xcrun swiftc -frontend -parse
+        run: |
+          swiftc --version
+          git ls-files -z -- ':(glob)apps/mobile/**/*.swift' | xargs -0 -n 1 swiftc -frontend -parse
       - name: Generate and inspect the production iOS project
         working-directory: apps/mobile
         env:
@@ -114,12 +117,15 @@ jobs:
           EXPO_NO_DOTENV: "1"
         run: |
           vp exec expo prebuild --platform ios --no-install
-          plist=ios/Halo/Info.plist
-          test "$(plutil -extract CFBundleDisplayName raw -o - "$plist")" = 'Halo'
-          plutil -extract CFBundleURLTypes json -o - "$plist" |
-            jq -e 'any(.[].CFBundleURLSchemes[]; . == "halo")'
+          python3 - <<'EOF'
+          import plistlib
+          info = plistlib.load(open("ios/Halo/Info.plist", "rb"))
+          assert info["CFBundleDisplayName"] == "Halo", info["CFBundleDisplayName"]
+          assert any("halo" in t.get("CFBundleURLSchemes", []) for t in info["CFBundleURLTypes"])
+          expo = plistlib.load(open("ios/Halo/Supporting/Expo.plist", "rb"))
+          assert expo["EXUpdatesEnabled"] is False
+          EOF
           grep -Eq '^[[:space:]]*PRODUCT_BUNDLE_IDENTIFIER = "?com\.columbuslabs\.halo"?;' ios/Halo.xcodeproj/project.pbxproj
-          test "$(plutil -extract EXUpdatesEnabled raw -o - ios/Halo/Supporting/Expo.plist)" = false
 
   required:
     name: Halo CI
