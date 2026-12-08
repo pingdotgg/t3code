@@ -88,10 +88,15 @@ const withLimits = (document: ManagedPolicyDocument, patch: FieldPatch<ManagedPo
   return Object.keys(limits).length === 0 ? rest : { ...rest, limits };
 };
 
-const withProviderInstances = (
+/** Pins `driver` to `instance`, or unpins it with `undefined`. */
+const withProviderInstance = (
   document: ManagedPolicyDocument,
-  instances: Readonly<Record<string, ManagedProviderInstance>>,
+  driver: string,
+  instance: ManagedProviderInstance | undefined,
 ) => {
+  const { [driver]: _removed, ...others }: Readonly<Record<string, ManagedProviderInstance>> =
+    document.limits?.providers?.instances ?? {};
+  const instances = instance === undefined ? others : { ...others, [driver]: instance };
   const { instances: _old, ...providers } = document.limits?.providers ?? {};
   const next = Object.keys(instances).length === 0 ? providers : { ...providers, instances };
   return withLimits(document, {
@@ -422,15 +427,7 @@ function ProviderPinsSection(props: { document: ManagedPolicyDocument; update: U
   const instances: Readonly<Record<string, ManagedProviderInstance>> =
     props.document.limits?.providers?.instances ?? {};
   const setInstance = (driver: string, instance: ManagedProviderInstance | undefined) =>
-    props.update((doc) => {
-      const current: Readonly<Record<string, ManagedProviderInstance>> =
-        doc.limits?.providers?.instances ?? {};
-      const { [driver]: _old, ...rest } = current;
-      return withProviderInstances(
-        doc,
-        instance === undefined ? rest : { ...rest, [driver]: instance },
-      );
-    });
+    props.update((doc) => withProviderInstance(doc, driver, instance));
   const unpinned = PROVIDER_DRIVERS.filter((driver) => instances[driver] === undefined);
   return (
     <SettingsSection
