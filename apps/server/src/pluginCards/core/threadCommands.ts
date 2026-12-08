@@ -33,6 +33,8 @@ export class ThreadCommands extends Context.Service<
   {
     /** The thread's command items that have finished, with full output. */
     readonly list: (threadId: ThreadId) => Effect.Effect<ReadonlyArray<ThreadCommandItem>>;
+    /** The thread's latest event sequence: while it holds, `list` returns the same items. */
+    readonly revision: (threadId: ThreadId) => Effect.Effect<number | null>;
     /**
      * `existing` as `list` reads it, and `completed` each command item that finishes after that
      * read began. An item finishing during the read can appear in both.
@@ -143,7 +145,10 @@ const make = Effect.fn("ThreadCommands.make")(function* () {
     return { existing, completed };
   });
 
-  return ThreadCommands.of({ list, follow });
+  const revision = (threadId: ThreadId) =>
+    eventStore.latestAgentSequence(threadId).pipe(Effect.orElseSucceed(() => null));
+
+  return ThreadCommands.of({ list, follow, revision });
 });
 
 export const layer = Layer.effect(ThreadCommands, make());

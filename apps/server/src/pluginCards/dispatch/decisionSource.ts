@@ -188,6 +188,8 @@ export interface DispatchDecisionSourceOptions {
   readonly runFeedPath?: string;
   /** A chat's finished commands, to find the chat that raised a decision no session maps. */
   readonly commandsOf?: (threadId: ThreadId) => Effect.Effect<ReadonlyArray<RecognizableCommand>>;
+  /** Unchanged while `commandsOf` would return the same commands; null forces a fresh read. */
+  readonly commandsRevision?: (threadId: ThreadId) => Effect.Effect<number | null>;
 }
 
 export const makeDispatchDecisionSource = Effect.fn("PluginCards.makeDispatchDecisionSource")(
@@ -203,6 +205,7 @@ export const makeDispatchDecisionSource = Effect.fn("PluginCards.makeDispatchDec
     const runFeed = options?.runFeedPath ?? runFeedPath(env, home);
     const commandsOf =
       options?.commandsOf ?? (() => Effect.succeed<ReadonlyArray<RecognizableCommand>>([]));
+    const commandsRevision = options?.commandsRevision ?? (() => Effect.succeed(null));
     const services = yield* Effect.context<PluginCardSourceServices>();
 
     const signals = yield* PubSub.unbounded<void>();
@@ -345,6 +348,7 @@ export const makeDispatchDecisionSource = Effect.fn("PluginCards.makeDispatchDec
     const runPermit = yield* Semaphore.make(1);
     const runThreads = new Map<string, ThreadId>();
     const raisers = new Map<string, ReadonlyArray<ThreadId>>();
+    const ownedKeys = new Map<ThreadId, { revision: number; keys: ReadonlySet<string> }>();
 
     const openedRuns = runPermit.withPermits(1)(
       Effect.gen(function* () {
@@ -485,6 +489,19 @@ export const makeDispatchDecisionSource = Effect.fn("PluginCards.makeDispatchDec
       }));
     });
 
+    const ownedKeysOf = Effect.fnUntraced(function* (threadId: ThreadId) {
+      // Read before the commands, so a command finishing mid-read leaves the cached revision stale.
+      const revision = yield* commandsRevision(threadId);
+      const cached = ownedKeys.get(threadId);
+      if (revision !== null && cached?.revision === revision) return cached.keys;
+      const keys = new Set<string>();
+      for (const command of yield* commandsOf(threadId)) {
+        for (const ref of recognize(command)) if (ref.owns === true) keys.add(ref.key);
+      }
+      if (revision !== null) ownedKeys.set(threadId, { revision, keys });
+      return keys;
+    });
+
     // Only chats working in the decision's directory are read; sharing it proves nothing.
     const raisingThreads = Effect.fnUntraced(function* (record: DispatchDecisionRecord) {
       const cardId = decisionCardId(record.dir, record.id);
@@ -493,11 +510,7 @@ export const makeDispatchDecisionSource = Effect.fn("PluginCards.makeDispatchDec
       const key = `${record.dir}#${record.id}`;
       const found: Array<ThreadId> = [];
       for (const candidate of yield* index.threadsForDir(record.dir)) {
-        const commands = yield* commandsOf(candidate);
-        const owns = commands.some((command) =>
-          recognize(command).some((ref) => ref.owns === true && ref.key === key),
-        );
-        if (owns) found.push(candidate);
+        if ((yield* ownedKeysOf(candidate)).has(key)) found.push(candidate);
       }
       if (found.length > 0) raisers.set(cardId, found);
       return found;
@@ -566,7 +579,11 @@ export const makeDispatchDecisionSource = Effect.fn("PluginCards.makeDispatchDec
         Effect.asVoid,
       );
 
-    yield* Stream.merge(Stream.fromPubSub(diskEvents), index.decisionMappingChanges).pipe(
+    // A moved workspace changes the directory each past command resolves to.
+    const mappingChanges = index.decisionMappingChanges.pipe(
+      Stream.tap(() => Effect.sync(() => ownedKeys.clear())),
+    );
+    yield* Stream.merge(Stream.fromPubSub(diskEvents), mappingChanges).pipe(
       Stream.debounce(CHANGE_DEBOUNCE),
       Stream.runForEach(() =>
         invalidate.pipe(

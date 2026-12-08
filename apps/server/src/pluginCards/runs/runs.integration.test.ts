@@ -66,6 +66,7 @@ const index = Layer.succeed(
 
 const threadCommands = Layer.succeed(ThreadCommands.ThreadCommands, {
   list: () => Effect.succeed([]),
+  revision: () => Effect.succeed(null),
   follow: () => Effect.succeed({ existing: [], completed: Stream.empty }),
 });
 

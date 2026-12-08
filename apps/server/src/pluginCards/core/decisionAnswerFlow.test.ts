@@ -195,6 +195,7 @@ const harness = Effect.fnUntraced(function* (options: HarnessOptions = {}) {
       );
     const threadCommands = Layer.succeed(ThreadCommands.ThreadCommands, {
       list: (threadId) => Effect.succeed(commandItems(threadId)),
+      revision: () => Effect.succeed(null),
       follow: (threadId) =>
         Effect.succeed({ existing: commandItems(threadId), completed: Stream.never }),
     });
