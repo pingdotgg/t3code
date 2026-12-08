@@ -2882,11 +2882,13 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       });
     });
 
+    // A turn's background child outlives it, so a request either could have asked stays the child's.
     const runningTurns = () => {
       const sessions = new Map<ActiveTurn, string>();
       for (const sessionId of threads.keys()) {
         const turn = requestTurn(sessionId)?.turn;
-        if (turn !== undefined && !turn.awaitingStart && !sessions.has(turn)) {
+        if (turn === undefined || turn.awaitingStart) continue;
+        if (!sessions.has(turn) || callsAbove(sessionId).some((call) => call.background)) {
           sessions.set(turn, sessionId);
         }
       }
@@ -2908,7 +2910,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       if (connection.external) {
         const active = yield* client.session
           .active()
-          .pipe(Effect.timeout(ACTIVE_CHECK_TIMEOUT), Effect.option);
+          .pipe(Effect.retry({ times: 2 }), Effect.timeout(ACTIVE_CHECK_TIMEOUT), Effect.option);
         const running = active._tag === "None" ? [] : Object.keys(active.value);
         const ours = running.every(
           (sessionId) => ownerOf(sessionId) !== undefined || strays.has(sessionId),

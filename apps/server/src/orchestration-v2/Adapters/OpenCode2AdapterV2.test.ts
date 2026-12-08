@@ -2298,6 +2298,24 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
     }),
   );
 
+  it.effect("keeps a global MCP elicitation open for a background subagent past its turn", () =>
+    Effect.gen(function* () {
+      const { runtime, thread } = yield* resumed([
+        ...backgroundLaunch(CHILD),
+        elicitationAskedIn(WORK),
+        event("session.execution.succeeded", { sessionID: SESSION }),
+      ]);
+      const requests = yield* requestsUntil(runtime, 1);
+      yield* runtime.startTurn(withLineage(thread));
+      assert.deepEqual(
+        (yield* Fiber.join(requests)).map((e) =>
+          e.type === "runtime_request.updated" ? e.runtimeRequest.status : undefined,
+        ),
+        ["pending"],
+      );
+    }).pipe(Effect.scoped),
+  );
+
   // The form names no session, so while another client's session runs it may be theirs to answer.
   it.effect("leaves a global MCP elicitation alone while another client's session runs", () =>
     Effect.gen(function* () {
