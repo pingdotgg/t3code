@@ -78,12 +78,12 @@ function PdfPreviewSession(props: {
   const [retrying, setRetrying] = useState(false);
   const closed = useRef(false);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a retry that settles after the viewer closes must not start another download
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    closed.current = false;
+    return () => {
       closed.current = true;
-    },
-    [],
-  );
+    };
+  }, []);
   const retry = async () => {
     setRetrying(true);
     const next = await props.refreshUri?.().catch(() => null);
