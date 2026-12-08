@@ -150,12 +150,15 @@ export const listen: Effect.Effect<
       if (!needed.has(id) && !overlay.window.isDestroyed()) overlay.window.hide();
   };
 
-  /** Agents with the same name get numbered tags; visible cursors get distinct tag colors. */
+  /** Visible agents with the same name get numbered tags; visible cursors get distinct tag colors. */
   const cursorFor = (id: string, name: string): Cursor => {
     const existing = cursors.get(id);
     if (existing && existing.name === name) return existing;
     const others = [...cursors.entries()].filter(([other]) => other !== id).map(([, c]) => c);
-    const sameName = others.filter((other) => other.name === name).length;
+    // Cursors of finished threads stay in the map, so only on-screen ones claim a number.
+    const taken = new Set(others.filter((other) => other.visible).map((other) => other.tag));
+    let number = 1;
+    while (taken.has(number === 1 ? name : `${name} ${number}`)) number += 1;
     let tone = 0;
     while (tone < TONES && others.some((other) => other.visible && other.tone === tone)) tone += 1;
     const cursor: Cursor = {
@@ -165,7 +168,7 @@ export const listen: Effect.Effect<
       gliding: existing?.gliding ?? [],
       idleFiber: existing?.idleFiber,
       name,
-      tag: sameName === 0 ? name : `${name} ${sameName + 1}`,
+      tag: number === 1 ? name : `${name} ${number}`,
       tone: tone % TONES,
     };
     cursors.set(id, cursor);
@@ -181,6 +184,8 @@ export const listen: Effect.Effect<
         ? m(DEFAULT_AGENT_LABEL)
         : request.label;
     const cursor = cursorFor(id, agentLabel);
+    // The previous glide's idle timer must not fire while this glide is being set up.
+    if (cursor.idleFiber) yield* Fiber.interrupt(cursor.idleFiber);
     const now = yield* Clock.currentTimeMillis;
     const target = { x: request.x, y: request.y };
     let from: Point;
@@ -243,7 +248,6 @@ export const listen: Effect.Effect<
       { concurrency: "unbounded", discard: true },
     );
 
-    if (cursor.idleFiber) yield* Fiber.interrupt(cursor.idleFiber);
     cursor.idleFiber = yield* Effect.gen(function* () {
       // Once arrived, drop overlays on displays cursors only passed through.
       yield* Effect.sleep(durationMs + 50);
