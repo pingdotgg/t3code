@@ -2,6 +2,7 @@ import { assert, describe, it } from "@effect/vitest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import type * as Electron from "electron";
 import { beforeEach, vi } from "vite-plus/test";
 
@@ -90,6 +91,28 @@ describe("ElectronWindow", () => {
     windowsForegroundPrepareMock.mockReset().mockResolvedValue(false);
     windowsForegroundCloseMock.mockReset();
   });
+
+  it.effect("keeps both application windows registered until each closes", () =>
+    Effect.gen(function* () {
+      const service = yield* ElectronWindow.ElectronWindow;
+      const makeWindow = (id: number) =>
+        ({
+          webContents: { id },
+          isDestroyed: () => false,
+          isFocused: () => id === 1,
+        }) as unknown as Electron.BrowserWindow;
+      const first = makeWindow(1);
+      const second = makeWindow(2);
+      yield* service.setMain(first);
+      yield* service.setMain(second);
+      assert.deepEqual(yield* service.main, Option.some(first));
+      assert.deepEqual(yield* service.mainForSender(2), Option.some(second));
+      assert.deepEqual(yield* service.mainForSender(3), Option.none());
+      yield* service.clearMain(Option.some(first));
+      assert.deepEqual(yield* service.mainForSender(1), Option.none());
+      assert.deepEqual(yield* service.main, Option.some(second));
+    }).pipe(Effect.provide(layerTest)),
+  );
 
   it.effect("never falls back to an auxiliary window as the main window", () =>
     Effect.gen(function* () {

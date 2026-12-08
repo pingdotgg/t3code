@@ -631,7 +631,9 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
   let forwardedShortcuts: ReadonlyArray<PreviewForwardedShortcut> = [];
   const annotationThemeRef = yield* Ref.make(DEFAULT_ANNOTATION_THEME);
   const annotationSendEnabled = new Map<string, boolean>();
-  const mainWindowRef = yield* Ref.make<Option.Option<BrowserWindow>>(Option.none());
+  const mainWindows = new Set<BrowserWindow>();
+  // Lets a closing window stop only the captures and picture-in-picture its own previews own.
+  const tabHostWebContentsIds = new Map<string, number>();
   const tabsRef = yield* SynchronizedRef.make<ReadonlyMap<string, PreviewTabState>>(new Map());
   const attachedRef = yield* Ref.make<ReadonlyMap<number, ManagedListeners>>(new Map());
   const listenersRef = yield* Ref.make<ReadonlySet<Listener>>(new Set());
@@ -658,7 +660,6 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
   let pendingRecording: PendingRecording | null = null;
   const displayMediaHandlerSessions = new WeakSet<Session>();
   let frameCaptureWindowOpen = true;
-  let currentMainWindow: BrowserWindow | undefined;
   let mainWindowCleanupFiber: Fiber.Fiber<void, never> | undefined;
   const tabLifecycleLocks = new Map<
     string,
@@ -757,9 +758,9 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     );
   });
   const setFrameCaptureBackgroundThrottling = Effect.fnUntraced(function* (enabled: boolean) {
-    const mainWindow = yield* Ref.get(mainWindowRef);
-    if (Option.isNone(mainWindow)) return;
-    yield* setWindowBackgroundThrottling(mainWindow.value, enabled);
+    yield* Effect.forEach(mainWindows, (window) => setWindowBackgroundThrottling(window, enabled), {
+      discard: true,
+    });
   });
   const setFrameCaptureWebContentsBackgroundThrottling = Effect.fnUntraced(function* (
     wc: Electron.WebContents,
@@ -1805,18 +1806,39 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
         if (sessions.size > 0) {
           yield* setWindowBackgroundThrottling(window, false);
         }
-        yield* Ref.set(mainWindowRef, Option.some(window));
-        currentMainWindow = window;
+        if (mainWindows.has(window)) return [undefined, sessions] as const;
+        mainWindows.add(window);
         frameCaptureWindowOpen = true;
+        const hostWebContentsId = window.webContents.id;
         window.once("closed", () => {
-          if (currentMainWindow !== window) return;
-          currentMainWindow = undefined;
-          frameCaptureWindowOpen = false;
+          mainWindows.delete(window);
+          if (mainWindows.size === 0) {
+            frameCaptureWindowOpen = false;
+            mainWindowCleanupFiber = runFork(
+              Effect.all([closeAllPictureInPicture(), stopAllRecordings()], {
+                concurrency: "unbounded",
+                discard: true,
+              }).pipe(Effect.ignore),
+            );
+            return;
+          }
+          const ownedTabIds = Array.from(tabHostWebContentsIds)
+            .filter(([, hostId]) => hostId === hostWebContentsId)
+            .map(([tabId]) => tabId);
           mainWindowCleanupFiber = runFork(
-            Effect.all([closeAllPictureInPicture(), stopAllRecordings()], {
-              concurrency: "unbounded",
-              discard: true,
-            }).pipe(Effect.ignore),
+            Effect.forEach(
+              ownedTabIds,
+              (tabId) =>
+                Effect.all(
+                  [
+                    Effect.sync(() => clearPendingRecording(tabId)),
+                    closePictureInPicture(tabId),
+                    stopFrameCapture(tabId, "recording"),
+                  ],
+                  { concurrency: "unbounded", discard: true },
+                ).pipe(Effect.ignore),
+              { concurrency: "unbounded", discard: true },
+            ),
           );
         });
         return [undefined, sessions] as const;
@@ -1882,6 +1904,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     if (!(yield* SynchronizedRef.get(tabsRef)).has(tabId)) return;
     clearPendingRecording(tabId);
     annotationSendEnabled.delete(tabId);
+    tabHostWebContentsIds.delete(tabId);
     yield* Effect.all(
       [
         cancelPickElement(tabId),
@@ -1970,15 +1993,18 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
       return yield* new PreviewTabNotFoundError({ tabId });
     }
     const wc = webContents.fromId(webContentsId);
-    const mainWindow = yield* Ref.get(mainWindowRef);
     if (
       !wc ||
       wc.isDestroyed() ||
       wc.getType() !== "webview" ||
-      (Option.isSome(mainWindow) && wc.hostWebContents !== mainWindow.value.webContents)
+      (mainWindows.size > 0 &&
+        !Array.from(mainWindows).some((window) => window.webContents === wc.hostWebContents))
     ) {
       return yield* new PreviewWebContentsNotFoundError({ tabId, webContentsId });
     }
+    const hostWebContentsId = wc.hostWebContents?.id;
+    if (hostWebContentsId === undefined) tabHostWebContentsIds.delete(tabId);
+    else tabHostWebContentsIds.set(tabId, hostWebContentsId);
     yield* rendererHistory.register(wc, { surface: "preview", tabId });
     const attached = yield* Ref.get(attachedRef);
     const annotationTheme = yield* Ref.get(annotationThemeRef);
@@ -2547,14 +2573,13 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
           if (decoded.value.sessionId !== voice.sessionId) return;
           runFork(
             Effect.gen(function* () {
-              const window = yield* Ref.get(mainWindowRef);
-              if (Option.isNone(window) || window.value.isDestroyed()) return;
+              const hostId = tabHostWebContentsIds.get(tabId);
+              const host = Array.from(mainWindows).find(
+                (window) => !window.isDestroyed() && window.webContents.id === hostId,
+              );
+              if (!host) return;
               yield* attempt({ operation: "annotationVoice.forward", tabId }, () =>
-                window.value.webContents.send(
-                  PREVIEW_ANNOTATION_VOICE_EVENT_CHANNEL,
-                  tabId,
-                  decoded.value,
-                ),
+                host.webContents.send(PREVIEW_ANNOTATION_VOICE_EVENT_CHANNEL, tabId, decoded.value),
               ).pipe(Effect.ignore);
             }),
           );
