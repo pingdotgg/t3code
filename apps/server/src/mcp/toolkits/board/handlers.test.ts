@@ -185,6 +185,7 @@ describe("board toolkit handlers", () => {
             createdBy: "agent",
             creationSource: "mcp",
             limits: { runtimeMode: "full-access", interactionMode: "default" },
+            callerThreadId: "thread-1",
           },
         },
       ]);

@@ -75,6 +75,7 @@ const make = Effect.gen(function* () {
       () => ({}),
       (input, { runtimeMode, interactionMode }) =>
         Effect.gen(function* () {
+          const caller = yield* McpInvocationContext.McpInvocationContext;
           const board = yield* readBoard(input.projectId);
           const column = yield* findColumn(board, input.column);
           const card = board.cards.find((candidate) => sameName(candidate.displayKey, input.card));
@@ -98,6 +99,8 @@ const make = Effect.gen(function* () {
               createdBy: "agent",
               creationSource: "mcp",
               limits: { runtimeMode, interactionMode },
+              ...(caller.thread === undefined ? {} : { callerThreadId: caller.thread.threadId }),
+              ...(input.note === undefined ? {} : { note: input.note }),
             },
           );
           const moved = (yield* boards.get(input.projectId)).cards.find(

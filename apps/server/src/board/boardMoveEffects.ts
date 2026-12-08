@@ -45,12 +45,18 @@ export interface BoardMoveActor {
   readonly creationSource: OrchestrationV2CreationSource;
   /** An MCP caller's modes: work it starts may not run broader. */
   readonly limits?: DispatchModes;
+  /** The agent session that moved the card. It is still mid-turn, so it does not block a launch. */
+  readonly callerThreadId?: ThreadId;
+  /** What the mover says about the move, such as a failed check's report. */
+  readonly note?: string;
 }
 
 interface BoardMoveEffectsInput {
   readonly projectId: ProjectId;
   readonly card: BoardCard;
   readonly column: BoardColumn;
+  readonly columnNames: ReadonlyArray<string>;
+  readonly fromColumnName: string | null;
   readonly moveId: BoardMoveId;
   readonly actor: BoardMoveActor;
   readonly startsAgent: boolean;
@@ -74,6 +80,24 @@ const callerBound = <Mode>(
     : columnMode === null
       ? resolve(limit, fallback).pipe(Effect.orElseSucceed(() => limit))
       : resolve(limit, columnMode);
+
+const stageContext = (input: BoardMoveEffectsInput) => {
+  const note = input.actor.note?.trim() ?? "";
+  return [
+    ...(note === ""
+      ? []
+      : [
+          "",
+          input.fromColumnName === null
+            ? "Note on this move:"
+            : `Note from the "${input.fromColumnName}" stage:`,
+          note,
+        ]),
+    "",
+    `Board card ${input.card.displayKey} in project ${input.projectId} is in the "${input.column.name}" stage. Stages in order: ${input.columnNames.join(", ")}.`,
+    "When your instruction says where the card goes next, move it there with board_move_card as your last step. When you send it back, put the reason in the note.",
+  ];
+};
 
 const errorMessageOf = <R>(effect: Effect.Effect<void, BoardError, R>) =>
   effect.pipe(Effect.match({ onFailure: (error) => error.message, onSuccess: () => null }));
@@ -129,7 +153,8 @@ export const make = Effect.gen(function* () {
     shells: ReadonlyArray<OrchestrationV2ThreadShell | null>,
   ) {
     const { projectId, card, column } = input;
-    if ((shells.at(-1)?.activeRunId ?? null) !== null) {
+    const previous = shells.at(-1);
+    if ((previous?.activeRunId ?? null) !== null && previous?.id !== input.actor.callerThreadId) {
       return yield* new BoardError({ message: "Previous stage still running." });
     }
     const project = yield* projects
@@ -233,6 +258,7 @@ export const make = Effect.gen(function* () {
             `Issue ${card.displayKey}: ${card.title}`,
             card.url,
             ...(body === "" ? [] : ["", body]),
+            ...stageContext(input),
           ].join("\n"),
           attachments: [],
         },
@@ -265,23 +291,29 @@ export const make = Effect.gen(function* () {
     const shells = yield* Effect.forEach(input.card.sessions, (session) =>
       threads.getThreadShell(session.threadId),
     ).pipe(Effect.mapError(failed("Could not read the card's sessions")));
-    const live = shells.filter(
-      (shell) => shell !== null && shell.archivedAt === null && shell.deletedAt === null,
-    );
-    const latest = live.at(-1);
-    if (input.column.sessionMode === "continue" && latest != null) {
+    const live = input.card.sessions.flatMap((session, index) => {
+      const shell = shells[index];
+      return shell != null && shell.archivedAt === null && shell.deletedAt === null
+        ? [{ columnId: session.columnId, shell }]
+        : [];
+    });
+    // A card back in a stage it ran before picks up that stage's session, as after a failed check.
+    const target =
+      live.findLast((session) => session.columnId === input.column.id)?.shell ??
+      (input.column.sessionMode === "continue" ? live.at(-1)?.shell : undefined);
+    if (target !== undefined) {
       const refused = failed("Could not send to the session");
       if (input.actor.limits !== undefined) {
-        yield* assertTargetWithinLimits(input.actor.limits, latest).pipe(Effect.mapError(refused));
+        yield* assertTargetWithinLimits(input.actor.limits, target).pipe(Effect.mapError(refused));
       }
       const id = yield* idOf(input.card, input.moveId, "send");
       yield* threads
         .sendToThread({
           projectId: input.projectId,
           commandId: CommandId.make(id),
-          threadId: latest.id,
+          threadId: target.id,
           messageId: MessageId.make(id),
-          text: instruction,
+          text: [instruction, ...stageContext(input)].join("\n"),
           attachments: [],
           mode: "queue",
           createdBy: input.actor.createdBy,

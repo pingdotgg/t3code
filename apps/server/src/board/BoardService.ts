@@ -75,6 +75,7 @@ interface ColumnRow {
 
 interface CardRow {
   readonly card_id: string;
+  readonly board_id: string;
   readonly column_id: string;
   readonly position: number;
   readonly tracker: string;
@@ -433,28 +434,30 @@ export const layer = Layer.effect(
           return;
         }
         const columns = yield* sql<ColumnRow>`
-          SELECT * FROM board_columns WHERE column_id = ${card.column_id}
+          SELECT * FROM board_columns WHERE board_id = ${card.board_id} ORDER BY position
         `;
-        const column = columns[0];
+        const column = columns.find((candidate) => candidate.column_id === card.column_id);
         if (column === undefined) return;
         const sessions = yield* sql<SessionRow>`
           SELECT * FROM board_card_sessions WHERE card_id = ${cardId} ORDER BY launched_at
         `;
-        // Agents start only on a forward move, and a retry never relaunches a stage that has one.
         const from =
           trigger === "retry"
-            ? []
-            : yield* sql<{ readonly position: number }>`
-                SELECT position FROM board_columns WHERE column_id = ${trigger.fromColumnId}
-              `;
+            ? undefined
+            : columns.find((candidate) => candidate.column_id === trigger.fromColumnId);
+        // People start agents only by moving forward; an agent may also send a card back, as after a
+        // failed check. A retry never relaunches a stage that has a session.
         const startsAgent =
           trigger === "retry"
             ? !sessions.some((session) => session.column_id === column.column_id)
-            : from[0] !== undefined && column.position > from[0].position;
+            : from !== undefined &&
+              (column.position > from.position || actor.createdBy === "agent");
         yield* runMoveEffects({
           projectId: ProjectId.make(card.project_id),
           card: toCard(card, sessions),
           column: toColumn(column),
+          columnNames: columns.map((candidate) => candidate.name),
+          fromColumnName: from?.name ?? null,
           moveId,
           actor,
           startsAgent,

@@ -13,6 +13,7 @@ import {
   type Project,
   ProjectId,
   ProviderInstanceId,
+  type ThreadId,
   type VcsListRefsResult,
 } from "@t3tools/contracts";
 import { ACP_SESSION_MODE_OPTION_ID } from "@t3tools/provider-acp/server/sessionConfig";
@@ -239,7 +240,17 @@ it.effect("undoable move launches once after 5 seconds", () =>
       assert.equal(launches[0]!.title, "#1 In progress: Fix login");
       assert.equal(
         launches[0]!.initialMessage?.text,
-        "Implement this issue.\n\nIssue #1: Fix login\nhttps://github.com/owner/repo/issues/1\n\nUsers cannot log in.",
+        [
+          "Implement this issue.",
+          "",
+          "Issue #1: Fix login",
+          "https://github.com/owner/repo/issues/1",
+          "",
+          "Users cannot log in.",
+          "",
+          'Board card #1 in project project:board is in the "In progress" stage. Stages in order: Backlog, Todo, In progress, Review, QA, Done.',
+          "When your instruction says where the card goes next, move it there with board_move_card as your last step. When you send it back, put the reason in the note.",
+        ].join("\n"),
       );
       assert.deepEqual(launches[0]!.workspaceStrategy, {
         type: "worktree",
@@ -559,6 +570,51 @@ it.effect("a queued MCP run leaves a drag committed while it waits to the drag",
       const launches = yield* Ref.get(fakes.launches);
       assert.equal(launches.length, 2);
       assert.equal(launches[1]!.title, "#1 QA: Fix login");
+    }),
+  ),
+);
+
+it.effect("an agent sending a card back continues that stage's session with its note", () =>
+  withBoard((board, fakes) =>
+    Effect.gen(function* () {
+      yield* board.addCard(issue);
+      yield* moveTo(board, "In progress");
+      const agentMove = (name: string, callerThreadId: ThreadId, note?: string) =>
+        board.get(projectId).pipe(
+          Effect.flatMap((current) =>
+            board.moveCard(
+              {
+                projectId,
+                id: current.cards[0]!.id,
+                columnId: columnNamed(current, name).id,
+                position: 0,
+                undoable: false,
+              },
+              {
+                createdBy: "agent",
+                creationSource: "mcp",
+                limits: { runtimeMode: "full-access", interactionMode: "default" },
+                callerThreadId,
+                ...(note === undefined ? {} : { note }),
+              },
+            ),
+          ),
+        );
+      const implementer = (yield* Ref.get(fakes.launches))[0]!.threadId!;
+      yield* Ref.set(fakes.shells, new Map([[implementer, { activeRunId: "run:1" as never }]]));
+      yield* agentMove("Review", implementer);
+      const reviewer = (yield* Ref.get(fakes.launches))[1]!.threadId!;
+      yield* Ref.set(fakes.shells, new Map([[reviewer, { activeRunId: "run:2" as never }]]));
+      yield* agentMove("In progress", reviewer, "Login still fails on Safari.");
+      const sends = yield* Ref.get(fakes.sends);
+      assert.equal((yield* Ref.get(fakes.launches)).length, 2);
+      assert.equal(sends.length, 1);
+      assert.equal(sends[0]!.threadId, implementer);
+      assert.include(
+        sends[0]!.text,
+        'Implement this issue.\n\nNote from the "Review" stage:\nLogin still fails on Safari.',
+      );
+      assert.isNull((yield* board.get(projectId)).cards[0]!.lastError);
     }),
   ),
 );

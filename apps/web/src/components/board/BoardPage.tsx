@@ -388,6 +388,7 @@ function ProjectBoard(props: {
           <BoardColumnSettingsDialog
             environmentId={environmentId}
             projectId={projectId}
+            workspaceRoot={props.project.workspaceRoot}
             column={editing === "new" ? null : editing}
             onClose={() => setEditing(null)}
           />

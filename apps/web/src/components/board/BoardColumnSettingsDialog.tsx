@@ -7,11 +7,16 @@ import type {
   ProjectId,
   ProviderInstanceId,
 } from "@t3tools/contracts";
+import {
+  resolveProviderSkillsForCwd,
+  resolveProviderSlashCommandsForCwd,
+} from "@t3tools/client-runtime/providerSkills";
 import { createModelSelection } from "@t3tools/shared/model";
 import { T, useGT } from "gt-react";
 import { useState } from "react";
 
 import { ProviderModelPicker } from "~/components/chat/ProviderModelPicker";
+import { useProviderWorkspaceSnapshotRefresh } from "~/components/chat/useProviderWorkspaceSnapshotRefresh";
 import { SETTINGS_PICKER_TRIGGER_CLASSNAME } from "~/components/settings/settingsLayout";
 import { Button } from "~/components/ui/button";
 import {
@@ -24,19 +29,20 @@ import {
 } from "~/components/ui/dialog";
 import { Input } from "~/components/ui/input";
 import { Label } from "~/components/ui/label";
-import { Textarea } from "~/components/ui/textarea";
 import { Toggle, ToggleGroup } from "~/components/ui/toggle-group";
 import { useEnvironmentSettings } from "~/hooks/useSettings";
 import { getCustomModelOptionsByInstance } from "~/modelSelection";
 import { providerInstanceEntriesFor } from "~/providerInstances";
 import { EMPTY_SERVER_PROVIDERS, serverEnvironment } from "~/state/server";
 import { useAtomCommand } from "~/state/use-atom-command";
+import { BoardInstructionField } from "./BoardInstructionField";
 import { reportBoardFailure } from "./boardFailure";
 
 /** Edits `column`, or adds a stage at the end of the board when it is null. */
 export function BoardColumnSettingsDialog(props: {
   readonly environmentId: EnvironmentId;
   readonly projectId: ProjectId;
+  readonly workspaceRoot: string;
   readonly column: BoardColumn | null;
   readonly onClose: () => void;
 }) {
@@ -60,6 +66,12 @@ export function BoardColumnSettingsDialog(props: {
   const instanceId =
     modelSelection?.instanceId ?? instanceEntries[0]?.instanceId ?? ("" as ProviderInstanceId);
   const model = modelSelection?.model ?? "";
+  const provider = providers.find((candidate) => candidate.instanceId === instanceId);
+  const skillScan = useProviderWorkspaceSnapshotRefresh({
+    environmentId,
+    gitCwd: props.workspaceRoot,
+    instanceId: provider?.instanceId,
+  });
 
   const save = async () => {
     setSaving(true);
@@ -108,19 +120,31 @@ export function BoardColumnSettingsDialog(props: {
             />
           </div>
           <div className="grid gap-1.5">
-            <Label htmlFor="board-stage-instruction">
+            <Label>
               <T>Instruction for the agent</T>
             </Label>
-            <Textarea
-              id="board-stage-instruction"
+            <BoardInstructionField
+              ariaLabel={gt`Instruction for the agent`}
               value={instruction}
-              maxLength={8000}
-              onChange={(event) => setInstruction(event.target.value)}
+              provider={provider?.driver}
+              skills={
+                provider === undefined
+                  ? []
+                  : resolveProviderSkillsForCwd(provider, props.workspaceRoot)
+              }
+              slashCommands={
+                provider === undefined
+                  ? []
+                  : resolveProviderSlashCommandsForCwd(provider, props.workspaceRoot)
+              }
+              loading={skillScan.scanning}
+              onChange={setInstruction}
             />
             <p className="text-muted-foreground text-xs">
               <T>
                 Sent with the issue title, link and description. Leave empty to only move the card.
-              </T>
+              </T>{" "}
+              <T>Type / to add a skill. The agent can send the card on or back with a note.</T>
             </p>
           </div>
           <div className="grid gap-1.5">
