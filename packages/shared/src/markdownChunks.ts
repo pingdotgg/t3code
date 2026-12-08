@@ -1321,7 +1321,7 @@ function splitMarkdownBlocks(
           }
         } else if (FOOTNOTE_CONTINUATION_INDENT.test(line)) {
           if (activeFootnoteLines !== null) activeFootnoteLines.push(line);
-          footnoteParagraphOpen ||= opensFootnoteParagraph(line, math);
+          footnoteParagraphOpen = opensFootnoteParagraph(line, math);
           handledAsFootnote = true;
         } else if (!interruptsFootnoteDefinition(line, math, footnoteParagraphOpen)) {
           if (activeFootnoteLines !== null) activeFootnoteLines.push(line);

@@ -433,14 +433,17 @@ describe("chunked Markdown footnotes", () => {
     );
   });
 
-  it("leaves an inline double-dollar math paragraph after a heading-only footnote in the body", () => {
-    const filler = "Filler words. ".repeat(500);
-    const text = `Body ref[^1].\n\n${filler}\n\n[^1]: # Heading\n$$x = 1$$ body reference[^2].\n\n[^2]: Second note.\n`;
+  it.each(["[^1]: # Heading", "[^1]: Footnote one\n    # Heading"])(
+    "leaves an inline double-dollar math paragraph after a footnote ending in a heading in the body: %j",
+    (definition) => {
+      const filler = "Filler words. ".repeat(500);
+      const text = `Body ref[^1].\n\n${filler}\n\n${definition}\n$$x = 1$$ body reference[^2].\n\n[^2]: Second note.\n`;
 
-    const { footnotes } = splitMarkdown(text);
-    expect(footnotes!.chunkRefs).toEqual([["1"], ["2"]]);
-    expect(footnotes!.definitions).toBe("[^1]: # Heading\n\n[^2]: Second note.");
-  });
+      const { footnotes } = splitMarkdown(text);
+      expect(footnotes!.chunkRefs).toEqual([["1"], ["2"]]);
+      expect(footnotes!.definitions).toBe(`${definition}\n\n[^2]: Second note.`);
+    },
+  );
 
   it("keeps task list offsets exact when footnote seed prefix is prepended", () => {
     const filler = Array.from({ length: 40 }, (_, i) => `Section ${i} ${"x".repeat(120)}`).join(
