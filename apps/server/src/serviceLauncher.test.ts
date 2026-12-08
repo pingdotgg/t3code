@@ -871,6 +871,7 @@ process.exit(0);
     render = renderBootServiceUnit,
     missingUnit = false,
     legacyInstall = false,
+    checkChildPath = false,
   ) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -879,12 +880,14 @@ process.exit(0);
       const statePath = path.join(root, "runtime", "service-state.json");
       const databasePath = path.join(root, "userdata", "state.sqlite");
       const activatedPath = path.join(root, "activated");
+      const versionOnPath = path.join(root, "version-on-path");
       yield* fs.makeDirectory(path.dirname(databasePath), { recursive: true });
       yield* fs.writeFileString(databasePath, "before trial");
       const unit = yield* fakeServiceUnit(fs, path, root, "1.0.0", render);
       if (missingUnit) yield* fs.remove(unit.path);
       const childSource = `
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 const context = JSON.parse(process.env.T3_SERVICE_LAUNCHER_CONTEXT);
 assert.equal(context.protocol, ${SERVICE_LAUNCHER_PROTOCOL});
@@ -904,6 +907,7 @@ if (context.update?.status === "pending") {
       assert.equal(state.activeVersion, "1.1.0");
       assert.equal(state.update.status, "committed");
       writeFileSync(${JSON.stringify(activatedPath)}, message.updateId);
+      ${checkChildPath ? `writeFileSync(${JSON.stringify(versionOnPath)}, execFileSync("t3", ["--version"]));` : ""}
       process.exit(0);
     }
   });
@@ -920,7 +924,7 @@ if (context.update?.status === "pending") {
           fs,
           path,
           path.join(root, "runtime", "versions", version),
-          childSource,
+          `if (process.argv[2] === "--version") { console.log(${JSON.stringify(version)}); process.exit(0); }\n${childSource}`,
         );
       }
       // The old CLI installs the new runtime but writes state with its own protocol.
@@ -938,7 +942,17 @@ if (context.update?.status === "pending") {
       const launcher = new Launcher(
         root,
         yield* Effect.promise(() => readServiceState(statePath)),
-        { serviceUnit: unit },
+        {
+          serviceUnit: unit,
+          ...(checkChildPath
+            ? {
+                environment: {
+                  ...process.env,
+                  PATH: `${path.join(root, "runtime/versions/1.0.0")}:/usr/bin:/bin`,
+                },
+              }
+            : {}),
+        },
       );
       const failure = yield* Effect.promise(() =>
         launcher.run().then(
@@ -951,6 +965,9 @@ if (context.update?.status === "pending") {
       assert.equal(state.activeVersion, "1.1.0");
       assert.equal(state.update?.status, "committed");
       assert.equal(yield* fs.readFileString(activatedPath), state.update?.id);
+      if (checkChildPath) {
+        assert.equal((yield* fs.readFileString(versionOnPath)).trim(), "1.1.0");
+      }
       const recover = () =>
         Effect.gen(function* () {
           const fresh = new Launcher(
@@ -991,9 +1008,10 @@ if (context.update?.status === "pending") {
     },
   ])(
     "commits and repoints $name only after the trial reports prepared",
-    ({ render, legacyInstall }) =>
+    ({ name, render, legacyInstall }) =>
       Effect.gen(function* () {
-        const { fs, root, unit } = yield* commitUpdate(render, false, legacyInstall);
+        const childPath = name === "launchd" && HostProcess.Platform.defaultValue() !== "win32";
+        const { fs, root, unit } = yield* commitUpdate(render, false, legacyInstall, childPath);
         const expected = render(unitPlan(root, "1.1.0"));
         assert.equal(yield* fs.readFileString(unit.path), expected);
         assert.equal(unit.loadedContents, expected);
