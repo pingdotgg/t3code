@@ -5,6 +5,7 @@ const LargeTextViewer = lazy(() => import("./LargeTextViewer"));
 export function DelimitedTablePreview(props: {
   readonly name: string;
   readonly text: string;
+  readonly truncated: boolean;
   readonly delimiter: "," | "\t";
 }) {
   return (

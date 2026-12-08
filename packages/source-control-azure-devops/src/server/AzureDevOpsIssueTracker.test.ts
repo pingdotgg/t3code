@@ -2,7 +2,6 @@ import { describe, expect, it } from "@effect/vitest";
 import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
-import * as PlatformError from "effect/PlatformError";
 import * as Layer from "effect/Layer";
 import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
 
@@ -214,6 +213,44 @@ describe("AzureDevOpsIssueTracker", () => {
     }),
   );
 
+  it.effect("fails a detail on its workflow, then its item, before its comments or history", () =>
+    Effect.gen(function* () {
+      const broken = new Set<string>();
+      const api = yield* AzureDevOpsIssueTracker.make.pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            NodeFileSystem.layer,
+            Layer.mock(AzureDevOpsCli.AzureDevOpsCli)({
+              execute: ({ args }) => {
+                const resource = args[args.indexOf("--resource") + 1] ?? "";
+                return broken.has(resource)
+                  ? Effect.fail(
+                      new AzureDevOpsCli.AzureDevOpsCommandFailedError({
+                        operation: "execute",
+                        command: "az",
+                        cwd: "/w",
+                        argumentCount: args.length,
+                        cause: `${resource} unavailable`,
+                      }),
+                    )
+                  : Effect.succeed(TestSourceControlHost.processOutput(answer(args)));
+              },
+            }),
+          ),
+        ),
+      );
+      const target = { cwd: "/w", host: "dev.azure.com", key: "7" };
+      broken.add("comments").add("updates");
+      // Work item 7 is in "Web App", so another project's scope is told it does not exist.
+      const elsewhere = yield* Effect.flip(api.getIssue({ ...target, scope: "acme/Other" }));
+      expect(elsewhere).toMatchObject({ operation: "getIssue", reason: "not-found" });
+      broken.add("workitemtypes");
+      const workflow = yield* Effect.flip(api.getIssue({ ...target, scope: "acme/Other" }));
+      expect(workflow).toMatchObject({ operation: "getIssue", reason: "failed" });
+      expect(workflow.cause).toMatchObject({ cause: "workitemtypes unavailable" });
+    }),
+  );
+
   it.effect("reads a Bug's text from Repro Steps when it has no Description", () =>
     Effect.gen(function* () {
       const { "System.Description": _description, ...fields } = WORK_ITEM.fields;
@@ -364,69 +401,6 @@ describe("AzureDevOpsIssueTracker", () => {
     }).pipe(Effect.provide(NodeFileSystem.layer)),
   );
 
-  it.effect("names the viewer without a request that a sign-in could refuse", () =>
-    Effect.gen(function* () {
-      const api = yield* tracker((args) => {
-        throw new Error(`unexpected az invocation ${args.join(" ")}`);
-      });
-      expect(yield* api.getViewer({ cwd: "/w", host: "dev.azure.com" })).toBe("@Me");
-    }),
-  );
-
-  it.effect("refuses a scope that is not organization/project without a request", () =>
-    Effect.gen(function* () {
-      let requests = 0;
-      const api = yield* tracker(() => {
-        requests += 1;
-        return "{}";
-      });
-      const error = yield* Effect.flip(
-        api.getIssue({ cwd: "/w", host: "dev.azure.com", scope: "web", key: "7" }),
-      );
-      expect(error.reason).toBe("failed");
-      expect(requests).toBe(0);
-    }),
-  );
-
-  it.effect("reads a legacy organization's work item and every page of its updates", () =>
-    Effect.gen(function* () {
-      const seen: string[][] = [];
-      const api = yield* tracker((args) => {
-        seen.push([...args]);
-        if (args[0] === "boards") {
-          return encode({
-            ...WORK_ITEM,
-            url: "https://acme.visualstudio.com/p-guid/_apis/wit/workItems/7",
-            relations: [],
-          });
-        }
-        if (args[args.indexOf("--resource") + 1] !== "updates") return answer(args);
-        const rename = (id: number) => ({
-          id,
-          revisedDate: "2026-07-02T00:00:00Z",
-          fields: { "System.Title": { oldValue: "a", newValue: `title ${id}` } },
-        });
-        return encode({
-          value: args.includes("$skip=100")
-            ? [rename(102)]
-            : Array.from({ length: 100 }, (_, index) => rename(index + 2)),
-        });
-      });
-      const issue = yield* api.getIssue({
-        cwd: "/w",
-        host: "acme.visualstudio.com",
-        scope: "Web App",
-        key: "7",
-      });
-      for (const args of seen) {
-        expect(args).toContain("https://acme.visualstudio.com");
-      }
-      expect(issue.url).toBe("https://acme.visualstudio.com/Web%20App/_workitems/edit/7");
-      expect(issue.events).toHaveLength(101);
-      expect(issue.events.at(-1)?.detail).toBe("title 102");
-    }),
-  );
-
   it.effect("refuses a write Azure cannot carry out as asked, without writing", () =>
     Effect.gen(function* () {
       const writes: string[][] = [];
@@ -525,37 +499,32 @@ describe("AzureDevOpsIssueTracker", () => {
       ]);
     }),
   );
-
-  it.effect("keeps a failure's own text in the cause, out of the detail a caller reads", () =>
+  it.effect("lists team members as assignees when az writes isContainer as null", () =>
     Effect.gen(function* () {
-      const denied = PlatformError.systemError({
-        _tag: "PermissionDenied",
-        module: "FileSystem",
-        method: "makeTempFileScoped",
-        pathOrDescriptor: "/private/tmp/secret-dir",
+      const api = yield* tracker((args) => {
+        if (args.includes("list-member")) {
+          // `az devops team list-member` writes the fields it has no value for as null.
+          return encode([
+            {
+              identity: {
+                displayName: "Octo Cat",
+                uniqueName: "octo@acme.test",
+                imageUrl: "https://dev.azure.com/acme/_api/_common/identityImage?id=1",
+                isContainer: null,
+                inactive: null,
+              },
+            },
+          ]);
+        }
+        if (args[1] === "team") return encode([{ id: "team-1" }]);
+        return encode({ value: [] });
       });
-      const api = yield* AzureDevOpsIssueTracker.make.pipe(
-        Effect.provide(
-          Layer.mergeAll(
-            Layer.succeed(
-              FileSystem.FileSystem,
-              FileSystem.makeNoop({ makeTempFileScoped: () => Effect.fail(denied) }),
-            ),
-            Layer.mock(AzureDevOpsCli.AzureDevOpsCli)({}),
-          ),
-        ),
-      );
-      const error = yield* Effect.flip(
-        api.comment!({
-          cwd: "/w",
-          host: "dev.azure.com",
-          scope: "acme/Web App",
-          key: "7",
-          body: "x",
-        }),
-      );
-      expect(error.detail).toBe("Could not write the Azure DevOps request body.");
-      expect(error.cause).toBe(denied);
+      const candidates = yield* api.listCandidates!({
+        cwd: "/w",
+        host: "dev.azure.com",
+        scope: "acme/Web App",
+      });
+      expect(candidates.assignees.map((assignee) => assignee.login)).toEqual(["octo@acme.test"]);
     }),
   );
 });

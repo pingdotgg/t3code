@@ -11,27 +11,37 @@ export const resolveThreadTitleLinks = Effect.fn("resolveThreadTitleLinks")(func
   cwd: string;
 }) {
   const providers = yield* SourceControlProviderRegistry.SourceControlProviderRegistry;
-  const links = new Map<string, NonNullable<ReturnType<typeof providers.resolveLink>>>();
-  for (const match of input.message.matchAll(/https:\/\/[^\s<>"')\]`]+/g)) {
-    const candidate = match[0].replace(/[.,:;!?*]+$/, "");
-    if (!URL.canParse(candidate)) continue;
-    const url = new URL(candidate);
-    url.hash = "";
-    url.search = "";
-    if (links.has(url.href)) continue;
-    const lookup = providers.resolveLink({ cwd: input.cwd, url });
-    if (!lookup) continue;
-    links.set(url.href, lookup);
-    if (links.size === 2) break;
-  }
+  const seen = new Set<string>();
+  const links = new Map<
+    string,
+    NonNullable<Effect.Success<ReturnType<typeof providers.resolveLink>>>
+  >();
+  yield* Effect.gen(function* () {
+    for (const match of input.message.matchAll(/https:\/\/[^\s<>"')\]`]+/gi)) {
+      const candidate = match[0].replace(/[.,:;!?*]+$/, "");
+      if (!URL.canParse(candidate)) continue;
+      const url = new URL(candidate);
+      url.hash = "";
+      url.search = "";
+      if (seen.has(url.href)) continue;
+      seen.add(url.href);
+      // Resolving loads the host's driver on first use, which must not hold up or fail the title.
+      const lookup = yield* providers
+        .resolveLink({ cwd: input.cwd, url })
+        .pipe(Effect.catchCause(() => Effect.undefined));
+      if (!lookup) continue;
+      links.set(url.href, lookup);
+      if (links.size === 2) break;
+    }
+  }).pipe(Effect.timeoutOption("3 seconds"));
   const subjects = yield* Effect.forEach(
     links,
     ([url, lookup]) =>
       lookup.pipe(
         Effect.flatMap((subject) =>
           encodeSubject({
-            title: subject.title.slice(0, 300),
-            body: subject.body?.slice(0, 1_200) ?? "",
+            title: subject.title.slice(0, 300).replace(/\p{Surrogate}$/u, ""),
+            body: subject.body?.slice(0, 1_200).replace(/\p{Surrogate}$/u, "") ?? "",
           }),
         ),
         Effect.map((summary) => `${url}\n${summary}`),

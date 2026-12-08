@@ -18,7 +18,6 @@ const INPUT_QUEUE_CAPACITY: usize = 64;
 const MAX_HISTORY_RETAINED_ENTRIES: usize = 20_000;
 const MAX_HISTORY_RETAINED_BYTES: usize = 64 * 1024 * 1024;
 const MAX_PROCESS_NAME_BYTES: usize = 1_024;
-const MAX_PROCESS_COMMAND_BYTES: usize = 16 * 1_024;
 const MAX_PROCESS_STATUS_BYTES: usize = 256;
 const HISTORY_CHUNK_SNAPSHOTS: usize = 32;
 const TWO_STAGE_PROCESS_REFRESH: bool = cfg!(any(
@@ -72,6 +71,9 @@ enum Command {
         request_id: String,
     },
     ProcessTable {
+        #[cfg(target_os = "macos")]
+        #[serde(default)]
+        identities: bool,
         version: u32,
         request_id: String,
     },
@@ -79,6 +81,10 @@ enum Command {
         version: u32,
         request_id: String,
         window_ms: u64,
+    },
+    MemoryPressure {
+        version: u32,
+        request_id: String,
     },
     Shutdown {
         version: u32,
@@ -95,6 +101,7 @@ impl Command {
             | Self::SampleNow { version, .. }
             | Self::ProcessTable { version, .. }
             | Self::ReadHistory { version, .. }
+            | Self::MemoryPressure { version, .. }
             | Self::Shutdown { version } => *version,
         }
     }
@@ -115,6 +122,18 @@ struct Capabilities {
     io_bytes: bool,
     process_start_time: bool,
     process_tree: bool,
+    process_identities: bool,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct MemoryPressureEvent<'a> {
+    version: u32,
+    #[serde(rename = "type")]
+    event_type: &'static str,
+    request_id: &'a str,
+    /// macOS `kern.memorystatus_vm_pressure_level`: 1 normal, 2 warning, 4 critical.
+    level: Option<u32>,
 }
 
 #[derive(Debug, Serialize)]
@@ -137,6 +156,13 @@ enum IoSemantics {
     AllIo,
 }
 
+#[derive(Debug, Clone, Copy, Serialize)]
+#[serde(rename_all = "kebab-case")]
+enum ElectronRole {
+    Renderer,
+    Gpu,
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct ProcessSample {
@@ -146,6 +172,8 @@ struct ProcessSample {
     run_time_ms: u64,
     name: String,
     command: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    electron_role: Option<ElectronRole>,
     status: String,
     cpu_percent: f32,
     cpu_time_ms: u64,
@@ -166,12 +194,96 @@ struct ProcessTableEntry {
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct ProcessTableEvent<'a> {
+struct ProcessTableEvent<'a, T> {
     version: u32,
     #[serde(rename = "type")]
     event_type: &'static str,
     request_id: &'a str,
-    processes: Vec<ProcessTableEntry>,
+    processes: Vec<T>,
+}
+
+#[cfg(target_os = "macos")]
+mod mac_process_identities {
+    use serde::Serialize;
+    use std::ffi::{CStr, c_char, c_void};
+
+    #[derive(Serialize)]
+    #[serde(rename_all = "camelCase")]
+    pub struct Identity {
+        pid: i32,
+        ppid: i32,
+        pgid: i32,
+        start_time_micros: i64,
+        name: String,
+    }
+
+    unsafe extern "C" {
+        fn t3_process_identities(
+            context: *mut c_void,
+            visit: extern "C" fn(*mut c_void, i32, i32, i32, i64, *const c_char),
+        ) -> i32;
+    }
+
+    extern "C" fn visit(
+        context: *mut c_void,
+        pid: i32,
+        ppid: i32,
+        pgid: i32,
+        start_time_micros: i64,
+        name: *const c_char,
+    ) {
+        // The C function calls back synchronously with the vector passed by read().
+        let rows = unsafe { &mut *context.cast::<Vec<Identity>>() };
+        rows.push(Identity {
+            pid,
+            ppid,
+            pgid,
+            start_time_micros,
+            name: unsafe { CStr::from_ptr(name) }
+                .to_string_lossy()
+                .into_owned(),
+        });
+    }
+
+    pub fn read() -> Vec<Identity> {
+        let mut rows = Vec::<Identity>::new();
+        if unsafe { t3_process_identities((&raw mut rows).cast(), visit) } != 0 {
+            rows.clear();
+        }
+        rows
+    }
+    #[test]
+    fn reports_the_same_process_group_and_start_second_as_ps() {
+        use std::process::{Command, id};
+        let row = read()
+            .into_iter()
+            .find(|row| row.pid == id() as i32)
+            .unwrap();
+        let output = Command::new("ps")
+            .env("TZ", "UTC0")
+            .env("LC_ALL", "C")
+            .args(["-p", &id().to_string(), "-o", "ppid=,pgid=,lstart="])
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        let text = String::from_utf8(output.stdout).unwrap();
+        let mut fields = text.split_whitespace();
+        assert_eq!(fields.next().unwrap().parse::<i32>().unwrap(), row.ppid);
+        assert_eq!(fields.next().unwrap().parse::<i32>().unwrap(), row.pgid);
+        let date = Command::new("date")
+            .env("LC_ALL", "C")
+            .args([
+                "-u",
+                "-r",
+                &(row.start_time_micros / 1_000_000).to_string(),
+                "+%a %b %e %T %Y",
+            ])
+            .output()
+            .unwrap();
+        assert!(date.status.success());
+        let utc = String::from_utf8(date.stdout).unwrap();
+        assert!(fields.eq(utc.split_whitespace()));
+    }
 }
 
 impl ProcessSample {
@@ -640,27 +752,23 @@ impl Collector {
                     return None;
                 }
                 let disk_usage = details.disk_usage();
-                let command = if details.cmd().is_empty() {
-                    process.name().to_string_lossy().into_owned()
-                } else {
-                    details
-                        .cmd()
-                        .iter()
-                        .map(|part| part.to_string_lossy())
-                        .collect::<Vec<_>>()
-                        .join(" ")
-                };
+                let name = truncate_utf8(
+                    process.name().to_string_lossy().into_owned(),
+                    MAX_PROCESS_NAME_BYTES,
+                );
+                // Derive labels here so snapshots and history never hold command lines.
+                let command = script_provider(&name, details.cmd())
+                    .map_or_else(|| name.clone(), str::to_owned);
+                let electron_role = electron_role(details.cmd());
 
                 Some(ProcessSample {
                     pid,
                     ppid: process.parent().map(Pid::as_u32).unwrap_or(0),
                     start_time_ms: process.start_time().saturating_mul(1_000),
                     run_time_ms: process.run_time().saturating_mul(1_000),
-                    name: truncate_utf8(
-                        process.name().to_string_lossy().into_owned(),
-                        MAX_PROCESS_NAME_BYTES,
-                    ),
-                    command: truncate_utf8(command, MAX_PROCESS_COMMAND_BYTES),
+                    name,
+                    command,
+                    electron_role,
                     status: truncate_utf8(
                         format!("{:?}", process.status()),
                         MAX_PROCESS_STATUS_BYTES,
@@ -774,6 +882,48 @@ fn process_refresh_kind() -> ProcessRefreshKind {
         .with_disk_usage()
         .with_cmd(UpdateKind::Always)
         .without_tasks()
+}
+
+fn script_provider(name: &str, args: &[std::ffi::OsString]) -> Option<&'static str> {
+    let name = name.to_ascii_lowercase();
+    if !matches!(
+        name.strip_suffix(".exe").unwrap_or(&name),
+        "node" | "bun" | "deno"
+    ) {
+        return None;
+    }
+    let args = args
+        .iter()
+        .map(|arg| arg.to_string_lossy().to_ascii_lowercase())
+        .collect::<Vec<_>>();
+    [
+        "codex",
+        "claude",
+        "cursor",
+        "opencode",
+        "grok",
+        "antigravity",
+    ]
+    .into_iter()
+    .find(|provider| {
+        args.iter().any(|arg| {
+            arg.contains(*provider) || (*provider == "antigravity" && arg.contains("gemini"))
+        })
+    })
+}
+
+fn electron_role(args: &[std::ffi::OsString]) -> Option<ElectronRole> {
+    let has = |flag| {
+        args.iter()
+            .any(|arg| arg.as_encoded_bytes().eq_ignore_ascii_case(flag))
+    };
+    if has(b"--type=renderer") {
+        Some(ElectronRole::Renderer)
+    } else if has(b"--type=gpu-process") {
+        Some(ElectronRole::Gpu)
+    } else {
+        None
+    }
 }
 
 /// Name and parent pid from `/proc/<pid>/stat`: `pid (comm) state ppid ...`.
@@ -941,6 +1091,39 @@ fn sample_now_deadline(
     current.or_else(|| interval.map(|duration| now + duration))
 }
 
+// A syscall, not a spawned `sysctl`: under memory pressure a new process may not start at all.
+#[cfg(target_os = "macos")]
+fn memory_pressure_level() -> Option<u32> {
+    use std::ffi::{c_char, c_int, c_void};
+    unsafe extern "C" {
+        fn sysctlbyname(
+            name: *const c_char,
+            oldp: *mut c_void,
+            oldlenp: *mut usize,
+            newp: *mut c_void,
+            newlen: usize,
+        ) -> c_int;
+    }
+    let mut level: c_int = 0;
+    let mut size = std::mem::size_of::<c_int>();
+    // SAFETY: the name is NUL-terminated and `level` is an int buffer of `size` bytes.
+    let status = unsafe {
+        sysctlbyname(
+            c"kern.memorystatus_vm_pressure_level".as_ptr(),
+            (&raw mut level).cast(),
+            &mut size,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    (status == 0 && level > 0).then_some(level as u32)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn memory_pressure_level() -> Option<u32> {
+    None
+}
+
 fn write_event<T: Serialize>(writer: &mut impl Write, event: &T) -> io::Result<()> {
     serde_json::to_writer(&mut *writer, event)?;
     writer.write_all(b"\n")?;
@@ -1018,6 +1201,7 @@ fn main() -> io::Result<()> {
                 io_bytes: true,
                 process_start_time: true,
                 process_tree: true,
+                process_identities: cfg!(target_os = "macos"),
             },
         },
     )?;
@@ -1145,6 +1329,22 @@ fn main() -> io::Result<()> {
                             )?;
                         }
                     }
+                    #[cfg(target_os = "macos")]
+                    Command::ProcessTable {
+                        identities: true,
+                        request_id,
+                        ..
+                    } => {
+                        write_event(
+                            &mut writer,
+                            &ProcessTableEvent {
+                                version: PROTOCOL_VERSION,
+                                event_type: "processTable",
+                                request_id: &request_id,
+                                processes: mac_process_identities::read(),
+                            },
+                        )?;
+                    }
                     Command::ProcessTable { request_id, .. } => {
                         let event = ProcessTableEvent {
                             version: PROTOCOL_VERSION,
@@ -1171,6 +1371,17 @@ fn main() -> io::Result<()> {
                             )?;
                         }
                     }
+                    Command::MemoryPressure { request_id, .. } => {
+                        write_event(
+                            &mut writer,
+                            &MemoryPressureEvent {
+                                version: PROTOCOL_VERSION,
+                                event_type: "memoryPressure",
+                                request_id: &request_id,
+                                level: memory_pressure_level(),
+                            },
+                        )?;
+                    }
                     Command::Shutdown { .. } => return Ok(()),
                 }
             }
@@ -1183,6 +1394,27 @@ fn main() -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_the_memory_pressure_level_only_on_macos() {
+        let command: Command = serde_json::from_str(
+            r#"{"version":3,"type":"memoryPressure","requestId":"pressure-1"}"#,
+        )
+        .unwrap();
+        assert!(
+            matches!(command, Command::MemoryPressure { ref request_id, .. } if request_id == "pressure-1")
+        );
+
+        let level = memory_pressure_level();
+        if cfg!(target_os = "macos") {
+            assert!(
+                matches!(level, Some(1 | 2 | 4)),
+                "unexpected level {level:?}"
+            );
+        } else {
+            assert_eq!(level, None);
+        }
+    }
 
     #[test]
     fn selects_roots_and_all_descendants() {
@@ -1255,7 +1487,8 @@ mod tests {
             .find(|process| process.pid == config.root_pid)
             .expect("selected process");
 
-        assert!(!process.command.is_empty());
+        assert!(!process.name.is_empty());
+        assert_eq!(process.command, process.name);
         assert!(process.resident_bytes > 0);
         assert!(process.cpu_percent.is_finite());
     }
@@ -1525,6 +1758,7 @@ mod tests {
             run_time_ms: 0,
             name: "process".to_owned(),
             command,
+            electron_role: None,
             status: "Run".to_owned(),
             cpu_percent: 0.0,
             cpu_time_ms: 0,
@@ -1671,6 +1905,21 @@ mod tests {
         assert!(refresh_kind.cpu());
         assert!(refresh_kind.memory());
         assert!(refresh_kind.disk_usage());
+    }
+
+    #[test]
+    fn recognizes_fixed_labels_for_script_providers_and_electron_processes() {
+        let args = [
+            "node",
+            "/opt/node_modules/@anthropic-ai/claude-code/cli.js",
+            "--type=renderer",
+            "--label=example",
+        ]
+        .map(std::ffi::OsString::from);
+
+        assert_eq!(script_provider("node.exe", &args), Some("claude"));
+        assert_eq!(script_provider("sh", &args), None);
+        assert!(matches!(electron_role(&args), Some(ElectronRole::Renderer)));
     }
 
     #[test]

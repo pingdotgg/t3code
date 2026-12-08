@@ -74,6 +74,7 @@ export function PullRequestCandidatePicker<T>({
 
   return (
     <Combobox
+      modal
       items={keys}
       filteredItems={keys}
       filter={null}
@@ -107,7 +108,7 @@ export function PullRequestCandidatePicker<T>({
           value={query}
           onChange={(event) => onQueryChange(event.target.value)}
         />
-        <ComboboxList className="max-h-72">
+        <ComboboxList scrollAreaClassName="max-h-72">
           {isPending ? (
             <PullRequestPeopleGhost rows={4} />
           ) : error !== null ? (

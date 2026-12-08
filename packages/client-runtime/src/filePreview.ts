@@ -2,6 +2,35 @@ import { msg } from "gt-i18n";
 import { translatableError } from "./errors/translatable.ts";
 import { decodeFilePreviewText, FILE_TEXT_PREVIEW_MAX_BYTES } from "@t3tools/shared/filePreview";
 
+export function filePreviewResponseSize(
+  response: Pick<Response, "ok" | "status" | "headers">,
+): number | undefined {
+  if (!response.ok) return undefined;
+  const encoding = response.headers.get("content-encoding");
+  if (encoding && encoding.toLowerCase() !== "identity") return undefined;
+  const value =
+    response.status === 206
+      ? response.headers.get("content-range")?.split("/").at(-1)
+      : response.headers.get("content-length");
+  const bytes = Number(value);
+  return Number.isSafeInteger(bytes) && bytes > 0 ? bytes : undefined;
+}
+
+export async function readFilePreviewSize(
+  src: string,
+  signal: AbortSignal,
+  request: (
+    src: string,
+    options: { method: "HEAD"; signal: AbortSignal },
+  ) => Promise<Pick<Response, "ok" | "status" | "headers">> = fetch,
+): Promise<number | undefined> {
+  try {
+    return filePreviewResponseSize(await request(src, { method: "HEAD", signal }));
+  } catch {
+    return undefined;
+  }
+}
+
 /** Consume only a bounded prefix, even when a host ignores the requested HTTP range. */
 export async function readFilePreviewResponse(
   response: Pick<Response, "ok" | "body">,

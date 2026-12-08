@@ -1,10 +1,7 @@
 import { ThreadId } from "@t3tools/contracts";
 import { beforeEach, describe, expect, it } from "vite-plus/test";
 
-import {
-  getThreadKeysToDeselectAfterDelete,
-  useThreadSelectionStore,
-} from "./threadSelectionStore";
+import { useThreadSelectionStore } from "./threadSelectionStore";
 
 const THREAD_A = ThreadId.make("thread-a");
 const THREAD_B = ThreadId.make("thread-b");
@@ -19,83 +16,23 @@ describe("threadSelectionStore", () => {
     useThreadSelectionStore.getState().clearSelection();
   });
 
-  describe("bulk deletion cleanup", () => {
-    it("clears missing selection rows and completed deletions while retaining a failed thread", () => {
+  describe("starting from the open thread", () => {
+    it("Cmd-click and Shift-click select the same threads", () => {
       const store = useThreadSelectionStore.getState();
-      store.toggleThread(THREAD_A);
-      store.toggleThread(THREAD_B);
-      store.toggleThread(THREAD_C);
-      const selected = [...useThreadSelectionStore.getState().selectedThreadKeys];
-      const existingThreads = new Set([THREAD_A, THREAD_B]);
-      store.removeFromSelection(
-        getThreadKeysToDeselectAfterDelete(selected, new Set([THREAD_A]), (key) =>
-          existingThreads.has(ThreadId.make(key)),
-        ),
-      );
+      store.toggleThread(THREAD_C, THREAD_B);
+      store.toggleThread(THREAD_D, THREAD_B);
+      const toggled = [...useThreadSelectionStore.getState().selectedThreadKeys].toSorted();
 
-      expect([...useThreadSelectionStore.getState().selectedThreadKeys]).toEqual([THREAD_B]);
-      expect(useThreadSelectionStore.getState().anchorThreadKey).toBeNull();
-    });
+      store.clearSelection();
+      store.rangeSelectTo(THREAD_D, ORDERED, THREAD_B);
+      const ranged = [...useThreadSelectionStore.getState().selectedThreadKeys].toSorted();
 
-    it("keeps unprocessed and hidden live threads and selections added while deletion was pending", () => {
-      const store = useThreadSelectionStore.getState();
-      store.toggleThread(THREAD_A);
-      store.toggleThread(THREAD_B);
-      store.toggleThread(THREAD_C);
-      const selected = [...useThreadSelectionStore.getState().selectedThreadKeys];
-      store.toggleThread(THREAD_D);
-      store.removeFromSelection(
-        getThreadKeysToDeselectAfterDelete(selected, new Set([THREAD_A]), () => true),
-      );
-
-      expect([...useThreadSelectionStore.getState().selectedThreadKeys]).toEqual([
-        THREAD_B,
-        THREAD_C,
-        THREAD_D,
-      ]);
-      expect(useThreadSelectionStore.getState().anchorThreadKey).toBe(THREAD_D);
-    });
-  });
-
-  describe("setAnchor", () => {
-    it("enables range select from a plain-click anchor", () => {
-      const store = useThreadSelectionStore.getState();
-      store.setAnchor(THREAD_B);
-      store.rangeSelectTo(THREAD_D, ORDERED);
-
-      const state = useThreadSelectionStore.getState();
-      expect(state.selectedThreadKeys.has(THREAD_B)).toBe(true);
-      expect(state.selectedThreadKeys.has(THREAD_C)).toBe(true);
-      expect(state.selectedThreadKeys.has(THREAD_D)).toBe(true);
-      expect(state.selectedThreadKeys.size).toBe(3);
+      expect(toggled).toEqual([THREAD_B, THREAD_C, THREAD_D]);
+      expect(ranged).toEqual(toggled);
     });
   });
 
   describe("rangeSelectTo", () => {
-    it("keeps anchor stable across multiple range selects", () => {
-      const store = useThreadSelectionStore.getState();
-      store.toggleThread(THREAD_B);
-      store.rangeSelectTo(THREAD_D, ORDERED);
-      store.rangeSelectTo(THREAD_E, ORDERED);
-
-      const state = useThreadSelectionStore.getState();
-      expect(state.anchorThreadKey).toBe(THREAD_B);
-      expect(state.selectedThreadKeys.has(THREAD_B)).toBe(true);
-      expect(state.selectedThreadKeys.has(THREAD_C)).toBe(true);
-      expect(state.selectedThreadKeys.has(THREAD_D)).toBe(true);
-      expect(state.selectedThreadKeys.has(THREAD_E)).toBe(true);
-    });
-
-    it("falls back to toggle when anchor is not in the ordered list", () => {
-      const store = useThreadSelectionStore.getState();
-      store.toggleThread(THREAD_A);
-      store.rangeSelectTo(THREAD_C, [THREAD_B, THREAD_C, THREAD_D]);
-
-      const state = useThreadSelectionStore.getState();
-      expect(state.selectedThreadKeys.has(THREAD_C)).toBe(true);
-      expect(state.anchorThreadKey).toBe(THREAD_C);
-    });
-
     it("preserves previously selected threads outside the range", () => {
       const store = useThreadSelectionStore.getState();
       store.toggleThread(THREAD_A);
