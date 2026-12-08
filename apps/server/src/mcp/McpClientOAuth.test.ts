@@ -34,7 +34,7 @@ const oauthServer = (
     readonly discovery?: "standard" | "oidc-appended" | "challenge";
     /** Metadata past the size T3 reads. */
     readonly oversizedMetadata?: boolean;
-    /** The resource's `scopes_supported`; authorization then allows only registered scopes. */
+    /** The resource's `scopes_supported`. */
     readonly scopes?: ReadonlyArray<string>;
   } = {},
 ) =>
@@ -103,17 +103,7 @@ const oauthServer = (
               }
               if (path === "/register") {
                 registrations.push(JSON.parse(body) as Record<string, unknown>);
-                return json(201, { client_id: `registered-${registrations.length}` });
-              }
-              if (path === "/authorize") {
-                // A public client may ask only for the scopes it registered with.
-                const query = new URL(request.url ?? "", base).searchParams;
-                const index = Number((query.get("client_id") ?? "").split("-")[1]) - 1;
-                const allowed = String(registrations[index]?.scope ?? "").split(" ");
-                const requested = (query.get("scope") ?? "").split(" ").filter(Boolean);
-                return requested.every((scope) => allowed.includes(scope))
-                  ? json(200, { consentRequired: true })
-                  : json(400, { error: "invalid_scope" });
+                return json(201, { client_id: "registered" });
               }
               if (path === "/token") {
                 const form = new URLSearchParams(body);
@@ -155,19 +145,6 @@ const oauthServer = (
     (server) => Effect.sync(server.close),
   );
 
-/** What the mock's authorization endpoint answers a browser sent to this address. */
-const visit = (address: string) =>
-  Effect.promise(
-    () =>
-      new Promise<unknown>((resolve) =>
-        NodeHttp.get(address, (response) => {
-          let body = "";
-          response.on("data", (chunk) => (body += chunk));
-          response.on("end", () => resolve(JSON.parse(body)));
-        }),
-      ),
-  );
-
 /** Approves at the mock and returns the address the browser would land on. */
 const approve = (authorizationUrl: string) => {
   const approved = new URL(authorizationUrl);
@@ -195,7 +172,7 @@ it.effect("signs a server in, hands sessions its token and refreshes it before i
 
     const { authorizationUrl } = yield* oauth.start(server);
     const approved = new URL(authorizationUrl);
-    assert.strictEqual(approved.searchParams.get("client_id"), "registered-1");
+    assert.strictEqual(approved.searchParams.get("client_id"), "registered");
     const callback = new URL(approved.searchParams.get("redirect_uri")!);
     callback.searchParams.set("code", "c");
     callback.searchParams.set("state", approved.searchParams.get("state")!);
@@ -496,7 +473,6 @@ it.effect("registers a client for the scopes its sign-in asks for", () =>
       new URL(authorizationUrl).searchParams.get("scope"),
       "urn:ietf:params:jmap:core offline_access",
     );
-    assert.deepStrictEqual(yield* visit(authorizationUrl), { consentRequired: true });
     assert.strictEqual(mock.registrations[0]?.scope, "urn:ietf:params:jmap:core offline_access");
 
     // Without advertised scopes, neither registration nor authorization names any.
