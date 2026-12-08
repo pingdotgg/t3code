@@ -18289,9 +18289,31 @@
   "8c6b6554b00ce27d": "デフォルト",
   "5e903ad8b646ff26": "変更済み",
   "4b41a33da0c2c3f6": "ファイル",
-  "9fabc2b50081e6fd": "An sbxctl control plane (https://…) to manage sandboxes through, signed in with your S3 account; they open through S3 Connect. Empty uses the sbx on this machine.",
-  "7f9616399eef2baf": "Profiles",
+  "44956ff5c8ae5d77": "サンドボックスを管理する sbxctl コントロールプレーン（https://…）。サンドボックスは S3 Connect で開きます。空欄の場合はこのマシンの sbx を使います。",
+  "daf8daec701f0863": "アカウント",
   "66d3d4a164c29509": "Asking the control plane…",
+  "143062d2804f1bbb": "プロファイルを使うには、コントロールプレーンのサインインページでサインインしてください。",
+  "9a27cd5ca80e0516": [
+    "サインイン中: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "c070f9e2d738bcf0": [
+    "コード",
+    " ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    }
+  ],
+  "58238cc6633e47bf": "サインインを待っています…",
+  "7f9616399eef2baf": "Profiles",
   "50b236a0a17e4468": "(default)",
   "40727aff3c7f4dc4": "Hide settings",
   "8a135e63b19b5636": "設定",
@@ -18601,7 +18623,6 @@
     },
     " のプロバイダー変数は、名前を指定してここから値を読み取れます。値はプロバイダーの起動時に、そのサーバー上の op CLI で読み取られます。"
   ],
-  "daf8daec701f0863": "アカウント",
   "c3d6c8494c7d4b8f": "op account list に表示されるアカウントの短縮名、https:// を除いたサインインアドレス、または ID。",
   "455cb08bf8dff9c6": "値",
   "d80eb0fbe8db13df": [["label"], " のソース"],

@@ -10842,14 +10842,13 @@
   "ee22957b5fbb641a": "Esta conexão não pode pesquisar arquivos do host.",
   "7ecfc36e54bf413d": "Essa mensagem já começou. Sua edição voltou para o editor de mensagens.",
   "0bb45e49433354bd": "Essa mensagem já começou, então a edição foi descartada.",
-  "96ed73bdb8387396": [
-    "Entre na sua ",
-    ["account"],
-    " para usar o plano de controle em ",
-    ["url"],
-    "."
-  ],
+  "4375b7f25f010ca9": "Primeiro defina um plano de controle em Configurações → Sandboxes.",
   "f8d0135b23d745f6": "Defina um plano de controle em Ajustes → Sandboxes para gerenciar sandboxes daqui.",
+  "821cc6b6b91d96bd": [
+    "Entre no plano de controle em ",
+    ["url"],
+    " para gerenciar sandboxes daqui."
+  ],
   "0e3ca59c02131255": "Não foi possível iniciar o sandbox nem conectar a ele.",
   "259e16a6497d937d": "O sandbox não ficou pronto com uma conexão.",
   "34aa5793cea0e379": "Não foi possível construir a imagem do sandbox.",
@@ -12217,17 +12216,17 @@
   "f40d6ab535d08bd9": "Opcional, como pnpm install",
   "60bead9869e8d36c": "Construir imagem",
   "c1d1f15e2c0afb89": "Incorporar o repositório",
-  "e1541a40fbee2514": [
-    "O endereço de um plano de controle do sbxctl. Quando definido, este dispositivo pede diretamente a ele, com sua ",
-    ["account"],
-    ", para listar, criar e despertar sandboxes, sem que nenhum computador precise estar online; cada um que você cria aparece nos seus ambientes do ",
+  "d9ae111604b8423c": [
+    "O endereço de um plano de controle do sbxctl. Definido e com login feito, este dispositivo pede a ele diretamente para listar, criar e acordar sandboxes, então nenhum computador precisa estar online; cada um que você criar aparece nos seus ambientes do ",
     ["connect"],
     ". Deixe em branco para usar o sbxctl em uma máquina conectada."
   ],
   "c1686e1830394685": "Perfis",
   "2852bfd2be032043": "Abra um perfil para ver e alterar suas próprias configurações para ele. Elas ficam guardadas no plano de controle, então acompanham você em todos os dispositivos.",
   "5f844038e4d88dad": "Este plano de controle não tem perfis para você.",
-  "8bea8f04d5744a68": "O plano de controle usa sua conta como login.",
+  "fede0f4ce4376273": "Entre na página de login do plano de controle. Seus sandboxes lá são seus em todos os dispositivos.",
+  "d7dd4c237a4e93ff": ["Aprove o login no navegador. Ele deve mostrar o código ", ["code"], "."],
+  "79c76abeed1d8415": "Aguardando…",
   "c059e9854aed8e6d": "Suas configurações",
   "a509a3b3d75b8b1b": "Guardadas pelo plano de controle só para você, em todos os dispositivos que usar.",
   "c3e249fe09a20b26": "Equipe (você é administrador)",
@@ -12304,14 +12303,18 @@
   "8483279d63177756": "Sincronizar sessões compartilhadas",
   "f521ba506542db04": "Atualizar sandboxes",
   "f32b25fca47f6fa0": "Opções de sandboxes",
-  "a1ab6178d9e02a79": "Não foi possível carregar os sandboxes",
-  "f784bddfe9c85640": [
-    ["error"],
-    " Este dispositivo consulta por conta própria o plano de controle em ",
+  "6088e2367c8c1540": "Entre no plano de controle",
+  "604e06ac10390d39": [
+    "Este dispositivo consulta o plano de controle em ",
     ["url"],
-    ", com sua ",
-    ["account"],
-    "."
+    " por conta própria. Entre nele para listar, criar e acordar seus sandboxes."
+  ],
+  "a1ab6178d9e02a79": "Não foi possível carregar os sandboxes",
+  "6dd499b4bfcea073": [
+    ["error"],
+    " Este dispositivo consulta o plano de controle em ",
+    ["url"],
+    " por conta própria."
   ],
   "b3d32de7e73f3a09": [
     ["error"],

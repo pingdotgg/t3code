@@ -215,6 +215,7 @@ import * as WorkspaceEntries from "../src/workspace/WorkspaceEntries.ts";
 import * as WorkspaceFileSystem from "../src/workspace/WorkspaceFileSystem.ts";
 import * as WorkspaceFolders from "../src/workspace/WorkspaceFolders.ts";
 import * as WorkspacePaths from "../src/workspace/WorkspacePaths.ts";
+import * as SandboxControlPlaneSignIn from "../src/sandbox/SandboxControlPlaneSignIn.ts";
 import * as SandboxService from "../src/sandbox/SandboxService.ts";
 import * as Ws from "../src/ws.ts";
 import {
@@ -1379,6 +1380,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
         }),
         Layer.mock(ScheduledTasks.ScheduledTaskService)({}),
         Layer.mock(SandboxService.SandboxService)({}),
+        Layer.mock(SandboxControlPlaneSignIn.SandboxControlPlaneSignIn)({}),
         Workflows.layerDisabled,
         Layer.mock(WorkflowRuntime.WorkflowDefinitions)({}),
         Layer.mock(SecretRequests.SecretRequests)({}),

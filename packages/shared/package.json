@@ -756,6 +756,10 @@
       "types": "./src/sandbox/controlPlaneSandboxes.ts",
       "import": "./src/sandbox/controlPlaneSandboxes.ts"
     },
+    "./sandbox/controlPlaneSignIn": {
+      "types": "./src/sandbox/controlPlaneSignIn.ts",
+      "import": "./src/sandbox/controlPlaneSignIn.ts"
+    },
     "./turnFoldReplies": {
       "types": "./src/turnFoldReplies.ts",
       "import": "./src/turnFoldReplies.ts"

@@ -39,6 +39,7 @@ import { isElectron } from "~/env";
 import { namedClipboardTarget, useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { useNewThreadHandler } from "~/hooks/useHandleNewThread";
 import { m } from "~/i18n/messages";
+import { useClientSettings } from "~/hooks/useSettings";
 import { cn } from "~/lib/utils";
 import { readLocalApi } from "~/localApi";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
@@ -74,6 +75,7 @@ import {
 import { WorkspaceBreadcrumb, WorkspaceBreadcrumbItem } from "../WorkspaceBreadcrumb";
 import { WorkspacePageContainer } from "../WorkspacePageContainer";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
+import { ControlPlaneSignInButton } from "../settings/SandboxControlPlaneSettings";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import {
@@ -107,6 +109,9 @@ const EMPTY_SANDBOX_STATUS_INPUT = {};
 const NO_SANDBOX_STATUS_ATOM = Atom.make<AsyncResult.AsyncResult<SandboxStatusResult, unknown>>(
   AsyncResult.initial(true),
 ).pipe(Atom.withLabel("sandboxes-page:no-host"));
+const NO_CONTROL_PLANE_SIGN_IN_ATOM = Atom.make<
+  AsyncResult.AsyncResult<{ readonly signedIn: boolean } | null, unknown>
+>(AsyncResult.success(null));
 
 function appendLogLine(existing: ReadonlyArray<string>, line: string | undefined) {
   if (!line) return existing;
@@ -383,6 +388,19 @@ export function SandboxesPage({
         })
       : NO_SANDBOX_STATUS_ATOM,
   );
+  const controlPlaneUrl = useClientSettings((settings) =>
+    settings.sandboxControlPlaneUrl.trim().replace(/\/+$/, ""),
+  );
+  const controlPlaneSignIn = useAtomValue(
+    hostEnvironmentId && controlPlaneUrl
+      ? sandboxEnvironment.controlPlaneSignInState({
+          environmentId: hostEnvironmentId,
+          input: { url: controlPlaneUrl },
+        })
+      : NO_CONTROL_PLANE_SIGN_IN_ATOM,
+  );
+  const controlPlaneSignedOut =
+    AsyncResult.isSuccess(controlPlaneSignIn) && controlPlaneSignIn.value?.signedIn === false;
   const statusData: SandboxStatusResult | null = selectEnvironmentQueryData(statusResult);
   const statusError = AsyncResult.isFailure(statusResult)
     ? thrownErrorMessage(Cause.squash(statusResult.cause), messages)
@@ -1066,14 +1084,18 @@ export function SandboxesPage({
             <EmptyDescription>{statusError}</EmptyDescription>
           </EmptyHeader>
           <EmptyContent>
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() => invalidateSandboxStatus(hostEnvironmentId, true)}
-            >
-              <RefreshIcon refreshing={statusResult.waiting} className="size-3.5" />
-              <T>Retry</T>
-            </Button>
+            {controlPlaneUrl && controlPlaneSignedOut ? (
+              <ControlPlaneSignInButton environmentId={hostEnvironmentId} url={controlPlaneUrl} />
+            ) : (
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => invalidateSandboxStatus(hostEnvironmentId, true)}
+              >
+                <RefreshIcon refreshing={statusResult.waiting} className="size-3.5" />
+                <T>Retry</T>
+              </Button>
+            )}
           </EmptyContent>
         </Empty>
       ) : (

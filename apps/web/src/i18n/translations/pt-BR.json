@@ -19209,9 +19209,31 @@
   "8c6b6554b00ce27d": "padrão",
   "5e903ad8b646ff26": "alterado",
   "4b41a33da0c2c3f6": "arquivo",
-  "9fabc2b50081e6fd": "An sbxctl control plane (https://…) to manage sandboxes through, signed in with your S3 account; they open through S3 Connect. Empty uses the sbx on this machine.",
-  "7f9616399eef2baf": "Profiles",
+  "44956ff5c8ae5d77": "Um plano de controle do sbxctl (https://…) para gerenciar os sandboxes; eles abrem pelo S3 Connect. Vazio usa o sbx desta máquina.",
+  "daf8daec701f0863": "Conta",
   "66d3d4a164c29509": "Asking the control plane…",
+  "143062d2804f1bbb": "Entre na página de login do plano de controle para usar os perfis dele.",
+  "9a27cd5ca80e0516": [
+    "Conectado como ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "c070f9e2d738bcf0": [
+    "Código",
+    " ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    }
+  ],
+  "58238cc6633e47bf": "Aguardando login…",
+  "7f9616399eef2baf": "Profiles",
   "50b236a0a17e4468": "(default)",
   "40727aff3c7f4dc4": "Hide settings",
   "8a135e63b19b5636": "Configurações",
@@ -19516,7 +19538,6 @@
     },
     " podem ler valores dele pelo nome. Os valores são lidos com o CLI op nesse servidor quando um provedor inicia."
   ],
-  "daf8daec701f0863": "Conta",
   "c3d6c8494c7d4b8f": "O atalho da conta, o endereço de login sem https:// ou o ID que op account list mostra.",
   "455cb08bf8dff9c6": "Valor",
   "d80eb0fbe8db13df": ["Origem de ", ["label"]],

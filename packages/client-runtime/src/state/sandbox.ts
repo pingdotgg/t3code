@@ -21,9 +21,6 @@ import {
   createEnvironmentRpcStreamCommand,
 } from "./runtime.ts";
 
-/** The Clerk JWT template an sbxctl control plane takes (aud "sbx", with the verified email). */
-export const SANDBOX_CONTROL_PLANE_CLERK_TEMPLATE = "sbx";
-
 /** A control plane address as a person typed it, or null when it is blank. */
 export function normalizeSandboxControlPlaneUrl(url: string | null | undefined): string | null {
   const trimmed = url?.trim().replace(/\/+$/, "") ?? "";
@@ -33,7 +30,8 @@ export function normalizeSandboxControlPlaneUrl(url: string | null | undefined):
 /**
  * Sandbox requests to one environment's server, which runs `sbx` itself or hands the request to
  * an sbxctl control plane. `controlPlane` resolves what a request carries to use the control
- * plane: undefined when none is set, and a rejection when one is set and nobody is signed in.
+ * plane: undefined when none is set. A control plane without a token is signed in to by the
+ * server itself.
  */
 export function createSandboxEnvironmentAtoms<R, ER>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | R, ER>,

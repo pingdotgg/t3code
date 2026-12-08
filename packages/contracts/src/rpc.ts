@@ -177,6 +177,9 @@ import {
   SandboxShowSessionResult,
   SandboxSleepInput,
   SandboxProfileSettingsInput,
+  SandboxControlPlaneSignInInput,
+  SandboxControlPlaneSignInStart,
+  SandboxControlPlaneSignInState,
   SandboxProfileSettingsResult,
   SandboxSetProfileSettingInput,
   SandboxStatusInput,
@@ -811,6 +814,10 @@ export const WS_METHODS = {
   sandboxBuildBaseImage: "sandbox.buildBaseImage",
   sandboxProfileSettings: "sandbox.profileSettings",
   sandboxSetProfileSetting: "sandbox.setProfileSetting",
+  sandboxControlPlaneSignInState: "sandbox.controlPlaneSignInState",
+  sandboxControlPlaneSignInStart: "sandbox.controlPlaneSignInStart",
+  sandboxControlPlaneSignInFinish: "sandbox.controlPlaneSignInFinish",
+  sandboxControlPlaneSignOut: "sandbox.controlPlaneSignOut",
   subscribeTerminalMetadata: "subscribeTerminalMetadata",
   subscribePreviewEvents: "subscribePreviewEvents",
   subscribeHtmlPreviewTheme: "subscribeHtmlPreviewTheme",
@@ -2119,6 +2126,30 @@ const WsSandboxSetProfileSettingRpc = Rpc.make(WS_METHODS.sandboxSetProfileSetti
   error: Schema.Union([SandboxOperationError, EnvironmentAuthorizationError]),
 });
 
+const WsSandboxControlPlaneSignInStateRpc = Rpc.make(WS_METHODS.sandboxControlPlaneSignInState, {
+  payload: SandboxControlPlaneSignInInput,
+  success: SandboxControlPlaneSignInState,
+  error: Schema.Union([SandboxOperationError, EnvironmentAuthorizationError]),
+});
+
+const WsSandboxControlPlaneSignInStartRpc = Rpc.make(WS_METHODS.sandboxControlPlaneSignInStart, {
+  payload: SandboxControlPlaneSignInInput,
+  success: SandboxControlPlaneSignInStart,
+  error: Schema.Union([SandboxOperationError, EnvironmentAuthorizationError]),
+});
+
+const WsSandboxControlPlaneSignInFinishRpc = Rpc.make(WS_METHODS.sandboxControlPlaneSignInFinish, {
+  payload: SandboxControlPlaneSignInInput,
+  success: SandboxControlPlaneSignInState,
+  error: Schema.Union([SandboxOperationError, EnvironmentAuthorizationError]),
+});
+
+const WsSandboxControlPlaneSignOutRpc = Rpc.make(WS_METHODS.sandboxControlPlaneSignOut, {
+  payload: SandboxControlPlaneSignInInput,
+  success: SandboxControlPlaneSignInState,
+  error: Schema.Union([SandboxOperationError, EnvironmentAuthorizationError]),
+});
+
 const WsSandboxTrustRepoRpc = Rpc.make(WS_METHODS.sandboxTrustRepo, {
   payload: SandboxTrustRepoInput,
   success: SandboxActionResult,
@@ -2996,6 +3027,10 @@ export const WsRpcGroup = RpcGroup.make(
   WsSandboxSleepRpc,
   WsSandboxProfileSettingsRpc,
   WsSandboxSetProfileSettingRpc,
+  WsSandboxControlPlaneSignInStateRpc,
+  WsSandboxControlPlaneSignInStartRpc,
+  WsSandboxControlPlaneSignInFinishRpc,
+  WsSandboxControlPlaneSignOutRpc,
   WsSandboxRemoveRpc,
   WsSandboxTrustRepoRpc,
   WsSandboxSyncSessionsRpc,

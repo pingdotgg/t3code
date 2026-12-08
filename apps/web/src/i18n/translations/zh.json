@@ -17875,9 +17875,31 @@
   "8c6b6554b00ce27d": "默认",
   "5e903ad8b646ff26": "已更改",
   "4b41a33da0c2c3f6": "文件",
-  "9fabc2b50081e6fd": "An sbxctl control plane (https://…) to manage sandboxes through, signed in with your S3 account; they open through S3 Connect. Empty uses the sbx on this machine.",
-  "7f9616399eef2baf": "Profiles",
+  "44956ff5c8ae5d77": "用于管理沙盒的 sbxctl 控制平面（https://…）；沙盒通过 S3 Connect 打开。留空则使用本机的 sbx。",
+  "daf8daec701f0863": "账户",
   "66d3d4a164c29509": "Asking the control plane…",
+  "143062d2804f1bbb": "在控制平面的登录页面登录以使用其配置文件。",
+  "9a27cd5ca80e0516": [
+    "已登录为 ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "c070f9e2d738bcf0": [
+    "代码",
+    " ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    }
+  ],
+  "58238cc6633e47bf": "正在等待登录…",
+  "7f9616399eef2baf": "Profiles",
   "50b236a0a17e4468": "(default)",
   "40727aff3c7f4dc4": "Hide settings",
   "8a135e63b19b5636": "设置",
@@ -18169,7 +18191,6 @@
     },
     " 上的提供方变量可以按名称从中读取值。提供方启动时，会在该服务器上使用 op CLI 读取值。"
   ],
-  "daf8daec701f0863": "账户",
   "c3d6c8494c7d4b8f": "填写 op account list 显示的账户简称、登录地址（不含 https://）或 ID。",
   "455cb08bf8dff9c6": "值",
   "d80eb0fbe8db13df": [["label"], " 来源"],

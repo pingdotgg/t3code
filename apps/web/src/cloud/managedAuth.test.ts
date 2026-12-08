@@ -18,6 +18,14 @@ vi.mock("../lib/runtime", () => ({
   },
 }));
 
+vi.mock("../state/sandbox", () => ({
+  syncControlPlaneS3ConnectAccount: vi.fn(),
+}));
+
+vi.mock("../state/sandboxControlPlane", () => ({
+  setS3ConnectAccountEmail: vi.fn(),
+}));
+
 vi.mock("../connection/catalog", () => ({
   environmentCatalog: {
     removeRelayEnvironments: {},

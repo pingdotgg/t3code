@@ -18965,9 +18965,31 @@
   "8c6b6554b00ce27d": "default",
   "5e903ad8b646ff26": "changed",
   "4b41a33da0c2c3f6": "file",
-  "9fabc2b50081e6fd": "An sbxctl control plane (https://…) to manage sandboxes through, signed in with your S3 account; they open through S3 Connect. Empty uses the sbx on this machine.",
-  "7f9616399eef2baf": "Profiles",
+  "44956ff5c8ae5d77": "An sbxctl control plane (https://…) to manage sandboxes through; they open through S3 Connect. Empty uses the sbx on this machine.",
+  "daf8daec701f0863": "Account",
   "66d3d4a164c29509": "Asking the control plane…",
+  "143062d2804f1bbb": "Sign in at the control plane's sign-in page to use its profiles.",
+  "9a27cd5ca80e0516": [
+    "Signed in as ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "c070f9e2d738bcf0": [
+    "Code",
+    " ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    }
+  ],
+  "58238cc6633e47bf": "Waiting for sign-in…",
+  "7f9616399eef2baf": "Profiles",
   "50b236a0a17e4468": "(default)",
   "40727aff3c7f4dc4": "Hide settings",
   "8a135e63b19b5636": "Settings",
@@ -19272,7 +19294,6 @@
     },
     " can read values from it by name. Values are read with the op CLI on that server when a provider starts."
   ],
-  "daf8daec701f0863": "Account",
   "c3d6c8494c7d4b8f": "The account shorthand, sign-in address without https://, or ID that op account list shows.",
   "455cb08bf8dff9c6": "Value",
   "d80eb0fbe8db13df": [["label"], " source"],

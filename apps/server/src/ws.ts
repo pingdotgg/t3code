@@ -283,6 +283,7 @@ import { mutateProjectWithClone } from "./project/ProjectMutation.ts";
 import * as ProjectCloneTracker from "./project/ProjectCloneTracker.ts";
 import * as RepositoryIdentityResolver from "./project/RepositoryIdentityResolver.ts";
 import * as WorktreeSetupTracker from "./project/WorktreeSetupTracker.ts";
+import * as SandboxControlPlaneSignIn from "./sandbox/SandboxControlPlaneSignIn.ts";
 import * as SandboxService from "./sandbox/SandboxService.ts";
 import * as SharedSessionStore from "./sharedSessions/SharedSessionStore.ts";
 import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
@@ -2103,6 +2104,7 @@ export const layerWsRpc = (
       const usageLimitSources = yield* UsageLimitSources.UsageLimitSources;
       const worktreeSetupTracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
       const sandboxService = yield* SandboxService.SandboxService;
+      const controlPlaneSignIn = yield* SandboxControlPlaneSignIn.SandboxControlPlaneSignIn;
       const sharedSessions = yield* Effect.serviceOption(SharedSessionStore.SharedSessionStore);
       const projectCloneTracker = yield* ProjectCloneTracker.ProjectCloneTracker;
       const repositoryIdentityResolver =
@@ -4166,12 +4168,27 @@ export const layerWsRpc = (
           worktreeSetupTracker
             .cancel(input.threadId)
             .pipe(Effect.map((cancelled) => ({ cancelled }))),
-        [WS_METHODS.sandboxStatus]: (input) => sandboxService.status(input),
-        [WS_METHODS.sandboxEnsure]: (input) => sandboxService.ensure(input),
-        [WS_METHODS.sandboxSleep]: (input) => sandboxService.sleep(input),
-        [WS_METHODS.sandboxProfileSettings]: (input) => sandboxService.profileSettings(input),
-        [WS_METHODS.sandboxSetProfileSetting]: (input) => sandboxService.setProfileSetting(input),
-        [WS_METHODS.sandboxRemove]: (input) => sandboxService.remove(input),
+        [WS_METHODS.sandboxStatus]: (input) =>
+          controlPlaneSignIn.withSignIn(input).pipe(Effect.flatMap(sandboxService.status)),
+        [WS_METHODS.sandboxEnsure]: (input) =>
+          Stream.unwrap(
+            controlPlaneSignIn.withSignIn(input).pipe(Effect.map(sandboxService.ensure)),
+          ),
+        [WS_METHODS.sandboxSleep]: (input) =>
+          controlPlaneSignIn.withSignIn(input).pipe(Effect.flatMap(sandboxService.sleep)),
+        [WS_METHODS.sandboxProfileSettings]: (input) =>
+          controlPlaneSignIn.withSignIn(input).pipe(Effect.flatMap(sandboxService.profileSettings)),
+        [WS_METHODS.sandboxSetProfileSetting]: (input) =>
+          controlPlaneSignIn
+            .withSignIn(input)
+            .pipe(Effect.flatMap(sandboxService.setProfileSetting)),
+        [WS_METHODS.sandboxRemove]: (input) =>
+          controlPlaneSignIn.withSignIn(input).pipe(Effect.flatMap(sandboxService.remove)),
+        [WS_METHODS.sandboxControlPlaneSignInState]: (input) => controlPlaneSignIn.state(input.url),
+        [WS_METHODS.sandboxControlPlaneSignInStart]: (input) => controlPlaneSignIn.start(input.url),
+        [WS_METHODS.sandboxControlPlaneSignInFinish]: (input) =>
+          controlPlaneSignIn.finish(input.url),
+        [WS_METHODS.sandboxControlPlaneSignOut]: (input) => controlPlaneSignIn.signOut(input.url),
         [WS_METHODS.sandboxBuildBaseImage]: (input) => sandboxService.buildBaseImage(input),
         [WS_METHODS.sandboxTrustRepo]: (input) => sandboxService.trustRepo(input),
         [WS_METHODS.sandboxSyncSessions]: (input) =>
@@ -4777,6 +4794,7 @@ export const layer = Layer.unwrap(
     const peerClientPairing = yield* PeerClientPairing.PeerClientPairing;
     const threadHandoff = yield* ThreadHandoff.ThreadHandoff;
     const sandboxService = yield* SandboxService.SandboxService;
+    const controlPlaneSignIn = yield* SandboxControlPlaneSignIn.SandboxControlPlaneSignIn;
     const sharedSessions = yield* Effect.serviceOption(SharedSessionStore.SharedSessionStore);
     const sql = yield* SqlClient.SqlClient;
     return HttpRouter.add(
@@ -4861,7 +4879,15 @@ export const layer = Layer.unwrap(
           Layer.provide(Layer.succeed(PeerThreadRelay.PeerThreadRelay, peerThreadRelay)),
           Layer.provide(Layer.succeed(PeerClientPairing.PeerClientPairing, peerClientPairing)),
           Layer.provide(Layer.succeed(ThreadHandoff.ThreadHandoff, threadHandoff)),
-          Layer.provide(Layer.succeed(SandboxService.SandboxService, sandboxService)),
+          Layer.provide(
+            Layer.mergeAll(
+              Layer.succeed(SandboxService.SandboxService, sandboxService),
+              Layer.succeed(
+                SandboxControlPlaneSignIn.SandboxControlPlaneSignIn,
+                controlPlaneSignIn,
+              ),
+            ),
+          ),
           Layer.provide(
             SourceControlDiscovery.layer.pipe(
               Layer.provide(

@@ -49,12 +49,15 @@ export const SandboxUntrustedRepoConfig = Schema.Struct({
 export type SandboxUntrustedRepoConfig = typeof SandboxUntrustedRepoConfig.Type;
 
 /**
- * An sbxctl control plane (`sbx serve`) to use in place of the local `sbx`: its address, and a
- * token of the signed-in S3 account (the Clerk JWT template `sbx`) it takes as a sign-in.
+ * An sbxctl control plane (`sbx serve`) to use in place of the local `sbx`: its address, and the
+ * sign-in it takes, from the issuer it names (`GET /v1`). Without a token, the S3 server that gets
+ * the request uses its own sign-in to that control plane.
  */
 export const SandboxControlPlane = Schema.Struct({
   url: Schema.String,
-  token: Schema.String,
+  token: Schema.optional(Schema.String),
+  /** The access token beside an ID token (`x-sbx-access-token`). */
+  accessToken: Schema.optional(Schema.String),
 });
 export type SandboxControlPlane = typeof SandboxControlPlane.Type;
 
@@ -216,6 +219,29 @@ export const SandboxSetProfileSettingInput = Schema.Struct({
   controlPlane: Schema.optional(SandboxControlPlane),
 });
 export type SandboxSetProfileSettingInput = typeof SandboxSetProfileSettingInput.Type;
+
+/** A control plane, to sign in to at the issuer it names. */
+export const SandboxControlPlaneSignInInput = Schema.Struct({ url: Schema.String });
+export type SandboxControlPlaneSignInInput = typeof SandboxControlPlaneSignInInput.Type;
+
+/** Whether this server or app is signed in to a control plane, and as whom. */
+export const SandboxControlPlaneSignInState = Schema.Struct({
+  url: Schema.String,
+  signedIn: Schema.Boolean,
+  email: Schema.NullOr(Schema.String),
+  person: Schema.NullOr(Schema.String),
+});
+export type SandboxControlPlaneSignInState = typeof SandboxControlPlaneSignInState.Type;
+
+/** A sign-in begun: the code to show, and where the person approves it. */
+export const SandboxControlPlaneSignInStart = Schema.Struct({
+  url: Schema.String,
+  userCode: Schema.String,
+  verificationUri: Schema.String,
+  /** Epoch milliseconds. */
+  expiresAt: Schema.Number,
+});
+export type SandboxControlPlaneSignInStart = typeof SandboxControlPlaneSignInStart.Type;
 export type SandboxRemoveInput = typeof SandboxRemoveInput.Type;
 
 export const SandboxTrustRepoInput = Schema.Struct({

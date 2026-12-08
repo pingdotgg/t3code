@@ -2,11 +2,16 @@ import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId, SandboxProfileSetting } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
-import { T, useGT } from "gt-react";
+import { T, useGT, Var } from "gt-react";
 import { useState } from "react";
 
 import { updateClientSettings, useClientSettings } from "../../hooks/useSettings";
-import { invalidateSandboxStatus, sandboxEnvironment } from "../../state/sandbox";
+import { readLocalApi } from "../../localApi";
+import {
+  invalidateSandboxStatus,
+  sandboxEnvironment,
+  syncControlPlaneS3ConnectAccount,
+} from "../../state/sandbox";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
@@ -15,9 +20,9 @@ import { SettingsRow } from "./settingsLayout";
 const EMPTY_STATUS_INPUT = {};
 
 /**
- * An sbxctl control plane to manage sandboxes through, signed in with this S3 account, in place of
- * the `sbx` on this machine; and, once one is set, its profiles and the settings of them that are
- * the person's own (kept by the control plane, so they follow them everywhere).
+ * An sbxctl control plane to manage sandboxes through, in place of the `sbx` on this machine,
+ * signed in to at the issuer it names; and, once signed in, its profiles and the settings of them
+ * that are the person's own (kept by the control plane, so they follow them everywhere).
  */
 export function SandboxControlPlaneSettings({
   environmentId,
@@ -42,8 +47,8 @@ export function SandboxControlPlaneSettings({
         title={gt`Control plane`}
         description={
           <T>
-            An sbxctl control plane (https://…) to manage sandboxes through, signed in with your S3
-            account; they open through S3 Connect. Empty uses the sbx on this machine.
+            An sbxctl control plane (https://…) to manage sandboxes through; they open through S3
+            Connect. Empty uses the sbx on this machine.
           </T>
         }
         control={
@@ -62,9 +67,123 @@ export function SandboxControlPlaneSettings({
         }
       />
       {saved && environmentId !== null ? (
-        <ControlPlaneProfiles environmentId={environmentId} />
+        <ControlPlaneAccount environmentId={environmentId} url={saved} />
       ) : null}
     </>
+  );
+}
+
+/** Whether this server is signed in to the control plane; its profiles once it is. */
+function ControlPlaneAccount(props: {
+  readonly environmentId: EnvironmentId;
+  readonly url: string;
+}) {
+  const state = useAtomValue(
+    sandboxEnvironment.controlPlaneSignInState({
+      environmentId: props.environmentId,
+      input: { url: props.url },
+    }),
+  );
+  const signOut = useAtomCommand(sandboxEnvironment.signOutOfControlPlane, {
+    reportFailure: true,
+  });
+  if (!AsyncResult.isSuccess(state)) {
+    return (
+      <SettingsRow
+        title={<T>Account</T>}
+        description={
+          AsyncResult.isFailure(state) ? (
+            describe(Option.getOrUndefined(AsyncResult.error(state)))
+          ) : (
+            <T>Asking the control plane…</T>
+          )
+        }
+      />
+    );
+  }
+  if (!state.value.signedIn) {
+    return (
+      <SettingsRow
+        title={<T>Account</T>}
+        description={<T>Sign in at the control plane&apos;s sign-in page to use its profiles.</T>}
+        control={<ControlPlaneSignInButton environmentId={props.environmentId} url={props.url} />}
+      />
+    );
+  }
+  const who = state.value.email ?? state.value.person ?? "";
+  return (
+    <>
+      <SettingsRow
+        title={<T>Account</T>}
+        description={
+          <T>
+            Signed in as <Var>{who}</Var>
+          </T>
+        }
+        control={
+          <Button
+            size="xs"
+            variant="outline"
+            onClick={() =>
+              void signOut({ environmentId: props.environmentId, input: { url: props.url } })
+            }
+          >
+            <T>Sign out</T>
+          </Button>
+        }
+      />
+      <ControlPlaneProfiles environmentId={props.environmentId} />
+    </>
+  );
+}
+
+/**
+ * Signs this server in to the control plane: opens the issuer's page with the code in it, shows
+ * the code to check against, and waits until it is approved there.
+ */
+export function ControlPlaneSignInButton(props: {
+  readonly environmentId: EnvironmentId;
+  readonly url: string;
+}) {
+  const start = useAtomCommand(sandboxEnvironment.startControlPlaneSignIn, { reportFailure: true });
+  const finish = useAtomCommand(sandboxEnvironment.finishControlPlaneSignIn, {
+    reportFailure: true,
+  });
+  const [code, setCode] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const signIn = async () => {
+    setBusy(true);
+    const begun = await start({ environmentId: props.environmentId, input: { url: props.url } });
+    if (AsyncResult.isSuccess(begun)) {
+      setCode(begun.value.userCode);
+      await readLocalApi()
+        ?.shell.openExternal(begun.value.verificationUri)
+        .catch(() => undefined);
+      const done = await finish({
+        environmentId: props.environmentId,
+        input: { url: props.url },
+      });
+      if (AsyncResult.isSuccess(done)) void syncControlPlaneS3ConnectAccount();
+    }
+    setCode(null);
+    setBusy(false);
+  };
+  return (
+    <div className="flex items-center gap-2">
+      {code ? (
+        <span className="text-xs text-muted-foreground">
+          <T>
+            Code{" "}
+            <code className="font-mono text-foreground">
+              <Var>{code}</Var>
+            </code>
+          </T>
+        </span>
+      ) : null}
+      <Button size="xs" disabled={busy} onClick={() => void signIn()}>
+        {busy ? <T>Waiting for sign-in…</T> : <T>Sign in</T>}
+      </Button>
+    </div>
   );
 }
 

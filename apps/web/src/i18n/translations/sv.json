@@ -19071,9 +19071,31 @@
   "8c6b6554b00ce27d": "standard",
   "5e903ad8b646ff26": "ändrad",
   "4b41a33da0c2c3f6": "fil",
-  "9fabc2b50081e6fd": "An sbxctl control plane (https://…) to manage sandboxes through, signed in with your S3 account; they open through S3 Connect. Empty uses the sbx on this machine.",
-  "7f9616399eef2baf": "Profiles",
+  "44956ff5c8ae5d77": "Ett sbxctl-kontrollplan (https://…) att hantera sandlådor genom; de öppnas via S3 Connect. Tomt använder sbx på den här datorn.",
+  "daf8daec701f0863": "Konto",
   "66d3d4a164c29509": "Asking the control plane…",
+  "143062d2804f1bbb": "Logga in på kontrollplanets inloggningssida för att använda dess profiler.",
+  "9a27cd5ca80e0516": [
+    "Inloggad som ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "c070f9e2d738bcf0": [
+    "Kod",
+    " ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    }
+  ],
+  "58238cc6633e47bf": "Väntar på inloggning…",
+  "7f9616399eef2baf": "Profiles",
   "50b236a0a17e4468": "(default)",
   "40727aff3c7f4dc4": "Hide settings",
   "8a135e63b19b5636": "Inställningar",
@@ -19381,7 +19403,6 @@
     },
     " kan läsa värden från den via namn. Värden läses med op-CLI:t på den servern när en leverantör startar."
   ],
-  "daf8daec701f0863": "Konto",
   "c3d6c8494c7d4b8f": "Kontots kortnamn, inloggningsadressen utan https:// eller id:t som op account list visar.",
   "455cb08bf8dff9c6": "Värde",
   "d80eb0fbe8db13df": ["Källa för ", ["label"]],

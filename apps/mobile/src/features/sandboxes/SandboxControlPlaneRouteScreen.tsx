@@ -1,4 +1,3 @@
-import { useAuth } from "@clerk/expo";
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import {
@@ -7,6 +6,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import { normalizeSandboxControlPlaneUrl } from "@t3tools/client-runtime/state/sandbox";
 import type { EnvironmentId, SandboxProfileSetting } from "@t3tools/contracts";
+import { AsyncResult } from "effect/reactivity";
 import { T, useGT } from "gt-react-native";
 import { useState } from "react";
 import { Pressable, View } from "react-native";
@@ -19,10 +19,15 @@ import { ListRow } from "../../components/ui/ListRow";
 import { Menu } from "../../components/ui/Menu";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { saveMobilePreferences } from "../../state/preferences";
-import { invalidateSandboxStatus, sandboxHostCommands } from "../../state/sandbox";
+import {
+  controlPlaneAccountAtom,
+  invalidateSandboxStatus,
+  sandboxHostCommands,
+  signInToControlPlane,
+  signOutOfControlPlane,
+} from "../../state/sandbox";
 import { CONTROL_PLANE_SANDBOX_HOST } from "../../state/sandbox-host";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { hasCloudPublicConfig } from "../cloud/publicConfig";
 import { SettingsRow } from "../settings/components/SettingsRow";
 import { SettingsScreen } from "../settings/components/SettingsScreen";
 import { SettingsSection } from "../settings/components/SettingsSection";
@@ -66,7 +71,7 @@ export function SandboxControlPlaneRouteScreen() {
         contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
       >
         <SettingsSection
-          footer={gt`The address of an sbxctl control plane. When set, this device asks it directly, with your ${{ account: "S3 Account" }}, to list, make and wake sandboxes, so no computer needs to be online; each one you make appears in your ${{ connect: "S3 Connect" }} environments. Leave blank to use sbxctl on a connected machine.`}
+          footer={gt`The address of an sbxctl control plane. When set and signed in, this device asks it directly to list, make and wake sandboxes, so no computer needs to be online; each one you make appears in your ${{ connect: "S3 Connect" }} environments. Leave blank to use sbxctl on a connected machine.`}
         >
           <TextFieldRow
             label={gt`Address`}
@@ -78,7 +83,7 @@ export function SandboxControlPlaneRouteScreen() {
           />
         </SettingsSection>
 
-        {saved !== null && hasCloudPublicConfig() ? <AccountSection /> : null}
+        {saved !== null ? <ControlPlaneAccountSection /> : null}
 
         {saved !== null ? (
           <SettingsSection
@@ -123,20 +128,47 @@ export function SandboxControlPlaneRouteScreen() {
   );
 }
 
-/** Rendered only with cloud config: without it there is no Clerk provider for `useAuth`. */
-function AccountSection() {
+/** This device's sign-in to the control plane, at the issuer it names. */
+function ControlPlaneAccountSection() {
   const gt = useGT();
-  const navigation = useNavigation();
-  const { isLoaded, isSignedIn } = useAuth({ treatPendingAsSignedOut: false });
-  if (!isLoaded || isSignedIn) return null;
+  const account = useAtomValue(controlPlaneAccountAtom);
+  const [code, setCode] = useState<string | null>(null);
+  const [failure, setFailure] = useState<string | null>(null);
+  const signIn = async () => {
+    setFailure(null);
+    await signInToControlPlane({ onCode: (userCode) => setCode(userCode) }).catch(
+      (cause: unknown) => setFailure(cause instanceof Error ? cause.message : String(cause)),
+    );
+    setCode(null);
+  };
+  const state = AsyncResult.isSuccess(account) ? account.value : null;
+  const signedIn = state?.signedIn === true;
   return (
-    <SettingsSection footer={gt`The control plane takes your account as its sign-in.`}>
-      <SettingsRow
-        icon="person.crop.circle"
-        label={gt`S3 Account`}
-        value={gt`Sign in`}
-        onPress={() => navigation.navigate("SettingsAuth")}
-      />
+    <SettingsSection
+      title={gt`Account`}
+      footer={
+        failure ??
+        (code === null
+          ? gt`Sign in at the control plane's sign-in page. Your sandboxes there are yours on every device.`
+          : gt`Approve the sign-in in your browser. It should show the code ${{ code }}.`)
+      }
+    >
+      {signedIn ? (
+        <SettingsRow
+          icon="person.crop.circle"
+          label={state.email ?? state.person ?? gt`Signed in`}
+          value={gt`Sign out`}
+          onPress={() => void signOutOfControlPlane()}
+        />
+      ) : (
+        <SettingsRow
+          icon="person.crop.circle"
+          label={gt`Sign in`}
+          disabled={code !== null || AsyncResult.isInitial(account)}
+          {...(code === null ? {} : { value: gt`Waiting…` })}
+          onPress={() => void signIn()}
+        />
+      )}
     </SettingsSection>
   );
 }

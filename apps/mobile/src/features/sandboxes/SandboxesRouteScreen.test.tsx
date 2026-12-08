@@ -108,9 +108,12 @@ vi.mock("../../state/environments", () => ({
 vi.mock("../../state/preferences", () => ({ saveMobilePreferences: { run: vi.fn() } }));
 vi.mock("../../state/query", () => ({ useEnvironmentQuery: () => mocks.status }));
 vi.mock("../../state/sandbox", async () => {
-  const { Atom } = await import("effect/reactivity");
+  const { Atom, AsyncResult } = await import("effect/reactivity");
   return {
     connectAllSandboxes: mocks.connectAll,
+    controlPlaneAccountAtom: Atom.make(
+      AsyncResult.success({ url: "", signedIn: true, email: null, person: "ada" }),
+    ),
     findLiveSandboxWorkspace: () => mocks.live,
     findSandboxEnvironmentId: () => null,
     forgetRemovedSandbox: mocks.forget,

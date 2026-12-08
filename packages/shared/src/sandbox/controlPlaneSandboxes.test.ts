@@ -4,7 +4,7 @@ import { describe, expect, it } from "@effect/vitest";
 import type { ControlPlaneFetch } from "./controlPlane.ts";
 import * as ControlPlaneSandboxes from "./controlPlaneSandboxes.ts";
 
-const CONTROL_PLANE = { url: "https://sbx.example.com", token: "clerk-token" };
+const CONTROL_PLANE = { url: "https://sbx.example.com", token: "id-token" };
 
 interface Asked {
   readonly path: string;
@@ -65,8 +65,8 @@ describe("control plane sandboxes", () => {
     expect(
       plane.asked.map((one) => [one.path, one.authorization, one.body.profile, one.body.argv]),
     ).toEqual([
-      ["/v1/call", "Bearer clerk-token", undefined, ["profile", "ls", "--json"]],
-      ["/v1/call", "Bearer clerk-token", "team", ["ls", "--json"]],
+      ["/v1/call", "Bearer id-token", undefined, ["profile", "ls", "--json"]],
+      ["/v1/call", "Bearer id-token", "team", ["ls", "--json"]],
     ]);
   });
 
@@ -368,5 +368,54 @@ describe("control plane sandboxes", () => {
         { fetch: plane.fetch },
       ),
     ).rejects.toMatchObject({ message: '"a b" is not a setting (SECTION.KEY).' });
+  });
+
+  it("sets the S3 Connect account where it is the person's own and differs", async () => {
+    const settingsOf = (value: string | null, scope: "yours" | "team" | null) =>
+      JSON.stringify({
+        sections: [
+          {
+            name: "s3",
+            entries: [
+              { setting: "s3.account", value, from: "default", changeable: scope !== null, scope },
+            ],
+          },
+        ],
+      });
+    const plane = controlPlane((asked) => {
+      const [command, action, profile] = asked.body.argv;
+      if (command !== "profile") return called(1, "");
+      if (action === "ls") {
+        return called(
+          0,
+          JSON.stringify({
+            defaultProfile: "a",
+            profiles: ["a", "b", "c", "d"].map((name) => ({ name })),
+          }),
+        );
+      }
+      if (action === "settings") {
+        return called(
+          0,
+          profile === "a"
+            ? settingsOf("", "yours")
+            : profile === "b"
+              ? settingsOf("Ada@Example.com", "yours")
+              : profile === "c"
+                ? settingsOf("", "team")
+                : JSON.stringify({ sections: [] }),
+        );
+      }
+      return action === "history" ? called(0, "{}") : called(0, "{}");
+    });
+    const changed = await ControlPlaneSandboxes.syncS3ConnectAccountDirect(
+      CONTROL_PLANE,
+      "ada@example.com",
+      { fetch: plane.fetch },
+    );
+    expect(changed).toEqual(["a"]);
+    expect(
+      plane.asked.filter((one) => one.body.argv[1] === "set").map((one) => one.body.argv),
+    ).toEqual([["profile", "set", "a", "s3.account", "--", "ada@example.com", "--json"]]);
   });
 });

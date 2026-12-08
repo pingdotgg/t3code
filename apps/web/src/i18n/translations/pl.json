@@ -20616,9 +20616,31 @@
   "8c6b6554b00ce27d": "domyślna",
   "5e903ad8b646ff26": "zmienione",
   "4b41a33da0c2c3f6": "plik",
-  "9fabc2b50081e6fd": "An sbxctl control plane (https://…) to manage sandboxes through, signed in with your S3 account; they open through S3 Connect. Empty uses the sbx on this machine.",
-  "7f9616399eef2baf": "Profiles",
+  "44956ff5c8ae5d77": "Płaszczyzna sterowania sbxctl (https://…) do zarządzania piaskownicami; otwierają się przez S3 Connect. Puste używa sbx na tym komputerze.",
+  "daf8daec701f0863": "Konto",
   "66d3d4a164c29509": "Asking the control plane…",
+  "143062d2804f1bbb": "Zaloguj się na stronie logowania płaszczyzny sterowania, aby korzystać z jej profili.",
+  "9a27cd5ca80e0516": [
+    "Zalogowano jako ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "c070f9e2d738bcf0": [
+    "Kod",
+    " ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    }
+  ],
+  "58238cc6633e47bf": "Oczekiwanie na logowanie…",
+  "7f9616399eef2baf": "Profiles",
   "50b236a0a17e4468": "(default)",
   "40727aff3c7f4dc4": "Hide settings",
   "8a135e63b19b5636": "Ustawienia",
@@ -20929,7 +20951,6 @@
     },
     " mogą odczytywać z niej wartości po nazwie. Wartości są odczytywane za pomocą CLI op na tym serwerze przy uruchamianiu dostawcy."
   ],
-  "daf8daec701f0863": "Konto",
   "c3d6c8494c7d4b8f": "Skrót konta, adres logowania bez https:// lub identyfikator pokazywany przez op account list.",
   "455cb08bf8dff9c6": "Wartość",
   "d80eb0fbe8db13df": ["Źródło ", ["label"]],

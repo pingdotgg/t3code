@@ -18176,9 +18176,31 @@
   "8c6b6554b00ce27d": "기본",
   "5e903ad8b646ff26": "변경됨",
   "4b41a33da0c2c3f6": "파일",
-  "9fabc2b50081e6fd": "An sbxctl control plane (https://…) to manage sandboxes through, signed in with your S3 account; they open through S3 Connect. Empty uses the sbx on this machine.",
-  "7f9616399eef2baf": "Profiles",
+  "44956ff5c8ae5d77": "샌드박스를 관리할 sbxctl 컨트롤 플레인(https://…)입니다. 샌드박스는 S3 Connect로 열립니다. 비워 두면 이 컴퓨터의 sbx를 사용합니다.",
+  "daf8daec701f0863": "계정",
   "66d3d4a164c29509": "Asking the control plane…",
+  "143062d2804f1bbb": "프로필을 사용하려면 컨트롤 플레인의 로그인 페이지에서 로그인하세요.",
+  "9a27cd5ca80e0516": [
+    "로그인됨: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "c070f9e2d738bcf0": [
+    "코드",
+    " ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    }
+  ],
+  "58238cc6633e47bf": "로그인 대기 중…",
+  "7f9616399eef2baf": "Profiles",
   "50b236a0a17e4468": "(default)",
   "40727aff3c7f4dc4": "Hide settings",
   "8a135e63b19b5636": "설정",
@@ -18479,7 +18501,6 @@
     },
     "의 제공자 변수는 이름으로 이 제공자의 값을 읽을 수 있습니다. 값은 제공자가 시작될 때 해당 서버에서 op CLI로 읽습니다."
   ],
-  "daf8daec701f0863": "계정",
   "c3d6c8494c7d4b8f": "op account list에 표시되는 계정 약칭, https://를 뺀 로그인 주소 또는 ID입니다.",
   "455cb08bf8dff9c6": "값",
   "d80eb0fbe8db13df": [["label"], " 소스"],

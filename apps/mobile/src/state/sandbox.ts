@@ -30,6 +30,7 @@ import {
   type SandboxBuildBaseImageInput,
   type SandboxConnectionInfo,
   type SandboxControlPlane,
+  type SandboxControlPlaneSignInState,
   type SandboxEnsureEvent,
   type SandboxEnsureInput,
   type SandboxEntry,
@@ -59,7 +60,9 @@ import { uuidv4 } from "../lib/uuid";
 import { appAtomRegistry } from "./atom-registry";
 import { waitForProject } from "./entities";
 import { mobilePreferencesAtom, saveMobilePreferences } from "./preferences";
+import { tryOpenExternalUrl } from "../lib/openExternalUrl";
 import { createSandboxOperations, sandboxOperationAtom } from "./sandbox-operation";
+import { controlPlaneSignIns } from "./sandboxControlPlaneSignIn";
 import { environmentProjects, projectEnvironment } from "./projects";
 import { relayEnvironmentDiscovery } from "./relay";
 import { isControlPlaneSandboxHost } from "./sandbox-host";
@@ -77,38 +80,104 @@ function savedPreferences() {
   return AsyncResult.isSuccess(preferences) ? preferences.value : {};
 }
 
-let readControlPlaneToken: (() => Promise<string | null>) | null = null;
+/** The control plane's address as saved: what the direct atoms are read again for. */
+const controlPlaneUrlAtom = Atom.make((get) => {
+  const preferences = get(mobilePreferencesAtom);
+  return normalizeSandboxControlPlaneUrl(
+    AsyncResult.isSuccess(preferences) ? preferences.value.sandboxControlPlaneUrl : undefined,
+  );
+}).pipe(Atom.withLabel("sandbox:control-plane-url"));
 
-/** Whether an S3 account is signed in to take to the control plane. */
-export const controlPlaneSignedInAtom = Atom.make(false).pipe(
+const controlPlaneAccountRevisionAtom = Atom.make(0).pipe(
   Atom.keepAlive,
-  Atom.withLabel("sandbox:control-plane-signed-in"),
+  Atom.withLabel("sandbox:control-plane-account-revision"),
 );
 
-/** Set by the S3 account service when an account signs in, and cleared when it signs out. */
-export function setSandboxControlPlaneTokenReader(
-  reader: (() => Promise<string | null>) | null,
-): void {
-  readControlPlaneToken = reader;
-  appAtomRegistry.set(controlPlaneSignedInAtom, reader !== null);
-  // What was read without a sign-in, or as another account, is not this one's.
+/** Whether this device is signed in to the control plane set in Settings, and as whom. */
+export const controlPlaneAccountAtom = Atom.make((get) => {
+  get(controlPlaneAccountRevisionAtom);
+  const url = get(controlPlaneUrlAtom);
+  return Effect.promise((): Promise<SandboxControlPlaneSignInState | null> =>
+    url === null ? Promise.resolve(null) : controlPlaneSignIns.state(url).catch(() => null),
+  );
+}).pipe(Atom.keepAlive, Atom.withLabel("sandbox:control-plane-account"));
+
+/** Whether this device is signed in to the control plane set in Settings. */
+export const controlPlaneSignedInAtom = Atom.make((get) => {
+  const account = get(controlPlaneAccountAtom);
+  return AsyncResult.isSuccess(account) && account.value?.signedIn === true;
+}).pipe(Atom.keepAlive, Atom.withLabel("sandbox:control-plane-signed-in"));
+
+function controlPlaneAccountChanged(): void {
+  appAtomRegistry.update(controlPlaneAccountRevisionAtom, (revision) => revision + 1);
+  // What was read without a sign-in, or as another person, is not this one's.
   invalidateDirectSandboxStatus();
 }
 
 /**
- * What a sandbox request carries to use the control plane set in Settings: undefined when none
- * is set. Fails when one is set and no S3 account is signed in.
+ * Signs this device in to the control plane set in Settings, at the issuer it names: `onCode`
+ * gets the code to check, the issuer's page is opened, and this waits until it is approved.
+ */
+export async function signInToControlPlane(options: {
+  readonly onCode: (code: string, verificationUri: string) => void;
+  readonly signal?: AbortSignal;
+}): Promise<SandboxControlPlaneSignInState> {
+  const url = normalizeSandboxControlPlaneUrl(savedPreferences().sandboxControlPlaneUrl);
+  if (url === null) {
+    throw new SandboxOperationError({
+      message: m(msg("Set a control plane in Settings → Sandboxes first.")),
+    });
+  }
+  const pending = await controlPlaneSignIns.start(url);
+  options.onCode(pending.userCode, pending.verificationUri);
+  await tryOpenExternalUrl(pending.verificationUri, "provider-auth");
+  const state = await controlPlaneSignIns.finish(pending, options.signal);
+  controlPlaneAccountChanged();
+  void syncControlPlaneS3ConnectAccount();
+  return state;
+}
+
+let s3ConnectAccountEmail: string | null = null;
+
+/** The signed-in S3 Connect account's email: set by the S3 account service, null when signed out. */
+export function setS3ConnectAccountEmail(email: string | null): void {
+  s3ConnectAccountEmail = email;
+}
+
+/**
+ * Sets the S3 Connect account in each of the control plane's profiles to the signed-in S3
+ * account's email, where it is the person's own to set, so the sandboxes they make appear in
+ * their S3 Connect. Only with this device's own sign-in to the control plane; quiet otherwise.
+ */
+export async function syncControlPlaneS3ConnectAccount(): Promise<void> {
+  const email = s3ConnectAccountEmail;
+  const url = normalizeSandboxControlPlaneUrl(savedPreferences().sandboxControlPlaneUrl);
+  if (email === null || url === null) return;
+  try {
+    const controlPlane = await controlPlaneSignIns.controlPlane(url);
+    if (!controlPlane) return;
+    await ControlPlaneSandboxes.syncS3ConnectAccountDirect(controlPlane, email, {
+      fetch: controlPlaneFetch,
+    });
+  } catch (cause) {
+    console.warn("Could not set the S3 Connect account on the control plane.", cause);
+  }
+}
+
+export async function signOutOfControlPlane(): Promise<void> {
+  const url = normalizeSandboxControlPlaneUrl(savedPreferences().sandboxControlPlaneUrl);
+  if (url !== null) await controlPlaneSignIns.signOut(url);
+  controlPlaneAccountChanged();
+}
+
+/**
+ * What a sandbox request to a host's server carries to use the control plane set in Settings:
+ * this device's sign-in, or (without one) only the address, for the server's own sign-in.
  */
 async function controlPlaneForRequest(): Promise<SandboxControlPlane | undefined> {
   const url = normalizeSandboxControlPlaneUrl(savedPreferences().sandboxControlPlaneUrl);
   if (url === null) return undefined;
-  const token = readControlPlaneToken ? await readControlPlaneToken().catch(() => null) : null;
-  if (!token) {
-    throw new Error(
-      m(msg`Sign in to your ${{ account: "S3 Account" }} to use the control plane at ${{ url }}.`),
-    );
-  }
-  return { url, token };
+  return (await controlPlaneSignIns.controlPlane(url).catch(() => null)) ?? { url };
 }
 
 export const sandboxEnvironment = createSandboxEnvironmentAtoms(connectionAtomRuntime, {
@@ -123,12 +192,18 @@ export const sandboxEnvironment = createSandboxEnvironmentAtoms(connectionAtomRu
 const controlPlaneFetch: ControlPlaneFetch = (url, init) =>
   expoFetch(url, init as FetchRequestInit) as unknown as Promise<Response>;
 
-/** The control plane set in Settings, with a fresh token: a failure when there is none. */
+/** The control plane set in Settings, with this device's sign-in: a failure without either. */
 async function requireControlPlane(): Promise<SandboxControlPlane> {
-  const controlPlane = await controlPlaneForRequest();
-  if (!controlPlane) {
+  const url = normalizeSandboxControlPlaneUrl(savedPreferences().sandboxControlPlaneUrl);
+  if (url === null) {
     throw new SandboxOperationError({
       message: m(msg("Set a control plane in Settings → Sandboxes to manage sandboxes from here.")),
+    });
+  }
+  const controlPlane = await controlPlaneSignIns.controlPlane(url).catch(() => null);
+  if (!controlPlane) {
+    throw new SandboxOperationError({
+      message: m(msg`Sign in to the control plane at ${{ url }} to manage sandboxes from here.`),
     });
   }
   return controlPlane;
@@ -151,14 +226,6 @@ const viaControlPlane = <A>(
     try: async (signal) => run(await requireControlPlane(), signal),
     catch: toSandboxOperationError,
   });
-
-/** The control plane's address as saved: what the direct atoms are read again for. */
-const controlPlaneUrlAtom = Atom.make((get) => {
-  const preferences = get(mobilePreferencesAtom);
-  return normalizeSandboxControlPlaneUrl(
-    AsyncResult.isSuccess(preferences) ? preferences.value.sandboxControlPlaneUrl : undefined,
-  );
-}).pipe(Atom.withLabel("sandbox:control-plane-url"));
 
 const directStatusRevisionAtom = Atom.make(0).pipe(
   Atom.keepAlive,

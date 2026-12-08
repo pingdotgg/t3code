@@ -11659,14 +11659,13 @@
   "ee22957b5fbb641a": "To połączenie nie może przeszukiwać plików hosta.",
   "7ecfc36e54bf413d": "Ta wiadomość już się zaczęła. Twoja edycja wróciła do kompozytora.",
   "0bb45e49433354bd": "Ta wiadomość już się zaczęła, więc edycja została odrzucona.",
-  "96ed73bdb8387396": [
-    "Zaloguj się do swojego ",
-    ["account"],
-    ", aby korzystać z warstwy sterowania pod adresem ",
-    ["url"],
-    "."
-  ],
+  "4375b7f25f010ca9": "Najpierw ustaw płaszczyznę sterowania w Ustawienia → Piaskownice.",
   "f8d0135b23d745f6": "Ustaw warstwę sterowania w Ustawienia → Sandboxy, aby zarządzać sandboxami stąd.",
+  "821cc6b6b91d96bd": [
+    "Zaloguj się do płaszczyzny sterowania pod adresem ",
+    ["url"],
+    ", aby zarządzać piaskownicami stąd."
+  ],
   "0e3ca59c02131255": "Nie udało się uruchomić sandboxa ani się z nim połączyć.",
   "259e16a6497d937d": "Sandbox nie osiągnął gotowości z połączeniem.",
   "34aa5793cea0e379": "Nie udało się zbudować obrazu sandboxa.",
@@ -13267,17 +13266,21 @@
   "f40d6ab535d08bd9": "Opcjonalne, np. pnpm install",
   "60bead9869e8d36c": "Zbuduj obraz",
   "c1d1f15e2c0afb89": "Wypiecz z repozytorium",
-  "e1541a40fbee2514": [
-    "Adres warstwy sterowania sbxctl. Gdy jest ustawiony, to urządzenie zwraca się do niej bezpośrednio, z użyciem Twojego ",
-    ["account"],
-    ", aby wyświetlać, tworzyć i budzić sandboxy, więc żaden komputer nie musi być online; każdy utworzony przez Ciebie sandbox pojawia się w Twoich środowiskach ",
+  "d9ae111604b8423c": [
+    "Adres płaszczyzny sterowania sbxctl. Gdy jest ustawiony i zalogowano, to urządzenie samo prosi ją o listę, tworzenie i wybudzanie piaskownic, więc żaden komputer nie musi być online; każda utworzona pojawia się w Twoich środowiskach ",
     ["connect"],
-    ". Zostaw puste, aby używać sbxctl na połączonej maszynie."
+    ". Zostaw puste, aby używać sbxctl na połączonym komputerze."
   ],
   "c1686e1830394685": "Profile",
   "2852bfd2be032043": "Otwórz profil, aby zobaczyć i zmienić własne ustawienia dla niego. Przechowuje je warstwa sterowania, więc masz je na każdym urządzeniu.",
   "5f844038e4d88dad": "Ta warstwa sterowania nie ma dla Ciebie żadnych profili.",
-  "8bea8f04d5744a68": "Warstwa sterowania używa Twojego konta do logowania.",
+  "fede0f4ce4376273": "Zaloguj się na stronie logowania płaszczyzny sterowania. Twoje piaskownice są tam Twoje na każdym urządzeniu.",
+  "d7dd4c237a4e93ff": [
+    "Zatwierdź logowanie w przeglądarce. Powinien się wyświetlić kod ",
+    ["code"],
+    "."
+  ],
+  "79c76abeed1d8415": "Oczekiwanie…",
   "c059e9854aed8e6d": "Twoje ustawienia",
   "a509a3b3d75b8b1b": "Przechowywane przez płaszczyznę sterowania tylko dla Ciebie, na każdym używanym urządzeniu.",
   "c3e249fe09a20b26": "Zespół (jesteś administratorem)",
@@ -13354,13 +13357,17 @@
   "8483279d63177756": "Synchronizuj współdzielone sesje",
   "f521ba506542db04": "Odśwież sandboxy",
   "f32b25fca47f6fa0": "Opcje sandboxów",
-  "a1ab6178d9e02a79": "Nie udało się wczytać sandboxów",
-  "f784bddfe9c85640": [
-    ["error"],
-    " To urządzenie samo pyta warstwę sterowania pod adresem ",
+  "6088e2367c8c1540": "Zaloguj się do płaszczyzny sterowania",
+  "604e06ac10390d39": [
+    "To urządzenie samo pyta płaszczyznę sterowania pod adresem ",
     ["url"],
-    ", z użyciem Twojego ",
-    ["account"],
+    ". Zaloguj się tam, aby wyświetlać, tworzyć i wybudzać swoje piaskownice."
+  ],
+  "a1ab6178d9e02a79": "Nie udało się wczytać sandboxów",
+  "6dd499b4bfcea073": [
+    ["error"],
+    " To urządzenie samo pyta płaszczyznę sterowania pod adresem ",
+    ["url"],
     "."
   ],
   "b3d32de7e73f3a09": [

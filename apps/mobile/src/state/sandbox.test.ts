@@ -5,12 +5,30 @@ import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 const mocks = vi.hoisted(() => ({
   fetch: vi.fn(),
+  session: null as null | { token: string; accessToken?: string },
   hostSleep: vi.fn(),
   hostStatusAtom: { host: "status" },
   registry: null as unknown,
 }));
 
 vi.mock("expo/fetch", () => ({ fetch: mocks.fetch }));
+vi.mock("../lib/openExternalUrl", () => ({ tryOpenExternalUrl: vi.fn() }));
+// This device's sign-in to the control plane: `mocks.session`, or none.
+vi.mock("./sandboxControlPlaneSignIn", () => ({
+  controlPlaneSignIns: {
+    state: async (url: string) => ({
+      url,
+      signedIn: mocks.session !== null,
+      email: mocks.session ? "ada@example.com" : null,
+      person: mocks.session ? "ada" : null,
+    }),
+    controlPlane: async (url: string) => (mocks.session ? { url, ...mocks.session } : null),
+    signOut: async (url: string) => {
+      mocks.session = null;
+      return { url, signedIn: false, email: null, person: null };
+    },
+  },
+}));
 vi.mock("./atom-registry", async () => {
   const { AtomRegistry: Registry } = await import("effect/reactivity");
   const registry = Registry.make();
@@ -64,7 +82,7 @@ import {
   controlPlaneSignedInAtom,
   sandboxHostCommands,
   sandboxStatusAtom,
-  setSandboxControlPlaneTokenReader,
+  signOutOfControlPlane,
   streamSandboxEnsure,
 } from "./sandbox";
 import { CONTROL_PLANE_SANDBOX_HOST } from "./sandbox-host";
@@ -99,7 +117,7 @@ describe("sandboxes in direct mode", () => {
   beforeEach(() => {
     mocks.fetch.mockReset();
     mocks.hostSleep.mockReset();
-    setSandboxControlPlaneTokenReader(async () => "clerk-sbx-token");
+    mocks.session = { token: "id-token", accessToken: "access-token" };
   });
 
   it("lists sandboxes by asking the control plane itself, with the person's token", async () => {
@@ -112,8 +130,8 @@ describe("sandboxes in direct mode", () => {
     expect(status.sandboxes.map((sandbox) => sandbox.name)).toEqual(["api"]);
     expect(status.sbxPath).toBe("https://sbx.example.com");
     expect(asked()).toEqual([
-      ["/v1/call", "Bearer clerk-sbx-token", ["profile", "ls", "--json"]],
-      ["/v1/call", "Bearer clerk-sbx-token", ["ls", "--json"]],
+      ["/v1/call", "Bearer id-token", ["profile", "ls", "--json"]],
+      ["/v1/call", "Bearer id-token", ["ls", "--json"]],
     ]);
   });
 
@@ -132,7 +150,7 @@ describe("sandboxes in direct mode", () => {
       _tag: "Success",
       value: { ok: true, message: "api is asleep" },
     });
-    expect(asked()).toEqual([["/v1/run", "Bearer clerk-sbx-token", ["sleep", "api", "--json"]]]);
+    expect(asked()).toEqual([["/v1/run", "Bearer id-token", ["sleep", "api", "--json"]]]);
 
     const viaHost = await runAtomCommand(registry(), sandboxHostCommands.sleep, {
       environmentId: hostId,
@@ -143,16 +161,26 @@ describe("sandboxes in direct mode", () => {
     expect(mocks.fetch).toHaveBeenCalledOnce();
   });
 
-  it("lets a signed-in person run commands in direct mode", () => {
+  it("lets a signed-in person run commands in direct mode", async () => {
     const permission = sandboxHostCommands.sleep.permissionAtom(CONTROL_PLANE_SANDBOX_HOST);
     expect(permission).toBe(controlPlaneSignedInAtom);
-    expect(registry().get(permission)).toBe(true);
-    setSandboxControlPlaneTokenReader(null);
-    expect(registry().get(permission)).toBe(false);
+    await vi.waitFor(() => expect(registry().get(permission)).toBe(true));
+    await signOutOfControlPlane();
+    await vi.waitFor(() => expect(registry().get(permission)).toBe(false));
+  });
+
+  it("sends the access token beside the ID token", async () => {
+    mocks.fetch.mockResolvedValue(streamed([{ exit: 0 }]));
+    await runAtomCommand(registry(), sandboxHostCommands.sleep, {
+      environmentId: CONTROL_PLANE_SANDBOX_HOST,
+      input: { name: "api" },
+    });
+    const [, init] = mocks.fetch.mock.calls[0] as [string, RequestInit];
+    expect(new Headers(init.headers).get("x-sbx-access-token")).toBe("access-token");
   });
 
   it("says to sign in when nobody is", async () => {
-    setSandboxControlPlaneTokenReader(null);
+    mocks.session = null;
     const result = await runAtomCommand(registry(), sandboxHostCommands.sleep, {
       environmentId: CONTROL_PLANE_SANDBOX_HOST,
       input: { name: "api" },
@@ -193,7 +221,7 @@ describe("sandboxes in direct mode", () => {
     ]);
     expect(asked().at(-1)).toEqual([
       "/v1/run",
-      "Bearer clerk-sbx-token",
+      "Bearer id-token",
       ["up", "api", "--no-open", "--json"],
     ]);
   });

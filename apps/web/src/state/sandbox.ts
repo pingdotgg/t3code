@@ -12,6 +12,7 @@ import {
   createEnvironmentRpcCommand,
   createEnvironmentRpcQueryAtomFamily,
   createEnvironmentRpcStreamCommand,
+  executeAtomQuery,
   isAtomCommandInterrupted,
   runAtomCommand,
   selectEnvironmentQueryData,
@@ -92,7 +93,16 @@ import { environmentSession, sessionHasScope } from "./session";
 import { environmentShell } from "./shell";
 import { waitForAtomValue } from "./waitForAtomValue";
 import { relayEnvironmentDiscovery } from "./relay";
-import { controlPlaneForRequest, withControlPlane } from "./sandboxControlPlane";
+import {
+  S3_CONNECT_ACCOUNT_SETTING,
+  syncS3ConnectAccount,
+} from "@t3tools/shared/sandbox/controlPlaneSandboxes";
+import {
+  configuredControlPlaneUrl,
+  controlPlaneForRequest,
+  readS3ConnectAccountEmail,
+  withControlPlane,
+} from "./sandboxControlPlane";
 
 /** The control plane set in Settings for one request, failing as a sandbox error. */
 const controlPlaneEffect = <T extends object>(input: T) =>
@@ -177,6 +187,50 @@ function readLocalEnvironmentIdSafe(override?: EnvironmentId | null): Environmen
   if (override !== undefined) return override;
   const raw = appAtomRegistry.get(localEnvironmentIdAtom);
   return typeof raw === "string" ? (raw as EnvironmentId) : null;
+}
+
+/**
+ * Sets the S3 Connect account in each of the control plane's profiles to the signed-in S3
+ * account's email, where it is the person's own to set, so the sandboxes they make there appear
+ * in their S3 Connect. Quiet: without a control plane, a sign-in to it or an S3 account, nothing
+ * happens, and a failure is only logged.
+ */
+export async function syncControlPlaneS3ConnectAccount(): Promise<void> {
+  const email = readS3ConnectAccountEmail();
+  const environmentId = readLocalEnvironmentIdSafe();
+  if (email === null || environmentId === null || configuredControlPlaneUrl() === null) return;
+  const quiet = { reportFailure: false, reportDefect: false } as const;
+  try {
+    await syncS3ConnectAccount(email, {
+      profiles: async () => {
+        const status = await executeAtomQuery(
+          appAtomRegistry,
+          sandboxEnvironment.status({ environmentId, input: {} }),
+          quiet,
+        );
+        return status._tag === "Success" ? status.value.profiles.map((one) => one.name) : [];
+      },
+      settings: async (profile) => {
+        const settings = await executeAtomQuery(
+          appAtomRegistry,
+          sandboxEnvironment.profileSettings({ environmentId, input: { profile } }),
+          quiet,
+        );
+        return settings._tag === "Success" ? settings.value.settings : [];
+      },
+      set: async (profile, value) => {
+        const result = await runAtomCommand(
+          appAtomRegistry,
+          sandboxEnvironment.setProfileSetting,
+          { environmentId, input: { profile, setting: S3_CONNECT_ACCOUNT_SETTING, value } },
+          quiet,
+        );
+        if (result._tag !== "Success") throw squashAtomCommandFailure(result);
+      },
+    });
+  } catch (cause) {
+    console.warn("Could not set the S3 Connect account on the control plane.", cause);
+  }
 }
 
 const removingDeletedSandboxIds = new Set<EnvironmentId>();
@@ -491,6 +545,36 @@ export const sandboxEnvironment = {
         Effect.flatMap((payload) => requestGuarded(WS_METHODS.sandboxSetProfileSetting, payload)),
       ),
     // The settings shown, and the profiles (a team change can move where they run), anew.
+    onSuccess: (target, registry) =>
+      Effect.sync(() => {
+        bumpSandboxStatusRevision(registry, target.environmentId, true);
+      }),
+  }),
+  /** Whether the environment's server is signed in to a control plane, and as whom. */
+  controlPlaneSignInState: createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
+    label: "sandbox:control-plane-sign-in",
+    tag: WS_METHODS.sandboxControlPlaneSignInState,
+    staleTimeMs: 30_000,
+    idleTtlMs: 2 * 60_000,
+    refreshTrigger: ({ environmentId }) => sandboxStatusRevisionAtom(environmentId),
+  }),
+  /** Begins the server's sign-in: the code to show, and where to approve it. */
+  startControlPlaneSignIn: createEnvironmentRpcCommand(connectionAtomRuntime, {
+    label: "sandbox:control-plane-sign-in-start",
+    tag: WS_METHODS.sandboxControlPlaneSignInStart,
+  }),
+  /** Waits for the sign-in begun to be approved. */
+  finishControlPlaneSignIn: createEnvironmentRpcCommand(connectionAtomRuntime, {
+    label: "sandbox:control-plane-sign-in-finish",
+    tag: WS_METHODS.sandboxControlPlaneSignInFinish,
+    onSuccess: (target, registry) =>
+      Effect.sync(() => {
+        bumpSandboxStatusRevision(registry, target.environmentId, true);
+      }),
+  }),
+  signOutOfControlPlane: createEnvironmentRpcCommand(connectionAtomRuntime, {
+    label: "sandbox:control-plane-sign-out",
+    tag: WS_METHODS.sandboxControlPlaneSignOut,
     onSuccess: (target, registry) =>
       Effect.sync(() => {
         bumpSandboxStatusRevision(registry, target.environmentId, true);

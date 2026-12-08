@@ -10909,14 +10909,13 @@
   "ee22957b5fbb641a": "Cette connexion ne peut pas rechercher dans les fichiers de l’hôte.",
   "7ecfc36e54bf413d": "Ce message a déjà démarré. Votre modification est de retour dans la zone de saisie.",
   "0bb45e49433354bd": "Ce message a déjà démarré, la modification a donc été abandonnée.",
-  "96ed73bdb8387396": [
-    "Connectez-vous à votre ",
-    ["account"],
-    " pour utiliser le plan de contrôle à l’adresse ",
-    ["url"],
-    "."
-  ],
+  "4375b7f25f010ca9": "Définissez d’abord un plan de contrôle dans Réglages → Sandboxes.",
   "f8d0135b23d745f6": "Définissez un plan de contrôle dans Réglages → Bacs à sable pour gérer les bacs à sable d’ici.",
+  "821cc6b6b91d96bd": [
+    "Connectez-vous au plan de contrôle à l’adresse ",
+    ["url"],
+    " pour gérer les sandboxes d’ici."
+  ],
   "0e3ca59c02131255": "Impossible de démarrer le bac à sable ou de s’y connecter.",
   "259e16a6497d937d": "Le bac à sable n’est pas devenu prêt avec une connexion.",
   "34aa5793cea0e379": "Impossible de construire l’image du bac à sable.",
@@ -12293,17 +12292,21 @@
   "f40d6ab535d08bd9": "Facultatif, par exemple pnpm install",
   "60bead9869e8d36c": "Construire l’image",
   "c1d1f15e2c0afb89": "Intégrer le dépôt",
-  "e1541a40fbee2514": [
-    "L’adresse d’un plan de contrôle sbxctl. Lorsqu’elle est définie, cet appareil s’adresse directement à lui, avec votre ",
-    ["account"],
-    ", pour lister, créer et réveiller les bacs à sable, sans qu’aucun ordinateur n’ait besoin d’être en ligne ; chacun de ceux que vous créez apparaît dans vos environnements ",
+  "d9ae111604b8423c": [
+    "L’adresse d’un plan de contrôle sbxctl. Une fois définie et connecté, cet appareil lui demande directement de lister, créer et réveiller les sandboxes, sans qu’aucun ordinateur ne soit en ligne ; chacun que vous créez apparaît dans vos environnements ",
     ["connect"],
     ". Laissez vide pour utiliser sbxctl sur une machine connectée."
   ],
   "c1686e1830394685": "Profils",
   "2852bfd2be032043": "Ouvrez un profil pour voir et modifier vos propres paramètres pour celui-ci. Ils sont conservés par le plan de contrôle et vous suivent donc sur chaque appareil.",
   "5f844038e4d88dad": "Ce plan de contrôle n’a aucun profil pour vous.",
-  "8bea8f04d5744a68": "Le plan de contrôle utilise votre compte pour la connexion.",
+  "fede0f4ce4376273": "Connectez-vous sur la page de connexion du plan de contrôle. Vos sandboxes y sont à vous sur tous vos appareils.",
+  "d7dd4c237a4e93ff": [
+    "Approuvez la connexion dans votre navigateur. Il devrait afficher le code ",
+    ["code"],
+    "."
+  ],
+  "79c76abeed1d8415": "En attente…",
   "c059e9854aed8e6d": "Vos paramètres",
   "a509a3b3d75b8b1b": "Conservés par le plan de contrôle pour vous seul, sur tous vos appareils.",
   "c3e249fe09a20b26": "Équipe (vous êtes administrateur)",
@@ -12376,13 +12379,17 @@
   "8483279d63177756": "Synchroniser les sessions partagées",
   "f521ba506542db04": "Actualiser les bacs à sable",
   "f32b25fca47f6fa0": "Options des bacs à sable",
+  "6088e2367c8c1540": "Connectez-vous au plan de contrôle",
+  "604e06ac10390d39": [
+    "Cet appareil interroge lui-même le plan de contrôle à l’adresse ",
+    ["url"],
+    ". Connectez-vous-y pour lister, créer et réveiller vos sandboxes."
+  ],
   "a1ab6178d9e02a79": "Impossible de charger les bacs à sable",
-  "f784bddfe9c85640": [
+  "6dd499b4bfcea073": [
     ["error"],
     " Cet appareil interroge lui-même le plan de contrôle à l’adresse ",
     ["url"],
-    ", avec votre ",
-    ["account"],
     "."
   ],
   "b3d32de7e73f3a09": [

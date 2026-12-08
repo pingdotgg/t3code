@@ -193,6 +193,7 @@ import * as RemoteOpenTargets from "./environment/RemoteOpenTargets.ts";
 import * as AuthHttp from "./auth/http.ts";
 import * as ReplayMarkers from "./auth/replayMarkers.ts";
 import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
+import * as SandboxControlPlaneSignIn from "./sandbox/SandboxControlPlaneSignIn.ts";
 import * as CodexManagedTokenBroker from "./provider/CodexManagedTokenBroker.ts";
 import * as WebhookRoute from "./scheduledTasks/webhookRoute.ts";
 import * as RelayDeliveryProof from "./scheduledTasks/RelayDeliveryProof.ts";
@@ -1041,7 +1042,10 @@ const layerMakeRoutes = Layer.mergeAll(
   Layer.provide(layerServerSettings),
   Layer.provide(PreviewAutomationBroker.layer),
   Layer.provide(
-    SandboxService.SandboxService.layer.pipe(Layer.provideMerge(SharedSessionStore.layer)),
+    Layer.mergeAll(
+      SandboxService.SandboxService.layer.pipe(Layer.provideMerge(SharedSessionStore.layer)),
+      SandboxControlPlaneSignIn.layer.pipe(Layer.provide(ServerSecretStore.layer)),
+    ),
   ),
   Layer.provide(ServerSelfUpdate.layer.pipe(Layer.provide(layerDesktopAppUpdate))),
   Layer.provide(ProviderMaintenanceRunner.layer),

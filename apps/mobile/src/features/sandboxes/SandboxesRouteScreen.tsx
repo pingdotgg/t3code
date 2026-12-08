@@ -7,6 +7,7 @@ import {
 import { normalizeSandboxControlPlaneUrl } from "@t3tools/client-runtime/state/sandbox";
 import { selectDisconnectedConnectableSandboxes } from "@t3tools/client-runtime/state/sandbox-logic";
 import type { EnvironmentId, SandboxEntry, SandboxProfileInfo } from "@t3tools/contracts";
+import { AsyncResult } from "effect/reactivity";
 import { part, plural, T, useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
 import { Pressable, View } from "react-native";
@@ -29,6 +30,7 @@ import { useThreadShells } from "../../state/entities";
 import { saveMobilePreferences } from "../../state/preferences";
 import {
   connectAllSandboxes,
+  controlPlaneAccountAtom,
   invalidateSandboxStatus,
   sandboxEnvironment,
 } from "../../state/sandbox";
@@ -84,6 +86,8 @@ function HostSandboxes(props: {
   // With a control plane set, this device asks it itself: no environment is involved.
   const direct = isControlPlaneSandboxHost(hostId);
   const status = useSandboxStatus(hostId);
+  const account = useAtomValue(controlPlaneAccountAtom);
+  const signedOut = AsyncResult.isSuccess(account) && account.value?.signedIn !== true;
   const actions = useSandboxActions(hostId);
   const connectionOf = useSandboxConnections();
   const { controlPlaneUrl } = useSandboxPreferences();
@@ -217,12 +221,19 @@ function HostSandboxes(props: {
       >
         <SandboxOperationCard />
 
-        {status.error ? (
+        {direct && signedOut ? (
+          <EmptyState
+            title={gt`Sign in to the control plane`}
+            detail={gt`This device asks the control plane at ${{ url: props.host.label }} itself. Sign in there to list, make and wake your sandboxes.`}
+            actionLabel={gt`Sign in`}
+            onAction={() => navigation.navigate("SettingsSandboxControlPlane")}
+          />
+        ) : status.error ? (
           <EmptyState
             title={gt`Could not load sandboxes`}
             detail={
               direct
-                ? gt`${{ error: status.error }} This device asks the control plane at ${{ url: props.host.label }} itself, with your ${{ account: "S3 Account" }}.`
+                ? gt`${{ error: status.error }} This device asks the control plane at ${{ url: props.host.label }} itself.`
                 : gt`${{ error: status.error }} Sandbox requests go through ${{ host: props.host.label }}. A sandbox cannot answer them: connect a computer running ${{ product: "S3 Code" }}.`
             }
             actionLabel={gt`Retry`}

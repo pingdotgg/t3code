@@ -52,6 +52,16 @@ export function controlPlaneError(result: ControlPlaneResult, fallback: string):
   return last ? last.replace(/^sbx(ctl)?:\s*/, "") : fallback;
 }
 
+/** Who a request is from: the sign-in's token, and the access token beside an ID token. */
+export function controlPlaneSignInHeaders(
+  controlPlane: SandboxControlPlane,
+): Record<string, string> {
+  return {
+    ...(controlPlane.token ? { authorization: `Bearer ${controlPlane.token}` } : {}),
+    ...(controlPlane.accessToken ? { "x-sbx-access-token": controlPlane.accessToken } : {}),
+  };
+}
+
 const send = async (
   controlPlane: SandboxControlPlane,
   path: string,
@@ -65,7 +75,7 @@ const send = async (
     response = await get(`${base}${path}`, {
       method: "POST",
       headers: {
-        authorization: `Bearer ${controlPlane.token}`,
+        ...controlPlaneSignInHeaders(controlPlane),
         "content-type": "application/json",
       },
       body: JSON.stringify(body),
@@ -85,7 +95,9 @@ const send = async (
     }
     throw failure(
       response.status === 401
-        ? `The control plane at ${base} did not take your S3 sign-in${said ? `: ${said}` : ""}.`
+        ? controlPlane.token
+          ? `The control plane at ${base} did not take your sign-in${said ? `: ${said}` : ""}. Sign in again.`
+          : `Sign in to the control plane at ${base} to manage sandboxes.`
         : said || `The control plane at ${base} answered HTTP ${response.status}.`,
     );
   }

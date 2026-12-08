@@ -16,15 +16,13 @@ import { useEffect, type ReactNode } from "react";
 import { environmentCatalog } from "../connection/catalog";
 import { runtime } from "../lib/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
+import { syncControlPlaneS3ConnectAccount } from "../state/sandbox";
+import { setS3ConnectAccountEmail } from "../state/sandboxControlPlane";
 import { resolveRelayClerkTokenOptions } from "./publicConfig";
-import {
-  CONTROL_PLANE_CLERK_TEMPLATE,
-  setControlPlaneTokenReader,
-} from "../state/sandboxControlPlaneToken";
 
 export function deactivateManagedRelayAuthentication(): void {
   setManagedRelaySession(appAtomRegistry, null);
-  setControlPlaneTokenReader(null);
+  setS3ConnectAccountEmail(null);
 }
 
 export function activateManagedRelayAuthentication(
@@ -67,15 +65,9 @@ const managedRelayAccountService = createCloudAccountService<ClerkInstance>({
   cleanUp: cleanUpManagedRelayAccount,
   activate: ({ source, accountId }) => {
     activateManagedRelayAuthentication(accountId, clerkTokenReader(source));
-    // The same sign-in, as a token made out to an sbxctl control plane.
-    setControlPlaneTokenReader(async () =>
-      source.session
-        ? await source.session.getToken({
-            template: CONTROL_PLANE_CLERK_TEMPLATE,
-            skipCache: false,
-          })
-        : null,
-    );
+    // Sandboxes made through a control plane link to this account in S3 Connect.
+    setS3ConnectAccountEmail(source.user?.primaryEmailAddress?.emailAddress ?? null);
+    void syncControlPlaneS3ConnectAccount();
   },
 });
 

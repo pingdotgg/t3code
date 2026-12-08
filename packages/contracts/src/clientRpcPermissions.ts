@@ -117,6 +117,10 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.sandboxEnsure]: AuthOrchestrationOperateScope,
   [WS_METHODS.sandboxSleep]: AuthOrchestrationOperateScope,
   [WS_METHODS.sandboxSetProfileSetting]: AuthOrchestrationOperateScope,
+  // This server's sign-in to a control plane: what every sandbox request from here runs as.
+  [WS_METHODS.sandboxControlPlaneSignInStart]: AuthOrchestrationOperateScope,
+  [WS_METHODS.sandboxControlPlaneSignInFinish]: AuthOrchestrationOperateScope,
+  [WS_METHODS.sandboxControlPlaneSignOut]: AuthOrchestrationOperateScope,
   [WS_METHODS.sandboxRemove]: AuthOrchestrationOperateScope,
   [WS_METHODS.sandboxTrustRepo]: AuthTerminalOperateScope,
   [WS_METHODS.sandboxSyncSessions]: AuthOrchestrationOperateScope,

@@ -10666,14 +10666,13 @@
   "ee22957b5fbb641a": "This connection cannot search host files.",
   "7ecfc36e54bf413d": "That message already started. Your edit is back in the composer.",
   "0bb45e49433354bd": "That message already started, so the edit was discarded.",
-  "96ed73bdb8387396": [
-    "Sign in to your ",
-    ["account"],
-    " to use the control plane at ",
-    ["url"],
-    "."
-  ],
+  "4375b7f25f010ca9": "Set a control plane in Settings → Sandboxes first.",
   "f8d0135b23d745f6": "Set a control plane in Settings → Sandboxes to manage sandboxes from here.",
+  "821cc6b6b91d96bd": [
+    "Sign in to the control plane at ",
+    ["url"],
+    " to manage sandboxes from here."
+  ],
   "0e3ca59c02131255": "Could not start or connect to the sandbox.",
   "259e16a6497d937d": "The sandbox did not become ready with a connection.",
   "34aa5793cea0e379": "Could not build the sandbox image.",
@@ -12044,17 +12043,21 @@
   "f40d6ab535d08bd9": "Optional, such as pnpm install",
   "60bead9869e8d36c": "Build image",
   "c1d1f15e2c0afb89": "Bake with repository",
-  "e1541a40fbee2514": [
-    "The address of an sbxctl control plane. When set, this device asks it directly, with your ",
-    ["account"],
-    ", to list, make and wake sandboxes, so no computer needs to be online; each one you make appears in your ",
+  "d9ae111604b8423c": [
+    "The address of an sbxctl control plane. When set and signed in, this device asks it directly to list, make and wake sandboxes, so no computer needs to be online; each one you make appears in your ",
     ["connect"],
     " environments. Leave blank to use sbxctl on a connected machine."
   ],
   "c1686e1830394685": "Profiles",
   "2852bfd2be032043": "Open a profile to see and change your own settings for it. They are kept by the control plane, so they follow you to every device.",
   "5f844038e4d88dad": "This control plane has no profiles for you.",
-  "8bea8f04d5744a68": "The control plane takes your account as its sign-in.",
+  "fede0f4ce4376273": "Sign in at the control plane's sign-in page. Your sandboxes there are yours on every device.",
+  "d7dd4c237a4e93ff": [
+    "Approve the sign-in in your browser. It should show the code ",
+    ["code"],
+    "."
+  ],
+  "79c76abeed1d8415": "Waiting…",
   "c059e9854aed8e6d": "Your settings",
   "a509a3b3d75b8b1b": "Kept by the control plane for you alone, on every device you use.",
   "c3e249fe09a20b26": "Team (you are an admin)",
@@ -12127,15 +12130,14 @@
   "8483279d63177756": "Sync shared sessions",
   "f521ba506542db04": "Refresh sandboxes",
   "f32b25fca47f6fa0": "Sandbox options",
-  "a1ab6178d9e02a79": "Could not load sandboxes",
-  "f784bddfe9c85640": [
-    ["error"],
-    " This device asks the control plane at ",
+  "6088e2367c8c1540": "Sign in to the control plane",
+  "604e06ac10390d39": [
+    "This device asks the control plane at ",
     ["url"],
-    " itself, with your ",
-    ["account"],
-    "."
+    " itself. Sign in there to list, make and wake your sandboxes."
   ],
+  "a1ab6178d9e02a79": "Could not load sandboxes",
+  "6dd499b4bfcea073": [["error"], " This device asks the control plane at ", ["url"], " itself."],
   "b3d32de7e73f3a09": [
     ["error"],
     " Sandbox requests go through ",

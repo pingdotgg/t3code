@@ -19254,9 +19254,31 @@
   "8c6b6554b00ce27d": "Standard",
   "5e903ad8b646ff26": "geändert",
   "4b41a33da0c2c3f6": "Datei",
-  "9fabc2b50081e6fd": "An sbxctl control plane (https://…) to manage sandboxes through, signed in with your S3 account; they open through S3 Connect. Empty uses the sbx on this machine.",
-  "7f9616399eef2baf": "Profiles",
+  "44956ff5c8ae5d77": "Eine sbxctl-Steuerungsebene (https://…), über die Sandboxes verwaltet werden; sie öffnen sich über S3 Connect. Leer verwendet das sbx auf diesem Rechner.",
+  "daf8daec701f0863": "Konto",
   "66d3d4a164c29509": "Asking the control plane…",
+  "143062d2804f1bbb": "Melde dich auf der Anmeldeseite der Steuerungsebene an, um ihre Profile zu nutzen.",
+  "9a27cd5ca80e0516": [
+    "Angemeldet als ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "c070f9e2d738bcf0": [
+    "Code",
+    " ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    }
+  ],
+  "58238cc6633e47bf": "Warte auf Anmeldung…",
+  "7f9616399eef2baf": "Profiles",
   "50b236a0a17e4468": "(default)",
   "40727aff3c7f4dc4": "Hide settings",
   "8a135e63b19b5636": "Einstellungen",
@@ -19564,7 +19586,6 @@
     },
     " können Werte daraus per Name lesen. Die Werte werden beim Start eines Anbieters mit der op-CLI auf diesem Server gelesen."
   ],
-  "daf8daec701f0863": "Konto",
   "c3d6c8494c7d4b8f": "Das Konto-Kürzel, die Anmeldeadresse ohne https:// oder die ID, die op account list anzeigt.",
   "455cb08bf8dff9c6": "Wert",
   "d80eb0fbe8db13df": ["Quelle für ", ["label"]],

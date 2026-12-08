@@ -10885,14 +10885,13 @@
   "ee22957b5fbb641a": "Diese Verbindung kann keine Host-Dateien durchsuchen.",
   "7ecfc36e54bf413d": "Diese Nachricht wurde bereits gestartet. Deine Bearbeitung ist wieder im Eingabefeld.",
   "0bb45e49433354bd": "Diese Nachricht wurde bereits gestartet, daher wurde die Bearbeitung verworfen.",
-  "96ed73bdb8387396": [
-    "Melde dich bei deinem ",
-    ["account"],
-    " an, um die Steuerungsebene unter ",
-    ["url"],
-    " zu nutzen."
-  ],
+  "4375b7f25f010ca9": "Lege zuerst unter Einstellungen → Sandboxes eine Steuerungsebene fest.",
   "f8d0135b23d745f6": "Lege unter Einstellungen → Sandboxes eine Steuerungsebene fest, um Sandboxes von hier aus zu verwalten.",
+  "821cc6b6b91d96bd": [
+    "Melde dich bei der Steuerungsebene unter ",
+    ["url"],
+    " an, um Sandboxes von hier aus zu verwalten."
+  ],
   "0e3ca59c02131255": "Die Sandbox konnte nicht gestartet oder verbunden werden.",
   "259e16a6497d937d": "Die Sandbox ist nicht mit einer Verbindung bereit geworden.",
   "34aa5793cea0e379": "Das Sandbox-Image konnte nicht gebaut werden.",
@@ -12271,17 +12270,21 @@
   "f40d6ab535d08bd9": "Optional, etwa pnpm install",
   "60bead9869e8d36c": "Image bauen",
   "c1d1f15e2c0afb89": "Mit Repository backen",
-  "e1541a40fbee2514": [
-    "Die Adresse einer sbxctl-Steuerungsebene. Wenn sie festgelegt ist, fragt dieses Gerät sie direkt mit deinem ",
-    ["account"],
-    ", um Sandboxes aufzulisten, zu erstellen und aufzuwecken, sodass kein Computer online sein muss; jede, die du erstellst, erscheint in deinen ",
+  "d9ae111604b8423c": [
+    "Die Adresse einer sbxctl-Steuerungsebene. Wenn festgelegt und angemeldet, fragt dieses Gerät sie direkt, um Sandboxes aufzulisten, zu erstellen und aufzuwecken, sodass kein Computer online sein muss; jede, die du erstellst, erscheint in deinen ",
     ["connect"],
     "-Umgebungen. Leer lassen, um sbxctl auf einem verbundenen Rechner zu verwenden."
   ],
   "c1686e1830394685": "Profile",
   "2852bfd2be032043": "Öffne ein Profil, um deine eigenen Einstellungen dafür zu sehen und zu ändern. Die Steuerungsebene speichert sie, sodass sie dir auf jedes Gerät folgen.",
   "5f844038e4d88dad": "Diese Steuerungsebene hat keine Profile für dich.",
-  "8bea8f04d5744a68": "Die Steuerungsebene nutzt dein Konto für die Anmeldung.",
+  "fede0f4ce4376273": "Melde dich auf der Anmeldeseite der Steuerungsebene an. Deine Sandboxes dort gehören dir auf jedem Gerät.",
+  "d7dd4c237a4e93ff": [
+    "Bestätige die Anmeldung im Browser. Er sollte den Code ",
+    ["code"],
+    " anzeigen."
+  ],
+  "79c76abeed1d8415": "Warte…",
   "c059e9854aed8e6d": "Deine Einstellungen",
   "a509a3b3d75b8b1b": "Von der Steuerungsebene nur für dich gespeichert, auf jedem Gerät, das du nutzt.",
   "c3e249fe09a20b26": "Team (du bist Admin)",
@@ -12357,14 +12360,18 @@
   "8483279d63177756": "Geteilte Sitzungen synchronisieren",
   "f521ba506542db04": "Sandboxes aktualisieren",
   "f32b25fca47f6fa0": "Sandbox-Optionen",
+  "6088e2367c8c1540": "Bei der Steuerungsebene anmelden",
+  "604e06ac10390d39": [
+    "Dieses Gerät fragt die Steuerungsebene unter ",
+    ["url"],
+    " selbst. Melde dich dort an, um deine Sandboxes aufzulisten, zu erstellen und aufzuwecken."
+  ],
   "a1ab6178d9e02a79": "Sandboxes konnten nicht geladen werden",
-  "f784bddfe9c85640": [
+  "6dd499b4bfcea073": [
     ["error"],
     " Dieses Gerät fragt die Steuerungsebene unter ",
     ["url"],
-    " selbst, mit deinem ",
-    ["account"],
-    "."
+    " selbst."
   ],
   "b3d32de7e73f3a09": [
     ["error"],

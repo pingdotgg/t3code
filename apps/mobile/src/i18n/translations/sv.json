@@ -10769,14 +10769,13 @@
   "ee22957b5fbb641a": "Den här anslutningen kan inte söka i värdens filer.",
   "7ecfc36e54bf413d": "Meddelandet har redan startat. Din redigering finns kvar i inmatningsfältet.",
   "0bb45e49433354bd": "Meddelandet har redan startat, så redigeringen kastades.",
-  "96ed73bdb8387396": [
-    "Logga in på ditt ",
-    ["account"],
-    " för att använda kontrollplanet på ",
-    ["url"],
-    "."
-  ],
+  "4375b7f25f010ca9": "Ange först ett kontrollplan i Inställningar → Sandlådor.",
   "f8d0135b23d745f6": "Ange ett kontrollplan under Inställningar → Sandlådor för att hantera sandlådor härifrån.",
+  "821cc6b6b91d96bd": [
+    "Logga in på kontrollplanet på ",
+    ["url"],
+    " för att hantera sandlådor härifrån."
+  ],
   "0e3ca59c02131255": "Kunde inte starta eller ansluta till sandlådan.",
   "259e16a6497d937d": "Sandlådan blev inte klar med en anslutning.",
   "34aa5793cea0e379": "Kunde inte bygga sandlådeavbilden.",
@@ -12130,17 +12129,17 @@
   "f40d6ab535d08bd9": "Valfritt, till exempel pnpm install",
   "60bead9869e8d36c": "Bygg avbild",
   "c1d1f15e2c0afb89": "Baka med repo",
-  "e1541a40fbee2514": [
-    "Adressen till ett sbxctl-kontrollplan. När den är angiven frågar den här enheten det direkt, med ditt ",
-    ["account"],
-    ", för att lista, skapa och väcka sandlådor, så ingen dator behöver vara online; varje sandlåda du skapar visas i dina ",
+  "d9ae111604b8423c": [
+    "Adressen till ett sbxctl-kontrollplan. När den är angiven och du är inloggad ber den här enheten det direkt att lista, skapa och väcka sandlådor, så ingen dator behöver vara online; varje du skapar visas i dina ",
     ["connect"],
     "-miljöer. Lämna tomt för att använda sbxctl på en ansluten dator."
   ],
   "c1686e1830394685": "Profiler",
   "2852bfd2be032043": "Öppna en profil för att se och ändra dina egna inställningar för den. De sparas av kontrollplanet, så de följer med dig till alla enheter.",
   "5f844038e4d88dad": "Det här kontrollplanet har inga profiler för dig.",
-  "8bea8f04d5744a68": "Kontrollplanet använder ditt konto för inloggning.",
+  "fede0f4ce4376273": "Logga in på kontrollplanets inloggningssida. Dina sandlådor där är dina på alla enheter.",
+  "d7dd4c237a4e93ff": ["Godkänn inloggningen i webbläsaren. Den bör visa koden ", ["code"], "."],
+  "79c76abeed1d8415": "Väntar…",
   "c059e9854aed8e6d": "Dina inställningar",
   "a509a3b3d75b8b1b": "Sparas av kontrollplanet bara för dig, på alla enheter du använder.",
   "c3e249fe09a20b26": "Team (du är administratör)",
@@ -12213,15 +12212,14 @@
   "8483279d63177756": "Synka delade sessioner",
   "f521ba506542db04": "Uppdatera sandlådor",
   "f32b25fca47f6fa0": "Sandlådealternativ",
-  "a1ab6178d9e02a79": "Kunde inte läsa in sandlådor",
-  "f784bddfe9c85640": [
-    ["error"],
-    " Den här enheten frågar själv kontrollplanet på ",
+  "6088e2367c8c1540": "Logga in på kontrollplanet",
+  "604e06ac10390d39": [
+    "Den här enheten frågar kontrollplanet på ",
     ["url"],
-    ", med ditt ",
-    ["account"],
-    "."
+    " själv. Logga in där för att lista, skapa och väcka dina sandlådor."
   ],
+  "a1ab6178d9e02a79": "Kunde inte läsa in sandlådor",
+  "6dd499b4bfcea073": [["error"], " Den här enheten frågar kontrollplanet på ", ["url"], " själv."],
   "b3d32de7e73f3a09": [
     ["error"],
     " Sandlådeförfrågningar går via ",

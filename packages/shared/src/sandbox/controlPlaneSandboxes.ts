@@ -11,6 +11,7 @@ import {
   type SandboxEnsureInput,
   type SandboxEnsureStage,
   SandboxOperationError,
+  type SandboxProfileSetting,
   type SandboxProfileSettingsResult,
   type SandboxStatusResult,
 } from "@t3tools/contracts";
@@ -356,4 +357,64 @@ export async function setProfileSetting(
         ? `${input.setting} is the team's again.`
         : `${input.setting} is now yours.`),
   };
+}
+
+/** The S3 Connect account a control plane links a person's sandboxes to (sbxctl's `s3` plugin). */
+export const S3_CONNECT_ACCOUNT_SETTING = "s3.account";
+
+/**
+ * Sets `s3.account` to the person's S3 Connect email in each profile where it is theirs to set
+ * and is not that already, so the sandboxes they make appear in their S3 Connect. Profiles
+ * without it (control planes that don't have it) are left alone. Says which it set.
+ */
+export async function syncS3ConnectAccount(
+  email: string,
+  ops: {
+    readonly profiles: () => Promise<ReadonlyArray<string>>;
+    readonly settings: (profile: string) => Promise<ReadonlyArray<SandboxProfileSetting>>;
+    readonly set: (profile: string, value: string) => Promise<void>;
+  },
+): Promise<ReadonlyArray<string>> {
+  const wanted = email.trim().toLowerCase();
+  if (!wanted) return [];
+  const changed: string[] = [];
+  for (const profile of await ops.profiles()) {
+    const settings = await ops.settings(profile).catch(() => []);
+    const setting = settings.find((one) => one.setting === S3_CONNECT_ACCOUNT_SETTING);
+    if (!setting?.changeable || (setting.scope !== undefined && setting.scope !== "yours"))
+      continue;
+    if (typeof setting.value === "string" && setting.value.trim().toLowerCase() === wanted)
+      continue;
+    await ops.set(profile, wanted);
+    changed.push(profile);
+  }
+  return changed;
+}
+
+/** `syncS3ConnectAccount` straight against the control plane. */
+export async function syncS3ConnectAccountDirect(
+  controlPlane: SandboxControlPlane,
+  email: string,
+  options?: ControlPlaneSandboxOptions,
+): Promise<ReadonlyArray<string>> {
+  return syncS3ConnectAccount(email, {
+    profiles: async () =>
+      parseProfileListOutput(
+        (
+          await callControlPlane(
+            controlPlane,
+            { argv: ["profile", "ls", "--json"] },
+            fetchOf(options),
+          )
+        ).stdout,
+      ).profiles.map((one) => one.name),
+    settings: async (profile) => (await profileSettings(controlPlane, profile, options)).settings,
+    set: async (profile, value) => {
+      await setProfileSetting(
+        controlPlane,
+        { profile, setting: S3_CONNECT_ACCOUNT_SETTING, value },
+        options,
+      );
+    },
+  });
 }

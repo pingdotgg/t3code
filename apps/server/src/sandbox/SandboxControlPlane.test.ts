@@ -13,7 +13,7 @@ import {
   type ControlPlaneFetch,
 } from "./SandboxControlPlane.ts";
 
-const CONTROL_PLANE = { url: "https://sbx.example.com/", token: "clerk-token" };
+const CONTROL_PLANE = { url: "https://sbx.example.com/", token: "id-token" };
 
 /** A control plane in this process: what it was asked, and what it answers. */
 const answering = (answer: (path: string, body: unknown) => Response) => {
@@ -45,7 +45,7 @@ describe("SandboxControlPlane", () => {
     assert.deepStrictEqual(plane.asked, [
       {
         url: "https://sbx.example.com/v1/call",
-        authorization: "Bearer clerk-token",
+        authorization: "Bearer id-token",
         body: { profile: "team", argv: ["profile", "ls", "--json"] },
       },
     ]);
@@ -63,7 +63,7 @@ describe("SandboxControlPlane", () => {
     );
     assert.strictEqual(
       failed,
-      "The control plane at https://sbx.example.com did not take your S3 sign-in: bob@example.com may not use this profile.",
+      "The control plane at https://sbx.example.com did not take your sign-in: bob@example.com may not use this profile. Sign in again.",
     );
   });
 
