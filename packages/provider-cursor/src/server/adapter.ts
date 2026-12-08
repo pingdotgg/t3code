@@ -2852,7 +2852,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
         ) => {
           const { cwd } = runtimePolicy;
           return cwd === null
-            ? Effect.succeed({})
+            ? Effect.succeed({ servers: {}, configured: new Set<string>() })
             : cursorWorkspaceMcpServers(cwd, adapterOptions.environment, {
                 includeProject: cursorLoadsProjectConfig(runtimePolicy, platform),
               }).pipe(
@@ -2864,7 +2864,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
                   Effect.logWarning("orchestration-v2.cursor-workspace-mcp-unresolved", {
                     cwd,
                     cause,
-                  }).pipe(Effect.as({})),
+                  }).pipe(Effect.as({ servers: {}, configured: new Set<string>() })),
                 ),
               );
         };
@@ -3146,7 +3146,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
             let starting = true;
             // The message depends on which servers run, so a retry without blocked servers rebuilds it.
             const sendWithout = Effect.fnUntraced(function* (blocked: ReadonlySet<string>) {
-              const workspaceServers = yield* resolveWorkspaceMcpServers(turnInput.runtimePolicy);
+              const workspace = yield* resolveWorkspaceMcpServers(turnInput.runtimePolicy);
               // The user's own `cua-driver` or `chrome-devtools` in Cursor's config wins, as in Codex.
               const local = McpProviderSession.localStdioMcpServers(mcpSession);
               const sessionServers = cursorMcpServers(mcpSession);
@@ -3156,7 +3156,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
                   Object.entries(sessionServers).filter(
                     ([name]) =>
                       !blocked.has(name) &&
-                      !(Object.hasOwn(local, name) && Object.hasOwn(workspaceServers, name)),
+                      !(Object.hasOwn(local, name) && workspace.configured.has(name)),
                   ),
                 );
               const hasT3Mcp = mcpServers?.[T3_MCP_SERVER] !== undefined;
@@ -3189,7 +3189,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
               // Every inline server goes only here, read again each turn: Cursor checks an agent's own
               // servers against team MCP policy on every run, even when a send replaces them.
               const turnMcpServers: Record<string, McpServerConfig> = {
-                ...workspaceServers,
+                ...workspace.servers,
                 ...mcpServers,
               };
               for (const name of blocked) delete turnMcpServers[name];
