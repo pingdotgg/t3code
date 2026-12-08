@@ -34,6 +34,8 @@ describe("commandProgramName", () => {
     // PowerShell's call operator needs no space before a quoted executable
     ['&"C:\\Program Files\\Git\\cmd\\git.exe" status', "git.exe"],
     ["&'C:\\tools\\run.exe' -Release", "run.exe"],
+    // a backtick is literal inside PowerShell single quotes
+    ["&'C:\\tools\\my`tool.exe' -Release", "my`tool.exe"],
   ])("preserves ordinary programs and actual shell launches: %s", (command, program) => {
     expect(commandProgramName(command)).toBe(program);
   });
