@@ -220,9 +220,11 @@ export function useThreadFindHighlights(input: {
       readSelection().onActiveRange(null);
       return;
     }
+    // Highlights belong to a window, and a thread pop-out shows the timeline in its own.
+    const highlights = (container?.ownerDocument.defaultView ?? window).CSS.highlights;
     const clearHighlights = () => {
-      CSS.highlights.delete(THREAD_FIND_HIGHLIGHT_NAME);
-      CSS.highlights.delete(THREAD_FIND_ACTIVE_HIGHLIGHT_NAME);
+      highlights.delete(THREAD_FIND_HIGHLIGHT_NAME);
+      highlights.delete(THREAD_FIND_ACTIVE_HIGHLIGHT_NAME);
     };
     rangesRef.current = [];
     if (!container || query.length === 0) {
@@ -443,14 +445,15 @@ function matchesInZone(
 }
 
 function makeThreadFindHighlightPainter(container: HTMLElement) {
-  const inactive = new Highlight();
-  const active = new Highlight();
+  const view = container.ownerDocument.defaultView ?? window;
+  const inactive = new view.Highlight();
+  const active = new view.Highlight();
   const zoned = new Set<Range>();
   const windows = new Map<Element, Set<Range>>();
   const rangesByRow = new Map<string, Range[]>();
   let selected: Range | null = null;
-  CSS.highlights.set(THREAD_FIND_HIGHLIGHT_NAME, inactive);
-  CSS.highlights.set(THREAD_FIND_ACTIVE_HIGHLIGHT_NAME, active);
+  view.CSS.highlights.set(THREAD_FIND_HIGHLIGHT_NAME, inactive);
+  view.CSS.highlights.set(THREAD_FIND_ACTIVE_HIGHLIGHT_NAME, active);
   const show = (range: Range) => {
     zoned.add(range);
     if (range !== selected && foldsHiding(range, container).length === 0) inactive.add(range);
