@@ -591,6 +591,22 @@ describe("compactItemBodies wire projection", () => {
     expect(decodeTurnItem(compacted)).toEqual(compacted);
     expect(projectTurnItemForWire(compacted, { compactItemBodies: true })).toBe(compacted);
 
+    for (const [prefixLength, cluster] of [
+      [197, "🇺🇸"],
+      [196, "👩‍💻"],
+      [198, "e\u0301"],
+      [198, "\u1000\u102b"],
+    ] as const) {
+      const graphemeCompacted = projectTurnItemForWire(
+        makeReasoning(`${"a".repeat(prefixLength)}${cluster}${"b".repeat(80)}`),
+        { compactItemBodies: true },
+      );
+      expect(graphemeCompacted).toMatchObject({
+        text: `${"a".repeat(prefixLength)}…`,
+        textOmitted: true,
+      });
+    }
+
     const streaming = makeReasoning(emojiBoundary, { status: "running", streaming: true });
     expect(projectTurnItemForWire(streaming, { compactItemBodies: true })).toBe(streaming);
 

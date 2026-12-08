@@ -74,13 +74,15 @@ export const PlanetscaleDatabase = Effect.gen(function* () {
 });
 
 export const RelayHyperdrive = Effect.gen(function* () {
+  const { stage } = yield* Alchemy.Stack;
   const { runtimeRole } = yield* PlanetscaleDatabase;
   return yield* Cloudflare.Hyperdrive.Connection("RelayHyperdrive", {
-    // Through PgBouncer: direct connections cap Hyperdrive at Postgres's max_connections (100).
-    origin: runtimeRole.pooledOrigin,
+    // Hyperdrive pools connections itself, so a PgBouncer in front of Postgres only adds work.
+    // Its limit is soft: keep it under the cluster's max_connections (250 on prod).
+    origin: runtimeRole.origin,
     caching: {
       disabled: true,
     },
-    originConnectionLimit: 200,
+    originConnectionLimit: relayDatabaseMode(stage) === "shared-database" ? 150 : 40,
   });
 });
