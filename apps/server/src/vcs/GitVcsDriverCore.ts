@@ -2186,17 +2186,54 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         path.basename(gitCommonDir) === ".git" ? path.dirname(gitCommonDir) : gitCommonDir;
       const gitDirArgs = ["--git-dir", gitCommonDir];
       const before = yield* resolveDefaultBranchName(fetchCwd, remoteName, gitDirArgs);
-      // Fails without writing when the remote's new default has not been fetched yet.
-      yield* executeGit(
+      // `set-head --auto` rewrites `<remote>/HEAD` and appends to its reflog even when the
+      // default is unchanged, so every poll would dirty the repository. Ask first.
+      const remoteHead = yield* executeGit(
         "GitVcsDriver.refreshRemoteHead",
         fetchCwd,
-        [...gitDirArgs, "remote", "set-head", "--auto", "--", remoteName],
+        [...gitDirArgs, "ls-remote", "--symref", "--", remoteName, "HEAD"],
         {
           allowNonZeroExit: true,
           env: { ...STATUS_UPSTREAM_REFRESH_ENV, ...backgroundSshEnv },
           timeoutMs: Duration.toMillis(STATUS_UPSTREAM_REFRESH_TIMEOUT),
         },
       );
+      if (remoteHead.exitCode !== 0) return;
+      const remoteDefault = /^ref: refs\/heads\/(.+)\tHEAD$/m.exec(remoteHead.stdout)?.[1];
+      if (remoteDefault === before) return;
+      if (remoteDefault !== undefined) {
+        // Fails without writing when the remote's new default has not been fetched yet.
+        yield* executeGit(
+          "GitVcsDriver.refreshRemoteHead",
+          fetchCwd,
+          [...gitDirArgs, "remote", "set-head", "--", remoteName, remoteDefault],
+          { allowNonZeroExit: true },
+        );
+      } else {
+        // Without a symref, `set-head --auto` guesses the default from object IDs. Skip it
+        // while the current default still points where the remote's HEAD does.
+        const remoteHeadId = /^([0-9a-f]+)\tHEAD$/m.exec(remoteHead.stdout)?.[1];
+        if (remoteHeadId === undefined) return;
+        if (before !== null) {
+          const local = yield* executeGit(
+            "GitVcsDriver.refreshRemoteHead",
+            fetchCwd,
+            [...gitDirArgs, "rev-parse", "--verify", "--quiet", `refs/remotes/${remoteName}/HEAD`],
+            { allowNonZeroExit: true },
+          );
+          if (local.exitCode === 0 && trimAsciiWhitespace(local.stdout) === remoteHeadId) return;
+        }
+        yield* executeGit(
+          "GitVcsDriver.refreshRemoteHead",
+          fetchCwd,
+          [...gitDirArgs, "remote", "set-head", "--auto", "--", remoteName],
+          {
+            allowNonZeroExit: true,
+            env: { ...STATUS_UPSTREAM_REFRESH_ENV, ...backgroundSshEnv },
+            timeoutMs: Duration.toMillis(STATUS_UPSTREAM_REFRESH_TIMEOUT),
+          },
+        );
+      }
       if ((yield* resolveDefaultBranchName(fetchCwd, remoteName, gitDirArgs)) === before) return;
       yield* invalidateListRefsSnapshots(gitCommonDir, currentListRefsGeneration(gitCommonDir));
       yield* Cache.invalidate(defaultBranchCache, gitCommonDir);
