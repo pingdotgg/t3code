@@ -12119,6 +12119,8 @@
   "0a70d902051d79b2": "Borrar búsqueda de modelos",
   "e72fc91d7b66d8a9": "Ningún modelo coincide",
   "855412abbed9880e": "No hay modelos de transcripción",
+  "45ec8af7ad5160ba": "No se pudieron cargar los modelos de transcripción",
+  "7ee572efc5170f66": [["environment"], " no devolvió su lista de modelos."],
   "bdd86981622f76e5": "Prueba con otro nombre o idioma.",
   "53a5d4ef64195bf9": [["environment"], " no tiene modelos que listar."],
   "dc16fc958b82f0b8": [
