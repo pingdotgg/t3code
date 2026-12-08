@@ -63,7 +63,7 @@ function isPwshVersion(shell: string, parameter: string | null): boolean {
   return parameter === "version" && shell.startsWith("pwsh");
 }
 
-function powerShellParameter(token: string): string | null {
+export function powerShellParameter(token: string): string | null {
   if (!token.startsWith("-")) return null;
   const key = token.slice(1).toLowerCase();
   for (const [name, shortest, ...aliases] of POWERSHELL_PARAMETERS) {
@@ -281,7 +281,9 @@ function shellCommandArgumentIndex(
       commandMode = true;
       continue;
     }
-    if (SHELL_OPTIONS_WITH_VALUE.has(option) || takesValue) {
+    // zsh's `-O` is the CORRECT_ALL flag, not Bash's shopt `-O name`.
+    const isZshFlag = shell === "zsh" && option === "-O";
+    if ((SHELL_OPTIONS_WITH_VALUE.has(option) && !isZshFlag) || takesValue) {
       index += 1;
       continue;
     }
@@ -1163,7 +1165,9 @@ function scriptWrappedCommand(tokens: ReadonlyArray<string>, index: number) {
   for (let i = index + 1, token = tokens[i]; token !== undefined; token = tokens[++i]) {
     if (token.startsWith("--command=")) return token.slice("--command=".length);
     if (/^(?:-[adefkpqr]*c|--command)$/u.test(token)) return tokens[i + 1] ?? null;
-    if (/^-[adefkpqr]+$/u.test(token)) continue;
+    const attachedCommand = /^-[adefkpqr]*c(.+)$/su.exec(token);
+    if (attachedCommand) return attachedCommand[1]!;
+    if (/^(?:-[adefkpqr]+|--(?:append|flush|force|quiet|return))$/u.test(token)) continue;
     if (token.startsWith("-") || SHELL_REDIRECTION_OPERATOR.test(token)) return null;
     if (fileIndex) return fileIndex > index + 1 ? i : null;
     fileIndex = i;
@@ -1549,6 +1553,7 @@ function wrappedShellCommandProgramName(
   };
 
   if (wrapper === "command") {
+    let isLookup = false;
     while (index < tokens.length) {
       const afterRedirections = skipRedirections(index);
       if (afterRedirections === null) return null;
@@ -1560,8 +1565,21 @@ function wrappedShellCommandProgramName(
         break;
       }
       if (!option.startsWith("-") || option === "-") break;
-      if (option !== "-p") return null;
+      if (!/^-[pvV]+$/u.test(option)) return null;
+      if (/[vV]/u.test(option)) isLookup = true;
       index += 1;
+    }
+    if (isLookup) {
+      if (skipRedirections(index) === null) return null;
+      return remainingCommand
+        ? commandProgramNameInternal(
+            remainingCommand,
+            depth,
+            "shell",
+            segmentsRemaining - 1,
+            separator === "||",
+          )
+        : null;
     }
   } else if (wrapper === "builtin") {
     const afterRedirections = skipRedirections(index);
@@ -1658,6 +1676,12 @@ function parseCommandProgramName(
   // separators. Keep the label conservative instead of scanning the test body.
   if (commandWithoutComments.startsWith("[[")) return null;
   const commandSplit = splitFirstShellCommand(commandWithoutComments);
+  // An unquoted leading `!` negates the pipeline, flipping which `&&`/`||` branch runs next,
+  // so label only the negated command and never a later one.
+  const negatedCommand = /^\s*!\s+(\S[\s\S]*)$/u.exec(commandSplit.firstCommand)?.[1];
+  if (context === "shell" && negatedCommand) {
+    return commandProgramNameInternal(negatedCommand, depth + 1, "shell", 1);
+  }
   if (/^@["'](?:\r?\n)/u.test(commandSplit.firstCommand.trimStart())) {
     return commandSplit.remainingCommand
       ? commandProgramNameInternal(
