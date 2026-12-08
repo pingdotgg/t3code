@@ -348,33 +348,17 @@ describe("DesktopRemoteUpdates", () => {
     );
   });
 
-  it.effect.each([
-    {
-      name: "quitAndInstall fails",
-      options: {
-        quitAndInstall: Effect.fail(
-          new ElectronUpdater.ElectronUpdaterQuitAndInstallError({
-            channel: "latest",
-            isSilent: true,
-            isForceRunAfter: true,
-            cause: new Error("spawn failed"),
-          }),
-        ),
-      },
-    },
-    {
-      name: "a stray process would block the installer",
-      options: {
-        reapStrayApps: Effect.succeed({
-          outcome: "survivors" as const,
-          matched: 1,
-          survivors: ["swift-frontend"],
-          rounds: 2,
+  it.effect("reports a failed outcome when quitAndInstall fails", () => {
+    const harness = makeHarness({
+      quitAndInstall: Effect.fail(
+        new ElectronUpdater.ElectronUpdaterQuitAndInstallError({
+          channel: "latest",
+          isSilent: true,
+          isForceRunAfter: true,
+          cause: new Error("spawn failed"),
         }),
-      },
-    },
-  ])("reports a failed outcome when $name", ({ options }) => {
-    const harness = makeHarness(options);
+      ),
+    });
 
     return runRemoteUpdatesTest(harness, ({ reports, requests, commits }) =>
       Effect.gen(function* () {

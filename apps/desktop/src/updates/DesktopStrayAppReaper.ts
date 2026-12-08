@@ -9,10 +9,10 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
-import { liveHelperProcessIds } from "../app/DesktopHelperProcesses.ts";
 
 // One round takes about 4 seconds of polling, so this only trips when osascript itself hangs.
 const ROUND_TIMEOUT = Duration.seconds(8);
+const LIST_TIMEOUT = Duration.seconds(2);
 const ROUND_KILL_GRACE = Duration.seconds(1);
 
 // ShipIt waits on every app registered with this bundle id and URL, which includes any
@@ -99,46 +99,56 @@ const result = (
   survivors: ReadonlyArray<string> = [],
 ): StrayAppReapResult => ({ outcome, matched, survivors, rounds });
 
-/** @public */
-export const make = Effect.gen(function* () {
+const make = Effect.gen(function* () {
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   // Only a packaged macOS build installs through ShipIt.
   const enabled = environment.platform === "darwin" && environment.isPackaged;
 
-  const runRound = Effect.suspend(() =>
+  const run = (command: string, args: ReadonlyArray<string>, timeout: Duration.Duration) =>
     Effect.scoped(
       Effect.gen(function* () {
         const child = yield* spawner.spawn(
-          ChildProcess.make(
-            "/usr/bin/osascript",
-            [
-              "-l",
-              "JavaScript",
-              "-e",
-              REAP_SCRIPT,
-              String(process.pid),
-              ...liveHelperProcessIds().map(String),
-            ],
-            {
-              stdin: "ignore",
-              stdout: "pipe",
-              stderr: "ignore",
-              killSignal: "SIGTERM",
-              forceKillAfter: ROUND_KILL_GRACE,
-            },
-          ),
+          ChildProcess.make(command, args, {
+            stdin: "ignore",
+            stdout: "pipe",
+            stderr: "ignore",
+            killSignal: "SIGTERM",
+            forceKillAfter: ROUND_KILL_GRACE,
+          }),
         );
         return yield* Effect.all(
           [Stream.mkString(Stream.decodeText(child.stdout)), child.exitCode],
           { concurrency: 2 },
         );
       }),
+    ).pipe(
+      Effect.timeout(timeout),
+      Effect.flatMap(([stdout, exitCode]) =>
+        exitCode === 0 ? Effect.succeed(stdout) : Effect.fail("nonzero-exit" as const),
+      ),
+    );
+
+  // T3 Code's own long-lived helpers (snapshot workers, settings window watcher) are direct
+  // children of this process and are stopped by its quit. Strays descend from stopped backends.
+  const helperProcessIds = run("/bin/ps", ["-A", "-o", "pid=,ppid="], LIST_TIMEOUT).pipe(
+    Effect.map((listing) =>
+      listing.split("\n").flatMap((line) => {
+        const [pid, ppid] = line.trim().split(/\s+/).map(Number);
+        return ppid === process.pid && pid !== undefined ? [String(pid)] : [];
+      }),
     ),
-  ).pipe(
-    Effect.timeout(ROUND_TIMEOUT),
-    // A nonzero exit fails decoding too, even if it printed a well-formed report.
-    Effect.flatMap(([stdout, exitCode]) => decodeRoundReport(exitCode === 0 ? stdout.trim() : "")),
+  );
+
+  const runRound = Effect.gen(function* () {
+    const helpers = yield* helperProcessIds;
+    return yield* run(
+      "/usr/bin/osascript",
+      ["-l", "JavaScript", "-e", REAP_SCRIPT, String(process.pid), ...helpers],
+      ROUND_TIMEOUT,
+    );
+  }).pipe(
+    Effect.flatMap((stdout) => decodeRoundReport(stdout.trim())),
     Effect.map((report) => (report.found ? Option.some(report) : Option.none())),
     Effect.orElseSucceed(() => Option.none()),
   );

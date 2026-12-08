@@ -6,8 +6,6 @@ import * as Electron from "electron";
 
 import type { ActiveWindow } from "./ActiveWindow.ts";
 
-import { trackHelperProcess } from "../app/DesktopHelperProcesses.ts";
-
 const CAPTURE_TIMEOUT_MS = 15_000;
 
 export type RegionSnapShotRequest = { readonly region: Electron.Rectangle };
@@ -38,7 +36,6 @@ function forkRegionSnapShotChild(workerPath: string): RegionSnapShotChild {
     execArgv: [],
     stdio: ["ignore", "ignore", "inherit", "ipc"],
   });
-  trackHelperProcess(child);
   return {
     send: (request) => child.send(request),
     onMessage: (listener) => child.on("message", listener),
