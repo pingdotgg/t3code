@@ -54,6 +54,13 @@ export interface SecretPromptField {
   readonly secure: boolean;
 }
 
+/** An SF Symbol as SymbolIconView draws it: its name, point size and CSS color. */
+export interface SymbolPreload {
+  name: string;
+  size: number;
+  color: string;
+}
+
 /** What a picker returns: the copied picks and the names of those it could not read. */
 export interface AttachmentPickResult {
   readonly attachments: PickedAttachment[];
@@ -92,9 +99,10 @@ export declare class T3UIKit extends HybridObject {
   dismiss(): void;
 
   /**
-   * Presents `content` (its React root already rendered) as a page sheet with medium and large
-   * detents. An empty title leaves the bar and its close button out; an empty placeholder leaves
-   * the search field out. A sheet presented over another stacks on iOS and replaces it on Android.
+   * Presents `content` (its rendered React root) as a page sheet. An empty title drops the bar,
+   * an empty placeholder the search field. `onConfirm` puts a checkmark in the bar (so it needs a
+   * title) that calls it and closes the sheet; close then cancels. A sheet over another stacks on
+   * iOS and replaces it on Android.
    */
   presentSheet(
     content: ViewController,
@@ -102,6 +110,7 @@ export declare class T3UIKit extends HybridObject {
     searchPlaceholder: string,
     onSearchTextChanged: (text: string) => void,
     onDismiss: () => void,
+    onConfirm?: () => void,
   ): void;
 
   /** Dismisses the topmost sheet. */
@@ -269,6 +278,12 @@ export declare class T3UIKit extends HybridObject {
   hitchReport(): string;
   /** Forgets recorded hitches and restarts the clock. */
   clearHitches(): void;
+
+  /**
+   * Draws SF Symbols off the main thread into SymbolIconView's cache, so the first row to show
+   * one does not draw it during its bind. Does nothing on Android, which has no SF Symbols.
+   */
+  preloadSymbols(symbols: SymbolPreload[]): void;
 
   /**
    * Renders SVG source to PNG bytes, `pixelSize` on its longer edge, with CoreSVG, since UIImage

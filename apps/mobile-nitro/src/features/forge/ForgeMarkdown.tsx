@@ -204,7 +204,7 @@ function ForgeMediaAttachment(props: {
   if (kind === null) {
     return (
       <Pressable onPress={() => openUrl(props.url)} layout={{ paddingTop: 2, paddingBottom: 2 }}>
-        <Text fontSize={14} color={theme.primary} numberOfLines={1}>
+        <Text fontSize={14} color={theme.primary} numberOfLines={1} iosRenderer="label">
           {name}
         </Text>
       </Pressable>
