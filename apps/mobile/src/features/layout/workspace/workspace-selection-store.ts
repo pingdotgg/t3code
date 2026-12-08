@@ -16,6 +16,7 @@ import {
 import { loadPreferences, savePreferencesPatch } from "../../../persistence/imperative";
 import { rootStackState, type RootStackNavigation } from "../../../lib/root-stack-reset";
 import { workspaceRoutesOf } from "../workspace-overlay-routes";
+import type { ThreadWorkGroupScrollPosition } from "../../threads/thread-feed-scroll-position";
 import type { WorkspaceSelections } from "../../../persistence/mobile-preferences";
 import { appAtomRegistry } from "../../../state/atom-registry";
 import { environmentPresentations } from "../../../state/presentation";
@@ -162,6 +163,40 @@ export const workspaceSelectionCheck: WorkspaceSelectionCheck = {
   pullRequest: (selection) => !environmentRemoved(selection.environmentId),
   issue: (selection) => !environmentRemoved(selection.environmentId),
 };
+
+// Where the remembered chat was read when its screen closed. Without columns the way to another
+// tab pops the chat, so its screen cannot keep the place itself.
+let leftPosition:
+  | (ThreadWorkGroupScrollPosition & { readonly environmentId: string; readonly threadId: string })
+  | undefined;
+
+/** Whether a closing chat screen is the remembered chat of a window without columns. */
+export function workspaceThreadKeepsPosition(environmentId: EnvironmentId, threadId: ThreadId) {
+  return (
+    REMEMBERS &&
+    selections.threads !== undefined &&
+    sameThread(selections.threads, { environmentId, threadId }) &&
+    !workspaceHasColumns()
+  );
+}
+
+/** Called by the remembered chat's closing screen; no position means it followed the end. */
+export function leaveWorkspaceThreadPosition(
+  environmentId: EnvironmentId,
+  threadId: ThreadId,
+  position: ThreadWorkGroupScrollPosition | undefined,
+) {
+  leftPosition = position && { ...position, environmentId, threadId };
+}
+
+/** Where a chat the workspace reopened by itself was read; a chat somebody opened has none. */
+export function workspaceThreadReturnPosition(environmentId: EnvironmentId, threadId: ThreadId) {
+  return workspaceThreadReopening(environmentId, threadId) !== null &&
+    leftPosition !== undefined &&
+    sameThread(leftPosition, { environmentId, threadId })
+    ? leftPosition
+    : undefined;
+}
 
 /** Stops reopening a chat its own screen found archived or deleted. */
 export function forgetWorkspaceThread(environmentId: EnvironmentId, threadId: ThreadId) {
