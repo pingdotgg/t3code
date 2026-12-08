@@ -168,6 +168,10 @@ export function AppBar(props: AppBarProps) {
           ...(props.guardBack ? { gestureEnabled: false } : undefined),
           title: props.title,
           unstable_headerSubtitle: props.subtitle || undefined,
+          // Always set, so a header that drops the accent goes back to the system style.
+          headerSubtitleStyle: props.subtitleAccent
+            ? { color: colors["--color-primary-text"], fontSize: 13 }
+            : undefined,
           ...(props.matchSearchSurface
             ? { contentStyle: { backgroundColor: themeVariables["--color-sheet-solid"] } }
             : undefined),

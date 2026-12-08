@@ -1817,9 +1817,14 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
       if (isPreviewRefreshShortcut(input, hostPlatform)) {
         event.preventDefault();
         runFork(
-          attempt({ operation: "shortcut.refresh", tabId, webContentsId: wc.id }, () =>
-            navigateAway(wc, () => wc.reload()),
-          ).pipe(Effect.ignore),
+          leaveBusyPage(wc).pipe(
+            Effect.andThen(
+              attempt({ operation: "shortcut.refresh", tabId, webContentsId: wc.id }, () =>
+                navigateAway(wc, () => wc.reload()),
+              ),
+            ),
+            Effect.ignore,
+          ),
         );
         return;
       }
@@ -2710,7 +2715,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
         const onNavigated = (
           event: Electron.Event<Electron.WebContentsDidStartNavigationEventParams>,
         ) => {
-          if (event.isMainFrame) settle(null);
+          if (event.isMainFrame && !event.isSameDocument) settle(null);
         };
         const registerPickElement = Effect.fn("PreviewManager.registerPickElement")(function* () {
           // Atomically swap/cancel overlapping picks so another pick cannot claim a transient empty slot.

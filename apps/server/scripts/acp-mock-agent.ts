@@ -21,7 +21,12 @@ const sessionListNextCursor = process.env.T3_ACP_SESSION_LIST_NEXT_CURSOR;
 const listedAdditionalDirectory = process.env.T3_ACP_LIST_ADDITIONAL_DIRECTORY;
 const antigravityProfile = process.env.T3_ACP_ANTIGRAVITY === "1";
 const antigravityThoughtLevel = process.env.T3_ACP_ANTIGRAVITY_THOUGHT_LEVEL === "1";
+const antigravityDefaultWithoutThoughtLevel =
+  process.env.T3_ACP_ANTIGRAVITY_DEFAULT_WITHOUT_THOUGHT_LEVEL === "1";
 const antigravityResumeThoughtLevel = process.env.T3_ACP_RESUME_THOUGHT_LEVEL;
+// Google-account agy can answer a reopened session without its model list.
+const loadOmitsConfigOptions = process.env.T3_ACP_LOAD_OMITS_CONFIG_OPTIONS === "1";
+let resumesOmittingConfigOptions = Number(process.env.T3_ACP_RESUMES_OMITTING_CONFIG_OPTIONS ?? 0);
 // GitHub Copilot CLI advertises URL-shaped session mode ids.
 const copilotModesProfile = process.env.T3_ACP_COPILOT_MODES === "1";
 const copilotModeId = (name: string) =>
@@ -113,6 +118,7 @@ const failSetModeConfigOption = process.env.T3_ACP_FAIL_SET_MODE_CONFIG_OPTION =
 const emitEmptyDefaultAgentOption = process.env.T3_ACP_EMIT_EMPTY_DEFAULT_AGENT_OPTION === "1";
 const promptResponseText = process.env.T3_ACP_PROMPT_RESPONSE_TEXT;
 const promptDelayMs = Number(process.env.T3_ACP_PROMPT_DELAY_MS ?? "0");
+const initializeDelayMs = Number(process.env.T3_ACP_INITIALIZE_DELAY_MS ?? "0");
 const terminalOutputBytes = Number(process.env.T3_ACP_EMIT_TERMINAL_OUTPUT_BYTES ?? "0");
 const supportsSessionLifecycle = process.env.T3_ACP_SESSION_LIFECYCLE === "1";
 const supportsAcpMcp = process.env.T3_ACP_MCP_ACP === "1";
@@ -165,6 +171,9 @@ function configOptions(): ReadonlyArray<AcpSchema.SessionConfigOption> {
     return [];
   }
   if (antigravityProfile) {
+    const hasThoughtLevel =
+      antigravityThoughtLevel &&
+      (!antigravityDefaultWithoutThoughtLevel || currentModelId !== "gemini-test-low");
     return [
       {
         configId: "model",
@@ -182,7 +191,7 @@ function configOptions(): ReadonlyArray<AcpSchema.SessionConfigOption> {
         currentValue: currentModeId,
         options: availableModes.map((mode) => ({ value: mode.id, name: mode.name })),
       },
-      ...(antigravityThoughtLevel
+      ...(hasThoughtLevel
         ? [
             {
               configId: "thought_level",
@@ -507,6 +516,9 @@ const program = Effect.gen(function* () {
 
   yield* agent.handleInitialize((request) =>
     Effect.gen(function* () {
+      if (Number.isFinite(initializeDelayMs) && initializeDelayMs > 0) {
+        yield* Effect.sleep(`${initializeDelayMs} millis`);
+      }
       if (floodStderr) {
         yield* Effect.promise(
           () =>
@@ -640,10 +652,12 @@ const program = Effect.gen(function* () {
         }
         yield* publishAntigravityCommands(request.sessionId);
       }
+      const omitConfigOptions = resumesOmittingConfigOptions > 0;
+      if (omitConfigOptions) resumesOmittingConfigOptions -= 1;
       return {
         modes: modeState(),
         models: modelState(),
-        configOptions: configOptions(),
+        ...(omitConfigOptions ? {} : { configOptions: configOptions() }),
         _meta: { nativeResume: true },
       };
     }),
@@ -760,9 +774,7 @@ const program = Effect.gen(function* () {
         yield* Effect.sleep(`${loadReplyDelayMs} millis`);
       }
       sessionsLoading.delete(requestedSessionId);
-      return {
-        configOptions: configOptions(),
-      };
+      return loadOmitsConfigOptions ? {} : { configOptions: configOptions() };
     }),
   );
 
@@ -1320,6 +1332,16 @@ const program = Effect.gen(function* () {
             status: "completed",
             rawInput: { pattern: "needle", path: "src" },
             rawOutput: "src/a.ts:3:const needle = 1;\nsrc/b.ts:9:needle();",
+          },
+          // ripgrep prints no filename when its target is one file.
+          {
+            sessionUpdate: "tool_call_update",
+            toolCallId: "structured-search-single-file",
+            title: "Grep",
+            kind: "search",
+            status: "completed",
+            rawInput: { pattern: "name", path: "package.json" },
+            rawOutput: '2:  "name": "t3",\n3:  "version": "0.0.0",\n',
           },
           {
             sessionUpdate: "tool_call_update",
