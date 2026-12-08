@@ -266,6 +266,7 @@ const makeTestRelay = Effect.fnUntraced(function* (
     streamStoredEvents: Stream.empty,
     streamStoredEventsFrom: () => Stream.empty,
     streamDomainEvents: options.domainEvents ?? Stream.empty,
+    streamDomainEventsFrom: () => Stream.empty,
   });
   const publications: Array<{
     readonly url: string;

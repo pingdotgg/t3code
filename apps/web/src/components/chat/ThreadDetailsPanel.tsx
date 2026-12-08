@@ -233,7 +233,7 @@ export function ThreadDetailsPanel({ ref, ...props }: ThreadDetailsPanelProps) {
       (folderIsRepo || (!tracksFolders && taskFolder === null)) &&
       (visible.gitActions || (visible.changes && folderIsRepo)),
     // Also for a project that tracks nothing: a thread can change a submodule.
-    repositories: offersGit && visible.gitActions,
+    repositories: offersGit && visible.repositories,
   };
   // Open in shares the environment's row, and Git actions the branch's, while the user's
   // order keeps them next to each other.

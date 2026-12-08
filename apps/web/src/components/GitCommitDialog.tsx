@@ -90,16 +90,22 @@ function CommitFileRows({
                 )}
               </span>
             </button>
-            <span
-              className={cn(
-                "shrink-0 font-mono text-meta tabular-nums",
-                isExcluded ? "text-dim-foreground" : "text-muted-foreground",
-              )}
-            >
-              {file.insertions > 0 ? `+${formatDiffCount(file.insertions)}` : ""}
-              {file.insertions > 0 && file.deletions > 0 ? " " : ""}
-              {file.deletions > 0 ? `−${formatDiffCount(file.deletions)}` : ""}
-            </span>
+            {file.insertions > 0 || file.deletions > 0 ? (
+              <span
+                role="group"
+                aria-label={gt`${{ additions: file.insertions }} additions, ${{ deletions: file.deletions }} deletions`}
+                className={cn(
+                  "shrink-0 font-mono text-meta tabular-nums",
+                  isExcluded ? "text-dim-foreground" : "text-muted-foreground",
+                )}
+              >
+                <span aria-hidden="true">
+                  {file.insertions > 0 ? `+${formatDiffCount(file.insertions)}` : ""}
+                  {file.insertions > 0 && file.deletions > 0 ? " " : ""}
+                  {file.deletions > 0 ? `−${formatDiffCount(file.deletions)}` : ""}
+                </span>
+              </span>
+            ) : null}
           </div>
         );
       })}

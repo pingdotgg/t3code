@@ -106,7 +106,7 @@ const RepositorySection = memo(function RepositorySection(props: {
     subtitle,
     hasPr && summary?.pullRequest ? `#${summary.pullRequest.number}` : null,
     hasDiff && summary
-      ? `+${formatDiffCount(summary.insertions)} -${formatDiffCount(summary.deletions)}`
+      ? gt`${{ additions: summary.insertions }} additions, ${{ deletions: summary.deletions }} deletions`
       : null,
   ]
     .filter(Boolean)
@@ -158,7 +158,10 @@ const RepositorySection = memo(function RepositorySection(props: {
             <span className="flex min-w-0 items-baseline gap-1.5 leading-4">
               <span className="min-w-0 flex-1 truncate">{props.name}</span>
               {hasDiff && summary ? (
-                <span className="flex shrink-0 items-baseline gap-1.5 font-mono tabular-nums">
+                <span
+                  aria-hidden="true"
+                  className="flex shrink-0 items-baseline gap-1.5 font-mono tabular-nums"
+                >
                   <span
                     className={
                       summary.insertions > 0 ? "text-diff-addition" : "text-muted-foreground"
