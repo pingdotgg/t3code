@@ -700,9 +700,7 @@ describe("connection onboarding", () => {
       );
 
       const httpBaseUrl = "https://new.example.test/";
-      const result = yield* onboarding
-        .updateBearer({ environmentId: PAIRED_ENVIRONMENT_ID, httpBaseUrl })
-        .pipe(Effect.result);
+      yield* onboarding.updateBearer({ environmentId: PAIRED_ENVIRONMENT_ID, httpBaseUrl });
 
       const saved = (yield* SubscriptionRef.get(registry.entries)).get(PAIRED_ENVIRONMENT_ID)!;
       const manuallyPairedRoute = connectionRoutes(saved).find(
@@ -711,7 +709,6 @@ describe("connection onboarding", () => {
           target.connectionId === PAIRED_PROFILE.connectionId,
       )!;
       expect(routeHttpBaseUrl(manuallyPairedRoute)).toBe(httpBaseUrl);
-      if (result._tag === "Failure") return yield* result.failure;
     }).pipe(Effect.provide(layerPairingOnboarding())),
   );
 });
