@@ -571,6 +571,14 @@ it.layer(layerTest)("ThreadSearch across scripts and without the index", (it) =>
         for (const query of ["résumé 部署", "resume 部署", "résumé"]) {
           assert.include(yield* threadIds(query), resume, query);
         }
+        // A short word's plain letter still finds that letter written as an accented capital.
+        const capitals = ThreadId.make("thread:capitals");
+        yield* Effect.forEach(
+          [thread(capitals, project), message(capitals, "capitals", "user", "Review résumé ÇÀ")],
+          projections.apply,
+          { discard: true },
+        );
+        assert.include(yield* threadIds("résumé ça"), capitals);
         // A word beats the same letters inside a longer word, even in an older message.
         const trust = ThreadId.make("thread:trust");
         const rust = ThreadId.make("thread:rust");

@@ -27,6 +27,26 @@ describe("markdownParts", () => {
         text: "```\n![code](./code.png)\n```\n- ![listed](./listed.png)",
       },
     ]);
+
+    const listedExample = [
+      "- ```markdown",
+      "  ![code](./code.png)",
+      "  ```",
+      "![after](./after.png)",
+    ].join("\n");
+    expect(markdownParts(listedExample).map((part) => part.kind)).toEqual(["markdown", "image"]);
+
+    // A fence left of the item's content column ends the item and opens a new code block.
+    const outdentedFence = ["- ```", "  sample", "```", "![code](./code.png)", "```"].join("\n");
+    expect(markdownParts(outdentedFence).map((part) => part.kind)).toEqual(["markdown"]);
+
+    // An unclosed list fence ends with its list item.
+    const leftList = ["- ```md", "    example", "", "![outside](./outside.png)"].join("\n");
+    expect(markdownParts(leftList).map((part) => part.kind)).toEqual(["markdown", "image"]);
+    expect(extractInlineMarkdownImageUrls(leftList)).toEqual(["./outside.png"]);
+    expect(
+      rewriteInlineMarkdownImageUrls(leftList, new Map([["./outside.png", "https://signed"]])),
+    ).toContain("![outside](<https://signed>)");
   });
 
   it("splits consecutive absolute-path images directly under a heading/caption line", () => {
