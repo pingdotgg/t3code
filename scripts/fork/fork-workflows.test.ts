@@ -133,6 +133,12 @@ it("keeps the sync cron green and idle until FORK_SYNC_TOKEN is set", () => {
   expect(syncJobs.sync).toContain("needs.ready.outputs.ready == 'true'");
 });
 
+it("makes the Fork check rollup wait on every other fork-checks job", () => {
+  const { check, ...others } = jobs(read(".github/workflows/fork-checks.yml"));
+  const needs = /^ {4}needs: \[(.*)\]$/m.exec(check ?? "")?.[1]?.split(/,\s*/) ?? [];
+  expect(needs.toSorted()).toEqual(Object.keys(others).toSorted());
+});
+
 it("fetches upstream tags only into refs/upstream-tags", () => {
   for (const path of [
     ".github/workflows/fork-sync.yml",
