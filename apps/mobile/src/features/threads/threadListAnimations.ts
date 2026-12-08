@@ -22,6 +22,11 @@ export const ANDROID_THREAD_SIDEBAR_ROW_LAYOUT: LayoutAnimationFunction = (value
           width: values.targetWidth,
           height: values.targetHeight,
         },
-        animations: {},
+        animations: {
+          originX: values.targetOriginX,
+          originY: values.targetOriginY,
+          width: values.targetWidth,
+          height: values.targetHeight,
+        },
       };
 };
