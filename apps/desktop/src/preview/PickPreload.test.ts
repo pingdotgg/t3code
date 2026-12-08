@@ -395,13 +395,19 @@ it("draws a clean region box when dragging Region inside a large SVG drawing sur
   using _vh = vi.spyOn(document.documentElement, "clientHeight", "get").mockReturnValue(720);
 
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  const nestedSvg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
   const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
-  svg.appendChild(path);
+  nestedSvg.appendChild(path);
+  svg.appendChild(nestedSvg);
   document.body.appendChild(svg);
 
   using _svgRect = vi
     .spyOn(svg, "getBoundingClientRect")
     .mockReturnValue(new DOMRect(0, 0, 1000, 600));
+  // Fully enclosed nested <svg> viewport should still yield a region, not select the inner SVG.
+  using _nestedRect = vi
+    .spyOn(nestedSvg, "getBoundingClientRect")
+    .mockReturnValue(new DOMRect(130, 130, 60, 40));
   using _pathRect = vi
     .spyOn(path, "getBoundingClientRect")
     .mockReturnValue(new DOMRect(140, 140, 40, 20));

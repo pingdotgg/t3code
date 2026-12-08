@@ -1614,14 +1614,17 @@ function startAnnotation(
   };
 
   const selectElementsInRect = (rect: PreviewAnnotationRect): number => {
+    const isStandaloneSvgRoot = (element: Element): element is SVGSVGElement =>
+      element instanceof SVGSVGElement && !(element.parentElement instanceof SVGElement);
     const candidates = Array.from(document.querySelectorAll("body *"))
       .filter((element) => !isAnnotationNode(element))
       // Let marquee drags over SVG/canvas surfaces (e.g. Google Slides, Figma) fall back to a
-      // clean region box instead of selecting internal SVG primitives or the whole canvas.
+      // clean region box instead of selecting internal SVG primitives, nested SVG viewports, or
+      // the whole canvas.
       .filter(
         (element) =>
           !(element instanceof HTMLCanvasElement) &&
-          !(element instanceof SVGElement && !(element instanceof SVGSVGElement)),
+          !(element instanceof SVGElement && !isStandaloneSvgRoot(element)),
       )
       .map((element) => ({ element, rect: element.getBoundingClientRect() }))
       .filter(({ rect: candidate }) => {
@@ -1634,7 +1637,7 @@ function startAnnotation(
         );
       })
       .filter(({ element, rect: candidate }) => {
-        if (element instanceof SVGSVGElement) {
+        if (isStandaloneSvgRoot(element)) {
           // Select standalone SVG icons when fully enclosed, while letting drags inside a
           // large SVG drawing surface fall back to a clean region box.
           return (
