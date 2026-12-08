@@ -530,6 +530,7 @@ describe("DesktopUpdates", () => {
         assert.isFalse(yield* Ref.get(desktopState.quitting));
         assert.deepEqual(harness.installSteps, [
           "closeSshTunnels",
+          "reapStrayApps",
           "quitAndInstall",
           "startBackend",
         ]);
@@ -539,6 +540,79 @@ describe("DesktopUpdates", () => {
       }),
     ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
   });
+
+  // A process the macOS updater waits on would leave the app quit and the update never applied.
+  it.effect("stays open and names the processes that would block the installer", () => {
+    const harness = makeHarness({
+      reapStrayApps: Effect.succeed({
+        outcome: "survivors",
+        matched: 1,
+        survivors: ["swift-frontend"],
+        rounds: 2,
+      }),
+    });
+
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const desktopState = yield* DesktopState.DesktopState;
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        yield* updates.configure;
+        harness.emit("update-downloaded", { version: "1.2.4" });
+        yield* flushCallbacks;
+
+        const result = yield* updates.install;
+        assert.isTrue(result.accepted);
+        assert.equal(harness.quitAndInstalls(), 0);
+        assert.isFalse(yield* Ref.get(desktopState.quitting));
+        assert.deepEqual(harness.installSteps, [
+          "closeSshTunnels",
+          "reapStrayApps",
+          "startBackend",
+        ]);
+        assert.equal(harness.updateRestartMarkers.size, 0);
+        assert.equal(harness.installRecords.size, 0);
+        const state = yield* updates.getState;
+        assert.equal(state.errorContext, "install");
+        assert.isTrue(state.canRetry);
+        assert.include(state.message ?? "", "swift-frontend");
+      }),
+    ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+  });
+
+  it.effect(
+    "restarts the stopped backends when an install is cancelled while clearing processes",
+    () =>
+      Effect.gen(function* () {
+        const reapStarted = yield* Deferred.make<void>();
+        const harness = makeHarness({
+          reapStrayApps: Deferred.succeed(reapStarted, undefined).pipe(
+            Effect.andThen(Effect.never),
+          ),
+        });
+
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const desktopState = yield* DesktopState.DesktopState;
+            const updates = yield* DesktopUpdates.DesktopUpdates;
+            yield* updates.configure;
+            harness.emit("update-downloaded", { version: "1.2.4" });
+            yield* flushCallbacks;
+
+            const installFiber = yield* updates.install.pipe(Effect.forkScoped);
+            yield* Deferred.await(reapStarted);
+            yield* Fiber.interrupt(installFiber);
+
+            assert.equal(harness.quitAndInstalls(), 0);
+            assert.isFalse(yield* Ref.get(desktopState.quitting));
+            assert.deepEqual(harness.installSteps, [
+              "closeSshTunnels",
+              "reapStrayApps",
+              "startBackend",
+            ]);
+          }),
+        ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+      }),
+  );
 
   it.effect("restores only desired-running instances after an installer error event", () => {
     const starts: string[] = [];

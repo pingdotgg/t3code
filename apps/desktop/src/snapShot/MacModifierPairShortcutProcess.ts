@@ -4,6 +4,8 @@ import * as NodeChildProcess from "node:child_process";
 
 import type { SnapShotModifier } from "@t3tools/contracts";
 
+import { trackHelperProcess } from "../app/DesktopHelperProcesses.ts";
+
 const MAC_MODIFIER_PAIR_DEVICE_MASKS: Record<SnapShotModifier, readonly [number, number]> = {
   shift: [0x2, 0x4],
   control: [0x1, 0x2000],
@@ -49,6 +51,7 @@ export function startMacModifierPairShortcutProcess(
     ["-l", "JavaScript", "-e", POLLER_SCRIPT, String(left), String(right)],
     { stdio: ["ignore", "ignore", "pipe"] },
   );
+  trackHelperProcess(poller);
 
   return new Promise((resolve, reject) => {
     let settled = false;

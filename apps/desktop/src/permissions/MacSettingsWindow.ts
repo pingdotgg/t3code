@@ -3,6 +3,8 @@ import * as NodeChildProcess from "node:child_process";
 import * as Schema from "effect/Schema";
 import type * as Electron from "electron";
 
+import { trackHelperProcess } from "../app/DesktopHelperProcesses.ts";
+
 const SettingsWindow = Schema.NullOr(
   Schema.Struct({
     x: Schema.Finite,
@@ -79,6 +81,7 @@ export function watchMacSettingsWindow(
       stdio: ["ignore", "pipe", "ignore"],
     },
   );
+  trackHelperProcess(child);
   let pending = "";
   let closed = false;
   child.stdout.setEncoding("utf8");
