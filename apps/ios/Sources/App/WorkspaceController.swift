@@ -130,8 +130,9 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
         show(.primary)
     }
 
-    func splitViewController(_ svc: UISplitViewController, willHide column: Column) {
-        if column == .primary {
+    func splitViewController(_ svc: UISplitViewController, willChangeTo mode: DisplayMode) {
+        // Closing the sidebar overlay can skip the column visibility callbacks.
+        if mode == .secondaryOnly {
             (chat?.threadTools?.topViewController as? SourceFileViewController)?.sidebarDismissed()
         }
     }
