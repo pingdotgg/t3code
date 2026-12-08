@@ -36,6 +36,7 @@ function sendInput(
     readonly onlyEarlierConversationUsage?: boolean;
     readonly unstartedFork?: boolean;
     readonly slashCommands?: ReadonlyArray<string>;
+    readonly catalogUnloaded?: boolean;
     readonly dismissed?: boolean;
     readonly heldQueue?: boolean;
     readonly pendingRequest?: boolean;
@@ -61,6 +62,7 @@ function sendInput(
     driver: ProviderDriverKind.make(driver),
     continuation: { groupKey },
     slashCommands: (overrides.slashCommands ?? ["compact"]).map((name) => ({ name })),
+    ...(overrides.catalogUnloaded === true ? { catalogDigest: "catalog-digest" } : {}),
   })) as unknown as ReadonlyArray<ServerProvider>;
   const providerThread = (id: string) => ({
     id: ProviderThreadId.make(id),
@@ -189,6 +191,12 @@ describe("compactBeforeSendTokens", () => {
     { name: "a stale Claude thread over 200K", expected: true },
     { name: "within the fallback TTL", now: "2026-10-30T15:23:02.000Z", expected: false },
     { name: "under 200K", usedTokens: 150_000, expected: false },
+    {
+      name: "before Claude's command catalog loads",
+      slashCommands: [],
+      catalogUnloaded: true,
+      expected: true,
+    },
     { name: "with idle compaction off", settings: { idleCompaction: "off" }, expected: false },
     { name: "on a Codex thread", source: codex, selected: codex, expected: false },
     {
