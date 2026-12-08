@@ -4,6 +4,7 @@ import type {
   LanGroupCommand,
   LanGroupEvent,
   LanGroupId,
+  LanGroupMemberId,
   LanGroupStreamItem,
   LanGroupTask,
   LanGroupTaskId,
@@ -54,7 +55,7 @@ interface FakeGroup extends Disposable {
 /** The fake host leaves these to the test: it records them, and adds a task for task.create. */
 const RECORDED = new Set([
   "task.create",
-  "task.assignToMyAi",
+  "task.handToAi",
   "task.retry",
   "task.remove",
   "task.update",
@@ -313,7 +314,7 @@ describe("LanGroupBoardTab", () => {
     expect(group.sent).toEqual([{ type: "task.retry", taskId: TESTS, expectedRound: 0 }]);
   });
 
-  it("hands my own task to my AI", async () => {
+  it("hands my own task to the AI I pick", async () => {
     using group = fakeGroup("lisi", false, (tasks) => [
       ...tasks,
       {
@@ -328,15 +329,53 @@ describe("LanGroupBoardTab", () => {
     await page.viewport(1240, 860);
     await using screen = await render(<Board initial={"task-sign-off" as LanGroupTaskId} />);
 
-    await page.getByRole("button", { name: "Hand to my AI…" }).click();
+    await page.getByRole("button", { name: "Hand to an AI…" }).click();
+    // My own AI comes first, with its model settings.
     await expect
       .element(
         screen.getByText("Your AI's settings for this group pick the model and reasoning effort."),
       )
       .toBeVisible();
-    await page.getByRole("button", { name: "Hand to my AI", exact: true }).click();
+    await page.getByRole("combobox", { name: "Which AI does the task" }).click();
+    await page.getByRole("option", { name: "Group AI" }).click();
+    await expect
+      .element(
+        screen.getByText(
+          "The group AI's settings pick the model. The group owner may have to accept the task first.",
+        ),
+      )
+      .toBeVisible();
+    await page.getByRole("button", { name: "Hand over", exact: true }).click();
     expect(group.sent).toEqual([
-      { type: "task.assignToMyAi", taskId: "task-sign-off", aiModel: null },
+      { type: "task.handToAi", taskId: "task-sign-off", ai: { type: "group-ai" }, aiModel: null },
+    ]);
+  });
+
+  it("takes back a task I handed to an AI that has not taken it", async () => {
+    using group = fakeGroup("lisi", false, (tasks) => [
+      ...tasks,
+      {
+        ...tasks.find((task) => task.id === REVIEW)!,
+        id: "task-sign-off" as LanGroupTaskId,
+        title: "确认金额格式",
+        kind: "work",
+        assignee: { type: "group-ai" },
+        handedOnBy: "member-lisi" as LanGroupMemberId,
+        reviews: [],
+        waitsOn: [],
+        progress: null,
+      },
+    ]);
+    await page.viewport(1240, 860);
+    await using _screen = await render(<Board initial={"task-sign-off" as LanGroupTaskId} />);
+
+    await page.getByRole("button", { name: "Take back", exact: true }).click();
+    expect(group.sent).toEqual([
+      {
+        type: "task.update",
+        taskId: "task-sign-off",
+        assignee: { type: "member", memberId: "member-lisi" },
+      },
     ]);
   });
 

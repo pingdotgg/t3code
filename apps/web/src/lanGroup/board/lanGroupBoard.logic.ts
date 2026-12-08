@@ -1,5 +1,6 @@
 import type {
   BoardColumn,
+  LanGroupAiRef,
   LanGroupAiRequest,
   LanGroupAssignee,
   LanGroupDraftId,
@@ -261,20 +262,42 @@ export const waitingTitles = (task: LanGroupTask, byId: TaskById) =>
       : [],
   );
 
-/** Whether I can hand my own task to my AI: a person's open work task for me, and I offer one. */
-export function canHandToMyAi(
-  task: LanGroupTask,
-  me: LanGroupMemberId,
+/** Whether I can hand my own task to an AI: a person's open work task for me. */
+export const canHandToAi = (task: LanGroupTask, me: LanGroupMemberId) =>
+  task.kind === "work" &&
+  task.assignee.type === "member" &&
+  task.assignee.memberId === me &&
+  task.column !== "done" &&
+  !isRemoved(task);
+
+/** The AIs I can hand my task to: mine first when I offer one, the group AI, then the others'. */
+export function aiChoices(
   members: ReadonlyArray<LanGroupMember>,
-) {
-  return (
-    task.kind === "work" &&
-    task.assignee.type === "member" &&
-    task.assignee.memberId === me &&
-    task.column !== "done" &&
-    (members.find((member) => member.id === me)?.ai ?? null) !== null
-  );
+  me: LanGroupMemberId,
+): ReadonlyArray<LanGroupAiRef> {
+  const offered = members.filter((member) => member.ai !== null);
+  const toAi = (member: LanGroupMember): LanGroupAiRef => ({
+    type: "member-ai",
+    memberId: member.id,
+  });
+  return [
+    ...offered.filter((member) => member.id === me).map(toAi),
+    { type: "group-ai" },
+    ...offered.filter((member) => member.id !== me).map(toAi),
+  ];
 }
+
+/**
+ * Whether I can take back the task I handed to an AI: until that AI takes the round, or after it
+ * declines. A failed round is retried or removed instead.
+ */
+export const canTakeBack = (task: LanGroupTask, me: LanGroupMemberId) =>
+  task.handedOnBy === me &&
+  isAiWork(task) &&
+  task.column === "todo" &&
+  !isRemoved(task) &&
+  currentStage(task) !== "failed" &&
+  !(task.progress?.round === task.round && task.progress.accepted === true);
 
 /** Who a new task can go to: each person, each AI a member offers, and the group AI. */
 export function assigneeChoices(

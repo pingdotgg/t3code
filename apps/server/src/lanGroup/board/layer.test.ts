@@ -1,5 +1,6 @@
 import { assert, it } from "@effect/vitest";
 import {
+  type LanGroupAiRef,
   type LanGroupAttachment,
   LanGroupAttachmentId,
   type LanGroupDraftTask,
@@ -13,6 +14,7 @@ import {
   type LanGroupMessageId,
   type LanGroupTask,
   type LanGroupTaskChange,
+  type LanGroupTaskEdit,
   type LanGroupTaskId,
   type LanGroupTaskProgress,
 } from "@t3tools/contracts";
@@ -749,6 +751,67 @@ it.layer(layer)("LanGroupBoard", (it) => {
         }),
       );
       assert.strictEqual(noAi.code, "invalid");
+    }),
+  );
+
+  it.effect("hands a person's task to another AI, and lets them take it back", () =>
+    Effect.gen(function* () {
+      const { board, groupId } = yield* confirmedPlan("to-an-ai");
+      // 赵 offers no AI of his own, but can still hand his task to someone else's.
+      const task = yield* board.createTask(groupId, {
+        title: "Write the notes",
+        details: "",
+        acceptanceCriteria: [],
+        assignee: { type: "member", memberId: ZHAO },
+        requestedBy: OWNER,
+        sourceMessageId: null,
+      });
+      const handTo = (memberId: LanGroupMemberId, ai: LanGroupAiRef, aiModel: unknown = null) =>
+        board.handleCommand(caller(groupId, memberId), {
+          type: "task.handToAi",
+          taskId: task.id,
+          ai,
+          aiModel: aiModel as never,
+        });
+      const xiaowangAi = { type: "member-ai", memberId: XIAOWANG } as const;
+      const notMine = yield* Effect.flip(handTo(LISI, { type: "group-ai" }));
+      assert.strictEqual(notMine.code, "forbidden");
+      // Only his own machine knows its models.
+      const theirModel = yield* Effect.flip(
+        handTo(ZHAO, xiaowangAi, { instanceId: "codex", model: "gpt-5" }),
+      );
+      assert.strictEqual(theirModel.code, "invalid");
+      const noSuchAi = yield* Effect.flip(handTo(ZHAO, { type: "member-ai", memberId: ZHAO }));
+      assert.strictEqual(noSuchAi.code, "invalid");
+
+      yield* handTo(ZHAO, xiaowangAi);
+      const handed = yield* board.getTask(groupId, task.id);
+      assert.deepStrictEqual(handed.assignee, xiaowangAi);
+      assert.strictEqual(handed.handedOnBy, ZHAO);
+      assert.strictEqual(handed.requestedBy, OWNER);
+      assert.strictEqual(yield* board.roundRequester(groupId, task.id), ZHAO);
+
+      const edit = (fields: LanGroupTaskEdit, job = { offered: true, accepted: false }) =>
+        board.changeTask(caller(groupId, ZHAO), task.id, { kind: "update", fields }, job);
+      // He may only move it between AIs or take it back, not rewrite it or give it to someone.
+      assert.strictEqual((yield* Effect.flip(edit({ title: "Other notes" }))).code, "forbidden");
+      const toLisi = yield* Effect.flip(edit({ assignee: { type: "member", memberId: LISI } }));
+      assert.strictEqual(toLisi.code, "forbidden");
+      const taken = yield* Effect.flip(
+        edit({ assignee: { type: "member", memberId: ZHAO } }, { offered: true, accepted: true }),
+      );
+      assert.strictEqual(taken.code, "conflict");
+      const toGroupAi = yield* edit({ assignee: { type: "group-ai" } });
+      assert.deepStrictEqual(toGroupAi.assignee, { type: "group-ai" });
+      assert.strictEqual(toGroupAi.handedOnBy, ZHAO);
+      // The group AI declined, or never took it: the offer is withdrawn as the next round.
+      const back = yield* edit({ assignee: { type: "member", memberId: ZHAO } });
+      assert.deepStrictEqual(back.assignee, { type: "member", memberId: ZHAO });
+      assert.isNull(back.handedOnBy ?? null);
+      assert.strictEqual(back.round, toGroupAi.round + 1);
+      // Back with him, the task is his to hand on again, not to edit.
+      const again = yield* Effect.flip(edit({ assignee: { type: "group-ai" } }));
+      assert.strictEqual(again.code, "forbidden");
     }),
   );
 

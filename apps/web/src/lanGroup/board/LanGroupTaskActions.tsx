@@ -13,6 +13,7 @@ import {
   CheckIcon,
   CornerDownRightIcon,
   PencilIcon,
+  RedoIcon,
   RotateCcwIcon,
   Trash2Icon,
   Undo2Icon,
@@ -32,13 +33,13 @@ import {
 import { Button } from "../../components/ui/button";
 import { Textarea } from "../../components/ui/textarea";
 import { cn } from "../../lib/utils";
-import { isLanGroupBrowserPage } from "../browserPage";
 import { getLanGroupClient, sendLanGroupCommand } from "../client/hooks";
 import {
-  canHandToMyAi,
+  canHandToAi,
   canRemove,
   canRetry,
   canReturnReview,
+  canTakeBack,
   indexTasks,
   isAiWork,
   isMyAi,
@@ -48,15 +49,15 @@ import {
   taskChangeAccess,
   waitingTitles,
 } from "./lanGroupBoard.logic";
-import { LanGroupHandToMyAiDialog } from "./LanGroupHandToMyAiDialog";
+import { LanGroupHandToAiDialog } from "./LanGroupHandToAiDialog";
 import { LanGroupNewTaskDialog } from "./LanGroupNewTaskDialog";
 import { usePendingAiRequests } from "./localAi";
 
 /**
  * What I can do on a task, where I see it: complete my own task, pass or send back my review,
- * accept or decline a job my AI waits on, retry or remove a failed round, hand my task to my AI,
- * and (in the detail) add the task that follows it, or edit or delete a task I asked for (or own
- * the group) that has not started or failed. The host checks the same rules again.
+ * accept or decline a job my AI waits on, retry or remove a failed round, hand my task to an AI or
+ * take it back, and (in the detail) add the task that follows it, or edit or delete a task I asked
+ * for (or own the group) that has not started or failed. The host checks the same rules again.
  */
 export function LanGroupTaskActions({
   groupId,
@@ -79,7 +80,7 @@ export function LanGroupTaskActions({
   const [saving, setSaving] = useState(false);
   const [outcome, setOutcome] = useState<string | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
-  const [dialog, setDialog] = useState<"hand-on" | "my-ai" | "edit" | "delete" | null>(null);
+  const [dialog, setDialog] = useState<"hand-on" | "ai" | "edit" | "delete" | null>(null);
   const { me, members } = snapshot;
   const ownerId = snapshot.group.ownerMemberId;
   const byId = indexTasks(snapshot.tasks);
@@ -99,12 +100,13 @@ export function LanGroupTaskActions({
   const retry = canRetry(task, me, ownerId);
   // Where deleting is offered, it covers removing a failed task.
   const remove = changeAccess === null && canRemove(task, me, ownerId, byId);
-  const toMyAi = !isLanGroupBrowserPage() && canHandToMyAi(task, me, members);
+  const toAi = canHandToAi(task, me);
+  const takeBack = canTakeBack(task, me);
   const handOn = onSelectTask !== undefined && task.archivedAt == null;
   const mine = task.assignee.type === "member" && task.assignee.memberId === me;
   const blockedBy = mine && action === null ? pendingWaitTitles(task, byId) : [];
   const actionable =
-    review !== null || action === "complete" || approval || retry || remove || toMyAi;
+    review !== null || action === "complete" || approval || retry || remove || toAi || takeBack;
   // The note says what my last action did; once the task asks me again it no longer applies.
   const shownOutcome = actionable ? null : outcome;
 
@@ -200,7 +202,7 @@ export function LanGroupTaskActions({
           </div>
         </form>
       ) : null}
-      {approval || action === "complete" || retry || remove || toMyAi || handOn ? (
+      {approval || action === "complete" || retry || remove || toAi || takeBack || handOn ? (
         <div className="flex flex-wrap items-center gap-1.5">
           {approval ? (
             <>
@@ -248,15 +250,30 @@ export function LanGroupTaskActions({
               {gt("Mark as done")}
             </Button>
           ) : null}
-          {toMyAi ? (
+          {toAi ? (
+            <Button size="xs" variant="outline" disabled={saving} onClick={() => setDialog("ai")}>
+              <BotIcon />
+              {gt("Hand to an AI…")}
+            </Button>
+          ) : null}
+          {takeBack ? (
             <Button
               size="xs"
               variant="outline"
               disabled={saving}
-              onClick={() => setDialog("my-ai")}
+              onClick={() =>
+                void send(
+                  {
+                    type: "task.update",
+                    taskId: task.id,
+                    assignee: { type: "member", memberId: me },
+                  },
+                  gt("Taken back. The task is yours again."),
+                )
+              }
             >
-              <BotIcon />
-              {gt("Hand to my AI…")}
+              <RedoIcon />
+              {gt("Take back", { $context: "take back a group task I handed to an AI" })}
             </Button>
           ) : null}
           {retry ? (
@@ -342,12 +359,14 @@ export function LanGroupTaskActions({
           onCreated={onSelectTask}
         />
       ) : null}
-      {dialog === "my-ai" ? (
-        <LanGroupHandToMyAiDialog
+      {dialog === "ai" ? (
+        <LanGroupHandToAiDialog
           groupId={groupId}
           task={task}
+          members={members}
+          me={me}
           onClose={() => setDialog(null)}
-          onDone={() => setOutcome(gt("Handed to your AI. It takes the task when it is ready."))}
+          onDone={() => setOutcome(gt("Handed to the AI. It takes the task when it is ready."))}
         />
       ) : null}
       {dialog === "edit" && changeAccess !== null ? (

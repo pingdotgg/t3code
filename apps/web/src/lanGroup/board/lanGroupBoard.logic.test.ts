@@ -3,6 +3,7 @@ import type {
   LanGroupDraftId,
   LanGroupId,
   LanGroupJobRequest,
+  LanGroupJobStage,
   LanGroupMember,
   LanGroupMemberId,
   LanGroupSnapshot,
@@ -17,10 +18,12 @@ import {
   assigneeChoices,
   assigneeView,
   attachmentUrl,
-  canHandToMyAi,
+  aiChoices,
+  canHandToAi,
   canRemove,
   canRetry,
   canReturnReview,
+  canTakeBack,
   firstLine,
   indexTasks,
   myTaskAction,
@@ -313,7 +316,7 @@ describe("group board view", () => {
     expect(waitingTitles(review, byId)).toEqual([]);
   });
 
-  it("lists who a task can go to, and lets only my own AI take my task", () => {
+  it("lists who a task can go to, and which AIs my own task can go to", () => {
     const withAi = members.map((member) =>
       member.id === LISI ? { ...member, ai: { status: "idle" as const } } : member,
     );
@@ -331,10 +334,49 @@ describe("group board view", () => {
       assignee: { type: "member", memberId: LISI },
       column: "todo",
     });
-    expect(canHandToMyAi(forLisi, LISI, withAi)).toBe(true);
-    expect(canHandToMyAi(forLisi, LISI, members)).toBe(false);
-    expect(canHandToMyAi(forLisi, XIAOWANG, withAi)).toBe(false);
-    expect(canHandToMyAi({ ...forLisi, column: "done" }, LISI, withAi)).toBe(false);
+    expect(canHandToAi(forLisi, LISI)).toBe(true);
+    expect(canHandToAi(forLisi, XIAOWANG)).toBe(false);
+    expect(canHandToAi({ ...forLisi, column: "done" }, LISI)).toBe(false);
+    expect(canHandToAi({ ...forLisi, archivedAt: "2026-12-04T03:00:00.000Z" }, LISI)).toBe(false);
+    const allAi = withAi.map((member) =>
+      member.id === XIAOWANG ? { ...member, ai: { status: "idle" as const } } : member,
+    );
+    expect(aiChoices(allAi, XIAOWANG)).toEqual([
+      { type: "member-ai", memberId: XIAOWANG },
+      { type: "group-ai" },
+      { type: "member-ai", memberId: LISI },
+    ]);
+    // Without an AI of my own, the group AI and the others' AIs are left.
+    expect(aiChoices(withAi, XIAOWANG)).toEqual([
+      { type: "group-ai" },
+      { type: "member-ai", memberId: LISI },
+    ]);
+
+    const handed: LanGroupTask = {
+      ...forLisi,
+      assignee: { type: "member-ai", memberId: XIAOWANG },
+      handedOnBy: LISI,
+    };
+    const progress = (stage: LanGroupJobStage, accepted: boolean) => ({
+      round: 0,
+      stage,
+      prUrl: null,
+      prTitle: null,
+      checks: "none" as const,
+      branch: null,
+      summary: null,
+      screenshots: [],
+      accepted,
+      updatedAt: "2026-12-04T02:00:00.000Z",
+    });
+    expect(canTakeBack(handed, LISI)).toBe(true);
+    expect(canTakeBack(handed, XIAOWANG)).toBe(false);
+    expect(canTakeBack({ ...handed, progress: progress("offered", false) }, LISI)).toBe(true);
+    expect(canTakeBack({ ...handed, progress: progress("declined", false) }, LISI)).toBe(true);
+    // Once the AI took the round it is its work; a failed round is retried or removed.
+    expect(canTakeBack({ ...handed, progress: progress("offered", true) }, LISI)).toBe(false);
+    expect(canTakeBack({ ...handed, progress: progress("failed", true) }, LISI)).toBe(false);
+    expect(canTakeBack({ ...handed, column: "doing" }, LISI)).toBe(false);
   });
 
   it("collects what waits for me and the newest tasks", () => {

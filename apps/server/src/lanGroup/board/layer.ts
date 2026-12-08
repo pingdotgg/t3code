@@ -2,6 +2,7 @@ import {
   IsoDateTime,
   LAN_GROUP_DELEGATION_MAX_DEPTH,
   LAN_GROUP_DELEGATION_MAX_TASKS,
+  type LanGroupAiRef,
   type LanGroupAssignee,
   LanGroupAttachment,
   type LanGroupAttachmentId,
@@ -87,6 +88,7 @@ const TaskRow = Schema.Struct({
   ai_model: Schema.NullOr(Schema.fromJsonString(ModelSelection)),
   round_kind: LanGroupRoundKind,
   archived_at: Schema.NullOr(IsoDateTime),
+  handed_on_by: Schema.NullOr(LanGroupMemberId),
   created_at: LanGroupTask.fields.createdAt,
   updated_at: LanGroupTask.fields.updatedAt,
   completed_at: LanGroupTask.fields.completedAt,
@@ -131,6 +133,7 @@ const toTask = (row: typeof TaskRow.Type): LanGroupTask => ({
   aiModel: row.ai_model,
   roundKind: row.round_kind,
   archivedAt: row.archived_at,
+  handedOnBy: row.handed_on_by,
   createdAt: row.created_at,
   updatedAt: row.updated_at,
   completedAt: row.completed_at,
@@ -159,6 +162,7 @@ const toTaskRow = (task: LanGroupTask): typeof TaskRow.Type => ({
   ai_model: task.aiModel ?? null,
   round_kind: task.roundKind ?? "first",
   archived_at: task.archivedAt ?? null,
+  handed_on_by: task.handedOnBy ?? null,
   created_at: task.createdAt,
   updated_at: task.updatedAt,
   completed_at: task.completedAt,
@@ -192,6 +196,7 @@ const newTask = (fields: NewTask, now: string): LanGroupTask => ({
   aiModel: null,
   roundKind: "first",
   archivedAt: null,
+  handedOnBy: null,
   createdAt: now,
   updatedAt: now,
   completedAt: null,
@@ -291,7 +296,7 @@ const make = Effect.gen(function* () {
             return_reason = ${row.return_reason}, progress = ${row.progress},
             assignee = ${row.assignee}, ai_model = ${row.ai_model},
             round_kind = ${row.round_kind}, archived_at = ${row.archived_at},
-            updated_at = ${row.updated_at}, completed_at = ${row.completed_at}
+            handed_on_by = ${row.handed_on_by}, updated_at = ${row.updated_at}, completed_at = ${row.completed_at}
           WHERE task_id = ${row.task_id}
         `,
       ),
@@ -453,6 +458,7 @@ const make = Effect.gen(function* () {
           aiModel: null,
           roundKind: "first",
           archivedAt: null,
+          handedOnBy: null,
           createdAt: now,
           updatedAt: now,
           completedAt: null,
@@ -600,18 +606,24 @@ const make = Effect.gen(function* () {
     return after.get(id) as LanGroupTask;
   });
 
-  const assignToMyAi = Effect.fn("LanGroupBoard.assignToMyAi")(function* (
+  const handToAi = Effect.fn("LanGroupBoard.handToAi")(function* (
     caller: LanGroupBoardCaller,
-    command: Extract<LanGroupCommand, { readonly type: "task.assignToMyAi" }>,
+    taskId: LanGroupTaskId,
+    assignee: LanGroupAiRef,
+    aiModel: ModelSelection | null,
   ) {
-    const assignee = { type: "member-ai", memberId: caller.memberId } as const;
+    const mine = assignee.type === "member-ai" && assignee.memberId === caller.memberId;
+    // Only the caller's own machine knows its models.
+    if (aiModel !== null && !mine) {
+      return yield* boardError("invalid", "A model can only be picked for your own AI.");
+    }
     const problem = assigneeProblem(assignee, yield* bus.listMembers(caller.groupId));
     if (problem !== null) {
-      return yield* boardError("invalid", "Turn on your AI for groups first.");
+      return yield* boardError("invalid", mine ? "Turn on your AI for groups first." : problem);
     }
     yield* commit(caller.groupId, (tasks, now) =>
       Effect.gen(function* () {
-        const task = yield* requireTask(tasks, command.taskId);
+        const task = yield* requireTask(tasks, taskId);
         if (
           !isPersonWork(task) ||
           task.assignee.type !== "member" ||
@@ -620,11 +632,18 @@ const make = Effect.gen(function* () {
           return yield* boardError("forbidden", "Only the person a task is for can hand it on.");
         }
         if (task.column === "done") return yield* boardError("conflict", "The task is done.");
-        // The person handing it over asks for the work, so their own AI takes it as theirs.
+        // The person handing it over asks for the work: the AI's rules judge them.
         yield* setRoundRequester(task.id, caller.memberId);
         return {
           tasks: [
-            { ...task, assignee, aiModel: command.aiModel, roundKind: "first", updatedAt: now },
+            {
+              ...task,
+              assignee,
+              aiModel,
+              roundKind: "first",
+              handedOnBy: caller.memberId,
+              updatedAt: now,
+            },
           ],
         };
       }),
@@ -728,7 +747,15 @@ const make = Effect.gen(function* () {
     const after = yield* commit(caller.groupId, (tasks, now) =>
       Effect.gen(function* () {
         const task = yield* requireTask(tasks, taskId);
-        if (!caller.isOwner && caller.memberId !== task.requestedBy) {
+        // Who handed their task to an AI may take it back or hand it to another AI, nothing more.
+        const handerReassigns =
+          task.handedOnBy === caller.memberId &&
+          fields.title === undefined &&
+          fields.details === undefined &&
+          fields.acceptanceCriteria === undefined &&
+          fields.assignee !== undefined &&
+          (fields.assignee.type !== "member" || fields.assignee.memberId === caller.memberId);
+        if (!caller.isOwner && caller.memberId !== task.requestedBy && !handerReassigns) {
           return yield* boardError(
             "forbidden",
             "Only the person who asked for the task or the group owner can change or delete it.",
@@ -781,6 +808,10 @@ const make = Effect.gen(function* () {
           assignee,
           // The old assignee's pick of model means nothing to the new one.
           aiModel: reassigned ? null : task.aiModel,
+          handedOnBy:
+            reassigned && (assignee.type === "member" || caller.memberId !== task.handedOnBy)
+              ? null
+              : task.handedOnBy,
         };
         if (
           !reassigned &&
@@ -943,7 +974,15 @@ const make = Effect.gen(function* () {
           return { taskIds: [task.id] };
         }
         case "task.assignToMyAi":
-          yield* assignToMyAi(caller, command);
+          yield* handToAi(
+            caller,
+            command.taskId,
+            { type: "member-ai", memberId: caller.memberId },
+            command.aiModel,
+          );
+          break;
+        case "task.handToAi":
+          yield* handToAi(caller, command.taskId, command.ai, command.aiModel);
           break;
         case "task.retry":
           yield* retryTask(caller, command);

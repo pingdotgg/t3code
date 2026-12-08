@@ -48,6 +48,7 @@ export const ensureLanGroupBoardSchema = Effect.gen(function* () {
     ["round_kind", "TEXT NOT NULL DEFAULT 'first'"],
     ["round_requested_by", "TEXT"],
     ["archived_at", "TEXT"],
+    ["handed_on_by", "TEXT"],
   ] as const) {
     if (!columns.has(name)) {
       yield* sql.unsafe(`ALTER TABLE lan_group_tasks ADD COLUMN ${name} ${definition}`);

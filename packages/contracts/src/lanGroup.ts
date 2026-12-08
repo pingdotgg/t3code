@@ -294,6 +294,11 @@ export const LanGroupTask = Schema.Struct({
   aiModel: Schema.optional(Schema.NullOr(ModelSelection)),
   /** Why the current round started: the first offer, a review sent it back, or a retry. */
   roundKind: Schema.optional(LanGroupRoundKind),
+  /**
+   * The person whose task this was before they handed it to an AI. Until that AI takes the
+   * round, or after it declines, they can take it back or hand it to another AI.
+   */
+  handedOnBy: Schema.optional(Schema.NullOr(LanGroupMemberId)),
   /** Taken off the board (removed or deleted, when nothing waits on it); never counts as done. */
   archivedAt: Schema.optional(Schema.NullOr(IsoDateTime)),
   createdAt: IsoDateTime,
@@ -627,10 +632,20 @@ export const LanGroupCommand = Schema.Union([
     waitsOn: Schema.Array(LanGroupTaskId),
     attachmentIds: Schema.optional(LanGroupAttachmentIds),
   }),
-  /** The assignee of a person's work task hands it to their own AI. */
+  /** The assignee of a person's work task hands it to their own AI. Older clients send it. */
   Schema.Struct({
     type: Schema.Literal("task.assignToMyAi"),
     taskId: LanGroupTaskId,
+    aiModel: Schema.NullOr(ModelSelection),
+  }),
+  /**
+   * The assignee of a person's work task hands it to an AI: their own, the group AI or another
+   * member's. A model can only be picked for their own AI.
+   */
+  Schema.Struct({
+    type: Schema.Literal("task.handToAi"),
+    taskId: LanGroupTaskId,
+    ai: LanGroupAiRef,
     aiModel: Schema.NullOr(ModelSelection),
   }),
   /**
