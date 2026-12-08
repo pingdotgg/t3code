@@ -321,8 +321,13 @@ describe("v2 thread shell lists", () => {
         ],
       });
 
+    // An idle parent works while its side chat does.
+    registry.set(snapshotAtom(environmentId), { ...v2ShellSnapshot, threads: [root, sideChat] });
+    expect(isThreadWorking(registry.get(parent)!)).toBe(true);
+
     withRequest("user_input");
     expect(registry.get(parent)?.pendingSubagentRequest).toBe("user_input");
+    expect(isThreadWorking(registry.get(parent)!)).toBe(false);
     expect(childThreadInputsTitle(registry.get(inputs))).toBe("Side chat needs input");
     expect(registry.get(threads.navigationThreadShellsAtom).map((thread) => thread.id)).toEqual([
       root.id,
@@ -362,6 +367,13 @@ describe("v2 thread shell lists", () => {
     expect(registry.get(parent)?.pendingSubagentRequest).toBeNull();
     expect(registry.get(sideChats).map((thread) => thread.pendingSubagentRequest)).toEqual([null]);
     expect(registry.get(inputs)).toEqual([]);
+    expect(isThreadWorking(registry.get(parent)!)).toBe(true);
+
+    registry.set(snapshotAtom(environmentId), {
+      ...v2ShellSnapshot,
+      threads: [root, { ...sideChat, status: "completed", activityRunStatus: null }],
+    });
+    expect(isThreadWorking(registry.get(parent)!)).toBe(false);
     disposeSideChats();
     disposeNavigation();
     disposeInputs();

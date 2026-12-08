@@ -3763,7 +3763,8 @@ export const OrchestrationV2Command = Schema.Union([
     type: Schema.Literal("thread.unsettle"),
     commandId: CommandId,
     threadId: ThreadId,
-    reason: Schema.Literal("user"),
+    // A side chat message reopens only a settled parent, and leaves auto-settle free to act again.
+    reason: Schema.Literals(["user", "side-chat-message"]),
     // Undo of a settle restores the Active anchor it cleared instead of moving the thread to the top.
     restoreUnsettledAt: Schema.optional(Schema.NullOr(IsoDateTime)),
   }),

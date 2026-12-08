@@ -7,6 +7,7 @@ import {
 } from "@t3tools/client-runtime/state/models";
 import { isShownUnderParent } from "@t3tools/client-runtime/state/threads";
 import type { AnyRouter } from "@tanstack/react-router";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entities";
 import type { EnvironmentId, OrchestrationV2ThreadShell, ThreadId } from "@t3tools/contracts";
 import { monitorHoldsWakeCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
@@ -33,6 +34,13 @@ import {
   threadNotificationTag,
   unlockNotificationAudio,
 } from "../threadNotifications";
+import { resolveThreadOpenRoute } from "../lib/sideChatPane";
+import {
+  rightPanelHostRef,
+  selectActiveRightPanelSurface,
+  useRightPanelStore,
+} from "../rightPanelStore";
+import { buildThreadRouteParams } from "../threadRoutes";
 import { resolveBackgroundThreadRequest } from "./backgroundThreadAnnouncement";
 import {
   resolveThreadListStatus,
@@ -51,6 +59,8 @@ interface NotificationState extends ThreadNotificationObservation {
   readonly subagentRequest: PendingSubagentRequest | null;
   readonly thread: EnvironmentThreadShell;
   readonly status: ThreadListStatus;
+  /** The parent a side chat shows in; null for a listed thread. */
+  readonly sideChatParentId: ThreadId | null;
 }
 
 type ToastId = ReturnType<typeof toastManager.add>;
@@ -161,27 +171,48 @@ export function startThreadNotifications(
     state: NotificationState,
     kind: ThreadNotificationKind,
   ) => {
-    const { thread, status } = state;
-    if (
-      registry
-        .get(environmentThreadShells.hiddenThreadKeysAtom)
-        .has(threadKey({ environmentId, threadId: thread.id }))
-    )
-      return;
+    const { thread, status, sideChatParentId } = state;
+    const threadRef = scopeThreadRef(environmentId, thread.id);
+    // A side chat lives in its parent, so the parent's key covers hiding and closing its toasts.
+    const ownerRef =
+      sideChatParentId === null ? threadRef : scopeThreadRef(environmentId, sideChatParentId);
+    const hidden = registry.get(environmentThreadShells.hiddenThreadKeysAtom);
+    if (hidden.has(threadKey(threadRef)) || hidden.has(threadKey(ownerRef))) return;
     const { notificationMode: mode, inAppNotificationsEnabled } = getClientSettings();
     const active = activeThread();
+    // A side chat can be open as a tab beside any thread, not only its parent.
+    const viewing =
+      active.environmentId === environmentId &&
+      active.threadId !== undefined &&
+      (active.threadId === thread.id ||
+        selectActiveRightPanelSurface(
+          useRightPanelStore.getState().byThreadKey,
+          rightPanelHostRef(scopeThreadRef(environmentId, active.threadId)),
+        )?.id === `thread:${thread.id}`);
+    // A side chat opens as its parent's tab.
+    const open = () =>
+      router.navigate({
+        to: "/$environmentId/$threadId",
+        params: buildThreadRouteParams(resolveThreadOpenRoute(threadRef, state.raw)),
+      });
     const title =
-      kind === "completion"
-        ? m(msg("Thread completed"))
-        : status === "approval"
-          ? m(msg("Approval needed"))
+      sideChatParentId !== null
+        ? kind === "completion"
+          ? m(msg("Side chat answered"))
           : status === "limited"
             ? m(msg("Usage limit reached"))
-            : status === "failed"
-              ? m(msg("Thread failed"))
-              : status === "request"
-                ? m(msg("Guest request"))
-                : m(msg("Input needed"));
+            : m(msg("Side chat failed"))
+        : kind === "completion"
+          ? m(msg("Thread completed"))
+          : status === "approval"
+            ? m(msg("Approval needed"))
+            : status === "limited"
+              ? m(msg("Usage limit reached"))
+              : status === "failed"
+                ? m(msg("Thread failed"))
+                : status === "request"
+                  ? m(msg("Guest request"))
+                  : m(msg("Input needed"));
     if (hasNotificationSound(mode)) {
       void playNotificationSound(kind, () =>
         hasNotificationSound(getClientSettings().notificationMode),
@@ -191,9 +222,9 @@ export function startThreadNotifications(
       inAppNotificationsEnabled &&
       document.visibilityState === "visible" &&
       document.hasFocus() &&
-      (active.environmentId !== environmentId || active.threadId !== thread.id)
+      !viewing
     ) {
-      const toastKey = threadKey({ environmentId, threadId: thread.id });
+      const toastKey = threadKey(ownerRef);
       const toastId: ToastId = toastManager.add({
         onRemove: (): void => forgetToast(toastKey, toastId),
         type: kind === "completion" ? "success" : status === "failed" ? "error" : "warning",
@@ -215,13 +246,10 @@ export function startThreadNotifications(
             ),
         },
         actionProps: {
-          children: m(msg("Open thread")),
+          children: sideChatParentId === null ? m(msg("Open thread")) : m(msg("Open side chat")),
           onClick: () => {
             toastManager.close(toastId);
-            void router.navigate({
-              to: "/$environmentId/$threadId",
-              params: { environmentId, threadId: thread.id },
-            });
+            void open();
           },
         },
       });
@@ -252,10 +280,7 @@ export function startThreadNotifications(
         notification.close();
         window.focus();
         void window.desktopBridge?.revealWindow().catch(() => undefined);
-        void router.navigate({
-          to: "/$environmentId/$threadId",
-          params: { environmentId, threadId: thread.id },
-        });
+        void open();
       });
     } catch {
       // Some browsers expose Notification but reject desktop presentation.
@@ -276,7 +301,10 @@ export function startThreadNotifications(
     const delegatedUnderParent = registry.get(environmentThreadShells.delegatedUnderParentAtom);
     const changed: Array<[NotificationState | undefined, NotificationState]> = [];
     for (const rawThread of threads) {
+      const sideChatParentId =
+        rawThread.lineage.sideChat === true ? rawThread.lineage.parentThreadId : null;
       if (
+        sideChatParentId === null &&
         isShownUnderParent(
           { environmentId, threadId: rawThread.id },
           rawThread.lineage,
@@ -298,12 +326,12 @@ export function startThreadNotifications(
       const thread = presentThreadShell(environmentId, rawThread, subagentRequest);
       let status = resolveThreadListStatus(thread);
       if (status === "ready" && thread.latestRun?.status === "failed") status = "failed";
+      // A side chat's questions and approvals already notify through its parent.
       const needsAttention =
-        status === "input" ||
-        status === "request" ||
-        status === "approval" ||
         status === "failed" ||
-        status === "limited";
+        status === "limited" ||
+        (sideChatParentId === null &&
+          (status === "input" || status === "request" || status === "approval"));
       const requestId = needsAttention ? resolveBackgroundThreadRequest(thread).requestId : null;
       // Queued messages become the latest run while a request stays pending, so a request
       // with an id is keyed by that id alone and announces once.
@@ -326,6 +354,7 @@ export function startThreadNotifications(
         settled,
         completedAt: settled ? completedAt : null,
         backgroundWake: rawThread.latestRunBackgroundWake === true,
+        sideChatParentId,
       };
       next.set(thread.id, state);
       changed.push([prior, state]);

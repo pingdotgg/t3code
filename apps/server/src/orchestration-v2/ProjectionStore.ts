@@ -256,6 +256,7 @@ export type ProjectionSettlementCandidate = Pick<
   | "updatedAt"
   | "archivedAt"
   | "settledOverride"
+  | "unsettledAt"
   | "pinnedAt"
   | "autoSettleDisabledAt"
   | "snoozedUntil"

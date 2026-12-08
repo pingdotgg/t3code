@@ -716,6 +716,11 @@ it.effect("a side chat of an idle parent still starts with the framing note", ()
       threadId: sideChatId,
       runtimeMode: "auto",
     });
+    yield* orchestrator.dispatch({
+      type: "thread.settle",
+      commandId: CommandId.make("side-chat-idle-parent-settle"),
+      threadId: parentId,
+    });
     yield* askSideChat(sideChatId, "side-chat-idle-first-message", {
       ...forkCases[0]!.modelSelection,
       model: "side-chat-model",
@@ -723,10 +728,10 @@ it.effect("a side chat of an idle parent still starts with the framing note", ()
 
     const started = yield* orchestrator.getThreadProjection(sideChatId);
     assert.equal(started.thread.runtimeMode, "auto");
-    assert.equal(
-      (yield* orchestrator.getThreadProjection(parentId)).thread.runtimeMode,
-      "approval-required",
-    );
+    const parent = (yield* orchestrator.getThreadProjection(parentId)).thread;
+    assert.equal(parent.runtimeMode, "approval-required");
+    // Asking a side chat reopens its settled parent, as asking the parent would.
+    assert.isNull(parent.settledOverride);
     assert.isNotNull(started.providerThreads[0]?.forkedFrom);
     // The side chat does not show the parent's run, so it is no baseline.
     assert.isFalse(

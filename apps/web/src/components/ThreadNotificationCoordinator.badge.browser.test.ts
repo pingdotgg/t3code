@@ -1,11 +1,13 @@
 import type { AnyRouter } from "@tanstack/react-router";
-import { EnvironmentId } from "@t3tools/contracts";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import { Atom, AtomRegistry } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 
 import { fakeTimers, stubGlobal } from "../../test/render";
+import { selectSelectedRightPanelSurface, useRightPanelStore } from "../rightPanelStore";
 import { RELEASED_COMPLETION_GRACE_MS } from "./ThreadNotificationCoordinator.logic";
 
 const state = vi.hoisted(() => ({
@@ -117,6 +119,7 @@ const thread = {
   hasPendingApprovals: false,
   hasPendingUserInput: false,
   pendingRequestId: "request-1",
+  sideChatOf: null as string | null,
   session: null as { status: string } | null,
   latestTurn: { turnId: "turn", state: "running", completedAt: null as string | null },
 };
@@ -138,11 +141,15 @@ function toV2ThreadShell(input: typeof thread) {
     branch: null,
     worktreePath: null,
     activeProviderThreadId: null,
-    lineage: {
-      rootThreadId: input.id,
-      parentThreadId: null,
-      relationshipToParent: null,
-    },
+    lineage:
+      input.sideChatOf === null
+        ? { rootThreadId: input.id, parentThreadId: null, relationshipToParent: null }
+        : {
+            rootThreadId: input.sideChatOf,
+            parentThreadId: input.sideChatOf,
+            relationshipToParent: "fork",
+            sideChat: true,
+          },
     forkedFrom: null,
     createdBy: "user",
     creationSource: "web",
@@ -279,6 +286,78 @@ it.each(["hasPendingApprovals"] as const)(
     expect(TestNotification.sent.map(({ title }) => title)).toEqual([title, title]);
   },
 );
+
+it("notifies a side chat's answer but not its questions, and opens it as its parent's tab", async () => {
+  await using app = setup();
+  app.start();
+  const sideChat = { id: "side", title: "Why is the build slow?", sideChatOf: "thread" };
+  state.shells.set("one", shell({}, sideChat));
+  // Its questions reach the user through the parent row.
+  state.shells.set("one", shell({}, { ...sideChat, hasPendingApprovals: true }));
+  expect(TestNotification.sent).toEqual([]);
+
+  state.shells.set(
+    "one",
+    shell(
+      {},
+      {
+        ...sideChat,
+        latestTurn: {
+          turnId: "side-turn",
+          state: "completed",
+          completedAt: "2026-09-13T07:00:02Z",
+        },
+      },
+    ),
+  );
+  expect(TestNotification.sent.map(({ title, options }) => [title, options.body])).toEqual([
+    ["Side chat answered", "Why is the build slow?"],
+  ]);
+  TestNotification.sent[0]!.dispatchEvent(new Event("click"));
+  expect(state.navigate).toHaveBeenCalledWith({
+    to: "/$environmentId/$threadId",
+    params: { environmentId: EnvironmentId.make("one"), threadId: "thread" },
+  });
+  expect(
+    selectSelectedRightPanelSurface(
+      useRightPanelStore.getState().byThreadKey,
+      scopeThreadRef(EnvironmentId.make("one"), ThreadId.make("thread")),
+    )?.id,
+  ).toBe("thread:side");
+
+  // Open as a tab beside another thread, its answer is already in front of the user.
+  state.inApp = true;
+  focused = true;
+  app.openThread("one", "other");
+  useRightPanelStore
+    .getState()
+    .openThread(
+      scopeThreadRef(EnvironmentId.make("one"), ThreadId.make("other")),
+      ThreadId.make("side"),
+    );
+  state.shells.set(
+    "one",
+    shell(
+      {},
+      { ...sideChat, latestTurn: { turnId: "side-turn-2", state: "running", completedAt: null } },
+    ),
+  );
+  state.shells.set(
+    "one",
+    shell(
+      {},
+      {
+        ...sideChat,
+        latestTurn: {
+          turnId: "side-turn-2",
+          state: "completed",
+          completedAt: "2026-09-13T07:00:05Z",
+        },
+      },
+    ),
+  );
+  expect(state.toast).not.toHaveBeenCalled();
+});
 
 it.each([false])(
   "presents one completion when a monitor ends with a final wake (disconnected: %s)",
