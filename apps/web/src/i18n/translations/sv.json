@@ -22921,5 +22921,8 @@
   "cae9a2562d292fb2": "Tas bort när du loggar ut från T3 Connect eller byter konto.",
   "d26940b4c84bc412": "Det gick inte att parkoppla direkt",
   "cf60d69dc03bf548": "Den här rutten ändrades eller togs bort under parkopplingen.",
-  "7fb949a3145125c8": "Parkopplar…"
+  "7fb949a3145125c8": "Parkopplar…",
+  "d2fc7f216d9cea79": "Planeringsläge",
+  "06f558afd91aff70": "Visar en växel för planeringsläge i meddelandefältet för agenter som stöder det. Av skickar varje meddelande i byggläge.",
+  "3264b4b38d0e807f": "beta bygg plan planeringsläge meddelandefält växel"
 }

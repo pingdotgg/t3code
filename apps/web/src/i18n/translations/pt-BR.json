@@ -23088,5 +23088,8 @@
   "cae9a2562d292fb2": "Removido quando você sai do T3 Connect ou troca de conta.",
   "d26940b4c84bc412": "Não foi possível parear diretamente",
   "cf60d69dc03bf548": "Esta rota foi alterada ou removida durante o pareamento.",
-  "7fb949a3145125c8": "Pareando…"
+  "7fb949a3145125c8": "Pareando…",
+  "d2fc7f216d9cea79": "Modo de planejamento",
+  "06f558afd91aff70": "Mostra no compositor um botão de modo de planejamento para agentes compatíveis. Desativado envia cada mensagem no modo build.",
+  "3264b4b38d0e807f": "beta build plan planejamento compositor botão"
 }

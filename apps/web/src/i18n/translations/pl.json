@@ -24713,5 +24713,8 @@
   "cae9a2562d292fb2": "Usuwane po wylogowaniu z T3 Connect lub zmianie konta.",
   "d26940b4c84bc412": "Nie udało się sparować bezpośrednio",
   "cf60d69dc03bf548": "Podczas parowania ta trasa została zmieniona lub usunięta.",
-  "7fb949a3145125c8": "Parowanie…"
+  "7fb949a3145125c8": "Parowanie…",
+  "d2fc7f216d9cea79": "Tryb planowania",
+  "06f558afd91aff70": "Pokazuje w kompozytorze przełącznik trybu planowania dla agentów, które go obsługują. Wyłączony wysyła każdą wiadomość w trybie budowania.",
+  "3264b4b38d0e807f": "beta build plan tryb planowania kompozytor przełącznik"
 }

@@ -23183,5 +23183,8 @@
   "cae9a2562d292fb2": "Supprimé lorsque vous vous déconnectez de T3 Connect ou changez de compte.",
   "d26940b4c84bc412": "Impossible d’associer directement",
   "cf60d69dc03bf548": "Cette route a été modifiée ou supprimée pendant l’association.",
-  "7fb949a3145125c8": "Association…"
+  "7fb949a3145125c8": "Association…",
+  "d2fc7f216d9cea79": "Mode planification",
+  "06f558afd91aff70": "Affiche dans le compositeur un bouton de mode planification pour les agents qui le prennent en charge. Désactivé envoie chaque message en mode build.",
+  "3264b4b38d0e807f": "beta build plan planification compositeur bouton"
 }
