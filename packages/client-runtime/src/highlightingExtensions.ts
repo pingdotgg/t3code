@@ -14,11 +14,9 @@ setCustomExtension("luau", "lua");
 setCustomExtension("xsl", "xml");
 setCustomExtension("xslt", "xml");
 
-// Pierre has no mapping for CUDA sources, but Highlights bundles a cuda lexer.
+// Pierre has no mapping for these files, but Highlights bundles a lexer for each.
 setCustomExtension("cu", "cuda");
 setCustomExtension("cuh", "cuda");
-
-// Pierre has no mapping for these files either, and Highlights bundles a lexer for each.
 setCustomExtension("hxx", "cpp");
 setCustomExtension("gradle", "gradle");
 setCustomExtension("sbt", "scala");
