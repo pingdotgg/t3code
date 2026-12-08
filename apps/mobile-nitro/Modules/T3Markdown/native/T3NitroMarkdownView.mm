@@ -1846,9 +1846,10 @@ static void T3UpdateNestedViewports(UIView *view, ENRMVisibleArea *area, BOOL fo
   _renderedContainsListImages = T3SegmentsContainListImages(segments);
 
   ENRMRenderedSegment *last = segments.lastObject;
-  _pendingCodeBlockSegment = _streaming && endsInsideOpenCodeFence && last.kind == ENRMSegmentKindCodeBlock
-                                 ? last.codeBlockSegment
-                                 : nil;
+  _pendingCodeBlockSegment =
+      (_streaming || _pacedMarkdown != nil) && endsInsideOpenCodeFence && last.kind == ENRMSegmentKindCodeBlock
+          ? last.codeBlockSegment
+          : nil;
 
   const BOOL reset = _recreateSegments;
   os_signpost_interval_begin(log, signpost, "Markdown reconcile views");
@@ -1885,7 +1886,8 @@ static void T3UpdateNestedViewports(UIView *view, ENRMVisibleArea *area, BOOL fo
 
   // A just-closed block keeps its view without an update; its pending state still changes.
   NSArray<UIView *> *descendants = ENRMDescendantSegmentViews(_segmentViews);
-  UIView *pending = _streaming && endsInsideOpenCodeFence ? descendants.lastObject : nil;
+  UIView *pending =
+      (_streaming || _pacedMarkdown != nil) && endsInsideOpenCodeFence ? descendants.lastObject : nil;
   for (UIView *segment in descendants) {
     if ([segment isKindOfClass:[ENRMCodeBlockContainerView class]]) {
       ((ENRMCodeBlockContainerView *)segment).pending = segment == pending;

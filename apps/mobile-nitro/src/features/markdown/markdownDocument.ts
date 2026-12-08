@@ -257,7 +257,7 @@ export type MarkdownPart =
 const FENCE = /^ {0,3}(`{3,}|~{3,})/;
 const CLOSING_FENCE = /^ {0,3}(`{3,}|~{3,})[ \t]*$/;
 const BLOCK_PREFIX = /^(?: {4,}|\t|[ \t]{0,3}(?:>|[-*+] |\d+[.)] |#{1,6}(?: |$)|\|))/;
-const HTML_IMG_TAG = /<img\b([^>]*?)\/?>/gi;
+const HTML_IMG_TAG = /<img\b(?:[^>"']|"[^"]*"|'[^']*')*>/gi;
 const HTML_ATTR = /([\w:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/g;
 
 function fenceMarker(line: string, fence: string | null) {
@@ -490,6 +490,22 @@ function parseMarkdownImageAt(
 
 /** Use the renderer's definitions so wrapped destinations and first-definition order agree. */
 const collectReferenceDefinitions = cached(markdownReferenceDefinitionUrls);
+const imageCodeRanges = cached(markdownCodeRanges);
+
+function codeSkipper(markdown: string) {
+  if (!/[`~\t]| {4}/.test(markdown)) return (position: number) => position;
+  const ranges = imageCodeRanges(markdown);
+  let index = 0;
+  return (position: number) => {
+    while (ranges[index] && ranges[index]![1] <= position) index += 1;
+    const range = ranges[index];
+    return range && range[0] <= position ? range[1] : position;
+  };
+}
+
+function imageDestination(url: string | undefined) {
+  return url?.replace(/[\r\n]/g, "").replace(/[<>|]/g, encodeURIComponent);
+}
 
 interface LineImageToken {
   readonly start: number;
@@ -504,23 +520,18 @@ interface LineImageToken {
 function findLineImages(
   line: string,
   definitions: ReadonlyMap<string, string>,
+  skipCode: (position: number) => number,
+  lineStart: number,
 ): ReadonlyArray<LineImageToken> {
   const tokens: LineImageToken[] = [];
   let pos = 0;
   while (pos < line.length) {
-    const ch = line[pos]!;
-    // Skip inline code spans (`...`).
-    if (ch === "`") {
-      let ticks = 1;
-      while (pos + ticks < line.length && line[pos + ticks] === "`") ticks += 1;
-      const close = line.indexOf("`".repeat(ticks), pos + ticks);
-      if (close >= 0) {
-        pos = close + ticks;
-        continue;
-      }
-      pos += ticks;
+    const codeEnd = skipCode(lineStart + pos);
+    if (codeEnd > lineStart + pos) {
+      pos = Math.min(line.length, codeEnd - lineStart);
       continue;
     }
+    const ch = line[pos]!;
     // Skip linked images [![alt](img)](href): RN keeps linked images inline rather than block slots.
     if (ch === "[" && line[pos + 1] === "!" && line[pos + 2] === "[" && !isEscapedAt(line, pos)) {
       const inner = parseMarkdownImageAt(line, pos + 1, definitions);
@@ -540,7 +551,7 @@ function findLineImages(
         continue;
       }
     }
-    if (ch === "<" && /^<img\b/i.test(line.slice(pos))) {
+    if (ch === "<" && !isEscapedAt(line, pos) && /^<img\b/i.test(line.slice(pos))) {
       HTML_IMG_TAG.lastIndex = pos;
       const match = HTML_IMG_TAG.exec(line);
       if (match !== null && match.index === pos) {
@@ -561,11 +572,13 @@ function findLineImages(
 function splitParagraphLineImages(
   line: string,
   definitions: ReadonlyMap<string, string>,
+  skipCode: (position: number) => number,
+  lineStart: number,
 ): { readonly prefix: string; readonly images: ReadonlyArray<MarkdownImage> } | null {
   if (!line.includes("![") && !/<img\b/i.test(line)) return null;
   if (BLOCK_PREFIX.test(line)) return null;
 
-  const tokens = findLineImages(line, definitions);
+  const tokens = findLineImages(line, definitions, skipCode, lineStart);
   if (tokens.length === 0) return null;
 
   // Ensure nothing non-whitespace (other than a trailing Markdown hard-break `\`) follows the last image.
@@ -605,7 +618,8 @@ export const markdownParts = cached((markdown: string): ReadonlyArray<MarkdownPa
   const parts: MarkdownPart[] = [];
   let lines: string[] = [];
   let start = 0;
-  let fence: string | null = null;
+  const skipCode = codeSkipper(markdown);
+  let offset = 0;
   let retainedTableImages = false;
   let referenceDefinitions: string[] | undefined;
   const flush = () => {
@@ -625,39 +639,29 @@ export const markdownParts = cached((markdown: string): ReadonlyArray<MarkdownPa
     retainedTableImages = false;
   };
   for (const [index, line] of rawLines.entries()) {
+    const lineStart = offset;
+    offset +=
+      line.length +
+      (markdown[offset + line.length] === "\r" && markdown[offset + line.length + 1] === "\n"
+        ? 2
+        : 1);
     if (lines.length === 0) start = index;
-    const marker = fenceMarker(line, fence);
-    if (fence !== null) {
-      if (marker !== undefined && marker[0] === fence[0] && marker.length >= fence.length) {
-        fence = null;
+    const tableLine = rewritten.lineBySourceLine?.[index] ?? index;
+    while (tableIndex < tableLines.length && tableLines[tableIndex]![1] < tableLine)
+      tableIndex += 1;
+    if (tableLines[tableIndex] && tableLines[tableIndex]![0] <= tableLine) {
+      retainedTableImages ||= line.includes("![");
+      lines.push(line);
+      continue;
+    }
+    const split = splitParagraphLineImages(line, definitions, skipCode, lineStart);
+    if (split !== null) {
+      if (split.prefix.length > 0) lines.push(split.prefix);
+      flush();
+      for (const [slot, image] of split.images.entries()) {
+        parts.push({ kind: "image", line: index, ...(slot > 0 ? { slot } : {}), image });
       }
-    } else if (marker !== undefined) {
-      fence = marker;
-    } else {
-      const tableLine = rewritten.lineBySourceLine?.[index] ?? index;
-      while (tableIndex < tableLines.length && tableLines[tableIndex]![1] < tableLine)
-        tableIndex += 1;
-      if (tableLines[tableIndex] && tableLines[tableIndex]![0] <= tableLine) {
-        retainedTableImages ||= line.includes("![");
-        lines.push(line);
-        continue;
-      }
-      const split = splitParagraphLineImages(line, definitions);
-      if (split !== null) {
-        if (split.prefix.length > 0) {
-          lines.push(split.prefix);
-        }
-        flush();
-        for (const [slot, image] of split.images.entries()) {
-          parts.push({
-            kind: "image",
-            line: index,
-            ...(slot > 0 ? { slot } : {}),
-            image,
-          });
-        }
-        continue;
-      }
+      continue;
     }
     lines.push(line);
   }
@@ -677,20 +681,16 @@ export function extractInlineMarkdownImageUrls(markdown: string): ReadonlyArray<
     : new Map<string, string>();
   const urls: string[] = [];
   const seen = new Set<string>();
-  let fence: string | null = null;
+  const skipCode = codeSkipper(markdown);
+  let offset = 0;
   for (const line of rawLines) {
-    const marker = fenceMarker(line, fence);
-    if (fence !== null) {
-      if (marker !== undefined && marker[0] === fence[0] && marker.length >= fence.length) {
-        fence = null;
-      }
-      continue;
-    }
-    if (marker !== undefined) {
-      fence = marker;
-      continue;
-    }
-    for (const token of findLineImages(line, definitions)) {
+    const lineStart = offset;
+    offset +=
+      line.length +
+      (markdown[offset + line.length] === "\r" && markdown[offset + line.length + 1] === "\n"
+        ? 2
+        : 1);
+    for (const token of findLineImages(line, definitions, skipCode, lineStart)) {
       if (!seen.has(token.image.url)) {
         seen.add(token.image.url);
         urls.push(token.image.url);
@@ -711,8 +711,6 @@ export function rewriteInlineMarkdownImageUrls(
   return rewriteImageUrls(markdown, replacements, false);
 }
 
-const imageCodeRanges = cached(markdownCodeRanges);
-
 function rewriteImageUrls(
   markdown: string,
   replacements: ReadonlyMap<string, string>,
@@ -730,8 +728,7 @@ function rewriteImageUrls(
     ? collectReferenceDefinitions(markdown)
     : new Map<string, string>();
   let changed = false;
-  const codeRanges = imageCodeRanges(markdown);
-  let codeIndex = 0;
+  const skipCode = codeSkipper(markdown);
   let offset = 0;
   const rewritten = rawLines.map((line) => {
     const lineStart = offset;
@@ -746,19 +743,16 @@ function rewriteImageUrls(
     let cursor = 0;
     let pos = 0;
     while (pos < line.length) {
-      while (codeRanges[codeIndex] && codeRanges[codeIndex]![1] <= lineStart + pos) codeIndex += 1;
-      const code = codeRanges[codeIndex];
-      if (code && code[0] <= lineStart + pos) {
-        pos = Math.min(line.length, code[1] - lineStart);
+      const codeEnd = skipCode(lineStart + pos);
+      if (codeEnd > lineStart + pos) {
+        pos = Math.min(line.length, codeEnd - lineStart);
         continue;
       }
       const ch = line[pos]!;
       if (ch === "!" && line[pos + 1] === "[") {
         const parsed = parseMarkdownImageAt(line, pos, definitions);
         if (parsed !== null) {
-          const replacement = replacements
-            .get(parsed.image.url)
-            ?.replace(/[<>|]/g, encodeURIComponent);
+          const replacement = imageDestination(replacements.get(parsed.image.url));
           if (replacement !== undefined) {
             changed = true;
             if (parsed.destStart >= 0 && parsed.destEnd >= parsed.destStart) {
@@ -776,17 +770,16 @@ function rewriteImageUrls(
           continue;
         }
       }
-      if (ch === "<" && /^<img\b/i.test(line.slice(pos))) {
+      if (ch === "<" && !isEscapedAt(line, pos) && /^<img\b/i.test(line.slice(pos))) {
         HTML_IMG_TAG.lastIndex = pos;
         const match = HTML_IMG_TAG.exec(line);
         if (match !== null && match.index === pos) {
           const parsed = parseHtmlImgTag(match[0]);
-          const replacement = parsed
-            ? (replacements.get(parsed.url) ?? (normalizeHtml ? parsed.url : undefined))?.replace(
-                /[<>|]/g,
-                encodeURIComponent,
-              )
-            : undefined;
+          const replacement = imageDestination(
+            parsed
+              ? (replacements.get(parsed.url) ?? (normalizeHtml ? parsed.url : undefined))
+              : undefined,
+          );
           if (parsed !== null && replacement !== undefined) {
             changed = true;
             const escapedAlt = parsed.alt.replace(/\r\n|[\r\n]/g, " ").replace(/[\\[\]|]/g, "\\$&");
