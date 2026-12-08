@@ -763,7 +763,10 @@ final class ChatController: UIViewController {
     private func updateBanner() {
         goal.update()
         updateBarButtons()
-        let message = bannerMessage
+        var message = bannerMessage
+        if streamError == nil, message == String(localized: "Reconnecting…") {
+            message = String(localized: "Reconnecting… Retry now")
+        }
         guard (banner.isHidden ? nil : banner.configuration?.title) != message else { return }
         banner.isHidden = message == nil
         updateHeading()

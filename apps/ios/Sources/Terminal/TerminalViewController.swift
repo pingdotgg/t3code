@@ -401,7 +401,7 @@ final class TerminalViewController: UIViewController {
         var actions: [UIMenuElement] = [
             UIDeferredMenuElement.uncached { [weak self] done in
                 guard let self else { done([]); return }
-                done(fileActions(in: surface.visibleText))
+                done(fileActions(in: surface.diagnosticText))
             },
             UIMenu(
                 title: String(localized: "Text size"), options: .displayInline,
@@ -525,16 +525,47 @@ final class TerminalViewController: UIViewController {
         return chat
     }
 
-    private func fileActions(in text: String) -> [UIAction] {
-        guard let chat = fileChat, let subscription = attached?.subscription else { return [] }
+    private func fileActions(in text: String) -> [UIMenuElement] {
+        guard let chat = fileChat, let subscription = attached?.subscription, CheckoutPath.root(cwd) != nil else { return [] }
         let checkout = cwd.split(whereSeparator: { $0 == "/" || $0 == "\\" }).last.map(String.init) ?? cwd
+        let destination = visibleApprovalText("\(chat.machineName) · \(checkout)")
+        let files = WorkspaceFiles(rpc: rpc, environment: chat.environment, cwd: cwd)
+        let current = { [weak self, weak chat] () -> ChatController? in
+            guard let self, let chat, fileChat === chat, attached?.subscription == subscription else { return nil }
+            return chat
+        }
         return TerminalLocation.visible(in: text, cwd: cwd).map { location in
-            UIAction(title: "\(location.path):\(location.line)",
-                     subtitle: visibleApprovalText("\(String(localized: "Open file")) · \(chat.machineName) · \(checkout)"),
-                     image: UIImage(systemName: "doc")) { [weak self, weak chat] _ in
-                guard let self, let chat, fileChat === chat, attached?.subscription == subscription else { return }
-                chat.files(path: location.path, line: location.line)
+            func open(_ path: String) -> UIAction {
+                UIAction(title: "\(path):\(location.line)", subtitle: "\(String(localized: "Open file")) · \(destination)",
+                         image: UIImage(systemName: "doc")) { _ in
+                    current()?.files(path: path, line: location.line)
+                }
             }
+            if location.absolute { return open(location.path) }
+
+            let choices = UIDeferredMenuElement.uncached { done in
+                Task { @MainActor in
+                    guard current() != nil else { done([]); return }
+                    let result = try? await files.list(directory: "", query: location.path, contents: false)
+                    guard current() != nil else { done([]); return }
+                    var actions = (result?.entries ?? []).compactMap { entry in
+                        !entry.folder && location.matches(entry.path) ? open(entry.path) : nil
+                    }
+                    if actions.isEmpty || result?.truncated == true {
+                        let detail: String
+                        if result?.truncated == true {
+                            detail = String(localized: "Only the first results are shown. Refine your search to see more.")
+                        } else {
+                            detail = result == nil ? String(localized: "Couldn’t load files") : String(localized: "No matches")
+                        }
+                        actions.append(UIAction(title: String(localized: "Files"), subtitle: detail,
+                                                image: UIImage(systemName: "folder")) { _ in current()?.files() })
+                    }
+                    done(actions)
+                }
+            }
+            return UIMenu(title: "\(location.path):\(location.line)", subtitle: "\(String(localized: "Choose file")) · \(destination)",
+                          image: UIImage(systemName: "doc.text.magnifyingglass"), children: [choices])
         }
     }
 

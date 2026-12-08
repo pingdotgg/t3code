@@ -223,6 +223,7 @@
 "Choose a project" = "Wybierz projekt";
 "Choose a project or thread" = "Wybierz projekt lub wątek";
 "Choose a response in the approval request before sending." = "Przed wysłaniem wybierz odpowiedź w prośbie o zgodę.";
+"Choose file" = "Wybierz plik";
 "Choose files" = "Wybierz pliki";
 "Choose files for this page?" = "Wybrać pliki dla tej strony?";
 "Choose files totaling less than 100 MB." = "Wybierz pliki o łącznym rozmiarze poniżej 100 MB.";
@@ -976,6 +977,7 @@
 "Reconnect %@" = "Połącz ponownie z %@";
 "Reconnect to load messages" = "Połącz się ponownie, aby wczytać wiadomości";
 "Reconnecting…" = "Łączenie ponownie…";
+"Reconnecting… Retry now" = "Ponowne łączenie… Spróbuj teraz";
 "Recovered unsaved edits" = "Odzyskano niezapisane zmiany";
 "Recovery copies stay on this device after repair." = "Po naprawie kopie zapasowe pozostaną na tym urządzeniu.";
 "Recursive" = "Rekurencyjnie";
@@ -1147,6 +1149,7 @@
 "Save plan to workspace" = "Zapisz plan w obszarze roboczym";
 "Save result as a copy…" = "Zapisz kopię wyniku…";
 "Save result to Files" = "Zachowaj wynik w aplikacji Pliki";
+"Save This File Once" = "Zapisz ten plik tylko raz";
 "Save to Files" = "Zachowaj w aplikacji Pliki";
 "Save to workspace…" = "Zapisz w obszarze roboczym…";
 "Saved %@" = "Zapisano %@";

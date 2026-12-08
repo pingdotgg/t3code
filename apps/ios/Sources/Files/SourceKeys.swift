@@ -161,12 +161,19 @@ final class SourceKeys: UIScrollView {
         let keyboardVisible = keyboard.height > 100 && keyboard.minY < container.safeAreaLayoutGuide.layoutFrame.maxY
         let typing = editor.isEditable && editor.isFirstResponder && keyboardVisible
         let canResume = editor.isEditable && !editor.isFirstResponder && !keyboardVisible
+        // Settle the stack before the keyboard animates it onscreen. Otherwise
+        // hidden keys slide through the buttons that replaced them.
+        if editor.isEditable {
+            UIView.performWithoutAnimation {
+                fitKeys(width: editor.bounds.width, file: editor.file)
+                if typing && isHidden { layoutIfNeeded() }
+            }
+        }
         if isHidden == typing {
             isHidden = !typing
             editor.file?.visibleKeys = typing ? self : nil
         }
         if resume.isHidden == canResume { resume.isHidden = !canResume }
-        if typing { fitKeys(width: editor.bounds.width, file: editor.file) }
         let visible = typing || canResume
         var top = keyboard.minY - (visible ? 44 : 0)
         #if canImport(UIKit, _version: 9127.0.85)

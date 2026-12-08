@@ -180,8 +180,14 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        setForeground(view.window?.windowScene?.activationState == .foregroundActive)
         restoreIfNeeded()
         checkSharedItems()
+    }
+
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        setForeground(false)
     }
 
     override func viewDidLoad() {
@@ -817,6 +823,8 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
         if shellError != nil || catalogError != nil { subscribe(); updateStatus() }
         chat?.retryIfNeeded()
     }
+
+    func setForeground(_ foreground: Bool) { Task { [rpc] in await rpc.setForeground(foreground) } }
 
     func wake() { Task { [rpc] in await rpc.wake() } }
 

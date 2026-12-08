@@ -281,10 +281,28 @@ final class VTTerminalViewport: UIView {
     setNeedsDisplay()
   }
 
-  func viewportText() -> String? {
+  func viewportText(joinWrappedLines: Bool = false) -> String? {
     var rows: [String] = []
-    guard visitRows({ _, cells in
-      var text = ""
+    var text = ""
+    var clipped = false
+    var failed = false
+    guard visitRows({ row, cells, iterator in
+      var wrapped = false
+      if joinWrappedLines {
+        var raw = GhosttyRow()
+        guard ghostty_render_state_row_get(iterator, GHOSTTY_RENDER_STATE_ROW_DATA_RAW, &raw) == GHOSTTY_SUCCESS,
+          ghostty_row_get(raw, GHOSTTY_ROW_DATA_WRAP, &wrapped) == GHOSTTY_SUCCESS,
+          row > 0 || ghostty_row_get(raw, GHOSTTY_ROW_DATA_WRAP_CONTINUATION, &clipped) == GHOSTTY_SUCCESS
+        else {
+          failed = true
+          return
+        }
+        // A path that starts above the viewport can look like a different, relative path.
+        if clipped {
+          clipped = wrapped
+          return
+        }
+      }
       while ghostty_render_state_row_cells_next(cells) {
         let grapheme = self.readGrapheme(cells)
         if grapheme.isEmpty {
@@ -293,9 +311,11 @@ final class VTTerminalViewport: UIView {
           text += grapheme
         }
       }
+      if wrapped { return }
       while text.last == " " { text.removeLast() }
       rows.append(text)
-    }) else { return nil }
+      text = ""
+    }), !failed else { return nil }
     return rows.joined(separator: "\n")
   }
 
@@ -313,7 +333,7 @@ final class VTTerminalViewport: UIView {
     cursor.size = MemoryLayout<GhosttyRenderStateCursor>.size
     // During a synchronized-output hold, any redraw (a keystroke's scroll to bottom, a queued
     // display) repaints the last complete frame instead of the half-written live screen.
-    _ = visitRows(refresh: syncTimeout == nil, { row, cells in
+    _ = visitRows(refresh: syncTimeout == nil, { row, cells, _ in
       self.drawRow(row, cells: cells, colors: colors, cursor: cursor, in: context)
     }, prepare: {
       ghostty_render_state_get(state, GHOSTTY_RENDER_STATE_DATA_COLORS, &colors)
@@ -559,7 +579,8 @@ final class VTTerminalViewport: UIView {
   }
 
   private func visitRows(
-    refresh: Bool = true, _ visit: (Int, GhosttyRenderStateRowCells) -> Void, prepare: () -> Void = {}
+    refresh: Bool = true, _ visit: (Int, GhosttyRenderStateRowCells, GhosttyRenderStateRowIterator) -> Void,
+    prepare: () -> Void = {}
   ) -> Bool {
     guard let terminal, let state, var iterator, var cells,
       !refresh || ghostty_render_state_update(state, terminal) == GHOSTTY_SUCCESS,
@@ -570,7 +591,7 @@ final class VTTerminalViewport: UIView {
     while ghostty_render_state_row_iterator_next(iterator) {
       guard ghostty_render_state_row_get(iterator, GHOSTTY_RENDER_STATE_ROW_DATA_CELLS, &cells) == GHOSTTY_SUCCESS
       else { return false }
-      visit(row, cells)
+      visit(row, cells, iterator)
       row += 1
     }
     return true

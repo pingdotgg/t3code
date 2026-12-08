@@ -223,6 +223,7 @@
 "Choose a project" = "Elige un proyecto";
 "Choose a project or thread" = "Elige un proyecto o un hilo";
 "Choose a response in the approval request before sending." = "Elige una respuesta en la solicitud de aprobación antes de enviar.";
+"Choose file" = "Elegir archivo";
 "Choose files" = "Elegir archivos";
 "Choose files for this page?" = "¿Elegir archivos para esta página?";
 "Choose files totaling less than 100 MB." = "Elige archivos que sumen menos de 100 MB.";
@@ -976,6 +977,7 @@
 "Reconnect %@" = "Volver a conectar a %@";
 "Reconnect to load messages" = "Vuelve a conectarte para cargar los mensajes";
 "Reconnecting…" = "Reconectando…";
+"Reconnecting… Retry now" = "Reconectando… Reintentar ahora";
 "Recovered unsaved edits" = "Cambios sin guardar recuperados";
 "Recovery copies stay on this device after repair." = "Las copias de recuperación se conservarán en este dispositivo después de la reparación.";
 "Recursive" = "Recursivo";
@@ -1147,6 +1149,7 @@
 "Save plan to workspace" = "Guardar el plan en el espacio de trabajo";
 "Save result as a copy…" = "Guardar una copia del resultado…";
 "Save result to Files" = "Guardar resultado en Archivos";
+"Save This File Once" = "Guardar este archivo solo esta vez";
 "Save to Files" = "Guardar en Archivos";
 "Save to workspace…" = "Guardar en el espacio de trabajo…";
 "Saved %@" = "Se guardó %@";

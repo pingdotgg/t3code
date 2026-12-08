@@ -17,7 +17,7 @@ final class TerminalSurface: UIView, UIScrollViewDelegate, UIContextMenuInteract
     var onInput: ((String, Bool) -> Void)?
     var onPaste: (() -> Void)?
     var onSelectText: ((String) -> Void)?
-    var fileActions: ((String) -> [UIAction])?
+    var fileActions: ((String) -> [UIMenuElement])?
     var isWritable = false {
         didSet {
             if !isWritable { keyboard.resignFirstResponder() }
@@ -28,6 +28,7 @@ final class TerminalSurface: UIView, UIScrollViewDelegate, UIContextMenuInteract
     private var sharedGrid: [Int] = []
     private let viewport = VTTerminalViewport()
     var visibleText: String { viewport.viewportText() ?? "" }
+    var diagnosticText: String { viewport.viewportText(joinWrappedLines: true) ?? "" }
     var hasOutput: Bool { visibleText.contains { !$0.isWhitespace } }
     private let scroll = UIScrollView()
     private let keyboard = TerminalKeyboard()
@@ -192,7 +193,7 @@ final class TerminalSurface: UIView, UIScrollViewDelegate, UIContextMenuInteract
         _ interaction: UIContextMenuInteraction, configurationForMenuAtLocation location: CGPoint
     ) -> UIContextMenuConfiguration? {
         let text = visibleText
-        let files = fileActions?(text) ?? []
+        let files = fileActions?(diagnosticText) ?? []
         return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
             var actions = files + [
                 UIAction(title: String(localized: "Select Text"), image: UIImage(systemName: "text.cursor")) { [weak self] _ in

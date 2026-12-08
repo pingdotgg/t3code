@@ -1,5 +1,21 @@
 import UIKit
 
+struct RecentChatID: Hashable {
+    enum Target: Hashable {
+        case thread(String)
+        case draft(String)
+    }
+
+    let machine: String
+    let target: Target
+
+    @MainActor var draft: ComposerDraft? {
+        guard case .draft(let id) = target, let value = ComposerDrafts.readIfValid(id),
+              value.hasContent || value.pendingSend != nil else { return nil }
+        return value
+    }
+}
+
 /// A scene owns one connection and navigation stack per enabled machine.
 /// Changing the visible stack must never close another machine's socket.
 @MainActor
@@ -9,7 +25,7 @@ final class WorkspaceSessions {
     private(set) var saved: [SavedEnvironment] = []
     private(set) var machines: [WorkspaceController] = []
     private(set) weak var active: WorkspaceController?
-    private(set) var recentThreads: [MachineInbox.ID] = []
+    private(set) var recentThreads: [RecentChatID] = []
     private var inbox: MachinesViewController?
     private var singleMachine: Bool
     var configure: ((WorkspaceController) -> Void)?
@@ -120,10 +136,14 @@ final class WorkspaceSessions {
 
     func recordSelection(in workspace: WorkspaceController) {
         // Each machine restores its own chat, even when another machine is on screen.
-        guard active?.visibleWorkspace === workspace, machine(workspace.environment.id) === workspace,
-              let thread = workspace.chat?.threadID else { return }
-        let id = MachineInbox.ID(machine: workspace.environment.id, thread: thread)
+        guard active?.visibleWorkspace === workspace, machine(workspace.environment.id) === workspace else { return }
+        let id = workspace.recentChatID
         guard recentThreads.first != id else { return }
+        // A new chat starts empty. Check for a message when leaving it, including after its first send.
+        if let previous = recentThreads.first, case .draft = previous.target, previous.draft == nil {
+            recentThreads.removeFirst()
+        }
+        guard let id else { return }
         recentThreads.removeAll { $0 == id }
         recentThreads.insert(id, at: 0)
         if recentThreads.count > 8 { recentThreads.removeLast() }

@@ -91,6 +91,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     }
 
     func sceneDidBecomeActive(_ scene: UIScene) {
+        workspace?.setForeground(true)
         for controller in sessions.machines { controller.wake() }
         workspace?.checkSharedItems()
         let nav = window?.rootViewController as? UINavigationController
@@ -98,6 +99,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     }
 
     func sceneDidEnterBackground(_ scene: UIScene) {
+        workspace?.setForeground(false)
         let open = sessions.machines
         for controller in open { controller.saveReadingPosition() }
         ComposerDrafts.persist()

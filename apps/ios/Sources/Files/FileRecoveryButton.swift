@@ -107,12 +107,12 @@ final class FileRecoveryButton: UIStackView {
         if let path, path.utf8.elementsEqual(next.utf8) { return }
         path = next
         var config = UIButton.Configuration.plain()
-        config.title = String(localized: "Resume editing \(next)")
+        config.title = next
         config.image = UIImage(systemName: "square.and.pencil")
         config.imagePadding = 6
         config.titleLineBreakMode = .byTruncatingMiddle
         primary.configuration = config
-        accessibilityLabel = config.title
+        primary.accessibilityLabel = String(localized: "Resume editing \(next)")
         isHidden = false
     }
 

@@ -223,6 +223,7 @@
 "Choose a project" = "选择项目";
 "Choose a project or thread" = "选择项目或会话";
 "Choose a response in the approval request before sending." = "请先在审批请求中选择答复，再发送。";
+"Choose file" = "选择文件";
 "Choose files" = "选择文件";
 "Choose files for this page?" = "为此页面选择文件？";
 "Choose files totaling less than 100 MB." = "所选文件总大小须小于 100 MB。";
@@ -976,6 +977,7 @@
 "Reconnect %@" = "重新连接到 %@";
 "Reconnect to load messages" = "重新连接以加载消息";
 "Reconnecting…" = "正在重新连接…";
+"Reconnecting… Retry now" = "正在重新连接… 立即重试";
 "Recovered unsaved edits" = "已恢复未保存的更改";
 "Recovery copies stay on this device after repair." = "修复后，恢复副本会保留在此设备上。";
 "Recursive" = "递归";
@@ -1147,6 +1149,7 @@
 "Save plan to workspace" = "将计划保存到工作区";
 "Save result as a copy…" = "保存结果副本…";
 "Save result to Files" = "将结果保存到“文件”";
+"Save This File Once" = "仅本次保存此文件";
 "Save to Files" = "保存到“文件”";
 "Save to workspace…" = "保存到工作区…";
 "Saved %@" = "已保存 %@";

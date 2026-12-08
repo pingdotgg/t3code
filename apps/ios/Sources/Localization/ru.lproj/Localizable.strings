@@ -223,6 +223,7 @@
 "Choose a project" = "Выберите проект";
 "Choose a project or thread" = "Выберите проект или тред";
 "Choose a response in the approval request before sending." = "Перед отправкой выберите ответ в запросе на одобрение.";
+"Choose file" = "Выбрать файл";
 "Choose files" = "Выбрать файлы";
 "Choose files for this page?" = "Выбрать файлы для этой страницы?";
 "Choose files totaling less than 100 MB." = "Выберите файлы общим размером менее 100 МБ.";
@@ -976,6 +977,7 @@
 "Reconnect %@" = "Снова подключиться к %@";
 "Reconnect to load messages" = "Подключитесь снова, чтобы загрузить сообщения";
 "Reconnecting…" = "Переподключение…";
+"Reconnecting… Retry now" = "Переподключение… Повторить сейчас";
 "Recovered unsaved edits" = "Несохранённые правки восстановлены";
 "Recovery copies stay on this device after repair." = "После исправления резервные копии останутся на этом устройстве.";
 "Recursive" = "Рекурсивно";
@@ -1147,6 +1149,7 @@
 "Save plan to workspace" = "Сохранить план в рабочую область";
 "Save result as a copy…" = "Сохранить копию результата…";
 "Save result to Files" = "Сохранить результат в «Файлы»";
+"Save This File Once" = "Сохранить этот файл один раз";
 "Save to Files" = "Сохранить в «Файлы»";
 "Save to workspace…" = "Сохранить в рабочую область…";
 "Saved %@" = "Сохранено %@";

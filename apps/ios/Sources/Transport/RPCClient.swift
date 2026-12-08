@@ -24,6 +24,7 @@ actor RPCClient {
     private var workers: [Task<Void, Never>] = []
     private var connectionAttempt: Task<Void, Never>?
     private var backoff = 0.5
+    private var isForeground = false
     private var retryQuicklyUntil = ContinuousClock.now
     private var connectedAt = ContinuousClock.now
     private var lastFrame = ContinuousClock.now
@@ -79,14 +80,15 @@ actor RPCClient {
         try await callWithOrigin(method, payload, whileActive: subscription).value
     }
 
-    func callWithOrigin(_ method: String, _ payload: JSON, whileActive subscription: RPCSubscription? = nil) async throws -> RPCReply {
+    func callWithOrigin(_ method: String, _ payload: JSON, whileActive subscription: RPCSubscription? = nil,
+                        savingOnce: FileEdits.Key? = nil) async throws -> RPCReply {
         // A stream can end and reopen on the same socket while a file uploads.
         if let subscription {
             guard connectedSocketID == subscription.socketID, requests[subscription.requestID] != nil else {
                 throw RPCSubscription.changed
             }
         }
-        let (_, stream) = try start(method, payload, isStream: false)
+        let (_, stream) = try start(method, payload, isStream: false, savingOnce: savingOnce)
         for try await result in stream {
             if case .reply(let reply) = result { return reply }
         }
@@ -116,12 +118,12 @@ actor RPCClient {
         })
     }
 
-    private func start(_ method: String, _ payload: JSON, isStream: Bool) throws
+    private func start(_ method: String, _ payload: JSON, isStream: Bool, savingOnce: FileEdits.Key? = nil) throws
         -> (Int, AsyncThrowingStream<RPCRequest.Delivery, Error>)
     {
         try Task.checkCancellation()
         // A confirmation or local backup can outlive a change to the checkout setting.
-        if method == "projects.writeFile" { try FileEdits.checkWrite(payload, environment: environmentID) }
+        if method == "projects.writeFile" { try FileEdits.checkWrite(payload, environment: environmentID, savingOnce: savingOnce) }
         guard status != .closed else { throw CancellationError() }
         nextID += 1
         let id = nextID
@@ -150,6 +152,13 @@ actor RPCClient {
     private func networkChanged() {
         guard status != .connecting else { return }
         if socket != nil || connectionAttempt != nil { wake() }
+    }
+
+    func setForeground(_ foreground: Bool) {
+        guard isForeground != foreground else { return }
+        isForeground = foreground
+        // A selected machine may still be waiting on a long offscreen retry.
+        if foreground, case .disconnected = status, connectionAttempt != nil { wake() }
     }
 
     func wake() {
@@ -369,7 +378,8 @@ actor RPCClient {
             default: break
             }
         }
-        connectIfNeeded(after: .random(in: (backoff / 2)...backoff))
+        let limit = isForeground ? min(backoff, 5) : backoff
+        connectIfNeeded(after: .random(in: (limit / 2)...limit))
         backoff = min(.now < retryQuicklyUntil ? 2 : 30, backoff * 2)
     }
 }

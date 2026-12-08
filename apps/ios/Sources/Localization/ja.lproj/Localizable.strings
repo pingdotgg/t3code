@@ -223,6 +223,7 @@
 "Choose a project" = "プロジェクトを選択";
 "Choose a project or thread" = "プロジェクトまたはスレッドを選択";
 "Choose a response in the approval request before sending." = "送信する前に承認リクエストの回答を選んでください。";
+"Choose file" = "ファイルを選択";
 "Choose files" = "ファイルを選択";
 "Choose files for this page?" = "このページ用のファイルを選択しますか？";
 "Choose files totaling less than 100 MB." = "ファイルの合計を100 MB未満にしてください。";
@@ -976,6 +977,7 @@
 "Reconnect %@" = "%@ に再接続";
 "Reconnect to load messages" = "再接続してメッセージを読み込む";
 "Reconnecting…" = "再接続しています…";
+"Reconnecting… Retry now" = "再接続中… 今すぐ再試行";
 "Recovered unsaved edits" = "未保存の変更を復元しました";
 "Recovery copies stay on this device after repair." = "修復後もバックアップはこのデバイスに残ります。";
 "Recursive" = "再帰的";
@@ -1147,6 +1149,7 @@
 "Save plan to workspace" = "プランをワークスペースに保存";
 "Save result as a copy…" = "結果のコピーを保存…";
 "Save result to Files" = "結果を「ファイル」に保存";
+"Save This File Once" = "今回だけこのファイルを保存";
 "Save to Files" = "「ファイル」に保存";
 "Save to workspace…" = "ワークスペースに保存…";
 "Saved %@" = "%@ を保存しました";

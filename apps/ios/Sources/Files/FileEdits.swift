@@ -42,7 +42,7 @@ actor FileEdits {
         return choices[digest(cwd)] == true ? .replace : .ask
     }
 
-    static func checkWrite(_ payload: JSON, environment: String) throws {
+    static func checkWrite(_ payload: JSON, environment: String, savingOnce: Key? = nil) throws {
         guard let cwd = payload["cwd"].string, let path = payload["relativePath"].string else {
             throw WorkspaceError.unavailable
         }
@@ -51,8 +51,17 @@ actor FileEdits {
                   payload.object?["repair"] == nil else { throw OriginalProtected() }
             return
         }
-        guard payload["expectedContentSha256"].string != nil || payload["repair"]["expectedBytesSha256"].string != nil,
-              savePolicy(environment: environment, cwd: cwd, path: path) == .replace else { throw OriginalProtected() }
+        let policy = savePolicy(environment: environment, cwd: cwd, path: path)
+        if let savingOnce {
+            let target = Key(environment: environment, cwd: cwd, path: path)
+            guard policy == .ask || policy == .replace, target.machine == savingOnce.machine,
+                  target.file == savingOnce.file, payload["expectedContentSha256"].string != nil,
+                  payload["contents"].string != nil, payload.object?["repair"] == nil else { throw OriginalProtected() }
+        } else {
+            guard policy == .replace,
+                  payload["expectedContentSha256"].string != nil || payload["repair"]["expectedBytesSha256"].string != nil
+            else { throw OriginalProtected() }
+        }
     }
 
     @MainActor static func allowReplacement(_ allow: Bool, environment: String, cwd: String) {

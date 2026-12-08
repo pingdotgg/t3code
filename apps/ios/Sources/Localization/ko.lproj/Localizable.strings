@@ -223,6 +223,7 @@
 "Choose a project" = "프로젝트 선택";
 "Choose a project or thread" = "프로젝트 또는 스레드 선택";
 "Choose a response in the approval request before sending." = "보내기 전에 승인 요청에서 응답을 선택하세요.";
+"Choose file" = "파일 선택";
 "Choose files" = "파일 선택";
 "Choose files for this page?" = "이 페이지의 파일을 선택할까요?";
 "Choose files totaling less than 100 MB." = "파일의 총 크기가 100MB 미만이어야 합니다.";
@@ -976,6 +977,7 @@
 "Reconnect %@" = "%@에 다시 연결";
 "Reconnect to load messages" = "다시 연결하여 메시지 불러오기";
 "Reconnecting…" = "다시 연결하는 중…";
+"Reconnecting… Retry now" = "다시 연결하는 중… 지금 다시 시도";
 "Recovered unsaved edits" = "저장하지 않은 수정 내용을 복구했습니다";
 "Recovery copies stay on this device after repair." = "복구 후에도 이 기기에 복구용 사본이 남습니다.";
 "Recursive" = "재귀";
@@ -1147,6 +1149,7 @@
 "Save plan to workspace" = "계획을 작업 영역에 저장";
 "Save result as a copy…" = "결과 사본 저장…";
 "Save result to Files" = "결과를 파일 앱에 저장";
+"Save This File Once" = "이번에만 이 파일 저장";
 "Save to Files" = "파일 앱에 저장";
 "Save to workspace…" = "작업 영역에 저장…";
 "Saved %@" = "%@ 저장됨";

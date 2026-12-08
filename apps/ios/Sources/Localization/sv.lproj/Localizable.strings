@@ -223,6 +223,7 @@
 "Choose a project" = "Välj ett projekt";
 "Choose a project or thread" = "Välj ett projekt eller en tråd";
 "Choose a response in the approval request before sending." = "Välj ett svar i begäran om godkännande innan du skickar.";
+"Choose file" = "Välj fil";
 "Choose files" = "Välj filer";
 "Choose files for this page?" = "Välja filer för den här sidan?";
 "Choose files totaling less than 100 MB." = "Välj filer på sammanlagt mindre än 100 MB.";
@@ -976,6 +977,7 @@
 "Reconnect %@" = "Anslut till %@ igen";
 "Reconnect to load messages" = "Anslut igen för att läsa in meddelanden";
 "Reconnecting…" = "Återansluter…";
+"Reconnecting… Retry now" = "Återansluter… Försök igen nu";
 "Recovered unsaved edits" = "Osparade ändringar har återställts";
 "Recovery copies stay on this device after repair." = "Säkerhetskopiorna finns kvar på den här enheten efter reparationen.";
 "Recursive" = "Rekursivt";
@@ -1147,6 +1149,7 @@
 "Save plan to workspace" = "Spara planen i arbetsytan";
 "Save result as a copy…" = "Spara en kopia av resultatet…";
 "Save result to Files" = "Spara resultatet i Filer";
+"Save This File Once" = "Spara filen endast den här gången";
 "Save to Files" = "Spara i Filer";
 "Save to workspace…" = "Spara i arbetsytan…";
 "Saved %@" = "Sparade %@";
