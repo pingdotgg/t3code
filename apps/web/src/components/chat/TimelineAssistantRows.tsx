@@ -1,3 +1,9 @@
+import {
+  MESSAGE_HEADING_LEVEL,
+  MessageAuthorHeading,
+  useCarriedTextFade,
+} from "./TimelineRowParts";
+import { type TimelineRow, TimelineRowActivityCtx, TimelineRowCtx } from "./timelineRowContext";
 import { ReadAloudButton, toastReadAloudError } from "./ReadAloudButton";
 import {
   clearReadAloudHover,
@@ -28,8 +34,6 @@ import { cn } from "~/lib/utils";
 import { formatChatTimestampTooltip, formatDayAwareTimestamp } from "../../timestampFormat";
 import { readThreadTurnItems } from "../../state/entities";
 import { useV2ItemSupport } from "../../state/v2ItemSupport";
-import { TimelineRowCtx, TimelineRowActivityCtx, type TimelineRow } from "./timelineRowContext";
-import { MESSAGE_HEADING_LEVEL, MessageAuthorHeading } from "./TimelineRowParts";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" }> }) {
@@ -46,6 +50,7 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
     !row.message.streaming && !row.suppressEmptyResponse && text.trim().length === 0
       ? gt`(empty response)`
       : text;
+  const textRef = useCarriedTextFade(row.message.id);
 
   return (
     <>
@@ -53,7 +58,10 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
         <MessageAuthorHeading>T3 Code</MessageAuthorHeading>
         <div
           data-thread-find-text="true"
-          ref={readAloudHighlightRoot(readAloudId)}
+          ref={(node) => {
+            textRef.current = node;
+            return readAloudHighlightRoot(readAloudId)(node);
+          }}
           onMouseMove={(event) => hoverReadAloudWord(readAloudId, event.nativeEvent)}
           onMouseLeave={() => clearReadAloudHover(readAloudId)}
           onClick={(event) => {
@@ -236,7 +244,8 @@ function AssistantMessageMeta({
   return (
     <div
       className={cn(
-        "flex items-center gap-2 text-xs tabular-nums transition-opacity duration-200",
+        // A leading icon button pulls out by its padding, so its glyph starts on the text edge.
+        "flex items-center gap-2 text-xs tabular-nums transition-opacity duration-200 [&>button:first-child]:-ms-1.5",
         alwaysVisible
           ? "opacity-100"
           : "opacity-0 pointer-coarse:opacity-100 focus-within:opacity-100 group-hover/assistant:opacity-100",

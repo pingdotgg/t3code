@@ -4,10 +4,15 @@ import {
   type AssistantCitation,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
-import { useGT } from "gt-react";
-import { MessagesSquareIcon, QuoteIcon, Volume2Icon } from "lucide-react";
+import { useAtomValue } from "@effect/atom-react";
+import { msg, useGT } from "gt-react";
+import { m } from "~/i18n/messages";
+import { CopyIcon, MessagesSquareIcon, TextQuoteIcon, Volume2Icon } from "lucide-react";
 import { use, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
+import { useStableCallback } from "~/hooks/useStableCallback";
+import { shortcutLabelForCommand } from "~/keybindings";
 import {
   captureAssistantTextSelection,
   type AssistantCitationSourceAnchor,
@@ -18,8 +23,25 @@ import {
   resolveSelectionToolbarMaxWidth,
   resolveSelectionToolbarPosition,
 } from "~/lib/selectionActions";
+import { primaryServerKeybindingsAtom } from "~/state/server";
 import { Button } from "../ui/button";
+import { Kbd } from "../ui/kbd";
+import { toastManager } from "../ui/toast";
 import { BackgroundThreadContext } from "./backgroundThread";
+
+// The one visible selection toolbar registers its cite action here so the
+// chat.citeSelection shortcut can reach it from the thread's key handler.
+let activeCiteSelection: (() => boolean) | null = null;
+
+/** True while an assistant passage is selected and citable; the `assistantSelection` when-context. */
+export function hasCitableAssistantSelection(): boolean {
+  return activeCiteSelection !== null;
+}
+
+/** Cites the selected assistant passage in the composer. Returns false when nothing was cited. */
+export function citeAssistantSelection(): boolean {
+  return activeCiteSelection?.() ?? false;
+}
 
 export function AssistantSelectionToolbar({
   viewport,
@@ -39,6 +61,7 @@ export function AssistantSelectionToolbar({
     readonly read: (messageId: MessageId, node: Node, offset: number) => void;
   };
 }) {
+  const backgroundThread = use(BackgroundThreadContext);
   const [selection, setSelection] = useState<{
     citation: AssistantCitation;
     placement: Pick<
@@ -47,9 +70,9 @@ export function AssistantSelectionToolbar({
     >;
     sourceAnchor: AssistantCitationSourceAnchor;
   } | null>(null);
+  const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const toolbarRef = useRef<HTMLDivElement>(null);
   const actionsRef = useRef<ReturnType<typeof observeSelectionActions> | null>(null);
-  const backgroundThread = use(BackgroundThreadContext);
   const gt = useGT();
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures the toolbar DOM node and places it beside the selection before paint; its size follows the actions shown
@@ -72,7 +95,7 @@ export function AssistantSelectionToolbar({
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to document selectionchange and keydown to track text selections in the viewport
   useEffect(() => {
-    if (!viewport) return;
+    if (!viewport || backgroundThread) return;
     const clear = () => setSelection(null);
     const update = () => {
       const nativeSelection = window.getSelection();
@@ -174,11 +197,11 @@ export function AssistantSelectionToolbar({
       ) {
         return;
       }
-      const action = toolbar.querySelector<HTMLButtonElement>("button:enabled");
-      if (!action) return;
+      const firstAction = toolbar.querySelector<HTMLButtonElement>("button:enabled");
+      if (!firstAction) return;
       event.preventDefault();
       event.stopPropagation();
-      action.focus({ preventScroll: true });
+      firstAction.focus({ preventScroll: true });
     };
     // Tab belongs to the foreground chat; a background timeline only follows its selection.
     if (!backgroundThread) document.addEventListener("keydown", focusActions, true);
@@ -191,18 +214,33 @@ export function AssistantSelectionToolbar({
     };
   }, [backgroundThread, threadRef, viewport]);
 
-  if (!selection) return null;
-  const tooLong = selection.citation.text.length > ASSISTANT_CITATION_MAX_TEXT_LENGTH;
+  const tooLong = selection
+    ? selection.citation.text.length > ASSISTANT_CITATION_MAX_TEXT_LENGTH
+    : false;
   const dismiss = () => {
     actionsRef.current?.cancel();
     setSelection(null);
   };
   const cite = () => {
-    if (tooLong || !onCite?.(selection.citation, selection.sourceAnchor)) return false;
+    if (!selection || tooLong || !onCite?.(selection.citation, selection.sourceAnchor))
+      return false;
     window.getSelection()?.removeAllRanges();
     dismiss();
     return true;
   };
+  const citeStable = useStableCallback(cite);
+  const citable = selection !== null && !tooLong && !backgroundThread && onCite !== undefined;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers the foreground selection's cite action for the chat keyboard shortcut and releases it on cleanup
+  useEffect(() => {
+    if (!citable) return;
+    const action = () => citeStable();
+    activeCiteSelection = action;
+    return () => {
+      if (activeCiteSelection === action) activeCiteSelection = null;
+    };
+  }, [citable, citeStable]);
+
+  if (!selection || backgroundThread) return null;
   const askInSideChat = () => {
     if (tooLong || !onAskInSideChat) return;
     onAskInSideChat(selection.citation);
@@ -211,19 +249,52 @@ export function AssistantSelectionToolbar({
   };
   const { messageId } = selection.citation;
   const readable = readFromHere?.canRead(messageId) === true;
+  if (!onCite && !onAskInSideChat && !readable) return null;
   const read = () => {
     const { range } = selection.sourceAnchor;
     readFromHere?.read(messageId, range.startContainer, range.startOffset);
     window.getSelection()?.removeAllRanges();
     dismiss();
   };
-  if (!onCite && !onAskInSideChat && !readable) return null;
+  const copy = () => {
+    const text = window.getSelection()?.toString() || selection.citation.text;
+    // The native copy runs the chat's copy handlers, so markdown and citations copy like Mod+C.
+    const copied = (() => {
+      try {
+        return document.execCommand("copy");
+      } catch {
+        return false;
+      }
+    })();
+    const done = () => {
+      toastManager.add({ type: "success", title: m(msg("Copied to clipboard")) });
+      dismiss();
+    };
+    if (copied) {
+      done();
+      return;
+    }
+    void writeTextToClipboard(text, {
+      target: "selection",
+      unavailableMessage: msg("Clipboard API is unavailable while copying text."),
+      failureMessage: msg("Failed to copy text to the clipboard."),
+    }).then(done, (error: unknown) => {
+      toastManager.add({
+        type: "error",
+        title: gt`Could not copy selection`,
+        description: error instanceof Error ? error.message : gt`An error occurred.`,
+      });
+    });
+  };
+  const citeShortcut = shortcutLabelForCommand(keybindings, "chat.citeSelection", {
+    context: { assistantSelection: true },
+  });
   return createPortal(
     <div
       ref={toolbarRef}
       role="toolbar"
       aria-label={gt`Selection actions`}
-      className="fixed z-50 flex flex-wrap gap-0.5 rounded-control surface-popover p-1"
+      className="fixed z-50 flex min-h-8 flex-wrap items-center gap-0.5 rounded-project-icon surface-popover p-0.75"
       onPointerDown={(event) => event.preventDefault()}
       onKeyDown={(event) => {
         event.stopPropagation();
@@ -233,32 +304,49 @@ export function AssistantSelectionToolbar({
         }
       }}
     >
+      {/* Cite is the toolbar's primary action, so it sits on the selected fill. */}
       {onCite ? (
-        <Button
-          type="button"
-          size="sm"
-          variant="ghost"
-          disabled={tooLong}
-          aria-label={tooLong ? gt`Selection is too long to cite` : gt`Cite selection in composer`}
-          onClick={cite}
-        >
-          <QuoteIcon aria-hidden="true" />
-          {tooLong
-            ? gt`Shorten selection`
-            : gt({ context: "verb, button that quotes the selected text" })`Cite`}
-        </Button>
+        <>
+          <span className={tooLong ? "flex" : "flex rounded-control surface-selected-soft"}>
+            <Button
+              variant="ghost"
+              size="xs"
+              disabled={tooLong}
+              aria-label={
+                tooLong ? gt`Selection is too long to cite` : gt`Cite selection in composer`
+              }
+              aria-keyshortcuts={citeShortcut ?? undefined}
+              onClick={cite}
+            >
+              <TextQuoteIcon aria-hidden="true" />
+              {tooLong ? gt`Shorten selection` : gt`Cite in composer`}
+              {!tooLong && citeShortcut ? <Kbd>{citeShortcut}</Kbd> : null}
+            </Button>
+          </span>
+          <span aria-hidden="true" className="h-4 w-px shrink-0 bg-divider" />
+        </>
       ) : null}
       {onAskInSideChat ? (
-        <Button type="button" size="sm" variant="ghost" disabled={tooLong} onClick={askInSideChat}>
-          <MessagesSquareIcon aria-hidden="true" />
-          {gt`Ask in side chat`}
-        </Button>
+        <>
+          <Button variant="ghost" size="xs" disabled={tooLong} onClick={askInSideChat}>
+            <MessagesSquareIcon aria-hidden="true" />
+            {gt`Ask in side chat`}
+          </Button>
+          <span aria-hidden="true" className="h-4 w-px shrink-0 bg-divider" />
+        </>
       ) : null}
+      <Button variant="ghost" size="xs" onClick={copy}>
+        <CopyIcon aria-hidden="true" />
+        {gt({ context: "verb, copies text to the clipboard" })`Copy`}
+      </Button>
       {readable ? (
-        <Button type="button" size="sm" variant="ghost" onClick={read}>
-          <Volume2Icon aria-hidden="true" />
-          {gt`Read from here`}
-        </Button>
+        <>
+          <span aria-hidden="true" className="h-4 w-px shrink-0 bg-divider" />
+          <Button variant="ghost" size="xs" onClick={read}>
+            <Volume2Icon aria-hidden="true" />
+            {gt`Read from here`}
+          </Button>
+        </>
       ) : null}
     </div>,
     document.body,

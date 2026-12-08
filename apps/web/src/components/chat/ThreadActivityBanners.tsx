@@ -327,37 +327,34 @@ export function branchMismatchBannerItem(
   resolve: MessageResolver = m,
 ): ComposerBannerStackItem {
   const { mismatch } = input;
-  const branchTooltip = (
-    <SharedTooltipTrigger
-      render={
-        <code className="min-w-0 truncate font-medium text-foreground">
-          {mismatch.threadBranch}
-        </code>
-      }
-      label={
-        <>
+  return {
+    id: `branch-mismatch:${input.mismatchKey}`,
+    variant: "warning",
+    icon: <GitBranchIcon />,
+    title: resolve(msg("Branch changed")),
+    description: (
+      <SharedTooltipTrigger
+        render={<span className="min-w-0 truncate" />}
+        label={
           <T>
             This thread last ran on <Var>{mismatch.threadBranch}</Var>. Sending will continue on{" "}
             <Var>{mismatch.currentBranch}</Var>.
           </T>
-        </>
-      }
-    />
-  );
-  return {
-    id: `branch-mismatch:${input.mismatchKey}`,
-    variant: "info",
-    icon: <GitBranchIcon />,
-    title: (
-      <span className="flex min-w-0 items-baseline gap-1.5">
+        }
+        side="top"
+      >
         <T>
-          <span className="shrink-0 font-normal text-muted-foreground">Branch changed from</span>
-          <Var>{branchTooltip}</Var>
+          was <Var>{mismatch.threadBranch}</Var>
         </T>
-      </span>
+      </SharedTooltipTrigger>
     ),
     actions: (
-      <Button size="xs" variant="ghost" disabled={input.restoreDisabled} onClick={input.onRestore}>
+      <Button
+        size="xs"
+        variant="secondary"
+        disabled={input.restoreDisabled}
+        onClick={input.onRestore}
+      >
         {input.restoring ? <T>Restoring...</T> : <T>Restore branch</T>}
       </Button>
     ),

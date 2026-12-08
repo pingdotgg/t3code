@@ -39,7 +39,6 @@ export function resolveSelectionToolbarPosition(
     y: above >= minTop ? above : below <= maxTop ? below : minTop,
   };
 }
-
 type SelectionRect = { left: number; top: number; right: number; bottom: number };
 
 export function isSelectionRectVisible(rect: SelectionRect, clips: readonly SelectionRect[]) {

@@ -393,6 +393,16 @@
   "3b19d691f2c79ea8": [["names"], " reacted with rocket emoji"],
   "b54f5b24c2e54e66": [["names"], " reacted with eyes emoji"],
   "282ea8ade30077e7": "You",
+  "f9365a94ba556723": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["label"], ", ", ["count"], " stack layer through #", ["number"]],
+        "other": [["label"], ", ", ["count"], " stack layers through #", ["number"]]
+      }
+    ]
+  ],
   "fdd298e5952bda51": "Answer the question to edit queued messages",
   "84207cfdd492fd97": "Context, no code",
   "79ffc779b271fe0b": [
@@ -431,6 +441,19 @@
   "a5d0450a81e31cfa": "Paste the secret",
   "5b9acf8a434c232e": "Saved securely and kept private",
   "383ec0d25615ca90": ["Use a 1Password reference like ", ["example"], "."],
+  "6e0ac92f285866e9": ["Not available on this server: ", ["hint"]],
+  "a033a865a7861bfe": ["Authenticated as ", ["account"], " · ", ["detail"]],
+  "c0012a8eed24d513": ["Authenticated as ", ["account"]],
+  "2dd1b3ac133792fd": ["Authenticated · ", ["detail"]],
+  "ba513bd51a61d626": "Authenticated",
+  "c00323370f90cbca": ["Available. ", ["hint"]],
+  "42ea98e35c9634c1": ["Every ", ["provider"], " host is turned off."],
+  "b614bcadc63db44f": [
+    "Not authenticated on this server. Sign in with the ",
+    ["tool"],
+    " tool on the server host, or save a token here."
+  ],
+  "98ab3de98919a4ea": ["Could not verify ", ["provider"], ". ", ["detail"]],
   "449bdf8b5897d197": [
     [
       "count",
@@ -1650,6 +1673,66 @@
       {
         "one": ["Tried to set the theme ", ["count"], " time"],
         "other": ["Tried to set the theme ", ["count"], " times"]
+      }
+    ]
+  ],
+  "aef5df95b3f3c660": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Checked MCP servers ", ["count"], " time"],
+        "other": ["Checked MCP servers ", ["count"], " times"]
+      }
+    ]
+  ],
+  "888e374f90f72c5c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to check MCP servers ", ["count"], " time"],
+        "other": ["Tried to check MCP servers ", ["count"], " times"]
+      }
+    ]
+  ],
+  "e9b9f9db57cc859f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Set up ", ["count"], " MCP server"],
+        "other": ["Set up ", ["count"], " MCP servers"]
+      }
+    ]
+  ],
+  "f80b4b6d124f8863": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to set up ", ["count"], " MCP server"],
+        "other": ["Tried to set up ", ["count"], " MCP servers"]
+      }
+    ]
+  ],
+  "b4bd920198f2446f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Removed ", ["count"], " MCP server"],
+        "other": ["Removed ", ["count"], " MCP servers"]
+      }
+    ]
+  ],
+  "b9a1b086b2f18ed6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to remove ", ["count"], " MCP server"],
+        "other": ["Tried to remove ", ["count"], " MCP servers"]
       }
     ]
   ],
@@ -3457,6 +3540,18 @@
   "b194c0c461e28712": ["Feedback sent to OpenAI.\n\nThread ID: `", ["feedbackId"], "`"],
   "a1dbcb6bfbe48af8": ["Could not send feedback to OpenAI.\n\n", ["errorMessage"]],
   "4f6f8b15315d1da7": "An error occurred.",
+  "7c3356f5c9b20257": "<1m",
+  "be0b1613de92e6ea": [["count"], "m"],
+  "2623428ac6566efa": [["count"], "h"],
+  "0494da6b334ce1dc": [["count"], "d"],
+  "99176868269d7231": "More",
+  "d45dc451f6f567a2": "Arrange",
+  "768276567a03861e": "Settle",
+  "9d8419ae066f8832": "Reorder",
+  "a0e3354bdf2fe7d5": "Pin",
+  "08a29ac62ed7b44d": "Unpin",
+  "912fa18b4e5bb780": "Unsettle",
+  "1fd83569bffef27c": "Unsnooze",
   "0311ad49db915a1c": "Repositories",
   "ffb70d35dc17a8fa": "Choose repositories",
   "3b547051bce84063": "No repositories",
@@ -3646,6 +3741,34 @@
   "db435cff553147fd": "Running source control action",
   "958ec4f90d68fdc9": "Source control action failed.",
   "826ca2fdfddfd546": ["Running ", ["hook"], "..."],
+  "710b4429b8e77959": "You are offline",
+  "73ae933280f91012": "Syncing threads...",
+  "4b1d10bc052bf149": "Loading threads...",
+  "b657e8b493467eb8": ["Reconnecting to ", ["environment"]],
+  "d4efac8239be04b7": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Reconnecting ", ["count"], " environment"],
+        "other": ["Reconnecting ", ["count"], " environments"]
+      }
+    ]
+  ],
+  "db330a304b3c7a17": "Not connected",
+  "5bd53cc3c8ecec50": "Loading environments",
+  "06a6837ef2355d03": "Checking saved environments on this device.",
+  "476fd625ccf17b09": "No environments connected",
+  "e5739bec88e46560": "Add an environment to load projects and start coding sessions.",
+  "b0a2aea74890dbd9": "Environment unavailable",
+  "a1b1ad7638c27b05": "The saved environment is offline. Check the URL or start the environment, then retry.",
+  "4232ec1946495fe2": "Loading threads",
+  "45309e4e87cd56db": "Connecting to environment",
+  "552e6bb504844616": "Loading projects and threads from the saved environment.",
+  "78ae0b1006dcefe8": "No projects found",
+  "f5fc4bc69775b43d": "The connected environment did not report any projects.",
+  "2451a27fb2dd15e8": "No threads yet",
+  "7c2012f984145017": "Create a task to start a new coding runtime in one of your connected projects.",
   "693b52d94887fcc3": "Microphone access is required for voice input. Allow access in your browser or system settings and try again.",
   "32797e6594b78e39": "Voice transcription is still finishing. Try again shortly.",
   "e0296e22375fb2af": "Voice transcription is not available for this language.",
@@ -5145,6 +5268,48 @@
       }
     ]
   ],
+  "51963f5d0bd9ccdf": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Listed MCP servers",
+        "declined": "Declined to list MCP servers",
+        "failed": "Failed to list MCP servers",
+        "inProgress": "Listing MCP servers",
+        "other": "Listing MCP servers",
+        "stopped": "Stopped listing MCP servers"
+      }
+    ]
+  ],
+  "e6cda34a73899236": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Set up an MCP server",
+        "declined": "Declined to set up an MCP server",
+        "failed": "Failed to set up an MCP server",
+        "inProgress": "Setting up an MCP server",
+        "other": "Setting up an MCP server",
+        "stopped": "Stopped setting up an MCP server"
+      }
+    ]
+  ],
+  "5ab61492f25b40ff": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Removed an MCP server",
+        "declined": "Declined to remove an MCP server",
+        "failed": "Failed to remove an MCP server",
+        "inProgress": "Removing an MCP server",
+        "other": "Removing an MCP server",
+        "stopped": "Stopped removing an MCP server"
+      }
+    ]
+  ],
   "18b653ce619754d2": [
     [
       "status",
@@ -5327,6 +5492,60 @@
       }
     ]
   ],
+  "946012c2d263ccd3": "Thinking",
+  "e9425ec49c42b470": "Thought",
+  "547f96861c267f10": "Read file",
+  "7e2c9d593ebbeb07": [["path"], " +", ["count"], " more"],
+  "571efb12978c1c17": ["Context compacted after ", ["age"], " idle"],
+  "c2c58c0234355f79": "Subagent",
+  "812f4df4864ba0f4": "Command",
+  "2f7cc468e7ae06d8": ["Changed ", ["fileName"]],
+  "d4471bc42477dbff": "Searched the web",
+  "9e804a6f336ca577": "Approval requested",
+  "07f0df035a3cea89": "Input requested",
+  "8ddb4a77c3d05bb4": "Checkpoint captured",
+  "e2927f34730718d0": "Interrupt requested",
+  "bd4f319919f61b8c": "Run interrupted",
+  "499d4cb718be8538": "Usage limit reached",
+  "257edec5a125ff6e": "Provider error",
+  "dd4c9171aa1932db": "Context handed off",
+  "93518930036bf744": "Thread forked",
+  "680804065f42e3a9": "Thread created",
+  "40a7e6fe2f6fce24": "Feedback for the T3 team",
+  "fd895c390f33d87d": "Move this thread",
+  "804788512db53b4b": ["Link ", ["target"]],
+  "3731506899160dae": "Tool call",
+  "16f96e4020f1904a": "Proposed plan",
+  "91fd96002f12aebc": "Plan updated",
+  "dcd6d2153897f9d9": "User message",
+  "f43267cdde770d6a": "Assistant message",
+  "9e04b82c3fc2dbe5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " changed file"],
+        "other": [["count"], " changed files"]
+      }
+    ]
+  ],
+  "1b8bff3c6b607a41": [["completed"], "/", ["total"], " completed"],
+  "765df8cc0e8f9ddd": "File change",
+  "91c3bfc16eff1f65": "File search",
+  "eb3d2650a8b6632a": "Web search",
+  "1f04bb13e0cc55da": "Tool",
+  "58f82f7100dc158f": ["You stopped after ", ["duration"]],
+  "78c7ab410041fdc3": "You stopped this response",
+  "5adf4a9b90f2f182": ["Worked for ", ["duration"]],
+  "29b81a372276b911": "Worked",
+  "dcfb78b72269e855": ["Continued for ", ["duration"]],
+  "01d648b9b0fedad7": "Continued",
+  "5ede12d8455e7071": "Earlier work",
+  "01a5a4203bb508e0": ["Running ", ["program"]],
+  "d0afd5296ea5b685": ["Failed ", ["program"]],
+  "fa8fc2599c4baea4": ["Declined ", ["program"]],
+  "9381c8db61c7b0d4": ["Stopped ", ["program"]],
+  "2916e741be39d31d": ["Ran ", ["program"]],
   "49b406b255637447": "Preview limited to files under 50 MB.",
   "ad271893f311ae30": "This archive contains more than 2,048 entries.",
   "81cddad25a0e45f4": "An archive path is too long to preview.",
@@ -5520,6 +5739,9 @@
   "4dd1e2dd1d52ded5": "Update environment preferences",
   "ed540e076c53684e": "Read themes",
   "d2adc348f98c2ee6": "Set the theme",
+  "97c5edf5963a188d": "List MCP servers",
+  "eb9a5eca00ab1289": "Set up an MCP server",
+  "8c543c73a3b7c3f5": "Remove an MCP server",
   "5d0073f8f89c6872": "Launch a project thread",
   "4409a4deca3eda41": "List projects",
   "f9e808763f69d497": "Read a project",
@@ -5555,7 +5777,6 @@
   "2decd7b55c7e3ff2": ["Searched ", ["query"]],
   "e5019e8ccbb2fe6d": ["Searched in ", ["target"]],
   "68a6002c522ab033": ["Read file +", ["count"], " more"],
-  "547f96861c267f10": "Read file",
   "27b24e3e8eaada60": ["Read ", ["path"], " +", ["count"], " more"],
   "1eda8f0046341481": ["Read ", ["path"]],
   "730cbd27813906fc": [
@@ -5638,9 +5859,12 @@
   "39adbae8d6cc5a6e": ["in ", ["duration"]],
   "ef8e07afd76da1f0": ["↻ ", ["duration"]],
   "cae675e4fe1f0bae": ["resets in ", ["duration"]],
+  "32f558587244cfc1": "runs out now",
+  "43132c012590f9e0": ["runs out in about ", ["duration"]],
   "57b9b005b24f55c5": "Plain text",
   "d09775b3946ffc98": "Assembly",
   "2e90146a23faa738": "Ask anything. @ files, $ skills, / commands",
+  "d6a4a876b609672c": "Ask for changes, send follow-ups, or attach images",
   "33d049d4935616a6": "Context menu",
   "e692e031f82cd6d3": "Editor",
   "9cabf6351248fa9d": "Open in editor",
@@ -5758,8 +5982,6 @@
   "6e4e458bf87aab2f": "Return to the provider and try again.",
   "6201064c845571c1": "Reconnect to the environment and try again.",
   "973ddef4f49f2163": "Device",
-  "499d4cb718be8538": "Usage limit reached",
-  "257edec5a125ff6e": "Provider error",
   "8d7d4c2cb1e435e6": ["Retrying provider (", ["progress"], ")"],
   "bbcaa620cee86923": [
     [
@@ -5797,18 +6019,13 @@
   "47f95f4de9ad6ad4": "Created thread",
   "087a8b438583ce99": "Thinking",
   "506b8c7398c3eba8": "Command",
-  "2f7cc468e7ae06d8": ["Changed ", ["fileName"]],
   "3e46100a6e6ab6cf": "File change",
   "6e56a289346003a5": "File search",
-  "d4471bc42477dbff": "Searched the web",
   "c88c197f21703ff3": "Web search",
-  "8ddb4a77c3d05bb4": "Checkpoint captured",
   "35856b73c20c09cc": "Tool call",
   "2f0365a92862cf13": "Tool",
   "3eea9d71e49b0c3f": ["Tasks ", ["done"], "/", ["total"]],
-  "9e804a6f336ca577": "Approval requested",
   "2f4fd2c1c3dd6a80": "Answered questions",
-  "07f0df035a3cea89": "Input requested",
   "e3da1d6d6694b748": "Group by repository",
   "36831bc0db6942ef": "Group by repository path",
   "8d8e2265dc1a2795": "Keep separate",
@@ -6059,14 +6276,15 @@
   "5a5871ff4f304d82": ["Toggle main sidebar (", ["shortcut"], ")"],
   "982fab1ffc4881b4": [["label"], " (", ["shortcut"], ")"],
   "3d57efc5e941cd4b": "Threads",
+  "2a10055efb49728d": "Design system",
   "9ca05b5fe661652d": "Search refs...",
   "ed84bc1fcb047d58": "Start worktree from remote",
-  "abe09be0859888d6": "current",
   "35305496295eb206": "worktree",
-  "741ff4e0a092e805": "remote",
   "1dc0cb0161f8c271": "default",
+  "499f5e0160bec5ab": "Current branch",
   "4a293e5eccd4847d": "No refs found.",
   "24f207ab3dee1a15": "Start from remote",
+  "de68c3e562772f2c": "fetches first",
   "4cc01e8063a057e9": "Uses the latest commit of the base branch’s tracked remote branch, even if its name differs. Otherwise uses the same-named branch on origin. Uses your local branch if that remote branch is missing.",
   "688481c7d3782a33": "New worktree",
   "83a00a8b00f571db": "Current checkout",
@@ -6087,12 +6305,16 @@
   "f438670e424867a6": "Failed to copy path",
   "715bb3406a22f84d": "Each repository starts from its own default branch",
   "5b971ee9c0fee782": ["Repositories start from ", ["branch"], " where they have it"],
+  "7320cf4b863ff9f5": ["Workspace: ", ["workspace"]],
+  "e7fa4b36cd271dda": "Auto balance",
   "094778b30d68d027": "Each model starts in its own worktree.",
+  "c1ea12f695c35310": "Start in a new worktree",
   "a1ebe663f55465b5": "Run on",
   "3ee53199085cd423": ["Run context: ", ["context"]],
-  "e7fa4b36cd271dda": "Auto balance",
   "0835c108d19201de": "Run on",
   "b969a1b480d68ad4": "Workspace",
+  "d1c751f4ebde4dc8": "Worktree",
+  "5f1f54e42cd5b57a": "Previous worktree",
   "7c2184e604649f63": "Stop the current turn to switch worktrees.",
   "780bf019846f3721": "Clipboard API is unavailable while copying branch name.",
   "3dad39d8368e9841": "Failed to copy branch name to the clipboard.",
@@ -6126,6 +6348,10 @@
       }
     ]
   ],
+  "1dadc44b470b8cea": "Create",
+  "4668aee27924f16d": "Remote",
+  "ca91386f5c720349": "Local",
+  "af7f5b67ffcaa65e": "Loading ref…",
   "cfda2965d282afc2": ["Branch: ", ["branch"]],
   "56e37d3423dd9ed7": [
     "Create new ref \"",
@@ -6135,7 +6361,6 @@
     },
     "\""
   ],
-  "d4b2f7ee5a355f8b": "Workspace",
   "52fe31800606ec22": "Add to another machine",
   "73aa44f35aa128cb": "Insight",
   "2336aeedb9bb9c14": "Note",
@@ -6231,6 +6456,10 @@
   "b4166372ce095fd6": "Timed out waiting for the thread to rewind.",
   "2913733011424704": [["reason"], " Start a new thread to use this model."],
   "34fd3a406e968395": ["Review: ", ["label"]],
+  "1afc6188772d29dd": "Could not snooze thread",
+  "c91d9833437dbf90": "The reset time has passed. Retry the thread manually.",
+  "99b72aeecee88e20": "Failed to wake thread",
+  "28aac5ae57d05f80": "Failed to snooze thread",
   "696b026b87e24dcc": "The composer is not ready",
   "01988d83c978dcb0": "Try citing the selection after the connection or pending input is resolved.",
   "b10f802fa3f8a882": "Try replying after the connection or pending input is resolved.",
@@ -6256,6 +6485,7 @@
   "04c97ae61f290b83": "Side chats start after the first message.",
   "48b6684ebd5e0190": "Available once the thread's worktree is set up.",
   "f8abce94738017ae": "Failed to compact context.",
+  "b5c3bd0f05b3cde3": "The chat isn't ready to accept input right now.",
   "a4207f6bc2774754": [
     [
       "count",
@@ -6307,7 +6537,6 @@
   "65c0e1f3e7dcdb5e": ["Clone ", ["source"], " ", ["hint"]],
   "7de91e99c8908488": "Open Settings -> Source control & issues to configure this provider.",
   "98192642bb3e48bc": "Sources",
-  "b0a2aea74890dbd9": "Environment unavailable",
   "caa7eab3d2b45bf3": [["environment"], " is not connected."],
   "8f9283941fb0dbdb": "The selected environment is not connected.",
   "5fc39e81d8249875": "Environments",
@@ -6447,13 +6676,22 @@
   "26561a1523aa23d3": "Change appearance",
   "5e351fc3c9f2c301": "Toggle theme editor",
   "02c340f8d0bb7649": "Current",
-  "2f385da7651ca4b1": ["Permissions: ", ["label"]],
-  "f0d4573b2e03e2a7": "Permissions",
   "6443f220f6574402": ["Preview ", ["path"]],
   "32fc3d65c651252d": "Confirm action",
   "ba27d9c3929e12cb": "This action requires your confirmation.",
   "e74139c17fab1fa1": "Confirm",
   "4e1e3ca19a39d805": ["New device signed in to ", ["environmentLabel"]],
+  "eafabd7f251f7a5b": [
+    "New device signed in to ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " environment"],
+        "other": [["count"], " environments"]
+      }
+    ]
+  ],
   "2e884d1919abbaa9": [["device"], " connected through ", ["product"], ". Not you? Review it."],
   "90cc5d5cf1ea1132": [
     [
@@ -6521,7 +6759,6 @@
   "dd2bf8db8f44ab76": "Uncommitted",
   "bdad1a43dd00bd8f": "Changes",
   "47e42af053fd291e": ["Turn ", ["count"]],
-  "3731506899160dae": "Tool call",
   "08ee131f304c3cfa": "Commit",
   "7a5d1c9379d91c1d": "Latest turn",
   "44ef16f15cee8fc2": "Project folder",
@@ -7053,7 +7290,6 @@
   "b811b5f23bd8c714": ["Permissions have changed for ", ["label"]],
   "84e3d9146dd3e79f": "This connection still uses the old permissions, so some actions may no longer be available. Pair again using a new link with the permissions you need.",
   "0456cc6a5159b7f9": "Open Sharing & access",
-  "5f1f54e42cd5b57a": "Previous worktree",
   "68b22e747355ffc4": ["Cloning ", ["name"]],
   "744985ab3a0d1e4e": "Cancel",
   "60bbf444f2350154": "Failed to cancel clone",
@@ -7461,7 +7697,6 @@
   "63017a5a1c6eb4e8": "Offline",
   "f657d8e63da15324": "Monitoring",
   "6268469827bc3657": "Plan Ready",
-  "1afc6188772d29dd": "Could not snooze thread",
   "feb74aaaa671c005": "That snooze time has passed. Choose another time.",
   "9fc9c45ad6a9bd17": "Thread action unavailable",
   "c09ae2eda0c0bdb5": "This connection cannot change one or more selected threads.",
@@ -7472,12 +7707,10 @@
   "44d341907571bd4f": "Failed to rename thread",
   "19180f7cff28da58": "Failed to settle thread",
   "a2443e01cb5501bc": "Failed to un-settle thread",
-  "99b72aeecee88e20": "Failed to wake thread",
   "aaaf9d1c347e7d96": "Failed to pin thread",
   "00659cc1f70ba570": "Failed to unpin thread",
   "b06495be9eda6e6c": "Failed to reorder active threads",
   "dff11c9fb579760b": "Failed to reorder pinned threads",
-  "28aac5ae57d05f80": "Failed to snooze thread",
   "4155b76a259950e4": ["Settle (", ["count"], ")"],
   "09c559484f1464e3": ["Snooze (", ["count"], ")"],
   "bc5ec5a92e253965": "Custom…",
@@ -7529,7 +7762,6 @@
   "90ed733a01d81862": ["No active threads in ", ["project"]],
   "88ebc386a522f422": "No threads in these projects yet",
   "cbe7b2d6bc34a814": ["No threads in ", ["project"], " yet"],
-  "2451a27fb2dd15e8": "No threads yet",
   "9d9449dceadb1b2c": [
     [
       "count",
@@ -7999,11 +8231,8 @@
   "0f1b6a056664b5d9": "Unable to open path",
   "6a3e1703658aff72": "Unable to initialize libghostty-vt",
   "8b9207fb5f694c45": [["message"], ". Close and reopen the terminal to retry."],
-  "7ddf4a6c388df5f9": "Single",
-  "8439849a7c713585": "Stacked",
-  "bceed73aed25e9b6": "Side by side",
-  "d3b0cba53b777347": ["Close ", ["terminal"], " (", ["shortcut"], ")"],
-  "b628586cd575faab": ["Close ", ["terminal"]],
+  "3d32d7cc87a9b89c": "Process running",
+  "e26c6e922d1a8753": "Last command failed",
   "e7a3239dc21174b3": ["Split Terminal Horizontally (max ", ["max"], " per group)"],
   "2dabec80d98ce6b2": ["Split Terminal Horizontally (", ["shortcut"], ")"],
   "aaafb6a4f3355d07": "Split Terminal Horizontally",
@@ -8014,6 +8243,11 @@
   "455a49ba1fb24aef": "New Terminal",
   "cbbd08753f9cc234": ["Close Terminal (", ["shortcut"], ")"],
   "c058cbab7f260701": "Close Terminal",
+  "b37ce41edd72b91c": "Terminals",
+  "8439849a7c713585": "Stacked",
+  "bceed73aed25e9b6": "Side by side",
+  "d3b0cba53b777347": ["Close ", ["terminal"], " (", ["shortcut"], ")"],
+  "b628586cd575faab": ["Close ", ["terminal"]],
   "9b1326a11cfe3308": "No terminal sessions for this thread yet.",
   "f49a87f1d9610d58": "Runs when a worktree thread starts, and when its folder is restored",
   "98afc858aabb8604": "Runs when a thread's worktree is removed",
@@ -8533,7 +8767,6 @@
   "a00152beb1dfb9b0": "Unsupported image type",
   "945fc37af717d8d2": "Original file is no longer available",
   "9b2c37550a7641c3": "Upload could not start",
-  "db330a304b3c7a17": "Not connected",
   "387850e113c7c8fc": [["reason"]],
   "aa7388bbde62cd14": "Uploaded attachment could not be verified. Attach the file again.",
   "62fa1bcd43970758": "Uploaded attachment expired. Remove it and attach it again.",
@@ -8705,6 +8938,9 @@
     },
     " to change its settings."
   ],
+  "854b8ed9e0a7bb1d": "Design system breadcrumb",
+  "1b03ba791c124f43": "Turn player",
+  "5971719c798fcd25": "Design system",
   "886648d451e3a22e": "Preview is desktop-only",
   "5941315e5a7107f4": "Open T3 Code in the desktop app to use the in-app preview.",
   "90a6c242444b4d46": [
@@ -8971,14 +9207,18 @@
     },
     " characters."
   ],
+  "e398e4f5da6b8d8c": "View source",
   "4ba4497d44b69930": "Could not open the cited response",
   "9589508432b3f913": "Click the citation to try again.",
   "6d81f52fa8882a54": "The quoted text has changed",
   "e6314752a98ebf43": "Showing the source response. The saved quote is unchanged.",
+  "f93da03652b8fe10": "Copied to clipboard",
+  "ee82f3f5d469c109": "Could not copy selection",
+  "f6b33f6c6ccc404d": "Selection actions",
   "ffabe82493bb2edc": "Selection is too long to cite",
   "9e1e62e0dcb6c4a6": "Cite selection in composer",
   "3f14c9a413fb5094": "Shorten selection",
-  "66181bbbc33b88fc": "Cite",
+  "a71d5a06de7f2d4a": "Cite in composer",
   "b4e94c16db1d9373": "subagent",
   "a296bc3c238859b9": "command",
   "b6ef047cb7b6c0dd": "monitor",
@@ -9044,7 +9284,9 @@
   "5ab6871c01dee1db": "Type your own answer, or leave this blank to use the selected option",
   "dda50387fe076103": "Choose a project above to start a thread",
   "94722bcbd8fb621e": "Enable a provider in Settings to send a message",
+  "c54e1e3ab0a0dddc": "Ask anything, @tag files/folders, $use skills, or / for commands",
   "aa043d5d3cbc027c": "Use suggested prompt",
+  "22476fd61860fc61": "Ask anything…",
   "1729510a38d64340": "Live transcription",
   "f8f53a7be3e36bb7": [
     "Switch to",
@@ -9054,6 +9296,7 @@
       "v": "v"
     }
   ],
+  "f7e17fa98210e03d": "Drop files to attach",
   "bb5a5ea74c0d66a4": "Fast and Ultrafast are unavailable with this ChatGPT connection. Use an existing Codex CLI login for speed options your account supports.",
   "5c0eb4217bb673bd": "Using ChatGPT plan",
   "8db02b98d4297404": ["Thread actions for ", ["title"]],
@@ -9102,14 +9345,8 @@
   "95021203628e2378": "Revert files too",
   "c1c9ebabaa960f8c": "Revert and keep changes",
   "a1aa5adb2216d8b8": ["Approval from ", ["title"]],
+  "fdf81f92b078412f": ["Approval needed from ", ["title"]],
   "a78c8455ab1af621": "Failed to submit approval decision.",
-  "3c3c80c2618f768d": [
-    "Approval needed from ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
   "1b1131295f62c44c": "Provider process is gone. Interrupt or restart the child thread to respond.",
   "410ca2b79a82f31f": [
     "Couldn't load output: ",
@@ -9122,9 +9359,13 @@
   "890b662798f00182": "No output.",
   "346e42415ac6d374": "Earlier output not shown",
   "c1bd3baa29cca071": "More composer controls",
+  "c9abb1f1d73b02f5": "Command approval",
+  "477d148a74f0ac47": "File change approval",
+  "5ae2b3ee66548b5c": "Permission approval",
+  "add82518010638d9": "Cancel approval",
   "3276283a85b605cb": "Image attachment",
-  "2b42c1091a72572f": "Draft attachment may not persist",
   "92628396c558d315": "Preparing",
+  "2b42c1091a72572f": "Draft attachment may not persist",
   "663b7ebb68c09c16": ["Retry upload for ", ["name"]],
   "ca2186d929e928bc": ["Remove ", ["name"]],
   "144142ac0ee6dd52": ["Play ", ["name"]],
@@ -9157,34 +9398,33 @@
   "8af18b4dc099e213": ["Code language: ", ["language"]],
   "62e73a0258ffec13": "Search languages",
   "71d8b593668d2106": "No matching languages.",
-  "f7801b67d901b54d": "Files and folders",
-  "a1959ad320a84f28": "Commands",
   "3625049ca3119da9": "Skills",
-  "8f8e68974908693e": "App",
-  "1d6a28301430f480": "App Skill",
-  "5dbdd54325665f31": "Repo",
-  "03932b8b4db32023": "Repo Skill",
-  "0e40afc9b250553b": "Project",
-  "e77138751ebb3336": "Project Skill",
-  "fafab0bfb3ad9d97": "Personal",
-  "d97769037cd3f5c1": "Personal Skill",
-  "73c7d011dc4a1460": "System",
-  "aa1023c0da042671": "System Skill",
-  "6f176bfd1cc995af": "Provider",
-  "a0723eefb9a880c7": "Provider Skill",
+  "05219afa58194be9": "Personal",
+  "3bbde4ee94b26fc1": "Project",
+  "60b330d6c0b5f65c": "Plugins",
+  "f7801b67d901b54d": "Files and folders",
+  "ca4c9a2f87404e30": "Machines",
+  "245c4473a9c5c88f": "Models",
+  "c3f26cc5aa08f000": "Pull requests and threads",
+  "a1959ad320a84f28": "Commands",
+  "56b09be043f83769": "Loading pull requests...",
   "cd358c393d027b01": "No skills found. Try / to browse provider commands.",
   "9b58ae686ab3c847": "No matching files or folders.",
   "c073826b4a985c97": "No matching command.",
+  "a2b67059b7710346": "Navigate",
+  "59bebe4e64af7a9b": "Run",
+  "1f3aa30bfb8f2eb1": "Insert",
   "4d6e99a8f2d89906": "Open provider settings",
   "4a2910e1cc245da8": "No provider available",
   "bfe31dadc9126bc6": "Clipboard API is unavailable while copying Codex feedback thread ID.",
   "d76cb55304e8b30c": "Failed to copy Codex feedback thread ID to the clipboard.",
   "868c5460ca1ae356": "Could not copy thread ID",
-  "134dda79db45a126": "Copy ID",
+  "90b4f7b247511d54": "Copy thread ID",
   "faa445c38ffaeb3f": "Dismiss feedback notice",
   "aca49af80df5d1da": ["Permissions: ", ["mode"], ". ", ["description"]],
   "a780c1b51c861343": ["Permissions: ", ["mode"]],
   "77a5a402f217da4b": "Permissions",
+  "f0d4573b2e03e2a7": "Permissions",
   "6e389393e0a32fda": "Your next message starts a fresh session",
   "e037b5138d879a2a": "The agent won't see earlier messages in this thread.",
   "47d48991411b7be7": "Keep the current session",
@@ -9203,34 +9443,46 @@
   "25c5ce0cd564a6eb": [["option"], " On"],
   "e124560813bfaf77": [["option"], " Off"],
   "7a011c17a2c1423b": "Fast mode",
+  "eb2f809e0c2899f4": ["Reasoning: ", ["detail"]],
+  "d8f19562174b57a4": "Options",
   "32cf7644d9c2ba41": "Default",
   "ec8f64656b3d83a8": "On",
   "5247616dc4bf5c38": "Off",
-  "d8f19562174b57a4": "Options",
   "3fbd7249c987df12": "Effort",
-  "0ed645b93e33d0b7": "Fast",
-  "12cf096dc7f93d43": "Standard",
   "1ed68d1bf9db2d7a": "No effort levels",
   "c4a614427d045f96": "Cancel",
-  "b4707ca271ed6492": "Decline",
+  "9b21cb7d12ee73d7": "Deny",
   "bf587ec07350b1ba": "Always allow this session",
-  "a33947f17a81a235": "Approve",
+  "db0f11e47810189c": "Allow",
   "a8175464e9a87042": "More approval options",
+  "7bae8ad099c8ab34": "More",
+  "b4707ca271ed6492": "Decline",
+  "a33947f17a81a235": "Approve",
+  "217be9289bda5383": "Your answer is ready to submit.",
+  "9ad2772c8889d96f": "Select one or more options.",
+  "5356f6bc19a8ec85": "Select one option.",
+  "1b88033bee5a9d4e": "Submitting…",
+  "41f80cd5e5ee9ff2": "Next",
+  "3e6dabf84db3ba18": "Submit answers",
+  "56554612dadd2e3b": "Answer",
   "6c11f1262e9345cf": "Show the question and its options",
   "8d81f55316b149aa": "Hide the question and its options",
+  "4664bc74668eba7f": "Question",
+  "495fcf43280549d1": [["provider"], " needs an answer"],
+  "f2491d1cd8ba6272": "The agent needs an answer",
   "2b5e43938bc6c7cf": "Dismiss question without answering",
+  "5b9f3a62e0f812fc": "Let me write an answer",
+  "786e36352b17e2bf": "Previous",
+  "025538a612b475ea": "Skip",
   "22fd06b218d9da8a": "Submitting...",
   "90fb00d7799dd2a1": "Submit",
-  "41f80cd5e5ee9ff2": "Next",
   "5df4ae7aee07f400": "Next question",
-  "3e6dabf84db3ba18": "Submit answers",
   "2e34de0062311a6e": "Submit answer",
   "3f3fb47cac945d51": "Stopping",
   "e7bc4bcbd3a22324": "Stop generation",
   "5274e0fdc6fa45c5": "Stopping…",
   "54ecd49e45235577": "Interrupt",
   "b81daff902d87761": "Previous question",
-  "786e36352b17e2bf": "Previous",
   "1c536540feb64924": "Update queued message",
   "1649ccefd902d891": "Compact and send",
   "cafb1572aed1f86a": "Queue message",
@@ -9244,6 +9496,7 @@
   "1d299a360bcea728": ["Click to queue, ", ["modifier"], "-click or ", ["shortcut"], " to steer"],
   "6535a3ef7ba9a4f6": ["Click to queue, ", ["modifier"], "-click to steer"],
   "5bd30d8401172eb3": ["Summarize ", ["tokens"], " tokens of history, then send"],
+  "c554ebb7dde2f490": "Queue",
   "b0ddc339e97e7f96": ["Compact ", ["tokens"], " tokens of history before sending"],
   "5f76b92791b4a117": ["Next send keeps all ", ["tokens"], " tokens."],
   "9019ea486c8c2827": ["Next send compacts ", ["tokens"], " tokens first."],
@@ -9251,6 +9504,10 @@
   "71469d9788f25f92": "Click to keep full history",
   "403bf11ed353926a": "Full",
   "5f99025eb98f010d": "Compact",
+  "29df2b0edcc5ff08": [["count"], " / ", ["max"], " characters"],
+  "44fc188c9bce0fe2": "Prompt too long",
+  "963b2d5c1e45350d": "Stash prompt",
+  "3a5acd568883f323": "Dismiss prompt length warning",
   "10365074973908d6": "Voice input failed",
   "0c9a4cf1a81a384e": ["Downloading model ", ["percent"], "%"],
   "b40f317a248dc666": "Recording",
@@ -9293,7 +9550,16 @@
       }
     ]
   ],
-  "0a4cf0287cf73528": "Close stash",
+  "2d6acf8af94cc3b6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " prompt"],
+        "other": [["count"], " prompts"]
+      }
+    ]
+  ],
   "3c51ba8c9b444cd9": "Stashed prompts",
   "8fcbb4ede44956b3": ["Restore stashed prompt: ", ["snippet"]],
   "8f629b89edf71eeb": [
@@ -9317,6 +9583,8 @@
     ]
   ],
   "2835d616ab00b6b4": "Delete stashed prompt",
+  "28195c2e8e2b2d45": "Restore",
+  "f856993878e84c9a": "Delete",
   "ce0cbeabf2f6e711": "Nothing stashed yet.",
   "5a5592b3c14b2ce4": [
     "Press ",
@@ -9326,6 +9594,9 @@
     },
     " with a prompt in the composer to stash it."
   ],
+  "ccdb775937e9687c": "Tasks",
+  "1df4576eebe3d57e": "now",
+  "3c2492233fc18f82": [["provider"], " at ", ["percent"], "% of the ", ["window"], " window"],
   "07937f191225f79b": [
     [
       "count",
@@ -9343,10 +9614,36 @@
   "48ccf4190b671dc7": ["Resets ", ["time"]],
   "8e06c110d8bdbf7b": ["Use ", ["model"]],
   "2609a5de095121e5": "Dismiss fallback model notice",
+  "4644473a476bb1ee": [["provider"], " usage low"],
+  "bd2132586be86113": ["Switch to ", ["provider"]],
+  "e2eafef3765c039d": "Dismiss low usage notice",
   "5050d02bde9c371f": "Toggle account label visibility",
   "5c40f1cc9782862d": "Click to reveal account",
   "e8077c880effb48e": "Click to hide account",
+  "b35682794f0edef1": "Connections",
+  "0635247c7233a16b": "Reported usage",
+  "1cd09074fa10583c": "Usage unavailable for this API connection",
+  "0d5288fc97fe924b": "Account source and ID",
+  "dc2dba10a4ff852d": [["percent"], "% left"],
+  "dea6ab5a46272390": [["window"], " window"],
+  "e3051d2f739236da": "Limits",
+  "1a0a7393b3d126e1": [
+    "Source: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "18f587b9371d0aa9": [
+    "Account ID: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "6df4c22a9ae17336": "Manage usage",
+  "3b83ac2c1d6ca9ae": "Usage limits",
+  "5f87afbca5e19868": "Usage limits are unavailable",
   "afdcf9a76edcdcff": [["additions"], " additions, ", ["deletions"], " deletions"],
   "b3b87fb870e58948": "Unpin",
   "107ff5d9c23c6c12": "Pin",
@@ -9361,19 +9658,27 @@
   "b03fcaabf3fbb5a4": "Show screenshot",
   "f25f86888fdd2484": "Show accessibility JSON",
   "1751980789931c79": "Show extracted text",
+  "dc739255cb39d311": "Open in file viewer",
+  "0d28925bafe62ee3": "Open original",
+  "45befddbe5a8053c": "Could not open link",
   "51e0f242bd644054": "Expanded video preview",
   "3ec8b826fe5d5456": "Expanded image preview",
+  "1ca59b445bbb88f8": [["name"], " actions"],
   "d9a3a57899d29e65": "Cancel drawing",
   "10f12314e3757c24": "Close video preview",
   "1b151e9e571d226f": "Close image preview",
-  "5e042a9c692125e7": "Previous media",
+  "99a118d99dd0626c": "Draw on image",
+  "d14a69aabac45068": "Zoom out",
+  "f8a5687ab3d00a7a": ["Zoom ", ["percent"], ", reset to fit"],
+  "ed87d2a3b152b0c5": "Zoom in",
+  "3fc4fa1f4a620f24": "Copy image",
+  "aaa8d2ef5b9ce1ab": "Save video",
+  "e5d6452f7cc33d19": "Save image",
   "ee904ce2d9eb12e8": "This image could not be loaded.",
   "66641d0669ac2b37": "Image unavailable. The file may have been moved or deleted.",
-  "99a118d99dd0626c": "Draw on image",
-  "2b36dc7c5be8ad4e": "Next media",
+  "67a6525e1a64605e": "Media in this message",
   "49e543f73bb88d18": "Reconnect to this environment and open the media again.",
   "d6b607cda6d4b09c": "The environment returned an invalid media URL.",
-  "40a7e6fe2f6fce24": "Feedback for the T3 team",
   "4e0710d19dfc2e7e": "Send this report to the T3 team?",
   "87d0ae0723ba75d1": "This is everything that leaves your machine. Nothing is sent unless you press Send.",
   "bf19826f81484328": "Include the conversation",
@@ -9419,7 +9724,6 @@
   "abd89e9eefedf11b": "Done",
   "18d166056c1ab6ff": "Stop sharing",
   "7a2d510eac9e4587": "Guest link expired",
-  "fd895c390f33d87d": "Move this thread",
   "a43197fc01c3931b": "The thread could not be moved.",
   "f8aff030f772cdeb": "Machine to continue on",
   "95aa1ee493ef0d9d": "Asking linked machines…",
@@ -9439,9 +9743,7 @@
   "599ad83173ef7607": "Move",
   "8d565e4ae2a09706": "Link and move",
   "7a8be2a02eeeb420": ["Expanded ", ["title"], " preview"],
-  "d14a69aabac45068": "Zoom out",
   "f4dee37d2c7da429": "Reset zoom",
-  "ed87d2a3b152b0c5": "Zoom in",
   "5ccfc760cd68a2d6": "Open full screen",
   "2fe2e8bfed08e676": "Page unavailable",
   "f66c9318201502e0": "Open full screen",
@@ -9610,8 +9912,10 @@
     },
     " app"
   ],
-  "03266c0790a8be16": ["Signed in to ", ["server"]],
   "247271111f0b1553": ["Sign in to ", ["server"]],
+  "03266c0790a8be16": ["Signed in to ", ["server"]],
+  "f52e87345a345e4a": [["server"], " needs a sign-in in T3 Code"],
+  "40444c5493b45927": "The agent needs this sign-in to use the server. You'll finish it in your browser.",
   "8aecbd38f1facf71": "Approve access in your browser. It then opens a page that may not load: copy that page's address and paste it here.",
   "2281dc87b05d4a4c": "Starting the sign-in…",
   "f91296e641fed934": "Open sign-in page",
@@ -9630,8 +9934,6 @@
   ],
   "9bbecec926c3b695": "Retry",
   "de5331276861cb54": "Copy message",
-  "e9425ec49c42b470": "Thought",
-  "eb3d2650a8b6632a": "Web search",
   "4e61e6a74e395adc": [
     [
       "count",
@@ -9642,21 +9944,22 @@
       }
     ]
   ],
-  "946012c2d263ccd3": "Thinking",
-  "01a5a4203bb508e0": ["Running ", ["program"]],
-  "d0afd5296ea5b685": ["Failed ", ["program"]],
-  "fa8fc2599c4baea4": ["Declined ", ["program"]],
-  "9381c8db61c7b0d4": ["Stopped ", ["program"]],
-  "2916e741be39d31d": ["Ran ", ["program"]],
-  "58f82f7100dc158f": ["You stopped after ", ["duration"]],
-  "78c7ab410041fdc3": "You stopped this response",
-  "5adf4a9b90f2f182": ["Worked for ", ["duration"]],
-  "29b81a372276b911": "Worked",
-  "dcfb78b72269e855": ["Continued for ", ["duration"]],
-  "01d648b9b0fedad7": "Continued",
-  "571efb12978c1c17": ["Context compacted after ", ["age"], " idle"],
+  "bd3575f2b9426028": ["Stopped at ", ["duration"]],
+  "4a1f4888a3517bff": "Stopped",
+  "80682f5d5078ea5c": ["Failed after ", ["duration"]],
+  "e895c54fd56ae6b9": "Failed",
+  "b2fc50e9e105ccff": ["Limited at ", ["duration"]],
+  "35645b95fc44cf36": "Limited",
   "42b5d2e261922d73": "Superseded attempt",
   "c2cd1abeed1da46d": "Context compaction",
+  "0df3925729196cdf": "Waiting on subagents",
+  "aab6b48ab6292b77": ["Approve ", ["command"]],
+  "93c6e68d3905c385": "Approve command",
+  "518f5a12ee47b43b": "Approve file read",
+  "9b9df12b7ed6919d": "Approve file change",
+  "ddd74326165d5d93": ["Approve ", ["app"]],
+  "6c147231251d6c08": "Approve app access",
+  "00059a1787161615": "Approve permission",
   "b155a9a21242207e": "Context from",
   "fe3b3460786d3529": "Subagent of",
   "06eaa31e4413f4f0": "Open parent thread",
@@ -9667,6 +9970,9 @@
   "c8b554791f39f200": [["title"], " ", ["before"], " → ", ["after"], " tokens"],
   "be8f34b3eb795bd9": "Couldn't load work. Click to retry.",
   "af6bc7ae73374c91": "Loading work history",
+  "456ae90250987f5c": "Snoozed",
+  "03914ba40a674f65": "Snooze",
+  "015a485547489ae6": "No messages yet",
   "70267e0b78c1df51": "Send a message to start the conversation.",
   "8c2d81e40e6a8454": [
     {
@@ -9704,7 +10010,37 @@
     },
     " tokens"
   ],
+  "5a7a20dddd3eac02": "Stopped by you. Changes so far are kept.",
+  "f148ef5e6af03d2a": "Stopped by you.",
   "5e304d3afa0b58f1": "Cut off by a steer",
+  "33ea06236f4ed34a": [
+    "Retry after ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " (",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    ")."
+  ],
+  "4bb9aef93089c7ac": [
+    "resumes",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ",
+    "(",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    ")"
+  ],
   "a060187e70ab99ff": "New model",
   "9c02cb24883723b8": "New",
   "6be60e9733a1cef6": "Remove from favorites",
@@ -9746,7 +10082,6 @@
   "c4c0a9a5a182aa6b": [["label"], ": Not ready."],
   "c77fb2068a5a56ec": "Providers",
   "3b205a1c17c06fbd": "Favorites",
-  "c2c58c0234355f79": "Subagent",
   "d567966a45ff32be": "Subagent work",
   "4740c38b2edd194d": "Read only. These subagents cannot take messages.",
   "5a0125dd9241cdec": "Loading…",
@@ -9760,6 +10095,7 @@
   "9ca43e8bca70373f": "No SSH route to this machine",
   "d5ae5c08f9db2c83": ["Open from a computer to edit on ", ["environment"]],
   "d8f1e3a66bc7b3d6": "Open from a computer to edit on this machine",
+  "2cfc70da972805e7": "Preferred editor",
   "3b6694c08c9f2258": ["Opens over SSH. Needs your key on ", ["environment"]],
   "b0f02ddec2025ee5": "Opens over SSH. Needs your key on this machine",
   "08a0961d90770ea1": "Choose editor",
@@ -9791,7 +10127,6 @@
   "b2087513c8c98673": "Failed to copy plan to the clipboard.",
   "4ec45d8f95fdcfe2": "Could not copy plan",
   "80a67966e7dfb289": "An error occurred while copying.",
-  "16f96e4020f1904a": "Proposed plan",
   "6daa4fed550a9d8e": "Workspace path is unavailable",
   "59b1319c8aabaa79": "This thread does not have a workspace path to save into.",
   "6000c9d9d237a5f1": "Enter a workspace path",
@@ -9853,18 +10188,21 @@
   "459bdd06ca72b5c2": "No models are available for this provider.",
   "76b7c1e02f8274aa": [["provider"], " provider is unavailable."],
   "41d6c5d93adb0138": [["provider"], " provider has limited availability."],
-  "dce129cd3f56619c": [["provider"], " is unauthenticated"],
+  "174f41580f7e5afa": [["provider"], " signed out"],
   "cb0e108b39b89905": [["provider"], " ", ["version"], " is known to be broken"],
   "a7c80eb2a41fc8e0": [["provider"], " ", ["version"], " is unsupported"],
-  "c92235c56e643800": [["provider"], " provider status"],
-  "05815aeb9e23e98e": ["Refresh ", ["provider"], " provider status"],
-  "c275e5918cdc607e": "Refreshing...",
-  "91d4bb5c268624f3": "Refresh",
+  "86c385ba6e3a9c87": [["provider"], " has no models"],
+  "5fdac7658feb2f94": [["provider"], " unavailable"],
+  "e812795fda228452": [["provider"], " limited"],
   "26138075430fb558": ["Dismiss ", ["provider"], " provider error"],
   "03535c54a4d73230": ["Dismiss ", ["provider"], " provider warning"],
   "b929b38be4ab615e": ["Dismiss ", ["provider"], " provider ready"],
   "544eb530acf27298": ["Dismiss ", ["provider"], " provider disabled"],
-  "4c47bc8dea0162ad": "Open provider setup",
+  "05815aeb9e23e98e": ["Refresh ", ["provider"], " provider status"],
+  "c275e5918cdc607e": "Refreshing...",
+  "91d4bb5c268624f3": "Refresh",
+  "e0c9855f665e800a": "Provider setup",
+  "23b8c1f7de1c0d65": "Open terminal",
   "cca1b18e73991009": [["model"], " subagent: ", ["status"]],
   "ae51240f58f43cb1": "Runs on its own",
   "6e213186f9f6f071": "Open parent",
@@ -9880,6 +10218,7 @@
     ]
   ],
   "6b837ae5c11a4055": ["Queued message ", ["position"], " of ", ["total"], ", not sent"],
+  "1edad5312c6b1b63": ["Reorder queued message ", ["position"]],
   "6c0182b471cc57c5": ["Start a turn with this message (", ["shortcut"], ")"],
   "26b4f468ec940d81": ["Skip compaction and send this message (", ["shortcut"], ")"],
   "bba3fea528c14d4f": ["Move this command to the front of the queue (", ["shortcut"], ")"],
@@ -9963,6 +10302,7 @@
   "2a2fa55f8a6965af": "Goal objective",
   "80de5b45f1bfe113": "Failed to resume goal.",
   "7fd704ecd22e0262": "Failed to clear goal.",
+  "c629914b3e5b5a97": "Branch changed",
   "ec4a8e73f4673cde": "Dismiss branch change notice",
   "c186a804cc67f057": "Open approval",
   "f7a70ef48552c98f": "Open question",
@@ -9989,14 +10329,10 @@
     },
     "."
   ],
-  "baec24b57be07732": [
+  "3e7d6f4725500599": [
+    "was ",
     {
-      "t": "span",
       "i": 1,
-      "c": "Branch changed from"
-    },
-    {
-      "i": 2,
       "v": "v"
     }
   ],
@@ -10039,6 +10375,7 @@
   "c35917685da189ed": [["item"], " is over ", ["target"], "."],
   "bc4f9e0dbf9ed78b": ["Put ", ["item"], " back."],
   "0e88ab9f5175886c": ["Dropped ", ["item"], " at ", ["target"], "."],
+  "d4b2f7ee5a355f8b": "Workspace",
   "01c4c228140e4c4d": ["Move ", ["name"]],
   "3ed9c97f8d57c3ee": "Thread details",
   "43c5fbd02c6f330a": "Show less",
@@ -10270,10 +10607,12 @@
   "3dcd23340601462b": "Request copied",
   "8014ec25d83da96a": "Send it to your workspace admin.",
   "ca6a5b920baac82c": "Could not copy the request",
+  "79a3055f03746fc2": "ChatGPT usage limit reached",
+  "72dba8a6224b38cf": "Run failed",
   "f67e08a6379e5113": "You've reached your workspace's limit for using your ChatGPT plan in other apps. Copy a request to ask your workspace admin for increased usage limits.",
+  "50a3c440d5b8a97c": "Copy request for admin",
+  "958d7e745401b088": "Retrying...",
   "eb14f029220a1981": "Dismiss error",
-  "e2dd1df33d37f171": "ChatGPT usage limit reached",
-  "847d9f569fae7112": "Copy request for admin",
   "de15a761c845d969": "Previous match",
   "0a64b8e3c2f85eed": "Next match",
   "a5c773ea160bd33a": "Close find",
@@ -10473,25 +10812,30 @@
   "f6958f38dc87c712": "Fork from this response",
   "72f8e14b1246d224": "Reply to this response",
   "b4d65967585aebbc": ["Jump to message: ", ["text"]],
-  "dcd6d2153897f9d9": "User message",
   "2e428efbedf8ca48": "Previous turn",
   "97997b64983b4f64": "Next turn",
   "570979af44ad1b2d": "User message",
-  "f7e17fa98210e03d": "Drop files to attach",
   "05d9e1b5134052c8": "Scroll to end",
-  "c9abb1f1d73b02f5": "Command approval",
   "7b3d8a0f4282aa0f": "Command",
-  "477d148a74f0ac47": "File change approval",
-  "765df8cc0e8f9ddd": "File change",
   "869abeccaab20e89": "File read approval",
   "4c02201b4a55b4e9": "File to read",
   "aeb4576691e3b4e5": "App permission approval",
   "77dfbefcf82a7a2e": "Permission request",
   "d59f43c16eeb635a": "App access approval",
   "bc19acf16bc1916c": "App access request",
+  "fb7f161a96a63695": "Loading diff…",
+  "dc4443cd5bf33679": "Could not load diff.",
+  "1fa4403484259a7c": "Diff is unavailable.",
+  "f64c216632c36564": "Files to change",
+  "94c11497f7839b9e": "Proposed diff",
+  "1820d5c823cda540": "Hide diff",
+  "ce2a39d5c43765ad": "Review diff",
   "9c65d76ca030950f": "Waiting for approval",
   "b7419ed1c775db7e": "Provider process is gone. Interrupt or restart the run to respond.",
   "d7dd8bda8962c48f": "Pasted text",
+  "90005ecaf617a07c": "Originally queued, then promoted to steer the active turn",
+  "ad7ed8b0d622f0f2": "Steered the active turn",
+  "fdd830d27a25dbc2": "steer",
   "070389481f9e36c9": "Sending attachment",
   "26f6de51334196e1": ["Preview ", ["label"]],
   "5c2603b05a2d3421": ["Download ", ["label"]],
@@ -10502,12 +10846,9 @@
   "a15d535be88d2ed9": "The snapshot is too large to copy.",
   "dfcaa7a8efd41b6e": "You",
   "62ded9fcbceb5b7b": [["name"], " (guest)"],
-  "2f61fd8d7d7dc60d": "Waiting for the agent to read this. It reads steers between steps, after a running command finishes.",
-  "90005ecaf617a07c": "Originally queued, then promoted to steer the active turn",
-  "ad7ed8b0d622f0f2": "Steered the active turn",
-  "7aed2deab99c1f43": "Steer",
-  "e2b305288ca85442": "waiting to be read",
   "6e597eeb80483dda": "Edit from here",
+  "2f61fd8d7d7dc60d": "Waiting for the agent to read this. It reads steers between steps, after a running command finishes.",
+  "e2b305288ca85442": "waiting to be read",
   "5b30ae788fdc4fd0": "Sending…",
   "835b802a3c6cb7ef": [
     "Download ",
@@ -10535,6 +10876,25 @@
   ],
   "6c7a46304d5a10a9": ["Usage limit reached. Retry after ", ["resetTime"], "."],
   "1879b8ed43369156": "Usage limit reached.",
+  "e21086c6eecee99f": [
+    [
+      "additions",
+      "plural",
+      {
+        "one": [["additions"], " addition"],
+        "other": [["additions"], " additions"]
+      }
+    ],
+    ", ",
+    [
+      "deletions",
+      "plural",
+      {
+        "one": [["deletions"], " deletion"],
+        "other": [["deletions"], " deletions"]
+      }
+    ]
+  ],
   "f6d3932712b66fe8": [["label"], ", tool call failed"],
   "e294915783acc627": "Tool call failed",
   "8ecb601325fea12b": ["Open ", ["title"]],
@@ -10625,13 +10985,74 @@
   "3a02a2fef4bc8115": "Activity",
   "2e3883e61e916493": "image",
   "ba2e438fdf4bed98": "Tool calls",
+  "f887fdb02cc47b5b": ["Paused at ", ["time"]],
+  "3a2a795c0edc8a74": "Close work history",
+  "ed967c554cc6c8d6": "Open work history",
   "f4863adc6ba72b82": "Setup script",
   "573cc24c455d486e": [
     "Background setup is still running: ",
     ["scriptName"],
     ". Show setup progress."
   ],
+  "026dbd89f5ee13ab": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " wake-up…"],
+        "other": [["count"], " wake-ups…"]
+      }
+    ]
+  ],
+  "93ed5b9e889fb5e4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " wake-up"],
+        "other": [["count"], " wake-ups"]
+      }
+    ]
+  ],
+  "38b9653646d9f760": [["label"], ": ", ["summary"]],
+  "759f5c1faab3ee07": [
+    [
+      "kind",
+      "select",
+      {
+        "command": [["count"], " command"],
+        "delegated_task": [["count"], " delegated task"],
+        "monitor": [["count"], " monitor"],
+        "other": [["count"], " ", ["kind"]],
+        "subagent": [["count"], " subagent"]
+      }
+    ]
+  ],
+  "b3ed2cac4a08b87b": "for your answer",
+  "bfd446a99e5ab7c8": "Wants to run",
+  "8f41f03f8269c2bc": "Waiting",
+  "397a9c98e3b19bef": "Work history",
+  "086e5309519852f4": "Tests failed",
+  "b436bbf6363f6f24": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " test failed"],
+        "other": [["count"], " tests failed"]
+      }
+    ]
+  ],
   "ff6edf13509031be": "Setting up worktree…",
+  "aba7e8025f1ab49b": "Stopping…",
+  "e81927b01b8b505c": [
+    "Compacting for ",
+    {
+      "t": "WorkingTimer",
+      "i": 1
+    }
+  ],
+  "e9b38212eb281365": "Compacting…",
   "eb06160a98c4dd18": [
     "Working for ",
     {
@@ -10641,14 +11062,9 @@
   ],
   "90e4f528f3f30fc2": "Working...",
   "6f4b0e797341e214": "Background setup",
-  "e81927b01b8b505c": [
-    "Compacting for ",
-    {
-      "t": "WorkingTimer",
-      "i": 1
-    }
-  ],
-  "e9b38212eb281365": "Compacting…",
+  "55ac75fa82ba2dbf": "Jump to latest",
+  "6f458daeee3627b5": "Answer in the composer",
+  "0eab238e81bbea44": "Reconnecting",
   "a78b9776c0784943": "Agent",
   "4a6f2a7f22f6edd4": "Effort",
   "2021121537d174f1": "Reasoning effort",
@@ -10677,18 +11093,21 @@
       }
     }
   ],
-  "46119b67f9a0235a": ["Resumes ", ["time"]],
+  "218d2f86c52195e4": ["in ", ["hours"], "h ", ["minutes"], "m"],
+  "7137f6f0bd5b92f5": ["in ", ["minutes"], "m"],
+  "ffb06dd575c25d2c": "now",
   "d476966d0432c477": ["Reset ", ["time"]],
   "80dfbd830cae1af9": "Reset time unavailable; retry manually",
-  "79a3055f03746fc2": "ChatGPT usage limit reached",
+  "036aef330ff3a84d": "Dismiss usage limit notice",
+  "46119b67f9a0235a": ["Resumes ", ["time"]],
   "17c5901350cb0438": "You've reached your workspace's limit for using your ChatGPT plan in other apps.",
-  "c91d9833437dbf90": "The reset time has passed. Retry the thread manually.",
   "47e24e1cc965deb3": "Could not change auto-resume",
+  "f10b3c4292c41962": "Wake now",
+  "ed41217140d59b44": "Snooze until reset",
   "a1e2aa31871695e4": "Cancel auto-resume",
   "35caf7a3c7b51ac3": "Resume now",
   "a6fa2e924e9b2ab2": "Resume at reset",
-  "f10b3c4292c41962": "Wake now",
-  "ed41217140d59b44": "Snooze until reset",
+  "847d9f569fae7112": "Copy request for admin",
   "114274f13a0c0d40": "This context is no longer available.",
   "d709f5b9ca38b7d9": "Sending…",
   "2209c5cc5fccb393": ["Video attachment, ", ["label"], ", ", ["size"]],
@@ -10719,7 +11138,6 @@
   "3bbfb30862ee6508": "Failed",
   "d4eb1f779523e500": "Stopped",
   "d7df88d3f5e7494c": "Updated",
-  "bd4f319919f61b8c": "Run interrupted",
   "cceac3a5f47e5ff0": "Forked from conversation",
   "8a30892cbcdde512": "Conversation fork",
   "d62145682f19ece0": "Open source conversation",
@@ -10802,7 +11220,6 @@
   "6769d95831ddd2d2": "Base",
   "8a26eab2f53bfc4e": "Path",
   "dc60a55261658ce6": "Setup",
-  "23b8c1f7de1c0d65": "Open terminal",
   "d493907255bf9f03": "Work locally",
   "ca5397d714dca11e": [["name"], ", zoomable image"],
   "a94e7cc3467cdfec": "Click to zoom in or return to fit. Pinch or Ctrl+scroll to zoom, scroll or drag to pan. Use Enter to toggle zoom, plus or minus to zoom, and 0 to fit.",
@@ -10899,45 +11316,68 @@
   "ae019410a77801db": "Agent tasks",
   "8adb8d5bf0dd8021": "Machine load",
   "65ffeb57c792abf4": "Lineage and side chats",
+  "ff1d3e2ced05bf8b": "Compacting the conversation",
+  "daf30a4074558767": "Compacted",
+  "f9268689bff3ae95": "Couldn't compact",
+  "75557ad2b23f9417": "Clearing the context",
+  "64c230606357fdd2": "Cleared the context",
+  "0d79c65eda87dc90": "Couldn't clear the context",
+  "1ab021254632664b": "Setting the goal",
+  "066b33d511947f35": "Goal set",
+  "755260374043ea38": "Couldn't set the goal",
+  "e67a2b8aa0245b0d": "Sent feedback",
+  "d2de69ff0da43423": "Couldn't send feedback",
+  "f928c7099ebb9247": "Writing instructions",
+  "bd9cf8adb19a5353": "Wrote instructions",
+  "3a9eef6823919627": "Couldn't write instructions",
+  "8f3b5f980b64567d": "Reviewing",
+  "e02290a18d4c5f40": "Review",
+  "1b85e008313e5b52": "Couldn't review",
+  "4b80a8d10000000c": "Reviewing code",
+  "7a72dfd46aa95058": "Code review",
+  "fe42a90f9af19748": "Reviewing security",
+  "112a3558bb1ab5b6": "Security review",
+  "4f29bb4a78626218": "Checking context",
+  "d9a099bd821ee27c": "Context",
+  "e337c60d68c48a04": "Couldn't check context",
+  "fa14015d21e73fcb": "Checking usage",
+  "7bfff3b72df9d5b7": "Usage",
+  "31d29b25be3d5d31": "Couldn't check usage",
+  "c8ea0b7067f2996b": "Checking MCP servers",
+  "48b7c9718200087d": "MCP servers",
+  "26a9a3c97349ed8a": "Couldn't check MCP servers",
+  "1443d554c5254677": "Checking the goal",
+  "95430a187bd7cd9a": "Checked the goal",
+  "8bc913b464f7cf66": "Couldn't check the goal",
+  "9bb3f2e50b7d45c4": "Pausing the goal",
+  "e091e8d0437e6be9": "Couldn't pause the goal",
+  "27ae51ed5ccdb7e0": "Resuming the goal",
+  "6f13efefa47e14ca": "Goal resumed",
+  "e882309a08bac38b": "Couldn't resume the goal",
+  "79c247a3be39fad2": "Clearing the goal",
+  "8c3bf91aa5fa3ca8": "Goal cleared",
+  "3ee90a731f9283f0": "Couldn't clear the goal",
+  "f655bdb452a3c71a": "Using skill",
+  "63191229a7f21134": "Used skill",
+  "85a8d0b5a2af0d81": "Couldn't use skill",
+  "f6444f4b43c97f9e": "Running",
+  "37fe236d6e6bd325": "Ran",
+  "932bfa800d23ea88": "Couldn't run",
+  "ea0b68451193a3aa": "Stopped",
   "be81ceabbb653b72": ["Editing ", ["label"]],
   "42f51f3ddf0d05fa": ["Searching the web for ", ["label"]],
   "d5e49858274cf431": ["Searching for ", ["label"]],
   "d68b45e475008816": [["text"], " More in the thread."],
   "463fcb12d9b63828": "Could not apply model selection",
   "7e29ccd5cb6fa639": ["This model pick was not saved. ", ["detail"]],
-  "47290c89be393cdb": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Updating ", ["count"], " machine"],
-        "other": ["Updating ", ["count"], " machines"]
-      }
-    ]
-  ],
-  "347da191c68aa9ea": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Could not update ", ["count"], " machine"],
-        "other": ["Could not update ", ["count"], " machines"]
-      }
-    ]
-  ],
-  "445a26f24b421c06": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Update available for ", ["count"], " machine"],
-        "other": ["Update available for ", ["count"], " machines"]
-      }
-    ]
-  ],
-  "661ddbd3ed65717d": [["title"], ". View machines"],
-  "e7c6cc381ebae7f4": ["Ready to update to ", ["version"]],
-  "0a3e1d8a05d8e7be": "Reconnect this machine to update",
+  "c47139011d99f0e2": "Updating",
+  "8a0a1fc6debb15be": "Could not update",
+  "c38ec1ad5100c82e": "Manual update required",
+  "04eda9230eb45244": "Update available for",
+  "2a295f490f0f928e": ["Updating ", ["machines"], ". View machines"],
+  "8d83f75e4b4eba08": ["Could not update ", ["machines"], ". View machines"],
+  "f62c86f4e2cdc7eb": ["Manual update required for ", ["machines"], ". View machines"],
+  "329c85bea5c2f375": ["Update available for ", ["machines"], ". View machines"],
   "09bd0b7845d159b5": [
     [
       "manual",
@@ -10948,6 +11388,8 @@
       }
     ]
   ],
+  "e7c6cc381ebae7f4": ["Ready to update to ", ["version"]],
+  "0a3e1d8a05d8e7be": "Reconnect this machine to update",
   "51b64611a8699826": "Retry",
   "fde0b8ee0bfb8838": [
     [
@@ -10960,6 +11402,7 @@
     ]
   ],
   "34c0716e0a543b58": "Dismiss update notice",
+  "776fb57bf6950a46": "View machines",
   "fb8b1585e3724cda": "Manual update required",
   "9d12409279d83ea5": ["Failed to run script \"", ["name"], "\"."],
   "0a58171324dc365f": "Could not open preview",
@@ -11007,7 +11450,7 @@
   "5b64e8bec77304dd": "Run provider command",
   "e9be2b28ba668425": [["scope"], " skill"],
   "574819fc38a37ad1": "Run provider skill",
-  "aa0675d23935cd93": "Pull requests are not available for this project.",
+  "5ce37b26c88b420a": "No matching threads. Pull requests are not available for this project.",
   "610ce77f05bd78b8": "Pull requests could not be read for this project.",
   "a43cf2a1a5360b1d": ["No pull request matches ", ["query"], "."],
   "44de1e00d6788061": "No pull requests found in this repository.",
@@ -11060,6 +11503,7 @@
   "ae723392915714b5": "Background task failed",
   "170a65c89426fe11": "Could not start thread",
   "c88afa0588d3f7a7": "Open draft",
+  "d8009e0e7bd81f3f": "Retry failed.",
   "5df7a0256a6d139b": "Restore this prompt after the agent's question is answered.",
   "5608ecc50b01947d": "Stashed machines can't go in an answer",
   "ef4cb923bcc27e45": "Stashed files belong to another environment",
@@ -11196,11 +11640,11 @@
   "03f60bfa49fac05f": [["environment"], " is offline"],
   "231ebd12f91c2ba1": "Retry now",
   "79be67c8885af022": "Reconnect",
-  "48ce6c77a1a4c1a7": ["Could not update ", ["environment"], " server"],
-  "58c3051c49053aca": ["Updating ", ["environment"], " server"],
-  "4ed36b1c42bbf339": "Could not update server",
-  "8ebd39a6456ca0d9": "Updating server",
+  "aea80153f1248e1e": [["environment"], " server to ", ["version"]],
+  "6fbf25b3fefd98fc": ["Server to ", ["version"]],
   "56f4a07d3a111330": "Retry",
+  "16749884b1e19e25": ["Trying again in ", ["seconds"], "s"],
+  "ede159967cbfd263": "Trying again",
   "9d743826a077a1dd": "Disconnect server",
   "ae38902a1e844e8a": "Failed to switch checkout",
   "47858a23ae75e538": "Checkout switched, but the thread could not be updated",
@@ -11755,7 +12199,6 @@
   "2460963f1dc69e20": ["Comment on lines ", ["rangeLabel"]],
   "be7ff035ead03fdb": [["shortcut"], " to send"],
   "e0148ba13fb4142d": "Comment",
-  "fb7f161a96a63695": "Loading diff…",
   "b69b7d542a6b90d3": "Retry loading diff",
   "77b6eadd6d957a32": "Partial diff preview",
   "d0cb6c38a4897276": "This file is too large to show in full. Counts include all changes.",
@@ -11899,7 +12342,6 @@
   "9b06e8601b5b3727": "Copy mention",
   "b0e67819483ba238": "Failed to copy mention",
   "95acc5776c80a51d": "Open a chat for this project and try again.",
-  "b5c3bd0f05b3cde3": "The chat isn't ready to accept input right now.",
   "da538f16f19de0d3": "Loading…",
   "4a60f865b23293c1": ["Search ", ["projectName"], " files"],
   "2a318dcf1e4415f9": [["error"], " Click to retry."],
@@ -12503,34 +12945,31 @@
   "78a3e2dfa09aa9e0": "This media is unavailable. Try reopening the preview.",
   "8d312dd412580772": "Reconnect to this environment and try again.",
   "8a46b319e4725444": "Image copying is unavailable. Use a secure browser connection or save the image.",
+  "ae26a6644424c579": "Preparing image download…",
+  "1c35fb6a7a485b6a": "Preparing video download…",
+  "f4595aabc7a61377": "Copying image…",
+  "108bb034afad3a27": "Download started",
+  "fc144732f70d9252": "Image copied",
+  "5d9ec13a4496fad2": "Could not save image",
+  "adf5b34fa8c2558e": "Could not save video",
+  "2bf54d619b02857b": "Could not copy image",
+  "675567eb861d9bf5": "The media action failed.",
   "312240945c4480cd": "Could not open media menu",
   "e3c66e03f487e479": "Copy URL",
-  "dc739255cb39d311": "Open in file viewer",
-  "e5d6452f7cc33d19": "Save image",
-  "aaa8d2ef5b9ce1ab": "Save video",
-  "3fc4fa1f4a620f24": "Copy image",
   "c93735cce1552446": "Could not copy full path",
   "5d487cad716be4b0": "Could not copy relative path",
   "f689ede1f84bc14f": "Could not copy url",
   "1b8f492d69c748bf": "Could not open in file viewer",
-  "5d9ec13a4496fad2": "Could not save image",
-  "adf5b34fa8c2558e": "Could not save video",
-  "2bf54d619b02857b": "Could not copy image",
   "8e895f4bf587d789": "Could not complete media action",
   "48bc18e9f974edac": "Clipboard API is unavailable while copying file path.",
   "368555ae3a707e23": "Failed to copy file path to the clipboard.",
   "1e881dda0ba6c531": "Clipboard API is unavailable while copying URL.",
   "bcc11c0a63bb6a3c": "Failed to copy URL to the clipboard.",
-  "ae26a6644424c579": "Preparing image download…",
-  "1c35fb6a7a485b6a": "Preparing video download…",
-  "f4595aabc7a61377": "Copying image…",
-  "675567eb861d9bf5": "The media action failed.",
   "646ebaacca16926c": "Retry video",
   "2095109f28cf40e5": "Video preview unavailable",
   "9fb98cdaf4b1fde3": "Loading video",
   "98ee8f5ba993e3fd": "Play video",
   "0b013f8eee27ce52": "Video unavailable",
-  "0d28925bafe62ee3": "Open original",
   "9dbc2a4add6ed9b7": "Download video",
   "19a6b04527769b10": "Missing data URL payload.",
   "b8c60be2df7aa20e": "This inline media could not be decoded.",
@@ -14995,48 +15434,40 @@
   ],
   "095a31bac63ac346": "Unable to update the thread pull request",
   "8ea93270a64cab1d": "Search project contents…",
+  "e16319f60bed3d64": [
+    [
+      "fileCount",
+      "plural",
+      {
+        "one": [["results"], "+ results in ", ["files"], " file"],
+        "other": [["results"], "+ results in ", ["files"], " files"]
+      }
+    ]
+  ],
+  "8db1482996b17d59": [
+    [
+      "resultCount",
+      "plural",
+      {
+        "one": [["results"], " result"],
+        "other": [["results"], " results"]
+      }
+    ],
+    " in ",
+    [
+      "fileCount",
+      "plural",
+      {
+        "one": [["files"], " file"],
+        "other": [["files"], " files"]
+      }
+    ]
+  ],
   "3a69e037cacc240b": ["Search file contents in ", ["project"]],
   "add8167a1410648f": "Match case",
   "461ee89588d5a7df": "Match whole word",
   "d4e4b2126eba7df0": "Use regular expression",
   "fdf7427f8ae3ab9f": ["Search in ", ["project"]],
-  "b22081731a91c44d": [
-    ["results"],
-    "+ results in ",
-    ["files"],
-    " ",
-    [
-      "fileCount",
-      "plural",
-      {
-        "one": "file",
-        "other": "files"
-      }
-    ]
-  ],
-  "3a11ba8042e776cd": [
-    ["results"],
-    " ",
-    [
-      "resultCount",
-      "plural",
-      {
-        "one": "result",
-        "other": "results"
-      }
-    ],
-    " in ",
-    ["files"],
-    " ",
-    [
-      "fileCount",
-      "plural",
-      {
-        "one": "file",
-        "other": "files"
-      }
-    ]
-  ],
   "3f7cc599f76d9a2b": "Checking file access…",
   "1dba319be363366f": "No results found.",
   "c1e21a2592faaa88": "Type to search across your project.",
@@ -16179,6 +16610,7 @@
   "72a07b3f7c9cb16d": "Subprocess",
   "a87be252d4ce5239": "Agent",
   "ac786bcaa3edca41": "Process",
+  "a12ba629b93d7100": [["label"], " details"],
   "a8f05727e4d69325": "Copied trace ID",
   "2cf70b56d2730517": "Copy full trace ID",
   "9af1bc483925f286": ["Collapse ", ["name"]],
@@ -16799,6 +17231,7 @@
   "2f33fd4ba878579a": "Queue: Send First Queued Message",
   "f86dc7ceaa1160a9": "Queue: Edit Last Queued Message",
   "e0d3d1518b158237": "Pull Request: Copy Link or Thread",
+  "a3ceaa3af407695e": "Chat: Cite Selection in Composer",
   "7becdc6f3255bcdb": "Sidebar: Toggle",
   "1f7a97cb2d7aeefd": "Navigation: Back",
   "c772c85d5f2f8eea": "Navigation: Forward",
@@ -16936,6 +17369,8 @@
   "bb45f1f3e73b1a88": "Mixed",
   "1fdf38562bbcf86e": "Show a predicted next message in the empty composer after a Claude or Codex turn. Tab uses it. Each is an extra cached request on your plan. Needs Codex 0.165+. Claude threads update on restart.",
   "ab8c13ed56c1c28b": "Suggest next prompt",
+  "4674823505f89562": "Agents reach HTTP MCP servers through T3 Code, which signs them in and keeps the sign-in out of the agent's config. Servers signed in elsewhere sign in again here. Open threads switch over when their agent restarts.",
+  "889c35cc22f62748": "MCP gateway",
   "a9a30551ce8c448f": "Simlock device hosts",
   "852caba091be79ab": "On a Mac, clone new worktrees from a checkout cached in the T3 home folder instead of writing every file. Uses Git’s normal checkout when it can’t. Turning it off deletes the cache.",
   "eaa192350a5a77de": "Fast worktree checkout",
@@ -17118,6 +17553,60 @@
   "e23483a27292247a": "T3 Code will restart and start running a server on this computer again.",
   "ad4c0dc7cb149010": "Restart and turn off",
   "6cf55bab5d92fa90": "Restart and turn on",
+  "46d479d1b152442f": ["Saved ", ["server"]],
+  "d4a54e392cc7b9aa": ["Added ", ["server"]],
+  "f59c4eab59b5c8dd": "Add an MCP server",
+  "d3262164682ff1f5": ["Edit ", ["server"]],
+  "66436082d2f0231b": ["Add ", ["server"], " to T3 Code"],
+  "8c7e8e15a62e2dea": "How T3 Code reaches it",
+  "b9c4c7d3dfe7987e": "Client registration",
+  "e97d4e7821636f8b": "Saved. Type to replace it.",
+  "29dd981bf838aad1": "Only if the client has one",
+  "a09e9567c6f08d66": ["T3 Code doesn't keep these settings: ", ["settings"], "."],
+  "be21b2f58d2e4c60": "Header name",
+  "1894118c5ac15892": "Variable name",
+  "3bcdb4aa83c99ebf": "Value",
+  "427ae6ae4b00ea39": ["Value of header ", ["name"]],
+  "9d81377ebcc1ad8c": ["Value of ", ["name"]],
+  "305dbd9eab931373": "Remove header",
+  "a8f1086a51ee475d": "Remove variable",
+  "6c0859dc1af3b156": "Every agent gets it from T3 Code. The agent's own config stays as it is.",
+  "c6441dec648218e1": "Every agent in this environment gets it.",
+  "dc634d8a4725cea7": "URL",
+  "4b38d6d240fa28ea": "Arguments, one per line",
+  "6447d18e36447191": "Headers",
+  "9cdd790f59a62a8e": "Environment variables",
+  "c9ecf66bcd100d79": "Add header",
+  "68a76cecbc1e0b6d": "Add variable",
+  "51084dc8b78ed141": [
+    "Write ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "${NAME}"
+    },
+    " to read a value from the environment's variables instead of saving it here."
+  ],
+  "8bc4b2121710b2ea": "Client registration",
+  "5f35cdb6701a255d": "Automatic",
+  "503855211a14e0ae": "Manual",
+  "f119b08bc6441449": "Use a client you registered with the server, for servers such as Google's that don't let T3 Code register one.",
+  "86e96d05466345ab": "T3 Code registers a client itself when the server signs in with OAuth and allows it.",
+  "43c1f0f9ff920a00": "Client ID",
+  "c684ff9c409fc8c0": "Client secret",
+  "2645be659a9140fb": "Issuer, if not the server's own",
+  "7cdd2d273988c65d": "Token endpoint, if not on the issuer's address",
+  "27b44316eab62b46": "Add server",
+  "47ad995f980033f7": "T3 Code already has a server with this name.",
+  "d5ae1220fef464ca": "Use lowercase letters, digits, - and _, starting with a letter.",
+  "b8f689eb90bde889": "Enter the command that starts the server.",
+  "5997d8db800cf069": "Enter the server's URL.",
+  "eed34bc76fe74838": "Enter an http:// or https:// URL.",
+  "7c9b0b2119661b39": "Enter the client ID you registered.",
+  "c2ac0eee8da337ef": "Give it a name without spaces.",
+  "25a4a012dd886310": "This name is already used above.",
+  "00d8e3b4b0df9b81": "Enter a value, or remove it.",
+  "5528dc2da8d80128": "Secret",
   "cf6dd5eb5d624b4b": "Microphones, preferred first",
   "77ed3a8ee4c895f3": ["Move ", ["name"], " up"],
   "efea9381e4240de0": ["Move ", ["name"], " down"],
@@ -17455,7 +17944,6 @@
   ],
   "a11d2816a2b3106c": "Loading sign-in terminal…",
   "b2f7638eb3def111": "If the final localhost page does not load, paste its full URL here.",
-  "c47139011d99f0e2": "Updating",
   "3cc17a9a8be985ae": ["Install ", ["version"]],
   "a4678daede86a9b0": "Reinstall",
   "2029bda2eb50edc2": "Update now",
@@ -17499,8 +17987,6 @@
   "8b47a54db7cec7b7": ["Usage access for ", ["provider"]],
   "35ec87449559ba42": "Setup",
   "7785b9c923092c58": "Runtime",
-  "245c4473a9c5c88f": "Models",
-  "68a76cecbc1e0b6d": "Add variable",
   "e141c49816ed7a1f": "Overridden for this project",
   "efdd729d1ffcfa07": [
     "Authenticated as",
@@ -18004,7 +18490,6 @@
   "8e9ec7138b378b59": ["No tasks on ", ["environments"]],
   "ee29435a561b86a5": "Not scheduled",
   "91c0fe1419e4a850": "in under a minute",
-  "7137f6f0bd5b92f5": ["in ", ["minutes"], "m"],
   "6a7f69bef2f46ade": ["in ", ["hours"], "h"],
   "1f2255cd761b5a11": ["in ", ["days"], "d"],
   "c234d189cb320d47": "Never run",
@@ -18768,7 +19253,20 @@
   "df39fd80b3b9e7e7": "Settings search results",
   "be82bbfef472ab44": "No settings found",
   "6dc60d2bf74253b3": "Show all navigation entries",
+  "4ffc7bec32e0b867": ["Navigation entries: ", ["enabled"], " of ", ["total"], " on"],
   "e164e8883d084536": "Choose which links appear in the sidebar. Settings always stays visible. Saved on this device.",
+  "7d79f3ae32610465": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " of ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " on"
+  ],
   "f9f538bd9cc68303": "Choose what sidebar thread cards show, and where.",
   "333f3ccf5decfe2b": "Reset sidebar thread rows to default",
   "5493cf82a84deb83": ["Removed ", ["item"], "."],
@@ -19198,7 +19696,6 @@
   "795283fe03fcfac4": "Reaches repositories in accounts and organizations that installed the app.",
   "834dced9a4651f60": "Install on an organization",
   "d15cc7522e8d9637": "Manage on GitHub",
-  "ba513bd51a61d626": "Authenticated",
   "70a1cf200c5e035f": "Not authenticated",
   "4a9aafccd5a90045": "Status unknown",
   "00d2c8feec6306fc": ["Toggle ", ["label"], " details"],
@@ -19945,21 +20442,32 @@
   "fa7d4ad3c25e571f": "Choose what the thread details card shows. On the card, right-click for this list or drag an item to move it.",
   "924e03e2b25540c1": "Reset thread details to default",
   "6376ba05eace0f70": ["Thread details: ", ["enabled"], " of ", ["total"], " on"],
-  "7d79f3ae32610465": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " of ",
-    {
-      "i": 2,
-      "v": "v"
-    },
-    " on"
-  ],
   "101fae6e491fcc9e": "Appended to the prompt for new and regenerated thread titles.",
   "c8d5543577ecec87": "Reset thread title instructions to default",
   "4a1a459e284d0d3e": "Keep titles to a few words. Lead with the main subject.",
+  "66029954dc3532cb": "MCP servers",
+  "f0636125267e255b": ["Couldn't sign out of ", ["server"]],
+  "7f29049c25857579": ["Signed out of ", ["server"]],
+  "50c4ca8304c74866": ["Couldn't remove ", ["server"]],
+  "e63d54d19bfab6c5": ["Removed ", ["server"]],
+  "3945df5ce3096fc9": ["Sign out of ", ["server"]],
+  "ca1bdac0c5379462": ["Check ", ["server"], " again"],
+  "4f9386d0bebc066a": ["More for ", ["server"]],
+  "68175de4e6df4d1d": ["Remove ", ["server"], "?"],
+  "ed16b7112186fcee": "Found in your agents",
+  "ac0e43322ffe0fa7": "Show servers from",
+  "d7bf7c4fdd617190": "Checking your MCP servers…",
+  "0b5843cf39b250c2": "Couldn't check your MCP servers",
+  "91024f68f8908901": "No MCP servers",
+  "cdbde8a55afbeccc": "Add one here, or from the servers your agents use below.",
+  "ce3e67b64d87bb9c": "Signing out…",
+  "b8754f7527d78d38": "Agents stop getting it from T3 Code, and T3 Code signs out of it.",
+  "e1c877654d08f0ac": "Agents stop getting it from T3 Code.",
+  "7d15dc75ec276b91": "Reading your agents' configs…",
+  "14f96c8b70800339": "Couldn't read your agents' configs",
+  "afa0931235ed3081": "No MCP servers found",
+  "4002187b09b9de57": "None of Claude, Codex, Grok Build, Kiro, Antigravity or fx names one in its config.",
+  "3a47c1420ef44a91": "All agents",
   "885c3f0f158e54e3": "System monospace",
   "fcb3d30a4941a9ff": "Reset interface font to default",
   "cd06083d34011f56": "Everything outside code blocks and the terminal.",
@@ -20276,7 +20784,6 @@
   "0d056a98f0a43182": "Coalesce key must contain a valid request placeholder.",
   "29b296900c01419b": "Invalid webhook settings",
   "8e946af2ec660847": "Coalesce window must be whole seconds from 10 to 3600.",
-  "72dba8a6224b38cf": "Run failed",
   "a24cfa941c8517d5": "Duplicate",
   "e41c3578557b5093": "Coalesced",
   "f8eddc4f38cb578f": "Filtered",
@@ -20318,6 +20825,7 @@
   "057b5e3a90013be0": "Diffs & pull requests",
   "6cc80e231e32f6d3": "Keybindings",
   "c1d65ff684515b18": "Scheduled tasks",
+  "6d094f19f872ffda": "Tools",
   "d539069ef50b4453": "Source control & issues",
   "e3c934558953f8ae": "Sharing & access",
   "cb42df13dee0dc91": "Secrets",
@@ -20329,7 +20837,6 @@
   "b5833e5aa46f8faa": "Sharing & access",
   "aba29d437ae25c42": "Preferences",
   "6eefc4a4a2fea182": "Code",
-  "b35682794f0edef1": "Connections",
   "b9ffed6cd6a28aed": [["label"], " accounts and token"],
   "867dca6444e71536": [["label"], " credentials"],
   "02c2801b9dccd002": "any local files uncommitted changes edited tracked files ignored env build output cleanup",
@@ -20385,6 +20892,7 @@
   "250a9fc4b7e8bbda": "beta workflow durable runs automation steps schedule webhook folder",
   "ad9c3407cab83d7a": "workflow history retention delete old skipped runs webhook",
   "7e4e0b984dd8e00d": "beta tab autocomplete predict next message claude codex ghost text",
+  "68cb5aca87d53d1d": "beta mcp server gateway sign in oauth token claude codex connector proxy",
   "6c09c8eca7fa5da8": "Simlock device hosts (alpha)",
   "f64cfb78d6194173": "beta alpha simlock callstack simulator emulator ios android pool lease gateway",
   "53893f6abff70b43": "beta fast worktree checkout clone apfs copy-on-write cache macos speed",
@@ -20472,6 +20980,8 @@
   "4789486105d5b4aa": "model api api key openai openrouter anthropic ollama lm studio custom endpoint base url thread titles commit messages",
   "ba742ef27be1950e": "Health check interval",
   "17705d2a5c2f4986": "refresh availability versions auth state models background probes seconds off",
+  "d0a704131bf21945": "tools mcp server add edit remove sign in sign out oauth gateway connector token revoke",
+  "152ac21fae301582": "import mcp servers claude codex grok cursor kiro antigravity config",
   "9218dce2812c9f0d": "allow disable enable open drive preview tools sessions project override",
   "81aca3de1b2118ca": "device hosts ssh remote mac mini identity key connection eas expo cloud simlock pool gateway local simulators",
   "13af20be1cca2a7e": "Agents can use devices",
@@ -20650,6 +21160,8 @@
   "e2d530b6975f1016": "Dismiss provider update notice",
   "3cef7762c22f5fb1": "Dismiss until provider status changes",
   "689aaab6a2ebc383": ["New thread (", ["shortcut"], ")"],
+  "ec7b0cdfbad3781b": "Recent searches",
+  "864ca44018ff0359": "Clear search history",
   "fb3e47fd490abb12": "Clear thread search",
   "1b5ae1eb8c0df5a5": [
     "Using ",
@@ -22080,292 +22592,6 @@
   "6d7f7e9d1c304fbf": "Review guide failed",
   "3c0251c48f1b09b1": "Open guide",
   "f105ebba00bd4f07": "Could not start a review guide",
-  "f9365a94ba556723": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["label"], ", ", ["count"], " stack layer through #", ["number"]],
-        "other": [["label"], ", ", ["count"], " stack layers through #", ["number"]]
-      }
-    ]
-  ],
-  "6e0ac92f285866e9": ["Not available on this server: ", ["hint"]],
-  "a033a865a7861bfe": ["Authenticated as ", ["account"], " · ", ["detail"]],
-  "c0012a8eed24d513": ["Authenticated as ", ["account"]],
-  "2dd1b3ac133792fd": ["Authenticated · ", ["detail"]],
-  "c00323370f90cbca": ["Available. ", ["hint"]],
-  "42ea98e35c9634c1": ["Every ", ["provider"], " host is turned off."],
-  "b614bcadc63db44f": [
-    "Not authenticated on this server. Sign in with the ",
-    ["tool"],
-    " tool on the server host, or save a token here."
-  ],
-  "98ab3de98919a4ea": ["Could not verify ", ["provider"], ". ", ["detail"]],
-  "7c3356f5c9b20257": "<1m",
-  "be0b1613de92e6ea": [["count"], "m"],
-  "2623428ac6566efa": [["count"], "h"],
-  "0494da6b334ce1dc": [["count"], "d"],
-  "99176868269d7231": "More",
-  "d45dc451f6f567a2": "Arrange",
-  "768276567a03861e": "Settle",
-  "9d8419ae066f8832": "Reorder",
-  "a0e3354bdf2fe7d5": "Pin",
-  "08a29ac62ed7b44d": "Unpin",
-  "912fa18b4e5bb780": "Unsettle",
-  "1fd83569bffef27c": "Unsnooze",
-  "710b4429b8e77959": "You are offline",
-  "73ae933280f91012": "Syncing threads...",
-  "4b1d10bc052bf149": "Loading threads...",
-  "b657e8b493467eb8": ["Reconnecting to ", ["environment"]],
-  "d4efac8239be04b7": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Reconnecting ", ["count"], " environment"],
-        "other": ["Reconnecting ", ["count"], " environments"]
-      }
-    ]
-  ],
-  "5bd53cc3c8ecec50": "Loading environments",
-  "06a6837ef2355d03": "Checking saved environments on this device.",
-  "476fd625ccf17b09": "No environments connected",
-  "e5739bec88e46560": "Add an environment to load projects and start coding sessions.",
-  "a1b1ad7638c27b05": "The saved environment is offline. Check the URL or start the environment, then retry.",
-  "4232ec1946495fe2": "Loading threads",
-  "45309e4e87cd56db": "Connecting to environment",
-  "552e6bb504844616": "Loading projects and threads from the saved environment.",
-  "78ae0b1006dcefe8": "No projects found",
-  "f5fc4bc69775b43d": "The connected environment did not report any projects.",
-  "7c2012f984145017": "Create a task to start a new coding runtime in one of your connected projects.",
-  "7e2c9d593ebbeb07": [["path"], " +", ["count"], " more"],
-  "812f4df4864ba0f4": "Command",
-  "e2927f34730718d0": "Interrupt requested",
-  "dd4c9171aa1932db": "Context handed off",
-  "93518930036bf744": "Thread forked",
-  "680804065f42e3a9": "Thread created",
-  "804788512db53b4b": ["Link ", ["target"]],
-  "91fd96002f12aebc": "Plan updated",
-  "f43267cdde770d6a": "Assistant message",
-  "9e04b82c3fc2dbe5": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " changed file"],
-        "other": [["count"], " changed files"]
-      }
-    ]
-  ],
-  "1b8bff3c6b607a41": [["completed"], "/", ["total"], " completed"],
-  "91c3bfc16eff1f65": "File search",
-  "1f04bb13e0cc55da": "Tool",
-  "5ede12d8455e7071": "Earlier work",
-  "eafabd7f251f7a5b": [
-    "New device signed in to ",
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " environment"],
-        "other": [["count"], " environments"]
-      }
-    ]
-  ],
-  "a12ba629b93d7100": [["label"], " details"],
-  "ec7b0cdfbad3781b": "Recent searches",
-  "864ca44018ff0359": "Clear search history",
-  "4674823505f89562": "Agents reach HTTP MCP servers through T3 Code, which signs them in and keeps the sign-in out of the agent's config. Servers signed in elsewhere sign in again here. Open threads switch over when their agent restarts.",
-  "889c35cc22f62748": "MCP gateway",
-  "68cb5aca87d53d1d": "beta mcp server gateway sign in oauth token claude codex connector proxy",
-  "f0636125267e255b": ["Couldn't sign out of ", ["server"]],
-  "7f29049c25857579": ["Signed out of ", ["server"]],
-  "3945df5ce3096fc9": ["Sign out of ", ["server"]],
-  "d7bf7c4fdd617190": "Checking your MCP servers…",
-  "0b5843cf39b250c2": "Couldn't check your MCP servers",
-  "91024f68f8908901": "No MCP servers",
-  "ce3e67b64d87bb9c": "Signing out…",
-  "6d094f19f872ffda": "Tools",
-  "46d479d1b152442f": ["Saved ", ["server"]],
-  "d4a54e392cc7b9aa": ["Added ", ["server"]],
-  "f59c4eab59b5c8dd": "Add an MCP server",
-  "d3262164682ff1f5": ["Edit ", ["server"]],
-  "66436082d2f0231b": ["Add ", ["server"], " to T3 Code"],
-  "8c7e8e15a62e2dea": "How T3 Code reaches it",
-  "a09e9567c6f08d66": ["T3 Code doesn't keep these settings: ", ["settings"], "."],
-  "be21b2f58d2e4c60": "Header name",
-  "1894118c5ac15892": "Variable name",
-  "e97d4e7821636f8b": "Saved. Type to replace it.",
-  "3bcdb4aa83c99ebf": "Value",
-  "427ae6ae4b00ea39": ["Value of header ", ["name"]],
-  "9d81377ebcc1ad8c": ["Value of ", ["name"]],
-  "305dbd9eab931373": "Remove header",
-  "a8f1086a51ee475d": "Remove variable",
-  "6c0859dc1af3b156": "Every agent gets it from T3 Code. The agent's own config stays as it is.",
-  "c6441dec648218e1": "Every agent in this environment gets it.",
-  "dc634d8a4725cea7": "URL",
-  "4b38d6d240fa28ea": "Arguments, one per line",
-  "6447d18e36447191": "Headers",
-  "9cdd790f59a62a8e": "Environment variables",
-  "c9ecf66bcd100d79": "Add header",
-  "51084dc8b78ed141": [
-    "Write ",
-    {
-      "t": "code",
-      "i": 1,
-      "c": "${NAME}"
-    },
-    " to read a value from the environment's variables instead of saving it here."
-  ],
-  "27b44316eab62b46": "Add server",
-  "47ad995f980033f7": "T3 Code already has a server with this name.",
-  "d5ae1220fef464ca": "Use lowercase letters, digits, - and _, starting with a letter.",
-  "b8f689eb90bde889": "Enter the command that starts the server.",
-  "5997d8db800cf069": "Enter the server's URL.",
-  "eed34bc76fe74838": "Enter an http:// or https:// URL.",
-  "c2ac0eee8da337ef": "Give it a name without spaces.",
-  "25a4a012dd886310": "This name is already used above.",
-  "00d8e3b4b0df9b81": "Enter a value, or remove it.",
-  "5528dc2da8d80128": "Secret",
-  "66029954dc3532cb": "MCP servers",
-  "ed16b7112186fcee": "Found in your agents",
-  "50c4ca8304c74866": ["Couldn't remove ", ["server"]],
-  "e63d54d19bfab6c5": ["Removed ", ["server"]],
-  "4f9386d0bebc066a": ["More for ", ["server"]],
-  "68175de4e6df4d1d": ["Remove ", ["server"], "?"],
-  "cdbde8a55afbeccc": "Add one here, or from the servers your agents use below.",
-  "b8754f7527d78d38": "Agents stop getting it from T3 Code, and T3 Code signs out of it.",
-  "e1c877654d08f0ac": "Agents stop getting it from T3 Code.",
-  "7d15dc75ec276b91": "Reading your agents' configs…",
-  "14f96c8b70800339": "Couldn't read your agents' configs",
-  "afa0931235ed3081": "No MCP servers found",
-  "4002187b09b9de57": "None of Claude, Codex, Grok Build, Kiro, Antigravity or fx names one in its config.",
-  "d0a704131bf21945": "tools mcp server add edit remove sign in sign out oauth gateway connector token revoke",
-  "152ac21fae301582": "import mcp servers claude codex grok cursor kiro antigravity config",
-  "ca1bdac0c5379462": ["Check ", ["server"], " again"],
-  "29dd981bf838aad1": "Only if the client has one",
-  "43c1f0f9ff920a00": "Client ID",
-  "c684ff9c409fc8c0": "Client secret",
-  "2645be659a9140fb": "Issuer, if not the server's own",
-  "7cdd2d273988c65d": "Token endpoint, if not on the issuer's address",
-  "7c9b0b2119661b39": "Enter the client ID you registered.",
-  "b9c4c7d3dfe7987e": "Client registration",
-  "8bc4b2121710b2ea": "Client registration",
-  "5f35cdb6701a255d": "Automatic",
-  "503855211a14e0ae": "Manual",
-  "f119b08bc6441449": "Use a client you registered with the server, for servers such as Google's that don't let T3 Code register one.",
-  "86e96d05466345ab": "T3 Code registers a client itself when the server signs in with OAuth and allows it.",
-  "ac0e43322ffe0fa7": "Show servers from",
-  "3a47c1420ef44a91": "All agents",
-  "40444c5493b45927": "The agent needs this sign-in to use the server. You'll finish it in your browser.",
-  "f52e87345a345e4a": [["server"], " needs a sign-in in T3 Code"],
-  "8c543c73a3b7c3f5": "Remove an MCP server",
-  "97c5edf5963a188d": "List MCP servers",
-  "aef5df95b3f3c660": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Checked MCP servers ", ["count"], " time"],
-        "other": ["Checked MCP servers ", ["count"], " times"]
-      }
-    ]
-  ],
-  "51963f5d0bd9ccdf": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Listed MCP servers",
-        "declined": "Declined to list MCP servers",
-        "failed": "Failed to list MCP servers",
-        "inProgress": "Listing MCP servers",
-        "other": "Listing MCP servers",
-        "stopped": "Stopped listing MCP servers"
-      }
-    ]
-  ],
-  "b4bd920198f2446f": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Removed ", ["count"], " MCP server"],
-        "other": ["Removed ", ["count"], " MCP servers"]
-      }
-    ]
-  ],
-  "eb9a5eca00ab1289": "Set up an MCP server",
-  "e6cda34a73899236": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Set up an MCP server",
-        "declined": "Declined to set up an MCP server",
-        "failed": "Failed to set up an MCP server",
-        "inProgress": "Setting up an MCP server",
-        "other": "Setting up an MCP server",
-        "stopped": "Stopped setting up an MCP server"
-      }
-    ]
-  ],
-  "e9b9f9db57cc859f": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Set up ", ["count"], " MCP server"],
-        "other": ["Set up ", ["count"], " MCP servers"]
-      }
-    ]
-  ],
-  "5ab61492f25b40ff": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Removed an MCP server",
-        "declined": "Declined to remove an MCP server",
-        "failed": "Failed to remove an MCP server",
-        "inProgress": "Removing an MCP server",
-        "other": "Removing an MCP server",
-        "stopped": "Stopped removing an MCP server"
-      }
-    ]
-  ],
-  "f80b4b6d124f8863": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Tried to set up ", ["count"], " MCP server"],
-        "other": ["Tried to set up ", ["count"], " MCP servers"]
-      }
-    ]
-  ],
-  "b9a1b086b2f18ed6": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Tried to remove ", ["count"], " MCP server"],
-        "other": ["Tried to remove ", ["count"], " MCP servers"]
-      }
-    ]
-  ],
-  "888e374f90f72c5c": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Tried to check MCP servers ", ["count"], " time"],
-        "other": ["Tried to check MCP servers ", ["count"], " times"]
-      }
-    ]
-  ],
-  "4ffc7bec32e0b867": ["Navigation entries: ", ["enabled"], " of ", ["total"], " on"],
   "e94ce5cca0d498b3": "Load anyway",
   "dbf65348c52b51c2": [["count"], " machines are low on memory"],
   "a5f1381358ff85c4": "Low on memory",
@@ -22375,128 +22601,8 @@
     ["usage"],
     " while this machine is low on memory. Stopping it helps the rest."
   ],
-  "f3de0e2fedbaace6": "Could not load this thread",
-  "54fa0bbc8be95432": [["provider"], " is not set up on ", ["computer"]],
-  "6b73fbb752c59656": [["provider"], " is not signed in on ", ["computer"]],
-  "4a14ba73f6dafbae": "Install it and sign in. It takes about a minute.",
-  "dee784c753004b05": "Sign in to use it here.",
-  "c363944848453019": ["Dismiss ", ["provider"], " setup"],
-  "148cf2b3cf1dc68a": "Clipboard API is unavailable while copying the sign-in code.",
-  "462408c0af7ee994": "Failed to copy the sign-in code to the clipboard.",
-  "9b69b797e414b981": ["Could not start sign-in to ", ["agent"], "."],
-  "4591b4cd227d043e": "Installed · up next",
-  "0275eb1124b6ad4a": "Up next",
-  "8eacea665a81477b": "Not set up",
-  "5104a3fd52b9baa2": ["Set up ", ["agent"]],
-  "263bbf1f89b24081": ["Installing · ", ["downloaded"], " of ", ["total"], " MB"],
-  "dda722035074c27b": ["Step ", ["step"], " of ", ["total"]],
-  "b7a51955fca275ca": ["Cancel setup: ", ["agent"]],
-  "c870f332717d2183": "Could not sign in. Try again.",
-  "fca4fee455eb9f83": ["Installed · ", ["version"]],
-  "621605b2a21e3ef5": "Installed",
-  "b9c52595a28114dd": "Could not install.",
-  "3cb18bcc0f51cfd2": "Starting the official installer…",
-  "fafa2027faa4bc6f": "Installs with the official installer.",
-  "1f9bc880de61009e": "Install",
-  "f171602fc732804c": "Hide command",
-  "baeff3aad0343559": "Show command",
-  "173661b658bcef5b": ["Sign in to ", ["agent"]],
-  "80a8c489bfe923f6": "Could not sign in.",
-  "da3538849237eff4": "Checking your sign-in…",
-  "30e0e6c6c14637ab": "Sign-in stopped.",
-  "1dc0940634d324a9": "Getting the sign-in page ready…",
-  "7b87ecd5d1497d56": "the sign-in page",
-  "e960190b2d7ffefd": [["host"], " opened"],
-  "32f61b4fa30d9d3e": ["Sign in at ", ["host"]],
-  "f1163af4ee00a757": ["Finish signing in at ", ["host"], ". This page updates when you are done."],
-  "2cf71d200399706e": [
-    "This opens ",
-    ["host"],
-    " in a new tab. Sign in with your account, then come back here."
-  ],
-  "68cefbce5ffdea09": ["Open ", ["host"]],
-  "d06020f3ae92e53d": [["host"], " shows a code when you finish. Paste it here."],
-  "f7fb3d2fbe739eec": "Finish",
-  "842e4cebfe93d23f": ["Code from ", ["host"]],
-  "e59a86a0ed250222": ["Enter it at ", ["host"]],
-  "a8ada2e08c85bfec": ["Finish at ", ["host"], ". This page updates when you are done."],
-  "c5425ea5ecdf5fcf": ["This opens ", ["host"], " in a new tab. Paste your code there."],
-  "0c9ac171477867e2": "Your code",
-  "38d0ce562f196c74": "Copy your code",
-  "c89526a757823139": "This server cannot install it for you. Install it in a terminal here.",
-  "245104e37f2b1ee4": "Sign in from a terminal here. This page updates when you are done.",
-  "6a33b3b66c6e7b3a": "Start again",
-  "9f273d9038db2df4": "Open again",
-  "5925b078f4b29d31": "First time? Turn on device code sign-in in ChatGPT security settings.",
-  "334f545e31230af8": "Other ways to sign in",
-  "082d6b5048cbd8b4": "Use a terminal",
-  "6736fa884520a914": "Projects · after your first agent is ready",
-  "6bb4f61dd7ada5b5": "You're set.",
-  "7d5509b89344d487": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " agent ready."],
-        "other": [["count"], " agents ready."]
-      }
-    ]
-  ],
-  "43849f5989514f7f": "Set up your agents.",
-  "5305bbc5e369b63b": ["Set up your agents on ", ["computer"], "."],
-  "379879dcccc4b8de": "Install, sign in, paste a code.",
-  "867aad9fa51d58df": "Set up all",
-  "2d83ef9a9653d5cc": "Sign in to Codex",
-  "ad7e13b5449c0e58": "Connect a ChatGPT account instead",
-  "bc2de252931791fe": "Composer: Send and Go to Next Thread",
-  "2aa206bd0360e04e": [["name"], " setup"],
-  "fb86ececef091faa": ["Update this environment to manage ", ["name"], "."],
-  "4737b0dad5c901c7": ["Checking ", ["name"], "."],
-  "db6a463e0ab588d4": ["Extracting ", ["name"], "."],
-  "724c25945d4c04d5": ["The configured ", ["name"], " binary is unavailable."],
-  "15ad1883cffd8252": ["The configured ", ["name"], " binary has not been checked."],
-  "5238c68d252eb7bf": ["Install and manage ", ["name"], "."],
-  "eacca1311c486942": [["name"], " download"],
-  "94a0ee4100b8c7f5": ["Reinstall ", ["name"]],
-  "add9fe899cdbb545": "Connect to this environment to rename it.",
-  "b628f596e7e9e45d": "Update T3 Code on this environment to rename it.",
-  "d9b307729a2ddeaf": "Machine name",
-  "84eb7b3d58c53952": "e.g. Rosewood",
-  "c5f83d20a9dc96d6": "MCP servers apply to the whole environment. Select All projects to change them.",
-  "79a8700babd53540": "Already in T3 Code.",
-  "4d1ac47e59ac5c68": "Uses SSE, which T3 Code doesn't support.",
-  "62f675cebd956a18": "Turned off",
-  "e2ee6e4a9f2bcaaa": "Turned off in settings. T3 Code still holds its sign-in.",
-  "0462bb0803bc46c8": "Local",
-  "cc1a9b02fe13c9a9": "Runs on this machine. T3 Code still holds its sign-in.",
-  "4fb23f60717d69d3": "Plain HTTP",
-  "507dc2d8e54de112": "Plain HTTP to another machine; T3 Code won't send it a sign-in. T3 Code still holds its sign-in.",
-  "eb18941d08cbd941": "Unreachable",
-  "56f2dbd498ad43c7": "Couldn't reach it to check for a sign-in.",
-  "6e26e63dc5feafca": "Uses headers",
-  "f32721eb9465ffc3": "Uses the headers set here. Every agent gets it.",
-  "599789f783e8fee1": "No sign-in",
-  "9eac33b5dfe37339": "Needs no sign-in. Every agent gets it.",
-  "df44fd2648fe2216": "Runs on this machine; agents start it themselves.",
-  "9707bea3eb79cb1a": "Plain HTTP to another machine; T3 Code won't send it a sign-in.",
-  "87f474254f5564fe": "Turned off in settings.",
-  "dd2e77252c30ab9d": "No MCP servers configured on this environment.",
-  "d2186474e9a34805": "Server",
-  "e0f1789c4964d62c": "Address or command",
-  "27e7ad8e58037a82": "The MCP gateway is off, so you can't sign in here.",
-  "19eb5d33bba23381": "The MCP gateway is off, so agents don't use these sign-ins.",
-  "412211be51fc42c1": "The MCP gateway is off. Turn it on in Labs to use sign-ins here.",
-  "96a93da2b0cbb58c": "Open Labs",
-  "1513719fec2eab1c": "Signed in",
-  "09699211838572a5": "Needs sign-in",
-  "4cfc9c05b5b568d7": "Other servers",
-  "871c4d2ef9412bb1": "Servers from your agents' own configs. Adding one copies it to T3 Code without changing their files.",
-  "e9f4c03a60bb16e0": "From",
-  "1c5d25b5c3efcf91": "SSE transport",
-  "21e94917129d1ec8": "Added",
-  "3b7f35692d960ae2": "Unsupported",
-  "954a6cf2ca4a8afd": "Add",
-  "642b2fc0473884a4": "Reads its conversation history, and its sign-in to ask Google for your limits.",
+  "efe351f7ec99eea8": "Could not read this response.",
+  "15dd6ee655517763": "Could not resume speech.",
   "60b223a4ed49fb07": "This machine's key changed. Refresh and compare the code again.",
   "93cd1976850fed52": ["Relay rejected the machine request (", ["reason"], ")."],
   "2bd26446508bc312": "This machine request no longer exists.",
@@ -22512,6 +22618,49 @@
   "a91876ba6f77c9da": "Could not reject the machine.",
   "9d4f6d521e23b390": "Could not reject the machine:",
   "92ec6fee3f2afee1": "Sign in to T3 Connect before adding or rejecting a machine.",
+  "f3de0e2fedbaace6": "Could not load this thread",
+  "90dc1a10c5f91071": ["Could not list pinned targets: ", ["cause"]],
+  "a76c815f75905b7c": ["Could not set connection pinned: ", ["cause"]],
+  "2738331b829934c0": "Could not pin environment",
+  "97f8c83ea826b655": "Could not unpin environment",
+  "fd9d8d170c75cbb5": "Failed to pin the environment.",
+  "4836930a469c8a9c": "Failed to unpin the environment.",
+  "a64fc1719e73c34e": "Read from here",
+  "96596a9c1cf43dcc": "Could not read aloud",
+  "54fa0bbc8be95432": [["provider"], " is not set up on ", ["computer"]],
+  "6b73fbb752c59656": [["provider"], " is not signed in on ", ["computer"]],
+  "4a14ba73f6dafbae": "Install it and sign in. It takes about a minute.",
+  "dee784c753004b05": "Sign in to use it here.",
+  "c363944848453019": ["Dismiss ", ["provider"], " setup"],
+  "a5f0bcfda41e0b8c": "Resume reading",
+  "945aec5c9eb93728": "Pause reading",
+  "da71f3e542e592d1": "Preparing to read",
+  "1651b2b4470b3502": "Reading aloud",
+  "ee5965c6551e270b": "Jump to current",
+  "3156457de567e2e3": "Read-aloud speed",
+  "88e63f144acff25e": "Stop reading",
+  "912fdb97fe4427d7": "Cancel speech generation",
+  "378baf0052fef265": [
+    ["free"],
+    " free across ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " disk"],
+        "other": [["count"], " disks"]
+      }
+    ]
+  ],
+  "0ac46648469c172c": [["used"], " / ", ["total"], " used (", ["percent"], "%)"],
+  "dad537d19fd2b20d": [["free"], " free of ", ["total"]],
+  "db135655b9ec1f23": [["percent"], "% used · 1 disk · ", ["name"]],
+  "5e392fe6184a9cfd": [["percent"], "% used"],
+  "6e3c8364346c2462": ["Almost out of disk space · ", ["free"], " free"],
+  "dc7dde9e5aa8c55e": "Agents fail once the disk is full. Free space or remove unused worktrees.",
+  "58a95270c996a4c9": ["Running low on disk space · ", ["free"], " free"],
+  "8c4d63afc3ec27fc": "Running low on disk space",
+  "41301931ddd142c7": [["used"], " of ", ["total"], " used, ", ["free"], " free"],
   "f86e7e678621647e": "Could not add machine",
   "8b883c038d6b98a6": "Could not reject machine",
   "d87189f4efe88d9a": "Try again in a moment.",
@@ -22553,18 +22702,71 @@
   "60886391b6fa0380": "This request's key does not match. Reject it.",
   "53d86c6c1d6bd54c": "Add it only if the machine shows this code.",
   "ed5a32eddd489a9d": "Waiting for the machine to connect",
-  "90dc1a10c5f91071": ["Could not list pinned targets: ", ["cause"]],
-  "a76c815f75905b7c": ["Could not set connection pinned: ", ["cause"]],
-  "2738331b829934c0": "Could not pin environment",
-  "97f8c83ea826b655": "Could not unpin environment",
-  "fd9d8d170c75cbb5": "Failed to pin the environment.",
-  "4836930a469c8a9c": "Failed to unpin the environment.",
-  "70cf445fcddd0a13": "Unpin",
-  "a0264063c718257f": "Pin",
-  "3f48a92617b7e6ce": "Pinned",
-  "f505b62311ba6476": "Other environments",
-  "36fe056f9e13d36f": ["Unpin ", ["label"]],
-  "b71568956ab7ff02": ["Pin ", ["label"]],
+  "148cf2b3cf1dc68a": "Clipboard API is unavailable while copying the sign-in code.",
+  "462408c0af7ee994": "Failed to copy the sign-in code to the clipboard.",
+  "b9c52595a28114dd": "Could not install.",
+  "9b69b797e414b981": ["Could not start sign-in to ", ["agent"], "."],
+  "c870f332717d2183": "Could not sign in. Try again.",
+  "4591b4cd227d043e": "Installed · up next",
+  "0275eb1124b6ad4a": "Up next",
+  "8eacea665a81477b": "Not set up",
+  "5104a3fd52b9baa2": ["Set up ", ["agent"]],
+  "263bbf1f89b24081": ["Installing · ", ["downloaded"], " of ", ["total"], " MB"],
+  "dda722035074c27b": ["Step ", ["step"], " of ", ["total"]],
+  "b7a51955fca275ca": ["Cancel setup: ", ["agent"]],
+  "fca4fee455eb9f83": ["Installed · ", ["version"]],
+  "621605b2a21e3ef5": "Installed",
+  "3cb18bcc0f51cfd2": "Starting the official installer…",
+  "fafa2027faa4bc6f": "Installs with the official installer.",
+  "1f9bc880de61009e": "Install",
+  "f171602fc732804c": "Hide command",
+  "baeff3aad0343559": "Show command",
+  "173661b658bcef5b": ["Sign in to ", ["agent"]],
+  "80a8c489bfe923f6": "Could not sign in.",
+  "da3538849237eff4": "Checking your sign-in…",
+  "30e0e6c6c14637ab": "Sign-in stopped.",
+  "1dc0940634d324a9": "Getting the sign-in page ready…",
+  "7b87ecd5d1497d56": "the sign-in page",
+  "32f61b4fa30d9d3e": ["Sign in at ", ["host"]],
+  "e960190b2d7ffefd": [["host"], " opened"],
+  "f1163af4ee00a757": ["Finish signing in at ", ["host"], ". This page updates when you are done."],
+  "2cf71d200399706e": [
+    "This opens ",
+    ["host"],
+    " in a new tab. Sign in with your account, then come back here."
+  ],
+  "68cefbce5ffdea09": ["Open ", ["host"]],
+  "d06020f3ae92e53d": [["host"], " shows a code when you finish. Paste it here."],
+  "f7fb3d2fbe739eec": "Finish",
+  "842e4cebfe93d23f": ["Code from ", ["host"]],
+  "e59a86a0ed250222": ["Enter it at ", ["host"]],
+  "a8ada2e08c85bfec": ["Finish at ", ["host"], ". This page updates when you are done."],
+  "c5425ea5ecdf5fcf": ["This opens ", ["host"], " in a new tab. Paste your code there."],
+  "0c9ac171477867e2": "Your code",
+  "38d0ce562f196c74": "Copy your code",
+  "c89526a757823139": "This server cannot install it for you. Install it in a terminal here.",
+  "245104e37f2b1ee4": "Sign in from a terminal here. This page updates when you are done.",
+  "6a33b3b66c6e7b3a": "Start again",
+  "9f273d9038db2df4": "Open again",
+  "5925b078f4b29d31": "First time? Turn on device code sign-in in ChatGPT security settings.",
+  "334f545e31230af8": "Other ways to sign in",
+  "082d6b5048cbd8b4": "Use a terminal",
+  "6736fa884520a914": "Projects · after your first agent is ready",
+  "6bb4f61dd7ada5b5": "You're set.",
+  "7d5509b89344d487": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " agent ready."],
+        "other": [["count"], " agents ready."]
+      }
+    ]
+  ],
+  "43849f5989514f7f": "Set up your agents.",
+  "5305bbc5e369b63b": ["Set up your agents on ", ["computer"], "."],
+  "379879dcccc4b8de": "Install, sign in, paste a code.",
+  "867aad9fa51d58df": "Set up all",
   "34bb5bc6948a02bf": [
     "Could not load ",
     [
@@ -22578,40 +22780,13 @@
     ],
     " activity"
   ],
-  "6e3c8364346c2462": ["Almost out of disk space · ", ["free"], " free"],
-  "dc7dde9e5aa8c55e": "Agents fail once the disk is full. Free space or remove unused worktrees.",
-  "58a95270c996a4c9": ["Running low on disk space · ", ["free"], " free"],
-  "db135655b9ec1f23": [["percent"], "% used · 1 disk · ", ["name"]],
-  "378baf0052fef265": [
-    ["free"],
-    " free across ",
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " disk"],
-        "other": [["count"], " disks"]
-      }
-    ]
-  ],
-  "0ac46648469c172c": [["used"], " / ", ["total"], " used (", ["percent"], "%)"],
-  "dad537d19fd2b20d": [["free"], " free of ", ["total"]],
-  "5e392fe6184a9cfd": [["percent"], "% used"],
-  "41301931ddd142c7": [["used"], " of ", ["total"], " used, ", ["free"], " free"],
-  "8c4d63afc3ec27fc": "Running low on disk space",
-  "efe351f7ec99eea8": "Could not read this response.",
-  "15dd6ee655517763": "Could not resume speech.",
-  "f6b33f6c6ccc404d": "Selection actions",
-  "a64fc1719e73c34e": "Read from here",
-  "96596a9c1cf43dcc": "Could not read aloud",
-  "a5f0bcfda41e0b8c": "Resume reading",
-  "945aec5c9eb93728": "Pause reading",
-  "da71f3e542e592d1": "Preparing to read",
-  "1651b2b4470b3502": "Reading aloud",
-  "ee5965c6551e270b": "Jump to current",
-  "3156457de567e2e3": "Read-aloud speed",
-  "88e63f144acff25e": "Stop reading",
-  "912fdb97fe4427d7": "Cancel speech generation",
+  "2d83ef9a9653d5cc": "Sign in to Codex",
+  "ad7e13b5449c0e58": "Connect a ChatGPT account instead",
+  "70cf445fcddd0a13": "Unpin",
+  "a0264063c718257f": "Pin",
+  "3f48a92617b7e6ce": "Pinned",
+  "f505b62311ba6476": "Other environments",
+  "bc2de252931791fe": "Composer: Send and Go to Next Thread",
   "09b131a81b2a523b": "Couldn’t start signing in with OpenRouter. Try again.",
   "02157f2744ed96c4": "OpenRouter didn’t accept this sign-in. Sign in again.",
   "293d38ac52586556": "Couldn’t reach OpenRouter. Try again.",
@@ -22622,6 +22797,15 @@
   "fa06965dfd9ea0d0": "Sign in with OpenRouter",
   "afbadb4e8f9cf280": "Finish signing in on OpenRouter, then come back here.",
   "394673f8222519ae": "or paste an API key",
+  "2aa206bd0360e04e": [["name"], " setup"],
+  "fb86ececef091faa": ["Update this environment to manage ", ["name"], "."],
+  "4737b0dad5c901c7": ["Checking ", ["name"], "."],
+  "db6a463e0ab588d4": ["Extracting ", ["name"], "."],
+  "724c25945d4c04d5": ["The configured ", ["name"], " binary is unavailable."],
+  "15ad1883cffd8252": ["The configured ", ["name"], " binary has not been checked."],
+  "5238c68d252eb7bf": ["Install and manage ", ["name"], "."],
+  "eacca1311c486942": [["name"], " download"],
+  "94a0ee4100b8c7f5": ["Reinstall ", ["name"]],
   "06b1ecea7b15828d": ["Read replies aloud with ", ["name"], "?"],
   "bee4ec4cd3cfddf7": "Updating the key keeps read aloud on.",
   "d714166664a03cf0": [
@@ -22741,9 +22925,50 @@
   "6793112a0a873441": "Manage key",
   "172bd168010e1783": "No speech model matches.",
   "15cf1e5f6faf65ee": "No voice matches.",
+  "add9fe899cdbb545": "Connect to this environment to rename it.",
+  "b628f596e7e9e45d": "Update T3 Code on this environment to rename it.",
+  "d9b307729a2ddeaf": "Machine name",
+  "36fe056f9e13d36f": ["Unpin ", ["label"]],
+  "b71568956ab7ff02": ["Pin ", ["label"]],
+  "84eb7b3d58c53952": "e.g. Rosewood",
+  "c5f83d20a9dc96d6": "MCP servers apply to the whole environment. Select All projects to change them.",
+  "79a8700babd53540": "Already in T3 Code.",
+  "4d1ac47e59ac5c68": "Uses SSE, which T3 Code doesn't support.",
+  "62f675cebd956a18": "Turned off",
+  "e2ee6e4a9f2bcaaa": "Turned off in settings. T3 Code still holds its sign-in.",
+  "0462bb0803bc46c8": "Local",
+  "cc1a9b02fe13c9a9": "Runs on this machine. T3 Code still holds its sign-in.",
+  "4fb23f60717d69d3": "Plain HTTP",
+  "507dc2d8e54de112": "Plain HTTP to another machine; T3 Code won't send it a sign-in. T3 Code still holds its sign-in.",
+  "eb18941d08cbd941": "Unreachable",
+  "56f2dbd498ad43c7": "Couldn't reach it to check for a sign-in.",
+  "6e26e63dc5feafca": "Uses headers",
+  "f32721eb9465ffc3": "Uses the headers set here. Every agent gets it.",
+  "599789f783e8fee1": "No sign-in",
+  "9eac33b5dfe37339": "Needs no sign-in. Every agent gets it.",
+  "df44fd2648fe2216": "Runs on this machine; agents start it themselves.",
+  "9707bea3eb79cb1a": "Plain HTTP to another machine; T3 Code won't send it a sign-in.",
+  "87f474254f5564fe": "Turned off in settings.",
+  "dd2e77252c30ab9d": "No MCP servers configured on this environment.",
+  "d2186474e9a34805": "Server",
+  "e0f1789c4964d62c": "Address or command",
+  "27e7ad8e58037a82": "The MCP gateway is off, so you can't sign in here.",
+  "19eb5d33bba23381": "The MCP gateway is off, so agents don't use these sign-ins.",
+  "412211be51fc42c1": "The MCP gateway is off. Turn it on in Labs to use sign-ins here.",
+  "96a93da2b0cbb58c": "Open Labs",
+  "1513719fec2eab1c": "Signed in",
+  "09699211838572a5": "Needs sign-in",
+  "4cfc9c05b5b568d7": "Other servers",
+  "871c4d2ef9412bb1": "Servers from your agents' own configs. Adding one copies it to T3 Code without changing their files.",
+  "e9f4c03a60bb16e0": "From",
+  "1c5d25b5c3efcf91": "SSE transport",
+  "21e94917129d1ec8": "Added",
+  "3b7f35692d960ae2": "Unsupported",
+  "954a6cf2ca4a8afd": "Add",
   "466fedece1f482ae": "Model",
   "b04d07a7e53f477b": "The OpenRouter model that transcribes your dictation.",
   "e7099a2abf7a2773": "tts text to speech speak read aloud Grok OpenRouter ElevenLabs voice playback",
+  "642b2fc0473884a4": "Reads its conversation history, and its sign-in to ask Google for your limits.",
   "5ecf4ad2b003c0c6": "Keep open",
   "9af3044441db5f02": [
     [

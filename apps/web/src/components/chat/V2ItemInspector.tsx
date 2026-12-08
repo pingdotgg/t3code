@@ -45,6 +45,7 @@ import {
   fileChangeInspectorPaths,
   fileReadNotFoundText,
   fileSearchInspectorShowsPattern,
+  inspectorHasDetail,
 } from "./V2ItemInspector.logic";
 
 interface V2ItemInspectorProps {
@@ -129,6 +130,11 @@ function StructuredValue({
       )}
     </Tag>
   );
+}
+
+/** Whether the inspector can show the item, including output fetched on demand. */
+export function v2ItemInspectorHasContent(item: OrchestrationV2ProjectedTurnItem["item"]): boolean {
+  return inspectorHasDetail(item);
 }
 
 function useFetchedTurnItem(
@@ -235,7 +241,7 @@ function ToolOutput(props: ToolOutputState) {
       <T>Loading output…</T>
     </div>
   ) : props.error ? (
-    <div className="text-destructive">
+    <div className="text-error-foreground">
       <T>
         Couldn&apos;t load output: <Var>{props.error}</Var>
       </T>
@@ -271,7 +277,9 @@ export function FetchedToolOutput(props: {
 
   const missingFile = props.fileRead ? fileReadNotFoundText(item, output.output, props.cwd) : null;
   if (missingFile && output.images.length === 0) {
-    return <p className={cn(monoClassName, "wrap-anywhere text-destructive")}>{missingFile}</p>;
+    return (
+      <p className={cn(monoClassName, "wrap-anywhere text-error-foreground")}>{missingFile}</p>
+    );
   }
 
   const showFallback = !(props.fileRead && item.status === "failed" && output.pending);
@@ -455,10 +463,10 @@ export const V2ItemInspector = memo(function V2ItemInspector(props: V2ItemInspec
             <div className="flex items-center gap-2">
               {showFileChangeCounts ? (
                 <span>
-                  <span className="text-diff-addition">
+                  <span className="text-diff-addition-foreground">
                     +{formatDiffCount(item.additions ?? 0)}
                   </span>{" "}
-                  <span className="text-diff-deletion">
+                  <span className="text-diff-deletion-foreground">
                     -{formatDiffCount(item.deletions ?? 0)}
                   </span>
                 </span>

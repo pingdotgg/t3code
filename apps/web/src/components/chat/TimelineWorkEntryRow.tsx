@@ -1,4 +1,23 @@
+import type { TimelineRow } from "./timelineRowContext";
+import { sliceThoughtPreviewSource, thoughtPreviewMarkdown } from "./TimelineWorkEntryRow.logic";
 import { TimelinePendingApprovalRow } from "./TimelinePendingApprovalRow";
+import { MESSAGE_HEADING_LEVEL } from "./TimelineRowParts";
+import {
+  TimelineRowActivityCtx,
+  TimelineRowCtx,
+  type TimelineWorkEntry,
+  WorkGroupViewCtx,
+} from "./timelineRowContext";
+import {
+  ToolActivityIconView,
+  failedToolIconClassName,
+  toolIconAcceptsTint,
+} from "./TimelineToolActivityIcon";
+import {
+  buildToolCallExpandedBody,
+  workEntryIconName,
+  workToneIcon,
+} from "./TimelineWorkEntryRow.logic";
 import { WorkLogDetails, WorkLogRow } from "./WorkLog";
 import {
   getQuestionAnswerPreview,
@@ -20,6 +39,7 @@ import {
   resolveViewedImageAsset,
   resolveWorkEntryToolPresentation,
   toolGroupAction,
+  workEntriesViewedImages,
   workEntryViewedImagePath,
 } from "@t3tools/client-runtime/work-log/presentation";
 import { t3ToolResultIndicatesFailure } from "@t3tools/client-runtime/t3ToolSummary";
@@ -29,7 +49,7 @@ import {
   turnItemNeedsDetailFetch,
 } from "@t3tools/client-runtime/work-log/item-detail";
 import { claudeSkillInvocation } from "@t3tools/shared/toolActivity";
-import { msg, T, useGT, useMessages, Var, select, part } from "gt-react";
+import { msg, T, useGT, useMessages, Var, select, part, plural } from "gt-react";
 import { memo, use, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import {
   workEntryDisplayIndicatesToolFailure,
@@ -66,30 +86,14 @@ import { workEntryDisplayLabel, workEntryReadOutput } from "./MessagesTimeline.l
 import { cn } from "~/lib/utils";
 import type { MessageResolver } from "~/i18n/messages";
 import { formatUpcomingTimestamp } from "../../timestampFormat";
-import { FetchedToolOutput, TurnItemDetailStatus, V2ItemInspector } from "./V2ItemInspector";
+import {
+  FetchedToolOutput,
+  TurnItemDetailStatus,
+  V2ItemInspector,
+  v2ItemInspectorHasContent,
+} from "./V2ItemInspector";
 import { SubagentNotificationLink } from "./V2LifecycleRow";
-import {
-  TimelineRowCtx,
-  TimelineRowActivityCtx,
-  WorkGroupViewCtx,
-  type TimelineRow,
-  type TimelineWorkEntry,
-} from "./timelineRowContext";
-import { MESSAGE_HEADING_LEVEL, TimelineRowTimestamp } from "./TimelineRowParts";
-import {
-  failedToolIconClassName,
-  toolIconAcceptsTint,
-  ToolActivityIconView,
-} from "./TimelineToolActivityIcon";
-import {
-  workToneIcon,
-  workEntryRawCommand,
-  buildToolCallExpandedBody,
-  workEntryIconName,
-  sliceThoughtPreviewSource,
-  thoughtPreviewMarkdown,
-} from "./TimelineWorkEntryRow.logic";
-import { inspectorHasDetail, inspectorRepeatsLabel } from "./V2ItemInspector.logic";
+import { inspectorRepeatsLabel } from "./V2ItemInspector.logic";
 
 const NO_TARGET_ENVIRONMENT = Atom.make(null);
 const readThreadTitles = (result: AsyncResult.AsyncResult<Record<ThreadId, string>, unknown>) =>
@@ -340,7 +344,10 @@ type WorkEntryRowProps = {
   workEntry: TimelineWorkEntry;
   workspaceRoot: string | undefined;
   displayLabel?: string | undefined;
+  expandable?: boolean;
   groupAnchorKey?: string;
+  /** A failed test run reads in the error tone, keeping its own tool icon. */
+  severeFailure?: boolean | undefined;
 };
 
 export const SimpleWorkEntryRow = memo(function SimpleWorkEntryRow(props: WorkEntryRowProps) {
@@ -398,7 +405,14 @@ export function ViewedImagesTimelineRow({
 }
 
 function WorkEntryLogRow(props: WorkEntryRowProps) {
-  const { workEntry, workspaceRoot, displayLabel, groupAnchorKey } = props;
+  const {
+    workEntry,
+    workspaceRoot,
+    displayLabel,
+    expandable = true,
+    severeFailure = false,
+    groupAnchorKey,
+  } = props;
   const ctx = use(TimelineRowCtx);
   const serverIcon = useMcpServerIcon(workEntry.toolSource?.key);
   const gt = useGT();
@@ -516,13 +530,6 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
             {label}
           </span>
         }
-        trailing={
-          <TimelineRowTimestamp
-            createdAt={workEntry.createdAt}
-            timestampFormat={timestampFormat}
-            alwaysVisible
-          />
-        }
       >
         {!warning ? (
           <p className="ms-7.5 whitespace-pre-wrap break-words py-1 text-sm leading-relaxed text-foreground">
@@ -564,21 +571,20 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
   const showDestructiveRowStyle =
     !showWarningIndicator &&
     showFailedIndicator &&
-    (workEntrySignalsSevereFailure(workEntry) || !workLogEntryIsToolLike(workEntry));
-  const entryIconName =
-    showWarningIndicator || showDestructiveRowStyle ? "circle-alert" : workEntryIconName(workEntry);
-  const entryToolIcon =
-    showWarningIndicator || showDestructiveRowStyle
-      ? undefined
-      : (workEntry.toolIcon ?? workEntry.toolSource?.icon ?? serverIcon);
-  // Re-tier only an existing action prefix; command-only labels keep their exact text.
-  const actionParts =
-    workLogEntryIsToolLike(workEntry) && !isReasoning
-      ? /^(Read|Reading|Ran|Running|Edited|Editing|Created|Creating|Deleted|Deleting|Searched|Searching|Listed|Listing|Opened|Opening|Updated|Updating|Fetched|Fetching|Called|Calling)(\s+)(.+)$/s.exec(
-          previewText,
-        )
+    (severeFailure ||
+      workEntrySignalsSevereFailure(workEntry) ||
+      !workLogEntryIsToolLike(workEntry));
+  const replacesIcon = showWarningIndicator || (showDestructiveRowStyle && !severeFailure);
+  const entryIconName = replacesIcon ? "circle-alert" : workEntryIconName(workEntry);
+  const entryToolIcon = replacesIcon
+    ? undefined
+    : (workEntry.toolIcon ?? workEntry.toolSource?.icon ?? serverIcon);
+  const editItem = workEntry.projectedItem?.item ?? workEntry.structuredPayload;
+  const editCounts =
+    editItem?.type === "file_change" &&
+    (editItem.additions !== undefined || editItem.deletions !== undefined)
+      ? { additions: editItem.additions ?? 0, deletions: editItem.deletions ?? 0 }
       : null;
-  const targetIsCode = Boolean(workEntry.command || workEntry.changedFiles?.length);
   const answerPreview =
     workEntry.questionAnswer && hasQuestionAnswer(workEntry.questionAnswer)
       ? getQuestionAnswerPreview(
@@ -610,9 +616,10 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
     : skill
       ? (skill.args ?? null)
       : undefined;
+  const shownImage = workEntriesViewedImages([workEntry])[0];
   const viewedImage =
-    viewedImagePath && threadRef
-      ? resolveViewedImageAsset(viewedImagePath, {
+    shownImage && threadRef
+      ? resolveViewedImageAsset(shownImage.path, {
           threadId: threadRef.threadId,
           workspaceRoot,
         })
@@ -620,22 +627,22 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
   const groupViewedImages = groupView?.viewedImages;
   // Images in this entry's expanded body page through the group's viewed images, like its strip.
   const expandImage =
-    viewedImage && groupViewedImages
+    shownImage && viewedImage && groupViewedImages
       ? (preview: ExpandedImagePreview) =>
-          onImageExpand(workGroupImageGallery(groupViewedImages, viewedImagePath, preview))
+          onImageExpand(workGroupImageGallery(groupViewedImages, shownImage.path, preview))
       : onImageExpand;
-  const canExpand =
-    previewText.trim().length > 0 ||
-    (workEntry.itemType === "dynamic_tool" && workEntry.toolData !== undefined) ||
-    Boolean(
-      workEntryRawCommand(workEntry) ||
-      workEntry.command?.trim() ||
-      workEntry.detail?.trim() ||
-      workEntry.changedFiles?.length ||
-      viewedImage,
-    );
+  const inspectedItem =
+    plainOutput === undefined &&
+    workEntry.projectedItem &&
+    v2ItemInspectorHasContent(workEntry.projectedItem.item)
+      ? workEntry.projectedItem
+      : undefined;
+  // Check the body before offering a disclosure, including for non-projected entries.
+  // A file search details only what its inspector shows; its text body repeats the row label.
   const expandedBody =
-    expanded && !isReasoning && (plainOutput !== undefined || item === undefined)
+    (expanded || !inspectedItem) &&
+    !isReasoning &&
+    workEntry.projectedItem?.item.type !== "file_search"
       ? plainOutput !== undefined
         ? plainOutput
         : buildToolCallExpandedBody(
@@ -654,17 +661,21 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
     item !== undefined &&
     (turnItemNeedsDetailFetch(item) ||
       (fileRead && item.type === "dynamic_tool" && item.output != null));
-  const canExpandProjectedItem = labelOnly
-    ? expanded || labelCutOff
-    : plainOutput !== undefined
-      ? Boolean(plainOutput || viewedImage || workEntry.questionAnswer || showsPlainToolOutput)
-      : item === undefined
-        ? canExpand
-        : isReasoning
-          ? Boolean(
-              workEntry.detail?.trim() || (item.type === "reasoning" && item.textOmitted === true),
-            )
-          : Boolean(viewedImage || workEntry.questionAnswer || inspectorHasDetail(item));
+  // An item whose details repeat its row expands only to show the label the row cuts off.
+  const canExpandProjectedItem =
+    expandable &&
+    (labelOnly
+      ? expanded || labelCutOff
+      : Boolean(
+          expandedBody ||
+          inspectedItem ||
+          viewedImage ||
+          workEntry.questionAnswer ||
+          showsPlainToolOutput ||
+          (isReasoning &&
+            (workEntry.detail?.trim() ||
+              (item?.type === "reasoning" && item.textOmitted === true))),
+        ));
   const iconWrapperClass = cn(
     "flex size-3.5 items-center justify-center",
     showWarningIndicator
@@ -678,16 +689,33 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
             : iconConfig.className,
   );
   const headingClass = showWarningIndicator
-    ? "font-medium text-warning-foreground"
+    ? "font-medium text-warning"
     : showDestructiveRowStyle
-      ? "font-medium text-error-foreground"
-      : targetIsCode && !actionParts && workLogEntryIsToolLike(workEntry)
-        ? "font-sans font-normal text-dim-foreground"
-        : "font-medium text-foreground";
+      ? "font-medium text-destructive"
+      : workLogEntryIsToolLike(workEntry)
+        ? "text-secondary-label"
+        : "text-foreground/80";
   const threadLabel = isReasoning ? null : threadReadLabel(previewText, workEntry, threadTarget, m);
-  const accessiblePreview = [threadLabel?.text ?? previewText, answerPreview]
+  const accessiblePreview = [
+    [threadLabel?.text ?? previewText, answerPreview].filter(Boolean).join(": "),
+    editCounts
+      ? gt`${plural(
+          { additions: editCounts.additions },
+          {
+            one: part`${{ additions: editCounts.additions }} addition`,
+            other: part`${{ additions: editCounts.additions }} additions`,
+          },
+        )}, ${plural(
+          { deletions: editCounts.deletions },
+          {
+            one: part`${{ deletions: editCounts.deletions }} deletion`,
+            other: part`${{ deletions: editCounts.deletions }} deletions`,
+          },
+        )}`
+      : null,
+  ]
     .filter(Boolean)
-    .join(": ");
+    .join(", ");
   const accessibleDisplayText = showFailedIndicator
     ? gt`${{ label: accessiblePreview }}, tool call failed`
     : accessiblePreview;
@@ -730,7 +758,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
       }
       label={
         <div className="min-w-0 flex-1 overflow-hidden">
-          <p className="flex min-w-0 w-full items-baseline gap-1.5 text-sm leading-relaxed">
+          <p className="flex min-w-0 w-full items-baseline gap-1.25 text-body">
             <span
               ref={labelRef}
               onClick={
@@ -748,7 +776,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
                   : undefined
               }
               className={cn(
-                answerPreview || mcpSignIn ? "min-w-0" : "min-w-0 flex-1",
+                answerPreview || editCounts || mcpSignIn ? "min-w-0" : "min-w-0 flex-1",
                 wrapLabel ? "whitespace-pre-wrap select-text! wrap-anywhere" : "truncate",
                 headingClass,
               )}
@@ -767,18 +795,18 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
                 />
               ) : threadLabel ? (
                 <ThreadReadLabel label={threadLabel} linked={ctx.threadRef !== null} />
-              ) : actionParts ? (
-                <>
-                  {actionParts[1]}
-                  {actionParts[2]}
-                  <span className="font-sans font-normal text-dim-foreground">
-                    {actionParts[3]}
-                  </span>
-                </>
               ) : (
                 previewText
               )}
             </span>
+            {editCounts ? (
+              <span
+                aria-hidden
+                className="shrink-0 font-sans text-body text-dim-foreground tabular-nums"
+              >
+                +{editCounts.additions} −{editCounts.deletions}
+              </span>
+            ) : null}
             {answerPreview ? (
               <span
                 className={cn(
@@ -799,13 +827,6 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
       }
       trailing={
         <>
-          {/* Notices skip the timestamp so hovering never moves Sign in. */}
-          {item?.type !== "system_notice" ? (
-            <TimelineRowTimestamp
-              createdAt={workEntry.createdAt}
-              timestampFormat={timestampFormat}
-            />
-          ) : null}
           {createdThread ? (
             <button
               type="button"
@@ -842,20 +863,14 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
             <XIcon aria-hidden className={cn("size-3 shrink-0", failedToolIconClassName)} />
           ) : null}
           {canExpandProjectedItem ? (
-            <span
-              className={cn(
-                "flex size-4 shrink-0 items-center justify-center",
-                wrapLabel && "mt-1",
-              )}
+            <ChevronRightIcon
               aria-hidden
-            >
-              <ChevronRightIcon
-                className={cn(
-                  "size-3 shrink-0 text-dim-foreground transition-transform duration-200",
-                  expanded && "rotate-90",
-                )}
-              />
-            </span>
+              className={cn(
+                "size-3 shrink-0 text-dim-foreground transition-transform duration-200",
+                wrapLabel && "mt-1",
+                expanded && "rotate-90",
+              )}
+            />
           ) : null}
         </>
       }
@@ -885,13 +900,11 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
       !labelOnly &&
       !workEntry.questionAnswer &&
       canExpandProjectedItem &&
-      (expandedBody ||
-        showsPlainToolOutput ||
-        (workEntry.projectedItem && plainOutput === undefined)) ? (
+      (expandedBody || inspectedItem || showsPlainToolOutput) ? (
         <WorkLogDetails kind={item?.type === "file_change" ? "compact-panel" : "panel"}>
-          {workEntry.projectedItem && plainOutput === undefined ? (
+          {inspectedItem ? (
             <V2ItemInspector
-              projectedItem={workEntry.projectedItem}
+              projectedItem={inspectedItem}
               environmentId={ctx.activeThreadEnvironmentId}
               cwd={ctx.markdownCwd}
               workspaceRoot={workspaceRoot}
