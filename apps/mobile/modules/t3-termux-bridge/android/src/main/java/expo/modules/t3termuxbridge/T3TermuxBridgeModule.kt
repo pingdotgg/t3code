@@ -61,8 +61,7 @@ class T3TermuxBridgeModule : Module() {
     }
 
     Function("disarmServerLifecycle") {
-      val context = appContext.reactContext ?: return@Function
-      TermuxLifecycleService.disarm(context)
+      appContext.reactContext?.let { TermuxLifecycleService.disarm(it) }
     }
 
     Function("openTermuxApp") { launchTermuxApp() }
