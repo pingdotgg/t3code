@@ -27,6 +27,7 @@ import {
   DpopConnectionCredential,
 } from "../connection/catalog.ts";
 import * as ConnectionCredentialStore from "../connection/credentialStore.ts";
+import { isHostCredentialRefusal } from "../connection/errors.ts";
 import { BearerConnectionTarget } from "../connection/model.ts";
 import * as ConnectionProfileStore from "../connection/profileStore.ts";
 import * as ConnectionResolver from "../connection/resolver.ts";
@@ -446,8 +447,9 @@ describe("RemoteEnvironmentAuthorization", () => {
       expect(failure).toMatchObject({
         _tag: "ConnectionBlockedError",
         reason: "authentication",
-        hop: "device",
+        hop: "server",
       });
+      expect(isHostCredentialRefusal(failure)).toBe(true);
       expect(failure.message).toContain("Pair it again");
       expect(yield* Ref.get(harness.proofInputs)).toEqual([]);
     }),
