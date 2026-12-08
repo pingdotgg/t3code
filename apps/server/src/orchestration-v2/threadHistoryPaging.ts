@@ -1,3 +1,4 @@
+// @effect-diagnostics nodeBuiltinImport:off
 import {
   isProviderNativeSubagentThread,
   NonNegativeInt,
@@ -14,6 +15,7 @@ import {
   turnItemFoldReplyEntry,
   type TurnFoldReplyEntry,
 } from "@t3tools/shared/turnFoldReplies";
+import * as NodeCrypto from "node:crypto";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 
@@ -65,6 +67,11 @@ export const THREAD_HISTORY_SNAPSHOT_ROW_LIMIT = THREAD_HISTORY_PAGE_POLICY.maxI
 export const THREAD_HISTORY_TURN_SNAPSHOT_ROW_LIMIT = THREAD_HISTORY_PAGE_POLICY.maxTurnItems + 2;
 
 const THREAD_HISTORY_CURSOR_MAX_LENGTH = 4_096;
+/**
+ * Provider ids can hold kilobytes (Gemini puts its thought signature in tool-call ids). A longer
+ * id goes into a cursor as this prefix plus a digest, so the cursor fits in a request URL.
+ */
+const THREAD_HISTORY_CURSOR_ITEM_ID_MAX_LENGTH = 256;
 
 export type ThreadHistoryPagePolicy = {
   readonly maxUserTurns?: number | undefined;
@@ -93,6 +100,7 @@ const ThreadHistoryCursorPayloadSchema = Schema.Struct({
   seq: NonNegativeInt,
   st: Schema.NonEmptyString,
   si: Schema.NonEmptyString,
+  sh: Schema.optionalKey(Schema.NonEmptyString),
   p: NonNegativeInt,
   o: Schema.optionalKey(NonNegativeInt),
   inclusive: Schema.optionalKey(Schema.Boolean),
@@ -204,6 +212,15 @@ function renumberPositions<Row extends HistoryRow>(items: ReadonlyArray<Row>): R
   return items.map((row, position) => (row.position === position ? row : { ...row, position }));
 }
 
+function cursorItemIdDigest(itemId: string): string {
+  return NodeCrypto.createHash("sha256").update(itemId).digest("base64url");
+}
+
+function cursorNamesItem(cursor: ThreadHistoryCursorPayload, itemId: string): boolean {
+  if (cursor.sh === undefined) return itemId === cursor.si;
+  return itemId.startsWith(cursor.si) && cursorItemIdDigest(itemId) === cursor.sh;
+}
+
 function encodeCursorPayload(payload: ThreadHistoryCursorPayload): string {
   return Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
 }
@@ -218,11 +235,14 @@ export function encodeThreadHistoryCursor(input: {
   readonly deferredTurn?: boolean;
   readonly deferredSubagents?: boolean | undefined;
 }): string {
+  const itemId = String(input.sourceItemId);
+  const shortened = itemId.length > THREAD_HISTORY_CURSOR_ITEM_ID_MAX_LENGTH;
   return encodeCursorPayload({
     v: 1,
     seq: input.snapshotSequence,
     st: String(input.sourceThreadId),
-    si: String(input.sourceItemId),
+    si: shortened ? itemId.slice(0, THREAD_HISTORY_CURSOR_ITEM_ID_MAX_LENGTH) : itemId,
+    ...(shortened ? { sh: cursorItemIdDigest(itemId) } : {}),
     p: input.position,
     ...(input.ordinal === undefined ? {} : { o: input.ordinal }),
     ...(input.inclusive ? { inclusive: true } : {}),
@@ -965,7 +985,8 @@ export function findCursorEndIndex(
   cursor: ThreadHistoryCursorPayload,
 ): number {
   const byIdentity = items.findIndex(
-    (row) => String(row.sourceThreadId) === cursor.st && String(row.sourceItemId) === cursor.si,
+    (row) =>
+      String(row.sourceThreadId) === cursor.st && cursorNamesItem(cursor, String(row.sourceItemId)),
   );
   if (byIdentity !== -1) {
     return byIdentity + (cursor.inclusive ? 1 : 0);
