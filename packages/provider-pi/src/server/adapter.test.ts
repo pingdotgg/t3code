@@ -4753,6 +4753,127 @@ describe("PiAdapterV2", () => {
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
+  it.effect.each([
+    {
+      name: "a Z.AI 1308 five-hour plan window",
+      errorMessage:
+        '429: {"code":"1308","message":"Usage limit reached for 5 hour. Your limit will reset at 2026-12-08 13:06:08"}',
+      now: "2026-12-08T01:43:00.000Z",
+      resetAt: "2026-12-08T05:06:08.000Z",
+    },
+    {
+      name: "a Z.AI 1310 weekly plan window",
+      errorMessage:
+        '429: {"code":"1310","message":"Weekly/Monthly Limit Exhausted. Your limit will reset at 2026-12-09 03:36:22"}',
+      now: "2026-12-08T09:17:00.000Z",
+      resetAt: "2026-12-08T19:36:22.000Z",
+    },
+    {
+      name: "a Z.AI plan window whose reset is malformed",
+      errorMessage:
+        '429: {"code":"1308","message":"Usage limit reached for 5 hour. Your limit will reset at 2026-13-45 99:99:99"}',
+      now: "2026-12-08T01:43:00.000Z",
+      resetAt: null,
+    },
+    {
+      name: "a Z.AI plan window whose reset already passed",
+      errorMessage:
+        '429: {"code":"1310","message":"Weekly/Monthly Limit Exhausted. Your limit will reset at 2026-12-08 03:36:22"}',
+      now: "2026-12-08T09:17:00.000Z",
+      resetAt: null,
+    },
+  ])("fails the turn as a Z.AI plan window on $name", ({ errorMessage, now, resetAt }) =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.parse(now));
+      const fake = yield* makeFakePi;
+      const { runtime, takeEvent } = yield* openRuntime(fake);
+      const providerThread = yield* runtime.ensureThread({
+        threadId: THREAD_ID,
+        modelSelection: modelSelection("default"),
+        runtimePolicy,
+      });
+      yield* startTurn(runtime, providerThread);
+      yield* fake.takeRequest("prompt");
+      yield* fake.emit({
+        type: "message_end",
+        message: { role: "assistant", stopReason: "error", errorMessage },
+      });
+      yield* fake.emit({ type: "agent_settled" });
+
+      const terminal = yield* takeEvent((event) => event.type === "turn.terminal");
+      assert.isTrue(terminal.type === "turn.terminal" && terminal.status === "failed");
+      if (terminal.type !== "turn.terminal" || terminal.status !== "failed") return;
+      assert.strictEqual(terminal.failure.class, "usage_limit");
+      if (resetAt === null) {
+        assert.isUndefined(terminal.failure.resetAt);
+        return;
+      }
+      // The plan server's clock is UTC+8; the parsed reset must be the same instant regardless
+      // of the host timezone.
+      assert.strictEqual(terminal.failure.resetAt, resetAt);
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  it.effect("keeps a Z.AI per-minute throttle a provider error", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.parse("2026-12-08T01:43:00.000Z"));
+      const fake = yield* makeFakePi;
+      const { runtime, takeEvent } = yield* openRuntime(fake);
+      const providerThread = yield* runtime.ensureThread({
+        threadId: THREAD_ID,
+        modelSelection: modelSelection("default"),
+        runtimePolicy,
+      });
+      yield* startTurn(runtime, providerThread);
+      yield* fake.takeRequest("prompt");
+      yield* fake.emit({
+        type: "message_end",
+        message: {
+          role: "assistant",
+          stopReason: "error",
+          errorMessage: '429: {"code":"1302","message":"Rate limit reached for requests"}',
+        },
+      });
+      yield* fake.emit({ type: "agent_settled" });
+
+      const terminal = yield* takeEvent((event) => event.type === "turn.terminal");
+      assert.isTrue(terminal.type === "turn.terminal" && terminal.status === "failed");
+      if (terminal.type !== "turn.terminal" || terminal.status !== "failed") return;
+      assert.strictEqual(terminal.failure.class, "provider_error");
+      assert.isUndefined(terminal.failure.resetAt);
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  it.effect("does not misclassify a billing failure mentioning a monthly cycle", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.parse("2026-12-08T01:43:00.000Z"));
+      const fake = yield* makeFakePi;
+      const { runtime, takeEvent } = yield* openRuntime(fake);
+      const providerThread = yield* runtime.ensureThread({
+        threadId: THREAD_ID,
+        modelSelection: modelSelection("default"),
+        runtimePolicy,
+      });
+      yield* startTurn(runtime, providerThread);
+      yield* fake.takeRequest("prompt");
+      yield* fake.emit({
+        type: "message_end",
+        message: {
+          role: "assistant",
+          stopReason: "error",
+          errorMessage:
+            "Your monthly limit is exhausted. Billing renews on 2027-01-01 at 00:00:00.",
+        },
+      });
+      yield* fake.emit({ type: "agent_settled" });
+
+      const terminal = yield* takeEvent((event) => event.type === "turn.terminal");
+      assert.isTrue(terminal.type === "turn.terminal" && terminal.status === "failed");
+      if (terminal.type !== "turn.terminal" || terminal.status !== "failed") return;
+      assert.strictEqual(terminal.failure.class, "provider_error");
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
   it.effect("fails the turn as a usage limit when Pi's retry hits the limit", () =>
     Effect.gen(function* () {
       const fake = yield* makeFakePi;
