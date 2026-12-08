@@ -1663,7 +1663,11 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
       <div
         className={cn(
           "flex h-[var(--workspace-topbar-height)] min-h-[var(--workspace-topbar-height)] shrink-0 items-center gap-1 pl-2",
-          props.mode === "inline" && !props.layoutControls ? "pr-28" : "pr-3",
+          props.mode === "inline" && !props.layoutControls
+            ? ownsDesktopTitleBar
+              ? "pr-36"
+              : "pr-28"
+            : "pr-3",
           ownsDesktopTitleBar && "drag-region",
           ownsDesktopTitleBar && "wco:pr-(--workspace-native-controls-inset)",
           props.mode === "inline" && props.maximized && COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS,
@@ -1675,7 +1679,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
             radius="none"
             hideScrollbars
             scrollFade
-            className="min-w-0 flex-1"
+            className="h-7 min-w-0 flex-1"
             data-drag-region-clipped-no-drag={
               ownsDesktopTitleBar && tabScrollState.hasOverflow ? "" : undefined
             }
@@ -1875,7 +1879,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
         {ownsDesktopTitleBar ? (
           <span
             aria-hidden
-            className="pointer-events-none fixed top-[var(--workspace-controls-top)] right-[var(--workspace-controls-right)] h-[var(--workspace-topbar-height)] w-28 [-webkit-app-region:no-drag]"
+            className="pointer-events-none fixed top-[calc(var(--workspace-controls-top)+(var(--workspace-topbar-height)-2rem)/2)] right-[var(--workspace-controls-right)] h-8 w-24 [-webkit-app-region:no-drag]"
           />
         ) : null}
       </div>

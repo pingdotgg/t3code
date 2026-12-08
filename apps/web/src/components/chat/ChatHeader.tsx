@@ -45,6 +45,7 @@ import {
   WorkspaceBreadcrumbSeparator,
   WorkspaceBreadcrumbText,
 } from "../WorkspaceBreadcrumb";
+import { isElectron } from "~/env";
 import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
@@ -274,7 +275,13 @@ export const ChatHeader = memo(function ChatHeader({
       ref={breadcrumbContainerRef}
       className={cn(
         "flex min-w-0 flex-1 items-center gap-2 sm:gap-3",
-        rightPanelOpen ? "pr-10" : "pr-24",
+        isElectron
+          ? rightPanelOpen
+            ? "pr-10 sm:pr-20"
+            : "pr-24 sm:pr-36"
+          : rightPanelOpen
+            ? "pr-10"
+            : "pr-24",
       )}
       onContextMenu={handleHeaderContextMenu}
     >
