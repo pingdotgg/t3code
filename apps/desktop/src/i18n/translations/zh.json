@@ -26,25 +26,25 @@
   "eb2ce7d5b0fa3cb5": "本次启动 Context Agent 将使用 Windows 后端，并在下次启动应用时重试 WSL。",
   "1d2cdba7f33a334f": "WSL 后端无法启动",
   "ba001602af10aafc": "正在回退到 Windows 后端，以便打开 Context Agent。修复 WSL 发行版后，请在“设置 > 共享与访问”中重新启用 WSL 后端。",
-  "08ed7619ff86d606": "另一个 Context Agent 服务器（例如后台服务）正在使用此数据目录，或此目录已配置旧版后台服务。请停止该服务器，或尝试 `t3 update`。如果旧版启动器无法更新，请运行 `t3 service uninstall`，并可使用当前 CLI 运行 `t3 service install` 重新安装。如果 `t3` 缺失或过旧，请使用 `npx t3@latest`，并在每条命令中通过 `--base-dir` 指定该服务的 T3 主目录。然后重新打开 Context Agent。你也可以设置单独的 T3CODE_HOME，并与正在运行的服务器配对。",
-  "1d7b53e9731ec298": [
+  "570aefb994e5ccb8": "另一个 Context Agent 服务器（例如后台服务）正在使用此数据目录，或此目录已配置旧版后台服务。请停止该服务器，或尝试 `ca-desktop update`。如果旧版启动器无法更新，请运行 `ca-desktop service uninstall`，并可使用当前 CLI 运行 `ca-desktop service install` 重新安装。如果 `ca-desktop` 缺失或过旧，请运行 Context Agent 安装脚本，并在每条命令中通过 `--base-dir` 指定该服务的 T3 主目录。然后重新打开 Context Agent。你也可以设置单独的 T3CODE_HOME，并与正在运行的服务器配对。",
+  "d6792b2d0859a95a": [
     "Context Agent 后台服务正在使用此 T3 主目录（PID ",
     ["pid"],
     "，端口 ",
     ["port"],
     "，版本 ",
     ["version"],
-    "）。请使用 `t3 service uninstall` 停止它，并通过 `--base-dir` 传入此 T3 主目录，然后重新打开 Context Agent。你也可以设置单独的 T3CODE_HOME 并与正在运行的服务器配对。"
+    "）。请使用 `ca-desktop service uninstall` 停止它，并通过 `--base-dir` 传入此 T3 主目录，然后重新打开 Context Agent。你也可以设置单独的 T3CODE_HOME 并与正在运行的服务器配对。"
   ],
-  "10d715f6ccaa9017": [
+  "1d1804142ddd7ffb": [
     "Context Agent 后台服务正在使用此 T3 主目录（PID ",
     ["pid"],
     "，端口 ",
     ["port"],
-    "）。请使用 `t3 service uninstall` 停止它，并通过 `--base-dir` 传入此 T3 主目录，然后重新打开 Context Agent。你也可以设置单独的 T3CODE_HOME 并与正在运行的服务器配对。"
+    "）。请使用 `ca-desktop service uninstall` 停止它，并通过 `--base-dir` 传入此 T3 主目录，然后重新打开 Context Agent。你也可以设置单独的 T3CODE_HOME 并与正在运行的服务器配对。"
   ],
-  "3468c374b54b44fd": [
-    "另一个 Context Agent 服务器（例如 `t3 serve`，或通过 SSH 启动的服务器）正在使用此 T3 主目录（PID ",
+  "804d0933984ea29b": [
+    "另一个 Context Agent 服务器（例如 `ca-desktop serve`，或通过 SSH 启动的服务器）正在使用此 T3 主目录（PID ",
     ["pid"],
     "，端口 ",
     ["port"],
@@ -52,8 +52,8 @@
     ["version"],
     "）。如果是另一台机器上的 Context Agent 应用通过 SSH 启动了它，该应用会重新启动它：请在那里移除或断开该 SSH 环境，或退出该应用。然后停止该服务器，并重新打开 Context Agent。你也可以设置单独的 T3CODE_HOME 并与正在运行的服务器配对。"
   ],
-  "9e1fa6b8a3d302bd": [
-    "另一个 Context Agent 服务器（例如 `t3 serve`，或通过 SSH 启动的服务器）正在使用此 T3 主目录（PID ",
+  "333067d32fe1b0c5": [
+    "另一个 Context Agent 服务器（例如 `ca-desktop serve`，或通过 SSH 启动的服务器）正在使用此 T3 主目录（PID ",
     ["pid"],
     "，端口 ",
     ["port"],

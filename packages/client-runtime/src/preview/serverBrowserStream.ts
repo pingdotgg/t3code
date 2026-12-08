@@ -5,6 +5,7 @@ import {
   type PreviewStreamHostSetup,
   type PreviewViewportSetting,
 } from "@t3tools/contracts";
+import { CLI_COMMAND_NAME } from "@t3tools/shared/cliCommand";
 import { mFallback, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
@@ -557,7 +558,7 @@ const decodeHostSetup = (reason: string): PreviewStreamHostSetup => {
       return { need: value.need, command: value.command };
     }
   } catch {}
-  return { need: "sandbox", command: "sudo npx t3 browser setup" };
+  return { need: "sandbox", command: `sudo ${CLI_COMMAND_NAME} browser setup` };
 };
 
 export const previewStreamHostSetupMessage = (

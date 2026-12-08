@@ -6871,10 +6871,10 @@
   "5ec39810fe974f5c": ["T3 Connect 无法访问 ", ["host"], " 的隧道"],
   "4fdc11e784b5c9c3": [["host"], " 上的 Context Agent 未接受此设备"],
   "7170952b6e407924": [["host"], " 上的 Context Agent 没有响应"],
-  "bb54c41bcdcd711b": [
+  "3538e6dd047b229c": [
     "请在 ",
     ["host"],
-    " 上查看“设置 > 共享与访问”，或运行 `t3 connect status`。"
+    " 上查看“设置 > 共享与访问”，或运行 `ca-desktop connect status`。"
   ],
   "eac9c8fc7a73aad0": "请将此设备连接到互联网。Context Agent 会自动重新连接。",
   "cc84d1fa0f64efa9": "请稍等。Context Agent 会自动重试。",
@@ -6887,10 +6887,10 @@
     " 的设备。"
   ],
   "da67210520c11ad7": ["在已连接到 ", ["host"], " 的设备上，打开“设置 > 共享与访问”，批准此设备。"],
-  "f3e316ff9ac84c8f": [
+  "2071412308a14f28": [
     "或在 ",
     ["host"],
-    " 上运行 `t3 auth connect-device approve ",
+    " 上运行 `ca-desktop auth connect-device approve ",
     ["code"],
     "`。"
   ],
@@ -7074,7 +7074,7 @@
   "95690dfe04bff138": ["中继发生了内部错误（", ["reason"], "）。"],
   "451052f59781a678": "中继未能及时完成请求（HTTP 504）。请稍后重试。如果持续失败，请在报告问题时附上复制的追踪 ID。",
   "cd1b7f7fe4209f60": ["中继返回了意外的 HTTP ", ["status"], "。"],
-  "9aaa21da01497d8d": "离线时间较长，其 T3 Connect 隧道已被移除。请在那台电脑上启动 T3 Code 并更新到最新版本，即可重新连接。",
+  "bb09c998d185a0e4": "离线时间较长，其 T3 Connect 隧道已被移除。请在那台电脑上启动 Context Agent 并更新到最新版本，即可重新连接。",
   "2047a3b7ca77f365": "无法加载中继 DPoP 证明密钥。",
   "9516251633488486": "中继交换 DPoP 访问 token 超时。",
   "1860144bdea16f13": "中继列出环境超时。",
@@ -7433,16 +7433,16 @@
   "bc5b3e98befaf0e5": ["环境 ", ["environmentId"], " 已离线。"],
   "a73d2c3ed489108b": ["环境 ", ["environmentId"], " 已被阻止。"],
   "c1600e511e771dce": ["环境 ", ["environmentId"], " 未连接。"],
-  "90164b8a5bf68c9f": [
-    "无法确认服务器已在 t3@",
+  "cf0f2cd00135bc93": [
+    "无法确认服务器已在 ca-desktop@",
     ["version"],
     " 上恢复。请重新连接以查看更新结果。"
   ],
-  "0c081aa150cccda2": ["t3@", ["version"], " 更新在服务器接受重启前结束。"],
+  "7e3d80e5f98c4130": ["ca-desktop@", ["version"], " 更新在服务器接受重启前结束。"],
   "a21dc78925a16ea3": "桌面应用已恢复，但未安装准备好的更新。",
-  "a39fc2719a7760d6": ["t3@", ["version"], " 更新已提交。"],
-  "94a4108f41bb9fa7": ["t3@", ["version"], " 更新已回滚。"],
-  "b0e78051d0f50f7d": ["t3@", ["version"], " 更新失败。"],
+  "62f876957a6a6bf3": ["ca-desktop@", ["version"], " 更新已提交。"],
+  "51f7b524cbfd07f0": ["ca-desktop@", ["version"], " 更新已回滚。"],
+  "4cfd4b1766ca9ee4": ["ca-desktop@", ["version"], " 更新失败。"],
   "271334d88b8554f9": "服务器更新失败。",
   "65a0c52354e19a48": [
     "此 ",
@@ -10480,10 +10480,10 @@
   "ce40c21be0818962": "复制追踪 ID",
   "c084c4ddc415080e": ["复制追踪 ID ", ["traceId"]],
   "5cfe84c84ebab779": ["连接到 ", ["environment"]],
-  "063bcb497a48e505": [
+  "6af8082870ac3ea1": [
     "在 ",
     ["environment"],
-    " 的设置 → 共享与访问中或使用 `t3 auth pairing create` 创建配对码，然后在此输入。"
+    " 的设置 → 共享与访问中或使用 `ca-desktop auth pairing create` 创建配对码，然后在此输入。"
   ],
   "7faad0b047fe4aa9": "扫描二维码",
   "b39cfcc77695cca9": "或手动输入",

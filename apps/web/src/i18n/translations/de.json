@@ -2864,7 +2864,7 @@
   "061db4286660c980": "Dieses Gerät ist offline",
   "7ada273df5553bca": "Dieses Gerät lädt noch seine T3-Connect-Anmeldung",
   "bc1e9f13486ec3a5": [["host"], " wartet darauf, dass jemand dieses Gerät genehmigt"],
-  "d5c9b1d11692b6e1": [["host"], " verwendet eine ältere T3-Code-Version"],
+  "d5c9b1d11692b6e1": [["host"], " verwendet eine ältere Context-Agent-Version"],
   "1264a8595d7f54c0": "Die Uhr dieses Geräts geht falsch",
   "7f1fbbeca06af652": [["host"], " ist nicht mit deinem T3-Connect-Konto verknüpft"],
   "a74cb03733de05dd": "T3 Connect hat einen Fehler zurückgegeben",
@@ -2888,10 +2888,10 @@
   "5ec39810fe974f5c": ["T3 Connect konnte den Tunnel von ", ["host"], " nicht erreichen"],
   "4fdc11e784b5c9c3": ["Context Agent auf ", ["host"], " hat dieses Gerät nicht akzeptiert"],
   "7170952b6e407924": ["Context Agent auf ", ["host"], " hat nicht geantwortet"],
-  "bb54c41bcdcd711b": [
+  "3538e6dd047b229c": [
     "Prüfe auf ",
     ["host"],
-    " Einstellungen > Freigabe & Zugriff oder führe `t3 connect status` aus."
+    " Einstellungen > Freigabe & Zugriff oder führe `ca-desktop connect status` aus."
   ],
   "eac9c8fc7a73aad0": "Verbinde dieses Gerät mit dem Internet. Context Agent verbindet sich von selbst neu.",
   "cc84d1fa0f64efa9": "Warte einen Moment. Context Agent versucht es von selbst erneut.",
@@ -2908,8 +2908,8 @@
     ["host"],
     " verbunden ist, Einstellungen > Freigabe & Zugriff und genehmige dieses Gerät."
   ],
-  "f3e316ff9ac84c8f": [
-    "Oder führe `t3 auth connect-device approve ",
+  "2071412308a14f28": [
+    "Oder führe `ca-desktop auth connect-device approve ",
     ["code"],
     "` auf ",
     ["host"],
@@ -3023,7 +3023,7 @@
   ],
   "cf00bf1fbd5af5c4": [
     ["host"],
-    " ist nicht mit einer kompatiblen T3-Code-Version zurückgekommen."
+    " ist nicht mit einer kompatiblen Context-Agent-Version zurückgekommen."
   ],
   "967e098b5f1cd486": "Verfügbar",
   "7ca97056e5a14fad": "Offline",
@@ -3186,7 +3186,7 @@
   "95690dfe04bff138": ["Im Relay ist ein interner Fehler aufgetreten (", ["reason"], ")."],
   "451052f59781a678": "Zeitüberschreitung des Relays vor Abschluss der Anfrage (HTTP 504). Versuche es in ein paar Minuten erneut. Wenn es weiter fehlschlägt, kopiere beim Melden die Trace-ID.",
   "cd1b7f7fe4209f60": ["Das Relay hat unerwartet HTTP ", ["status"], " zurückgegeben."],
-  "9aaa21da01497d8d": "Eine Weile offline, daher wurde der T3-Connect-Tunnel entfernt. Starte T3 Code auf diesem Computer und aktualisiere es auf die neueste Version, um die Verbindung wiederherzustellen.",
+  "bb09c998d185a0e4": "Eine Weile offline, daher wurde der T3-Connect-Tunnel entfernt. Starte Context Agent auf diesem Computer und aktualisiere es auf die neueste Version, um die Verbindung wiederherzustellen.",
   "2047a3b7ca77f365": "Der DPoP-Nachweisschlüssel des Relays konnte nicht geladen werden.",
   "9516251633488486": "Zeitüberschreitung beim Austausch des DPoP-Zugriffstokens des Relays.",
   "1860144bdea16f13": "Zeitüberschreitung beim Auflisten der Relay-Umgebungen.",
@@ -3603,20 +3603,20 @@
   "bc5b3e98befaf0e5": ["Umgebung ", ["environmentId"], " ist offline."],
   "a73d2c3ed489108b": ["Umgebung ", ["environmentId"], " ist blockiert."],
   "c1600e511e771dce": ["Umgebung ", ["environmentId"], " ist nicht verbunden."],
-  "90164b8a5bf68c9f": [
-    "Es konnte nicht bestätigt werden, dass der Server mit t3@",
+  "cf0f2cd00135bc93": [
+    "Es konnte nicht bestätigt werden, dass der Server mit ca-desktop@",
     ["version"],
     " weiterläuft. Verbinde dich erneut, um das Ergebnis des Updates zu prüfen."
   ],
-  "0c081aa150cccda2": [
-    "Das Update auf t3@",
+  "7e3d80e5f98c4130": [
+    "Das Update auf ca-desktop@",
     ["version"],
     " wurde beendet, bevor der Server den Neustart angenommen hat."
   ],
   "a21dc78925a16ea3": "Die Desktop-App wurde fortgesetzt, ohne das vorbereitete Update zu installieren.",
-  "a39fc2719a7760d6": ["Das Update auf t3@", ["version"], " wurde übernommen."],
-  "94a4108f41bb9fa7": ["Das Update auf t3@", ["version"], " wurde zurückgerollt."],
-  "b0e78051d0f50f7d": ["Das Update auf t3@", ["version"], " ist fehlgeschlagen."],
+  "62f876957a6a6bf3": ["Das Update auf ca-desktop@", ["version"], " wurde übernommen."],
+  "51f7b524cbfd07f0": ["Das Update auf ca-desktop@", ["version"], " wurde zurückgerollt."],
+  "4cfd4b1766ca9ee4": ["Das Update auf ca-desktop@", ["version"], " ist fehlgeschlagen."],
   "271334d88b8554f9": "Server-Update fehlgeschlagen.",
   "65a0c52354e19a48": [
     "Dieser ",
@@ -6421,7 +6421,7 @@
   "6d29eb163aa86dc7": ["Läuft in ", ["duration"], " ab"],
   "33097b99f6ffff3b": "Die Datei ist auf diesem Computer nicht verfügbar.",
   "5e082ee6394012c0": "Datei kann nicht gezogen werden",
-  "847fffe61fe4c6e1": "Versionskonflikt. Bringe Client und Server auf dieselbe T3-Code-Version.",
+  "847fffe61fe4c6e1": "Versionskonflikt. Bringe Client und Server auf dieselbe Context-Agent-Version.",
   "5a9071da109c45cb": "Diese Design-Datei ist kein gültiges JSON.",
   "891e0ec4c7b45484": "VS-Code-Design",
   "a7bcc4ed3e4e3383": "Dieses VS-Code-Design hat keine Farbe „editor.background“, daher lässt sich keine Palette daraus erstellen.",
@@ -6496,8 +6496,8 @@
   "71ef516a6e88d519": "Der DPoP-Nachweisschlüssel konnte nicht geladen werden.",
   "3f9563182b529c14": "Der DPoP-Nachweis konnte nicht signiert werden.",
   "ff1dd4ea3170126c": "Die Verfügbarkeit des Relay-Clients konnte nicht geprüft werden.",
-  "a70625f38285bc8f": [
-    "T3 Code kann den Relay-Client unter ",
+  "ac86c916391cb62e": [
+    "Context Agent kann den Relay-Client unter ",
     ["platform"],
     "-",
     ["arch"],
@@ -6817,7 +6817,7 @@
   "a3bf0c85c10be78d": "Nebenchats können keine Nebenchats starten.",
   "809d0e3585ae77f9": "Subagenten-Threads können keine Nebenchats starten.",
   "2bf8fbd744403f7e": "Nebenchats sind noch nicht bereit. Versuche es gleich noch einmal.",
-  "85653467986f3c35": "Aktualisiere den T3-Code-Server dieser Umgebung, um Nebenchats zu nutzen.",
+  "85653467986f3c35": "Aktualisiere den Context-Agent-Server dieser Umgebung, um Nebenchats zu nutzen.",
   "04c97ae61f290b83": "Nebenchats sind nach der ersten Nachricht verfügbar.",
   "48b6684ebd5e0190": "Verfügbar, sobald der Worktree des Threads eingerichtet ist.",
   "f8abce94738017ae": "Kontext konnte nicht komprimiert werden.",
@@ -7216,7 +7216,7 @@
   "2c7dd1701c1e4878": "Der Anbieter hat Dateiinhalt ohne Diff aufgezeichnet.",
   "7af7238975f15a8f": "Code wird geladen...",
   "0b9f7b7a24d4faf3": ["Rechner, ", ["label"]],
-  "4986ea937052f5a0": "T3-Code-Umgebung",
+  "4986ea937052f5a0": "Context-Agent-Umgebung",
   "6f06b922ea9c03e7": "Rechner nicht in dieser App",
   "ad68fc61081a248e": "Cloud-VM",
   "4d1054ac404cc03d": "Linux/WSL",
@@ -7555,7 +7555,7 @@
   "ae659281075cedc6": "Kein Computer verbunden",
   "3ad17519c118edf8": "Schalte ihn wieder ein oder verbinde einen anderen Computer.",
   "1fa714c0c7855545": "Deine Agenten laufen auf deinem Computer.",
-  "5ba39b13f1bfe4f5": "Deine Agenten laufen auf deinem Computer. Starte dort zuerst T3 Code.",
+  "bac8c25a563e289e": "Deine Agenten laufen auf deinem Computer. Starte dort zuerst Context Agent.",
   "0e2f68b7c6915c72": "Umgebungen öffnen",
   "6b4bbecf3df324fa": "Anmeldung wiederholen",
   "83be7aade7ff6360": "Angemeldet",
@@ -7565,19 +7565,19 @@
   "bc8ab792af1d656f": "Auf deinem Computer ausführen:",
   "0ba14e4e920cfa00": "Oder lade die Desktop-App herunter",
   "0e79b7a6508a6286": "Dann",
-  "363b9991fa23d36b": [
+  "f95d3f197b2c830d": [
     "Überspringe die Installation, wenn du ",
     {
       "t": "code",
       "i": 1,
-      "c": "t3"
+      "c": "ca-desktop"
     },
     " bereits hast. Wenn",
     " ",
     {
       "t": "code",
       "i": 2,
-      "c": "t3"
+      "c": "ca-desktop"
     },
     " nach der Installation nicht gefunden wird, füge den Ordner, den das Installationsprogramm nennt, zu deinem PATH hinzu."
   ],
@@ -7896,7 +7896,7 @@
   "d71dae2d1974f886": ["Drücke ", ["shortcut"], " erneut zum Beenden"],
   "95edd468c7119d8f": "Ansicht konnte nicht wieder geöffnet werden",
   "158a785cabe10dda": "Arbeitsbereichspanel",
-  "0662beb4b7009851": "Browservorschauen sind nur in der T3-Code-Desktop-App verfügbar.",
+  "0662beb4b7009851": "Browservorschauen sind nur in der Context-Agent-Desktop-App verfügbar.",
   "0391227db64b87f9": "Terminals sind nur aus einem Projekt-Thread verfügbar.",
   "102c7f0fb471514a": "Dateien sind nur verfügbar, wenn ein Projekt geöffnet ist.",
   "f50dec606ae09c8d": "Diffs sind nur für Server-Threads in Git-Repositorys verfügbar.",
@@ -8008,25 +8008,25 @@
   "ec8df24926ead85a": ["Update von ", ["serverLabel"], " fehlgeschlagen"],
   "29a18fcd5f9d57b0": [["serverLabel"], " aktualisiert"],
   "4b827101f8a6eebf": ["Desktop-App mit ", ["version"], " neu gestartet."],
-  "a3bb3a0a88263cca": ["Mit t3@", ["version"], " neu verbunden."],
+  "492e1e480ad7bb56": ["Mit ca-desktop@", ["version"], " neu verbunden."],
   "90d7f42565532a9d": "Die Zwischenablage-API ist beim Kopieren des Update-Befehls nicht verfügbar.",
   "a44c52a5872e5f6a": "Der Update-Befehl konnte nicht in die Zwischenablage kopiert werden.",
   "d301890d58e8e79d": "Die Zwischenablage-API ist beim Kopieren des Neustart-Befehls nicht verfügbar.",
   "2bf4d5fc40e2f0fa": "Der Neustart-Befehl konnte nicht in die Zwischenablage kopiert werden.",
   "8a70c8eee8900087": [
-    "Die T3-Code-Desktop-Apps auf ",
+    "Die Context-Agent-Desktop-Apps auf ",
     ["servers"],
     " aktualisieren? Sie werden auf diesen Rechnern geschlossen und neu gestartet."
   ],
   "4b615738deb70c94": "Alle aktualisieren",
   "fcd997c4fbc229c5": "Update-Befehl kopiert",
   "8b21f11b7c0996f8": "Neustart-Befehl kopiert",
-  "9aebed060b7e8b35": [
+  "1ac31a9c7c3473cb": [
     "Führe `",
     ["command"],
     "` auf ",
     ["serverLabel"],
-    " aus und starte t3 dann mit deinen üblichen Optionen neu."
+    " aus und starte ca-desktop dann mit deinen üblichen Optionen neu."
   ],
   "966bdcf0e0beaf09": [
     "Stoppe t3 auf ",
@@ -8037,7 +8037,7 @@
   ],
   "bb3c0629dd10fa7b": "Update-Befehl konnte nicht kopiert werden",
   "838ba3978137a792": [
-    "Die T3-Code-Desktop-App aktualisieren, auf der ",
+    "Die Context-Agent-Desktop-App aktualisieren, auf der ",
     ["serverLabel"],
     " läuft? Sie wird auf diesem Rechner geschlossen und neu gestartet."
   ],
@@ -9377,8 +9377,8 @@
   "1b97c33e42a717f1": "Die Umgebung des Entwurfs ist für die Transkriptbereinigung nicht verfügbar.",
   "1db011556ef33d67": "Das ursprüngliche Transkript wurde eingefügt.",
   "6efe47ed9a984825": "Transkriptbereinigung fehlgeschlagen",
-  "148bdf408bc16284": "Der t3-Befehl ist nicht verfügbar.",
-  "1fd1fd941607f813": "Der Status des t3-Befehls konnte nicht geladen werden.",
+  "e40c4ae94721bb69": "Der ca-desktop-Befehl ist nicht verfügbar.",
+  "6c166f3f0918da8b": "Der Status des ca-desktop-Befehls konnte nicht geladen werden.",
   "9b0bc9933df21dd0": "Netzwerkzugriff des Desktops ist nicht verfügbar.",
   "cd762e21e23327b2": "Der Freigabestatus des Desktop-Servers konnte nicht geladen werden.",
   "fdc822182cb2f080": "Die angebotenen Desktop-Endpunkte konnten nicht geladen werden.",
@@ -9514,13 +9514,13 @@
   ],
   "c54cc9c75db9dc58": "Genehmige nur eine Anmeldung, die du gerade selbst gestartet hast.",
   "e9f4b93c4ec30453": "Anmeldecode",
-  "a3727baa332556eb": [
+  "5b9956a35acb79b4": [
     "Hol dir einen über „Context Agent in einer anderen App verwenden (MCP)“, Einstellungen → Freigabe & Zugriff oder",
     " ",
     {
       "t": "code",
       "i": 1,
-      "c": "t3 auth pairing create"
+      "c": "ca-desktop auth pairing create"
     },
     " auf diesem Rechner."
   ],
@@ -10595,9 +10595,9 @@
   "88e63f144acff25e": "Vorlesen beenden",
   "912fdb97fe4427d7": "Sprachausgabe abbrechen",
   "6f0e108a57a89d78": "Pull Requests nicht verfügbar",
-  "18bb3ea3310f09fc": "Aktualisiere den T3-Code-Server dieser Umgebung, um Pull Requests zu durchsuchen.",
+  "18bb3ea3310f09fc": "Aktualisiere den Context-Agent-Server dieser Umgebung, um Pull Requests zu durchsuchen.",
   "9d4dd7d1d3c2c1bf": "Issues nicht verfügbar",
-  "aa4ddfbbdb94e2ec": "Aktualisiere den T3-Code-Server dieser Umgebung, um Issues zu durchsuchen.",
+  "aa4ddfbbdb94e2ec": "Aktualisiere den Context-Agent-Server dieser Umgebung, um Issues zu durchsuchen.",
   "d11234c744676a1e": [["label"], " anzeigen"],
   "993dcd04611f9571": "Sicher speichern",
   "c4e024a0269050de": ["Nebenchat „", ["title"], "“ löschen?"],
@@ -12124,7 +12124,7 @@
   "c246e33dafd359cc": "Hinzufügen",
   "6e9c8c936d00accd": "Autorisierungsanfrage",
   "574d77de110f6229": "Dieser Verbindungslink ist unvollständig",
-  "44a4ac4b96c80f53": "Dem Link fehlt die Autorisierungsanfrage. Führe `t3 connect` in deinem Terminal erneut aus und öffne die neu ausgegebene URL.",
+  "c0e7c6567c1856ff": "Dem Link fehlt die Autorisierungsanfrage. Führe `ca-desktop connect` in deinem Terminal erneut aus und öffne die neu ausgegebene URL.",
   "07f8d431b51259fc": "Browser-Autorisierung",
   "4875506ed308b0d1": "Dein Terminal wird verbunden",
   "1bde34f41322fad2": "Weiterleitung zur Autorisierung von T3 Connect für deine CLI…",
@@ -12150,7 +12150,7 @@
   "8b883c038d6b98a6": "Rechner konnte nicht abgelehnt werden",
   "d87189f4efe88d9a": "Versuche es gleich noch einmal.",
   "cd54512f1e4f9f95": "Rechner, die beitreten möchten",
-  "d0f0ffdbc8828415": [
+  "a49cc3313e2da2c0": [
     "Gemeldet: ",
     {
       "i": 1,
@@ -12161,7 +12161,7 @@
       "i": 2,
       "v": "v"
     },
-    ", T3 Code ",
+    ", Context Agent ",
     {
       "i": 3,
       "v": "v"
@@ -12194,14 +12194,14 @@
   "cc1b93a186ef9ecd": "Programmdatei wird geprüft",
   "3d8d39f959fa89d0": "Installation wird aktiviert",
   "3b60fb128c3c1e17": "Relay-Client installieren?",
-  "cf6558acffa20924": "T3 Code bereitet diese Umgebung für den sicheren Zugriff über T3 Connect vor.",
-  "c9916e8ceda11dc2": "T3 Code braucht den Relay-Client, um diese Umgebung über T3 Connect verfügbar zu machen.",
+  "177364b609dfb187": "Context Agent bereitet diese Umgebung für den sicheren Zugriff über T3 Connect vor.",
+  "3cd206e90c4fc49f": "Context Agent braucht den Relay-Client, um diese Umgebung über T3 Connect verfügbar zu machen.",
   "6ea64dac7a097177": [["step"], " von ", ["total"]],
   "8ad71d41ce8a808e": "Installationsfortschritt des Relay-Clients",
-  "2eadb8e0944eeee6": "Lass T3 Code geöffnet, während der Relay-Client installiert wird.",
+  "93b99660c4b13816": "Lass Context Agent geöffnet, während der Relay-Client installiert wird.",
   "0932e0330e2f409d": "Verwalteter Relay-Client",
-  "09e245b0d699fee4": [
-    "T3 Code lädt Version",
+  "267e37afd0a7e39f": [
+    "Context Agent lädt Version",
     " ",
     {
       "i": 1,
@@ -13669,7 +13669,7 @@
     "in diesem Terminal aus."
   ],
   "9d9b9624c7bd95df": "Andere Ordner",
-  "cf0f6af764c149e2": [
+  "1f7fea9828da149d": [
     "Zu ",
     {
       "i": 1,
@@ -13680,16 +13680,16 @@
     {
       "t": "code",
       "i": 2,
-      "c": "t3"
+      "c": "ca-desktop"
     },
     " zu verwenden."
   ],
-  "aa11fcec9c893353": [
+  "3bf1f51469e5f642": [
     "Verwende ",
     {
       "t": "code",
       "i": 1,
-      "c": "t3"
+      "c": "ca-desktop"
     },
     " in jedem Terminal. Fügt eine Zeile zu",
     " ",
@@ -13751,7 +13751,7 @@
   ],
   "ea8745cfdf25286d": "Cookies löschen",
   "2f7b5572591cd41e": "Cache leeren",
-  "e7e8b8eed51e5fbc": "Die Vorschau ist nur in der T3-Code-Desktop-App verfügbar.",
+  "e7e8b8eed51e5fbc": "Die Vorschau ist nur in der Context-Agent-Desktop-App verfügbar.",
   "4c3c081c81a78125": "Kopple diesen Client erneut mit Vorschauzugriff, um Browservorschauen zu steuern.",
   "62b5ae473fdf126c": [["url"], " aus dem Verlauf entfernen"],
   "88520f583bd9918c": "Details ausblenden",
@@ -13820,7 +13820,7 @@
   "b0a1af4e89b4e8f3": "Das ausgewählte Element konnte nicht erfasst werden",
   "41ac21fdaa637d6d": "Die Anmerkung wurde ohne Screenshot behalten.",
   "9549a160004549ab": "Die Seite wurde nicht geladen. Auswählen ist erst möglich, wenn die Seite gerendert ist",
-  "698ed19a00942a40": "Dieser Tab ist in der T3-Code-Desktop-App geöffnet.",
+  "698ed19a00942a40": "Dieser Tab ist in der Context-Agent-Desktop-App geöffnet.",
   "f106196e1bc1a00a": "Vorschau kann nicht ausgelagert werden",
   "0e3e43dd1a4b9723": "Schwebende Browservorschau",
   "8e68e7854bab1b9f": "Ausgelagerte Vorschau schließen",
@@ -13851,23 +13851,23 @@
   "38227f5b6b4c543f": "Diesen Prompt öffnen",
   "167cf684e9d85641": "Er öffnet sich als Entwurf. Nichts läuft, bevor du auf Senden drückst.",
   "7c0f0bd5e505a698": "Diesen Thread öffnen",
-  "f66c1ed8d17e4dd5": "Er öffnet sich in T3 Code, wenn du mit dem Rechner verbunden bist, auf dem er läuft.",
+  "9030ae129b27850d": "Er öffnet sich in Context Agent, wenn du mit dem Rechner verbunden bist, auf dem er läuft.",
   "cbc73ea0c2e9b6cb": "Öffnet einen deiner Threads.",
   "368639f5fb5b6e49": ["Pull Request ", ["pullRequest"]],
   "b70691c3397cbb6f": ["Repository ", ["repository"]],
   "cd186c9e57ca07aa": ["Modell ", ["model"]],
-  "69ece49dd9a80d0f": [
+  "4ef53ff7b17ac788": [
     [
       "count",
       "plural",
       {
         "one": [
-          "T3 Code hat ",
+          "Context Agent hat ",
           ["count"],
           " verstecktes Zeichen entfernt. Lies den Prompt, bevor du ihn sendest."
         ],
         "other": [
-          "T3 Code hat ",
+          "Context Agent hat ",
           ["count"],
           " versteckte Zeichen entfernt. Lies den Prompt, bevor du ihn sendest."
         ]
@@ -13878,7 +13878,7 @@
   "60abb7032bfcfda5": "In der Desktop-App öffnen",
   "74da45ffb53c3ab1": "Dieser Prompt enthielt versteckte Zeichen und ist möglicherweise bösartig",
   "2053d7c11214c657": "Hier fortfahren",
-  "5765f408ae142259": "T3 Code holen",
+  "a47ae5afc60b35b1": "Context Agent holen",
   "d2e48075c05360e5": "Meine Auswahl merken",
   "f3498c9e655a4498": [
     "Der Link verlangte ",
@@ -13911,24 +13911,6 @@
   "27642c7640321f3b": "Der verlinkte Prompt konnte nicht geöffnet werden",
   "261991dd979b4b5a": "Der Prompt-Link konnte nicht kopiert werden",
   "c677c4eeee78cf78": "Dieser Prompt enthielt versteckte Zeichen und ist möglicherweise bösartig",
-  "4ef53ff7b17ac788": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [
-          "Context Agent hat ",
-          ["count"],
-          " verstecktes Zeichen entfernt. Lies den Prompt, bevor du ihn sendest."
-        ],
-        "other": [
-          "Context Agent hat ",
-          ["count"],
-          " versteckte Zeichen entfernt. Lies den Prompt, bevor du ihn sendest."
-        ]
-      }
-    ]
-  ],
   "19abc2b1ac4dbf6e": "Prompt aus einem Link hinzugefügt",
   "eaf174bab9eb655f": "Lies ihn, bevor du sendest.",
   "41fe38af8bdc565f": "Verlinkter Prompt bereit",
@@ -15526,7 +15508,7 @@
   "a29603c0eaad2794": "Pull Requests durchsuchen oder label:bug",
   "15ee8bc75c1646fe": "Wähle zuerst einen Pull Request",
   "73b5306b70c02abc": "Pull Requests werden geladen…",
-  "5cd588910e933cf3": "Aktualisiere deine T3-Code-Server, um Pull Requests zu durchsuchen.",
+  "5cd588910e933cf3": "Aktualisiere deine Context-Agent-Server, um Pull Requests zu durchsuchen.",
   "afacf4f25b6a2a2a": [["error"], " Die zuletzt geladenen Pull Requests werden angezeigt."],
   "0dbb6316a2cd3f42": "Pull Requests werden aktualisiert",
   "46980a32845968e2": "Weitere werden geladen",
@@ -15982,10 +15964,10 @@
   "5cfe84c84ebab779": ["Mit ", ["environment"], " verbinden"],
   "92d06a062c5b5236": "Umgebung hinzufügen",
   "57523972fdd8efe5": "Kopple diesen Rechner erneut über eine andere Adresse, etwa seinen Tailscale-Namen. Er wird den vorhandenen Routen hinzugefügt, statt einen zweiten Rechner anzulegen.",
-  "063bcb497a48e505": [
+  "6af8082870ac3ea1": [
     "Erstelle auf ",
     ["environment"],
-    " einen Kopplungscode, in dessen Einstellungen → Freigabe & Zugriff oder mit `t3 auth pairing create`, und gib ihn hier ein."
+    " einen Kopplungscode, in dessen Einstellungen → Freigabe & Zugriff oder mit `ca-desktop auth pairing create`, und gib ihn hier ein."
   ],
   "b8202934a70c3f04": "Eine weitere Umgebung mit diesem Client koppeln.",
   "6376c778fad07067": "Gib einen Backend-Host und einen Kopplungscode ein.",
@@ -16507,15 +16489,15 @@
       "v": "v"
     }
   ],
-  "e2965944edd98775": "t3 konnte nicht installiert werden",
-  "53d25c6a8148e181": "t3 konnte nicht entfernt werden",
-  "c5e4d388ae5d901d": "t3 konnte nicht zu PATH hinzugefügt werden",
-  "07621ead9c8e6f3c": [
-    "Ein anderes t3 unter ",
+  "471b58a04d301870": "ca-desktop konnte nicht installiert werden",
+  "9409f50868959a8e": "ca-desktop konnte nicht entfernt werden",
+  "d7adac7c4831198a": "ca-desktop konnte nicht zu PATH hinzugefügt werden",
+  "680db45b9a7168da": [
+    "Ein anderes ca-desktop unter ",
     ["path"],
     " wird in einem neuen Terminal zuerst ausgeführt. Entferne es, um das von Context Agent zu verwenden."
   ],
-  "ada4b1d801da11a4": "Die CLI von Context Agent als `t3` in jedem Terminal ausführen.",
+  "c1c7915c3da45ad0": "Die CLI von Context Agent als `ca-desktop` in jedem Terminal ausführen.",
   "497204e7b2dfae2d": [
     "Installiert unter ",
     ["path"],
@@ -16529,13 +16511,13 @@
     " zu PATH hinzugefügt. Öffne ein neues Terminal, um es zu verwenden."
   ],
   "0f4950bf5da43e32": ["Installiert unter ", ["path"], ", das noch nicht in deinem PATH ist."],
-  "06d1d1d6663b2bf2": [
+  "5233e9f3edd3cb1a": [
     "Installiert unter ",
     ["path"],
-    ", das noch nicht in deinem PATH ist. Füge den Ordner zu deinem PATH hinzu, um `t3` auszuführen."
+    ", das noch nicht in deinem PATH ist. Füge den Ordner zu deinem PATH hinzu, um `ca-desktop` auszuführen."
   ],
-  "9fcba6ab75be131d": "Entfernen",
-  "5a7141d30e272792": "Installieren",
+  "2d57389b3de7c6e1": "Entfernen",
+  "c484bd6070d97a9f": "Installieren",
   "73076e4b1abe7154": "OpenRouter-Modell",
   "3dd684fce2f7fd48": "Transkriptionsmodelle durchsuchen",
   "d6a83a50104ff552": "Diese Änderung konnte nicht gespeichert werden. Prüfe deine Verbindung und versuche es erneut.",
@@ -18380,7 +18362,7 @@
     ["target"],
     " verknüpft und holt daher den Kopplungscode. Kein Code zum Einfügen nötig."
   ],
-  "d7417ba9f3a49bf5": "Unter „Freigabe & Zugriff“ dort oder mit t3 pair",
+  "f19fa7880db12e6b": "Unter „Freigabe & Zugriff“ dort oder mit ca-desktop pair",
   "6cb06b0b48367329": ["Auch ", ["target"], " zurück mit ", ["source"], " verknüpfen"],
   "0af6c0790a164197": [
     "Agenten auf ",
@@ -19511,8 +19493,8 @@
   "ab9e1df2e5b6ad0b": "T3 Connect ist aktiv, aber andere Geräte erreichen diese Umgebung nicht.",
   "62af7bbbac72b205": "T3 Connect ist aktiv. Die Erreichbarkeit wurde noch nicht geprüft.",
   "fecead165d17a845": "T3 Connect ist nicht synchron. Diese Umgebung ist nur zum Veröffentlichen der Agentenaktivität verknüpft, daher können sich andere Geräte nicht verbinden. Schalte T3 Connect ein, um das zu reparieren.",
-  "96c9afd98d0a44c0": "Diese Umgebung wurde aus T3 Connect entfernt. Führe `t3 connect link` auf dem Host aus, um sie erneut zu verknüpfen.",
-  "c649a28e6ec6e36b": "Führe `t3 connect link` auf dem Host aus und starte Context Agent dort neu.",
+  "9ab7d7afec2f0385": "Diese Umgebung wurde aus T3 Connect entfernt. Führe `ca-desktop connect link` auf dem Host aus, um sie erneut zu verknüpfen.",
+  "73a0ea369de703c5": "Führe `ca-desktop connect link` auf dem Host aus und starte Context Agent dort neu.",
   "6e2e0ba1e1976ebf": "Melde dich an, um Aktivität an mobile Benachrichtigungen und Live-Aktivitäten zu senden.",
   "ca17332d83eb1bd3": "Aktivität ohne T3 Connect an mobile Benachrichtigungen und Live-Aktivitäten senden.",
   "d7034d415686736e": "Agentenaktivität an mobile Clients veröffentlichen",
@@ -21361,7 +21343,7 @@
   "2d5c2ae988aab0e2": "Diese Design-Datei ist ungültig.",
   "e0dba26c06830eb7": "Dateien auswählen",
   "7a0519cb192a9918": "Wird gelesen…",
-  "16913ff43a173740": "T3-Code- oder VS-Code-.json-Dateien hier ablegen",
+  "16913ff43a173740": "Context-Agent- oder VS-Code-.json-Dateien hier ablegen",
   "d9b33fc9ec6e71e5": "Design hinzufügen",
   "bd980445dcea2bc1": "oder eine Datei importieren",
   "00980f2deaad3a4c": "Design-JSON",
@@ -22014,7 +21996,7 @@
   "d503b7b5c884e329": "generierte thread-titel prompt benutzerdefiniert stil benennung umbenennen neu generieren",
   "4a586e2689f2d497": "info nach updates suchen herunterladen installieren upgrade version",
   "44d8a71d6a8af6ff": "release-kanal stabil latest nightly vorabversion",
-  "57e546f4a6e5972e": "t3-Befehl",
+  "b2071405e857bf25": "ca-desktop-Befehl",
   "53950e7deed2d40e": "cli terminal shell pfad installieren kommandozeile",
   "91b2507cf21becbe": "Mobile App",
   "9fd00997254ee3c0": "telefon tablet iPhone iPad iOS Android App Store Google Play QR",
@@ -22208,7 +22190,7 @@
   "5d79960ab601b701": "Tastenkürzel wählen",
   "2fbd421139ce3c29": "Zurück",
   "c4828c33d09ed09c": "Vorwärts",
-  "292535b3994d5711": "T3-Code-Startseite",
+  "292535b3994d5711": "Context-Agent-Startseite",
   "aba2fe3ecdb4e1ed": [
     [
       "count",
