@@ -15018,5 +15018,12 @@
   "57d8044d716d2202": "Ostatnio używane",
   "1dfd776d75ccabcb": ["Zezwól na zautomatyzowane wydatki na ", ["account"]],
   "cc78f9534f4a05b3": ["Automatyczny routing dla ", ["account"]],
-  "3cdaecfc421d9e65": ["Priorytet dla ", ["account"]]
+  "3cdaecfc421d9e65": ["Priorytet dla ", ["account"]],
+  "5b54558547718701": "Tylko osoba mogąca uruchamiać agentów na tym komputerze może zatwierdzać lub odrzucać akcje pulpitu.",
+  "b3b64259d6648e1d": "Odrzuć",
+  "b18e3e588eda37c4": "Zatwierdzono",
+  "1471c1a627424816": "Przekroczono limit czasu",
+  "9453aac4193addf4": ["Zezwolić na ", ["tool"], " w ", ["target"], "?"],
+  "6e01bf3c5a68f237": ["Zezwolić na ", ["tool"], "?"],
+  "9458cc62b941284f": "Tylko osoba mogąca uruchamiać agentów na tym komputerze może zatwierdzać lub odrzucać akcje pulpitu."
 }

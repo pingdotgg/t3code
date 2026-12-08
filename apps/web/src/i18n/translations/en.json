@@ -22801,5 +22801,11 @@
   "45899def80c3b038": "Search accounts",
   "c1c632ca27752449": "Filter by billing",
   "b439b14319832df7": "No accounts match these filters.",
-  "3fe9728594a7340c": "Clear filters"
+  "3fe9728594a7340c": "Clear filters",
+  "b18e3e588eda37c4": "Approved",
+  "9453aac4193addf4": ["Allow ", ["tool"], " on ", ["target"], "?"],
+  "6e01bf3c5a68f237": ["Allow ", ["tool"], "?"],
+  "3aaf9789466e98ec": ["Decline ", ["action"]],
+  "42a55f96307940d6": ["Approve ", ["action"]],
+  "9458cc62b941284f": "Only someone who can run agents on this machine can approve or decline desktop actions."
 }

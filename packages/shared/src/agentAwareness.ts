@@ -38,7 +38,10 @@ export interface SubagentRequestAwareness {
  * updates must keep these, or the parent's "Input needed" never appears or never clears.
  */
 export const turnItemCanChangeUserWait = (item: { readonly type: string }) =>
-  item.type === "secret_request" || item.type === "link_request" || item.type === "user_message";
+  item.type === "secret_request" ||
+  item.type === "desktop_approval_request" ||
+  item.type === "link_request" ||
+  item.type === "user_message";
 
 /**
  * What a T3 subagent or side chat waits on the user for, keyed so each wait alerts once. The

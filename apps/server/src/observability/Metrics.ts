@@ -138,6 +138,11 @@ export const secretRequestsTotal = Metric.counter("t3_secret_requests_total", {
   incremental: true,
 });
 
+export const desktopApprovalRequestsTotal = Metric.counter("t3_desktop_approval_requests_total", {
+  description: "Desktop approval requests raised by the policy checkpoint, by outcome.",
+  incremental: true,
+});
+
 export const secretRefsConsumedTotal = Metric.counter("t3_secret_refs_consumed_total", {
   description: "Secret refs tools tried to use, by result.",
   incremental: true,

@@ -780,6 +780,7 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "thread.created.record":
       return command.parentThreadId;
     case "secret_request.record":
+    case "desktop_approval_request.record":
     case "link_request.record":
     case "feedback_request.record":
     case "handoff_request.record":
@@ -6964,29 +6965,46 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }) {
       const pending = yield* projectionStore
         .getThreadRecords(input.command.threadId, ["turnItems"], {
-          turnItemTypes: ["secret_request"],
+          turnItemTypes: ["secret_request", "desktop_approval_request"],
           turnItemRunId: input.run.id,
           turnItemStatuses: ["waiting"],
         })
         .pipe(mapDispatchError(input.command));
       const emitEvent = emit(input.events, input.command);
       for (const item of pending.turnItems) {
-        if (item.type !== "secret_request" || item.secretStatus !== "pending") continue;
-        yield* emitEvent({
-          type: "turn-item.updated",
-          threadId: input.command.threadId,
-          runId: input.run.id,
-          ...(item.nodeId === null ? {} : { nodeId: item.nodeId }),
-          providerInstanceId: input.run.providerInstanceId,
-          occurredAt: input.now,
-          payload: {
-            ...item,
-            status: "cancelled",
-            secretStatus: "cancelled",
-            completedAt: input.now,
-            updatedAt: input.now,
-          },
-        });
+        if (item.type === "secret_request" && item.secretStatus === "pending") {
+          yield* emitEvent({
+            type: "turn-item.updated",
+            threadId: input.command.threadId,
+            runId: input.run.id,
+            ...(item.nodeId === null ? {} : { nodeId: item.nodeId }),
+            providerInstanceId: input.run.providerInstanceId,
+            occurredAt: input.now,
+            payload: {
+              ...item,
+              status: "cancelled",
+              secretStatus: "cancelled",
+              completedAt: input.now,
+              updatedAt: input.now,
+            },
+          });
+        } else if (item.type === "desktop_approval_request" && item.approvalStatus === "pending") {
+          yield* emitEvent({
+            type: "turn-item.updated",
+            threadId: input.command.threadId,
+            runId: input.run.id,
+            ...(item.nodeId === null ? {} : { nodeId: item.nodeId }),
+            providerInstanceId: input.run.providerInstanceId,
+            occurredAt: input.now,
+            payload: {
+              ...item,
+              status: "cancelled",
+              approvalStatus: "cancelled",
+              completedAt: input.now,
+              updatedAt: input.now,
+            },
+          });
+        }
       }
     },
   );
@@ -12145,6 +12163,134 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
     },
   );
+
+  const dispatchDesktopApprovalRequestRecord = Effect.fn(
+    "orchestrationV2.dispatch.desktopApprovalRequestRecord",
+  )(function* (
+    command: Extract<
+      OrchestrationV2InternalCommand,
+      { readonly type: "desktop_approval_request.record" }
+    >,
+    events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+  ) {
+    const projection = yield* projectionStore
+      .getRunCardRecords(
+        command.threadId,
+        command.runId,
+        command.nodeId,
+        "desktop_approval_request",
+      )
+      .pipe(
+        Effect.mapError(
+          (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
+        ),
+      );
+    const run = projection.runs.find((candidate) => candidate.id === command.runId);
+    if (run === undefined) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: `Run ${command.runId} was not found.`,
+      });
+    }
+    const existing = projection.turnItems.find((item) => item.id === command.turnItemId);
+    if (existing === undefined && run.rootNodeId !== command.nodeId) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: `Node ${command.nodeId} is not the root of run ${command.runId}.`,
+      });
+    }
+    if (existing !== undefined && existing.type !== "desktop_approval_request") {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: `Turn item ${command.turnItemId} is not a desktop approval request.`,
+      });
+    }
+    if (existing !== undefined && existing.runId !== command.runId) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: `Desktop approval request ${command.turnItemId} belongs to another run.`,
+      });
+    }
+    const nodeId = existing?.nodeId ?? command.nodeId;
+    const now = yield* DateTime.now;
+    const unchanged =
+      existing !== undefined &&
+      (existing.approvalStatus !== "pending" || command.approvalStatus === "pending");
+    const pending = command.approvalStatus === "pending";
+    const title =
+      command.targetProcess === undefined
+        ? command.tool
+        : `${command.tool} on ${command.targetProcess}`;
+    const turnItem: OrchestrationV2TurnItem = unchanged
+      ? existing
+      : {
+          id: command.turnItemId,
+          threadId: command.threadId,
+          runId: command.runId,
+          nodeId,
+          ...(existing === undefined
+            ? {
+                providerThreadId: run.providerThreadId,
+                providerTurnId: providerTurnForRun(projection, run)?.id ?? null,
+              }
+            : {
+                providerThreadId: existing.providerThreadId,
+                providerTurnId: existing.providerTurnId,
+              }),
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: existing?.ordinal ?? (yield* nextTurnItemOrdinal(projection)),
+          status: pending
+            ? "waiting"
+            : command.approvalStatus === "approved"
+              ? "completed"
+              : "cancelled",
+          title,
+          startedAt: existing?.startedAt ?? now,
+          completedAt: pending ? null : now,
+          updatedAt: now,
+          type: "desktop_approval_request",
+          tool: command.tool,
+          ...(command.mode === undefined ? {} : { mode: command.mode }),
+          summary: command.summary,
+          ...(command.targetProcess === undefined ? {} : { targetProcess: command.targetProcess }),
+          ...(command.floorRule === undefined ? {} : { floorRule: command.floorRule }),
+          level: command.level,
+          approvalStatus: command.approvalStatus,
+        };
+    if (
+      !unchanged &&
+      command.approvalStatus === "approved" &&
+      projection.thread.snoozedUntil != null
+    ) {
+      yield* emit(
+        events,
+        command,
+      )({
+        type: "thread.unsnoozed",
+        threadId: command.threadId,
+        providerInstanceId: projection.thread.providerInstanceId,
+        occurredAt: now,
+        payload: { ...projection.thread, snoozedUntil: null, snoozedAt: null, updatedAt: now },
+      });
+    }
+    yield* emit(
+      events,
+      command,
+    )({
+      type: "turn-item.updated",
+      threadId: command.threadId,
+      runId: command.runId,
+      nodeId,
+      providerInstanceId: run.providerInstanceId,
+      occurredAt: now,
+      payload: turnItem,
+    });
+  });
 
   /** Records or updates the card for a feedback report the user asked the agent to send. */
   const dispatchFeedbackRequestRecord = Effect.fn("orchestrationV2.dispatch.feedbackRequestRecord")(
@@ -17823,6 +17969,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         break;
       case "secret_request.record":
         yield* dispatchSecretRequestRecord(command, events);
+        break;
+      case "desktop_approval_request.record":
+        yield* dispatchDesktopApprovalRequestRecord(command, events);
         break;
       case "feedback_request.record":
         yield* dispatchFeedbackRequestRecord(command, events);
