@@ -1,6 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { EnvironmentId } from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope, type EnvironmentId } from "@t3tools/contracts";
 import { useGT } from "gt-react";
+import { useEnvironmentsWithScope } from "../../state/session";
+import { useConnectedEnvironmentIds } from "../../state/environments";
 import { useEnvironment } from "../../state/environments";
 import { orchestrationEnvironment } from "../../state/orchestration";
 export function useWorkstreamAvailability(environmentId: EnvironmentId) {
@@ -19,4 +21,13 @@ export function useWorkstreamAvailability(environmentId: EnvironmentId) {
         ? gt`This connection cannot change threads.`
         : null,
   };
+}
+
+export function useWorkstreamWriteAccess() {
+  const ids = useConnectedEnvironmentIds();
+  const permitted = useEnvironmentsWithScope(
+    ids.map((environmentId) => ({ environmentId })),
+    AuthOrchestrationOperateScope,
+  );
+  return permitted.size > 0;
 }

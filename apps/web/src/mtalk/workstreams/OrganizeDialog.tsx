@@ -1,3 +1,9 @@
+import { useAtomCommand } from "../../state/use-atom-command";
+import { commands, useWorkstreamState } from "./state";
+import { dictionary } from "./dictionary";
+import { useConnectedEnvironmentIds } from "../../state/environments";
+import { useEnvironmentsWithScope } from "../../state/session";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
 import { useWorkstreamNavigation } from "./Chrome";
 import { useWorkstreamAvailability } from "./availability";
 import { useState } from "react";
@@ -26,15 +32,31 @@ export function OrganizeDialog({
 }) {
   const data = useWorkstreams();
   const move = useWorkstreamMoves();
+  const renameRecords = useAtomCommand(commands.rename, { reportFailure: false });
+  const ids = useConnectedEnvironmentIds();
+  const operable = useEnvironmentsWithScope(
+    ids.map((environmentId) => ({ environmentId })),
+    AuthOrchestrationOperateScope,
+  );
+  const canMove = threads.some(
+    (t) => ids.includes(t.environmentId) && operable.has(t.environmentId),
+  );
+  const [recordError, setRecordError] = useState(false);
   const go = useWorkstreamNavigation();
   const gt = useGT();
   const [name, setName] = useState(rename ?? "");
   const [merge, setMerge] = useState(false);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<readonly WorkstreamThread[] | null>(null);
+  const [retryMerge, setRetryMerge] = useState(false);
   const [retryName, setRetryName] = useState<string | null | undefined>(undefined);
   const apply = async (target: string | null | undefined, confirm = false) => {
+    target = typeof target === "string" ? target.trim() : target;
     if (typeof target === "string" && !validWorkstreamName(target)) return;
+    const merging =
+      confirm && Object.is(target, retryName)
+        ? retryMerge
+        : data.workstreams.some((w) => w.name === target && w.name !== rename);
     if (
       rename &&
       target !== rename &&
@@ -46,12 +68,37 @@ export function OrganizeDialog({
     }
     setBusy(true);
     setRetryName(target);
+    setRetryMerge(merging);
     const missing = await move(
       confirm && Object.is(target, retryName) ? (failed ?? threads) : threads,
       target,
     );
+    let recordsMoved = true;
+    if (!missing.length && rename && typeof target === "string" && target !== rename) {
+      const results = await Promise.all(
+        ids
+          .filter((id) => operable.has(id))
+          .map((environmentId) =>
+            renameRecords({ environmentId, input: { from: rename, to: target, merge: merging } }),
+          ),
+      );
+      recordsMoved = results.every((r) => r._tag === "Success");
+      if (recordsMoved)
+        useWorkstreamState.setState((s) => {
+          const briefs = dictionary(s.briefs);
+          const goals = dictionary(s.goals);
+          if (!merging) {
+            if (briefs[rename]) briefs[target] = { ...briefs[rename]!, name: target };
+            goals[target] = goals[rename] ?? null;
+          }
+          delete briefs[rename];
+          delete goals[rename];
+          return { briefs, goals };
+        });
+    }
+    setRecordError(!recordsMoved);
     setBusy(false);
-    if (!missing.length) {
+    if (!missing.length && recordsMoved) {
       if (rename && typeof target === "string") void go(target);
       close();
     } else
@@ -62,7 +109,7 @@ export function OrganizeDialog({
       );
   };
   const similar = data.workstreams.find(
-    (w) => w.name.toLowerCase() === name.toLowerCase() && w.name !== name,
+    (w) => w.name.toLowerCase() === name.trim().toLowerCase() && w.name !== name,
   );
   return (
     <Dialog
@@ -85,11 +132,11 @@ export function OrganizeDialog({
               setMerge(false);
               setFailed(null);
             }}
-            maxLength={61}
+            maxLength={60}
           />
           {!validWorkstreamName(name) && name ? (
             <p className="text-xs text-destructive">
-              <T>Use 1–61 characters, with no line breaks. The name “-” is reserved.</T>
+              <T>Use 1–60 characters, with no line breaks. The name “-” is reserved.</T>
             </p>
           ) : null}
           {similar ? (
@@ -126,6 +173,11 @@ export function OrganizeDialog({
               <T>Merge into this workstream? Move threads back by hand to undo.</T>
             </p>
           ) : null}
+          {recordError ? (
+            <p role="alert">
+              <T>Couldn’t move the saved brief. Retry to finish renaming.</T>
+            </p>
+          ) : null}
           {failed ? (
             <div role="alert">
               <p>{gt`Changed ${{ count: threads.length - failed.length }} of ${{ total: threads.length }} threads. These failed:`}</p>
@@ -133,7 +185,7 @@ export function OrganizeDialog({
                 <MoveFailure key={`${t.environmentId}:${t.threadId}`} thread={t} />
               ))}
               <Button
-                disabled={busy}
+                disabled={busy || !canMove}
                 onClick={() => {
                   void apply(retryName, true);
                 }}
@@ -147,7 +199,7 @@ export function OrganizeDialog({
           {!rename ? (
             <Button
               variant="outline"
-              disabled={busy}
+              disabled={busy || !canMove}
               onClick={() => {
                 setFailed(null);
                 void apply(null);
@@ -156,17 +208,19 @@ export function OrganizeDialog({
               <T>Remove from workstream</T>
             </Button>
           ) : null}
+          {!rename ? (
+            <Button
+              variant="outline"
+              disabled={busy || !canMove}
+              onClick={() => {
+                void apply(undefined);
+              }}
+            >
+              <T>Let the rules place it</T>
+            </Button>
+          ) : null}
           <Button
-            variant="outline"
-            disabled={busy}
-            onClick={() => {
-              void apply(undefined);
-            }}
-          >
-            <T>Let the rules place it</T>
-          </Button>
-          <Button
-            disabled={busy || !validWorkstreamName(name)}
+            disabled={busy || !canMove || !validWorkstreamName(name)}
             onClick={() => {
               void apply(name, merge);
             }}

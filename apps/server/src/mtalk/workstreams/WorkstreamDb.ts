@@ -15,10 +15,15 @@ export class WorkstreamDb {
     this.#db = new NodeSqlite.DatabaseSync(path);
     this.#db.exec(`PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;
       CREATE TABLE IF NOT EXISTS placements (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS goals (name TEXT PRIMARY KEY, goal TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS briefs (name TEXT PRIMARY KEY, value TEXT);
       CREATE TABLE IF NOT EXISTS attempts (key TEXT PRIMARY KEY, attempted_at REAL NOT NULL);
       CREATE TABLE IF NOT EXISTS placement_failures (id INTEGER PRIMARY KEY CHECK(id=1), failures INTEGER NOT NULL, retry_at REAL NOT NULL);
       CREATE TABLE IF NOT EXISTS leases (key TEXT PRIMARY KEY, token TEXT NOT NULL, expires REAL NOT NULL);`);
+    this.#db.exec(`
+      INSERT OR IGNORE INTO goals SELECT name,json_extract(value,'$.goal') FROM briefs WHERE json_extract(value,'$.writtenAt')=0;
+      DELETE FROM briefs WHERE json_extract(value,'$.writtenAt')=0;
+    `);
   }
   close() {
     this.#db.close();
@@ -41,6 +46,41 @@ export class WorkstreamDb {
       this.#db
         .prepare("DELETE FROM placements WHERE key=?")
         .run(JSON.stringify([t.environmentId, t.threadId]));
+  }
+  placementNextAt() {
+    const attempt = this.#db
+      .prepare("SELECT attempted_at FROM attempts WHERE key='placement-run'")
+      .get();
+    const lease = this.#db.prepare("SELECT expires FROM leases WHERE key='placement-run'").get();
+    const failure = this.#db.prepare("SELECT retry_at FROM placement_failures WHERE id=1").get();
+    return Math.max(
+      Number(attempt?.attempted_at ?? 0) + (attempt ? 120_000 : 0),
+      Number(lease?.expires ?? 0),
+      Number(failure?.retry_at ?? 0),
+    );
+  }
+  goal(name: string): string | null {
+    const row = this.#db.prepare("SELECT goal FROM goals WHERE name=?").get(name);
+    return row ? String(row.goal) : null;
+  }
+  saveGoal(name: string, goal: string) {
+    this.#db.prepare("INSERT OR IGNORE INTO goals VALUES (?,?)").run(name, goal);
+  }
+  rename(from: string, to: string, merge = false) {
+    if (from === to) return;
+    this.#db.exec("BEGIN IMMEDIATE");
+    try {
+      const brief = this.brief(from);
+      if (!merge && brief && !this.brief(to)) this.saveBrief({ ...brief, name: to });
+      const goal = this.goal(from);
+      if (!merge && goal) this.saveGoal(to, goal);
+      this.#db.prepare("DELETE FROM briefs WHERE name=?").run(from);
+      this.#db.prepare("DELETE FROM goals WHERE name=?").run(from);
+      this.#db.exec("COMMIT");
+    } catch (error) {
+      this.#db.exec("ROLLBACK");
+      throw error;
+    }
   }
   placementReady(now: number) {
     const row = this.#db.prepare("SELECT retry_at FROM placement_failures WHERE id=1").get();
@@ -83,7 +123,6 @@ export class WorkstreamDb {
         !refresh && attempt && now - Number(attempt.attempted_at) < (activity ? 600_000 : 120_000);
       const duplicate =
         brief &&
-        brief.writtenAt !== 0 &&
         !refresh &&
         (JSON.stringify(brief.activity) === JSON.stringify(activity) ||
           now - brief.writtenAt < 600_000);

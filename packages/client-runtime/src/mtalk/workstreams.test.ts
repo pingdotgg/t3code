@@ -1,6 +1,9 @@
 import { describe, it, expect } from "vite-plus/test";
 import * as Schema from "effect/Schema";
 import {
+  ThreadTag,
+  WorkstreamName,
+  ExistingWorkstreamName,
   EnvironmentId,
   ThreadId,
   WorkstreamThread,
@@ -23,6 +26,9 @@ import {
   placementDue,
   unattendedPrs,
 } from "./workstreams.ts";
+const decodeTag = Schema.decodeSync(ThreadTag);
+const decodeExistingName = Schema.decodeSync(ExistingWorkstreamName);
+const decodeName = Schema.decodeSync(WorkstreamName);
 const decodeThread = Schema.decodeSync(WorkstreamThread);
 const now = Date.parse("2026-12-07T12:00:00Z");
 const env = EnvironmentId.make("local");
@@ -98,9 +104,15 @@ describe("workstream tags", () => {
       { tag: "ws:A", enabled: false },
     ]);
     expect(workstreamTagChanges(["ws:-"], undefined)).toEqual([{ tag: "ws:-", enabled: false }]);
-    for (const value of ["", "-", "a\nb", "x".repeat(62)])
+    for (const value of ["", "-", "a\nb", "x".repeat(61)])
       expect(validWorkstreamName(value)).toBe(false);
-    expect(validWorkstreamName("x".repeat(61))).toBe(true);
+    expect(validWorkstreamName("x".repeat(60))).toBe(true);
+    expect(() => decodeName("x".repeat(61))).toThrow();
+    expect(decodeExistingName(" Feature ")).toBe(" Feature ");
+    expect(decodeTag("ws~:" + "x".repeat(60))).toHaveLength(64);
+    expect(decodeName("  " + "x".repeat(60) + "  ")).toHaveLength(60);
+    expect(validWorkstreamName("  -  ")).toBe(false);
+    expect(workstreamTagChanges([], "  Name  ")).toEqual([{ tag: "ws:Name", enabled: true }]);
   });
 });
 describe("placement rules", () => {
@@ -380,6 +392,7 @@ describe("brief trigger rules", () => {
     for (const patch of [{ enabled: false }, { name: null }, { settled: true }])
       expect(briefTrigger({ ...base, ...patch, refresh: true })).toBe(false);
     expect(briefTrigger({ ...base, brief: null })).toBe(false);
+    expect(briefTrigger({ ...base, brief: null, now: now + 10800_000 })).toBe(false);
     expect(
       briefTrigger({
         ...base,
@@ -526,4 +539,33 @@ it("propagates a source's upgraded name to PR-dependent placements", () => {
   expect(result.find((p) => p.thread.threadId === parent.threadId)?.name).toBe("A");
   expect(result.find((p) => p.thread.threadId === dependent.threadId)?.name).toBe("A");
   expect(result.find((p) => p.thread.threadId === dependent.threadId)?.reason).toBe("pr");
+});
+
+it("uses a reopened snapshot in either order and retains duplicate ownership evidence", () => {
+  const closed = pr({ state: "closed", updatedAt: "2026-12-06T00:00:00Z" });
+  const reopened = pr({
+    state: "open",
+    checksState: "failing",
+    updatedAt: "2026-12-07T11:00:00Z",
+    author: null,
+  });
+  for (const evidence of [pr({}, { source: "created" }), pr()]) {
+    for (const links of [
+      [closed, evidence, reopened],
+      [reopened, evidence, closed],
+    ]) {
+      const threads = links.map((p, i) =>
+        thread(String(i), { tags: ["ws:Feature"], pullRequests: [p] }),
+      );
+      const ownerAccounts = evidence.source === "created" ? [] : accounts;
+      const grouped = groupWorkstreams(threads, ownerAccounts, now).workstreams[0]!;
+      expect(grouped.prs).toHaveLength(1);
+      expect(grouped.lanes).toHaveLength(1);
+      expect(grouped.prs[0]?.snapshot?.state).toBe("open");
+      expect(grouped.prs[0]?.snapshot?.checksState).toBe("failing");
+      expect(grouped.prs[0]?.snapshot?.author?.login).toBe("mark");
+      expect(unattendedPrs(threads, ownerAccounts)).toHaveLength(1);
+      if (evidence.source === "created") expect(grouped.prs[0]?.source).toBe("created");
+    }
+  }
 });

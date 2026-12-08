@@ -45,7 +45,7 @@ import {
   DialogFooter,
 } from "../../components/ui/dialog";
 import { useWorkstreams } from "./hooks";
-import { useWorkstreamAvailability } from "./availability";
+import { useWorkstreamWriteAccess, useWorkstreamAvailability } from "./availability";
 import { useWorkstreamDrafts, fillReply } from "./actionState";
 import { Panel, ThreadLink, PrState } from "./Page";
 import { PendingRequest } from "./Requests";
@@ -276,11 +276,13 @@ export function Moves({ threads, name }: { threads: readonly WorkstreamThread[];
                   : gt`Ready to settle`}
             </p>
             <blockquote className="border-l-2 pl-3 text-sm text-muted-foreground">
-              {searchableMessageSegments({
-                role: "assistant",
-                text: data.digests.find((d) => threadKey(d) === threadKey(t))?.lastAssistant ?? "",
-                streaming: false,
-              })?.join(" ")}
+              {data.digests.find((d) => threadKey(d) === threadKey(t))?.lastAssistant
+                ? searchableMessageSegments({
+                    role: "assistant",
+                    text: data.digests.find((d) => threadKey(d) === threadKey(t))!.lastAssistant,
+                    streaming: false,
+                  })?.join(" ")
+                : null}
             </blockquote>
             {name ? (
               <Button
@@ -307,6 +309,7 @@ export function Moves({ threads, name }: { threads: readonly WorkstreamThread[];
   );
 }
 export function BabysitPrs({ workstream }: { workstream?: Workstream }) {
+  const canWrite = useWorkstreamWriteAccess();
   const data = useWorkstreams();
   const [target, setTarget] = useState<{
     workstream: Pick<Workstream, "threads"> & { name?: string };
@@ -330,6 +333,7 @@ export function BabysitPrs({ workstream }: { workstream?: Workstream }) {
               <Button
                 size="sm"
                 variant="outline"
+                disabled={!canWrite}
                 onClick={() => {
                   const thread = data.threads.find((t) =>
                     t.pullRequests.some((q) => q.url === p.url),
@@ -358,6 +362,7 @@ export function BabysitPrs({ workstream }: { workstream?: Workstream }) {
   );
 }
 export function WorkstreamHeaderActions({ workstream }: { workstream: Workstream }) {
+  const canWrite = useWorkstreamWriteAccess();
   const [create, setCreate] = useState(false);
   const [confirm, setConfirm] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -387,10 +392,15 @@ export function WorkstreamHeaderActions({ workstream }: { workstream: Workstream
   };
   return (
     <>
-      <Button size="sm" variant="outline" onClick={() => setCreate(true)}>
+      <Button size="sm" variant="outline" disabled={!canWrite} onClick={() => setCreate(true)}>
         <T>New thread</T>
       </Button>
-      <Button size="sm" variant="outline" disabled={!open.length} onClick={() => setConfirm(true)}>
+      <Button
+        size="sm"
+        variant="outline"
+        disabled={!open.some((t) => t.automaticEligible)}
+        onClick={() => setConfirm(true)}
+      >
         <T>Settle all</T>
       </Button>
       {create ? (

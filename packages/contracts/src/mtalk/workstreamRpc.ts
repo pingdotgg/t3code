@@ -9,15 +9,25 @@ import {
   WorkstreamDigest,
   WorkstreamStatus,
   WorkstreamPlaceInput,
-  WorkstreamPlacement,
+  WorkstreamPlaceResult,
   WorkstreamName,
-  WorkstreamBrief,
+  ExistingWorkstreamName,
+  WorkstreamBriefReadResult,
   WorkstreamBriefWriteInput,
   WorkstreamBriefWriteResult,
   WorkstreamRef,
 } from "./workstreams.ts";
 const error = Schema.Union([WorkstreamError, EnvironmentAuthorizationError]);
 export const workstreamRpcs = [
+  Rpc.make(W.mtalkWorkstreamsRename, {
+    payload: Schema.Struct({
+      from: ExistingWorkstreamName,
+      to: WorkstreamName,
+      merge: Schema.Boolean,
+    }),
+    success: Schema.Void,
+    error,
+  }),
   Rpc.make(W.mtalkWorkstreamsForget, {
     payload: Schema.Struct({ threads: Schema.Array(WorkstreamRef) }),
     success: Schema.Void,
@@ -42,12 +52,12 @@ export const workstreamRpcs = [
   }),
   Rpc.make(W.mtalkWorkstreamsPlace, {
     payload: WorkstreamPlaceInput,
-    success: Schema.Array(WorkstreamPlacement),
+    success: WorkstreamPlaceResult,
     error,
   }),
   Rpc.make(W.mtalkWorkstreamsBriefRead, {
-    payload: Schema.Struct({ name: WorkstreamName }),
-    success: Schema.NullOr(WorkstreamBrief),
+    payload: Schema.Struct({ name: ExistingWorkstreamName }),
+    success: WorkstreamBriefReadResult,
     error,
   }),
   Rpc.make(W.mtalkWorkstreamsBriefWrite, {

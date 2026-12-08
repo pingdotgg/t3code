@@ -35,10 +35,44 @@ export const readEvidence = Effect.fn("WorkstreamEvidence.read")(function* (
       json_extract(t.payload_json, '$.lineage.sideChat') AS side_chat,
       json_extract(t.payload_json, '$.lineage.rootThreadId') AS root,
       (SELECT json_object('sender', json_extract(m.payload_json,'$.senderThreadId'), 'linked', json_extract(m.payload_json,'$.linkedSender'), 'scheduled', json_extract(m.payload_json,'$.scheduledTaskId')) FROM orchestration_v2_projection_messages m WHERE m.thread_id=t.thread_id AND m.role='user' ORDER BY m.created_at, m.message_id LIMIT 1) AS first,
-      (SELECT group_concat(text, ' ') FROM (SELECT substr(json_extract(m.payload_json,'$.text'),1,800) AS text FROM orchestration_v2_projection_messages m WHERE m.thread_id=t.thread_id ${threadIds ? sql`AND ${sql.in("t.thread_id", threadIds)}` : sql``} AND m.role='user' AND json_extract(m.payload_json,'$.createdBy')='user' ORDER BY m.created_at DESC LIMIT 8)) AS hints
-    FROM orchestration_v2_projection_threads t WHERE t.deleted_at IS NULL
+      (SELECT group_concat(text, ' ') FROM (SELECT substr(json_extract(m.payload_json,'$.text'),1,800) AS text FROM orchestration_v2_projection_messages m WHERE m.thread_id=t.thread_id AND m.role='user' AND json_extract(m.payload_json,'$.createdBy')='user' ORDER BY m.created_at DESC LIMIT 8)) AS hints
+    FROM orchestration_v2_projection_threads t WHERE t.deleted_at IS NULL ${threadIds ? sql`AND ${sql.in("t.thread_id", threadIds)}` : sql``}
   `.pipe(Effect.mapError((cause) => new WorkstreamError({ stage: "evidence", cause })));
-  const byId = new Map(rows.map((r) => [r.thread_id, r]));
+  const firsts = rows.map(
+    (r) =>
+      JSON.parse(r.first ?? "{}") as {
+        sender?: string;
+        linked?: { environmentId: string; threadId: string };
+        scheduled?: string;
+      },
+  );
+  const senderIds = firsts.flatMap((f) =>
+    f.linked
+      ? f.linked.environmentId === environmentId
+        ? [f.linked.threadId]
+        : []
+      : f.sender
+        ? [f.sender]
+        : [],
+  );
+  const ancestors = senderIds.length
+    ? yield* sql<{
+        thread_id: string;
+        parent: string | null;
+        relationship: string | null;
+        side_chat: number | null;
+      }>`WITH RECURSIVE ancestors(thread_id,parent,relationship,side_chat) AS (
+    SELECT thread_id,json_extract(payload_json,'$.lineage.parentThreadId'),json_extract(payload_json,'$.lineage.relationshipToParent'),json_extract(payload_json,'$.lineage.sideChat')
+    FROM orchestration_v2_projection_threads WHERE deleted_at IS NULL AND ${sql.in("thread_id", senderIds)}
+    UNION
+    SELECT t.thread_id,json_extract(t.payload_json,'$.lineage.parentThreadId'),json_extract(t.payload_json,'$.lineage.relationshipToParent'),json_extract(t.payload_json,'$.lineage.sideChat')
+    FROM orchestration_v2_projection_threads t JOIN ancestors a ON t.thread_id=a.parent
+    WHERE t.deleted_at IS NULL AND (a.relationship='subagent' OR a.side_chat=1)
+  ) SELECT * FROM ancestors`.pipe(
+        Effect.mapError((cause) => new WorkstreamError({ stage: "evidence", cause })),
+      )
+    : [];
+  const byId = new Map(ancestors.map((r) => [r.thread_id, r]));
   const listedSender = (start: string) => {
     let id = start;
     const seen = new Set<string>();
@@ -51,11 +85,7 @@ export const readEvidence = Effect.fn("WorkstreamEvidence.read")(function* (
     return id;
   };
   return rows
-    .filter(
-      (r) =>
-        (!threadIds || threadIds.some((id) => id === r.thread_id)) &&
-        (!r.parent || r.relationship === "fork"),
-    )
+    .filter((r) => !r.parent || r.relationship === "fork")
     .map((r): WorkstreamEvidence => {
       const first = JSON.parse(r.first ?? "{}") as {
         sender?: string;

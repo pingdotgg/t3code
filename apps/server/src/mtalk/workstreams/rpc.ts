@@ -19,6 +19,8 @@ export const handlers = Effect.gen(function* () {
       threadIds: Parameters<Organizer.WorkstreamOrganizer["Service"]["digest"]>[0];
     }) => call((s) => s.digest(input.threadIds)),
     [W.mtalkWorkstreamsStatus]: () => call((s) => s.status()),
+    [W.mtalkWorkstreamsRename]: (input: { from: string; to: string; merge: boolean }) =>
+      call((s) => s.rename(input.from, input.to, input.merge)),
     [W.mtalkWorkstreamsForget]: (input: {
       threads: Parameters<Organizer.WorkstreamOrganizer["Service"]["forget"]>[0];
     }) => call((s) => s.forget(input.threads)),

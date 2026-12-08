@@ -3,7 +3,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { commands, useWorkstreamState } from "./state";
 import { randomUUID } from "../../lib/utils";
 import { CommandId, type WorkstreamThread } from "@t3tools/contracts";
-import { workstreamTagChanges, readWorkstreamTag } from "@t3tools/client-runtime/mtalk/workstreams";
+import { moveWorkstreamThreads } from "./operations.logic";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { readThreadShell } from "../../state/entities";
@@ -23,37 +23,12 @@ export function useWorkstreamMoves() {
       automatic: boolean = false,
     ) => {
       const organizer = useWorkstreamState.getState().organizer;
-      if (!automatic && organizer) {
-        const cleared = await forget({
-          environmentId: organizer,
-          input: {
-            threads: threads.map((t) => ({ environmentId: t.environmentId, threadId: t.threadId })),
-          },
-        });
-        if (cleared._tag !== "Success") return [...threads];
-        useWorkstreamState.setState((s) => ({
-          status: s.status
-            ? {
-                ...s.status,
-                placements: s.status.placements.filter(
-                  (p) =>
-                    !threads.some(
-                      (t) => t.environmentId === p.environmentId && t.threadId === p.threadId,
-                    ),
-                ),
-              }
-            : null,
-        }));
-      }
-      const failed: (typeof threads)[number][] = [];
-      for (const t of threads) {
-        if (automatic && !getClientSettings().workstreamsEnabled) break;
-        const tags =
-          readThreadShell(scopeThreadRef(t.environmentId, t.threadId))?.source.tags ?? t.tags;
-        if (automatic && readWorkstreamTag(tags) !== undefined) continue;
-        let ok = true;
-        for (const change of workstreamTagChanges(tags, name, automatic)) {
-          const r = await dispatch({
+      return moveWorkstreamThreads(threads, name, automatic, {
+        enabled: () => getClientSettings().workstreamsEnabled,
+        tags: (t) =>
+          readThreadShell(scopeThreadRef(t.environmentId, t.threadId))?.source.tags ?? t.tags,
+        tag: (t, change) =>
+          dispatch({
             environmentId: t.environmentId,
             input: {
               type: "thread.tag.set",
@@ -62,15 +37,45 @@ export function useWorkstreamMoves() {
               tag: change.tag,
               tagged: change.enabled,
             },
-          });
-          if (r._tag !== "Success") {
-            ok = false;
-            break;
+          }),
+        forget: async () => {
+          if (!automatic && organizer) {
+            const cleared = await forget({
+              environmentId: organizer,
+              input: {
+                threads: threads.map((t) => ({
+                  environmentId: t.environmentId,
+                  threadId: t.threadId,
+                })),
+              },
+            });
+            if (cleared._tag === "Success")
+              useWorkstreamState.setState((s) => {
+                const clear = (status: typeof s.status) =>
+                  status
+                    ? {
+                        ...status,
+                        placements: status.placements.filter(
+                          (p) =>
+                            !threads.some(
+                              (t) =>
+                                t.environmentId === p.environmentId && t.threadId === p.threadId,
+                            ),
+                        ),
+                      }
+                    : null;
+                const machineStatuses = new Map(s.machineStatuses);
+                const prior = machineStatuses.get(organizer);
+                if (prior) machineStatuses.set(organizer, clear(prior)!);
+                return {
+                  status: clear(s.status),
+                  organizerStatus: clear(s.organizerStatus),
+                  machineStatuses,
+                };
+              });
           }
-        }
-        if (!ok) failed.push(t);
-      }
-      return failed;
+        },
+      });
     },
   );
 }

@@ -25,6 +25,8 @@ import {
   visiblePrs,
 } from "@t3tools/shared/mtalk/workstreamPlacement";
 
+import { comparePullRequestSummaries } from "../state/pullRequests.ts";
+
 export type Tone = "you" | "blocked" | "moving" | "idle" | "done";
 const toneOrder: Record<Tone, number> = { you: 0, blocked: 1, moving: 2, idle: 3, done: 4 };
 export function threadTone(t: WorkstreamThread): Tone {
@@ -71,16 +73,30 @@ function informativePrs(links: readonly ThreadPullRequestLink[]) {
     const prior = byPr.get(prKey(p));
     const a = prior?.snapshot,
       b = p.snapshot;
-    if (
-      !prior ||
-      (!a && b) ||
-      (a &&
-        b &&
-        ((a.state === "open" && b.state !== "open") ||
-          (a.state === b.state &&
-            Date.parse(b.updatedAt ?? b.syncedAt) > Date.parse(a.updatedAt ?? a.syncedAt))))
-    )
-      byPr.set(prKey(p), p);
+    const incoming =
+      !a ||
+      (b &&
+        comparePullRequestSummaries(
+          {
+            state: a.state,
+            updatedAt: a.updatedAt ?? a.syncedAt,
+            observedAt: Date.parse(a.syncedAt),
+          },
+          {
+            state: b.state,
+            updatedAt: b.updatedAt ?? b.syncedAt,
+            observedAt: Date.parse(b.syncedAt),
+          },
+        ) >= 0);
+    const chosen = incoming ? p : prior!;
+    const snapshot = chosen.snapshot;
+    byPr.set(prKey(p), {
+      ...chosen,
+      source: prior?.source === "created" || p.source === "created" ? "created" : chosen.source,
+      snapshot: snapshot
+        ? { ...snapshot, author: snapshot.author ?? a?.author ?? b?.author ?? null }
+        : null,
+    });
   }
   return [...byPr.values()];
 }
@@ -136,7 +152,11 @@ export function groupWorkstreams(
           .filter(
             (t) =>
               !t.settledAt &&
-              !visiblePrs(t).some((p) => ownedPr(p, accounts) || p.snapshot === null),
+              !visiblePrs(t).some((p) =>
+                prs.some(
+                  (q) => prKey(p) === prKey(q) && (ownedPr(q, accounts) || q.snapshot === null),
+                ),
+              ),
           )
           .map((t) => ({
             key: threadKey(t),

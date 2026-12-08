@@ -1,4 +1,6 @@
 import { PLACEMENT_INSTRUCTIONS, BRIEF_INSTRUCTIONS } from "./prompts.ts";
+import * as Cache from "effect/Cache";
+import * as Option from "effect/Option";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -9,7 +11,10 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as SqlClient from "effect/sql/SqlClient";
 import {
   WorkstreamError,
+  ProjectId,
   type WorkstreamBriefWriteResult,
+  type WorkstreamBriefReadResult,
+  type WorkstreamPlaceResult,
   type WorkstreamStatus,
   type WorkstreamPlaceInput,
   type WorkstreamPlacement,
@@ -24,6 +29,8 @@ import {
   validWorkstreamName,
   workstreamNames,
   placementEligible,
+  visiblePrs,
+  ownedPr,
 } from "@t3tools/shared/mtalk/workstreamPlacement";
 import * as TextGeneration from "../../textGeneration/TextGeneration.ts";
 import * as ProviderRegistry from "../../provider/ProviderInstanceRegistry.ts";
@@ -61,6 +68,11 @@ const BriefOutput = Schema.Struct({
 export class WorkstreamOrganizer extends Context.Service<
   WorkstreamOrganizer,
   {
+    readonly rename: (
+      from: string,
+      to: string,
+      merge: boolean,
+    ) => Effect.Effect<void, WorkstreamError>;
     readonly evidence: (
       ids?: Parameters<typeof readDigests>[1],
     ) => Effect.Effect<readonly import("@t3tools/contracts").WorkstreamEvidence[], WorkstreamError>;
@@ -73,8 +85,8 @@ export class WorkstreamOrganizer extends Context.Service<
     ) => Effect.Effect<void, WorkstreamError>;
     readonly place: (
       input: WorkstreamPlaceInput,
-    ) => Effect.Effect<readonly WorkstreamPlacement[], WorkstreamError>;
-    readonly briefRead: (name: string) => Effect.Effect<WorkstreamBrief | null, WorkstreamError>;
+    ) => Effect.Effect<WorkstreamPlaceResult, WorkstreamError>;
+    readonly briefRead: (name: string) => Effect.Effect<WorkstreamBriefReadResult, WorkstreamError>;
     readonly briefWrite: (
       input: WorkstreamBriefWriteInput,
     ) => Effect.Effect<WorkstreamBriefWriteResult, WorkstreamError>;
@@ -114,26 +126,47 @@ export const make = Effect.gen(function* () {
     );
     return cheapModelStatus(providers, config, DateTime.toEpochMillis(yield* DateTime.now));
   });
+  const accounts = yield* Effect.cachedWithTTL(
+    sourceControl.discover.pipe(
+      Effect.map((discovered) => signedInAccounts(discovered.map((p) => p.auth))),
+    ),
+    "10 minutes",
+  );
+  const defaultBranches = yield* Cache.make({
+    capacity: 1_000,
+    timeToLive: "1 hour",
+    lookup: Effect.fn("WorkstreamOrganizer.defaultBranch")(function* (projectId: ProjectId) {
+      const project = yield* projects
+        .get(projectId)
+        .pipe(Effect.orElseSucceed(() => Option.none()));
+      if (Option.isNone(project)) return null;
+      const cwd = project.value.workspaceRoot;
+      return yield* sourceControl.resolve({ cwd }).pipe(
+        Effect.flatMap((provider) => provider.getDefaultBranch({ cwd })),
+        Effect.orElseSucceed(() => null),
+      );
+    }),
+  });
   const status = Effect.fn("WorkstreamOrganizer.status")(function* () {
-    const discovered = yield* sourceControl.discover;
     return {
       ...(yield* modelStatus()),
-      accounts: signedInAccounts(discovered.map((p) => p.auth)),
+      accounts: yield* accounts,
       placements: yield* store(() => db.placements()),
     };
   });
   const briefRead = Effect.fn("WorkstreamOrganizer.briefRead")((name: string) =>
-    store(() => db.brief(name)),
+    store(() => ({ brief: db.brief(name), goal: db.goal(name) })),
   );
   const place = Effect.fn("WorkstreamOrganizer.place")(function* (input: WorkstreamPlaceInput) {
     const choice = yield* modelStatus();
-    if (choice.state === "unconfigured") return [];
+    if (choice.state === "unconfigured") return { placements: [], ran: false };
     const now = DateTime.toEpochMillis(yield* DateTime.now);
     const token = yield* random
       .uuidV4()
       .pipe(Effect.mapError((cause) => new WorkstreamError({ stage: "random", cause })));
-    if (!(yield* store(() => db.claim("@placement", token, now)))) return [];
-    return yield* Effect.gen(function* () {
+    if (!(yield* store(() => db.claim("@placement", token, now))))
+      return { placements: [], ran: false, nextAt: yield* store(() => db.placementNextAt()) };
+    const placements = yield* Effect.gen(function* () {
       const remembered = new Map(
         (yield* store(() => db.placements())).map((p) => [threadKey(p), p]),
       );
@@ -177,13 +210,14 @@ export const make = Effect.gen(function* () {
             title: t.title.slice(0, 80),
             project: t.project.slice(0, 40),
             branch: t.branch?.slice(0, 40),
-            prs: t.pullRequests
+            prs: visiblePrs(t)
+              .filter((p) => ownedPr(p, input.accounts))
               .slice(0, 2)
               .map((p) => ({ number: p.number, title: p.snapshot?.title.slice(0, 40) })),
             firstUser: d?.firstUser.slice(0, 80),
             lastUser: d?.lastUser.slice(0, 80),
             links: batch.flatMap((b, j) =>
-              ruleLinks(t, b, input.accounts) ? [String(j + 1)] : [],
+              i !== j && ruleLinks(t, b, input.accounts) ? [String(j + 1)] : [],
             ),
           };
         });
@@ -192,7 +226,7 @@ export const make = Effect.gen(function* () {
             cwd: path.dirname(config.dbPath),
             modelSelection: choice.selection!,
             outputSchema: PlacementOutput,
-            prompt: `${PLACEMENT_INSTRUCTIONS} Existing workstreams: ${yield* json(names.map((name) => ({ name, goal: db.brief(name)?.goal ?? "" })))}. Threads: ${yield* json(context)}`,
+            prompt: `${PLACEMENT_INSTRUCTIONS} Existing workstreams: ${yield* json(names.map((name) => ({ name, goal: db.brief(name)?.goal ?? db.goal(name) ?? "" })))}. Threads: ${yield* json(context)}`,
           })
           .pipe(
             Effect.timeout("3 minutes"),
@@ -221,6 +255,10 @@ export const make = Effect.gen(function* () {
           for (const a of answered)
             if (a.name && !names.includes(a.name))
               newNameCounts.set(a.name, (newNameCounts.get(a.name) ?? 0) + 1);
+          const acceptedNames = answered.flatMap(({ name }) =>
+            name && (names.includes(name) || (newNameCounts.get(name) ?? 0) >= 2) ? [name] : [],
+          );
+          const finalNameSet = yield* json([...new Set([...names, ...acceptedNames])].sort());
           for (const { t, name: proposed, goal } of answered) {
             const name =
               proposed && !names.includes(proposed) && (newNameCounts.get(proposed) ?? 0) < 2
@@ -234,21 +272,9 @@ export const make = Effect.gen(function* () {
               reason: "model",
               messageCount: t.messageCount,
               recordedAt: completedAt,
-              nameSet,
+              nameSet: finalNameSet,
             });
-            if (name && goal && !db.brief(name))
-              yield* store(() =>
-                db.saveBrief({
-                  name,
-                  goal,
-                  where: "",
-                  nextStep: "",
-                  replies: [],
-                  model: choice.model!,
-                  writtenAt: 0,
-                  activity: { threads: [], prs: [] },
-                }),
-              );
+            if (name && goal && !db.brief(name)) yield* store(() => db.saveGoal(name, goal));
           }
         }
       }
@@ -257,19 +283,20 @@ export const make = Effect.gen(function* () {
       });
       return results;
     }).pipe(Effect.ensuring(store(() => db.release("@placement", token)).pipe(Effect.orDie)));
+    return { placements, ran: true, nextAt: yield* store(() => db.placementNextAt()) };
   });
   const briefWrite = Effect.fn("WorkstreamOrganizer.briefWrite")(function* (
     input: WorkstreamBriefWriteInput,
   ) {
     const choice = yield* modelStatus();
     if (choice.state !== "ready" || !choice.selection)
-      return { brief: yield* briefRead(input.name), written: false };
+      return { brief: (yield* briefRead(input.name)).brief, written: false };
     const now = DateTime.toEpochMillis(yield* DateTime.now);
     const token = yield* random
       .uuidV4()
       .pipe(Effect.mapError((cause) => new WorkstreamError({ stage: "random", cause })));
     if (!(yield* store(() => db.claim(input.name, token, now, input.activity, input.refresh))))
-      return { brief: yield* briefRead(input.name), written: false };
+      return { brief: (yield* briefRead(input.name)).brief, written: false };
     return yield* Effect.gen(function* () {
       const digests = input.digests.slice(0, 12);
       const generated = yield* generator
@@ -277,7 +304,7 @@ export const make = Effect.gen(function* () {
           cwd: path.dirname(config.dbPath),
           modelSelection: choice.selection!,
           outputSchema: BriefOutput,
-          prompt: `${BRIEF_INSTRUCTIONS} Workstream: ${yield* json(input.name)}. Activity: ${yield* json(input.activity)}. Threads: ${yield* json(digests)}. Unavailable thread context (do not infer contents): ${yield* json(input.unavailable ?? [])}. PRs: ${yield* json(input.prs.map((p) => ({ number: p.number, snapshot: p.snapshot })))}`,
+          prompt: `${BRIEF_INSTRUCTIONS} Workstream: ${yield* json(input.name)}. Threads: ${yield* json(digests.map((d, i) => ({ key: String(i + 1), title: d.title, state: d.state, firstUser: d.firstUser, lastUser: d.lastUser, ownerMessages: d.ownerMessages, lastAssistant: d.lastAssistant })))}. Unavailable thread context (do not infer contents): ${yield* json((input.unavailable ?? []).map((t) => ({ title: t.title })))}. PRs: ${yield* json(input.prs.map((p) => ({ number: p.number, snapshot: p.snapshot })))}`,
         })
         .pipe(
           Effect.timeout("3 minutes"),
@@ -290,7 +317,7 @@ export const make = Effect.gen(function* () {
         writtenAt: now,
         activity: input.activity,
         replies: generated.replies.flatMap((r) => {
-          const d = digests.find((d) => threadKey(d) === r.key);
+          const d = digests.find((_, i) => String(i + 1) === r.key);
           return d
             ? [
                 {
@@ -311,6 +338,9 @@ export const make = Effect.gen(function* () {
 
   return WorkstreamOrganizer.of({
     status,
+    rename: Effect.fn("WorkstreamOrganizer.rename")((from, to, merge) =>
+      store(() => db.rename(from, to, merge)),
+    ),
     forget: Effect.fn("WorkstreamOrganizer.forget")((threads) => store(() => db.forget(threads))),
     place,
     briefRead,
@@ -319,21 +349,24 @@ export const make = Effect.gen(function* () {
       const records = yield* readEvidence(environmentId, ids).pipe(
         Effect.provideService(SqlClient.SqlClient, sql),
       );
-      const list = yield* projects.list().pipe(Effect.orElseSucceed(() => []));
-      const branches = new Map<string, string | null>(
-        yield* Effect.forEach(list, (p) =>
-          sourceControl.resolve({ cwd: p.workspaceRoot }).pipe(
-            Effect.flatMap((provider) => provider.getDefaultBranch({ cwd: p.workspaceRoot })),
-            Effect.orElseSucceed(() => null),
-            Effect.map((branch) => [p.projectId, branch] as const),
+      const threadProjects = records.length
+        ? yield* sql<{
+            thread_id: string;
+            project_id: string;
+          }>`SELECT thread_id,project_id FROM orchestration_v2_projection_threads WHERE ${sql.in(
+            "thread_id",
+            records.map((r) => r.threadId),
+          )} AND deleted_at IS NULL`.pipe(
+            Effect.mapError((cause) => new WorkstreamError({ stage: "evidence", cause })),
+          )
+        : [];
+      const requestedProjects = new Set(threadProjects.map((t) => t.project_id));
+      const branches = new Map(
+        yield* Effect.forEach([...requestedProjects], (id) =>
+          Cache.get(defaultBranches, ProjectId.make(id)).pipe(
+            Effect.map((branch) => [id, branch] as const),
           ),
         ),
-      );
-      const threadProjects = yield* sql<{
-        thread_id: string;
-        project_id: string;
-      }>`SELECT thread_id,project_id FROM orchestration_v2_projection_threads WHERE deleted_at IS NULL`.pipe(
-        Effect.mapError((cause) => new WorkstreamError({ stage: "evidence", cause })),
       );
       return records.map((e) => ({
         ...e,

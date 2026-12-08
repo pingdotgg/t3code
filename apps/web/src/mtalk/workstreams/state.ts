@@ -17,6 +17,9 @@ export const useWorkstreamState = create<{
   accounts: readonly string[];
   organizer: EnvironmentId | null;
   status: WorkstreamStatus | null;
+  machineStatuses: ReadonlyMap<EnvironmentId, WorkstreamStatus>;
+  organizerStatus: WorkstreamStatus | null;
+  goals: Record<string, string | null>;
   briefs: Record<string, WorkstreamBrief | null>;
   briefErrors: Record<string, boolean>;
   drafts: Record<string, string>;
@@ -35,6 +38,9 @@ export const useWorkstreamState = create<{
   accounts: [],
   organizer: null,
   status: null,
+  machineStatuses: new Map(),
+  organizerStatus: null,
+  goals: Object.create(null),
   briefs: Object.create(null),
   briefErrors: Object.create(null),
   drafts: Object.create(null),

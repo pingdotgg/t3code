@@ -1,10 +1,6 @@
 import { dictionary } from "./dictionary";
 import { useStableCallback } from "../../hooks/useStableCallback";
-import {
-  AuthOrchestrationOperateScope,
-  type WorkstreamStatus,
-  type EnvironmentId,
-} from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope, type EnvironmentId } from "@t3tools/contracts";
 import { RegistryContext } from "@effect/atom-react";
 import { useContext, useEffect, useRef } from "react";
 import {
@@ -26,7 +22,14 @@ import { getClientSettings } from "../../hooks/useSettings";
 import { commands, useWorkstreamState } from "./state";
 import { useWorkstreams } from "./hooks";
 import { useWorkstreamMoves } from "./operations";
-import { chooseOrganizer, chunks, readDigestChunks, briefWriteState } from "./engineHelpers";
+import {
+  machineState,
+  PlacementRunner,
+  briefContext,
+  chunks,
+  readDigestChunks,
+  briefWriteState,
+} from "./engineHelpers";
 
 export function WorkstreamEngine() {
   const data = useWorkstreams();
@@ -48,10 +51,12 @@ export function WorkstreamEngine() {
   );
   const move = useWorkstreamMoves();
   const running = useRef(false);
+  const placementRunner = useRef(new PlacementRunner());
   const evidenceCovered = useRef(new Map<string, string>());
   const digestCovered = useRef(new Map<string, string>());
   const retryAt = useRef(new Map<string, number>());
   const reading = useRef(new Set<EnvironmentId>());
+  const briefReads = useRef(new Set<string>());
   const observed = useRef(new Map<string, { signature: string; at: number }>());
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a client clock evaluates age thresholds; no server work runs without a client
   useEffect(() => {
@@ -65,27 +70,17 @@ export function WorkstreamEngine() {
     let cancelled = false;
     let generation = 0;
     const refresh = () => {
-      const request = ++generation;
+      generation += 1;
+      const request = generation;
       void Promise.all(
         ids.map(async (id) => ({ id, result: await status({ environmentId: id, input: {} }) })),
       ).then((responses) => {
         if (cancelled || request !== generation) return;
-        const available = responses.flatMap(({ id, result }) =>
-          result._tag === "Success" ? [{ id, status: result.value }] : [],
-        );
-        const organizer = chooseOrganizer(available, permitted);
-        const fallback: WorkstreamStatus = {
-          state: "unconfigured",
-          selection: null,
-          model: null,
-          unavailableUntil: null,
-          placements: [],
-          accounts: [],
-        };
-        useWorkstreamState.setState({
-          organizer: organizer?.id ?? null,
-          status: organizer?.status ?? fallback,
-          accounts: [...new Set(available.flatMap((m) => m.status.accounts))],
+        useWorkstreamState.setState((s) => {
+          const machineStatuses = new Map(s.machineStatuses);
+          for (const { id, result } of responses)
+            if (result._tag === "Success") machineStatuses.set(id, result.value);
+          return { machineStatuses, ...machineState(machineStatuses, ids, permitted) };
         });
       });
     };
@@ -174,6 +169,32 @@ export function WorkstreamEngine() {
       })().finally(() => reading.current.delete(id));
     }
   }, [data.enabled, ids, data.shells, data.threads, data.now, readEvidence, digest]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- brief and goal reads remain available through read-only connections
+  useEffect(() => {
+    if (!data.enabled) return;
+    for (const w of data.workstreams)
+      for (const id of ids) {
+        const key = JSON.stringify([id, w.name]);
+        if (briefReads.current.has(key)) continue;
+        briefReads.current.add(key);
+        void readBrief({ environmentId: id, input: { name: w.name } }).then((result) => {
+          if (result._tag !== "Success") {
+            briefReads.current.delete(key);
+            return;
+          }
+          useWorkstreamState.setState((s) => ({
+            briefs: dictionary(s.briefs, {
+              [w.name]:
+                (s.briefs[w.name]?.writtenAt ?? -Infinity) >
+                (result.value.brief?.writtenAt ?? -Infinity)
+                  ? (s.briefs[w.name] ?? null)
+                  : result.value.brief,
+            }),
+            goals: dictionary(s.goals, { [w.name]: result.value.goal ?? s.goals[w.name] ?? null }),
+          }));
+        });
+      }
+  }, [data.enabled, data.workstreams, ids, readBrief]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- live activity schedules placement and briefs with persistent server duplicate refusal
   useEffect(() => {
     if (
@@ -181,7 +202,7 @@ export function WorkstreamEngine() {
       !data.organizer ||
       !permitted.has(data.organizer) ||
       !data.status ||
-      data.status.state === "unconfigured" ||
+      data.organizerStatus?.state === "unconfigured" ||
       running.current
     )
       return;
@@ -196,7 +217,9 @@ export function WorkstreamEngine() {
     if (seen.get("placement-run")?.signature !== placementSignature)
       seen.set("placement-run", { signature: placementSignature, at: now });
     const nameSet = JSON.stringify(workstreamNames(data.threads));
-    const remembered = new Map(data.status.placements.map((p) => [threadKey(p), p]));
+    const remembered = new Map(
+      (data.organizerStatus?.placements ?? []).map((p) => [threadKey(p), p]),
+    );
     const candidates = data.threads.filter((t) =>
       shouldPlace(t, remembered.get(threadKey(t)), now, nameSet),
     );
@@ -207,43 +230,53 @@ export function WorkstreamEngine() {
     const run = async () => {
       if (
         placementDue(true, now, seen.get("placement-run")!.at) &&
-        (candidates.length || rules.length)
+        (data.organizerStatus?.state === "ready" ? candidates.length || rules.length : rules.length)
       ) {
         const eligibleKeys = new Set(
           data.threads.filter((t) => placementEligible(t, now)).map(threadKey),
         );
-        const result = await place({
-          environmentId: organizer,
-          input: {
-            threads: data.threads,
-            accounts: data.accounts,
-            digests: data.digests.filter((d) => eligibleKeys.has(threadKey(d))),
+        const signature = JSON.stringify([
+          organizer,
+          nameSet,
+          candidates.map((t) => [threadKey(t), t.messageCount]),
+          rules.map((r) => [threadKey(r.thread), r.name]),
+        ]);
+        await placementRunner.current.run(
+          signature,
+          now,
+          async () => {
+            const result = await place({
+              environmentId: organizer,
+              input: {
+                threads: data.threads,
+                accounts: data.accounts,
+                digests: data.digests.filter((d) => eligibleKeys.has(threadKey(d))),
+              },
+            });
+            return result._tag === "Success" ? result.value : null;
           },
-        });
-        if (!getClientSettings().workstreamsEnabled) return;
-        if (result._tag === "Success") {
-          for (const p of result.value) {
-            const t = data.threads.find((t) => threadKey(t) === threadKey(p));
-            if (t && p.name !== null && readWorkstreamTag(t.tags) === undefined)
-              await move([t], p.name, true);
-          }
-          const latest = await status({ environmentId: organizer, input: {} });
-          if (latest._tag === "Success") useWorkstreamState.setState({ status: latest.value });
-        }
+          async (result) => {
+            if (!getClientSettings().workstreamsEnabled) return;
+            for (const p of result.placements) {
+              const t = data.threads.find((t) => threadKey(t) === threadKey(p));
+              if (t && p.name !== null && readWorkstreamTag(t.tags) === undefined)
+                await move([t], p.name, true);
+            }
+            const latest = await status({ environmentId: organizer, input: {} });
+            if (latest._tag === "Success")
+              useWorkstreamState.setState((s) => {
+                const machineStatuses = new Map(s.machineStatuses).set(organizer, latest.value);
+                return { machineStatuses, ...machineState(machineStatuses, ids, permitted) };
+              });
+          },
+        );
       }
       for (const w of data.workstreams) {
         if (!getClientSettings().workstreamsEnabled) return;
         const current = useWorkstreamState.getState();
-        if (!Object.hasOwn(current.briefs, w.name)) {
-          const result = await readBrief({ environmentId: organizer, input: { name: w.name } });
-          if (result._tag === "Success")
-            useWorkstreamState.setState((s) => ({
-              briefs: dictionary(s.briefs, { [w.name]: result.value }),
-            }));
-          continue;
-        }
+
         if (
-          data.status?.state !== "ready" ||
+          data.organizerStatus?.state !== "ready" ||
           now - (current.briefAttempts.get(w.name) ?? 0) < 600_000
         )
           continue;
@@ -279,29 +312,15 @@ export function WorkstreamEngine() {
         useWorkstreamState.setState((s) => ({
           briefAttempts: new Map(s.briefAttempts).set(w.name, now),
         }));
-        const available = newest.filter(
-          (t) =>
-            ids.includes(t.environmentId) &&
-            current.digestMachines.get(t.environmentId) === "ready",
-        );
-        const digests = available.flatMap((t) =>
-          current.digests.filter((d) => threadKey(d) === threadKey(t)),
-        );
+        const context = briefContext(newest, current.digests, ids);
         const result = await writeBrief({
           environmentId: organizer,
           input: {
             name: w.name,
             activity,
-            digests,
+            ...context,
             prs: w.prs,
             refresh: false,
-            unavailable: newest
-              .filter((t) => !digests.some((d) => threadKey(d) === threadKey(t)))
-              .map((t) => ({
-                environmentId: t.environmentId,
-                threadId: t.threadId,
-                title: t.title,
-              })),
           },
         });
         useWorkstreamState.setState((s) =>
@@ -312,6 +331,6 @@ export function WorkstreamEngine() {
     void run().finally(() => {
       running.current = false;
     });
-  }, [data, ids, permitted, place, move, status, readBrief, writeBrief]);
+  }, [data, ids, permitted, place, move, status, writeBrief]);
   return null;
 }

@@ -1,3 +1,6 @@
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { isThreadRoutePathname } from "../../threadRoutes";
+import { useWorkstreamWriteAccess } from "./availability";
 import { useClientSettings } from "../../hooks/useSettings";
 import { formatUpcomingTimestamp } from "../../timestampFormat";
 import { RelativeAge } from "./RelativeAge";
@@ -49,11 +52,17 @@ export function WorkstreamNull() {
   );
 }
 export function WorkstreamAvailability() {
-  const { status } = useWorkstreams();
+  const { status, organizer, organizerStatus } = useWorkstreams();
   const timestampFormat = useClientSettings((s) => s.timestampFormat);
   const gt = useGT();
-  return status?.state === "paused" ? (
-    <p className="p-3 text-xs text-muted-foreground">{gt`Sorting paused: ${{ model: status.model ?? "" }} is unavailable until ${{ time: status.unavailableUntil ? formatUpcomingTimestamp(status.unavailableUntil, timestampFormat) : gt`it recovers` }}`}</p>
+  if (!organizer && status?.state !== "unconfigured")
+    return (
+      <p className="p-3 text-xs text-muted-foreground">
+        <T>Sorting paused: no connected machine is available to sort workstreams.</T>
+      </p>
+    );
+  return organizerStatus?.state === "paused" ? (
+    <p className="p-3 text-xs text-muted-foreground">{gt`Sorting paused: ${{ model: organizerStatus.model ?? "" }} is unavailable until ${{ time: organizerStatus.unavailableUntil ? formatUpcomingTimestamp(organizerStatus.unavailableUntil, timestampFormat) : gt`it recovers` }}`}</p>
   ) : null;
 }
 export function WorkstreamSwitch() {
@@ -92,6 +101,7 @@ export function WorkstreamSwitch() {
 }
 export function WorkstreamSidebar({ onNewThread }: { onNewThread: () => void }) {
   const data = useWorkstreams();
+  const canWrite = useWorkstreamWriteAccess();
   const pathname = useLocation({ select: (l) => l.pathname });
   const [query, setQuery] = useState("");
   const gt = useGT();
@@ -119,7 +129,13 @@ export function WorkstreamSidebar({ onNewThread }: { onNewThread: () => void }) 
             value={query}
             onChange={(e) => setQuery(e.target.value)}
           />
-          <Button size="icon-sm" variant="ghost" aria-label={gt`New thread`} onClick={onNewThread}>
+          <Button
+            size="icon-sm"
+            variant="ghost"
+            aria-label={gt`New thread`}
+            disabled={!canWrite}
+            onClick={onNewThread}
+          >
             <SquarePenIcon />
           </Button>
         </div>
@@ -160,8 +176,14 @@ export function WorkstreamSidebar({ onNewThread }: { onNewThread: () => void }) 
                   className="block rounded-md px-2 py-2 hover:bg-sidebar-row-hover data-[active=true]:bg-sidebar-row-active"
                   activeProps={{ className: "bg-sidebar-row-active" }}
                   data-active={
-                    (!pathname.startsWith("/workstreams") && data.activeName === w.name) ||
-                    undefined
+                    w.threads
+                      .concat(w.automation)
+                      .some((t) =>
+                        isThreadRoutePathname(
+                          pathname,
+                          scopeThreadRef(t.environmentId, t.threadId),
+                        ),
+                      ) || undefined
                   }
                 >
                   <div className="flex items-center gap-2 text-sm">

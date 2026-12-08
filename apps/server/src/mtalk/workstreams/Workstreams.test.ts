@@ -4,6 +4,7 @@ import {
 } from "@t3tools/provider-core/server/textGenerationOperations";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as FileSystem from "effect/FileSystem";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
@@ -12,6 +13,7 @@ import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";
 import * as TestClock from "effect/testing/TestClock";
 import * as Option from "effect/Option";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import * as Stream from "effect/Stream";
 import { describe, it, expect } from "@effect/vitest";
@@ -26,6 +28,8 @@ import {
   ProviderDriverKind,
   EnvironmentId,
   ThreadId,
+  ThreadPullRequestLink,
+  WorkstreamDigest,
   WorkstreamThread,
   WorkstreamBrief,
   type ServerProvider,
@@ -46,6 +50,8 @@ import { CHEAP_MODELS, cheapModelStatus, signedInAccounts } from "./cheapModels.
 import { readEvidence, readDigests, stepHint } from "./WorkstreamEvidence.ts";
 import { WorkstreamDb } from "./WorkstreamDb.ts";
 
+const decodePr = Schema.decodeSync(ThreadPullRequestLink);
+const decodeDigest = Schema.decodeEffect(WorkstreamDigest);
 const decodeBrief = Schema.decodeSync(WorkstreamBrief);
 const decodeThread = Schema.decodeEffect(WorkstreamThread);
 const settings = {
@@ -208,6 +214,100 @@ it("keeps placement leases separate from every brief name", () => {
     db.close();
   }
 });
+it("renames brief and goal rows, reads legacy identities exactly, and keeps the merge target's brief", () => {
+  const db = new WorkstreamDb(":memory:");
+  const brief = decodeBrief({
+    name: "Feature",
+    goal: "Real goal",
+    where: "Here",
+    nextStep: "Next",
+    replies: [],
+    model: "Luna",
+    writtenAt: now,
+    activity,
+  });
+  try {
+    for (const [index, name] of ["Feature", "x".repeat(61), " Feature "].entries()) {
+      db.saveBrief(decodeBrief({ ...brief, name }));
+      db.saveGoal(name, "Stub goal");
+      db.savePlacement({
+        environmentId: env,
+        threadId: ThreadId.make(`legacy-${index}`),
+        name,
+        model: "Luna",
+        reason: "model",
+        messageCount: 2,
+      });
+      expect(db.placements().some((p) => p.name === name)).toBe(true);
+      expect(db.brief(name)?.name).toBe(name);
+      const target = `Renamed ${index}`;
+      db.rename(name, target);
+      expect(db.brief(name)).toBeNull();
+      expect(db.goal(name)).toBeNull();
+      expect(db.brief(target)).toEqual({ ...brief, name: target });
+      expect(db.goal(target)).toBe("Stub goal");
+    }
+    db.saveBrief(brief);
+    db.saveGoal("Feature", "Target goal");
+    db.rename("Renamed 0", "Feature", true);
+    expect(db.brief("Feature")).toEqual(brief);
+    expect(db.goal("Feature")).toBe("Target goal");
+    expect(db.brief("Renamed 0")).toBeNull();
+    db.saveGoal("Goal only", "No brief yet");
+    db.rename("Goal only", "Goal renamed");
+    expect(db.brief("Goal renamed")).toBeNull();
+    expect(db.goal("Goal renamed")).toBe("No brief yet");
+    db.rename("Feature", "Goal renamed", true);
+    expect(db.brief("Goal renamed")).toBeNull();
+    expect(db.goal("Goal renamed")).toBe("No brief yet");
+  } finally {
+    db.close();
+  }
+});
+const createEvidenceThread = Effect.fn("test.createEvidenceThread")(function* (
+  id: string,
+  projectId: ProjectId,
+  parent: string | null = null,
+  root = id,
+  deleted = false,
+) {
+  const projection = yield* ProjectionStore.ProjectionStoreV2;
+  const at = DateTime.makeUnsafe("2026-12-07T12:00:00Z");
+  const threadId = ThreadId.make(id);
+  yield* projection.apply({
+    id: EventId.make(`create-${id}`),
+    type: "thread.created",
+    threadId,
+    occurredAt: at,
+    payload: {
+      createdBy: "user",
+      creationSource: "web",
+      id: threadId,
+      projectId: projectId,
+      title: id,
+      providerInstanceId: ProviderInstanceId.make("codex"),
+      modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-6-luna" },
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      activeProviderThreadId: null,
+      lineage: {
+        parentThreadId: parent ? ThreadId.make(parent) : null,
+        rootThreadId: ThreadId.make(root),
+        relationshipToParent: id === "fork" ? "fork" : parent ? "subagent" : null,
+      },
+      forkedFrom: null,
+      createdAt: at,
+      updatedAt: at,
+      archivedAt: null,
+      settledOverride: null,
+      settledAt: null,
+      lastVisitedAt: null,
+      deletedAt: deleted ? at : null,
+    },
+  });
+});
 const base = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, Sqlite.layerMemory);
 it.effect(
   "reads launch evidence, resolves subagent senders, skips deleted threads and bounds digests",
@@ -224,40 +324,7 @@ it.effect(
         ["scheduled", null, "scheduled", null],
         ["deleted", null, "deleted", "yes"],
       ] as const) {
-        const threadId = ThreadId.make(id);
-        yield* projection.apply({
-          id: EventId.make(`create-${id}`),
-          type: "thread.created",
-          threadId,
-          occurredAt: at,
-          payload: {
-            createdBy: "user",
-            creationSource: "web",
-            id: threadId,
-            projectId: ProjectId.make("project"),
-            title: id,
-            providerInstanceId: ProviderInstanceId.make("codex"),
-            modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-6-luna" },
-            runtimeMode: "full-access",
-            interactionMode: "default",
-            branch: null,
-            worktreePath: null,
-            activeProviderThreadId: null,
-            lineage: {
-              parentThreadId: parent ? ThreadId.make(parent) : null,
-              rootThreadId: ThreadId.make(root),
-              relationshipToParent: id === "fork" ? "fork" : parent ? "subagent" : null,
-            },
-            forkedFrom: null,
-            createdAt: at,
-            updatedAt: at,
-            archivedAt: null,
-            settledOverride: null,
-            settledAt: null,
-            lastVisitedAt: null,
-            deletedAt: deleted ? at : null,
-          },
-        });
+        yield* createEvidenceThread(id, ProjectId.make("project"), parent, root, !!deleted);
       }
       const message = Effect.fn("test.message")(function* (
         id: string,
@@ -313,9 +380,13 @@ it.effect(
       expect(evidence.find((e) => e.threadId === "fork-launch")?.launchedBy?.threadId).toBe("fork");
       expect(evidence.some((e) => e.threadId === "child" || e.threadId === "deleted")).toBe(false);
       expect(evidence.every((e) => !("text" in e))).toBe(true);
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`UPDATE orchestration_v2_projection_messages SET payload_json='invalid json' WHERE thread_id='scheduled'`;
+      expect(yield* readEvidence(env, [])).toEqual([]);
       const changed = yield* readEvidence(env, [ThreadId.make("launched")]);
       expect(changed).toHaveLength(1);
       expect(changed[0]?.stepHint).toBe("architect");
+      expect(changed[0]?.launchedBy?.threadId).toBe("root");
       const [d] = yield* readDigests(env, [ThreadId.make("launched")]);
       expect(d?.messageCount).toBe(2);
       expect(d?.firstUser).toBe("do this");
@@ -330,6 +401,8 @@ it.effect(
   () =>
     Effect.gen(function* () {
       let calls = 0;
+      let firstPlacementPrompt = "";
+      let firstBriefPrompt = "";
       let fail = false;
       let stall = false;
       const stalled = yield* Deferred.make<void>();
@@ -345,6 +418,10 @@ it.effect(
         "WorkstreamTest",
         Effect.fn(function* (request) {
           calls++;
+          if (request.prompt.startsWith("Group") && !firstPlacementPrompt)
+            firstPlacementPrompt = request.prompt;
+          if (!request.prompt.startsWith("Group") && !firstBriefPrompt)
+            firstBriefPrompt = request.prompt;
           if (request.prompt.startsWith("Group"))
             expect(Schema.toJsonSchemaDocument(Schema.toType(request.outputSchema))).toMatchObject({
               schema: {
@@ -378,7 +455,7 @@ it.effect(
             "WorkstreamTest",
             request.prompt.startsWith("Group")
               ? placementReply
-              : '{"goal":"Ship it","where":"Ready","nextStep":"Review","replies":[]}',
+              : '{"goal":"Ship it","where":"Ready","nextStep":"Review","replies":[{"key":"1","suggestions":["Go ahead"]},{"key":"unknown","suggestions":["Ignore"]}]}',
           );
         }),
       );
@@ -421,6 +498,30 @@ it.effect(
       const rpc = yield* handlers.pipe(
         Effect.provideService(Organizer.WorkstreamOrganizer, service),
       );
+      const linkedPr = (
+        number: number,
+        source: ThreadPullRequestLink["source"],
+        login: string | null,
+      ) =>
+        decodePr({
+          host: "github.com",
+          repository: "acme/app",
+          number,
+          url: `https://github.com/acme/app/pull/${number}`,
+          source,
+          linkedAt: "2026-12-07T10:00:00Z",
+          stack: null,
+          snapshot: {
+            state: "open",
+            title: "PR",
+            headBranch: "feature",
+            baseBranch: "main",
+            isDraft: false,
+            syncedAt: "2026-12-07T10:00:00Z",
+            updatedAt: null,
+            author: login ? { login, name: null, avatarUrl: null } : null,
+          },
+        });
       const t = yield* decodeThread({
         environmentId: env,
         threadId: ThreadId.make("t"),
@@ -442,7 +543,11 @@ it.effect(
         working: false,
         failed: false,
         plan: false,
-        pullRequests: [],
+        pullRequests: [
+          linkedPr(1, "created", null),
+          linkedPr(2, "manual", "other"),
+          linkedPr(3, "stack-dismissed", "owner"),
+        ],
         messageCount: 2,
         latestMessageId: "m2",
         finished: true,
@@ -455,21 +560,54 @@ it.effect(
         accounts: [],
       });
       // A new workstream needs two threads; the lone "Solo" proposal is recorded as none.
-      expect(firstRun.map((p) => [p.threadId, p.name])).toEqual([
+      expect(firstRun.placements.map((p) => [p.threadId, p.name])).toEqual([
         ["t", "Feature"],
         ["t2", "Feature"],
         ["t3", null],
       ]);
       expect(
         yield* rpc["mtalk.workstreams.place"]({ threads: [t], digests: [], accounts: [] }),
-      ).toEqual([]);
+      ).toMatchObject({ placements: [], ran: false });
       expect(calls).toBe(1);
-      const input = { name: "Feature", activity, digests: [], prs: [], refresh: false };
+      expect(yield* service.briefRead("Feature")).toEqual({ brief: null, goal: "Ship it" });
+      expect(firstRun.placements.find((p) => p.name === null)?.nameSet).toBe('["Feature"]');
+      expect(firstRun.ran).toBe(true);
+      expect(firstRun.nextAt).toBeGreaterThan(0);
+      const context = JSON.parse(firstPlacementPrompt.split(". Threads: ")[1]!) as {
+        key: string;
+        links: string[];
+        prs: { number: number }[];
+      }[];
+      expect(context.every((t) => !t.links.includes(t.key))).toBe(true);
+      expect(context[0]?.prs.map((p) => p.number)).toEqual([1]);
+      const digest = yield* decodeDigest({
+        environmentId: env,
+        threadId: t.threadId,
+        title: t.title,
+        messageCount: 2,
+        latestMessageId: "m2",
+        firstUser: "goal",
+        lastUser: "goal",
+        ownerMessages: [],
+        lastAssistant: "ready",
+        finished: true,
+      });
+      const input = { name: "Feature", activity, digests: [digest], prs: [], refresh: false };
       const brief = yield* rpc["mtalk.workstreams.brief.write"](input);
       expect(brief.brief?.goal).toBe("Ship it");
+      expect(brief.brief?.replies).toEqual([
+        { environmentId: env, threadId: t.threadId, suggestions: ["Go ahead"] },
+      ]);
+      expect(firstBriefPrompt).toContain('"key":"1"');
+      expect(firstBriefPrompt).not.toContain('"threadId"');
       yield* rpc["mtalk.workstreams.brief.write"](input);
       expect(calls).toBe(2);
       expect(discoveries).toBe(0);
+      yield* Effect.all([service.status(), service.status()], { concurrency: "unbounded" });
+      expect(discoveries).toBe(1);
+      yield* TestClock.adjust("10 minutes");
+      yield* service.status();
+      expect(discoveries).toBe(2);
       gate = yield* Deferred.make<void>();
       const [first, second] = yield* Effect.all(
         [
@@ -487,12 +625,12 @@ it.effect(
       gate = undefined;
       fail = true;
       yield* Effect.flip(rpc["mtalk.workstreams.brief.write"]({ ...input, refresh: true }));
-      expect((yield* rpc["mtalk.workstreams.brief.read"]({ name: "Feature" }))?.goal).toBe(
+      expect((yield* rpc["mtalk.workstreams.brief.read"]({ name: "Feature" })).brief?.goal).toBe(
         "Ship it",
       );
       fail = false;
       yield* TestClock.adjust("2 minutes");
-      const makeThread = (id: string) => ({ ...t, threadId: ThreadId.make(id) });
+      const makeThread = (id: string) => ({ ...t, pullRequests: [], threadId: ThreadId.make(id) });
       const batch = [
         makeThread("case"),
         makeThread("reserved"),
@@ -515,7 +653,7 @@ it.effect(
         digests: [],
         accounts: [],
       });
-      expect(placed.map((p) => [p.threadId, p.name, p.messageCount])).toEqual([
+      expect(placed.placements.map((p) => [p.threadId, p.name, p.messageCount])).toEqual([
         ["case", "Feature", 2],
         ["reserved", null, 2],
         ["omitted", null, 2],
@@ -523,7 +661,7 @@ it.effect(
         ["new", "New name", 2],
         ["new2", "New name", 2],
       ]);
-      expect((yield* service.briefRead("New name"))?.goal).toBe("New goal");
+      expect((yield* service.briefRead("New name")).goal).toBe("New goal");
       expect(
         (yield* service.status()).placements.find((p) => p.threadId === "omitted")?.name,
       ).toBeNull();
@@ -542,9 +680,9 @@ it.effect(
         accounts: [],
       };
       const before = calls;
-      expect((yield* service.place(inputPlace)).map((p) => [p.threadId, p.reason])).toEqual([
-        ["child", "rule"],
-      ]);
+      expect(
+        (yield* service.place(inputPlace)).placements.map((p) => [p.threadId, p.reason]),
+      ).toEqual([["child", "rule"]]);
       expect((yield* service.status()).placements.some((p) => p.threadId === "child")).toBe(true);
       expect(calls).toBe(before + 1);
       yield* service.place(inputPlace);
@@ -592,4 +730,116 @@ it.effect(
       yield* service.place(slowInput);
       expect(calls).toBe(afterTimeout);
     }).pipe(Effect.scoped, Effect.provide(base)),
+);
+
+it.effect(
+  "resolves default branches only for requested projects and caches each project for one hour",
+  () =>
+    Effect.gen(function* () {
+      const projectStore = yield* Projects.make;
+      for (const id of ["requested", "unrequested"]) {
+        const projectId = ProjectId.make(id);
+        yield* projectStore.apply({
+          sequence: 1,
+          eventId: EventId.make(`project-${id}`),
+          aggregateKind: "project",
+          aggregateId: projectId,
+          occurredAt: "2026-12-07T12:00:00Z",
+          commandId: null,
+          causationEventId: null,
+          correlationId: null,
+          metadata: {},
+          type: "project.created",
+          payload: {
+            projectId,
+            title: id,
+            workspaceRoot: `/private/tmp/${id}`,
+            defaultModelSelection: null,
+            scripts: [],
+            createdAt: "2026-12-07T12:00:00Z",
+            updatedAt: "2026-12-07T12:00:00Z",
+          },
+        });
+        yield* createEvidenceThread(id, projectId);
+      }
+      const resolved: string[] = [];
+      const source = {
+        discover: Effect.succeed([]),
+        resolve: ({ cwd }: { cwd: string }) =>
+          Effect.sync(() => {
+            resolved.push(cwd);
+            return { getDefaultBranch: () => Effect.succeed("main") };
+          }),
+      } as unknown as SourceControl.SourceControlProviderRegistry["Service"];
+      const service = yield* Organizer.make.pipe(
+        Effect.provideService(
+          ProviderRegistry.ProviderInstanceRegistry,
+          {} as ProviderRegistry.ProviderInstanceRegistry["Service"],
+        ),
+        Effect.provideService(
+          TextGeneration.TextGeneration,
+          {} as TextGeneration.TextGeneration["Service"],
+        ),
+        Effect.provideService(SourceControl.SourceControlProviderRegistry, source),
+        Effect.provideService(Projects.ProjectStoreV2, projectStore),
+        Effect.provideService(Identity.ServerEnvironment, {
+          getDescriptor: Effect.succeed({ environmentId: env }),
+        } as Identity.ServerEnvironment["Service"]),
+        Effect.provide(
+          Layer.mergeAll(
+            Settings.layerTest(),
+            Config.layerTest("/private/tmp", { prefix: "mtalk-workstreams-branches-test-" }),
+          ),
+        ),
+      );
+      expect(yield* service.evidence([])).toEqual([]);
+      expect(resolved).toEqual([]);
+      const input = [ThreadId.make("requested")];
+      const results = yield* Effect.all([service.evidence(input), service.evidence(input)], {
+        concurrency: "unbounded",
+      });
+      expect(results[0]?.[0]?.defaultBranch).toBe("main");
+      expect(resolved).toEqual(["/private/tmp/requested"]);
+      yield* TestClock.adjust("59 minutes");
+      yield* service.evidence(input);
+      expect(resolved).toHaveLength(1);
+      yield* TestClock.adjust("1 minute");
+      yield* service.evidence(input);
+      expect(resolved).toEqual(["/private/tmp/requested", "/private/tmp/requested"]);
+    }).pipe(Effect.scoped, Effect.provide(ProjectionStore.layer.pipe(Layer.provideMerge(base)))),
+);
+
+it.effect("migrates legacy timestamp-zero goals out of briefs", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const dir = yield* fs.makeTempDirectoryScoped({
+      directory: "/private/tmp",
+      prefix: "mtalk-workstreams-stub-test-",
+    });
+    yield* Effect.sync(() => {
+      const path = `${dir}/workstreams.sqlite`;
+      const old = new WorkstreamDb(path);
+      old.saveBrief(
+        decodeBrief({
+          name: "Feature",
+          goal: "Stub goal",
+          where: "",
+          nextStep: "",
+          replies: [],
+          model: "Luna",
+          writtenAt: 0,
+          activity,
+        }),
+      );
+      old.close();
+      const current = new WorkstreamDb(path);
+      try {
+        expect(current.brief("Feature")).toBeNull();
+        expect(current.goal("Feature")).toBe("Stub goal");
+        expect(current.claim("Feature", "first", now, activity)).toBe(true);
+      } finally {
+        current.close();
+      }
+    });
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );

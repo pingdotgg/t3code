@@ -14,9 +14,10 @@ export function readWorkstreamTag(tags: readonly string[]): string | null | unde
   return tag === "ws:-" ? null : tag?.slice(owner ? 3 : 4);
 }
 export function validWorkstreamName(name: string) {
+  name = name.trim();
   return (
-    name.trim().length > 0 &&
-    name.length <= 61 &&
+    name.length > 0 &&
+    name.length <= 60 &&
     !["-", "ungrouped", ".", ".."].includes(name.toLowerCase()) &&
     !/[\x00-\x1f\x7f/\\?#%]/.test(name)
   );
@@ -26,6 +27,7 @@ export function workstreamTagChanges(
   name: string | null | undefined,
   automatic = false,
 ) {
+  name = typeof name === "string" ? name.trim() : name;
   const prefix = automatic ? "ws~:" : "ws:";
   const target = name === undefined ? undefined : `${prefix}${name ?? "-"}`;
   const current = tags.findLast((tag) => tag.startsWith(prefix));

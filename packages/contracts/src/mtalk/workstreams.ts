@@ -1,5 +1,5 @@
 import * as Schema from "effect/Schema";
-import { EnvironmentId, ThreadId, NonNegativeInt } from "../baseSchemas.ts";
+import { EnvironmentId, ThreadId, NonNegativeInt, TrimmedNonEmptyString } from "../baseSchemas.ts";
 import { ModelSelection } from "../modelSelection.ts";
 import { ThreadPullRequestLink } from "../threadPullRequest.ts";
 
@@ -13,14 +13,20 @@ export const MTALK_WORKSTREAM_WS_METHODS = {
   mtalkWorkstreamsEvidence: "mtalk.workstreams.evidence",
   mtalkWorkstreamsDigest: "mtalk.workstreams.digest",
   mtalkWorkstreamsStatus: "mtalk.workstreams.status",
+  mtalkWorkstreamsRename: "mtalk.workstreams.rename",
   mtalkWorkstreamsForget: "mtalk.workstreams.forget",
   mtalkWorkstreamsPlace: "mtalk.workstreams.place",
   mtalkWorkstreamsBriefRead: "mtalk.workstreams.brief.read",
   mtalkWorkstreamsBriefWrite: "mtalk.workstreams.brief.write",
 } as const;
-export const WorkstreamName = Schema.String.check(
+// Stored identities can predate the 60-character cap on newly assigned names.
+export const ExistingWorkstreamName = Schema.String.check(
   Schema.isMinLength(1),
   Schema.isMaxLength(61),
+  Schema.isPattern(/^[^\r\n]+$/),
+);
+export const WorkstreamName = TrimmedNonEmptyString.check(
+  Schema.isMaxLength(60),
   Schema.isPattern(/^[^\r\n]+$/),
 );
 export const WorkstreamRef = Schema.Struct({ environmentId: EnvironmentId, threadId: ThreadId });
@@ -79,7 +85,7 @@ export const WorkstreamThread = Schema.Struct({
 export type WorkstreamThread = typeof WorkstreamThread.Type;
 export const WorkstreamPlacement = Schema.Struct({
   ...WorkstreamRef.fields,
-  name: Schema.NullOr(WorkstreamName),
+  name: Schema.NullOr(ExistingWorkstreamName),
   model: Schema.String,
   recordedAt: Schema.optionalKey(Schema.Number),
   nameSet: Schema.optionalKey(Schema.String),
@@ -110,7 +116,7 @@ export const WorkstreamActivity = Schema.Struct({
 });
 export type WorkstreamActivity = typeof WorkstreamActivity.Type;
 export const WorkstreamBrief = Schema.Struct({
-  name: WorkstreamName,
+  name: ExistingWorkstreamName,
   goal: Schema.String,
   where: Schema.String,
   nextStep: Schema.String,
@@ -143,7 +149,7 @@ export const WorkstreamPlaceInput = Schema.Struct({
 });
 export type WorkstreamPlaceInput = typeof WorkstreamPlaceInput.Type;
 export const WorkstreamBriefWriteInput = Schema.Struct({
-  name: WorkstreamName,
+  name: ExistingWorkstreamName,
   activity: WorkstreamActivity,
   digests: Schema.Array(WorkstreamDigest),
   prs: Schema.Array(ThreadPullRequestLink),
@@ -161,3 +167,15 @@ export class WorkstreamError extends Schema.TaggedError<WorkstreamError>()("Work
     return "Workstreams could not complete the operation.";
   }
 }
+
+export const WorkstreamPlaceResult = Schema.Struct({
+  placements: Schema.Array(WorkstreamPlacement),
+  ran: Schema.Boolean,
+  nextAt: Schema.optionalKey(Schema.Number),
+});
+export type WorkstreamPlaceResult = typeof WorkstreamPlaceResult.Type;
+export const WorkstreamBriefReadResult = Schema.Struct({
+  brief: Schema.NullOr(WorkstreamBrief),
+  goal: Schema.NullOr(Schema.String),
+});
+export type WorkstreamBriefReadResult = typeof WorkstreamBriefReadResult.Type;

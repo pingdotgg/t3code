@@ -247,7 +247,9 @@ function ThreadRows({
               )
             : undefined;
           const reason = t.tags.some((tag) => tag.startsWith("ws:"))
-            ? gt`You added it`
+            ? readWorkstreamTag(t.tags) === null
+              ? gt`You removed it`
+              : gt`You added it`
             : placement?.reason === "model"
               ? gt`Sorted by ${{ model: placement.model }}`
               : placement?.reason === "rule"
@@ -301,6 +303,7 @@ function ThreadRows({
       {selected.length ? (
         <Button
           size="sm"
+          disabled={!threads.some((t) => selected.includes(threadKey(t)) && t.automaticEligible)}
           onClick={() => setMoving(threads.filter((t) => selected.includes(threadKey(t))))}
         >
           <T>Add selected to workstream</T>
@@ -374,7 +377,7 @@ export function WorkstreamPage({
   const w = data.workstreams.find((w) => w.name === name);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- retain the page's workstream as sidebar context after opening any member or automation thread
   useEffect(() => {
-    if (data.enabled && name) useWorkstreamState.setState({ activeName: name });
+    if (data.enabled) useWorkstreamState.setState({ activeName: name ?? null });
   }, [data.enabled, name]);
   const title = name ?? (ungrouped ? gt`Ungrouped threads` : gt`Needs you`);
   if (!data.enabled) return <Navigate to="/" replace />;
@@ -385,7 +388,12 @@ export function WorkstreamPage({
         <h1 className="min-w-0 flex-1 truncate text-sm font-semibold">{title}</h1>
         {w ? <WorkstreamHeaderActions workstream={w} /> : null}
         {w ? (
-          <Button size="sm" variant="outline" onClick={() => setRename(w.threads)}>
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={!w.threads.some((t) => t.automaticEligible)}
+            onClick={() => setRename(w.threads)}
+          >
             <T>Rename</T>
           </Button>
         ) : null}
