@@ -11431,8 +11431,10 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           const message = wakeInput.message;
           const isNotification =
             message.type === "system" && message.subtype === "task_notification";
+          // Claude delivers a subagent-owned task's notice to that subagent, so no root turn replays it.
           const isPendingTaskNotification =
             isNotification &&
+            Reflect.get(message, "owned_by_subagent") !== true &&
             (yield* isWakeEligibleOpaqueBackgroundTaskOnNativeThread(
               wakeInput.nativeThreadId,
               message.task_id,
