@@ -61,8 +61,13 @@ jobs:
         run: |
           set -euo pipefail
           base="$(jq -r .version apps/desktop/package.json)"
-          # No matching tag yet is the first release on this base, not an error.
-          last="$(git ls-remote --tags origin "refs/tags/s3-v${base}-s3.*" | sed -nE 's#.*-s3\.([0-9]+)$#\1#p' | sort -n | tail -1)"
+          # The highest counter on this base among the feed (what clients compare
+          # against) and the s3-v* tags. A release can publish and still fail to tag,
+          # so the feed alone would do, but tags also cover a feed rolled back by hand.
+          # No release on this base yet starts the counter at 1.
+          feed="$(curl -fsS "$FEED_URL/latest-mac.yml" | sed -nE "s#^version: *${base//./\\.}-s3\.([0-9]+)\$#\1#p" || true)"
+          tags="$(git ls-remote --tags origin "refs/tags/s3-v${base}-s3.*" | sed -nE 's#.*-s3\.([0-9]+)$#\1#p')"
+          last="$(printf '%s\n%s\n' "$feed" "$tags" | grep -E '^[0-9]+$' | sort -n | tail -1 || true)"
           version="${base}-s3.$(( ${last:-0} + 1 ))"
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "### Releasing slop3 $version (upstream $base)" >> "$GITHUB_STEP_SUMMARY"
@@ -303,7 +308,11 @@ jobs:
         with:
           path: repo
           sparse-checkout: .github
+      # Best effort: GitHub refuses a tag from GITHUB_TOKEN on a commit that changes
+      # workflows (no `workflows` permission). The feed is the record that matters,
+      # and the next version reads it too.
       - name: Tag the release
+        continue-on-error: true
         working-directory: repo
         env:
           TAG: s3-v${{ needs.version.outputs.version }}
