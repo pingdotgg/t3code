@@ -7223,6 +7223,7 @@
   "1a0b465bc6ae14a6": [["host"], " hat auf keiner gespeicherten Route geantwortet."],
   "f5ab5f07f6647836": ["Verbindungsprofil ", ["connectionId"], " ist nicht verfügbar."],
   "1b71a62f4551088c": ["Zugangsdaten der Verbindung ", ["connectionId"], " sind nicht verfügbar."],
+  "ef7fd711edae9753": "Der Sicherheitsschlüssel dieses Geräts hat sich seit dem Koppeln geändert, daher funktioniert die gespeicherte Anmeldung nicht mehr. Kopple es erneut mit einem neuen Kopplungslink aus der Umgebung.",
   "14c3786a3f156c23": [
     "Unter dieser Adresse läuft jetzt eine andere T3 Code-Installation (",
     ["actual"],

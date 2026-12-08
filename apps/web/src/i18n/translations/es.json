@@ -2820,6 +2820,7 @@
   "1a0b465bc6ae14a6": [["host"], " no respondió en ninguna de las rutas guardadas."],
   "f5ab5f07f6647836": ["El perfil de conexión ", ["connectionId"], " no está disponible."],
   "1b71a62f4551088c": ["La credencial de conexión ", ["connectionId"], " no está disponible."],
+  "ef7fd711edae9753": "La clave de seguridad de este dispositivo cambió desde que se emparejó, así que su inicio de sesión guardado ya no funciona. Vuelve a emparejarlo con un nuevo enlace de emparejamiento del entorno.",
   "14c3786a3f156c23": [
     "Esta dirección ahora ejecuta otra instalación de T3 Code (",
     ["actual"],

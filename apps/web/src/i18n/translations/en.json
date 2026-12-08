@@ -2778,6 +2778,7 @@
   "1a0b465bc6ae14a6": [["host"], " did not answer on any saved route."],
   "f5ab5f07f6647836": ["Connection profile ", ["connectionId"], " is unavailable."],
   "1b71a62f4551088c": ["Connection credential ", ["connectionId"], " is unavailable."],
+  "ef7fd711edae9753": "This device's security key changed since it was paired, so its saved sign-in no longer works. Pair it again with a new pairing link from the environment.",
   "14c3786a3f156c23": [
     "This address now runs a different T3 Code install (",
     ["actual"],

@@ -33,6 +33,19 @@ export function credentialMissingError(connectionId: string): ConnectionBlockedE
   });
 }
 
+/** The browser or OS lost this device's key, so the saved credential can never be proven again. */
+export function dpopKeyChangedError(): ConnectionBlockedError {
+  return new ConnectionBlockedError({
+    reason: "authentication",
+    ...translatableDetail(
+      msg(
+        "This device's security key changed since it was paired, so its saved sign-in no longer works. Pair it again with a new pairing link from the environment.",
+      ),
+    ),
+    hop: "device",
+  });
+}
+
 /** The host itself answered and refused this device's credential, which pairing again fixes. */
 export function isHostCredentialRefusal(error: ConnectionAttemptError): boolean {
   return (

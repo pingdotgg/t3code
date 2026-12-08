@@ -7199,6 +7199,7 @@
     ["connectionId"],
     " är inte tillgänglig."
   ],
+  "ef7fd711edae9753": "Den här enhetens säkerhetsnyckel har ändrats sedan den parkopplades, så den sparade inloggningen fungerar inte längre. Parkoppla den igen med en ny parkopplingslänk från miljön.",
   "14c3786a3f156c23": [
     "Den här adressen kör nu en annan T3 Code-installation (",
     ["actual"],

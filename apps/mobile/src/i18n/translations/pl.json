@@ -7942,6 +7942,7 @@
   "1a0b465bc6ae14a6": [["host"], " nie odpowiedział na żadnej zapisanej trasie."],
   "f5ab5f07f6647836": ["Profil połączenia ", ["connectionId"], " jest niedostępny."],
   "1b71a62f4551088c": ["Poświadczenie połączenia ", ["connectionId"], " jest niedostępne."],
+  "ef7fd711edae9753": "Klucz bezpieczeństwa tego urządzenia zmienił się od czasu parowania, więc zapisane logowanie już nie działa. Sparuj je ponownie za pomocą nowego linku parowania ze środowiska.",
   "14c3786a3f156c23": [
     "Ten adres prowadzi teraz do innej instalacji T3 Code (",
     ["actual"],

@@ -404,12 +404,52 @@ describe("RemoteEnvironmentAuthorization", () => {
       expect(Option.getOrThrow(stored)).toMatchObject({
         _tag: "DpopConnectionCredential",
         accessToken: "renewed-direct-token",
+        dpopThumbprint: "thumbprint-1",
       });
       expect((yield* Ref.get(harness.proofInputs)).map((proof) => proof.url)).toEqual([
         `${ENDPOINT.httpBaseUrl}/oauth/token`,
         `${ENDPOINT.httpBaseUrl}/api/auth/websocket-ticket/rpc`,
         `${ENDPOINT.httpBaseUrl}/ws`,
       ]);
+    }),
+  );
+
+  it.effect("asks to pair again when the saved direct token is bound to a lost device key", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({
+        responses: [],
+        descriptor: DESCRIPTOR,
+        credentials: [
+          [
+            "direct-1",
+            new DpopConnectionCredential({
+              accessToken: "old-key-token",
+              expiresAtEpochMs: Number.MAX_SAFE_INTEGER,
+              dpopThumbprint: "thumbprint-0",
+            }),
+          ],
+        ],
+      });
+
+      const failure = yield* Effect.gen(function* () {
+        const remote = yield* RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization;
+        return yield* remote
+          .authorizeDirectDpop({
+            expectedEnvironmentId: ENVIRONMENT_ID,
+            connectionId: "direct-1",
+            httpBaseUrl: ENDPOINT.httpBaseUrl,
+            wsBaseUrl: ENDPOINT.wsBaseUrl,
+          })
+          .pipe(Effect.flip);
+      }).pipe(Effect.provide(harness.layer));
+
+      expect(failure).toMatchObject({
+        _tag: "ConnectionBlockedError",
+        reason: "authentication",
+        hop: "device",
+      });
+      expect(failure.message).toContain("Pair it again");
+      expect(yield* Ref.get(harness.proofInputs)).toEqual([]);
     }),
   );
 
