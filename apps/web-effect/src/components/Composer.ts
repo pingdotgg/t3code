@@ -9463,7 +9463,9 @@ export const ComposerNoDeps = ComposerDef.make({
         Subscription.make("question-arrival", props.pendingQuestion.requestId, (requestId) =>
           Stream.succeed(ComposerMessage.ArrivedQuestion({ requestId })),
         ),
+      // Only hold incoming questions while a turn is running or a question is already pending/held.
       model.typingEdits > 0 &&
+        (props.isRunning || props.pendingQuestion != null || model.heldQuestion !== null) &&
         Subscription.make("typing-idle", String(model.typingEdits), () =>
           Stream.fromEffect(
             Effect.sleep(TYPING_IDLE).pipe(Effect.as(ComposerMessage.ElapsedTypingIdle())),

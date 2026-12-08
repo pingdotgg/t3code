@@ -206,6 +206,14 @@ export function observeSelectionActions({
       if (pointerDown || gestureActive) {
         onDismiss("cancel");
       } else if (!dismissed && timer === null && frame === null) {
+        // Ignore collapsed or out-of-container carets (e.g. typing in the composer) when no toolbar shows.
+        const selection = view.getSelection();
+        const inside =
+          selection !== null &&
+          !selection.isCollapsed &&
+          selection.anchorNode !== null &&
+          element.contains(selection.anchorNode);
+        if (!inside && !getActionElement?.()) return;
         schedule(0);
       }
     },
