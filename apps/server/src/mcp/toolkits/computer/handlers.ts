@@ -6,11 +6,18 @@ import * as McpToolAccess from "../../McpToolAccess.ts";
 import { ComputerContentToolkit, ComputerToolkit } from "./tools.ts";
 
 // External OAuth callers have no thread and cannot reach the host computer.
+// Parts are URI-encoded because thread ids such as "mcp:<uuid>" contain colons.
 const caller = McpInvocationContext.requireMcpCapability("computer").pipe(
   Effect.flatMap((scope) => McpInvocationContext.requireThreadScope(scope, "computer use")),
-  Effect.map(
-    (scope) =>
-      `${scope.environmentId}:${scope.thread.threadId}:${scope.thread.providerInstanceId}:${scope.thread.providerSessionId}`,
+  Effect.map((scope) =>
+    [
+      scope.environmentId,
+      scope.thread.threadId,
+      scope.thread.providerInstanceId,
+      scope.thread.providerSessionId,
+    ]
+      .map(encodeURIComponent)
+      .join(":"),
   ),
   Effect.mapError(() => new ComputerUseError({ code: "disabled" })),
 );

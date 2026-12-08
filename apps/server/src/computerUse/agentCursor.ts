@@ -104,8 +104,8 @@ export const make = Effect.gen(function* () {
 
   const agentName = Effect.fn("AgentCursor.agentName")(
     function* (caller: string) {
-      // caller = environmentId:threadId:providerInstanceId:providerSessionId
-      const instanceId = caller.split(":")[2] ?? "";
+      // caller = environmentId:threadId:providerInstanceId:providerSessionId, each part URI-encoded
+      const instanceId = decodeURIComponent(caller.split(":")[2] ?? "");
       const cached = names.get(instanceId);
       if (cached) return cached;
       let name: string | undefined;
