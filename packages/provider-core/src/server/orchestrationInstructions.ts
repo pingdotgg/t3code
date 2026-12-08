@@ -1,4 +1,6 @@
 import type { ProviderInteractionMode } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
 import type { McpToolExposureMode } from "./mcpSession.ts";
 
 // Codex truncates entries over 4,000 bytes; keep each section self-contained and below that limit.
@@ -160,4 +162,30 @@ export function t3OrchestrationSystemPrompt(
   hasDeviceTools: boolean,
 ): string | undefined {
   return hasT3Mcp ? orchestrationInstructions(hasDeviceTools) : undefined;
+}
+
+const LONG_RUN_MS = 30 * 60_000;
+const compact = new Intl.NumberFormat("en", { notation: "compact" });
+
+const formatElapsed = (ms: number) => {
+  const minutes = Math.floor(ms / 60_000);
+  const days = Math.floor(minutes / 1440);
+  const hours = Math.floor((minutes % 1440) / 60);
+  return `${days > 0 ? `${days}d ` : ""}${hours}h ${minutes % 60}m`;
+};
+
+/** One live line per turn once a thread runs long or has a budget; empty otherwise. */
+export function runClockNote(input: {
+  readonly startedAt: DateTime.Utc;
+  readonly now: DateTime.Utc;
+  readonly tokenBudget?: number | null | undefined;
+  readonly tokensUsed?: number | undefined;
+}): string {
+  const elapsed = Math.max(0, Duration.toMillis(DateTime.distance(input.startedAt, input.now)));
+  const budget =
+    input.tokenBudget == null
+      ? ""
+      : `, budget ${compact.format(input.tokenBudget)} tokens (${compact.format(input.tokensUsed ?? 0)} used)`;
+  if (budget === "" && elapsed < LONG_RUN_MS) return "";
+  return `Run clock: started ${DateTime.formatIso(input.startedAt).slice(0, 16)}Z, ${formatElapsed(elapsed)} elapsed${budget}.`;
 }

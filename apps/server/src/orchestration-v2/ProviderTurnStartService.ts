@@ -78,6 +78,7 @@ import {
 import { isProviderCommand, outputInstructions } from "./runOutput.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import { runClockNote } from "@t3tools/provider-core/server/orchestrationInstructions";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import { unsentManualContinuationSource } from "@t3tools/shared/orchestrationV2ManualContinuation";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
@@ -2658,7 +2659,17 @@ export const layer: Layer.Layer<
             ),
             ...(sideChatContext === "" || sideChatHandoff === undefined ? [] : [sideChatHandoff]),
           ];
-          const context = [delivery.context, sideChatContext, restartNote]
+          // A native resume carries no prompt, so the clock must not turn it into one.
+          const goal = targetThread.goal?.status === "active" ? targetThread.goal : undefined;
+          const clock = turnInput.resume
+            ? ""
+            : runClockNote({
+                startedAt: projection.thread.createdAt,
+                now,
+                tokenBudget: goal?.tokenBudget,
+                tokensUsed: goal?.tokensUsed,
+              });
+          const context = [delivery.context, sideChatContext, restartNote, clock]
             .filter((part) => part !== "")
             .join("\n\n");
           const { restartContinuationOfRunId: _resumedRunId, ...promptedInput } = turnInput;

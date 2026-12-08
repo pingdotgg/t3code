@@ -1,10 +1,12 @@
 import { assert, describe, it } from "@effect/vitest";
+import * as DateTime from "effect/DateTime";
 
 import {
   T3_CODE_DEVICE_TOOL_INSTRUCTIONS,
   T3_CODE_ORCHESTRATION_INSTRUCTIONS,
   t3AcpPromptWithInstructions,
   t3OrchestrationPrompt,
+  runClockNote,
   t3OrchestrationSystemPrompt,
 } from "./orchestrationInstructions.ts";
 
@@ -73,5 +75,23 @@ describe("T3 device instructions", () => {
     assert.include(withProxy, "including `delegate_task`");
     assert.include(withProxy, "tool_call({ name, arguments })");
     assert.notInclude(t3AcpPromptWithInstructions({ prompt: "Hi.", state }), "tool_call(");
+  });
+});
+
+describe("runClockNote", () => {
+  it("appears only once a run is long or a budget is set", () => {
+    const startedAt = DateTime.makeUnsafe("2026-12-08T09:00:00Z");
+    const at = (minutes: number) => DateTime.add(startedAt, { minutes });
+
+    assert.equal(runClockNote({ startedAt, now: at(29) }), "");
+    assert.equal(runClockNote({ startedAt, now: at(29), tokenBudget: null }), "");
+    assert.equal(
+      runClockNote({ startedAt, now: at(72) }),
+      "Run clock: started 2026-12-08T09:00Z, 1h 12m elapsed.",
+    );
+    assert.equal(
+      runClockNote({ startedAt, now: at(5), tokenBudget: 500_000, tokensUsed: 120_000 }),
+      "Run clock: started 2026-12-08T09:00Z, 0h 5m elapsed, budget 500K tokens (120K used).",
+    );
   });
 });
