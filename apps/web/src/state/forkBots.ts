@@ -6,6 +6,8 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import {
   createForkBotsEnvironmentAtoms,
+  decideForkLaunchBot,
+  forkLaunchBotHold,
   forkLaunchBotThread,
 } from "@t3tools/client-runtime/state/fork-bots";
 import {
@@ -36,7 +38,9 @@ import { m } from "../i18n/messages";
 import { getLocalStorageItem, setLocalStorageItem } from "../hooks/useLocalStorage";
 import { newMessageId } from "../lib/utils";
 import { appAtomRegistry } from "../rpc/atomRegistry";
+import { environmentCatalog } from "../connection/catalog";
 import { usePrimaryEnvironmentId } from "./environments";
+import { catalogIsComplete, expectsPrimaryEnvironment } from "./shell";
 import { useEnvironmentQuery } from "./query";
 import { serverEnvironment } from "./server";
 import { environmentThreadShells, threadEnvironment } from "./threads";
@@ -406,15 +410,24 @@ export function useForkOpenLaunchBot(
 ): boolean {
   const navigate = useNavigate();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
+  const catalogSettled = catalogIsComplete(
+    useAtomValue(environmentCatalog.catalogValueAtom),
+    expectsPrimaryEnvironment(),
+  );
   const target =
-    launchBot === "pending" && bootstrapped
+    launchBot === "pending" && bootstrapped && catalogSettled
       ? forkLaunchBotThread(threads, primaryEnvironmentId)
       : null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- routes the launch once thread shells load
   useEffect(() => {
-    if (launchBot !== "pending" || !bootstrapped) return;
-    if (target === null) {
-      launchBot = "done";
+    const next = decideForkLaunchBot({
+      phase: launchBot,
+      bootstrapped,
+      catalogSettled,
+      hasTarget: target !== null,
+    });
+    if (next !== "opening" || target === null) {
+      if (next === "done") launchBot = "done";
       return;
     }
     launchBot = "opening";
@@ -425,6 +438,11 @@ export function useForkOpenLaunchBot(
     }).finally(() => {
       launchBot = "done";
     });
-  }, [bootstrapped, navigate, target]);
-  return launchBot === "opening" || (launchBot === "pending" && (!bootstrapped || target !== null));
+  }, [bootstrapped, catalogSettled, navigate, target]);
+  return forkLaunchBotHold({
+    phase: launchBot,
+    bootstrapped,
+    catalogSettled,
+    hasTarget: target !== null,
+  });
 }

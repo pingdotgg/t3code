@@ -49,3 +49,31 @@ export function forkLaunchBotThread<
   const own = threads.filter((thread) => thread.botId === FORK_LAUNCH_BOT_ID);
   return own.find((thread) => thread.environmentId === primaryEnvironmentId) ?? own[0] ?? null;
 }
+
+export type ForkLaunchBotPhase = "pending" | "opening" | "done";
+
+/**
+ * Open the chief thread, give up, or keep waiting. An empty catalog still reports shells
+ * bootstrapped, because there is no environment left to wait on. That is not a settled list.
+ */
+export function decideForkLaunchBot(input: {
+  readonly phase: ForkLaunchBotPhase;
+  readonly bootstrapped: boolean;
+  readonly catalogSettled: boolean;
+  readonly hasTarget: boolean;
+}): ForkLaunchBotPhase {
+  if (input.phase !== "pending" || !input.bootstrapped || !input.catalogSettled) return input.phase;
+  return input.hasTarget ? "opening" : "done";
+}
+
+/** Hold the index draft while this launch might still open the chief thread. */
+export function forkLaunchBotHold(input: {
+  readonly phase: ForkLaunchBotPhase;
+  readonly bootstrapped: boolean;
+  readonly catalogSettled: boolean;
+  readonly hasTarget: boolean;
+}): boolean {
+  if (input.phase !== "pending") return input.phase === "opening";
+  if (!input.bootstrapped || !input.catalogSettled) return true;
+  return input.hasTarget;
+}
