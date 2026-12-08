@@ -7,6 +7,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   assignProjectsToEnvironments,
+  pullRequestProjectQueries,
   rememberPullRequestHosts,
   resolvePickableEnvironments,
   type AssignableProject,
@@ -130,6 +131,30 @@ describe("one server per repository", () => {
       new Map([["env-1" as EnvironmentId, hostAvailability(new Map([["bitbucket.org", false]]))]]),
     );
     expect(plain(assignment)).toEqual({ "env-1": ["b1"], "env-2": ["a2"] });
+  });
+
+  it("reads a repository another server cannot read without restarting this server's read", () => {
+    const projects = [
+      project("p1", "env-1", "gitlab.com/acme/personal"),
+      project("g1", "env-1", "github.com/acme/app"),
+      project("p2", "env-2", "gitlab.com/acme/personal"),
+      project("s2", "env-2", "gitlab.acme.dev/acme/infra"),
+    ];
+    expect(pullRequestProjectQueries(projects, envs("env-1", "env-2"))).toEqual([
+      { environmentId: "env-1" },
+      { environmentId: "env-2", projectIds: ["s2"] },
+    ]);
+    expect(
+      pullRequestProjectQueries(
+        projects,
+        envs("env-1", "env-2"),
+        new Map([["env-1" as EnvironmentId, hostAvailability(new Map([["gitlab.com", false]]))]]),
+      ),
+    ).toEqual([
+      { environmentId: "env-1", projectIds: ["g1"] },
+      { environmentId: "env-2", projectIds: ["s2"] },
+      { environmentId: "env-2", projectIds: ["p2"] },
+    ]);
   });
 
   it("keeps a server's own worktrees of the repository it lists", () => {

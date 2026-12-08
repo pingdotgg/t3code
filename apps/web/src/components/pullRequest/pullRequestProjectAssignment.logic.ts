@@ -192,20 +192,32 @@ export function pullRequestProjectQueries(
     hostAvailability,
     unreachableEnvironmentIds,
   );
+  // Repositories another server's answer moves here get their own read, so the read already
+  // running here keeps its key instead of restarting.
+  const preferred = assignProjectsToEnvironments(
+    projects,
+    environmentIds,
+    environmentIds[0],
+    undefined,
+    unreachableEnvironmentIds,
+  );
   const totals = new Map<EnvironmentId, number>();
   for (const project of projects)
     totals.set(project.environmentId, (totals.get(project.environmentId) ?? 0) + 1);
   return environmentIds.flatMap((environmentId) => {
-    const projectIds = assignment.get(environmentId);
-    if (projectIds === undefined) return [];
-    if (projectIds.length === totals.get(environmentId)) return [{ environmentId }];
+    const assigned = assignment.get(environmentId) ?? [];
+    const kept = new Set(preferred.get(environmentId));
+    const own = assigned.filter((id) => kept.has(id));
+    if (own.length === totals.get(environmentId)) return [{ environmentId }];
     const queries: Array<{ environmentId: EnvironmentId; projectIds: ReadonlyArray<ProjectId> }> =
       [];
-    for (let offset = 0; offset < projectIds.length; offset += PULL_REQUEST_LIST_PROJECT_LIMIT) {
-      queries.push({
-        environmentId,
-        projectIds: projectIds.slice(offset, offset + PULL_REQUEST_LIST_PROJECT_LIMIT),
-      });
+    for (const projectIds of [own, assigned.filter((id) => !kept.has(id))]) {
+      for (let offset = 0; offset < projectIds.length; offset += PULL_REQUEST_LIST_PROJECT_LIMIT) {
+        queries.push({
+          environmentId,
+          projectIds: projectIds.slice(offset, offset + PULL_REQUEST_LIST_PROJECT_LIMIT),
+        });
+      }
     }
     return queries;
   });
