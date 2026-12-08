@@ -1,5 +1,6 @@
 import { createPhoneInteraction } from "@t3tools/client-runtime/device/phone-interaction";
 import { observeResize } from "../../lib/observeResize";
+import { bindDirectTouch } from "./bindDirectTouch";
 import { bindPhoneTrackpad } from "./phoneTrackpad";
 
 type PhoneInteraction = ReturnType<typeof createPhoneInteraction>;
@@ -53,6 +54,7 @@ export function mountDeviceViewer<V extends MountableViewer>(
   const { viewerRef, interactionRef } = options;
   let disposed = false;
   let trackpad: ReturnType<typeof bindPhoneTrackpad> | null = null;
+  let directTouch: ReturnType<typeof bindDirectTouch> = null;
   let stopTrackpadEnd: (() => void) | undefined;
   let mounted: DeviceViewerReady | null = null;
   const resize = () => {
@@ -61,7 +63,8 @@ export function mountDeviceViewer<V extends MountableViewer>(
   };
   const stopObserving = observeResize(host, resize);
   const blur = () => {
-    interactionRef.current?.end();
+    directTouch?.cancel();
+    interactionRef.current?.cancel();
     trackpad?.cancel();
     if (viewerRef.current) options.cancelInput?.(viewerRef.current);
   };
@@ -87,6 +90,7 @@ export function mountDeviceViewer<V extends MountableViewer>(
       options.onFrameListener(mounted.frame);
       mounted.frame();
       trackpad = bindPhoneTrackpad(canvas, interaction, mounted.pinch);
+      directTouch = bindDirectTouch(canvas, interaction);
       stopTrackpadEnd = window.desktopBridge?.onTrackpadScrollEnd(() => trackpad?.endOrbit());
     })
     .catch(() => {
@@ -94,10 +98,11 @@ export function mountDeviceViewer<V extends MountableViewer>(
     });
   return () => {
     disposed = true;
+    directTouch?.dispose();
     stopTrackpadEnd?.();
     trackpad?.dispose();
     mounted?.dispose?.();
-    interactionRef.current?.end();
+    interactionRef.current?.cancel();
     interactionRef.current = null;
     options.onInputCancel(null);
     options.onResetReady(null);

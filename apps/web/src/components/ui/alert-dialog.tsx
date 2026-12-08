@@ -13,6 +13,7 @@ import {
   renderRetainedPopup,
   useDialogActionInitialFocus,
 } from "~/components/ui/dialog";
+import { OpenDialogRegistration } from "~/components/ui/open-popups";
 
 function AlertDialog<Payload>(props: AlertDialogPrimitive.Root.Props<Payload>) {
   return (
@@ -77,6 +78,7 @@ function AlertDialogPopup({
   });
   return (
     <AlertDialogPortal container={portalContainer}>
+      <OpenDialogRegistration />
       <AlertDialogBackdrop />
       <AlertDialogViewport
         className={cn(bottomStickOnMobile && "max-sm:grid-rows-[1fr_auto] max-sm:p-0 max-sm:pt-12")}
