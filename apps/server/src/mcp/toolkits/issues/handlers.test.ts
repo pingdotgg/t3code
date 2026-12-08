@@ -437,6 +437,34 @@ describe("issue toolkit handlers", () => {
     }),
   );
 
+  it.effect("links a full issue URL to a thread whose project has no tracker for it", () =>
+    Effect.gen(function* () {
+      const lent = { ...detail, projectId: ProjectId.make("other"), writable: false };
+      const harness = yield* makeHarness(
+        [],
+        Layer.mock(IssueService.IssueService)({
+          detail: () => Effect.succeed(lent),
+          linkMetadata: () => Effect.succeed(lent),
+          resolveUrl: (url) =>
+            Effect.succeed({
+              projectId: ProjectId.make("other"),
+              tracker: GITHUB,
+              host: "github.com",
+              scope: "acme/api",
+              key: url.split("/").at(-1)!,
+              writable: false,
+            }),
+        }),
+      );
+      const url = "https://github.com/acme/api/issues/5";
+      const result = yield* harness.call("link_issue", { url });
+      expect(result).toMatchObject({ scope: "acme/api", key: "5", alreadyLinked: false });
+      expect(yield* Ref.get(harness.links)).toMatchObject([
+        { threadId: THREAD_ID, url, ref: { projectId: PROJECT_ID, scope: "acme/api", key: "5" } },
+      ]);
+    }),
+  );
+
   it.effect("lists linked issues from the thread shell as they were named when linked", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness([
