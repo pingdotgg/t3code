@@ -4,6 +4,7 @@ import {
   T3_CODE_DEVICE_TOOL_INSTRUCTIONS,
   T3_CODE_ORCHESTRATION_INSTRUCTIONS,
   t3AcpPromptWithInstructions,
+  t3CodeOrchestrationSections,
   t3OrchestrationPrompt,
   t3OrchestrationSystemPrompt,
 } from "./orchestrationInstructions.ts";
@@ -73,5 +74,36 @@ describe("T3 device instructions", () => {
     assert.include(withProxy, "including `delegate_task`");
     assert.include(withProxy, "tool_call({ name, arguments })");
     assert.notInclude(t3AcpPromptWithInstructions({ prompt: "Hi.", state }), "tool_call(");
+  });
+
+  it("limits the subagent-only rule to subagent threads", () => {
+    const childRule = "As a subagent or child, do the work yourself.";
+    assert.notInclude(t3CodeOrchestrationSections().join("\n"), childRule);
+    assert.include(t3CodeOrchestrationSections({ subagent: true }).join("\n"), childRule);
+    assert.notInclude(t3OrchestrationSystemPrompt(true, false), childRule);
+    assert.include(t3OrchestrationSystemPrompt(true, false, true), childRule);
+
+    const promptInput = {
+      prompt: "Review the diff.",
+      hasT3Mcp: true,
+      hasDeviceTools: false,
+      orchestrationDelivered: false,
+      deviceInstructionsDelivered: false,
+    };
+    assert.notInclude(t3OrchestrationPrompt(promptInput), childRule);
+    assert.include(t3OrchestrationPrompt({ ...promptInput, subagent: true }), childRule);
+
+    const topState = { interactionMode: "default", hasT3Mcp: true, hasDeviceTools: false } as const;
+    assert.notInclude(
+      t3AcpPromptWithInstructions({ prompt: "Review the diff.", state: topState }),
+      childRule,
+    );
+    assert.include(
+      t3AcpPromptWithInstructions({
+        prompt: "Review the diff.",
+        state: { ...topState, subagent: true },
+      }),
+      childRule,
+    );
   });
 });
