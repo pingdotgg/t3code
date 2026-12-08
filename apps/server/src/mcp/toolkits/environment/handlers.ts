@@ -78,6 +78,12 @@ function mcpServersView(servers: { readonly [name: string]: McpServerEntry }) {
                         ...(transport.oauth.callbackPort === undefined
                           ? {}
                           : { callbackPort: transport.oauth.callbackPort }),
+                        ...(transport.oauth.issuer === undefined
+                          ? {}
+                          : { issuer: transport.oauth.issuer }),
+                        ...(transport.oauth.tokenEndpoint === undefined
+                          ? {}
+                          : { tokenEndpoint: transport.oauth.tokenEndpoint }),
                         ...(transport.oauth.clientSecret === undefined
                           ? {}
                           : {
@@ -107,6 +113,8 @@ interface McpServerInput {
   readonly oauth?: {
     readonly clientId: string;
     readonly callbackPort?: number;
+    readonly issuer?: string;
+    readonly tokenEndpoint?: string;
     readonly clientSecret?: McpValue;
   };
 }
@@ -207,6 +215,10 @@ const mcpServerConfig = Effect.fn("EnvironmentToolkit.mcpServerConfig")(function
             ...(server.oauth.callbackPort === undefined
               ? {}
               : { callbackPort: server.oauth.callbackPort }),
+            ...(server.oauth.issuer === undefined ? {} : { issuer: server.oauth.issuer }),
+            ...(server.oauth.tokenEndpoint === undefined
+              ? {}
+              : { tokenEndpoint: server.oauth.tokenEndpoint }),
             ...(clientSecret === undefined ? {} : { clientSecret }),
           },
         };

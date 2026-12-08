@@ -57,6 +57,8 @@ it("imports OAuth client settings including callbackPort without copying literal
             clientId: "custom-client",
             clientSecret: "literal-secret",
             callbackPort: 80,
+            issuer: 123,
+            tokenEndpoint: "  ",
             unknownField: true,
           },
         },
@@ -91,7 +93,12 @@ it("imports OAuth client settings including callbackPort without copying literal
     },
   });
   assert.deepStrictEqual(byName.custom?.valuesToEnter, ["OAuth client secret"]);
-  assert.deepStrictEqual(byName.custom?.dropped, ["oauth.unknownField", "oauth.callbackPort"]);
+  assert.deepStrictEqual(byName.custom?.dropped, [
+    "oauth.unknownField",
+    "oauth.callbackPort",
+    "oauth.issuer",
+    "oauth.tokenEndpoint",
+  ]);
 
   assert.deepStrictEqual(byName.referenced?.transport, {
     type: "http",

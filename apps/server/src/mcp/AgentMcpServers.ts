@@ -6,6 +6,7 @@ import {
   McpOAuthCallbackPort,
   McpServerTransport,
   ProviderDriverKind,
+  TrimmedNonEmptyString,
   type AgentMcpServer,
   type AgentMcpServerSource,
 } from "@t3tools/contracts";
@@ -35,6 +36,7 @@ export interface FoundMcpServer {
 }
 
 const decodeTransport = Schema.decodeUnknownOption(McpServerTransport);
+const decodeTrimmedNonEmpty = Schema.decodeUnknownOption(TrimmedNonEmptyString);
 const isCallbackPort = Schema.is(McpOAuthCallbackPort);
 // Only a plain reference, alone or after an auth scheme: a fallback (`${TOKEN:-sk-…}`) or other
 // text beside it can hold the secret itself.
@@ -93,8 +95,8 @@ function jsonOAuth(value: unknown, valuesToEnter: Array<string>, dropped: Array<
     dropped.push("oauth");
     return undefined;
   }
-  const clientId = stringOf(value.clientId)?.trim();
-  if (clientId === undefined || clientId.length === 0) {
+  const clientId = Option.getOrUndefined(decodeTrimmedNonEmpty(value.clientId));
+  if (clientId === undefined) {
     dropped.push("oauth");
     return undefined;
   }
@@ -109,12 +111,22 @@ function jsonOAuth(value: unknown, valuesToEnter: Array<string>, dropped: Array<
       dropped.push("oauth.callbackPort");
     }
   }
-  const issuer = stringOf(value.issuer)?.trim() || undefined;
-  const tokenEndpoint = stringOf(value.tokenEndpoint)?.trim() || undefined;
-  const rawSecret = stringOf(value.clientSecret);
+  let issuer: string | undefined;
+  if (value.issuer !== undefined) {
+    issuer = Option.getOrUndefined(decodeTrimmedNonEmpty(value.issuer));
+    if (issuer === undefined) dropped.push("oauth.issuer");
+  }
+  let tokenEndpoint: string | undefined;
+  if (value.tokenEndpoint !== undefined) {
+    tokenEndpoint = Option.getOrUndefined(decodeTrimmedNonEmpty(value.tokenEndpoint));
+    if (tokenEndpoint === undefined) dropped.push("oauth.tokenEndpoint");
+  }
   let clientSecret: { readonly value: string; readonly sensitive: boolean } | undefined;
-  if (rawSecret !== undefined && rawSecret.length > 0) {
-    if (REFERENCE.test(rawSecret)) {
+  if (value.clientSecret !== undefined) {
+    const rawSecret = Option.getOrUndefined(decodeTrimmedNonEmpty(value.clientSecret));
+    if (rawSecret === undefined) {
+      dropped.push("oauth.clientSecret");
+    } else if (REFERENCE.test(rawSecret)) {
       clientSecret = { value: rawSecret, sensitive: false };
     } else {
       valuesToEnter.push("OAuth client secret");
