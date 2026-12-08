@@ -3,6 +3,7 @@ import * as NodeBuffer from "node:buffer";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
+import * as NodePath from "node:path";
 
 import type {
   FilesystemEntryMetadata,
@@ -29,6 +30,7 @@ import * as KnownWorkspaces from "./KnownWorkspaces.ts";
 import * as WorkspaceEntries from "./WorkspaceEntries.ts";
 import * as WorkspacePaths from "./WorkspacePaths.ts";
 import { fileHeaderMimeType } from "./fileHeaderMimeType.ts";
+import { cloneFile, exchangeFiles } from "./macFileExchange.ts";
 import { toHostDrivePath } from "./hostDrivePath.ts";
 import { withWorkspaceLease } from "./workspaceLease.ts";
 
@@ -212,11 +214,119 @@ function savedTextBytes(output: string) {
   return Buffer.from(output);
 }
 
+class SaveRecoveryError extends Schema.TaggedError<SaveRecoveryError>()("SaveRecoveryError", {
+  recoveryPath: Schema.String,
+  cause: Schema.Defect(),
+}) {}
+const isSaveRecoveryError = Schema.is(SaveRecoveryError);
+
+async function exchangeCheckedFile(
+  handle: NodeFSP.FileHandle,
+  stat: NodeFS.BigIntStats,
+  filePath: string,
+  requestedPath: string,
+  bytes: Buffer,
+  next: Buffer,
+) {
+  const parent = NodePath.dirname(filePath);
+  const name = NodePath.basename(filePath);
+  // Both paths are canonical. Darwin's O_NOFOLLOW_ANY also checks ancestors.
+  const noFollowAny = 0x20000000;
+  await using directory = await NodeFSP.open(
+    parent,
+    NodeFS.constants.O_DIRECTORY | noFollowAny | NodeFS.constants.O_RDONLY,
+  );
+  const folder = await NodeFSP.mkdtemp(NodePath.join(parent, ".t3-save-"));
+  const stage = NodePath.join(folder, name);
+  const relative = NodePath.join(NodePath.basename(folder), name);
+  const exchange = () => exchangeFiles(directory.fd, relative, name);
+  let phase: "staging" | "exchanged" | "removed" = "staging";
+  try {
+    await cloneFile(handle.fd, directory.fd, relative);
+    await using draft = await NodeFSP.open(
+      stage,
+      NodeFS.constants.O_RDWR | noFollowAny | NodeFS.constants.O_NONBLOCK,
+    );
+    const cloned = await draft.stat({ bigint: true });
+    if (!cloned.isFile() || cloned.dev !== stat.dev || cloned.ino === stat.ino) {
+      throw new Error("The temporary file changed.");
+    }
+    const matches = async (
+      file: NodeFSP.FileHandle,
+      path: string,
+      expected: Buffer,
+      version: NodeFS.BigIntStats,
+    ) => {
+      // Exchanging names changes ctime. Compare the bytes on the original
+      // descriptor, then check that the name still points to that version.
+      const current = await file.stat({ bigint: true });
+      return (
+        current.nlink === 1n &&
+        current.mode === stat.mode &&
+        current.uid === stat.uid &&
+        current.gid === stat.gid &&
+        current.mtimeNs === version.mtimeNs &&
+        current.size === BigInt(expected.length) &&
+        (await readBytes(file, expected.length)).equals(expected) &&
+        (await matchesFileVersion(path, current))
+      );
+    };
+    try {
+      if (!(await matches(draft, stage, bytes, cloned))) return false;
+      await draft.truncate(0);
+      await draft.writeFile(next);
+      await draft.sync();
+      const ready = await draft.stat({ bigint: true });
+      if (
+        !(await matches(draft, stage, next, ready)) ||
+        !(await stillNamesFile(requestedPath, filePath, stat))
+      ) {
+        return false;
+      }
+
+      // A simple rename would discard an edit made after the last check.
+      await exchange();
+      phase = "exchanged";
+      const draftMatches = () => matches(draft, filePath, next, ready);
+      const changed =
+        (await NodeFSP.realpath(requestedPath).catch(changedPathAsNull)) !== filePath ||
+        !(await matches(handle, stage, bytes, stat));
+      if (changed) {
+        if (!(await draftMatches())) throw new Error("Both files changed.");
+        await exchange();
+        if (!(await matches(draft, stage, next, ready))) {
+          throw new Error("The draft changed during recovery.");
+        }
+      }
+      await NodeFSP.unlink(stage);
+      phase = "removed";
+      // Check the published bytes last. A success lets the phone drop its draft.
+      return !changed && (await draftMatches());
+    } finally {
+      if (
+        phase === "staging" &&
+        (await matchesFileVersion(stage, await draft.stat({ bigint: true })))
+      ) {
+        await NodeFSP.unlink(stage);
+      }
+    }
+  } catch (cause) {
+    if (phase === "exchanged") throw new SaveRecoveryError({ recoveryPath: stage, cause });
+    throw cause;
+  } finally {
+    // A failed rollback may have left the only copy of an outside edit here.
+    await NodeFSP.rmdir(folder).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== "ENOTEMPTY") throw error;
+    });
+  }
+}
+
 async function writeExisting(
   handle: NodeFSP.FileHandle,
   filePath: string,
   requestedPath: string,
   input: Exclude<ProjectWriteFileInput, { create: object }>,
+  platform: NodeJS.Platform,
 ) {
   // Recheck after taking the lease. The preceding save may have changed the file.
   const stat = await handle.stat({ bigint: true });
@@ -254,6 +364,10 @@ async function writeExisting(
   }
   const output = hasBom && !contents.startsWith(UTF8_BOM) ? UTF8_BOM + contents : contents;
   const next = savedTextBytes(output);
+  if (next.equals(bytes)) return stillNamesFile(requestedPath, filePath, stat);
+  if (platform === "darwin" && stat.nlink === 1n) {
+    return exchangeCheckedFile(handle, stat, filePath, requestedPath, bytes, next);
+  }
   const stillMatches = async (expected: Uint8Array, start = 0, fileSize = expected.length) => {
     const current = await handle.stat({ bigint: true });
     if (current.size !== BigInt(fileSize)) return false;
@@ -313,6 +427,7 @@ async function startsWithUtf8Bom(filePath: string): Promise<boolean> {
 
 /** @public */
 export const make = Effect.gen(function* () {
+  const platform = yield* HostProcess.Platform;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const workspacePaths = yield* WorkspacePaths.WorkspacePaths;
@@ -840,7 +955,7 @@ export const make = Effect.gen(function* () {
         workspaceRoot: input.cwd,
         relativePath: input.relativePath,
         resolvedPath: realTargetPath,
-        operationPath: realTargetPath,
+        operationPath: isSaveRecoveryError(cause) ? cause.recoveryPath : realTargetPath,
         operation: "write-file",
         cause,
       });
@@ -917,13 +1032,12 @@ export const make = Effect.gen(function* () {
             resolvedPath: realTargetPath,
           });
         }
-        // Hard links share bytes but have different real paths. Lock the opened
-        // file before checking its contents. Writing in place preserves links,
-        // ACLs and extended attributes.
+        // Hard links share bytes but have different real paths. Lock the
+        // opened file and keep its inode when there are multiple names.
         return yield* withWorkspaceLease(
           `file:${stat.dev}:${stat.ino}`,
           Effect.tryPromise({
-            try: () => writeExisting(handle, realTargetPath, requestedPath, input),
+            try: () => writeExisting(handle, realTargetPath, requestedPath, input, platform),
             catch: writeError,
           }).pipe(Effect.uninterruptible),
         );

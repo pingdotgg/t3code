@@ -21,6 +21,7 @@ import * as KnownWorkspaces from "./KnownWorkspaces.ts";
 import * as WorkspaceEntries from "./WorkspaceEntries.ts";
 import * as WorkspaceFileSystem from "./WorkspaceFileSystem.ts";
 import * as WorkspacePaths from "./WorkspacePaths.ts";
+import * as MacFiles from "./macFileExchange.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 import { vi } from "vite-plus/test";
@@ -971,6 +972,43 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
         }),
     );
 
+    describe.skipIf(HostProcess.Platform.defaultValue() !== "darwin")("Mac file exchange", () => {
+      const race = Effect.fn("race")(function* (editPublished = false) {
+        const files = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+        const fs = yield* FileSystem.FileSystem;
+        const cwd = yield* makeTempDir;
+        yield* writeTextFile(cwd, "file", "original");
+        const target = yield* fs.realPath(`${cwd}/file`);
+        const exchange = MacFiles.exchangeFiles;
+        const swap = vi.spyOn(MacFiles, "exchangeFiles").mockImplementationOnce(async (...args) => {
+          await NodeFSP.writeFile(target, "external");
+          await exchange(...args);
+          if (editPublished) await NodeFSP.writeFile(target, "newer");
+        });
+        yield* Effect.addFinalizer(() => Effect.sync(() => swap.mockRestore()));
+        const error = yield* files.writeFile({ cwd, ...conditionalSave }).pipe(Effect.flip);
+        return { fs, cwd, target, error };
+      });
+
+      it.effect("restores an outside edit made after the last version check", () =>
+        Effect.gen(function* () {
+          const { fs, cwd, target, error } = yield* race();
+          expect(error._tag).toBe("WorkspaceFileChangedError");
+          expect(yield* fs.readFileString(target)).toBe("external");
+          expect(yield* fs.readDirectory(cwd)).toEqual(["file"]);
+        }),
+      );
+
+      it.effect("keeps both outside edits when the published file also changes", () =>
+        Effect.gen(function* () {
+          const { fs, target, error } = yield* race(true);
+          expect(yield* fs.readFileString(target)).toBe("newer");
+          if (error._tag !== "WorkspaceFileSystemOperationError") throw error;
+          expect(yield* fs.readFileString(error.operationPath)).toBe("external");
+        }),
+      );
+    });
+
     it.effect("refuses a replacement with identical invalid bytes during a repair", () =>
       Effect.gen(function* () {
         const files = yield* WorkspaceFileSystem.WorkspaceFileSystem;
@@ -1004,7 +1042,7 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
         maxWriteLength: 1,
       },
     ])(
-      "reports a conflict if another editor $change the file during the write",
+      "reports a conflict if another editor $change a hard-linked file during the write",
       ({ change, contents, outside, maxWriteLength = Buffer.byteLength(contents) }) =>
         Effect.gen(function* () {
           const files = yield* WorkspaceFileSystem.WorkspaceFileSystem;
@@ -1012,6 +1050,7 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
           const cwd = yield* makeTempDir;
           const target = `${cwd}/file`;
           yield* writeTextFile(cwd, "file", "original");
+          yield* fs.link(target, `${cwd}/alias`);
           yield* interceptFile(yield* fs.realPath(target), {
             maxWriteLength,
             afterFirstWrite: async () => {
@@ -1027,13 +1066,14 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
         }),
     );
 
-    it.effect("preserves a concurrent edit to the unchanged tail and reports a conflict", () =>
+    it.effect("reports a concurrent edit to the unchanged tail of a hard-linked file", () =>
       Effect.gen(function* () {
         const files = yield* WorkspaceFileSystem.WorkspaceFileSystem;
         const fs = yield* FileSystem.FileSystem;
         const cwd = yield* makeTempDir;
         yield* writeTextFile(cwd, "file", "original");
         const target = yield* fs.realPath(`${cwd}/file`);
+        yield* fs.link(target, `${cwd}/alias`);
         yield* interceptFile(target, {
           beforeFirstWrite: async (open) => {
             await using other = await open(target, "r+");
