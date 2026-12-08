@@ -503,7 +503,11 @@ const checkMcpOnDemand = Effect.fn("forkLive.checkMcpOnDemand")(function* (cwd: 
 
 const checkTitle = Effect.fn("forkLive.checkTitle")(function* (cwd: string) {
   const generation = makeGitHubCopilotTextGeneration({
-    settings: yield* decodeSettings({ enabled: true, binaryPath: BINARY }),
+    settings: yield* decodeSettings({
+      enabled: true,
+      binaryPath: BINARY,
+      freeThreadTitles: true,
+    }),
     environment: process.env,
     fileSystem: yield* FileSystem.FileSystem,
     path: yield* Path.Path,

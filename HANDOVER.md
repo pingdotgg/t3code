@@ -98,10 +98,13 @@ from the old branch; `live` rechecks all rows but auto-accept edits.
 
 ## Open work
 
-1. **Offer free-model titles to sensslen**, only if the owner asks. sensslen invited it as a
-   separate pull request. The commit is "thread titles use a free Copilot utility model"; it
-   applies to their branch as it is. The `gh` token cannot open it, so push a branch to
-   `Swiftpaws/t3code` and hand the owner a prefilled link.
+1. **Two pull requests wait on sensslen** (opened 2026-12-08): 4, free thread titles, and 5, the
+   context window choice. On 4 they asked that the free model not use up the selected model's
+   time; that is fixed there and it became a setting, off by default, at the owner's request. The
+   same commits are on the working branch. The `gh` token cannot comment on their repository, so
+   give the owner reply text to paste.
+2. **Not seen in a running app:** the Free thread titles switch and its time limit, and whether
+   changing the reasoning level keeps a chosen Long context window.
 
 ### Declined or parked
 

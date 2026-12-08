@@ -50,8 +50,10 @@ the provider adds over upstream, diff that commit. Almost all of it is `packages
 ## What we changed on top of sensslen's provider
 
 - **SDK pin kept current.** `@microsoft/copilot-sdk` is an exact pin.
-- **Thread titles use a free Copilot utility model**, falling back to the selected model when that
-  model fails or its reply does not decode as a title.
+- **Free thread titles** (setting, off by default, with a time limit): titles are first asked of a
+  free Copilot utility model, falling back to the selected model when that model fails, is too
+  slow, or its reply does not decode as a title. Only matters when Settings > Text generation is
+  set to a Copilot model.
 - **Context window choice** (Default / Long) for models Copilot offers with a long-context tier.
 - **MCP tools load on demand** (setting, on by default): Copilot's tool search is on again for the
   user's own MCP servers and only T3's `t3-code` server is pinned. sensslen's provider preloads
@@ -152,9 +154,11 @@ do not run repo-wide checks, review whole commits, or re-test upstream's own cha
 ## Our fixes and sensslen
 
 Pull request 2 offered our commits back; sensslen closed it unmerged on 2026-12-07 and merged their
-own pull request 3, which covers the same ground their way. They invited the free-model titles as a
-separate pull request; none is open, and the owner has not asked for one. When their branch gains
-a fix we also carry, drop ours at the next rebuild.
+own pull request 3, which covers the same ground their way. Two pull requests are open on their
+repository since 2026-12-08: 4 (free thread titles, branch `copilot/free-title-model`) and 5
+(context window choice, branch `copilot/context-tier-choice`). Each branch is sensslen's code plus
+our commits for that one change. A change sensslen asks for goes on that branch first and is then
+cherry-picked here. When their branch gains a fix we also carry, drop ours at the next rebuild.
 
 ## This machine (Windows)
 
