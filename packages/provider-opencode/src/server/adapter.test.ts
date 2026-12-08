@@ -2530,10 +2530,23 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
       assert.equal(snap.providerThread.nativeConversationHeadRef?.nativeId, "user-kept");
 
       const promptInputs: Array<{ agent?: string; variant?: string; system?: string }> = [];
+      const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+      yield* mcpSessions.set({
+        environmentId: EnvironmentId.make("environment-opencode-steer"),
+        threadId: ThreadId.make("thread-opencode-steer-agent"),
+        providerSessionId: "session-opencode-steer-agent",
+        providerInstanceId: ProviderInstanceId.make("opencode-steer-agent"),
+        endpoint: "http://127.0.0.1:43123/mcp",
+        authorizationHeader: "Bearer test-opencode-token",
+        browserToolsAvailable: false,
+        configuredDelegationTarget: true,
+      });
       const b = yield* openHarness({
         suffix: "steer-agent",
         options: [{ id: "variant", value: "high" }],
         interactionMode: "plan",
+        exitCode: Effect.never,
+        sdk: { mcp: { add: async () => ({ data: {} }) } },
         session: {
           promptAsync: async (i: { agent?: string; variant?: string; system?: string }) => (
             promptInputs.push(i),
@@ -2545,6 +2558,7 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
       const [start, steer] = promptInputs;
       assert.deepInclude(start, { agent: "plan", variant: "high" });
       assert.include(start?.system ?? "", "OpenCode");
+      assert.include(start?.system ?? "", "Prefer `role` over an explicit `target`");
       assert.deepEqual(
         { agent: steer?.agent, variant: steer?.variant, system: steer?.system },
         { agent: start?.agent, variant: start?.variant, system: start?.system },
@@ -3140,52 +3154,4 @@ it.live.each([true, false])("opens an authenticated OpenCode session (external=%
     assert.include(requests, "/global/health");
     assert.equal(managedStarts, external ? 0 : 1);
   }).pipe(Effect.scoped, Effect.provide(testLayer)),
-);
-
-it.effect("propagates mcpSession.configuredDelegationTarget into the OpenCode system prompt", () =>
-  Effect.gen(function* () {
-    const nativeEvents = asyncEventStream();
-    let capturedSystem: string | undefined;
-    const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
-    const threadId = ThreadId.make("thread-opencode-delegation-target");
-    yield* mcpSessions.set({
-      environmentId: EnvironmentId.make("environment-opencode-delegation"),
-      threadId,
-      providerSessionId: "session-opencode-delegation-target",
-      providerInstanceId: ProviderInstanceId.make("opencode-delegation-target"),
-      endpoint: "http://127.0.0.1:43123/mcp",
-      authorizationHeader: "Bearer test-opencode-token",
-      browserToolsAvailable: false,
-      configuredDelegationTarget: true,
-    });
-    const harness = yield* makeOpenCodeRuntimeHarness(
-      "delegation-target",
-      "root",
-      {
-        event: { subscribe: async () => ({ stream: nativeEvents.stream }) },
-        mcp: { add: async () => ({ data: {} }) },
-        session: {
-          create: async () => ({ data: { id: "root", time: { created: 1, updated: 1 } } }),
-          promptAsync: async (input: { messageID: string; system?: string }) => {
-            capturedSystem = input.system;
-            return { data: true };
-          },
-          abort: async () => ({ data: true }),
-          children: async () => ({ data: [] }),
-        },
-      },
-      {},
-      { exitCode: Effect.never },
-    );
-    yield* harness.startTurn("Delegate this task.");
-    assert.include(capturedSystem ?? "", "Prefer `role` over an explicit `target`");
-  }).pipe(
-    Effect.scoped,
-    Effect.provide([
-      NodeServices.layer,
-      TestProviderHost.layer().pipe(Layer.provide(NodeServices.layer)),
-      IdAllocator.layer,
-      McpProviderSessions.layer,
-    ]),
-  ),
 );
