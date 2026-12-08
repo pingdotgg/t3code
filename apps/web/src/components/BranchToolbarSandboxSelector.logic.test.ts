@@ -380,10 +380,26 @@ describe("BranchToolbarSandboxSelector.logic", () => {
     expect(resolveSandboxTargetExplicitBranch({ mode: "new" }, "feat/local")).toBeNull();
   });
 
-  it("defaults the run target popover to New sandbox unless sbxctl is unavailable", () => {
+  it("defaults the run target popover to New sandbox unless sbxctl is unavailable or a sandbox is already selected", () => {
     expect(resolveDefaultRunTargetPanelView({})).toBe("new");
     expect(resolveDefaultRunTargetPanelView({ sandboxCliAvailable: null })).toBe("new");
     expect(resolveDefaultRunTargetPanelView({ sandboxCliAvailable: true })).toBe("new");
+    expect(
+      resolveDefaultRunTargetPanelView({ sandboxCliAvailable: true, targetKind: "machine" }),
+    ).toBe("new");
+    expect(
+      resolveDefaultRunTargetPanelView({ sandboxCliAvailable: true, targetKind: "auto" }),
+    ).toBe("new");
+    expect(
+      resolveDefaultRunTargetPanelView({ sandboxCliAvailable: true, targetKind: "sandbox-new" }),
+    ).toBe("new");
+    expect(resolveDefaultRunTargetPanelView({ targetKind: "sandbox-existing" })).toBe("targets");
+    expect(
+      resolveDefaultRunTargetPanelView({
+        sandboxCliAvailable: true,
+        targetKind: "sandbox-existing",
+      }),
+    ).toBe("targets");
     expect(resolveDefaultRunTargetPanelView({ sandboxCliAvailable: false })).toBe("targets");
   });
 

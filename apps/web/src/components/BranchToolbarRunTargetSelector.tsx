@@ -92,6 +92,7 @@ type RunTargetPanelView = "targets" | "new";
 
 export interface BranchToolbarRunTargetSelectorProps {
   readonly environmentId: EnvironmentId;
+  readonly isSandboxEnvironment?: boolean | undefined;
   readonly sandboxHostEnvironmentId: EnvironmentId;
   readonly sandboxHostProjectId?: ProjectId | undefined;
   readonly projectId?: ProjectId | undefined;
@@ -117,6 +118,7 @@ export interface BranchToolbarRunTargetSelectorProps {
 
 export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTargetSelector({
   environmentId,
+  isSandboxEnvironment = false,
   sandboxHostEnvironmentId,
   sandboxHostProjectId,
   projectId,
@@ -200,6 +202,9 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
       matchConnectedEnvironment: (sandbox) =>
         matchSandboxConnectedEnvironment(sandbox, catalogEntries),
       isSandboxEnvironment: (env) => {
+        if (isSandboxEnvironment && env.environmentId === environmentId) {
+          return true;
+        }
         const entry = catalogEntries.get(env.environmentId);
         return entry ? isSandboxCatalogEntry(entry) : false;
       },
@@ -223,12 +228,18 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
       ? (catalogEntries.get(environmentId) ?? null)
       : null;
   const activeSandboxEnvironmentFallback =
-    activeSandboxCatalogEntry && isSandboxCatalogEntry(activeSandboxCatalogEntry)
+    target.mode === "local" &&
+    !autoEnvironmentLabel &&
+    activeSandboxFromEnvironment === null &&
+    (isSandboxEnvironment ||
+      (activeSandboxCatalogEntry !== null && isSandboxCatalogEntry(activeSandboxCatalogEntry)))
       ? {
           label:
             activeEnvironment?.label ??
-            extractSandboxNameFromCatalogEntry(activeSandboxCatalogEntry) ??
-            activeSandboxCatalogEntry.target.label ??
+            (activeSandboxCatalogEntry
+              ? extractSandboxNameFromCatalogEntry(activeSandboxCatalogEntry)
+              : null) ??
+            activeSandboxCatalogEntry?.target.label ??
             environmentId,
         }
       : null;
@@ -323,7 +334,10 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
   const handleOpenChange = (nextOpen: boolean) => {
     if (nextOpen) {
       setPanelView(
-        resolveDefaultRunTargetPanelView({ sandboxCliAvailable: statusData?.available }),
+        resolveDefaultRunTargetPanelView({
+          sandboxCliAvailable: statusData?.available,
+          targetKind: triggerSummary.kind,
+        }),
       );
     } else if (!isConfirmDialogActive()) {
       onComposerFocusRequest?.();

@@ -47,8 +47,11 @@ export function validateDraftSandboxName(
 
 export function resolveDefaultRunTargetPanelView(input: {
   readonly sandboxCliAvailable?: boolean | null | undefined;
+  readonly targetKind?: RunTargetTriggerKind | undefined;
 }): "new" | "targets" {
-  return input.sandboxCliAvailable === false ? "targets" : "new";
+  if (input.sandboxCliAvailable === false) return "targets";
+  if (input.targetKind === "sandbox-existing") return "targets";
+  return "new";
 }
 
 export function resolveSandboxTargetExplicitBranch(
