@@ -61,7 +61,8 @@ interface Running {
   readonly exited: Deferred.Deferred<void>;
 }
 
-const EXCLUDED = new Set<string>(WINDOWS_MCP_EXCLUDED_TOOLS);
+// Lowercase, as Windows-MCP compares tool names without case.
+const EXCLUDED = new Set<string>(WINDOWS_MCP_EXCLUDED_TOOLS.map((name) => name.toLowerCase()));
 
 /** `prepare` yields the launch command, installing first when needed. */
 export const make = Effect.fn("DesktopRuntime.make")(function* (
@@ -85,7 +86,7 @@ export const make = Effect.fn("DesktopRuntime.make")(function* (
     const watched = ChildProcessSpawner.make((child) =>
       spawner.spawn(child).pipe(Effect.tap((handle) => Deferred.succeed(spawned, handle))),
     );
-    const connected = yield* Effect.gen(function* () {
+    const { connected, handle } = yield* Effect.gen(function* () {
       const transport = yield* McpClient.stdio({ command, protocol: McpProtocol.v2025_06_18 });
       const client = yield* McpClient.make({ name: "vanator-desktop", version: "1.0.0" }).pipe(
         Effect.provideService(McpClient.Transport, transport),
@@ -112,15 +113,40 @@ export const make = Effect.fn("DesktopRuntime.make")(function* (
             }),
           ),
       }),
-      Effect.onError(() => Scope.close(scope, Exit.void)),
+      Effect.flatMap((connected) =>
+        Deferred.await(spawned).pipe(Effect.map((handle) => ({ connected, handle }))),
+      ),
+      // Any exit short of a recorded run, including an interrupted start, ends the child.
+      Effect.onExit((exit) => (Exit.isSuccess(exit) ? Effect.void : Scope.close(scope, Exit.void))),
     );
-    const handle = yield* Deferred.await(spawned);
+    yield* Effect.uninterruptible(commit(scope, connected, handle));
+  }).pipe(
+    Effect.tapError((error) =>
+      Ref.set(status, {
+        state: error.reason === "startup_timeout" ? "crashed" : "stopped",
+        lastError: error.detail,
+      }),
+    ),
+    Effect.onInterrupt(() => Ref.set(status, { state: "stopped" })),
+  );
+
+  /** Records a started child and watches it; runs without interruption so no child goes untracked. */
+  const commit = Effect.fnUntraced(function* (
+    scope: Scope.Closeable,
+    connected: {
+      readonly client: McpClient.McpClient;
+      readonly tools: ReadonlyArray<McpSchema.Tool>;
+    },
+    handle: ChildProcessSpawner.ChildProcessHandle,
+  ) {
     const run: Running = {
       scope,
       exited: yield* Deferred.make<void>(),
       client: connected.client,
       tools: new Map(
-        connected.tools.filter((tool) => !EXCLUDED.has(tool.name)).map((tool) => [tool.name, tool]),
+        connected.tools
+          .filter((tool) => !EXCLUDED.has(tool.name.toLowerCase()))
+          .map((tool) => [tool.name, tool]),
       ),
     };
     yield* Ref.set(running, Option.some(run));
@@ -148,14 +174,7 @@ export const make = Effect.fn("DesktopRuntime.make")(function* (
       Effect.ensuring(Deferred.succeed(run.exited, undefined)),
       Effect.forkIn(layerScope),
     );
-  }).pipe(
-    Effect.tapError((error) =>
-      Ref.set(status, {
-        state: error.reason === "startup_timeout" ? "crashed" : "stopped",
-        lastError: error.detail,
-      }),
-    ),
-  );
+  });
 
   const start = lock.withPermits(1)(
     Ref.get(running).pipe(
@@ -213,9 +232,9 @@ export const make = Effect.fn("DesktopRuntime.make")(function* (
       const current = yield* Ref.get(running);
       if (Option.isNone(current)) return;
       yield* Ref.set(running, Option.none());
-      yield* Ref.set(status, { state: "stopped" });
       // The transport closes stdin, waits, then kills the tree (`taskkill /T /F` on Windows).
       yield* Scope.close(current.value.scope, Exit.void);
+      yield* Ref.set(status, { state: "stopped" });
       yield* Effect.logInfo("Windows-MCP stopped");
     }),
   );

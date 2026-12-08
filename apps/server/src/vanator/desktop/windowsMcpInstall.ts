@@ -1,6 +1,7 @@
 import { resolveCommandPath } from "@t3tools/shared/shell";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -26,7 +27,7 @@ export const WINDOWS_MCP_EXCLUDED_TOOLS = [
   "Scrape",
 ] as const;
 
-// Read instead of ~/.windows-mcp/config.toml, whose `tools` list would override the exclusions.
+// Read instead of ~/.windows-mcp/config.toml, which could turn control off or change the server.
 // A zero countdown turns off only Windows-MCP's own consent prompt: the ownership indicator,
 // takeover chord and input protection stay on, and a call while the person uses the desktop is
 // refused. T3's approval card asks for each action.
@@ -35,8 +36,15 @@ const WINDOWS_MCP_CONFIG = `# Written by VANATOR on every start; edits are overw
 consent_countdown_seconds = 0
 `;
 
-// Inherited values that could re-enable tools, change the transport or turn telemetry on.
-const SCRUBBED_ENVIRONMENT = /^(WINDOWS_MCP_|POSTHOG_|ANONYMIZED_TELEMETRY$)/i;
+// Inherited values that could re-enable tools, change the transport, turn telemetry on, or load
+// Python code or settings from outside the locked environment.
+const SCRUBBED_ENVIRONMENT =
+  /^(WINDOWS_MCP_|POSTHOG_|ANONYMIZED_TELEMETRY$|FASTMCP_|PYTHON|VIRTUAL_ENV$|CONDA_PREFIX$)/i;
+// Ambient Git and uv settings that could point the install at another repository or index.
+const SCRUBBED_INSTALL_ENVIRONMENT = /^(GIT_|UV_)/i;
+
+const GIT_STEP_TIMEOUT = Duration.minutes(5);
+const UV_SYNC_TIMEOUT = Duration.minutes(20);
 
 interface WindowsMcpInstallPaths {
   readonly root: string;
@@ -65,7 +73,11 @@ const windowsMcpInstallPaths = (path: Path.Path, baseDir: string): WindowsMcpIns
   };
 };
 
-const InstallReceipt = Schema.Struct({ commit: Schema.String, installedAt: Schema.String });
+const InstallReceipt = Schema.Struct({
+  commit: Schema.String,
+  root: Schema.optionalKey(Schema.String),
+  installedAt: Schema.String,
+});
 const decodeReceipt = Schema.decodeUnknownOption(Schema.fromJsonString(InstallReceipt));
 const encodeReceipt = Schema.encodeEffect(Schema.fromJsonString(InstallReceipt));
 
@@ -79,6 +91,17 @@ export const windowsMcpEnvironment = (parent: NodeJS.ProcessEnv): Record<string,
   ),
   ANONYMIZED_TELEMETRY: "false",
   POSTHOG_API_KEY: "",
+  PYTHONNOUSERSITE: "1",
+});
+
+/** Environment for git and uv: the child's, minus ambient Git and uv settings, never prompting. */
+const installEnvironment = (parent: NodeJS.ProcessEnv): Record<string, string> => ({
+  ...Object.fromEntries(
+    Object.entries(windowsMcpEnvironment(parent)).filter(
+      ([key]) => !SCRUBBED_INSTALL_ENVIRONMENT.test(key),
+    ),
+  ),
+  GIT_TERMINAL_PROMPT: "0",
 });
 
 export const windowsMcpArgs = (configFile: string): ReadonlyArray<string> => [
@@ -94,20 +117,25 @@ export const windowsMcpArgs = (configFile: string): ReadonlyArray<string> => [
 const installFailed = (detail: string, cause?: unknown) =>
   new DesktopRuntimeError({ reason: "install_failed", detail, cause });
 
-/** Runs one install step; its combined output only ever reaches the error detail. */
+/** Runs one install step; its output stays in the error's cause, never its message. */
 const runStep = Effect.fnUntraced(function* (
   label: string,
   command: string,
   args: ReadonlyArray<string>,
-  options: { readonly cwd?: string; readonly env?: Record<string, string> },
+  options: {
+    readonly cwd: string;
+    readonly env: Record<string, string>;
+    readonly timeout: Duration.Duration;
+  },
 ) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const result = yield* Effect.scoped(
     Effect.gen(function* () {
       const handle = yield* spawner.spawn(
         ChildProcess.make(command, args, {
-          ...options,
-          ...(options.env === undefined ? {} : { extendEnv: false }),
+          cwd: options.cwd,
+          env: options.env,
+          extendEnv: false,
           stdin: "ignore",
         }),
       );
@@ -117,14 +145,24 @@ const runStep = Effect.fnUntraced(function* (
       );
       return { output, exitCode };
     }),
-  ).pipe(Effect.mapError((cause) => installFailed(`${label} could not run.`, cause)));
+  ).pipe(
+    Effect.mapError((cause) => installFailed(`${label} could not run.`, cause)),
+    // Closing the step's scope on timeout kills the child.
+    Effect.timeoutOrElse({
+      duration: options.timeout,
+      orElse: () => Effect.fail(installFailed(`${label} timed out.`)),
+    }),
+  );
   if (result.exitCode !== 0) {
     return yield* installFailed(
-      `${label} failed (exit ${result.exitCode}): ${result.output.trim().slice(-2000)}`,
+      `${label} failed (exit ${result.exitCode}).`,
+      result.output.trim().slice(-2000),
     );
   }
   return result.output;
 });
+
+const VENV_HOME = /^home\s*=\s*(.+?)\s*$/m;
 
 /**
  * Installs the pinned fork into `<t3-home>/tools/windows-mcp/<commit>` on first use: a checkout
@@ -139,13 +177,24 @@ export const ensureWindowsMcpInstalled = Effect.fn("DesktopRuntime.ensureInstall
   const paths = windowsMcpInstallPaths(path, baseDir);
   const parentEnvironment = yield* HostProcess.Environment;
 
+  const exists = (file: string) => fs.exists(file).pipe(Effect.orElseSucceed(() => false));
   const receipt = decodeReceipt(
     yield* fs.readFileString(paths.receiptFile).pipe(Effect.orElseSucceed(() => "")),
   );
+  // The venv's launcher points at the managed Python by absolute path, so a moved home or a
+  // removed Python needs a reinstall even when the receipt matches.
+  const venvHome = VENV_HOME.exec(
+    yield* fs
+      .readFileString(path.join(paths.environment, "pyvenv.cfg"))
+      .pipe(Effect.orElseSucceed(() => "")),
+  )?.[1];
   const installed =
     receipt._tag === "Some" &&
     receipt.value.commit === WINDOWS_MCP_COMMIT &&
-    (yield* fs.exists(paths.executable).pipe(Effect.orElseSucceed(() => false)));
+    receipt.value.root === paths.root &&
+    (yield* exists(paths.executable)) &&
+    venvHome !== undefined &&
+    (yield* exists(venvHome));
 
   if (!installed) {
     const git = yield* resolveCommandPath("git");
@@ -162,39 +211,52 @@ export const ensureWindowsMcpInstalled = Effect.fn("DesktopRuntime.ensureInstall
         detail: "Desktop control needs uv on PATH to install Windows-MCP and its Python.",
       });
     }
+    // A leftover tree that cannot be removed must fail the install, not be built on.
     yield* fs
-      .remove(paths.root, { recursive: true })
-      .pipe(Effect.catchTags({ PlatformError: () => Effect.void }));
+      .remove(paths.root, { recursive: true, force: true })
+      .pipe(
+        Effect.mapError((cause) =>
+          installFailed("Could not remove the previous Windows-MCP install.", cause),
+        ),
+      );
     yield* fs
       .makeDirectory(paths.source, { recursive: true })
       .pipe(
         Effect.mapError((cause) => installFailed("Could not create the install folder.", cause)),
       );
 
-    const inSource = { cwd: paths.source };
-    yield* runStep("git init", git, ["init", "--quiet"], inSource);
+    const environment = installEnvironment(parentEnvironment);
+    const gitStep = { cwd: paths.source, env: environment, timeout: GIT_STEP_TIMEOUT };
+    yield* runStep("git init", git, ["init", "--quiet"], gitStep);
     yield* runStep(
       "git fetch",
       git,
       ["fetch", "--quiet", "--depth", "1", WINDOWS_MCP_REPOSITORY, WINDOWS_MCP_COMMIT],
-      inSource,
+      gitStep,
     );
+    // Verified before checkout, so a wrong commit never reaches the working tree.
+    const fetched = (yield* runStep(
+      "git rev-parse",
+      git,
+      ["rev-parse", "--verify", "FETCH_HEAD^{commit}"],
+      gitStep,
+    )).trim();
+    if (fetched !== WINDOWS_MCP_COMMIT) {
+      return yield* installFailed(`Fetched ${fetched}, expected ${WINDOWS_MCP_COMMIT}.`);
+    }
     yield* runStep(
       "git checkout",
       git,
-      ["checkout", "--quiet", "--detach", "FETCH_HEAD"],
-      inSource,
+      ["checkout", "--quiet", "--detach", WINDOWS_MCP_COMMIT],
+      gitStep,
     );
-    const head = (yield* runStep("git rev-parse", git, ["rev-parse", "HEAD"], inSource)).trim();
-    if (head !== WINDOWS_MCP_COMMIT) {
-      return yield* installFailed(`Fetched ${head}, expected ${WINDOWS_MCP_COMMIT}.`);
-    }
 
     yield* runStep(
       "uv sync",
       uv,
       [
         "sync",
+        "--no-config",
         "--locked",
         "--no-dev",
         "--no-editable",
@@ -207,19 +269,22 @@ export const ensureWindowsMcpInstalled = Effect.fn("DesktopRuntime.ensureInstall
       {
         cwd: paths.source,
         env: {
-          ...windowsMcpEnvironment(parentEnvironment),
+          ...environment,
           UV_PROJECT_ENVIRONMENT: paths.environment,
           UV_PYTHON_INSTALL_DIR: paths.pythonDir,
           UV_PYTHON_PREFERENCE: "only-managed",
+          UV_PYTHON_DOWNLOADS: "automatic",
           UV_CACHE_DIR: paths.uvCacheDir,
         },
+        timeout: UV_SYNC_TIMEOUT,
       },
     );
-    if (!(yield* fs.exists(paths.executable).pipe(Effect.orElseSucceed(() => false)))) {
+    if (!(yield* exists(paths.executable))) {
       return yield* installFailed("uv finished, but windows-mcp.exe is missing.");
     }
     yield* encodeReceipt({
       commit: WINDOWS_MCP_COMMIT,
+      root: paths.root,
       installedAt: DateTime.formatIso(yield* DateTime.now),
     }).pipe(
       Effect.flatMap((receiptJson) => fs.writeFileString(paths.receiptFile, receiptJson)),
