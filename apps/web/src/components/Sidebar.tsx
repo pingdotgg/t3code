@@ -1,3 +1,4 @@
+import { resolveWorktreeCleanup } from "@t3tools/shared/projectSettings";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { m } from "../i18n/messages";
@@ -151,6 +152,7 @@ import { isCommandPaletteOpen, openCommandPalette } from "../commandPaletteBus";
 import { registerAdvanceToNextThread } from "../advanceToNextThread";
 import { registerSettleAndAdvance } from "../settleAndAdvance";
 import { resolveThreadActionProjectRef, startNewThreadFromContext } from "../lib/chatThreadActions";
+import { formatWorktreePathForDisplay } from "../worktreeCleanup";
 import { useClientSettings } from "../hooks/useSettings";
 import { useCopyToClipboard } from "../hooks/useCopyToClipboard";
 import { useLocalStorage } from "../hooks/useLocalStorage";
@@ -2752,6 +2754,48 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         );
         if (confirmed._tag === "Failure" || !confirmed.value) return;
       }
+      // One question for the whole selection; each delete still checks the worktree is unused.
+      const selectedKeys = new Set(threadKeys);
+      const worktreePaths = [
+        ...new Set(
+          selectedThreads.flatMap((thread) => {
+            const path = thread.worktreePath;
+            if (path === null) return [];
+            const settings = serverConfigs.get(thread.environmentId)?.settings;
+            if (settings && resolveWorktreeCleanup(settings, thread.projectId).worktreeOnDelete) {
+              return [];
+            }
+            const shared = [...threadByKeyRef.current].some(
+              ([key, other]) =>
+                !selectedKeys.has(key) &&
+                other.environmentId === thread.environmentId &&
+                other.worktreePath === path,
+            );
+            return shared ? [] : [path];
+          }),
+        ),
+      ];
+      let deleteWorktrees: boolean | undefined;
+      if (worktreePaths.length > 0) {
+        const answer = await settlePromise(() =>
+          api.dialogs.confirm(
+            [
+              gt`${plural(
+                { count: worktreePaths.length },
+                {
+                  one: part`Also delete the worktree only these threads use?`,
+                  other: part`Also delete the ${{ count: worktreePaths.length }} worktrees only these threads use?`,
+                },
+              )}`,
+              "",
+              ...worktreePaths.map(formatWorktreePathForDisplay),
+            ].join("\n"),
+            { variant: "destructive" },
+          ),
+        );
+        if (answer._tag === "Failure") return;
+        deleteWorktrees = answer.value;
+      }
       if (
         !checkThreadOperations(
           threadKeys.flatMap((threadKey) => {
@@ -2768,6 +2812,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           if (!thread) return null;
           return deleteThread(scopeThreadRef(thread.environmentId, thread.id), {
             deletedThreadKeys,
+            ...(deleteWorktrees === undefined ||
+            thread.worktreePath === null ||
+            !worktreePaths.includes(thread.worktreePath)
+              ? {}
+              : { deleteWorktree: deleteWorktrees }),
           });
         },
       });
