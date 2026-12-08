@@ -256,6 +256,7 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
     hasCloudPublicConfig &&
     (yield* CliState.readCliDesiredCloudLink) &&
     (yield* CliState.readCliDesiredLinkMode) === "publish_only";
+  const priorLinkRequest = priorPublishOnly ? yield* CliState.readCliLinkRequest : null;
   const plan = planRoutes({ ...before, installed: before.service.installed }, flags);
   const interactive = !flags.yes && interactiveTerminal();
   let routes = plan.routes;
@@ -355,7 +356,7 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
           !routes.connect || current.connect
             ? Effect.void
             : priorPublishOnly
-              ? CliState.setCliDesiredCloudLink(true, "publish_only")
+              ? CliState.restoreCliDesiredCloudLink("publish_only", priorLinkRequest)
               : disconnectCloud({ clearAuthorization: false }).pipe(Effect.asVoid),
         ),
       )

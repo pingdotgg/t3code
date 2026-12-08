@@ -22,15 +22,27 @@ const events = vi.hoisted((): Array<string> => []);
 const link = vi.hoisted(() => ({
   desired: false,
   mode: "managed" as "managed" | "publish_only",
+  request: null as "managed" | "publish_only" | null,
 }));
 vi.mock("../cloud/CliState.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../cloud/CliState.ts")>()),
   readCliDesiredCloudLink: Effect.sync(() => link.desired),
   readCliDesiredLinkMode: Effect.sync(() => link.mode),
+  readCliLinkRequest: Effect.sync(() => link.request),
   setCliDesiredCloudLink: (desired: boolean, mode: "managed" | "publish_only" = "managed") =>
     Effect.sync(() => {
       link.desired = desired;
       link.mode = mode;
+      link.request = desired ? mode : null;
+    }),
+  restoreCliDesiredCloudLink: (
+    mode: "managed" | "publish_only",
+    request: "managed" | "publish_only" | null,
+  ) =>
+    Effect.sync(() => {
+      link.desired = true;
+      link.mode = mode;
+      link.request = request;
     }),
 }));
 vi.mock("../cloud/publicConfig.ts", async (importOriginal) => ({
@@ -46,12 +58,14 @@ vi.mock("./connect.ts", async (importOriginal) => {
         events.push("link");
         link.desired = true;
         link.mode = "managed";
+        link.request = "managed";
         return { identity: "me@example.com" } as const;
       }),
     disconnectCloud: () =>
       Effect.sync(() => {
         events.push("unlink");
         link.desired = false;
+        link.request = null;
         return { status: "succeeded" } as const;
       }),
   };
@@ -62,11 +76,19 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
   (it) => {
     it.effect.each([
       { label: "no link", prior: null, events: ["link", "restart", "unlink", "restart"] },
+      // A rollback is not a request: a pending one comes back, a spent one stays spent.
+      ...(["publish_only", null] as const).map((request) => ({
+        label: `publish-only link, request ${request ?? "spent"}`,
+        prior: "publish_only" as const,
+        request,
+        events: ["link", "restart", "restart"],
+      })),
     ])("a failed restart after --connect undoes it, then restarts: $label before", (input) =>
       Effect.gen(function* () {
         events.length = 0;
         link.desired = input.prior !== null;
         link.mode = input.prior ?? "managed";
+        link.request = "request" in input ? input.request : null;
         const fs = yield* FileSystem.FileSystem;
         const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-up-connect-test-" });
         yield* fs.writeFileString(`${baseDir}/service.env`, "T3CODE_LAN=false\n");
@@ -114,8 +136,8 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
         expect(events).toEqual(input.events);
         expect(link).toEqual(
           input.prior === null
-            ? { desired: false, mode: "managed" }
-            : { desired: true, mode: input.prior },
+            ? { desired: false, mode: "managed", request: null }
+            : { desired: true, mode: input.prior, request: input.request ?? null },
         );
         expect(yield* fs.readFileString(`${baseDir}/service.env`)).toBe("T3CODE_LAN=false\n");
       }),

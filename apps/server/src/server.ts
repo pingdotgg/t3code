@@ -1167,7 +1167,7 @@ const layerMakeServer = Layer.unwrap(
             const localOrigin = `http://${loopbackUrlHostForAddress(address)}:${address.port}`;
             const endpointRuntime = yield* CloudManagedEndpointRuntime.CloudManagedEndpointRuntime;
             const runManagedTunnelRecovery = yield* makeManagedTunnelRecovery({
-              recover: (config: RelayManagedEndpointRuntimeConfig) =>
+              recover: (config: RelayManagedEndpointRuntimeConfig | null) =>
                 cloudLink.recoverManagedTunnel(localOrigin, config, {
                   retryRuntimeFailures: true,
                 }),
@@ -1175,7 +1175,7 @@ const layerMakeServer = Layer.unwrap(
                 CloudLink.shouldRetryCloudLink(error) &&
                 error._tag !== "CloudLinkEndpointUnavailableError",
             });
-            const recoverManagedTunnel = (config: RelayManagedEndpointRuntimeConfig) =>
+            const recoverManagedTunnel = (config: RelayManagedEndpointRuntimeConfig | null) =>
               runManagedTunnelRecovery(config).pipe(
                 Effect.tap((recovered) =>
                   recovered ? Effect.logInfo("T3 Connect managed tunnel recovered") : Effect.void,
@@ -1223,6 +1223,15 @@ const layerMakeServer = Layer.unwrap(
                   ),
                 )
               : false;
+            const linkRequest = hasCloudPublicConfig
+              ? yield* CloudCliState.readCliLinkRequest.pipe(
+                  Effect.catch((cause) =>
+                    Effect.logWarning("Failed to read the T3 Connect link request", {
+                      cause,
+                    }).pipe(Effect.as(null)),
+                  ),
+                )
+              : null;
             // Recover reads so this fiber still registers and consumes recovery requests.
             const desiredCliLinkMode = wantsCliLink
               ? yield* CloudCliState.readCliDesiredLinkMode.pipe(
@@ -1312,9 +1321,21 @@ const layerMakeServer = Layer.unwrap(
             if (registration.status === "unavailable" && !startedConfirmed) {
               yield* startConfirmedManagedTunnel;
             }
-            const startupAction = managedTunnelStartupAction({ wantsCliLink, registration });
+            const startupAction = managedTunnelStartupAction({ linkRequest, registration });
             if (startupAction.action === "request_recovery") {
               yield* endpointRuntime.requestRecovery(startupAction.config);
+            }
+            if (startupAction.action === "recover_released") {
+              yield* recoverManagedTunnel(null);
+            }
+            if (startupAction.action === "spend_request") {
+              yield* endpointRuntime.withLinkStateLock(CloudCliState.consumeCliLinkRequest).pipe(
+                Effect.catch((cause) =>
+                  Effect.logWarning("Failed to clear the satisfied T3 Connect link request", {
+                    cause,
+                  }),
+                ),
+              );
             }
             if (startupAction.action === "reconcile_link") {
               const reconciledMode = yield* cloudLink

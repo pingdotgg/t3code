@@ -6,36 +6,55 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Semaphore from "effect/Semaphore";
 
+import type { CliDesiredLinkMode } from "./CliState.ts";
 import { isRelayUnavailable, relayRetryAfterMillis } from "./relayResponse.ts";
 
 // Relinking revoked environments is the user's choice; startup takes no action.
 export type ManagedTunnelRegistrationResult =
-  | { readonly status: "not_linked" | "ready" | "unavailable" | "superseded" | "revoked" }
+  | {
+      readonly status:
+        | "not_linked"
+        | "ready"
+        | "unavailable"
+        | "superseded"
+        | "revoked"
+        | "released";
+    }
   | {
       readonly status: "recovery_required";
       readonly config: RelayManagedEndpointRuntimeConfig;
     };
 
 export type ManagedTunnelStartupAction =
-  | { readonly action: "none" }
-  | { readonly action: "reconcile_link" }
+  | { readonly action: "none" | "recover_released" | "spend_request" | "reconcile_link" }
   | {
       readonly action: "request_recovery";
       readonly config: RelayManagedEndpointRuntimeConfig;
     };
 
+/**
+ * Only a fresh CLI request enrolls with the CLI token. Anything else, even a stored
+ * link or desired mode, recovers by the environment credential or does nothing.
+ * A managed request that a ready tunnel already satisfies is spent without enrolling.
+ */
 export function managedTunnelStartupAction(input: {
-  readonly wantsCliLink: boolean;
+  readonly linkRequest: CliDesiredLinkMode | null;
   readonly registration: ManagedTunnelRegistrationResult;
 }): ManagedTunnelStartupAction {
+  if (input.linkRequest === "managed" && input.registration.status === "ready") {
+    return { action: "spend_request" };
+  }
+  if (input.linkRequest !== null) {
+    return { action: "reconcile_link" };
+  }
   if (input.registration.status === "recovery_required") {
     return {
       action: "request_recovery",
       config: input.registration.config,
     };
   }
-  if (input.wantsCliLink && input.registration.status === "not_linked") {
-    return { action: "reconcile_link" };
+  if (input.registration.status === "released") {
+    return { action: "recover_released" };
   }
   return { action: "none" };
 }
@@ -111,7 +130,7 @@ export const retryManagedTunnelRegistration = <A, E, R>(
   });
 
 /**
- * Relinks a desired link at startup. Past the retry window it keeps going only
+ * Links a fresh CLI request at startup. Past the retry window it keeps going only
  * while the relay itself is unavailable: a headless host has nobody to restart
  * it once the relay recovers, but a local failure (cloudflared that cannot run)
  * would otherwise relink, and provision a tunnel, forever.
@@ -168,13 +187,14 @@ export const MANAGED_TUNNEL_FIRST_REGISTRATION_JITTER = Duration.seconds(30);
 /**
  * Runs one recovery per request, one at a time: waits out the current
  * cooldown, then calls the relay, retrying it while it stays unavailable.
+ * A `null` config asks for the tunnel a clean shutdown released.
  */
 export const makeManagedTunnelRecovery = Effect.fn("ManagedTunnelRecovery.make")(function* <
   A,
   E,
   R,
 >(options: {
-  readonly recover: (config: RelayManagedEndpointRuntimeConfig) => Effect.Effect<A, E, R>;
+  readonly recover: (config: RelayManagedEndpointRuntimeConfig | null) => Effect.Effect<A, E, R>;
   readonly isRetryable: (error: E) => boolean;
 }) {
   const lock = yield* Semaphore.make(1);
@@ -198,7 +218,7 @@ export const makeManagedTunnelRecovery = Effect.fn("ManagedTunnelRecovery.make")
       }),
     ),
   );
-  return (config: RelayManagedEndpointRuntimeConfig) =>
+  return (config: RelayManagedEndpointRuntimeConfig | null) =>
     lock.withPermits(1)(
       waitForCooldown.pipe(
         Effect.andThen(

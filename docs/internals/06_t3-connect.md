@@ -54,9 +54,12 @@ Deployment and Clerk configuration live in the [Connect setup runbook](../operat
 
 ## Link, allocation, and tunnel lifetimes
 
-- CLI authorization, desired exposure, and a running connector have separate lifetimes: linking can
-  record intent while stopped, and logout revokes cloud credentials without uninstalling the
-  background service.
+- CLI authorization, desired exposure, and a running connector have separate lifetimes: logout
+  revokes cloud credentials without uninstalling the background service. A CLI link request is
+  stored apart from the durable link mode ([`CliState.ts`](../../apps/server/src/cloud/CliState.ts)):
+  only a fresh request enrolls with the CLI token, and startup spends it before the relay can
+  create the link. An ordinary start recovers a released tunnel with the environment credential
+  and never enrolls, so removing a host from the account sticks.
 - Normal CLI shutdown releases its paid tunnel while keeping the hostname reservation and allocation
   record (so the environment shows offline rather than unauthorized). Client-installed links and
   update handoffs retain the tunnel across shutdown so updates do not pay DNS/routing propagation

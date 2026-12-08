@@ -93,4 +93,29 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("CliState", (it) 
       assert.isTrue(yield* CliState.readCliDesiredCloudLink);
     }).pipe(Effect.provide(layerTest())),
   );
+
+  it.effect("infers a link request from an older version's mode only while never linked", () =>
+    Effect.gen(function* () {
+      const secrets = yield* ServerSecretStore.ServerSecretStore;
+      const write = (name: string, value: string) =>
+        secrets.set(name, new TextEncoder().encode(value));
+
+      assert.isNull(yield* CliState.readCliLinkRequest);
+      // An older `t3 connect link --publish-only` that never reached a server start.
+      yield* write(CliState.CLOUD_CLI_DESIRED_LINK_SECRET, "publish_only");
+      assert.equal(yield* CliState.readCliLinkRequest, "publish_only");
+      for (const trace of [CLOUD_LINKED_USER_ID, CLOUD_LINK_REVOKED]) {
+        yield* write(trace, "user_test_a");
+        assert.isNull(yield* CliState.readCliLinkRequest);
+        yield* secrets.remove(trace);
+      }
+
+      yield* CliState.setCliDesiredCloudLink(true, "managed");
+      assert.equal(yield* CliState.readCliLinkRequest, "managed");
+      // Once consumed, an unlinked mode no longer counts as a request.
+      yield* CliState.consumeCliLinkRequest;
+      assert.isNull(yield* CliState.readCliLinkRequest);
+      assert.equal(yield* CliState.readCliDesiredLinkMode, "managed");
+    }).pipe(Effect.provide(layerTest())),
+  );
 });
