@@ -80,6 +80,7 @@ import {
 } from "./composerDraftStore";
 import { waitForDraftHeroTransition } from "./components/chat/draftHeroTransition";
 import { insertInlineContextReference } from "./lib/composerContextReferences";
+import { clearDissolvedDraftGroup } from "./lib/draftThreadGroup";
 import {
   buildMessageContext,
   environmentContextRecord,
@@ -785,6 +786,24 @@ describe("composerDraftStore project draft thread mapping", () => {
     });
     expect(hydrated.draftThreadsByThreadKey[draftId]?.group).toBeUndefined();
     expect(hydrated.logicalProjectDraftThreadKeyByLogicalProjectKey[logicalKey]).toBe(draftId);
+  });
+
+  it("turns an open group draft into the project's draft when its group is dissolved", () => {
+    const group = { id: "group-1", name: "Launch" };
+    const logicalKey = scopedProjectKey(projectRef);
+    useComposerDraftStore
+      .getState()
+      .setLogicalProjectDraftThreadId(logicalKey, projectRef, draftId, {
+        threadId,
+        group,
+      });
+
+    clearDissolvedDraftGroup(group.id);
+
+    const next = useComposerDraftStore.getState();
+    expect(next.getDraftSession(draftId)?.group).toBeUndefined();
+    expect(next.getDraftSessionByLogicalProjectKey(logicalKey)?.draftId).toBe(draftId);
+    expect(next.getDraftSessionByLogicalProjectKey(logicalKey, group.id)).toBeNull();
   });
 
   it("rotates a failed bootstrap thread id without losing its draft", () => {

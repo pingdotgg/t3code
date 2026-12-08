@@ -78,13 +78,15 @@ export function DraftHeroHeadline({
   const isTriageDraftPrompt = useComposerDraftStore((store) =>
     draftId ? isTriagePrompt(store.getComposerDraft(draftId)?.prompt ?? "") : false,
   );
-  const draftGroupId = useComposerDraftStore((store) =>
-    draftId ? (store.getDraftSession(draftId)?.group?.id ?? null) : null,
+  const draftGroup = useComposerDraftStore((store) =>
+    draftId ? (store.getDraftSession(draftId)?.group ?? null) : null,
   );
-  // Matches draftSendGroup: the group's current name, or none once it has no member left.
+  // Matches draftSendGroup: the group's current name when a member is loaded, else the stored one.
   const groupName =
-    useThreadShells(draftGroupId !== null).find((thread) => thread.group?.id === draftGroupId)
-      ?.group?.name ?? null;
+    useThreadShells(draftGroup !== null).find((thread) => thread.group?.id === draftGroup?.id)
+      ?.group?.name ??
+    draftGroup?.name ??
+    null;
   // A machine with Thread groups off starts the thread ungrouped, so the draft names no group.
   const sendsToGroup =
     environments.find((entry) => entry.environmentId === activeProjectRef?.environmentId)

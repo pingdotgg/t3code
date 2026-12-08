@@ -1,3 +1,4 @@
+import { clearDissolvedDraftGroup } from "../lib/draftThreadGroup";
 import { randomUUID } from "../lib/utils";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
@@ -125,6 +126,7 @@ function ThreadGroupDialog({ request }: { request: Request }) {
         ? request.threads
         : shells.filter((thread) => thread.group?.id === request.group.id);
     await setGroups(targets.map((thread) => ({ thread, group: target })));
+    if (request.kind === "dissolve") clearDissolvedDraftGroup(request.group.id);
     close();
   };
 
