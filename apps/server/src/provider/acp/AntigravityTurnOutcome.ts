@@ -332,7 +332,7 @@ async function describeEmptyMcpEnum(root: string, message: string): Promise<stri
   }
   if (matches.length === 0) return undefined;
   // Declaration indexes refer to the outgoing request, not the order of the cache files.
-  return `Gemini rejected an empty enum value for ${JSON.stringify(property)}. Check the cached MCP schemas for ${matches.sort().join(", ")}.`;
+  return `Gemini rejected an empty enum value for ${JSON.stringify(property)} in MCP tool ${matches.sort().join(", ")}. Remove the empty value from that tool's schema.`;
 }
 
 const conversationSegments = ["antigravity-acp", "conversations"];
@@ -453,14 +453,7 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
     }).pipe(Effect.orElseSucceed(() => undefined));
     return message === undefined
       ? failure
-      : {
-          ...failure,
-          failure: makeProviderFailure({
-            ...failure.failure,
-            resetAt: failure.failure.resetAt ?? null,
-            message,
-          }),
-        };
+      : { ...failure, failure: { ...failure.failure, message } };
   });
   promptBaselines.set(check, {
     root: before.root,

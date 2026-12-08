@@ -289,7 +289,7 @@ describe("watchAntigravityPromptOutcome", () => {
           class: "provider_error",
           code: "INVALID_ARGUMENT",
           message:
-            'Gemini rejected an empty enum value for "lang". Check the cached MCP schemas for "capture" / "demo_capture".',
+            'Gemini rejected an empty enum value for "lang" in MCP tool "capture" / "demo_capture". Remove the empty value from that tool\'s schema.',
           retryable: false,
         },
       );
