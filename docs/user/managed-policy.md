@@ -185,7 +185,7 @@ A top-level `ui` block hides parts of the web and desktop interface that your us
 - `settingsSections`: Only these Settings pages are shown; any other Settings link opens the first one.
 - `hiddenSettings`: Settings keys whose rows disappear from Settings and its search, such as `chatWidth`. Hiding does not change the value; lock the setting too if users must not change it some other way. Only settings the Plana policy admin page offers can be hidden.
 - `shell`: `"plana"` marks a policy written for Plana; `"default"` is used when `shell` is left out. The shell hides and presets nothing by itself: list surfaces under `hidden` and defaults under `clientSettings`.
-- `appName`: Replaces "T3 Code" in the window title and at the top of the sidebar.
+- `appName`: Replaces "T3 Code" in the window title, at the top of the sidebar, and on the welcome page.
 - `logoUrl`: An `https://` image used as the favicon and at the top of the sidebar instead of the name.
 
 ## Client settings

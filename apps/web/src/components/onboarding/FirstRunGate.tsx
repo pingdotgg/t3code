@@ -10,6 +10,7 @@ import {
   useClientSettings,
   useClientSettingsHydrationStatus,
 } from "../../hooks/useSettings";
+import { useAppName } from "../../hooks/useAppName";
 import { completeOnboarding } from "../../onboarding/firstRun";
 import {
   isFirstRunWorkspaceProvenanceAuthoritative,
@@ -190,6 +191,7 @@ function FirstRunRecovery({
 }) {
   const settingsReadFailed = reason === "settings";
   const gt = useGT();
+  const appName = useAppName();
   return (
     <main className="flex h-dvh min-h-0 items-center justify-center bg-background px-6 text-foreground">
       <div className="flex max-w-sm flex-col items-center text-center">
@@ -199,7 +201,7 @@ function FirstRunRecovery({
         <p className="mt-2 text-sm text-muted-foreground">
           {settingsReadFailed
             ? gt`Your saved settings could not be loaded.`
-            : gt`T3 Code could not confirm this workspace.`}
+            : gt`${{ appName }} could not confirm this workspace.`}
         </p>
         <Button
           className="mt-5"

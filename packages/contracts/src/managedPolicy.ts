@@ -103,7 +103,7 @@ export const ManagedPolicyUi = Schema.Struct({
   settingsSections: Schema.optionalKey(Schema.NonEmptyArray(TrimmedNonEmptyString)),
   /** Setting keys, such as `"chatWidth"`, whose Settings row and search entry are hidden. */
   hiddenSettings: Schema.optionalKey(Schema.Array(TrimmedNonEmptyString)),
-  /** Names the app in the window title and the sidebar header instead of T3 Code. */
+  /** Names the app in the window title, the sidebar header and the welcome page instead of T3 Code. */
   appName: Schema.optionalKey(TrimmedNonEmptyString),
   /** An image shown in the sidebar header and used as the favicon. */
   logoUrl: Schema.optionalKey(HttpsUrl),
