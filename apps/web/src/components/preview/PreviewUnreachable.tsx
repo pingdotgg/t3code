@@ -17,7 +17,7 @@ interface Props {
   move?: { readonly label: string; readonly onMove: () => void };
 }
 
-export function PreviewFileNotShown({
+function PreviewFileNotShown({
   url,
   fileName,
   downloadUrl,
