@@ -20,7 +20,6 @@ import {
   parseTailscaleServeRootHolders,
   parseTailscaleServeRoutesTo,
   parseTailscaleStatus,
-  probeTailscaleHttpsEndpoint,
   readTailscaleStatus,
   TailscaleCommandExitError,
 } from "./tailscale.ts";
@@ -121,14 +120,14 @@ describe("tailscale", () => {
             ),
           ),
         );
-      const probe = (served: string) =>
-        probeTailscaleHttpsEndpoint({
+      const check = (served: string) =>
+        checkTailscaleHttpsEndpoint({
           baseUrl: "https://desktop.example.ts.net",
           environmentId: "this-environment",
         }).pipe(Effect.provideService(HttpClient.HttpClient, answer(served)));
 
-      assert.isTrue(yield* probe("this-environment"));
-      assert.isFalse(yield* probe("another-environment"));
+      assert.strictEqual(yield* check("this-environment"), "this-server");
+      assert.strictEqual(yield* check("another-environment"), "other");
     }),
   );
 

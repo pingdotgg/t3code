@@ -935,8 +935,31 @@ export const checkTailscaleHttpsEndpoint = Effect.fn("tailscale.checkTailscaleHt
   ),
 );
 
-export const probeTailscaleHttpsEndpoint = (input: {
-  readonly baseUrl: string;
-  readonly environmentId: string;
-  readonly timeout?: Duration.Input;
-}) => checkTailscaleHttpsEndpoint(input).pipe(Effect.map((answer) => answer === "this-server"));
+/**
+ * Whether the Serve URL `baseUrl` answers as `environmentId`. On macOS, the open-source
+ * `tailscaled` drops connections from its own machine to its Serve listener, so when this machine
+ * cannot connect at all, a root route for that host and port proxying to `target` answers instead.
+ */
+export const probeTailscaleHttpsEndpoint = Effect.fn("tailscale.probeTailscaleHttpsEndpoint")(
+  function* (input: {
+    readonly baseUrl: string;
+    readonly environmentId: string;
+    readonly target: { readonly host: string; readonly port: number };
+    readonly timeout?: Duration.Input;
+  }) {
+    const answer = yield* checkTailscaleHttpsEndpoint(input);
+    if (answer !== "unreachable") return answer === "this-server";
+    const url = new URL(input.baseUrl);
+    const servePort = Number(url.port || DEFAULT_TAILSCALE_SERVE_PORT);
+    const routes = yield* readTailscaleServeRoutesTo(input.target).pipe(
+      Effect.orElseSucceed(() => []),
+    );
+    return routes.some(
+      (route) =>
+        route.servePort === servePort &&
+        route.mount === "/" &&
+        route.ambiguous === undefined &&
+        route.host?.toLowerCase() === url.hostname.toLowerCase(),
+    );
+  },
+);

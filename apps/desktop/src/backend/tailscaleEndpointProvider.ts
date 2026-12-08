@@ -113,11 +113,18 @@ function resolveTailscaleIpAdvertisedEndpoints(input: {
 }
 
 // The backend may run elsewhere (WSL), so ask it for its id instead of reading the state dir.
-const probeServesThisBackend = (localHttpUrl: string) => (baseUrl: string) =>
-  HttpClient.get(new URL("/.well-known/t3/environment", localHttpUrl)).pipe(
+// Serve reaches the backend on this machine's loopback, where `manageTailscaleServe` points it.
+const probeServesThisBackend = (localPort: number) => (baseUrl: string) =>
+  HttpClient.get(`http://127.0.0.1:${localPort}/.well-known/t3/environment`).pipe(
     Effect.flatMap(HttpClientResponse.filterStatusOk),
     Effect.flatMap(HttpClientResponse.schemaBodyJson(ExecutionEnvironmentDescriptor)),
-    Effect.flatMap(({ environmentId }) => probeTailscaleHttpsEndpoint({ baseUrl, environmentId })),
+    Effect.flatMap(({ environmentId }) =>
+      probeTailscaleHttpsEndpoint({
+        baseUrl,
+        environmentId,
+        target: { host: "127.0.0.1", port: localPort },
+      }),
+    ),
     Effect.orElseSucceed(() => false),
   );
 
@@ -125,11 +132,14 @@ const resolveTailscaleMagicDnsAdvertisedEndpoint = Effect.fn(
   "resolveTailscaleMagicDnsAdvertisedEndpoint",
 )(function* (input: {
   readonly dnsName: string | null;
-  readonly localHttpUrl: string;
+  readonly localPort: number;
   readonly serveEnabled: boolean;
   readonly servePort?: number;
-  readonly probe?: (baseUrl: string) => Effect.Effect<boolean, never, HttpClient.HttpClient>;
-}): Effect.fn.Return<Option.Option<AdvertisedEndpoint>, never, HttpClient.HttpClient> {
+}): Effect.fn.Return<
+  Option.Option<AdvertisedEndpoint>,
+  never,
+  HttpClient.HttpClient | ChildProcessSpawner.ChildProcessSpawner
+> {
   if (!input.dnsName) {
     return Option.none();
   }
@@ -138,8 +148,9 @@ const resolveTailscaleMagicDnsAdvertisedEndpoint = Effect.fn(
     magicDnsName: input.dnsName,
     ...(input.servePort === undefined ? {} : { servePort: input.servePort }),
   });
-  const probe = (input.probe ?? probeServesThisBackend(input.localHttpUrl))(httpBaseUrl);
-  const isReachable = input.serveEnabled ? yield* probe : false;
+  const isReachable = input.serveEnabled
+    ? yield* probeServesThisBackend(input.localPort)(httpBaseUrl)
+    : false;
 
   return Option.some(
     createAdvertisedEndpoint({
@@ -170,7 +181,6 @@ export const resolveTailscaleAdvertisedEndpoints = Effect.fn("resolveTailscaleAd
       never,
       ChildProcessSpawner.ChildProcessSpawner
     >;
-    readonly probe?: (baseUrl: string) => Effect.Effect<boolean, never, HttpClient.HttpClient>;
   }): Effect.fn.Return<
     readonly AdvertisedEndpoint[],
     never,
@@ -187,10 +197,9 @@ export const resolveTailscaleAdvertisedEndpoints = Effect.fn("resolveTailscaleAd
     const ipEndpoints = resolveTailscaleIpAdvertisedEndpoints({ ...input, status });
     const magicDnsEndpoint = yield* resolveTailscaleMagicDnsAdvertisedEndpoint({
       dnsName: status?.magicDnsName ?? null,
-      localHttpUrl: `http://127.0.0.1:${input.port}`,
+      localPort: input.port,
       serveEnabled: input.serveEnabled === true,
       ...(input.servePort === undefined ? {} : { servePort: input.servePort }),
-      ...(input.probe === undefined ? {} : { probe: input.probe }),
     });
 
     return Option.match(magicDnsEndpoint, {
