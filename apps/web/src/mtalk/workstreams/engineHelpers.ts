@@ -124,10 +124,7 @@ export function briefContext(
   };
 }
 
-export function newerBrief(
-  cached: WorkstreamBrief | null | undefined,
-  incoming: WorkstreamBrief | null,
-) {
+function newerBrief(cached: WorkstreamBrief | null | undefined, incoming: WorkstreamBrief | null) {
   return incoming && (!cached || incoming.writtenAt >= cached.writtenAt) ? incoming : cached;
 }
 export function briefReadState(

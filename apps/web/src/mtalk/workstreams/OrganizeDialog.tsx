@@ -71,8 +71,6 @@ export function OrganizeDialog({
       return;
     }
     setBusy(true);
-    setRetryName(target);
-    setRetryMerge(merging);
     const moving = retry && Object.is(target, retryName) && failed?.length ? failed : threads;
     let missing: readonly Pick<WorkstreamThread, "environmentId" | "threadId" | "tags">[];
     let recordsMoved = true;
@@ -109,6 +107,9 @@ export function OrganizeDialog({
           return { briefs, goals, briefMissing };
         });
     } else missing = await move(moving, target);
+    // Recorded after the await so edits made while it ran can't change what Retry repeats.
+    setRetryName(target);
+    setRetryMerge(merging);
     setRecordError(!recordsMoved);
     setBusy(false);
     if (!missing.length && recordsMoved) {
