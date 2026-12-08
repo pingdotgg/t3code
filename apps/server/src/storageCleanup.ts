@@ -1573,13 +1573,11 @@ const make = Effect.gen(function* () {
             () => Effect.succeed(false),
           ),
         );
-        // Threads bound to another checkout in this task folder share it, since removal takes the whole folder.
+        // Threads bound to another checkout or a subdirectory inside the removed folder share it.
         const threadsElsewhereInFolder = (keys: ReadonlyArray<string>) =>
-          taskFolder === null
-            ? Effect.succeed(0)
-            : Effect.filter(keys, (key) =>
-                key === worktreeKey ? Effect.succeed(false) : occupies(guardedPaths, key),
-              ).pipe(Effect.map((nested) => nested.length));
+          Effect.filter(keys, (key) =>
+            key === worktreeKey ? Effect.succeed(false) : occupies(guardedPaths, key),
+          ).pipe(Effect.map((nested) => nested.length));
         if (!exists) return;
         if (deleted && !settings.worktreeOnDelete) return keep("no rules apply");
         const elsewhere = yield* threadsElsewhereInFolder(liveKeys);
