@@ -123,6 +123,8 @@ export const notificationKindOf = (
     thread.latestRunCompletedAt !== prev.completedAt &&
     thread.status !== "interrupted" &&
     thread.status !== "cancelled" &&
+    // A run parked on awaited background work is not done yet, as apps/web's coordinator hears it.
+    thread.status !== "waiting" &&
     !thread.hasPendingApproval;
   return completed ? "completion" : null;
 };

@@ -31,7 +31,10 @@ import {
 import { contextCompactionLabel } from "@t3tools/client-runtime/work-log/presentation";
 import { projectKey } from "@t3tools/client-runtime/state/entities";
 import { pendingSubagentRequestsByThread } from "@t3tools/client-runtime/state/threads";
-import { backgroundWorkNeedsUserAction } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+import {
+  backgroundWorkHoldsCompletion,
+  backgroundWorkNeedsUserAction,
+} from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import {
   threadAwaitsAdoption,
   threadCanStartHandoff,
@@ -567,7 +570,7 @@ const projectShellThread = (environmentId: EnvironmentId, thread: ShellThread): 
   environmentId,
   projectId: thread.projectId,
   title: thread.title,
-  status: thread.status,
+  status: shellStatus(thread),
   provider: thread.modelSelection.instanceId,
   model: thread.modelSelection.model,
   interactionMode: thread.interactionMode,
@@ -633,6 +636,21 @@ const projectShellThread = (environmentId: EnvironmentId, thread: ShellThread): 
     (thread.pendingBackgroundTasks ?? []).filter((task) => task.kind === "subagent").length,
   linkOrigin: thread.linkOrigin?.label ?? null,
 });
+
+/**
+ * apps/web's shellRuntime and list status: a run parked on awaited background work, or one
+ * blocked on another thread, is waiting rather than done or working.
+ */
+const shellStatus = (thread: ShellThread): string => {
+  if (
+    backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks ?? []) &&
+    thread.status !== "failed"
+  )
+    return "waiting";
+  return thread.status === "running" && thread.blockedOnThreadWait === true
+    ? "waiting"
+    : thread.status;
+};
 
 /** apps/web's presentThreadShell: the newest of an open question and every marked wait. */
 const pendingUserInputAt = (thread: ShellThread) =>

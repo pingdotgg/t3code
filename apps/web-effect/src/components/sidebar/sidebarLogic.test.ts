@@ -133,7 +133,7 @@ describe("pending requests from the shell, as apps/web (#51045)", () => {
         { taskId: "login", kind: "command", awaited: true, ...needsUserAction },
       ],
     });
-    assert.notStrictEqual(statuses([shell("plain", login({}))]).plain, "input");
+    assert.deepStrictEqual(statuses([shell("plain", login({}))]), { plain: "waiting" });
     assert.deepStrictEqual(
       statuses([
         shell("login", login({ needsUserAction: true, needsUserActionAt: "2026-12-07T11:00:00Z" })),
