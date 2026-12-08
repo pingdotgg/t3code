@@ -622,7 +622,7 @@ const make = Effect.gen(function* () {
       ];
       // A retry still confirms the import it sent when the checkout is gone since.
       const orSentBundle = <E>(error: E) =>
-        handoff.sentBundle === undefined ? Effect.fail(error) : Effect.succeed(undefined);
+        handoff.sentBundle === undefined ? Effect.fail(error) : Effect.undefined;
       const packed =
         cwd === undefined
           ? undefined
