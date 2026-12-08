@@ -22,6 +22,8 @@ running while you work.
 
 Open **View → Use Custom Frontend…** in the desktop app. Paste a development server URL or a build folder path, then choose **Trust and Use**. T3 Code remembers this choice on this device.
 
+On Windows and Linux the window has no menu bar. Open the menu with the **Application menu** button (☰) at the top left of the window.
+
 - **Live edits** — In a compatible T3 Code checkout, run `vp run dev:web` and paste the **Local** URL. React and CSS changes usually appear without a page reload. Changes outside a component can reload the whole window.
 - **Built files** — Paste the full path to the folder containing `index.html`, such as `~/projects/t3code/apps/web/dist`, or choose **Browse…**. T3 Code watches the folder and reloads when the build changes.
 
@@ -81,7 +83,7 @@ Paste the server’s root URL, without a path, pairing code or query string. Com
 
 ## Switch back or recover
 
-**View → Restore Bundled Frontend** clears your saved choice. The desktop app owns this menu, so you can use it even if the custom page is blank or stuck.
+**View → Restore Bundled Frontend** clears your saved choice. The desktop app owns this menu, so on macOS you can use it even if the custom page is blank or stuck. On Windows and Linux the menu button is part of the page, so a custom page that is blank or has no button can’t open it. Quit T3 Code, stop the development server or move the build folder, and start T3 Code again. It opens with the bundled frontend when the saved source is missing.
 
 If the current build disappears, the window reloads when `index.html` returns. You can also choose **Try again** after fixing a failed load. Both the load error page and the app’s crash screen offer **Use bundled frontend** to switch back.
 

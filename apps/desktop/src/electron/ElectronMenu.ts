@@ -27,9 +27,15 @@ export interface ElectronMenuTemplateInput {
   readonly source: Option.Option<NonNullable<Electron.PopupOptions["sourceType"]>>;
 }
 
+export interface ElectronMenuApplicationPopupInput {
+  readonly window: Electron.BrowserWindow;
+  readonly position: ElectronMenuPosition;
+}
+
 const ElectronMenuOperation = Schema.Literals([
   "set-application-menu",
   "popup-template",
+  "popup-application-menu",
   "show-context-menu",
 ]);
 
@@ -60,6 +66,9 @@ export class ElectronMenu extends Context.Service<
       input: ElectronMenuContextInput,
     ) => Effect.Effect<Option.Option<string>>;
     readonly popupTemplate: (input: ElectronMenuTemplateInput) => Effect.Effect<void>;
+    readonly popupApplicationMenu: (
+      input: ElectronMenuApplicationPopupInput,
+    ) => Effect.Effect<void>;
   }
 >()("@t3tools/desktop/electron/ElectronMenu") {}
 
@@ -254,6 +263,29 @@ export const make = Effect.gen(function* () {
                 cause,
               }),
           }).pipe(Effect.orDie);
+    }),
+    popupApplicationMenu: Effect.fn("ElectronMenu.popupApplicationMenu")(function (input) {
+      const menu = Electron.Menu.getApplicationMenu();
+      if (menu === null) return Effect.void;
+      const position = normalizePosition(
+        Option.some(input.position),
+        input.window.webContents.getZoomFactor(),
+      );
+      return Effect.try({
+        try: () =>
+          menu.popup({
+            window: input.window,
+            ...(Option.isSome(position) ? position.value : {}),
+          }),
+        catch: (cause) =>
+          new ElectronMenuOperationError({
+            operation: "popup-application-menu",
+            platform,
+            windowId: input.window.id,
+            itemCount: menu.items.length,
+            cause,
+          }),
+      }).pipe(Effect.orDie);
     }),
     showContextMenu: Effect.fn("ElectronMenu.showContextMenu")(function (input) {
       return Effect.callback<Option.Option<string>>((resume) => {

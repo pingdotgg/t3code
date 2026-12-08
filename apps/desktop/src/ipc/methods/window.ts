@@ -417,6 +417,19 @@ export const showContextMenu = DesktopIpc.makeIpcMethod({
   }),
 });
 
+export const showApplicationMenu = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.APPLICATION_MENU_CHANNEL,
+  payload: ContextMenuPosition,
+  result: Schema.Void,
+  handler: Effect.fn("desktop.ipc.window.showApplicationMenu")(function* (position) {
+    const electronMenu = yield* ElectronMenu.ElectronMenu;
+    const electronWindow = yield* ElectronWindow.ElectronWindow;
+    const window = yield* electronWindow.focusedMainOrFirst;
+    if (Option.isNone(window)) return;
+    yield* electronMenu.popupApplicationMenu({ window: window.value, position });
+  }),
+});
+
 export const openExternal = DesktopIpc.makeIpcMethod({
   channel: IpcChannels.OPEN_EXTERNAL_CHANNEL,
   payload: Schema.String,

@@ -6439,6 +6439,7 @@
   "7d4bb884e519b298": "Les fichiers sont copiés une fois le clonage terminé. Les dossiers entièrement ignorés par git, comme node_modules, sont exclus.",
   "10da7d087cc8511f": "Fermer",
   "68c3fc91482c027e": "Fermer (Esc)",
+  "b590e9f29101f52d": "Menu de l’application",
   "9cf217639b7829ef": "Afficher/masquer la barre latérale principale",
   "5a5871ff4f304d82": ["Afficher/masquer la barre latérale principale (", ["shortcut"], ")"],
   "3d57efc5e941cd4b": "Conversations",

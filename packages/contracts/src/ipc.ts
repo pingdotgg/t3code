@@ -1226,6 +1226,8 @@ export interface DesktopBridge {
     position?: { x: number; y: number },
     source?: ContextMenuSource,
   ) => Promise<T | null>;
+  /** Opens the native application menu, for windows whose hidden title bar has no menu bar. */
+  showApplicationMenu: (position: { x: number; y: number }) => Promise<void>;
   receiveProviderAuthCallback: (authorizationUrl: string) => Promise<string>;
   cancelProviderAuthCallback: (authorizationUrl: string) => Promise<void>;
   startFileDrag: (input: { environmentId: EnvironmentId; path: string }) => Promise<boolean>;

@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { useGT } from "gt-react";
+import { MenuIcon } from "lucide-react";
 import * as Schema from "effect/Schema";
 import {
   useEffect,
@@ -67,8 +68,19 @@ import { appAtomRegistry } from "../rpc/atomRegistry";
 import { registerCommands, registerMenuAction } from "../shortcuts/dispatcher";
 import { resolveThreadRouteRef } from "../threadRoutes";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
+import { Button } from "./ui/button";
 
 const MACOS_TRAFFIC_LIGHTS_LEFT_INSET = "var(--desktop-window-controls-inset, 90px)";
+// Desktop windows off macOS hide the title bar, so the menu bar has nowhere to draw.
+// The menu button takes the first control slot and the sidebar toggle moves right.
+const APPLICATION_MENU_LEFT_INSET =
+  "calc(env(titlebar-area-x, 0px) + var(--workspace-controls-left-inset) + var(--workspace-titlebar-control-size))";
+
+function applicationMenuBridge() {
+  if (!isElectron || isMacPlatform(navigator.platform)) return null;
+  const showApplicationMenu = window.desktopBridge?.showApplicationMenu;
+  return typeof showApplicationMenu === "function" ? showApplicationMenu : null;
+}
 
 function subscribeToViewportWidth(onChange: () => void): () => void {
   window.addEventListener("resize", onChange);
@@ -395,6 +407,7 @@ function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
       )}
       data-sidebar-control=""
     >
+      <ApplicationMenuButton onBackdrop={isSidebarVisible && stageBackdropVariant !== null} />
       {showSidebar ? (
         <SharedTooltipTrigger
           render={
@@ -415,6 +428,39 @@ function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
           side="bottom"
         />
       ) : null}
+    </div>
+  );
+}
+
+function ApplicationMenuButton({ onBackdrop }: { readonly onBackdrop: boolean }) {
+  const gt = useGT();
+  const showApplicationMenu = applicationMenuBridge();
+  if (!showApplicationMenu) return null;
+  const label = gt`Application menu`;
+  // The controls start after this slot (APPLICATION_MENU_LEFT_INSET), so it sits left of them.
+  return (
+    <div className="absolute inset-y-0 right-full flex items-center">
+      <SharedTooltipTrigger
+        render={
+          <Button
+            aria-label={label}
+            className={cn(
+              "pointer-events-auto [-webkit-app-region:no-drag]",
+              onBackdrop && "relative top-auto translate-y-0",
+            )}
+            onClick={(event) => {
+              const rect = event.currentTarget.getBoundingClientRect();
+              void showApplicationMenu({ x: rect.left, y: rect.bottom });
+            }}
+            size="icon-sm"
+            variant={onBackdrop ? "media-navigation" : "ghost"}
+          />
+        }
+        label={label}
+        side="bottom"
+      >
+        <MenuIcon className="size-4" />
+      </SharedTooltipTrigger>
     </div>
   );
 }
@@ -465,7 +511,9 @@ export function AppSidebarLayout({
   const windowControlsInsetStyle = (
     isMacosDesktop && !isWindowFullscreen
       ? { "--workspace-controls-left": MACOS_TRAFFIC_LIGHTS_LEFT_INSET }
-      : {}
+      : applicationMenuBridge()
+        ? { "--workspace-controls-left": APPLICATION_MENU_LEFT_INSET }
+        : {}
   ) as CSSProperties;
   const sidebarProviderStyle = {
     "--sidebar-width": `${clampThreadSidebarWidth(sidebarWidth, sidebarMinimumWidth, sidebarMaximumWidth)}px`,
