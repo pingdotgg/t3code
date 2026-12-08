@@ -34,9 +34,9 @@ import {
 } from "@t3tools/provider-acp/server/clientPolicy";
 import type { AcpSessionModeState } from "@t3tools/provider-acp/server/runtimeModel";
 import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
-import { T3_MCP_TOOL_NAMES } from "@t3tools/shared/t3McpToolPresentation";
 import packageJson from "../../../package.json" with { type: "json" };
 import { TOOL_CALL, TOOL_SEARCH } from "../../mcp/McpToolExposure.ts";
+import { T3_MCP_SERVER_TOOL_NAMES } from "../../mcp/T3McpToolNames.ts";
 import { normalizeAntigravitySessionUpdate } from "./AntigravityProtocol.ts";
 
 export interface AntigravityAcpRuntimeInput extends Omit<
@@ -199,14 +199,14 @@ const isAntigravityT3McpTool = (
   tool: string,
   toolArgs: Record<string, unknown> | undefined,
 ): boolean => {
-  if (T3_MCP_TOOL_NAMES.has(tool) || tool === TOOL_SEARCH) return true;
+  if (T3_MCP_SERVER_TOOL_NAMES.has(tool) || tool === TOOL_SEARCH) return true;
   if (tool !== TOOL_CALL) return false;
   const target = typeof toolArgs?.name === "string" ? toolArgs.name.trim() : "";
   return (
     target.length > 0 &&
     target !== TOOL_CALL &&
     target !== TOOL_SEARCH &&
-    T3_MCP_TOOL_NAMES.has(target)
+    T3_MCP_SERVER_TOOL_NAMES.has(target)
   );
 };
 
