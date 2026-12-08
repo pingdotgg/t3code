@@ -221,16 +221,7 @@ const make = Effect.gen(function* () {
               defaultSelection: defaults.defaultModelSelection,
               fallbackSelection: defaults.fallbackModelSelection,
               providers: yield* providers.getProviders,
-              usageLimitSources: yield* Effect.serviceOption(
-                UsageLimitSources.UsageLimitSources,
-              ).pipe(
-                Effect.flatMap(
-                  Option.match({
-                    onNone: () => Effect.succeed(undefined),
-                    onSome: (sources) => sources.current,
-                  }),
-                ),
-              ),
+              usageLimitSources: yield* UsageLimitSources.currentIfRunning,
               settings: defaults,
               projectId,
               now: DateTime.toEpochMillis(yield* DateTime.now),

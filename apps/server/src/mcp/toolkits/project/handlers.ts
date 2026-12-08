@@ -467,16 +467,7 @@ const launchesThread = McpToolAccess.startsThreads(
               providers: yield* ProviderRegistry.ProviderRegistry.pipe(
                 Effect.flatMap((registry) => registry.getProviders),
               ),
-              usageLimitSources: yield* Effect.serviceOption(
-                UsageLimitSources.UsageLimitSources,
-              ).pipe(
-                Effect.flatMap(
-                  Option.match({
-                    onNone: () => Effect.succeed(undefined),
-                    onSome: (sources) => sources.current,
-                  }),
-                ),
-              ),
+              usageLimitSources: yield* UsageLimitSources.currentIfRunning,
               settings: projectDefaults,
               projectId,
               now: DateTime.toEpochMillis(yield* DateTime.now),

@@ -18,6 +18,7 @@ import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
@@ -375,6 +376,16 @@ export const make = Effect.gen(function* () {
 
 export const layer = Layer.effect(UsageLimitSources, make).pipe(
   Layer.provide(SecretResolverLayer.layer),
+);
+
+/** The latest hub snapshots, or undefined where the hubs are not running. */
+export const currentIfRunning = Effect.serviceOption(UsageLimitSources).pipe(
+  Effect.flatMap(
+    Option.match({
+      onNone: () => Effect.undefined,
+      onSome: (sources) => sources.current,
+    }),
+  ),
 );
 
 /** A hub returns a usage limit only when every account it routes the model to is spent. */
