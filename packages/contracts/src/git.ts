@@ -90,6 +90,8 @@ export const VcsRef = Schema.Struct({
   upstreamRef: Schema.optional(GitRefName),
   current: Schema.Boolean,
   isDefault: Schema.Boolean,
+  /** Unix seconds of the ref's last commit, for the picker's age column. */
+  lastCommitAt: Schema.optional(NonNegativeInt),
   worktreePath: NonBlankString.pipe(Schema.NullOr),
 });
 export type VcsRef = typeof VcsRef.Type;

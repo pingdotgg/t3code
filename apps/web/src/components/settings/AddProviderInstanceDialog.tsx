@@ -689,7 +689,7 @@ export function AddProviderInstanceDialog({
                       id="add-provider-label"
                       aria-describedby="add-provider-label-description"
                       size="sm"
-                      className="w-full @min-[32rem]/settings-row:w-56"
+                      className="w-full @min-[26rem]/settings-row:w-56"
                       placeholder={gt`e.g. Work`}
                       value={label}
                       onChange={(event) => setIdentityDraft({ label: event.target.value })}
@@ -728,7 +728,7 @@ export function AddProviderInstanceDialog({
                           : "add-provider-instance-id-description"
                       }
                       size="sm"
-                      className="w-full @min-[32rem]/settings-row:w-56"
+                      className="w-full @min-[26rem]/settings-row:w-56"
                       placeholder={`${driver}_work`}
                       value={instanceId}
                       onChange={(event) => {

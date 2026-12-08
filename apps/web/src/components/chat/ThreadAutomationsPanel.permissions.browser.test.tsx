@@ -75,6 +75,8 @@ it.each([true, false])("runs scheduled work only with task permission (%s)", asy
   state.allowed = allowed;
   await renderPanel();
   const run = page.getByRole("menuitem", { name: "Run Daily review now" }).element();
+  expect(run).toBeDefined();
+  expect(run.getAttribute("aria-disabled")).toBe(allowed ? null : "true");
   await act(async () => run.dispatchEvent(new MouseEvent("click", { bubbles: true })));
   expect(state.run).toHaveBeenCalledTimes(allowed ? 1 : 0);
 });

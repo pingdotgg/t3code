@@ -1,5 +1,5 @@
 import { ArrowDownIcon, ArrowUpIcon, PencilIcon, PlusIcon, StarIcon, XIcon } from "lucide-react";
-import { msg, T, useGT, useMessages, plural, part } from "gt-react";
+import { msg, T, useGT, useMessages } from "gt-react";
 import { memo, useEffect, useRef, useState } from "react";
 import {
   ProviderDriverKind,
@@ -17,7 +17,6 @@ import { MAX_CUSTOM_MODEL_LENGTH } from "../../modelSelection";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Switch } from "../ui/switch";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { CustomModelEditor } from "./CustomModelEditor";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
@@ -175,9 +174,6 @@ export function ProviderModelsSection({
     modelOrder,
   });
   const favoriteCount = displayModels.filter((model) => favoriteModelSet.has(model.slug)).length;
-  const hiddenCount = displayModels.filter(
-    (model) => !model.isCustom && hiddenModelSet.has(model.slug),
-  ).length;
   const flagMissingReasoning = models.some(hasReasoningControl);
   const showFilter = models.length > FILTER_THRESHOLD;
   const normalizedFilter = filter.trim().normalize("NFC").toLowerCase();
@@ -385,40 +381,6 @@ export function ProviderModelsSection({
               {allBuiltInModelsHidden ? gt`Enable all` : gt`Disable all`}
             </Button>
           ) : null}
-          <span className="text-xs text-muted-foreground">
-            <Tooltip>
-              <TooltipTrigger render={<span tabIndex={0} />}>
-                {gt`${plural(
-                  { count: models.length },
-                  {
-                    one: part`${{ count: models.length }} model`,
-                    other: part`${{ count: models.length }} models`,
-                  },
-                )}`}
-              </TooltipTrigger>
-              <TooltipPopup>
-                <span className="grid gap-1">
-                  <span>
-                    {gt`${plural(
-                      { count: favoriteCount },
-                      {
-                        one: part`${{ count: favoriteCount }} favorite`,
-                        other: part`${{ count: favoriteCount }} favorites`,
-                      },
-                    )}`}
-                  </span>
-                  <span>
-                    {gt`${plural(
-                      { count: hiddenCount },
-                      {
-                        other: part`${{ count: hiddenCount }} hidden`,
-                      },
-                    )}`}
-                  </span>
-                </span>
-              </TooltipPopup>
-            </Tooltip>
-          </span>
         </div>
         {driverKind !== "antigravity" && !isAdding ? (
           <Button
@@ -564,7 +526,12 @@ const ProviderModelRow = memo(function ProviderModelRow({
   const gt = useGT();
   const m = useMessages();
   const capLabels = describeModelCapabilities(model, flagMissingReasoning, m);
-  const nameClassName = cn("text-xs", isHidden ? "text-muted-foreground" : "text-foreground");
+  const descriptor = [
+    model.name !== model.slug ? model.slug : null,
+    model.isCustom ? gt({ context: "badge, user-added model" })`custom` : null,
+    ...capLabels,
+  ].filter((part) => part !== null);
+  const nameClassName = cn("text-label", isHidden ? "text-muted-foreground" : "text-foreground");
   const pickerTooltip = model.isCustom
     ? gt`Custom models are always shown in the picker`
     : isHidden
@@ -575,7 +542,7 @@ const ProviderModelRow = memo(function ProviderModelRow({
     <div
       data-model-slug={model.slug}
       className={cn(
-        "grid h-7 grid-cols-[1.5rem_minmax(0,1fr)_auto_minmax(5.5rem,auto)_auto] items-center gap-2 rounded-row px-2 transition-colors hover:surface-ghost-hover",
+        "grid grid-cols-[1.5rem_minmax(0,1fr)_auto_auto] items-center gap-2 rounded-row px-2 py-1 transition-colors hover:surface-ghost-hover",
         isHidden && "opacity-50",
       )}
     >
@@ -597,48 +564,22 @@ const ProviderModelRow = memo(function ProviderModelRow({
       >
         <StarIcon className={cn("size-3", isFavorite && "fill-current text-warning-foreground")} />
       </SharedTooltipTrigger>
-      <span className="flex min-w-0 items-baseline gap-2">
-        <SharedTooltipTrigger
-          render={
-            <span tabIndex={0} className="flex min-w-0 items-baseline gap-2 overflow-hidden" />
-          }
-          label={
-            <>
-              <div>{model.name}</div>
-              {model.name !== model.slug ? (
-                <code className="text-micro font-mono text-dim-foreground">{model.slug}</code>
-              ) : null}
-            </>
-          }
-          align="start"
-        >
-          <span className={cn(nameClassName, "max-w-full shrink-0 truncate")}>{model.name}</span>
-          {model.name !== model.slug ? (
-            <code className="truncate font-mono text-2xs text-dim-foreground">{model.slug}</code>
-          ) : null}
-        </SharedTooltipTrigger>
-        {model.isCustom ? (
-          <span className="shrink-0 text-2xs text-dim-foreground">
-            {gt({ context: "badge, user-added model" })`custom`}
-          </span>
-        ) : null}
-      </span>
-      <span className="text-2xs text-dim-foreground">
-        {capLabels.length > 0 ? (
-          <span className="hidden sm:inline">
-            <Tooltip>
-              <TooltipTrigger render={<span tabIndex={0} />}>{capLabels[0]}</TooltipTrigger>
-              <TooltipPopup>
-                <span className="grid gap-1">
-                  {capLabels.map((label) => (
-                    <span key={label}>{label}</span>
-                  ))}
-                </span>
-              </TooltipPopup>
-            </Tooltip>
-          </span>
-        ) : null}
-      </span>
+      <SharedTooltipTrigger
+        render={<span tabIndex={0} className="flex min-w-0 flex-col" />}
+        label={
+          <>
+            <div>{model.name}</div>
+            {descriptor.map((detail) => (
+              <span key={detail} className="block">
+                {detail}
+              </span>
+            ))}
+          </>
+        }
+        align="start"
+      >
+        <span className={cn(nameClassName, "truncate")}>{model.name}</span>
+      </SharedTooltipTrigger>
       <span className="flex shrink-0 items-center justify-end gap-0.5">
         {!isHidden && !isFiltering ? (
           <>

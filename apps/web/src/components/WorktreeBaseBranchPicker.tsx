@@ -10,6 +10,8 @@ import { useAtomCommand } from "../state/use-atom-command";
 import { vcsEnvironment } from "../state/vcs";
 import { BranchPicker, BranchPickerRefItem } from "./BranchPicker";
 import {
+  groupLabelsForPickerItems,
+  orderRefNamesByGroup,
   resolveBranchTriggerLabel,
   sanitizeNewRefName,
   shouldIncludeBranchPickerItem,
@@ -95,7 +97,7 @@ export function WorktreeBaseBranchPicker({
     messages,
   );
   const branchByName = new Map(branches.refs.map((branch) => [branch.name, branch]));
-  const items = [...branchByName.keys()];
+  const items = orderRefNamesByGroup(branches.refs);
   const normalizedQuery = trimAsciiWhitespace(query).toLowerCase();
   const filteredItems = items.filter((itemValue) =>
     shouldIncludeBranchPickerItem({
@@ -104,6 +106,9 @@ export function WorktreeBaseBranchPicker({
       createBranchItemValue: null,
       checkoutPullRequestItemValue: null,
     }),
+  );
+  const groupLabels = groupLabelsForPickerItems(filteredItems, (name) =>
+    branchByName.get(name)?.isRemote ? "Remote" : "Local",
   );
   const hasNextPage = branches.data?.nextCursor != null;
   const shown = branches.refs.length;
@@ -147,7 +152,7 @@ export function WorktreeBaseBranchPicker({
       isLoadingRefs={branches.isLoadingFirstPage}
       originControl={{ checked: startFromOrigin, onCheckedChange: onStartFromOriginChange }}
       popupProps={{ align: "start", side: "bottom", className: "flex w-90 flex-col" }}
-      getItemGroup={(name) => (branchByName.get(name)?.isRemote ? "Remote" : "Local")}
+      getItemType={(name) => (groupLabels.has(name) ? "ref-with-label" : "ref")}
       renderItem={(name, index) => {
         const branch = branchByName.get(name);
         return branch ? (
@@ -155,6 +160,8 @@ export function WorktreeBaseBranchPicker({
             branch={branch}
             projectCwd={cwd}
             index={index}
+            selected={branch.name === value}
+            groupLabel={groupLabels.get(name) ?? null}
             onClick={() => {
               onValueChange(branch.name);
               handleOpenChange(false);

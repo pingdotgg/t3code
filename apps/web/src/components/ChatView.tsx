@@ -362,6 +362,8 @@ import { sideThreadComposer, sideThreadKindOf } from "@t3tools/client-runtime/si
 import { useOpenSurfaceInMainView } from "../hooks/useOpenSurfaceInMainView";
 import { useRemoteOpenState } from "~/remoteOpen";
 import { shouldShowOpenInPicker } from "./chat/OpenInPicker.logic";
+import { PaneHeaderActions } from "./chat/PaneHeaderActions";
+import GitActionsControl from "./GitActionsControl";
 import { useOpenFavoriteEditorShortcut } from "./chat/OpenInPickerShortcut";
 import {
   PanelLayoutControls,
@@ -4002,6 +4004,13 @@ export default function ChatView(props: ChatViewProps) {
   const threadPanelHeaderControl = <ThreadPanelHeaderControl {...panelToggleControlProps} />;
   const panelLayoutControls = (
     <WorkspaceTitlebarControls rightPanelOpen={rightPanelOpen} maximized={rightPanelMaximized}>
+      <PaneHeaderActions
+        environmentId={activeThread.environmentId}
+        threadId={activeThread.id}
+        {...(draftId ? { draftId } : {})}
+        activeProjectName={activeProject?.title}
+        projectId={activeProject?.id ?? null}
+      />
       {panelToggleControls}
     </WorkspaceTitlebarControls>
   );
@@ -4023,7 +4032,7 @@ export default function ChatView(props: ChatViewProps) {
   const content = (
     <div
       ref={setWorkspaceLayoutElement}
-      className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden bg-background"
+      className="@container/header-actions relative flex min-h-0 min-w-0 flex-1 overflow-hidden bg-background"
     >
       {embedded ? null : (
         <DeviceSetupDialogHost threadKey={activeThreadKey} threadRef={activeThreadRef} />
@@ -4809,13 +4818,23 @@ export default function ChatView(props: ChatViewProps) {
         worktreePath={activeThread?.worktreePath ?? null}
         onConfirm={onConfirmRevertStable}
       />
-      {embedded ? null : <LinkPullRequestDialogHost />}
+      {embedded ? null : <LinkPullRequestDialogHost hostThreadRef={routeThreadRef} />}
       {embedded || backgroundThread ? null : <ThreadHandoffFollower shell={activeThreadShell} />}
       <ThreadVisitWatermark threadRef={routeThreadRef} />
       <ExpandedImageDialogHost
         threadKey={routeThreadKey}
         onAttachFile={canAttachPreviewFile ? onAttachPreviewFile : undefined}
       />
+      {gitCwd && isGitRepo ? (
+        <GitActionsControl
+          presentation="shortcut"
+          listenForShortcuts={!embedded && !backgroundThread}
+          gitCwd={gitCwd}
+          name={activeProject?.title ?? ""}
+          activeThreadRef={activeThreadRef}
+          {...(draftId ? { draftId } : {})}
+        />
+      ) : null}
     </div>
   );
   return (

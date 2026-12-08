@@ -1,6 +1,7 @@
 import { ThreadDetailsControl } from "./chat/ThreadDetailsControl";
 import { contextMenuSourceOf } from "../contextMenuSource";
 import { ComposerContextLabel } from "./ComposerContextLabel";
+import { changeRequestTermKind } from "./pullRequest/changeRequestTerm";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   isAtomCommandInterrupted,
@@ -12,11 +13,14 @@ import {
   trimAsciiWhitespace,
   type ContextMenuItem,
   type EnvironmentId,
+  type ProjectId,
+  type PullRequestListEntry,
   type VcsRef,
   type ThreadId,
 } from "@t3tools/contracts";
-import { msg, T, useGT, useMessages, Var, plural, part, select } from "gt-react";
-import { ChevronDownIcon, GitBranchIcon } from "lucide-react";
+import { msg, T, useGT, useMessages, Var, select, plural, part } from "gt-react";
+import { ChevronDownIcon, ExternalLinkIcon, GitBranchIcon } from "lucide-react";
+import type { MessageResolver } from "../i18n/messages";
 import {
   useEffect,
   useEffectEvent,
@@ -33,29 +37,32 @@ import {
 import { useComposerDraftStore, type DraftId } from "../composerDraftStore";
 import { writeTextToClipboard } from "../hooks/useCopyToClipboard";
 import { readLocalApi } from "../localApi";
+import { useOpenPrLink } from "../lib/openPullRequestLink";
 import { usePaginatedBranches } from "../state/queries";
 import { useProjectClone } from "../state/projectClones";
 import { readThreadShell, useProject, useQuietThreadShell } from "../state/entities";
 import { useEnvironmentQuery } from "../state/query";
 import { readEnvironmentScope, useEnvironmentScope } from "~/state/session";
 import { threadEnvironment } from "../state/threads";
+import { pullRequestEnvironment } from "../state/pullRequests";
 import { useAtomCommand } from "../state/use-atom-command";
 import { vcsEnvironment } from "../state/vcs";
 import { cn } from "../lib/utils";
 import { THREAD_DETAILS_PANEL_ICON_CLASS } from "./chat/threadDetailsPanelStyles";
 import { ThreadDetailsThreadPrRows } from "./chat/ThreadDetailsPrRows";
-import { ThreadDetailsIssueRows } from "./chat/ThreadDetailsIssueRows";
 import type { ReactElement } from "react";
 import { createPortal } from "react-dom";
+import { ThreadDetailsIssueRows } from "./chat/ThreadDetailsIssueRows";
 import { parsePullRequestReference } from "@t3tools/client-runtime/pull-request-link-input";
 import { getSourceControlPresentation } from "../sourceControlPresentation";
-import { changeRequestTermKind } from "./pullRequest/changeRequestTerm";
 import { useComposerMenuProps } from "./chat/composerEventScope";
 import {
   type BranchHold,
   deriveLocalBranchNameFromRemoteRef,
   isBranchHoldCurrent,
   isWorktreeChangeBlocked,
+  groupLabelsForPickerItems,
+  orderRefNamesByGroup,
   resolveBranchTriggerLabel,
   resolveBranchToolbarPrBranch,
   resolveBranchSelectionTarget,
@@ -76,7 +83,7 @@ import { MiddleTruncate } from "./ui/middle-truncate";
 import { Skeleton } from "./ui/skeleton";
 import { closeOpenPopups } from "./ui/open-popups";
 import { PickerRowContent } from "./ui/picker-row-content";
-import { BranchPicker, BranchPickerRefItem } from "./BranchPicker";
+import { BranchPicker, BranchPickerGroupLabel, BranchPickerRefItem } from "./BranchPicker";
 import { stackedThreadToast, toastManager } from "./ui/toast";
 
 export interface BranchToolbarBranchSelectorHandle {
@@ -88,12 +95,15 @@ interface BranchToolbarBranchSelectorProps {
   ref?: Ref<BranchToolbarBranchSelectorHandle>;
   className?: string;
   displayMode?: "toolbar" | "panel";
-  leading?: ReactNode;
-  /** Composer only: one chip for the branch, workspace mode, and machine. */
+  /** Composer only: one chip for the branch and workspace mode. */
   renderWorkspaceMenu?: (branch: {
     label: string;
-    onChooseRef: () => void;
     disabled: boolean;
+    open: boolean;
+    focusSearch: boolean;
+    onOpenChange: (open: boolean) => void;
+    children: ReactNode;
+    onContextMenu: (event: ReactMouseEvent) => void;
   }) => ReactNode;
   environmentId: EnvironmentId;
   threadId: ThreadId;
@@ -125,13 +135,84 @@ const latestDraftPicks = new Map<DraftId, { token: symbol; stop: () => void }>()
 const pickerCheckouts = new Map<string, string | null>();
 const pickerCheckoutKey = (environmentId: string, cwd: string) => `${environmentId}\u0000${cwd}`;
 
+// The picker's list keys on these arrays, so they stay cached across the
+// queries and transitions the selector calls after computing them.
+function buildBranchPickerItems({
+  refs,
+  pullRequests,
+  projectId,
+  newRefName,
+  createBranchItemValue,
+  checkoutPullRequestItemValue,
+  normalizedQuery,
+  changeRequestGroupLabel,
+  resolve,
+}: {
+  refs: ReadonlyArray<VcsRef>;
+  pullRequests: ReadonlyArray<PullRequestListEntry> | undefined;
+  projectId: ProjectId | null;
+  newRefName: string;
+  createBranchItemValue: string | null;
+  checkoutPullRequestItemValue: string | null;
+  normalizedQuery: string;
+  changeRequestGroupLabel: string;
+  resolve: MessageResolver;
+}) {
+  const branchByName = new Map(refs.map((refName) => [refName.name, refName] as const));
+  const openPullRequests = (pullRequests ?? [])
+    .filter((entry) => entry.projectId === projectId)
+    .slice(0, 5);
+  const pullRequestByItemValue = new Map<string, PullRequestListEntry>(
+    openPullRequests.map((entry) => [`__pull_request__:${entry.number}`, entry] as const),
+  );
+  const branchPickerItems = [
+    ...(checkoutPullRequestItemValue ? [checkoutPullRequestItemValue] : []),
+    ...orderRefNamesByGroup(refs),
+    ...pullRequestByItemValue.keys(),
+    ...(createBranchItemValue && !branchByName.has(newRefName) ? [createBranchItemValue] : []),
+  ];
+  const filteredBranchPickerItems =
+    normalizedQuery.length === 0
+      ? branchPickerItems
+      : branchPickerItems.filter((itemValue) => {
+          const pullRequest = pullRequestByItemValue.get(itemValue);
+          if (pullRequest) {
+            return (
+              pullRequest.title.toLowerCase().includes(normalizedQuery) ||
+              pullRequest.headBranch.toLowerCase().includes(normalizedQuery) ||
+              `#${pullRequest.number}`.includes(normalizedQuery)
+            );
+          }
+          return shouldIncludeBranchPickerItem({
+            itemValue,
+            normalizedQuery,
+            createBranchItemValue,
+            checkoutPullRequestItemValue,
+          });
+        });
+  const pickerGroupLabels = groupLabelsForPickerItems(filteredBranchPickerItems, (itemValue) => {
+    if (pullRequestByItemValue.has(itemValue)) return changeRequestGroupLabel;
+    const ref = branchByName.get(itemValue);
+    if (!ref) return null;
+    return ref.isRemote
+      ? resolve(msg({ context: "branch picker group, remote branches" })`Remote`)
+      : resolve(msg({ context: "branch picker group, local branches" })`Local`);
+  });
+  return {
+    branchByName,
+    pullRequestByItemValue,
+    branchPickerItems,
+    filteredBranchPickerItems,
+    pickerGroupLabels,
+  };
+}
+
 export function BranchToolbarBranchSelector({
   forceNewWorktree = false,
   ref,
   className,
   displayMode = "toolbar",
   renderWorkspaceMenu,
-  leading,
   environmentId,
   threadId,
   draftId,
@@ -278,6 +359,7 @@ export function BranchToolbarBranchSelector({
   };
 
   const [isBranchMenuOpen, setIsBranchMenuOpen] = useState(false);
+  const [focusBranchSearch, setFocusBranchSearch] = useState(false);
   const [branchQuery, setBranchQuery] = useState("");
   // The server sets started threads' branches; defaulting here would detach the agent from its worktree.
   const threadStarted = serverSession !== null;
@@ -311,11 +393,6 @@ export function BranchToolbarBranchSelector({
     messages,
   );
   const refs = branchRefState.refs;
-  const branchByName = new Map(refs.map((refName) => [refName.name, refName] as const));
-  const normalizedBranchQuery = trimmedBranchQuery.toLowerCase();
-  const prReference = parsePullRequestReference(trimmedBranchQuery);
-  const isSelectingWorktreeBase =
-    effectiveEnvMode === "worktree" && !envLocked && !activeWorktreePath;
   const isWorktreeChangeBlockedForRef = (refName: VcsRef) =>
     activeProjectCwd !== null &&
     isWorktreeChangeBlocked({
@@ -330,34 +407,6 @@ export function BranchToolbarBranchSelector({
             refName,
           }).nextWorktreePath,
     });
-  const checkoutPullRequestItemValue =
-    canChangeThreadBranch && prReference && onCheckoutPullRequestRequest
-      ? `__checkout_pull_request__:${prReference}`
-      : null;
-  const canCreateBranch =
-    canChangeThreadBranch && !isSelectingWorktreeBase && trimmedBranchQuery.length > 0;
-  const newRefName = sanitizeNewRefName(trimmedBranchQuery);
-  const hasExactBranchMatch = branchByName.has(newRefName);
-  const createBranchItemValue = canCreateBranch
-    ? `__create_new_branch__:${trimmedBranchQuery}`
-    : null;
-  const pickerCreateBranchItemValue = hasExactBranchMatch ? null : createBranchItemValue;
-  const branchPickerItems = [
-    ...(checkoutPullRequestItemValue ? [checkoutPullRequestItemValue] : []),
-    ...refs.map((refName) => refName.name),
-    ...(pickerCreateBranchItemValue ? [pickerCreateBranchItemValue] : []),
-  ];
-  const filteredBranchPickerItems =
-    normalizedBranchQuery.length === 0
-      ? branchPickerItems
-      : branchPickerItems.filter((itemValue) =>
-          shouldIncludeBranchPickerItem({
-            itemValue,
-            normalizedQuery: normalizedBranchQuery,
-            createBranchItemValue: pickerCreateBranchItemValue,
-            checkoutPullRequestItemValue,
-          }),
-        );
   const hasNextPage =
     branchRefState.data?.nextCursor !== null && branchRefState.data?.nextCursor !== undefined;
   const isFetchingNextPage = branchRefState.isFetchingNextPage;
@@ -384,6 +433,54 @@ export function BranchToolbarBranchSelector({
       cwd: branchCwd,
     });
   if (branchHold !== null && !branchHoldCurrent) setBranchHold(null);
+  const normalizedBranchQuery = trimmedBranchQuery.toLowerCase();
+  const prReference = parsePullRequestReference(trimmedBranchQuery);
+  const isSelectingWorktreeBase =
+    effectiveEnvMode === "worktree" && !envLocked && !activeWorktreePath;
+  const checkoutPullRequestItemValue =
+    canChangeThreadBranch && prReference && onCheckoutPullRequestRequest
+      ? `__checkout_pull_request__:${prReference}`
+      : null;
+  const canCreateBranch =
+    canChangeThreadBranch && !isSelectingWorktreeBase && trimmedBranchQuery.length > 0;
+  const newRefName = sanitizeNewRefName(trimmedBranchQuery);
+  const createBranchItemValue = canCreateBranch
+    ? `__create_new_branch__:${trimmedBranchQuery}`
+    : null;
+  // Open change requests in this project, newest first, to start the thread from one. Read only
+  // while the picker is open; picking one runs the same prepare flow as a pasted reference.
+  const pullRequestListQuery = useEnvironmentQuery(
+    isBranchMenuOpen && canChangeThreadBranch && onCheckoutPullRequestRequest && activeProject
+      ? pullRequestEnvironment.list({
+          environmentId,
+          input: { state: "open", projectId: activeProject.id, limit: 5 },
+        })
+      : null,
+  );
+  const {
+    branchByName,
+    pullRequestByItemValue,
+    branchPickerItems,
+    filteredBranchPickerItems,
+    pickerGroupLabels,
+  } = buildBranchPickerItems({
+    refs,
+    pullRequests: pullRequestListQuery.data?.entries,
+    projectId: activeProject?.id ?? null,
+    newRefName,
+    createBranchItemValue,
+    checkoutPullRequestItemValue,
+    normalizedQuery: normalizedBranchQuery,
+    changeRequestGroupLabel: gt`${select(
+      { term: changeRequestTermKind(sourceControlPresentation.terminology) },
+      {
+        mr: "Merge requests",
+        cr: "Change requests",
+        other: "Pull requests",
+      },
+    )}`,
+    resolve: messages,
+  });
   const [resolvedActiveBranch, setOptimisticBranch] = useOptimistic(
     branchHoldCurrent ? branchHold.branch : canonicalActiveBranch,
     (_currentBranch: string | null, optimisticBranch: string | null) => optimisticBranch,
@@ -763,6 +860,7 @@ export function BranchToolbarBranchSelector({
       });
     }
     if (!open) {
+      setFocusBranchSearch(false);
       setBranchQuery("");
     }
   };
@@ -773,6 +871,7 @@ export function BranchToolbarBranchSelector({
       open: () => {
         if (isInitialBranchesLoadPending || isBranchActionPending || isBranchMenuOpen) return;
         closeOpenPopups();
+        setFocusBranchSearch(true);
         handleOpenChange(true);
       },
     }),
@@ -813,13 +912,24 @@ export function BranchToolbarBranchSelector({
     gitStatus: branchStatusQuery.data,
     pullRequests: serverThread?.pullRequests,
   });
+  const openPrLink = useOpenPrLink(threadRef);
   const linkedIssues = serverThread?.issues ?? [];
 
   function selectPickerItem(itemValue: string) {
+    if (isInitialBranchesLoadPending || isBranchActionPending) return;
     if (itemValue === checkoutPullRequestItemValue && prReference && onCheckoutPullRequestRequest) {
       beginBranchPick();
       handleOpenChange(false);
       onCheckoutPullRequestRequest(prReference);
+    } else if (
+      canChangeThreadBranch &&
+      pullRequestByItemValue.has(itemValue) &&
+      onCheckoutPullRequestRequest
+    ) {
+      const pullRequest = pullRequestByItemValue.get(itemValue)!;
+      handleOpenChange(false);
+      onComposerFocusRequest?.();
+      onCheckoutPullRequestRequest(pullRequest.url);
     } else if (itemValue === createBranchItemValue) {
       createRef(trimmedBranchQuery);
     } else {
@@ -878,6 +988,46 @@ export function BranchToolbarBranchSelector({
       );
     }
 
+    const pullRequest = pullRequestByItemValue.get(itemValue);
+    if (pullRequest) {
+      const groupLabel = pickerGroupLabels.get(itemValue);
+      return (
+        <div key={itemValue}>
+          {groupLabel ? <BranchPickerGroupLabel>{groupLabel}</BranchPickerGroupLabel> : null}
+          <ComboboxItem
+            hideIndicator
+            index={index}
+            value={itemValue}
+            onClick={() => selectPickerItem(itemValue)}
+          >
+            <div className="flex w-full min-w-0 items-center gap-2">
+              <SourceControlIcon
+                aria-hidden
+                className="size-3.5 shrink-0 text-success-foreground"
+              />
+              <span className="min-w-0 flex-1 truncate">
+                #{pullRequest.number} {pullRequest.title}
+              </span>
+              <span
+                role="button"
+                tabIndex={-1}
+                aria-label={gt`Open #${{ number: pullRequest.number }}`}
+                className="grid size-5 shrink-0 place-items-center rounded-row text-dim-foreground hover:text-foreground"
+                onPointerDown={(event) => event.stopPropagation()}
+                onClick={(event) => {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  openPrLink(event, pullRequest.url);
+                }}
+              >
+                <ExternalLinkIcon className="size-3.5" />
+              </span>
+            </div>
+          </ComboboxItem>
+        </div>
+      );
+    }
+
     const refName = branchByName.get(itemValue);
     if (!refName) return null;
 
@@ -887,6 +1037,8 @@ export function BranchToolbarBranchSelector({
         projectCwd={activeProjectCwd}
         index={index}
         value={itemValue}
+        selected={itemValue === resolvedActiveBranch}
+        groupLabel={pickerGroupLabels.get(itemValue) ?? null}
         disabled={
           !canUpdateThreadBranch ||
           (!canWriteSourceControl &&
@@ -932,20 +1084,27 @@ export function BranchToolbarBranchSelector({
           ? "checkout-pull-request"
           : item === createBranchItemValue
             ? "create-branch"
-            : "branch"
-      }
-      getItemGroup={(item) =>
-        item === checkoutPullRequestItemValue
-          ? gt`Pull requests`
-          : item === createBranchItemValue
-            ? gt({ context: "branch picker group, create a branch" })`Create`
-            : branchByName.get(item)?.isRemote
-              ? gt({ context: "branch picker group, remote branches" })`Remote`
-              : gt({ context: "branch picker group, local branches" })`Local`
+            : pickerGroupLabels.has(item)
+              ? "row-with-label"
+              : "row"
       }
       originControl={
         isSelectingWorktreeBase
           ? { checked: startFromOrigin, onCheckedChange: onStartFromOriginChange }
+          : undefined
+      }
+      renderPopup={
+        displayMode === "toolbar" && renderWorkspaceMenu
+          ? (children) =>
+              renderWorkspaceMenu({
+                label: isActiveBranchResolving ? gt`Loading ref…` : triggerLabel,
+                disabled: isBranchActionPending,
+                open: isBranchMenuOpen,
+                focusSearch: focusBranchSearch,
+                onOpenChange: handleOpenChange,
+                children,
+                onContextMenu: (event) => handleBranchContextMenu(event, resolvedActiveBranch),
+              })
           : undefined
       }
       popupProps={{
@@ -968,12 +1127,11 @@ export function BranchToolbarBranchSelector({
       <div
         ref={toolbarAnchorRef}
         className={cn(
-          "flex min-w-0",
+          displayMode === "toolbar" && renderWorkspaceMenu ? "hidden" : "flex min-w-0",
           displayMode === "panel" ? "w-full flex-col items-stretch" : "items-center gap-1",
           className,
         )}
       >
-        {leading}
         <span
           className="flex min-w-0"
           onMouseDownCapture={(event) => {
@@ -983,15 +1141,7 @@ export function BranchToolbarBranchSelector({
           }}
           onContextMenu={(event) => handleBranchContextMenu(event, resolvedActiveBranch)}
         >
-          {displayMode === "toolbar" && renderWorkspaceMenu ? (
-            renderWorkspaceMenu({
-              label:
-                resolvedActiveBranch ??
-                (isActiveBranchResolving ? gt`Loading ref…` : gt`Select ref`),
-              onChooseRef: () => handleOpenChange(true),
-              disabled: isInitialBranchesLoadPending || isBranchActionPending,
-            })
-          ) : (
+          {displayMode === "toolbar" && renderWorkspaceMenu ? null : (
             <ComboboxTrigger
               render={
                 displayMode === "panel" ? (
@@ -1005,14 +1155,12 @@ export function BranchToolbarBranchSelector({
               // NVDA browse mode re-reads a combobox when its attributes change, not when its text does.
               aria-label={gt`Branch: ${{ branch: triggerLabel }}`}
             >
-              {leading ? null : (
-                <GitBranchIcon
-                  className={cn(
-                    "size-3 shrink-0",
-                    displayMode === "panel" && THREAD_DETAILS_PANEL_ICON_CLASS,
-                  )}
-                />
-              )}
+              <GitBranchIcon
+                className={cn(
+                  "size-3 shrink-0",
+                  displayMode === "panel" && THREAD_DETAILS_PANEL_ICON_CLASS,
+                )}
+              />
               <ComposerContextLabel displayMode={displayMode} compact="truncate">
                 {isActiveBranchResolving ? (
                   <Skeleton className="h-3 w-24" />

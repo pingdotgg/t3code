@@ -3,8 +3,7 @@ import type { ContextMenuSource } from "@t3tools/contracts";
 import { contextMenuSourceOf } from "../../contextMenuSource";
 import { m as resolveMessage } from "~/i18n/messages";
 import { settingsScopeEnvironmentLabels } from "./settingsScopeAxis";
-import { Spinner } from "~/components/ui/spinner";
-import { ArchiveIcon, ArchiveX, Trash2Icon } from "lucide-react";
+import { ArchiveIcon, ArchiveRestoreIcon, CheckCheckIcon, Trash2Icon } from "lucide-react";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { presentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
@@ -21,11 +20,22 @@ import { RelativeTime } from "../RelativeTime";
 import { Button } from "../ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { stackedThreadToast, toastManager } from "../ui/toast";
-import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
+import {
+  SettingsPageContainer,
+  SettingsRow,
+  SettingsSection,
+  SettingsToolbar,
+  SettingsSearchField,
+  SettingsNoMatches,
+  SettingsLoadingRows,
+  SettingsEmptyState,
+  SettingsEmptyTiles,
+  SettingsEmptyTile,
+} from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
 import { ProjectFavicon } from "../ProjectFavicon";
 
-import { msg, T, useGT, useMessages } from "gt-react";
+import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
 import { type ReactNode, useRef, useState } from "react";
 import { observeIntersection } from "~/lib/observeIntersection";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -36,7 +46,7 @@ const ARCHIVE_ACTIONS = [
     label: msg("Unarchive"),
     threadLabel: ({ title }: { title: string }) => msg`Unarchive ${{ title }}`,
     failureTitle: msg("Failed to unarchive thread"),
-    Icon: ArchiveX,
+    Icon: ArchiveRestoreIcon,
   },
   {
     action: "delete",
@@ -99,8 +109,10 @@ export function ArchivedThreadsPanel() {
     isLoading: isLoadingArchive,
     refresh: refreshArchivedThreads,
   } = useArchivedThreadSnapshots(scope.environmentIds);
+  const [archiveQuery, setArchiveQuery] = useState("");
+  const normalizedArchiveQuery = archiveQuery.trim().toLowerCase();
 
-  const { groups: archivedGroups, hasMultipleEnvironments } = (() => {
+  const { groups: allArchivedGroups, hasMultipleEnvironments } = (() => {
     const selectedProjectKeys =
       scope.kind === "project" || scope.kind === "checkout"
         ? new Set(scope.members.map((member) => `${member.environmentId}:${member.id}`))
@@ -127,6 +139,8 @@ export function ArchivedThreadsPanel() {
     const threads = archivedSnapshots.flatMap(({ environmentId, snapshot }) =>
       snapshot.threads.map((thread) => ({
         ...presentThreadShell(environmentId, thread),
+        projectTitle:
+          projectsByEnvironmentAndId.get(`${environmentId}:${thread.projectId}`)?.title ?? "",
         environmentLabel: environmentLabels.get(environmentId) ?? environmentId,
       })),
     );
@@ -196,6 +210,27 @@ export function ArchivedThreadsPanel() {
       firstRow += group.threads.length;
     }
     return { groups: sortedGroups, hasMultipleEnvironments };
+  })();
+  // Filters the loaded snapshots on the client: a thread matches on its title
+  // or its project's name.
+  const archivedGroups = (() => {
+    if (normalizedArchiveQuery.length === 0) return allArchivedGroups;
+    const filteredGroups = [];
+    let firstRow = 0;
+    for (const group of allArchivedGroups) {
+      const projectMatches = group.title.toLowerCase().includes(normalizedArchiveQuery);
+      const threads = projectMatches
+        ? group.threads
+        : group.threads.filter(
+            (thread) =>
+              thread.title.toLowerCase().includes(normalizedArchiveQuery) ||
+              thread.projectTitle.toLowerCase().includes(normalizedArchiveQuery),
+          );
+      if (threads.length === 0) continue;
+      filteredGroups.push({ ...group, firstRow, threads });
+      firstRow += threads.length;
+    }
+    return filteredGroups;
   })();
 
   type ArchivedThread = (typeof archivedGroups)[number]["threads"][number];
@@ -294,6 +329,17 @@ export function ArchivedThreadsPanel() {
                 </T>
               </TooltipPopup>
             </Tooltip>
+            {thread.messageCount === undefined ? null : (
+              <span className="mt-1 block">
+                {gt`${plural(
+                  { count: thread.messageCount },
+                  {
+                    one: part`${{ count: thread.messageCount }} message`,
+                    other: part`${{ count: thread.messageCount }} messages`,
+                  },
+                )}`}
+              </span>
+            )}
           </span>
         }
         control={
@@ -323,34 +369,67 @@ export function ArchivedThreadsPanel() {
   };
 
   return (
-    <SettingsPageContainer>
-      {archivedGroups.length === 0 ? (
+    <SettingsPageContainer
+      centered={allArchivedGroups.length === 0 && !isLoadingArchive && !archiveError}
+    >
+      {allArchivedGroups.length > 0 ? (
+        <SettingsToolbar>
+          <SettingsSearchField
+            value={archiveQuery}
+            onChange={setArchiveQuery}
+            placeholder={gt`Search archived threads`}
+          />
+        </SettingsToolbar>
+      ) : null}
+      {allArchivedGroups.length > 0 && archivedGroups.length === 0 ? (
+        <SettingsNoMatches onClear={() => setArchiveQuery("")}>
+          <T>
+            No archived threads match “<Var>{archiveQuery.trim()}</Var>”.
+          </T>
+        </SettingsNoMatches>
+      ) : null}
+      {allArchivedGroups.length === 0 && (isLoadingArchive || archiveError) ? (
         <SettingsSection
           id={isLoadingArchive ? undefined : searchableSetting("archive").id}
           title={searchableSetting("archive").title}
+          hideTitle
         >
-          <SettingsRow
-            title={
-              <span className="inline-flex items-center gap-2">
-                {isLoadingArchive ? (
-                  <Spinner size="sm" tone="muted" />
-                ) : (
+          {isLoadingArchive ? (
+            <SettingsLoadingRows label={gt`Loading archived threads`} />
+          ) : (
+            <SettingsRow
+              title={
+                <span className="inline-flex items-center gap-2">
                   <ArchiveIcon className="size-3.5 text-muted-foreground" />
-                )}
-                {isLoadingArchive
-                  ? gt`Loading archived threads`
-                  : archiveError
-                    ? gt`Could not load archived threads`
-                    : gt`No archived threads`}
-              </span>
-            }
-            description={
-              isLoadingArchive
-                ? gt`Checking connected environments.`
-                : (archiveError ?? gt`Archived threads will appear here.`)
-            }
-          />
+                  {gt`Could not load archived threads`}
+                </span>
+              }
+              description={archiveError}
+            />
+          )}
         </SettingsSection>
+      ) : allArchivedGroups.length === 0 ? (
+        <section id={searchableSetting("archive").id} tabIndex={-1} className="pt-19">
+          <SettingsEmptyState
+            align="start"
+            ghostRows={3}
+            title={gt`No archived threads`}
+            description={gt`Threads you archive stay searchable here and can be restored at any time.`}
+          >
+            <SettingsEmptyTiles narrow>
+              <SettingsEmptyTile
+                icon={<ArchiveIcon />}
+                title={gt`Archive a thread`}
+                description={gt`From its menu in the sidebar.`}
+              />
+              <SettingsEmptyTile
+                icon={<CheckCheckIcon />}
+                title={gt`Settled threads`}
+                description={gt`Cleared from Settled.`}
+              />
+            </SettingsEmptyTiles>
+          </SettingsEmptyState>
+        </section>
       ) : (
         archivedGroups.map(({ key, project, title, firstRow, threads: projectThreads }, index) => (
           <SettingsSection

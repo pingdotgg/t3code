@@ -54,7 +54,9 @@ vi.mock("~/state/queries", async (original) => ({
 it("ignores composing keys in the search", async () => {
   using openFile = vi.spyOn(useRightPanelStore.getState(), "openFile").mockImplementation(() => {});
   const onOpenChange = vi.fn();
-  await using _screen = await render(<ProjectContentSearchDialog onOpenChange={onOpenChange} />);
+  await using _screen = await render(
+    <ProjectContentSearchDialog onOpenChange={onOpenChange} escapeLabel="Back" />,
+  );
   const input = page.getByRole("combobox");
   await input.fill("計画");
 
@@ -84,7 +86,9 @@ it("counts every match of a file, not only the rendered ones", async () => {
     matchRanges: [],
   }));
   try {
-    await using _screen = await render(<ProjectContentSearchDialog onOpenChange={vi.fn()} />);
+    await using _screen = await render(
+      <ProjectContentSearchDialog onOpenChange={vi.fn()} escapeLabel="Back" />,
+    );
     await page.getByRole("combobox").fill("計画");
     await expect.element(page.getByText("150", { exact: true })).toBeVisible();
   } finally {

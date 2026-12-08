@@ -77,7 +77,7 @@ describe("useProjectFilePickerQuery", () => {
     // Isolated picker test; no router navigation is exercised.
     await using screen = await render(
       <RegistryContext.Provider value={registry}>
-        <ProjectFilePicker setOpen={setOpen} />
+        <ProjectFilePicker setOpen={setOpen} escapeLabel="Close" />
       </RegistryContext.Provider>,
       { router: false },
     );

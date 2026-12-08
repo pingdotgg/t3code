@@ -1,4 +1,4 @@
-import { act, render, type Screen } from "../../../test/render";
+import { render, type Screen } from "../../../test/render";
 import { RegistryProvider } from "@effect/atom-react";
 import { DEFAULT_SERVER_SETTINGS, type StorageCleanupReport } from "@t3tools/contracts";
 import { type ReactNode } from "react";
@@ -58,7 +58,10 @@ vi.mock(import("./SettingsScopeContext"), async (original) => ({
       environment: environments.length === 1 ? environments[0]! : null,
       environments,
       connectedEnvironments: environments,
-      targets: state.targets,
+      targets: state.targets.map((target) => ({
+        ...target,
+        sources: { worktreeCleanup: "environment" },
+      })),
       target: null,
     };
   }) as never,
@@ -99,7 +102,7 @@ vi.mock(import("../ui/toast"), async (original) => {
 vi.mock("../chat/GlobalVoiceInputIndicator", () => ({ GlobalVoiceInputIndicator: () => null }));
 
 import { AppRouteModal } from "../AppRouteModal";
-import { StorageCleanupSections } from "./StorageSettings";
+import { StorageCleanupSections, WorktreeCleanupSection } from "./StorageSettings";
 
 function setup() {
   state.settings = {
@@ -127,12 +130,17 @@ function setup() {
 
 const panel = () => (
   <RegistryProvider>
+    <WorktreeCleanupSection />
     <StorageCleanupSections />
   </RegistryProvider>
 );
 
 const rule = "Delete old browser artifacts";
-const ruleSwitch = (screen: Screen) => screen.getByRole("switch", { name: rule });
+const ruleSelect = (screen: Screen) => screen.getByRole("combobox", { name: rule });
+async function chooseRetention(screen: Screen, option: string) {
+  await userEvent.click(ruleSelect(screen));
+  await userEvent.click(page.getByRole("option", { name: option, exact: true }));
+}
 const daysInput = (screen: Screen) => screen.getByLabelText(`${rule} in days`);
 const saves = () => state.update.mock.calls.map(([patch]) => patch.storageCleanup);
 const withSavedAge = (days: number) => {
@@ -145,21 +153,23 @@ const withSavedAge = (days: number) => {
 it("saves a newly enabled retention rule only once its age is committed", async () => {
   setup();
   await using screen = await render(panel());
-  await userEvent.click(ruleSwitch(screen));
+  await chooseRetention(screen, "Custom");
   expect(state.update).not.toHaveBeenCalled();
-  await expect.element(ruleSwitch(screen)).toBeChecked();
+  await expect.element(ruleSelect(screen)).toHaveTextContent("Custom");
   await expect.element(daysInput(screen)).toHaveFocus();
 
   await userEvent.fill(daysInput(screen), "30");
   await userEvent.keyboard("{Enter}");
   expect(saves()).toEqual([{ browserArtifactsAfterDays: 30 }]);
   await expect.element(daysInput(screen)).toHaveFocus();
-  await expect.element(ruleSwitch(screen)).toBeChecked();
+  await expect.element(ruleSelect(screen)).toHaveTextContent("Custom");
 });
 
 it("discards an unsaved edit to a saved retention age on Escape without closing Settings", async () => {
+  // The redesign's retention field is a number input: its value reads as a number, and it
+  // cannot hold a typed "+", and pasting is the browser's own (main's text field filtered it).
   setup();
-  withSavedAge(30);
+  withSavedAge(45);
   await using _screen = await render(
     <RegistryProvider>
       <AppRouteModal label="Settings">
@@ -172,44 +182,23 @@ it("discards an unsaved edit to a saved retention age on Escape without closing 
   const input = page.getByLabelText(`${rule} in days`);
   await expect.element(settings).toHaveFocus();
 
-  for (const edit of ["1", "", "+"]) {
+  for (const edit of ["1", ""]) {
     await userEvent.fill(input, edit);
     await userEvent.keyboard("{Escape}");
     await expect.element(settings).toHaveAttribute("data-open");
-    await expect.element(input).toHaveValue("30");
+    await expect.element(input).toHaveValue(45);
     await expect.element(input).toHaveFocus();
     expect(state.update).not.toHaveBeenCalled();
   }
 
   await userEvent.keyboard("5");
-  await expect.element(input).toHaveValue("5");
+  await expect.element(input).toHaveValue(5);
   await userEvent.keyboard("{Escape}");
   await expect.element(settings).toHaveAttribute("data-open");
-  await expect.element(input).toHaveValue("30");
+  await expect.element(input).toHaveValue(45);
   await expect.element(input).toHaveFocus();
   expect(state.update).not.toHaveBeenCalled();
 
-  const paste = (text: string) =>
-    act(() => {
-      const clipboardData = new DataTransfer();
-      clipboardData.setData("text/plain", text);
-      input
-        .element()
-        .dispatchEvent(
-          new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }),
-        );
-    });
-
-  await paste("1");
-  await expect.element(input).toHaveValue("1");
-  await userEvent.keyboard("{Escape}");
-  await expect.element(settings).toHaveAttribute("data-open");
-  await expect.element(input).toHaveValue("30");
-  await expect.element(input).toHaveFocus();
-  expect(state.update).not.toHaveBeenCalled();
-
-  await paste("+");
-  await expect.element(input).toHaveValue("30");
   await userEvent.keyboard("{Escape}");
   await expect.element(settings).not.toBeInTheDocument();
   expect(state.update).not.toHaveBeenCalled();
@@ -218,10 +207,9 @@ it("discards an unsaved edit to a saved retention age on Escape without closing 
 it("saves a stepped first age only once it is committed", async () => {
   setup();
   await using screen = await render(panel());
-  await userEvent.click(ruleSwitch(screen));
-  await userEvent.click(screen.getByRole("button", { name: `Increase ${rule}` }));
-  await userEvent.keyboard("{ArrowUp}");
-  await expect.element(daysInput(screen)).toHaveValue("10");
+  await chooseRetention(screen, "Custom");
+  await userEvent.keyboard("{ArrowUp}{ArrowUp}");
+  await expect.element(daysInput(screen)).toHaveValue(10);
   expect(state.update).not.toHaveBeenCalled();
   await userEvent.keyboard("{Enter}");
   expect(saves()).toEqual([{ browserArtifactsAfterDays: 10 }]);

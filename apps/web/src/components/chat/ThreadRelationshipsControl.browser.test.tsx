@@ -137,6 +137,8 @@ it.each([["merge", "Could not merge back"]])(
   "clears the previous %s error after a successful retry",
   async (action, title) => {
     setup();
+    const container = document.createElement("div");
+    container.style.paddingTop = "240px";
     await using screen = await render(
       <ToastProvider timeout={0}>
         <ThreadRelationshipsPanel
@@ -146,7 +148,7 @@ it.each([["merge", "Could not merge back"]])(
           showSideChats
         />
       </ToastProvider>,
-      { router: "/environment/fork" },
+      { router: "/environment/fork", container },
     );
 
     const runAction = async () => {

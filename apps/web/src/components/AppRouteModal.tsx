@@ -16,6 +16,7 @@ import { useNativeTitlebarHeight } from "../lib/windowControlsOverlay";
 import { requestWorkspaceContentFocus, requestWorkspaceFocus } from "../lib/workspaceFocus";
 import { useCloseAppModal } from "./sidebar/mainAppLocation";
 import { GlobalVoiceInputIndicator } from "./chat/GlobalVoiceInputIndicator";
+import { useThemeEditorStore } from "./settings/themeEditorStore";
 import { Button } from "./ui/button";
 import { Dialog, DialogClose, DialogPopup } from "./ui/dialog";
 import { closeOpenPopups } from "./ui/open-popups";
@@ -26,12 +27,15 @@ export function AppRouteModal({
   label,
   actionsRef,
   children,
+  variant = "app",
 }: {
   label: string;
   actionsRef?: RefObject<DialogPrimitive.Root.Actions | null>;
   children: ReactNode;
+  variant?: "app" | "app-panel";
 }) {
   const closeAppModal = useCloseAppModal();
+  const themeEditorOpen = useThemeEditorStore((store) => store.session !== null);
   const [open, setOpen] = useState(true);
   // Text selection that ends on the backdrop is not a dismissal.
   const backdropPressRef = useRef(false);
@@ -72,6 +76,8 @@ export function AppRouteModal({
     <Dialog
       open={open}
       actionsRef={actionsRef}
+      // The floating editor lives outside this route and needs focus while editing.
+      modal={!themeEditorOpen}
       // Portaled layers outside this tree (toasts, Clerk, confirm dialogs) are not backdrop presses.
       disablePointerDismissal
       onOpenChange={(nextOpen, eventDetails) => {
@@ -101,7 +107,7 @@ export function AppRouteModal({
       }}
     >
       <DialogPopup
-        variant="app"
+        variant={variant}
         showCloseButton={false}
         bottomStickOnMobile={false}
         ref={popupRef}

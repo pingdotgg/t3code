@@ -1,7 +1,14 @@
 import "~/index.css";
 import { createMemoryHistory } from "@tanstack/react-router";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { ORCHESTRATION_V2_WS_METHODS, RunId, ThreadId, WS_METHODS } from "@t3tools/contracts";
+import {
+  AgentSessionImportProjectChangedError,
+  ORCHESTRATION_V2_WS_METHODS,
+  RunId,
+  ThreadId,
+  WS_METHODS,
+  type AgentSessionImportInput,
+} from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type * as Context from "effect/Context";
 import * as Schema from "effect/Schema";
@@ -26,6 +33,7 @@ import {
   assistantItem,
   dispatchedCommands,
   emitThreadEvent,
+  fakeDriver,
   installFakeEnvironment,
   rejectPendingCommand,
   threadWithHistory,
@@ -125,6 +133,121 @@ function appContainer() {
   container.style.cssText = "height: 100dvh; width: 100%;";
   return container;
 }
+
+it("imports Pi conversations through the environment RPC and can retry a changed project", async () => {
+  await using _viewport = await appViewport();
+  using _environment = installFakeEnvironment([], { acceptCommands: true });
+  const scan = vi.fn(() =>
+    Effect.succeed({
+      candidates: [
+        {
+          path: "/workspace/render",
+          title: "Terminal sessions",
+          projectId: PROJECT_ID,
+          sources: ["claudeAgent", "codex", "pi"] as const,
+          threadCount: 3,
+          lastActiveAt: "2026-03-17T19:12:28.000Z",
+          alreadyImported: true,
+        },
+      ],
+      scannedAt: "2026-03-18T09:00:30.000Z",
+    }),
+  );
+  let changed = true;
+  const importSessions = vi.fn((_input: AgentSessionImportInput) =>
+    changed
+      ? Effect.fail(new AgentSessionImportProjectChangedError({ projectId: PROJECT_ID }))
+      : Effect.succeed({ importedCount: 2, skippedCount: 1 }),
+  );
+  const connect = fakeDriver.connect;
+  using _connection = vi.spyOn(fakeDriver, "connect").mockImplementation((entry) =>
+    connect(entry).pipe(
+      Effect.map((lease) => ({
+        ...lease,
+        session: {
+          ...lease.session,
+          client: new Proxy(lease.session.client, {
+            get(target, method, receiver) {
+              if (method === WS_METHODS.agentSessionsScan) return scan;
+              if (method === WS_METHODS.agentSessionsImport) return importSessions;
+              if (method === WS_METHODS.projectsReadFile)
+                return ({ relativePath }: { relativePath: string }) =>
+                  Effect.succeed({
+                    relativePath,
+                    contents: "",
+                    byteLength: 0,
+                    truncated: false,
+                    exists: false,
+                  });
+              return Reflect.get(target, method, receiver);
+            },
+          }),
+        },
+      })),
+    ),
+  );
+  // Reconnect with this test's import handlers rather than a previous app's live lease.
+  appAtomRegistry.reset();
+  using _registry = { [Symbol.dispose]: () => appAtomRegistry.reset() };
+  __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
+  const router = getRouter(createMemoryHistory({ initialEntries: ["/welcome"] }));
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    container: appContainer(),
+    router: false,
+  });
+  // Agent history is read only after "Find my projects".
+  await page.getByRole("button", { name: "Find my projects", exact: true }).click();
+  await expect
+    .element(page.getByRole("button", { name: "Review all 1", exact: true }))
+    .toBeVisible();
+  await page.getByRole("button", { name: "Review all 1", exact: true }).click();
+  await expect.element(page.getByRole("img", { name: "Pi", exact: true })).toBeVisible();
+  await expect.element(page.getByRole("img", { name: "Claude Code", exact: true })).toBeVisible();
+  await expect.element(page.getByRole("img", { name: "Codex", exact: true })).toBeVisible();
+  await page.getByText("Import projects and their threads", { exact: true }).click();
+  await page.getByRole("button", { name: "Import threads and start", exact: true }).click();
+  await expect
+    .element(page.getByText("Could not import thread history.", { exact: true }))
+    .toBeVisible();
+  await vi.waitFor(() => expect(scan).toHaveBeenCalledTimes(2));
+
+  expect(importSessions).toHaveBeenCalledTimes(1);
+  await expect
+    .element(page.getByRole("heading", { name: /You're set\.|Set up your agents\./ }))
+    .not.toBeInTheDocument();
+  changed = false;
+  await router.navigate({ to: "/welcome" });
+  await expect
+    .element(page.getByRole("heading", { name: /You're set\.|Set up your agents\./ }))
+    .toBeVisible();
+  const findProjects = page.getByRole("button", { name: "Find my projects", exact: true });
+  const reviewAll = page.getByRole("button", { name: "Review all 1", exact: true });
+  const importRow = page.getByText("Import projects and their threads", { exact: true });
+  await vi.waitFor(() => {
+    if (!findProjects.query() && !reviewAll.query() && !importRow.query())
+      throw new Error("waiting");
+  });
+  if (findProjects.query()) await findProjects.click();
+  await vi.waitFor(() => {
+    if (!reviewAll.query() && !importRow.query()) throw new Error("waiting");
+  });
+  if (reviewAll.query()) await reviewAll.click();
+  await importRow.click();
+  await page.getByRole("button", { name: "Import threads and start", exact: true }).click();
+  await expect
+    .element(page.getByText("Imported 2 threads. 1 thread could not be imported.", { exact: true }))
+    .toBeVisible();
+  expect(importSessions).toHaveBeenCalledTimes(2);
+  expect(importSessions).toHaveBeenLastCalledWith({
+    projectId: PROJECT_ID,
+    expectedWorkspaceRoot: "/workspace/render",
+  });
+  await expect
+    .element(page.getByRole("heading", { name: /You're set\.|Set up your agents\./ }))
+    .not.toBeInTheDocument();
+});
 
 it("a new draft does not load its reserved thread before the server lists it", async () => {
   await using _viewport = await appViewport();

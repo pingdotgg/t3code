@@ -21,6 +21,7 @@ import {
   resolveScopedSettingsTargets,
   scopedSettingsAreMixed,
   scopedSettingsSource,
+  summarizeProjectOverrides,
   selectScopedSettingsEnvironments,
 } from "./scopedSettings";
 import { resolveSettingsScope } from "./settingsScope";
@@ -629,6 +630,37 @@ describe("scoped settings writes", () => {
         removeAgentCreditsOnMerge: true,
       });
     });
+  });
+});
+
+describe("project overrides at environment scope", () => {
+  it("ignores undefined and empty provider overrides while counting defined values", () => {
+    const empty = environment(server.environmentId, {
+      [projectId]: { worktreeSubmodules: undefined, providerInstances: {} },
+    });
+    expect(summarizeProjectOverrides([group], [empty])).toEqual({
+      countByProjectKey: new Map(),
+      entries: [],
+    });
+    const overridden = environment(server.environmentId, {
+      [projectId]: { worktreeSubmodules: undefined, defaultAutoPull: false },
+    });
+    expect(summarizeProjectOverrides([group], [overridden])).toEqual({
+      countByProjectKey: new Map([[group.projectKey, 1]]),
+      entries: [{ environmentId: server.environmentId, projectId }],
+    });
+  });
+  const environment = (
+    environmentId: EnvironmentId,
+    overrides: ServerSettings["projectSettingsOverrides"],
+  ) => ({
+    environmentId,
+    label: environmentId,
+    connection: { phase: "connected" as const },
+    serverConfig: {
+      settings: { ...DEFAULT_SERVER_SETTINGS, projectSettingsOverrides: overrides },
+      environment: { capabilities: { projectSettingsOverrides: true } },
+    },
   });
 });
 

@@ -52,7 +52,7 @@ it("unassigns a default shortcut and restores its condition when one is assigned
     async () => {
       await using screen = await render(<KeybindingsSettingsPanel />);
 
-      await screen.getByRole("button", { name: "Actions for Sidebar: Toggle" }).click();
+      await screen.getByRole("button", { name: "Actions for Toggle sidebar" }).click();
       await screen.getByRole("menuitem", { name: "Unassign" }).click();
       expect(mutate).toHaveBeenLastCalledWith({
         environmentId: "env",
@@ -65,7 +65,7 @@ it("unassigns a default shortcut and restores its condition when one is assigned
       });
 
       const unassigned = screen.getByRole("button", {
-        name: "Edit shortcut for Composer: Start in Background: Unassigned",
+        name: "Edit shortcut for Start in background: Unassigned",
       });
       const save = screen.getByRole("button", { name: "Save" });
       await unassigned.click();
@@ -95,7 +95,11 @@ it("re-enables Save when a When editor closes on an expression it could not pars
       <KeybindingsSettingsPanel />
     </RegistryProvider>,
   );
-  const whenTrigger = screen.getByRole("button", { name: "Edit when clause for Terminal: Toggle" });
+  await userEvent.type(
+    screen.getByRole("searchbox", { name: "Search keybindings" }),
+    "Toggle terminal",
+  );
+  const whenTrigger = screen.getByRole("button", { name: "Edit when clause for Toggle terminal" });
   const expression = screen.getByRole("textbox", { name: "When expression" });
 
   await whenTrigger.click();

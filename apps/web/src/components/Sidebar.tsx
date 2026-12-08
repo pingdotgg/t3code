@@ -1,6 +1,7 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { m } from "../i18n/messages";
+import { deleteConfirm } from "../confirmDialog";
 import { useSearchQueryHistoryStore } from "../searchQueryHistoryStore";
 import { attachSidebarTree } from "../lib/sidebarTree";
 import { type EnvironmentId, type ScopedProjectRef } from "@t3tools/contracts";
@@ -2796,17 +2797,30 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       if (confirmThreadDelete) {
         const confirmed = await settlePromise(() =>
           api.dialogs.confirm(
-            [
-              gt`${plural(
+            gt`${plural(
+              { count },
+              {
+                one: "This deletes the thread and its chat history. You can't undo this.",
+                other: "This deletes these threads and their chat history. You can't undo this.",
+              },
+            )}`,
+            deleteConfirm({
+              variant: "destructive",
+              title: gt`${plural(
                 { count },
                 {
                   one: part`Delete ${{ count }} thread?`,
                   other: part`Delete ${{ count }} threads?`,
                 },
               )}`,
-              gt`This permanently clears conversation history for these threads.`,
-            ].join("\n"),
-            { variant: "destructive" },
+              confirmLabel: gt`${plural(
+                { count },
+                {
+                  "=1": "Delete thread",
+                  other: "Delete threads",
+                },
+              )}`,
+            }),
           ),
         );
         if (confirmed._tag === "Failure" || !confirmed.value) return;
@@ -3197,11 +3211,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             if (confirmThreadDelete) {
               const confirmed = await settlePromise(() =>
                 api.dialogs.confirm(
-                  [
-                    gt`Delete thread "${{ title: thread.title }}"?`,
-                    gt`This permanently clears conversation history for this thread.`,
-                  ].join("\n"),
-                  { variant: "destructive" },
+                  gt`This deletes "${{ title: thread.title }}" and its chat history. You can't undo this.`,
+                  deleteConfirm({
+                    variant: "destructive",
+                    title: gt`Delete thread?`,
+                    confirmLabel: gt`Delete thread`,
+                  }),
                 ),
               );
               if (confirmed._tag === "Failure" || !confirmed.value) return;

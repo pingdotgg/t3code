@@ -305,7 +305,7 @@ export function WelcomePage({
       role="main"
       className="h-dvh min-h-0 overflow-hidden overscroll-y-none"
     >
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background surface-grain">
         {/* The desktop window only moves where CSS opts in, so keep a titlebar strip. */}
         {isElectron ? <WorkspacePageHeader electron /> : null}
         <div className="min-h-0 flex-1 overflow-y-auto scrollbar-gutter-both">
@@ -424,7 +424,7 @@ function TelemetryNotice({ environmentId }: { readonly environmentId: Environmen
   const messages = useMessages();
   const telemetryOff = managedTelemetryOffMessage(useManagedPolicy(environmentId), messages);
   return (
-    <p className="mt-auto pt-12 text-caption leading-relaxed text-muted-foreground/70">
+    <p className="mt-auto pt-12 text-caption leading-relaxed text-muted-foreground">
       {telemetryOff === undefined ? (
         <T>
           T3 Code collects pseudonymous product usage data to improve the app. To opt out, see the{" "}
@@ -464,7 +464,7 @@ function WelcomeSection({
   readonly children: ReactNode;
 }) {
   return (
-    <section className="grid gap-x-10 border-b border-border/60 py-4 sm:grid-cols-[6rem_minmax(0,1fr)]">
+    <section className="grid gap-x-6 gap-y-2 rounded-card surface-card p-4 sm:grid-cols-[6rem_minmax(0,1fr)]">
       <div className="flex items-center justify-between gap-2 sm:flex-col sm:items-start sm:justify-start">
         <h2 className="text-body leading-10 text-muted-foreground">{title}</h2>
       </div>
@@ -757,7 +757,7 @@ function AgentsSection({
           ) : null
         }
       />
-      <div className="mt-10 border-t border-border/60">
+      <div className="mt-8 space-y-4">
         <WelcomeSection title={gt`Agents`}>
           {firstClass.map((provider) => (
             <SetupAgentRow
@@ -1523,7 +1523,7 @@ function AgentInstallTerminal({
   return (
     <div
       data-thread-terminal-drawer
-      className="mt-4 overflow-hidden rounded-lg border border-border/70 bg-background text-foreground"
+      className="mt-4 overflow-hidden rounded-card surface-panel text-foreground"
     >
       <div className="flex items-center justify-between border-b border-border/60 bg-background/60 px-3 py-1.5">
         <span className="text-caption text-muted-foreground">
@@ -2050,22 +2050,19 @@ function ImportCandidateRow({
   return (
     <label
       className={cn(
-        "flex cursor-pointer items-center gap-2.5 rounded-md px-2 py-1.5 hover:bg-muted/40 has-disabled:cursor-default",
+        "flex cursor-pointer items-center gap-3 rounded-control border border-border surface-card px-3 py-2.5 has-disabled:cursor-default",
         nested && "pl-8",
       )}
     >
       <Checkbox checked={checked} onCheckedChange={(value) => onCheckedChange(value === true)} />
       <SharedTooltipTrigger
-        render={<span className="flex min-w-0 flex-1 items-baseline gap-2 truncate" />}
+        render={<span className="flex min-w-0 flex-1 flex-col gap-0.5" />}
         label={candidate.path}
         variant="path"
       >
         {label !== undefined ? <span className="truncate text-label">{label}</span> : null}
         {path !== undefined ? (
-          <ProjectPathText
-            path={path}
-            className={label === undefined ? "text-meta" : "text-caption text-muted-foreground"}
-          />
+          <ProjectPathText path={path} className="w-full text-meta text-muted-foreground" />
         ) : null}
       </SharedTooltipTrigger>
       <ImportRowMeta
@@ -2116,22 +2113,22 @@ function ImportRowMeta({
         ? gt({ context: "relative time" })`now`
         : relative.value;
   return (
-    <span className="ml-auto grid shrink-0 grid-cols-[1rem_1rem_1rem_2.5rem_2.25rem] items-center gap-x-1 text-meta text-muted-foreground tabular-nums">
-      {AgentSessionSource.literals.map((source) => (
-        <span key={source} className="flex size-4 items-center justify-center">
-          {sources?.includes(source) ? (
-            <span role="img" aria-label={IMPORT_SOURCE_NAMES[source]}>
-              <ProviderInstanceIcon
-                driverKind={ProviderDriverKind.make(source)}
-                displayName={IMPORT_SOURCE_NAMES[source]}
-                iconClassName="size-3"
-              />
-            </span>
-          ) : null}
+    <span className="ml-auto flex shrink-0 flex-col items-end gap-0.5 text-meta text-muted-foreground tabular-nums">
+      <span className="flex items-center gap-1">
+        {sources?.map((source) => (
+          <span key={source} role="img" aria-label={IMPORT_SOURCE_NAMES[source]}>
+            <ProviderInstanceIcon
+              driverKind={ProviderDriverKind.make(source)}
+              displayName={IMPORT_SOURCE_NAMES[source]}
+              iconClassName="size-3"
+            />
+          </span>
+        ))}
+        <span>
+          {threadCount} {threadCount === 1 ? "conversation" : "conversations"}
         </span>
-      ))}
-      <span className="text-right">{threadCount}</span>
-      <span className="text-right whitespace-nowrap">{age}</span>
+      </span>
+      <span className="text-meta text-muted-foreground">{age}</span>
     </span>
   );
 }

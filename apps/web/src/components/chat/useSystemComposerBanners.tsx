@@ -267,11 +267,13 @@ export function useSystemComposerBanners(input: SystemComposerBannersInput) {
         group: "environment",
         icon: <ComposerServerUpdateIcon status={serverUpdateState.status} />,
         title: updateFailed
-          ? gt({ context: "server update banner title, machine names follow" })`Could not update`
+          ? versionMismatchServerName !== null
+            ? gt`${{ environment: versionMismatchServerName }} server update failed`
+            : gt`Server update failed`
           : gt`Updating`,
         description:
           serverUpdateState.status === "failed" ? (
-            `${versionMismatchServerLabel}: ${serverUpdateState.message}`
+            serverUpdateState.message
           ) : (
             <span className="inline-flex flex-col">
               <span>{serverUpdateStageLabel(serverUpdateState.stage, messages)}</span>

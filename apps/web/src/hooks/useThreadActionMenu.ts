@@ -57,6 +57,7 @@ import { useCopyToClipboard } from "./useCopyToClipboard";
 import { useNewThreadHandler } from "./useHandleNewThread";
 import { useClientSettings } from "./useSettings";
 import { canTurnThreadIntoProject, useThreadActions } from "./useThreadActions";
+import { deleteConfirm } from "../confirmDialog";
 
 function failureToast(title: string, error: unknown) {
   toastManager.add(
@@ -360,11 +361,14 @@ export function useThreadActionMenu(input: {
           if (confirmThreadDelete) {
             const confirmed = await settlePromise(() =>
               api.dialogs.confirm(
-                [
-                  m(msg`Delete thread "${{ title: thread.title }}"?`),
-                  m(msg("This permanently clears conversation history for this thread.")),
-                ].join("\n"),
-                { variant: "destructive" },
+                m(
+                  msg`This deletes "${{ title: thread.title }}" and its chat history. You can't undo this.`,
+                ),
+                deleteConfirm({
+                  variant: "destructive",
+                  title: m(msg("Delete thread?")),
+                  confirmLabel: m(msg("Delete thread")),
+                }),
               ),
             );
             if (confirmed._tag === "Failure" || !confirmed.value) return;
