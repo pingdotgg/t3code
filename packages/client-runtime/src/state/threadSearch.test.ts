@@ -31,6 +31,7 @@ it("matches thread titles regardless of accents and case, like the server search
   expect(threadTitleMatchesQuery("Resume draft", " RÉSUMÉ ")).toBe(true);
   expect(threadTitleMatchesQuery("Cafe\u0301 menu", "café")).toBe(true);
   expect(threadTitleMatchesQuery("Anything", "")).toBe(true);
+  expect(threadTitleMatchesQuery("Résumé draft", '"resume draft"')).toBe(true);
   expect(threadTitleMatchesQuery("Résumé draft", "invoice")).toBe(false);
 
   const toLocaleLowerCase = String.prototype.toLocaleLowerCase;
