@@ -41,6 +41,7 @@ import {
   type ToolGroupSummaryKind,
   type ViewedImage,
   liveThoughtLine,
+  keepsHiddenDeferredWorkAnchor,
   workEntryHiddenByToolCallVisibility,
   workEntryIsFoldableTrailingActivity,
 } from "@t3tools/client-runtime/work-log/presentation";
@@ -1735,20 +1736,10 @@ function timelineRowEntries(
       (entry) =>
         entry.kind !== "work" ||
         !workEntryHiddenByToolCallVisibility(entry.entry, visibility) ||
-        // Keep deferred anchors whose fold may hold visible rows: a whole deferred turn, or
-        // tool-only work that can include failures Hide successful still shows.
-        keepsHiddenDeferredAnchor(entry.entry, visibility),
+        keepsHiddenDeferredWorkAnchor(entry.entry.projectedItem?.item.deferredWork, visibility),
     );
   }
   return withoutSubagentDelegationRows(settleSupersededReasoning(shown));
-}
-
-function keepsHiddenDeferredAnchor(entry: WorkLogEntry, visibility: ToolCallVisibility) {
-  const deferredWork = entry.projectedItem?.item.deferredWork;
-  return (
-    deferredWork !== undefined &&
-    (deferredWork.deferredTurn === true || visibility === "hideSuccessful")
-  );
 }
 
 function deriveTimelineTurnFolds(

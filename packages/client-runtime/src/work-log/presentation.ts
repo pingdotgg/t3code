@@ -428,6 +428,20 @@ export function workEntryHiddenByToolCallVisibility(
   return entry.toolLifecycleStatus === "completed" && !workEntryDisplayIndicatesToolFailure(entry);
 }
 
+/**
+ * A hidden deferred anchor stays so its fold remains reachable: a deferred turn holds messages,
+ * and tool-only deferred work can hold failures that Hide successful still shows.
+ */
+export function keepsHiddenDeferredWorkAnchor(
+  deferredWork: OrchestrationV2TurnItem["deferredWork"],
+  visibility: ToolCallVisibility,
+): boolean {
+  return (
+    deferredWork !== undefined &&
+    (deferredWork.deferredTurn === true || visibility === "hideSuccessful")
+  );
+}
+
 function workLogEntryIsLocalCodeSearch(entry: WorkLogPresentationEntry): boolean {
   return (
     entry.itemType === "file_search" ||

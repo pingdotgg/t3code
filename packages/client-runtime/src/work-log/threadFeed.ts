@@ -21,6 +21,7 @@ import { commandDisplayText, commandProgramName } from "./commandLabel.ts";
 import {
   commandlessCommandLabel,
   contextCompactionLabel,
+  keepsHiddenDeferredWorkAnchor,
   liveThoughtLine,
   toolItemForDisplay,
   workEntryDisplayIndicatesToolFailure,
@@ -1889,11 +1890,7 @@ function activityGroupForVisibility(
     visibility === "zen"
       ? zenKeepsActivity(activity)
       : !workEntryHiddenByToolCallVisibility(activity.workEntry, visibility) ||
-        // Keep deferred anchors whose fold may hold visible rows: a whole deferred turn, or
-        // tool-only work that can include failures Hide successful still shows.
-        (activity.projectedItem.item.deferredWork !== undefined &&
-          (activity.projectedItem.item.deferredWork.deferredTurn === true ||
-            visibility === "hideSuccessful")),
+        keepsHiddenDeferredWorkAnchor(activity.projectedItem.item.deferredWork, visibility),
   );
   const group =
     activities.length === 0
