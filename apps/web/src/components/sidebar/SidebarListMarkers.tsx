@@ -1,17 +1,21 @@
 import { CollapsibleSectionHeader } from "../ui/collapsible-section-header";
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
+import { CheckIcon, CircleDashedIcon, ClockIcon, InboxIcon, PinIcon } from "lucide-react";
 import { type ReactNode, useLayoutEffect } from "react";
 import { cn } from "~/lib/utils";
 import {
   animateSidebarLayoutChanges,
   sidebarMarkerId,
   type SidebarListMarker,
+  type SidebarSection,
 } from "../Sidebar.logic";
 import { SIDEBAR_SORTABLE_DRAG_DISABLED } from "./SidebarThreadRow";
 
 function SortableSidebarMarker(props: {
   marker: SidebarListMarker;
+  /** Starts this section's rail; rows after it take its color until the next section. */
+  section?: SidebarSection;
   className?: string;
   children?: ReactNode;
   revealOverflow?: boolean;
@@ -33,6 +37,7 @@ function SortableSidebarMarker(props: {
       ref={setNodeRef}
       data-thread-selection-safe
       data-testid={props["data-testid"]}
+      data-sidebar-section={props.section}
       className={cn("list-none", props.className)}
       style={{
         transform: CSS.Translate.toString(transform),
@@ -64,7 +69,7 @@ export function SidebarSectionPlaceholder(props: {
       {props.showHint ? (
         <div
           className={cn(
-            "absolute inset-x-0 top-0 flex h-9 items-center justify-center rounded-md border border-dashed border-sidebar-foreground/25 text-xs text-sidebar-foreground/80",
+            "absolute start-1.5 end-0 top-0 flex h-9 items-center justify-center rounded-md border border-dashed border-sidebar-foreground/25 text-xs text-sidebar-foreground/80",
             props.isDropTarget && "border-primary/40 bg-primary/5 text-primary",
           )}
         >
@@ -75,35 +80,87 @@ export function SidebarSectionPlaceholder(props: {
   );
 }
 
+const SECTION_ICONS = {
+  pinned: PinIcon,
+  active: InboxIcon,
+  working: CircleDashedIcon,
+  snoozed: ClockIcon,
+  settled: CheckIcon,
+} as const;
+
+// Pinned and Settled keep the header's own tone, which drag emphasis changes.
+const SECTION_TONES = {
+  pinned: undefined,
+  active: "text-success-foreground",
+  working: "text-info-foreground",
+  snoozed: "text-warning-foreground",
+  settled: undefined,
+} as const;
+
+function SidebarSectionTitle(props: {
+  section: SidebarSection;
+  label: string;
+  isDropTarget: boolean;
+}) {
+  const Icon = SECTION_ICONS[props.section];
+  return (
+    <span
+      className={cn(
+        "inline-flex items-center gap-1.5",
+        props.isDropTarget ? "text-primary" : SECTION_TONES[props.section],
+      )}
+    >
+      <Icon aria-hidden className="size-3 shrink-0" />
+      {props.label}
+    </span>
+  );
+}
+
 export function SidebarDragBoundary(props: {
   marker: "pinned-header" | "pinned-divider";
   label: string;
-  visible: boolean;
+  /** Threads in the section this marker starts. */
+  count: number;
+  dragging: boolean;
   isDropTarget: boolean;
 }) {
+  const section = props.marker === "pinned-header" ? "pinned" : "active";
+  const visible = props.dragging || props.count > 0;
   return (
     <SortableSidebarMarker
       marker={props.marker}
+      section={section}
       data-testid={`sidebar-${props.marker}`}
-      className={cn("pointer-events-none relative mx-0.5 -mb-px", props.visible ? "h-6" : "h-0")}
+      className={cn("pointer-events-none relative mx-0.5 -mb-px", visible ? "h-8" : "h-0")}
     >
-      {props.visible ? (
-        <div className="sidebar-drag-boundary-label absolute inset-x-2 top-1 flex h-4 items-center gap-2">
-          <span
-            className={cn(
-              "shrink-0 text-xs font-medium",
-              props.isDropTarget ? "text-primary" : "text-sidebar-foreground/80",
-            )}
-          >
-            {props.label}
-          </span>
+      {visible ? (
+        <div
+          // An empty section's label appears only while dragging, after rows open room for it.
+          data-drag-reveal={props.count === 0 || undefined}
+          className="sidebar-drag-boundary-label absolute start-3.5 end-2 top-2 flex h-4 items-center gap-2 text-xs font-medium text-sidebar-muted-foreground"
+        >
+          <SidebarSectionTitle
+            section={section}
+            label={props.label}
+            isDropTarget={props.isDropTarget}
+          />
           <span
             aria-hidden
             className={cn(
               "h-px flex-1",
-              props.isDropTarget ? "bg-primary/50" : "bg-sidebar-foreground/25",
+              !props.dragging
+                ? "invisible"
+                : props.isDropTarget
+                  ? "bg-primary/50"
+                  : "bg-sidebar-foreground/25",
             )}
           />
+          {props.count > 0 ? (
+            <>
+              <span className="font-normal tabular-nums">{props.count}</span>
+              <span aria-hidden className="size-3 shrink-0" />
+            </>
+          ) : null}
         </div>
       ) : null}
     </SortableSidebarMarker>
@@ -129,6 +186,7 @@ export function SidebarSectionHeader(props: {
   return (
     <SortableSidebarMarker
       marker={props.marker}
+      section={shelf}
       data-testid={`sidebar-${props.marker}`}
       className={cn("relative mx-0.5 h-8", props.className)}
     >
@@ -140,7 +198,11 @@ export function SidebarSectionHeader(props: {
         data-testid={`sidebar-${shelf}-shelf-toggle`}
         accessory={<span className="font-normal tabular-nums">{props.count}</span>}
       >
-        {props.label}
+        <SidebarSectionTitle
+          section={shelf}
+          label={props.label}
+          isDropTarget={props.isDropTarget ?? false}
+        />
       </CollapsibleSectionHeader>
     </SortableSidebarMarker>
   );

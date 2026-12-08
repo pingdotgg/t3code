@@ -3700,7 +3700,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   // controls.
                   role="presentation"
                   className={cn(
-                    "relative flex flex-col gap-px",
+                    "sidebar-section-rails relative flex flex-col gap-px",
                     sidebarListItems.length > 0 && "flex-1",
                     actionSweep !== null && "**:pointer-events-none",
                     // Projected rows (two boundary labels, two hints) extend the scroll range; a range that
@@ -4016,7 +4016,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               key="pinned-header"
                               marker="pinned-header"
                               label={gt({ context: "sidebar section" })`Pinned`}
-                              visible={from !== null}
+                              count={pinnedThreads.length}
+                              dragging={from !== null}
                               isDropTarget={dragTargetSection === "pinned"}
                             />,
                           );
@@ -4026,8 +4027,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             <SidebarDragBoundary
                               key="pinned-divider"
                               marker="pinned-divider"
-                              label={gt({ context: "sidebar section" })`Active`}
-                              visible={from !== null}
+                              label={gt({ context: "sidebar section" })`Inbox`}
+                              count={activeThreads.length}
+                              dragging={from !== null}
                               isDropTarget={dragTargetSection === "active"}
                             />,
                           );
@@ -4037,7 +4039,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             <SidebarSectionPlaceholder
                               key="active-placeholder"
                               marker="active-placeholder"
-                              label={gt({ context: "sidebar section" })`Active`}
+                              label={gt({ context: "sidebar section" })`Inbox`}
                               showHint={
                                 from !== null &&
                                 (activeThreads.length === 0 ||
