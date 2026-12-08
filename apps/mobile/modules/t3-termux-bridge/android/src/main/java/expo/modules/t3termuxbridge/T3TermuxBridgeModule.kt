@@ -28,7 +28,7 @@ class T3TermuxBridgeModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("T3TermuxBridge")
 
-    Constants("bridgeRevision" to 1)
+    Constants("bridgeRevision" to 2)
 
     Function("getStatus") { readStatusMap() }
 
@@ -47,9 +47,36 @@ class T3TermuxBridgeModule : Module() {
       handleRunCommand(commandPath, arguments, workdir, background, waitForResult, timeoutMs, promise)
     }
 
+    Function("armServerLifecycle") { commandPath: String, arguments: List<String>, workdir: String? ->
+      val context = appContext.reactContext ?: return@Function false
+      TermuxLifecycleService.arm(
+        context,
+        TermuxRunCommandRequest(
+          commandPath = commandPath,
+          arguments = arguments,
+          workdir = workdir,
+          background = true,
+        ),
+      )
+    }
+
+    Function("disarmServerLifecycle") {
+      val context = appContext.reactContext ?: return@Function
+      TermuxLifecycleService.disarm(context)
+    }
+
     Function("openTermuxApp") { launchTermuxApp() }
 
     Function("openAppSettings") { launchAppSettings() }
+
+    OnActivityDestroys {
+      val activity = appContext.currentActivity
+      val context = appContext.reactContext
+      if (context != null && activity != null && activity.isFinishing && !activity.isChangingConfigurations) {
+        TermuxLifecycleService.dispatchStopIfArmed(context)
+        TermuxLifecycleService.disarm(context)
+      }
+    }
 
     OnDestroy {
       val snapshot = synchronized(activeCleanups) { activeCleanups.toList() }

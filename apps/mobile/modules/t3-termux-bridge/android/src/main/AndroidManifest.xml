@@ -1,6 +1,19 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
   <uses-permission android:name="com.termux.permission.RUN_COMMAND" />
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
   <queries>
     <package android:name="com.termux" />
   </queries>
+  <application>
+    <service
+      android:name="expo.modules.t3termuxbridge.TermuxLifecycleService"
+      android:exported="false"
+      android:stopWithTask="false"
+      android:foregroundServiceType="specialUse">
+      <property
+        android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+        android:value="Manages the local Termux T3 Code server lifecycle and stops it when T3 Code is closed." />
+    </service>
+  </application>
 </manifest>

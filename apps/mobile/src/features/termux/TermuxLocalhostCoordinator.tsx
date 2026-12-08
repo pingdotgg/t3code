@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 import { AppState, Platform } from "react-native";
 
 import { appAtomRegistry } from "../../state/atom-registry";
@@ -6,53 +6,64 @@ import {
   savedConnectionsByIdAtom,
   useSavedRemoteConnections,
 } from "../../state/use-remote-environment-registry";
-import { getTermuxBridgeStatus } from "./nativeTermuxBridge";
+import { disarmTermuxServerLifecycle, getTermuxBridgeStatus } from "./nativeTermuxBridge";
 import {
   ensureAndPairLocalTermuxServer,
-  hasSavedLocalhostConnection,
+  getTermuxAutoManageServerSnapshot,
+  hydrateTermuxAutoManageServer,
+  subscribeTermuxAutoManageServer,
 } from "./termuxLocalServer";
 
 /**
- * Automatically adds and pairs the on-device Termux T3 Code server (`http://127.0.0.1:3773`)
- * when the Termux bridge is available and authorized, without prompting for a QR code.
+ * Manages the on-device Termux T3 Code server lifecycle on Android:
+ * starts `t3 serve` in the background on app launch/resume, pairs or reconnects localhost,
+ * and arms TermuxLifecycleService so the managed server stops cleanly when T3 Code is closed.
  */
 export function TermuxLocalhostCoordinator() {
   const { isLoadingSavedConnection } = useSavedRemoteConnections();
-  const attemptedWithPermissionRef = useRef(false);
+  const autoManageEnabled = useSyncExternalStore(
+    subscribeTermuxAutoManageServer,
+    getTermuxAutoManageServerSnapshot,
+    getTermuxAutoManageServerSnapshot,
+  );
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- probes and auto-pairs the on-device Termux localhost server once catalog loads or after returning to foreground
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads persisted Termux auto-manage setting and syncs server lifecycle with Android app startup and foreground transitions
   useEffect(() => {
     if (Platform.OS !== "android" || isLoadingSavedConnection) return;
 
-    const tryAutoPair = () => {
-      const savedConnectionsById = appAtomRegistry.get(savedConnectionsByIdAtom);
-      if (hasSavedLocalhostConnection(savedConnectionsById)) {
-        attemptedWithPermissionRef.current = true;
+    let cancelled = false;
+
+    const ensureLocalServer = () => {
+      if (cancelled) return;
+      if (!getTermuxAutoManageServerSnapshot()) {
+        disarmTermuxServerLifecycle();
         return;
       }
       const status = getTermuxBridgeStatus();
       if (!status.supported || !status.installed || !status.hasRunCommandPermission) {
         return;
       }
-      if (attemptedWithPermissionRef.current) return;
-      attemptedWithPermissionRef.current = true;
       void ensureAndPairLocalTermuxServer({
         startIfNotRunning: true,
-        savedConnectionsById,
+        autoStopOnClose: true,
+        savedConnectionsById: appAtomRegistry.get(savedConnectionsByIdAtom),
       });
     };
 
-    tryAutoPair();
+    void hydrateTermuxAutoManageServer().then(() => {
+      ensureLocalServer();
+    });
 
     const subscription = AppState.addEventListener("change", (nextState) => {
       if (nextState === "active") {
-        tryAutoPair();
+        ensureLocalServer();
       }
     });
     return () => {
+      cancelled = true;
       subscription.remove();
     };
-  }, [isLoadingSavedConnection]);
+  }, [autoManageEnabled, isLoadingSavedConnection]);
 
   return null;
 }

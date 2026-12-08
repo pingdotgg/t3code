@@ -1,11 +1,17 @@
 import type { EnvironmentId } from "@t3tools/contracts";
+import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import * as SecureStore from "expo-secure-store";
 import { msg } from "gt-react-native";
 
+import { environmentCatalog } from "../../connection/catalog";
 import { m } from "../../i18n/messages";
 import type { SavedRemoteConnection } from "../../lib/connection";
+import { appAtomRegistry } from "../../state/atom-registry";
 import { pairEnvironment } from "../../state/use-remote-environment-registry";
 import { buildPairingUrl } from "../connection/pairing";
 import {
+  armTermuxServerLifecycle,
+  disarmTermuxServerLifecycle,
   getTermuxBridgeStatus,
   runTermuxCommand,
   type TermuxRunCommandResult,
@@ -13,6 +19,7 @@ import {
 import {
   buildTermuxT3PairingCommand,
   buildTermuxT3ServerLaunchCommand,
+  buildTermuxT3ServerStopCommand,
   DEFAULT_TERMUX_T3_SERVER_PORT,
   TERMUX_HOME,
 } from "./termuxPtyBridgeScript";
@@ -20,6 +27,53 @@ import {
 const WELL_KNOWN_ENVIRONMENT_PATH = "/.well-known/t3/environment";
 const SERVER_START_POLL_ATTEMPTS = 30;
 const SERVER_START_POLL_INTERVAL_MS = 400;
+const AUTO_MANAGE_STORAGE_KEY = "t3code.termux.auto-manage-server";
+
+let cachedAutoManageServer = true;
+let autoManageHydrated = false;
+const autoManageListeners = new Set<() => void>();
+
+export function getTermuxAutoManageServerSnapshot(): boolean {
+  return cachedAutoManageServer;
+}
+
+export function subscribeTermuxAutoManageServer(listener: () => void): () => void {
+  autoManageListeners.add(listener);
+  return () => {
+    autoManageListeners.delete(listener);
+  };
+}
+
+export async function hydrateTermuxAutoManageServer(): Promise<boolean> {
+  if (autoManageHydrated) return cachedAutoManageServer;
+  try {
+    const stored = await SecureStore.getItemAsync(AUTO_MANAGE_STORAGE_KEY);
+    if (stored === "0") {
+      cachedAutoManageServer = false;
+    } else if (stored === "1") {
+      cachedAutoManageServer = true;
+    }
+  } catch {
+    // Keep default enabled when secure store is unavailable in tests or unsupported environments.
+  }
+  autoManageHydrated = true;
+  autoManageListeners.forEach((listener) => listener());
+  return cachedAutoManageServer;
+}
+
+export async function setTermuxAutoManageServer(enabled: boolean): Promise<void> {
+  cachedAutoManageServer = enabled;
+  autoManageHydrated = true;
+  if (!enabled) {
+    disarmTermuxServerLifecycle();
+  }
+  autoManageListeners.forEach((listener) => listener());
+  try {
+    await SecureStore.setItemAsync(AUTO_MANAGE_STORAGE_KEY, enabled ? "1" : "0");
+  } catch {
+    // Best-effort persistence.
+  }
+}
 
 export interface LocalT3ServerDescriptor {
   readonly environmentId: EnvironmentId;
@@ -84,6 +138,25 @@ export function isLoopbackOriginUrl(url: string, port = DEFAULT_TERMUX_T3_SERVER
   }
 }
 
+export function findSavedLocalhostEnvironmentId(
+  savedConnectionsById: Readonly<Record<string, SavedRemoteConnection>>,
+  options?: {
+    readonly environmentId?: EnvironmentId | null;
+    readonly port?: number;
+  },
+): EnvironmentId | null {
+  const port = options?.port ?? DEFAULT_TERMUX_T3_SERVER_PORT;
+  if (options?.environmentId && options.environmentId in savedConnectionsById) {
+    return options.environmentId;
+  }
+  const matched = Object.values(savedConnectionsById).find(
+    (connection) =>
+      isLoopbackOriginUrl(connection.httpBaseUrl, port) ||
+      isLoopbackOriginUrl(connection.displayUrl, port),
+  );
+  return matched?.environmentId ?? null;
+}
+
 export function hasSavedLocalhostConnection(
   savedConnectionsById: Readonly<Record<string, SavedRemoteConnection>>,
   options?: {
@@ -91,15 +164,7 @@ export function hasSavedLocalhostConnection(
     readonly port?: number;
   },
 ): boolean {
-  const port = options?.port ?? DEFAULT_TERMUX_T3_SERVER_PORT;
-  if (options?.environmentId && options.environmentId in savedConnectionsById) {
-    return true;
-  }
-  return Object.values(savedConnectionsById).some(
-    (connection) =>
-      isLoopbackOriginUrl(connection.httpBaseUrl, port) ||
-      isLoopbackOriginUrl(connection.displayUrl, port),
-  );
+  return findSavedLocalhostEnvironmentId(savedConnectionsById, options) !== null;
 }
 
 export async function probeLocalT3ServerDescriptor(
@@ -174,17 +239,29 @@ export function parsePairingCreateOutput(
   return null;
 }
 
+function reconnectSavedEnvironment(environmentId: EnvironmentId): void {
+  const catalog = appAtomRegistry.get(environmentCatalog.catalogValueAtom);
+  if (catalog.entries.get(environmentId)?.enabled === false) {
+    return;
+  }
+  void runAtomCommand(appAtomRegistry, environmentCatalog.retryNow, environmentId, {
+    reportFailure: false,
+  });
+}
+
 let inFlightEnsure: Promise<EnsureLocalTermuxServerResult> | null = null;
 
 async function runEnsureAndPairLocalTermuxServer(options: {
   readonly port?: number;
   readonly workdir?: string;
   readonly startIfNotRunning: boolean;
+  readonly autoStopOnClose?: boolean;
   readonly savedConnectionsById: Readonly<Record<string, SavedRemoteConnection>>;
 }): Promise<EnsureLocalTermuxServerResult> {
   const port = options.port ?? DEFAULT_TERMUX_T3_SERVER_PORT;
   const workdir = options.workdir ?? TERMUX_HOME;
   const origin = buildLocalT3ServerOrigin(port);
+  const autoStopOnClose = options.autoStopOnClose ?? getTermuxAutoManageServerSnapshot();
 
   const status = getTermuxBridgeStatus();
   if (!status.supported) {
@@ -199,18 +276,6 @@ async function runEnsureAndPairLocalTermuxServer(options: {
 
   let startedServer = false;
   let descriptor = await probeLocalT3ServerDescriptor(port);
-
-  if (descriptor !== null && hasSavedLocalhostConnection(options.savedConnectionsById, {
-    environmentId: descriptor.environmentId,
-    port,
-  })) {
-    return {
-      status: "already_connected",
-      environmentId: descriptor.environmentId,
-      origin,
-      startedServer: false,
-    };
-  }
 
   if (descriptor === null) {
     if (!options.startIfNotRunning) {
@@ -228,6 +293,10 @@ async function runEnsureAndPairLocalTermuxServer(options: {
             ? error.message
             : m(msg("Could not start local T3 Code server in Termux.")),
       };
+    }
+
+    if (autoStopOnClose) {
+      armTermuxServerLifecycle(buildTermuxT3ServerStopCommand({ workdir }));
     }
 
     for (let attempt = 0; attempt < SERVER_START_POLL_ATTEMPTS; attempt += 1) {
@@ -248,17 +317,22 @@ async function runEnsureAndPairLocalTermuxServer(options: {
         ),
       };
     }
+  } else if (autoStopOnClose) {
+    // Re-arm so a managed server surviving a prior process kill still stops cleanly on close.
+    armTermuxServerLifecycle(buildTermuxT3ServerStopCommand({ workdir }));
   }
 
-  if (
-    hasSavedLocalhostConnection(options.savedConnectionsById, {
-      environmentId: descriptor.environmentId,
-      port,
-    })
-  ) {
+  const existingEnvironmentId = findSavedLocalhostEnvironmentId(options.savedConnectionsById, {
+    environmentId: descriptor.environmentId,
+    port,
+  });
+  if (existingEnvironmentId !== null) {
+    if (startedServer) {
+      reconnectSavedEnvironment(existingEnvironmentId);
+    }
     return {
       status: "already_connected",
-      environmentId: descriptor.environmentId,
+      environmentId: existingEnvironmentId,
       origin,
       startedServer,
     };
@@ -319,6 +393,7 @@ export function ensureAndPairLocalTermuxServer(options: {
   readonly port?: number;
   readonly workdir?: string;
   readonly startIfNotRunning: boolean;
+  readonly autoStopOnClose?: boolean;
   readonly savedConnectionsById: Readonly<Record<string, SavedRemoteConnection>>;
 }): Promise<EnsureLocalTermuxServerResult> {
   if (inFlightEnsure !== null) {
@@ -331,4 +406,29 @@ export function ensureAndPairLocalTermuxServer(options: {
   });
   inFlightEnsure = run;
   return run;
+}
+
+export async function stopManagedLocalTermuxServer(options?: {
+  readonly workdir?: string;
+}): Promise<{ readonly ok: boolean; readonly error?: string }> {
+  disarmTermuxServerLifecycle();
+  const status = getTermuxBridgeStatus();
+  if (!status.supported || !status.installed || !status.hasRunCommandPermission) {
+    return {
+      ok: false,
+      error: m(msg("Termux and RUN_COMMAND permission are required to stop the local server.")),
+    };
+  }
+  try {
+    await runTermuxCommand(buildTermuxT3ServerStopCommand({ workdir: options?.workdir }));
+    return { ok: true };
+  } catch (error) {
+    return {
+      ok: false,
+      error:
+        error instanceof Error
+          ? error.message
+          : m(msg("Could not stop the local T3 Code server in Termux.")),
+    };
+  }
 }

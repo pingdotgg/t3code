@@ -47,6 +47,12 @@ interface NativeTermuxBridgeModule {
     waitForResult: boolean,
     timeoutMs: number,
   ) => Promise<TermuxRunCommandResult>;
+  readonly armServerLifecycle?: (
+    commandPath: string,
+    argumentsList: ReadonlyArray<string>,
+    workdir: string | null,
+  ) => boolean;
+  readonly disarmServerLifecycle?: () => void;
   readonly openTermuxApp: () => boolean;
   readonly openAppSettings: () => boolean;
 }
@@ -130,5 +136,33 @@ export function openAppPermissionSettings(): boolean {
     return native.openAppSettings();
   } catch {
     return false;
+  }
+}
+
+export function armTermuxServerLifecycle(stopCommand: TermuxRunCommandOptions): boolean {
+  const native = resolveNativeTermuxBridge();
+  if (native === null || typeof native.armServerLifecycle !== "function") {
+    return false;
+  }
+  try {
+    return native.armServerLifecycle(
+      stopCommand.commandPath,
+      stopCommand.arguments ? [...stopCommand.arguments] : [],
+      stopCommand.workdir ?? null,
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function disarmTermuxServerLifecycle(): void {
+  const native = resolveNativeTermuxBridge();
+  if (native === null || typeof native.disarmServerLifecycle !== "function") {
+    return;
+  }
+  try {
+    native.disarmServerLifecycle();
+  } catch {
+    // Ignore errors when stopping an already-inactive service.
   }
 }

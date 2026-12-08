@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { AppState } from "react-native";
 import { msg } from "gt-react-native";
 
@@ -22,7 +22,11 @@ import {
 } from "./termuxPtyBridgeScript";
 import {
   ensureAndPairLocalTermuxServer,
+  getTermuxAutoManageServerSnapshot,
   hasSavedLocalhostConnection,
+  setTermuxAutoManageServer,
+  stopManagedLocalTermuxServer,
+  subscribeTermuxAutoManageServer,
 } from "./termuxLocalServer";
 import {
   appendLocalTermuxOutput,
@@ -70,6 +74,11 @@ export function useLocalTermuxSession(options?: {
   const isLocalhostConnected = hasSavedLocalhostConnection(savedConnectionsById, {
     port: DEFAULT_TERMUX_T3_SERVER_PORT,
   });
+  const autoManageServer = useSyncExternalStore(
+    subscribeTermuxAutoManageServer,
+    getTermuxAutoManageServerSnapshot,
+    getTermuxAutoManageServerSnapshot,
+  );
 
   const [status, setStatus] = useState<TermuxBridgeStatus>(() => getTermuxBridgeStatus());
   const [phase, setPhase] = useState<LocalTermuxPhase>("idle");
@@ -161,7 +170,17 @@ export function useLocalTermuxSession(options?: {
           break;
         case "already_connected":
           setServerLaunchNotice(
-            m(msg("Local T3 Code server ({origin}) is already added.", { origin: outcome.origin })),
+            outcome.startedServer
+              ? m(
+                  msg("Started local T3 Code server in Termux and reconnected {origin}.", {
+                    origin: outcome.origin,
+                  }),
+                )
+              : m(
+                  msg("Local T3 Code server ({origin}) is already running and connected.", {
+                    origin: outcome.origin,
+                  }),
+                ),
           );
           break;
         case "failed":
@@ -407,6 +426,33 @@ export function useLocalTermuxSession(options?: {
     setTerminal((prev) => clearLocalTermuxOutput(prev));
   }, []);
 
+  const stopLocalT3Server = useCallback(async () => {
+    setIsConnectingLocalServer(true);
+    try {
+      const outcome = await stopManagedLocalTermuxServer({ workdir });
+      if (!mountedRef.current) return;
+      setServerLaunchNotice(
+        outcome.ok
+          ? m(msg("Stopped the managed local T3 Code server in Termux."))
+          : (outcome.error ?? m(msg("Could not stop the local T3 Code server in Termux."))),
+      );
+    } finally {
+      if (mountedRef.current) {
+        setIsConnectingLocalServer(false);
+      }
+    }
+  }, [workdir]);
+
+  const toggleAutoManageServer = useCallback(
+    async (enabled: boolean) => {
+      await setTermuxAutoManageServer(enabled);
+      if (enabled && mountedRef.current) {
+        void startLocalT3Server();
+      }
+    },
+    [startLocalT3Server],
+  );
+
   return {
     port,
     status,
@@ -417,6 +463,7 @@ export function useLocalTermuxSession(options?: {
     shellPid,
     isLocalhostConnected,
     isConnectingLocalServer,
+    autoManageServer,
     serverLaunchNotice,
     terminal,
     terminalKey: `local-termux:${port}:${sessionGeneration}`,
@@ -428,5 +475,7 @@ export function useLocalTermuxSession(options?: {
     reportGridSize,
     clearTerminal,
     startLocalT3Server,
+    stopLocalT3Server,
+    toggleAutoManageServer,
   };
 }

@@ -75,4 +75,24 @@ class TermuxRunCommandTest {
     assertFalse(status.hasRunCommandPermission)
     assertNull(status.termuxVersionName)
   }
+
+  @Test
+  fun armsAndDisarmsServerLifecycleStopRequest() {
+    val context = RuntimeEnvironment.getApplication()
+    val armed = TermuxLifecycleService.arm(
+      context,
+      TermuxRunCommandRequest(
+        commandPath = "/data/data/com.termux/files/usr/bin/bash",
+        arguments = listOf("-c", "echo stop"),
+        workdir = "/data/data/com.termux/files/home",
+        background = true,
+      ),
+    )
+
+    assertTrue(armed)
+    assertTrue(TermuxLifecycleService.isArmed())
+
+    TermuxLifecycleService.disarm(context)
+    assertFalse(TermuxLifecycleService.isArmed())
+  }
 }

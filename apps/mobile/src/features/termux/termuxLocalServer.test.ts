@@ -3,6 +3,21 @@ import { describe, expect, it, vi } from "vite-plus/test";
 
 vi.mock("react-native", () => ({ Platform: { OS: "android" } }));
 vi.mock("expo", () => ({ requireOptionalNativeModule: () => null }));
+vi.mock("expo-secure-store", () => ({
+  getItemAsync: vi.fn(async () => null),
+  setItemAsync: vi.fn(async () => {}),
+}));
+vi.mock("../../connection/catalog", () => ({
+  environmentCatalog: {
+    catalogValueAtom: {},
+    retryNow: {},
+  },
+}));
+vi.mock("../../state/atom-registry", () => ({
+  appAtomRegistry: {
+    get: vi.fn(() => ({ entries: new Map() })),
+  },
+}));
 vi.mock("../../state/use-remote-environment-registry", () => ({
   pairEnvironment: vi.fn(async () => ({ ok: true, error: null })),
 }));
@@ -10,11 +25,18 @@ vi.mock("../../state/use-remote-environment-registry", () => ({
 import type { SavedRemoteConnection } from "../../lib/connection";
 import {
   buildLocalT3ServerOrigin,
+  findSavedLocalhostEnvironmentId,
   hasSavedLocalhostConnection,
   isLoopbackOriginUrl,
   parsePairingCreateOutput,
 } from "./termuxLocalServer";
-import { buildTermuxT3PairingCommand, buildTermuxT3ServerLaunchCommand } from "./termuxPtyBridgeScript";
+import {
+  buildTermuxT3PairingCommand,
+  buildTermuxT3ServerLaunchCommand,
+  buildTermuxT3ServerStopCommand,
+  TERMUX_BRIDGE_PID_FILE,
+  TERMUX_MANAGED_SERVER_PID_FILE,
+} from "./termuxPtyBridgeScript";
 
 function makeSavedConnection(overrides: Partial<SavedRemoteConnection> = {}): SavedRemoteConnection {
   return {
@@ -90,12 +112,20 @@ describe("termuxLocalServer", () => {
     expect(parsePairingCreateOutput("not json", origin)).toBeNull();
   });
 
-  it("builds Termux commands for starting `t3 serve` and minting pairing JSON", () => {
+  it("builds Termux commands for starting, stopping, and pairing `t3 serve`", () => {
     const launch = buildTermuxT3ServerLaunchCommand({ port: 3773 });
     expect(launch.background).toBe(true);
     expect(launch.waitForResult).toBe(false);
     expect(launch.arguments?.[1]).toContain("run_t3 serve --host 127.0.0.1 --port 3773");
+    expect(launch.arguments?.[1]).toContain(TERMUX_MANAGED_SERVER_PID_FILE);
     expect(launch.arguments?.[1]).toContain("$HOME/.local/bin");
+
+    const stop = buildTermuxT3ServerStopCommand();
+    expect(stop.background).toBe(true);
+    expect(stop.waitForResult).toBe(false);
+    expect(stop.arguments?.[1]).toContain(TERMUX_MANAGED_SERVER_PID_FILE);
+    expect(stop.arguments?.[1]).toContain(TERMUX_BRIDGE_PID_FILE);
+    expect(stop.arguments?.[1]).toContain("kill -TERM");
 
     const pair = buildTermuxT3PairingCommand({
       origin: "http://127.0.0.1:3773",
@@ -106,5 +136,13 @@ describe("termuxLocalServer", () => {
     expect(pair.arguments?.[1]).toContain("auth pairing create");
     expect(pair.arguments?.[1]).toContain("--base-url 'http://127.0.0.1:3773'");
     expect(pair.arguments?.[1]).toContain("--json");
+  });
+
+  it("returns the matched saved environmentId for localhost connections", () => {
+    const local = makeSavedConnection({ environmentId: "env-local" as EnvironmentId });
+    expect(findSavedLocalhostEnvironmentId({ [local.environmentId]: local }, { port: 3773 })).toBe(
+      "env-local",
+    );
+    expect(findSavedLocalhostEnvironmentId({}, { port: 3773 })).toBeNull();
   });
 });
