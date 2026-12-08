@@ -79,7 +79,8 @@ const fastForwardOnlyProvider = (
   writes: Array<{ path: string; body: unknown; method?: string }>,
   mergeSettings: object = fastForwardOnlySettings,
   timeline: ReadonlyArray<{ type: string }> = [],
-  viewerReadable = true,
+  // A token scoped to repositories only: no read:user, no read:issue.
+  repositoryScopeOnly = false,
 ) =>
   ForgejoPullRequestProvider.make.pipe(
     Effect.provide(
@@ -96,19 +97,19 @@ const fastForwardOnlyProvider = (
             writes.push({ path: input.path, body: input.body, method: "DELETE" });
             return reply("");
           }
+          if (repositoryScopeOnly && (path === "user" || path?.includes("/issues/")))
+            return Effect.fail(
+              new ForgejoCli.ForgejoCliError({
+                command: "fj",
+                cwd: input.cwd,
+                httpStatus: 403,
+                reason: "forbidden",
+                detail: "token does not have at least one of required scope(s)",
+              }),
+            );
           switch (path) {
             case "user":
-              return viewerReadable
-                ? reply({ login: "maria" })
-                : Effect.fail(
-                    new ForgejoCli.ForgejoCliError({
-                      command: "fj",
-                      cwd: input.cwd,
-                      httpStatus: 403,
-                      reason: "forbidden",
-                      detail: "token does not have at least one of required scope(s): [read:user]",
-                    }),
-                  );
+              return reply({ login: "maria" });
             case "repos/maria/project":
               return reply({
                 full_name: "maria/project",
@@ -158,16 +159,18 @@ it.effect("offers a fast-forward merge on a repository that only allows fast-for
   }),
 );
 
-it.effect("lists and opens pull requests with a token that cannot read the signed-in user", () =>
+it.effect("lists and opens pull requests with a token scoped to repositories only", () =>
   Effect.gen(function* () {
-    const provider = yield* fastForwardOnlyProvider([], fastForwardOnlySettings, [], false);
+    const provider = yield* fastForwardOnlyProvider([], fastForwardOnlySettings, [], true);
     // The pull request list reads a host only once its viewer resolves; empty means unknown.
     assert.strictEqual(yield* provider.getViewer(fastForwardOnly), "");
     const detail = yield* provider.getChangeRequest(fastForwardOnly);
     assert.strictEqual(detail.number, 3);
     // Without knowing who is viewing, the author's own pull request must not offer approval.
     assert.deepStrictEqual(detail.viewerPermissions.verdicts, ["comment"]);
-    yield* provider.getChangeRequestActivity(fastForwardOnly);
+    const activity = yield* provider.getChangeRequestActivity(fastForwardOnly);
+    // Comments live in the issue API; the conversation is reported incomplete, not failed.
+    assert.isTrue(activity.commentsTruncated);
   }),
 );
 

@@ -45,6 +45,15 @@ import { ForgejoBranchStatusChecks, markRequiredForgejoChecks } from "./forgejoR
 import { definition } from "../shared/definition.ts";
 
 const isForgejoCliError = Schema.is(ForgejoCli.ForgejoCliError);
+/** A 403: the token lacks a scope, such as read:user or read:issue, that the rest of the API does not need. */
+const isForbidden = (error: PullRequestProviderError) =>
+  isForgejoCliError(error.cause) && error.cause.reason === "forbidden";
+const whenForbidden =
+  <B>(fallback: B) =>
+  <A, R>(
+    effect: Effect.Effect<A, PullRequestProviderError, R>,
+  ): Effect.Effect<A | B, PullRequestProviderError, R> =>
+    Effect.catchIf(effect, isForbidden, () => Effect.succeed(fallback));
 
 const CAPABILITIES: PullRequestCapabilities = {
   diff: true,
@@ -232,10 +241,7 @@ export const make = Effect.gen(function* () {
       Effect.map((user) => user.login),
       // A token without read:user can still read repositories and pull requests. An empty viewer
       // is an unknown one: nothing is attributed to it and it gets no author-only rights.
-      Effect.catchIf(
-        (error) => isForgejoCliError(error.cause) && error.cause.reason === "forbidden",
-        () => Effect.succeed(""),
-      ),
+      whenForbidden(""),
     );
   const permissions = (
     repo: typeof ForgejoRepository.Type,
@@ -514,6 +520,9 @@ export const make = Effect.gen(function* () {
                 items: items.slice(0, 500),
                 truncated: items.length > 500,
               })),
+              // Pull request comments live in the issue API. Without read:issue, say the
+              // conversation is incomplete rather than failing the reviews and commits with it.
+              whenForbidden({ items: [], truncated: true }),
             ),
             page({ ...input, path: `${pullPath(input)}/reviews` }, ForgejoReview),
             // Commit file lists can exceed the output limit on large merges.
@@ -521,7 +530,9 @@ export const make = Effect.gen(function* () {
               { ...input, path: `${pullPath(input)}/commits?files=false&verification=false` },
               ForgejoCommit,
             ),
-            page({ ...input, path: `${issuePath(input)}/reactions` }, ForgejoReaction),
+            page({ ...input, path: `${issuePath(input)}/reactions` }, ForgejoReaction).pipe(
+              whenForbidden({ items: [], truncated: false }),
+            ),
             getViewer(input),
           ],
           { concurrency: 5 },
@@ -565,7 +576,7 @@ export const make = Effect.gen(function* () {
               : readArray(
                   { ...input, path: `${repoPath(input)}/issues/comments/${reactionId}/reactions` },
                   ForgejoReaction,
-                )
+                ).pipe(whenForbidden([]))
             ).pipe(
               Effect.map((rows) => ({ ...comment, reactions: forgejoReactions(rows, viewer) })),
             ),
