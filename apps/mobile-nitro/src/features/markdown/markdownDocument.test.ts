@@ -113,7 +113,9 @@ describe("markdownParts", () => {
           new Map([["./plot.png", "https://signed.example/plot"]]),
         ),
       ).toContain("(<https://signed.example/plot>)");
-      expect(markdownForNativeRendering(table.text)).toContain(reference + "\n  Following row");
+      expect(markdownForNativeRendering(table.text)).toContain(
+        `| ${reference} |\n  | Following row |`,
+      );
     }
   });
 

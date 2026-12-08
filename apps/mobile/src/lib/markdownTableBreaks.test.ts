@@ -13,7 +13,7 @@ describe("tables right under a line of text", () => {
 
   it("normalizes aligned single-column tables with and without a paragraph break", () => {
     for (const delimiter of [":---", ":---:", "---:"]) {
-      const normalized = `- Intro\n\n  Name\n  | ${delimiter} |\n  Alice`;
+      const normalized = `- Intro\n\n  | Name |\n  | ${delimiter} |\n  | Alice |`;
       expect(markdownWithTableBreaks(`- Intro\n  Name\n  ${delimiter}\n  Alice`)).toBe(normalized);
       expect(markdownWithTableBreaks(`- Intro\n\n  Name\n  ${delimiter}\n  Alice`)).toBe(
         normalized,
@@ -24,7 +24,7 @@ describe("tables right under a line of text", () => {
         "- Intro\n\n  `src/a.ts`\n  :---:\n  `src/b.ts`",
         ENRICHED_INLINE_FILE_LINK_REGEX,
       ),
-    ).toBe("- Intro\n\n  [src/a.ts](<src/a.ts>)\n  | :---: |\n  [src/b.ts](<src/b.ts>)");
+    ).toBe("- Intro\n\n  | [src/a.ts](<src/a.ts>) |\n  | :---: |\n  | [src/b.ts](<src/b.ts>) |");
     const setext = "- Intro\n\n  Name\n  ---\n  Alice";
     expect(markdownWithTableBreaks(setext)).toBe(setext);
   });
@@ -60,7 +60,7 @@ describe("tables right under a line of text", () => {
   it("protects bare ordered markers in aligned one-column table headers", () => {
     for (const marker of ["2.", "2)"]) {
       const source = `- Intro\n  ${marker}\n  :---:\n  Alice`;
-      const expected = `- Intro\n\n  | ${marker}\n  | :---: |\n  Alice`;
+      const expected = `- Intro\n\n  | ${marker} |\n  | :---: |\n  | Alice |`;
       expect(markdownWithTableBreaks(source)).toBe(expected);
       expect(markdownWithTableBreaks(expected)).toBe(expected);
     }
@@ -69,7 +69,7 @@ describe("tables right under a line of text", () => {
   it("protects bare unordered markers in confirmed table headers", () => {
     for (const marker of ["+", "*"]) {
       const source = `- Intro\n  ${marker}\n  :---:\n  Alice`;
-      const expected = `- Intro\n\n  | ${marker}\n  | :---: |\n  Alice`;
+      const expected = `- Intro\n\n  | ${marker} |\n  | :---: |\n  | Alice |`;
       expect(markdownWithTableBreaks(source)).toBe(expected);
       expect(markdownWithTableBreaks(expected)).toBe(expected);
     }
@@ -109,7 +109,7 @@ describe("tables right under a line of text", () => {
       "> Quoted",
     ]) {
       const source = `- Intro\n\n  Name\n  :---:\n  Alice\n  ${following}`;
-      const expected = `- Intro\n\n  Name\n  | :---: |\n  Alice\n\n  ${following}`;
+      const expected = `- Intro\n\n  | Name |\n  | :---: |\n  | Alice |\n\n  ${following}`;
       expect(markdownWithTableBreaks(source)).toBe(expected);
       expect(markdownWithTableBreaks(expected)).toBe(expected);
     }

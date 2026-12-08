@@ -546,7 +546,7 @@ function transformNativeMarkdown(
             edits.push({
               start: lineStart,
               end: lineStart + prefix.length,
-              content: `${markers.trimEnd()}${ending}${markers}${/^(?:\d{1,9}[.)](?:[ \t]|$)|[-+*][ \t]*$)/.test(header) ? "| " : ""}`,
+              content: `${markers.trimEnd()}${ending}${markers}${header.includes("|") && /^(?:\d{1,9}[.)](?:[ \t]|$)|[-+*][ \t]*$)/.test(header) ? "| " : ""}`,
             });
           }
           const next = node.children[index + 1];
@@ -567,6 +567,25 @@ function transformNativeMarkdown(
               content: `${markers.trimEnd()}${ending}`,
             });
           }
+          for (const row of child.children) {
+            const rowStart = row.position?.start.offset;
+            const rowEnd = row.position?.end.offset;
+            if (rowStart === undefined || rowEnd === undefined) continue;
+            const raw = source.slice(rowStart, rowEnd);
+            if (!raw.includes("|")) {
+              tableEdits.push({ start: rowStart, end: rowStart, content: "| " });
+              tableEdits.push({ start: rowEnd, end: rowEnd, content: " |" });
+            }
+            for (const cell of row.children) {
+              if (cell.children.length > 0 || !cell.position) continue;
+              const start = cell.position.start.offset!;
+              const end = cell.position.end.offset!;
+              for (let pipe = start; pipe < end; pipe += 1) {
+                if (source[pipe] === "|" && source[pipe + 1] === "|")
+                  tableEdits.push({ start: pipe + 1, end: pipe + 1, content: " " });
+              }
+            }
+          }
           if (PIPELESS_ALIGNED_DELIMITER.test(delimiter)) {
             const delimiterStart =
               lineStart + prefix.length + header.length + ending.length + markers.length;
@@ -586,7 +605,7 @@ function transformNativeMarkdown(
     return markdownWithTableBreaks(applyMarkdownEdits(markdown, fileEdits));
   if (tableEdits.length > 0) {
     edits.push(...tableEdits);
-    edits.sort((a, b) => a.start - b.start);
+    edits.sort((a, b) => a.start - b.start || a.end - b.end);
   }
   return applyMarkdownEdits(markdown, edits);
 }
@@ -614,7 +633,7 @@ function mayNeedTableNormalization(markdown: string): boolean {
   return false;
 }
 
-/** Source offsets image scans must leave literal: code and complete HTML comments. */
+/** Source offsets image scans must leave literal: code, comments and non-image HTML tokens. */
 export function markdownCodeRanges(markdown: string): ReadonlyArray<readonly [number, number]> {
   const [bom, source] = splitLeadingBom(markdown);
   const ranges: Array<readonly [number, number]> = [];
@@ -632,7 +651,7 @@ export function markdownCodeRanges(markdown: string): ReadonlyArray<readonly [nu
       for (const range of htmlCodeRanges(content, tags))
         ranges.push([bom.length + offset + range.start, bom.length + offset + range.end]);
       for (const tag of tags)
-        if (tag[0].startsWith("<!--"))
+        if (!/^<img[\s/>]/i.test(tag[0]))
           ranges.push([
             bom.length + offset + tag.index,
             bom.length + offset + tag.index + tag[0].length,

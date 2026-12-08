@@ -531,7 +531,7 @@ const collectReferenceDefinitions = cached(markdownReferenceDefinitionUrls);
 const imageCodeRanges = cached(markdownCodeRanges);
 
 function codeSkipper(markdown: string) {
-  if (!/[`~\t]| {4}|<!--/.test(markdown)) return (position: number) => position;
+  if (!/[`~\t<]| {4}/.test(markdown)) return (position: number) => position;
   const ranges = imageCodeRanges(markdown);
   let index = 0;
   return (position: number) => {
@@ -661,16 +661,16 @@ export const markdownParts = cached((markdown: string): ReadonlyArray<MarkdownPa
   let start = 0;
   const skipCode = codeSkipper(markdown);
   let offset = 0;
-  let retainedTableImages = false;
+  let retainedTableReferences = false;
   const retainedTables: number[] = [];
   const flush = () => {
     const text = lines.join("\n");
     if (text.trim().length > 0) {
-      if (retainedTableImages) retainedTables.push(parts.length);
+      if (retainedTableReferences) retainedTables.push(parts.length);
       parts.push({ kind: "markdown", line: start, text });
     }
     lines = [];
-    retainedTableImages = false;
+    retainedTableReferences = false;
   };
   for (const [index, line] of rawLines.entries()) {
     const lineStart = offset;
@@ -684,7 +684,7 @@ export const markdownParts = cached((markdown: string): ReadonlyArray<MarkdownPa
     while (tableIndex < tableLines.length && tableLines[tableIndex]![1] < tableLine)
       tableIndex += 1;
     if (tableLines[tableIndex] && tableLines[tableIndex]![0] <= tableLine) {
-      retainedTableImages ||= line.includes("![");
+      retainedTableReferences ||= line.includes("[");
       lines.push(line);
       continue;
     }
