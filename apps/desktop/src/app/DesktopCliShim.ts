@@ -91,13 +91,35 @@ export const renderCliShim = (input: {
     // Extract-and-run would make the runtime start the app instead of mounting it.
     "unset APPIMAGE_EXTRACT_AND_RUN",
     // Its own session keeps a group signal (Ctrl-C, SSH hangup) from unmounting it under the
-    // running server; the traps unmount it after. Without setsid the extract fallback runs.
+    // running server, and ignoring TERM survives a stop sent to every process (systemd's default).
+    // Without setsid the extract fallback runs.
     "work=$(mktemp -d) || exit 1",
+    "trap '' TERM",
     'setsid "$app" --appimage-mount >"$work/mount" 2>/dev/null &',
     "mounter=$!",
-    `trap 'kill "$mounter" 2>/dev/null; rm -rf "$work"' EXIT`,
-    "trap 'exit 130' INT TERM HUP",
     "mount=",
+    // It unmounts itself on TERM, which it now ignores, so the trap unmounts it. Lazily, like the
+    // runtime: the server's own children may still be exiting. Wrappers such as AppImageLauncher's
+    // binfmt-bypass run the runtime as a child in the session, and a caller that ignores HUP passes
+    // that on, so HUP goes to the whole group and KILL follows when it is not enough.
+    "cleanup() {",
+    "  trap '' INT TERM HUP",
+    '  if [ -n "$mounter" ]; then',
+    '    [ -z "$mount" ] || fusermount3 -uz "$mount" 2>/dev/null || fusermount -uz "$mount" 2>/dev/null',
+    '    kill -HUP -"$mounter" 2>/dev/null',
+    "    i=0",
+    '    while [ "$i" -lt 20 ] && kill -0 -"$mounter" 2>/dev/null; do',
+    '      [ "$i" -ne 6 ] || kill -KILL -"$mounter" 2>/dev/null',
+    "      sleep 0.05",
+    "      i=$((i + 1))",
+    "    done",
+    // A killed runtime cannot remove its mount point; rmdir leaves it if anything is still in it.
+    '    [ -z "$mount" ] || rmdir "$mount" 2>/dev/null',
+    "  fi",
+    '  rm -rf "$work"',
+    "}",
+    "trap cleanup EXIT",
+    "trap 'exit 130' INT TERM HUP",
     'while kill -0 "$mounter" 2>/dev/null; do',
     '  mount=$(head -n 1 "$work/mount")',
     '  [ -d "$mount" ] && break',
@@ -106,12 +128,34 @@ export const renderCliShim = (input: {
     "done",
     // Without FUSE the runtime cannot mount (it prints why and exits); extracting the image still works.
     'if [ -z "$mount" ]; then',
+    '  wait "$mounter" 2>/dev/null',
+    "  mounter=",
     '  (cd "$work" && "$app" --appimage-extract >/dev/null) || { echo "Could not open $app." >&2; exit 1; }',
     '  mount="$work/squashfs-root"',
     "fi",
     // The runtime sets this when it launches the app; the CLI skips its path-keyed compile cache on it.
     'export APPIMAGE="$app"',
-    run("$mount"),
+    // The shell must outlive the CLI to unmount, so it forwards TERM and HUP; the terminal sends
+    // Ctrl-C to the CLI directly. A background child would read /dev/null, so pass stdin on fd 9.
+    // With stdin closed, `exec 9<&0` would end the shell; `command` makes it a normal error.
+    // Forwarding starts before the CLI does: a signal in between must not unmount under it.
+    "{ command exec 9<&0; } 2>/dev/null || exec 9</dev/null",
+    "cli= pending=",
+    `trap 'if [ -n "$cli" ]; then kill -TERM "$cli" 2>/dev/null; else pending=TERM; fi' TERM`,
+    `trap 'if [ -n "$cli" ]; then kill -HUP "$cli" 2>/dev/null; else pending=HUP; fi' HUP`,
+    "trap '' INT",
+    `${run("$mount")} <&9 9<&- &`,
+    "cli=$!",
+    '[ -z "$pending" ] || kill -"$pending" "$cli" 2>/dev/null',
+    "exec 9<&-",
+    "status=0",
+    'wait "$cli" || status=$?',
+    // A trapped signal interrupts wait; wait again for the CLI's own exit status.
+    'while kill -0 "$cli" 2>/dev/null; do',
+    "  status=0",
+    '  wait "$cli" || status=$?',
+    "done",
+    'exit "$status"',
     "",
   ].join("\n");
 };

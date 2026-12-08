@@ -1,6 +1,12 @@
 import * as Schema from "effect/Schema";
 
-import { IssueInvolvement, IssueListState } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  ISSUE_LIST_MAX_EXCLUDED_PROJECTS,
+  IssueInvolvement,
+  IssueListState,
+  ProjectId,
+} from "@t3tools/contracts";
 
 /**
  * What the issues page remembers between visits; the selection in the URL is not part of it.
@@ -11,6 +17,8 @@ import { IssueInvolvement, IssueListState } from "@t3tools/contracts";
 export interface IssueListPreferences {
   readonly who: IssueInvolvement;
   readonly status: IssueListState;
+  /** Projects left out of the list, so a project added later shows. */
+  readonly hideProjects?: ReadonlyArray<readonly [EnvironmentId, ProjectId]> | undefined;
   readonly host?: string | undefined;
   readonly q?: string | undefined;
   /** `label`, `assignee` and `order` for the same reason: the pull-request page has `labels` and `sort`. */
@@ -26,13 +34,32 @@ const DEFAULT_ISSUE_LIST_PREFERENCES = {
 
 const STORAGE_KEY = "t3.issues.preferences";
 
-const BoundedPreference = Schema.String.check(Schema.isMaxLength(200));
+const TEXT_MAX = 200;
+const LABELS_MAX = 20;
+const BoundedPreference = Schema.String.check(Schema.isMaxLength(TEXT_MAX));
+const filterTextGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+export function boundIssueFilterText(value: string): string {
+  if (value.length <= TEXT_MAX) return value;
+  // Cut between grapheme clusters so a flag or joined emoji is never left half drawn.
+  let end = 0;
+  for (const { index, segment } of filterTextGraphemes.segment(value)) {
+    if (index + segment.length > TEXT_MAX) break;
+    end = index + segment.length;
+  }
+  return value.slice(0, end);
+}
 export const IssueListPreferencesSchema = Schema.Struct({
   who: IssueInvolvement,
   status: IssueListState,
+  hideProjects: Schema.optional(
+    Schema.Array(Schema.Tuple([EnvironmentId, ProjectId])).check(
+      Schema.isMaxLength(ISSUE_LIST_MAX_EXCLUDED_PROJECTS),
+    ),
+  ),
   host: Schema.optional(BoundedPreference),
   q: Schema.optional(BoundedPreference),
-  label: Schema.optional(Schema.Array(BoundedPreference).check(Schema.isMaxLength(20))),
+  label: Schema.optional(Schema.Array(BoundedPreference).check(Schema.isMaxLength(LABELS_MAX))),
   assignee: Schema.optional(BoundedPreference),
   order: Schema.optional(Schema.Literal("created")),
 });
@@ -48,19 +75,30 @@ function storage(): PreferenceStorage | undefined {
 export function issueListPreferences(search: {
   readonly who: IssueInvolvement;
   readonly status: IssueListState;
+  readonly hideProjects?: ReadonlyArray<readonly [EnvironmentId, ProjectId]> | undefined;
   readonly host?: string | undefined;
   readonly q?: string | undefined;
   readonly label?: ReadonlyArray<string> | undefined;
   readonly assignee?: string | undefined;
   readonly order?: "created" | undefined;
 }): IssueListPreferences {
+  const host = search.host ? boundIssueFilterText(search.host) : "";
+  const q = search.q ? boundIssueFilterText(search.q) : "";
+  const label = search.label
+    ?.slice(0, LABELS_MAX)
+    .map(boundIssueFilterText)
+    .filter((entry) => entry.length > 0);
+  const assignee = search.assignee ? boundIssueFilterText(search.assignee) : "";
   return {
     who: search.who,
     status: search.status,
-    ...(search.host ? { host: search.host } : {}),
-    ...(search.q ? { q: search.q } : {}),
-    ...(search.label?.length ? { label: search.label } : {}),
-    ...(search.assignee ? { assignee: search.assignee } : {}),
+    ...(search.hideProjects?.length
+      ? { hideProjects: search.hideProjects.slice(0, ISSUE_LIST_MAX_EXCLUDED_PROJECTS) }
+      : {}),
+    ...(host ? { host } : {}),
+    ...(q ? { q } : {}),
+    ...(label?.length ? { label } : {}),
+    ...(assignee ? { assignee } : {}),
     ...(search.order ? { order: search.order } : {}),
   };
 }

@@ -1,0 +1,51 @@
+import { useAtomValue } from "@effect/atom-react";
+import type { ScopedThreadRef } from "@t3tools/contracts";
+import { Text, View } from "nitro-ui-renderer";
+
+import { pendingReviewCommentsAtom, removeReviewComment } from "../../state/reviewComments.ts";
+import { Icon } from "../../ui/Icon.tsx";
+import { Pressable } from "../../ui/Pressable.tsx";
+import { useTheme } from "../../ui/theme.ts";
+
+/** apps/mobile's review comment chips in the draft: each opens review, or comes out of the draft. */
+export function PendingReviewComments(props: {
+  readonly threadRef: ScopedThreadRef;
+  readonly onOpenReview: () => void;
+}) {
+  const theme = useTheme();
+  const comments = useAtomValue(pendingReviewCommentsAtom(props.threadRef));
+  if (comments.length === 0) return null;
+  return (
+    <View layout={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+      {comments.map(({ record }) => (
+        <View
+          key={record.contextId}
+          layout={{ flexDirection: "row", alignItems: "center", height: 36, borderWidth: 1 }}
+          style={{ background: theme.glassFallback, cornerRadius: 18, borderColor: theme.border }}
+        >
+          <Pressable
+            onPress={props.onOpenReview}
+            layout={{ flexDirection: "row", alignItems: "center", gap: 6, paddingLeft: 12 }}
+          >
+            <Icon name="text.bubble" size={12} color={theme.foreground} />
+            <Text
+              fontSize={12}
+              fontWeight="medium"
+              color={theme.foreground}
+              numberOfLines={1}
+              iosRenderer="label"
+            >
+              {record.label}
+            </Text>
+          </Pressable>
+          <Pressable
+            onPress={() => removeReviewComment(props.threadRef, record.contextId)}
+            layout={{ width: 32, height: 36, alignItems: "center", justifyContent: "center" }}
+          >
+            <Icon name="xmark" size={10} color={theme.secondary} />
+          </Pressable>
+        </View>
+      ))}
+    </View>
+  );
+}

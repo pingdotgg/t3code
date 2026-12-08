@@ -1,8 +1,8 @@
-import { sanitizeNewRefName } from "@t3tools/shared/git";
+import { foldRefSearchText, sanitizeNewRefName } from "@t3tools/shared/git";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { changeRequestTermKind } from "../../lib/changeRequestTerm";
 import { resolveSendEnvMode } from "@t3tools/shared/projectSettings";
-import { msg } from "gt-react-native";
+import { msg, select, part } from "gt-react-native";
 
 import { m, type MessageResolver } from "../../i18n/messages";
 import type { ComposerDraftWorkspaceSelection } from "../../state/use-composer-drafts";
@@ -13,10 +13,22 @@ export function resolveNewTaskWorkspaceSelection(input: {
   readonly selection: ComposerDraftWorkspaceSelection | undefined;
   readonly fallback: ComposerDraftWorkspaceSelection;
   readonly isGitRepo: boolean;
+  /** A project folder that is no repository can still take a worktree of one it tracks. */
+  readonly tracksGitRepositories?: boolean | undefined;
 }): ComposerDraftWorkspaceSelection {
   const selection = input.selection ?? input.fallback;
-  const mode = resolveSendEnvMode({ requestedEnvMode: selection.mode, isGitRepo: input.isGitRepo });
-  return input.isGitRepo ? selection : { mode, branch: null, worktreePath: null };
+  if (input.isGitRepo) return selection;
+  const mode = resolveSendEnvMode({
+    requestedEnvMode: selection.mode,
+    isGitRepo: false,
+    tracksGitRepositories: input.tracksGitRepositories === true,
+  });
+  return {
+    mode,
+    branch: null,
+    worktreePath: null,
+    ...(selection.repositories !== undefined ? { repositories: selection.repositories } : {}),
+  };
 }
 
 export function resolveNewTaskWorkspaceLabel(
@@ -92,13 +104,14 @@ export function resolveNewTaskBranchLabel(
     const parsed = sourceControlClients.parseChangeRequestUrl(input.pullRequestReference);
     if (parsed)
       return resolve(
-        msg(
-          "{term, select, mr {From MR #{number}} cr {From change request #{number}} other {From PR #{number}}}",
+        msg`${select(
+          { term: changeRequestTermKind(parsed.definition.changeRequest) },
           {
-            term: changeRequestTermKind(parsed.definition.changeRequest),
-            number: parsed.link.number,
+            mr: part`From MR #${{ number: parsed.link.number }}`,
+            cr: part`From change request #${{ number: parsed.link.number }}`,
+            other: part`From PR #${{ number: parsed.link.number }}`,
           },
-        ),
+        )}`,
       );
   }
   if (!input.branchName) {
@@ -111,8 +124,8 @@ export function resolveNewTaskBranchLabel(
 
   // Only the server can determine a local branch's configured remote.
   return input.startFromOrigin
-    ? resolve(msg("From {branchName} (remote)", { branchName: input.branchName }))
-    : resolve(msg("From {branchName}", { branchName: input.branchName }));
+    ? resolve(msg`From ${{ branchName: input.branchName }} (remote)`)
+    : resolve(msg`From ${{ branchName: input.branchName }}`);
 }
 
 export function shouldCheckoutNewTaskBranch(input: {
@@ -127,10 +140,10 @@ export function filterNewTaskBranches<T extends { readonly name: string }>(
   branches: ReadonlyArray<T>,
   rawQuery: string,
 ): ReadonlyArray<T> {
-  const query = sanitizeNewRefName(rawQuery).toLowerCase();
+  const query = foldRefSearchText(sanitizeNewRefName(rawQuery));
   return query.length === 0
     ? branches
-    : branches.filter((branch) => branch.name.toLowerCase().includes(query));
+    : branches.filter((branch) => foldRefSearchText(branch.name).includes(query));
 }
 
 /**
@@ -185,6 +198,7 @@ export function resolveNewTaskDraftWorkspace(input: {
   readonly defaultMode: WorkspaceMode;
   readonly defaultModeSettled: boolean;
   readonly isGitRepo: boolean;
+  readonly tracksGitRepositories?: boolean | undefined;
   readonly branches: Parameters<typeof fillNewTaskWorkspaceBranch>[0]["branches"];
   readonly projectCwd: string | null;
 }): ComposerDraftWorkspaceSelection {
@@ -194,6 +208,7 @@ export function resolveNewTaskDraftWorkspace(input: {
       selection,
       fallback: { mode: input.defaultMode, branch: null, worktreePath: null },
       isGitRepo: input.isGitRepo,
+      tracksGitRepositories: input.tracksGitRepositories,
     }),
     branches: input.branches,
     projectCwd: input.projectCwd,
