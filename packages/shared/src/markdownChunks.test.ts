@@ -526,6 +526,8 @@ describe("chunked Markdown footnotes", () => {
     ["TeX math in prose", "See \\( x[^1] \\) and \\[ y[^2] \\].", ["1", "2"]],
     ["TeX math in a table", "| a | b |\n| --- | --- |\n| \\([^1]\\) | $[^2]$ |", ["1", "2"]],
     ["a table pipe inside dollars", "| a | b |\n| --- | --- |\n| $x|y|[^2]z$ |\n\nSee[^1].", ["1"]],
+    ["a self-closed double-dollar line", "$$ x[^1] $$\nthen[^2].", ["1", "2"]],
+    ["prose after an unclosed double-dollar line", "$$ x\n\nthen[^1] and[^2].", ["1", "2"]],
   ])("matches footnotes in %s when math rendering is off", (_name, body, refs) => {
     const filler = "filler paragraph text.\n\n".repeat(10);
     const text = `${filler}${body}\n\n${filler}[^1]: note\n[^2]: other\n`;
