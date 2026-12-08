@@ -1,17 +1,29 @@
-import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import { describe, expect, it } from "vite-plus/test";
 
-import { patchAndroidHardlinkFallback } from "./androidCompat.ts";
+import { patchAndroidHardlinkFallback, type RenameNoReplaceFn } from "./androidCompat.ts";
 
 type PatchableFs = NonNullable<Parameters<typeof patchAndroidHardlinkFallback>[1]>;
 type PathLike = Parameters<typeof NodeFS.link>[0];
 
 const errnoError = (code: string): NodeJS.ErrnoException =>
   Object.assign(new Error(`link ${code}`), { code, syscall: "link" });
+
+// On Android, omit the override so tests exercise real libc renameat2(RENAME_NOREPLACE).
+// Elsewhere, linkSync + unlinkSync gives a kernel-atomic no-replace rename without libc FFI.
+const testPatchOptions =
+  // oxlint-disable-next-line t3code/no-global-process-runtime -- Selects real Android libc renameat2 vs portable atomic test helper.
+  process.platform === "android"
+    ? undefined
+    : {
+        renameNoReplace: ((oldPath, newPath) => {
+          NodeFS.linkSync(oldPath, newPath);
+          NodeFS.unlinkSync(oldPath);
+        }) satisfies RenameNoReplaceFn,
+      };
 
 function withTempDir<T>(fn: (dir: string) => T | Promise<T>): Promise<T> {
   const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-android-compat-"));
@@ -73,12 +85,7 @@ function createBlockedLinkFs(options: {
       NodeFS.copyFileSync(src, dest, mode);
     },
     lstatSync: (target) => NodeFS.lstatSync(target),
-    mkdirSync: (target, opts) => NodeFS.mkdirSync(target, opts),
-    readdirSync: (target) => NodeFS.readdirSync(target),
-    renameSync: (oldPath, newPath) => NodeFS.renameSync(oldPath, newPath),
-    rmdirSync: (target) => NodeFS.rmdirSync(target),
     unlinkSync: (target) => NodeFS.unlinkSync(target),
-    writeFileSync: (target, data, opts) => NodeFS.writeFileSync(target, data, opts),
     promises: {
       async link() {
         linkCalls += 1;
@@ -105,8 +112,8 @@ describe("patchAndroidHardlinkFallback", () => {
     const originalLinkSync = fs.linkSync;
     const originalPromisesLink = fs.promises.link;
 
-    patchAndroidHardlinkFallback("linux", fs);
-    patchAndroidHardlinkFallback("darwin", fs);
+    patchAndroidHardlinkFallback("linux", fs, testPatchOptions);
+    patchAndroidHardlinkFallback("darwin", fs, testPatchOptions);
 
     expect(fs.link).toBe(originalLink);
     expect(fs.linkSync).toBe(originalLinkSync);
@@ -124,7 +131,7 @@ describe("patchAndroidHardlinkFallback", () => {
         },
       });
 
-      patchAndroidHardlinkFallback("android", fs);
+      patchAndroidHardlinkFallback("android", fs, testPatchOptions);
 
       const src = NodePath.join(dir, "source.bin");
       NodeFS.writeFileSync(src, "complete-payload", { mode: 0o600 });
@@ -192,7 +199,7 @@ describe("patchAndroidHardlinkFallback", () => {
         },
       });
 
-      patchAndroidHardlinkFallback("android", fs);
+      patchAndroidHardlinkFallback("android", fs, testPatchOptions);
 
       const src = NodePath.join(dir, "snapshot.sqlite");
       const dest = NodePath.join(dir, "statev2.sqlite");
@@ -205,6 +212,48 @@ describe("patchAndroidHardlinkFallback", () => {
       await fs.promises.link(src, dest);
       expect(NodeFS.readFileSync(dest, "utf8")).toBe("full-snapshot-bytes");
       expect(NodeFS.readdirSync(dir).sort()).toEqual(["snapshot.sqlite", "statev2.sqlite"]);
+    });
+  });
+
+  it("preserves no-replace semantics when an external writer publishes between check and rename", async () => {
+    await withTempDir(async (dir) => {
+      const src = NodePath.join(dir, "create.tmp");
+      const destPromise = NodePath.join(dir, "secret-async.bin");
+      const destSync = NodePath.join(dir, "secret-sync.bin");
+      NodeFS.writeFileSync(src, "stale-create-secret");
+
+      const publishExternal = (target: string, value: string) => {
+        const externalTmp = `${target}.external.tmp`;
+        NodeFS.writeFileSync(externalTmp, value);
+        // Simulates a writer like ServerSecretStore.set publishing directly via rename.
+        NodeFS.renameSync(externalTmp, target);
+      };
+
+      const { fs } = createBlockedLinkFs({
+        getLinkError: () => errnoError("EACCES"),
+        promisesCopyFileOverride: async (source, stagePath, mode) => {
+          await NodeFS.promises.copyFile(source, stagePath, mode);
+          publishExternal(destPromise, "authoritative-async-secret");
+        },
+        copyFileSyncOverride: (source, stagePath, mode) => {
+          NodeFS.copyFileSync(source, stagePath, mode);
+          publishExternal(destSync, "authoritative-sync-secret");
+        },
+      });
+
+      patchAndroidHardlinkFallback("android", fs, testPatchOptions);
+
+      await expect(fs.promises.link(src, destPromise)).rejects.toMatchObject({ code: "EEXIST" });
+      expect(NodeFS.readFileSync(destPromise, "utf8")).toBe("authoritative-async-secret");
+
+      expect(() => fs.linkSync(src, destSync)).toThrow(/EEXIST/);
+      expect(NodeFS.readFileSync(destSync, "utf8")).toBe("authoritative-sync-secret");
+
+      expect(NodeFS.readdirSync(dir).sort()).toEqual([
+        "create.tmp",
+        "secret-async.bin",
+        "secret-sync.bin",
+      ]);
     });
   });
 
@@ -239,19 +288,16 @@ describe("patchAndroidHardlinkFallback", () => {
         },
       });
 
-      patchAndroidHardlinkFallback("android", fs);
+      patchAndroidHardlinkFallback("android", fs, testPatchOptions);
 
       const publishA = fs.promises.link(srcA, dest);
       await copyAStarted;
 
-      // While A is mid-copy, dest must not exist yet.
       expect(NodeFS.existsSync(dest)).toBe(false);
 
-      // B completes first and publishes its complete contents atomically.
       await fs.promises.link(srcB, dest);
       expect(NodeFS.readFileSync(dest, "utf8")).toBe("winner-b\n");
 
-      // A finishes copying into its staging file, sees dest already published, cleans up, and gets EEXIST.
       resumeCopyA();
       await expect(publishA).rejects.toMatchObject({ code: "EEXIST" });
       expect(NodeFS.readFileSync(dest, "utf8")).toBe("winner-b\n");
@@ -259,23 +305,27 @@ describe("patchAndroidHardlinkFallback", () => {
     });
   });
 
-  it("recovers a stale publish lock left by an earlier boot", async () => {
-    await withTempDir((dir) => {
-      const { fs } = createBlockedLinkFs({ getLinkError: () => errnoError("EACCES") });
-      patchAndroidHardlinkFallback("android", fs);
+  it("fails closed with the original link error when atomic no-replace rename is unavailable", async () => {
+    await withTempDir(async (dir) => {
+      const error = errnoError("EACCES");
+      let copyCalls = 0;
+      const { fs } = createBlockedLinkFs({
+        getLinkError: () => error,
+        onCopyFile: () => {
+          copyCalls += 1;
+        },
+      });
+
+      patchAndroidHardlinkFallback("android", fs, { renameNoReplace: null });
 
       const src = NodePath.join(dir, "src");
-      const dest = NodePath.join(dir, "target");
-      NodeFS.writeFileSync(src, "recovered");
+      const dest = NodePath.join(dir, "dest");
+      NodeFS.writeFileSync(src, "payload");
 
-      const lockHash = NodeCrypto.createHash("sha256").update("target").digest("hex").slice(0, 32);
-      const staleLockDir = NodePath.join(dir, `.t3-link-${lockHash}.lock`);
-      NodeFS.mkdirSync(staleLockDir, { mode: 0o700 });
-      NodeFS.writeFileSync(NodePath.join(staleLockDir, "1.1.stale"), "", { mode: 0o600 });
-
-      fs.linkSync(src, dest);
-      expect(NodeFS.readFileSync(dest, "utf8")).toBe("recovered");
-      expect(NodeFS.readdirSync(dir).sort()).toEqual(["src", "target"]);
+      expect(() => fs.linkSync(src, dest)).toThrow(error);
+      await expect(fs.promises.link(src, dest)).rejects.toBe(error);
+      expect(copyCalls).toBe(0);
+      expect(NodeFS.existsSync(dest)).toBe(false);
     });
   });
 
@@ -289,7 +339,7 @@ describe("patchAndroidHardlinkFallback", () => {
       },
     });
 
-    patchAndroidHardlinkFallback("android", fs);
+    patchAndroidHardlinkFallback("android", fs, testPatchOptions);
 
     const callbackErr = await new Promise<NodeJS.ErrnoException | null>((resolve) => {
       fs.link("a", "b", resolve);
@@ -303,9 +353,9 @@ describe("patchAndroidHardlinkFallback", () => {
   it("is idempotent when called multiple times", () => {
     const { fs, getLinkCalls } = createBlockedLinkFs({ getLinkError: () => null });
 
-    patchAndroidHardlinkFallback("android", fs);
+    patchAndroidHardlinkFallback("android", fs, testPatchOptions);
     const patchedLinkSync = fs.linkSync;
-    patchAndroidHardlinkFallback("android", fs);
+    patchAndroidHardlinkFallback("android", fs, testPatchOptions);
 
     expect(fs.linkSync).toBe(patchedLinkSync);
     fs.linkSync("a", "b");
