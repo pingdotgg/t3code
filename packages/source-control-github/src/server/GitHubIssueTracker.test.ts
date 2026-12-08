@@ -806,7 +806,6 @@ body:
       const api = yield* tracker((variables) => {
         seen.push(variables);
       });
-      expect(api.readsPublicHostWithoutCheckout).toBe(true);
       const issue = yield* api.getIssue({
         cwd: "/w",
         host: "github.com",

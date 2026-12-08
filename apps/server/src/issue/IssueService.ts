@@ -220,9 +220,10 @@ export class IssueService extends Context.Service<
       select?: { readonly key?: string | undefined; readonly scope?: string | undefined },
     ) => Effect.Effect<IssueScopeRef & { readonly host: string }, IssueError>;
     /**
-     * Resolve through a matching project, preferring `preferredProjectId`; other scopes are
-     * read-only. Public-host trackers without checkouts and unbound standalone trackers resolve
-     * through `preferredProjectId`; standalone reads return `issue` to avoid a second read.
+     * Resolve through a matching project, preferring `preferredProjectId`; other scopes are read-only.
+     * A standalone link with no project bound to its tracker resolves through `preferredProjectId`,
+     * and must match the workspace in the issue's canonical URL from the connected tracker; that
+     * read comes back as `issue`, so callers need not read it again.
      */
     readonly resolveUrl: (
       url: string,
@@ -383,14 +384,10 @@ const make = Effect.gen(function* () {
       ),
     );
 
-  const publicHostOf = (tracker: IssueTrackerKind, host: string | undefined) => {
-    if (host === undefined) return undefined;
+  /** Exactly the tracker's own public host, not a subdomain, port or Enterprise server. */
+  const isPublicHostOf = (tracker: IssueTrackerKind, host: string) => {
     const definition = sourceControlDefinitions.findByPublicHost(host);
-    return definition !== undefined &&
-      IssueTrackerKind.make(definition.kind) === tracker &&
-      definition.publicHost === host
-      ? definition.publicHost
-      : undefined;
+    return definition?.publicHost === host && IssueTrackerKind.make(definition.kind) === tracker;
   };
 
   /**
@@ -449,9 +446,10 @@ const make = Effect.gen(function* () {
     );
 
   /**
-   * The project serving a reference and whether it owns the scope. Other scopes on the same host
-   * and public-host fallbacks are read-only; unbound standalone trackers serve with the
-   * environment credential.
+   * The project whose checkout and credentials serve a reference, and whether the reference is
+   * one of the project's own scopes. A reference naming another scope on the same tracker and
+   * host is served by the project but marked read-only. A project with two trackers serves the
+   * one the reference names, and one with no binding for a standalone tracker still serves it.
    */
   const requireProject = (
     ref: IssueScopeRef,
@@ -474,12 +472,12 @@ const make = Effect.gen(function* () {
           );
           const served = own ?? onHost[0];
           if (served === undefined) {
-            const publicHost =
-              api?.readsPublicHostWithoutCheckout === true
-                ? publicHostOf(ref.tracker, host)
-                : undefined;
-            if (api !== null && publicHost !== undefined) {
-              const fallback = yield* findPublicHostProject(ref, api, publicHost);
+            if (
+              api?.readsPublicHostWithoutCheckout === true &&
+              host !== undefined &&
+              isPublicHostOf(ref.tracker, host)
+            ) {
+              const fallback = yield* findPublicHostProject(ref, api, host);
               if (Option.isSome(fallback)) return fallback.value;
             }
             return yield* new IssueUnavailableError({ reason: "tracker-unsupported" });
@@ -1005,28 +1003,19 @@ const make = Effect.gen(function* () {
         ) {
           return found.resolved;
         }
-        if (preferredProjectId !== undefined) {
-          const publicHost = publicHostOf(tracker, link.host);
-          const api =
-            publicHost !== undefined && authority === publicHost
-              ? yield* registry.get(tracker)
-              : null;
-          if (api?.readsPublicHostWithoutCheckout === true && publicHost !== undefined) {
-            const fallback = yield* findPublicHostProject(
-              { projectId: preferredProjectId, tracker, host: publicHost, scope: link.scope },
-              api,
-              publicHost,
-            );
-            if (Option.isSome(fallback)) {
-              return {
-                projectId: fallback.value.project.id,
-                tracker: fallback.value.tracker,
-                host: fallback.value.host,
-                scope: fallback.value.scope,
-                key: link.key,
-                writable: fallback.value.writable,
-              };
-            }
+        if (preferredProjectId !== undefined && isPublicHostOf(tracker, authority)) {
+          const api = yield* registry.get(tracker);
+          const ref = {
+            projectId: preferredProjectId,
+            tracker,
+            host: authority,
+            scope: link.scope,
+          };
+          if (
+            api?.readsPublicHostWithoutCheckout === true &&
+            Option.isSome(yield* findPublicHostProject(ref, api, authority))
+          ) {
+            return { ...ref, scope: ref.scope.trim(), key: link.key, writable: false };
           }
         }
         if (found === null) {
