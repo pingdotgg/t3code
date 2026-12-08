@@ -77,9 +77,7 @@ describe("appendTerminalOutput", () => {
     "stays bounded across many appends of huge output, including one endless line of %s",
     (character) => {
       let state = EMPTY_TERMINAL_OUTPUT;
-      // The budget fills after a dozen appends and the state stops growing; more appends only add
-      // time, since each one runs its 200 lines through the terminal.
-      for (let index = 0; index < 200; index += 1) {
+      for (let index = 0; index < 5_000; index += 1) {
         state = appendTerminalOutput(state, "y\n".repeat(200), 4_096);
       }
       expect(state.text.length).toBeLessThanOrEqual(4_096);
