@@ -391,15 +391,20 @@ function visibleElementRect(element: Element): PreviewAnnotationRect {
       if (ancestor === document.body || ancestor === document.documentElement) break;
       const style = getComputedStyle(ancestor);
       const bounds = ancestor.getBoundingClientRect();
-      const clipLeft = bounds.left + ancestor.clientLeft;
-      const clipTop = bounds.top + ancestor.clientTop;
+      // SVG ancestors (such as <svg>, whose UA default is overflow: hidden) report 0
+      // clientWidth/clientHeight in Chromium, so clip against their bounding box instead.
+      const isSvg = ancestor instanceof SVGElement;
+      const clipLeft = bounds.left + (isSvg ? 0 : ancestor.clientLeft);
+      const clipTop = bounds.top + (isSvg ? 0 : ancestor.clientTop);
+      const clipWidth = isSvg ? bounds.width : ancestor.clientWidth;
+      const clipHeight = isSvg ? bounds.height : ancestor.clientHeight;
       if (style.overflowX !== "visible") {
         left = Math.max(left, clipLeft);
-        right = Math.min(right, clipLeft + ancestor.clientWidth);
+        right = Math.min(right, clipLeft + clipWidth);
       }
       if (style.overflowY !== "visible") {
         top = Math.max(top, clipTop);
-        bottom = Math.min(bottom, clipTop + ancestor.clientHeight);
+        bottom = Math.min(bottom, clipTop + clipHeight);
       }
     }
   }
@@ -1588,6 +1593,13 @@ function startAnnotation(
   const selectElementsInRect = (rect: PreviewAnnotationRect): number => {
     const candidates = Array.from(document.querySelectorAll("body *"))
       .filter((element) => !isAnnotationNode(element))
+      // Let marquee drags over SVG/canvas surfaces (e.g. Google Slides, Figma) fall back to a
+      // clean region box instead of selecting internal SVG primitives or the whole canvas.
+      .filter(
+        (element) =>
+          !(element instanceof HTMLCanvasElement) &&
+          !(element instanceof SVGElement && !(element instanceof SVGSVGElement)),
+      )
       .map((element) => ({ element, rect: element.getBoundingClientRect() }))
       .filter(({ rect: candidate }) => {
         if (candidate.width < 2 || candidate.height < 2) return false;
@@ -1599,6 +1611,16 @@ function startAnnotation(
         );
       })
       .filter(({ element, rect: candidate }) => {
+        if (element instanceof SVGSVGElement) {
+          // Select standalone SVG icons when fully enclosed, while letting drags inside a
+          // large SVG drawing surface fall back to a clean region box.
+          return (
+            candidate.left >= rect.x &&
+            candidate.right <= rect.x + rect.width &&
+            candidate.top >= rect.y &&
+            candidate.bottom <= rect.y + rect.height
+          );
+        }
         const centerX = candidate.left + candidate.width / 2;
         const centerY = candidate.top + candidate.height / 2;
         return (
@@ -1728,11 +1750,18 @@ function startAnnotation(
     updateStatus();
   };
 
-  const onClick = (event: MouseEvent): void => {
+  const onPageMouseEvent = (event: MouseEvent): void => {
     if (isAnnotationNode(event.target as Element)) return;
     event.preventDefault();
     event.stopPropagation();
   };
+  const PAGE_BLOCKED_MOUSE_EVENTS = [
+    "mousedown",
+    "mousemove",
+    "mouseup",
+    "click",
+    "dblclick",
+  ] as const;
 
   const stopAtOverlay = (event: Event): void => event.stopPropagation();
   // Focus moving from the page into the overlay targets the page element, so the host never sees it.
@@ -1800,7 +1829,8 @@ function startAnnotation(
     window.removeEventListener("pointerdown", onPointerDown, true);
     window.removeEventListener("pointerup", onPointerUp, true);
     window.removeEventListener("pointerout", onPointerOut, true);
-    window.removeEventListener("click", onClick, true);
+    for (const type of PAGE_BLOCKED_MOUSE_EVENTS)
+      window.removeEventListener(type, onPageMouseEvent, true);
     window.removeEventListener("blur", onWindowBlur);
     window.removeEventListener("focus", onWindowFocus);
     window.removeEventListener("keydown", onKeyDown, true);
@@ -1967,7 +1997,8 @@ function startAnnotation(
   window.addEventListener("pointerdown", onPointerDown, { capture: true, passive: false });
   window.addEventListener("pointerup", onPointerUp, { capture: true, passive: false });
   window.addEventListener("pointerout", onPointerOut, { capture: true, passive: true });
-  window.addEventListener("click", onClick, { capture: true, passive: false });
+  for (const type of PAGE_BLOCKED_MOUSE_EVENTS)
+    window.addEventListener(type, onPageMouseEvent, { capture: true, passive: false });
   window.addEventListener("blur", onWindowBlur);
   window.addEventListener("focus", onWindowFocus);
   window.addEventListener("keydown", onKeyDown, { capture: true });

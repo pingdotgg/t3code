@@ -1,5 +1,5 @@
 import type { PreviewAnnotationPayload } from "@t3tools/contracts";
-import { expect, it, vi } from "vite-plus/test";
+import { afterEach, expect, it, vi } from "vite-plus/test";
 
 import {
   CANCEL_PICK_CHANNEL,
@@ -11,19 +11,31 @@ import "./PickPreload.ts";
 const ipcListeners = vi.hoisted(() => new Map<string, Array<(...args: unknown[]) => void>>());
 const ipcSend = vi.hoisted(() => ({ calls: [] as unknown[][] }));
 const pageElementContext = vi.hoisted(() => vi.fn(async (): Promise<unknown> => null));
+const originalElementsFromPoint = document.elementsFromPoint;
 
 vi.mock("electron", () => ({
   ipcRenderer: {
     on: (channel: string, listener: (...args: unknown[]) => void) => {
       ipcListeners.set(channel, [...(ipcListeners.get(channel) ?? []), listener]);
     },
-    off: () => {},
+    off: (channel: string, listener: (...args: unknown[]) => void) => {
+      ipcListeners.set(
+        channel,
+        (ipcListeners.get(channel) ?? []).filter((entry) => entry !== listener),
+      );
+    },
     send: (...args: unknown[]) => {
       ipcSend.calls.push(args);
     },
     invoke: async () => undefined,
   },
 }));
+
+afterEach(() => {
+  for (const listener of ipcListeners.get(CANCEL_PICK_CHANNEL) ?? []) listener();
+  document.elementsFromPoint = originalElementsFromPoint;
+  document.body.replaceChildren();
+});
 
 vi.mock("./PageWorldBridge.ts", () => ({ pageWorld: { elementContext: pageElementContext } }));
 
@@ -205,4 +217,227 @@ it("records a picked selector without the asset token CSS.escape wrote into it",
   expect((await pickAndAttach(card))?.selector).toBe(
     `#${CSS.escape(id("logo.png"))} > [alt="${CSS.escape("/api/assets/a")}"]`,
   );
+});
+
+const dragRegionAndAttach = async (
+  target: Element,
+  start: { x: number; y: number },
+  end: { x: number; y: number },
+): Promise<{ shadowRoot: ShadowRoot; payload: PreviewAnnotationPayload }> => {
+  ipcSend.calls.length = 0;
+  using listeners = vi.spyOn(HTMLButtonElement.prototype, "addEventListener");
+  const shadowRoot = startAnnotation();
+  const regionButton = Array.from(shadowRoot.querySelectorAll("button")).find(
+    (button) => button.textContent === "Region",
+  );
+  if (!regionButton) throw new Error("Region toolbar button not found");
+  regionButton.click();
+
+  target.dispatchEvent(
+    new PointerEvent("pointerdown", {
+      button: 0,
+      clientX: start.x,
+      clientY: start.y,
+      bubbles: true,
+    }),
+  );
+  target.dispatchEvent(
+    new PointerEvent("pointermove", {
+      button: 0,
+      clientX: end.x,
+      clientY: end.y,
+      bubbles: true,
+    }),
+  );
+  target.dispatchEvent(
+    new PointerEvent("pointerup", {
+      button: 0,
+      clientX: end.x,
+      clientY: end.y,
+      bubbles: true,
+    }),
+  );
+
+  const attach = Array.from(shadowRoot.querySelectorAll("button")).find(
+    (button) => button.textContent === "Attach",
+  );
+  const listenerIndex = listeners.mock.contexts.findIndex(
+    (node, index) => node === attach && listeners.mock.calls[index]?.[0] === "click",
+  );
+  const listener = listeners.mock.calls[listenerIndex]?.[1];
+  if (!attach || typeof listener !== "function") throw new Error("Attach listener not found");
+  listener.call(attach, { isTrusted: true } as MouseEvent);
+
+  await vi.waitFor(() =>
+    expect(ipcSend.calls.some(([channel]) => channel === ELEMENT_PICKED_CHANNEL)).toBe(true),
+  );
+  const [, annotation] =
+    ipcSend.calls.find(([channel]) => channel === ELEMENT_PICKED_CHANNEL) ?? [];
+  return { shadowRoot, payload: annotation as PreviewAnnotationPayload };
+};
+
+it("clips SVG descendants to an ancestor <svg> viewport when clientWidth/clientHeight are 0", () => {
+  using _vw = vi.spyOn(document.documentElement, "clientWidth", "get").mockReturnValue(1280);
+  using _vh = vi.spyOn(document.documentElement, "clientHeight", "get").mockReturnValue(720);
+
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.style.overflow = "hidden";
+  svg.style.overflowX = "hidden";
+  svg.style.overflowY = "hidden";
+  const shape = document.createElementNS("http://www.w3.org/2000/svg", "rect");
+  svg.appendChild(shape);
+  document.body.appendChild(svg);
+
+  // Mirrors Chromium: <svg> has overflow:hidden and reports 0 for clientWidth/clientHeight.
+  using _cw = vi.spyOn(svg, "clientWidth", "get").mockReturnValue(0);
+  using _ch = vi.spyOn(svg, "clientHeight", "get").mockReturnValue(0);
+  using _svgRect = vi
+    .spyOn(svg, "getBoundingClientRect")
+    .mockReturnValue(new DOMRect(100, 80, 400, 300));
+  // Partially extends beyond the <svg> right (500) and bottom (380) edges.
+  using _shapeRect = vi
+    .spyOn(shape, "getBoundingClientRect")
+    .mockReturnValue(new DOMRect(350, 260, 220, 180));
+  document.elementsFromPoint = () => [shape, svg];
+
+  const shadowRoot = startAnnotation();
+  shape.dispatchEvent(
+    new PointerEvent("pointerdown", { button: 0, clientX: 380, clientY: 290, bubbles: true }),
+  );
+
+  const outline = Array.from(shadowRoot.querySelectorAll("div")).find(
+    (node) =>
+      node.style.display === "block" &&
+      node.style.transform === "translate(350px, 260px)" &&
+      node.style.width === "150px" &&
+      node.style.height === "120px",
+  );
+  expect(outline).toBeDefined();
+});
+
+it("still marquee-selects wide HTML buttons centered inside the marquee", async () => {
+  using _vw = vi.spyOn(document.documentElement, "clientWidth", "get").mockReturnValue(1280);
+  using _vh = vi.spyOn(document.documentElement, "clientHeight", "get").mockReturnValue(720);
+
+  const button = document.body.appendChild(document.createElement("button"));
+  button.textContent = "Continue to checkout";
+  // 300x40 button centered at (200, 150) inside a 160x60 marquee (120..280, 120..180).
+  using _btnRect = vi
+    .spyOn(button, "getBoundingClientRect")
+    .mockReturnValue(new DOMRect(50, 130, 300, 40));
+
+  const { payload } = await dragRegionAndAttach(button, { x: 120, y: 120 }, { x: 280, y: 180 });
+
+  expect(payload.elements).toHaveLength(1);
+  expect(payload.elements[0]?.element.tagName).toBe("button");
+  expect(payload.regions).toHaveLength(0);
+});
+
+it("marquee-selects a standalone SVG icon when fully enclosed by the marquee", async () => {
+  using _vw = vi.spyOn(document.documentElement, "clientWidth", "get").mockReturnValue(1280);
+  using _vh = vi.spyOn(document.documentElement, "clientHeight", "get").mockReturnValue(720);
+
+  const icon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+  icon.appendChild(path);
+  document.body.appendChild(icon);
+
+  using _iconRect = vi
+    .spyOn(icon, "getBoundingClientRect")
+    .mockReturnValue(new DOMRect(150, 140, 24, 24));
+  using _pathRect = vi
+    .spyOn(path, "getBoundingClientRect")
+    .mockReturnValue(new DOMRect(152, 142, 20, 20));
+
+  const { payload } = await dragRegionAndAttach(icon, { x: 120, y: 120 }, { x: 220, y: 200 });
+
+  expect(payload.elements).toHaveLength(1);
+  expect(payload.elements[0]?.element.tagName).toBe("svg");
+  expect(payload.regions).toHaveLength(0);
+});
+
+it("draws a clean region box when dragging Region inside a large SVG drawing surface", async () => {
+  using _vw = vi.spyOn(document.documentElement, "clientWidth", "get").mockReturnValue(1280);
+  using _vh = vi.spyOn(document.documentElement, "clientHeight", "get").mockReturnValue(720);
+
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+  svg.appendChild(path);
+  document.body.appendChild(svg);
+
+  using _svgRect = vi
+    .spyOn(svg, "getBoundingClientRect")
+    .mockReturnValue(new DOMRect(0, 0, 1000, 600));
+  using _pathRect = vi
+    .spyOn(path, "getBoundingClientRect")
+    .mockReturnValue(new DOMRect(140, 140, 40, 20));
+
+  const { shadowRoot, payload } = await dragRegionAndAttach(
+    path,
+    { x: 120, y: 120 },
+    { x: 280, y: 220 },
+  );
+
+  expect(shadowRoot.querySelector("[data-region-id]")).not.toBeNull();
+  expect(payload.elements).toHaveLength(0);
+  expect(payload.regions).toHaveLength(1);
+  expect(payload.regions[0]?.rect).toEqual({ x: 120, y: 120, width: 160, height: 100 });
+});
+
+it("draws a clean region box when dragging Region over a centered canvas element", async () => {
+  using _vw = vi.spyOn(document.documentElement, "clientWidth", "get").mockReturnValue(1280);
+  using _vh = vi.spyOn(document.documentElement, "clientHeight", "get").mockReturnValue(720);
+
+  const canvas = document.body.appendChild(document.createElement("canvas"));
+  // Centered at (200, 170), strictly inside the (120..280, 120..220) marquee.
+  using _canvasRect = vi
+    .spyOn(canvas, "getBoundingClientRect")
+    .mockReturnValue(new DOMRect(150, 140, 100, 60));
+
+  const { payload } = await dragRegionAndAttach(canvas, { x: 120, y: 120 }, { x: 280, y: 220 });
+
+  expect(payload.elements).toHaveLength(0);
+  expect(payload.regions).toHaveLength(1);
+  expect(payload.regions[0]?.rect).toEqual({ x: 120, y: 120, width: 160, height: 100 });
+});
+
+it("blocks page mouse events during annotation while keeping overlay controls working and restores them on cancel", () => {
+  const slideSurface = document.body.appendChild(document.createElement("div"));
+  const pageMouseDown = vi.fn();
+  const pageMouseUp = vi.fn();
+  slideSurface.addEventListener("mousedown", pageMouseDown);
+  slideSurface.addEventListener("mouseup", pageMouseUp);
+
+  const shadowRoot = startAnnotation();
+
+  // Page mouse listeners are suppressed while annotating.
+  const down = new MouseEvent("mousedown", { button: 0, bubbles: true, cancelable: true });
+  const up = new MouseEvent("mouseup", { button: 0, bubbles: true, cancelable: true });
+  slideSurface.dispatchEvent(down);
+  slideSurface.dispatchEvent(up);
+  expect(pageMouseDown).not.toHaveBeenCalled();
+  expect(pageMouseUp).not.toHaveBeenCalled();
+  expect(down.defaultPrevented).toBe(true);
+  expect(up.defaultPrevented).toBe(true);
+
+  // Overlay toolbar controls still receive clicks normally.
+  const regionButton = Array.from(shadowRoot.querySelectorAll("button")).find(
+    (button) => button.textContent === "Region",
+  );
+  if (!regionButton) throw new Error("Region toolbar button not found");
+  regionButton.click();
+  expect(document.documentElement.getAttribute("data-t3code-annotation-tool")).toBe("marquee");
+
+  // Cancelling annotation tears down mouse blockers so page listeners fire again.
+  window.dispatchEvent(
+    new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+  );
+  const afterDown = new MouseEvent("mousedown", { button: 0, bubbles: true, cancelable: true });
+  const afterUp = new MouseEvent("mouseup", { button: 0, bubbles: true, cancelable: true });
+  slideSurface.dispatchEvent(afterDown);
+  slideSurface.dispatchEvent(afterUp);
+  expect(pageMouseDown).toHaveBeenCalledTimes(1);
+  expect(pageMouseUp).toHaveBeenCalledTimes(1);
+  expect(afterDown.defaultPrevented).toBe(false);
+  expect(afterUp.defaultPrevented).toBe(false);
 });
