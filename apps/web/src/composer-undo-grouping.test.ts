@@ -1,9 +1,15 @@
 import { getSchema } from "@tiptap/core";
-import { history, undo } from "@tiptap/pm/history";
+import { history, redo, undo } from "@tiptap/pm/history";
 import { EditorState, TextSelection, type Transaction } from "@tiptap/pm/state";
 import StarterKit from "@tiptap/starter-kit";
 import { describe, expect, it } from "vite-plus/test";
 
+import {
+  ComposerImageHistoryStep,
+  extractComposerImageHistoryChanges,
+  type ComposerImageHistoryChange,
+  type RetainedComposerImage,
+} from "./composer-image-history";
 import {
   COMPOSER_UNDO_GROUP_DELAY,
   type ComposerChangeKind,
@@ -23,10 +29,15 @@ function composer(text = "") {
     ]),
     plugins: [history({ newGroupDelay: COMPOSER_UNDO_GROUP_DELAY })],
   });
+  const imageChanges: ComposerImageHistoryChange[][] = [];
   const dispatch = (tr: Transaction) => {
     tr.setTime(clock);
     previous = groupUndoByChangeKind(tr, previous);
     state = state.apply(tr);
+    if (tr.getMeta("history$") != null) {
+      const changes = extractComposerImageHistoryChanges([tr]);
+      if (changes.length > 0) imageChanges.push(changes);
+    }
   };
   dispatch(state.tr.setSelection(TextSelection.atEnd(state.doc)));
   const api = {
@@ -95,7 +106,15 @@ function composer(text = "") {
       dispatch(state.tr.setSelection(TextSelection.create(state.doc, pos)));
       return api;
     },
+    imageStep: (change: ComposerImageHistoryChange) => {
+      clock += 80;
+      const tr = state.tr.step(new ComposerImageHistoryStep(change));
+      dispatch(markAsClipboardEdit(tr, change.kind === "remove" ? "cut" : "paste"));
+      return api;
+    },
+    lastImageChanges: () => imageChanges.at(-1),
     undo: () => (undo(state, dispatch), api),
+    redo: () => (redo(state, dispatch), api),
   };
   return api;
 }
@@ -113,5 +132,44 @@ describe("composer undo grouping", () => {
     const editor = composer().type("see ").paste("pasted text").type(" ok");
     expect(editor.undo().text()).toBe("see pasted text");
     expect(editor.undo().text()).toBe("see ");
+  });
+
+  it("interleaves shelf-only image adds and drawing replacements with text undo/redo", () => {
+    const originalFile = new File(["orig"], "shot.png", { type: "image/png" });
+    const drawnFile = new File(["drawn"], "shot.png", { type: "image/png" });
+    const original: RetainedComposerImage = {
+      id: "img-1",
+      name: "shot.png",
+      mimeType: "image/png",
+      sizeBytes: originalFile.size,
+      file: originalFile,
+      index: 0,
+    };
+    const drawn: RetainedComposerImage = {
+      ...original,
+      sizeBytes: drawnFile.size,
+      file: drawnFile,
+    };
+    const editor = composer()
+      .imageStep({ kind: "add", targetKey: "draft-1", images: [original] })
+      .imageStep({ kind: "replace", targetKey: "draft-1", previous: original, next: drawn })
+      .type("hello");
+
+    expect(editor.undo().text()).toBe("");
+    expect(editor.lastImageChanges()).toBeUndefined();
+
+    expect(editor.undo().lastImageChanges()).toEqual([
+      { kind: "replace", targetKey: "draft-1", previous: drawn, next: original },
+    ]);
+    expect(editor.undo().lastImageChanges()).toEqual([
+      { kind: "remove", targetKey: "draft-1", images: [original] },
+    ]);
+    expect(editor.redo().lastImageChanges()).toEqual([
+      { kind: "add", targetKey: "draft-1", images: [original] },
+    ]);
+    expect(editor.redo().lastImageChanges()).toEqual([
+      { kind: "replace", targetKey: "draft-1", previous: original, next: drawn },
+    ]);
+    expect(editor.redo().text()).toBe("hello");
   });
 });

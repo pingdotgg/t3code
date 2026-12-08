@@ -25,6 +25,11 @@ import {
 import { type ComposerPromptEditorHandle } from "../ComposerPromptEditorTiptap";
 import type { PendingUserInputProgress } from "../../pendingUserInput";
 import type { ComposerAttachmentInsertion } from "../composerAttachmentInsertion";
+import {
+  toRetainedComposerImage,
+  type ComposerImageHistoryChange,
+} from "../../composer-image-history";
+import { releaseThreadUndoShortcut } from "../../hooks/showThreadUndoNotice";
 import { type PendingUserInput } from "../../session-logic";
 import { changeQuestionAttachmentPreparation } from "../../questionAttachments";
 import {
@@ -83,6 +88,8 @@ export function useComposerAttachmentIntake(input: {
   readonly projectSelectionRequired: boolean;
   readonly questionAttachmentTarget: DraftId | null;
   readonly attachmentTargetKey: string;
+  readonly isAttachmentTargetActive?: () => boolean;
+  readonly readDraftImages?: () => ReadonlyArray<ComposerImageAttachment>;
   readonly fileStagingLimit: number | null;
   readonly promptRef: ChatComposerProps["promptRef"];
   readonly composerImagesRef: ChatComposerProps["composerImagesRef"];
@@ -104,6 +111,7 @@ export function useComposerAttachmentIntake(input: {
     selection?: { start: number; end: number },
     pendingInsertion?: ComposerAttachmentInsertion,
     focus?: boolean,
+    imageHistory?: Extract<ComposerImageHistoryChange, { kind: "add" }>,
   ) => boolean;
   readonly createLocalFileFallbackPathResolver?: () => ((file: File) => string | null) | null;
   readonly insertLocalFileFallbackPaths?: (
@@ -128,6 +136,8 @@ export function useComposerAttachmentIntake(input: {
     projectSelectionRequired,
     questionAttachmentTarget,
     attachmentTargetKey,
+    isAttachmentTargetActive,
+    readDraftImages,
     fileStagingLimit,
     promptRef,
     composerImagesRef,
@@ -455,16 +465,34 @@ export function useComposerAttachmentIntake(input: {
     for (const image of nextImages) {
       if (!storedImageIds.has(image.id)) URL.revokeObjectURL(image.previewUrl);
     }
-    if (storedImages.length > 0 && imageAttachmentsGetChips && !movedThread) {
-      insertedAny =
-        joinPreparedImagesToDraft(() =>
+    if (storedImages.length > 0 && !movedThread) {
+      const draftImages = readDraftImages ? readDraftImages() : composerImagesRef.current;
+      const indexById = new Map(draftImages.map((image, index) => [image.id, index]));
+      const imageHistory: Extract<ComposerImageHistoryChange, { kind: "add" }> = {
+        kind: "add",
+        targetKey: attachmentTargetKey,
+        images: storedImages.map((image, fallbackIndex) =>
+          toRetainedComposerImage(image, indexById.get(image.id) ?? fallbackIndex),
+        ),
+      };
+      const isTargetActive = () => (isAttachmentTargetActive ? isAttachmentTargetActive() : true);
+      if (imageAttachmentsGetChips && !questionAttachmentTarget) {
+        const inserted = joinPreparedImagesToDraft(() =>
           insertAttachmentReferences(
             storedImages.map(imageContextReference),
             undefined,
             pendingInsertion,
             options?.focus,
+            imageHistory,
           ),
-        ) || insertedAny;
+        );
+        if (inserted) {
+          insertedAny = true;
+          if (isTargetActive()) releaseThreadUndoShortcut();
+        }
+      } else if (isTargetActive() && composerEditorRef.current?.recordImageHistory(imageHistory)) {
+        releaseThreadUndoShortcut();
+      }
     }
     // Only failures are reported here. Success must not pass `null`: by
     // now other work (a failed send, an overlapping paste) may have set a

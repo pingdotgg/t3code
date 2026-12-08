@@ -1,4 +1,5 @@
 import type { Editor, EditorEvents } from "@tiptap/core";
+import { closeHistory } from "@tiptap/pm/history";
 import {
   flatToMarkdown,
   flatToPm,
@@ -11,15 +12,23 @@ import {
   formatInlineContextReference,
   inlineContextReferenceReplacement,
 } from "../lib/composerContextReferences";
+import {
+  ComposerImageHistoryStep,
+  type ComposerImageHistoryChange,
+} from "../composer-image-history";
 import { markAsClipboardEdit } from "../composer-undo-grouping";
 
 const INSERTION_ORDER_META = "composerAttachmentInsertionOrder";
 let nextInsertionOrder = 0;
 
-export function captureComposerAttachmentInsertion(editor: Editor, readDraftKey: () => string) {
+export function captureComposerAttachmentInsertion(
+  editor: Editor,
+  readDraftKey: () => string,
+  range?: { readonly from: number; readonly to: number },
+) {
   const order = nextInsertionOrder++;
   const draftKey = readDraftKey();
-  let { from, to } = editor.state.selection;
+  let { from, to } = range ?? editor.state.selection;
   let lost = false;
   let doc = editor.state.doc;
   // Switching threads swaps the draft without a transaction, so positions follow only this
@@ -64,7 +73,10 @@ export function captureComposerAttachmentInsertion(editor: Editor, readDraftKey:
     editor.off("transaction", track);
   };
   return {
-    insert: (references: ReadonlyArray<ComposerContextReference>): boolean => {
+    insert: (
+      references: ReadonlyArray<ComposerContextReference>,
+      imageHistory?: Extract<ComposerImageHistoryChange, { kind: "add" }>,
+    ): boolean => {
       dispose();
       if (editor.isDestroyed || !followDraft(editor.state.doc)) return false;
       if (lost || references.length === 0) return false;
@@ -90,6 +102,10 @@ export function captureComposerAttachmentInsertion(editor: Editor, readDraftKey:
       if (acceptsReference && edit.text.startsWith(" ")) content.unshift(editor.schema.text(" "));
       const replaceEnd = flatToPm(map, markdownToFlat(map, edit.end));
       const tr = editor.state.tr.replaceWith(from, replaceEnd, content);
+      if (imageHistory && imageHistory.images.length > 0) {
+        closeHistory(tr);
+        tr.step(new ComposerImageHistoryStep(imageHistory));
+      }
       editor.view.dispatch(
         markAsClipboardEdit(tr, "paste").setMeta(INSERTION_ORDER_META, {
           order,

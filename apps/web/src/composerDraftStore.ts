@@ -698,10 +698,15 @@ interface ComposerDraftStoreState {
     images: ComposerImageAttachment[],
     options?: {
       allowDuplicates?: boolean;
+      insertAt?: number | undefined;
       onCapacityExceeded?: (image: ComposerImageAttachment) => void;
     },
   ) => string[];
-  removeImage: (threadRef: ComposerThreadTarget, imageId: string) => void;
+  removeImage: (
+    threadRef: ComposerThreadTarget,
+    imageId: string,
+    options?: { stripReferences?: boolean },
+  ) => void;
   /** Swaps an image's bytes in place, keeping its id so references and position hold. */
   replaceImageFile: (threadRef: ComposerThreadTarget, imageId: string, file: File) => boolean;
   /** `addedIds` lists appended files; `committedIds` also lists re-picks that replaced a marker. */
@@ -3728,12 +3733,13 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
               return state;
             }
             acceptedIds = dedupedIncoming.map((image) => image.id);
+            const insertAt = Math.max(0, Math.floor(options?.insertAt ?? existing.images.length));
             return {
               draftsByThreadKey: {
                 ...state.draftsByThreadKey,
                 [threadKey]: {
                   ...existing,
-                  images: [...existing.images, ...dedupedIncoming],
+                  images: existing.images.toSpliced(insertAt, 0, ...dedupedIncoming),
                 },
               },
             };
@@ -3741,7 +3747,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
           capacityRejections.forEach((image) => options?.onCapacityExceeded?.(image));
           return acceptedIds;
         },
-        removeImage: (threadRef, imageId) => {
+        removeImage: (threadRef, imageId, options) => {
           const threadKey = resolveComposerDraftKey(get(), threadRef) ?? "";
           if (threadKey.length === 0) {
             return;
@@ -3761,10 +3767,13 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             }
             const nextDraft: ComposerThreadDraftState = {
               ...current,
-              prompt: removeInlineContextReference(
-                current.prompt,
-                toKindScopedComposerContextId("image", imageId),
-              ).prompt,
+              prompt:
+                options?.stripReferences === false
+                  ? current.prompt
+                  : removeInlineContextReference(
+                      current.prompt,
+                      toKindScopedComposerContextId("image", imageId),
+                    ).prompt,
               images: current.images.filter((image) => image.id !== imageId),
               nonPersistedImageIds: current.nonPersistedImageIds.filter((id) => id !== imageId),
               persistedAttachments: current.persistedAttachments.filter(
