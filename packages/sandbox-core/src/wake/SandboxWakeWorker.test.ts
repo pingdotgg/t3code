@@ -236,6 +236,7 @@ const makeEnsureHarness = (options: {
         wokeAt: "2026-12-04T00:00:00.000Z",
       });
     },
+    restart: (request) => Effect.sync(() => void calls.push(`restart:${request.ref.externalId}`)),
   });
   const layer = SandboxWakeWorker.layerEnvironmentWakeRpcHandlers.pipe(
     Layer.provide(

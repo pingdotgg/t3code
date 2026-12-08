@@ -34,6 +34,7 @@ function makeSandboxHandle(
     }>;
     readonly resumeSandbox?: () => Effect.Effect<{ readonly id: string; readonly status: string }>;
     readonly startSandbox?: () => Effect.Effect<{ readonly id: string; readonly status: string }>;
+    readonly restartSandbox?: () => Effect.Effect<{ readonly id: string; readonly status: string }>;
   } = {},
 ): DaytonaV2.ScopedDaytonaV2Sandbox {
   return {
@@ -47,6 +48,8 @@ function makeSandboxHandle(
       overrides.resumeSandbox ?? (() => Effect.succeed({ id: sandboxId, status: "running" })),
     startSandbox:
       overrides.startSandbox ?? (() => Effect.succeed({ id: sandboxId, status: "running" })),
+    restartSandbox:
+      overrides.restartSandbox ?? (() => Effect.succeed({ id: sandboxId, status: "running" })),
   } as unknown as DaytonaV2.ScopedDaytonaV2Sandbox;
 }
 
@@ -170,114 +173,83 @@ describe("DaytonaV2SandboxProvider", () => {
     }).pipe(Effect.provide(layerProviderTest(client)));
   });
 
-  it.effect("resumes a paused sandbox and waits until running", () => {
-    const statuses: Array<DaytonaV2SandboxProvider.DaytonaV2SandboxStatus> = [
-      "paused",
-      "booting",
-      "running",
-    ];
-    let getCalls = 0;
+  it.effect("resumes a paused sandbox and waits on Daytona until it runs", () => {
+    const statuses = ["paused", "booting", "running"];
     let resumeCalls = 0;
-    const seenWaitOptions: Array<
-      { readonly wait?: string; readonly timeout_ms?: number } | undefined
-    > = [];
+    const reads: Array<{ readonly wait?: string; readonly timeout_ms?: number } | undefined> = [];
     const handle = makeSandboxHandle(REF.externalId, {
       getSandbox: (options) =>
         Effect.sync(() => {
-          seenWaitOptions.push(options);
-          const status = statuses[Math.min(getCalls, statuses.length - 1)]!;
-          getCalls += 1;
-          return { id: REF.externalId, status };
+          reads.push(options);
+          return { id: REF.externalId, status: statuses[Math.min(reads.length - 1, 2)]! };
         }),
       resumeSandbox: () =>
         Effect.sync(() => {
           resumeCalls += 1;
-          return { id: REF.externalId, status: "booting" };
+          return { id: REF.externalId, status: "paused" };
         }),
     });
-    const client = makeFakeCreateSandboxClient({
-      get: () => Effect.succeed(handle),
-    });
+    const client = makeFakeCreateSandboxClient({ get: () => Effect.succeed(handle) });
 
     return Effect.gen(function* () {
       const provider = yield* SandboxProvider.SandboxProvider;
-      const fiber = yield* Effect.forkChild(provider.wake({ environmentId: ENV_ID, ref: REF }));
-      yield* TestClock.adjust("200 millis");
-      const result = yield* Fiber.join(fiber);
+      const result = yield* provider.wake({ environmentId: ENV_ID, ref: REF });
 
       expect(resumeCalls).toBe(1);
-      expect(getCalls).toBe(3);
-      expect(seenWaitOptions[0]).toBeUndefined();
-      expect(seenWaitOptions[1]).toEqual({ wait: "running", timeout_ms: 30_000 });
-      expect(result).toMatchObject({
-        environmentId: ENV_ID,
-        ref: REF,
-        state: "running",
-        outcome: "woken",
-      });
-    }).pipe(Effect.provide(layerProviderTest(client, { wakePollIntervalMs: 200 })));
+      expect(reads).toEqual([
+        undefined,
+        { wait: "running", timeout_ms: 30_000 },
+        { wait: "running", timeout_ms: 30_000 },
+      ]);
+      expect(result).toMatchObject({ state: "running", outcome: "woken" });
+    }).pipe(Effect.provide(layerProviderTest(client)));
   });
 
-  it.effect("starts a stopped sandbox and waits for pausing sandboxes before resuming", () => {
-    let startCalls = 0;
-    const stoppedClient = makeFakeCreateSandboxClient({
-      get: () =>
-        Effect.succeed(
-          makeSandboxHandle(REF.externalId, {
-            getSandbox: () => Effect.succeed({ id: REF.externalId, status: "stopped" }),
-            startSandbox: () =>
-              Effect.sync(() => {
-                startCalls += 1;
-                return { id: REF.externalId, status: "running" };
-              }),
+  it.effect("starts a stopped sandbox, and resumes a pausing one once it settles", () => {
+    const wakeThrough = (statuses: ReadonlyArray<string>) => {
+      let reads = 0;
+      const calls = { resume: 0, start: 0 };
+      const handle = makeSandboxHandle(REF.externalId, {
+        getSandbox: () =>
+          Effect.sync(() => ({
+            id: REF.externalId,
+            status: statuses[Math.min(reads++, statuses.length - 1)]!,
+          })),
+        resumeSandbox: () =>
+          Effect.sync(() => {
+            calls.resume += 1;
+            return { id: REF.externalId, status: "paused" };
           }),
-        ),
-    });
-
-    const pausingStatuses: Array<DaytonaV2SandboxProvider.DaytonaV2SandboxStatus> = [
-      "pausing",
-      "paused",
-    ];
-    let pausingGetCalls = 0;
-    let pausingResumeCalls = 0;
-    const pausingClient = makeFakeCreateSandboxClient({
-      get: () =>
-        Effect.succeed(
-          makeSandboxHandle(REF.externalId, {
-            getSandbox: () =>
-              Effect.sync(() => {
-                const status =
-                  pausingStatuses[Math.min(pausingGetCalls, pausingStatuses.length - 1)]!;
-                pausingGetCalls += 1;
-                return { id: REF.externalId, status };
-              }),
-            resumeSandbox: () =>
-              Effect.sync(() => {
-                pausingResumeCalls += 1;
-                return { id: REF.externalId, status: "running" };
-              }),
+        startSandbox: () =>
+          Effect.sync(() => {
+            calls.start += 1;
+            return { id: REF.externalId, status: "stopped" };
           }),
-        ),
-    });
+      });
+      const client = makeFakeCreateSandboxClient({ get: () => Effect.succeed(handle) });
+      return Effect.gen(function* () {
+        const provider = yield* SandboxProvider.SandboxProvider;
+        const result = yield* provider.wake({ environmentId: ENV_ID, ref: REF });
+        return { outcome: result.outcome, ...calls };
+      }).pipe(Effect.provide(layerProviderTest(client)));
+    };
 
     return Effect.gen(function* () {
-      const started = yield* Effect.gen(function* () {
-        const provider = yield* SandboxProvider.SandboxProvider;
-        return yield* provider.wake({ environmentId: ENV_ID, ref: REF });
-      }).pipe(Effect.provide(layerProviderTest(stoppedClient)));
-      expect(startCalls).toBe(1);
-      expect(started.outcome).toBe("woken");
-
-      const resumedFiber = yield* Effect.forkChild(
-        Effect.gen(function* () {
-          const provider = yield* SandboxProvider.SandboxProvider;
-          return yield* provider.wake({ environmentId: ENV_ID, ref: REF });
-        }).pipe(Effect.provide(layerProviderTest(pausingClient, { wakePollIntervalMs: 200 }))),
-      );
-      yield* TestClock.adjust("200 millis");
-      const resumed = yield* Fiber.join(resumedFiber);
-      expect(pausingResumeCalls).toBe(1);
-      expect(resumed.outcome).toBe("woken");
+      expect(yield* wakeThrough(["stopped", "booting", "running"])).toEqual({
+        outcome: "woken",
+        resume: 0,
+        start: 1,
+      });
+      expect(yield* wakeThrough(["pausing", "paused", "running"])).toEqual({
+        outcome: "woken",
+        resume: 1,
+        start: 0,
+      });
+      expect(yield* wakeThrough(["stopping", "stopped", "running"])).toEqual({
+        outcome: "woken",
+        resume: 0,
+        start: 1,
+      });
     });
   });
 
@@ -296,13 +268,16 @@ describe("DaytonaV2SandboxProvider", () => {
     }).pipe(Effect.provide(layerProviderTest(client)));
   });
 
-  it.effect("fails wake with timeout when sandbox never reaches running", () => {
+  it.effect("fails wake with timeout when Daytona's wait outlasts the deadline", () => {
     const client = makeFakeCreateSandboxClient({
       get: () =>
         Effect.succeed(
           makeSandboxHandle(REF.externalId, {
-            getSandbox: () => Effect.succeed({ id: REF.externalId, status: "paused" }),
-            resumeSandbox: () => Effect.succeed({ id: REF.externalId, status: "booting" }),
+            getSandbox: (options) =>
+              options === undefined
+                ? Effect.succeed({ id: REF.externalId, status: "paused" })
+                : Effect.never,
+            resumeSandbox: () => Effect.succeed({ id: REF.externalId, status: "paused" }),
           }),
         ),
     });
@@ -312,21 +287,44 @@ describe("DaytonaV2SandboxProvider", () => {
       const fiber = yield* Effect.forkChild(
         Effect.result(provider.wake({ environmentId: ENV_ID, ref: REF, timeoutMs: 500 })),
       );
-      yield* TestClock.adjust("200 millis");
-      yield* TestClock.adjust("200 millis");
-      yield* TestClock.adjust("200 millis");
+      yield* TestClock.adjust("500 millis");
       const result = yield* Fiber.join(fiber);
 
-      expect(Result.isFailure(result)).toBe(true);
-      if (Result.isFailure(result)) {
-        expect(SandboxProvider.isSandboxWakeError(result.failure)).toBe(true);
-        expect(result.failure).toMatchObject({ reason: "timeout" });
-      }
-    }).pipe(Effect.provide(layerProviderTest(client, { wakePollIntervalMs: 200 })));
+      expect(Result.isFailure(result) && result.failure).toMatchObject({
+        _tag: "SandboxWakeError",
+        reason: "timeout",
+      });
+    }).pipe(Effect.provide(layerProviderTest(client)));
+  });
+
+  it.effect("restarts a running sandbox once and waits until it runs again", () => {
+    let restartCalls = 0;
+    const statuses = ["booting", "running"];
+    let reads = 0;
+    const handle = makeSandboxHandle(REF.externalId, {
+      getSandbox: () =>
+        Effect.sync(() => ({
+          id: REF.externalId,
+          status: statuses[Math.min(reads++, statuses.length - 1)]!,
+        })),
+      restartSandbox: () =>
+        Effect.sync(() => {
+          restartCalls += 1;
+          return { id: REF.externalId, status: "stopping" };
+        }),
+    });
+    const client = makeFakeCreateSandboxClient({ get: () => Effect.succeed(handle) });
+
+    return Effect.gen(function* () {
+      const provider = yield* SandboxProvider.SandboxProvider;
+      yield* provider.restart({ environmentId: ENV_ID, ref: REF });
+      expect(restartCalls).toBe(1);
+      expect(reads).toBe(2);
+    }).pipe(Effect.provide(layerProviderTest(client)));
   });
 
   it.effect(
-    "fails wake with invalid_state for failed sandboxes and SandboxNotFoundError when missing",
+    "fails wake with invalid_state for failed or stuck sandboxes and SandboxNotFoundError when missing",
     () => {
       const failedClient = makeFakeCreateSandboxClient({
         get: () =>
@@ -338,6 +336,20 @@ describe("DaytonaV2SandboxProvider", () => {
       });
       const missingClient = makeFakeCreateSandboxClient({
         get: () => Effect.undefined,
+      });
+      let resumeCalls = 0;
+      const stuckClient = makeFakeCreateSandboxClient({
+        get: () =>
+          Effect.succeed(
+            makeSandboxHandle(REF.externalId, {
+              getSandbox: () => Effect.succeed({ id: REF.externalId, status: "paused" }),
+              resumeSandbox: () =>
+                Effect.sync(() => {
+                  resumeCalls += 1;
+                  return { id: REF.externalId, status: "paused" };
+                }),
+            }),
+          ),
       });
 
       return Effect.gen(function* () {
@@ -361,6 +373,13 @@ describe("DaytonaV2SandboxProvider", () => {
         if (Result.isFailure(missing)) {
           expect(SandboxProvider.isSandboxNotFoundError(missing.failure)).toBe(true);
         }
+
+        const stuck = yield* Effect.gen(function* () {
+          const provider = yield* SandboxProvider.SandboxProvider;
+          return yield* Effect.result(provider.wake({ environmentId: ENV_ID, ref: REF }));
+        }).pipe(Effect.provide(layerProviderTest(stuckClient)));
+        expect(Result.isFailure(stuck) && stuck.failure).toMatchObject({ reason: "invalid_state" });
+        expect(resumeCalls).toBe(1);
       });
     },
   );

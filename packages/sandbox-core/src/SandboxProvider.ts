@@ -117,5 +117,9 @@ export class SandboxProvider extends Context.Service<
     readonly wake: (
       request: SandboxWakeRequest,
     ) => Effect.Effect<SandboxWakeResponse, SandboxNotFoundError | SandboxWakeError>;
+    /** Reboots a sandbox, which restarts the server its image starts. */
+    readonly restart: (
+      request: SandboxWakeRequest,
+    ) => Effect.Effect<void, SandboxNotFoundError | SandboxWakeError>;
   }
 >()("@t3tools/sandbox-core/SandboxProvider") {}

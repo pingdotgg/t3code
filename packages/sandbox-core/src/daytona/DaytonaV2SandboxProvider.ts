@@ -21,7 +21,6 @@ export const DAYTONA_V2_DEFAULT_REGION = "us-east-ash-1";
 export const DAYTONA_V2_DEFAULT_IDLE_TIMEOUT_SECONDS = 300;
 export const DAYTONA_V2_DEFAULT_MAX_SESSION_TIMEOUT_SECONDS = 86_400;
 export const DAYTONA_V2_DEFAULT_WAKE_TIMEOUT_MS = 30_000;
-export const DAYTONA_V2_DEFAULT_WAKE_POLL_INTERVAL_MS = 200;
 
 export type DaytonaV2SandboxStatus = DaytonaSandboxes.SandboxStatus;
 
@@ -31,7 +30,6 @@ export interface DaytonaV2ProviderOptions {
   readonly defaultIdleTimeoutSeconds: number;
   readonly defaultMaxSessionTimeoutSeconds: number;
   readonly defaultWakeTimeoutMs: number;
-  readonly wakePollIntervalMs: number;
 }
 
 export class DaytonaV2Config extends Context.Service<DaytonaV2Config, DaytonaV2ProviderOptions>()(
@@ -43,7 +41,6 @@ export const defaultConfig: DaytonaV2ProviderOptions = {
   defaultIdleTimeoutSeconds: DAYTONA_V2_DEFAULT_IDLE_TIMEOUT_SECONDS,
   defaultMaxSessionTimeoutSeconds: DAYTONA_V2_DEFAULT_MAX_SESSION_TIMEOUT_SECONDS,
   defaultWakeTimeoutMs: DAYTONA_V2_DEFAULT_WAKE_TIMEOUT_MS,
-  wakePollIntervalMs: DAYTONA_V2_DEFAULT_WAKE_POLL_INTERVAL_MS,
 };
 
 export const layerConfig = (overrides: Partial<DaytonaV2ProviderOptions> = {}) =>
@@ -66,6 +63,8 @@ const KNOWN_STATUSES = new Set<string>([
   "failed",
   "lost",
 ]);
+
+const DEAD_STATUSES = new Set<DaytonaV2SandboxStatus>(["failed", "lost", "deleting", "deleted"]);
 
 function normalizeStatus(status: string): DaytonaV2SandboxStatus {
   return KNOWN_STATUSES.has(status) ? (status as DaytonaV2SandboxStatus) : "failed";
@@ -175,8 +174,8 @@ const make = Effect.gen(function* () {
   });
 
   // Bounds the whole wake, the reads before the resume included, so a caller can budget for it.
-  const withWakeDeadline = <E, R>(
-    effect: Effect.Effect<SandboxProvider.SandboxWakeResponse, E, R>,
+  const withWakeDeadline = <A, E, R>(
+    effect: Effect.Effect<A, E, R>,
     request: SandboxProvider.SandboxWakeRequest,
   ) =>
     effect.pipe(
@@ -197,13 +196,7 @@ const make = Effect.gen(function* () {
       ),
     );
 
-  const wake = Effect.fn("DaytonaV2SandboxProvider.wake")(function* (
-    request: SandboxProvider.SandboxWakeRequest,
-  ): Effect.fn.Return<
-    SandboxProvider.SandboxWakeResponse,
-    SandboxProvider.SandboxNotFoundError | SandboxProvider.SandboxWakeError
-  > {
-    const timeoutMs = request.timeoutMs ?? config.defaultWakeTimeoutMs;
+  const openSandbox = Effect.fnUntraced(function* (request: SandboxProvider.SandboxWakeRequest) {
     const mapError = mapWakeCause(request.environmentId, request.ref.externalId);
     const { client, runtimeContext } = yield* pool
       .resolve(request.ref.providerInstanceId)
@@ -213,7 +206,6 @@ const make = Effect.gen(function* () {
         Effect.provideService(Alchemy.RuntimeContext, runtimeContext),
         Effect.mapError(mapError),
       );
-
     const handle = yield* run(client.get(request.ref.externalId));
     if (handle === undefined) {
       return yield* new SandboxProvider.SandboxNotFoundError({
@@ -222,91 +214,67 @@ const make = Effect.gen(function* () {
         externalId: request.ref.externalId,
       });
     }
-
-    const initial = yield* run(handle.getSandbox());
-    const initialStatus = normalizeStatus(initial.status);
-    if (initialStatus === "running") {
-      return {
-        environmentId: request.environmentId,
-        ref: request.ref,
-        state: "running",
-        outcome: "already_running",
-        wokeAt: DateTime.formatIso(yield* DateTime.now),
-      };
-    }
-
-    const clampedWaitMs = Math.min(60_000, Math.max(1, Math.floor(timeoutMs)));
-    const wakeUntilRunning = Effect.gen(function* () {
-      let currentStatus: DaytonaV2SandboxStatus = initialStatus;
-      let resumeIssued = false;
-      let startIssued = false;
-
-      while (true) {
-        let justIssuedWake = false;
-        switch (currentStatus) {
-          case "running":
-            return {
-              environmentId: request.environmentId,
-              ref: request.ref,
-              state: "running" as const,
-              outcome: "woken" as const,
-              wokeAt: DateTime.formatIso(yield* DateTime.now),
-            };
-          case "failed":
-          case "lost":
-          case "deleting":
-          case "deleted":
-            return yield* new SandboxProvider.SandboxWakeError({
-              environmentId: request.environmentId,
-              providerKind: DAYTONA_V2_PROVIDER_KIND,
-              externalId: request.ref.externalId,
-              reason: "invalid_state",
-            });
-          case "paused":
-            if (!resumeIssued) {
-              resumeIssued = true;
-              justIssuedWake = true;
-              const op = yield* run(handle.resumeSandbox());
-              currentStatus = normalizeStatus(op.status);
-              if (currentStatus === "running") continue;
-            }
-            break;
-          case "stopped":
-            if (!startIssued) {
-              startIssued = true;
-              justIssuedWake = true;
-              const op = yield* run(handle.startSandbox());
-              currentStatus = normalizeStatus(op.status);
-              if (currentStatus === "running") continue;
-            }
-            break;
-          case "queued":
-          case "pending":
-          case "assigned":
-          case "booting":
-          case "pausing":
-          case "stopping":
-            break;
+    const waitMs = Math.min(
+      60_000,
+      Math.max(1, Math.floor(request.timeoutMs ?? config.defaultWakeTimeoutMs)),
+    );
+    const invalidState = new SandboxProvider.SandboxWakeError({
+      environmentId: request.environmentId,
+      providerKind: DAYTONA_V2_PROVIDER_KIND,
+      externalId: request.ref.externalId,
+      reason: "invalid_state",
+    });
+    // Daytona holds each read until the sandbox runs or settles, so a pausing or stopping
+    // sandbox comes back paused or stopped. A settled sandbox is resumed or started once.
+    const untilRunning = Effect.fnUntraced(function* (first: DaytonaV2SandboxStatus) {
+      let status = first;
+      let issued = false;
+      while (status !== "running") {
+        if (DEAD_STATUSES.has(status)) return yield* invalidState;
+        if (status === "paused" || status === "stopped") {
+          if (issued) return yield* invalidState;
+          issued = true;
+          yield* status === "paused" ? run(handle.resumeSandbox()) : run(handle.startSandbox());
         }
-        // After issuing resume/start, go straight into Daytona's server-side `wait=running` long-poll.
-        if (!justIssuedWake) {
-          yield* Effect.sleep(Duration.millis(config.wakePollIntervalMs));
-        }
-        const next = yield* run(
-          handle.getSandbox(
-            resumeIssued || startIssued
-              ? { wait: "running", timeout_ms: clampedWaitMs }
-              : undefined,
-          ),
+        status = normalizeStatus(
+          (yield* run(handle.getSandbox({ wait: "running", timeout_ms: waitMs }))).status,
         );
-        currentStatus = normalizeStatus(next.status);
       }
     });
+    return { handle, run, untilRunning };
+  });
 
-    return yield* wakeUntilRunning;
+  const wake = Effect.fn("DaytonaV2SandboxProvider.wake")(function* (
+    request: SandboxProvider.SandboxWakeRequest,
+  ): Effect.fn.Return<
+    SandboxProvider.SandboxWakeResponse,
+    SandboxProvider.SandboxNotFoundError | SandboxProvider.SandboxWakeError
+  > {
+    const { handle, run, untilRunning } = yield* openSandbox(request);
+    const status = normalizeStatus((yield* run(handle.getSandbox())).status);
+    yield* untilRunning(status);
+    return {
+      environmentId: request.environmentId,
+      ref: request.ref,
+      state: "running",
+      outcome: status === "running" ? "already_running" : "woken",
+      wokeAt: DateTime.formatIso(yield* DateTime.now),
+    };
   }, withWakeDeadline);
 
-  return SandboxProvider.SandboxProvider.of({ create, wake });
+  const restart = Effect.fn("DaytonaV2SandboxProvider.restart")(function* (
+    request: SandboxProvider.SandboxWakeRequest,
+  ): Effect.fn.Return<
+    void,
+    SandboxProvider.SandboxNotFoundError | SandboxProvider.SandboxWakeError
+  > {
+    const { handle, run, untilRunning } = yield* openSandbox(request);
+    const operation = yield* run(handle.restartSandbox());
+    // A restart that settles stopped is started; the caller's readiness check covers the reboot.
+    yield* untilRunning(normalizeStatus(operation.status));
+  }, withWakeDeadline);
+
+  return SandboxProvider.SandboxProvider.of({ create, wake, restart });
 });
 
 export const layer = Layer.effect(SandboxProvider.SandboxProvider, make);
