@@ -28,6 +28,7 @@ import * as ThreadManagementService from "../orchestration-v2/ThreadManagementSe
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as VcsStatusBroadcaster from "../vcs/VcsStatusBroadcaster.ts";
 import * as TaskFolders from "../workspace/TaskFolders.ts";
 import type { McpInvocationScope, McpThreadInvocationScope } from "./McpInvocationContext.ts";
@@ -313,7 +314,19 @@ const make = Effect.gen(function* () {
                         };
                       }),
                     ),
-          ).pipe(asOperationFailed("Unable to create the worktree")),
+          ).pipe(
+            // The repository's hooks are its own code: below Full access, Git starts none of them.
+            Effect.provideServiceEffect(
+              GitVcsDriver.RepositoryHooks,
+              projectCommandsNow.pipe(
+                Effect.map(
+                  (policy): GitVcsDriver.RepositoryHooksPolicy =>
+                    policy === "permitted" ? { _tag: "all" } : { _tag: "none" },
+                ),
+              ),
+            ),
+            asOperationFailed("Unable to create the worktree"),
+          ),
         );
         const worktreePath = worktree.path;
 
