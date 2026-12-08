@@ -98,6 +98,7 @@ export interface DeviceRow {
   readonly push_token: string | null;
   readonly push_to_start_token: string | null;
   readonly preferences_json: string;
+  readonly locale: string | null;
 }
 
 export interface LiveActivityRow {
@@ -107,6 +108,7 @@ export interface LiveActivityRow {
   readonly ended_at: string | null;
   readonly last_aggregate_json: string | null;
   readonly last_live_activity_delivery_at: string | null;
+  readonly last_delivered_locale: string | null;
 }
 
 export type TargetRow = DeviceRow & LiveActivityRow;
@@ -146,6 +148,7 @@ export class LiveActivities extends Context.Service<
       readonly kind: Exclude<RelayDeliveryKind, "live_activity_start">;
       readonly aggregate: RelayAgentActivityAggregateState | null;
       readonly deliveredAt: string;
+      readonly locale: string | null;
     }) => Effect.Effect<void, LiveActivityDeliveryMarkPersistenceError>;
     readonly invalidateDeliveryToken: (input: {
       readonly userId: string;
@@ -174,12 +177,14 @@ const targetColumns = {
   push_token: relayMobileDevices.pushToken,
   push_to_start_token: relayMobileDevices.pushToStartToken,
   preferences_json: relayMobileDevices.preferencesJson,
+  locale: relayMobileDevices.locale,
   activity_push_token: relayLiveActivities.activityPushToken,
   remote_start_queued_at: relayLiveActivities.remoteStartQueuedAt,
   remote_started_at: relayLiveActivities.remoteStartedAt,
   ended_at: relayLiveActivities.endedAt,
   last_aggregate_json: relayLiveActivities.lastAggregateJson,
   last_live_activity_delivery_at: relayLiveActivities.lastLiveActivityDeliveryAt,
+  last_delivered_locale: relayLiveActivities.lastDeliveredLocale,
 };
 
 const liveActivityJoin = and(
@@ -408,6 +413,7 @@ const make = Effect.gen(function* () {
             endedAt: input.kind === "live_activity_end" ? input.deliveredAt : null,
             lastAggregateJson: aggregateJson,
             lastLiveActivityDeliveryAt: input.deliveredAt,
+            lastDeliveredLocale: input.locale,
             createdAt: input.deliveredAt,
             updatedAt: input.deliveredAt,
           })
@@ -429,6 +435,7 @@ const make = Effect.gen(function* () {
                   : relayLiveActivities.endedAt,
               lastAggregateJson: aggregateJson,
               lastLiveActivityDeliveryAt: input.deliveredAt,
+              lastDeliveredLocale: input.locale,
               updatedAt: input.deliveredAt,
             },
           });
