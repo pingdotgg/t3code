@@ -384,9 +384,9 @@ export const make: Effect.Effect<
     readonly organization: string;
     readonly project: string;
     readonly number: number;
-    readonly closed: ClosedStates;
+    readonly closed: Effect.Effect<ClosedStates, IssueTrackerError>;
   }): Effect.Effect<AzureDevOpsWorkItem, IssueTrackerError> =>
-    read({
+    run({
       cwd: input.cwd,
       operation: input.operation,
       args: [
@@ -402,8 +402,15 @@ export const make: Effect.Effect<
         "--expand",
         "relations",
       ],
-      decode: (raw) => decodeWorkItemJson(raw, input.closed),
     }).pipe(
+      Effect.flatMap((raw) =>
+        Effect.flatMap(input.closed, (closed) => {
+          const decoded = decodeWorkItemJson(raw, closed);
+          return Result.isSuccess(decoded)
+            ? Effect.succeed(decoded.success)
+            : Effect.fail(unreadable(input.operation, decoded.failure));
+        }),
+      ),
       Effect.filterOrFail(
         (item) => item !== null,
         () => notFound(input.operation),
@@ -463,11 +470,11 @@ export const make: Effect.Effect<
     readonly organization: string;
     readonly project: string;
     readonly number: number;
-    readonly closed: ClosedStates;
+    readonly closed: Effect.Effect<ClosedStates, IssueTrackerError>;
   }) {
     const events: IssueEvent[] = [];
     for (let page = 0; page < UPDATE_PAGE_LIMIT; page += 1) {
-      const answer = yield* read({
+      const raw = yield* run({
         cwd: input.cwd,
         operation: "getIssue",
         args: invokeArgs({
@@ -476,8 +483,10 @@ export const make: Effect.Effect<
           route: [`id=${input.number}`],
           query: [`$top=${PAGE_SIZE}`, ...(page === 0 ? [] : [`$skip=${page * PAGE_SIZE}`])],
         }),
-        decode: (raw) => decodeUpdatesJson(raw, input.closed),
       });
+      const decoded = decodeUpdatesJson(raw, yield* input.closed);
+      if (Result.isFailure(decoded)) return yield* unreadable("getIssue", decoded.failure);
+      const answer = decoded.success;
       events.push(...answer.events);
       if (answer.count < PAGE_SIZE) break;
     }
@@ -694,39 +703,45 @@ export const make: Effect.Effect<
 
     getIssue: (input) =>
       target("getIssue", input).pipe(
-        Effect.flatMap((scope) =>
-          workItemTypes({ ...scope, cwd: input.cwd, operation: "getIssue" }).pipe(
-            Effect.flatMap((types) => {
-              const closed = closedStateNames(types);
-              return workItem({ ...scope, cwd: input.cwd, operation: "getIssue", closed }).pipe(
-                Effect.map((item) => ({ item, closed, states: workItemStates(types, item) })),
-              );
-            }),
-            Effect.flatMap(({ item, closed, states }) =>
-              Effect.all(
-                [
-                  comments({ ...scope, cwd: input.cwd, operation: "getIssue" }),
-                  updates({ ...scope, cwd: input.cwd, closed }),
-                  linkedPullRequests({ cwd: input.cwd, organization: scope.organization, item }),
-                ],
-                { concurrency: 3 },
-              ).pipe(
-                Effect.map(([conversation, events, links]) => ({
-                  ...item,
-                  // Its type's own entry, so the category is the one that type gives the name.
-                  state: states.find((state) => state.name === item.state.name) ?? item.state,
-                  states,
-                  // Nothing cheap names the viewer here; the service already read it per host.
-                  viewer: null,
-                  viewerPermissions: VIEWER_PERMISSIONS,
-                  comments: conversation.comments,
-                  commentsCursor: conversation.nextCursor,
-                  events,
-                  linkedPullRequests: links,
-                })),
-              ),
-            ),
-          ),
+        Effect.flatMap(
+          Effect.fnUntraced(function* (scope) {
+            const at = { ...scope, cwd: input.cwd, operation: "getIssue" };
+            const typesRead = yield* Effect.cached(workItemTypes(at));
+            const closed = Effect.map(typesRead, closedStateNames);
+            // Every `az` call costs seconds of startup, so nothing that needs only the id waits on
+            // another read. A failed workflow read still decides the error, then the item's own.
+            const [types, itemRead, conversationRead, eventsRead] = yield* Effect.all(
+              [
+                typesRead,
+                Effect.result(workItem({ ...at, closed })),
+                Effect.result(comments(at)),
+                Effect.result(updates({ ...at, closed })),
+              ],
+              { concurrency: "unbounded" },
+            );
+            const item = yield* Effect.fromResult(itemRead);
+            const conversation = yield* Effect.fromResult(conversationRead);
+            const events = yield* Effect.fromResult(eventsRead);
+            const states = workItemStates(types, item);
+            const links = yield* linkedPullRequests({
+              cwd: input.cwd,
+              organization: scope.organization,
+              item,
+            });
+            return {
+              ...item,
+              // Its type's own entry, so the category is the one that type gives the name.
+              state: states.find((state) => state.name === item.state.name) ?? item.state,
+              states,
+              // Nothing cheap names the viewer here; the service already read it per host.
+              viewer: null,
+              viewerPermissions: VIEWER_PERMISSIONS,
+              comments: conversation.comments,
+              commentsCursor: conversation.nextCursor,
+              events,
+              linkedPullRequests: links,
+            };
+          }),
         ),
       ),
 
@@ -839,9 +854,12 @@ export const make: Effect.Effect<
         // `az` names a work item by id alone, so the read proves the item is the scope's own; it
         // also names the field the item keeps its text in.
         Effect.flatMap(({ scope, fields }) =>
-          workItem({ ...scope, cwd: input.cwd, operation: "update", closed: new Set() }).pipe(
-            Effect.map((item) => ({ scope, fields, bodyField: item.bodyField })),
-          ),
+          workItem({
+            ...scope,
+            cwd: input.cwd,
+            operation: "update",
+            closed: Effect.succeed(new Set()),
+          }).pipe(Effect.map((item) => ({ scope, fields, bodyField: item.bodyField }))),
         ),
         Effect.flatMap(({ scope, fields, bodyField }) => {
           const texts = [
@@ -887,7 +905,12 @@ export const make: Effect.Effect<
       target("setState", input).pipe(
         // `az` names a work item by id alone, so the read also proves the item is the scope's own.
         Effect.flatMap((scope) =>
-          workItem({ ...scope, cwd: input.cwd, operation: "setState", closed: new Set() }).pipe(
+          workItem({
+            ...scope,
+            cwd: input.cwd,
+            operation: "setState",
+            closed: Effect.succeed(new Set()),
+          }).pipe(
             Effect.flatMap((item) =>
               workItemTypes({ ...scope, cwd: input.cwd, operation: "setState" }).pipe(
                 Effect.map((types) => workItemStates(types, item)),
