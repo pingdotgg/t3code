@@ -613,6 +613,13 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("beta link another machine vps peer agents work there delegate")],
   },
   {
+    id: "smart-cleanup-beta",
+    title: msg("Smart cleanup"),
+    to: "/settings/labs",
+    scope: "environment-defaults",
+    searchTerms: [msg("beta report settle done finished threads next step triage backlog")],
+  },
+  {
     id: "workflows-beta",
     title: msg("Workflows"),
     to: "/settings/labs",

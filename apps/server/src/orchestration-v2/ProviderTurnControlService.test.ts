@@ -153,6 +153,8 @@ function layerProjectionStore(
       getThread: () => Effect.die("unused getThread"),
       findThread: () => Effect.die("unused findThread"),
       getSettlementCandidates: () => Effect.die("unused getSettlementCandidates"),
+      getOpenWorkFacts: () => Effect.die("unused getOpenWorkFacts"),
+      getLastReply: () => Effect.die("unused getLastReply"),
       getThreadsWithPullRequests: () => Effect.die("unused getThreadsWithPullRequests"),
       getThreadWorktreePaths: () => Effect.die("unused getThreadWorktreePaths"),
       getThreadProjection: () => Effect.die("control effects must not load transcript"),

@@ -45,6 +45,8 @@ export function buildHomeListFilterMenuItems(
     readonly onEnvironmentChange: (environmentId: EnvironmentId | null) => void;
     readonly onProjectChange: (projectKey: string | null) => void;
     readonly onSelectThreads?: () => void;
+    /** Present while Smart cleanup is on for a connected environment. */
+    readonly onOpenSmartCleanup?: (() => void) | undefined;
   },
   resolve: MessageResolver = m,
 ): AppBarMenuItem[] {
@@ -99,6 +101,14 @@ export function buildHomeListFilterMenuItems(
           onPress: () => props.onProjectChange(project.key),
         })),
       ],
+    });
+  }
+
+  if (props.onOpenSmartCleanup) {
+    items.push({
+      id: "smart-cleanup",
+      title: resolve(msg("Smart cleanup")),
+      onPress: props.onOpenSmartCleanup,
     });
   }
 

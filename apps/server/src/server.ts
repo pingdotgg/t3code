@@ -177,6 +177,7 @@ import * as VcsStatusBroadcaster from "./vcs/VcsStatusBroadcaster.ts";
 import * as ProjectCloneTracker from "./project/ProjectCloneTracker.ts";
 import * as GitWorkflowService from "./git/GitWorkflowService.ts";
 import * as ReviewService from "./review/ReviewService.ts";
+import * as SmartCleanup from "./smartCleanup/SmartCleanup.ts";
 import * as SourceControlProviderRegistry from "./sourceControl/SourceControlProviderRegistry.ts";
 import * as PullRequestReadCache from "./pullRequest/PullRequestReadCache.ts";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
@@ -504,6 +505,12 @@ const layerGitManager = GitManager.layer.pipe(
   Layer.provideMerge(TextGeneration.layer.pipe(Layer.provide(layerSourceControlProviderRegistry))),
 );
 
+// Given stores and pull request reads only: the report has no way to change a thread.
+const layerSmartCleanup = SmartCleanup.layer.pipe(
+  Layer.provide(ProjectionStoreV2.layer),
+  Layer.provide(layerPullRequestService.pipe(Layer.provide(RuntimeLayer.layerProjectService))),
+);
+
 const layerGit = Layer.empty.pipe(
   Layer.provideMerge(layerGitManager),
   Layer.provideMerge(GitVcsDriver.layer),
@@ -820,7 +827,8 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   Layer.provideMerge(SecretCheck.layer),
   Layer.provideMerge(SecretResolver.layer),
   // Above the settings it writes when a theme is applied.
-  Layer.provideMerge(EnvironmentTheme.layer),
+  // Merged into one argument: this pipe is at its 20-argument limit.
+  Layer.provideMerge(Layer.merge(EnvironmentTheme.layer, layerSmartCleanup)),
   Layer.provideMerge(layerServerSettings),
   Layer.provideMerge(layerSourceControlProviderRegistry),
   Layer.provideMerge(layerGit),

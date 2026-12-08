@@ -50,6 +50,7 @@ import {
   type RenderFailureProps,
 } from "./components/RenderErrorBoundary";
 import { ArchivedThreadsRouteScreen } from "./features/archive/ArchivedThreadsRouteScreen";
+import { SmartCleanupRouteScreen } from "./features/smartCleanup/SmartCleanupRouteScreen";
 import { ConnectOnboardingRouteScreen } from "./features/cloud/ConnectOnboardingRouteScreen";
 import { AttachmentFileScreen } from "./features/files/AttachmentFileScreen";
 import { ThreadFilesTreeScreen, ThreadFileScreen } from "./features/files/ThreadFilesRouteScreen";
@@ -192,6 +193,7 @@ const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   SettingsAbout: msg("About"),
   SettingsEnvironmentNew: msg("Add Environment"),
   SettingsArchive: msg({ context: "noun, settings page of archived threads" })`Archive`,
+  SettingsSmartCleanup: msg("Smart cleanup"),
   SettingsNavigation: msg("Navigation tabs"),
   SettingsThreadRows: msg("Thread rows"),
   SettingsAppearance: msg("Appearance"),
@@ -326,6 +328,11 @@ const SETTINGS_SCREENS = {
   SettingsArchive: createNativeStackScreen({
     screen: ArchivedThreadsRouteScreen,
     linking: "settings/archive",
+    options: settingsPage(),
+  }),
+  SettingsSmartCleanup: createNativeStackScreen({
+    screen: SmartCleanupRouteScreen,
+    linking: "settings/smart-cleanup",
     options: settingsPage(),
   }),
   SettingsNavigation: createNativeStackScreen({
