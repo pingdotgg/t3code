@@ -940,7 +940,7 @@ export function IssueDetailPanel({
             <div className="flex flex-col gap-1">
               {detail.linkedPullRequests.map((link) => (
                 <LinkedPullRequestRow
-                  key={`${link.repository}#${link.number}`}
+                  key={link.url}
                   link={link}
                   scope={detail.scope}
                   onSelect={
