@@ -135,7 +135,7 @@ function setup() {
 }
 
 describe("useProjectScriptSettings", () => {
-  it("retries all unfinished shortcut removals after the replacement action list refreshes", async () => {
+  it("retries unfinished shortcut removals after settings refresh and the hook remounts", async () => {
     setup();
     const projectId = ProjectId.make("project");
     const secondScript = { ...lint, id: "test", name: "Test" };
@@ -164,6 +164,7 @@ describe("useProjectScriptSettings", () => {
     });
     expect(commands.removeKeybinding).toHaveBeenCalledOnce();
 
+    await screen.rerender(null);
     await screen.rerender(
       <Probe
         targets={[
