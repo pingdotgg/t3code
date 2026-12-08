@@ -175,6 +175,35 @@ function stripClaudeContextWindowSuffix(value: string): string {
   return value.replace(/\[[^\]]*\]$/, "").trim();
 }
 
+function buildClaudeReportedModel(
+  slug: string,
+  name: string,
+  info: ClaudeModelInfo,
+): ServerProviderModel {
+  const efforts = info.supportsEffort ? (info.supportedEffortLevels ?? []) : [];
+  return {
+    slug,
+    name,
+    isCustom: false,
+    capabilities: {
+      optionDescriptors: efforts.length
+        ? [
+            {
+              id: "effort",
+              label: "Reasoning",
+              type: "select",
+              // `default` is not an effort, so choosing it sends none and Claude Code picks.
+              options: [
+                { id: "default", label: "Default", isDefault: true },
+                ...efforts.map((id) => ({ id, label: CLAUDE_EFFORT_LABELS[id] ?? id })),
+              ],
+            },
+          ]
+        : [],
+    },
+  };
+}
+
 export function claudeReportedModels(
   catalog: ClaudeModelCatalog,
   customModels: ReadonlyArray<CustomModelSetting>,
@@ -193,11 +222,15 @@ export function claudeReportedModels(
   );
   const known = new Set([...catalogIds, ...customIds]);
   let hasNonCatalogModels = false;
+  let defaultInfo: ClaudeModelInfo | undefined;
   const models: Array<ServerProviderModel> = [];
   for (const info of reported) {
     const slug = info.value.trim();
     // `default` is Claude Code's pointer at its own default model, not a model.
-    if (!slug || slug === "default") continue;
+    if (!slug || slug === "default") {
+      if (slug === "default") defaultInfo ??= info;
+      continue;
+    }
     const valueId = stripClaudeContextWindowSuffix(slug).toLowerCase();
     const resolvedId = stripClaudeContextWindowSuffix(info.resolvedModel ?? "").toLowerCase();
     const ids = [valueId, resolvedId].filter((id) => id.length > 0);
@@ -214,28 +247,26 @@ export function claudeReportedModels(
     }
     if (ids.some((id) => known.has(id))) continue;
     for (const id of ids) known.add(id);
-    const efforts = info.supportsEffort ? (info.supportedEffortLevels ?? []) : [];
-    models.push({
-      slug,
-      name: info.displayName.trim() || slug,
-      isCustom: false,
-      capabilities: {
-        optionDescriptors: efforts.length
-          ? [
-              {
-                id: "effort",
-                label: "Reasoning",
-                type: "select",
-                // `default` is not an effort, so choosing it sends none and Claude Code picks.
-                options: [
-                  { id: "default", label: "Default", isDefault: true },
-                  ...efforts.map((id) => ({ id, label: CLAUDE_EFFORT_LABELS[id] ?? id })),
-                ],
-              },
-            ]
-          : [],
-      },
-    });
+    models.push(buildClaudeReportedModel(slug, info.displayName.trim() || slug, info));
+  }
+  // When the configured default model is also a gateway/modelPicker entry, Claude Code can fold
+  // it into `default.resolvedModel` and omit its standalone row from `reported`.
+  const defaultResolvedSlug = defaultInfo?.resolvedModel?.trim();
+  if (defaultInfo && defaultResolvedSlug) {
+    const defaultResolvedId = stripClaudeContextWindowSuffix(defaultResolvedSlug).toLowerCase();
+    if (
+      defaultResolvedId &&
+      !catalogIds.has(defaultResolvedId) &&
+      !catalogIds.has(stripClaudeBackendDecoration(defaultResolvedId))
+    ) {
+      hasNonCatalogModels = true;
+      if (!known.has(defaultResolvedId)) {
+        known.add(defaultResolvedId);
+        models.push(
+          buildClaudeReportedModel(defaultResolvedSlug, defaultResolvedSlug, defaultInfo),
+        );
+      }
+    }
   }
   return { models, hasNonCatalogModels };
 }

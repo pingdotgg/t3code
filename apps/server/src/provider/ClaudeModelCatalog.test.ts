@@ -1,3 +1,4 @@
+import type { ModelInfo as ClaudeModelInfo } from "@anthropic-ai/claude-agent-sdk";
 import { assert, describe, it } from "@effect/vitest";
 import { type ModelSelection, ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts";
 
@@ -245,6 +246,101 @@ describe("Claude model catalog", () => {
       });
     },
   );
+
+  it("keeps a non-catalog default model when Claude Code folds it into the default row", () => {
+    const reported: ReadonlyArray<ClaudeModelInfo> = [
+      {
+        value: "default",
+        resolvedModel: "codex-2/gpt-6.1-sol",
+        displayName: "Default (recommended)",
+        description: "",
+        supportsEffort: true,
+        supportedEffortLevels: ["low", "high"],
+      },
+      {
+        value: "opus",
+        resolvedModel: "codex-2/gpt-6.1-sol",
+        displayName: "Opus",
+        description: "",
+      },
+      {
+        value: "sonnet",
+        resolvedModel: "codex-2/gpt-6.1-sol",
+        displayName: "Sonnet",
+        description: "",
+      },
+      {
+        value: "haiku",
+        resolvedModel: "codex-2/gpt-6.1-sol",
+        displayName: "Haiku",
+        description: "",
+      },
+      {
+        value: "codex-2/gpt-6-astra",
+        resolvedModel: "codex-2/gpt-6-astra",
+        displayName: "GPT 6 Astra",
+        description: "",
+      },
+    ];
+
+    const result = claudeReportedModels(BUNDLED_CLAUDE_MODEL_CATALOG, [], reported);
+    assert.strictEqual(result.hasNonCatalogModels, true);
+    assert.deepStrictEqual(
+      result.models.map((model) => [model.slug, model.name]),
+      [
+        ["codex-2/gpt-6-astra", "GPT 6 Astra"],
+        ["codex-2/gpt-6.1-sol", "codex-2/gpt-6.1-sol"],
+      ],
+    );
+    assert.deepStrictEqual(result.models[1]?.capabilities?.optionDescriptors, [
+      {
+        id: "effort",
+        label: "Reasoning",
+        type: "select",
+        options: [
+          { id: "default", label: "Default", isDefault: true },
+          { id: "low", label: "Low" },
+          { id: "high", label: "High" },
+        ],
+      },
+    ]);
+
+    // If a standalone row is also reported, prefer it without duplicating.
+    const withStandalone = claudeReportedModels(
+      BUNDLED_CLAUDE_MODEL_CATALOG,
+      [],
+      [
+        reported[0]!,
+        {
+          value: "codex-2/gpt-6.1-sol",
+          resolvedModel: "codex-2/gpt-6.1-sol",
+          displayName: "GPT 6.1 Sol",
+          description: "",
+        },
+      ],
+    );
+    assert.deepStrictEqual(
+      withStandalone.models.map((model) => [model.slug, model.name]),
+      [["codex-2/gpt-6.1-sol", "GPT 6.1 Sol"]],
+    );
+
+    // Backend-decorated catalog models on `default` remain catalog models.
+    assert.deepStrictEqual(
+      claudeReportedModels(
+        BUNDLED_CLAUDE_MODEL_CATALOG,
+        [],
+        [
+          {
+            value: "default",
+            resolvedModel: "global.anthropic.claude-opus-5-5",
+            displayName: "Default",
+            description: "",
+          },
+        ],
+      ),
+      { models: [], hasNonCatalogModels: false },
+    );
+  });
 
   it("appends custom models with their own descriptors and keeps bare slugs opaque", () => {
     const catalog = scopeClaudeModelCatalog(catalogFromManifest(manifest()), [
