@@ -106,15 +106,6 @@ const ISSUE_FIELDS = [
   "resolutiondate",
 ];
 
-const ErrorBody = Schema.fromJsonString(
-  Schema.Struct({
-    errorMessages: Schema.optional(Schema.NullOr(Schema.Array(Schema.String))),
-    errors: Schema.optional(Schema.NullOr(Schema.Record(Schema.String, Schema.String))),
-    message: Schema.optional(Schema.NullOr(Schema.String)),
-  }),
-);
-const decodeErrorBody = Schema.decodeUnknownOption(ErrorBody);
-
 /** Atlassian's gateway answers a token that lacks a scope with 401, as it does a dead one. */
 const missingScope = (response: HttpClientResponse.HttpClientResponse, body: string) =>
   /insufficient[_ ]scope|scope does not match/iu.test(
@@ -321,13 +312,6 @@ export const make = Effect.gen(function* () {
     session: JiraSession | undefined,
   ): Effect.fn.Return<never, IssueTrackerError> {
     const now = yield* Clock.currentTimeMillis;
-    const said = Option.match(decodeErrorBody(body), {
-      onNone: () => undefined,
-      onSome: (error) =>
-        [...(error.errorMessages ?? []), ...Object.values(error.errors ?? {}), error.message]
-          .find((message) => message != null && message.trim().length > 0)
-          ?.trim(),
-    });
     if (response.status === 429) {
       return yield* fail(operation, "rate-limited", "Jira's rate limit was reached.", {
         retryAt: retryAt(response.headers["retry-after"], now),
@@ -346,15 +330,14 @@ export const make = Effect.gen(function* () {
       );
     }
     if (response.status === 404) {
-      return yield* fail(operation, "not-found", said ?? "Jira has nothing at that address.");
+      return yield* fail(operation, "not-found", "Jira has nothing at that address.");
     }
     return yield* fail(
       operation,
       "failed",
-      said ??
-        (response.status === 403
-          ? "This Jira account is not allowed to do that."
-          : `Jira returned HTTP ${response.status}.`),
+      response.status === 403
+        ? "This Jira account is not allowed to do that."
+        : `Jira returned HTTP ${response.status}.`,
     );
   });
 
@@ -414,7 +397,11 @@ export const make = Effect.gen(function* () {
       for (let retried = false; ; retried = true) {
         response = yield* execute(session);
         if (response.status >= 200 && response.status < 300) break;
-        const body = yield* response.text.pipe(Effect.orElseSucceed(() => ""));
+        // Jira may echo submitted data in errors. Only inspect the body to classify a login error.
+        const body =
+          response.status === 401 && session !== undefined
+            ? yield* response.text.pipe(Effect.orElseSucceed(() => ""))
+            : "";
         if (
           response.status === 401 &&
           session !== undefined &&

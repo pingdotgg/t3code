@@ -295,26 +295,32 @@ describe("TwgJiraAuth", () => {
     }),
   );
 
-  it.effect.each([401, 403, 429, 503])("never replays a refused write (HTTP %i)", (status) =>
-    Effect.gen(function* () {
-      const mock = setup();
-      mock.state.respond = (seen) =>
-        resources(seen) ??
-        (seen.method === "GET"
-          ? Response.json({ fields: { project: { key: "ENG", projectTypeKey: "software" } } })
-          : new Response(null, { status }));
-      const operation = yield* mock.operations;
-      const api = yield* operation();
-      yield* api.addComment("ENG-1", { type: "doc", content: [] }, undefined).pipe(Effect.flip);
-      expect(mock.requests.filter((seen) => seen.method === "POST")).toHaveLength(1);
-      expect(mock.processes).toHaveLength(1);
-      if (status === 401) {
-        // The refused session is not handed to the next operation.
-        mock.state.respond = (seen) => resources(seen) ?? SAM;
-        yield* (yield* operation()).myself();
-        expect(mock.processes.filter((call) => call.args[0] === "auth")).toHaveLength(1);
-      }
-    }),
+  it.effect.each([400, 401, 403, 404, 429, 503])(
+    "never replays a refused write (HTTP %i)",
+    (status) =>
+      Effect.gen(function* () {
+        const mock = setup();
+        mock.state.respond = (seen) =>
+          resources(seen) ??
+          (seen.method === "GET"
+            ? Response.json({ fields: { project: { key: "ENG", projectTypeKey: "software" } } })
+            : Response.json({ errorMessages: ["echoed issue text"] }, { status }));
+        const operation = yield* mock.operations;
+        const api = yield* operation();
+        const failure = yield* api
+          .addComment("ENG-1", { type: "doc", content: [] }, undefined)
+          .pipe(Effect.flip);
+        expect(JSON.stringify(failure)).not.toContain("echoed issue text");
+        if (status === 404) expect(failure.reason).toBe("not-found");
+        expect(mock.requests.filter((seen) => seen.method === "POST")).toHaveLength(1);
+        expect(mock.processes).toHaveLength(1);
+        if (status === 401) {
+          // The refused session is not handed to the next operation.
+          mock.state.respond = (seen) => resources(seen) ?? SAM;
+          yield* (yield* operation()).myself();
+          expect(mock.processes.filter((call) => call.args[0] === "auth")).toHaveLength(1);
+        }
+      }),
   );
 
   it.effect.each([
