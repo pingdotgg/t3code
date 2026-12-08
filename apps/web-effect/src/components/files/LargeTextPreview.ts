@@ -12,8 +12,8 @@ import * as Stream from "effect/Stream";
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
 import { RenderPierreFile } from "../../lib/pierreDiff.ts";
-import { ChatMarkdown } from "../../lib/wordsMarkdown.ts";
 import { Spinner } from "../../ui/index.ts";
+import { ChunkedMarkdown } from "./ChunkedMarkdown.ts";
 import {
   DelimitedTablePreview,
   failureText,
@@ -57,6 +57,10 @@ const LargeTextPreviewProps = Schema.Struct({
   threadId: Schema.optional(ThreadId),
   /** The app and environment share a machine: no download limit, as apps/web's isLocalFile. */
   isLocalFile: Schema.optional(Schema.Boolean),
+  /** Names rendered Markdown per environment and thread, so its reading position is kept. */
+  positionKey: Schema.optional(Schema.String),
+  /** Bumped by each find shortcut the preview takes, for rendered Markdown. */
+  findRequest: Schema.optional(Schema.Number),
 });
 
 const LargeTextPreviewModel = Schema.Struct({
@@ -79,11 +83,6 @@ const LargeTextPreviewMessage = UiSchema.TaggedEnum({
   FailedViewer: { failure: PreviewFailure },
   PressedRetry: {},
   PressedLoadAnyway: {},
-});
-
-export const LargeTextPreviewEvents = UiSchema.TaggedEnum({
-  /** The whole text arrived, so a find over it counts every match (apps/web's file.done). */
-  FinishedLoading: {},
 });
 
 const countLineBreaks = (text: string, prevCr = false) => {
@@ -331,7 +330,6 @@ const LargeTextPreviewNoDeps = Html.component({
   props: LargeTextPreviewProps,
   model: LargeTextPreviewModel,
   message: LargeTextPreviewMessage,
-  events: LargeTextPreviewEvents,
   reads: { i18n: I18n },
   restore: false,
 }).make({
@@ -350,8 +348,7 @@ const LargeTextPreviewNoDeps = Html.component({
   },
   update: {
     ReceivedText: ($, { text }) => ($.model.plain ? $ : $.evolve({ text })),
-    FinishedText: ($) =>
-      $.model.plain ? $ : $.evolve({ done: true }).emit(LargeTextPreviewEvents.FinishedLoading()),
+    FinishedText: ($) => ($.model.plain ? $ : $.evolve({ done: true })),
     FellBackToPlain: ($) => $.evolve({ plain: true, text: "", done: false }),
     ReceivedMeta: ($, { meta }) => $.evolve({ meta }),
     FailedViewer: ($, { failure }) => $.evolve({ error: failure }),
@@ -376,19 +373,18 @@ const LargeTextPreviewNoDeps = Html.component({
       });
     }
     if (!model.plain && props.markdownCwd !== null) {
-      return h.div.class("min-h-0 flex-1 overflow-y-auto").children(
-        ChatMarkdown(h, {
-          key: "markdown",
-          props: {
-            markdown: shownText(model, props.preview),
-            theme: props.theme,
-            className: "t3-words-markdown t3-chat-markdown mx-auto max-w-4xl px-6 py-5",
-            findText: false,
-            cwd: props.markdownCwd,
-            ...(props.threadId ? { threadId: props.threadId } : {}),
-          },
-        }),
-      );
+      return ChunkedMarkdown(h, {
+        key: "markdown",
+        props: {
+          text: shownText(model, props.preview),
+          loading: !model.done,
+          theme: props.theme,
+          cwd: props.markdownCwd,
+          positionKey: props.positionKey ?? props.url,
+          findRequest: props.findRequest ?? 0,
+          ...(props.threadId ? { threadId: props.threadId } : {}),
+        },
+      });
     }
     if (!model.plain) {
       // Not keyed on the text: a file that grows or finishes downloading keeps its view and scroll.

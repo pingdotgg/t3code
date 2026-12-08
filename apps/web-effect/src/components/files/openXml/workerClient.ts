@@ -170,25 +170,28 @@ export async function rasterize(request: VectorRequest): Promise<VectorBitmap> {
   }
 }
 
+/** Cmd/Ctrl+A inside `node` selects only `node`'s content. */
+export function selectAllWithin(node: HTMLElement, event: KeyboardEvent) {
+  const mac = /mac/i.test(navigator.platform);
+  const origin = event.composedPath()[0];
+  if (
+    event.defaultPrevented ||
+    event.isComposing ||
+    event.key.toLowerCase() !== "a" ||
+    !(mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey) ||
+    event.shiftKey ||
+    event.altKey ||
+    origin instanceof HTMLInputElement ||
+    origin instanceof HTMLTextAreaElement
+  ) {
+    return;
+  }
+  event.preventDefault();
+  window.getSelection()?.selectAllChildren(node);
+}
+
 /** Cmd/Ctrl+A inside a rendered document selects only that document. */
 export function scopeSelectAll(node: HTMLElement) {
   node.tabIndex = -1;
-  node.addEventListener("keydown", (event) => {
-    const mac = /mac/i.test(navigator.platform);
-    const origin = event.composedPath()[0];
-    if (
-      event.defaultPrevented ||
-      event.isComposing ||
-      event.key.toLowerCase() !== "a" ||
-      !(mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey) ||
-      event.shiftKey ||
-      event.altKey ||
-      origin instanceof HTMLInputElement ||
-      origin instanceof HTMLTextAreaElement
-    ) {
-      return;
-    }
-    event.preventDefault();
-    window.getSelection()?.selectAllChildren(node);
-  });
+  node.addEventListener("keydown", (event) => selectAllWithin(node, event));
 }

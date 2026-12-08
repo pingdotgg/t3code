@@ -72,6 +72,7 @@ import {
   isFileChipMenuAction,
   type FileChipGesture,
 } from "./markdown/fileLinks.ts";
+import { collectFindRuns } from "./findRuns.ts";
 import { drawAlerts } from "./markdown/alerts.ts";
 import { preserveBareAnchorPlaceholders } from "./markdown/bareAnchors.ts";
 import { drawMath } from "./markdown/math.ts";
@@ -399,6 +400,20 @@ function renderedText(node: Node): string {
  * apps/web markdownPlainText: Markdown as one line of the text it renders, without markup, link
  * targets or rendered math. `userMessage` reads it as a sent message does, a single `~` as text.
  */
+/**
+ * The text find reads from `markdown` once drawn, one line per block, for a piece of a split file
+ * outside the DOM. Chips and labels drawing adds are missing; a mounted piece's own count wins.
+ */
+export function markdownFindText(markdown: string, footnotes?: FootnoteMode): string {
+  if (typeof document === "undefined") return markdown;
+  const root = document.createElement("div");
+  root.innerHTML = renderUncachedWordsHtml(markdown, false, false, true, false, false);
+  if (footnotes) applyFootnoteMode(root, footnotes);
+  return collectFindRuns(root)
+    .map((run) => run.text)
+    .join("\n");
+}
+
 export function markdownPlainText(markdown: string, userMessage: boolean): string {
   if (typeof document === "undefined") return markdown.replace(/\s+/g, " ").trim();
   const template = document.createElement("template");
@@ -1196,6 +1211,47 @@ const ChangeRequest = Schema.NullOr(Schema.Struct({ provider: Schema.String, url
 /** Environment id to its saved label, so a link to another machine's thread can name it. */
 const EnvironmentLabels = Schema.Record(Schema.String, Schema.String);
 
+/**
+ * apps/web wordsHast's footnote modes for a piece of a split file: `omit` drops the piece's own
+ * footnote list, `omit-seeded` also the paragraph of earlier references that numbers its footnotes,
+ * and `only` keeps just the list.
+ */
+const FootnoteMode = Schema.Literals(["omit", "omit-seeded", "only"]);
+type FootnoteMode = typeof FootnoteMode.Type;
+
+const isFootnotesSection = (node: Node) =>
+  node instanceof Element && node.tagName === "SECTION" && node.hasAttribute("data-footnotes");
+
+const isFootnoteSeedParagraph = (node: Node) => {
+  if (!(node instanceof Element) || node.tagName !== "P") return false;
+  let hasRef = false;
+  for (const child of node.childNodes) {
+    if (child instanceof Text) {
+      if (child.data.trim() !== "") return false;
+      continue;
+    }
+    const link =
+      child instanceof Element && child.tagName === "SUP" ? child.firstElementChild : null;
+    if (child.childNodes.length !== 1 || !link?.hasAttribute("data-footnote-ref")) return false;
+    hasRef = true;
+  }
+  return hasRef;
+};
+
+export function applyFootnoteMode(root: ParentNode, mode: FootnoteMode) {
+  let droppedSeed = mode !== "omit-seeded";
+  const dropped: Array<ChildNode> = [];
+  for (const child of root.childNodes) {
+    if (mode === "only" ? !isFootnotesSection(child) : isFootnotesSection(child)) {
+      dropped.push(child);
+    } else if (mode !== "only" && !droppedSeed && isFootnoteSeedParagraph(child)) {
+      droppedSeed = true;
+      dropped.push(child);
+    }
+  }
+  for (const child of dropped) child.remove();
+}
+
 const MarkdownArgs = {
   markdown: Schema.String,
   theme: Schema.Literals(["dark", "light"]),
@@ -1216,6 +1272,8 @@ const MarkdownArgs = {
   insights: Schema.optional(Schema.Boolean),
   /** The models and skills its mentions name, which draw as chips. */
   mentions: Schema.optional(MarkdownMentions),
+  /** A piece of a split file: see `applyFootnoteMode`. */
+  footnotes: Schema.optional(FootnoteMode),
 };
 
 interface MarkdownInput {
@@ -1232,6 +1290,7 @@ interface MarkdownInput {
   readonly contextChips?: ReadonlyArray<MarkdownContextChip> | undefined;
   readonly insights?: boolean | undefined;
   readonly mentions?: MarkdownMentions | undefined;
+  readonly footnotes?: FootnoteMode | undefined;
 }
 
 function openThreadLink(event: Event, threadPath: string) {
@@ -1409,6 +1468,7 @@ function renderMarkdown(
       true,
       input.insights === true,
     );
+    if (input.footnotes) applyFootnoteMode(template.content, input.footnotes);
     drawMath(template.content);
     drawAlerts(template.content, resolve);
     drawArtifactTemplates(template.content, resolve, handlers.useTemplates);
@@ -1494,6 +1554,7 @@ const sameInput = (a: MarkdownInput, b: MarkdownInput) =>
   a.userMessage === b.userMessage &&
   a.lineBreaks === b.lineBreaks &&
   a.insights === b.insights &&
+  a.footnotes === b.footnotes &&
   sameChips(a.contextChips, b.contextChips) &&
   (a.mentions === b.mentions || JSON.stringify(a.mentions) === JSON.stringify(b.mentions));
 
@@ -2314,6 +2375,8 @@ export const ChatMarkdown = Html.component({
      * draws model mentions alone, and without a thread none.
      */
     mentionKinds: Schema.optional(Schema.Literals(["models", "none"])),
+    /** A piece of a split file: see `applyFootnoteMode`. */
+    footnotes: Schema.optional(FootnoteMode),
   }),
   model: Schema.Struct({
     menu: Schema.NullOr(TableCopy),
@@ -2540,6 +2603,7 @@ export const ChatMarkdown = Html.component({
             ...(props.contextChips ? { contextChips: props.contextChips } : {}),
             ...(props.insights === true ? { insights: true } : {}),
             ...(mentions ? { mentions } : {}),
+            ...(props.footnotes ? { footnotes: props.footnotes } : {}),
           }).pipe(
             Mount.map((event) => {
               switch (event._tag) {

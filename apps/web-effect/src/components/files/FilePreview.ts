@@ -196,14 +196,11 @@ export const FilePreviewModel = Schema.Struct({
   readRevision: Schema.NullOr(Schema.String),
   /** Bumped by each Cmd/Ctrl+F the rendered Markdown takes, which opens its find. */
   findRequest: Schema.Number,
-  /** The large file whose whole text arrived, so its find stops saying Searching…. */
-  largeLoadedUrl: Schema.NullOr(Schema.String),
 });
 export type FilePreviewModel = typeof FilePreviewModel.Type;
 
 export const FilePreviewMessage = UiSchema.TaggedEnum({
   ReadFileContents: {},
-  FinishedLargeText: { url: Schema.String },
   ChangedWorkspaceRevision: { revision: Schema.NullOr(Schema.String) },
   SucceededCreateFileUrl: { url: Schema.String },
   FailedCreateFileUrl: { message: Schema.String },
@@ -819,7 +816,6 @@ export const FilePreviewNoDeps = Html.component({
       explorerWidth: storedExplorerWidth.readOr(EXPLORER_DEFAULT_WIDTH),
       readRevision: $.props.workspaceRevision ?? null,
       findRequest: 0,
-      largeLoadedUrl: null,
     });
     return previewKindOf($.props.relativePath) !== "text" ||
       showsPage($.props.relativePath, sourceShown)
@@ -1031,7 +1027,6 @@ export const FilePreviewNoDeps = Html.component({
     ChangedWriteAccess: ($, { writable }) =>
       writable && $.model.save.pending ? $.run(ResumeFileSave.make(fileArgs($.props))) : $,
     PressedFindShortcut: ($) => $.evolve({ findRequest: (request) => request + 1 }),
-    FinishedLargeText: ($, { url }) => $.evolve({ largeLoadedUrl: url }),
   },
   subscriptions: ({ props, model, queries }) => [
     previewKindOf(props.relativePath) === "text" &&
@@ -1270,10 +1265,10 @@ export const FilePreviewNoDeps = Html.component({
         "preview.find"
         ? FilePreviewMessage.PressedFindShortcut()
         : undefined;
-    const withFind = <R>(content: View.Content<FilePreviewMessage, R>, loading = false) =>
+    const withFind = <R>(content: View.Content<FilePreviewMessage, R>) =>
       RenderedMarkdownFind(h, {
         key: `find:${props.relativePath}`,
-        props: { request: model.findRequest, loading },
+        props: { request: model.findRequest },
         slots: { content },
       });
     // apps/web's file subheader, inline in the right panel: path, then the file's actions.
@@ -1468,17 +1463,25 @@ export const FilePreviewNoDeps = Html.component({
               : null,
           markdownCwd: largeMarkdown ? props.cwd : null,
           ...(props.threadId ? { threadId: props.threadId } : {}),
+          ...(largeMarkdown
+            ? {
+                findRequest: model.findRequest,
+                positionKey: JSON.stringify([
+                  props.environmentId,
+                  props.threadId ?? "",
+                  props.cwd,
+                  props.relativePath,
+                ]),
+              }
+            : {}),
         },
-        onEmit: () => FilePreviewMessage.FinishedLargeText({ url }),
       });
     // A truncated text file is never editable, so its full view replaces the source view.
     const media =
       model.mediaUrl === null
         ? null
         : largeText && file !== null
-          ? largeMarkdown
-            ? withFind(largeTextView(model.mediaUrl, file), model.largeLoadedUrl !== model.mediaUrl)
-            : largeTextView(model.mediaUrl, file)
+          ? largeTextView(model.mediaUrl, file)
           : mediaOf(model.mediaUrl);
 
     // Rendered views that replace a large file's text view: the page loads from its URL, and a

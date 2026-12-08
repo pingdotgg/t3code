@@ -1,4 +1,7 @@
-import { findThreadSearchOccurrences } from "@t3tools/shared/threadSearch";
+import {
+  countThreadSearchOccurrences,
+  findThreadSearchOccurrences,
+} from "@t3tools/shared/threadSearch";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
@@ -21,11 +24,12 @@ import {
 } from "./RenderedMarkdownFind.logic.ts";
 
 // apps/web's RenderedMarkdownFind: Cmd/Ctrl+F over a rendered Markdown file. Each searchable row
-// is an element with `data-markdown-find-row`; web-effect draws a whole file at once, so the
-// preview is one row and every row is in the DOM.
+// is an element with `data-markdown-find-row`. A file drawn whole is one row; a large file's
+// pieces are rows, counted from their text while they are outside the DOM.
 
 const ROW_SELECTOR = "[data-markdown-find-row]";
-const ROW_COUNT = 1;
+// Counting rows outside the DOM yields to the page this often.
+const SLICE_MS = 8;
 // A revealed match keeps this distance from the scroller's edges.
 const REVEAL_MARGIN_PX = 24;
 // Blink rebuilds every registered range on a DOM or style change, and one letter in a large code
@@ -35,6 +39,32 @@ const MAX_PAINTED_PER_ROW = 2000;
 const MAX_SCANNED_FOR_VIEW = 64;
 
 const FindMatch = Schema.Struct({ row: Schema.Number, occurrence: Schema.Number });
+
+/** Rows that can be outside the DOM: how many, and the shown text of each. */
+export interface FindRows {
+  readonly count: number;
+  readonly text: (row: number) => string;
+}
+const FindRowsSchema = Schema.declare(
+  (input: unknown): input is FindRows =>
+    typeof input === "object" && input !== null && "count" in input && "text" in input,
+);
+
+const countRows = Effect.fn("RenderedMarkdownFind.countRows")(function* (
+  rows: FindRows,
+  query: string,
+) {
+  const counts: Array<number> = [];
+  let sliceEnd = performance.now() + SLICE_MS;
+  for (let row = 0; row < rows.count; row++) {
+    if (performance.now() > sliceEnd) {
+      yield* Effect.yieldNow;
+      sliceEnd = performance.now() + SLICE_MS;
+    }
+    counts.push(countThreadSearchOccurrences(rows.text(row), query));
+  }
+  return counts;
+});
 
 /** One mounted row's matches. No object per match: a dense row has too many. */
 interface RowMatches {
@@ -145,12 +175,18 @@ function scrollRangeIntoView(range: Range, surface: HTMLElement) {
   }
 }
 
-/** What the surface reports: each mounted row's match count, and the first match in view. */
-interface Measured {
-  readonly query: string;
-  readonly counts: ReadonlyArray<readonly [number, number]>;
-  readonly from: typeof FindMatch.Type;
-}
+/**
+ * What the surface reports: each mounted row's match count and the first match in view, or that
+ * the active match is in a row outside the DOM.
+ */
+type Measured =
+  | {
+      readonly _tag: "measured";
+      readonly query: string;
+      readonly counts: ReadonlyArray<readonly [number, number]>;
+      readonly from: typeof FindMatch.Type;
+    }
+  | { readonly _tag: "missing"; readonly row: number };
 
 /**
  * Paints the query's matches over the mounted rows with CSS Highlights, follows their DOM
@@ -179,6 +215,7 @@ const FindRenderedMarkdown = Mount.makeStream(
           readonly range: Range;
         } | null = null;
         let revealed = args.revealId;
+        let requestedRow: number | null = null;
         let frame: number | null = null;
         let observer: MutationObserver | null = null;
         const rowIndex = (row: HTMLElement) => Number(row.dataset["markdownFindRow"]);
@@ -211,7 +248,16 @@ const FindRenderedMarkdown = Mount.makeStream(
               highlights?.active.add(range);
             }
           }
-          if (!active || revealed === args.revealId) return;
+          if (revealed === args.revealId) return;
+          if (match && !row) {
+            if (requestedRow !== match.row) {
+              requestedRow = match.row;
+              Queue.offerUnsafe(queue, { _tag: "missing", row: match.row });
+            }
+            return;
+          }
+          requestedRow = null;
+          if (!active) return;
           // Opening a fold changes the DOM, and the repaint after it comes back here.
           if (revealFolded(active.range, surface)) return;
           revealed = args.revealId;
@@ -251,7 +297,9 @@ const FindRenderedMarkdown = Mount.makeStream(
             reported.set(index, count);
             counts.push([index, count]);
           }
-          if (counts.length > 0) Queue.offerUnsafe(queue, { query, counts, from: firstInView() });
+          if (counts.length > 0) {
+            Queue.offerUnsafe(queue, { _tag: "measured", query, counts, from: firstInView() });
+          }
           sync();
         };
         const schedule = () => {
@@ -365,6 +413,13 @@ const RenderedMarkdownFindMessage = UiSchema.TaggedEnum({
     counts: Schema.Array(Schema.Tuple([Schema.Number, Schema.Number])),
     from: FindMatch,
   },
+  CountedRows: { query: Schema.String, counts: Schema.Array(Schema.Number) },
+  MissedRow: { row: Schema.Number },
+});
+
+export const RenderedMarkdownFindEvents = UiSchema.TaggedEnum({
+  /** The active match is in a row outside the DOM: scroll the row into view, as apps/web's showRow. */
+  RequestedRow: { row: Schema.Number },
 });
 
 const SearchModel = Schema.Struct({
@@ -374,21 +429,27 @@ const SearchModel = Schema.Struct({
   revealId: Schema.Number,
 });
 
-const totalOf = (search: FindSearch) => {
+const totalOf = (search: FindSearch, rowCount: number) => {
   let total = 0;
-  for (let row = 0; row < ROW_COUNT; row++) total += findCountAt(search, row);
+  for (let row = 0; row < rowCount; row++) total += findCountAt(search, row);
   return total;
 };
 
+/** Counts still to come: rows outside the DOM are counted, or else the mounted rows measured. */
+const countingOf = (search: FindSearch, indexes: boolean) =>
+  indexes ? search.indexed === null : search.measured.size === 0;
+
 /** Steps wait for the rows' counts, as apps/web's. */
-const step = (search: FindSearch, direction: 1 | -1): FindSearch =>
-  search.measured.size === 0 || totalOf(search) === 0
+const step = (search: FindSearch, direction: 1 | -1, rows: FindRows | undefined): FindSearch => {
+  const rowCount = rows?.count ?? 1;
+  return countingOf(search, rows !== undefined) || totalOf(search, rowCount) === 0
     ? search
     : {
         ...search,
-        active: stepFindMatch(search, direction, ROW_COUNT),
+        active: stepFindMatch(search, direction, rowCount),
         revealId: search.revealId + 1,
       };
+};
 
 /**
  * apps/web's RenderedMarkdownFind around a rendered Markdown file: the preview's Cmd/Ctrl+F
@@ -402,6 +463,8 @@ export const RenderedMarkdownFind = Html.component({
     request: Schema.Number,
     /** The file is still downloading: the count says Searching… and nothing is painted yet. */
     loading: Schema.optional(Schema.Boolean),
+    /** Rows that can be outside the DOM; without it the content is one row, always mounted. */
+    rows: Schema.optional(FindRowsSchema),
   }),
   model: Schema.Struct({
     open: Schema.Boolean,
@@ -409,12 +472,21 @@ export const RenderedMarkdownFind = Html.component({
     /** The request this find last answered, so a remount does not open it again. */
     handled: Schema.Number,
     search: SearchModel,
+    /** The first match in view when the mounted rows were last measured. */
+    from: FindMatch,
   }),
   message: RenderedMarkdownFindMessage,
+  events: RenderedMarkdownFindEvents,
   reads: { i18n: I18n },
   slots: ["content"],
 }).make({
-  init: ($) => ({ open: false, query: "", handled: $.props.request, search: EMPTY_FIND_SEARCH }),
+  init: ($) => ({
+    open: false,
+    query: "",
+    handled: $.props.request,
+    search: EMPTY_FIND_SEARCH,
+    from: { row: 0, occurrence: 0 },
+  }),
   update: {
     ReceivedFindRequest: ($, { seq }) =>
       seq === $.model.handled
@@ -428,35 +500,64 @@ export const RenderedMarkdownFind = Html.component({
         query: value,
         search: { ...EMPTY_FIND_SEARCH, revealId: $.model.search.revealId + 1 },
       }),
-    PressedNext: ($) => $.evolve({ search: (search) => step(search, 1) }),
-    PressedPrevious: ($) => $.evolve({ search: (search) => step(search, -1) }),
+    PressedNext: ($) => $.evolve({ search: (search) => step(search, 1, $.props.rows) }),
+    PressedPrevious: ($) => $.evolve({ search: (search) => step(search, -1, $.props.rows) }),
     PressedClose: ($) => $.evolve({ open: false, query: "", search: EMPTY_FIND_SEARCH }),
     MeasuredRows: ($, { query, counts, from }) =>
       query !== $.model.query || !$.model.open
         ? $.model
         : $.evolve({
+            from,
             search: (search) =>
               withActiveFindMatch(
                 { ...search, measured: new Map([...search.measured, ...counts]) },
                 from,
-                ROW_COUNT,
+                $.props.rows?.count ?? 1,
+                $.props.rows === undefined || search.indexed !== null,
+              ),
+          }),
+    CountedRows: ($, { query, counts }) =>
+      query !== $.model.query || !$.model.open
+        ? $.model
+        : $.evolve({
+            search: (search) =>
+              withActiveFindMatch(
+                { ...search, indexed: counts },
+                $.model.from,
+                $.props.rows?.count ?? 1,
                 true,
               ),
           }),
+    MissedRow: ($, { row }) => $.emit(RenderedMarkdownFindEvents.RequestedRow({ row })),
   },
-  subscriptions: ({ props }) => [
-    Subscription.make("find-request", props.request, (seq) =>
-      Stream.make(RenderedMarkdownFindMessage.ReceivedFindRequest({ seq })),
-    ),
-  ],
+  subscriptions: ({ props, model }) => {
+    const rows = props.rows;
+    const searching = model.open && model.query.length > 0 && props.loading !== true;
+    return [
+      Subscription.make("find-request", props.request, (seq) =>
+        Stream.make(RenderedMarkdownFindMessage.ReceivedFindRequest({ seq })),
+      ),
+      rows !== undefined &&
+        searching &&
+        Subscription.make("count-rows", [model.query, rows.count], ([query]) =>
+          Stream.fromEffect(
+            Effect.map(countRows(rows, query), (counts) =>
+              RenderedMarkdownFindMessage.CountedRows({ query, counts }),
+            ),
+          ),
+        ),
+    ];
+  },
   view: (h, model) => {
     const m = messagesFor(h.reads.i18n.locale);
     const loading = h.props.loading === true;
     const searching = model.open && model.query.length > 0 && !loading;
     const { search } = model;
+    const rowCount = h.props.rows?.count ?? 1;
+    const indexes = h.props.rows !== undefined;
     // Rows report their counts a frame after the query changes.
-    const counting = loading || (searching && search.measured.size === 0);
-    const total = searching ? totalOf(search) : 0;
+    const counting = loading || (searching && countingOf(search, indexes));
+    const total = searching ? totalOf(search, rowCount) : 0;
     const activeRow = searching ? (search.active?.row ?? 0) : 0;
     let activeIndex = search.active?.occurrence ?? 0;
     for (let row = 0; row < activeRow; row++) activeIndex += findCountAt(search, row);
@@ -507,7 +608,9 @@ export const RenderedMarkdownFind = Html.component({
                     )
                     .children(
                       counting
-                        ? ""
+                        ? loading || indexes
+                          ? m(msg("Searching…"))
+                          : ""
                         : total <= 0
                           ? "0/0"
                           : `${Math.min(activeIndex, total - 1) + 1}/${total}`,
@@ -539,44 +642,53 @@ export const RenderedMarkdownFind = Html.component({
             ),
           ),
       );
-    return h.div
+    const root = h.div
       .class("flex min-h-0 min-w-0 flex-1 flex-col")
-      .onMount(RestoreFocus({ open: model.open }))
-      .on(
-        "keydown",
-        ({ key, composing }) =>
-          model.open && key === "Escape" && !composing
-            ? RenderedMarkdownFindMessage.PressedClose()
-            : undefined,
-        { preventDefault: true },
-      )
-      .children(
-        model.open ? bar : null,
-        h.div
-          .class("flex min-h-0 min-w-0 flex-1 flex-col")
-          // Turns on the file find highlight styles under this surface only; see index.css.
-          .attr("data-file-find-highlights", searching ? "" : undefined)
-          .onMount(
-            FindRenderedMarkdown({
-              query: searching ? model.query : "",
-              active: search.active,
-              revealId: search.revealId,
-            }).pipe(
-              Mount.map((measured) =>
-                RenderedMarkdownFindMessage.MeasuredRows({
-                  query: measured.query,
-                  counts: [...measured.counts],
-                  from: measured.from,
-                }),
-              ),
-            ),
+      .onMount(RestoreFocus({ open: model.open }));
+    // The innermost keydown handler takes every key, so a closed find leaves the preview's find
+    // shortcut to the preview.
+    return (
+      model.open
+        ? root.on(
+            "keydown",
+            ({ key, composing }) =>
+              key === "Escape" && !composing
+                ? RenderedMarkdownFindMessage.PressedClose()
+                : undefined,
+            { preventDefault: true },
           )
-          .children(
-            h.div
-              .attr("data-markdown-find-row", "0")
-              .class("flex min-h-0 min-w-0 flex-1 flex-col")
-              .children(h.slots.content),
+        : root
+    ).children(
+      model.open ? bar : null,
+      h.div
+        .class("flex min-h-0 min-w-0 flex-1 flex-col")
+        // Turns on the file find highlight styles under this surface only; see index.css.
+        .attr("data-file-find-highlights", searching ? "" : undefined)
+        .onMount(
+          FindRenderedMarkdown({
+            query: searching ? model.query : "",
+            active: search.active,
+            revealId: search.revealId,
+          }).pipe(
+            Mount.map((measured) =>
+              measured._tag === "missing"
+                ? RenderedMarkdownFindMessage.MissedRow({ row: measured.row })
+                : RenderedMarkdownFindMessage.MeasuredRows({
+                    query: measured.query,
+                    counts: [...measured.counts],
+                    from: measured.from,
+                  }),
+            ),
           ),
-      );
+        )
+        .children(
+          indexes
+            ? h.slots.content
+            : h.div
+                .attr("data-markdown-find-row", "0")
+                .class("flex min-h-0 min-w-0 flex-1 flex-col")
+                .children(h.slots.content),
+        ),
+    );
   },
 });
