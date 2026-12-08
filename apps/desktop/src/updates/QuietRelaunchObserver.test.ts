@@ -277,6 +277,44 @@ describe("makeQuietRelaunchController", () => {
     ),
   );
 
+  it.effect("retries a planned quiet install that did not start", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const attempts = yield* Ref.make(0);
+        const releasedLeases = yield* Ref.make<Array<string>>([]);
+
+        const controller = yield* makeQuietRelaunchController({
+          settleDelay: () => Duration.seconds(60),
+          isOccluded: Effect.succeed(true),
+          isScreenLocked: Effect.succeed(false),
+          getActiveTunnelCount: Effect.succeed(0),
+          hasLocalBackend: Effect.succeed(true),
+          getAutomationMode: Effect.succeed<DesktopUpdateAutomationMode>("install-when-idle"),
+          getDownloadedVersion: Effect.succeed("1.42.0"),
+          getDownloadedProtocolVersion: Effect.succeed(ORCHESTRATION_PROTOCOL_VERSION),
+          isManualArmed: Effect.succeed(false),
+          probeServer: () => Effect.succeedSome(makeServerDecision()),
+          releaseServerLease: (requestId) =>
+            Ref.update(releasedLeases, (list) => [...list, requestId]),
+          // The first attempt is refused, as when the SSH install fence refuses.
+          executeQuietInstall: () =>
+            Ref.updateAndGet(attempts, (count) => count + 1).pipe(Effect.map((count) => count > 1)),
+          publishStatus: () => Effect.void,
+          getDetachedBackendVersion: Effect.succeed(null),
+          rolloverDetachedBackend: Effect.succeed(false),
+        });
+
+        yield* controller.scheduleCheck;
+        yield* TestClock.adjust("60 seconds");
+        assert.equal(yield* Ref.get(attempts), 1);
+        assert.deepEqual(yield* Ref.get(releasedLeases), ["quiet-relaunch-1"]);
+
+        yield* TestClock.adjust("65 seconds");
+        assert.equal(yield* Ref.get(attempts), 2);
+      }),
+    ),
+  );
+
   it.effect("does not install while an unprobed pooled backend is running", () =>
     Effect.scoped(
       Effect.gen(function* () {

@@ -1045,8 +1045,6 @@ export const make = Effect.gen(function* () {
     [
       releaseSshQuietInstallFence,
       rearmDetachedBackend,
-      finishUpdateAction("install"),
-      Ref.set(desktopState.quitting, false),
       Ref.set(installRunningBackendsRef, []),
       removeUpdateRestartMarker,
       removeUpdateInProgressMarker,
@@ -1055,6 +1053,14 @@ export const make = Effect.gen(function* () {
       removeInstallRecord,
     ],
     { discard: true },
+  ).pipe(
+    // Hold the reservation until cleanup ends: an install admitted earlier would have its markers
+    // and install record deleted by this cleanup.
+    Effect.ensuring(
+      Effect.all([finishUpdateAction("install"), Ref.set(desktopState.quitting, false)], {
+        discard: true,
+      }),
+    ),
   );
 
   const recoverFailedInstall = Effect.fn("desktop.updates.recoverFailedInstall")(function* (

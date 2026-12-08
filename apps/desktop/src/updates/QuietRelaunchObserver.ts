@@ -350,13 +350,16 @@ export const makeQuietRelaunchController = Effect.fn("desktop.quietRelaunch.make
         ) {
           yield* deps.releaseServerLease(requestId);
         }
-        // A started install runs to completion in every mode: publishState above reaches the
-        // update subscriber, whose scheduleCheck interrupts this settle fiber, and an interrupt
-        // after the markers are written would leave them behind without quitAndInstall. A full
-        // install must also finish its backend stop before the fence is released.
+        // A started install runs to completion in every mode: a visibility or idle event can
+        // interrupt this settle fiber, and an interrupt after the markers are written would leave
+        // them behind without quitAndInstall. A full install must also finish its backend stop
+        // before the fence is released.
         const started = yield* Effect.uninterruptible(
           deps.executeQuietInstall(plan.mode, downloadedVersion, serverDecision),
         );
+        // A refused install (fence, detach, owner) publishes nothing the observer reacts to, so
+        // retry through the tunnel recheck; it stops once the request is gone or a window shows.
+        if (!started) yield* scheduleTunnelRecheck;
         return started && plan.mode === "full";
       }).pipe(
         Effect.onExit((exit) =>
