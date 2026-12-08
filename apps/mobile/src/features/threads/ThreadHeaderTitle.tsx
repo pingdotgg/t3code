@@ -19,6 +19,8 @@ interface ThreadHeaderTitleProps {
   readonly title: string;
   /** Transient status or link origin — takes precedence over project/branch when present. */
   readonly statusSubtitle?: string | null;
+  /** Tints the status, as upstream does while cached messages sync. */
+  readonly statusAccent?: boolean;
   /** When set (e.g. new chat draft), shown in the subheader instead of project/branch. */
   readonly environmentLabel?: string | null;
   readonly projectTitle?: string | null;
@@ -88,7 +90,7 @@ export function ThreadHeaderTitle(props: ThreadHeaderTitleProps) {
             <Text
               numberOfLines={1}
               ellipsizeMode="tail"
-              className="text-foreground-muted"
+              className={props.statusAccent ? "text-primary-text" : "text-foreground-muted"}
               style={styles.subtitle}
             >
               {statusText}

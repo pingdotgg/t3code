@@ -86,6 +86,9 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`preferred microphone`,
     msg({ context: "settings search keyword" })`microphone order`,
     msg({ context: "settings search keyword" })`bluetooth`,
+    msg({ context: "settings search keyword" })`read aloud`,
+    msg({ context: "settings search keyword" })`text to speech`,
+    msg({ context: "settings search keyword" })`speech provider`,
   ],
   SettingsScheduledTasks: [
     msg({ context: "settings search keyword" })`automations`,

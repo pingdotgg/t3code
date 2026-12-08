@@ -26,6 +26,8 @@ import {
 } from "react";
 import { useGT, useMessages } from "gt-react-native";
 import * as Option from "effect/Option";
+import { Atom } from "effect/reactivity";
+import { useAtomValue } from "@effect/atom-react";
 import {
   AuthOrchestrationOperateScope,
   AuthFilesystemReadScope,
@@ -106,8 +108,9 @@ import { useSelectedThreadWorktree } from "../../state/use-selected-thread-workt
 import { useMissingWorkspace } from "./useThreadWorkspace";
 import { useThreadComposerState } from "../../state/use-thread-composer-state";
 import { resolveMergeBackTargetThreadId } from "@t3tools/client-runtime/state/thread-relationships";
+import { SYNCING_SHOW_DELAY_MS } from "@t3tools/client-runtime/state/shell";
 import { resolveLatestMergeBackRun } from "@t3tools/client-runtime/state/thread-workflows";
-import { threadEnvironment } from "../../state/threads";
+import { threadEnvironment, unconfirmedEnvironmentAtom } from "../../state/threads";
 import { threadErrorText } from "@t3tools/client-runtime/state/threads";
 import { workspacePreparationRetryRunIds } from "@t3tools/client-runtime/state/turn-item-presentation";
 import { useProjects } from "../../state/entities";
@@ -159,6 +162,7 @@ function firstRouteParam(value: string | string[] | undefined): string | null {
 }
 
 const RECONNECT_ERROR_DELAY_MS = 5_000;
+const NO_ENVIRONMENT_ATOM = Atom.make(false);
 const UNREACHABLE_WAIT_SETTLE_MS = 1_000;
 
 // The inspector pane's bar belongs to ThreadInspectorHeader; the fallback must not draw its own.
@@ -658,11 +662,18 @@ function LiveThreadRouteController(props: ThreadRouteScreenProps) {
 function ThreadRouteHeader(
   props: Omit<ComponentProps<typeof ThreadHeader>, "subtitle"> & {
     readonly statusLabel: string | null;
+    readonly statusAccent: boolean;
     readonly originLabel: string | null;
   },
 ) {
-  const { statusLabel, originLabel, ...headerProps } = props;
-  return <ThreadHeader {...headerProps} subtitle={statusLabel ?? originLabel ?? ""} />;
+  const { statusLabel, statusAccent, originLabel, ...headerProps } = props;
+  return (
+    <ThreadHeader
+      {...headerProps}
+      subtitle={statusLabel ?? originLabel ?? ""}
+      subtitleAccent={statusLabel !== null && statusAccent}
+    />
+  );
 }
 
 function ThreadRouteContent(
@@ -1395,21 +1406,37 @@ function ThreadRouteContent(
     },
     m,
   );
-  // A thread this client is creating has nothing older to sync.
+  const environmentUnconfirmed = useAtomValue(
+    environmentId === null ? NO_ENVIRONMENT_ATOM : unconfirmedEnvironmentAtom(environmentId),
+  );
+  const syncError = Option.isSome(selectedThreadDetailState.error);
+  // A thread this client is creating has nothing older to sync, and cached messages only sync on
+  // a connected host. One that reads live can still be behind while its socket has not answered
+  // since the app came back.
   const threadSyncLabel =
-    creationState === null
+    creationState === null &&
+    connectionStatusLabel === null &&
+    (routeConnectionState === "connected" || contentPresentation.kind !== "ready" || syncError)
       ? threadSyncStatusLabel(
-          selectedThreadDetailState.status,
+          environmentUnconfirmed && selectedThreadDetailState.status === "live"
+            ? "synchronizing"
+            : selectedThreadDetailState.status,
           contentPresentation.kind,
-          Option.isSome(selectedThreadDetailState.error),
+          syncError,
           m,
         )
       : null;
   // Transient states go in the header subtitle so the composer's status slot doesn't jump.
-  const threadStatusLabel = useDelayedStatus(
-    selectedThread === null ? "" : scopedThreadKey(selectedThread.environmentId, selectedThread.id),
-    connectionStatusLabel !== null ? connectionStatusLabel : threadSyncLabel,
-  );
+  const statusKey =
+    selectedThread === null ? "" : scopedThreadKey(selectedThread.environmentId, selectedThread.id);
+  const delayedConnectionLabel = useDelayedStatus(statusKey, connectionStatusLabel);
+  const delayedSyncLabel = useDelayedStatus(statusKey, threadSyncLabel, SYNCING_SHOW_DELAY_MS);
+  const threadStatusLabel = delayedConnectionLabel ?? delayedSyncLabel;
+  const syncingMessages =
+    delayedConnectionLabel === null &&
+    delayedSyncLabel !== null &&
+    contentPresentation.kind === "ready" &&
+    !syncError;
   const inspectorHeader = props.inspectorPresentation ? (
     <ThreadInspectorHeader
       title={selectedThread?.title ?? gt`Thread`}
@@ -1457,6 +1484,7 @@ function ThreadRouteContent(
             <ThreadRouteHeader
               title={selectedThread.title}
               statusLabel={threadStatusLabel}
+              statusAccent={syncingMessages}
               originLabel={headerOriginLabel}
               projectTitle={selectedThreadProject?.title}
               providers={serverConfig?.providers}
@@ -1476,6 +1504,7 @@ function ThreadRouteContent(
         selectedThreadDetailRef={selectedThreadDetailRef}
         changeSummary={changeSummary}
         contentPresentation={contentPresentation}
+        syncing={syncingMessages}
         screenTone={connectionTone(
           routeConnectionState,
           routeEnvironmentRuntime?.connectionAwaitingApproval === true,

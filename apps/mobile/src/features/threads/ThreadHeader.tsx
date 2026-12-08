@@ -48,6 +48,7 @@ import { openUsageLimitsQuickSheet } from "../usage/usageLimitsQuickSheet.halo";
 export function ThreadHeader(props: {
   readonly title: string;
   readonly subtitle: string;
+  readonly subtitleAccent?: boolean;
   readonly environmentLabel?: string | null | undefined;
   readonly projectTitle?: string | null | undefined;
   readonly providers?: readonly ServerProvider[] | undefined;
@@ -70,7 +71,7 @@ export function ThreadHeader(props: {
   const now = useNowMinuteMs();
   const registry = use(RegistryContext);
   const goBack = useWorkspaceBackNavigation();
-  const { layout, toggleAuxiliaryPane, startNewTask } = useAdaptiveWorkspaceLayout();
+  const { layout, toggleAuxiliaryPane } = useAdaptiveWorkspaceLayout();
   const { panes } = useWorkspacePaneState();
   const environmentId = EnvironmentId.make(String(props.gitControls.environmentId));
   const environmentRuntime = useRemoteEnvironmentRuntime(environmentId);
@@ -212,6 +213,7 @@ export function ThreadHeader(props: {
     <ThreadHeaderTitle
       title={props.title}
       statusSubtitle={props.subtitle || null}
+      statusAccent={props.subtitleAccent === true}
       environmentLabel={props.environmentLabel}
       projectTitle={props.projectTitle}
       branchName={branchName}
@@ -230,6 +232,7 @@ export function ThreadHeader(props: {
       optionsVersion={[
         props.title,
         props.subtitle,
+        props.subtitleAccent === true,
         props.environmentLabel ?? null,
         props.projectTitle ?? null,
         branchName,
@@ -239,8 +242,8 @@ export function ThreadHeader(props: {
         usage?.driver ?? null,
         titleOnPress !== undefined,
       ]}
+      subtitleAccent={props.subtitleAccent}
       onBackToList={goBack}
-      onCompose={props.draft ? undefined : startNewTask}
       backInSplitView={
         props.onReturnToThread
           ? {

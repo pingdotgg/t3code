@@ -28,7 +28,7 @@ import * as StorageCleanup from "./storageCleanup.ts";
 import * as CheckpointCaptureIndex from "./vcs/checkpointCaptureIndex.ts";
 import * as GitVcsDriver from "./vcs/GitVcsDriver.ts";
 import * as TaskFolders from "./workspace/TaskFolders.ts";
-import { layerTaskFoldersWithGit } from "./workspace/TaskFolders.testkit.ts";
+import { approveLayoutCommands, layerTaskFoldersWithGit } from "./workspace/TaskFolders.testkit.ts";
 import * as GitManager from "./git/GitManager.ts";
 import * as GitWorkflowService from "./git/GitWorkflowService.ts";
 import * as Settings from "./serverSettings.ts";
@@ -1116,17 +1116,31 @@ it.live.each([
   ),
 );
 
-const mergedTaskFolderWithGitlink = (unregisteredGitlinkFiles: boolean) =>
+const mergedTaskFolderWithNestedCheckout = (
+  unregisteredGitlinkFiles: boolean,
+  withTeardown?: "gitlink" | "ignored checkout",
+  deleteWhileEdited = false,
+) =>
   runCleanupTest(
     Effect.gen(function* () {
-      const { service, fs, repo, command, setTaskFolders, setThreads, setBranchPullRequests } =
-        yield* cleanupFixture({
-          ...DEFAULT_SERVER_SETTINGS.storageCleanup,
-          worktreeOnMerge: true,
-          worktreeOnDelete: true,
-          worktreeAfterDays: null,
-          worktreeSettledAfterDays: null,
-        });
+      const ignoredNestedCheckout = withTeardown === "ignored checkout";
+      const {
+        service,
+        fs,
+        repo,
+        command,
+        setTaskFolders,
+        setThreads,
+        setDeletedThreads,
+        setBranchPullRequests,
+      } = yield* cleanupFixture({
+        ...DEFAULT_SERVER_SETTINGS.storageCleanup,
+        ...(ignoredNestedCheckout ? { worktreeKeepWhen: "tracked-changes" } : {}),
+        worktreeOnMerge: true,
+        worktreeOnDelete: true,
+        worktreeAfterDays: null,
+        worktreeSettledAfterDays: null,
+      });
       const remote = yield* fs.makeTempDirectoryScoped({ prefix: "cleanup-remote-" });
       yield* command(remote, ["init", "--bare", "-b", "main"]);
       yield* command(repo, ["remote", "add", "origin", remote]);
@@ -1136,15 +1150,50 @@ const mergedTaskFolderWithGitlink = (unregisteredGitlinkFiles: boolean) =>
       yield* command(folder, ["config", "user.email", "cleanup@example.test"]);
       yield* command(folder, ["config", "user.name", "Cleanup test"]);
       yield* fs.writeFileString(`${folder}/tracked.txt`, "original\n");
+      if (ignoredNestedCheckout) yield* fs.writeFileString(`${folder}/.gitignore`, "/task-cache\n");
       yield* command(folder, ["add", "."]);
       yield* command(folder, ["commit", "-m", "initial"]);
-      // An embedded repository added without a .gitmodules entry is recorded as a gitlink.
-      yield* command(repo, ["add", "nested"]);
+      if (ignoredNestedCheckout) {
+        yield* fs.writeFileString(`${repo}/.gitignore`, "/nested/\n");
+        yield* command(repo, ["add", ".gitignore"]);
+      } else {
+        // An embedded repository added without a .gitmodules entry is recorded as a gitlink.
+        yield* command(repo, ["add", "nested"]);
+      }
       if (unregisteredGitlinkFiles) {
         const commit = (yield* command(folder, ["rev-parse", "HEAD"])).stdout.trim();
         yield* command(repo, ["update-index", "--add", "--cacheinfo", `160000,${commit},other`]);
       }
-      yield* command(repo, ["commit", "-m", "record nested gitlink"]);
+      if (withTeardown) {
+        yield* fs.writeFileString(
+          `${repo}/layout.cjs`,
+          `const { execFileSync } = require("node:child_process");
+const { statSync, unlinkSync, writeFileSync } = require("node:fs");
+const { join } = require("node:path");
+const { T3_WORKTREE_PROJECT_PATH: project, T3_WORKTREE_BRANCH: branch } = process.env;
+const nested = join(project, "nested");
+const [operation, requiredFile] = process.argv.slice(2);
+if (operation === "create") {
+  execFileSync("git", ["worktree", "add", "-b", branch, project, "main"]);
+  execFileSync("git", ["-C", "nested", "worktree", "add", "-b", branch, nested, "main"]);
+  writeFileSync("task-cache", "");
+} else {
+  statSync(join(nested, requiredFile));
+  unlinkSync("task-cache");
+}`,
+        );
+        yield* fs.writeFileString(
+          `${repo}/t3.json`,
+          JSON.stringify({
+            worktreeLayout: {
+              create: "node layout.cjs create",
+              remove: `node layout.cjs remove ${ignoredNestedCheckout ? "task-cache" : "tracked.txt"}`,
+            },
+          }),
+        );
+        yield* command(repo, ["add", "t3.json", "layout.cjs"]);
+      }
+      yield* command(repo, ["commit", "-m", "configure nested checkout"]);
       yield* command(repo, ["push", "origin", "main"]);
       const context = yield* Layer.build(
         layerTaskFoldersWithGit({
@@ -1153,6 +1202,7 @@ const mergedTaskFolderWithGitlink = (unregisteredGitlinkFiles: boolean) =>
           thread: null,
         }).pipe(Layer.provide(NodeCrypto.layer)),
       );
+      if (withTeardown) yield* Effect.provideContext(approveLayoutCommands, context);
       const taskFolders = Context.get(context, TaskFolders.TaskFolders);
       const plan = yield* taskFolders.plan({ projectId: ProjectId.make("project-1") });
       const { taskFolder } = yield* taskFolders.create({
@@ -1164,9 +1214,28 @@ const mergedTaskFolderWithGitlink = (unregisteredGitlinkFiles: boolean) =>
       });
       const root = taskFolder.root;
       const projectCheckout = taskFolder.projectPath;
+      if (withTeardown) expect(yield* fs.exists(`${repo}/task-cache`)).toBe(true);
+      if (ignoredNestedCheckout)
+        yield* fs.writeFileString(`${projectCheckout}/nested/task-cache`, "");
       // Git status cannot see files inside a gitlink directory without its own repository.
       if (unregisteredGitlinkFiles)
         yield* fs.writeFileString(`${projectCheckout}/other/precious.txt`, "local\n");
+      if (deleteWhileEdited) {
+        setTaskFolders(taskFolders);
+        setThreads([]);
+        setDeletedThreads([
+          shell({ branch: "task", worktreePath: projectCheckout, deletedAt: at(-DAY_MS) }),
+        ]);
+        yield* fs.writeFileString(`${projectCheckout}/tracked.txt`, "uncommitted\n");
+        yield* service.runNow;
+        expect(yield* fs.readFileString(`${projectCheckout}/tracked.txt`)).toBe("uncommitted\n");
+        expect(yield* fs.exists(`${projectCheckout}/nested`)).toBe(false);
+
+        yield* command(projectCheckout, ["restore", "tracked.txt"]);
+        yield* service.runNow;
+        expect(yield* fs.exists(root)).toBe(false);
+        return;
+      }
       yield* fs.writeFileString(`${projectCheckout}/tracked.txt`, "shipped\n");
       yield* command(projectCheckout, ["commit", "-m", "ship", "--", "tracked.txt"]);
       yield* command(projectCheckout, ["push", "origin", "task"]);
@@ -1199,6 +1268,7 @@ const mergedTaskFolderWithGitlink = (unregisteredGitlinkFiles: boolean) =>
 
       const report = yield* service.runNow;
 
+      if (withTeardown) expect(yield* fs.exists(`${repo}/task-cache`)).toBe(false);
       if (unregisteredGitlinkFiles) {
         expect(report.entries.find((entry) => entry.path === root)).toMatchObject({
           outcome: "kept",
@@ -1215,12 +1285,21 @@ const mergedTaskFolderWithGitlink = (unregisteredGitlinkFiles: boolean) =>
 
 it.live(
   "removes a merged task folder whose outer repository records a tracked folder as a gitlink",
-  () => mergedTaskFolderWithGitlink(false),
+  () => mergedTaskFolderWithNestedCheckout(false),
 );
 
 it.live(
   "keeps a merged task folder whose checkout has files inside another repository's gitlink",
-  () => mergedTaskFolderWithGitlink(true),
+  () => mergedTaskFolderWithNestedCheckout(true),
+);
+
+it.live.each(["gitlink", "ignored checkout"] as const)(
+  "runs the approved layout teardown before removing a merged nested checkout (%s)",
+  (layout) => mergedTaskFolderWithNestedCheckout(false, layout),
+);
+
+it.live("finishes deleting a task folder after edits in the outer checkout are reverted", () =>
+  mergedTaskFolderWithNestedCheckout(false, undefined, true),
 );
 
 it.live("removes clean submodules recursively, including deinitialized repositories", () =>
@@ -1872,8 +1951,8 @@ describe("deleted thread worktrees", () => {
       ...overrides,
     });
 
-  it.effect.each(["no subagents", "native subagent"] as const)(
-    "removes a deleted thread's worktree with %s",
+  it.effect.each(["no subagents", "native subagent", "a live thread in a subdirectory"] as const)(
+    "cleans up a deleted thread's worktree with %s",
     (scenario) =>
       Effect.gen(function* () {
         yield* TestClock.setTime(NOW_MS);
@@ -1884,14 +1963,30 @@ describe("deleted thread worktrees", () => {
         });
         const owner = parent(fixture.worktree);
         fixture.setDeletedThreads([owner]);
-        fixture.setThreads(scenario === "native subagent" ? [subagent(owner)] : []);
+        const shared = scenario === "a live thread in a subdirectory";
+        if (shared) {
+          const checkoutPath = `${fixture.worktree}/packages/app`;
+          yield* fixture.fs.makeDirectory(checkoutPath, { recursive: true });
+          yield* fixture.fs.writeFileString(`${checkoutPath}/app.txt`, "app\n");
+          yield* fixture.command(fixture.worktree, ["add", "packages/app"]);
+          yield* fixture.command(fixture.worktree, ["commit", "-m", "add app"]);
+          const id = ThreadId.make("subdirectory-thread");
+          fixture.setThreads([
+            shell({
+              id,
+              worktreePath: checkoutPath,
+              lineage: { rootThreadId: id, parentThreadId: null, relationshipToParent: null },
+            }),
+          ]);
+        } else {
+          fixture.setThreads(scenario === "native subagent" ? [subagent(owner)] : []);
+        }
         const report = yield* fixture.service.runNow;
-        expect(report.entries[0]).toMatchObject({
-          threadId: owner.id,
-          outcome: "removed",
-          reason: "Thread was deleted",
+        expect(report.entries.find((entry) => entry.threadId === owner.id)).toMatchObject({
+          outcome: shared ? "kept" : "removed",
+          reason: shared ? "Shared by 2 threads" : "Thread was deleted",
         });
-        expect(yield* fixture.fs.exists(fixture.worktree)).toBe(false);
+        expect(yield* fixture.fs.exists(fixture.worktree)).toBe(shared);
       }).pipe(Effect.provide(cleanupTestLayer)),
   );
 
@@ -2443,6 +2538,7 @@ describe("storage cleanup reports and local file policies", () => {
   );
   it.effect.each([
     { days: 8, reason: "Inactive for 1 of 8 days" },
+    { days: 1, reason: "Inactive for 1 of 1 day" },
     { days: null, reason: "No rules apply" },
   ])("keeps an ineligible age/delete-only worktree without Git ($days)", ({ days, reason }) =>
     runCleanupTest(

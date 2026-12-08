@@ -20,9 +20,9 @@ import { MOBILE_MOTION } from "../../lib/designTokens";
 import { deriveMenuHorizontalPlacement } from "../../lib/menu-placement";
 
 interface AttachmentAction {
-  readonly id: "photos" | "files";
+  readonly id: "camera" | "photos" | "files";
   readonly title: string;
-  readonly icon: "photo" | "doc";
+  readonly icon: "camera" | "photo" | "folder";
   readonly pick: () => Promise<void>;
 }
 
