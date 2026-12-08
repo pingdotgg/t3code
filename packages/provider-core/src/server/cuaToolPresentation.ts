@@ -117,7 +117,7 @@ function asText(value: unknown, maxLength: number): string | undefined {
 
 const asAppName = (value: unknown) => asText(value, 160);
 const asBundleId = (value: unknown) => {
-  const id = asText(value, 512);
+  const id = asText(value, 512 - "native-app:".length);
   return id && /^[A-Za-z0-9._-]+$/u.test(id) ? id : undefined;
 };
 
@@ -130,7 +130,7 @@ function parseResult(result: unknown): unknown {
       return undefined;
     }
   }
-  const record = asRecord(result);
+  const record = asRecord(Array.isArray(result) ? { content: result } : result);
   if (record?.structuredContent !== undefined) return record.structuredContent;
   const content = Array.isArray(record?.content) ? record.content : undefined;
   if (content) {
@@ -204,7 +204,7 @@ export function rememberCuaToolResult(
 
 function humanizeBundleId(bundleId: string): string | undefined {
   const tail = bundleId.split(".").at(-1);
-  return tail && /^[A-Za-z]/u.test(tail) ? tail.replace(/[-_]/gu, " ") : undefined;
+  return tail && /^[A-Za-z]/u.test(tail) ? asAppName(tail.replace(/[-_]/gu, " ")) : undefined;
 }
 
 function resolveApp(

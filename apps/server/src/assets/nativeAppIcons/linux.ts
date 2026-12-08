@@ -72,9 +72,13 @@ const applicationDirectories = Effect.fn("NativeAppIconResolver.linux.applicatio
   function* () {
     const path = yield* Path.Path;
     const environment = yield* HostProcess.Environment;
+    const xdgDataHome = environment.XDG_DATA_HOME?.trim();
     const dataHome =
-      environment.XDG_DATA_HOME?.trim() ||
-      (environment.HOME ? path.join(environment.HOME, ".local", "share") : undefined);
+      xdgDataHome && path.isAbsolute(xdgDataHome)
+        ? xdgDataHome
+        : environment.HOME
+          ? path.join(environment.HOME, ".local", "share")
+          : undefined;
     const dataDirs = (environment.XDG_DATA_DIRS?.trim() || "/usr/local/share:/usr/share")
       .split(":")
       .map((entry) => entry.trim())

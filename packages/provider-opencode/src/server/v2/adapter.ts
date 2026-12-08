@@ -1606,7 +1606,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         },
       );
       // OpenCode names the thread's Cua tools `cua-driver-<thread>_<tool>`.
-      const cuaPrefix = state.cua === undefined ? undefined : `${state.cua.name}_`;
+      const cua = rootOf(state).cua;
+      const cuaPrefix = cua === undefined ? undefined : `${cua.name}_`;
       const cuaTool =
         cuaPrefix !== undefined && tool.name.startsWith(cuaPrefix)
           ? tool.name.slice(cuaPrefix.length)
