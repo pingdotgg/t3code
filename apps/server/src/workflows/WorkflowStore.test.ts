@@ -643,6 +643,7 @@ it.effect("reads that run on every change or sweep do not read every run", () =>
         listOfWorkflowStatus: store.runsWhere({ workflow: "intake", status: "completed" }),
         listOfKeys: store.runsWhere({ workflow: "intake", keyPrefix: "hook:" }),
         listOfStatusTag: store.runsWhere({ status: "completed", tag: "pr" }),
+        listPage: store.runsWhere({ workflow: "intake", before: "r2", limit: 1 }),
         counts: store.counts,
         unfinished: store.unfinished,
         untold: store.untold,
@@ -699,6 +700,36 @@ it.effect("reads that run on every change or sweep do not read every run", () =>
         ),
         ["r1", "r0"],
       );
+    }),
+  ),
+);
+
+it.effect("pages of runs, each after the last run of the one before, list every run once", () =>
+  withStore(
+    Effect.gen(function* () {
+      const store = yield* WorkflowStore.WorkflowStore;
+      for (const index of [0, 1, 2, 3, 4]) {
+        yield* store.runStarted({
+          runId: `r${index}`,
+          workflow: "intake",
+          version: 1,
+          engineTag: "intake@1",
+          idempotencyKey: `hook:${index}`,
+          input: {},
+        });
+      }
+      const all = (yield* store.runsWhere({ workflow: "intake" })).map((run) => run.run_id);
+      assert.deepStrictEqual(all.toSorted(), ["r0", "r1", "r2", "r3", "r4"]);
+      const paged: Array<string> = [];
+      let before: string | undefined;
+      while (true) {
+        const page = yield* store.runsWhere({ workflow: "intake", before, limit: 2 });
+        paged.push(...page.map((run) => run.run_id));
+        if (page.length < 2) break;
+        before = page.at(-1)!.run_id;
+      }
+      // Runs started in the same instant are still told apart, so none is skipped or repeated.
+      assert.deepStrictEqual(paged, all);
     }),
   ),
 );
