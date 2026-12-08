@@ -16,6 +16,7 @@ import {
 } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -42,6 +43,7 @@ import { isLocalLoopbackHost, isTailnetHost } from "@t3tools/shared/hostClassifi
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as PeerNameLookup from "./PeerNameLookup.ts";
 
 const PeerHttpApi = HttpApi.make(EnvironmentHttpApi.identifier)
   .add(EnvironmentHttpApi.groups.metadata)
@@ -211,10 +213,27 @@ const connectionCode = (cause: unknown) =>
 /** Why `origin` did not answer as T3 Code, short enough for a toast. Never echoes a body. */
 const probeFailure = (
   origin: string,
-  error: HttpClientError.HttpClientError | Schema.SchemaError | Cause.TimeoutError,
+  error:
+    | HttpClientError.HttpClientError
+    | Schema.SchemaError
+    | Cause.TimeoutError
+    | PeerNameLookup.PeerNameUnresolved,
   timeout: Duration.Duration,
+  contacted: boolean,
 ) => {
   const unreachable = (message: string) => new PeerLinkError({ reason: "unreachable", message });
+  if (error._tag === "PeerNameUnresolved") {
+    return unreachable(
+      error.code === undefined
+        ? `${origin} did not answer.`
+        : `${origin} did not answer (${error.code}).`,
+    );
+  }
+  if (Cause.isTimeoutError(error) && !contacted) {
+    return unreachable(
+      `${origin} was not contacted: its name did not resolve within ${Duration.toSeconds(timeout)} seconds.`,
+    );
+  }
   const certificate = certificateErrorCode(error);
   if (certificate !== undefined) {
     return unreachable(`${origin} presented a certificate this machine rejected (${certificate}).`);
@@ -253,6 +272,10 @@ const make = Effect.gen(function* () {
   const environment = yield* ServerEnvironment.ServerEnvironment;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const isOwnLoopback = yield* LoopbackHost;
+  const clock = yield* Clock.clockWith(Effect.succeed);
+  const peerNames = PeerNameLookup.make(yield* PeerNameLookup.Resolver, () =>
+    clock.currentTimeMillisUnsafe(),
+  );
   const enabled = serverSettings.getSettings.pipe(
     Effect.map((settings) => settings.linkedEnvironmentsEnabled),
     Effect.orElseSucceed(() => false),
@@ -286,21 +309,37 @@ const make = Effect.gen(function* () {
     );
 
   /** The environment answering at `origin`, or why nothing there answers as T3 Code. */
-  const probe = (origin: string) => {
-    const timeout = probeTimeout(origin);
-    return clientFor(origin).pipe(
-      Effect.flatMap((client) => client.metadata.descriptor()),
-      // A brief network drop must not list a live peer as down; the timeout still bounds both tries.
-      Effect.retry({
-        times: 1,
-        schedule: Schedule.spaced("1 second"),
-        while: (error) => certificateErrorCode(error) === undefined,
-      }),
-      Effect.timeout(timeout),
-      // No cause: a decode error can carry the response body to the client.
-      Effect.mapError((error) => probeFailure(origin, error, timeout)),
-    );
-  };
+  const probe = (origin: string) =>
+    Effect.suspend(() => {
+      const timeout = probeTimeout(origin);
+      // Every call to a peer starts with a probe, so a name that does not resolve stops here
+      // and never reaches the client, whose own lookup cannot be bounded.
+      let contacted = false;
+      const { hostname } = new URL(origin);
+      // A URL keeps an IPv6 address in brackets.
+      const host = hostname.startsWith("[") ? hostname.slice(1, -1) : hostname;
+      return peerNames.resolved(host).pipe(
+        Effect.tap(() =>
+          Effect.sync(() => {
+            contacted = true;
+          }),
+        ),
+        Effect.andThen(
+          clientFor(origin).pipe(
+            Effect.flatMap((client) => client.metadata.descriptor()),
+            // A brief network drop must not list a live peer as down; the timeout still bounds both tries.
+            Effect.retry({
+              times: 1,
+              schedule: Schedule.spaced("1 second"),
+              while: (error) => certificateErrorCode(error) === undefined,
+            }),
+          ),
+        ),
+        Effect.timeout(timeout),
+        // No cause: a decode error can carry the response body to the client.
+        Effect.mapError((error) => probeFailure(origin, error, timeout, contacted)),
+      );
+    });
 
   /** Whether `url` answers as `environmentId`, counting any failure as no. */
   const answersAs = Effect.fn("PeerLinks.answersAs")(function* (

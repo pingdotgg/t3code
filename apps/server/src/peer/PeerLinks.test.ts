@@ -35,6 +35,7 @@ import {
   type ServedPeer,
 } from "./PeerLinks.testkit.ts";
 import * as PeerMcpClient from "./PeerMcpClient.ts";
+import * as PeerNameLookup from "./PeerNameLookup.ts";
 
 /** What B's probe saw: the calling client and the modes it may start work with. */
 const Probe = Schema.Struct({ caller: Schema.String, modes: Schema.String });
@@ -342,6 +343,97 @@ it.effect("lists a peer asleep at every address as unreachable within one probe 
       expect(listed.map((link) => link.status)).toEqual(["unreachable"]);
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+const notFound = (host: string) =>
+  Object.assign(new Error(`getaddrinfo ENOTFOUND ${host}`), { code: "ENOTFOUND" });
+
+/** The served peer's address under a host name that is not this machine's own `localhost`. */
+const byHostName = (peer: ServedPeer) => peer.url.replace("127.0.0.1", "localhost.");
+
+it.effect("reaches a peer saved under a host name while other peers' names do not resolve", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const b = yield* serveB(box);
+      const slow = Array.from({ length: 8 }, (_, index) => `asleep-${index}.example`);
+      const stalled = new Map<string, (error: Error) => void>();
+      const allStalled = yield* Deferred.make<void>();
+      const a = yield* makeA(laptop).pipe(
+        Effect.provideService(PeerNameLookup.Resolver, {
+          concurrent: 32,
+          lookup: (host) =>
+            slow.includes(host)
+              ? new Promise<void>((_, reject) => {
+                  stalled.set(host, reject);
+                  if (stalled.size === slow.length) Deferred.doneUnsafe(allStalled, Effect.void);
+                })
+              : Promise.resolve(),
+        }),
+      );
+      const pairing = yield* b.auth.issuePairingCredential();
+      yield* a.links.link({ url: b.url, pairingCode: pairing.credential, access: "auto" });
+      yield* a.sql`
+        UPDATE peer_environment_links SET urls_json = ${JSON.stringify([byHostName(b)])}
+      `;
+      // Eight more links, listed before Box, whose names the resolver never answers.
+      for (const host of slow) {
+        yield* a.sql`
+          INSERT INTO peer_environment_links (
+            environment_id, secret_name, label, urls_json, access, linked_at, expires_at,
+            last_reached_at, last_error, fenced
+          )
+          SELECT ${`environment-${host}`}, secret_name, ${`A ${host}`},
+            ${JSON.stringify([`https://${host}`])}, access, linked_at, expires_at,
+            last_reached_at, last_error, fenced
+          FROM peer_environment_links WHERE environment_id = ${box.environmentId}
+        `;
+      }
+
+      const listing = yield* a.links.list.pipe(Effect.forkScoped);
+      yield* Deferred.await(allStalled);
+      // A call goes through while all eight lookups are still held.
+      expect((yield* probe(a)).caller).toContain("Laptop");
+      for (const [host, reject] of stalled) reject(notFound(host));
+      const listed = yield* Fiber.join(listing);
+      expect(listed.map((link) => link.status)).toEqual([
+        ...slow.map(() => "unreachable"),
+        "reachable",
+      ]);
+      // Each slow name was looked up once, by the listing; nothing reached the HTTP client.
+      expect(stalled.size).toBe(slow.length);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect(
+  "lists a peer as reachable when more names are probed at once than may be looked up",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const b = yield* serveB(box);
+        const gone = Array.from({ length: 8 }, (_, index) => `gone-${index}.example`);
+        const lookedUp: Array<string> = [];
+        const a = yield* makeA(laptop).pipe(
+          Effect.provideService(PeerNameLookup.Resolver, {
+            // Node's default pool: one peer name at a time.
+            concurrent: 2,
+            lookup: (host) => {
+              lookedUp.push(host);
+              return gone.includes(host) ? Promise.reject(notFound(host)) : Promise.resolve();
+            },
+          }),
+        );
+        const pairing = yield* b.auth.issuePairingCredential();
+        yield* a.links.link({ url: b.url, pairingCode: pairing.credential, access: "auto" });
+        yield* a.sql`
+        UPDATE peer_environment_links
+        SET urls_json = ${JSON.stringify([...gone.map((host) => `https://${host}`), byHostName(b)])}
+      `;
+
+        expect((yield* a.links.list).map((link) => link.status)).toEqual(["reachable"]);
+        expect(lookedUp).toEqual([...gone, "localhost."]);
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
 it.effect("lists a peer as reachable at another address while its first one sleeps", () =>
