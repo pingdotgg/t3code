@@ -3,6 +3,7 @@ import { projectScriptIdFromCommand } from "./thread/lastInvokedScripts.ts";
 import { rememberLastUsedProject, routeProjectOf } from "./newThread/lastUsedProject.ts";
 import { watchShortcutContext } from "./threadShortcutContext.ts";
 import { Html, HtmlHead, HtmlSubscription } from "effect/ui/html";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { AtomRegistry } from "effect/reactivity";
@@ -83,6 +84,7 @@ import {
   homeRoute,
   isActive,
   KEPT_THREAD_VIEWS,
+  KEPT_THREAD_VIEW_IDLE_MS,
   linkedRedirect,
   type PanelStores,
   homeEnvironmentOf,
@@ -1066,6 +1068,8 @@ export const AppNoDeps = Html.component({
           ? $.evolve({ overlayOpen: !$.model.overlayOpen })
           : $.run(SidebarOpenPreference.set(!$.reads.sidebarOpenPreference));
       },
+      ExpiredKeptThreadView: ($, { thread }) =>
+        $.evolve({ keptThreadViews: (kept) => kept.filter((ref) => !sameThreadRef(ref, thread)) }),
       PreviewedSidebarCollapse: ($, { collapsing }) =>
         $.evolve({ sidebarCollapsePreview: collapsing }),
       RequestedToggleDiffPanel: ($) => {
@@ -1659,6 +1663,23 @@ export const AppNoDeps = Html.component({
             )?.projectId;
       return [
         Router.subscription(AppRoute, model.route, (route) => AppMessage.ChangedRoute({ route })),
+        // Each hidden kept view counts down from when it was hidden; showing it again restarts.
+        ...model.keptThreadViews
+          .filter(
+            (ref) =>
+              (shownThread === null || !sameThreadRef(ref, shownThread)) &&
+              (model.lastActiveThread === null || !sameThreadRef(ref, model.lastActiveThread)),
+          )
+          .map((ref) =>
+            Subscription.make("kept-thread-view-expiry", scopedThreadKey(ref), () =>
+              Stream.fromEffect(
+                Effect.as(
+                  Effect.sleep(Duration.millis(KEPT_THREAD_VIEW_IDLE_MS)),
+                  AppMessage.ExpiredKeptThreadView({ thread: ref }),
+                ),
+              ),
+            ),
+          ),
         Subscription.make(
           "agent-opened-devices",
           agentOpenedDevices.pipe(Stream.map((opened) => AppMessage.AgentOpenedDevice(opened))),

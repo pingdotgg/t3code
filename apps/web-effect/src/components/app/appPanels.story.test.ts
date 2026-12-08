@@ -9,7 +9,13 @@ import { AppRoute, DraftId } from "../../routes.ts";
 import { memoryEnvironmentId } from "../../services/T3Server.test-fixtures.ts";
 import { AppNoDeps } from "../App.ts";
 import { DraftReviewComments } from "../composer/reviewComments.ts";
-import { CheckAuth, OpenAskDraft, RightPanelStore, TerminalStore } from "./appCommands.ts";
+import {
+  CheckAuth,
+  OpenAskDraft,
+  RightPanelStore,
+  SidebarOpenPreference,
+  TerminalStore,
+} from "./appCommands.ts";
 import { AppMessage } from "./appSchema.ts";
 import { emptyStore, withRightPanelOpen } from "./appState.ts";
 import { QueueAgentDevice } from "../device/agentOpenedDevices.ts";
@@ -218,6 +224,35 @@ describe("App panel stores", () => {
       s.resolve(DraftReviewComments.set("draft:draft-2", []), Component.noop).resolve(
         Router.Push,
         "navigated",
+      );
+    }),
+  );
+});
+
+describe("App kept thread views", () => {
+  it.effect("keeps every thread left within its retention mounted, until its time runs out", () =>
+    Effect.gen(function* () {
+      const s = yield* appStory({ rightPanel, terminal });
+      s.shared(SidebarOpenPreference, true);
+      const threads = Array.from({ length: 8 }, (_, index) => ({
+        environmentId: memoryEnvironmentId,
+        threadId: ThreadId.make(`thread-${index + 2}`),
+      }));
+      for (const next of threads) {
+        s.send(AppMessage.ChangedRoute({ route: AppRoute.EnvironmentThread({ params: next }) }));
+      }
+      // More than the five apps/web-era kept views: switching back to any of them remounts nothing.
+      assert.strictEqual(s.model.keptThreadViews.length, 9);
+      const expiries = s.current
+        .subscriptions()
+        .filter((entry) => entry.includes("kept-thread-view-expiry"));
+      // The open thread keeps no timer; every hidden one counts down.
+      assert.strictEqual(expiries.length, 8);
+      const expiry = expiries.find((entry) => entry.includes(scopedThreadKey(thread)));
+      assert.isDefined(expiry);
+      s.subscription(expiry!, AppMessage.ExpiredKeptThreadView({ thread }));
+      assert.isFalse(
+        s.model.keptThreadViews.some((ref) => scopedThreadKey(ref) === scopedThreadKey(thread)),
       );
     }),
   );

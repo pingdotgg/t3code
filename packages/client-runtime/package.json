@@ -232,6 +232,10 @@
       "types": "./src/rpc/index.ts",
       "default": "./src/rpc/index.ts"
     },
+    "./state/thread-retention": {
+      "types": "./src/state/threadRetention.ts",
+      "default": "./src/state/threadRetention.ts"
+    },
     "./state/resume-thread": {
       "types": "./src/state/resumeThread.ts",
       "default": "./src/state/resumeThread.ts"

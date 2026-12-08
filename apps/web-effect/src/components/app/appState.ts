@@ -1,3 +1,4 @@
+import { THREAD_SNAPSHOT_IDLE_TTL_MS } from "@t3tools/client-runtime/state/thread-retention";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
@@ -35,8 +36,15 @@ export const homeEnvironmentOf = (
     ),
   );
 
-/** How many thread views stay mounted off-screen after the user leaves them. */
-export const KEPT_THREAD_VIEWS = 5;
+/**
+ * Thread views stay mounted off-screen after the user leaves them, so switching back paints at
+ * once instead of building the view again. Each goes once it has been hidden as long as
+ * client-runtime keeps a left thread's snapshot (apps/web's retention), and at most this many stay.
+ */
+export const KEPT_THREAD_VIEWS = 20;
+
+/** How long a hidden thread view stays mounted: as long as its thread's snapshot is kept. */
+export const KEPT_THREAD_VIEW_IDLE_MS = THREAD_SNAPSHOT_IDLE_TTL_MS;
 
 /** The open thread; the primary's older `/threads/:id` route waits for the primary to be known. */
 export const activeThreadOf = (

@@ -244,6 +244,8 @@ export const AppMessage = UiSchema.TaggedEnum({
   ResolvedTheme: { appearance: Schema.Literals(["dark", "light"]), palette: ThemePaletteId },
   SelectedPalette: { palette: ThemePaletteId },
   RequestedToggleSidebar: {},
+  /** A hidden thread view's idle time ran out; it unmounts. */
+  ExpiredKeptThreadView: { thread: ScopedThreadRef },
   PreviewedSidebarCollapse: { collapsing: Schema.Boolean },
   RequestedToggleDiffPanel: {},
   RequestedToggleTerminal: {},
