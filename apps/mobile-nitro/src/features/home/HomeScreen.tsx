@@ -120,7 +120,8 @@ import {
   environmentProjects,
   environmentThreadShells,
   steadyNavigationThreadShellsAtom,
-  syncingThreadRowEnvironmentIdsAtom,
+  staleThreadRowEnvironmentIdsAtom,
+  syncingThreadsEnvironmentIdsAtom,
   useThreadListOnScreen,
 } from "../../state/threads.ts";
 import { type ChipButton, MenuChips } from "../../ui/MenuChips.tsx";
@@ -405,7 +406,7 @@ const STATUS_SHOW_DELAY_MS = 800;
 function useConnectionStatus() {
   const m = useMessages();
   // The syncing set is already delayed, so it shows without the delay below.
-  const syncingRows = useAtomValue(syncingThreadRowEnvironmentIdsAtom).size > 0;
+  const syncingRows = useAtomValue(syncingThreadsEnvironmentIdsAtom).size > 0;
   const presentation = workspaceConnectionStatusPresentation(
     useAtomValue(workspaceStateAtom),
     m,
@@ -1000,7 +1001,7 @@ function ChatsContent() {
       ),
     [preferences.threadRowLayout],
   );
-  const syncingEnvironmentIds = useAtomValue(syncingThreadRowEnvironmentIdsAtom);
+  const syncingEnvironmentIds = useAtomValue(staleThreadRowEnvironmentIdsAtom);
   const contextFor = useCallback(
     (item: ThreadListV2ThreadListItem): ThreadRowContext => {
       const { thread, pinned } = item.item;

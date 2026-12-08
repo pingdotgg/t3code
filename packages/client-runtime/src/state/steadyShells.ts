@@ -458,13 +458,25 @@ function activeConnection(connection: SupervisorConnectionState, alwaysOn: boole
 /**
  * The connection is checking in: connected, or on its first attempt since it last worked, which
  * includes replacing a socket that missed its probe. Later retries are not, so a machine that is
- * down shows only the reconnect and error statuses.
+ * down shows only the reconnect and error statuses in the header.
  */
 function checkingIn(connection: SupervisorConnectionState): boolean {
   return (
     connection.phase === "connected" ||
     (connection.phase === "connecting" &&
       connection.attempt <= 1 &&
+      connection.lastFailure?.reason !== "approval-pending")
+  );
+}
+
+/**
+ * The connection is checking in or retrying, so rows it has not refreshed can be out of date.
+ * Offline, blocked and approval-pending hosts keep their own statuses.
+ */
+function refreshing(connection: SupervisorConnectionState): boolean {
+  return (
+    connection.phase === "connected" ||
+    ((connection.phase === "connecting" || connection.phase === "backoff") &&
       connection.lastFailure?.reason !== "approval-pending")
   );
 }
@@ -574,57 +586,77 @@ export function createSteadyShellAtoms<E>(input: {
   const holdingAtom = Atom.make((get) => get(holdingEnvironmentIdsAtom).size > 0).pipe(
     Atom.withLabel("steady-shells-holding"),
   );
-  const checkingInAtom = Atom.family((environmentId: EnvironmentId) =>
+  const connectionAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get) =>
-      checkingIn(
-        AsyncResult.getOrElse(
-          get(input.connectionStateAtom(environmentId)),
-          () => AVAILABLE_CONNECTION_STATE,
-        ),
+      AsyncResult.getOrElse(
+        get(input.connectionStateAtom(environmentId)),
+        () => AVAILABLE_CONNECTION_STATE,
       ),
     ),
   );
+  const checkingInAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get) => checkingIn(get(connectionAtom(environmentId)))),
+  );
 
-  // Kept outside the atom, like `state`: when the current run of uncertain rows began.
-  let syncingSince: number | null = null;
-  const syncingEnvironmentIdsAtom = Atom.make((get): ReadonlySet<EnvironmentId> => {
-    const { shells } = get(stateAtom);
-    const ids = new Set<EnvironmentId>();
-    for (const environmentId of enabledEnvironmentIds(get(input.catalogValueAtom))) {
-      const shell = shells.get(environmentId);
-      if (shell === undefined || shell.shown === null || !get(checkingInAtom(environmentId))) {
-        continue;
+  /** Whether the environment shows rows that this connection has not refreshed yet. */
+  const staleRows = (get: Atom.AtomContext, environmentId: EnvironmentId): boolean => {
+    const shell = get(stateAtom).shells.get(environmentId);
+    if (shell === undefined || shell.shown === null) return false;
+    const { status, error } = get(input.shellStateAtom(environmentId));
+    // `cached` without an error: the rows came from the device cache or a dropped socket, and
+    // this connection has not synchronized them yet, as on a cold start or a missed probe.
+    return (
+      (status === "cached" && Option.isNone(error)) ||
+      shell.unconfirmed ||
+      (status === "synchronizing" && !shell.caughtUp) ||
+      shell.shown !== get(input.snapshotAtom(environmentId))
+    );
+  };
+
+  /**
+   * The enabled environments `matches` picks, empty until some have matched for
+   * `SYNCING_SHOW_DELAY_MS`, so a quick resume shows nothing.
+   */
+  const delayedEnvironmentIdsAtom = (
+    label: string,
+    matches: (get: Atom.AtomContext, environmentId: EnvironmentId) => boolean,
+  ) => {
+    // Kept outside the atom, like `state`: when the current run of matches began.
+    let since: number | null = null;
+    return Atom.make((get): ReadonlySet<EnvironmentId> => {
+      const ids = new Set<EnvironmentId>();
+      for (const environmentId of enabledEnvironmentIds(get(input.catalogValueAtom))) {
+        if (matches(get, environmentId)) ids.add(environmentId);
       }
-      const { status, error } = get(input.shellStateAtom(environmentId));
-      // `cached` without an error: the rows came from the device cache or a dropped socket, and
-      // this connection has not synchronized them yet, as on a cold start or a missed probe.
-      if (
-        (status === "cached" && Option.isNone(error)) ||
-        shell.unconfirmed ||
-        (status === "synchronizing" && !shell.caughtUp) ||
-        shell.shown !== get(input.snapshotAtom(environmentId))
-      ) {
-        ids.add(environmentId);
+      if (ids.size === 0) {
+        since = null;
+        return NO_ENVIRONMENTS;
       }
-    }
-    if (ids.size === 0) {
-      syncingSince = null;
-      return NO_ENVIRONMENTS;
-    }
-    syncingSince ??= now();
-    const showAt = syncingSince + SYNCING_SHOW_DELAY_MS;
-    if (now() < showAt) {
-      const timer = setTimeout(() => get.refreshSelf(), showAt - now());
-      get.addFinalizer(() => clearTimeout(timer));
-      return NO_ENVIRONMENTS;
-    }
-    const previous = Option.getOrNull(get.self<ReadonlySet<EnvironmentId>>());
-    return previous !== null &&
-      previous.size === ids.size &&
-      [...ids].every((id) => previous.has(id))
-      ? previous
-      : ids;
-  }).pipe(Atom.withLabel("steady-shells-syncing-environments"));
+      since ??= now();
+      const showAt = since + SYNCING_SHOW_DELAY_MS;
+      if (now() < showAt) {
+        const timer = setTimeout(() => get.refreshSelf(), showAt - now());
+        get.addFinalizer(() => clearTimeout(timer));
+        return NO_ENVIRONMENTS;
+      }
+      const previous = Option.getOrNull(get.self<ReadonlySet<EnvironmentId>>());
+      return previous !== null &&
+        previous.size === ids.size &&
+        [...ids].every((id) => previous.has(id))
+        ? previous
+        : ids;
+    }).pipe(Atom.withLabel(label));
+  };
+
+  const staleRowEnvironmentIdsAtom = delayedEnvironmentIdsAtom(
+    "steady-shells-stale-row-environments",
+    (get, environmentId) =>
+      refreshing(get(connectionAtom(environmentId))) && staleRows(get, environmentId),
+  );
+  const syncingEnvironmentIdsAtom = delayedEnvironmentIdsAtom(
+    "steady-shells-syncing-environments",
+    (get, environmentId) => get(checkingInAtom(environmentId)) && staleRows(get, environmentId),
+  );
 
   const unconfirmedAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make(
@@ -644,10 +676,14 @@ export function createSteadyShellAtoms<E>(input: {
     /** Add one to show every environment's latest rows now, for an action that plans from them. */
     latestRequestsAtom,
     /**
-     * The environments whose listed rows may be out of date while they check in: the rows are
-     * cached and not yet synchronized, the socket has not answered since the app came back, a
-     * replay is not complete, or newer rows wait. A shell error ends it. Empty
-     * until that has lasted `SYNCING_SHOW_DELAY_MS`, so a quick resume shows nothing.
+     * Environments whose listed rows may be out of date while the host checks in or retries. A
+     * shell error, offline, blocked or approval-pending host ends it. Empty until that lasts
+     * `SYNCING_SHOW_DELAY_MS`, so a quick resume shows nothing. Rows read this.
+     */
+    staleRowEnvironmentIdsAtom,
+    /**
+     * The same, limited to hosts that are checking in rather than retrying, so a host that stays
+     * down falls back to the reconnect statuses. The header reads this.
      */
     syncingEnvironmentIdsAtom,
     /**
