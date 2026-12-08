@@ -44,11 +44,21 @@ record() {
 
 retry_runner_failure() {
   [[ "$DRY_RUN" != true ]] || return 0
-  local run_id
-  run_id="$(gh api --method GET "$api/actions/workflows/halo-ci.yml/runs" \
+  local run_id conclusion
+  read -r run_id conclusion < <(gh api --method GET "$api/actions/workflows/halo-ci.yml/runs" \
     -f event=push -f "head_sha=$1" -f "branch=$2" --jq '
-      .workflow_runs[0] | select(.run_attempt == 1 and
-        (.conclusion == "startup_failure" or .conclusion == "timed_out")) | .id')"
+      .workflow_runs[0] | select(.status == "completed" and .run_attempt < 3) |
+      "\(.id) \(.conclusion)"') || return 0
+  case "$conclusion" in
+    startup_failure | timed_out) ;;
+    # When hosted macOS runners are short, GitHub cancels a job no runner ever picked up.
+    failure | cancelled)
+      gh api "$api/actions/runs/$run_id/jobs" --jq '
+        .jobs[] | select(.conclusion == "cancelled" and (.runner_name // "") == "")' |
+        grep -q . || return 0
+      ;;
+    *) return 0 ;;
+  esac
   if [[ -n "$run_id" ]]; then
     gh api --method POST "$api/actions/runs/$run_id/rerun" --silent
     echo "Retried Halo CI runner failure on run $run_id." >> "$GITHUB_STEP_SUMMARY"

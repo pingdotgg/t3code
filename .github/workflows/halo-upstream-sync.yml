@@ -5,7 +5,7 @@ on:
       timezone: "America/Indiana/Indianapolis"
     - cron: "17 7,12 * * *"
       timezone: "America/Indiana/Indianapolis"
-  # Picks up the next batch as soon as a sync PR merges instead of waiting for the schedule.
+  # Runs after each sync PR's CI: lands the next batch once one merges, or retries runner failures.
   workflow_run:
     workflows: [Halo upstream auto-merge]
     types: [completed]
@@ -38,7 +38,6 @@ jobs:
       toJSON(github.event.repository.private) == 'false' &&
       github.ref_type == 'branch' &&
       github.ref_name == github.event.repository.default_branch &&
-      (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success') &&
       (github.event_name == 'workflow_dispatch' ||
         (vars.HALO_SYNC_APP_CLIENT_ID != '' && vars.HALO_SYNC_BOT_ID != ''))
     runs-on: ubuntu-24.04
