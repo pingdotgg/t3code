@@ -102,6 +102,7 @@ export interface ComposerApiMemoryOptions {
   /** Every send fails, as a dropped connection would. */
   readonly failSend?: boolean;
   readonly onDiscardSideChat?: (threadId: ThreadId) => void;
+  readonly onForkSideChat?: (threadId: ThreadId) => void;
   readonly onLaunch?: (input: LaunchThreadInput) => void;
   /** The banner stack's environment state, so a test can drive offline and update notices. */
   readonly notices?: Stream.Stream<ComposerEnvironmentNotices>;
@@ -223,7 +224,11 @@ export const makeMemory = (options?: ComposerApiMemoryOptions) =>
         searchProjects: () => Effect.succeed([]),
         promptSuggestion: () =>
           options?.suggestion === undefined ? Stream.empty : Stream.succeed(options.suggestion),
-        forkSideChat: () => Effect.succeed(ThreadId.make("thread-side-1")),
+        forkSideChat: (threadId) =>
+          Effect.sync(() => {
+            options?.onForkSideChat?.(threadId);
+            return ThreadId.make("thread-side-1");
+          }),
         discardSideChat: (threadId) => Effect.sync(() => options?.onDiscardSideChat?.(threadId)),
         restartAgentSession: () => Effect.void,
         notices: () => options?.notices ?? Stream.succeed(NO_NOTICES),

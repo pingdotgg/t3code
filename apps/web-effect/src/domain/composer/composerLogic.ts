@@ -887,6 +887,10 @@ export function insertCitation(text: string, cursor: number, citation: Assistant
   };
 }
 
+/** apps/web's formatAssistantCitationForComposer: a draft of just the quote and one space. */
+export const formatAssistantCitationForComposer = (citation: AssistantCitation, comment = "") =>
+  `${serializeAssistantCitation(withAssistantCitationComment(citation, comment))} `;
+
 /** The quote whose link starts at `start` in the draft. */
 export const citationAt = (text: string, start: number) =>
   collectAssistantCitations(text).find((match) => match.start === start) ?? null;

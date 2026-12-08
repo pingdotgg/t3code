@@ -82,10 +82,15 @@ import { asText, localeOf, messagesFor } from "../i18n/messages.ts";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
 import { AttachmentImage } from "./thread/AttachmentImage.ts";
 import { FileTypeIcon } from "./panel/panelIcons.ts";
-import { attachmentContextId, compatibleRuntimeModes } from "../domain/composer/composerLogic.ts";
+import {
+  attachmentContextId,
+  compatibleRuntimeModes,
+  formatAssistantCitationForComposer,
+} from "../domain/composer/composerLogic.ts";
 import { managedRuntimeModeDenial } from "@t3tools/client-runtime/contract-labels";
 import { clampManagedRuntimeMode } from "@t3tools/contracts";
 import { CitedContextRecord, ThreadMention } from "../domain/composer/composerSchemas.ts";
+import * as ComposerApi from "../services/ComposerApi.ts";
 import { messageContext } from "../services/ComposerApi.ts";
 
 import {
@@ -217,7 +222,12 @@ import {
 } from "../domain/thread/timeline.ts";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import { RuntimeModeValue } from "../domain/composer/composerSchemas.ts";
-import { DraftModelPick, draftPickOf, SaveDraftPick } from "./composer/draftPicks.ts";
+import {
+  DraftModelPick,
+  draftPickOf,
+  SaveDraftPick,
+  writeDraftPick,
+} from "./composer/draftPicks.ts";
 import { LiveClientSettings } from "../queries/LiveClientSettings.ts";
 import { LiveServerConfig } from "../queries/LiveServerConfig.ts";
 import { ChildThreadInput, LiveChildThreadInputs } from "../queries/LiveChildThreadInputs.ts";
@@ -402,6 +412,8 @@ export const ThreadViewModel = Schema.Struct({
   confirmingArchive: ConfirmDialog.State(Schema.Null),
   /** Whether this session may change threads; null until the host answers. */
   operateGranted: Schema.NullOr(Schema.Boolean),
+  /** A side chat asked from a selection is starting; another waits for it, as apps/web's. */
+  sideChatStarting: Schema.Boolean,
   /** What the thread's composer and right panel publish of apps/web's getShortcutContext. */
   shortcutContext: ShortcutValues,
   findOpen: Schema.Boolean,
@@ -902,6 +914,50 @@ class ForkFromRun extends Command.Service<ForkFromRun>()("t3/ForkFromRun", {
             onSuccess: (threadId) => ThreadViewMessage.SucceededForkFromRun({ threadId }),
             onFailure: (error) =>
               ThreadViewMessage.FailedAction({ message: ThreadApi.threadApiErrorText(error) }),
+          }),
+        );
+    }),
+  );
+}
+
+/**
+ * apps/web useSideChat's openDraft: forks a side chat, leaves `draft` unsent in its composer with
+ * this composer's model, and opens it. This thread's own draft stays as it is.
+ */
+export class StartSideChatDraft extends Command.Service<StartSideChatDraft>()(
+  "t3/StartSideChatDraft",
+  {
+    args: {
+      environmentId: EnvironmentId,
+      threadId: ThreadId,
+      runtimeMode: Schema.NullOr(RuntimeModeValue),
+      draft: Schema.String,
+      model: Schema.NullOr(DraftModelPick),
+    },
+    success: ThreadViewMessage,
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* ComposerApi.ComposerApi;
+      return ({ environmentId, threadId, runtimeMode, draft, model }) =>
+        api.forkSideChat(threadId, runtimeMode).pipe(
+          Effect.tap((sideChatId) => {
+            const key = threadKey({ environmentId, threadId: sideChatId });
+            return api.saveDraft(key, { text: draft, attachments: [] }).pipe(
+              Effect.andThen(
+                Effect.sync(() => {
+                  if (model !== null) writeDraftPick(key, { model });
+                }),
+              ),
+            );
+          }),
+          Effect.match({
+            onSuccess: (sideChatId) => ThreadViewMessage.StartedSideChat({ threadId: sideChatId }),
+            onFailure: (error) =>
+              ThreadViewMessage.FailedStartSideChat({
+                message: ComposerApi.composerErrorText(error),
+              }),
           }),
         );
     }),
@@ -1899,6 +1955,7 @@ const ThreadViewBase = Html.component({
         workspaceCheck: null,
         workspaceCheckNonce: 0,
         heldModel: draftPickOf(draftKeyOf($.props)).model ?? null,
+        sideChatStarting: false,
       });
       return step;
     },
@@ -2624,6 +2681,41 @@ const ThreadViewBase = Html.component({
         askPanel($, PanelAsk.OpenAttachment({ attachment }), $.props.diffPanelOpen),
       CitedSelection: ($, { citation }) =>
         $.run(DeliverCitation.make({ threadId: $.props.threadId, citation })),
+      AskedSelectionInSideChat: ($, { citation }) => {
+        const snapshot = snapshotOf($.queries.thread);
+        if (
+          $.model.sideChatStarting ||
+          !selectionStartsSideChats(
+            snapshot?.meta ?? null,
+            $.model,
+            $.queries,
+            messagesFor($.reads.i18n.locale),
+          )
+        ) {
+          return $;
+        }
+        const detail = snapshot?.detail ?? null;
+        const held = appliedHeldModel($.model.heldModel, snapshot, $.props.fallbackThread);
+        return $.evolve({ sideChatStarting: true, actionError: null }).run(
+          StartSideChatDraft.make({
+            environmentId: $.props.environmentId,
+            threadId: $.props.threadId,
+            runtimeMode: runtimeModeOf(detail?.runtimeMode ?? $.props.fallbackThread?.runtimeMode),
+            draft: formatAssistantCitationForComposer(citation),
+            model:
+              held ??
+              (detail === null
+                ? null
+                : {
+                    provider: detail.provider,
+                    model: detail.model,
+                    ...(detail.modelOptions === undefined ? {} : { options: detail.modelOptions }),
+                  }),
+          }),
+        );
+      },
+      FailedStartSideChat: ($, { message }) =>
+        $.evolve({ sideChatStarting: false, actionError: message }),
       LoadedCitedPage: ($, { nonce, failed }) =>
         $.model.citationReveal?.nonce !== nonce || $.model.citationReveal.state !== "loading"
           ? $
@@ -2754,7 +2846,11 @@ const ThreadViewBase = Html.component({
       PressedSideChat: ($, { threadId }) =>
         askPanel($, PanelAsk.OpenSideChat({ threadId }), $.props.diffPanelOpen),
       StartedSideChat: ($, { threadId }) =>
-        askPanel($, PanelAsk.OpenSideChat({ threadId }), $.props.diffPanelOpen),
+        askPanel(
+          $.model.sideChatStarting ? $.evolve({ sideChatStarting: false }) : $,
+          PanelAsk.OpenSideChat({ threadId }),
+          $.props.diffPanelOpen,
+        ),
       ReceivedFavicon: ($, { url }) => $.evolve({ faviconUrl: url }),
       ReceivedParentTitle: ($, { title }) => $.evolve({ parentTitle: title }),
       // apps/web's revisioned git status: the agent may have changed the checkout since its read.
@@ -3621,9 +3717,16 @@ const ThreadViewBase = Html.component({
                               environmentId: h.props.environmentId,
                               threadId: h.props.threadId,
                               readable: readableReplies(snapshot?.rows ?? []),
+                              ...(selectionStartsSideChats(meta, model, h.queries, m)
+                                ? { asksInSideChat: true }
+                                : {}),
                             },
-                            onEmit: ({ citation }) =>
-                              ThreadViewMessage.CitedSelection({ citation }),
+                            onEmit: (event) =>
+                              event._tag === "Cited"
+                                ? ThreadViewMessage.CitedSelection({ citation: event.citation })
+                                : ThreadViewMessage.AskedSelectionInSideChat({
+                                    citation: event.citation,
+                                  }),
                           }),
                         model.citationReveal?.state === "revealed" &&
                           !hidden &&
@@ -4203,7 +4306,11 @@ const ThreadViewBase = Html.component({
     Component.provide(RespondApproval.layer),
     Component.provide(RespondUserInput.layer),
     Component.provide(DismissUserInput.layer),
-    Component.provide([ForkFromRun.layer, RetryWorkspacePreparation.layer]),
+    Component.provide([
+      ForkFromRun.layer,
+      RetryWorkspacePreparation.layer,
+      StartSideChatDraft.layer,
+    ]),
     Component.provide([RewindThread.layer, CountRewindAttachments.layer, LoadQueuedEdit.layer]),
     Component.provide([UpdateQueuedRun.layer, ResumeThread.layer]),
     Component.provide(GuestShareAction.layer),
@@ -4445,6 +4552,30 @@ function sideChatDisabledReason(
           ? m(msg("Available once the thread's worktree is set up."))
           : null,
   });
+}
+
+/**
+ * apps/web ChatView's gate on "Ask in side chat": this session operates a thread that starts side
+ * chats, and nothing keeps `/side` from starting one now.
+ */
+function selectionStartsSideChats(
+  meta: ThreadMeta | null,
+  model: Pick<ThreadViewModel, "operateGranted">,
+  queries: {
+    readonly config: AsyncResult.AsyncResult<ServerConfig, unknown>;
+    readonly worktreeSetup: AsyncResult.AsyncResult<
+      { readonly blocksSend: boolean } | null,
+      unknown
+    >;
+  },
+  m: M,
+) {
+  const worktreeSetup = Option.getOrNull(AsyncResult.value(queries.worktreeSetup));
+  return (
+    meta?.startsSideChats === true &&
+    model.operateGranted !== false &&
+    sideChatDisabledReason(meta, queries.config, worktreeSetup?.blocksSend === true, m) === null
+  );
 }
 
 const withSideChatDisabledReason = (reason: string | null) =>

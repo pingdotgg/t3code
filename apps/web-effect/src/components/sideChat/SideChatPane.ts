@@ -989,7 +989,10 @@ const SideChatPaneBase = Html.component({
                   threadId: props.threadId,
                   readable: readableReplies(snapshot?.rows ?? []),
                 },
-                onEmit: ({ citation }) => SideChatPaneMessage.CitedSelection({ citation }),
+                onEmit: (event) =>
+                  event._tag === "Cited"
+                    ? SideChatPaneMessage.CitedSelection({ citation: event.citation })
+                    : undefined,
               }),
               h.div
                 .class("mx-auto flex min-h-full max-w-[46rem] flex-col gap-4")

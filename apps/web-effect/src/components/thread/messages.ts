@@ -166,6 +166,9 @@ export const ThreadViewMessage = UiSchema.TaggedEnum({
   },
   /** A response's selection cited from the timeline, for this thread's composer. */
   CitedSelection: { citation: AssistantCitation },
+  /** apps/web's askInSideChat: a side chat starts with the selection cited in its unsent draft. */
+  AskedSelectionInSideChat: { citation: AssistantCitation },
+  FailedStartSideChat: { message: Schema.String },
   /** The location, whose hash may name a quote to reveal. */
   ReceivedCitationLocation: { pathname: Schema.String, hash: Schema.String },
   /** A page of history toward the cited response finished loading. */

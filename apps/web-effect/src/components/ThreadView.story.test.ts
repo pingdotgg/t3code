@@ -18,6 +18,7 @@ import { Story } from "effect/ui/testing";
 
 import { memoryStorage } from "../domain/composer/appsWebDrafts.test-fixtures.ts";
 import { snapshotFromDetail } from "../domain/thread/timeline.ts";
+import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
 import { citationPath } from "../lib/markdown/citations.ts";
 import * as ServerConfigFixtures from "../services/ServerConfig.test-fixtures.ts";
 import { memoryEnvironmentId } from "../services/T3Server.test-fixtures.ts";
@@ -44,6 +45,7 @@ import {
   SearchThreadFind,
   SendMessage,
   SetThreadModel,
+  StartSideChatDraft,
   ThreadView,
   ThreadViewEvents,
   ThreadViewMessage,
@@ -538,6 +540,68 @@ describe("ThreadView", () => {
         PanelAsk.OpenSideChat({ threadId: sideChat }),
       );
     }),
+  );
+
+  it.effect(
+    "a selection asked in a side chat starts one with the quote left unsent, as apps/web",
+    () =>
+      Effect.gen(function* () {
+        const citation = {
+          version: 1 as const,
+          environmentId: memoryEnvironmentId,
+          threadId,
+          messageId: MessageId.make("msg-answer"),
+          text: "clamp",
+          start: 6,
+          end: 11,
+          prefix: "Added ",
+          suffix: " to src/math.ts.",
+        };
+        const loaded = snapshot([["m-1", "hello"]]);
+        const startsSideChats = { ...loaded, meta: { ...loaded.meta, startsSideChats: true } };
+        const sideChats = ServerConfigFixtures.serverConfig({
+          environment: { capabilities: { sideChats: true } },
+        });
+        const start = (config: typeof sideChats, thread: typeof loaded) =>
+          Effect.map(Story.make(ThreadView, props), (s) =>
+            s
+              .loaded("worktreeSetup", null)
+              .loaded("childInputs", [])
+              .keepPending("settings")
+              .loaded("config", config)
+              .loaded("thread", thread),
+          );
+
+        const s = yield* start(sideChats, startsSideChats);
+        s.send(ThreadViewMessage.AskedSelectionInSideChat({ citation })).expectExact(
+          StartSideChatDraft.make({
+            environmentId: memoryEnvironmentId,
+            threadId,
+            runtimeMode: "full-access",
+            draft: `${serializeAssistantCitation(citation)} `,
+            model: { provider: ProviderInstanceId.make("devReplay"), model: "showcase" },
+          }),
+        );
+        // A second ask waits for the side chat already starting.
+        s.keepPending(StartSideChatDraft).send(
+          ThreadViewMessage.AskedSelectionInSideChat({ citation }),
+        );
+        assert.strictEqual(s.pending.length, 1);
+        s.resolve(
+          StartSideChatDraft,
+          ThreadViewMessage.StartedSideChat({ threadId: ThreadId.make("thread-side-1") }),
+        ).emitted(ThreadViewEvents.RequestedToggleDiffPanel());
+        assert.deepStrictEqual(
+          s.model.panelRequest?.ask,
+          PanelAsk.OpenSideChat({ threadId: ThreadId.make("thread-side-1") }),
+        );
+
+        // No side chats from a server without them, or from a thread that cannot start one.
+        const older = yield* start(ServerConfigFixtures.serverConfig(), startsSideChats);
+        older.send(ThreadViewMessage.AskedSelectionInSideChat({ citation })).expectNone();
+        const sideChat = yield* start(sideChats, loaded);
+        sideChat.send(ThreadViewMessage.AskedSelectionInSideChat({ citation })).expectNone();
+      }),
   );
 
   it.effect("a subagent opened from the end of the timeline opens where the setting says", () =>

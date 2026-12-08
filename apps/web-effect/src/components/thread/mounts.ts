@@ -19,7 +19,7 @@ import {
   INITIAL_THREAD_HISTORY_AUTO_LOAD_STATE,
   transitionThreadHistoryAutoLoad,
 } from "@t3tools/client-runtime/state/threads";
-import { Quote, Volume2 } from "lucide";
+import { MessagesSquare, Quote, Volume2 } from "lucide";
 import { findThreadSearchOccurrences } from "@t3tools/shared/threadSearch";
 
 import {
@@ -29,8 +29,8 @@ import {
 import {
   isSelectionRectVisible,
   observeSelectionActions,
-  resolveSelectionActionPosition,
-  type SelectionActionPoint,
+  resolveSelectionToolbarMaxWidth,
+  resolveSelectionToolbarPosition,
 } from "../../lib/selectionActions.ts";
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
@@ -296,9 +296,28 @@ export const HighlightFindMatches = Mount.make(
     }),
 );
 
-/** What the selection watcher reports: a citable selection and where its button goes, or none. */
+const SelectionBox = Schema.Struct({
+  left: Schema.Number,
+  top: Schema.Number,
+  right: Schema.Number,
+  bottom: Schema.Number,
+});
+
+/**
+ * Where a selection's toolbar goes: the timeline's visible box, the selection's top and bottom, and
+ * the message's left edge, so every selection in one message shows its actions in one column.
+ */
+const SelectionPlacement = Schema.Struct({
+  bounds: SelectionBox,
+  selectionTop: Schema.Number,
+  selectionBottom: Schema.Number,
+  anchorLeft: Schema.Number,
+});
+type SelectionPlacement = typeof SelectionPlacement.Type;
+
+/** What the selection watcher reports: a citable selection and where its toolbar goes, or none. */
 export const CiteSelectionReport = UiSchema.TaggedEnum({
-  Selected: { citation: AssistantCitation, x: Schema.Number, y: Schema.Number },
+  Selected: { citation: AssistantCitation, placement: SelectionPlacement },
   Cleared: {},
   /** Tab from the selection moves to the toolbar, as apps/web's does. */
   RequestedFocus: {},
@@ -364,7 +383,7 @@ export const WatchCiteSelection = Mount.makeStream(
           }
           return false;
         };
-        const update = (pointer: SelectionActionPoint | null) => {
+        const update = () => {
           const captured = captureAssistantTextSelection(viewport, window.getSelection());
           const messageId = captured?.source.dataset.assistantCitationSource;
           if (!captured || !messageId) return report(CiteSelectionReport.Cleared());
@@ -373,22 +392,6 @@ export const WatchCiteSelection = Mount.makeStream(
           if (!isSelectionRectVisible(rect, [viewportRect]) || !selectionVisible(captured.range)) {
             return report(CiteSelectionReport.Cleared());
           }
-          const rects = captured.range.getClientRects();
-          const pointerOnText =
-            pointer !== null &&
-            Array.from(rects).some(
-              (line) =>
-                pointer.x >= line.left - 8 &&
-                pointer.x <= line.right + 8 &&
-                pointer.y >= line.top - 8 &&
-                pointer.y <= line.bottom + 8,
-            );
-          const position = resolveSelectionActionPosition({
-            bounds: viewportRect,
-            selectionRect: rects.item(rects.length - 1) ?? rect,
-            pointer: pointerOnText ? pointer : null,
-            viewport: { width: window.innerWidth, height: window.innerHeight },
-          });
           report(
             CiteSelectionReport.Selected({
               citation: {
@@ -398,8 +401,17 @@ export const WatchCiteSelection = Mount.makeStream(
                 messageId: MessageId.make(messageId),
                 ...captured.selector,
               },
-              x: position.x,
-              y: position.y,
+              placement: {
+                bounds: {
+                  left: viewportRect.left,
+                  top: viewportRect.top,
+                  right: viewportRect.right,
+                  bottom: viewportRect.bottom,
+                },
+                selectionTop: rect.top,
+                selectionBottom: rect.bottom,
+                anchorLeft: captured.source.getBoundingClientRect().left,
+              },
             }),
           );
         };
@@ -460,9 +472,41 @@ export const WatchCiteSelection = Mount.makeStream(
     ),
 );
 
+/**
+ * apps/web AssistantSelectionToolbar's layout effect: places the toolbar above the selection at the
+ * message's edge, measured with the actions it shows, which wrap in a narrow timeline.
+ */
+const PlaceSelectionToolbar = Mount.make(
+  "PlaceSelectionToolbar",
+  { args: { placement: SelectionPlacement, actions: Schema.String } },
+  (node: HTMLElement, initial, changes) =>
+    Effect.gen(function* () {
+      const place = ({ placement }: { readonly placement: SelectionPlacement }) => {
+        const viewport = { width: window.innerWidth, height: window.innerHeight };
+        // Set before measuring: wrapped actions change the height, and an earlier position near
+        // the right edge would wrap them sooner.
+        node.style.left = "0px";
+        node.style.maxWidth = `${resolveSelectionToolbarMaxWidth({ bounds: placement.bounds, viewport })}px`;
+        const position = resolveSelectionToolbarPosition({
+          bounds: placement.bounds,
+          selection: { top: placement.selectionTop, bottom: placement.selectionBottom },
+          anchorLeft: placement.anchorLeft,
+          size: { width: node.offsetWidth, height: node.offsetHeight },
+          viewport,
+        });
+        node.style.left = `${position.x}px`;
+        node.style.top = `${position.y}px`;
+      };
+      place(initial);
+      yield* Stream.runForEach(changes, (next) => Effect.sync(() => place(next)));
+      return Component.noop;
+    }),
+);
+
 const CiteSelectionMessage = UiSchema.TaggedEnum({
   Reported: { report: CiteSelectionReport },
   PressedCite: {},
+  PressedAskInSideChat: {},
   PressedReadFromHere: {},
   FinishedReadFromHere: { id: Schema.String, error: Schema.NullOr(Schema.String) },
   PressedEscape: {},
@@ -470,6 +514,8 @@ const CiteSelectionMessage = UiSchema.TaggedEnum({
 
 export const CiteSelectionEvents = UiSchema.TaggedEnum({
   Cited: { citation: AssistantCitation },
+  /** apps/web's onAskInSideChat: a side chat starts with the selection cited in its unsent draft. */
+  AskedInSideChat: { citation: AssistantCitation },
 });
 
 const CiteButton = Html.ref("CiteSelectionButton", "button");
@@ -533,10 +579,12 @@ export const CiteSelectionToolbar = Html.component({
     threadId: ThreadId,
     /** The thread's finished replies by message id, which read aloud can read from here. */
     readable: Schema.optional(Schema.Record(Schema.String, Schema.String)),
+    /** Offers "Ask in side chat", which emits `AskedInSideChat`. */
+    asksInSideChat: Schema.optional(Schema.Boolean),
   }),
   model: Schema.Struct({
     shown: Schema.NullOr(
-      Schema.Struct({ citation: AssistantCitation, x: Schema.Number, y: Schema.Number }),
+      Schema.Struct({ citation: AssistantCitation, placement: SelectionPlacement }),
     ),
   }),
   message: CiteSelectionMessage,
@@ -573,6 +621,19 @@ export const CiteSelectionToolbar = Html.component({
           .emit(CiteSelectionEvents.Cited({ citation: shown.citation }))
           .run(ClearSelection.make());
       },
+      PressedAskInSideChat: ($) => {
+        const shown = $.model.shown;
+        if (
+          shown === null ||
+          $.props.asksInSideChat !== true ||
+          shown.citation.text.length > ASSISTANT_CITATION_MAX_TEXT_LENGTH
+        ) {
+          return $;
+        }
+        return $.set({ shown: null })
+          .emit(CiteSelectionEvents.AskedInSideChat({ citation: shown.citation }))
+          .run(ClearSelection.make());
+      },
       PressedReadFromHere: ($) => {
         const shown = $.model.shown;
         const settings = readAloudSettingsOf($.queries.settings);
@@ -607,6 +668,7 @@ export const CiteSelectionToolbar = Html.component({
         settings !== null &&
         settings.provider !== "off" &&
         h.props.readable?.[shown.citation.messageId] !== undefined;
+      const asks = h.props.asksInSideChat === true;
       return h.div
         .class("contents")
         .onMount(
@@ -621,14 +683,15 @@ export const CiteSelectionToolbar = Html.component({
               .attr("role", "toolbar")
               .attr("aria-label", m(msg("Selection actions")))
               .attr("data-cite-selection", "")
-              // Kept inside the window, as apps/web's measured clamp: the toolbar moves back by
-              // however far its own box would cross the edge.
-              .style({
-                left: `${Math.max(8, shown.x)}px`,
-                top: `${Math.max(8, shown.y)}px`,
-                translate: `min(0px, calc(100vw - 8px - ${shown.x}px - 100%)) min(0px, calc(100vh - 8px - ${shown.y}px - 100%))`,
-              })
-              .class("fixed z-50 flex max-w-[calc(100vw-1rem)] gap-1")
+              .class(
+                "fixed z-50 flex flex-wrap gap-0.5 rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-lg",
+              )
+              .onMount(
+                PlaceSelectionToolbar({
+                  placement: shown.placement,
+                  actions: `${tooLong}:${asks}:${readable}`,
+                }),
+              )
               .on(
                 "keydown",
                 ({ key }) => (key === "Escape" ? CiteSelectionMessage.PressedEscape() : undefined),
@@ -636,8 +699,8 @@ export const CiteSelectionToolbar = Html.component({
               )
               .children(
                 Button(h, {
-                  size: "xs",
-                  variant: "glass",
+                  size: "sm",
+                  variant: "ghost",
                   disabled: tooLong,
                   onPress: CiteSelectionMessage.PressedCite(),
                 })
@@ -649,22 +712,32 @@ export const CiteSelectionToolbar = Html.component({
                       : m(msg("Cite selection in composer")),
                   )
                   .children(
-                    LucideIcon(h, Quote, { size: 14 }).attr("aria-hidden", "true"),
+                    LucideIcon(h, Quote).attr("aria-hidden", "true"),
                     h.span.children(
                       tooLong
                         ? m(msg("Shorten selection"))
                         : m(msg({ context: "verb, button that quotes the selected text" })`Cite`),
                     ),
                   ),
+                asks &&
+                  Button(h, {
+                    size: "sm",
+                    variant: "ghost",
+                    disabled: tooLong,
+                    onPress: CiteSelectionMessage.PressedAskInSideChat(),
+                  }).children(
+                    LucideIcon(h, MessagesSquare).attr("aria-hidden", "true"),
+                    h.span.children(m(msg("Ask in side chat"))),
+                  ),
                 readable &&
                   Button(h, {
-                    size: "xs",
-                    variant: "glass",
+                    size: "sm",
+                    variant: "ghost",
                     onPress: CiteSelectionMessage.PressedReadFromHere(),
                   })
                     .ref(ReadButton)
                     .children(
-                      LucideIcon(h, Volume2, { size: 14 }).attr("aria-hidden", "true"),
+                      LucideIcon(h, Volume2).attr("aria-hidden", "true"),
                       h.span.children(m(msg("Read from here"))),
                     ),
               ),

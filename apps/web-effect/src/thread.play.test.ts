@@ -11,6 +11,7 @@ import {
   GuestShareId,
   MessageId,
   RunId,
+  ThreadId,
   type AssistantCitation,
 } from "@t3tools/contracts";
 import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
@@ -613,6 +614,24 @@ it.effect("shows a guest the read-only timeline with their waiting message", () 
   ),
 );
 
+const answerCitation: AssistantCitation = {
+  version: 1,
+  environmentId: memoryEnvironmentId,
+  threadId,
+  messageId: MessageId.make("msg-answer"),
+  text: "clamp",
+  start: 6,
+  end: 11,
+  prefix: "Added ",
+  suffix: " to src/math.ts.",
+};
+const placement = {
+  bounds: { left: 0, top: 0, right: 800, bottom: 600 },
+  selectionTop: 120,
+  selectionBottom: 140,
+  anchorLeft: 40,
+};
+
 it.effect(
   "cites a response's selection in the composer, comments on it and sends the quote",
   () => {
@@ -630,21 +649,11 @@ it.effect(
       });
       yield* play.expect(Locator.text("Added clamp to src/math.ts.")).toExist();
 
-      const citation: AssistantCitation = {
-        version: 1,
-        environmentId: memoryEnvironmentId,
-        threadId,
-        messageId: MessageId.make("msg-answer"),
-        text: "clamp",
-        start: 6,
-        end: 11,
-        prefix: "Added ",
-        suffix: " to src/math.ts.",
-      };
+      const citation = answerCitation;
       // TestHost has no DOM selection: the watcher reports one, and the reader presses Cite.
       yield* play.mounted(
         WatchCiteSelection,
-        CiteSelectionReport.Selected({ citation, x: 120, y: 80 }),
+        CiteSelectionReport.Selected({ citation, placement }),
       );
       yield* play.click(HtmlLocator.role("button", { name: "Cite selection in composer" }));
       // The prompt editor draws the quote's chip and marks it for the comment editor to anchor to.
@@ -678,6 +687,62 @@ it.effect(
     );
   },
 );
+
+it.effect("a response's selection starts a side chat with the quote left in its draft", () => {
+  const forked: Array<string> = [];
+  const sent: Array<SendPromptInput> = [];
+  return Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(HostedThreadView, {
+      threadId,
+      environmentId: memoryEnvironmentId,
+      projectTitle: "codething-mvp",
+      cwd: "",
+      modelOptions: [],
+      diffPanelOpen: false,
+      terminalOpen: false,
+      theme: "dark",
+    });
+    yield* play.expect(Locator.text("Added clamp to src/math.ts.")).toExist();
+    yield* play.mounted(
+      WatchCiteSelection,
+      CiteSelectionReport.Selected({ citation: answerCitation, placement }),
+    );
+    yield* play
+      .expect(HtmlLocator.role("button", { name: "Cite selection in composer" }))
+      .toExist();
+    yield* play.click(HtmlLocator.role("button", { name: "Ask in side chat" }));
+    yield* play.expect(HtmlLocator.role("toolbar", { name: "Selection actions" })).toBeAbsent();
+    assert.deepStrictEqual(forked, [threadId]);
+    const draft = yield* (yield* ComposerApi.ComposerApi).loadDraft(
+      threadKey({ environmentId: memoryEnvironmentId, threadId: ThreadId.make("thread-side-1") }),
+    );
+    assert.strictEqual(
+      Option.getOrNull(draft)?.text,
+      `${serializeAssistantCitation(answerCitation)} `,
+    );
+    // Nothing is sent: the question is the reader's to write.
+    assert.strictEqual(sent.length, 0);
+  }).pipe(
+    Effect.provide(
+      threadTestLayer(
+        Layer.mergeAll(
+          ServerConfigFixtures.makeMemory(
+            ServerConfigFixtures.serverConfig({
+              environment: { capabilities: { sideChats: true } },
+            }),
+          ),
+          ThreadApiFixtures.makeMemory({
+            snapshots: { [threadId]: projectThreadSnapshot(projection) },
+          }),
+          ComposerApiFixtures.makeMemory({
+            onForkSideChat: (id) => forked.push(id),
+            onSend: (input) => sent.push(input),
+          }),
+        ),
+      ),
+    ),
+  );
+});
 
 const promptItem = (ordinal: number, id: string, text: string) =>
   item(ordinal, {

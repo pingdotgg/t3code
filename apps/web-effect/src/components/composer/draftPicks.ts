@@ -40,6 +40,30 @@ export const DraftPicks = storedJson(
 export const draftPickOf = (key: string): DraftPick => DraftPicks.readOr({})[key] ?? {};
 
 /** Changes the fields given; a null model drops the pick, and an empty pick drops the entry. */
+export const writeDraftPick = (
+  key: string,
+  {
+    model,
+    interactionMode,
+  }: { readonly model?: DraftModelPick | null; readonly interactionMode?: InteractionModeValue },
+) => {
+  const all = DraftPicks.readOr({});
+  const { model: keptModel, ...rest } = all[key] ?? {};
+  const next: DraftPick = {
+    ...rest,
+    ...(model === undefined
+      ? keptModel === undefined
+        ? {}
+        : { model: keptModel }
+      : model === null
+        ? {}
+        : { model }),
+    ...(interactionMode === undefined ? {} : { interactionMode }),
+  };
+  const { [key]: _, ...others } = all;
+  DraftPicks.write(Object.keys(next).length === 0 ? others : { ...others, [key]: next });
+};
+
 export const SaveDraftPick = Command.make(
   "SaveDraftPick",
   {
@@ -49,23 +73,9 @@ export const SaveDraftPick = Command.make(
       interactionMode: Schema.optionalKey(InteractionModeValue),
     },
   },
-  ({ key, model, interactionMode }) =>
+  (fields) =>
     Effect.sync(() => {
-      const all = DraftPicks.readOr({});
-      const { model: keptModel, ...rest } = all[key] ?? {};
-      const next: DraftPick = {
-        ...rest,
-        ...(model === undefined
-          ? keptModel === undefined
-            ? {}
-            : { model: keptModel }
-          : model === null
-            ? {}
-            : { model }),
-        ...(interactionMode === undefined ? {} : { interactionMode }),
-      };
-      const { [key]: _, ...others } = all;
-      DraftPicks.write(Object.keys(next).length === 0 ? others : { ...others, [key]: next });
+      writeDraftPick(fields.key, fields);
       return Component.noop;
     }),
 );
