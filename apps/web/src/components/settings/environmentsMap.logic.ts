@@ -57,7 +57,7 @@ export interface FleetConnectMachineInput {
   readonly environmentId: EnvironmentId;
   readonly label: string;
   readonly machine: EnvironmentMachineKind | null;
-  readonly availability: "checking" | "online" | "offline" | "error";
+  readonly availability: "checking" | "online" | "offline" | "error" | "unchecked";
 }
 
 /**

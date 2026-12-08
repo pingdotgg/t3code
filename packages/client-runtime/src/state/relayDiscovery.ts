@@ -32,12 +32,22 @@ export function createRelayEnvironmentDiscoveryAtoms<R, E>(
       ),
   });
 
+  // Not serialized here: discovery runs one listing at a time and lets requests made before a
+  // list request goes out share it, so a refresh still sees every mutation before it.
   const refreshAfterMutation = createRuntimeCommand(runtime, {
     label: "relay-environment-discovery:refresh-after-mutation",
-    concurrency: { mode: "serial", key: () => "refresh-after-mutation" },
     execute: (_input: void) =>
       RelayEnvironmentDiscovery.RelayEnvironmentDiscovery.pipe(
         Effect.flatMap((discovery) => discovery.refresh),
+      ),
+  });
+
+  const revalidate = createRuntimeCommand(runtime, {
+    label: "relay-environment-discovery:revalidate",
+    concurrency: { mode: "singleFlight", key: () => "revalidate" },
+    execute: (maxAgeMs: number) =>
+      RelayEnvironmentDiscovery.RelayEnvironmentDiscovery.pipe(
+        Effect.flatMap((discovery) => discovery.revalidate(maxAgeMs)),
       ),
   });
 
@@ -46,5 +56,6 @@ export function createRelayEnvironmentDiscoveryAtoms<R, E>(
     stateValueAtom,
     refresh,
     refreshAfterMutation,
+    revalidate,
   };
 }

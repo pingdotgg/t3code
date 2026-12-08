@@ -11,7 +11,6 @@ import {
 import {
   createAtomCommandScheduler,
   createRuntimeCommand,
-  runAtomCommand,
 } from "@t3tools/client-runtime/state/runtime";
 import {
   DEFAULT_MANAGED_TUNNEL_LIMIT,
@@ -41,8 +40,7 @@ const managedRelayAtomRuntime = Atom.runtime(
 );
 
 const managedRelayQueryManager = createManagedRelayQueryManager(managedRelayAtomRuntime, {
-  onHostLinked: (registry) =>
-    void runAtomCommand(registry, relayEnvironmentDiscovery.refreshAfterMutation, undefined),
+  membership: relayEnvironmentDiscovery,
 });
 
 const managedRelayMutationScheduler = createAtomCommandScheduler();

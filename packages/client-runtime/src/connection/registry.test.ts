@@ -118,6 +118,48 @@ const BEARER_CREDENTIAL = new BearerConnectionCredential({
   token: "bearer-token",
 });
 
+/** A discovery row; `protocolVersion` adds a health answer with a host descriptor. */
+const discoveredRow = (
+  environmentId: EnvironmentId,
+  options: {
+    readonly availability?: RelayEnvironmentDiscovery.RelayEnvironmentAvailability;
+    readonly providerKind?: "cloudflare_tunnel" | "manual";
+    readonly protocolVersion?: number;
+  } = {},
+): readonly [EnvironmentId, RelayEnvironmentDiscovery.RelayDiscoveredEnvironment] => {
+  const endpoint = {
+    httpBaseUrl: `https://${environmentId}.example.test`,
+    wsBaseUrl: `wss://${environmentId}.example.test`,
+    providerKind: options.providerKind ?? "cloudflare_tunnel",
+  };
+  const checkedAt = "2026-09-15T00:00:00Z";
+  return [
+    environmentId,
+    {
+      environment: { environmentId, label: environmentId, endpoint, linkedAt: checkedAt },
+      availability: options.availability ?? "online",
+      status:
+        options.protocolVersion === undefined
+          ? Option.none()
+          : Option.some({
+              environmentId,
+              endpoint,
+              status: "online",
+              checkedAt,
+              descriptor: {
+                environmentId,
+                label: environmentId,
+                platform: { os: "linux", arch: "x64" },
+                serverVersion: `${options.protocolVersion}.0.0`,
+                orchestrationProtocolVersion: options.protocolVersion,
+                capabilities: { repositoryIdentity: true },
+              },
+            }),
+      error: Option.none(),
+    },
+  ];
+};
+
 const SSH_TARGET: DesktopSshEnvironmentTarget = {
   alias: "test",
   hostname: "test.example.test",
@@ -731,7 +773,7 @@ describe("EnvironmentRegistry", () => {
         const endpoint = {
           httpBaseUrl: "https://relay.example.test",
           wsBaseUrl: "wss://relay.example.test",
-          providerKind: "manual" as const,
+          providerKind: "cloudflare_tunnel" as const,
         };
         const checkedAt = "2026-09-15T00:00:00Z";
         const status: RelayEnvironmentStatusResponse = {
@@ -770,6 +812,8 @@ describe("EnvironmentRegistry", () => {
                   },
                 ),
               refresh: Effect.void,
+              setSwitchedOff: () => Effect.void,
+              revalidate: () => Effect.void,
             }),
           ),
           Effect.forkScoped,
@@ -787,6 +831,79 @@ describe("EnvironmentRegistry", () => {
   );
 
   it.effect(
+    "a health check does not touch a switched-off environment until it is switched on",
+    () =>
+      Effect.gen(function* () {
+        const off = RELAY_TARGET.environmentId;
+        const on = SECOND_RELAY_TARGET.environmentId;
+        const accepted = new RelayConnectionTarget({
+          environmentId: EnvironmentId.make("environment-relay-3"),
+          label: "Third relay environment",
+        });
+        const harness = yield* makeHarness([RELAY_TARGET, SECOND_RELAY_TARGET, accepted], [], [], {
+          initialDisabled: [off, accepted.environmentId],
+        });
+        yield* Effect.gen(function* () {
+          const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+          yield* registry.start;
+          yield* watchDiscoveredCompatibility().pipe(
+            Effect.provideService(
+              RelayEnvironmentDiscovery.RelayEnvironmentDiscovery,
+              RelayEnvironmentDiscovery.RelayEnvironmentDiscovery.of({
+                state:
+                  yield* SubscriptionRef.make<RelayEnvironmentDiscovery.RelayEnvironmentDiscoveryState>(
+                    {
+                      ...RelayEnvironmentDiscovery.EMPTY_RELAY_ENVIRONMENT_DISCOVERY_STATE,
+                      environments: new Map([
+                        ...[off, on].map((environmentId) =>
+                          discoveredRow(environmentId, {
+                            protocolVersion: ORCHESTRATION_PROTOCOL_VERSION - 1,
+                          }),
+                        ),
+                        discoveredRow(accepted.environmentId, {
+                          protocolVersion: ORCHESTRATION_PROTOCOL_VERSION,
+                        }),
+                      ]),
+                    },
+                  ),
+                refresh: Effect.void,
+                setSwitchedOff: () => Effect.void,
+                revalidate: () => Effect.void,
+              }),
+            ),
+            Effect.forkScoped,
+          );
+          const blocked = (environmentId: EnvironmentId) =>
+            SubscriptionRef.changes(registry.entries).pipe(
+              Stream.filter(
+                (entries) => entries.get(environmentId)?.unsupportedReason !== undefined,
+              ),
+              Stream.runHead,
+              Effect.map(Option.getOrThrow),
+            );
+          // One pass applies every row, so the switched-on host being blocked shows the pass ran.
+          const afterCheck = yield* blocked(on);
+          expect(afterCheck.get(off)).toMatchObject({ enabled: false });
+          expect(afterCheck.get(off)?.unsupportedReason).toBeUndefined();
+
+          // A rejecting answer leaves it on and blocked; an accepting one lets it connect.
+          yield* registry.setEnabled(off, true);
+          expect((yield* blocked(off)).get(off)?.enabled).toBe(true);
+          yield* registry.setEnabled(accepted.environmentId, true);
+          yield* awaitConnectionState(
+            registry,
+            accepted.environmentId,
+            (state) => state.phase === "connected",
+          );
+          expect(
+            (yield* SubscriptionRef.get(registry.entries)).get(accepted.environmentId)
+              ?.unsupportedReason,
+          ).toBeUndefined();
+        }).pipe(Effect.provide(harness.layer), Effect.scoped);
+      }),
+  );
+
+  it.effect(
     "saves the account's environments, and a removed one stays removed until sign-out",
     () =>
       Effect.gen(function* () {
@@ -799,43 +916,37 @@ describe("EnvironmentRegistry", () => {
           const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
           const first = RELAY_TARGET.environmentId;
           const second = SECOND_RELAY_TARGET.environmentId;
-          const discovered = (
-            environmentId: EnvironmentId,
-            availability: RelayEnvironmentDiscovery.RelayEnvironmentAvailability = "online",
-          ) =>
-            [
-              environmentId,
-              {
-                environment: {
-                  environmentId,
-                  label: environmentId,
-                  endpoint: {
-                    httpBaseUrl: "https://relay.example.test",
-                    wsBaseUrl: "wss://relay.example.test",
-                    providerKind: "manual" as const,
-                  },
-                  linkedAt: "2026-09-15T00:00:00Z",
-                },
-                availability,
-                status: Option.none(),
-                error: Option.none(),
-              },
-            ] as const;
           const state =
             yield* SubscriptionRef.make<RelayEnvironmentDiscovery.RelayEnvironmentDiscoveryState>(
               RelayEnvironmentDiscovery.EMPTY_RELAY_ENVIRONMENT_DISCOVERY_STATE,
             );
-          const list = (...environments: ReadonlyArray<ReturnType<typeof discovered>>) =>
-            SubscriptionRef.set(state, {
-              ...RelayEnvironmentDiscovery.EMPTY_RELAY_ENVIRONMENT_DISCOVERY_STATE,
-              refreshing: true,
+          let listing = 0;
+          const listed = (
+            environments: ReadonlyArray<ReturnType<typeof discoveredRow>>,
+            fresh = true,
+          ): RelayEnvironmentDiscovery.RelayEnvironmentDiscoveryState => ({
+            ...RelayEnvironmentDiscovery.EMPTY_RELAY_ENVIRONMENT_DISCOVERY_STATE,
+            listing,
+            membership: Option.some({
+              accountId: "account-1",
+              records: environments.map(([, entry]) => entry.environment),
+              listing,
+              fresh,
+              listedAt: 0,
+            }),
+            environments: new Map(environments),
+          });
+          const list = (...environments: ReadonlyArray<ReturnType<typeof discoveredRow>>) =>
+            Effect.suspend(() => {
+              listing += 1;
+              return SubscriptionRef.update(state, (current) => ({
+                ...current,
+                listing,
+                refreshing: true,
+              }));
             }).pipe(
               Effect.andThen(
-                SubscriptionRef.set(state, {
-                  ...RelayEnvironmentDiscovery.EMPTY_RELAY_ENVIRONMENT_DISCOVERY_STATE,
-                  listed: true,
-                  environments: new Map(environments),
-                }),
+                Effect.suspend(() => SubscriptionRef.set(state, listed(environments))),
               ),
             );
           const saved = (environmentId: EnvironmentId) =>
@@ -853,87 +964,108 @@ describe("EnvironmentRegistry", () => {
               RelayEnvironmentDiscovery.RelayEnvironmentDiscovery,
               RelayEnvironmentDiscovery.RelayEnvironmentDiscovery.of({
                 state,
-                refresh: Deferred.succeed(subscribed, undefined),
+                refresh: Deferred.succeed(subscribed, undefined).pipe(Effect.asVoid),
+                setSwitchedOff: () => Effect.void,
+                revalidate: () => Effect.void,
               }),
             ),
             Effect.forkScoped,
           );
           yield* Deferred.await(subscribed);
 
+          const activityOnly = EnvironmentId.make("environment-activity-only");
+          const unchecked = { availability: "unchecked", providerKind: "manual" } as const;
           yield* list(
-            discovered(BEARER_TARGET.environmentId),
-            discovered(second, "checking"),
-            discovered(first),
+            discoveredRow(BEARER_TARGET.environmentId, unchecked),
+            discoveredRow(activityOnly, unchecked),
+            discoveredRow(second, { availability: "checking" }),
+            discoveredRow(first, { availability: "offline" }),
           );
           yield* saved(first);
           expect((yield* entry(first))?.target).toEqual(
             new RelayConnectionTarget({ environmentId: first, label: first }),
           );
-          // A machine saved over another route gets no T3 Connect route, and an unchecked one waits.
-          expect(connectionRoutes((yield* entry(BEARER_TARGET.environmentId))!)).toHaveLength(1);
+          // A machine saved over another route keeps only that route, an activity-only host has no
+          // T3 Connect route, and an unchecked one waits.
+          expect(connectionRoutes((yield* entry(BEARER_TARGET.environmentId))!)).toEqual([
+            { target: BEARER_TARGET, profile: Option.some(BEARER_PROFILE) },
+          ]);
+          expect(yield* entry(activityOnly)).toBeUndefined();
           expect(yield* entry(second)).toBeUndefined();
 
+          // Rows a failed refresh retained, even once checked, never save.
+          yield* list(discoveredRow(second, { availability: "checking" }));
+          yield* SubscriptionRef.set(state, listed([discoveredRow(second)], false));
+          // An incompatible host is saved once a later health check accepts it.
+          const third = EnvironmentId.make("environment-relay-3");
+          const fourth = EnvironmentId.make("environment-relay-4");
+          const outdated = { protocolVersion: ORCHESTRATION_PROTOCOL_VERSION - 1 };
+          yield* list(discoveredRow(third, outdated), discoveredRow(fourth));
+          yield* saved(fourth);
+          expect(yield* entry(second)).toBeUndefined();
+          expect(yield* entry(third)).toBeUndefined();
+          yield* SubscriptionRef.set(
+            state,
+            listed([
+              discoveredRow(third, { protocolVersion: ORCHESTRATION_PROTOCOL_VERSION }),
+              discoveredRow(fourth),
+            ]),
+          );
+          yield* saved(third);
+
           yield* registry.remove(first);
-          yield* list(discovered(first), discovered(second));
+          yield* list(discoveredRow(first), discoveredRow(second));
           yield* saved(second);
           expect(yield* entry(first)).toBeUndefined();
 
           yield* registry.removeRelayEnvironments();
           // The listing from before the sign-out is still in memory and must not save again.
           yield* SubscriptionRef.update(state, (current) => ({ ...current }));
-          yield* list(discovered(first));
+          yield* list(discoveredRow(first));
           yield* saved(first);
           expect(yield* entry(second)).toBeUndefined();
         }).pipe(Effect.provide(harness.layer), Effect.scoped);
       }),
   );
 
-  it.effect.each([false])(
-    "a switched-off environment stays off after compatibility clears (learned route: %s)",
-    (learned) =>
-      Effect.gen(function* () {
-        const environmentId = BEARER_TARGET.environmentId;
-        const relay = new RelayConnectionTarget({ ...RELAY_TARGET, environmentId });
-        const profile = new BearerConnectionProfile({
-          ...BEARER_PROFILE,
-          learned: true,
-          authorization: "t3-connect",
+  it.effect("a switched-off environment keeps no compatibility verdict and stays off", () =>
+    Effect.gen(function* () {
+      const environmentId = BEARER_TARGET.environmentId;
+      const relay = new RelayConnectionTarget({ ...RELAY_TARGET, environmentId });
+      const harness = yield* makeHarness([relay]);
+      yield* Effect.gen(function* () {
+        const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+        yield* registry.start;
+        const error = new ConnectionBlockedError({
+          reason: "unsupported",
+          detail: "Use a compatible client.",
         });
-        const harness = yield* makeHarness(
-          learned ? [relay, BEARER_TARGET] : [relay],
-          learned ? [profile] : [],
-          [],
-          { initialDisabled: [environmentId] },
+        const entry = () =>
+          SubscriptionRef.get(registry.entries).pipe(Effect.map((all) => all.get(environmentId)));
+        yield* registry.setCompatibility(environmentId, error);
+        expect(yield* entry()).toMatchObject({ enabled: true, unsupportedReason: error.message });
+        yield* awaitConnectionState(registry, environmentId, (state) => !state.desired);
+        expect(yield* Effect.flip(registry.setEnabled(environmentId, true))).toMatchObject({
+          reason: "unsupported",
+        });
+
+        yield* registry.setEnabled(environmentId, false);
+        yield* registry.setCompatibility(environmentId, error);
+        expect(yield* entry()).toMatchObject({ enabled: false });
+        expect((yield* entry())?.unsupportedReason).toBeUndefined();
+        yield* registry.setCompatibility(environmentId, null);
+        expect((yield* entry())?.enabled).toBe(false);
+        expect(yield* registry.state(environmentId)).toMatchObject({ desired: false });
+        expect(yield* Ref.get(harness.storedDisabled)).toEqual(new Set([environmentId]));
+
+        yield* registry.setEnabled(environmentId, true);
+        yield* awaitConnectionState(
+          registry,
+          environmentId,
+          (state) => state.phase === "connected",
         );
-        yield* Effect.gen(function* () {
-          const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
-          yield* registry.start;
-          const error = new ConnectionBlockedError({
-            reason: "unsupported",
-            detail: "Use a compatible client.",
-          });
-          yield* registry.setCompatibility(environmentId, error);
-          const entry = (yield* SubscriptionRef.get(registry.entries)).get(environmentId);
-          expect(entry).toMatchObject({ enabled: false, unsupportedReason: error.message });
-          expect(yield* Effect.flip(registry.setEnabled(environmentId, true))).toMatchObject({
-            reason: "unsupported",
-          });
-          expect(yield* Ref.get(harness.sessions)).toHaveLength(0);
-          yield* registry.setCompatibility(environmentId, null);
-          expect((yield* SubscriptionRef.get(registry.entries)).get(environmentId)?.enabled).toBe(
-            false,
-          );
-          expect(yield* registry.state(environmentId)).toMatchObject({ desired: false });
-          expect(yield* Ref.get(harness.storedDisabled)).toEqual(new Set([environmentId]));
-          expect(yield* Ref.get(harness.sessions)).toHaveLength(0);
-          yield* registry.setEnabled(environmentId, true);
-          yield* awaitConnectionState(
-            registry,
-            environmentId,
-            (state) => state.phase === "connected",
-          );
-        }).pipe(Effect.provide(harness.layer));
-      }),
+      }).pipe(Effect.provide(harness.layer));
+    }),
   );
 
   it.effect("protocol rejection preserves enablement through recovery and relaunch", () =>

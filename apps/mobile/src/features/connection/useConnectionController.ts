@@ -25,7 +25,7 @@ import { relayManagedEnvironmentIds } from "./environmentSections";
 
 export interface RelayEnvironmentView {
   readonly environment: RelayClientEnvironmentRecord;
-  readonly availability: "checking" | "online" | "offline" | "error";
+  readonly availability: "checking" | "online" | "offline" | "error" | "unchecked";
   readonly status: RelayEnvironmentStatusResponse | null;
   readonly error: string | null;
   readonly traceId: string | null;

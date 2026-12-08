@@ -408,7 +408,7 @@ export function CloudEnvironmentConnectRows({
                     ? gt`Available`
                     : availability === "offline"
                       ? gt`Offline`
-                      : availability === "error"
+                      : availability === "error" || availability === "unchecked"
                         ? gt`Unavailable`
                         : gt`Checking…`))}
             </TooltipTrigger>

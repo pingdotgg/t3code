@@ -5,7 +5,8 @@ import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 import * as Option from "effect/Option";
 import * as SubscriptionRef from "effect/SubscriptionRef";
-import { RelayConnectionRegistration } from "./catalog.ts";
+import type { EnvironmentId } from "@t3tools/contracts";
+import { RelayConnectionRegistration, type ConnectionCatalogEntry } from "./catalog.ts";
 import { orchestrationProtocolCompatibilityError } from "./compatibility.ts";
 import { RelayConnectionTarget } from "./model.ts";
 
@@ -18,6 +19,28 @@ import * as PlatformConnectionSource from "../platform/source.ts";
 import * as RelayEnvironmentDiscovery from "../relay/discovery.ts";
 import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
 import * as RpcSession from "../rpc/session.ts";
+
+// Discovery does not health-check a switched-off environment; switching it on checks it again.
+const isSwitchedOff = (entry: ConnectionCatalogEntry) => !entry.enabled;
+
+/** Tells discovery which saved environments are switched off, starting with the saved ones. */
+const followSwitchedOffEnvironments = Effect.fn("connection.followSwitchedOffEnvironments")(
+  function* () {
+    const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+    const discovery = yield* RelayEnvironmentDiscovery.RelayEnvironmentDiscovery;
+    const apply = (entries: ReadonlyMap<EnvironmentId, ConnectionCatalogEntry>) =>
+      discovery.setSwitchedOff(
+        new Set(
+          [...entries.values()].filter(isSwitchedOff).map((entry) => entry.target.environmentId),
+        ),
+      );
+    yield* apply(yield* SubscriptionRef.get(registry.entries));
+    yield* SubscriptionRef.changes(registry.entries).pipe(
+      Stream.runForEach(apply),
+      Effect.forkScoped,
+    );
+  },
+);
 
 export const watchDiscoveredCompatibility = Effect.fn("connection.watchDiscoveredCompatibility")(
   function* () {
@@ -46,7 +69,7 @@ export const watchDiscoveredCompatibility = Effect.fn("connection.watchDiscovere
             // An independently saved route can reach a different server with the same
             // environment id, such as a preview app that shares the home directory.
             const saved = registered.get(environmentId);
-            if (saved === undefined || !hasRelayRoute(saved)) continue;
+            if (saved === undefined || isSwitchedOff(saved) || !hasRelayRoute(saved)) continue;
             const independentRoutes = connectionRoutes(saved).filter(
               (route) => !isRelayLearnedRoute(route),
             );
@@ -74,38 +97,39 @@ export const watchDiscoveredCompatibility = Effect.fn("connection.watchDiscovere
 
 /**
  * Saves every compatible environment the T3 Connect account lists, so a signed-in client
- * connects to all of them. A listing saves only in the relay generation it started in, so a
- * listing still in memory does not undo the sign-out cleanup.
+ * connects to all of them. A listing saves only in the relay generation its request went out in,
+ * so a listing still in memory does not undo the sign-out cleanup.
  */
 export const adoptDiscoveredEnvironments = Effect.fn("connection.adoptDiscoveredEnvironments")(
   function* () {
     const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
     const discovery = yield* RelayEnvironmentDiscovery.RelayEnvironmentDiscovery;
-    // Unset until a listing starts here: what discovery already holds may predate a sign-out.
-    let listingGeneration: number | undefined;
-    let asked = false;
+    // `relayGeneration` stays unset for the listing discovery already holds: it may predate a sign-out.
+    let stamp: { readonly listing: number; readonly relayGeneration?: number } | undefined;
     const scope = yield* Effect.scope;
     yield* SubscriptionRef.changes(discovery.state).pipe(
       // Stamped ahead of the buffer, so a listing that waits behind a slow save keeps the
       // generation it started in and a sign-out cleanup in between still rejects it.
       Stream.mapEffect(
         Effect.fnUntraced(function* (current) {
-          if (!asked) {
+          if (stamp === undefined) {
             // The first state replays what discovery holds. Discovery lists only on request, and
             // nothing else asks before a settings page opens, so ask once this subscription is live.
-            asked = true;
+            stamp = { listing: current.listing };
             yield* discovery.refresh.pipe(Effect.forkIn(scope));
-          } else if (!current.listed && current.refreshing) {
-            // Only a refresh that starts. A reset or an offline update is not a new listing.
-            listingGeneration = yield* registry.relayGeneration;
+          } else if (stamp.listing !== current.listing) {
+            stamp = { listing: current.listing, relayGeneration: yield* registry.relayGeneration };
           }
-          return { current, generation: listingGeneration };
+          return { current, stamp };
         }),
       ),
       Stream.buffer({ capacity: "unbounded" }),
       Stream.runForEach(
-        Effect.fnUntraced(function* ({ current, generation }) {
-          if (!current.listed || generation === undefined) return;
+        Effect.fnUntraced(function* ({ current, stamp: { listing, relayGeneration: generation } }) {
+          const membership = Option.getOrUndefined(current.membership);
+          // Retained rows from a failed refresh, or rows of an older listing, never save.
+          if (!membership?.fresh || membership.listing !== listing || generation === undefined)
+            return;
           const saved = yield* SubscriptionRef.get(registry.entries);
           for (const { environment, availability, status } of current.environments.values()) {
             const environmentId = environment.environmentId;
@@ -114,7 +138,9 @@ export const adoptDiscoveredEnvironments = Effect.fn("connection.adoptDiscovered
             const descriptor = Option.getOrUndefined(status)?.descriptor;
             if (
               saved.has(environmentId) ||
+              !RelayEnvironmentDiscovery.isRelayConnectable(environment) ||
               availability === "checking" ||
+              availability === "unchecked" ||
               (descriptor !== undefined &&
                 orchestrationProtocolCompatibilityError(descriptor) !== null)
             ) {
@@ -169,6 +195,7 @@ export function layerWithOptions(options: ConnectionLayerOptions) {
     Effect.gen(function* () {
       const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
       const platformSource = yield* PlatformConnectionSource.PlatformConnectionSource;
+      yield* followSwitchedOffEnvironments();
       yield* watchDiscoveredCompatibility().pipe(Effect.forkScoped);
       yield* registry.start;
       // Platform environments are applied first, or this machine's own environment, which the

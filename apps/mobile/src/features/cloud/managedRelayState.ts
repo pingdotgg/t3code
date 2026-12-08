@@ -8,7 +8,6 @@ import {
 import {
   createAtomCommandScheduler,
   createRuntimeCommand,
-  runAtomCommand,
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts";
 import type { RelayClientEnvironmentRecord, RelayHostRequest } from "@t3tools/contracts/relay";
@@ -21,8 +20,7 @@ import { relayEnvironmentDiscovery } from "../../state/relay";
 const managedRelayAtomRuntime = Atom.runtime(Runtime.layer);
 
 const managedRelayQueryManager = createManagedRelayQueryManager(managedRelayAtomRuntime, {
-  onHostLinked: (registry) =>
-    void runAtomCommand(registry, relayEnvironmentDiscovery.refreshAfterMutation, undefined),
+  membership: relayEnvironmentDiscovery,
 });
 
 const managedRelayMutationScheduler = createAtomCommandScheduler();

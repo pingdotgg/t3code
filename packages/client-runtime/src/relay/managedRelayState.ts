@@ -1,7 +1,7 @@
 import { msg } from "gt-i18n";
 import { MarkedText, messageFromError, translatableMessage } from "../errors/translatable.ts";
 import type { EnvironmentId } from "@t3tools/contracts";
-import type { RelayHostRequest } from "@t3tools/contracts/relay";
+import type { RelayClientEnvironmentRecord, RelayHostRequest } from "@t3tools/contracts/relay";
 import { hostKeyThumbprint, hostRequestCode } from "@t3tools/shared/hostRequest";
 import { decodeRelayJwt } from "@t3tools/shared/relayJwt";
 import * as Cause from "effect/Cause";
@@ -12,7 +12,10 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 
+import type { ConnectionAttemptError } from "../connection/model.ts";
 import { findErrorTraceId } from "../errors/errorTrace.ts";
+import { type AtomCommand, runAtomCommand } from "../state/runtime.ts";
+import type { RelayEnvironmentDiscoveryState } from "./discovery.ts";
 import * as ManagedRelay from "./managedRelay.ts";
 import { relayProtectedErrorText } from "./errorPresentation.ts";
 
@@ -334,30 +337,34 @@ const logListingFailure =
 
 export function createManagedRelayQueryManager(
   runtime: Atom.AtomRuntime<ManagedRelay.ManagedRelayClient>,
-  options?: {
+  options: {
     readonly staleTimeMs?: number;
     readonly idleTtlMs?: number;
     readonly onQueryEvent?: (event: ManagedRelayQueryEvent) => void;
-    /** Refresh discovery when a machine may have joined. */
-    readonly onHostLinked?: (registry: AtomRegistry.AtomRegistry) => void;
+    /** Relay discovery, which owns the account's environment list. */
+    readonly membership: {
+      readonly stateValueAtom: Atom.Atom<RelayEnvironmentDiscoveryState>;
+      readonly refreshAfterMutation: AtomCommand<void, void, unknown>;
+      readonly revalidate: AtomCommand<number, void, unknown>;
+    };
   },
 ) {
-  const staleTime = options?.staleTimeMs ?? DEFAULT_STALE_TIME_MS;
-  const idleTtl = options?.idleTtlMs ?? DEFAULT_IDLE_TTL_MS;
+  const staleTime = options.staleTimeMs ?? DEFAULT_STALE_TIME_MS;
+  const idleTtl = options.idleTtlMs ?? DEFAULT_IDLE_TTL_MS;
   const observe = Effect.fn("managedRelayState.observe")(function* <A, E, R>(
     input: Omit<ManagedRelayQueryEvent, "phase" | "message" | "traceId">,
     effect: Effect.Effect<A, E, R>,
   ): Effect.fn.Return<A, E, R> {
-    options?.onQueryEvent?.({ ...input, phase: "start" });
+    options.onQueryEvent?.({ ...input, phase: "start" });
     return yield* effect.pipe(
       Effect.onExit((exit) =>
         Effect.sync(() => {
           if (exit._tag === "Success") {
-            options?.onQueryEvent?.({ ...input, phase: "success" });
+            options.onQueryEvent?.({ ...input, phase: "success" });
             return;
           }
           const error = Cause.squash(exit.cause);
-          options?.onQueryEvent?.({
+          options.onQueryEvent?.({
             ...input,
             phase: "failure",
             message: error instanceof Error ? error.message : String(error),
@@ -368,28 +375,65 @@ export function createManagedRelayQueryManager(
     );
   });
 
-  const environmentsAtom = Atom.family((accountId: string) =>
-    runtime
-      .atom((get) =>
-        Effect.gen(function* () {
-          const base = { operation: "environments" as const, accountId };
-          const clerkToken = yield* observe(
-            { ...base, stage: "clerk-token" },
-            requireClerkToken(get, accountId),
-          );
-          const relay = yield* ManagedRelay.ManagedRelayClient;
-          return yield* observe(
-            { ...base, stage: "relay-request" },
-            relay.listEnvironments({ clerkToken }),
-          );
-        }).pipe(logListingFailure("environment")),
-      )
-      .pipe(
-        Atom.swr({ staleTime, revalidateOnMount: true }),
-        Atom.setIdleTTL(idleTtl),
-        Atom.withLabel(`managed-relay:environments:${accountId}`),
-      ),
-  );
+  const refreshMembership = (registry: AtomRegistry.AtomRegistry) =>
+    void runAtomCommand(registry, options.membership.refreshAfterMutation, undefined);
+
+  type EnvironmentsResult = AsyncResult.AsyncResult<
+    ReadonlyArray<RelayClientEnvironmentRecord>,
+    ConnectionAttemptError
+  >;
+  // Built again on each mount, and read by nothing that changes, so a listing it causes does
+  // not ask again. A list younger than `staleTime` is reused, like the other relay queries.
+  const revalidateOnMountAtom = Atom.make((get) => {
+    void runAtomCommand(get.registry, options.membership.revalidate, staleTime);
+    return null;
+  }).pipe(Atom.withLabel("managed-relay:environments:revalidate"));
+
+  // Discovery's membership, so the account is listed once for discovery and for this page.
+  const environmentsAtom = Atom.family((accountId: string) => {
+    // Health checks change discovery often; the page re-renders only when its answer changes.
+    let last:
+      | {
+          readonly records: ReadonlyArray<RelayClientEnvironmentRecord> | undefined;
+          readonly waiting: boolean;
+          readonly error: ConnectionAttemptError | undefined;
+          readonly result: EnvironmentsResult;
+        }
+      | undefined;
+    return Atom.make((get): EnvironmentsResult => {
+      get(revalidateOnMountAtom);
+      const state = get(options.membership.stateValueAtom);
+      const membership = Option.getOrUndefined(state.membership);
+      const records = membership?.accountId === accountId ? membership.records : undefined;
+      // Pending covers the list request, not the health checks after it.
+      const waiting = state.refreshing && membership?.listing !== state.listing;
+      const error =
+        membership === undefined || records !== undefined
+          ? Option.getOrUndefined(state.error)
+          : undefined;
+      const previous = last;
+      if (
+        previous !== undefined &&
+        previous.records === records &&
+        previous.waiting === waiting &&
+        previous.error === error
+      ) {
+        return previous.result;
+      }
+      const result: EnvironmentsResult =
+        error !== undefined
+          ? AsyncResult.fail(error, {
+              previousSuccess:
+                records === undefined ? Option.none() : Option.some(AsyncResult.success(records)),
+              waiting,
+            })
+          : records === undefined
+            ? AsyncResult.initial(waiting)
+            : AsyncResult.success(records, { waiting });
+      last = { records, waiting, error, result };
+      return result;
+    }).pipe(Atom.withLabel(`managed-relay:environments:${accountId}`));
+  });
 
   const devicesAtom = Atom.family((accountId: string) =>
     runtime
@@ -465,8 +509,10 @@ export function createManagedRelayQueryManager(
           }
           lastListed = requests;
           if (pollsLeft.size > 0) {
-            const environments = environmentsAtom(accountId);
-            const listed = AsyncResult.getOrElse(get.registry.get(environments), () => []);
+            const listed = AsyncResult.getOrElse(
+              get.registry.get(environmentsAtom(accountId)),
+              () => [],
+            );
             for (const [id, remaining] of pollsLeft) {
               if (remaining <= 1 || listed.some((env) => env.environmentId === id)) {
                 pollsLeft.delete(id);
@@ -474,8 +520,7 @@ export function createManagedRelayQueryManager(
                 pollsLeft.set(id, remaining - 1);
               }
             }
-            get.registry.refresh(environments);
-            options?.onHostLinked?.(get.registry);
+            refreshMembership(get.registry);
           }
           return requests;
         }).pipe(logListingFailure("host request")),
@@ -528,8 +573,8 @@ export function createManagedRelayQueryManager(
     refreshHostRequests(registry: AtomRegistry.AtomRegistry, accountId: string): void {
       registry.refresh(hostRequestsAtom(accountId));
     },
-    refreshEnvironments(registry: AtomRegistry.AtomRegistry, accountId: string): void {
-      registry.refresh(environmentsAtom(accountId));
+    refreshEnvironments(registry: AtomRegistry.AtomRegistry, _accountId: string): void {
+      refreshMembership(registry);
     },
     refreshDevices(registry: AtomRegistry.AtomRegistry, accountId: string): void {
       registry.refresh(devicesAtom(accountId));

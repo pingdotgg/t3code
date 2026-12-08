@@ -1210,9 +1210,13 @@ export const make = Effect.gen(function* () {
         if (!(yield* Ref.get(platformEnvironmentIds)).has(environmentId)) {
           yield* registrations.setEnabled(environmentId, enabled);
         }
-        // A cached rejection can outlive a server update.
+        // A cached rejection can outlive a server update, and a switched-off environment is not
+        // checked, so switching it on again decides compatibility afresh.
         const { unsupportedReason: _reason, serverUpdateRequired: _update, ...rest } = entry;
-        const next: ConnectionCatalogEntry = { ...(retryUnsupported ? rest : entry), enabled };
+        const next: ConnectionCatalogEntry = {
+          ...(retryUnsupported || !enabled ? rest : entry),
+          enabled,
+        };
         // Update the lease in place so the supervisor keeps its generation and
         // durable streams; `installEntryLocked` would tear it down instead.
         const lease = (yield* SubscriptionRef.get(serviceScopes)).get(environmentId);
@@ -1328,6 +1332,8 @@ export const make = Effect.gen(function* () {
         const entry = (yield* SubscriptionRef.get(entries)).get(environmentId);
         if (
           entry === undefined ||
+          // A switched-off environment keeps no verdict; switching it on checks again.
+          (!entry.enabled && error !== null) ||
           (entry.unsupportedReason === (error?.message ?? undefined) &&
             entry.serverUpdateRequired === (error?.serverUpdateRequired ?? undefined))
         )

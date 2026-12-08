@@ -71,8 +71,7 @@ export const cloudAccountLoadedAtom = Atom.make(false).pipe(
 
 /** The account's registered servers, for the T3 Connect profile page. */
 export const managedRelayQueries = createManagedRelayQueryManager(relayAtomRuntime, {
-  onHostLinked: (registry) =>
-    void runAtomCommand(registry, relayEnvironmentDiscovery.refreshAfterMutation, undefined),
+  membership: relayEnvironmentDiscovery,
 });
 
 export const deregisterRelayEnvironment = createRuntimeCommand(connectionAtomRuntime, {
