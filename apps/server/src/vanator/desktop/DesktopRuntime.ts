@@ -80,46 +80,55 @@ export const make = Effect.fn("DesktopRuntime.make")(function* (
     const command = yield* prepare;
     yield* Ref.set(status, { state: "starting" });
 
-    const scope = yield* Scope.fork(layerScope);
-    const spawned = yield* Deferred.make<ChildProcessSpawner.ChildProcessHandle>();
-    // Hands the transport's child to this service, which watches it for an exit nobody asked for.
-    const watched = ChildProcessSpawner.make((child) =>
-      spawner.spawn(child).pipe(Effect.tap((handle) => Deferred.succeed(spawned, handle))),
-    );
-    const { connected, handle } = yield* Effect.gen(function* () {
-      const transport = yield* McpClient.stdio({ command, protocol: McpProtocol.v2025_06_18 });
-      const client = yield* McpClient.make({ name: "vanator-desktop", version: "1.0.0" }).pipe(
-        Effect.provideService(McpClient.Transport, transport),
-      );
-      return { client, tools: yield* client.listTools() };
-    }).pipe(
-      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, watched),
-      Scope.provide(scope),
-      Effect.mapError(
-        (cause) =>
-          new DesktopRuntimeError({
-            reason: "spawn_failed",
-            detail: "Windows-MCP did not start.",
-            cause,
-          }),
-      ),
-      Effect.timeoutOrElse({
-        duration: options.startupTimeout ?? STARTUP_TIMEOUT,
-        orElse: () =>
-          Effect.fail(
-            new DesktopRuntimeError({
-              reason: "startup_timeout",
-              detail: "Windows-MCP did not answer the MCP handshake in time.",
-            }),
+    // Only the handshake can be interrupted: from the scope's creation to the recorded run there
+    // is no point where an interrupt could leave a child running untracked.
+    yield* Effect.uninterruptibleMask((restore) =>
+      Effect.gen(function* () {
+        const scope = yield* Scope.fork(layerScope);
+        const spawned = yield* Deferred.make<ChildProcessSpawner.ChildProcessHandle>();
+        // Hands the transport's child to this service, which watches it for an exit nobody asked for.
+        const watched = ChildProcessSpawner.make((child) =>
+          spawner.spawn(child).pipe(Effect.tap((handle) => Deferred.succeed(spawned, handle))),
+        );
+        const handshake = Effect.gen(function* () {
+          const transport = yield* McpClient.stdio({ command, protocol: McpProtocol.v2025_06_18 });
+          const client = yield* McpClient.make({ name: "vanator-desktop", version: "1.0.0" }).pipe(
+            Effect.provideService(McpClient.Transport, transport),
+          );
+          return { client, tools: yield* client.listTools() };
+        }).pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, watched),
+          Scope.provide(scope),
+          Effect.mapError(
+            (cause) =>
+              new DesktopRuntimeError({
+                reason: "spawn_failed",
+                detail: "Windows-MCP did not start.",
+                cause,
+              }),
           ),
+          Effect.timeoutOrElse({
+            duration: options.startupTimeout ?? STARTUP_TIMEOUT,
+            orElse: () =>
+              Effect.fail(
+                new DesktopRuntimeError({
+                  reason: "startup_timeout",
+                  detail: "Windows-MCP did not answer the MCP handshake in time.",
+                }),
+              ),
+          }),
+          Effect.flatMap((connected) =>
+            Deferred.await(spawned).pipe(Effect.map((handle) => ({ connected, handle }))),
+          ),
+        );
+        const { connected, handle } = yield* restore(handshake).pipe(
+          Effect.onExit((exit) =>
+            Exit.isSuccess(exit) ? Effect.void : Scope.close(scope, Exit.void),
+          ),
+        );
+        yield* commit(scope, connected, handle);
       }),
-      Effect.flatMap((connected) =>
-        Deferred.await(spawned).pipe(Effect.map((handle) => ({ connected, handle }))),
-      ),
-      // Any exit short of a recorded run, including an interrupted start, ends the child.
-      Effect.onExit((exit) => (Exit.isSuccess(exit) ? Effect.void : Scope.close(scope, Exit.void))),
     );
-    yield* Effect.uninterruptible(commit(scope, connected, handle));
   }).pipe(
     Effect.tapError((error) =>
       Ref.set(status, {
@@ -127,10 +136,17 @@ export const make = Effect.fn("DesktopRuntime.make")(function* (
         lastError: error.detail,
       }),
     ),
-    Effect.onInterrupt(() => Ref.set(status, { state: "stopped" })),
+    // An interrupt that lands after the run was recorded must not hide it.
+    Effect.onInterrupt(() =>
+      Ref.get(running).pipe(
+        Effect.flatMap((current) =>
+          Option.isNone(current) ? Ref.set(status, { state: "stopped" }) : Effect.void,
+        ),
+      ),
+    ),
   );
 
-  /** Records a started child and watches it; runs without interruption so no child goes untracked. */
+  /** Records a started child and starts watching it. */
   const commit = Effect.fnUntraced(function* (
     scope: Scope.Closeable,
     connected: {
@@ -227,16 +243,19 @@ export const make = Effect.fn("DesktopRuntime.make")(function* (
     },
   );
 
+  // Uninterruptible like the scope close inside it, so status always ends at "stopped".
   const stop = lock.withPermits(1)(
-    Effect.gen(function* () {
-      const current = yield* Ref.get(running);
-      if (Option.isNone(current)) return;
-      yield* Ref.set(running, Option.none());
-      // The transport closes stdin, waits, then kills the tree (`taskkill /T /F` on Windows).
-      yield* Scope.close(current.value.scope, Exit.void);
-      yield* Ref.set(status, { state: "stopped" });
-      yield* Effect.logInfo("Windows-MCP stopped");
-    }),
+    Effect.uninterruptible(
+      Effect.gen(function* () {
+        const current = yield* Ref.get(running);
+        if (Option.isNone(current)) return;
+        yield* Ref.set(running, Option.none());
+        // The transport closes stdin, waits, then kills the tree (`taskkill /T /F` on Windows).
+        yield* Scope.close(current.value.scope, Exit.void);
+        yield* Ref.set(status, { state: "stopped" });
+        yield* Effect.logInfo("Windows-MCP stopped");
+      }),
+    ),
   );
 
   return DesktopRuntime.of({

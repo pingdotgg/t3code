@@ -1,8 +1,10 @@
 // @effect-diagnostics nodeBuiltinImport:off processEnvInEffect:off - the fake server is a real child process.
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
 import * as Scope from "effect/Scope";
@@ -63,12 +65,14 @@ const fakeServer = (mode: "ok" | "ignore-eof" | "silent") =>
 const recordingSpawner = Effect.gen(function* () {
   const base = yield* ChildProcessSpawner.ChildProcessSpawner;
   const pids = yield* Ref.make<ReadonlyArray<number>>([]);
+  const firstSpawn = yield* Deferred.make<number>();
   const spawner = ChildProcessSpawner.make((command) =>
-    base
-      .spawn(command)
-      .pipe(Effect.tap((handle) => Ref.update(pids, (list) => [...list, handle.pid]))),
+    base.spawn(command).pipe(
+      Effect.tap((handle) => Ref.update(pids, (list) => [...list, handle.pid])),
+      Effect.tap((handle) => Deferred.succeed(firstSpawn, handle.pid)),
+    ),
   );
-  return { spawner, pids };
+  return { spawner, pids, firstSpawn };
 });
 
 const layer = SpawnWorker.layer.pipe(Layer.provide(NodeServices.layer));
@@ -153,8 +157,23 @@ describe("DesktopRuntime", () => {
       const error = yield* runtime.start.pipe(Effect.flip);
       expect(error.reason).toBe("startup_timeout");
       expect(yield* runtime.status).toMatchObject({ state: "crashed" });
-      const [pid] = yield* Ref.get(pids);
-      expect(isAlive(pid!)).toBe(false);
+      const recorded = yield* Ref.get(pids);
+      expect(recorded).toHaveLength(1);
+      expect(isAlive(recorded[0]!)).toBe(false);
+    }).pipe(Effect.scoped, Effect.provide(layer)),
+  );
+
+  it.live("an interrupted start ends the child and reports stopped", () =>
+    Effect.gen(function* () {
+      const { spawner, firstSpawn } = yield* recordingSpawner;
+      const runtime = yield* DesktopRuntime.make(fakeServer("silent")).pipe(
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+      );
+      const starting = yield* runtime.start.pipe(Effect.forkChild);
+      const pid = yield* Deferred.await(firstSpawn);
+      yield* Fiber.interrupt(starting);
+      expect(isAlive(pid)).toBe(false);
+      expect(yield* runtime.status).toEqual({ state: "stopped" });
     }).pipe(Effect.scoped, Effect.provide(layer)),
   );
 
