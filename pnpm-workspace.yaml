@@ -81,6 +81,8 @@ catalog:
   lightningcss: 1.33.0
   objc-js: 1.5.0
   pele: ^1.8.0
+  # The relay deploy runs Alchemy migrations, whose Postgres executor needs the raw pg driver.
+  pg: 8.23.1
   plist: 3.1.1
   react: 19.3.0
   react-dom: 19.3.0
@@ -318,6 +320,8 @@ patchedDependencies:
   nitro-ui-cli@0.4.0: patches/nitro-ui-cli@0.4.0.patch
   nitro-ui-renderer@0.4.0: patches/nitro-ui-renderer@0.4.0.patch
   nitro-ui-navigation@0.4.0: patches/nitro-ui-navigation@0.4.0.patch
+  # Its warning pill's window took the status bar, keeping the iPhone Duo's clock in the rail over sheets.
+  nitro-ui-dev@0.4.0: patches/nitro-ui-dev@0.4.0.patch
   # knip --cache reuses a config file's result while the config is unchanged, even after a file it
   # imports changes, so warm runs report stale setup files. Config files are loaded on every run.
   knip@6.53.0: patches/knip@6.53.0.patch
