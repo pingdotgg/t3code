@@ -75,17 +75,6 @@ const threadKeyOf = (thread: EnvironmentThreadShell) =>
 
 const DRAG_MIME = "application/x-noeharness-card";
 
-/** One accent per column: a top rule, a dot by the name and a faint tint behind the cards. */
-const COLUMN_ACCENTS: Record<KanbanColumnId, { readonly column: string; readonly dot: string }> = {
-  backlog: { column: "border-t-zinc-400 bg-zinc-500/5", dot: "bg-zinc-400" },
-  in_progress: { column: "border-t-sky-500 bg-sky-500/5", dot: "bg-sky-500" },
-  your_turn: { column: "border-t-amber-500 bg-amber-500/5", dot: "bg-amber-500" },
-  need_review: { column: "border-t-violet-500 bg-violet-500/5", dot: "bg-violet-500" },
-  to_review: { column: "border-t-cyan-500 bg-cyan-500/5", dot: "bg-cyan-500" },
-  waiting: { column: "border-t-rose-400 bg-rose-400/5", dot: "bg-rose-400" },
-  done: { column: "border-t-emerald-500 bg-emerald-500/5", dot: "bg-emerald-500" },
-};
-
 function useColumnLabels(): Record<KanbanColumnId, string> {
   const gt = useGT();
   return {
@@ -182,7 +171,7 @@ export function KanbanPage() {
           <ArchivedList cards={board.archived} />
         ) : (
           <div className="flex min-h-0 min-w-0 flex-1 gap-3 overflow-x-auto p-3">
-            {KANBAN_COLUMNS.map((column) => (
+            {KANBAN_COLUMNS.map((column, index) => (
               <section
                 key={column}
                 aria-label={labels[column]}
@@ -196,16 +185,13 @@ export function KanbanPage() {
                 }
                 onDrop={onDrop(column)}
                 className={cn(
-                  "flex min-h-0 w-72 shrink-0 flex-col rounded-lg border border-t-2",
-                  COLUMN_ACCENTS[column].column,
-                  dropTarget === column && "border-primary bg-primary/5",
+                  "flex min-h-0 w-72 shrink-0 flex-col rounded-lg border",
+                  // Alternating solid theme shades, a quiet zebra with no hue.
+                  index % 2 === 0 ? "bg-card" : "bg-background",
+                  dropTarget === column && "border-primary",
                 )}
               >
                 <header className="flex items-center gap-2 py-1.5 ps-3 pe-1.5 text-xs font-medium text-muted-foreground">
-                  <span
-                    aria-hidden
-                    className={cn("size-2 shrink-0 rounded-full", COLUMN_ACCENTS[column].dot)}
-                  />
                   <span className="flex-1 text-foreground">{labels[column]}</span>
                   {column === "to_review" ? <ReviewLabelFilter labels={reviews.labels} /> : null}
                   <span>{board.columns[column].length}</span>
