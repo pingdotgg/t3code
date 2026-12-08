@@ -381,8 +381,11 @@ async function odfHtml(
     marks
       .filter((mark) => mark === "em" || (mark === "strong" && node.name !== "text:h"))
       .reduceRight((value, mark) => `<${mark}>${value}</${mark}>`, inner);
+  // A <p> stays inside a heading and takes its size and weight, so a frame's paragraphs go before it.
+  const heading = node.name === "text:h";
+  const lifted = heading ? runs.flatMap(([html, frame]) => (frame ? [html] : [])).join("") : "";
   const content = runs.length
-    ? runs.map(([html, frame]) => (frame ? html : wrap(html))).join("")
+    ? runs.map(([html, frame]) => (frame ? (heading ? "" : html) : wrap(html))).join("")
     : wrap(children);
   if (!tag) {
     reserveMarkup(content.length - children.length);
@@ -426,7 +429,7 @@ async function odfHtml(
       if (max > 1 && Number.isSafeInteger(span) && span > 1)
         attributes += ` ${name}="${Math.min(span, max)}"`;
     }
-  const markup = `<${tag}${attributes}>${content}</${tag}>`;
+  const markup = `${lifted}<${tag}${attributes}>${content}</${tag}>`;
   reserveMarkup(count * markup.length - children.length);
   return markup.repeat(count);
 }
