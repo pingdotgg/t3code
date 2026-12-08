@@ -7,6 +7,7 @@ import {
   buildProjectGroups,
   derivePhysicalProjectKey,
   isPickableProjectMember,
+  pickableProjectGroups,
   resolveScratchProjectScopeKey,
   selectGroupDefaultProject,
   type ProjectGroupingSettings,
@@ -121,6 +122,46 @@ export function resolveSidebarProjectScopeKeys(input: {
   return [
     ...new Set(input.keys.flatMap((key) => resolveSidebarProjectScopeKey({ ...input, key }) ?? [])),
   ];
+}
+
+/** The `environmentId:projectId` of every project in the scoped groups, or null for all projects. */
+export function sidebarScopedProjectKeys(
+  groups: ReadonlyArray<Pick<SidebarProjectSnapshot, "memberProjectRefs">>,
+): Set<string> | null {
+  return groups.length === 0
+    ? null
+    : new Set(
+        groups.flatMap((group) =>
+          group.memberProjectRefs.map(
+            (projectRef) => `${projectRef.environmentId}:${projectRef.projectId}`,
+          ),
+        ),
+      );
+}
+
+/** The projects the sidebar's persisted project filter lists, resolved outside the Sidebar. */
+export function resolvePersistedSidebarScopedProjectKeys(input: {
+  readonly projects: ReadonlyArray<Project>;
+  readonly keys: ReadonlyArray<string>;
+  readonly settings: ProjectGroupingSettings;
+  readonly primaryEnvironmentId: EnvironmentId | null;
+}): Set<string> | null {
+  if (input.keys.length === 0) return null;
+  const groups = buildSidebarProjectSnapshots({
+    projects: input.projects,
+    groupScratchProjects: true,
+    settings: input.settings,
+    primaryEnvironmentId: input.primaryEnvironmentId,
+    resolveEnvironmentLabel: () => null,
+  });
+  const scopeKeys = resolveSidebarProjectScopeKeys({
+    groups,
+    keys: input.keys,
+    settings: input.settings,
+  });
+  return sidebarScopedProjectKeys(
+    pickableProjectGroups(groups).filter((group) => scopeKeys.includes(group.projectKey)),
+  );
 }
 
 export function buildPhysicalToLogicalProjectKeyMap(input: {

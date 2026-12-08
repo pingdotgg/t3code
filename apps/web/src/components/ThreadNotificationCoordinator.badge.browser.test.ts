@@ -1,11 +1,14 @@
 import type { AnyRouter } from "@tanstack/react-router";
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ProviderInstanceId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import { Atom, AtomRegistry } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 
 import { fakeTimers, stubGlobal } from "../../test/render";
+import { buildSidebarProjectSnapshots } from "../sidebarProjectGrouping";
+import type { Project } from "../types";
+import { useUiStateStore } from "../uiStateStore";
 import { RELEASED_COMPLETION_GRACE_MS } from "./ThreadNotificationCoordinator.logic";
 
 const state = vi.hoisted(() => ({
@@ -67,6 +70,18 @@ vi.mock(import("../state/threads"), async (original) => {
     },
   };
 });
+vi.mock(import("../state/projects"), async (original) => {
+  const actual = await original();
+  return {
+    ...actual,
+    environmentProjects: {
+      ...actual.environmentProjects,
+      get projectsAtom() {
+        return projectsAtom as never;
+      },
+    },
+  };
+});
 vi.mock(import("../hooks/useSettings"), async (original) => ({
   ...(await original()),
   subscribeClientSettings: ((listener: () => void) => {
@@ -92,6 +107,7 @@ const shellAtom = Atom.family((_id: string) => Atom.make<unknown>(null));
 const environmentIdsAtom = Atom.make<ReadonlyArray<string>>([]);
 const noRequestsAtom = Atom.make(new Map());
 const noDelegatedAtom = Atom.make<ReadonlySet<string>>(new Set<string>());
+const projectsAtom = Atom.make<ReadonlyArray<Project>>([]);
 state.shells = { set: (id, value) => registry.set(shellAtom(id), value) };
 
 class TestNotification extends EventTarget {
@@ -201,6 +217,8 @@ function setup() {
   state.inApp = false;
   state.settingsListeners.clear();
   registry.set(environmentIdsAtom, ["one", "two"]);
+  useUiStateStore.getState().setSidebarProjectScopeKeys([]);
+  stack.defer(() => useUiStateStore.getState().setSidebarProjectScopeKeys([]));
   state.shells.set("one", shell());
   state.shells.set("two", shell());
   focused = false;
@@ -435,4 +453,39 @@ it("gives each Windows notification for a thread its own tag and closes the prev
     to: "/$environmentId/$threadId",
     params: { environmentId: EnvironmentId.make("one"), threadId: "thread" },
   });
+});
+
+it("stays quiet for threads outside this tab's sidebar project filter", async () => {
+  await using app = setup();
+  const project = (id: string): Project => ({
+    id: ProjectId.make(id),
+    environmentId: EnvironmentId.make("one"),
+    title: id,
+    workspaceRoot: `/repos/${id}`,
+    repositoryIdentity: null,
+    defaultModelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+    createdAt: "2026-09-13T07:00:00.000Z",
+    updatedAt: "2026-09-13T07:00:00.000Z",
+    scripts: [],
+  });
+  const projects = [project("project"), project("other")];
+  registry.set(projectsAtom, projects);
+  const [ownKey, otherKey] = buildSidebarProjectSnapshots({
+    projects,
+    settings: { sidebarProjectGroupingMode: "repository", sidebarProjectGroupingOverrides: {} },
+    primaryEnvironmentId: EnvironmentId.make("one"),
+    resolveEnvironmentLabel: () => null,
+  }).map((group) => group.projectKey);
+  useUiStateStore.getState().setSidebarProjectScopeKeys([otherKey!]);
+  app.start();
+  const completed = (turnId: string, completedAt: string) =>
+    shell({ latestTurn: { turnId, state: "completed", completedAt } });
+
+  state.shells.set("one", completed("turn-1", "2026-09-13T07:05:00.000Z"));
+  expect(TestNotification.sent).toEqual([]);
+  expect(state.sound).not.toHaveBeenCalled();
+
+  useUiStateStore.getState().setSidebarProjectScopeKeys([ownKey!]);
+  state.shells.set("one", completed("turn-2", "2026-09-13T07:06:00.000Z"));
+  expect(TestNotification.sent.map(({ title }) => title)).toEqual(["Thread completed"]);
 });

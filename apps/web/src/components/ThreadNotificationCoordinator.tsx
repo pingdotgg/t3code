@@ -11,6 +11,7 @@ import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entitie
 import type { EnvironmentId, OrchestrationV2ThreadShell, ThreadId } from "@t3tools/contracts";
 import { monitorHoldsWakeCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import type { ClientSettings } from "@t3tools/contracts/settings";
+import { selectProjectGroupingSettings } from "@t3tools/client-runtime/state/project-grouping";
 import * as Option from "effect/Option";
 import type { AtomRegistry } from "effect/reactivity";
 import {
@@ -23,8 +24,12 @@ import {
 import { getClientSettings, subscribeClientSettings } from "../hooks/useSettings";
 import { isWindowsPlatform } from "../lib/utils";
 import { environmentSummaries } from "../state/presentation";
+import { primaryEnvironmentIdAtom } from "../state/primaryEnvironment";
+import { environmentProjects } from "../state/projects";
 import { environmentShell } from "../state/shell";
 import { environmentThreadShells } from "../state/threads";
+import { resolvePersistedSidebarScopedProjectKeys } from "../sidebarProjectGrouping";
+import { useUiStateStore } from "../uiStateStore";
 import {
   hasDesktopNotifications,
   hasNotificationSound,
@@ -166,6 +171,18 @@ export function startThreadNotifications(
       registry
         .get(environmentThreadShells.hiddenThreadKeysAtom)
         .has(threadKey({ environmentId, threadId: thread.id }))
+    )
+      return;
+    // Each tab announces only the projects its sidebar project filter lists.
+    const scopedProjectKeys = resolvePersistedSidebarScopedProjectKeys({
+      projects: registry.get(environmentProjects.projectsAtom),
+      keys: useUiStateStore.getState().sidebarProjectScopeKeys,
+      settings: selectProjectGroupingSettings(getClientSettings()),
+      primaryEnvironmentId: registry.get(primaryEnvironmentIdAtom),
+    });
+    if (
+      scopedProjectKeys !== null &&
+      !scopedProjectKeys.has(`${environmentId}:${thread.projectId}`)
     )
       return;
     const { notificationMode: mode, inAppNotificationsEnabled } = getClientSettings();
