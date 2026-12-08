@@ -302,6 +302,8 @@ const makeLaptop = (
   pauseFirstPack?: Effect.Effect<void>,
   laptopProjects: ReadonlyArray<Project> = [projectAt("project:laptop", laptopRepo)],
   taskFolder?: TaskFolder,
+  // Runs after each settle reads a thread's turns, before it acts on them.
+  afterSettleReadsTurns?: Effect.Effect<void>,
 ) =>
   Effect.gen(function* () {
     const linking = yield* layerLinkingEnvironment(laptop).pipe(Layer.build);
@@ -367,6 +369,30 @@ const makeLaptop = (
               });
             }),
           ).pipe(Layer.provide(HandoffGit.layer));
+    const threadsHere =
+      afterSettleReadsTurns === undefined
+        ? Layer.empty
+        : Layer.effect(
+            ThreadManagement.ThreadManagementService,
+            Effect.gen(function* () {
+              const threads = yield* ThreadManagement.ThreadManagementService;
+              return ThreadManagement.ThreadManagementService.of({
+                ...threads,
+                getThreadRecords: (id, kinds, options) => {
+                  const read: ReadonlyArray<string> = kinds;
+                  return threads
+                    .getThreadRecords(id, kinds, options)
+                    .pipe(
+                      Effect.tap(() =>
+                        read.includes("runs") && read.includes("messages")
+                          ? afterSettleReadsTurns
+                          : Effect.void,
+                      ),
+                    );
+                },
+              });
+            }),
+          ).pipe(Layer.provide(Layer.succeedContext(core)));
     const layerHere = ThreadHandoff.layer.pipe(
       Layer.provideMerge(forwarding),
       Layer.provide(handoffGit),
@@ -388,6 +414,7 @@ const makeLaptop = (
         }),
       ),
       Layer.provide(Layer.succeedContext(linking)),
+      Layer.provide(threadsHere),
       Layer.provide(Layer.succeedContext(core)),
       Layer.provide(VcsProcess.layer),
       Layer.provide(NodeCrypto.layer),
@@ -530,9 +557,13 @@ it.live("finishes the original thread move after disconnecting during packaging"
   ).pipe(Effect.provide(layerTestHost)),
 );
 
-it.live.each([0, 2])(
-  "a thread moves with its conversation and work after %i lost import replies",
-  (lost) =>
+it.live.each([
+  { lost: 0, checkoutRemoved: false },
+  { lost: 2, checkoutRemoved: false },
+  { lost: 2, checkoutRemoved: true },
+])(
+  "a thread moves with its conversation and work after $lost lost import replies (checkout removed: $checkoutRemoved)",
+  ({ lost, checkoutRemoved }) =>
     Effect.scoped(
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
@@ -572,6 +603,10 @@ it.live.each([0, 2])(
           yield* Effect.flip(start);
           const before = yield* a.orchestrator.getThreadProjection(threadId);
           expect(before.thread.handoff?.state).toBe("departing");
+          if (checkoutRemoved) {
+            expect((yield* b.orchestrator.getShellSnapshot()).threads).toHaveLength(1);
+            yield* fileSystem.remove(laptopRepo, { recursive: true });
+          }
           yield* a.handoff.settle(threadId);
         } else {
           yield* start;
@@ -1466,4 +1501,97 @@ it.live(
         expect((yield* Ref.get(turns)).at(-1)?.text).toContain("SELF_HANDOFF_CONTINUE");
       }),
     ).pipe(Effect.provide(layerTestHost)),
+);
+
+it.live("a move accepted while startup recovery runs departs when its turn ends", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const { root, laptopRepo, boxRepo } = yield* makeRepos;
+      yield* git(boxRepo, ["remote", "remove", "origin"]);
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns);
+      const turnEnds = yield* Deferred.make<void>();
+      // The startup sweep stops once it has seen the turn still running.
+      const sweepSawTurn = yield* Deferred.make<void>();
+      const sweepResumes = yield* Deferred.make<void>();
+      const pauseSweep = yield* Ref.make(false);
+      const a = yield* makeLaptop(
+        laptopRepo,
+        turns,
+        Deferred.await(turnEnds),
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        Ref.getAndSet(pauseSweep, false).pipe(
+          Effect.flatMap((pause) =>
+            pause
+              ? Deferred.succeed(sweepSawTurn, undefined).pipe(
+                  Effect.andThen(Deferred.await(sweepResumes)),
+                )
+              : Effect.void,
+          ),
+        ),
+      );
+      yield* linkTo(a.links, b, "full-access");
+      yield* createThread(a, laptopRepo);
+      yield* a.orchestrator.dispatch({
+        type: "message.dispatch",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("command:send:startup"),
+        threadId,
+        messageId: MessageId.make("message:startup"),
+        text: "Move this to the box.",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+      });
+      yield* until(a.orchestrator, threadId, (projection) =>
+        projection.runs.some((run) => run.status === "running"),
+      );
+      yield* a.handoff.propose(
+        {
+          environmentId: laptop.environmentId,
+          requestNamespace: "test",
+          thread: {
+            threadId,
+            providerSessionId: "session",
+            providerInstanceId: modelSelection.instanceId,
+          },
+          client: undefined,
+          capabilities: new Set(["orchestration"]),
+          issuedAt: 0,
+        },
+        { environmentId: box.environmentId, continuationPrompt: "SELF_HANDOFF_CONTINUE" },
+      );
+      const card = (yield* a.orchestrator.getThreadProjection(threadId)).turnItems.find(
+        (item) => item.type === "handoff_request",
+      );
+      if (card === undefined) return yield* Effect.die("no card");
+      const accepted = yield* a.handoff.start({
+        threadId,
+        environmentId: box.environmentId,
+        projectId: ProjectId.make("project:box"),
+        turnItemId: card.id,
+      });
+      expect(accepted.state).toBe("pending");
+
+      yield* Ref.set(pauseSweep, true);
+      // The turn ends after the sweep looked and before the server watches turns end.
+      yield* a.handoff.start_();
+      yield* Deferred.await(sweepSawTurn);
+      yield* Deferred.succeed(turnEnds, undefined);
+      // Its checkpoint lands too: that settles the run once more, and a watcher would see it.
+      yield* until(a.orchestrator, threadId, (projection) =>
+        projection.runs.every((run) => run.checkpointId != null),
+      );
+      yield* Deferred.succeed(sweepResumes, undefined);
+      yield* until(
+        a.orchestrator,
+        threadId,
+        (projection) => projection.thread.handoff?.state === "departed",
+      );
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
 );

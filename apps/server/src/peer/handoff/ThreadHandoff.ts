@@ -620,6 +620,9 @@ const make = Effect.gen(function* () {
         ...(thread.movedSubagentBranches ?? []).map((branch) => ({ branch })),
         ...[...checkouts].map(([cwd, branch]) => ({ cwd, branch })),
       ];
+      // A retry still confirms the import it sent when the checkout is gone since.
+      const orSentBundle = <E>(error: E) =>
+        handoff.sentBundle === undefined ? Effect.fail(error) : Effect.undefined;
       const packed =
         cwd === undefined
           ? undefined
@@ -636,14 +639,28 @@ const make = Effect.gen(function* () {
                 Effect.mapError(
                   (error) => new ThreadHandoffError({ reason: "refused", message: error.message }),
                 ),
+                Effect.catch(orSentBundle),
               );
+      const uploaded =
+        packed === undefined
+          ? undefined
+          : yield* upload(scope, handoff.environmentId, packed).pipe(
+              Effect.map((attachmentId) => ({
+                attachmentId,
+                branch: packed.branch,
+                tip: packed.tip,
+                snapshot: packed.snapshot,
+              })),
+              Effect.catch(orSentBundle),
+            );
+      const bundle = uploaded ?? handoff.sentBundle;
       const extras = packed?.extras ?? [];
       const subagentBranches = extras.flatMap(({ branch, commit }) =>
         commit === null ? [] : [{ branch, commit }],
       );
       const continuation =
         handoff.continuationPrompt ??
-        (packed === undefined
+        (bundle === undefined
           ? "This thread was moved here with its conversation. Continue where it left off."
           : DEFAULT_CONTINUATION);
       const lfsNotice = packed?.lfs
@@ -651,8 +668,6 @@ const make = Effect.gen(function* () {
         : extras.some((extra) => extra.commit !== null && extra.lfs)
           ? ` Some moved subagent branches contain Git LFS pointers. ${LFS_DOWNLOAD_GUIDANCE}`
           : "";
-      const attachmentId =
-        packed === undefined ? undefined : yield* upload(scope, handoff.environmentId, packed);
       const importArgs = {
         source: {
           environmentId: hereId,
@@ -667,16 +682,7 @@ const make = Effect.gen(function* () {
         messages: yield* conversation(threadId, subagentReports(subagents, extras)),
         continuationPrompt: continuation.slice(0, 120_000 - lfsNotice.length) + lfsNotice,
         ...(subagentBranches.length === 0 ? {} : { subagentBranches }),
-        ...(packed === undefined || attachmentId === undefined
-          ? {}
-          : {
-              bundle: {
-                attachmentId,
-                branch: packed.branch,
-                tip: packed.tip,
-                snapshot: packed.snapshot,
-              },
-            }),
+        ...(bundle === undefined ? {} : { bundle }),
       };
       const importWith = (args: typeof importArgs & { readonly group?: ThreadGroup }) =>
         forwarding.call(scope, ProjectToolkit.tools.t3_thread_import, handoff.environmentId, args);
@@ -695,7 +701,11 @@ const make = Effect.gen(function* () {
         yield* setHandoff(
           threadId,
           "departing",
-          { ...handoff, confirmingImport: true },
+          {
+            ...handoff,
+            confirmingImport: true,
+            ...(bundle === undefined ? {} : { sentBundle: bundle }),
+          },
           "confirming-import",
         ).pipe(
           Effect.tap(() => Effect.sync(() => recovering.set(threadId, handoff.handoffId))),
@@ -1189,19 +1199,26 @@ const make = Effect.gen(function* () {
   const start_: ThreadHandoff["Service"]["start_"] = () =>
     forkParked(
       Effect.gen(function* () {
+        const snapshot = yield* projections.getShellSnapshot().pipe(Effect.option);
         // Moves a restart cut short, or that were waiting for a turn that ended meanwhile.
-        const shells = yield* projections.getShellSnapshot().pipe(
-          Effect.map((snapshot) => snapshot.threads),
-          Effect.orElseSucceed(() => []),
-        );
         yield* Effect.forEach(
-          shells.filter(
-            (shell) => shell.handoff?.state === "pending" || shell.handoff?.state === "departing",
-          ),
+          Option.match(snapshot, {
+            onNone: () => [],
+            onSome: (shells) =>
+              shells.threads.filter(
+                (shell) =>
+                  shell.handoff?.state === "pending" || shell.handoff?.state === "departing",
+              ),
+          }),
           (shell) => settle(shell.id).pipe(Effect.forkIn(handoffs)),
           { discard: true },
         );
-        yield* threads.streamDomainEvents.pipe(
+        // Turns that ended from the snapshot on, during that sweep included, still settle.
+        const ended = Option.match(snapshot, {
+          onNone: () => threads.streamDomainEvents,
+          onSome: ({ snapshotSequence }) => threads.streamDomainEventsFrom(snapshotSequence),
+        });
+        yield* ended.pipe(
           Stream.filter(
             (event) =>
               event.type === "run.updated" &&

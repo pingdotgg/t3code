@@ -127,12 +127,12 @@ const summary = await Effect.runPromise(
       ),
       ({ model, entry, index }) =>
         sample(entry, model, index).pipe(
-          Effect.catchDefect((defect) =>
+          Effect.catchCause((cause) =>
             Effect.succeed({
               model,
               case: entry.id,
               sample: index,
-              problems: [`The sample did not run: ${String(defect)}`],
+              problems: [`The sample did not run: ${String(cause)}`],
               tokens: 0,
             }),
           ),
