@@ -843,6 +843,55 @@ describe("pending mobile thread moves", () => {
 });
 
 describe("thread drag destinations", () => {
+  it("moves a pinned group member up by one visible row", () => {
+    const group = { id: "release", name: "Release" };
+    const modelSelection = makeRawThreadShell({}).modelSelection;
+    const threads = [
+      makeThread({
+        id: ThreadId.make("a"),
+        title: "A",
+        pinnedAt: NOW,
+        pinOrderKey: "a",
+        modelSelection,
+        group,
+      }),
+      makeThread({ id: ThreadId.make("c"), title: "C", pinnedAt: NOW, pinOrderKey: "m" }),
+      makeThread({
+        id: ThreadId.make("b"),
+        title: "B",
+        pinnedAt: NOW,
+        pinOrderKey: "z",
+        modelSelection,
+        group,
+      }),
+    ];
+    const visibleOrder = (rows: EnvironmentThreadShell[]) =>
+      buildThreadListV2Items({
+        threads: rows,
+        environmentId: null,
+        searchQuery: "",
+        now: NOW,
+      }).items.map(({ thread }) => thread.title);
+    expect(visibleOrder(threads)).toEqual(["A", "B", "C"]);
+
+    const section = "pinned";
+    const ordered = getThreadListV2OrderedSection({ threads, section, now: NOW });
+    const assignments = createThreadMovePlanner({
+      ordered,
+      allThreads: threads,
+      section,
+      reorderableEnvironmentIds: new Set([environmentId]),
+    })(`${environmentId}:b`, "up");
+    const confirmed = threads.map((thread) => ({
+      ...thread,
+      pinOrderKey:
+        assignments?.find(({ id }) => id === `${thread.environmentId}:${thread.id}`)?.orderKey ??
+        thread.pinOrderKey,
+    }));
+
+    expect(visibleOrder(confirmed)).toEqual(["B", "A", "C"]);
+  });
+
   it("moves across multiple rows while keeping hidden anchors in place", () => {
     expect(
       threadOrderAfterMove(["a", "hidden", "b", "c"], "c", {
