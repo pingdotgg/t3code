@@ -298,9 +298,17 @@ function TextFile(
     })();
   // The server reads only UTF-8. Like web and apps/mobile, a file it rejects is decoded from its
   // downloaded bytes (UTF-16 with a BOM, GBK, CP949); this screen never saves, so that is safe.
+  // A download, since the server signs inline previews only for types it can render.
   const decodedUrl = useAssetUrlState(
     threadRef.environmentId,
-    binaryFile ? workspaceAssetResource(threadRef, cwd, path) : null,
+    binaryFile
+      ? {
+          _tag: "media-file",
+          threadId: threadRef.threadId,
+          path: resolveWorkspaceFilePath(path, cwd),
+          disposition: "attachment",
+        }
+      : null,
   );
   const decodedResult = useAtomValue(
     decodedUrl._tag === "Success"
