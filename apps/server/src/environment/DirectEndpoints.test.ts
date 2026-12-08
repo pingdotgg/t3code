@@ -145,6 +145,20 @@ describe("resolveBoundEndpoints", () => {
     ]);
   });
 
+  it("skips Kubernetes service and Calico tunnel addresses, which no client reaches", () => {
+    const interfaces = {
+      ...INTERFACES,
+      "kube-ipvs0": [...virtualInterface("10.233.0.1"), ...virtualInterface("10.233.0.3")],
+      tunl0: virtualInterface("10.234.5.1", "00:00:00:00:00:00"),
+    };
+    expect(
+      resolveBoundEndpoints({ platform: "linux", host: "0.0.0.0", port: 3773, interfaces }),
+    ).toEqual([
+      { kind: "lan", httpBaseUrl: "http://192.168.1.10:3773/" },
+      { kind: "tailnet", httpBaseUrl: "http://100.101.102.103:3773/" },
+    ]);
+  });
+
   it("never reports a public address, which would carry the credential over plain HTTP", () => {
     expect(
       resolveBoundEndpoints({

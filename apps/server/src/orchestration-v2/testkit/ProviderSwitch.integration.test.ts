@@ -4543,7 +4543,7 @@ describe("orchestration v2 provider switching", () => {
         const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
         const closedSessions = yield* Ref.make<ReadonlyArray<string>>([]);
         const runtimeStarts = yield* Ref.make<ReadonlyArray<string>>([]);
-        // A queued start has nobody to refuse, so a busy session must stay up.
+        // A queued start has nobody to refuse, and it still ends the busy session.
         const backgroundWork = yield* Ref.make(queued);
         const started = yield* Deferred.make<void>();
         const release = yield* Deferred.make<void>();
@@ -4658,8 +4658,9 @@ describe("orchestration v2 provider switching", () => {
           }
           yield* worker.drain();
           yield* waitForIdle(freshThreadId);
-          // Claude hosts one native thread per session, so an idle old one is closed.
-          assert.deepEqual(yield* Ref.get(closedSessions), queued ? [] : [firstSession.id]);
+          // Claude hosts one native thread per session, so the old one is closed. A busy one
+          // left running would wake on its background work outside the new conversation.
+          assert.deepEqual(yield* Ref.get(closedSessions), [firstSession.id]);
           yield* Ref.set(backgroundWork, false);
           let startsBeforeRecovery = 0;
           if (broken) {
@@ -4994,6 +4995,100 @@ describe("orchestration v2 provider switching", () => {
         ),
       );
     }),
+  );
+
+  // regression: #50736 a follow-up in a thread a fresh-session schedule launched went to its first run's session
+  it.live(
+    "continues the latest scheduled run when a fresh-session schedule launched the thread",
+    () =>
+      Effect.gen(function* () {
+        const cwd = yield* checkpointWorkspace("scheduled-fresh-launched");
+        const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+        const layerRegistry = ProviderAdapterRegistry.layerFromAdapters([
+          makeTestAdapter({
+            instanceId: CLAUDE_MODEL_SELECTION.instanceId,
+            driver: CLAUDE_DRIVER,
+            capabilities: ClaudeProviderCapabilitiesV2,
+            modelSelection: CLAUDE_MODEL_SELECTION,
+            responseByRunOrdinal: {},
+            capturedTurns,
+            nativeThreadGeneration: yield* Ref.make(0),
+          }),
+        ]);
+        const threadId = ThreadId.make("thread:scheduled-fresh-launched");
+        yield* Effect.gen(function* () {
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+          yield* orchestrator.dispatch({
+            type: "thread.create",
+            createdBy: "user",
+            creationSource: "web",
+            commandId: CommandId.make("command:scheduled-fresh-launched:create"),
+            threadId,
+            projectId: ProjectId.make("project:scheduled-fresh-launched"),
+            title: "Thread launched by a fresh-session schedule",
+            modelSelection: CLAUDE_MODEL_SELECTION,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: cwd,
+          });
+          // The schedule's first run launches the thread without freshContext, like ThreadLaunchService.
+          for (const [name, origin] of [
+            ["scheduled-first", "launch"],
+            ["scheduled-second", "fresh"],
+            ["scheduled-third", "fresh"],
+            ["user-follow-up", "user"],
+          ] as const) {
+            yield* orchestrator.dispatch({
+              type: "message.dispatch",
+              createdBy: "user",
+              creationSource: "web",
+              commandId: CommandId.make(`command:scheduled-fresh-launched:${name}`),
+              threadId,
+              messageId: MessageId.make(`message:scheduled-fresh-launched:${name}`),
+              text: name,
+              attachments: [],
+              modelSelection: CLAUDE_MODEL_SELECTION,
+              dispatchMode: { type: "queue_after_active" },
+              ...(origin === "user"
+                ? {}
+                : { scheduledTaskId: ScheduledTaskId.make("scheduled-fresh-launched") }),
+              ...(origin === "fresh" ? { freshContext: true } : {}),
+            });
+            yield* worker.drain();
+            yield* waitForIdle(threadId);
+          }
+          const turns = yield* Ref.get(capturedTurns);
+          const turnFor = (name: string) => turns.find((turn) => turn.text.endsWith(name))!;
+          assert.notEqual(
+            turnFor("scheduled-third").nativeThreadId,
+            turnFor("scheduled-first").nativeThreadId,
+          );
+          assert.equal(
+            turnFor("user-follow-up").nativeThreadId,
+            turnFor("scheduled-third").nativeThreadId,
+          );
+        }).pipe(
+          Effect.provide(
+            ProviderReplayHarness.layerWithRegistry(
+              {
+                name: "scheduled-fresh-launched",
+                runtimePolicyOverride: {
+                  cwd,
+                  approvalPolicy: "never",
+                  sandboxPolicy: {
+                    type: "readOnly",
+                    access: { type: "fullAccess" },
+                    networkAccess: false,
+                  },
+                },
+              },
+              layerRegistry,
+            ),
+          ),
+        );
+      }),
   );
 
   // regression: #44614 a delegated task's completion woke the scheduled fresh run's session
