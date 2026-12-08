@@ -438,10 +438,9 @@ it.effect("waitForThread follows a restart continuation instead of the cut run",
                 (cause) => new Orchestrator.OrchestratorProjectionError({ threadId: id, cause }),
               ),
               Effect.tap((records) =>
-                Queue.offer(
-                  reads,
-                  "runs" in records && Array.isArray(records.runs) ? records.runs.length : 0,
-                ),
+                "runs" in records && Array.isArray(records.runs)
+                  ? Queue.offer(reads, records.runs.length)
+                  : Effect.void,
               ),
             ),
         }),
