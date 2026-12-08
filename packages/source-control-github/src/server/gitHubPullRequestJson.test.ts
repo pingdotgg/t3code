@@ -626,6 +626,36 @@ describe("pull request detail decoding", () => {
     },
   );
 
+  it("keeps a failed run's check when a newer run of the same workflow skipped it", () => {
+    const run = { name: "ci", workflowName: "CI", status: "COMPLETED" };
+    const failedUrl = "https://github.com/pingdotgg/t3code/actions/runs/41/job/1";
+    const detail = detailOf([
+      inWorkflow({
+        ...run,
+        runNumber: 41,
+        conclusion: "FAILURE",
+        startedAt: "2026-12-01T10:00:00Z",
+        completedAt: "2026-12-01T10:05:00Z",
+        detailsUrl: failedUrl,
+      }),
+      inWorkflow({
+        ...run,
+        runNumber: 42,
+        conclusion: "SKIPPED",
+        startedAt: "2026-12-01T10:10:00Z",
+        completedAt: "2026-12-01T10:10:00Z",
+        detailsUrl: "https://github.com/pingdotgg/t3code/actions/runs/42/job/2",
+      }),
+    ]);
+
+    expect(detail.checks.map((check) => [check.name, check.status, check.url])).toContainEqual([
+      "ci",
+      "failure",
+      failedUrl,
+    ]);
+    expect(detail.checksState).toBe("failing");
+  });
+
   it("merges reviews with comments in time order and keeps a bodyless approval", () => {
     const detail = expectSuccess(activity(JSON.parse(detailJson) as Record<string, unknown>));
     expect(detail.comments.map((comment) => comment.id)).toEqual(["r1", "c1", "r2"]);
