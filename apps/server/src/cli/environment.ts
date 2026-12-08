@@ -67,7 +67,12 @@ const runWithPeerLinks = Effect.fn("environment.runWithPeerLinks")(function* <A,
             FetchHttpClient.layer,
           ),
         ),
-        Layer.provide(ServerEnvironment.layer.pipe(Layer.provide(ServerSecretStore.layer))),
+        Layer.provide(
+          ServerEnvironment.layer.pipe(
+            Layer.provide(ServerSecretStore.layer),
+            Layer.provide(ManagedPolicy.layer),
+          ),
+        ),
         Layer.provide(
           ServerSettings.layer.pipe(
             Layer.provide(

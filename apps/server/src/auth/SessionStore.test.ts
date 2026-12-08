@@ -217,6 +217,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("SessionStore.lay
       yield* sessions.renew(client.token, {
         proofKeyThumbprint: relaySessionInput.proofKeyThumbprint,
         consumeProof: Effect.void,
+        identifyProxy: Effect.die("A paired session never reads the gateway's sign-in."),
         ...renewable,
       });
       yield* TestClock.adjust(Duration.millis(120 * 60_000 - 1));

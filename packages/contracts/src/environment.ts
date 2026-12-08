@@ -251,8 +251,17 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   issueTrackerAccounts: Schema.optionalKey(Schema.Boolean),
   /** Max count-windowed stream chunks a single WebSocket Ack releases when `?ackWindow=<n>` is set. */
   wsAckWindow: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))),
+  /**
+   * The server trusts its identity gateway and issues sessions at `/api/auth/proxy-session`.
+   * `mode` is `optional` or `required`. Loose on purpose: a client must still read a version or
+   * mode it does not know, to say it needs an update instead of offering pairing.
+   */
+  proxySignIn: Schema.optionalKey(Schema.Struct({ version: Schema.Int, mode: Schema.String })),
 });
 export type ExecutionEnvironmentCapabilities = typeof ExecutionEnvironmentCapabilities.Type;
+
+/** The proxy sign-in flow this build speaks; a server advertises it as `proxySignIn.version`. */
+export const PROXY_SIGN_IN_VERSION = 1;
 
 export const ExecutionEnvironmentDescriptor = Schema.Struct({
   environmentId: EnvironmentId,

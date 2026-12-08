@@ -23,7 +23,11 @@ const describePolicy = (
 ) => {
   const { document } = policy;
   if (document === undefined || loaded === null) {
-    return "No managed policy on this machine. Every setting belongs to the user.\n";
+    return [
+      "No managed policy on this machine. Every setting belongs to the user.",
+      ...describeProxySignIn(policy.proxySignIn),
+      "",
+    ].join("\n");
   }
   const settings = Object.entries(document.settings ?? {});
   const lines = [
@@ -39,8 +43,30 @@ const describePolicy = (
   if (document.limits !== undefined) {
     lines.push("", "Limits:", JSON.stringify(document.limits, null, 2));
   }
+  lines.push(...describeProxySignIn(policy.proxySignIn));
   return `${lines.join("\n")}\n`;
 };
+
+/** The identity gateway in effect, which a standalone host may set outside the policy file. */
+const describeProxySignIn = (trust: ManagedPolicy.ManagedPolicy["Service"]["proxySignIn"]) =>
+  trust === undefined
+    ? []
+    : [
+        "",
+        "Proxy sign-in:",
+        `  source: ${trust.source}`,
+        `  provider: ${trust.provider.kind}`,
+        `  mode: ${trust.mode}`,
+        `  origin: ${trust.publicOrigin}`,
+        `  assignments: ${trust.assignments.size}`,
+        ...(trust.mode === "required"
+          ? [
+              "  Required mode runs only on a headless server (`t3 serve` or the background service).",
+              "  On the next start it revokes every session and pairing link that did not come through",
+              "  proxy sign-in. List them first with `t3 auth session list` and `t3 auth pairing list`.",
+            ]
+          : []),
+      ];
 
 /** Whether the server running from this T3 home loaded the installed policy, which waits for a restart. */
 export const describeRunningServer = Effect.fn("cli.policy.describeRunningServer")(function* (

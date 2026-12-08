@@ -2017,6 +2017,9 @@ export const layerWsRpc = (
   Layer.effectContext(
     Effect.gen(function* () {
       const currentSessionId = currentSession.sessionId;
+      // Asset links a proxy session mints serve only the person it belongs to.
+      const assetLinkBinding =
+        currentSession.proxy === undefined ? {} : { boundSessionId: currentSessionId };
       const sql = yield* SqlClient.SqlClient;
       const threadManagement = yield* ThreadManagementService.ThreadManagementService;
       const intakeContext = yield* Effect.context<
@@ -4083,12 +4086,13 @@ export const layerWsRpc = (
                 path.isAbsolute(input.resource.path) &&
                 !isNetworkPath(input.resource.path))
             ) {
-              return yield* issueAssetUrl({ resource: input.resource });
+              return yield* issueAssetUrl({ resource: input.resource, ...assetLinkBinding });
             }
             if (input.resource._tag === "draft-workspace-file") {
               return yield* issueAssetUrl({
                 resource: input.resource,
                 workspaceRoot: input.resource.cwd,
+                ...assetLinkBinding,
               });
             }
             if (input.resource._tag === "project-favicon") {
@@ -4118,6 +4122,7 @@ export const layerWsRpc = (
                 ...(clone !== null && clone.destinationPath === project.value.workspaceRoot
                   ? { projectCheckout: clone.phase === "done" ? "cloned" : "pending" }
                   : {}),
+                ...assetLinkBinding,
               });
             }
             const thread = yield* threadManagement
@@ -4148,6 +4153,7 @@ export const layerWsRpc = (
             return yield* issueAssetUrl({
               resource: input.resource,
               workspaceRoot: thread.thread.worktreePath ?? project.value.workspaceRoot,
+              ...assetLinkBinding,
             });
           }),
         [WS_METHODS.assetsPersistChatAttachments]: (input) =>

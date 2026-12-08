@@ -14,6 +14,7 @@ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as EnvironmentAuth from "./EnvironmentAuth.ts";
 import * as PairingGrantStore from "./PairingGrantStore.ts";
+import * as ProxyIdentity from "./ProxyIdentity.ts";
 
 import * as ServerSecretStore from "./ServerSecretStore.ts";
 import * as SessionStore from "./SessionStore.ts";
@@ -67,6 +68,11 @@ const makeBearerRequest = (
   }) as unknown as Parameters<
     EnvironmentAuth.EnvironmentAuth["Service"]["authenticateHttpRequest"]
   >[0];
+
+// A paired session's renewal never reads the request; only a proxy session's does.
+const noRequest = { cookies: {}, headers: {} } as unknown as Parameters<
+  EnvironmentAuth.EnvironmentAuth["Service"]["authenticateHttpRequest"]
+>[0];
 
 const requestMetadata = {
   deviceType: "desktop" as const,
@@ -307,7 +313,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
           dpopFailureReason: "replay",
         });
         const rejected = yield* serverAuth
-          .renewAccessToken(paired.access_token, key.thumbprint, Effect.fail(replay))
+          .renewAccessToken(paired.access_token, key.thumbprint, Effect.fail(replay), noRequest)
           .pipe(Effect.flip);
         expect(rejected).toBe(replay);
         expect(yield* sessionExpiry(sessionId)).toBe(pairedAt + 30 * 24 * 60 * 60 * 1000);
@@ -316,6 +322,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
           paired.access_token,
           key.thumbprint,
           Effect.void,
+          noRequest,
         );
         expect(renewed.scope).toBe("orchestration:read");
         const verified = yield* sessions.verify(renewed.access_token);
@@ -328,6 +335,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
               token,
               thumbprint,
               Effect.die("Invalid credentials cannot consume a proof."),
+              noRequest,
             )
             .pipe(Effect.flip);
         const wrongKey = yield* refused(renewed.access_token, other.thumbprint);
@@ -410,12 +418,13 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
           paired.access_token,
           key.thumbprint,
           Effect.void,
+          noRequest,
         );
         expect((yield* sessions.verify(renewed.access_token)).sessionId).toBe(sessionId);
 
         expect(yield* serverAuth.revokeClientSession(admin.sessionId, sessionId)).toBe(true);
         const refused = yield* serverAuth
-          .renewAccessToken(renewed.access_token, key.thumbprint, Effect.void)
+          .renewAccessToken(renewed.access_token, key.thumbprint, Effect.void, noRequest)
           .pipe(Effect.flip);
         expect(refused._tag).toBe("ServerAuthInvalidCredentialError");
       }).pipe(Effect.provide(layerEnvironmentAuth({ mode: "web", host: "192.168.1.50" }))),
@@ -819,9 +828,10 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
               pairingLinks.consume(credential, input).pipe(Effect.tap(() => afterSpend)),
           }),
           Effect.provide(
-            Layer.merge(
-              ManagedPolicy.layerTest(),
-              ServerSecretStore.layer.pipe(Layer.provideMerge(layerServerConfig())),
+            Layer.mergeAll(ProxyIdentity.layer, ServerEnvironment.layerIdentity).pipe(
+              Layer.provideMerge(ManagedPolicy.layerTest()),
+              Layer.provideMerge(ServerSecretStore.layer),
+              Layer.provideMerge(layerServerConfig()),
             ),
           ),
         );

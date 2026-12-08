@@ -52,7 +52,12 @@ import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 import { OtlpTracer, OtlpSerialization } from "effect/observability";
 
 import * as ServerConfig from "./config.ts";
-import { ASSET_ROUTE_PREFIX, readMcpAppHtml, resolveAsset } from "./assets/AssetAccess.ts";
+import {
+  ASSET_ROUTE_PREFIX,
+  readAssetSessionBinding,
+  readMcpAppHtml,
+  resolveAsset,
+} from "./assets/AssetAccess.ts";
 import { sourceControlMediaResponse } from "./assets/sourceControlMediaResponse.ts";
 import { statMediaFile, streamMediaFile, type OpenMediaFile } from "./assets/MediaFile.ts";
 import {
@@ -711,10 +716,14 @@ export const layerAssetRoute = HttpRouter.add(
       return HttpServerResponse.text("Not Found", { status: 404 });
     }
 
-    const asset = yield* resolveAsset(
-      suffix.slice(0, separatorIndex),
-      suffix.slice(separatorIndex + 1),
-    );
+    // A link a proxy session minted serves only that person, and where proxy sign-in is
+    // required no other link is served. A refusal reads as a missing file either way.
+    const link = yield* readAssetSessionBinding(suffix.slice(0, separatorIndex));
+    const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
+    if (link === null || !(yield* serverAuth.admitAssetRequest(request, link.boundSessionId))) {
+      return HttpServerResponse.text("Not Found", { status: 404 });
+    }
+    const asset = yield* resolveAsset(link.token, suffix.slice(separatorIndex + 1));
     if (!asset) {
       return HttpServerResponse.text("Not Found", { status: 404 });
     }

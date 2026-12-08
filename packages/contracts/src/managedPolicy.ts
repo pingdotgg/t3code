@@ -1,6 +1,7 @@
 import * as Schema from "effect/Schema";
 import * as Struct from "effect/Struct";
 
+import { AuthGrantScope } from "./auth.ts";
 import { CliArgsString, isNonBlank, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { ProviderDriverKind, ProviderInstanceEnvironmentVariableName } from "./providerInstance.ts";
 import { isRuntimeModeAbove, RuntimeMode } from "./providerPolicy.ts";
@@ -62,6 +63,102 @@ export const ManagedUpdatesPolicy = Schema.Struct({
 });
 export type ManagedUpdatesPolicy = typeof ManagedUpdatesPolicy.Type;
 
+/**
+ * `optional` offers proxy sign-in beside pairing and T3 Connect. `required` accepts only
+ * proxy-issued sessions on every network route of a headless host.
+ */
+export const ManagedProxySignInMode = Schema.Literals(["optional", "required"]);
+export type ManagedProxySignInMode = typeof ManagedProxySignInMode.Type;
+
+// `URL.origin` drops user info, a default port, and a path, so only the canonical form round-trips.
+const HttpsOrigin = Schema.String.check(
+  Schema.makeFilter(
+    (value: string) => {
+      try {
+        const url = new URL(value);
+        return url.protocol === "https:" && url.origin === value;
+      } catch {
+        return false;
+      }
+    },
+    { expected: "a canonical https origin such as https://box.example.com" },
+  ),
+);
+
+// Identity values are compared byte for byte, so padding is refused instead of trimmed away.
+const ExactString = Schema.String.check(
+  Schema.makeFilter((value: string) => value.length > 0 && value === value.trim(), {
+    expected: "a non-empty string without surrounding whitespace",
+  }),
+);
+
+/**
+ * The gateway whose signed assertion the server verifies. Each kind fixes its header, algorithm,
+ * and key endpoint; no key, secret, or key URL is configured here.
+ */
+export const ManagedProxySignInProvider = Schema.Union([
+  Schema.Struct({
+    kind: Schema.Literal("aws-alb"),
+    // The region in it locates the load balancer's public keys.
+    albArn: ExactString.check(
+      Schema.isPattern(
+        /^arn:aws[a-z-]*:elasticloadbalancing:[a-z0-9-]+:\d{12}:loadbalancer\/app\/\S+$/,
+        { expected: "an Application Load Balancer ARN" },
+      ),
+    ),
+    /** The identity provider the load balancer signs in with, such as a Cognito user pool. */
+    issuer: HttpsUrl,
+    clientId: ExactString,
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("cloudflare-access"),
+    /** `<team>.cloudflareaccess.com`, which is also where its signing keys are read. */
+    teamDomain: ExactString.check(
+      Schema.isPattern(/^[a-z0-9-]+\.cloudflareaccess\.com$/, {
+        expected: "a team domain such as example.cloudflareaccess.com",
+      }),
+    ),
+    /** The Access application's AUD tag. */
+    audience: ExactString,
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("google-iap"),
+    /** The full resource audience, `/projects/<number>/...`. */
+    audience: ExactString,
+  }),
+]);
+export type ManagedProxySignInProvider = typeof ManagedProxySignInProvider.Type;
+
+/** `standard` is what a paired device gets; a list grants exactly those scopes. */
+export const ManagedProxySignInGrant = Schema.Union([
+  Schema.Literal("standard"),
+  Schema.NonEmptyArray(AuthGrantScope),
+]);
+export type ManagedProxySignInGrant = typeof ManagedProxySignInGrant.Type;
+
+/** One person who may sign in, named by the provider's subject. Never an email or a display name. */
+export const ManagedProxySignInAssignment = Schema.Struct({
+  sub: ExactString,
+  grant: ManagedProxySignInGrant,
+});
+export type ManagedProxySignInAssignment = typeof ManagedProxySignInAssignment.Type;
+
+/** Trust in one identity gateway: who it signs in, and what each person may do on this machine. */
+export const ManagedProxySignIn = Schema.Struct({
+  mode: ManagedProxySignInMode,
+  /** The address clients reach this machine at through the gateway. */
+  publicOrigin: HttpsOrigin,
+  provider: ManagedProxySignInProvider,
+  assignments: Schema.NonEmptyArray(ManagedProxySignInAssignment).check(
+    Schema.makeFilter(
+      (assignments: ReadonlyArray<ManagedProxySignInAssignment>) =>
+        new Set(assignments.map((assignment) => assignment.sub)).size === assignments.length,
+      { expected: "assignments with unique subjects" },
+    ),
+  ),
+});
+export type ManagedProxySignIn = typeof ManagedProxySignIn.Type;
+
 /** A kind of client the server may accept, mapped onto `ServerAuthPolicy`. */
 export const ManagedPolicyClient = Schema.Literals(["desktop", "local-browser", "remote"]);
 export type ManagedPolicyClient = typeof ManagedPolicyClient.Type;
@@ -87,6 +184,8 @@ export const ManagedPolicyLimits = Schema.Struct({
   worktreeLayoutCommands: Schema.optionalKey(Schema.Boolean),
   providers: Schema.optionalKey(ManagedProviderLimits),
   updates: Schema.optionalKey(ManagedUpdatesPolicy),
+  /** Sign-in through the organization's identity gateway. Absent means no gateway is trusted. */
+  proxySignIn: Schema.optionalKey(ManagedProxySignIn),
 });
 export type ManagedPolicyLimits = typeof ManagedPolicyLimits.Type;
 
@@ -118,6 +217,8 @@ export const ManagedPolicySummaryLimits = Schema.Struct({
   ),
   /** No `feedUrl`: it can carry a token, and only the desktop app, which reads the file, uses it. */
   updates: Schema.optionalKey(ManagedUpdatesPolicy.mapFields(Struct.omit(["feedUrl"]))),
+  /** Only the mode: the provider and who is assigned stay on the server. */
+  proxySignIn: Schema.optionalKey(Schema.Struct({ mode: ManagedProxySignInMode })),
 });
 export type ManagedPolicySummaryLimits = typeof ManagedPolicySummaryLimits.Type;
 

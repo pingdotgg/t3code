@@ -8,6 +8,7 @@ import {
   EnvironmentHttpApi,
 } from "@t3tools/contracts";
 import { expect, it } from "@effect/vitest";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -29,6 +30,7 @@ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as EnvironmentAuth from "./EnvironmentAuth.ts";
 import { makeDpopKey } from "./dpop.testkit.ts";
+import { GATEWAY_ORIGIN, makeGateway, proxySignInPolicy } from "./proxyIdentity.testkit.ts";
 import * as ServerSecretStore from "./ServerSecretStore.ts";
 import * as AuthHttp from "./http.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
@@ -303,3 +305,165 @@ it.effect("reports expired and revoked sessions on 401 without revealing unverif
     expect(forgedReply.body).not.toHaveProperty("credentialFailureReason");
   }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
+
+it.effect("answers proxy sign-in with the documented statuses", () => {
+  const gateway = makeGateway("aws-alb");
+  return Effect.gen(function* () {
+    const shared = yield* Layer.build(
+      EnvironmentAuth.layer.pipe(
+        Layer.provide(gateway.layerHttp),
+        Layer.provide(ManagedPolicy.layerTest(proxySignInPolicy(gateway))),
+        Layer.provideMerge(SqlitePersistence.layerMemory),
+        Layer.provideMerge(ServerSecretStore.layer),
+        Layer.provideMerge(ServerEnvironment.layerIdentity),
+        Layer.provideMerge(layerConfig),
+      ),
+    );
+    const environmentId = yield* ServerEnvironment.ServerEnvironmentIdentity.pipe(
+      Effect.flatMap((identity) => identity.getEnvironmentId),
+      Effect.provide(shared),
+    );
+    const requestContext = Context.make(
+      SecureRandom.SecureRandom,
+      yield* SecureRandom.SecureRandom,
+    ).pipe(
+      Context.add(
+        ServerSecretStore.ServerSecretStore,
+        Context.get(shared, ServerSecretStore.ServerSecretStore),
+      ),
+      // The handler reads this test's clock, so the assertions and proofs below are current.
+      Context.add(Clock.Clock, yield* Clock.Clock),
+    );
+    const now = (yield* DateTime.now).epochMilliseconds;
+    const iat = Math.floor(now / 1_000);
+    const key = makeDpopKey();
+    const assertion = (sub: string) => ({ [gateway.header]: gateway.sign({ sub, now }) });
+    const signInUrl = `${GATEWAY_ORIGIN}/api/auth/proxy-session`;
+    const signIn = (
+      headers: Readonly<Record<string, string>>,
+      body: unknown = { environmentId, client: { deviceType: "desktop" } },
+      proofKey = key,
+    ) =>
+      new Request(signInUrl, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          host: new URL(GATEWAY_ORIGIN).host,
+          dpop: proofKey.sign({ method: "POST", url: signInUrl, iat }),
+          ...headers,
+        },
+        body: encodeJson(body),
+      });
+    const withSession = (
+      path: string,
+      token: string,
+      headers: Readonly<Record<string, string>>,
+      method = "POST",
+    ) => {
+      const url = `${GATEWAY_ORIGIN}${path}`;
+      return new Request(url, {
+        method,
+        headers: {
+          "content-type": "application/json",
+          host: new URL(GATEWAY_ORIGIN).host,
+          authorization: `DPoP ${token}`,
+          dpop: key.sign({ method, url, token, iat }),
+          ...headers,
+        },
+        ...(method === "POST" ? { body: "{}" } : {}),
+      });
+    };
+    const routes = HttpApiBuilder.layer(AuthTestApi).pipe(
+      Layer.provide(AuthHttp.layer),
+      Layer.provide(AuthHttp.layerAuthenticatedAuth),
+      Layer.provide(Layer.succeedContext(shared)),
+      Layer.provideMerge(
+        HttpPlatform.layer.pipe(
+          Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+          Layer.provideMerge(Etag.layerWeak),
+        ),
+      ),
+      Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+    );
+    return yield* Effect.acquireUseRelease(
+      Effect.sync(() => HttpRouter.toWebHandler(routes, { disableLogger: true })),
+      (environment) =>
+        Effect.promise(async () => {
+          const send = (request: Request) => environment.handler(request, requestContext);
+          const answer = async (request: Request) => {
+            const response = await send(request);
+            return [response.status, ((await response.json()) as { code?: string }).code] as const;
+          };
+
+          const issued = await send(signIn(assertion("alice")));
+          expect(issued.status).toBe(200);
+          expect(issued.headers.get("cache-control")).toBe("no-store");
+          const session = (await issued.json()) as Record<string, string>;
+          expect(session).toMatchObject({
+            token_type: "DPoP",
+            issued_token_type: AuthAccessTokenType,
+            expires_in: 300,
+          });
+          expect(Object.keys(session)).toEqual(
+            expect.arrayContaining([
+              "access_token",
+              "scope",
+              "sessionId",
+              "principalId",
+              "resumeUntil",
+            ]),
+          );
+
+          expect(await answer(signIn({}))).toEqual([401, "proxy_sign_in_required"]);
+          expect(await answer(signIn(assertion("mallory")))).toEqual([403, "proxy_access_denied"]);
+          expect(
+            await answer(signIn(assertion("alice"), { environmentId: "another-environment" })),
+          ).toEqual([409, "environment_mismatch"]);
+          expect((await send(signIn(assertion("alice"), {}))).status).toBe(400);
+          const noProof = await send(signIn({ ...assertion("alice"), dpop: "not-a-proof" }));
+          expect(noProof.status).toBe(401);
+          expect(noProof.headers.get("www-authenticate")).toBe("DPoP");
+
+          // A session read reports what it is shown and enrolls nobody.
+          const read = await send(
+            new Request(`${GATEWAY_ORIGIN}/api/auth/session`, { headers: assertion("alice") }),
+          );
+          expect(await read.json()).toMatchObject({ authenticated: false });
+
+          const ticketPath = "/api/auth/websocket-ticket";
+          const token = session["access_token"]!;
+          expect((await send(withSession(ticketPath, token, assertion("alice")))).status).toBe(200);
+          expect(await answer(withSession(ticketPath, token, {}))).toEqual([
+            401,
+            "proxy_sign_in_required",
+          ]);
+          expect(await answer(withSession(ticketPath, token, assertion("bob")))).toEqual([
+            403,
+            "proxy_access_denied",
+          ]);
+
+          const revoked = await send(
+            withSession("/api/auth/proxy-session/revoke", token, assertion("alice")),
+          );
+          expect(revoked.status).toBe(204);
+          expect(await answer(withSession(ticketPath, token, assertion("alice")))).toEqual([
+            401,
+            "session_ended",
+          ]);
+
+          // Ten attempts a minute for one person, of which two were made above, then a wait.
+          const statuses: Array<number> = [];
+          for (let attempt = 0; attempt < 8; attempt += 1) {
+            statuses.push(
+              (await send(signIn(assertion("alice"), undefined, makeDpopKey()))).status,
+            );
+          }
+          expect(statuses).toEqual(statuses.map(() => 200));
+          const limited = await send(signIn(assertion("alice"), undefined, makeDpopKey()));
+          expect(limited.status).toBe(429);
+          expect(Number(limited.headers.get("retry-after"))).toBeGreaterThan(0);
+        }),
+      (environment) => Effect.promise(() => environment.dispose()),
+    );
+  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
+});

@@ -19,6 +19,8 @@ import * as NetAddress from "effect/net/NetAddress";
 
 import * as ServerConfig from "./config.ts";
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
+import * as ManagedLimits from "./policy/managedLimits.ts";
+import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
 
 export interface HeadlessServeAccessInfo {
   readonly connectionString: string;
@@ -298,6 +300,15 @@ const issueHeadlessServeAccessInfo = Effect.fn("issueHeadlessServeAccessInfo")(f
 export const headlessServeOutput = Effect.fn("headlessServeOutput")(function* (options: {
   readonly serviceManaged: boolean;
 }) {
+  const policy = yield* ManagedPolicy.ManagedPolicy;
+  if (ManagedLimits.requiresProxySignIn(policy) && policy.proxySignIn !== undefined) {
+    return [
+      "T3 Code server is ready.",
+      `Sign in at: ${policy.proxySignIn.publicOrigin}`,
+      "This environment only accepts sign-in through the organization's gateway, so no pairing link was created.",
+      "",
+    ].join("\n");
+  }
   if (!options.serviceManaged) {
     return formatHeadlessServeOutput(yield* issueHeadlessServeAccessInfo());
   }

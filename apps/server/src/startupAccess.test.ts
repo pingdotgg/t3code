@@ -14,6 +14,7 @@ import * as NetAddress from "effect/net/NetAddress";
 
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
 import * as ServerConfig from "./config.ts";
+import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
 import {
   acceptsPrivateNetworkConnection,
   closeNonPrivateNetworkConnections,
@@ -156,6 +157,7 @@ describe("headlessServeOutput", () => {
             Layer.mock(HttpServer.HttpServer)({
               address: NetAddress.inetAddressFromIpStringUnsafe("127.0.0.1", 3773),
             }),
+            ManagedPolicy.layerTest(),
             ServerConfig.layerTest(process.cwd(), { prefix: "t3code-startup-access-test-" }).pipe(
               Layer.provide(NodeServices.layer),
             ),

@@ -14,6 +14,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import { BUILT_IN_DRIVERS } from "../provider/builtInDrivers.ts";
 import * as ManagedPolicy from "./ManagedPolicy.ts";
 import { disallowedDriverReason, providerHostEnvironment } from "./managedProviders.ts";
+import * as ProxySignIn from "./proxySignIn.ts";
 
 it.layer(NodeServices.layer)("ManagedPolicy.load", (it) => {
   const loadFrom = (contents: string | undefined) =>
@@ -72,6 +73,117 @@ it.layer(NodeServices.layer)("ManagedPolicy.load", (it) => {
       assert.equal(ManagedPolicy.deniedBy(policy, "previewTunnel"), "Example Corp");
       assert.isUndefined(ManagedPolicy.deniedBy(policy, "telemetry"));
     }),
+  );
+
+  it.effect("trusts one identity gateway from one source, and nothing that contradicts it", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const dir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-proxy-sign-in-" });
+      const base = { schemaVersion: 1, organization: "Example Engineering" };
+      const proxySignIn = {
+        mode: "required",
+        publicOrigin: "https://box.example.com",
+        provider: {
+          kind: "aws-alb",
+          albArn:
+            "arn:aws:elasticloadbalancing:us-east-1:123456789012:loadbalancer/app/example/0123456789abcdef",
+          issuer: "https://cognito-idp.us-east-1.amazonaws.com/us-east-1_Example",
+          clientId: "exampleclient",
+        },
+        assignments: [
+          { sub: "00000000-0000-4000-8000-000000000001", grant: "standard" },
+          { sub: "00000000-0000-4000-8000-000000000002", grant: ["orchestration:read"] },
+        ],
+      };
+      const policyFile = path.join(dir, "policy.json");
+      const standaloneFile = path.join(dir, "proxy.json");
+      yield* fs.writeFileString(standaloneFile, JSON.stringify(proxySignIn));
+      const load = (limits: object | undefined, env: Record<string, string> = {}) =>
+        fs
+          .writeFileString(policyFile, JSON.stringify({ ...base, ...(limits ? { limits } : {}) }))
+          .pipe(
+            Effect.andThen(ManagedPolicy.load(policyFile)),
+            Effect.provideService(HostProcess.Environment, env),
+          );
+      const reason = (limits: object | undefined, env?: Record<string, string>) =>
+        load(limits, env).pipe(
+          Effect.flip,
+          Effect.map((error) => error.reason),
+        );
+
+      const fromPolicy = yield* load({ clients: ["remote"], connect: false, proxySignIn });
+      assert.strictEqual(fromPolicy.proxySignIn?.mode, "required");
+      assert.strictEqual(fromPolicy.proxySignIn?.issuer, proxySignIn.provider.issuer);
+      assert.strictEqual(fromPolicy.proxySignIn?.assignments.size, 2);
+      // Clients learn the mode and nothing about who is assigned. Required mode turns Connect off.
+      assert.deepStrictEqual(fromPolicy.summary?.limits, {
+        clients: ["remote"],
+        connect: false,
+        proxySignIn: { mode: "required" },
+      });
+
+      const standalone = { T3CODE_PROXY_CONFIG: standaloneFile };
+      const fromFile = yield* load(undefined, standalone);
+      assert.include(fromFile.proxySignIn?.source, standaloneFile);
+      assert.strictEqual(fromFile.proxySignIn?.publicOrigin, "https://box.example.com");
+
+      assert.include(yield* reason({ proxySignIn }, standalone), "keep one of the two");
+      assert.include(
+        yield* reason(undefined, { T3CODE_PROXY_CONFIG: path.join(dir, "missing.json") }),
+        "cannot be read",
+      );
+      // The earlier fork's settings must be moved, never dropped without a word.
+      assert.include(
+        yield* reason(undefined, { T3CODE_PROXY_JWT_ISSUER: "https://issuer.example.com" }),
+        "no longer read",
+      );
+      assert.include(
+        yield* reason({ clients: ["desktop", "local-browser"], proxySignIn }),
+        "leaves out remote",
+      );
+      assert.include(yield* reason({ connect: true, proxySignIn }), "limits.connect is true");
+
+      const schemaRefusals = [
+        { ...proxySignIn, publicOrigin: "https://box.example.com/t3" },
+        { ...proxySignIn, publicOrigin: "http://box.example.com" },
+        { ...proxySignIn, assignments: [] },
+        { ...proxySignIn, assignments: [proxySignIn.assignments[0], proxySignIn.assignments[0]] },
+        { ...proxySignIn, assignments: [{ sub: "alice@example.com ", grant: "standard" }] },
+        { ...proxySignIn, assignments: [{ sub: "alice", grant: [] }] },
+        { ...proxySignIn, assignments: [{ sub: "alice", grant: ["not:a-scope"] }] },
+        {
+          ...proxySignIn,
+          provider: { ...proxySignIn.provider, jwksUrl: "https://keys.example.com" },
+        },
+        {
+          ...proxySignIn,
+          provider: { kind: "cloudflare-access", teamDomain: "keys.example.com", audience: "aud" },
+        },
+        { ...proxySignIn, mode: "enforced" },
+      ];
+      for (const refused of schemaRefusals) {
+        assert.include(
+          yield* reason({ proxySignIn: refused }),
+          "does not match the policy schema",
+          JSON.stringify(refused),
+        );
+      }
+
+      // Required sign-in is for a headless host: no desktop app, no browser on this machine.
+      const startup = (server: Parameters<typeof ProxySignIn.checkStartup>[1]) =>
+        ProxySignIn.checkStartup(fromPolicy.proxySignIn, server).pipe(
+          Effect.match({ onFailure: () => "refused", onSuccess: () => "starts" }),
+        );
+      assert.deepStrictEqual(
+        [
+          yield* startup({ mode: "web", startupPresentation: "headless" }),
+          yield* startup({ mode: "web", startupPresentation: "browser" }),
+          yield* startup({ mode: "desktop", startupPresentation: "headless" }),
+        ],
+        ["starts", "refused", "refused"],
+      );
+    }).pipe(Effect.scoped),
   );
 
   it.effect("refuses files it cannot fully enforce", () =>

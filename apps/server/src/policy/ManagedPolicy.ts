@@ -29,6 +29,7 @@ import { telemetryChannel } from "../config.ts";
 import * as ManagedLimits from "./managedLimits.ts";
 import * as ManagedProviders from "./managedProviders.ts";
 import * as ManagedSettings from "./managedSettings.ts";
+import * as ProxySignIn from "./proxySignIn.ts";
 
 export class ManagedPolicy extends Context.Service<
   ManagedPolicy,
@@ -40,6 +41,8 @@ export class ManagedPolicy extends Context.Service<
     readonly providers: ManagedProviders.ManagedProviders;
     /** What clients are told; absent when no policy applies. */
     readonly summary: ManagedPolicySummary | undefined;
+    /** The identity gateway this server trusts; absent when none is configured. */
+    readonly proxySignIn: ProxySignIn.ProxySignInTrust | undefined;
   }
 >()("t3/policy/ManagedPolicy") {}
 
@@ -66,12 +69,18 @@ export const loadedPolicy = Effect.fn("ManagedPolicy.loadedPolicy")(function* (
 
 /**
  * The organization whose policy switches `capability` off, or undefined when it is allowed.
- * Only an explicit `false` restricts.
+ * Only an explicit `false` restricts, except that required proxy sign-in also turns webhook
+ * tasks off: their public route admits callers the gateway never signed in.
  */
 export function deniedBy(
-  policy: Pick<ManagedPolicy["Service"], "document">,
+  policy: Pick<ManagedPolicy["Service"], "document"> & {
+    readonly proxySignIn?: ManagedPolicy["Service"]["proxySignIn"];
+  },
   capability: "webhookTasks" | "telemetry" | "previewTunnel" | "worktreeLayoutCommands",
 ): string | undefined {
+  if (capability === "webhookTasks" && ManagedLimits.requiresProxySignIn(policy)) {
+    return policy.document?.organization ?? "Your organization";
+  }
   return policy.document?.limits?.[capability] === false ? policy.document.organization : undefined;
 }
 
@@ -79,7 +88,10 @@ export function deniedBy(
 export const fromDocument = Effect.fn("ManagedPolicy.fromDocument")(function* (
   path: string,
   document: ManagedPolicyDocument | undefined,
+  /** Proxy sign-in settings a standalone host keeps outside the policy file. */
+  standaloneProxySignIn?: ProxySignIn.StandaloneProxySignIn,
 ) {
+  const proxySignIn = yield* ProxySignIn.resolve(path, document, standaloneProxySignIn);
   if (document === undefined) {
     return ManagedPolicy.of({
       path,
@@ -87,6 +99,7 @@ export const fromDocument = Effect.fn("ManagedPolicy.fromDocument")(function* (
       settings: ManagedSettings.unmanagedSettings,
       providers: ManagedProviders.unmanagedProviders,
       summary: undefined,
+      proxySignIn,
     });
   }
   const maxRuntimeMode = document.limits?.maxRuntimeMode;
@@ -121,6 +134,7 @@ export const fromDocument = Effect.fn("ManagedPolicy.fromDocument")(function* (
         ? {}
         : { limits: summarizeLimits(document, lockedInstanceFields) }),
     },
+    proxySignIn,
   });
 });
 
@@ -139,8 +153,9 @@ function summarizeLimits(
     worktreeLayoutCommands,
     providers,
     updates,
+    proxySignIn,
   } = document.limits ?? {};
-  const connect = ManagedLimits.allowsConnect({ document });
+  const connect = ManagedLimits.allowsConnect({ document, proxySignIn });
   return {
     ...(maxRuntimeMode === undefined ? {} : { maxRuntimeMode }),
     ...(clients === undefined ? {} : { clients }),
@@ -168,12 +183,17 @@ function summarizeLimits(
             ...(updates.allowNightly === undefined ? {} : { allowNightly: updates.allowNightly }),
           },
         }),
+    ...(proxySignIn === undefined ? {} : { proxySignIn: { mode: proxySignIn.mode } }),
   };
 }
 
 /** Read and validate the policy at `path`; a missing file means no policy. */
 export const load = Effect.fn("ManagedPolicy.load")(function* (path: string) {
-  return yield* fromDocument(path, yield* readManagedPolicyFile(path));
+  return yield* fromDocument(
+    path,
+    yield* readManagedPolicyFile(path),
+    yield* ProxySignIn.readStandalone(),
+  );
 });
 
 const make = Effect.gen(function* () {
@@ -188,15 +208,17 @@ const make = Effect.gen(function* () {
   const platform = yield* HostProcess.Platform;
   const policy = yield* Option.match(devPath, {
     onSome: load,
-    onNone: () =>
-      readManagedPolicy(platform, [
+    onNone: Effect.fnUntraced(function* () {
+      const found = yield* readManagedPolicy(platform, [
         ...ManagedProviders.knownDriverLabels().map(({ driver }) => driver),
         "grok",
-      ]).pipe(
-        Effect.flatMap((found) =>
-          fromDocument(found?.source ?? managedPolicyPath(platform), found?.document),
-        ),
-      ),
+      ]);
+      return yield* fromDocument(
+        found?.source ?? managedPolicyPath(platform),
+        found?.document,
+        yield* ProxySignIn.readStandalone(),
+      );
+    }),
   });
   const path = policy.path;
   if (policy.summary !== undefined) {
@@ -204,6 +226,15 @@ const make = Effect.gen(function* () {
       path,
       organization: policy.summary.organization,
       lockedSettings: policy.summary.lockedSettings,
+    });
+  }
+  if (policy.proxySignIn !== undefined) {
+    yield* Effect.logInfo("Proxy sign-in is trusted.", {
+      source: policy.proxySignIn.source,
+      mode: policy.proxySignIn.mode,
+      provider: policy.proxySignIn.provider.kind,
+      publicOrigin: policy.proxySignIn.publicOrigin,
+      assignments: policy.proxySignIn.assignments.size,
     });
   }
   return policy;

@@ -649,6 +649,11 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
   readonly projectFaviconPath?: string;
   /** Where a cloned project's checkout stands, while the clone tracker still knows it. */
   readonly projectCheckout?: "pending" | "cloned";
+  /**
+   * The proxy session asking. Its link then serves only requests the identity gateway signed
+   * for the same person, and only while that session is live.
+   */
+  readonly boundSessionId?: string;
 }) {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -1006,7 +1011,17 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
     .pipe(
       Effect.mapError((cause) => new AssetSigningKeyLoadError({ resource: input.resource, cause })),
     );
-  const token = `${encodedPayload}.${signature}`;
+  const unboundToken = `${encodedPayload}.${signature}`;
+  const token =
+    input.boundSessionId === undefined
+      ? unboundToken
+      : `${unboundToken}.${input.boundSessionId}.${yield* signer
+          .sign(sessionBindingPayload(encodedPayload, input.boundSessionId))
+          .pipe(
+            Effect.mapError(
+              (cause) => new AssetSigningKeyLoadError({ resource: input.resource, cause }),
+            ),
+          )}`;
   const mcpAppDocumentProof =
     claims.kind === "attachment" && claims.mcpAppDocumentId !== undefined
       ? yield* signer
@@ -1027,12 +1042,34 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
   };
 });
 
+const sessionBindingPayload = (encodedPayload: string, sessionId: string) =>
+  `asset-session:${sessionId}:${encodedPayload}`;
+
+/**
+ * Splits a link's token into the part `resolveAsset` reads and the proxy session it is bound
+ * to, if any. Null when the binding is not one this server signed.
+ */
+export const readAssetSessionBinding = Effect.fn("AssetAccess.readAssetSessionBinding")(function* (
+  token: string,
+) {
+  const [encodedPayload, signature, sessionId, bindingSignature, extra] = token.split(".");
+  if (!encodedPayload || !signature || extra !== undefined) return null;
+  if (sessionId === undefined) return { token };
+  if (!sessionId || !bindingSignature) return null;
+  const signer = yield* AssetSigner.AssetSigner;
+  const bound = yield* signer
+    .verify(sessionBindingPayload(encodedPayload, sessionId), bindingSignature)
+    .pipe(Effect.orElseSucceed(() => false));
+  return bound ? { token: `${encodedPayload}.${signature}`, boundSessionId: sessionId } : null;
+});
+
 export const resolveAsset = Effect.fn("AssetAccess.resolveAsset")(function* (
   token: string,
   relativePath: string,
 ) {
-  const [encodedPayload, signature] = token.split(".");
-  if (!encodedPayload || !signature) return null;
+  // A bound token goes through `readAssetSessionBinding` first, never straight here.
+  const [encodedPayload, signature, extra] = token.split(".");
+  if (!encodedPayload || !signature || extra !== undefined) return null;
 
   const signer = yield* AssetSigner.AssetSigner;
   const verified = yield* signer.verify(encodedPayload, signature).pipe(

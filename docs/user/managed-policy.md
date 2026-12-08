@@ -109,6 +109,50 @@ When `maxRuntimeMode` is set, users cannot modify provider launch settings (`bin
 - Omitting `remote` restricts the server to loopback, revokes paired devices, disables LAN/Tailscale Serve/T3 Connect, and refuses startup if a Tailscale Serve route still forwards to T3 Code (or if a legacy service has LAN enabled—run `t3 up --no-lan`).
 - Set `"connect": false` to disable T3 Connect while allowing LAN/Tailscale remote access.
 
+### Sign-in through your identity gateway
+
+`proxySignIn` lets a headless server trust the identity gateway in front of it (AWS Application Load Balancer, Cloudflare Access, or Google Cloud IAP). The gateway signs each person in; the server checks the gateway's signed assertion and gives each assigned person a session bound to their device.
+
+> T3 Code's apps cannot sign in through a gateway yet. Until an app release adds it, keep `mode` at `optional`: `required` leaves no way in for today's apps.
+
+```json
+{
+  "schemaVersion": 1,
+  "organization": "Example Engineering",
+  "limits": {
+    "clients": ["remote"],
+    "proxySignIn": {
+      "mode": "optional",
+      "publicOrigin": "https://box.example.com",
+      "provider": {
+        "kind": "aws-alb",
+        "albArn": "arn:aws:elasticloadbalancing:us-east-1:123456789012:loadbalancer/app/example/0123456789abcdef",
+        "issuer": "https://cognito-idp.us-east-1.amazonaws.com/us-east-1_Example",
+        "clientId": "exampleclient"
+      },
+      "assignments": [{ "sub": "00000000-0000-4000-8000-000000000001", "grant": "standard" }]
+    }
+  }
+}
+```
+
+- `mode`: `optional` adds sign-in beside pairing and T3 Connect. `required` accepts only sessions issued this way, on every address the server answers.
+- `publicOrigin`: The one HTTPS address people reach this machine at through the gateway. No path, port 443 left out.
+- `provider`: `aws-alb` (`albArn`, `issuer`, `clientId`), `cloudflare-access` (`teamDomain`, `audience`), or `google-iap` (`audience`). No client secret, password, or signing key goes on the machine.
+- `assignments`: Who may use this machine, by the provider's subject (`sub`), matched exactly and case-sensitively. Never an email or a display name. `grant` is `standard` (what a paired device gets) or a list of scopes.
+
+Everyone assigned to a machine shares its files, provider accounts, and running processes. Give people separate machines when they need to be kept apart.
+
+A session lasts five minutes at a time and renews while the gateway still signs the same person in, for up to twelve hours. After that, or after you revoke it in **Settings → Sharing & access** or with `t3 auth session revoke`, the person signs in again. Removing an assignment ends that person's sessions on the next restart.
+
+`required` mode:
+
+- Runs only on a headless server (`t3 serve` or the background service). The desktop app and `t3` with a browser refuse to start.
+- Turns off pairing links, T3 Connect, guest links, webhook tasks, outside-agent sign-in, and tokens from `t3 auth session issue`. On the next start it revokes every session and pairing link that did not come through sign-in.
+- Stops `t3` commands that talk to the running server. To recover, stop the service, fix the policy, and start it again.
+
+Restrict network access to the gateway and have it replace any identity and forwarded-origin headers a client sends. A standalone host without a policy file can keep the same `proxySignIn` object in its own JSON file and name it in `T3CODE_PROXY_CONFIG`. Setting it in both places stops startup. Run `t3 policy check <file>` before deploying, and `t3 policy show` to see what is in effect.
+
 ### Other capabilities
 
 - `webhookTasks: false`: Disables scheduled-task and workflow webhooks.

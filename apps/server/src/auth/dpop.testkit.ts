@@ -17,7 +17,8 @@ export const makeDpopKey = () => {
     sign: (input: {
       readonly method: string;
       readonly url: string;
-      readonly token: string;
+      /** Absent for a request that carries no access token, such as a proxy sign-in. */
+      readonly token?: string;
       readonly iat: number;
     }) => {
       const encode = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");
@@ -27,7 +28,7 @@ export const makeDpopKey = () => {
         htu: input.url,
         jti: `proof-${++proofCount}`,
         iat: input.iat,
-        ath: computeDpopAccessTokenHash(input.token),
+        ...(input.token === undefined ? {} : { ath: computeDpopAccessTokenHash(input.token) }),
       });
       const signature = NodeCrypto.sign("sha256", Buffer.from(`${header}.${payload}`), {
         key: privateKey,

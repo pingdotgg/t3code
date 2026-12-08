@@ -28,6 +28,7 @@ import { vi } from "vite-plus/test";
 
 import * as AssetSigner from "./AssetSigner.ts";
 import * as WorkspacePreviewRevisions from "./WorkspacePreviewRevisions.ts";
+import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
@@ -51,6 +52,11 @@ import * as BuiltInDrivers from "../sourceControl/builtInDrivers.ts";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
 import { sourceControlMediaResponse } from "./sourceControlMediaResponse.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+
+// The route asks auth whether a link may be served; these tests cover what it serves.
+const layerAssetLinksOpen = Layer.mock(EnvironmentAuth.EnvironmentAuth)({
+  admitAssetRequest: () => Effect.succeed(true),
+});
 
 vi.mock("node:fs/promises", async (importOriginal) => {
   const actual = await importOriginal<typeof NodeFSP>();
@@ -1895,6 +1901,7 @@ describe("AssetAccess", () => {
         const shared = yield* Layer.build(
           Layer.mergeAll(
             layerTest,
+            layerAssetLinksOpen,
             Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({}),
             Layer.succeed(Clock.Clock, clock),
           ),
@@ -1950,6 +1957,7 @@ describe("AssetAccess", () => {
           const shared = yield* Layer.build(
             Layer.mergeAll(
               layerTest,
+              layerAssetLinksOpen,
               Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({}),
               Layer.succeed(Clock.Clock, clock),
             ),

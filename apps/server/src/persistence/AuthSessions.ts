@@ -31,6 +31,19 @@ export const AuthSessionClientMetadataRecord = Schema.Struct({
 });
 export type AuthSessionClientMetadataRecord = typeof AuthSessionClientMetadataRecord.Type;
 
+/**
+ * Set on a session issued through the identity gateway. The session's own `expiresAt` is then
+ * the fixed deadline to resume it, and `leaseUntil` is how long it may be used before the
+ * gateway's sign-in is checked again.
+ */
+export const AuthSessionProxyBinding = Schema.Struct({
+  principalId: Schema.String,
+  label: Schema.NullOr(Schema.String),
+  policyFingerprint: Schema.String,
+  leaseUntil: Schema.DateTimeUtcFromString,
+});
+export type AuthSessionProxyBinding = typeof AuthSessionProxyBinding.Type;
+
 export const AuthSessionRecord = Schema.Struct({
   sessionId: AuthSessionId,
   subject: Schema.String,
@@ -41,6 +54,7 @@ export const AuthSessionRecord = Schema.Struct({
   expiresAt: Schema.DateTimeUtcFromString,
   lastConnectedAt: Schema.NullOr(Schema.DateTimeUtcFromString),
   revokedAt: Schema.NullOr(Schema.DateTimeUtcFromString),
+  proxy: Schema.NullOr(AuthSessionProxyBinding),
 });
 export type AuthSessionRecord = typeof AuthSessionRecord.Type;
 
@@ -53,6 +67,7 @@ export const CreateAuthSessionInput = Schema.Struct({
   issuedAt: Schema.DateTimeUtcFromString,
   expiresAt: Schema.DateTimeUtcFromString,
   proofKeyThumbprint: Schema.optionalKey(Schema.String),
+  proxy: Schema.optionalKey(AuthSessionProxyBinding),
 });
 export type CreateAuthSessionInput = typeof CreateAuthSessionInput.Type;
 
@@ -89,6 +104,13 @@ export const ExtendAuthSessionInput = Schema.Struct({
   onlyIfExpiresBy: Schema.optional(Schema.DateTimeUtcFromString),
 });
 export type ExtendAuthSessionInput = typeof ExtendAuthSessionInput.Type;
+
+export const ExtendAuthSessionProxyLeaseInput = Schema.Struct({
+  sessionId: AuthSessionId,
+  leaseUntil: Schema.DateTimeUtcFromString,
+  now: Schema.DateTimeUtcFromString,
+});
+export type ExtendAuthSessionProxyLeaseInput = typeof ExtendAuthSessionProxyLeaseInput.Type;
 
 export const RevokeOtherAuthSessionsInput = Schema.Struct({
   currentSessionId: AuthSessionId,
@@ -133,6 +155,13 @@ export class AuthSessionRepository extends Context.Service<
     readonly extend: (
       input: ExtendAuthSessionInput,
     ) => Effect.Effect<boolean, AuthSessionRepositoryError>;
+    /**
+     * Moves a proxy session's lease; false when the session is revoked, past its resume
+     * deadline, or not a proxy session. The session's own expiry never moves.
+     */
+    readonly extendProxyLease: (
+      input: ExtendAuthSessionProxyLeaseInput,
+    ) => Effect.Effect<boolean, AuthSessionRepositoryError>;
     readonly revokeAllExcept: (
       input: RevokeOtherAuthSessionsInput,
     ) => Effect.Effect<ReadonlyArray<AuthSessionId>, AuthSessionRepositoryError>;
@@ -163,6 +192,10 @@ const AuthSessionDbRow = Schema.Struct({
   expiresAt: Schema.DateTimeUtcFromString,
   lastConnectedAt: Schema.NullOr(Schema.DateTimeUtcFromString),
   revokedAt: Schema.NullOr(Schema.DateTimeUtcFromString),
+  proxyPrincipalId: Schema.NullOr(Schema.String),
+  proxyPrincipalLabel: Schema.NullOr(Schema.String),
+  proxyPolicyFingerprint: Schema.NullOr(Schema.String),
+  proxyLeaseUntil: Schema.NullOr(Schema.DateTimeUtcFromString),
 });
 
 const AuthSessionRawDbRow = Schema.Struct({
@@ -180,6 +213,10 @@ const AuthSessionRawDbRow = Schema.Struct({
   expiresAt: Schema.Unknown,
   lastConnectedAt: Schema.Unknown,
   revokedAt: Schema.Unknown,
+  proxyPrincipalId: Schema.Unknown,
+  proxyPrincipalLabel: Schema.Unknown,
+  proxyPolicyFingerprint: Schema.Unknown,
+  proxyLeaseUntil: Schema.Unknown,
 });
 
 const decodeAuthSessionDbRow = Schema.decodeUnknownEffect(AuthSessionDbRow);
@@ -202,6 +239,17 @@ function toAuthSessionRecord(row: typeof AuthSessionDbRow.Type): AuthSessionReco
     expiresAt: row.expiresAt,
     lastConnectedAt: row.lastConnectedAt,
     revokedAt: row.revokedAt,
+    proxy:
+      row.proxyPrincipalId === null ||
+      row.proxyPolicyFingerprint === null ||
+      row.proxyLeaseUntil === null
+        ? null
+        : {
+            principalId: row.proxyPrincipalId,
+            label: row.proxyPrincipalLabel,
+            policyFingerprint: row.proxyPolicyFingerprint,
+            leaseUntil: row.proxyLeaseUntil,
+          },
   };
 }
 
@@ -267,13 +315,44 @@ export const make = Effect.gen(function* () {
   const createSessionRow = insertSessionRow(false);
   const createSessionRowIfAbsent = insertSessionRow(true);
 
+  const insertProxyBindingRow = SqlSchema.void({
+    Request: Schema.Struct({ sessionId: AuthSessionId, proxy: AuthSessionProxyBinding }),
+    execute: ({ sessionId, proxy }) =>
+      sql`
+        INSERT INTO auth_proxy_sessions (
+          session_id,
+          principal_id,
+          principal_label,
+          policy_fingerprint,
+          lease_until
+        )
+        VALUES (
+          ${sessionId},
+          ${proxy.principalId},
+          ${proxy.label},
+          ${proxy.policyFingerprint},
+          ${proxy.leaseUntil}
+        )
+      `,
+  });
+
+  const proxyColumns = sql`
+    auth_proxy_sessions.principal_id AS "proxyPrincipalId",
+    auth_proxy_sessions.principal_label AS "proxyPrincipalLabel",
+    auth_proxy_sessions.policy_fingerprint AS "proxyPolicyFingerprint",
+    auth_proxy_sessions.lease_until AS "proxyLeaseUntil"
+  `;
+  const proxyJoin = sql`
+    LEFT JOIN auth_proxy_sessions ON auth_proxy_sessions.session_id = auth_sessions.session_id
+  `;
+
   const getSessionRowById = SqlSchema.findOneOption({
     Request: GetAuthSessionByIdInput,
     Result: AuthSessionRawDbRow,
     execute: ({ sessionId }) =>
       sql`
         SELECT
-          session_id AS "sessionId",
+          auth_sessions.session_id AS "sessionId",
           subject AS "subject",
           scopes AS "scopes",
           method AS "method",
@@ -286,9 +365,11 @@ export const make = Effect.gen(function* () {
           issued_at AS "issuedAt",
           expires_at AS "expiresAt",
           last_connected_at AS "lastConnectedAt",
-          revoked_at AS "revokedAt"
+          revoked_at AS "revokedAt",
+          ${proxyColumns}
         FROM auth_sessions
-        WHERE session_id = ${sessionId}
+        ${proxyJoin}
+        WHERE auth_sessions.session_id = ${sessionId}
       `,
   });
 
@@ -317,7 +398,7 @@ export const make = Effect.gen(function* () {
     execute: ({ now, connectedSessionIds = [] }) =>
       sql`
         SELECT
-          session_id AS "sessionId",
+          auth_sessions.session_id AS "sessionId",
           subject AS "subject",
           scopes AS "scopes",
           method AS "method",
@@ -330,11 +411,13 @@ export const make = Effect.gen(function* () {
           issued_at AS "issuedAt",
           expires_at AS "expiresAt",
           last_connected_at AS "lastConnectedAt",
-          revoked_at AS "revokedAt"
+          revoked_at AS "revokedAt",
+          ${proxyColumns}
         FROM auth_sessions
+        ${proxyJoin}
         WHERE revoked_at IS NULL
-          AND (expires_at > ${now} OR ${sql.in("session_id", connectedSessionIds)})
-        ORDER BY issued_at DESC, session_id DESC
+          AND (expires_at > ${now} OR ${sql.in("auth_sessions.session_id", connectedSessionIds)})
+        ORDER BY issued_at DESC, auth_sessions.session_id DESC
       `,
   });
 
@@ -373,6 +456,25 @@ export const make = Effect.gen(function* () {
           AND revoked_at IS NULL
           AND expires_at > ${now}
           AND (${onlyIfExpiresBy ?? null} IS NULL OR expires_at <= ${onlyIfExpiresBy ?? null})
+        RETURNING session_id AS "sessionId"
+      `,
+  });
+
+  // The session row is read in the same statement, so a revoke that lands first wins.
+  const extendProxyLeaseRows = SqlSchema.findAll({
+    Request: ExtendAuthSessionProxyLeaseInput,
+    Result: Schema.Struct({ sessionId: AuthSessionId }),
+    execute: ({ sessionId, leaseUntil, now }) =>
+      sql`
+        UPDATE auth_proxy_sessions
+        SET lease_until = ${leaseUntil}
+        WHERE session_id = ${sessionId}
+          AND EXISTS (
+            SELECT 1 FROM auth_sessions
+            WHERE auth_sessions.session_id = ${sessionId}
+              AND auth_sessions.revoked_at IS NULL
+              AND auth_sessions.expires_at > ${now}
+          )
         RETURNING session_id AS "sessionId"
       `,
   });
@@ -416,7 +518,16 @@ export const make = Effect.gen(function* () {
   });
 
   const create: AuthSessionRepository["Service"]["create"] = (input) =>
-    createSessionRow(input).pipe(
+    (input.proxy === undefined
+      ? createSessionRow(input)
+      : sql.withTransaction(
+          createSessionRow(input).pipe(
+            Effect.andThen(
+              insertProxyBindingRow({ sessionId: input.sessionId, proxy: input.proxy }),
+            ),
+          ),
+        )
+    ).pipe(
       Effect.mapError(
         toPersistenceSqlOrDecodeError(
           "AuthSessionRepository.create:query",
@@ -537,6 +648,18 @@ export const make = Effect.gen(function* () {
       Effect.map((rows) => rows.length > 0),
     );
 
+  const extendProxyLease: AuthSessionRepository["Service"]["extendProxyLease"] = (input) =>
+    extendProxyLeaseRows(input).pipe(
+      Effect.mapError(
+        toPersistenceSqlOrDecodeError(
+          "AuthSessionRepository.extendProxyLease:query",
+          "AuthSessionRepository.extendProxyLease:decodeRows",
+          { sessionId: input.sessionId },
+        ),
+      ),
+      Effect.map((rows) => rows.length > 0),
+    );
+
   const revokeAllExcept: AuthSessionRepository["Service"]["revokeAllExcept"] = (input) =>
     revokeOtherSessionRows(input).pipe(
       Effect.mapError(
@@ -594,6 +717,7 @@ export const make = Effect.gen(function* () {
     listActive,
     revoke,
     extend,
+    extendProxyLease,
     revokeAllExcept,
     setLastConnectedAt,
     getProofKeyThumbprint,

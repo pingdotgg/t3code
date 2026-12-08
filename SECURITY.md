@@ -28,6 +28,7 @@ revocation and ceilings hold, not what a full-scope session can do once issued.
 | Anyone who reaches the port                                                                      | Network                                                                  | Read the environment descriptor, pair with a valid one-time credential, run OAuth flows. Nothing else.                                                                                                                   |
 | Full-scope client (desktop, paired browser or phone, `t3 auth session issue`, T3 Connect device) | Pairing, token exchange, Connect mint                                    | Everything the server's OS user can do. This is the default grant.                                                                                                                                                       |
 | Narrow client                                                                                    | Pairing link with explicit scopes                                        | Only the RPCs and routes its scopes allow. Can never widen its own grant.                                                                                                                                                |
+| Person signed in through an identity gateway (proxy sign-in)                                     | Gateway's signed assertion plus a DPoP session                           | The scopes assigned to their subject, while every request carries the gateway's assertion for the same person. Ends at its lease without renewal, and at a fixed twelve-hour deadline.                                   |
 | MCP client (outside agent, subject `mcp-client`)                                                 | OAuth on `/mcp`                                                          | Only `/mcp`, within a read-only grant or a runtime-mode ceiling. Every other route rejects it.                                                                                                                           |
 | Linked environment (peer link)                                                                   | OAuth client `t3code-peer-link`                                          | Work it starts carries its `linkOrigin` and never exceeds the access it was paired with. A thread moved here arrives the same way; only a user of this environment can adopt it, which lifts that limit for that thread. |
 | Agent run by T3                                                                                  | Thread's runtime mode and thread credential                              | Within its runtime mode, managed policy, and the MCP access declared per tool.                                                                                                                                           |
@@ -54,7 +55,8 @@ revocation and ceilings hold, not what a full-scope session can do once issued.
    proposing messages, or surviving a closed or replaced share.
 5. **Revocation that doesn't take effect.** A revoked session, device key,
    pairing link, or peer link that still works. Documented exceptions: signed
-   asset URLs last until they expire, and a relay Worker isolate that already
+   asset URLs last until they expire (one a proxy sign-in session minted ends with
+   that session), and a relay Worker isolate that already
    accepted a host's environment credential keeps accepting it for up to 30
    seconds after the credential or link is revoked.
 6. **Credential exposure.** Tokens or secrets reaching logs, traces, telemetry,
@@ -138,6 +140,7 @@ revocation and ceilings hold, not what a full-scope session can do once issued.
 - MCP: [`auth/McpOAuth.ts`](apps/server/src/auth/McpOAuth.ts), [`mcp/McpToolAccess.ts`](apps/server/src/mcp/McpToolAccess.ts), [`mcp/threadAccess.ts`](apps/server/src/mcp/threadAccess.ts), [`mcp/linkOrigin.ts`](apps/server/src/mcp/linkOrigin.ts)
 - Guest links: [`guest/GuestShareService.ts`](apps/server/src/guest/GuestShareService.ts)
 - Files and assets: [`workspace/WorkspaceFileSystem.ts`](apps/server/src/workspace/WorkspaceFileSystem.ts), [`assets/AssetAccess.ts`](apps/server/src/assets/AssetAccess.ts)
+- Proxy sign-in: [`auth/ProxyIdentity.ts`](apps/server/src/auth/ProxyIdentity.ts), [`policy/proxySignIn.ts`](apps/server/src/policy/proxySignIn.ts)
 - Managed policy: [`apps/server/src/policy`](apps/server/src/policy)
 - T3 Connect: [`cloud/CloudLink.ts`](apps/server/src/cloud/CloudLink.ts), [`EnvironmentConnector.ts`](infra/relay/src/environments/EnvironmentConnector.ts)
 - Desktop preview isolation: [`preview/WebviewPreferences.ts`](apps/desktop/src/preview/WebviewPreferences.ts)

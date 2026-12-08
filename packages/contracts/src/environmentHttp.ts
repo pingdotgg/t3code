@@ -42,6 +42,8 @@ import {
   AuthMcpTokenRequest,
   AuthMcpTokenResult,
   AuthPairingCredentialResult,
+  AuthProxySessionRequest,
+  AuthProxySessionResult,
   AuthRevokeClientSessionInput,
   AuthRevokePairingLinkInput,
   AuthApproveConnectDeviceInput,
@@ -143,6 +145,10 @@ export const EnvironmentRequestInvalidReason = Schema.Literals([
   "speech_unavailable",
   "speech_busy",
   "session_key_required",
+  /** A proxy session request that also carried a T3 credential. */
+  "conflicting_credential",
+  /** Signing out of a proxy session with a session that is not one. */
+  "not_a_proxy_session",
 ]);
 export type EnvironmentRequestInvalidReason = typeof EnvironmentRequestInvalidReason.Type;
 
@@ -328,6 +334,120 @@ export class EnvironmentResourceNotFoundError extends Schema.TaggedError<Environ
   }
 }
 
+/**
+ * The identity gateway's sign-in is missing or expired (`proxy_sign_in_required`), or the T3
+ * session it backed is over (`session_ended`). Either way the person signs in again.
+ */
+export class EnvironmentProxySignInRequiredError extends Schema.TaggedError<EnvironmentProxySignInRequiredError>()(
+  "EnvironmentProxySignInRequiredError",
+  {
+    code: Schema.Literals(["proxy_sign_in_required", "session_ended"]),
+    traceId: TrimmedNonEmptyString,
+  },
+  { httpApiStatus: 401 },
+) {
+  [HttpServerRespondable.symbol]() {
+    return HttpServerResponse.schemaJson(EnvironmentProxySignInRequiredError)(this, {
+      status: 401,
+    });
+  }
+
+  override get message(): string {
+    return this.code === "session_ended"
+      ? "This sign-in has ended. Sign in again."
+      : "Sign in through your organization to reach this environment.";
+  }
+}
+
+/**
+ * The signed-in person may not use this machine (`proxy_access_denied`), or the credential is
+ * not one the organization accepts here (`proxy_required`). Never says who is assigned.
+ */
+export class EnvironmentProxyAccessError extends Schema.TaggedError<EnvironmentProxyAccessError>()(
+  "EnvironmentProxyAccessError",
+  {
+    code: Schema.Literals(["proxy_access_denied", "proxy_required"]),
+    traceId: TrimmedNonEmptyString,
+  },
+  { httpApiStatus: 403 },
+) {
+  [HttpServerRespondable.symbol]() {
+    return HttpServerResponse.schemaJson(EnvironmentProxyAccessError)(this, { status: 403 });
+  }
+
+  override get message(): string {
+    return this.code === "proxy_required"
+      ? "This environment only accepts sign-in through your organization."
+      : "Your organization's sign-in does not give this account access to this environment.";
+  }
+}
+
+/** The server could not fetch the gateway's signing keys. Nothing was granted; try again. */
+export class EnvironmentProxyVerifierUnavailableError extends Schema.TaggedError<EnvironmentProxyVerifierUnavailableError>()(
+  "EnvironmentProxyVerifierUnavailableError",
+  {
+    code: Schema.Literal("proxy_verifier_unavailable"),
+    traceId: TrimmedNonEmptyString,
+  },
+  { httpApiStatus: 503 },
+) {
+  [HttpServerRespondable.symbol]() {
+    return HttpServerResponse.schemaJson(EnvironmentProxyVerifierUnavailableError)(this, {
+      status: 503,
+    });
+  }
+
+  override get message(): string {
+    return "The environment could not verify your organization's sign-in right now.";
+  }
+}
+
+/** The request named a different machine than the one that answered. */
+export class EnvironmentMismatchError extends Schema.TaggedError<EnvironmentMismatchError>()(
+  "EnvironmentMismatchError",
+  {
+    code: Schema.Literal("environment_mismatch"),
+    traceId: TrimmedNonEmptyString,
+  },
+  { httpApiStatus: 409 },
+) {
+  [HttpServerRespondable.symbol]() {
+    return HttpServerResponse.schemaJson(EnvironmentMismatchError)(this, { status: 409 });
+  }
+
+  override get message(): string {
+    return "This address reaches a different environment than the one requested.";
+  }
+}
+
+export class EnvironmentRateLimitedError extends Schema.TaggedError<EnvironmentRateLimitedError>()(
+  "EnvironmentRateLimitedError",
+  {
+    code: Schema.Literal("rate_limited"),
+    retryAfterSeconds: Schema.Int,
+    traceId: TrimmedNonEmptyString,
+  },
+  { httpApiStatus: 429 },
+) {
+  [HttpServerRespondable.symbol]() {
+    return HttpServerResponse.schemaJson(EnvironmentRateLimitedError)(this, {
+      status: 429,
+      headers: { "retry-after": String(this.retryAfterSeconds) },
+    });
+  }
+
+  override get message(): string {
+    return "Too many sign-in attempts. Try again shortly.";
+  }
+}
+
+/** What a server that trusts an identity gateway can answer on any authenticated route. */
+const EnvironmentProxyIdentityErrors = [
+  EnvironmentProxySignInRequiredError,
+  EnvironmentProxyAccessError,
+  EnvironmentProxyVerifierUnavailableError,
+] as const;
+
 export const EnvironmentHttpCommonError = Schema.Union([
   EnvironmentRequestInvalidError,
   EnvironmentAuthInvalidError,
@@ -342,6 +462,7 @@ export type EnvironmentHttpCommonError = typeof EnvironmentHttpCommonError.Type;
 const EnvironmentAuthenticationErrors = [
   EnvironmentAuthInvalidError,
   EnvironmentInternalError,
+  ...EnvironmentProxyIdentityErrors,
 ] as const;
 
 export class EnvironmentHttpBadRequestError extends Schema.TaggedError<EnvironmentHttpBadRequestError>()(
@@ -427,6 +548,16 @@ const EnvironmentTokenExchangeErrors = [
   EnvironmentAuthInvalidError,
   EnvironmentConnectApprovalPendingError,
   EnvironmentInternalError,
+  // Renewing a proxy session checks the gateway's sign-in again.
+  ...EnvironmentProxyIdentityErrors,
+] as const;
+const EnvironmentProxySessionErrors = [
+  EnvironmentRequestInvalidError,
+  EnvironmentAuthInvalidError,
+  EnvironmentMismatchError,
+  EnvironmentRateLimitedError,
+  EnvironmentInternalError,
+  ...EnvironmentProxyIdentityErrors,
 ] as const;
 const EnvironmentScopedOperationErrors = [
   EnvironmentScopeRequiredError,
@@ -469,6 +600,8 @@ export interface EnvironmentSessionPrincipalShape {
   readonly scopes: ReadonlySet<AuthEnvironmentScope>;
   readonly proofKeyThumbprint?: string;
   readonly expiresAt?: DateTime.DateTime;
+  /** Set when a person got this session by signing in through the identity gateway. */
+  readonly proxy?: { readonly principalId: string; readonly policyFingerprint: string };
 }
 
 export class EnvironmentAuthenticatedPrincipal extends Context.Service<
@@ -645,6 +778,24 @@ class EnvironmentAuthHttpApi extends HttpApiGroup.make("auth")
       success: AuthAccessTokenResult,
       error: EnvironmentTokenExchangeErrors,
     }),
+  )
+  .add(
+    // Unauthenticated on purpose: the gateway's signed identity and the DPoP proof are the
+    // credentials, and a T3 credential sent along is refused.
+    HttpApiEndpoint.post("proxySession", "/api/auth/proxy-session", {
+      headers: OptionalBearerHeaders,
+      payload: AuthProxySessionRequest,
+      success: AuthProxySessionResult,
+      error: EnvironmentProxySessionErrors,
+    }),
+  )
+  .add(
+    HttpApiEndpoint.post("revokeProxySession", "/api/auth/proxy-session/revoke", {
+      headers: OptionalBearerHeaders,
+      payload: Schema.Struct({}),
+      success: HttpApiSchema.NoContent,
+      error: [EnvironmentRequestInvalidError, EnvironmentInternalError],
+    }).middleware(EnvironmentAuthenticatedAuth),
   )
   .add(
     HttpApiEndpoint.post("webSocketTicket", "/api/auth/websocket-ticket", {

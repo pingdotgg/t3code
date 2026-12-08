@@ -167,6 +167,17 @@ export function formatSessionList(
         issuedAt: toIsoString(session.issuedAt),
         expiresAt: toIsoString(session.expiresAt),
         lastConnectedAt: session.lastConnectedAt ? toIsoString(session.lastConnectedAt) : null,
+        ...(session.proxySignIn === undefined
+          ? {}
+          : {
+              proxySignIn: {
+                principalId: session.proxySignIn.principalId,
+                ...(session.proxySignIn.label === undefined
+                  ? {}
+                  : { label: session.proxySignIn.label }),
+                accessUntil: toIsoString(session.proxySignIn.accessUntil),
+              },
+            }),
       })),
       null,
       2,
@@ -191,6 +202,15 @@ export function formatSessionList(
             session.lastConnectedAt ? toIsoString(session.lastConnectedAt) : "never"
           }`,
           `  expires: ${toIsoString(session.expiresAt)}`,
+          // For a proxy session, "expires" above is the last moment it can be resumed.
+          ...(session.proxySignIn === undefined
+            ? []
+            : [
+                `  signed in as: ${
+                  session.proxySignIn.label ?? `${session.proxySignIn.principalId.slice(0, 12)}…`
+                } (proxy sign-in)`,
+                `  access until: ${toIsoString(session.proxySignIn.accessUntil)}`,
+              ]),
         ].join(newline),
       )
       .join(`${newline}${newline}`) + newline
