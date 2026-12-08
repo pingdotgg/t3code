@@ -66,6 +66,7 @@ function makeLiveActivities(
   return {
     register: () => Effect.void,
     listTargets: () => Effect.succeed([]),
+    listDeliveryTargetsForEnvironment: () => Effect.die("unused listDeliveryTargetsForEnvironment"),
     listIdleArmedTargets: () => Effect.succeed([]),
     markDelivery: () => Effect.void,
 

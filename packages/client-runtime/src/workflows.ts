@@ -120,6 +120,16 @@ export function withWorkflowRun(
   };
 }
 
+/** The runs `node` invoked: the detail reaches past the list's window, and the list's copies are live. */
+export function workflowRunChildren(
+  node: WorkflowRunNode,
+  detail: Pick<WorkflowRunDetail, "children"> | null | undefined,
+): ReadonlyArray<WorkflowRun> {
+  const children = new Map((detail?.children ?? []).map((child) => [child.runId, child]));
+  for (const { run } of node.children) children.set(run.runId, run);
+  return [...children.values()];
+}
+
 export interface WorkflowRunNode {
   readonly run: WorkflowRun;
   /** The runs it invoked, in the order they started. */
@@ -891,8 +901,26 @@ export function workflowAgentSummary(beat: Pick<WorkflowBeat, "result" | "said">
  * Null when all of it fits.
  */
 export function workflowSaidStart(said: string, limit: number): string | null {
-  if (said.length <= limit) return null;
-  const paragraphs = said.split(/\n{2,}/);
+  const normalized = said.replace(/\r\n?/g, "\n");
+  if (normalized.length <= limit) return null;
+  // A blank line inside a fenced code block does not end a paragraph.
+  const parts = normalized.split(/(\n{2,})/);
+  const paragraphs: string[] = [];
+  let fence: string | null = null;
+  for (let index = 0; index < parts.length; index += 2) {
+    const part = parts[index]!;
+    if (fence === null) paragraphs.push(part);
+    else paragraphs[paragraphs.length - 1] += `${parts[index - 1]}${part}`;
+    for (const line of part.split("\n")) {
+      const [, marker, rest = ""] = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line) ?? [];
+      if (marker === undefined) continue;
+      if (fence === null) {
+        if (!(marker[0] === "`" && rest.includes("`"))) fence = marker;
+      } else if (marker.startsWith(fence) && rest.trim() === "") {
+        fence = null;
+      }
+    }
+  }
   let kept = paragraphs[0]!;
   for (const paragraph of paragraphs.slice(1)) {
     if (kept.length + paragraph.length + 2 > limit) break;
@@ -908,7 +936,7 @@ export function workflowSaidStart(said: string, limit: number): string | null {
     const end = space > 0 ? space : highSurrogateLast ? limit - 1 : limit;
     kept = `${kept.slice(0, end)}…`;
   }
-  return kept === said ? null : kept;
+  return kept === normalized ? null : kept;
 }
 
 const decodeIssueAddress = Schema.decodeUnknownOption(WorkflowIssueAddress);
@@ -1097,6 +1125,7 @@ export function workflowOneLine(text: string): string {
       "$2",
     )
     .replace(/\0(\d+)\0/g, (match, index: string) => code[Number(index)] ?? match);
-  const end = plain.search(/[.!?](\s|$)/);
-  return end === -1 ? plain : plain.slice(0, end + 1);
+  // CJK sentences end in full-width marks with no space after them, before any closing quote.
+  const end = /[.!?](?=\s|$)|[。！？]["'”’）」』]?/.exec(plain);
+  return end === null ? plain : plain.slice(0, end.index + end[0].length);
 }
