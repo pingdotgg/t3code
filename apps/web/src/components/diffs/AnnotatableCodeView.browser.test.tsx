@@ -139,7 +139,7 @@ function setup(nextRange: SelectedLineRange = defaultRange): Disposable {
 }
 
 describe("diff comment drafts", () => {
-  it("keeps the text and selected line through refresh and a provisional lazy patch", async () => {
+  it("keeps the text and quoted line through refresh and a provisional lazy patch", async () => {
     using _drafts = setup();
     const original = file("shared.ts", 1, "rename-pure", "old.ts");
     await using screen = await render(view([original]), { container });
@@ -150,11 +150,11 @@ describe("diff comment drafts", () => {
       2,
       "rename-pure",
       "old.ts",
-      "@@ -1 +1 @@\n-old\n+refreshed\n",
+      "@@ -1 +1,2 @@\n-old\n+inserted\n+new\n",
     );
     await screen.rerender(view([refreshed], "refreshed"));
     expect(editor().value).toBe("Keep this draft");
-    expect(container.querySelector("mark")?.textContent).toBe("Line 1");
+    expect(container.querySelector("mark")?.textContent).toBe("Line 2");
 
     await screen.rerender(
       view([], "loading", [
@@ -164,14 +164,14 @@ describe("diff comment drafts", () => {
     expect(container.querySelector("textarea")).toBeNull();
     await screen.rerender(view([refreshed], "loaded"));
     expect(editor().value).toBe("Keep this draft");
-    expect(container.querySelector("mark")?.textContent).toBe("Line 1");
+    expect(container.querySelector("mark")?.textContent).toBe("Line 2");
     await click("Comment");
     expect(useComposerDraftStore.getState().getComposerDraft(target)?.reviewComments).toEqual([
       expect.objectContaining({
         filePath: "shared.ts",
         text: "Keep this draft",
         diff: expect.stringContaining("+new"),
-        selection: { ...range, endSide: "additions" },
+        selection: { start: 2, end: 2, side: "additions", endSide: "additions" },
       }),
     ]);
     expect(container.querySelector("p")?.textContent).toBe("Keep this draft");

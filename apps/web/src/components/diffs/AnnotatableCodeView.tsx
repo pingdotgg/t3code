@@ -14,6 +14,7 @@ import { type DraftId, useComposerDraftStore } from "~/composerDraftStore";
 import { fnv1a32, resolveFileDiffPath, resolveFileDiffPreviousPath } from "~/lib/diffRendering";
 import {
   buildDiffReviewComment,
+  relocateDiffReviewComment,
   restoreDiffReviewCommentRange,
   type ReviewCommentContext,
 } from "~/reviewCommentContext";
@@ -41,6 +42,18 @@ const EMPTY_REVIEW_COMMENTS: ReadonlyArray<ReviewCommentContext> = [];
 
 function annotationSide(range: SelectedLineRange): AnnotationSide {
   return (range.endSide ?? range.side) === "deletions" ? "deletions" : "additions";
+}
+
+function draftAnnotation(comment: ReviewCommentContext): DiffCommentLineAnnotation | null {
+  const range = comment.selection;
+  if (!range) return null;
+  return {
+    side: annotationSide(range),
+    lineNumber: range.end,
+    metadata: {
+      entries: [{ id: comment.id, kind: "draft", range, rangeLabel: comment.rangeLabel, text: "" }],
+    },
+  };
 }
 
 function appendAnnotationEntry(
@@ -145,8 +158,8 @@ export function AnnotatableCodeView({
     fileKey: string;
     filePath: string;
     previousFilePath: string;
+    fileVersion: number;
     comment: ReviewCommentContext;
-    annotation: DiffCommentLineAnnotation;
   } | null>(null);
   const [draftText, setDraftText] = useState("");
 
@@ -165,6 +178,16 @@ export function AnnotatableCodeView({
     setDraftText("");
     setSelectedLines(null);
   }
+  const draftFile = draft ? filesByKey.get(draft.fileKey) : undefined;
+  if (draft && draftFile && draftFile.fileVersion !== draft.fileVersion) {
+    // A refresh can move the quoted lines; keep the draft on them, not on their old line numbers.
+    const moved = relocateDiffReviewComment(draftFile.fileDiff, draft.comment);
+    setDraft({ ...draft, fileVersion: draftFile.fileVersion, comment: moved ?? draft.comment });
+    if (moved?.selection && selectedLines?.id === draft.fileKey) {
+      setSelectedLines({ id: draft.fileKey, range: moved.selection });
+    }
+  }
+  const draftEntry = draft ? draftAnnotation(draft.comment) : null;
   const items: CodeViewDiffItem<DiffCommentAnnotationGroup>[] = files.map(
     ({ fileDiff, filePath, fileKey, fileVersion, collapsed }) => {
       const persisted = reviewComments
@@ -188,7 +211,7 @@ export function AnnotatableCodeView({
       const imagePath = imagePreviewPath?.(fileDiff) ?? null;
       const annotations = [
         ...persisted,
-        ...(draft?.fileKey === fileKey ? [draft.annotation] : []),
+        ...(draftEntry && draft?.fileKey === fileKey ? [draftEntry] : []),
         ...(imagePath === null
           ? []
           : [{ side: "additions" as const, lineNumber: 0, metadata: { entries: [], imagePath } }]),
@@ -214,7 +237,7 @@ export function AnnotatableCodeView({
 
   const removeEntry = (entryId: string) => {
     setSelectedLines(null);
-    if (draft?.annotation.metadata.entries.some((entry) => entry.id === entryId)) {
+    if (draft?.comment.id === entryId) {
       setDraft(null);
       setDraftText("");
     } else {
@@ -223,8 +246,7 @@ export function AnnotatableCodeView({
   };
 
   const submitEntry = (entryId: string, text: string) => {
-    if (!draft?.annotation.metadata.entries.some((entry) => entry.id === entryId)) return;
-    // Quote the lines as they read when the comment began; a refresh may have shifted them.
+    if (draft?.comment.id !== entryId) return;
     addReviewComment(composerDraftTarget, { ...draft.comment, text: text.trim() });
     setSelectedLines(null);
     setDraft(null);
@@ -234,7 +256,8 @@ export function AnnotatableCodeView({
   const beginComment = (range: SelectedLineRange | null, context: DiffSelectionContext) => {
     if (!range) return;
     const item = context.item;
-    if (item.type !== "diff") return;
+    const file = filesByKey.get(item.id);
+    if (item.type !== "diff" || !file) return;
     const id = nextFileCommentId();
     const filePath = resolveFileDiffPath(item.fileDiff);
     const comment = buildDiffReviewComment({
@@ -247,22 +270,13 @@ export function AnnotatableCodeView({
       text: "",
     });
     if (!comment) return;
-    const selection = comment.selection ?? range;
     setDraftText("");
     setDraft({
       fileKey: item.id,
       filePath,
       previousFilePath: resolveFileDiffPreviousPath(item.fileDiff),
+      fileVersion: file.fileVersion,
       comment,
-      annotation: {
-        side: annotationSide(selection),
-        lineNumber: selection.end,
-        metadata: {
-          entries: [
-            { id, kind: "draft", range: selection, rangeLabel: comment.rangeLabel, text: "" },
-          ],
-        },
-      },
     });
   };
 
