@@ -868,8 +868,8 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
       (relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative))
     );
   };
-  const canonicalDirectory = (directory: string) =>
-    fs.realPath(directory).pipe(Effect.orElseSucceed(() => directory));
+  const canonicalPath = (dir: string) =>
+    fs.realPath(dir).pipe(Effect.orElseSucceed(() => path.resolve(dir)));
   const isHomeOrAbove = (directory: string) => homeDir !== "" && isInside(directory, homeDir);
   // The nearest enclosing repository below home, else the directory itself.
   const projectRoot = Effect.fn("cloud.boot_service.projectRoot")(function* (directory: string) {
@@ -901,7 +901,7 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
   // During an update, the running CLI and a PATH inherited from the service name the runtime
   // being replaced, possibly through another spelling of a symlinked T3 home. The service and
   // its agent shells should find the runtime it starts.
-  const realVersionsDir = yield* canonicalDirectory(versionsDir);
+  const realVersionsDir = yield* canonicalPath(versionsDir);
   const pathDirectories = yield* Effect.forEach(
     [
       ...xmlSafeInstallerDirectories,
@@ -913,12 +913,13 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
       "/usr/sbin",
       "/sbin",
     ],
-    Effect.fn(function* (directory) {
-      return launcherOwnsVersionsDir(path, versionsDir, directory) ||
-        launcherOwnsVersionsDir(path, realVersionsDir, yield* canonicalDirectory(directory))
-        ? runtimePaths.versionDir
-        : directory;
-    }),
+    (directory) =>
+      Effect.map(canonicalPath(directory), (realDirectory) =>
+        launcherOwnsVersionsDir(path, versionsDir, directory) ||
+        launcherOwnsVersionsDir(path, realVersionsDir, realDirectory)
+          ? runtimePaths.versionDir
+          : directory,
+      ),
   );
   const environmentPath = Array.from(new Set(pathDirectories)).join(":");
 
@@ -1062,8 +1063,6 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
   let { manager: detectedManager, unitPath, plan } = resolveTarget(systemdUnitDir);
   const statePath = path.join(input.baseDir, "runtime", SERVICE_STATE_FILE);
   const restartPendingPath = path.join(input.baseDir, "runtime", SERVICE_RESTART_PENDING_FILE);
-  const canonicalPath = (dir: string) =>
-    fs.realPath(dir).pipe(Effect.orElseSucceed(() => path.resolve(dir)));
   const isThisHome = (dir: string) =>
     Effect.zipWith(canonicalPath(dir), canonicalPath(input.baseDir), (a, b) => a === b);
   const otherBaseDirOf = (unit: string) => {
