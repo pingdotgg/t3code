@@ -23,6 +23,7 @@ import {
   resolveSidebarDropTarget,
   sidebarMarkerId,
   planSidebarGroupMove,
+  planSidebarSelectionMove,
   planSidebarThreadDrop,
   resolveSidebarReorderableThreadKeys,
   sortPinnedThreadsForSidebar,
@@ -764,6 +765,127 @@ describe("Working shelf (beta)", () => {
         expect(resolveSidebarDropTarget(listed, "c", top)!.bounds).toEqual({
           before: null,
           after: "a",
+        });
+      });
+
+      describe("a carried selection", () => {
+        // Threads sorted by key, each group listed at its first member, as the sidebar lists them.
+        const listedByKeys = (
+          keys: ReadonlyMap<string, string>,
+          groups: ReadonlyMap<string, string>,
+        ) => {
+          const sorted = [...keys.keys()].sort((x, y) => (keys.get(x)! < keys.get(y)! ? -1 : 1));
+          return sorted.flatMap((key) => {
+            const id = groups.get(key);
+            if (id === undefined) return [key];
+            const members = sorted.filter((other) => groups.get(other) === id);
+            return members[0] === key ? members : [];
+          });
+        };
+        const plan = (drag: string, over: string, carried: readonly string[]) => {
+          const target = resolveSidebarDropTarget(grouped, drag, over, new Set(carried))!;
+          const members = grouped.flatMap((item) =>
+            item.kind === "thread" && (item.key === drag || carried.includes(item.key))
+              ? [item.key]
+              : [],
+          );
+          const assignments = planSidebarSelectionMove({
+            members,
+            target,
+            keysById,
+            reorderableKeys: writable,
+          })!;
+          const keys = new Map([
+            ...keysById,
+            ...assignments.map(({ id, orderKey }) => [id, orderKey] as const),
+          ]);
+          return { target, assignments, keys };
+        };
+
+        it("lands as one block after the target, in list order, whichever row is grabbed", () => {
+          const flat: readonly SidebarListItem[] = [
+            marker("pinned-header"),
+            marker("pinned-divider"),
+            row("a", "active"),
+            row("b", "active"),
+            row("c", "active"),
+            row("d", "active"),
+          ];
+          for (const [drag, carried] of [
+            ["c", "a"],
+            ["a", "c"],
+          ] as const) {
+            const target = resolveSidebarDropTarget(flat, drag, "d", new Set([carried]))!;
+            expect(target.activeOrder).toEqual(["b", "d", "a", "c"]);
+            const [a, c] = planSidebarSelectionMove({
+              members: ["a", "c"],
+              target,
+              keysById: new Map([
+                ["a", "b"],
+                ["b", "h"],
+                ["c", "m"],
+                ["d", "t"],
+              ]),
+              reorderableKeys: new Set(["a", "b", "c", "d"]),
+            })!.map(({ orderKey }) => orderKey);
+            expect("t" < a! && a! < c!).toBe(true);
+          }
+        });
+
+        it("joins the group it lands in", () => {
+          const { target, assignments, keys } = plan("a", "g1", ["c"]);
+          expect(target.group).toBe("G");
+          expect(target.activeOrder).toEqual(["g1", "a", "c", "g2", "b", "h1"]);
+          expect(assignments.map(({ id }) => id)).toEqual(["a", "c"]);
+          const groups = new Map([
+            ["g1", "G"],
+            ["a", "G"],
+            ["c", "G"],
+            ["g2", "G"],
+            ["h1", "H"],
+          ]);
+          expect(listedByKeys(keys, groups)).toEqual(target.activeOrder);
+        });
+
+        it("leaves its groups and keeps a group it led in place", () => {
+          const { target, assignments, keys } = plan("g1", "b", ["c"]);
+          expect(target.group).toBeNull();
+          expect(target.activeOrder).toEqual(["a", "g2", "b", "g1", "c", "h1"]);
+          expect(assignments).toContainEqual({ id: "g2", orderKey: keysById.get("g1") });
+          const groups = new Map([
+            ["g2", "G"],
+            ["h1", "H"],
+          ]);
+          expect(listedByKeys(keys, groups)).toEqual(target.activeOrder);
+        });
+
+        it("keys every pin when a pin made from the menu has no key", () => {
+          const pins: readonly SidebarListItem[] = [
+            marker("pinned-header"),
+            row("p1", "pinned"),
+            row("p2", "pinned"),
+            row("p3", "pinned"),
+            marker("pinned-divider"),
+            row("a", "active"),
+          ];
+          const target = resolveSidebarDropTarget(pins, "p3", "p2", new Set(["p1"]))!;
+          expect(target.pinnedOrder).toEqual(["p1", "p3", "p2"]);
+          const assignments = planSidebarSelectionMove({
+            members: ["p1", "p3"],
+            target,
+            keysById: new Map([
+              ["p1", "c"],
+              ["p2", null],
+              ["p3", "k"],
+            ]),
+            reorderableKeys: new Set(["p1", "p2", "p3"]),
+          })!;
+          const keys = new Map(assignments.map(({ id, orderKey }) => [id, orderKey]));
+          expect(keys.get("p1")! < keys.get("p3")! && keys.get("p3")! < keys.get("p2")!).toBe(true);
+        });
+
+        it("is never dropped on a row it carries", () => {
+          expect(resolveSidebarDropTarget(grouped, "c", "g1", new Set(["g1"]))).toBeNull();
         });
       });
     });

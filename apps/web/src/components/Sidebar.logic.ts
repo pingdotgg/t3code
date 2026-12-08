@@ -41,6 +41,7 @@ import {
 } from "@t3tools/client-runtime/state/thread-settled";
 import {
   activeOrderKeyAt,
+  generateSpreadPinOrderKeys,
   getThreadSortTimestamp,
   pinOrderKeyBetween,
   planPinnedReorder,
@@ -276,7 +277,14 @@ type SidebarDropTarget = {
   readonly bounds?: { readonly before: string | null; readonly after: string | null };
   /** The member that becomes first in the dragged thread's group once the thread moves. */
   readonly heir?: string;
+  /**
+   * For carried selections: each member that becomes first in its group once the selection
+   * leaves, with the member whose key it takes so the group stays in place.
+   */
+  readonly heirs?: ReadonlyArray<{ readonly id: string; readonly from: string }>;
 };
+
+const NOTHING_CARRIED: ReadonlySet<string> = new Set();
 
 const inGroup = (item: SidebarListItem | undefined, group: string) =>
   item?.kind === "thread" && item.group === group;
@@ -285,23 +293,42 @@ const inGroup = (item: SidebarListItem | undefined, group: string) =>
  * Where a drag over `overId` puts the dragged row. A thread dropped under a group's heading or
  * between its members joins the group; dropped anywhere else in Pinned or Active, it leaves its
  * group. A heading moves with its members, within its section and never into another group.
+ * `carried` threads move with a dragged thread and land after it, in list order.
  */
 export function resolveSidebarDropTarget(
   items: readonly SidebarListItem[],
   activeKey: string,
   overId: string,
+  carried: ReadonlySet<string> = NOTHING_CARRIED,
 ): SidebarDropTarget | null {
   const activeIndex = items.findIndex((item) => sidebarListItemId(item) === activeKey);
   const overIndex = items.findIndex((item) => sidebarListItemId(item) === overId);
   const active = items[activeIndex];
   const over = items[overIndex];
   if (!active || !over || active.kind === "marker") return null;
+  const carries = active.kind === "thread" && carried.size > 0;
   let end = activeIndex + 1;
   if (active.kind === "group") while (inGroup(items[end], active.group)) end += 1;
-  const block = items.slice(activeIndex, end);
-  const rest = [...items.slice(0, activeIndex), ...items.slice(end)];
+  const moving = (item: SidebarListItem, index: number) =>
+    carries
+      ? item.kind === "thread" && (index === activeIndex || carried.has(item.key))
+      : index >= activeIndex && index < end;
+  const block = items.filter(moving);
+  // A heading whose listed members all move has no row after the drop.
+  const rest = items
+    .filter((item, index) => !moving(item, index))
+    .filter(
+      (item, index, kept) =>
+        !carries || item.kind !== "group" || inGroup(kept[index + 1], item.group),
+    );
   const down = overIndex > activeIndex;
-  let at = down ? Math.max(activeIndex, overIndex - block.length + 1) : overIndex;
+  const overRest = rest.indexOf(over);
+  let at: number;
+  if (!carries) at = down ? Math.max(activeIndex, overIndex - block.length + 1) : overIndex;
+  else if (overIndex === activeIndex)
+    at = items.slice(0, activeIndex).filter((item) => rest.includes(item)).length;
+  else if (overRest < 0) return null;
+  else at = down ? overRest + 1 : overRest;
   const prior = rest[at - 1];
   if (active.kind === "group") {
     const host = prior?.kind === "marker" ? undefined : prior?.group;
@@ -314,7 +341,7 @@ export function resolveSidebarDropTarget(
     }
   } else if (over.kind === "group" && !down && overIndex !== activeIndex) {
     // The heading of a collapsed group has no member row to drop between.
-    const next = items[overIndex + 1];
+    const next = carries ? rest[overRest + 1] : items[overIndex + 1];
     if (!inGroup(next, over.group) || (next?.kind === "thread" && next.hidden)) at += 1;
   }
   const moved = [...rest.slice(0, at), ...block, ...rest.slice(at)];
@@ -325,7 +352,8 @@ export function resolveSidebarDropTarget(
   const activeOrder: string[] = [];
   const pinnedRows: string[] = [];
   const activeRows: string[] = [];
-  let listsGroup = active.kind === "group" || active.group !== undefined;
+  // A carried selection always takes keys between its neighbors, as a group does.
+  let listsGroup = carries || active.kind === "group" || active.group !== undefined;
   let currentSection: SidebarSection = "pinned";
   for (const item of moved) {
     if (item.kind === "marker") {
@@ -378,6 +406,7 @@ export function resolveSidebarDropTarget(
   const joins = active.kind === "thread" && group !== null;
   const next = items[activeIndex + 1];
   const heir =
+    !carries &&
     active.kind === "thread" &&
     active.group !== undefined &&
     items[activeIndex - 1]?.kind === "group" &&
@@ -385,8 +414,20 @@ export function resolveSidebarDropTarget(
     !(group === active.group && before?.kind === "group")
       ? sidebarListItemId(next!)
       : undefined;
+  // A group sits at its first member. When the selection takes that member, the first one left
+  // takes its key, unless the selection lands at the top of that same group.
+  const heirs = carries
+    ? rest.flatMap((item, index) => {
+        if (item.kind !== "group" || item.section !== section) return [];
+        const first = items[items.indexOf(item) + 1];
+        if (first?.kind !== "thread" || !block.includes(first)) return [];
+        if (group === item.group && moved[at - 1] === item) return [];
+        return [{ id: sidebarListItemId(rest[index + 1]!), from: first.key }];
+      })
+    : [];
   return {
     ...(heir === undefined ? {} : { heir }),
+    ...(heirs.length === 0 ? {} : { heirs }),
     section,
     pinnedOrder,
     activeOrder,
@@ -536,6 +577,52 @@ export function planSidebarGroupMove(input: {
   if (!target.bounds || members.some((key) => !input.reorderableKeys.has(key))) return null;
   const keys = orderKeysWithin(target.bounds, input.keysById, members.length, target.section);
   return keys && keys.map((orderKey, index) => ({ id: members[index]!, orderKey }));
+}
+
+/**
+ * The key writes that move a carried selection to `target`. `members` are the selection in
+ * list order. They take new keys in a row, and heirs keep their groups in place.
+ */
+export function planSidebarSelectionMove(input: {
+  readonly members: readonly string[];
+  readonly target: Pick<
+    SidebarDropTarget,
+    "section" | "bounds" | "heirs" | "pinnedOrder" | "activeOrder"
+  >;
+  readonly keysById: ReadonlyMap<string, string | null | undefined>;
+  readonly reorderableKeys: ReadonlySet<string>;
+}): ReadonlyArray<{ readonly id: string; readonly orderKey: string }> | null {
+  const { members, target, reorderableKeys: writable } = input;
+  if (target.section === "settled" || members.some((key) => !writable.has(key))) return null;
+  const heirs = (target.heirs ?? []).flatMap(({ id, from }) => {
+    const orderKey = input.keysById.get(from);
+    return orderKey != null && input.keysById.get(id) != null ? [{ id, orderKey }] : [];
+  });
+  if (heirs.some(({ id }) => !writable.has(id))) return null;
+  const keysById = new Map([
+    ...input.keysById,
+    ...heirs.map(({ id, orderKey }) => [id, orderKey] as const),
+  ]);
+  const keys =
+    target.bounds && orderKeysWithin(target.bounds, keysById, members.length, target.section);
+  if (keys) {
+    return [...heirs, ...keys.map((orderKey, index) => ({ id: members[index]!, orderKey }))];
+  }
+  // A pin made from the menu has no key, so it bounds nothing. Keying every pin in its new
+  // order places the selection. Active rows always have a sort key, so this only helps pins.
+  if (target.section !== "pinned") return null;
+  const order = target.pinnedOrder;
+  if (order.some((key) => !writable.has(key))) return null;
+  const listed = new Set(order);
+  const reserved = new Set(
+    [...input.keysById].flatMap(([id, key]) => (!listed.has(id) && key != null ? [key] : [])),
+  );
+  const spread = generateSpreadPinOrderKeys(order.length + reserved.size)
+    .filter((key) => !reserved.has(key))
+    .slice(0, order.length);
+  return order.flatMap((id, index) =>
+    input.keysById.get(id) === spread[index] ? [] : [{ id, orderKey: spread[index]! }],
+  );
 }
 
 export function planSidebarThreadDrop(input: {

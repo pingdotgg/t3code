@@ -163,6 +163,50 @@ describe("sidebar collision detection", () => {
     expect(checked).not.toContain("g1");
   });
 
+  // regression: carried rows fold away, so a target measured where it was laid out sat a row
+  // or more away from where it showed.
+  it("targets rows where they show while a carried selection is folded away", () => {
+    const items = [
+      pinnedHeader,
+      divider,
+      ...["a", "b", "c", "d", "e", "f"].map((key) => thread(key, "active")),
+      settledHeader,
+      marker("settled-placeholder"),
+    ];
+    const carried = new Set(["b", "d"]);
+    const input = { items, settledOrder: [], settledExpanded: true, carried };
+    const home = preview(input, "e", "e");
+    expect(["a", "c", "e", "f"].map((id) => home.get(id)?.y)).toEqual([0, 83, 0, 0]);
+    expect(["b", "d"].map((id) => home.get(id)?.scaleY)).toEqual([0, 0]);
+
+    const { rects, activeIndex } = layout(items, "e", "e");
+    const grabbed = rects[activeIndex]!;
+    const rectOf = (id: string) =>
+      rects[items.findIndex((item) => sidebarListItemId(item) === id)]!;
+    const detect = createSidebarCollisionDetection(() => true, { items, carried });
+    const top = rectOf("c").top + 83 + 20;
+    const collisionRect = { ...grabbed, top, bottom: top + grabbed.height };
+    const hit = detect({
+      active: {
+        id: "e",
+        data: { current: {} },
+        rect: { current: { initial: grabbed, translated: collisionRect } },
+      },
+      collisionRect,
+      droppableRects: new Map(items.map((item, index) => [sidebarListItemId(item), rects[index]!])),
+      droppableContainers: items.map((item, index) => ({
+        id: sidebarListItemId(item),
+        key: sidebarListItemId(item),
+        disabled: false,
+        data: { current: {} },
+        node: { current: null },
+        rect: { current: rects[index]! },
+      })),
+      pointerCoordinates: null,
+    });
+    expect(hit[0]?.id).toBe("c");
+  });
+
   it.each([
     { sourceSection: "active", pins: 0 },
     { sourceSection: "active", pins: 1 },
