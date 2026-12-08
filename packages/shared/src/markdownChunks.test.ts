@@ -235,6 +235,7 @@ describe("splitMarkdown", () => {
       "[qt]: /after-a-quoted-break",
       "",
       "> Quoted heading",
+      "with a lazy line",
       "> ===",
       "[qs]: /after-a-quoted-setext-heading",
       "",
