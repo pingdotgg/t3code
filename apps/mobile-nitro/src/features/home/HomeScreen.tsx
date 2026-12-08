@@ -116,7 +116,12 @@ import {
   withLaunchingThreads,
 } from "../../state/threadOutbox.ts";
 import { pendingThreadOrderAtom } from "../../state/threadOrder.ts";
-import { environmentProjects, environmentThreadShells } from "../../state/threads.ts";
+import {
+  environmentProjects,
+  environmentThreadShells,
+  steadyNavigationThreadShellsAtom,
+  useThreadListOnScreen,
+} from "../../state/threads.ts";
 import { type ChipButton, MenuChips } from "../../ui/MenuChips.tsx";
 import {
   type FilterGroup,
@@ -452,10 +457,13 @@ function ChatsContent() {
       : null;
   const [query, setQuery] = useState("");
   const searchQuery = query.trim();
+  const searching = searchQuery !== "";
+  // Results read live rows, so the held list is off screen and catches up meanwhile.
+  useThreadListOnScreen(focused && !searching);
   const shells = useAtomValue(
-    searchQuery.length > 0
+    searching
       ? environmentThreadShells.liveNavigationThreadShellsAtom
-      : environmentThreadShells.navigationThreadShellsAtom,
+      : steadyNavigationThreadShellsAtom,
   );
   const launching = useAtomValue(launchingChatsAtom);
   const threads = useMemo(() => withLaunchingThreads(shells, launching), [shells, launching]);
@@ -627,7 +635,6 @@ function ChatsContent() {
   );
   // A search also matches project titles (scratch projects have none worth matching) and, with
   // several environments, their names. Nothing is built until a search starts.
-  const searching = searchQuery !== "";
   const searchProjectTitleByKey = useMemo(
     () =>
       searching
