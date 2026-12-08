@@ -13905,5 +13905,31 @@
   "ee904ce2d9eb12e8": "No se pudo cargar esta imagen.",
   "3b4425712658dc07": "Permite que T3 Code añada fotos en Ajustes.",
   "9cbfb8fc9be6b579": ["Siguiendo las solicitudes de incorporación ", ["references"]],
-  "8aa9ad39cfb09049": "El relay está limitando las actualizaciones de actividad del agente de este entorno."
+  "8aa9ad39cfb09049": "El relay está limitando las actualizaciones de actividad del agente de este entorno.",
+  "ce99757e34a5c625": "Suscripción",
+  "f51bb7f35a619de3": "API, facturada por uso",
+  "47ec6adb824e5a49": "Desconocido",
+  "f7c149fc13e6af38": "Gasto automatizado",
+  "d14ede6a3daa8908": [
+    "¿Permitir que agentes, tareas delegadas, flujos de trabajo y tareas programadas generen gastos en ",
+    ["account"],
+    "? Cada solicitud se cobra a esta cuenta de API. Puedes revocarlo en cualquier momento."
+  ],
+  "3fa8f2db539948b2": "Cargando",
+  "10fb82a9e46c19d1": "Nunca en este entorno",
+  "16906afc670acf7d": ["Facturación de ", ["account"]],
+  "ec9c7709d67a68d4": "Facturación y enrutamiento",
+  "10f7496b4760e1b9": "Facturación",
+  "4d8c6031c5076a5e": "Leído del inicio de sesión de esta cuenta.",
+  "63f3daae905ae457": "El inicio de sesión no indica cómo se factura esta cuenta. Elige API si cobra por uso, para que el trabajo automatizado pregunte primero.",
+  "0e5fde6e6734e893": "Los agentes, tareas delegadas, flujos de trabajo y tareas programadas solo pueden usar esta cuenta mientras esto esté activado. Siempre puedes elegirla tú. T3 Code no puede limitar el gasto: los costes se estiman a posteriori, así que define un límite en la consola de facturación del proveedor.",
+  "98a72bda5f8d979d": "Enrutamiento automático",
+  "a33dec30ca17b271": "Permite que el enrutamiento automático elija esta cuenta cuando esté disponible. No autoriza el gasto de API.",
+  "a4627c1533e29c7d": "Prioridad",
+  "e01e0f1244ef0404": "Los números más bajos se prueban primero. Déjalo vacío para ir después de las cuentas con prioridad.",
+  "ba30007427030d21": "Ninguno",
+  "57d8044d716d2202": "Último uso",
+  "1dfd776d75ccabcb": ["Permitir gasto automatizado en ", ["account"]],
+  "cc78f9534f4a05b3": ["Enrutamiento automático para ", ["account"]],
+  "3cdaecfc421d9e65": ["Prioridad de ", ["account"]]
 }

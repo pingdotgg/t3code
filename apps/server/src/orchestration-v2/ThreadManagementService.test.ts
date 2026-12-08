@@ -7,6 +7,7 @@ import {
   MessageId,
   NodeId,
   type OrchestrationV2Command,
+  type ProviderInstanceConfig,
   type OrchestrationV2Run,
   type OrchestrationV2ProviderThread,
   ProviderThreadId,
@@ -33,6 +34,7 @@ import * as TestClock from "effect/testing/TestClock";
 
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import * as ServerSettings from "../serverSettings.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { traceSqlRouting } from "../persistence/testkit/SqliteRouting.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
@@ -220,6 +222,202 @@ it.effect(
 
       expect(dispatched).toEqual(["message.dispatch"]);
     }).pipe(Effect.provide(layerTest));
+  },
+);
+
+const spendingProjectId = ProjectId.make("project:thread-management:chokepoint");
+const spendingThreadId = ThreadId.make("thread:thread-management:chokepoint");
+const spendingInstanceId = ProviderInstanceId.make("codex_work");
+
+const layerSpendingTest = (
+  input: {
+    readonly authType?: string;
+    readonly instance?: Partial<ProviderInstanceConfig>;
+  },
+  dispatched: Array<string>,
+) => {
+  const layer = layerDispatchChokepointTest(
+    ServerSettings.layerTest({
+      providerInstances: {
+        [spendingInstanceId]: { driver: "codex", enabled: true, ...input.instance },
+      },
+    }),
+  )(dispatched);
+  return input.authType === undefined
+    ? layer
+    : layer.pipe(
+        Layer.provide(
+          Layer.mock(ProviderRegistry.ProviderRegistry)({
+            getProviders: Effect.succeed([
+              {
+                instanceId: spendingInstanceId,
+                driver: ProviderDriverKind.make("codex"),
+                enabled: true,
+                installed: true,
+                version: null,
+                status: "ready",
+                auth: { status: "authenticated", type: input.authType },
+                checkedAt: "2026-01-01T00:00:00.000Z",
+                models: [],
+                slashCommands: [],
+                skills: [],
+              },
+            ]),
+          }),
+        ),
+      );
+};
+
+const spendingMessage = (
+  label: string,
+  fields: Pick<
+    Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
+    "createdBy" | "creationSource" | "scheduledTaskId"
+  >,
+): Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }> => ({
+  type: "message.dispatch",
+  commandId: CommandId.make(`command:thread-management:spending-${label}`),
+  threadId: spendingThreadId,
+  messageId: MessageId.make(`message:thread-management:spending-${label}`),
+  text: "Do the work.",
+  attachments: [],
+  dispatchMode: { type: "queue_after_active" },
+  ...fields,
+});
+
+it.effect.each([
+  {
+    label: "refuses an agent's send on an API account nobody authorized",
+    authType: "apiKey",
+    fields: { createdBy: "agent", creationSource: "mcp" },
+    refused: true,
+  },
+  {
+    label: "refuses a scheduled task's send on an API account nobody authorized",
+    authType: "apiKey",
+    fields: {
+      createdBy: "user",
+      creationSource: "web",
+      scheduledTaskId: "scheduled-task:spending" as never,
+    },
+    refused: true,
+  },
+  {
+    label: "refuses a workflow's send on an API account nobody authorized",
+    authType: "apiKey",
+    fields: { createdBy: "system", creationSource: "server" },
+    refused: true,
+  },
+  {
+    label: "refuses an agent's send on an account the user declared API, with no sign-in to read",
+    instance: { billing: "api" },
+    fields: { createdBy: "agent", creationSource: "mcp" },
+    refused: true,
+  },
+  {
+    label: "refuses again once authorization is revoked",
+    authType: "apiKey",
+    instance: { apiSpendingAuthorized: false },
+    fields: { createdBy: "agent", creationSource: "mcp" },
+    refused: true,
+  },
+  {
+    label: "lets an agent spend once the user authorizes it",
+    authType: "apiKey",
+    instance: { apiSpendingAuthorized: true },
+    fields: { createdBy: "agent", creationSource: "mcp" },
+    refused: false,
+  },
+  {
+    label: "does not let a subscription declaration hide a detected API key",
+    authType: "apiKey",
+    instance: { billing: "subscription", autoRouting: true, routingPriority: 0 },
+    fields: { createdBy: "agent", creationSource: "mcp" },
+    refused: true,
+  },
+  {
+    label: "lets the user send on an API account they picked",
+    authType: "apiKey",
+    fields: { createdBy: "user", creationSource: "web" },
+    refused: false,
+  },
+  {
+    label: "lets an agent use a subscription account",
+    authType: "chatgpt",
+    fields: { createdBy: "agent", creationSource: "mcp" },
+    refused: false,
+  },
+  {
+    label: "lets the server continue a thread's own work",
+    authType: "apiKey",
+    fields: { createdBy: "agent", creationSource: "server" },
+    refused: false,
+  },
+] as const)("the dispatch chokepoint $label", ({ label, authType, instance, fields, refused }) => {
+  const dispatched: Array<string> = [];
+  const layerTest = layerSpendingTest(
+    {
+      ...(authType === undefined ? {} : { authType }),
+      ...(instance === undefined ? {} : { instance }),
+    },
+    dispatched,
+  );
+  return Effect.gen(function* () {
+    const threads = yield* ThreadManagementService.ThreadManagementService;
+    const result = yield* Effect.result(
+      threads.dispatch(spendingMessage(label.replaceAll(/\W+/g, "-"), fields)),
+    );
+    if (refused) {
+      expect(result._tag).toBe("Failure");
+      if (result._tag === "Failure") {
+        expect(result.failure).toBeInstanceOf(
+          ThreadManagementService.ThreadManagementProviderInstanceDisabledError,
+        );
+        expect(result.failure).toMatchObject({
+          instanceId: spendingInstanceId,
+          reason: "apiSpendingNotAuthorized",
+        });
+        expect(result.failure.message).toContain("Authorize API spending");
+      }
+      expect(dispatched).toEqual([]);
+    } else {
+      expect(result._tag).toBe("Success");
+      expect(dispatched).toEqual(["message.dispatch"]);
+    }
+  }).pipe(Effect.provide(layerTest));
+});
+
+it.effect(
+  "the dispatch chokepoint refuses a scheduled launch's first message on an unauthorized API account",
+  () => {
+    const dispatched: Array<string> = [];
+    return Effect.gen(function* () {
+      const threads = yield* ThreadManagementService.ThreadManagementService;
+      const error = yield* Effect.flip(
+        threads.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make("command:thread-management:spending-launch"),
+          threadId: ThreadId.make("thread:thread-management:spending-launch"),
+          projectId: spendingProjectId,
+          title: "Nightly",
+          modelSelection: { instanceId: spendingInstanceId, model: "gpt-5-codex" },
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+          createdBy: "user",
+          creationSource: "web",
+          initialMessage: {
+            messageId: MessageId.make("message:thread-management:spending-launch"),
+            text: "Nightly run",
+            attachments: [],
+            scheduledTaskId: "scheduled-task:spending" as never,
+          },
+        }),
+      );
+      expect(error).toMatchObject({ reason: "apiSpendingNotAuthorized" });
+      expect(dispatched).toEqual([]);
+    }).pipe(Effect.provide(layerSpendingTest({ authType: "apiKey" }, dispatched)));
   },
 );
 

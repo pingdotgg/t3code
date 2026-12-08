@@ -49,6 +49,10 @@ import { derivePendingBackgroundWork } from "@t3tools/shared/orchestrationV2Pend
 import { latestUnheldRun } from "@t3tools/shared/orchestrationV2ThreadError";
 import { threadTranscriptHeader } from "@t3tools/shared/threadTranscript";
 import { AgentScope } from "@t3tools/shared/AgentScope";
+import {
+  isApiSpendingBlocked,
+  resolveProviderAccountBilling,
+} from "@t3tools/shared/providerAccounts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -76,6 +80,7 @@ import { cancelledBeforeStart, latestRestartContinuation } from "./RestartBackgr
 import { contextBoundaryOrdinal } from "./contextBoundary.ts";
 import * as LegacyV1ThreadImporter from "./legacy/LegacyV1ThreadImporter.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import { ThreadWorktreeRestore } from "../workspace/restoreMissingWorktree.ts";
 import { checkOutput, outputRequestProblem } from "./runOutput.ts";
 import { routineSpan } from "@t3tools/shared/observability";
@@ -370,12 +375,26 @@ export class ThreadManagementProviderInstanceDisabledError extends Schema.Tagged
   {
     projectId: ProjectId,
     instanceId: ProviderInstanceId,
+    /** Set when the account is enabled but bills per token and automated spending is not authorized. */
+    reason: Schema.optional(Schema.Literal("apiSpendingNotAuthorized")),
   },
 ) {
   override get message(): string {
-    return `Provider instance "${this.instanceId}" is disabled for project ${this.projectId}.`;
+    return this.reason === "apiSpendingNotAuthorized"
+      ? `Provider account "${this.instanceId}" bills per API call, and automated work may not spend on it. Authorize API spending for it in Settings > Providers, or pick another account.`
+      : `Provider instance "${this.instanceId}" is disabled for project ${this.projectId}.`;
   }
 }
+
+/** Work no person started from a client: agents over MCP, scheduled tasks, workflows. */
+const isAutomatedWork = (fields: {
+  readonly createdBy: OrchestrationV2Actor;
+  readonly creationSource: OrchestrationV2CreationSource;
+  readonly scheduledTaskId?: unknown;
+}) =>
+  fields.scheduledTaskId !== undefined ||
+  fields.createdBy === "system" ||
+  (fields.createdBy === "agent" && fields.creationSource === "mcp");
 
 export class ThreadManagementBackgroundWaitError extends Schema.TaggedError<ThreadManagementBackgroundWaitError>()(
   "ThreadManagementBackgroundWaitError",
@@ -652,6 +671,8 @@ const make = Effect.gen(function* () {
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const receipts = yield* CommandReceiptStore.CommandReceiptStoreV2;
   const worktreeRestore = yield* ThreadWorktreeRestore;
+  // Production provides the registry; without it billing comes from settings alone.
+  const providerRegistry = yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry);
 
   const assertProviderInstanceEnabled: ThreadManagementServiceShape["assertProviderInstanceEnabled"] =
     (input) =>
@@ -673,6 +694,38 @@ const make = Effect.gen(function* () {
               ),
         ),
       );
+
+  const assertAutomatedSpendingAuthorized = (input: {
+    readonly projectId: ProjectId;
+    readonly commandId: CommandId;
+    readonly instanceId: ProviderInstanceId;
+  }) =>
+    receipts.getByCommandId(input.commandId).pipe(
+      Effect.orElseSucceed(() => Option.none()),
+      Effect.flatMap((receipt) =>
+        Option.isSome(receipt)
+          ? Effect.void
+          : Effect.gen(function* () {
+              const settings = yield* serverSettings.getSettings.pipe(Effect.orDie);
+              const config = settings.providerInstances[input.instanceId];
+              const providers = Option.isSome(providerRegistry)
+                ? yield* providerRegistry.value.getProviders
+                : [];
+              const snapshot = providers.find(
+                (provider) => provider.instanceId === input.instanceId,
+              );
+              const driver = config?.driver ?? snapshot?.driver;
+              if (driver === undefined) return;
+              const billing = resolveProviderAccountBilling({ driver, snapshot, config });
+              if (!isApiSpendingBlocked(billing, config)) return;
+              return yield* new ThreadManagementProviderInstanceDisabledError({
+                projectId: input.projectId,
+                instanceId: input.instanceId,
+                reason: "apiSpendingNotAuthorized",
+              });
+            }),
+      ),
+    );
 
   const isProviderInstanceEnabledForProject: ThreadManagementServiceShape["isProviderInstanceEnabledForProject"] =
     (input) =>
@@ -808,24 +861,43 @@ const make = Effect.gen(function* () {
             );
       case "message.dispatch":
         return orchestrator.getThreadRecords(command.threadId, []).pipe(
-          Effect.flatMap((projection) =>
-            assertProviderInstanceEnabled({
+          Effect.flatMap((projection) => {
+            const target = {
               projectId: projection.thread.projectId,
               commandId: command.commandId,
               instanceId: (command.modelSelection ?? projection.thread.modelSelection).instanceId,
-            }),
-          ),
+            };
+            return assertProviderInstanceEnabled(target).pipe(
+              Effect.andThen(
+                isAutomatedWork(command) ? assertAutomatedSpendingAuthorized(target) : Effect.void,
+              ),
+            );
+          }),
         );
       case "delegated_task.request":
         return orchestrator.getThreadRecords(command.parentThreadId, []).pipe(
-          Effect.flatMap((parent) =>
-            assertProviderInstanceEnabled({
+          Effect.flatMap((parent) => {
+            const target = {
               projectId: parent.thread.projectId,
               commandId: command.commandId,
               instanceId: command.modelSelection.instanceId,
-            }),
-          ),
+            };
+            // A delegated task is always started by an agent, whoever created the command.
+            return assertProviderInstanceEnabled(target).pipe(
+              Effect.andThen(assertAutomatedSpendingAuthorized(target)),
+            );
+          }),
         );
+      case "thread.create":
+        // Launches check enablement themselves; only a first message here can spend.
+        return command.initialMessage !== undefined &&
+          isAutomatedWork({ ...command, scheduledTaskId: command.initialMessage.scheduledTaskId })
+          ? assertAutomatedSpendingAuthorized({
+              projectId: command.projectId,
+              commandId: command.commandId,
+              instanceId: command.modelSelection.instanceId,
+            })
+          : Effect.void;
       case "prepared-run.release":
       case "prepared-run.retry":
         return orchestrator

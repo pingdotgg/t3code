@@ -472,6 +472,10 @@
       "types": "./src/devProxy.ts",
       "import": "./src/devProxy.ts"
     },
+    "./providerAccounts": {
+      "types": "./src/providerAccounts.ts",
+      "import": "./src/providerAccounts.ts"
+    },
     "./usageMerge": {
       "types": "./src/usageMerge.ts",
       "import": "./src/usageMerge.ts"

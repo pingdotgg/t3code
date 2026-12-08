@@ -1,7 +1,7 @@
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
-import { TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { NonNegativeInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { SecretReference } from "./secretReference.ts";
 
 const PROVIDER_SLUG_MAX_CHARS = 64;
@@ -75,6 +75,10 @@ export type ResolvedProviderInstanceEnvironment = ReadonlyArray<
 export const ProviderUsageAccess = Schema.Literals(["allowed", "denied"]);
 export type ProviderUsageAccess = typeof ProviderUsageAccess.Type;
 
+/** How an account is paid for: a plan with included use, or per-token API charges. */
+export const ProviderAccountBilling = Schema.Literals(["subscription", "api"]);
+export type ProviderAccountBilling = typeof ProviderAccountBilling.Type;
+
 /** Drivers decode their own config; unknown-driver envelopes round-trip verbatim across versions. */
 export const ProviderInstanceConfig = Schema.Struct({
   driver: ProviderDriverKind,
@@ -83,6 +87,14 @@ export const ProviderInstanceConfig = Schema.Struct({
   environment: Schema.optionalKey(ProviderInstanceEnvironment),
   enabled: Schema.optionalKey(Schema.Boolean),
   usageAccess: Schema.optionalKey(ProviderUsageAccess),
+  /** The user's answer when the sign-in does not show how the account is billed. */
+  billing: Schema.optionalKey(ProviderAccountBilling),
+  /** Lower comes first among accounts with a priority; unset ranks after them. Grants nothing. */
+  routingPriority: Schema.optionalKey(NonNegativeInt),
+  /** Whether automatic routing may pick this account. Unset is no. */
+  autoRouting: Schema.optionalKey(Schema.Boolean),
+  /** Whether automated work (agents, delegated and scheduled tasks) may spend on an API account. Unset is no. */
+  apiSpendingAuthorized: Schema.optionalKey(Schema.Boolean),
   config: Schema.optionalKey(Schema.Unknown),
 });
 export type ProviderInstanceConfig = typeof ProviderInstanceConfig.Type;
