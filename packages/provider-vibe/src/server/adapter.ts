@@ -130,7 +130,7 @@ const VibeProviderCapabilitiesV2 = {
     supportsApplyPatchApproval: false,
     approvalsHaveNativeRequestIds: true,
     approvalCallbacksAreLiveOnly: true,
-    approvalsCanOriginateFromSubagents: false,
+    approvalsCanOriginateFromSubagents: true,
   },
   planning: {
     emitsPlanUpdated: false,
@@ -531,7 +531,7 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
           }
           const previous = nonEmpty(asRecord(update?.previous?.["state"])?.["outputText"]) ?? "";
           const current = nonEmpty(asRecord(entry["state"])?.["outputText"]) ?? output ?? "";
-          if (current !== previous || update?.replaceOutput) {
+          if (current !== previous || update?.previous === undefined || update.replaceOutput) {
             // With no earlier entry the hub may still hold this command's output: replace it.
             const appended =
               update?.previous !== undefined &&
