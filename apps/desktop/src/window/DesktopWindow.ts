@@ -44,6 +44,7 @@ import {
 import * as PreviewManager from "../preview/Manager.ts";
 import * as PreviewPasskeys from "../preview/Passkeys.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
+import * as DesktopProfiles from "../app/DesktopProfiles.ts";
 import * as DesktopClientSettings from "../settings/DesktopClientSettings.ts";
 import * as ElectronApp from "../electron/ElectronApp.ts";
 import { m } from "../i18n/messages.ts";
@@ -406,6 +407,7 @@ export const make = Effect.gen(function* () {
   const previewPasskeys = yield* PreviewPasskeys.PreviewPasskeys;
   const primaryPaste = yield* DesktopPrimaryPaste.DesktopPrimaryPaste;
   const desktopSettings = yield* DesktopAppSettings.DesktopAppSettings;
+  const profiles = yield* DesktopProfiles.DesktopProfiles;
   const clientSettings = yield* DesktopClientSettings.DesktopClientSettings;
   const electronApp = yield* ElectronApp.ElectronApp;
   const rendererHistory = yield* DesktopRendererHistory.DesktopRendererHistory;
@@ -468,6 +470,9 @@ export const make = Effect.gen(function* () {
     const shouldUseDarkColors = yield* electronTheme.shouldUseDarkColors;
     const persistedSettings = yield* desktopSettings.get;
     const persistedBounds = persistedSettings.mainWindowBounds;
+    const profileName = yield* profiles.windowTitleProfileName;
+    const withProfileName = (title: string) =>
+      Option.match(profileName, { onNone: () => title, onSome: (name) => `${title} (${name})` });
     const displayBoundsResult = yield* Effect.sync(() => {
       try {
         return {
@@ -499,7 +504,7 @@ export const make = Effect.gen(function* () {
       ...(environment.platform === "darwin" ? { disableAutoHideCursor: true } : {}),
       backgroundColor: getInitialWindowBackgroundColor(shouldUseDarkColors),
       ...iconOption,
-      title: environment.displayName,
+      title: withProfileName(environment.displayName),
       ...getWindowTitleBarOptions(shouldUseDarkColors, environment.platform),
       webPreferences: {
         preload: environment.preloadPath,
@@ -887,9 +892,10 @@ export const make = Effect.gen(function* () {
     // The renderer titles the window after the open thread; only a blank title
     // falls back to the app name.
     window.on("page-title-updated", (event, title) => {
-      if (title.trim() !== "") return;
+      const next = withProfileName(title.trim() === "" ? environment.displayName : title);
+      if (next === title) return;
       event.preventDefault();
-      window.setTitle(environment.displayName);
+      window.setTitle(next);
     });
     window.on("resize", scheduleBoundsPersist);
     window.on("move", scheduleBoundsPersist);

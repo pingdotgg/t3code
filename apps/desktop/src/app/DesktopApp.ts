@@ -1,5 +1,6 @@
 import * as Cause from "effect/Cause";
 import * as Config from "effect/Config";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
@@ -32,6 +33,7 @@ import * as DesktopLifecycle from "./DesktopLifecycle.ts";
 import * as DesktopLinuxUrlHandler from "./DesktopLinuxUrlHandler.ts";
 import * as DesktopObservability from "./DesktopObservability.ts";
 import * as DesktopPreReadyPlatform from "./DesktopPreReadyPlatform.ts";
+import * as DesktopProfiles from "./DesktopProfiles.ts";
 import * as DesktopShutdown from "./DesktopShutdown.ts";
 import * as DesktopServerExposure from "../backend/DesktopServerExposure.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
@@ -48,6 +50,8 @@ import { msg } from "gt-i18n";
 import { m } from "../i18n/messages.ts";
 
 const DEFAULT_DESKTOP_BACKEND_PORT = 3773;
+// Profiles that stay on this machine scan from here, so the T3 Mobile profile keeps its paired port.
+const LOCAL_PROFILE_BACKEND_PORT = 3873;
 const MAX_TCP_PORT = 65_535;
 const DESKTOP_BACKEND_PORT_PROBE_HOSTS = ["127.0.0.1", "0.0.0.0", "::"] as const;
 
@@ -91,6 +95,7 @@ const { logInfo: logStartupInfo, logError: logStartupError } =
 
 const resolveDesktopBackendPort = Effect.fn("resolveDesktopBackendPort")(function* (
   configuredPort: Option.Option<number>,
+  startPort: number,
 ) {
   if (Option.isSome(configuredPort)) {
     return {
@@ -100,7 +105,7 @@ const resolveDesktopBackendPort = Effect.fn("resolveDesktopBackendPort")(functio
   }
 
   const net = yield* NetService.NetService;
-  for (let port = DEFAULT_DESKTOP_BACKEND_PORT; port <= MAX_TCP_PORT; port += 1) {
+  for (let port = startPort; port <= MAX_TCP_PORT; port += 1) {
     let availableOnEveryHost = true;
 
     for (const host of DESKTOP_BACKEND_PORT_PROBE_HOSTS) {
@@ -119,7 +124,7 @@ const resolveDesktopBackendPort = Effect.fn("resolveDesktopBackendPort")(functio
   }
 
   return yield* new DesktopBackendPortUnavailableError({
-    startPort: DEFAULT_DESKTOP_BACKEND_PORT,
+    startPort,
     maxPort: MAX_TCP_PORT,
     hosts: DESKTOP_BACKEND_PORT_PROBE_HOSTS,
   });
@@ -173,6 +178,30 @@ const stopAllPoolInstances = Effect.fn("desktop.app.stopAllPoolInstances")(
     );
   },
 );
+
+/**
+ * Network access and Tailscale Serve apply only to the T3 Mobile profile, decided at startup.
+ * When another process moves that role to or from this profile, restart so exposure follows it.
+ */
+const relaunchOnMobileProfileChange = Effect.gen(function* () {
+  const profiles = yield* DesktopProfiles.DesktopProfiles;
+  const desktopSettings = yield* DesktopAppSettings.DesktopAppSettings;
+  const state = yield* DesktopState.DesktopState;
+  const lifecycle = yield* DesktopLifecycle.DesktopLifecycle;
+  const startedAsMobile = yield* profiles.isMobileProfile;
+  yield* profiles.registryChanges.pipe(
+    Stream.debounce(Duration.millis(200)),
+    Stream.runForEach(
+      Effect.fnUntraced(function* () {
+        if ((yield* profiles.isMobileProfile) === startedAsMobile) return;
+        if (yield* Ref.get(state.quitting)) return;
+        const settings = yield* desktopSettings.get;
+        if (settings.serverExposureMode === "local-only" && !settings.tailscaleServeEnabled) return;
+        yield* lifecycle.relaunch("mobile-profile-changed");
+      }),
+    ),
+  );
+});
 
 // Spawns the local backend as soon as the protocol, IPC, and legacy storage that every window needs exist.
 /**
@@ -231,7 +260,11 @@ const startLocalBackend = Effect.gen(function* () {
   const primaryBackend = yield* (yield* DesktopBackendPool.DesktopBackendPool).primary;
   const serverExposure = yield* DesktopServerExposure.DesktopServerExposure;
 
-  if (environment.isDevelopment && Option.isNone(environment.configuredBackendPort)) {
+  if (
+    environment.isDevelopment &&
+    Option.isNone(environment.configuredBackendPort) &&
+    Option.isNone(environment.profileId)
+  ) {
     return yield* new DesktopDevelopmentBackendPortRequiredError();
   }
 
@@ -253,7 +286,13 @@ const startLocalBackend = Effect.gen(function* () {
     return false;
   }
 
-  const backendPortSelection = yield* resolveDesktopBackendPort(environment.configuredBackendPort);
+  const backendStartPort = (yield* (yield* DesktopProfiles.DesktopProfiles).isMobileProfile)
+    ? DEFAULT_DESKTOP_BACKEND_PORT
+    : LOCAL_PROFILE_BACKEND_PORT;
+  const backendPortSelection = yield* resolveDesktopBackendPort(
+    environment.configuredBackendPort,
+    backendStartPort,
+  );
   const backendPort = backendPortSelection.port;
   yield* logBootstrapInfo(
     backendPortSelection.selectedByScan
@@ -261,7 +300,7 @@ const startLocalBackend = Effect.gen(function* () {
       : "using configured backend port",
     {
       port: backendPort,
-      ...(backendPortSelection.selectedByScan ? { startPort: DEFAULT_DESKTOP_BACKEND_PORT } : {}),
+      ...(backendPortSelection.selectedByScan ? { startPort: backendStartPort } : {}),
     },
   );
 
@@ -329,16 +368,20 @@ const bootstrap = Effect.fn("desktop.bootstrap")(function* (backendStarted: bool
   );
   // Only the user's own login shell PATH shows every t3 a new terminal runs; a fresh install has
   // no cached one. Without it, the command is left to Settings.
-  const installCli = (yield* DesktopCliCommand.DesktopCliCommand).installOnFirstLaunch;
-  yield* Effect.forkScoped(
-    (yield* DesktopShellEnvironment.DesktopShellEnvironment).awaitUserShellDiscovery.pipe(
-      Effect.flatMap((found) =>
-        found || environment.platform === "win32"
-          ? installCli
-          : logBootstrapInfo("skipped installing the t3 command without the shell PATH"),
+  // The t3 command on PATH belongs to the default profile; another profile must not take it over.
+  if (Option.isNone(environment.profileId)) {
+    const installCli = (yield* DesktopCliCommand.DesktopCliCommand).installOnFirstLaunch;
+    yield* Effect.forkScoped(
+      (yield* DesktopShellEnvironment.DesktopShellEnvironment).awaitUserShellDiscovery.pipe(
+        Effect.flatMap((found) =>
+          found || environment.platform === "win32"
+            ? installCli
+            : logBootstrapInfo("skipped installing the t3 command without the shell PATH"),
+        ),
       ),
-    ),
-  );
+    );
+  }
+  yield* Effect.forkScoped(relaunchOnMobileProfileChange);
 
   if (!settings.localEnvironmentEnabled) {
     // The backend config refreshes the launcher when the local environment runs; an update may move the app.

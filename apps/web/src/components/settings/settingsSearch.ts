@@ -38,6 +38,7 @@ export type SettingsPath =
   | "/settings/connections"
   | "/settings/access"
   | "/settings/secrets"
+  | "/settings/profiles"
   | "/settings/maintenance"
   | "/settings/labs"
   | "/settings/about"
@@ -122,6 +123,7 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
   "/settings/connections": msg("Environments"),
   "/settings/access": msg("Sharing & access"),
   "/settings/secrets": msg("Secrets"),
+  "/settings/profiles": msg("Profiles"),
   "/settings/maintenance": msg("Maintenance"),
   "/settings/labs": msg("Labs"),
   "/settings/about": msg("About"),
@@ -179,7 +181,13 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
   {
     heading: msg("More"),
     headingHidden: true,
-    paths: ["/settings/maintenance", "/settings/labs", "/settings/about", "/settings/archived"],
+    paths: [
+      "/settings/profiles",
+      "/settings/maintenance",
+      "/settings/labs",
+      "/settings/about",
+      "/settings/archived",
+    ],
   },
 ];
 
@@ -196,10 +204,13 @@ export function settingsNavGroups(
   ]!;
 }
 
+// Profiles are separate desktop app processes, so only the desktop app lists them.
 const navGroupsWithout = (hidden: ReadonlySet<string>) =>
   ALL_SETTINGS_NAV_GROUPS.map((group) => ({
     ...group,
-    paths: group.paths.filter((path) => !hidden.has(path)),
+    paths: group.paths.filter(
+      (path) => !hidden.has(path) && (isElectron || path !== "/settings/profiles"),
+    ),
   }));
 
 /** Built once per combination, so the sidebar gets a stable list. */
@@ -1503,6 +1514,21 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("machine glyph sidebar mac mini studio laptop desktop server cloud vm")],
   },
   {
+    id: "profiles",
+    title: msg("Profiles"),
+    to: "/settings/profiles",
+    searchTerms: [msg("separate install workspace windows switch new profile")],
+    desktopOnly: true,
+  },
+  {
+    id: "profiles-mobile",
+    title: msg("Profile shown in T3 Mobile"),
+    to: "/settings/profiles",
+    targetId: "profiles-mobile",
+    searchTerms: [msg("phone remote network access pairing")],
+    desktopOnly: true,
+  },
+  {
     id: "local-environment",
     title: msg("Local environment"),
     to: "/settings/connections",
@@ -1693,6 +1719,7 @@ const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScop
   "/settings/secrets": null,
   "/settings/scheduled-tasks": null,
   "/settings/tools": null,
+  "/settings/profiles": null,
   "/settings/maintenance": null,
   "/settings/labs": null,
   "/settings/about": null,
