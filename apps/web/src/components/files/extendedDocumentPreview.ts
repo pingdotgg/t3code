@@ -280,6 +280,7 @@ async function odfHtml(
           .join(" ")
       : "";
   let children = "";
+  const runs: [string, boolean][] = [];
   const paragraph = node.name === "text:p" || node.name === "text:h";
   const childHidden =
     node.name === "text:span" || paragraph
@@ -339,6 +340,12 @@ async function odfHtml(
       childDecorations,
     );
     children += html;
+    // A frame's paragraphs keep their own style, as in Writer: inside <strong> the browser would rebuild
+    // it around them, so frames sit outside the anchor paragraph's marks.
+    const frame = paragraph && child.name.startsWith("draw:");
+    const last = runs.at(-1);
+    if (last && last[1] === frame) last[0] += html;
+    else if (html) runs.push([html, frame]);
   }
   if (paragraph && childHidden && !children) return "";
   const tags: Record<string, string> = {
@@ -363,9 +370,13 @@ async function odfHtml(
     normalStyle: false,
   };
   // Writer's heading styles are bold; a <strong> inside an already bold heading would render heavier.
-  const content = marks
-    .filter((mark) => mark === "em" || (mark === "strong" && node.name !== "text:h"))
-    .reduceRight((inner, mark) => `<${mark}>${inner}</${mark}>`, children);
+  const wrap = (inner: string) =>
+    marks
+      .filter((mark) => mark === "em" || (mark === "strong" && node.name !== "text:h"))
+      .reduceRight((value, mark) => `<${mark}>${value}</${mark}>`, inner);
+  const content = runs.length
+    ? runs.map(([html, frame]) => (frame ? html : wrap(html))).join("")
+    : wrap(children);
   const count =
     tag === "tr"
       ? repeat(node.attrs["table:number-rows-repeated"], TABLE_PREVIEW_MAX_ROWS)
