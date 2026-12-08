@@ -1261,6 +1261,108 @@ describe("UsageService", () => {
       }),
   );
 
+  it.effect(
+    "falls back to recorded Cursor turns only for allowed instances and empty account history",
+    () =>
+      Effect.gen(function* () {
+        const { settings, home } = yield* setup;
+        yield* TestClock.setTime(CURSOR_NOW);
+        const cursor = makeFakeCursor();
+        const cursorSettings = withDefaultInstances(settings, "cursor");
+        const input = { ...WINDOW, includeCursorRunFallback: true, awaitRefresh: true };
+        yield* Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          for (const [instanceId, outputTokens] of [
+            ["cursor", 37],
+            ["cursor-denied", 999],
+          ] as const) {
+            const threadId = `thread-${instanceId}`;
+            const providerThreadId = `provider-${instanceId}`;
+            const timestamp = "2026-08-02T10:00:00.000Z";
+            yield* sql`INSERT INTO orchestration_v2_projection_provider_threads ${sql.insert({
+              provider_thread_id: providerThreadId,
+              thread_id: threadId,
+              provider: "cursor",
+              provider_instance_id: instanceId,
+              status: "active",
+              updated_at: timestamp,
+              payload_json: "{}",
+            })}`;
+            yield* sql`INSERT INTO orchestration_v2_projection_provider_turns ${sql.insert({
+              provider_turn_id: `turn-${instanceId}`,
+              thread_id: threadId,
+              provider_thread_id: providerThreadId,
+              node_id: `node-${instanceId}`,
+              ordinal: 1,
+              status: "completed",
+              completed_at: timestamp,
+              payload_json: encodeUnknownJsonString({
+                model: "grok-4.7",
+                turnTokenUsage: {
+                  usageScope: "main_agent",
+                  usageStatus: "complete",
+                  hasSubagents: false,
+                  inputTokens: 100,
+                  cachedInputTokens: 65,
+                  cacheCreationTokens: 5,
+                  outputTokens,
+                  reasoningTokens: 7,
+                },
+              }),
+            })}`;
+          }
+
+          const service = yield* makeWithCursor(cursor.read);
+          const legacy = yield* service.readSummary({ ...WINDOW, awaitRefresh: true });
+          assert.isFalse(legacy.buckets.some((bucket) => bucket.provider === "cursor"));
+          const fallback = yield* service.readSummary(input);
+          const buckets = fallback.buckets.filter((bucket) => bucket.provider === "cursor");
+          assert.lengthOf(buckets, 1);
+          assert.strictEqual(buckets[0]?.model, "grok-4.7");
+          assert.deepStrictEqual(buckets[0]?.totals, {
+            uncachedInputTokens: 30,
+            cachedInputTokens: 65,
+            cacheCreationTokens: 5,
+            outputTokens: 37,
+            reasoningTokens: 7,
+          });
+          assert.strictEqual(
+            fallback.sources.find((source) => source.cursorCoverage === "recordedRuns")
+              ?.distinctSessions,
+            1,
+          );
+
+          cursor.state.events = [{ timestampMs: CURSOR_NOW - HOUR_MS, outputTokens: 50 }];
+          yield* TestClock.adjust(Duration.minutes(2));
+          const refreshed = yield* service.readSummary(input);
+          const accountBuckets = refreshed.buckets.filter((bucket) => bucket.provider === "cursor");
+          assert.strictEqual(totalOutputTokens({ buckets: accountBuckets }), 50);
+          assert.strictEqual(cursorSource(refreshed)?.cursorCoverage, "account");
+          assert.isFalse(
+            refreshed.sources.some((source) => source.cursorCoverage === "recordedRuns"),
+          );
+        }).pipe(
+          Effect.provide(
+            layerService({
+              prefix: "usage-service-cursor-recorded-runs",
+              home,
+              environment: { CURSOR_API_KEY: "test-key" },
+              settings: {
+                ...cursorSettings,
+                providerInstances: {
+                  ...cursorSettings.providerInstances,
+                  [ProviderInstanceId.make("cursor-denied")]: {
+                    driver: ProviderDriverKind.make("cursor"),
+                    usageAccess: "denied",
+                  },
+                },
+              },
+            }),
+          ),
+        );
+      }),
+  );
+
   it.effect("reads the Cursor account of an API key or T3 sign-in instead of a CLI login", () =>
     Effect.gen(function* () {
       const { settings, home } = yield* setup;
@@ -2912,7 +3014,7 @@ describe("UsageService", () => {
           assert.notInclude(persistedText, cursorSecret);
           assert.notInclude(persistedText, mcpSecret);
           assert.notInclude(persistedText, "--no-mcp");
-          assert.include(persistedText, piSessionDir);
+          assert.include(persistedText, encodeUnknownJsonString(piSessionDir).slice(1, -1));
           assert.include(persistedText, "sha256:");
 
           // Restart serves provisional directly from usage-summary-cache-v1.json with refreshing: true.

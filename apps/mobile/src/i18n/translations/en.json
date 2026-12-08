@@ -13713,5 +13713,6 @@
   "58e50732a57c3e94": "Removed when you sign out of T3 Connect or switch accounts.",
   "5a6ecd53c23f1ef1": [["address"], " · paired directly"],
   "d26940b4c84bc412": "Could not pair directly",
-  "cf60d69dc03bf548": "This route changed or was removed while pairing."
+  "cf60d69dc03bf548": "This route changed or was removed while pairing.",
+  "131d483385b4b975": "Recorded in T3 Code"
 }

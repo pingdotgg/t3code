@@ -99,6 +99,7 @@ export type UsageSourceStatus = typeof UsageSourceStatus.Type;
 
 export const UsageSource = Schema.Struct({
   fingerprint: UsageSourceFingerprint,
+  cursorCoverage: Schema.optionalKey(Schema.Literals(["account", "recordedRuns"])),
   status: UsageSourceStatus,
   scannedFiles: NonNegativeInt,
   skippedFiles: NonNegativeInt,
@@ -152,6 +153,8 @@ export const UsageSummaryInput = Schema.Struct({
   provisional: Schema.optional(Schema.Boolean),
   /** Reuse a completed scan covering this window when it finished within this many milliseconds. */
   maxStaleMs: Schema.optional(NonNegativeInt),
+  /** Client can reconcile recorded Cursor runs with account history across environments. */
+  includeCursorRunFallback: Schema.optionalKey(Schema.Boolean),
   modelFilter: Schema.optional(UsageModelFilter),
   /** Revision from a previous summary; when matched, the server omits `buckets` and sets `notModified`. */
   ifRevision: Schema.optional(TrimmedNonEmptyString),

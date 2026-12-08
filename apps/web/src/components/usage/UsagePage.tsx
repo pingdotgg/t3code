@@ -818,6 +818,9 @@ function UsageOverview({
                         },
                       )}`
                     : gt`${{ share: formatPercent(share, undefined, locale) }} of tokens · ${{ cost: formatUsd(totals?.costUsd ?? 0, locale) }}`}
+                  {provider === "cursor" && merged.recordedCursorRuns ? (
+                    <> · {gt`Recorded in T3 Code`}</>
+                  ) : null}
                 </p>
               </div>
             );

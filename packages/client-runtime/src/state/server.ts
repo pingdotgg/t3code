@@ -2210,7 +2210,8 @@ export function createServerEnvironmentAtoms<R, E>(
       ) {
         const { target } = yield* EnvironmentSupervisor.EnvironmentSupervisor;
         const forced = forcedFreshUsageEnvironments.delete(target.environmentId);
-        const { maxStaleMs: requestedMaxStaleMs, ...baseInput } = input;
+        const { maxStaleMs: requestedMaxStaleMs, ...requested } = input;
+        const baseInput = { ...requested, includeCursorRunFallback: true } as const;
         const readBaseInput: UsageSummaryInput = forced
           ? baseInput
           : { ...baseInput, maxStaleMs: requestedMaxStaleMs ?? USAGE_MAX_STALE_MS };
@@ -2226,7 +2227,8 @@ export function createServerEnvironmentAtoms<R, E>(
         let base: UsageSummary | null = Option.getOrNull(previous);
         if (base === null && !forced) {
           const provisional = yield* request(WS_METHODS.serverGetUsageSummary, {
-            ...input,
+            ...baseInput,
+            ...(requestedMaxStaleMs === undefined ? {} : { maxStaleMs: requestedMaxStaleMs }),
             provisional: true,
           }).pipe(Effect.option);
           if (Option.isSome(provisional)) {

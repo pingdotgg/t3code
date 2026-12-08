@@ -33,6 +33,7 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import { HttpClient, HttpClientResponse } from "effect/http";
+import * as SqlClient from "effect/sql/SqlClient";
 
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import { formatMalformedUsageWarning } from "@t3tools/shared/usageFormat";
@@ -47,6 +48,7 @@ import type {
   TranscriptUsageFormat,
   UsageRecord,
 } from "@t3tools/provider-core/server/usage";
+import { readCursorRunUsage } from "./cursorRunUsage.ts";
 import { grokUsageFormat } from "./grokTranscriptUsage.ts";
 import {
   canonicalModelFilter,
@@ -313,6 +315,7 @@ export const make = Effect.gen(function* () {
   const config = yield* ServerConfig.ServerConfig;
   const settingsService = yield* ServerSettings.ServerSettingsService;
   const httpClient = yield* HttpClient.HttpClient;
+  const sql = yield* SqlClient.SqlClient;
   const hostEnvironment = yield* HostProcess.Environment;
   const hostPlatform = yield* HostProcess.Platform;
   const hostScope = hostEnvironment[DESKTOP_HOST_SCOPE_ENV]?.trim();
@@ -988,6 +991,7 @@ export const make = Effect.gen(function* () {
       input.untilDay,
       input.resolution ?? "day",
       input.modelFilter ?? null,
+      input.includeCursorRunFallback === true,
       persistedSummarySettings(settings),
     ]);
 
@@ -1361,6 +1365,7 @@ export const make = Effect.gen(function* () {
     readonly hostId?: string;
     readonly status?: UsageSource["status"];
     readonly message?: string;
+    readonly cursorCoverage?: UsageSource["cursorCoverage"];
     readonly files: readonly ScannedFile[] | null;
     /** Every transcript path the walk listed, in walk order, whatever its mtime. */
     readonly walked?: readonly string[];
@@ -1586,6 +1591,7 @@ export const make = Effect.gen(function* () {
       input.sinceTime ?? null,
       input.untilTime ?? null,
       input.modelFilter ?? null,
+      input.includeCursorRunFallback === true,
       settings,
       ratesVer,
       cacheVer,
@@ -1772,10 +1778,65 @@ export const make = Effect.gen(function* () {
         fromMemory,
       };
     });
-    const [{ scannedDirs, effectiveScannedAtMs, fromMemory }] = yield* Effect.all(
+    const [{ scannedDirs: collectedDirs, effectiveScannedAtMs, fromMemory }] = yield* Effect.all(
       [collect, provisional ? Effect.void : ensureRates(false)],
       { concurrency: 2 },
     );
+
+    const retainedSinceMs = Math.max(windowStartMs, retentionCutoffMs);
+    const scannedDirs = [...collectedDirs];
+    if (input.includeCursorRunFallback === true) {
+      let hasCursorAccountUsage = false;
+      for (const [index, source] of scannedDirs.entries()) {
+        if (
+          source.provider === "cursor" &&
+          source.files?.some((file) =>
+            file.records.some(
+              (record) => record.timestampMs >= retainedSinceMs && inWindow(record.timestampMs),
+            ),
+          )
+        ) {
+          hasCursorAccountUsage = true;
+          scannedDirs[index] = { ...source, cursorCoverage: "account" };
+        }
+      }
+      if (!hasCursorAccountUsage) {
+        const instanceIds = Object.entries(settings.providerInstances).flatMap(([id, instance]) =>
+          instance.driver === "cursor" &&
+          instance.usageAccess === "allowed" &&
+          resolveProviderInstanceEnabled(instance)
+            ? [id]
+            : [],
+        );
+        if (instanceIds.length > 0 && retainedSinceMs <= windowEndMs) {
+          const records = yield* readCursorRunUsage({
+            instanceIds,
+            sinceMs: retainedSinceMs,
+            untilMs: windowEndMs,
+          }).pipe(
+            Effect.provideService(SqlClient.SqlClient, sql),
+            Effect.catch(() =>
+              Effect.logWarning("Could not read recorded Cursor run usage.").pipe(Effect.as([])),
+            ),
+          );
+          const kept = records.filter((record) => inWindow(record.timestampMs));
+          if (kept.length > 0) {
+            const [volumeId, sourceId] = yield* Effect.all([
+              Effect.promise(() => readDirectoryVolumeId(config.stateDir)),
+              physicalSourceId(config.stateDir),
+            ]);
+            scannedDirs.push({
+              provider: "cursor",
+              dir: config.stateDir,
+              volumeId,
+              ...(sourceId === undefined ? {} : { physicalSourceId: sourceId }),
+              cursorCoverage: "recordedRuns",
+              files: [{ path: config.dbPath, records: kept, malformedRecords: [] }],
+            });
+          }
+        }
+      }
+    }
 
     const priceOverrides = createOverrideRateTable(settings.usagePriceOverrides);
     const modelAliases = resolveModelAliases(settings.usageModelAliases);
@@ -1783,7 +1844,6 @@ export const make = Effect.gen(function* () {
     const isDaily = input.resolution !== "hour";
 
     // Deleted transcripts' saved usage still aggregates and deduplicates normally.
-    const retainedSinceMs = Math.max(windowStartMs, retentionCutoffMs);
     // Saved paths are files below a scanned root, so their folder decides; folders repeat thousands of times.
     const withinDir = (dir: string) => {
       const foldersWithin = new Map<string, boolean>();
@@ -2088,6 +2148,7 @@ export const make = Effect.gen(function* () {
         files,
         status,
         message,
+        cursorCoverage,
         refreshing,
         hostId: sourceHostId,
       },
@@ -2195,6 +2256,7 @@ export const make = Effect.gen(function* () {
           volumeId,
           ...(physicalSourceId === undefined ? {} : { physicalSourceId }),
         },
+        ...(cursorCoverage === undefined ? {} : { cursorCoverage }),
         status:
           files === null && scannedFiles === 0
             ? "missing"
@@ -2343,6 +2405,7 @@ export const make = Effect.gen(function* () {
       input.awaitRefresh === true,
       provisional,
       input.modelFilter ?? null,
+      input.includeCursorRunFallback === true,
       !provisional ? (input.maxStaleMs ?? 0) : 0,
     ]);
 

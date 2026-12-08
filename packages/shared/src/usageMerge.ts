@@ -104,6 +104,7 @@ export interface MergedUsage {
   readonly categoryCost: CategoryCost;
   readonly speedCost: SpeedCost;
   readonly duplicateSources: readonly string[];
+  readonly recordedCursorRuns?: true;
   readonly contributingEnvironments: readonly EnvironmentId[];
   readonly contractMismatches: readonly UsageContractMismatch[];
 }
@@ -332,7 +333,7 @@ export function mergeUsage(
 ): MergedUsage {
   if (environments.length === 0) return EMPTY_MERGED;
 
-  const current: EnvironmentUsage[] = [];
+  let current: EnvironmentUsage[] = [];
   const contractMismatches: UsageContractMismatch[] = [];
   for (const environment of environments) {
     if (
@@ -349,6 +350,40 @@ export function mergeUsage(
         contractVersion: environment.summary.contractVersion,
       });
     }
+  }
+
+  const hasCursorAccountUsage = current.some(({ summary }) => {
+    if (summary.sources.some((source) => source.cursorCoverage === "account")) return true;
+    const recordedPaths = new Set(
+      summary.sources.flatMap((source) =>
+        source.cursorCoverage === "recordedRuns" ? [source.fingerprint.resolvedHomePath] : [],
+      ),
+    );
+    return summary.buckets.some(
+      (bucket) => bucket.provider === "cursor" && !recordedPaths.has(bucket.sourcePath ?? ""),
+    );
+  });
+  // Account events and recorded runs lack a common ID. Choose one feed across the selected environments.
+  if (hasCursorAccountUsage) {
+    current = current.map((environment) => {
+      const { summary } = environment;
+      const recordedPaths = new Set(
+        summary.sources.flatMap((source) =>
+          source.cursorCoverage === "recordedRuns" ? [source.fingerprint.resolvedHomePath] : [],
+        ),
+      );
+      if (recordedPaths.size === 0) return environment;
+      return {
+        ...environment,
+        summary: {
+          ...summary,
+          sources: summary.sources.filter((source) => source.cursorCoverage !== "recordedRuns"),
+          buckets: summary.buckets.filter(
+            (bucket) => bucket.provider !== "cursor" || !recordedPaths.has(bucket.sourcePath ?? ""),
+          ),
+        },
+      };
+    });
   }
 
   const sourceKey = sourceIdentity(
@@ -412,6 +447,7 @@ export function mergeUsage(
     }
   >();
   const contributingEnvironments: EnvironmentId[] = [];
+  let recordedCursorRuns = false;
 
   for (const environment of current) {
     const { buckets, sessionsByProvider } = ownedContribution(
@@ -422,6 +458,13 @@ export function mergeUsage(
       sourceKey,
     );
     if (buckets.length > 0) contributingEnvironments.push(environment.environmentId);
+    if (
+      !hasCursorAccountUsage &&
+      buckets.some((bucket) => bucket.provider === "cursor") &&
+      environment.summary.sources.some((source) => source.cursorCoverage === "recordedRuns")
+    ) {
+      recordedCursorRuns = true;
+    }
 
     for (const [providerKind, providerSessions] of sessionsByProvider) {
       sessions += providerSessions;
@@ -618,6 +661,7 @@ export function mergeUsage(
       standard: Math.max(0, costUsd - speedCost.fast - speedCost.ultrafast),
     },
     duplicateSources: duplicates,
+    ...(recordedCursorRuns ? { recordedCursorRuns: true as const } : {}),
     contributingEnvironments,
     contractMismatches,
   };

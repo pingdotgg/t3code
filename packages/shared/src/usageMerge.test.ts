@@ -5,6 +5,7 @@ import {
   type UsageBucket,
   type UsageDay,
   type UsageProviderKind,
+  type UsageSource,
   UsageSummary,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
@@ -45,6 +46,7 @@ function summary(
     volumeId?: string;
     physicalSourceId?: string;
     distinctSessions?: number;
+    cursorCoverage?: UsageSource["cursorCoverage"];
   }[],
   contractVersion: number = USAGE_CONTRACT_VERSION,
 ): UsageSummary {
@@ -66,6 +68,7 @@ function summary(
           : { physicalSourceId: source.physicalSourceId }),
       },
       status: "ok" as const,
+      ...(source.cursorCoverage === undefined ? {} : { cursorCoverage: source.cursorCoverage }),
       scannedFiles: 1,
       skippedFiles: 0,
       malformedRecords: 0,
@@ -82,6 +85,44 @@ function environment(id: string, usageSummary: UsageSummary): EnvironmentUsage {
 }
 
 describe("mergeUsage", () => {
+  it("uses recorded Cursor runs when every selected environment lacks account history", () => {
+    const recorded = environment(
+      "local",
+      summary(
+        [bucket({ provider: "cursor", sourcePath: "/state" })],
+        [
+          {
+            provider: "cursor",
+            hostId: "local",
+            homePath: "/state",
+            cursorCoverage: "recordedRuns",
+          },
+        ],
+      ),
+    );
+    const remote = environment(
+      "remote",
+      summary(
+        [],
+        [
+          {
+            provider: "cursor",
+            hostId: "cursor.com",
+            homePath: "account",
+            cursorCoverage: "account",
+          },
+        ],
+      ),
+    );
+    const fallback = mergeUsage([recorded], USAGE_CONTRACT_VERSION);
+    expect(fallback.recordedCursorRuns).toBe(true);
+    expect(fallback.totalTokens).toBe(1160);
+    // A model filter can hide all remote buckets even though the account covers the window.
+    const filtered = mergeUsage([recorded, remote], USAGE_CONTRACT_VERSION);
+    expect(filtered.totalTokens).toBe(0);
+    expect(filtered.recordedCursorRuns).toBeUndefined();
+  });
+
   it("counts a shared transcript directory once", () => {
     const shared = { provider: "claude" as const, hostId: "mac", homePath: "/home/theo/.claude" };
     const merged = mergeUsage(
