@@ -171,7 +171,10 @@ it.live(
       }
       expect(belowHeader(container, "src/f4.ts", 37)).toBe(0);
     }).pipe(
-      Effect.provide(SettingsCoreApiFixtures.makeMemory({ client: { diffFilesCollapsed: false } })),
-      Effect.provide(LayersFixtures.makeBrowser()),
+      Effect.provide(
+        SettingsCoreApiFixtures.makeMemory({ client: { diffFilesCollapsed: false } }).pipe(
+          Layer.provideMerge(LayersFixtures.makeBrowser()),
+        ),
+      ),
     ),
 );

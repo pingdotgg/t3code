@@ -306,7 +306,7 @@ it.live.each(ENVIRONMENT_PICKERS)(
           true,
         );
         window.addEventListener("keydown", (e) => console.log("DBGBUBBLE", e.key), false);
-        await userEvent.keyboard("{Shift>}{Meta>}p{/Meta}{/Shift}");
+        await userEvent.keyboard("{Shift>}{ControlOrMeta>}p{/ControlOrMeta}{/Shift}");
         await expect.element(page.getByRole("button", { name: "Unpin Build box" })).toBeVisible();
       });
     }).pipe(Effect.provide(twoMachines)),
@@ -322,7 +322,7 @@ it.live.each(ENVIRONMENT_PICKERS)(
         await expect.element(picker.popup()).toBeVisible();
         await userEvent.hover(buildBoxRow());
         await expect.poll(() => buildBoxRow().hasAttribute("data-highlighted")).toBe(true);
-        await userEvent.keyboard("{Shift>}{Meta>}p{/Meta}{/Shift}");
+        await userEvent.keyboard("{Shift>}{ControlOrMeta>}p{/ControlOrMeta}{/Shift}");
         await expect.element(page.getByRole("button", { name: "Unpin Build box" })).toBeVisible();
       });
     }).pipe(Effect.provide(twoMachines)),
