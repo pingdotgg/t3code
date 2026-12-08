@@ -391,6 +391,9 @@ const make = Effect.gen(function* () {
     Effect.orElseSucceed(() => null),
   );
 
+  // Where the last walk of each worktree found a nested repository. Checked before walking, so
+  // a worktree kept for one is not walked in full again on every sweep while it stays.
+  const nestedRepositoryHints = new Map<string, string>();
   const measureWorktree = Effect.fn("storageCleanup.measureWorktree")(
     function* (
       worktreePath: string,
@@ -437,10 +440,10 @@ const make = Effect.gen(function* () {
         )
           return false;
         const markers = new Set(names.map((name) => name.toLowerCase()));
-        return (
-          markers.has(".git") ||
-          (markers.has("head") && markers.has("objects") && markers.has("refs"))
-        );
+        if (markers.has(".git")) return true;
+        // Packages never ship `.git`, but some ship bare test fixtures that reinstalling restores.
+        if (path.relative(root, target).split(path.sep).includes("node_modules")) return false;
+        return markers.has("head") && markers.has("objects") && markers.has("refs");
       };
       // A gitfile whose target is missing holds no repository data. An unreadable one counts.
       // Parsed and joined as Git does: only trailing CR/LF is stripped, and `..` is left to the
@@ -458,6 +461,36 @@ const make = Effect.gen(function* () {
         },
         Effect.orElseSucceed(() => false),
       );
+      const holdsRepository = Effect.fnUntraced(function* (
+        target: string,
+        names: ReadonlyArray<string>,
+      ) {
+        if (!isNestedRepository(target, names)) return false;
+        const live = yield* Effect.filter(names, (name) =>
+          name.toLowerCase() === ".git"
+            ? Effect.map(isDanglingGitfile(target, name), (dangling) => !dangling)
+            : Effect.succeed(true),
+        );
+        return isNestedRepository(target, live);
+      });
+      const nested = { bytes: null, reason: "contains a nested Git repository" };
+      const hint = nestedRepositoryHints.get(root);
+      // The walk would reach the hint: inside the root, through no symlink, outside skipped checkouts.
+      if (
+        inspectRepositories &&
+        hint !== undefined &&
+        (hint === root || inside(root, hint)) &&
+        !Array.from(ownCheckouts).some(
+          (checkout) => checkout === pathKey(hint) || inside(checkout, hint),
+        ) &&
+        (yield* fs.realPath(hint).pipe(Effect.orElseSucceed(() => null))) === hint &&
+        (yield* holdsRepository(
+          hint,
+          yield* fs.readDirectory(hint).pipe(Effect.orElseSucceed(() => [])),
+        ))
+      )
+        return nested;
+      nestedRepositoryHints.delete(root);
       const pending = [root];
       let entries = 1;
       let bytes = 0;
@@ -501,14 +534,9 @@ const make = Effect.gen(function* () {
         );
         for (const result of inspected) {
           if (result === null) return incomplete;
-          if (inspectRepositories && isNestedRepository(result.target, result.names)) {
-            const names = yield* Effect.filter(result.names, (name) =>
-              name.toLowerCase() === ".git"
-                ? Effect.map(isDanglingGitfile(result.target, name), (dangling) => !dangling)
-                : Effect.succeed(true),
-            );
-            if (isNestedRepository(result.target, names))
-              return { bytes: null, reason: "contains a nested Git repository" };
+          if (inspectRepositories && (yield* holdsRepository(result.target, result.names))) {
+            nestedRepositoryHints.set(root, result.target);
+            return nested;
           }
           bytes += result.bytes;
           entries += result.names.length;
@@ -1378,6 +1406,19 @@ const make = Effect.gen(function* () {
       });
       return merged.exitCode === 0 ? null : "has commits that are not merged or pushed";
     });
+    const checkoutKeepReason = Effect.fnUntraced(function* (
+      checkoutPath: string,
+      rules: WorktreeCleanupRules,
+      unshippedReason: Effect.Effect<string | null, GitCommandError>,
+      nestedCheckouts: ReadonlySet<string>,
+    ) {
+      return (
+        (yield* worktreePathReason(checkoutPath)) ??
+        ((yield* branchChanged(checkoutPath, undefined)) ? "repository or branch changed" : null) ??
+        (yield* localChangesReason(checkoutPath, rules, nestedCheckouts)) ??
+        (yield* unshippedReason)
+      );
+    });
     // The checks a single worktree passes before removal, for one checkout of a task folder.
     const inspectCheckout = Effect.fn("StorageCleanup.inspectCheckout")(
       function* (
@@ -1388,19 +1429,22 @@ const make = Effect.gen(function* () {
         /** Under the merge and unchanged rules, why this checkout's commits would be lost. */
         unshippedReason: Effect.Effect<string | null, GitCommandError>,
         nestedCheckouts: ReadonlySet<string> = new Set(),
+        measure?: Effect.Effect<{ readonly bytes: number | null; readonly reason: string | null }>,
       ) {
-        const reason =
-          (yield* worktreePathReason(checkoutPath)) ??
-          ((yield* branchChanged(checkoutPath, undefined))
-            ? "repository or branch changed"
-            : null) ??
-          (yield* localChangesReason(checkoutPath, rules, nestedCheckouts)) ??
-          (yield* unshippedReason);
-        if (reason !== null) return { keep: reason, force: false, bytes: null };
-        const { bytes, reason: measureReason } = yield* measureWorktreeBounded(
+        const reason = yield* checkoutKeepReason(
           checkoutPath,
-          true,
-          phase === "teardown" ? nestedCheckouts : undefined,
+          rules,
+          unshippedReason,
+          nestedCheckouts,
+        );
+        if (reason !== null) return { keep: reason, force: false, bytes: null };
+        const { bytes, reason: measureReason } = yield* (
+          measure ??
+          measureWorktreeBounded(
+            checkoutPath,
+            true,
+            phase === "teardown" ? nestedCheckouts : undefined,
+          )
         );
         if (measureReason !== null) return { keep: measureReason, force: false, bytes };
         // Measuring takes time, and what follows deletes ignored files under these rules.
@@ -1796,6 +1840,47 @@ const make = Effect.gen(function* () {
         ) {
           const blockedTaskFolder = yield* blockedSinceCheck();
           if (blockedTaskFolder !== null) return keep(blockedTaskFolder);
+          const nestedIn = (checkoutPath: string) =>
+            new Set(
+              taskFolder.repositories
+                .filter((nested) => inside(checkoutPath, nested.worktreePath))
+                .map((nested) =>
+                  path.relative(checkoutPath, nested.worktreePath).split(path.sep).join("/"),
+                ),
+            );
+          const checkoutUnshipped = (checkout: Parameters<typeof unshippedReason>[1]) =>
+            projectHead === null
+              ? Effect.succeed(null)
+              : unshippedReason(taskFolder, checkout, projectHead);
+          // Walked before the lease, as a single worktree is: provider startup must not wait for
+          // it, and a walk cut short there would keep the checkout and repeat every sweep.
+          const measurements = new Map<string, { bytes: number | null; reason: string | null }>();
+          for (const checkout of [
+            ...taskFolder.repositories,
+            ...(taskFolder.projectIsWorktree
+              ? [{ worktreePath: taskFolder.projectPath, repositoryPath: taskFolder.projectRoot }]
+              : []),
+          ]) {
+            const nested = nestedIn(checkout.worktreePath);
+            const ready = yield* fs.exists(checkout.worktreePath).pipe(
+              Effect.flatMap((exists) =>
+                exists
+                  ? checkoutKeepReason(
+                      checkout.worktreePath,
+                      settings,
+                      checkoutUnshipped(checkout),
+                      nested,
+                    ).pipe(Effect.map((reason) => reason === null))
+                  : Effect.succeed(false),
+              ),
+              Effect.orElseSucceed(() => false),
+            );
+            if (ready)
+              measurements.set(
+                checkout.worktreePath,
+                yield* measureWorktree(checkout.worktreePath, true, nested),
+              );
+          }
           return yield* withWorkspaceLease(
             worktreePath,
             Effect.gen(function* () {
@@ -1803,6 +1888,8 @@ const make = Effect.gen(function* () {
               if (blockedSinceLease !== null) return keep(blockedSinceLease);
               if (yield* settingsChangedSinceCheck) return keep("settings changed since check");
               const checkoutBytes = new Map<string, number | null>();
+              let teardownInspected = false;
+              let teardownBlocked = false;
               const adminDirs = new Map<string, string>();
               // Each checkout passes the checks a single worktree does, or it stays.
               const result = yield* taskFolders.remove({
@@ -1810,8 +1897,15 @@ const make = Effect.gen(function* () {
                 force: false,
                 forget: deleted,
                 projectCommands: TaskFolders.projectCommandsForLink(thread.linkOrigin),
-                inspect: (checkout, phase) =>
-                  worktreeAdminDir(checkout.worktreePath).pipe(
+                inspect: (checkout, phase) => {
+                  const measured = measurements.get(checkout.worktreePath);
+                  // A teardown that ran may have added a repository, so `git clean` needs a new walk.
+                  // The lease is held through the whole teardown already, so the walk is unbounded.
+                  const measure =
+                    phase === "remove" && teardownInspected && !teardownBlocked
+                      ? measureWorktree(checkout.worktreePath, true)
+                      : measured && Effect.succeed(measured);
+                  return worktreeAdminDir(checkout.worktreePath).pipe(
                     Effect.map((adminDir) => adminDirs.set(checkout.worktreePath, adminDir)),
                     Effect.ignore,
                     Effect.andThen(
@@ -1820,28 +1914,26 @@ const make = Effect.gen(function* () {
                         phase,
                         settings,
                         settingsChangedSinceCheck,
-                        projectHead === null
-                          ? Effect.succeed(null)
-                          : unshippedReason(taskFolder, checkout, projectHead),
+                        checkoutUnshipped(checkout),
                         // Removed before the checkout holding them, which then sees their gitlinks gone.
-                        new Set(
-                          taskFolder.repositories
-                            .filter((nested) => inside(checkout.worktreePath, nested.worktreePath))
-                            .map((nested) =>
-                              path
-                                .relative(checkout.worktreePath, nested.worktreePath)
-                                .split(path.sep)
-                                .join("/"),
-                            ),
-                        ),
+                        nestedIn(checkout.worktreePath),
+                        measure,
                       ),
                     ),
-                    Effect.tap(({ bytes }) =>
-                      Effect.sync(() => checkoutBytes.set(checkout.worktreePath, bytes)),
+                    Effect.tap(({ keep, bytes }) =>
+                      Effect.sync(() => {
+                        checkoutBytes.set(checkout.worktreePath, bytes);
+                        // A kept checkout stops the teardown from running.
+                        if (phase === "teardown") {
+                          teardownInspected = true;
+                          if (keep !== null) teardownBlocked = true;
+                        }
+                      }),
                     ),
                     Effect.provideService(FileSystem.FileSystem, fs),
                     Effect.provideService(Path.Path, path),
-                  ),
+                  );
+                },
               });
               for (const removedPath of result.removed)
                 entries.push({

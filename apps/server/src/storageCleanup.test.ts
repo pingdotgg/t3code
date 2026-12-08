@@ -871,6 +871,69 @@ it.live.each(["repository", "uppercase", "bare"] as const)(
     ),
 );
 
+it.live.each([
+  ["pnpm store", ".pnpm/node-git-server@1.0.0/node_modules/node-git-server"],
+  ["npm or Bun install", "node-git-server"],
+] as const)(
+  "removes a worktree whose %s holds a package's bare repository fixture",
+  ([layout, pkg]) =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        const { service, fs, worktree } = yield* cleanupFixture();
+        yield* fs.makeDirectory(`${worktree}/node_modules`);
+        if (layout === "pnpm store") {
+          const store = yield* fs.makeTempDirectoryScoped({ prefix: "cleanup-pnpm-store-" });
+          yield* fs.writeFileString(
+            `${worktree}/node_modules/.modules.yaml`,
+            JSON.stringify({ storeDir: store }),
+          );
+        }
+        const fixture = `${worktree}/node_modules/${pkg}/fixtures/server/tmp/test.git`;
+        yield* fs.makeDirectory(`${fixture}/objects`, { recursive: true });
+        yield* fs.makeDirectory(`${fixture}/refs/heads`, { recursive: true });
+        yield* fs.writeFileString(`${fixture}/HEAD`, "ref: refs/heads/master\n");
+        const report = yield* service.runNow;
+        expect(report.entries.find((entry) => entry.path === worktree)?.outcome).toBe("removed");
+        expect(yield* fs.exists(worktree)).toBe(false);
+      }),
+    ),
+);
+
+it.live("does not walk a kept worktree again while its nested repository stays", () =>
+  runCleanupTest(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      let reads = 0;
+      const { service, repo, worktree, command, setPolicy } = yield* cleanupFixture().pipe(
+        Effect.provideService(FileSystem.FileSystem, {
+          ...fs,
+          readDirectory: (directory, options) => {
+            reads++;
+            return fs.readDirectory(directory, options);
+          },
+        }),
+      );
+      setPolicy("tracked-changes");
+      for (let index = 0; index < 50; index++)
+        yield* fs.makeDirectory(`${worktree}/dist/pkg-${index}/lib`, { recursive: true });
+      const nested = `${worktree}/dist/nested`;
+      yield* command(repo, ["clone", "--no-hardlinks", repo, nested]);
+      const kept = { outcome: "kept", reason: "Contains a nested Git repository" };
+      const first = yield* service.runNow;
+      expect(first.entries.find((entry) => entry.path === worktree)).toMatchObject(kept);
+      const firstReads = reads;
+      reads = 0;
+      const second = yield* service.runNow;
+      expect(second.entries.find((entry) => entry.path === worktree)).toMatchObject(kept);
+      expect(reads).toBeLessThan(firstReads - 50);
+      // Once the repository is gone, the next sweep walks the worktree and removes it.
+      yield* fs.remove(nested, { recursive: true });
+      const third = yield* service.runNow;
+      expect(third.entries.find((entry) => entry.path === worktree)?.outcome).toBe("removed");
+    }),
+  ),
+);
+
 const submoduleCleanupFixture = () =>
   Effect.gen(function* () {
     const fixture = yield* cleanupFixture();
@@ -1020,6 +1083,70 @@ it.live("removes a task folder's clean worktrees and keeps the one with uncommit
   ),
 );
 
+it.live("walks a task folder's checkouts before taking its workspace lease", () =>
+  runCleanupTest(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      let slowPath: string | undefined;
+      let root = "";
+      let leaseFreeWhileWalking: boolean | undefined;
+      // Provider startup waits on the lease, so the walk of a large node_modules must not hold it.
+      const { service, repo, command, setTaskFolders, setThreads } = yield* cleanupFixture().pipe(
+        Effect.provideService(FileSystem.FileSystem, {
+          ...fs,
+          lstat: (target) =>
+            Effect.gen(function* () {
+              if (target === slowPath && leaseFreeWhileWalking === undefined) {
+                const lease = yield* withWorkspaceLease(root, Effect.void).pipe(
+                  Effect.timeoutOption("2 seconds"),
+                );
+                leaseFreeWhileWalking = Option.isSome(lease);
+              }
+              return yield* fs.lstat(target);
+            }),
+        }),
+      );
+      const folder = `${repo}/dist/api`;
+      yield* fs.makeDirectory(folder, { recursive: true });
+      yield* command(folder, ["init", "-b", "main"]);
+      yield* command(folder, ["config", "user.email", "cleanup@example.test"]);
+      yield* command(folder, ["config", "user.name", "Cleanup test"]);
+      yield* fs.writeFileString(`${folder}/.gitignore`, "node_modules\n");
+      yield* command(folder, ["add", "."]);
+      yield* command(folder, ["commit", "-m", "initial"]);
+      const context = yield* Layer.build(
+        layerTaskFoldersWithGit({
+          workspaceRoot: repo,
+          trackedFolders: [{ name: "api", path: folder }],
+          thread: null,
+        }).pipe(Layer.provide(NodeCrypto.layer)),
+      );
+      const taskFolders = Context.get(context, TaskFolders.TaskFolders);
+      const plan = yield* taskFolders.plan({ projectId: ProjectId.make("project-1") });
+      const { taskFolder } = yield* taskFolders.create({
+        plan: plan!,
+        branch: "task",
+        projectStart: { refName: "main", baseRefName: "main" },
+        startFromOrigin: false,
+        projectCommands: "permitted",
+      });
+      root = taskFolder.root;
+      const checkout = `${root}/dist/api`;
+      yield* fs.makeDirectory(`${checkout}/node_modules/pkg`, { recursive: true });
+      yield* fs.writeFileString(`${checkout}/node_modules/pkg/index.js`, "export {};\n");
+      slowPath = `${yield* fs.realPath(checkout)}/node_modules`;
+      setTaskFolders(taskFolders);
+      setThreads([shell({ branch: "task", worktreePath: root })]);
+      const report = yield* service.runNow;
+      expect(leaseFreeWhileWalking).toBe(true);
+      expect(report.entries.find((entry) => entry.path === checkout)).toMatchObject({
+        outcome: "removed",
+      });
+      expect(yield* fs.exists(checkout)).toBe(false);
+    }),
+  ),
+);
+
 it.live.each([
   {
     name: "removes a task folder whose thread's pull request was merged",
@@ -1118,12 +1245,18 @@ it.live.each([
 
 const mergedTaskFolderWithNestedCheckout = (
   unregisteredGitlinkFiles: boolean,
-  withTeardown?: "gitlink" | "ignored checkout",
+  withTeardown?: "gitlink" | "ignored checkout" | "clone in ignored checkout",
   deleteWhileEdited = false,
+  slowWalk = false,
 ) =>
   runCleanupTest(
     Effect.gen(function* () {
-      const ignoredNestedCheckout = withTeardown === "ignored checkout";
+      const realFs = yield* FileSystem.FileSystem;
+      const walking = yield* Deferred.make<void>();
+      let slowPath: string | undefined;
+      let slowWalks = 0;
+      const teardownClone = withTeardown === "clone in ignored checkout";
+      const ignoredNestedCheckout = withTeardown === "ignored checkout" || teardownClone;
       const {
         service,
         fs,
@@ -1140,7 +1273,20 @@ const mergedTaskFolderWithNestedCheckout = (
         worktreeOnDelete: true,
         worktreeAfterDays: null,
         worktreeSettledAfterDays: null,
-      });
+      }).pipe(
+        // Stands in for a dependency tree whose walk under the lease takes over 30 seconds.
+        Effect.provideService(FileSystem.FileSystem, {
+          ...realFs,
+          lstat: (target) =>
+            Effect.gen(function* () {
+              if (target === slowPath && ++slowWalks > 1) {
+                yield* Deferred.succeed(walking, undefined);
+                yield* Effect.sleep("31 seconds");
+              }
+              return yield* realFs.lstat(target);
+            }),
+        }),
+      );
       const remote = yield* fs.makeTempDirectoryScoped({ prefix: "cleanup-remote-" });
       yield* command(remote, ["init", "--bare", "-b", "main"]);
       yield* command(repo, ["remote", "add", "origin", remote]);
@@ -1180,6 +1326,10 @@ if (operation === "create") {
 } else {
   statSync(join(nested, requiredFile));
   unlinkSync("task-cache");
+  if (process.env.CLONE_INTO) {
+    unlinkSync(join(nested, "task-cache"));
+    execFileSync("git", ["clone", "-q", process.env.CLONE_INTO, join(nested, "task-cache")]);
+  }
 }`,
         );
         yield* fs.writeFileString(
@@ -1187,7 +1337,7 @@ if (operation === "create") {
           JSON.stringify({
             worktreeLayout: {
               create: "node layout.cjs create",
-              remove: `node layout.cjs remove ${ignoredNestedCheckout ? "task-cache" : "tracked.txt"}`,
+              remove: `${teardownClone ? `CLONE_INTO=${folder} ` : ""}node layout.cjs remove ${ignoredNestedCheckout ? "task-cache" : "tracked.txt"}`,
             },
           }),
         );
@@ -1217,6 +1367,11 @@ if (operation === "create") {
       if (withTeardown) expect(yield* fs.exists(`${repo}/task-cache`)).toBe(true);
       if (ignoredNestedCheckout)
         yield* fs.writeFileString(`${projectCheckout}/nested/task-cache`, "");
+      if (slowWalk) {
+        yield* fs.makeDirectory(`${projectCheckout}/node_modules/pkg`, { recursive: true });
+        yield* fs.writeFileString(`${projectCheckout}/node_modules/pkg/index.js`, "export {};\n");
+        slowPath = `${yield* fs.realPath(projectCheckout)}/node_modules`;
+      }
       // Git status cannot see files inside a gitlink directory without its own repository.
       if (unregisteredGitlinkFiles)
         yield* fs.writeFileString(`${projectCheckout}/other/precious.txt`, "local\n");
@@ -1266,9 +1421,24 @@ if (operation === "create") {
         }),
       ]);
 
-      const report = yield* service.runNow;
+      const run = yield* service.runNow.pipe(Effect.forkChild);
+      if (slowWalk) {
+        yield* Deferred.await(walking);
+        yield* TestClock.adjust("31 seconds");
+      }
+      const report = yield* Fiber.join(run);
 
       if (withTeardown) expect(yield* fs.exists(`${repo}/task-cache`)).toBe(false);
+      if (teardownClone) {
+        expect(
+          report.entries.find((entry) => entry.path === `${projectCheckout}/nested`),
+        ).toMatchObject({
+          outcome: "kept",
+          reason: "Contains a nested Git repository",
+        });
+        expect(yield* fs.exists(`${projectCheckout}/nested/task-cache/.git`)).toBe(true);
+        return;
+      }
       if (unregisteredGitlinkFiles) {
         expect(report.entries.find((entry) => entry.path === root)).toMatchObject({
           outcome: "kept",
@@ -1296,6 +1466,19 @@ it.live(
 it.live.each(["gitlink", "ignored checkout"] as const)(
   "runs the approved layout teardown before removing a merged nested checkout (%s)",
   (layout) => mergedTaskFolderWithNestedCheckout(false, layout),
+);
+
+it.live("keeps a task folder checkout that its layout teardown cloned a repository into", () =>
+  mergedTaskFolderWithNestedCheckout(false, "clone in ignored checkout"),
+);
+
+it.effect(
+  "removes a task folder checkout whose walk after its layout teardown takes over 30 seconds",
+  () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(NOW_MS);
+      yield* mergedTaskFolderWithNestedCheckout(false, "ignored checkout", false, true);
+    }),
 );
 
 it.live("finishes deleting a task folder after edits in the outer checkout are reverted", () =>
