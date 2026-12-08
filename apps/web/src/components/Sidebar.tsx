@@ -2655,16 +2655,18 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     const run = (operation: Promise<AtomCommandResult<unknown, unknown>>, title: string) =>
       runDropCommand(drop, operation, title);
     const settle = async () => {
+      const settled = new Set<string>();
       for (const { key, thread, source } of moves) {
         if (source === "settled") continue;
         settlingThreadKeysRef.current.add(key);
-        const settled = await run(
+        const ok = await run(
           settleThread(scopeThreadRef(thread.environmentId, thread.id)),
           gt`Failed to settle thread`,
         ).finally(() => settlingThreadKeysRef.current.delete(key));
-        if (!settled) return false;
+        if (!ok) break;
+        settled.add(key);
       }
-      return true;
+      return settled;
     };
     const move = async () => {
       const keyed = new Set<string>();
@@ -2732,7 +2734,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       if (routeKey === null || !routeSettles) return;
       const routeShell = moves.find(({ key }) => key === routeKey)?.thread;
       if (
-        settled &&
+        settled.has(routeKey) &&
         routeShell &&
         shouldNavigateAfterThreadPark({
           threadKey: routeKey,

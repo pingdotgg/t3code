@@ -71,6 +71,24 @@ function groupDragOver(
   return crossed.findLast(valid) ?? heading.key;
 }
 
+/** For each listed group heading, whether any of its members are leaving and any are staying. */
+function groupDepartures(
+  items: readonly SidebarListItem[],
+  leaving: (item: SidebarListItem) => boolean,
+) {
+  const byGroup = new Map<string, { leaving: boolean; staying: boolean }>();
+  for (const item of items) {
+    if (item.kind !== "thread" || item.group === undefined) continue;
+    const id = `${item.section}:${item.group}`;
+    const entry = byGroup.get(id) ?? { leaving: false, staying: false };
+    if (leaving(item)) entry.leaving = true;
+    else entry.staying = true;
+    byGroup.set(id, entry);
+  }
+  return (heading: SidebarListItem) =>
+    heading.kind === "group" ? byGroup.get(`${heading.section}:${heading.group}`) : undefined;
+}
+
 /**
  * Carried rows fold away while the grabbed row stays under the pointer. The rows between them
  * close up around the grabbed row, which leaves `room` where the first carried row above it was.
@@ -83,20 +101,15 @@ function foldCarried(
 ) {
   // A heading whose listed members are all carried folds away with them. The grabbed row's own
   // heading stays until the row leaves its group, which only the target can tell.
-  const leaving = (item: SidebarListItem) => item.kind === "thread" && carried.has(item.key);
-  const emptied = new Set(
-    items.flatMap((item) => {
-      if (item.kind !== "group") return [];
-      const members = items.filter(
-        (other) =>
-          other.kind === "thread" && other.group === item.group && other.section === item.section,
-      );
-      return members.length > 0 && members.every(leaving) ? [item.key] : [];
-    }),
+  const departures = groupDepartures(
+    items,
+    (item) => item.kind === "thread" && carried.has(item.key),
   );
-  const folds = (item: SidebarListItem) =>
-    (item.kind === "thread" && carried.has(item.key)) ||
-    (item.kind === "group" && emptied.has(item.key));
+  const folds = (item: SidebarListItem) => {
+    if (item.kind === "thread") return carried.has(item.key);
+    const members = departures(item);
+    return members !== undefined && members.leaving && !members.staying;
+  };
   let first = -1;
   let room = 0;
   for (const [index, item] of items.entries()) {
@@ -277,6 +290,10 @@ export function createSidebarSortingStrategy(input: {
       snoozed: [],
       settled: [],
     };
+    const departures = groupDepartures(
+      items,
+      (item) => item.kind === "thread" && (item === active || carried.has(item.key)),
+    );
     let cardHeight = input.cardHeight;
     let slimHeight = input.slimHeight;
     let headerScale: number | undefined;
@@ -296,18 +313,13 @@ export function createSidebarSortingStrategy(input: {
         else slimHeight ??= rects[index]?.height;
       }
       // A heading whose last listed member is leaving has no row after the drop.
-      const leaving = (other: SidebarListItem) =>
-        other.kind === "thread" && (other === active || carried.has(other.key));
-      const member = (other: SidebarListItem) =>
-        item.kind === "group" &&
-        other.kind === "thread" &&
-        other.group === item.group &&
-        other.section === item.section;
+      const members = departures(item);
       const emptied =
         item.kind === "group" &&
         (target.section !== item.section || target.group !== item.group) &&
-        items.some((other) => member(other) && leaving(other)) &&
-        !items.some((other) => member(other) && !leaving(other));
+        members !== undefined &&
+        members.leaving &&
+        !members.staying;
       if (!block.includes(item) && !emptied) groups[item.section].push(item);
     }
     const scale =
