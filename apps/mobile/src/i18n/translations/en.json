@@ -2443,6 +2443,7 @@
   ],
   "63b1d0d5fac389c6": "Live Activities unavailable",
   "afe11ecd36dac56f": "Could not enable agent activity updates.",
+  "d54834c9ff78cc32": "Could not turn off agent activity updates.",
   "8550992440d452e9": "Agent Live Updates",
   "6d63f6013a39f986": "Ongoing Agent Activity",
   "776b65760a83bf16": "Live Activity Updates",
@@ -10160,7 +10161,6 @@
   "cf063d4a1ffd5c6e": "This comment makes the message too long to send. Shorten it to save and close.",
   "359a378d204fef31": "Dev",
   "5d4dcc8a1fbee6bf": "Preview",
-  "11d80d67a8861a8c": "Beta",
   "72204cfcf2944f48": "Mobile control surface for your live coding environments",
   "4dff75c6cde64b6e": "T3 Code, Threads",
   "fef8fba3d31d6e90": ["Retry uploading ", ["name"]],
@@ -11925,6 +11925,8 @@
   "0a70d902051d79b2": "Clear model search",
   "e72fc91d7b66d8a9": "No models match",
   "855412abbed9880e": "No transcription models",
+  "45ec8af7ad5160ba": "Couldn’t load transcription models",
+  "7ee572efc5170f66": [["environment"], " didn’t return its model list."],
   "bdd86981622f76e5": "Try another name or language.",
   "53a5d4ef64195bf9": [["environment"], " has no models to list."],
   "dc16fc958b82f0b8": [
@@ -12008,6 +12010,9 @@
   "5e1c8b8b6c8dc95c": "preferred microphone",
   "344f18b7e0c9de55": "microphone order",
   "854d61dc6458ad00": "bluetooth",
+  "4caa6ffee1092bb4": "read aloud",
+  "546215171deda60b": "text to speech",
+  "2146c98fa97a90de": "speech provider",
   "dc845cca193227bc": "pinned projects",
   "4152826c1131416d": "translation",
   "ecda66e1e997fa4d": "english",
@@ -13320,6 +13325,13 @@
   "9c628cb3fde9da73": "Videos over 50 MB cannot be shared directly. Save it to your device instead, or share a temporary link (recipients must be able to reach this server).",
   "c8e72948aaef7156": "Saved",
   "d7607321ec3bd1a8": "Save",
+  "5963543c7c6a2c47": "Feedback",
+  "b5db608b982cf547": "Streaming haptics",
+  "83b0225b2d79b155": "Vibrate while replies stream in.",
+  "d10ff70f121a7296": "haptics",
+  "b81bb062c27f461b": "streaming haptics",
+  "a1c25237e923958d": "vibration",
+  "0a118e17be80ac33": "vibrate",
   "f86e7e678621647e": "Could not add machine",
   "8b883c038d6b98a6": "Could not reject machine",
   "c8b8bfa02ce2575d": "Machines waiting to join",
@@ -13360,6 +13372,8 @@
   "60886391b6fa0380": "This request's key does not match. Reject it.",
   "305873990baf4738": "Group sidebar threads into project folders. Pinned threads stay on top, and Snoozed and Settled stay below the folders.",
   "ccc1e5c173b087a2": "Boring sidebar (group by project)",
+  "af6b4f3907152a1f": "Keep a machine's related threads together in the thread list, with threads from other projects and machines. Its agents can read and change groups. Turn it on for each machine. Create and edit groups on web or desktop.",
+  "2f50aa20dc2b1bf0": "Thread groups",
   "d8869422c5aa73ba": "boring sidebar",
   "389e6062b31e2e28": "group by project",
   "d9de4536f5f3e2f0": "project folders",
@@ -13485,5 +13499,219 @@
     ]
   ],
   "172bd168010e1783": "No speech model matches.",
-  "15cf1e5f6faf65ee": "No voice matches."
+  "15cf1e5f6faf65ee": "No voice matches.",
+  "2a2fa55f8a6965af": "Goal objective",
+  "a49ef781dc54ea85": "Copy goal",
+  "8a4854e7c82b6069": "Shows the goal objective and usage",
+  "48be2e3b88eaa9d1": "Select",
+  "eef86042b35e9374": "Select threads",
+  "e881e0167d419c25": [["title"], " (selected)"],
+  "d94129ffe0e9924e": [["title"], " (not selected)"],
+  "4155b76a259950e4": ["Settle (", ["count"], ")"],
+  "6b3182e820b112bf": ["Un-settle (", ["count"], ")"],
+  "9880288bddc83b5a": ["Archive (", ["count"], ")"],
+  "09c559484f1464e3": ["Snooze (", ["count"], ")"],
+  "28fac855eaafbc19": ["Wake (", ["count"], ")"],
+  "cf2eb95127c7b368": ["Pin (", ["count"], ")"],
+  "b94750dcbef2bb4d": ["Unpin (", ["count"], ")"],
+  "d5c00487eb087c4c": ["Regenerate titles (", ["count"], ")"],
+  "d16419640330f989": "Regenerate titles",
+  "0dd9c50df357f591": ["Mark unread (", ["count"], ")"],
+  "fc5b2a4b55f5fcc0": ["Delete (", ["count"], ")"],
+  "8738fbeb3a1cf5db": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " selected"],
+        "other": [["count"], " selected"]
+      }
+    ]
+  ],
+  "80573729671bc914": "Cancel selection",
+  "f47d10ffa0b3695e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Could not settle ", ["count"], " thread"],
+        "other": ["Could not settle ", ["count"], " threads"]
+      }
+    ]
+  ],
+  "039627a71a320b43": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Could not un-settle ", ["count"], " thread"],
+        "other": ["Could not un-settle ", ["count"], " threads"]
+      }
+    ]
+  ],
+  "0d201fedf15c35be": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Could not snooze ", ["count"], " thread"],
+        "other": ["Could not snooze ", ["count"], " threads"]
+      }
+    ]
+  ],
+  "767a48d6d8f93ee5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Could not wake ", ["count"], " thread"],
+        "other": ["Could not wake ", ["count"], " threads"]
+      }
+    ]
+  ],
+  "589c51f650ba0b4d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Could not pin ", ["count"], " thread"],
+        "other": ["Could not pin ", ["count"], " threads"]
+      }
+    ]
+  ],
+  "0ed2ab439be022b6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Could not unpin ", ["count"], " thread"],
+        "other": ["Could not unpin ", ["count"], " threads"]
+      }
+    ]
+  ],
+  "a7d31a790bc73175": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Could not regenerate ", ["count"], " title"],
+        "other": ["Could not regenerate ", ["count"], " titles"]
+      }
+    ]
+  ],
+  "892bb98d33e1ccf2": "The thread could not be marked unread.",
+  "4c0c891c91aca1dd": "Could not mark thread unread",
+  "a34a4a636f193311": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Could not mark ", ["count"], " thread unread"],
+        "other": ["Could not mark ", ["count"], " threads unread"]
+      }
+    ]
+  ],
+  "34967004640915a5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Could not archive ", ["count"], " thread"],
+        "other": ["Could not archive ", ["count"], " threads"]
+      }
+    ]
+  ],
+  "67b15904fced4288": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Delete ", ["count"], " thread?"],
+        "other": ["Delete ", ["count"], " threads?"]
+      }
+    ]
+  ],
+  "46d17a7af9b7dd41": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          "This ",
+          ["count"],
+          " thread will be permanently deleted, including its terminal history."
+        ],
+        "other": [
+          "These ",
+          ["count"],
+          " threads will be permanently deleted, including their terminal history."
+        ]
+      }
+    ]
+  ],
+  "5fb8231d1d42c797": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Could not delete ", ["count"], " thread"],
+        "other": ["Could not delete ", ["count"], " threads"]
+      }
+    ]
+  ],
+  "2e7823c3a1ea0564": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Settled ", ["count"], " thread"],
+        "other": ["Settled ", ["count"], " threads"]
+      }
+    ]
+  ],
+  "665b0fefb5dad10b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Snoozed ", ["count"], " thread"],
+        "other": ["Snoozed ", ["count"], " threads"]
+      }
+    ]
+  ],
+  "30592e2c1fb19357": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Unpinned ", ["count"], " thread"],
+        "other": ["Unpinned ", ["count"], " threads"]
+      }
+    ]
+  ],
+  "aee6ee218f9a6d73": "Deselects this thread.",
+  "7e2ae05570ad9a39": "Selects this thread.",
+  "56ef974c72b05473": "Take Photo",
+  "b3e9819921187846": "Could not open the camera.",
+  "ee904ce2d9eb12e8": "This image could not be loaded.",
+  "3b4425712658dc07": "Allow T3 Code to add photos in Settings.",
+  "9cbfb8fc9be6b579": ["Watching pull requests ", ["references"]],
+  "8aa9ad39cfb09049": "Relay is limiting agent activity updates from this environment.",
+  "a00650204a67f954": "Only an address T3 Connect found can be paired directly.",
+  "3706b4712aa54731": "Connect to this environment before pairing directly.",
+  "19ec7f443ee94399": "Update T3 Code on this environment to pair directly.",
+  "2f27f3ecb9bf8c15": ["The environment could not issue a pairing code: ", ["cause"]],
+  "fdf05ae83a79abfe": "This environment is no longer saved.",
+  "515cd49a93147b17": "This device could not sign the pairing request.",
+  "e0714695efb14842": "found automatically",
+  "ef47854ab3206640": "Pairing…",
+  "38d7dab5d4d934bd": "Pair directly",
+  "4d46008614db6682": "Connect to this environment through T3 Connect before pairing directly.",
+  "392aee0f679754d8": "You signed out of T3 Connect while pairing.",
+  "7277ba8fdbec9bf4": "paired directly",
+  "e5b172ccc7d67441": "Paired directly",
+  "58e50732a57c3e94": "Removed when you sign out of T3 Connect or switch accounts.",
+  "5a6ecd53c23f1ef1": [["address"], " · paired directly"],
+  "d26940b4c84bc412": "Could not pair directly",
+  "cf60d69dc03bf548": "This route changed or was removed while pairing."
 }

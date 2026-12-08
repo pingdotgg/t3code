@@ -132,7 +132,7 @@ import { isThreadNavigationShortcut } from "~/keybindings";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { primaryServerKeybindingsAtom } from "~/state/server";
 import { hasCommandForKeyDown } from "~/shortcuts/dispatcher";
-import { basenameOfPath } from "~/pierre-icons";
+import { fileDisplayName } from "@t3tools/shared/path";
 import { WorkspaceEntryTooltip } from "./chat/WorkspaceEntryIcon";
 import { FileTagChipContent } from "./chat/FileTagChip";
 import { SkillChipPopover, skillPopoverDescription } from "./chat/SkillInlineText";
@@ -331,7 +331,7 @@ function ComposerMentionNodeView({ node }: NodeViewProps) {
         path={path}
         environmentId={actions.environmentId}
         cwd={actions.cwd}
-        label={basenameOfPath(path).normalize("NFC")}
+        label={fileDisplayName(path)}
         theme={resolvedThemeFromDocument()}
       />
     </ContextChip>
@@ -1093,7 +1093,12 @@ function createComposerExtensions(richText: boolean) {
                             "bulletList",
                           ),
                         ]
-                      : [listMarkerInputRule(/^(?<marker>\d+[.)])(?<space>\s)$/, "orderedList")];
+                      : [
+                          listMarkerInputRule(
+                            /^(?<marker>\d{1,9}[.)])(?<space>\s)$/,
+                            "orderedList",
+                          ),
+                        ];
                   },
                 }),
           ),
@@ -2309,8 +2314,9 @@ function ComposerPromptEditorTiptapInner(
             />
             {isEmpty && contextRecords.size === 0 && placeholder ? (
               <div
+                dir="auto"
                 className={cn(
-                  "pointer-events-none relative col-start-1 row-start-1 leading-relaxed text-placeholder",
+                  "pointer-events-none relative col-start-1 row-start-1 text-start leading-relaxed text-placeholder",
                   placeholderClassName,
                 )}
               >
