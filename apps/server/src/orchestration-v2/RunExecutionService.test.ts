@@ -3909,6 +3909,9 @@ function runBackgroundItemScenario(
                 ),
               ),
             true,
+            undefined,
+            // Viewed, so snapshots commit without waiting out the unviewed hold.
+            () => true,
           )
         : undefined;
     const layerTest = RunExecutionService.layer.pipe(

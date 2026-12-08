@@ -161,6 +161,44 @@ it.effect("runs a snapshot that does not batch in stream order, outside the shar
   }),
 );
 
+it.effect.each(["timeout", "barrier"] as const)(
+  "holds unviewed threads' snapshots to share one transaction until the %s",
+  (ending) =>
+    Effect.gen(function* () {
+      const recorder = yield* recordBatches();
+      const pulled = yield* Deferred.make<void>();
+      let arrivals = 0;
+      const consumers = yield* Effect.forEach(["a", "b"], (name) =>
+        recorder
+          .consume(
+            Stream.concat(
+              Stream.make(snapshot(name, `${name}:1`, name), snapshot(name, `${name}:2`, name)),
+              Stream.never,
+            ).pipe(
+              Stream.tap(() =>
+                ++arrivals === 4 ? Deferred.succeed(pulled, undefined) : Effect.void,
+              ),
+            ),
+            recorder.process,
+            Effect.succeed(false),
+            Effect.succeed(true),
+            { threadId: name, delegated: false },
+          )
+          .pipe(Effect.forkScoped({ startImmediately: true })),
+      );
+      yield* Deferred.await(pulled);
+      yield* TestClock.adjust("999 millis");
+      assert.equal(yield* Queue.size(recorder.output), 0);
+      if (ending === "timeout") yield* TestClock.adjust("1 millis");
+      else yield* recorder.barrier(Effect.void, ["a"]).pipe(Effect.forkScoped);
+      assert.deepEqual(yield* Queue.take(recorder.output), [
+        snapshot("a", "a:2", "a"),
+        snapshot("b", "b:2", "b"),
+      ]);
+      yield* Effect.forEach(consumers, Fiber.interrupt, { discard: true });
+    }),
+);
+
 it.effect("bounds transactions by count and bytes, including the final partial group", () =>
   Effect.gen(function* () {
     const workloads = [

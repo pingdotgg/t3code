@@ -20,6 +20,8 @@ const MAX_HOLD_NANOS = 100_000_000n;
 const STARVATION_MILLIS = 30_000;
 // Bounds snapshots held across stream queues; a full backlog makes streams wait to read more.
 const MAX_QUEUED = 4 * MAX_EVENTS;
+// Snapshots of threads nobody has open wait this long for others to share their transaction.
+const UNVIEWED_HOLD_MILLIS = 250;
 const encodeQueue = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
 export const enabled = Config.Boolean("T3CODE_PROVIDER_COMMIT_BATCHING").pipe(
@@ -382,10 +384,30 @@ export const make = Effect.fn("ProviderCommitBatch.make")(function* (
         return committed.length;
       }),
     ).pipe(Effect.withSpan("orchestrationV2.ProviderCommitBatch.flush"));
+  // How long queued snapshots may still wait; anything viewed, finishing or awaited flushes now.
+  const holdMillis = (now: number) => {
+    let oldest = now;
+    let queued = 0;
+    let bytes = 0;
+    for (const stream of streams) {
+      if (stream.jobs.length === 0) continue;
+      if (stream.finishing || stream.priority === undefined || isViewed(stream.priority.threadId))
+        return 0;
+      oldest = Math.min(oldest, stream.jobs[0]!.queuedAt);
+      queued += stream.jobs.length;
+      for (const job of stream.jobs) bytes += job.bytes;
+    }
+    if (queued === 0 || queued >= MAX_EVENTS || bytes >= MAX_BYTES) return 0;
+    if (Array.from(waitingWrites).some((jobs) => jobs.size > 0)) return 0;
+    return oldest + UNVIEWED_HOLD_MILLIS - now;
+  };
   if (enabled) {
     yield* Effect.forever(
       Effect.gen(function* () {
-        const batch = nextBatch(yield* Clock.currentTimeMillis);
+        const now = yield* Clock.currentTimeMillis;
+        const hold = holdMillis(now);
+        if (hold > 0) return yield* Queue.take(wake).pipe(Effect.timeoutOption(hold));
+        const batch = nextBatch(now);
         if (batch === undefined) return yield* Queue.take(wake);
         yield* backlog.release(batch.dequeued);
         let units = batch.units;
@@ -410,13 +432,17 @@ export const make = Effect.fn("ProviderCommitBatch.make")(function* (
     );
     return yield* Effect.uninterruptibleMask((restore) => {
       waitingWrites.add(jobs);
-      return restore(
-        Effect.gen(function* () {
-          for (const job of jobs) yield* job.settled;
-          if (closed) return yield* Effect.interrupt;
-          return yield* effect;
-        }),
-      ).pipe(
+      // Ends a hold on the snapshots this write waits for.
+      return Queue.offer(wake, undefined).pipe(
+        Effect.andThen(
+          restore(
+            Effect.gen(function* () {
+              for (const job of jobs) yield* job.settled;
+              if (closed) return yield* Effect.interrupt;
+              return yield* effect;
+            }),
+          ),
+        ),
         Effect.ensuring(
           Effect.sync(() => {
             waitingWrites.delete(jobs);
@@ -480,7 +506,10 @@ export const make = Effect.fn("ProviderCommitBatch.make")(function* (
               false,
             );
           } else {
-            if (stream.unsettled > 0) stream.finishing = true;
+            if (stream.unsettled > 0) {
+              stream.finishing = true;
+              yield* Queue.offer(wake, undefined);
+            }
             if (signal._tag === "End") reply = Effect.succeed(true);
             else if (signal._tag === "Failure") reply = Effect.failCause(signal.cause);
             else {
