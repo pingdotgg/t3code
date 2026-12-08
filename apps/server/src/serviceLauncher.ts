@@ -90,34 +90,6 @@ const runtimeSpawnArguments = (paths: ReturnType<typeof runtimePaths>) => ({
   args: ["serve"],
 });
 
-// The launch agent's PATH names the runtime the service was installed with, and a repoint
-// leaves it; the child and its shells must resolve `t3` to the runtime actually started.
-function childEnvironment(
-  environment: Readonly<NodeJS.ProcessEnv>,
-  versionDir: string,
-): NodeJS.ProcessEnv {
-  const versionsDir = NodePath.dirname(versionDir);
-  const result = { ...environment };
-  for (const name of Object.keys(result)) {
-    const value = result[name];
-    if (name.toUpperCase() !== "PATH" || value === undefined) continue;
-    result[name] = value
-      .split(NodePath.delimiter)
-      .map((directory) => {
-        if (!NodePath.isAbsolute(directory)) return directory;
-        const relative = NodePath.relative(versionsDir, directory);
-        return relative !== "" &&
-          !relative.startsWith("..") &&
-          !NodePath.isAbsolute(relative) &&
-          !relative.includes(NodePath.sep)
-          ? versionDir
-          : directory;
-      })
-      .join(NodePath.delimiter);
-  }
-  return result;
-}
-
 function isRegularFile(fd: number): boolean {
   try {
     return NodeFS.fstatSync(fd).isFile();
@@ -1343,10 +1315,7 @@ export class Launcher {
     const appendStdout = this.#output === undefined && isRegularFile(1);
     const appendStderr = this.#output === undefined && isRegularFile(2);
     const child = NodeChildProcess.spawn(spawnArguments.command, spawnArguments.args, {
-      env: {
-        ...childEnvironment(this.#environment, paths.versionDir),
-        [SERVICE_LAUNCHER_CONTEXT_ENV]: JSON.stringify(context),
-      },
+      env: { ...this.#environment, [SERVICE_LAUNCHER_CONTEXT_ENV]: JSON.stringify(context) },
       stdio:
         this.#output === undefined
           ? ["inherit", appendStdout ? "pipe" : "inherit", appendStderr ? "pipe" : "inherit", "ipc"]
