@@ -242,6 +242,16 @@ export const layer = Api.make(
         },
       },
     );
+    const agentActivityPublishRateLimit = yield* Cloudflare.RateLimit(
+      "AGENT_ACTIVITY_PUBLISH_RATE_LIMIT",
+      {
+        namespaceId: 1005,
+        simple: {
+          limit: AgentActivityPublisher.AGENT_ACTIVITY_PUBLISH_RATE_LIMIT.limit,
+          period: AgentActivityPublisher.AGENT_ACTIVITY_PUBLISH_RATE_LIMIT.periodSeconds,
+        },
+      },
+    );
     const mobileSourceMaps = yield* Cloudflare.R2.ReadBucket(observability.mobileSourceMaps);
     const mobileTelemetryToken = yield* observability.mobileTelemetryIngestToken.token;
     const mobileTracesUrl = yield* observability.traces.otelTracesEndpoint;
@@ -438,6 +448,15 @@ export const layer = Api.make(
         "relay.host_requests.rate_limiter_failed_open",
       ),
     });
+    const layerAgentActivityPublishRateLimiter = Layer.succeed(
+      AgentActivityPublisher.AgentActivityPublishRateLimiter,
+      {
+        allow: allowWith(
+          agentActivityPublishRateLimit,
+          "relay.agent_activity.rate_limiter_failed_open",
+        ),
+      },
+    );
 
     // `fetch` rebuilds its layers per request; the source map cache must outlive one.
     const mobileSourceMapLookups = yield* MobileTelemetry.SourceMaps.pipe(
@@ -491,7 +510,10 @@ export const layer = Api.make(
     );
 
     const layerApp = Layer.mergeAll(
-      layerRelayApi.pipe(Layer.provide(layerHostRequestRateLimiter)),
+      layerRelayApi.pipe(
+        Layer.provide(layerHostRequestRateLimiter),
+        Layer.provide(layerAgentActivityPublishRateLimiter),
+      ),
       HookForwarder.layerApi.pipe(
         Layer.provide(HookForwarder.layer),
         Layer.provide(layerHookRateLimiter),
