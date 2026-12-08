@@ -13775,7 +13775,17 @@
   "ec4bf0bce12d6b9c": "Wird verknüpft...",
   "3e42814d5a07cf27": "Verknüpfen",
   "2fa87a620c5db1e0": "Pull Request verknüpfen",
-  "d623762e04508b76": [{ "i": 1, "v": "v" }, " möchte mergen in ", { "i": 2, "v": "v" }],
+  "d623762e04508b76": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " möchte mergen in ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
   "0c29d9cc83d6b7a4": "Maintainer-Zugriff konnte nicht gespeichert werden",
   "0132728080519974": [
     [
@@ -15354,7 +15364,14 @@
   "90084d8fffa782d8": "Von dir verknüpft",
   "d7ed527e069220cf": "Aus diesem Thread erstellt",
   "8f6d43742110dd63": "Vom Agenten verknüpft",
-  "a3d03da7c8b9912e": ["verknüpft", " ", { "i": 1, "v": "v" }],
+  "a3d03da7c8b9912e": [
+    "verknüpft",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3b86a20ad2f01d95": "Im Stack gefunden",
   "edd5611a96a67013": "Verworfen",
   "3d6039f3e56f6448": "Warte auf Status des Hosts",
@@ -15383,10 +15400,24 @@
   "5f029a6440de2840": "Verknüpfte Elemente nicht verfügbar",
   "f4c3f09d10b451b3": "Die Umgebung des Threads ist nicht verfügbar.",
   "d2645d42c8609ac7": [
-    ["count", "plural", { "one": [["count"], " verknüpft"], "other": [["count"], " verknüpft"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " verknüpft"],
+        "other": [["count"], " verknüpft"]
+      }
+    ]
   ],
   "5b244ccb8a5d771e": [
-    ["count", "plural", { "one": [["count"], " offen"], "other": [["count"], " offen"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " offen"],
+        "other": [["count"], " offen"]
+      }
+    ]
   ],
   "106c1bf3308a8c33": "Beobachtet: Der Agent wird geweckt, wenn Checks fertig sind, jemand kommentiert oder der Branch Konflikte hat",
   "15a560968264b0ed": "Öffnen",
@@ -16083,7 +16114,16 @@
   "e05df18a60c4310e": "Gemeinsame Richtlinie",
   "1a242d5421628927": "Steuert, ob Hintergrundarbeit laufen darf, nachdem ein abonniertes Intervall ausgelöst wurde.",
   "77fdf9a4e5c0285d": "Status der Remote-Branches im Hintergrund aktualisieren.",
-  "f611fca39aa67e8f": [["count", "plural", { "one": "Sekunde", "other": "Sekunden" }]],
+  "f611fca39aa67e8f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Sekunde",
+        "other": "Sekunden"
+      }
+    ]
+  ],
   "ec045fc4902f8611": "Intervall für Anbieterzustand",
   "bae66b38e31db722": "Verfügbarkeit, Versionen und Anmeldestatus der Anbieter aktualisieren. Aktualisierungen des Modellkatalogs folgen den Update-Prüfungen der Anbieter.",
   "4105164e21ea3baf": "Energiemonitor des Hosts",
@@ -23772,11 +23812,84 @@
   "a0a40e4f3b7652dd": [["label"], ": Einträge"],
   "6bfbb7478e35f0f6": "Wörterbuch",
   "08af79b31299d04c": [
-    { "i": 1, "v": "v" },
-    { "t": "span", "i": 2, "c": [" über ", { "i": 3, "v": "v" }] }
+    {
+      "i": 1,
+      "v": "v"
+    },
+    {
+      "t": "span",
+      "i": 2,
+      "c": [
+        " über ",
+        {
+          "i": 3,
+          "v": "v"
+        }
+      ]
+    }
   ],
   "1d39176684bf17b3": "Die Skill-Anweisungen konnten nicht eingefügt werden. Wähle eine vollständige, lesbare lokale Skill-Datei.",
   "c626556267b04869": "Das Diktat wurde nicht gesendet. Sichere oder entferne die Schlüssel im ursprünglichen Entwurf und sende ihn erneut.",
   "215ec8bfe5df602c": "Die Skill-Anweisungen werden noch in diese Nachricht eingefügt.",
-  "3f03e263cdc77407": "Sende erneut, sobald sie im Entwurf erscheinen."
+  "3f03e263cdc77407": "Sende erneut, sobald sie im Entwurf erscheinen.",
+  "7d9dcb1a9ba3c611": "Explorer",
+  "88ee050e7e709103": "Implementer",
+  "c1fb7371a12d6774": "Verifier",
+  "638f736034fd91fa": "Reviewer",
+  "24910dc71769381f": "Advisor",
+  "4768e5bdec6a3be5": "Beschreibung, Anbieter, Modell und optionale Anweisungen für Aufgaben konfigurieren, die an diese Rolle delegiert werden.",
+  "dbef98e3411ff0dd": "z. B. security, docs, qa",
+  "d83393ebc4d983ef": ["Eine Rolle namens „", ["name"], "“ existiert bereits."],
+  "7e47b16b7bf3a8de": "Kleinbuchstaben, Ziffern, Bindestriche oder Unterstriche verwenden, beginnend mit einem Buchstaben oder einer Ziffer.",
+  "24c5a5c9dbfd40e6": ["Wird als „", ["name"], "“ gespeichert."],
+  "6fd077884cbcd0d8": "Kennung, die an delegate_task({ role }) übergeben wird. Kleinbuchstaben, Ziffern, Bindestriche oder Unterstriche.",
+  "f347776bc4696d97": "z. B. Auth-Grenzen, Eingabevalidierung und Secrets prüfen",
+  "2eb18dd9c28b517b": "Anbieter und Modell der Rolle",
+  "6778a5861f0956d6": "Vom Standard erben",
+  "685e383838896b4e": "Kein Modell ausgewählt",
+  "e7775181307a1cba": "Optionale Anweisungen, die Aufgaben vorangestellt werden, die an diese Rolle delegiert werden.",
+  "2c25987abeb73306": "Delegierungsrolle hinzufügen",
+  "baa858a46f8b06c6": "Rollenname",
+  "1d3d007b27158adb": "Wann verwenden (optional)",
+  "fd7336d8846ffa7c": "Kurze Beschreibung für den Orchestrator bei der Rollenauswahl.",
+  "61935307ef253604": "Anbieter & Modell",
+  "ba0e36b14053ebad": "Vom Standard erben",
+  "d79db2a249411ee9": "Anbieter und Modell für diese Rolle. Auf Erben belassen, um das Standard-Delegierungsmodell zu verwenden.",
+  "c6fae24574046be4": "Prompt (optional)",
+  "d6e0c6ca2f51fecc": "Prompt leeren",
+  "c35be9787c63cf5f": "Leer lassen, um die delegierte Aufgabe ohne zusätzliche Rollenanweisungen zu übergeben.",
+  "f662b51044e2821a": "Rolle konnte nicht gespeichert werden. Bitte erneut versuchen.",
+  "dcbc3335a0af62ca": "Rolle hinzufügen",
+  "fa901749dfd23ce6": ["Rolle ", ["role"], " umbenennen"],
+  "51e62fe4c9610eed": ["Beschreibung für ", ["role"]],
+  "9ac862793b98977d": "Kurze Beschreibung für den Orchestrator bei der Rollenauswahl.",
+  "185a87da20764d14": ["Prompt für ", ["role"]],
+  "58163ea7b5b2f605": "Anbieter und Modell für delegierte Aufgaben, wenn eine Rolle kein eigenes festlegt.",
+  "5e62a2307e1a185c": "Anbieter und Modell für delegierte Aufgaben, wenn eine Rolle kein eigenes festlegt. Projekte können dies überschreiben.",
+  "1f12a3e327e16571": "Standard-Delegierungsmodell auf Vererbung vom übergeordneten Thread zurücksetzen",
+  "e6dbc01450f3e3f1": "Standard-Delegierungsmodell",
+  "e734cd5e4b25e8cc": "Vom übergeordneten Thread erben",
+  "183d57f21cacf900": "Standard-Delegierungsmodell nicht gespeichert",
+  "5fe9c8f3a4175a57": "Rollen",
+  "51d5f60e95646cb4": "Beschreibung, Anbieter, Modell, Denkstufe oder optionalen Prompt für jede Rolle konfigurieren.",
+  "350ad06f932b8042": ["Rolle ", ["role"], " aktivieren"],
+  "65c7c3691beddab9": "Diese Rolle ist auf einigen Zielen aktiviert und auf anderen deaktiviert. Umschalten, um sie auf allen Zielen zu aktivieren.",
+  "bf3249b7ff53aae2": "Ein einzelnes Ziel auswählen, um diese Rolle umzubenennen.",
+  "f3e27d0e68ffd342": ["Anweisungen für ", ["role"], " bearbeiten"],
+  "a10297055b784e64": ["Modell für ", ["role"], " auf Standardvererbung zurücksetzen"],
+  "9b5aaf076dc5f160": ["Modell für ", ["role"]],
+  "4787ac087908ba5a": "Rolle hinzufügen",
+  "8763de0df305b09c": "Ausgewählte Rolle entfernen",
+  "db117beae9a6aaa0": ["Rolle ", ["role"], " entfernen"],
+  "e838eecf5df441a9": "Integrierte Rollen können nicht entfernt werden; zum Deaktivieren ausschalten.",
+  "417c50d8c0b4f61d": "Benutzerdefinierte Rolle zum Entfernen auswählen",
+  "eda4ab4359ef9e54": "Änderungen konnten nicht gespeichert werden. Bitte erneut versuchen.",
+  "085ecb66069196e4": "Wann verwenden",
+  "4f113bb0bc732b3d": "Leeren",
+  "6e69a38a27428f21": "Prompt leer lassen, um die delegierte Aufgabe ohne zusätzliche Rollenanweisungen zu übergeben.",
+  "3c6e7b02cb4c62de": "Prompt",
+  "2a6ae7de6916cfa0": "Gemischt",
+  "c33f5468b2171dbe": "Ausgewählte Umgebungen verbinden, um diese Einstellungen zu ändern.",
+  "aefbf114a9f399ce": "Delegierung",
+  "b71c91a458973ad2": "subagent delegieren delegierung rolle prompt anbieter modell benutzerdefiniert delegate role provider model custom"
 }

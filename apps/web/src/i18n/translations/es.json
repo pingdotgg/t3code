@@ -8400,7 +8400,11 @@
           [
             "term",
             "select",
-            { "cr": "solicitud de cambios", "mr": "merge request", "other": "pull request" }
+            {
+              "cr": "solicitud de cambios",
+              "mr": "merge request",
+              "other": "pull request"
+            }
           ]
         ],
         "other": [
@@ -8409,7 +8413,11 @@
           [
             "term",
             "select",
-            { "cr": "solicitudes de cambios", "mr": "merge requests", "other": "pull requests" }
+            {
+              "cr": "solicitudes de cambios",
+              "mr": "merge requests",
+              "other": "pull requests"
+            }
           ]
         ]
       }
@@ -13626,7 +13634,17 @@
   "ec4bf0bce12d6b9c": "Vinculando...",
   "3e42814d5a07cf27": "Vincular",
   "2fa87a620c5db1e0": "Vincular pull request",
-  "d623762e04508b76": [{ "i": 1, "v": "v" }, " quiere fusionar en ", { "i": 2, "v": "v" }],
+  "d623762e04508b76": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " quiere fusionar en ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
   "0c29d9cc83d6b7a4": "No se pudo guardar el acceso de los mantenedores",
   "0132728080519974": [
     "No se pudo copiar el enlace de la ",
@@ -15283,7 +15301,14 @@
   "90084d8fffa782d8": "Vinculada por ti",
   "d7ed527e069220cf": "Creada desde este hilo",
   "8f6d43742110dd63": "Vinculada por el agente",
-  "a3d03da7c8b9912e": ["vinculada", " ", { "i": 1, "v": "v" }],
+  "a3d03da7c8b9912e": [
+    "vinculada",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3b86a20ad2f01d95": "Encontrada en la pila",
   "edd5611a96a67013": "Descartada",
   "3d6039f3e56f6448": "Esperando el estado del host",
@@ -15316,10 +15341,24 @@
   "5f029a6440de2840": "Elementos vinculados no disponibles",
   "f4c3f09d10b451b3": "El entorno del hilo no está disponible.",
   "d2645d42c8609ac7": [
-    ["count", "plural", { "one": [["count"], " vinculada"], "other": [["count"], " vinculadas"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " vinculada"],
+        "other": [["count"], " vinculadas"]
+      }
+    ]
   ],
   "5b244ccb8a5d771e": [
-    ["count", "plural", { "one": [["count"], " abierta"], "other": [["count"], " abiertas"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " abierta"],
+        "other": [["count"], " abiertas"]
+      }
+    ]
   ],
   "106c1bf3308a8c33": "Siguiendo: el agente se activa cuando terminan las comprobaciones, alguien comenta o la rama tiene conflictos",
   "15a560968264b0ed": "Abrir",
@@ -16009,7 +16048,16 @@
   "e05df18a60c4310e": "Política compartida",
   "1a242d5421628927": "Controla si el trabajo en segundo plano puede ejecutarse cuando vence un intervalo suscrito.",
   "77fdf9a4e5c0285d": "Actualiza en segundo plano el estado de las ramas remotas.",
-  "f611fca39aa67e8f": [["count", "plural", { "one": "segundo", "other": "segundos" }]],
+  "f611fca39aa67e8f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "segundo",
+        "other": "segundos"
+      }
+    ]
+  ],
   "ec045fc4902f8611": "Intervalo de estado de los proveedores",
   "bae66b38e31db722": "Actualiza la disponibilidad, las versiones y el estado de autenticación de los proveedores. Las actualizaciones del catálogo de modelos siguen a las comprobaciones de actualización de proveedores.",
   "4105164e21ea3baf": "Monitor de energía del host",
@@ -23701,11 +23749,88 @@
   "a0a40e4f3b7652dd": ["Entradas del ", ["label"]],
   "6bfbb7478e35f0f6": "diccionario",
   "08af79b31299d04c": [
-    { "i": 1, "v": "v" },
-    { "t": "span", "i": 2, "c": [" a través de ", { "i": 3, "v": "v" }] }
+    {
+      "i": 1,
+      "v": "v"
+    },
+    {
+      "t": "span",
+      "i": 2,
+      "c": [
+        " a través de ",
+        {
+          "i": 3,
+          "v": "v"
+        }
+      ]
+    }
   ],
   "1d39176684bf17b3": "No se pudieron insertar las instrucciones de la habilidad. Elige un archivo de habilidad local completo y legible.",
   "c626556267b04869": "No se envió el dictado. Guarda de forma segura o elimina las claves del borrador original y vuelve a enviarlo.",
   "215ec8bfe5df602c": "Aún se están insertando las instrucciones de la habilidad en este mensaje.",
-  "3f03e263cdc77407": "Vuelve a enviar cuando aparezcan en el borrador."
+  "3f03e263cdc77407": "Vuelve a enviar cuando aparezcan en el borrador.",
+  "7d9dcb1a9ba3c611": "Explorer",
+  "88ee050e7e709103": "Implementer",
+  "c1fb7371a12d6774": "Verifier",
+  "638f736034fd91fa": "Reviewer",
+  "24910dc71769381f": "Advisor",
+  "4768e5bdec6a3be5": "Configura la descripción, el proveedor, el modelo y las instrucciones opcionales para las tareas delegadas a este rol.",
+  "dbef98e3411ff0dd": "p. ej., security, docs, qa",
+  "d83393ebc4d983ef": ["Ya existe un rol llamado «", ["name"], "»."],
+  "7e47b16b7bf3a8de": "Usa letras minúsculas, números, guiones o guiones bajos, empezando por una letra o un número.",
+  "24c5a5c9dbfd40e6": ["Se guardará como «", ["name"], "»."],
+  "6fd077884cbcd0d8": "Identificador pasado a delegate_task({ role }). Letras minúsculas, números, guiones o guiones bajos.",
+  "f347776bc4696d97": "p. ej., auditar límites de autenticación, validación de entrada y secretos",
+  "2eb18dd9c28b517b": "Proveedor y modelo del rol",
+  "6778a5861f0956d6": "Heredar del valor predeterminado",
+  "685e383838896b4e": "Modelo no seleccionado",
+  "e7775181307a1cba": "Instrucciones opcionales antepuestas a las tareas delegadas a este rol.",
+  "2c25987abeb73306": "Añadir rol de delegación",
+  "baa858a46f8b06c6": "Nombre del rol",
+  "1d3d007b27158adb": "Cuándo usarlo (opcional)",
+  "fd7336d8846ffa7c": "Descripción breve que se muestra al orquestador al elegir un rol.",
+  "61935307ef253604": "Proveedor y modelo",
+  "ba0e36b14053ebad": "Heredar del valor predeterminado",
+  "d79db2a249411ee9": "Proveedor y modelo usados para este rol. Déjalo en heredar para usar el modelo de delegación predeterminado.",
+  "c6fae24574046be4": "Prompt (opcional)",
+  "d6e0c6ca2f51fecc": "Borrar prompt",
+  "c35be9787c63cf5f": "Déjalo vacío para pasar la tarea delegada sin instrucciones adicionales de rol.",
+  "f662b51044e2821a": "No se pudo guardar el rol. Inténtalo de nuevo.",
+  "dcbc3335a0af62ca": "Añadir rol",
+  "fa901749dfd23ce6": ["Renombrar rol ", ["role"]],
+  "51e62fe4c9610eed": ["Descripción de ", ["role"]],
+  "9ac862793b98977d": "Descripción breve que se muestra al orquestador al elegir un rol.",
+  "185a87da20764d14": ["Prompt de ", ["role"]],
+  "58163ea7b5b2f605": "Proveedor y modelo usados para tareas delegadas cuando un rol no define los suyos.",
+  "5e62a2307e1a185c": "Proveedor y modelo usados para tareas delegadas cuando un rol no define los suyos. Los proyectos pueden sobrescribirlo.",
+  "1f12a3e327e16571": "Restablecer el modelo de delegación predeterminado para heredar del hilo principal",
+  "e6dbc01450f3e3f1": "Modelo de delegación predeterminado",
+  "e734cd5e4b25e8cc": "Heredar del hilo principal",
+  "183d57f21cacf900": "Modelo de delegación predeterminado no guardado",
+  "5fe9c8f3a4175a57": "Roles",
+  "51d5f60e95646cb4": "Configura la descripción, proveedor, modelo, nivel de razonamiento o prompt opcional de cada rol.",
+  "350ad06f932b8042": ["Activar rol ", ["role"]],
+  "65c7c3691beddab9": "Este rol está activado en algunos destinos y desactivado en otros. Actívalo para habilitarlo en todos los destinos.",
+  "bf3249b7ff53aae2": "Selecciona un único destino para renombrar este rol.",
+  "f3e27d0e68ffd342": ["Editar instrucciones de ", ["role"]],
+  "a10297055b784e64": [
+    "Restablecer modelo de ",
+    ["role"],
+    " para heredar del valor predeterminado"
+  ],
+  "9b5aaf076dc5f160": ["Modelo de ", ["role"]],
+  "4787ac087908ba5a": "Añadir rol",
+  "8763de0df305b09c": "Eliminar rol seleccionado",
+  "db117beae9a6aaa0": ["Eliminar rol ", ["role"]],
+  "e838eecf5df441a9": "Los roles integrados no se pueden eliminar; desactívalos con el interruptor.",
+  "417c50d8c0b4f61d": "Selecciona un rol personalizado para eliminar",
+  "eda4ab4359ef9e54": "No se pudieron guardar los cambios. Inténtalo de nuevo.",
+  "085ecb66069196e4": "Cuándo usarlo",
+  "4f113bb0bc732b3d": "Borrar",
+  "6e69a38a27428f21": "Deja el prompt vacío para pasar la tarea delegada sin instrucciones adicionales de rol.",
+  "3c6e7b02cb4c62de": "Prompt",
+  "2a6ae7de6916cfa0": "Mixto",
+  "c33f5468b2171dbe": "Conecta los entornos seleccionados para cambiar estos ajustes.",
+  "aefbf114a9f399ce": "Delegación",
+  "b71c91a458973ad2": "subagente delegar delegación rol prompt proveedor modelo personalizado subagent delegate role provider model custom"
 }

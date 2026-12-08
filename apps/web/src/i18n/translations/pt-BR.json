@@ -8432,7 +8432,11 @@
           [
             "term",
             "select",
-            { "cr": "solicitação de alteração", "mr": "merge request", "other": "pull request" }
+            {
+              "cr": "solicitação de alteração",
+              "mr": "merge request",
+              "other": "pull request"
+            }
           ]
         ],
         "other": [
@@ -8441,7 +8445,11 @@
           [
             "term",
             "select",
-            { "cr": "solicitações de alteração", "mr": "merge requests", "other": "pull requests" }
+            {
+              "cr": "solicitações de alteração",
+              "mr": "merge requests",
+              "other": "pull requests"
+            }
           ]
         ]
       }
@@ -13664,7 +13672,17 @@
   "ec4bf0bce12d6b9c": "Vinculando...",
   "3e42814d5a07cf27": "Vincular",
   "2fa87a620c5db1e0": "Vincular pull request",
-  "d623762e04508b76": [{ "i": 1, "v": "v" }, " quer mesclar em ", { "i": 2, "v": "v" }],
+  "d623762e04508b76": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " quer mesclar em ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
   "0c29d9cc83d6b7a4": "Não foi possível salvar o acesso dos mantenedores",
   "0132728080519974": [
     "Falha ao copiar o link ",
@@ -15323,7 +15341,14 @@
   "90084d8fffa782d8": "Vinculado por você",
   "d7ed527e069220cf": "Criado a partir desta thread",
   "8f6d43742110dd63": "Vinculado pelo agente",
-  "a3d03da7c8b9912e": ["vinculado", " ", { "i": 1, "v": "v" }],
+  "a3d03da7c8b9912e": [
+    "vinculado",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3b86a20ad2f01d95": "Encontrado na pilha",
   "edd5611a96a67013": "Dispensado",
   "3d6039f3e56f6448": "Aguardando o estado do host",
@@ -15356,10 +15381,24 @@
   "5f029a6440de2840": "Itens vinculados indisponíveis",
   "f4c3f09d10b451b3": "O ambiente da thread não está disponível.",
   "d2645d42c8609ac7": [
-    ["count", "plural", { "one": [["count"], " vinculado"], "other": [["count"], " vinculados"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " vinculado"],
+        "other": [["count"], " vinculados"]
+      }
+    ]
   ],
   "5b244ccb8a5d771e": [
-    ["count", "plural", { "one": [["count"], " aberto"], "other": [["count"], " abertos"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " aberto"],
+        "other": [["count"], " abertos"]
+      }
+    ]
   ],
   "106c1bf3308a8c33": "Acompanhando: o agente é ativado quando as verificações terminam, alguém comenta ou o branch entra em conflito",
   "15a560968264b0ed": "Abrir",
@@ -16049,7 +16088,16 @@
   "e05df18a60c4310e": "Política compartilhada",
   "1a242d5421628927": "Controla se o trabalho em segundo plano pode rodar depois que um intervalo inscrito dispara.",
   "77fdf9a4e5c0285d": "Atualiza o status dos branches remotos em segundo plano.",
-  "f611fca39aa67e8f": [["count", "plural", { "one": "segundo", "other": "segundos" }]],
+  "f611fca39aa67e8f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "segundo",
+        "other": "segundos"
+      }
+    ]
+  ],
   "ec045fc4902f8611": "Intervalo de saúde dos provedores",
   "bae66b38e31db722": "Atualiza a disponibilidade, as versões e o estado de autenticação dos provedores. As atualizações do catálogo de modelos seguem as verificações de atualização dos provedores.",
   "4105164e21ea3baf": "Monitor de energia do host",
@@ -23710,11 +23758,84 @@
   "a0a40e4f3b7652dd": ["Entradas do ", ["label"]],
   "6bfbb7478e35f0f6": "dicionário",
   "08af79b31299d04c": [
-    { "i": 1, "v": "v" },
-    { "t": "span", "i": 2, "c": [" via ", { "i": 3, "v": "v" }] }
+    {
+      "i": 1,
+      "v": "v"
+    },
+    {
+      "t": "span",
+      "i": 2,
+      "c": [
+        " via ",
+        {
+          "i": 3,
+          "v": "v"
+        }
+      ]
+    }
   ],
   "1d39176684bf17b3": "Não foi possível inserir as instruções da habilidade. Escolha um arquivo de habilidade local completo e legível.",
   "c626556267b04869": "O ditado não foi enviado. Proteja ou remova as chaves do rascunho original e envie novamente.",
   "215ec8bfe5df602c": "Ainda inserindo as instruções da habilidade nesta mensagem.",
-  "3f03e263cdc77407": "Envie novamente quando elas aparecerem no rascunho."
+  "3f03e263cdc77407": "Envie novamente quando elas aparecerem no rascunho.",
+  "7d9dcb1a9ba3c611": "Explorer",
+  "88ee050e7e709103": "Implementer",
+  "c1fb7371a12d6774": "Verifier",
+  "638f736034fd91fa": "Reviewer",
+  "24910dc71769381f": "Advisor",
+  "4768e5bdec6a3be5": "Configure a descrição, o provedor, o modelo e as instruções opcionais para tarefas delegadas a esta função.",
+  "dbef98e3411ff0dd": "ex.: security, docs, qa",
+  "d83393ebc4d983ef": ["Já existe uma função chamada \"", ["name"], "\"."],
+  "7e47b16b7bf3a8de": "Use letras minúsculas, números, hífens ou sublinhados, começando com uma letra ou número.",
+  "24c5a5c9dbfd40e6": ["Será salva como \"", ["name"], "\"."],
+  "6fd077884cbcd0d8": "Identificador passado para delegate_task({ role }). Letras minúsculas, números, hífens ou sublinhados.",
+  "f347776bc4696d97": "ex.: auditar limites de autenticação, validação de entrada e segredos",
+  "2eb18dd9c28b517b": "Provedor e modelo da função",
+  "6778a5861f0956d6": "Herdar do padrão",
+  "685e383838896b4e": "Modelo não selecionado",
+  "e7775181307a1cba": "Instruções opcionais adicionadas antes das tarefas delegadas a esta função.",
+  "2c25987abeb73306": "Adicionar função de delegação",
+  "baa858a46f8b06c6": "Nome da função",
+  "1d3d007b27158adb": "Quando usar (opcional)",
+  "fd7336d8846ffa7c": "Descrição curta exibida ao orquestrador ao escolher uma função.",
+  "61935307ef253604": "Provedor e modelo",
+  "ba0e36b14053ebad": "Herdar do padrão",
+  "d79db2a249411ee9": "Provedor e modelo usados para esta função. Deixe como herdar para usar o modelo de delegação padrão.",
+  "c6fae24574046be4": "Prompt (opcional)",
+  "d6e0c6ca2f51fecc": "Limpar prompt",
+  "c35be9787c63cf5f": "Deixe vazio para passar a tarefa delegada sem instruções extras de função.",
+  "f662b51044e2821a": "Não foi possível salvar a função. Tente novamente.",
+  "dcbc3335a0af62ca": "Adicionar função",
+  "fa901749dfd23ce6": ["Renomear função ", ["role"]],
+  "51e62fe4c9610eed": ["Descrição de ", ["role"]],
+  "9ac862793b98977d": "Descrição curta exibida ao orquestrador ao escolher uma função.",
+  "185a87da20764d14": ["Prompt de ", ["role"]],
+  "58163ea7b5b2f605": "Provedor e modelo usados para tarefas delegadas quando uma função não define os próprios.",
+  "5e62a2307e1a185c": "Provedor e modelo usados para tarefas delegadas quando uma função não define os próprios. Projetos podem sobrescrever.",
+  "1f12a3e327e16571": "Redefinir o modelo de delegação padrão para herdar do thread pai",
+  "e6dbc01450f3e3f1": "Modelo de delegação padrão",
+  "e734cd5e4b25e8cc": "Herdar do thread pai",
+  "183d57f21cacf900": "Modelo de delegação padrão não salvo",
+  "5fe9c8f3a4175a57": "Funções",
+  "51d5f60e95646cb4": "Configure a descrição, provedor, modelo, nível de raciocínio ou prompt opcional de cada função.",
+  "350ad06f932b8042": ["Ativar função ", ["role"]],
+  "65c7c3691beddab9": "Esta função está ativada em alguns destinos e desativada em outros. Alterne para ativá-la em todos os destinos.",
+  "bf3249b7ff53aae2": "Selecione um único destino para renomear esta função.",
+  "f3e27d0e68ffd342": ["Editar instruções de ", ["role"]],
+  "a10297055b784e64": ["Redefinir modelo de ", ["role"], " para herdar do padrão"],
+  "9b5aaf076dc5f160": ["Modelo de ", ["role"]],
+  "4787ac087908ba5a": "Adicionar função",
+  "8763de0df305b09c": "Remover função selecionada",
+  "db117beae9a6aaa0": ["Remover função ", ["role"]],
+  "e838eecf5df441a9": "Funções integradas não podem ser removidas; desative a opção para desabilitá-las.",
+  "417c50d8c0b4f61d": "Selecione uma função personalizada para remover",
+  "eda4ab4359ef9e54": "Não foi possível salvar as alterações. Tente novamente.",
+  "085ecb66069196e4": "Quando usar",
+  "4f113bb0bc732b3d": "Limpar",
+  "6e69a38a27428f21": "Deixe o prompt vazio para passar a tarefa delegada sem instruções extras de função.",
+  "3c6e7b02cb4c62de": "Prompt",
+  "2a6ae7de6916cfa0": "Misto",
+  "c33f5468b2171dbe": "Conecte os ambientes selecionados para alterar estas configurações.",
+  "aefbf114a9f399ce": "Delegação",
+  "b71c91a458973ad2": "subagente delegar delegação função papel prompt provedor modelo personalizado subagent delegate role provider model custom"
 }
