@@ -10258,8 +10258,8 @@
   "857a246a038cdef7": "Projekt nie pojawił się w aplikacji desktopowej.",
   "004b2b37fbbf025e": ["Zarządzane przez ", ["organization"], "."],
   "32fc030f2962f0cf": "Połącz się z tym serwerem, aby sprawdzić wydania.",
-  "14cba9a2080ebbc9": "Ten serwer nie obsługuje sprawdzania rejestru. Zaktualizuj go przed przełączeniem torów.",
-  "5d381e48fec89417": "Nie udało się sprawdzić rejestru npm tego środowiska. Sprawdź połączenie i ustawienia rejestru.",
+  "dd5b14cf27a4c7e5": "Ten serwer nie może sprawdzać wydań. Zaktualizuj go przed przełączeniem torów.",
+  "e950e903c4275ddf": "Nie udało się sprawdzić wydań na GitHubie. Sprawdź połączenie tego środowiska.",
   "86fc7cdafcf9b958": "Połącz się z serwerem, aby sprawdzić wydania.",
   "b7aedb07ed89a954": "Nie udało się ustalić, czy to środowisko działa na tym komputerze.",
   "6f0b47519a5e3916": "Przekierowanie portów wymaga aplikacji desktopowej.",
@@ -22986,11 +22986,7 @@
   "aa30e856573729b0": "Bloki kodu, diffy, podglądy plików i terminal.",
   "08b028810a47dcf4": "Typografia",
   "a1fdf30827883729": ["Rodzina ", ["title"]],
-  "f185179de4cad4e1": [
-    "Nie udało się znaleźć najnowszego wydania ",
-    ["label"],
-    " w rejestrze npm tego środowiska."
-  ],
+  "a5368706a6503806": ["Nie udało się znaleźć najnowszego wydania ", ["label"], " na GitHubie."],
   "6809d46f90948c8f": "Sprawdzanie wydań…",
   "9009d3dd5fa62bb6": ["Nie udało się przełączyć na ", ["label"]],
   "c92ee2b4eb62994b": ["Ta aplikacja nic nie pobrała, ani ", ["version"], ", ani nowszego."],

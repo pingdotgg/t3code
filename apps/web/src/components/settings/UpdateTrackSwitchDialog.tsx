@@ -49,7 +49,7 @@ export function UpdateTrackSwitchDialog({
 }) {
   const gt = useGT();
   const m = useMessages();
-  // npm dist-tags match the desktop channel names.
+  // Release lookups take the desktop channel names.
   const release = useAtomValue(npmReleaseAtom(channel));
   if (AsyncResult.isSuccess(release) && release.value !== null) {
     return <SwitchPlan release={{ channel, ...release.value }} onClose={onClose} />;
@@ -68,7 +68,7 @@ export function UpdateTrackSwitchDialog({
             {AsyncResult.isFailure(release)
               ? npmReleaseFailureMessage(release.cause, m)
               : AsyncResult.isSuccess(release)
-                ? gt`Could not find the latest ${{ label }} release in this environment's npm registry.`
+                ? gt`Could not find the latest ${{ label }} release on GitHub.`
                 : gt`Checking releases…`}
           </AlertDialogDescription>
         </AlertDialogHeader>

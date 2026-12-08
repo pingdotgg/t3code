@@ -9164,8 +9164,8 @@
   "857a246a038cdef7": "The project did not appear in the desktop app.",
   "004b2b37fbbf025e": ["Managed by ", ["organization"], "."],
   "32fc030f2962f0cf": "Connect to this server to check releases.",
-  "14cba9a2080ebbc9": "This server does not support registry lookups. Update it before switching tracks.",
-  "5d381e48fec89417": "Could not check this environment's npm registry. Check the connection and registry settings.",
+  "dd5b14cf27a4c7e5": "This server cannot check releases. Update it before switching tracks.",
+  "e950e903c4275ddf": "Could not check releases on GitHub. Check this environment's connection.",
   "86fc7cdafcf9b958": "Connect to a server to check releases.",
   "b7aedb07ed89a954": "Could not tell whether this environment runs on this computer.",
   "6f0b47519a5e3916": "Port forwarding needs the desktop app.",
@@ -21227,11 +21227,7 @@
   "aa30e856573729b0": "Code blocks, diffs, file previews, and the terminal.",
   "08b028810a47dcf4": "Typography",
   "a1fdf30827883729": [["title"], " family"],
-  "f185179de4cad4e1": [
-    "Could not find the latest ",
-    ["label"],
-    " release in this environment's npm registry."
-  ],
+  "a5368706a6503806": ["Could not find the latest ", ["label"], " release on GitHub."],
   "6809d46f90948c8f": "Checking releases…",
   "9009d3dd5fa62bb6": ["Could not switch to ", ["label"]],
   "c92ee2b4eb62994b": ["This app downloaded nothing, not ", ["version"], " or newer."],

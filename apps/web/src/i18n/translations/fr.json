@@ -9367,8 +9367,8 @@
   "857a246a038cdef7": "Le projet n’est pas apparu dans l’app desktop.",
   "004b2b37fbbf025e": ["Géré par ", ["organization"], "."],
   "32fc030f2962f0cf": "Connectez-vous à ce serveur pour vérifier les versions.",
-  "14cba9a2080ebbc9": "Ce serveur ne prend pas en charge les recherches dans le registre. Mettez-le à jour avant de changer de canal.",
-  "5d381e48fec89417": "Impossible de vérifier le registre npm de cet environnement. Vérifiez la connexion et les paramètres du registre.",
+  "dd5b14cf27a4c7e5": "Ce serveur ne peut pas vérifier les versions. Mettez-le à jour avant de changer de canal.",
+  "e950e903c4275ddf": "Impossible de vérifier les versions sur GitHub. Vérifiez la connexion de cet environnement.",
   "86fc7cdafcf9b958": "Connectez-vous à un serveur pour vérifier les versions.",
   "b7aedb07ed89a954": "Impossible de savoir si cet environnement tourne sur cet ordinateur.",
   "6f0b47519a5e3916": "La redirection de ports nécessite l’app de bureau.",
@@ -21587,11 +21587,7 @@
   "aa30e856573729b0": "Blocs de code, diffs, aperçus de fichiers et terminal.",
   "08b028810a47dcf4": "Typographie",
   "a1fdf30827883729": ["Famille ", ["title"]],
-  "f185179de4cad4e1": [
-    "Impossible de trouver la dernière version ",
-    ["label"],
-    " dans le registre npm de cet environnement."
-  ],
+  "a5368706a6503806": ["Impossible de trouver la dernière version ", ["label"], " sur GitHub."],
   "6809d46f90948c8f": "Vérification des versions…",
   "9009d3dd5fa62bb6": ["Impossible de passer à ", ["label"]],
   "c92ee2b4eb62994b": ["Cette app n’a rien téléchargé, ni ", ["version"], " ni plus récent."],

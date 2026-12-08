@@ -890,6 +890,10 @@ jobs:
           sha256sum "${archives[@]}" > SHA256SUMS
           cat SHA256SUMS
 
+      # Servers read this asset to check that a track switch's target release can open their database.
+      - name: Write release manifest
+        run: node scripts/write-release-manifest.ts --version "${{ needs.preflight.outputs.version }}" --output release-assets/release-manifest.json
+
       # Always runs, even after a failed step, and keeps that failure.
       - name: Wait for nightly Android APK
         wait: android_apk
@@ -945,6 +949,7 @@ jobs:
               done
             fi
             echo 'release-assets/SHA256SUMS'
+            echo 'release-assets/release-manifest.json'
             echo 'EOF'
           } >> "$GITHUB_OUTPUT"
 
@@ -982,7 +987,7 @@ jobs:
           > [!WARNING]
           > **This is a preview build. Do not install it unless you know exactly why you are here.**
           >
-          > Preview builds are cut by maintainers from unreleased branches to exercise the release pipeline. They can be broken, receive no fixes, are never offered as updates, and are not supported. If you want T3 Code, install the [latest release](https://github.com/pingdotgg/t3code/releases/latest) or a nightly instead.
+          > Preview builds are cut by maintainers from unreleased branches to exercise the release pipeline. They can be broken, receive no fixes, are never offered as updates, and are not supported. If you want Context Agent, install the [latest release](https://github.com/${{ github.repository }}/releases/latest) or a nightly instead.
 
           Built from `${{ needs.preflight.outputs.ref }}`.
           EOF
