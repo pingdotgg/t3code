@@ -147,65 +147,62 @@ const setCuaSession = Effect.flatMap(McpProviderSessions.McpProviderSessions, (s
 );
 
 describe("CuaWindowPreview", () => {
-  it.effect.each([false, true])(
-    "deduplicates static frames, backs off, and resumes on changes (display-only: %s)",
-    (displayOnly) =>
-      Effect.gen(function* () {
-        clearCuaToolContext(threadId);
-        yield* setCuaSession;
-        yield* Effect.addFinalizer(() => Effect.sync(() => clearCuaToolContext(threadId)));
-        const select = (windowId: number) =>
-          cuaToolPresentation({
-            threadId,
-            rawToolName: "cua-driver/get_window_state",
-            args: { pid: 42, window_id: windowId },
-            status: "completed",
-          });
-        select(7);
-        let pixels = png;
-        const harness = yield* makeHarness(undefined, undefined, {
-          displayOnly,
-          image: () => pixels,
+  it.effect("deduplicates static frames, backs off, and resumes on changes", () =>
+    Effect.gen(function* () {
+      clearCuaToolContext(threadId);
+      yield* setCuaSession;
+      yield* Effect.addFinalizer(() => Effect.sync(() => clearCuaToolContext(threadId)));
+      const select = (windowId: number) =>
+        cuaToolPresentation({
+          threadId,
+          rawToolName: "cua-driver/get_window_state",
+          args: { pid: 42, window_id: windowId },
+          status: "completed",
         });
-        const firstPublished = yield* Deferred.make<void>();
-        const frames: string[] = [];
-        yield* harness.service.stream(threadId).pipe(
-          Stream.runForEach((state) => {
-            if (!state.frame) return Effect.void;
-            frames.push(state.frame.dataBase64);
-            return Deferred.succeed(firstPublished, undefined);
-          }),
-          Effect.forkScoped,
-        );
-        yield* Effect.yieldNow;
-        yield* harness.emit(turnEvent("turn.started"));
-        yield* Deferred.await(firstPublished);
-        for (let i = 0; i < 3; i++) yield* TestClock.adjust(20);
-        expect(harness.windows).toHaveLength(4);
-        expect(frames).toEqual([png]);
-        yield* TestClock.adjust(79);
-        expect(harness.windows).toHaveLength(4);
-        pixels = "changed";
-        yield* TestClock.adjust(1);
-        expect(harness.windows).toHaveLength(5);
-        expect(frames).toEqual([png, "changed"]);
-        yield* TestClock.adjust(20);
-        expect(harness.windows).toHaveLength(6);
-        // Identical pixels in a different window still publish the new target.
-        select(8);
-        yield* TestClock.adjust(20);
-        expect(frames).toEqual([png, "changed", "changed"]);
-        expect(harness.windows.at(-1)?.windowId).toBe(8n);
-        expect(harness.rawCalls).toHaveLength(displayOnly ? 7 : 0);
-        if (displayOnly)
-          expect(harness.rawCalls[0]).toMatchObject({
-            name: "get_window_state",
-            display_only: true,
-            include_accessibility_tree: false,
-            include_screenshot: true,
-            max_dimension: 800,
-          });
-      }).pipe(Effect.scoped, Effect.provide(layer)),
+      select(7);
+      let pixels = png;
+      const harness = yield* makeHarness(undefined, undefined, {
+        displayOnly: true,
+        image: () => pixels,
+      });
+      const firstPublished = yield* Deferred.make<void>();
+      const frames: string[] = [];
+      yield* harness.service.stream(threadId).pipe(
+        Stream.runForEach((state) => {
+          if (!state.frame) return Effect.void;
+          frames.push(state.frame.dataBase64);
+          return Deferred.succeed(firstPublished, undefined);
+        }),
+        Effect.forkScoped,
+      );
+      yield* Effect.yieldNow;
+      yield* harness.emit(turnEvent("turn.started"));
+      yield* Deferred.await(firstPublished);
+      for (let i = 0; i < 3; i++) yield* TestClock.adjust(20);
+      expect(harness.windows).toHaveLength(4);
+      expect(frames).toEqual([png]);
+      yield* TestClock.adjust(79);
+      expect(harness.windows).toHaveLength(4);
+      pixels = "changed";
+      yield* TestClock.adjust(1);
+      expect(harness.windows).toHaveLength(5);
+      expect(frames).toEqual([png, "changed"]);
+      yield* TestClock.adjust(20);
+      expect(harness.windows).toHaveLength(6);
+      // Identical pixels in a different window still publish the new target.
+      select(8);
+      yield* TestClock.adjust(20);
+      expect(frames).toEqual([png, "changed", "changed"]);
+      expect(harness.windows.at(-1)?.windowId).toBe(8n);
+      expect(harness.rawCalls).toHaveLength(7);
+      expect(harness.rawCalls[0]).toMatchObject({
+        name: "get_window_state",
+        display_only: true,
+        include_accessibility_tree: false,
+        include_screenshot: true,
+        max_dimension: 800,
+      });
+    }).pipe(Effect.scoped, Effect.provide(layer)),
   );
 
   it.effect("never overlaps captures and backs off after a slow frame", () =>

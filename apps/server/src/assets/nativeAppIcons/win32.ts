@@ -17,7 +17,7 @@ const COMMAND_TIMEOUT = "10 seconds";
  * executable cannot identify their icon. Arguments travel as environment
  * variables so the name is never spliced into the script.
  */
-export const WINDOWS_APP_ICON_SCRIPT = `
+const WINDOWS_APP_ICON_SCRIPT = `
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Drawing
 $name = $env:T3_APP_NAME
