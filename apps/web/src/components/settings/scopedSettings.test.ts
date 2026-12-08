@@ -23,8 +23,10 @@ import {
   listScopedDelegateRoles,
   pendingScopedWritesAtom,
   persistScopedSettingsPatch,
+  planDelegateRoleModelReset,
   planScopedSettingsClear,
   planScopedSettingsPatch,
+  resolveScopedDelegateRoleState,
   resolveScopedSettingsTargets,
   scopedSettingsAreMixed,
   scopedSettingsSource,
@@ -970,6 +972,79 @@ describe("listScopedDelegateRoles", () => {
     });
     expect(scoped.find(({ role }) => role.id === "reviewer")?.role.prompt).toBeNull();
   });
+
+  it("tracks mixed role fields independently and compares model options by value", () => {
+    const codex = ProviderInstanceId.make("codex");
+    const withModel = environment("WithModel", {
+      settings: {
+        delegateRoles: {
+          reviewer: {
+            modelSelection: {
+              instanceId: codex,
+              model: "gpt-5.4",
+              options: [
+                { id: "effort", value: "high" },
+                { id: "fast", value: true },
+              ],
+            },
+          },
+        },
+      },
+    });
+    const reorderedOptions = environment("Reordered", {
+      settings: {
+        delegateRoles: {
+          reviewer: {
+            modelSelection: {
+              instanceId: codex,
+              model: "gpt-5.4",
+              options: [
+                { id: "fast", value: true },
+                { id: "effort", value: "high" },
+              ],
+            },
+          },
+        },
+      },
+    });
+    const withoutModel = environment("WithoutModel", {
+      settings: { delegateRoles: {} },
+    });
+
+    const targetWithModel = { settings: withModel.serverConfig!.settings };
+    const targetReordered = { settings: reorderedOptions.serverConfig!.settings };
+    const targetWithoutModel = { settings: withoutModel.serverConfig!.settings };
+
+    const reviewerDiffModel = listScopedDelegateRoles(targetWithModel, [
+      targetWithModel,
+      targetWithoutModel,
+    ]).find(({ role }) => role.id === "reviewer")!;
+    expect(
+      resolveScopedDelegateRoleState(
+        targetWithModel,
+        [targetWithModel, targetWithoutModel],
+        reviewerDiffModel,
+      ),
+    ).toEqual({
+      enabledMixed: false,
+      modelMixed: true,
+      promptMixed: false,
+      detailsMixed: false,
+      hasAnyModelOverride: true,
+    });
+
+    const reviewerSameModel = listScopedDelegateRoles(targetWithModel, [
+      targetWithModel,
+      targetReordered,
+    ]).find(({ role }) => role.id === "reviewer")!;
+    expect(
+      resolveScopedDelegateRoleState(
+        targetWithModel,
+        [targetWithModel, targetReordered],
+        reviewerSameModel,
+      ).modelMixed,
+    ).toBe(false);
+  });
 });
 
 describe("delegateRoles patches at environment and project scope", () => {
@@ -1130,5 +1205,51 @@ describe("delegateRoles patches at environment and project scope", () => {
     expect(resolveProjectSettings(applied, projectId).settings.delegateRoles).toEqual({
       reviewer: { modelSelection: saved, prompt: "Environment review prompt." },
     });
+  });
+
+  it("omits delegateRoles when deleting the last project-only role and skips already-inheriting targets on reset", () => {
+    const withProjectRole = environment("Server", {
+      settings: {
+        delegateRoles: {},
+        projectSettingsOverrides: {
+          [projectId]: { delegateRoles: { docs: { description: "docs" } } },
+        },
+      },
+    });
+    const deletePlan = planScopedSettingsPatch(checkout, [withProjectRole], {
+      delegateRoles: { docs: null },
+    });
+    const deleteOverride = deletePlan.serverWrites[0]?.patch.projectSettingsOverrides?.[projectId];
+    expect(deleteOverride).toEqual({});
+    expect(deleteOverride && "delegateRoles" in deleteOverride).toBe(false);
+
+    const projectAId = ProjectId.make("project-a");
+    const projectBId = ProjectId.make("project-b");
+    const envA = environment("EnvA", {
+      settings: {
+        delegateRoles: {},
+        projectSettingsOverrides: {
+          [projectAId]: { delegateRoles: { reviewer: { modelSelection: saved } } },
+        },
+      },
+    });
+    const envB = environment("EnvB", {
+      settings: { delegateRoles: {} },
+    });
+    const projectScope = {
+      kind: "project" as const,
+      key: "project:shared",
+      label: "Shared",
+      members: [
+        { environmentId: envA.environmentId, id: projectAId, label: "EnvA" },
+        { environmentId: envB.environmentId, id: projectBId, label: "EnvB" },
+      ],
+    };
+    const resetPlan = planDelegateRoleModelReset(projectScope, [envA, envB], "reviewer");
+    expect(resetPlan.serverWrites).toHaveLength(1);
+    expect(resetPlan.serverWrites[0]?.environmentId).toBe(envA.environmentId);
+    expect(
+      resetPlan.serverWrites[0]?.patch.projectSettingsOverrides?.[projectAId]?.delegateRoles,
+    ).toEqual({ reviewer: { modelSelection: null } });
   });
 });

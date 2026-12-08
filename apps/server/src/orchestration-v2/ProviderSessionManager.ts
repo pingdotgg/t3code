@@ -707,24 +707,57 @@ export const layerWithOptions = (
         readonly issued: boolean;
       }
       /** ACP and OpenCode consume credentials during openSession; reserve them against revocation until publication. */
-      const mcpCredentialReservations = new Map<string, number>();
+      const mcpCredentialReservations = new Map<string, Map<number | undefined, number>>();
       const mcpReservationKey = (threadId: ThreadId, mcpCredentialId: string) =>
         `${threadId}\0${mcpCredentialId}`;
-      const reserveMcpCredential = (threadId: ThreadId, mcpCredentialId: string) => {
+      const reserveMcpCredential = (
+        threadId: ThreadId,
+        mcpCredentialId: string,
+        ownerOpenGeneration?: number,
+      ) => {
         const key = mcpReservationKey(threadId, mcpCredentialId);
-        mcpCredentialReservations.set(key, (mcpCredentialReservations.get(key) ?? 0) + 1);
+        let owners = mcpCredentialReservations.get(key);
+        if (owners === undefined) {
+          owners = new Map();
+          mcpCredentialReservations.set(key, owners);
+        }
+        owners.set(ownerOpenGeneration, (owners.get(ownerOpenGeneration) ?? 0) + 1);
       };
-      const dropMcpCredentialReservation = (threadId: ThreadId, mcpCredentialId: string) => {
+      const dropMcpCredentialReservation = (
+        threadId: ThreadId,
+        mcpCredentialId: string,
+        ownerOpenGeneration?: number,
+      ) => {
         const key = mcpReservationKey(threadId, mcpCredentialId);
-        const count = mcpCredentialReservations.get(key) ?? 0;
+        const owners = mcpCredentialReservations.get(key);
+        if (owners === undefined) return;
+        const count = owners.get(ownerOpenGeneration) ?? 0;
         if (count <= 1) {
-          mcpCredentialReservations.delete(key);
+          owners.delete(ownerOpenGeneration);
+          if (owners.size === 0) {
+            mcpCredentialReservations.delete(key);
+          }
         } else {
-          mcpCredentialReservations.set(key, count - 1);
+          owners.set(ownerOpenGeneration, count - 1);
         }
       };
-      const isMcpCredentialReserved = (threadId: ThreadId, mcpCredentialId: string) =>
-        (mcpCredentialReservations.get(mcpReservationKey(threadId, mcpCredentialId)) ?? 0) > 0;
+      const isMcpCredentialReserved = (
+        threadId: ThreadId,
+        mcpCredentialId: string,
+        excludeOpenGeneration?: number,
+      ) => {
+        const owners = mcpCredentialReservations.get(mcpReservationKey(threadId, mcpCredentialId));
+        if (owners === undefined) return false;
+        for (const [owner, count] of owners) {
+          if (
+            count > 0 &&
+            (excludeOpenGeneration === undefined || owner !== excludeOpenGeneration)
+          ) {
+            return true;
+          }
+        }
+        return false;
+      };
       const mcpGateway = yield* Effect.serviceOption(McpGateway.McpGateway);
       const mcpGatewayEnabled = Option.isNone(serverSettings)
         ? Effect.succeed(false)
@@ -771,6 +804,12 @@ export const layerWithOptions = (
         prepareOptions: {
           readonly keepLiveCredential?: boolean;
           readonly liveCredentialId?: string | undefined;
+          readonly ownerSession?:
+            | {
+                readonly providerSessionId: ProviderSessionId;
+                readonly openGeneration: number;
+              }
+            | undefined;
         } = {},
       ): Effect.Effect<PreparedMcpCredential> =>
         options.configureMcp === false
@@ -778,6 +817,21 @@ export const layerWithOptions = (
               .clear(threadId)
               .pipe(Effect.as<PreparedMcpCredential>({ mcpCredentialId: undefined, issued: false }))
           : Effect.suspend(() => {
+              const ownerOpenGeneration = prepareOptions.ownerSession?.openGeneration;
+              const isOwnerStillAttached =
+                prepareOptions.ownerSession === undefined
+                  ? Effect.succeed(true)
+                  : Ref.get(sessions).pipe(
+                      Effect.map((current) => {
+                        const live = current.get(
+                          sessionKey(prepareOptions.ownerSession!.providerSessionId),
+                        );
+                        return (
+                          live?.openGeneration === prepareOptions.ownerSession!.openGeneration &&
+                          live.attachedThreadIds.has(threadId)
+                        );
+                      }),
+                    );
               let reservedForCleanup: string | undefined;
               const releaseReservedForCleanup = Effect.suspend(() => {
                 if (reservedForCleanup === undefined) {
@@ -785,7 +839,7 @@ export const layerWithOptions = (
                 }
                 const id = reservedForCleanup;
                 reservedForCleanup = undefined;
-                dropMcpCredentialReservation(threadId, id);
+                dropMcpCredentialReservation(threadId, id, ownerOpenGeneration);
                 return clearMcpSessionIfUnreferenced(threadId, id);
               });
               return mcpPrepareLock
@@ -821,7 +875,11 @@ export const layerWithOptions = (
                     const existing = yield* mcpSessions.read(threadId);
                     if (existing !== undefined) {
                       // Reserve before async validation so release cannot revoke between validation and reservation.
-                      reserveMcpCredential(threadId, existing.providerSessionId);
+                      reserveMcpCredential(
+                        threadId,
+                        existing.providerSessionId,
+                        ownerOpenGeneration,
+                      );
                       reservedForCleanup = existing.providerSessionId;
                       const rawToken = existing.authorizationHeader.replace(/^Bearer\s+/, "");
                       // A pinned session can outlive the 24h liveness window; renew only the
@@ -860,35 +918,47 @@ export const layerWithOptions = (
                           delegateRoles: _previousDelegateRoles,
                           ...existingWithoutDelegateRoles
                         } = existing;
+                        const routedTools = yield* routeThroughGateway(
+                          threadId,
+                          providerInstanceId,
+                          existing,
+                          tools,
+                        );
+                        if (!(yield* isOwnerStillAttached)) {
+                          reservedForCleanup = undefined;
+                          dropMcpCredentialReservation(
+                            threadId,
+                            existing.providerSessionId,
+                            ownerOpenGeneration,
+                          );
+                          return { mcpCredentialId: undefined, issued: false };
+                        }
                         yield* mcpSessions.set(
                           keepLiveCredential
                             ? {
                                 ...existing,
                                 ...gatewaySignInRequiredFor(threadId),
-                                tools: yield* routeThroughGateway(
-                                  threadId,
-                                  providerInstanceId,
-                                  existing,
-                                  tools,
-                                ),
+                                tools: routedTools,
                               }
                             : {
                                 ...existingWithoutDelegateRoles,
                                 ...gatewaySignInRequiredFor(threadId),
                                 configuredDelegationTarget,
                                 ...(delegateRoles === undefined ? {} : { delegateRoles }),
-                                tools: yield* routeThroughGateway(
-                                  threadId,
-                                  providerInstanceId,
-                                  existing,
-                                  tools,
-                                ),
+                                tools: routedTools,
                               },
                         );
                         return { mcpCredentialId: existing.providerSessionId, issued: false };
                       }
                       reservedForCleanup = undefined;
-                      dropMcpCredentialReservation(threadId, existing.providerSessionId);
+                      dropMcpCredentialReservation(
+                        threadId,
+                        existing.providerSessionId,
+                        ownerOpenGeneration,
+                      );
+                    }
+                    if (!(yield* isOwnerStillAttached)) {
+                      return { mcpCredentialId: undefined, issued: false };
                     }
                     // The old bearer's gateway routes end with it, before routing the new one can be
                     // interrupted, so its open relays don't outlive the revocation.
@@ -914,23 +984,41 @@ export const layerWithOptions = (
                         .pipe(
                           Effect.tap((issued) =>
                             Effect.sync(() => {
-                              reserveMcpCredential(threadId, issued.config.providerSessionId);
+                              reserveMcpCredential(
+                                threadId,
+                                issued.config.providerSessionId,
+                                ownerOpenGeneration,
+                              );
                               reservedForCleanup = issued.config.providerSessionId;
                             }),
                           ),
                         ),
                     );
+                    const routedTools = yield* routeThroughGateway(
+                      threadId,
+                      providerInstanceId,
+                      credential.config,
+                      tools,
+                    );
+                    if (!(yield* isOwnerStillAttached)) {
+                      reservedForCleanup = undefined;
+                      dropMcpCredentialReservation(
+                        threadId,
+                        credential.config.providerSessionId,
+                        ownerOpenGeneration,
+                      );
+                      yield* clearMcpSessionIfUnreferenced(
+                        threadId,
+                        credential.config.providerSessionId,
+                      );
+                      return { mcpCredentialId: undefined, issued: false };
+                    }
                     yield* mcpSessions.set({
                       ...credential.config,
                       ...gatewaySignInRequiredFor(threadId),
                       configuredDelegationTarget,
                       ...(delegateRoles === undefined ? {} : { delegateRoles }),
-                      tools: yield* routeThroughGateway(
-                        threadId,
-                        providerInstanceId,
-                        credential.config,
-                        tools,
-                      ),
+                      tools: routedTools,
                       hasPendingWake: projectionStore
                         .getThreadRecords(threadId, ["runs", "subagents"])
                         .pipe(
@@ -1933,7 +2021,11 @@ export const layerWithOptions = (
                       ([threadId, mcpCredentialId]) => {
                         // Only holders of this credential may prevent its revocation; stale credentials must not leak it.
                         const heldElsewhere =
-                          isMcpCredentialReserved(threadId, mcpCredentialId) ||
+                          isMcpCredentialReserved(
+                            threadId,
+                            mcpCredentialId,
+                            entry.openGeneration,
+                          ) ||
                           Array.from(current.values()).some(
                             (other) =>
                               other !== entry &&
@@ -2241,10 +2333,15 @@ export const layerWithOptions = (
           let attachedTo: ProviderAdapter.ProviderAdapterV2SessionRuntime | undefined;
           let preparedForCleanup: PreparedMcpCredential | undefined;
           let reservationDropped = false;
+          let reservationOwnerOpenGeneration: number | undefined;
           const dropReservation = () => {
             if (!reservationDropped && preparedForCleanup?.mcpCredentialId !== undefined) {
               reservationDropped = true;
-              dropMcpCredentialReservation(input.threadId, preparedForCleanup.mcpCredentialId);
+              dropMcpCredentialReservation(
+                input.threadId,
+                preparedForCleanup.mcpCredentialId,
+                reservationOwnerOpenGeneration,
+              );
             }
           };
           // Lock attach through rollback so concurrent attaches cannot observe an attachment about to be undone.
@@ -2282,7 +2379,8 @@ export const layerWithOptions = (
                 }
               }
               if (recorded) {
-                const entry = (yield* Ref.get(sessions)).get(sessionKey(input.providerSessionId));
+                const key = sessionKey(input.providerSessionId);
+                const entry = (yield* Ref.get(sessions)).get(key);
                 if (entry !== undefined && entry.attachedThreadIds.has(input.threadId)) {
                   yield* withActivityError(
                     input.providerSessionId,
@@ -2291,6 +2389,15 @@ export const layerWithOptions = (
                       threadIds: [input.threadId],
                       type: "provider-session.attached",
                       payload: entry.runtime.providerSession,
+                      onlyIf: Ref.get(sessions).pipe(
+                        Effect.map((current) => {
+                          const live = current.get(key);
+                          return (
+                            live?.openGeneration === entry.openGeneration &&
+                            live.attachedThreadIds.has(input.threadId)
+                          );
+                        }),
+                      ),
                     }),
                   );
                 }
@@ -2300,13 +2407,18 @@ export const layerWithOptions = (
                 sessionKey(input.providerSessionId),
               );
               const alreadyAttached = existingEntry?.attachedThreadIds.has(input.threadId) ?? false;
-              if (alreadyAttached) {
+              if (alreadyAttached && existingEntry !== undefined) {
+                reservationOwnerOpenGeneration = existingEntry.openGeneration;
                 const prepared = yield* prepareMcpSession(
                   input.threadId,
                   input.providerInstanceId,
                   {
                     keepLiveCredential: true,
-                    liveCredentialId: existingEntry?.mcpCredentialIdByThread.get(input.threadId),
+                    liveCredentialId: existingEntry.mcpCredentialIdByThread.get(input.threadId),
+                    ownerSession: {
+                      providerSessionId: input.providerSessionId,
+                      openGeneration: existingEntry.openGeneration,
+                    },
                   },
                 );
                 preparedForCleanup = prepared;

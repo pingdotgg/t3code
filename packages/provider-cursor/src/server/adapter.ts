@@ -1050,6 +1050,7 @@ interface ActiveCursorTurn {
   readonly prompt: string | undefined;
   readonly message: string | SDKUserMessage;
   readonly runtimeInstructions: string | undefined;
+  readonly sentOrchestration: boolean;
   compacted: boolean;
   interrupted: boolean;
   finalized: boolean;
@@ -2798,6 +2799,20 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
                   ...(promptDropped ? { promptDropped: true as const } : {}),
                 },
           );
+          if (promptDropped && input.context.sentOrchestration) {
+            deliveredDelegationSnapshots.delete(input.context.run.agentId);
+            yield* Ref.update(told, (current) =>
+              current?.agent === input.context.run.agentId
+                ? { ...current, orchestration: false }
+                : {
+                    agent: input.context.run.agentId,
+                    orchestration: false,
+                    device: false,
+                    backgroundWait: false,
+                    runtime: undefined,
+                  },
+            );
+          }
           if (input.context.runtimeInstructions !== undefined) {
             const deliveredRuntime =
               input.status === "completed" && !input.context.compacted
@@ -3332,6 +3347,11 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
               prompt,
               message,
               runtimeInstructions,
+              sentOrchestration:
+                resume === undefined &&
+                !compacted &&
+                mcpServers !== undefined &&
+                !promptDelivered.orchestration,
               compacted,
               interrupted: false,
               finalized: false,

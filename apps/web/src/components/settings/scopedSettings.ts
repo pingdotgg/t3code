@@ -19,6 +19,7 @@ import {
 import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
 import { resolveServerBackgroundActivitySettings } from "@t3tools/shared/backgroundActivitySettings";
 import { isBuiltinDelegateRole, listAllDelegateRoles } from "@t3tools/shared/delegateRoles";
+import { modelSelectionsEqual } from "@t3tools/shared/model";
 import {
   clearProjectSettingsOverrides,
   resolveProjectSettings,
@@ -265,6 +266,81 @@ export function listScopedDelegateRoles(
   }));
 }
 
+export interface ScopedDelegateRoleState {
+  readonly enabledMixed: boolean;
+  readonly modelMixed: boolean;
+  readonly promptMixed: boolean;
+  readonly detailsMixed: boolean;
+  readonly hasAnyModelOverride: boolean;
+}
+
+function ownDelegateRoleConfig(
+  record: ServerSettings["delegateRoles"] | undefined,
+  roleId: string,
+) {
+  return record !== undefined && Object.hasOwn(record, roleId) ? record[roleId] : undefined;
+}
+
+export function resolveScopedDelegateRoleState(
+  representative: Pick<ScopedSettingsTarget, "settings">,
+  targets: readonly Pick<ScopedSettingsTarget, "settings">[],
+  scopedRole: ScopedDelegateRole,
+): ScopedDelegateRoleState {
+  const { role, missingFromSomeTarget } = scopedRole;
+  const ownConfig = ownDelegateRoleConfig(representative.settings.delegateRoles, role.id);
+  const roleSelection = role.modelSelection;
+
+  const enabledMixed =
+    missingFromSomeTarget ||
+    (targets.length > 1 &&
+      targets.some(
+        (candidate) =>
+          (ownDelegateRoleConfig(candidate.settings.delegateRoles, role.id)?.enabled ?? true) !==
+          role.enabled,
+      ));
+  const modelMixed =
+    missingFromSomeTarget ||
+    (targets.length > 1 &&
+      targets.some((candidate) => {
+        const candidateSelection =
+          ownDelegateRoleConfig(candidate.settings.delegateRoles, role.id)?.modelSelection ?? null;
+        if (candidateSelection === null && roleSelection === null) return false;
+        if (candidateSelection === null || roleSelection === null) return true;
+        return !modelSelectionsEqual(candidateSelection, roleSelection);
+      }));
+  const promptMixed =
+    missingFromSomeTarget ||
+    (targets.length > 1 &&
+      targets.some(
+        (candidate) =>
+          (ownDelegateRoleConfig(candidate.settings.delegateRoles, role.id)?.prompt ?? null) !==
+          (ownConfig?.prompt ?? null),
+      ));
+  const detailsMixed =
+    promptMixed ||
+    (targets.length > 1 &&
+      targets.some(
+        (candidate) =>
+          (ownDelegateRoleConfig(candidate.settings.delegateRoles, role.id)?.description ??
+            null) !== (ownConfig?.description ?? null),
+      ));
+  const hasAnyModelOverride =
+    roleSelection !== null ||
+    targets.some(
+      (candidate) =>
+        (ownDelegateRoleConfig(candidate.settings.delegateRoles, role.id)?.modelSelection ??
+          null) !== null,
+    );
+
+  return {
+    enabledMixed,
+    modelMixed,
+    promptMixed,
+    detailsMixed,
+    hasAnyModelOverride,
+  };
+}
+
 /**
  * Servers store the idle compaction mode differently by version, so selected
  * environments are compared by the mode each resolves to, and "Never" is offered
@@ -442,7 +518,16 @@ export function planScopedSettingsPatch(
                   continue;
                 }
                 if (key === "delegateRoles" && isPlainObject(value)) {
-                  next[key] = mergeScopedDelegateRoles(current[key], value, settings.delegateRoles);
+                  const merged = mergeScopedDelegateRoles(
+                    current[key],
+                    value,
+                    settings.delegateRoles,
+                  );
+                  if (Object.keys(merged).length === 0) {
+                    delete next[key];
+                  } else {
+                    next[key] = merged;
+                  }
                   continue;
                 }
                 const base: unknown = effective[key as keyof ServerSettings];
@@ -689,6 +774,10 @@ export function planDelegateRoleModelReset(
       const settings = environment.serverConfig.settings;
       const effective = resolveProjectSettings(settings, member.id).settings;
       if (!builtin && !Object.hasOwn(effective.delegateRoles, roleId)) continue;
+      const effectiveRole = Object.hasOwn(effective.delegateRoles, roleId)
+        ? effective.delegateRoles[roleId]
+        : undefined;
+      if ((effectiveRole?.modelSelection ?? null) === null) continue;
       const current = settings.projectSettingsOverrides[member.id] ?? {};
       const entry: ProjectSettingsOverrides = {
         ...current,

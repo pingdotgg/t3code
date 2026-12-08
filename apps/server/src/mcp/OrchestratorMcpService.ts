@@ -3233,10 +3233,15 @@ const make = Effect.gen(function* () {
       }
       const configuredOptions = resolvedDelegateDefault?.options;
       const callerOptions = input.target?.options;
+      const hasDuplicateCallerOptions =
+        callerOptions !== undefined &&
+        new Set(callerOptions.map((option) => option.id)).size !== callerOptions.length;
       const mergedOptions =
         callerOptions === undefined
           ? configuredOptions
-          : callerOptions.length === 0 || configuredOptions === undefined
+          : hasDuplicateCallerOptions ||
+              callerOptions.length === 0 ||
+              configuredOptions === undefined
             ? callerOptions
             : [
                 ...new Map(

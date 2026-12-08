@@ -175,15 +175,35 @@ const make = Effect.gen(function* () {
   const repositoryIdentities = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
   const random = yield* SecureRandom.SecureRandom;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
+  const MAX_REMOTE_LAUNCH_MESSAGE_LENGTH = 120_000;
   // A launch whose reply was lost has no local receipt yet. Its resolved launch
   // config stays here until a retry records it, so recovery never depends on
   // rereading current settings or re-validating a role disabled after launch.
   const pendingLaunches = yield* Ref.make(
-    new Map<CommandId, { readonly task: string; readonly title: string }>(),
+    new Map<
+      CommandId,
+      { readonly task: string; readonly title: string; readonly mayHaveReachedPeer: boolean }
+    >(),
   );
   const clearPendingLaunch = (id: CommandId) =>
     Ref.update(pendingLaunches, (entries) => {
       if (!entries.has(id)) return entries;
+      const next = new Map(entries);
+      next.delete(id);
+      return next;
+    });
+  const markPendingLaunchMayHaveReachedPeer = (id: CommandId) =>
+    Ref.update(pendingLaunches, (entries) => {
+      const existing = entries.get(id);
+      if (existing === undefined || existing.mayHaveReachedPeer) return entries;
+      const next = new Map(entries);
+      next.set(id, { ...existing, mayHaveReachedPeer: true });
+      return next;
+    });
+  const clearPendingLaunchIfNeverSent = (id: CommandId) =>
+    Ref.update(pendingLaunches, (entries) => {
+      const existing = entries.get(id);
+      if (existing === undefined || existing.mayHaveReachedPeer) return entries;
       const next = new Map(entries);
       next.delete(id);
       return next;
@@ -390,14 +410,15 @@ const make = Effect.gen(function* () {
       // One key for the launch there and the record here, so a retry finds both.
       // Both are scoped to the provider session, as every key a caller passes is:
       // the forwarder scopes the launch's, and the record's names it.
+      const hasCallerRetryKey = input.clientRequestId !== undefined;
       const key = input.clientRequestId ?? (yield* random.uuidV4());
       const commandId = CommandId.make(
         `command:mcp:${encodeURIComponent(scope.requestNamespace)}:remote-delegate:${encodeURIComponent(key)}`,
       );
       const isRetryOfAcceptedDelegation = yield* threads.hasReceipt(commandId);
-      const pendingLaunch = yield* Ref.get(pendingLaunches).pipe(
-        Effect.map((entries) => entries.get(commandId)),
-      );
+      const pendingLaunch = hasCallerRetryKey
+        ? yield* Ref.get(pendingLaunches).pipe(Effect.map((entries) => entries.get(commandId)))
+        : undefined;
       let task: string;
       let title: string;
       if (pendingLaunch !== undefined) {
@@ -444,12 +465,20 @@ const make = Effect.gen(function* () {
           );
         }
         task = taskPrompt(input, rolePrefix);
+        if (task.length > MAX_REMOTE_LAUNCH_MESSAGE_LENGTH) {
+          return yield* Effect.fail(
+            new OrchestratorMcpFailure({
+              code: "invalid_request",
+              message: `Combined task and role prompt (${task.length} characters) exceeds the ${MAX_REMOTE_LAUNCH_MESSAGE_LENGTH}-character limit. Shorten the task or role prompt.`,
+            }),
+          );
+        }
         title = input.title ?? parent.thread.title;
       }
-      if (!isRetryOfAcceptedDelegation && pendingLaunch === undefined) {
+      if (hasCallerRetryKey && !isRetryOfAcceptedDelegation && pendingLaunch === undefined) {
         yield* Ref.update(pendingLaunches, (entries) => {
           const next = new Map(entries);
-          next.set(commandId, { task, title });
+          next.set(commandId, { task, title, mayHaveReachedPeer: false });
           return next;
         });
       }
@@ -471,7 +500,9 @@ const make = Effect.gen(function* () {
         })
         .pipe(
           Effect.tapError((error) =>
-            launchDefinitelyNotSent(error) ? clearPendingLaunch(commandId) : Effect.void,
+            launchDefinitelyNotSent(error)
+              ? clearPendingLaunchIfNeverSent(commandId)
+              : markPendingLaunchMayHaveReachedPeer(commandId),
           ),
         );
       const link = yield* links.get(target.environmentId).pipe(

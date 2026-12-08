@@ -604,39 +604,4 @@ describe("DelegationSettings", () => {
       .element(renamedRow.getByText("audit auth boundaries and secrets", { exact: true }))
       .toBeInTheDocument();
   });
-
-  it("keeps role switches out of mixed state when only another target's model differs", async () => {
-    await using screen = await setup({
-      scopeKind: "all",
-      delegateRoles: {
-        reviewer: { modelSelection: { instanceId: codexInstanceId, model: "gpt-5.4" } },
-      },
-    });
-
-    // Secondary target has no reviewer model override, but both targets have reviewer enabled.
-    state.targets = [
-      state.targets[0]!,
-      {
-        ...state.targets[1]!,
-        settings: {
-          ...state.targets[1]!.settings,
-          delegateRoles: {},
-        },
-      },
-    ];
-    await screen.rerender(content());
-
-    const reviewerRow = page.elementLocator(document.getElementById("delegate-role-reviewer")!);
-    await expect
-      .element(reviewerRow.getByRole("button", { name: "Reviewer model" }))
-      .toHaveTextContent("Mixed");
-    await expect
-      .element(reviewerRow.getByRole("switch", { name: "Enable Reviewer role" }))
-      .toHaveAttribute("aria-checked", "true");
-
-    const implRow = page.elementLocator(document.getElementById("delegate-role-implementer")!);
-    await expect
-      .element(implRow.getByRole("switch", { name: "Enable Implementer role" }))
-      .toHaveAttribute("aria-checked", "true");
-  });
 });
