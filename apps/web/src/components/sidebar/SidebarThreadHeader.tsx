@@ -6,6 +6,7 @@ import {
   type MouseEvent as ReactMouseEvent,
   type ReactNode,
   type RefObject,
+  useRef,
 } from "react";
 
 import { cn } from "~/lib/utils";
@@ -52,6 +53,7 @@ export function SidebarThreadHeader({
 }: SidebarThreadHeaderProps) {
   const gt = useGT();
   const history = useSearchQueryHistoryStore();
+  const searchRowRef = useRef<HTMLDivElement>(null);
   const resultsVisible = isSearching && searchResultCount > 0;
   // Shrinking results can remove the active option; never leave aria-activedescendant pointing at it.
   const activeResultExists = resultsVisible && activeSearchResultIndex < searchResultCount;
@@ -61,7 +63,10 @@ export function SidebarThreadHeader({
 
   return (
     <div className="flex items-center gap-1">
-      <div className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-sm font-medium text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-within:bg-sidebar-row-hover focus-within:text-sidebar-foreground focus-within:ring-1 focus-within:ring-inset focus-within:ring-ring/70">
+      <div
+        ref={searchRowRef}
+        className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-sm font-medium text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-within:bg-sidebar-row-hover focus-within:text-sidebar-foreground focus-within:ring-1 focus-within:ring-inset focus-within:ring-ring/70"
+      >
         <SearchIcon className="size-4 shrink-0 text-(--sidebar-icon-color)" />
         <SidebarInput
           ref={searchInputRef}
@@ -92,7 +97,12 @@ export function SidebarThreadHeader({
             >
               <HistoryIcon className="size-3" />
             </MenuTrigger>
-            <MenuPopup align="end" finalFocus={searchInputRef}>
+            <MenuPopup
+              anchor={searchRowRef}
+              align="start"
+              finalFocus={searchInputRef}
+              className="w-(--anchor-width) min-w-0"
+            >
               {history.queries.map((query) => (
                 <MenuItem key={query} onClick={() => onSearchQueryChange(query)}>
                   <MenuItemLabel>{query}</MenuItemLabel>
