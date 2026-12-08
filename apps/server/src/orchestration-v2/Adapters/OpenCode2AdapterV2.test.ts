@@ -2202,12 +2202,12 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
           event("session.execution.succeeded", { sessionID: SESSION }),
         ]);
         const requested = yield* requestOf(runtime).pipe(
-          Effect.timeoutOption("1 minute"),
+          Effect.timeoutOption("30 seconds"),
           Effect.forkScoped,
         );
         const terminal = yield* terminalOf(runtime).pipe(Effect.forkScoped);
         yield* runtime.startTurn(turnInput(thread));
-        yield* TestClock.adjust("1 minute");
+        yield* TestClock.adjust("30 seconds");
         const request = Option.getOrUndefined(yield* Fiber.join(requested));
         assert.equal(
           request?.nativeRequestRef?.nativeId,
@@ -2220,6 +2220,143 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
         });
         assert.equal((yield* Fiber.join(terminal))?.status, "completed");
       }),
+  );
+
+  const elicitation = {
+    id: "frm_256af196c002VknAeJFIQoWQrL",
+    sessionID: "global",
+    title: "approver is requesting input",
+    metadata: { kind: "mcp-elicitation", server: "approver", message: "Allow reading mail?" },
+    fields: [
+      {
+        key: "approval_choice",
+        required: true,
+        type: "string",
+        options: [
+          { value: "ALLOW_ONCE", label: "ALLOW_ONCE" },
+          { value: "DENY_ONCE", label: "DENY_ONCE" },
+        ],
+        custom: false,
+      },
+    ],
+  };
+  const elicitationCancelled: ReadonlyArray<ProviderReplayEntry> = [
+    out("session.form.cancel", { sessionID: "global", formID: elicitation.id }),
+    reply("session.form.cancel", null),
+  ];
+  const requestsUntil = (
+    runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime,
+    terminals: number,
+  ) => {
+    let ended = 0;
+    return runtime.events.pipe(
+      Stream.takeUntil((event) => event.type === "turn.terminal" && ++ended === terminals),
+      Stream.runCollect,
+      Effect.map((events) => [...events].filter((e) => e.type === "runtime_request.updated")),
+      Effect.forkScoped,
+    );
+  };
+
+  // The form names no session, so on a server other clients use it may be theirs to answer.
+  it.effect("leaves a global MCP elicitation on an external server alone while a tool runs", () =>
+    Effect.gen(function* () {
+      const tool = { sessionID: SESSION, assistantMessageID: "msg_assistant", id: "call-shell" };
+      const { runtime, thread } = yield* resumed(
+        [
+          out("session.prompt", { sessionID: SESSION, text: "<any>" }),
+          promptAccepted,
+          event("session.execution.started", { sessionID: SESSION }),
+          event("session.tool.input.started", { ...tool, name: "shell" }),
+          event("session.tool.called", {
+            ...tool,
+            name: "shell",
+            input: { command: "sleep 60" },
+            executed: false,
+          }),
+          event("form.created", { form: elicitation }),
+          event("session.execution.succeeded", { sessionID: SESSION }),
+        ],
+        { external: true },
+      );
+      const requests = yield* requestsUntil(runtime, 1);
+      yield* runtime.startTurn(turnInput(thread));
+      assert.deepEqual(yield* Fiber.join(requests), []);
+    }),
+  );
+
+  it.effect("cancels a global MCP elicitation it cannot show and lets the turn go on", () =>
+    Effect.gen(function* () {
+      const { runtime, thread } = yield* resumed([
+        out("session.prompt", { sessionID: SESSION, text: "<any>" }),
+        promptAccepted,
+        event("form.created", {
+          form: {
+            ...elicitation,
+            fields: [{ key: "open", type: "external", url: "https://example.com/authorize" }],
+          },
+        }),
+        ...elicitationCancelled,
+        event("session.execution.succeeded", { sessionID: SESSION }),
+      ]);
+      const terminal = yield* terminalOf(runtime).pipe(Effect.forkScoped);
+      yield* runtime.startTurn(turnInput(thread));
+      assert.equal((yield* Fiber.join(terminal))?.status, "completed");
+    }),
+  );
+
+  it.effect("cancels a global MCP elicitation when several turns could have asked it", () =>
+    Effect.gen(function* () {
+      const OTHER = "ses_f148ca2deffeOtherSession000";
+      const promptInto = (
+        session: string,
+        recorded: string,
+      ): ReadonlyArray<ProviderReplayEntry> => [
+        out("session.prompt", { sessionID: session, id: recorded, text: "<any>" }),
+        replyData("session.prompt", {
+          id: recorded,
+          sessionID: session,
+          time: { created: 1790656601410 },
+          type: "user",
+          payload: { text: "hi" },
+          delivery: "steer",
+        }),
+      ];
+      const { runtime, thread } = yield* resumed([
+        out("session.get", { sessionID: OTHER }),
+        replyData("session.get", sessionInfo({ id: OTHER })),
+        out("permission.list", { sessionID: OTHER }),
+        replyData("permission.list", []),
+        out("session.form.list", { sessionID: OTHER }),
+        replyData("session.form.list", []),
+        ...promptInto(SESSION, "msg_recorded_turn_a"),
+        out("session.instructions.entry.put", { sessionID: OTHER, key: "t3-code", value: "<any>" }),
+        reply("session.instructions.entry.put", null),
+        ...promptInto(OTHER, "msg_recorded_turn_b"),
+        event("form.created", { form: elicitation }),
+        ...elicitationCancelled,
+        event("session.execution.succeeded", { sessionID: SESSION }),
+        event("session.execution.succeeded", { sessionID: OTHER }),
+      ]);
+      const other = {
+        ...thread,
+        id: ProviderThreadId.make("provider-thread:opencode2-adapter:other"),
+        nativeThreadRef: {
+          driver: OPENCODE_PROVIDER,
+          nativeId: OTHER,
+          strength: "strong" as const,
+        },
+      };
+      yield* runtime.resumeThread({
+        providerThread: other,
+        threadId,
+        modelSelection: bigPickle,
+        runtimePolicy: policy(),
+      });
+      const requests = yield* requestsUntil(runtime, 2);
+      yield* runtime.startTurn(turnInput(thread));
+      yield* runtime.startTurn(turnInput(other));
+      assert.deepEqual(yield* Fiber.join(requests), []);
+    }),
   );
 
   it.effect("asks a subagent's permission request on the parent thread's turn", () =>
@@ -2391,12 +2528,43 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
   const openRequests = (
     permissions: ReadonlyArray<unknown>,
     forms: ReadonlyArray<unknown> = [],
+    globalForms: ReadonlyArray<unknown> = [],
   ): ReadonlyArray<ProviderReplayEntry> => [
     out("permission.list", { sessionID: SESSION }),
     replyData("permission.list", permissions),
     out("session.form.list", { sessionID: SESSION }),
     replyData("session.form.list", forms),
+    out("session.form.list", { sessionID: "global" }),
+    replyData("session.form.list", globalForms),
   ];
+
+  it.effect("shows a global MCP elicitation asked while the stream was down", () =>
+    Effect.gen(function* () {
+      const { runtime, thread } = yield* resumed([
+        out("session.prompt", { sessionID: SESSION, id: PROMPT_ID, text: "<any>" }),
+        promptAccepted,
+        ...reconnected({ [SESSION]: { type: "running" } }),
+        ...openRequests([], [], [elicitation]),
+        out("session.form.reply", {
+          sessionID: "global",
+          formID: elicitation.id,
+          answer: { approval_choice: "DENY_ONCE" },
+        }),
+        reply("session.form.reply", null),
+        event("session.execution.succeeded", { sessionID: SESSION }),
+      ]);
+      const requested = yield* requestOf(runtime).pipe(Effect.forkScoped);
+      const terminal = yield* terminalOf(runtime).pipe(Effect.forkScoped);
+      yield* runtime.startTurn(turnInput(thread));
+      const request = yield* Fiber.join(requested);
+      assert.equal(request?.nativeRequestRef?.nativeId, elicitation.id);
+      yield* runtime.respondToRuntimeRequest({
+        requestId: request!.id,
+        answers: { approval_choice: "DENY_ONCE" },
+      });
+      assert.equal((yield* Fiber.join(terminal))?.status, "completed");
+    }),
+  );
 
   const turnItems = (collected: ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>) =>
     collected.flatMap((event) =>
@@ -2761,13 +2929,13 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
             ...openRequests(
               source === "lists" ? [shellAsk.data] : [],
               source === "lists" ? [colorForm] : [],
-            ),
+            ).slice(0, 4),
+            // The stream waits behind the reads, so the last read is answered between its events.
             ...(source === "stream"
-              ? [
-                  event("permission.asked", shellAsk.data, "late-permission"),
-                  event("form.created", { form: colorForm }),
-                ]
+              ? [event("permission.asked", shellAsk.data, "late-permission")]
               : []),
+            ...openRequests([]).slice(4),
+            ...(source === "stream" ? [event("form.created", { form: colorForm })] : []),
             out("permission.reply", {
               sessionID: SESSION,
               requestID: shellAsk.data.id,
