@@ -152,15 +152,13 @@ function environmentTranscriber(
 ) {
   const provider = cloud?.provider;
   const model = cloud?.provider === "openrouter" ? cloud.model : undefined;
-  let transcriptionLanguage = "auto";
   return createEnvironmentTranscriber({
     canSend,
     prepare: async (signal) => {
       const requestedLanguage = getSpeechLanguage();
       if (provider) {
         await runSpeech(requireCloudSpeechKey(prepared, provider), signal, canSend);
-        transcriptionLanguage = effectiveSpeechLanguage(cloudSpeechLanguages, requestedLanguage);
-        return transcriptionLanguage;
+        return effectiveSpeechLanguage(cloudSpeechLanguages, requestedLanguage);
       }
       const status = await runSpeech(getEnvironmentSpeechStatus(prepared), signal, canSend);
       if (!status.supported)
@@ -174,7 +172,7 @@ function environmentTranscriber(
             ),
           ),
         });
-      transcriptionLanguage = status.languages
+      return status.languages
         ? effectiveSpeechLanguage(
             {
               languages: status.languages,
@@ -183,7 +181,6 @@ function environmentTranscriber(
             requestedLanguage,
           )
         : requestedLanguage;
-      return transcriptionLanguage;
     },
     decode: (uri) => {
       if (!native?.decodeRecording)
@@ -193,7 +190,7 @@ function environmentTranscriber(
         });
       return native.decodeRecording(uri);
     },
-    upload: async (pcm, signal) =>
+    upload: async (pcm, signal, locale) =>
       (
         await runSpeech(
           provider
@@ -201,14 +198,14 @@ function environmentTranscriber(
                 prepared,
                 provider,
                 pcm,
-                { ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS, speechLanguage: transcriptionLanguage },
+                { ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS, speechLanguage: locale },
                 canSend,
                 model,
               )
             : transcribeEnvironmentPcm(
                 prepared,
                 pcm,
-                { ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS, speechLanguage: transcriptionLanguage },
+                { ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS, speechLanguage: locale },
                 canSend,
               ),
           signal,
