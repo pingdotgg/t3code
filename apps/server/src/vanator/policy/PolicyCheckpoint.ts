@@ -36,6 +36,8 @@ export interface AuthorizeInput {
   readonly tool: string;
   readonly args: Record<string, unknown>;
   readonly target?: Target;
+  /** Resolved launch target (executable path or AUMID) shown on the card; never audited. */
+  readonly launchIdentity?: string;
   readonly timeoutMs?: number;
 }
 
@@ -76,7 +78,13 @@ function nonEmptyString(value: unknown): string | undefined {
 }
 
 /** Builds a card summary that never exposes typed or clipboard text (character count only). */
-function buildApprovalSummary(tool: string, args: Record<string, unknown>, reason: string): string {
+function buildApprovalSummary(
+  tool: string,
+  args: Record<string, unknown>,
+  reason: string,
+  launchIdentity: string | undefined,
+): string {
+  if (launchIdentity !== undefined) return `${reason} Launches: ${launchIdentity}`;
   const mode = nonEmptyString(args.mode)?.toLowerCase();
   const toolName = tool.toLowerCase();
   if (
@@ -84,6 +92,15 @@ function buildApprovalSummary(tool: string, args: Record<string, unknown>, reaso
     typeof args.text === "string"
   ) {
     const count = args.text.length;
+    return `${reason} (${count} ${count === 1 ? "character" : "characters"})`;
+  }
+  if (toolName === "multiedit" && Array.isArray(args.locs)) {
+    let count = 0;
+    for (const entry of args.locs) {
+      if (Array.isArray(entry) && typeof entry[2] === "string") {
+        count += entry[2].length;
+      }
+    }
     return `${reason} (${count} ${count === 1 ? "character" : "characters"})`;
   }
   const executable = toolName === "app" ? nonEmptyString(args.executable) : undefined;
@@ -163,7 +180,12 @@ const make = Effect.gen(function* () {
     const turnItemId = TurnItemId.make(
       `turn-item:desktop-approval:${input.threadId}:${input.runId}:${requestId}`,
     );
-    const summary = buildApprovalSummary(input.tool, input.args, decision.reason);
+    const summary = buildApprovalSummary(
+      input.tool,
+      input.args,
+      decision.reason,
+      nonEmptyString(input.launchIdentity),
+    );
 
     const record = (approvalStatus: OrchestrationV2DesktopApprovalStatus) =>
       threadManagement

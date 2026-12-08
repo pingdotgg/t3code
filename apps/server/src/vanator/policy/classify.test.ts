@@ -575,6 +575,29 @@ describe("vanator/policy/classify", () => {
         expect(result.floorRule).toBe("unknown_target");
       },
     );
+
+    it.each([
+      { name: "My Shortcut", processName: "cmd.exe" },
+      { name: "Friendly Helper", processName: "powershell.exe" },
+      { name: "Python Docs", processName: "python3.14.exe" },
+      { name: "Daily Runner", processName: "run.bat" },
+      { name: "Launcher", processName: "wt.exe" },
+    ])(
+      "rule 6: App(mode=launch) named $name resolved to shell/interpreter $processName is refused even at full",
+      ({ name, processName }) => {
+        const result = decide(
+          base({
+            tool: "App",
+            args: { mode: "launch", name },
+            target: { processName },
+            level: "full",
+            allowlist: [processName, name],
+          }),
+        );
+        expect(result.kind).toBe("refuse");
+        expect(result.floorRule).toBe("shell_or_interpreter");
+      },
+    );
   });
 
   describe("normalization helpers", () => {

@@ -571,11 +571,14 @@ export const layerWithOptions = (
             return {
               browser: true,
               device: false,
+              desktop: false,
               tools: EMPTY_MCP_PROVIDER_SESSION_TOOLS,
             };
+          const isWindows = yield* HostProcess.isWindows;
           return yield* Effect.gen(function* () {
             const settings = yield* serverSettings.value.getSettings;
             const thread = yield* projectionStore.getThread(threadId);
+            const desktop = isWindows && settings.enableAgentDesktopAccess;
             const entries = Object.values(settings.projectSettingsOverrides);
             const browserOverridden = entries.some(
               (entry) => entry.enableAgentBrowserAccess !== undefined,
@@ -594,6 +597,7 @@ export const layerWithOptions = (
                     settings.enableDeviceSupport &&
                     !deviceOverridden &&
                     settings.enableAgentDeviceAccess,
+                  desktop,
                   // Project tool settings are keyed by id, so they apply without the project.
                   tools: yield* withEnvironmentReferences(
                     threadId,
@@ -605,6 +609,7 @@ export const layerWithOptions = (
             return {
               browser: effective.enableAgentBrowserAccess,
               device: settings.enableDeviceSupport && effective.enableAgentDeviceAccess,
+              desktop,
               tools: yield* withEnvironmentReferences(
                 threadId,
                 resolveAgentTools(settings, thread.projectId, thread.toolOverrides),
@@ -614,7 +619,7 @@ export const layerWithOptions = (
             Effect.catch((cause) =>
               Effect.gen(function* () {
                 yield* Effect.logWarning(
-                  "Could not resolve agent access; withholding browser, device and user MCP servers.",
+                  "Could not resolve agent access; withholding browser, device, desktop and user MCP servers.",
                   { threadId, cause },
                 );
                 // Servers can be withheld, but skills belong to the provider: every skill still
@@ -631,6 +636,7 @@ export const layerWithOptions = (
                 return {
                   browser: false,
                   device: false,
+                  desktop: false,
                   tools: agentTools([], [...lastKnown, ...threadOff]),
                 };
               }),
@@ -764,13 +770,20 @@ export const layerWithOptions = (
                 const {
                   browser: browserToolsAvailable,
                   device: deviceToolsAvailable,
+                  desktop: desktopSettingAvailable,
                   tools,
                 } = yield* agentAccessSettings(threadId);
+                const subagent = yield* projectionStore.getThread(threadId).pipe(
+                  Effect.map((thread) => thread.lineage.relationshipToParent === "subagent"),
+                  Effect.orElseSucceed(() => false),
+                );
+                const desktopToolsAvailable = desktopSettingAvailable && !subagent;
                 const capabilities = new Set<
                   import("../mcp/McpInvocationContext.ts").McpCapability
                 >(["orchestration", "worktree", "pull-requests", "issues"]);
                 if (browserToolsAvailable) capabilities.add("preview");
                 if (deviceToolsAvailable) capabilities.add("device");
+                if (desktopToolsAvailable) capabilities.add("desktop");
                 const backgroundWait = yield* registry.get(providerInstanceId).pipe(
                   Effect.flatMap((adapter) => adapter.getCapabilities()),
                   Effect.map((adapter) => adapter.tools.supportsBackgroundWait === true),
@@ -779,10 +792,6 @@ export const layerWithOptions = (
                 if (Option.getOrElse(backgroundWait, () => false)) {
                   capabilities.add("background-wait");
                 }
-                const subagent = yield* projectionStore.getThread(threadId).pipe(
-                  Effect.map((thread) => thread.lineage.relationshipToParent === "subagent"),
-                  Effect.orElseSucceed(() => false),
-                );
                 const existing = yield* mcpSessions.read(threadId);
                 if (existing !== undefined) {
                   // Reserve before async validation so release cannot revoke between validation and reservation.
@@ -804,6 +813,7 @@ export const layerWithOptions = (
                     resolved.thread.providerInstanceId === providerInstanceId &&
                     resolved.capabilities.has("preview") === browserToolsAvailable &&
                     resolved.capabilities.has("device") === deviceToolsAvailable &&
+                    resolved.capabilities.has("desktop") === desktopToolsAvailable &&
                     // A failed capability read cannot tell that the live credential is wrong.
                     (Option.isNone(backgroundWait) ||
                       resolved.capabilities.has("background-wait") === backgroundWait.value) &&

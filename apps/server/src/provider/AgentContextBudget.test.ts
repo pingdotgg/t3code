@@ -15,6 +15,9 @@ import { AssetSigner } from "../assets/AssetSigner.ts";
 import { ServerSecretStore } from "../auth/ServerSecretStore.ts";
 import { ServerConfig } from "../config.ts";
 import { DeviceService } from "../device/DeviceService.ts";
+import { DesktopRuntime } from "../vanator/desktop/DesktopRuntime.ts";
+import { PolicyCheckpoint } from "../vanator/policy/PolicyCheckpoint.ts";
+import { VanatorStore } from "../vanator/policy/VanatorStore.ts";
 import { ServerEnvironment } from "../environment/ServerEnvironment.ts";
 import { GitManager } from "../git/GitManager.ts";
 import { GitWorkflowService } from "../git/GitWorkflowService.ts";
@@ -69,6 +72,9 @@ const toolHandlerServices = Layer.mergeAll(
   Layer.mock(AnalyticsService)({}),
   Layer.mock(AssetSigner)({}),
   Layer.mock(DeviceService)({}),
+  Layer.mock(DesktopRuntime)({}),
+  Layer.mock(PolicyCheckpoint)({}),
+  Layer.mock(VanatorStore)({}),
   Layer.mock(DocumentText)({}),
   Layer.mock(EnvironmentThemeService)({}),
   Layer.mock(GitVcsDriver)({}),
@@ -176,12 +182,13 @@ it.effect("agent context matches the committed budget", () =>
       mcpToolListJsonBytes: utf8Bytes(
         JSON.stringify(
           mcp.tools
-            // No agent in a thread is offered these, so they cost no agent any context.
+            // No default thread is offered these, so they cost default threads no context.
             .filter(({ annotations }) => {
               const enabledWhen = Context.getOrUndefined(annotations, McpSchema.EnabledWhen);
               return (
                 enabledWhen !== McpInvocationContext.hiddenFromThreads &&
-                enabledWhen !== McpInvocationContext.linkedCallersOnly
+                enabledWhen !== McpInvocationContext.linkedCallersOnly &&
+                enabledWhen !== McpInvocationContext.hiddenWithoutDesktop
               );
             })
             .map(({ tool }) => ({

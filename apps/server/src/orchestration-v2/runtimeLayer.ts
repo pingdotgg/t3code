@@ -345,8 +345,9 @@ const layerSecretRequestsProvided = SecretRequests.layer.pipe(
 const layerFeedbackStoreProvided = FeedbackStore.layer.pipe(
   Layer.provide(layerThreadManagementProvided),
 );
+const layerVanatorStoreProvided = VanatorStore.layerConfig;
 const layerPolicyCheckpointProvided = PolicyCheckpoint.layer.pipe(
-  Layer.provide(Layer.merge(layerThreadManagementProvided, VanatorStore.layerConfig)),
+  Layer.provide(Layer.merge(layerThreadManagementProvided, layerVanatorStoreProvided)),
 );
 const layerScheduledTaskProvided = ScheduledTaskService.layer.pipe(
   Layer.provide(
@@ -467,6 +468,7 @@ export const layerProduction = Layer.mergeAll(
   layerThreadWorkspaceServiceProvided,
   layerSecretRequestsProvided,
   layerFeedbackStoreProvided,
+  layerVanatorStoreProvided,
   layerPolicyCheckpointProvided,
   GuestShareService.layer.pipe(
     Layer.provide(Layer.merge(layerOrchestratorProvided, layerCommandOutputHubProvided)),

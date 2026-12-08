@@ -1,0 +1,919 @@
+import {
+  DesktopToolError,
+  type DesktopLevel,
+  type DesktopRuntimeStatus,
+  type ThreadId,
+} from "@t3tools/contracts";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Semaphore from "effect/Semaphore";
+
+import * as McpInvocationContext from "../../mcp/McpInvocationContext.ts";
+import * as ThreadManagementService from "../../orchestration-v2/ThreadManagementService.ts";
+import {
+  decide,
+  hasSensitiveActionWording,
+  normalizeProcessName,
+  type Target,
+} from "../policy/classify.ts";
+import * as PolicyCheckpoint from "../policy/PolicyCheckpoint.ts";
+import * as VanatorStore from "../policy/VanatorStore.ts";
+import * as DesktopRuntime from "./DesktopRuntime.ts";
+import {
+  extractCallToolContent,
+  parseVanatorResolveApp,
+  parseVanatorResolveTarget,
+  type DesktopToolContent,
+  type VanatorPointInfo,
+  type VanatorWindowInfo,
+} from "./vanatorResolveParsing.ts";
+
+export type DesktopWindowsMcpTool =
+  | "Snapshot"
+  | "Screenshot"
+  | "Click"
+  | "Type"
+  | "Scroll"
+  | "Move"
+  | "Shortcut"
+  | "App"
+  | "Wait"
+  | "WaitFor"
+  | "MultiSelect"
+  | "MultiEdit"
+  | "Clipboard"
+  | "DisplayInventory";
+
+const OBSERVE_TOOLS = new Set<DesktopWindowsMcpTool>([
+  "Snapshot",
+  "Screenshot",
+  "DisplayInventory",
+  "Wait",
+  "WaitFor",
+]);
+
+const SINGLE_POINT_TOOLS = new Set<DesktopWindowsMcpTool>(["Click", "Type", "Scroll", "Move"]);
+
+type PointTuple = readonly [number, number];
+
+type VerificationPlan =
+  | { readonly kind: "none" }
+  | {
+      readonly kind: "points";
+      readonly locs: ReadonlyArray<PointTuple>;
+      readonly authorized: ReadonlyArray<VanatorPointInfo>;
+    }
+  | {
+      readonly kind: "foreground";
+      readonly process: string | null;
+    }
+  | {
+      readonly kind: "launch";
+      readonly name: string;
+      readonly appId: string;
+    }
+  | {
+      readonly kind: "window";
+      readonly windowName: string | undefined;
+      readonly handle: number;
+      readonly process: string | null;
+    };
+
+interface ResolvedCall {
+  readonly rewrittenArgs: Record<string, unknown>;
+  readonly target: Target | undefined;
+  readonly verify: VerificationPlan;
+  readonly launchIdentity?: string;
+}
+
+function nonEmptyString(value: unknown): string | undefined {
+  return typeof value === "string" && value.trim().length > 0 ? value.trim() : undefined;
+}
+
+function executableBaseName(executablePath: string): string {
+  const trimmed = executablePath.trim();
+  const slashIndex = Math.max(trimmed.lastIndexOf("/"), trimmed.lastIndexOf("\\"));
+  return slashIndex >= 0 ? trimmed.slice(slashIndex + 1) : trimmed;
+}
+
+function sameProcess(a: string | null | undefined, b: string | null | undefined): boolean {
+  const normA = a && a.trim().length > 0 ? normalizeProcessName(a) : "";
+  const normB = b && b.trim().length > 0 ? normalizeProcessName(b) : "";
+  return normA === normB;
+}
+
+function samePointIdentity(before: VanatorPointInfo, after: VanatorPointInfo): boolean {
+  return (
+    sameProcess(before.process, after.process) &&
+    (before.element_name ?? "") === (after.element_name ?? "") &&
+    (before.control_type ?? "") === (after.control_type ?? "") &&
+    before.is_password === after.is_password
+  );
+}
+
+function pointToTarget(point: VanatorPointInfo): Target {
+  const processName = nonEmptyString(point.process);
+  const windowTitle = nonEmptyString(point.window_title);
+  const elementName = nonEmptyString(point.element_name);
+  const controlType = nonEmptyString(point.control_type);
+  return {
+    ...(processName === undefined ? {} : { processName }),
+    ...(windowTitle === undefined ? {} : { windowTitle }),
+    ...(elementName === undefined ? {} : { elementName }),
+    ...(controlType === undefined ? {} : { controlType }),
+    isPassword: point.is_password,
+  };
+}
+
+/**
+ * Merges multiple resolved points to the riskiest target:
+ * any password flag wins; any missing or differing process yields no process (so unknown-target
+ * floor asks); and the first sensitive wording in elementName or windowTitle wins.
+ */
+function mergePointsToRiskiestTarget(points: ReadonlyArray<VanatorPointInfo>): Target {
+  if (points.length === 0) return {};
+  if (points.length === 1) return pointToTarget(points[0]!);
+
+  const isPassword = points.some((point) => point.is_password);
+
+  let commonProcess: string | undefined;
+  let processValid = true;
+  for (const point of points) {
+    const proc = nonEmptyString(point.process);
+    if (proc === undefined) {
+      processValid = false;
+      break;
+    }
+    const normalized = normalizeProcessName(proc);
+    if (commonProcess === undefined) {
+      commonProcess = normalized;
+    } else if (commonProcess !== normalized) {
+      processValid = false;
+      break;
+    }
+  }
+  const processName = processValid ? nonEmptyString(points[0]!.process) : undefined;
+
+  const sensitiveElement = points.find((point) =>
+    hasSensitiveActionWording(point.element_name ?? undefined),
+  )?.element_name;
+  const elementName =
+    nonEmptyString(sensitiveElement) ??
+    nonEmptyString(points.find((p) => p.element_name)?.element_name);
+
+  const sensitiveWindow = points.find((point) =>
+    hasSensitiveActionWording(point.window_title ?? undefined),
+  )?.window_title;
+  const windowTitle =
+    nonEmptyString(sensitiveWindow) ??
+    nonEmptyString(points.find((p) => p.window_title)?.window_title);
+
+  const passwordPoint = points.find((point) => point.is_password);
+  const controlType = nonEmptyString(
+    passwordPoint?.control_type ?? points.find((p) => p.control_type)?.control_type,
+  );
+
+  return {
+    ...(processName === undefined ? {} : { processName }),
+    ...(windowTitle === undefined ? {} : { windowTitle }),
+    ...(elementName === undefined ? {} : { elementName }),
+    ...(controlType === undefined ? {} : { controlType }),
+    isPassword,
+  };
+}
+
+function windowToTarget(win: VanatorWindowInfo | null): Target | undefined {
+  if (win === null) return undefined;
+  const processName = nonEmptyString(win.process);
+  const windowTitle = nonEmptyString(win.title);
+  if (processName === undefined && windowTitle === undefined) return undefined;
+  return {
+    ...(processName === undefined ? {} : { processName }),
+    ...(windowTitle === undefined ? {} : { windowTitle }),
+  };
+}
+
+function asPointTuple(value: unknown, label: string): Effect.Effect<PointTuple, DesktopToolError> {
+  if (
+    !Array.isArray(value) ||
+    value.length !== 2 ||
+    typeof value[0] !== "number" ||
+    !Number.isFinite(value[0]) ||
+    typeof value[1] !== "number" ||
+    !Number.isFinite(value[1])
+  ) {
+    return Effect.fail(
+      new DesktopToolError({
+        code: "invalid_request",
+        reason: `${label} must be a [x, y] coordinate pair.`,
+      }),
+    );
+  }
+  return Effect.succeed([value[0], value[1]] as const);
+}
+
+/** Strips internal Windows-MCP arguments that agents must never supply directly. */
+function stripInternalArgs(raw: Record<string, unknown>): Record<string, unknown> {
+  const cleaned: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(raw)) {
+    if (key === "app_id" || key === "window_handle" || value === undefined) continue;
+    cleaned[key] = value;
+  }
+  return cleaned;
+}
+
+export interface DesktopStatusResult {
+  readonly runtime: DesktopRuntimeStatus;
+  readonly level: DesktopLevel;
+}
+
+export class DesktopActions extends Context.Service<
+  DesktopActions,
+  {
+    readonly run: (
+      scope: McpInvocationContext.McpInvocationScope,
+      tool: DesktopWindowsMcpTool,
+      rawArgs: Record<string, unknown>,
+    ) => Effect.Effect<DesktopToolContent, DesktopToolError>;
+    readonly status: (
+      scope: McpInvocationContext.McpInvocationScope,
+    ) => Effect.Effect<DesktopStatusResult, DesktopToolError>;
+  }
+>()("t3/vanator/desktop/DesktopActions") {}
+
+export const requireDesktopCapability = (
+  scope: McpInvocationContext.McpInvocationScope,
+): Effect.Effect<McpInvocationContext.McpThreadInvocationScope, DesktopToolError> => {
+  if (
+    scope.thread === undefined ||
+    scope.thread.subagent === true ||
+    !scope.capabilities.has("desktop")
+  ) {
+    return Effect.fail(
+      new DesktopToolError({
+        code: "capability_denied",
+        reason:
+          "Agent desktop control is turned off for this environment or unavailable to this session. Turn on Agent desktop control in Settings > Integrations > Devices (Windows only); it applies when the agent session next starts.",
+      }),
+    );
+  }
+  return Effect.succeed(scope as McpInvocationContext.McpThreadInvocationScope);
+};
+
+const make = Effect.gen(function* () {
+  const runtime = yield* DesktopRuntime.DesktopRuntime;
+  const checkpoint = yield* PolicyCheckpoint.PolicyCheckpoint;
+  const store = yield* VanatorStore.VanatorStore;
+  const threadManagement = yield* ThreadManagementService.ThreadManagementService;
+  const executionLock = yield* Semaphore.make(1);
+
+  const callResolveApp = (name: string) =>
+    runtime.callTool({ name: "VanatorResolveApp", arguments: { name } }).pipe(
+      Effect.mapError(
+        (error) => new DesktopToolError({ code: "runtime_failed", reason: error.detail }),
+      ),
+      Effect.flatMap(parseVanatorResolveApp),
+    );
+
+  const callResolveTarget = (args: Record<string, unknown>) =>
+    runtime.callTool({ name: "VanatorResolveTarget", arguments: args }).pipe(
+      Effect.mapError(
+        (error) => new DesktopToolError({ code: "runtime_failed", reason: error.detail }),
+      ),
+      Effect.flatMap(parseVanatorResolveTarget),
+    );
+
+  const resolveSinglePointTool = Effect.fn("DesktopActions.resolveSinglePoint")(function* (
+    tool: DesktopWindowsMcpTool,
+    args: Record<string, unknown>,
+  ): Effect.fn.Return<ResolvedCall, DesktopToolError> {
+    const hasLoc = args.loc !== undefined;
+    const hasLabel = args.label !== undefined;
+    const hasFromLoc = tool === "Move" && args.from_loc !== undefined;
+
+    // Scroll allows omitting both loc and label to scroll at the current mouse position.
+    if (tool === "Scroll" && !hasLoc && !hasLabel) {
+      const resolved = yield* callResolveTarget({});
+      return {
+        rewrittenArgs: args,
+        target: windowToTarget(resolved.foreground),
+        verify: { kind: "foreground", process: resolved.foreground?.process ?? null },
+      };
+    }
+
+    if (!hasLoc && !hasLabel) {
+      return yield* new DesktopToolError({
+        code: "invalid_request",
+        reason: `${tool} requires either loc or label.`,
+      });
+    }
+
+    let resolvedLoc: PointTuple;
+    let mainPoint: VanatorPointInfo;
+
+    if (hasLabel) {
+      if (typeof args.label !== "number" || !Number.isInteger(args.label)) {
+        return yield* new DesktopToolError({
+          code: "invalid_request",
+          reason: "label must be an integer.",
+        });
+      }
+      const res = yield* callResolveTarget({ label: args.label });
+      const pt = res.points[0];
+      if (pt === undefined) {
+        return yield* new DesktopToolError({
+          code: "resolution_failed",
+          reason: `Could not resolve element label ${args.label}. Take a fresh desktop_snapshot and retry.`,
+        });
+      }
+      resolvedLoc = pt.loc;
+      mainPoint = pt;
+    } else {
+      const locTuple = yield* asPointTuple(args.loc, "loc");
+      const res = yield* callResolveTarget({ loc: [...locTuple] });
+      const pt = res.points[0];
+      if (pt === undefined) {
+        return yield* new DesktopToolError({
+          code: "resolution_failed",
+          reason: "Could not resolve target coordinates.",
+        });
+      }
+      resolvedLoc = pt.loc;
+      mainPoint = pt;
+    }
+
+    const rewrittenArgs: Record<string, unknown> = { ...args, loc: [...resolvedLoc] };
+    delete rewrittenArgs.label;
+
+    if (hasFromLoc) {
+      const fromTuple = yield* asPointTuple(args.from_loc, "from_loc");
+      const dragRes = yield* callResolveTarget({ locs: [[...fromTuple], [...resolvedLoc]] });
+      if (dragRes.points.length !== 2) {
+        return yield* new DesktopToolError({
+          code: "resolution_failed",
+          reason: "Could not resolve both drag endpoints.",
+        });
+      }
+      rewrittenArgs.from_loc = [...fromTuple];
+      return {
+        rewrittenArgs,
+        target: mergePointsToRiskiestTarget(dragRes.points),
+        verify: {
+          kind: "points",
+          locs: [fromTuple, resolvedLoc],
+          authorized: dragRes.points,
+        },
+      };
+    }
+
+    return {
+      rewrittenArgs,
+      target: pointToTarget(mainPoint),
+      verify: {
+        kind: "points",
+        locs: [resolvedLoc],
+        authorized: [mainPoint],
+      },
+    };
+  });
+
+  const resolveMultiSelect = Effect.fn("DesktopActions.resolveMultiSelect")(function* (
+    args: Record<string, unknown>,
+  ): Effect.fn.Return<ResolvedCall, DesktopToolError> {
+    const rawLocs = args.locs;
+    const rawLabels = args.labels;
+    if (rawLocs === undefined && rawLabels === undefined) {
+      return yield* new DesktopToolError({
+        code: "invalid_request",
+        reason: "MultiSelect requires either locs or labels.",
+      });
+    }
+
+    const resolvedPoints: Array<VanatorPointInfo> = [];
+    if (rawLocs !== undefined) {
+      if (!Array.isArray(rawLocs)) {
+        return yield* new DesktopToolError({
+          code: "invalid_request",
+          reason: "locs must be an array of [x, y] coordinate pairs.",
+        });
+      }
+      if (rawLocs.length > 0) {
+        const tuples: Array<PointTuple> = [];
+        for (const entry of rawLocs) {
+          tuples.push(yield* asPointTuple(entry, "locs entry"));
+        }
+        const res = yield* callResolveTarget({ locs: tuples.map(([x, y]) => [x, y]) });
+        if (res.points.length !== tuples.length) {
+          return yield* new DesktopToolError({
+            code: "resolution_failed",
+            reason: "Could not resolve all MultiSelect coordinates.",
+          });
+        }
+        resolvedPoints.push(...res.points);
+      }
+    }
+
+    if (rawLabels !== undefined) {
+      if (
+        !Array.isArray(rawLabels) ||
+        !rawLabels.every((v) => typeof v === "number" && Number.isInteger(v))
+      ) {
+        return yield* new DesktopToolError({
+          code: "invalid_request",
+          reason: "labels must be an array of integer element labels.",
+        });
+      }
+      if (rawLabels.length > 0) {
+        const res = yield* callResolveTarget({ labels: rawLabels });
+        if (res.points.length !== rawLabels.length) {
+          return yield* new DesktopToolError({
+            code: "resolution_failed",
+            reason:
+              "Could not resolve all MultiSelect labels. Take a fresh desktop_snapshot and retry.",
+          });
+        }
+        resolvedPoints.push(...res.points);
+      }
+    }
+
+    if (resolvedPoints.length === 0) {
+      return yield* new DesktopToolError({
+        code: "invalid_request",
+        reason: "MultiSelect requires at least one coordinate or label.",
+      });
+    }
+
+    const rewrittenLocs = resolvedPoints.map((pt) => [...pt.loc] as [number, number]);
+    const rewrittenArgs: Record<string, unknown> = { ...args, locs: rewrittenLocs };
+    delete rewrittenArgs.labels;
+
+    return {
+      rewrittenArgs,
+      target: mergePointsToRiskiestTarget(resolvedPoints),
+      verify: {
+        kind: "points",
+        locs: resolvedPoints.map((pt) => pt.loc),
+        authorized: resolvedPoints,
+      },
+    };
+  });
+
+  const resolveMultiEdit = Effect.fn("DesktopActions.resolveMultiEdit")(function* (
+    args: Record<string, unknown>,
+  ): Effect.fn.Return<ResolvedCall, DesktopToolError> {
+    const rawLocs = args.locs;
+    const rawLabels = args.labels;
+    if (rawLocs === undefined && rawLabels === undefined) {
+      return yield* new DesktopToolError({
+        code: "invalid_request",
+        reason: "MultiEdit requires either locs or labels.",
+      });
+    }
+
+    const resolvedPoints: Array<VanatorPointInfo> = [];
+    const rewrittenLocs: Array<[number, number, string]> = [];
+
+    if (rawLocs !== undefined) {
+      if (!Array.isArray(rawLocs)) {
+        return yield* new DesktopToolError({
+          code: "invalid_request",
+          reason: "locs must be an array of [x, y, text] entries.",
+        });
+      }
+      if (rawLocs.length > 0) {
+        const coords: Array<PointTuple> = [];
+        const texts: Array<string> = [];
+        for (const entry of rawLocs) {
+          if (
+            !Array.isArray(entry) ||
+            entry.length !== 3 ||
+            typeof entry[0] !== "number" ||
+            !Number.isFinite(entry[0]) ||
+            typeof entry[1] !== "number" ||
+            !Number.isFinite(entry[1]) ||
+            typeof entry[2] !== "string"
+          ) {
+            return yield* new DesktopToolError({
+              code: "invalid_request",
+              reason: "Each MultiEdit locs entry must be [x, y, text].",
+            });
+          }
+          coords.push([entry[0], entry[1]]);
+          texts.push(entry[2]);
+        }
+        const res = yield* callResolveTarget({ locs: coords.map(([x, y]) => [x, y]) });
+        if (res.points.length !== coords.length) {
+          return yield* new DesktopToolError({
+            code: "resolution_failed",
+            reason: "Could not resolve all MultiEdit coordinates.",
+          });
+        }
+        for (let i = 0; i < res.points.length; i += 1) {
+          const pt = res.points[i]!;
+          resolvedPoints.push(pt);
+          rewrittenLocs.push([pt.loc[0], pt.loc[1], texts[i]!]);
+        }
+      }
+    }
+
+    if (rawLabels !== undefined) {
+      if (!Array.isArray(rawLabels)) {
+        return yield* new DesktopToolError({
+          code: "invalid_request",
+          reason: "labels must be an array of [label, text] entries.",
+        });
+      }
+      if (rawLabels.length > 0) {
+        const labelIds: Array<number> = [];
+        const texts: Array<string> = [];
+        for (const entry of rawLabels) {
+          if (
+            !Array.isArray(entry) ||
+            entry.length !== 2 ||
+            typeof entry[0] !== "number" ||
+            !Number.isInteger(entry[0]) ||
+            typeof entry[1] !== "string"
+          ) {
+            return yield* new DesktopToolError({
+              code: "invalid_request",
+              reason: "Each MultiEdit labels entry must be [label, text].",
+            });
+          }
+          labelIds.push(entry[0]);
+          texts.push(entry[1]);
+        }
+        const res = yield* callResolveTarget({ labels: labelIds });
+        if (res.points.length !== labelIds.length) {
+          return yield* new DesktopToolError({
+            code: "resolution_failed",
+            reason:
+              "Could not resolve all MultiEdit labels. Take a fresh desktop_snapshot and retry.",
+          });
+        }
+        for (let i = 0; i < res.points.length; i += 1) {
+          const pt = res.points[i]!;
+          resolvedPoints.push(pt);
+          rewrittenLocs.push([pt.loc[0], pt.loc[1], texts[i]!]);
+        }
+      }
+    }
+
+    if (resolvedPoints.length === 0) {
+      return yield* new DesktopToolError({
+        code: "invalid_request",
+        reason: "MultiEdit requires at least one target entry.",
+      });
+    }
+
+    const rewrittenArgs: Record<string, unknown> = { ...args, locs: rewrittenLocs };
+    delete rewrittenArgs.labels;
+
+    return {
+      rewrittenArgs,
+      target: mergePointsToRiskiestTarget(resolvedPoints),
+      verify: {
+        kind: "points",
+        locs: resolvedPoints.map((pt) => pt.loc),
+        authorized: resolvedPoints,
+      },
+    };
+  });
+
+  const resolveApp = Effect.fn("DesktopActions.resolveApp")(function* (
+    args: Record<string, unknown>,
+  ): Effect.fn.Return<ResolvedCall, DesktopToolError> {
+    const mode = nonEmptyString(args.mode)?.toLowerCase() ?? "launch";
+    if (mode === "launch_executable") {
+      return {
+        rewrittenArgs: { ...args, mode: "launch_executable" },
+        target: undefined,
+        verify: { kind: "none" },
+      };
+    }
+
+    if (mode === "launch") {
+      const name = nonEmptyString(args.name);
+      if (name === undefined) {
+        return yield* new DesktopToolError({
+          code: "invalid_request",
+          reason: 'App(mode="launch") requires a non-empty name.',
+        });
+      }
+      const resolved = yield* callResolveApp(name);
+      if (resolved.ambiguous) {
+        const closestHint =
+          resolved.closest !== null ? ` Closest entry: "${resolved.closest.name}".` : "";
+        return yield* new DesktopToolError({
+          code: "resolution_failed",
+          reason: `App name "${name}" is ambiguous in the Start Menu and matches multiple applications.${closestHint} Ask the user which app to launch.`,
+        });
+      }
+      if (resolved.exact === null) {
+        const closestHint =
+          resolved.closest !== null
+            ? ` Closest match is "${resolved.closest.name}". Ask the user to confirm the exact app name.`
+            : " Ask the user to confirm the exact app name.";
+        return yield* new DesktopToolError({
+          code: "resolution_failed",
+          reason: `No exact Start Menu app named "${name}" was found.${closestHint}`,
+        });
+      }
+      const exact = resolved.exact;
+      const rewrittenArgs: Record<string, unknown> = {
+        ...args,
+        mode: "launch",
+        name: exact.name,
+        app_id: exact.app_id,
+      };
+      const targetProcess =
+        exact.executable !== null && exact.executable.trim().length > 0
+          ? executableBaseName(exact.executable)
+          : undefined;
+      return {
+        rewrittenArgs,
+        target: targetProcess === undefined ? undefined : { processName: targetProcess },
+        verify: { kind: "launch", name: exact.name, appId: exact.app_id },
+        launchIdentity: nonEmptyString(exact.executable) ?? exact.app_id,
+      };
+    }
+
+    if (mode === "switch" || mode === "resize") {
+      const windowName = nonEmptyString(args.name);
+      if (mode === "switch" && windowName === undefined) {
+        return yield* new DesktopToolError({
+          code: "invalid_request",
+          reason: 'App(mode="switch") requires a window name.',
+        });
+      }
+      const resolved = yield* callResolveTarget(
+        windowName === undefined ? {} : { window_name: windowName },
+      );
+      const matchedWindow = windowName === undefined ? resolved.foreground : resolved.window;
+      if (matchedWindow === null || matchedWindow.handle === null) {
+        return yield* new DesktopToolError({
+          code: "resolution_failed",
+          reason:
+            windowName === undefined
+              ? "No active foreground window could be resolved."
+              : `No open window matched "${windowName}".`,
+        });
+      }
+      const rewrittenArgs: Record<string, unknown> = {
+        ...args,
+        mode,
+        window_handle: matchedWindow.handle,
+      };
+      return {
+        rewrittenArgs,
+        target: windowToTarget(matchedWindow),
+        verify: {
+          kind: "window",
+          windowName,
+          handle: matchedWindow.handle,
+          process: matchedWindow.process,
+        },
+      };
+    }
+
+    return yield* new DesktopToolError({
+      code: "invalid_request",
+      reason: `Unsupported App mode "${mode}".`,
+    });
+  });
+
+  const resolveCall = Effect.fn("DesktopActions.resolveCall")(function* (
+    tool: DesktopWindowsMcpTool,
+    rawArgs: Record<string, unknown>,
+  ): Effect.fn.Return<ResolvedCall, DesktopToolError> {
+    const args = stripInternalArgs(rawArgs);
+    if (OBSERVE_TOOLS.has(tool)) {
+      return { rewrittenArgs: args, target: undefined, verify: { kind: "none" } };
+    }
+    if (SINGLE_POINT_TOOLS.has(tool)) {
+      return yield* resolveSinglePointTool(tool, args);
+    }
+    if (tool === "MultiSelect") {
+      return yield* resolveMultiSelect(args);
+    }
+    if (tool === "MultiEdit") {
+      return yield* resolveMultiEdit(args);
+    }
+    if (tool === "Shortcut" || tool === "Clipboard") {
+      const resolved = yield* callResolveTarget({});
+      return {
+        rewrittenArgs: args,
+        target: windowToTarget(resolved.foreground),
+        verify: { kind: "foreground", process: resolved.foreground?.process ?? null },
+      };
+    }
+    if (tool === "App") {
+      return yield* resolveApp(args);
+    }
+    return { rewrittenArgs: args, target: undefined, verify: { kind: "none" } };
+  });
+
+  const verifyTargetUnchanged = Effect.fn("DesktopActions.verifyTargetUnchanged")(function* (
+    plan: VerificationPlan,
+  ): Effect.fn.Return<boolean, DesktopToolError> {
+    switch (plan.kind) {
+      case "none":
+        return true;
+      case "points": {
+        const current = yield* callResolveTarget(
+          plan.locs.length === 1
+            ? { loc: [...plan.locs[0]!] }
+            : { locs: plan.locs.map(([x, y]) => [x, y]) },
+        ).pipe(Effect.option);
+        if (current._tag === "None") return false;
+        const points = current.value.points;
+        if (points.length !== plan.authorized.length) return false;
+        for (let i = 0; i < points.length; i += 1) {
+          if (!samePointIdentity(plan.authorized[i]!, points[i]!)) return false;
+        }
+        return true;
+      }
+      case "foreground": {
+        const current = yield* callResolveTarget({}).pipe(Effect.option);
+        if (current._tag === "None") return false;
+        return sameProcess(plan.process, current.value.foreground?.process ?? null);
+      }
+      case "launch": {
+        const current = yield* callResolveApp(plan.name).pipe(Effect.option);
+        if (current._tag === "None") return false;
+        return (
+          !current.value.ambiguous &&
+          current.value.exact !== null &&
+          current.value.exact.app_id === plan.appId
+        );
+      }
+      case "window": {
+        const current = yield* callResolveTarget(
+          plan.windowName === undefined ? {} : { window_name: plan.windowName },
+        ).pipe(Effect.option);
+        if (current._tag === "None") return false;
+        const matched =
+          plan.windowName === undefined ? current.value.foreground : current.value.window;
+        return (
+          matched !== null &&
+          matched.handle === plan.handle &&
+          sameProcess(plan.process, matched.process)
+        );
+      }
+    }
+  });
+
+  const run: DesktopActions["Service"]["run"] = Effect.fn("DesktopActions.run")(
+    function* (rawScope, tool, rawArgs) {
+      // 1. Require desktop capability and an active run owned by the caller's provider instance.
+      const scope = yield* requireDesktopCapability(rawScope);
+      const threadId = scope.thread.threadId;
+      const parent = yield* threadManagement.getThreadRecords(threadId, ["runs"]).pipe(
+        Effect.mapError(
+          () =>
+            new DesktopToolError({
+              code: "parent_not_active",
+              reason: "Could not read the active run for this thread.",
+            }),
+        ),
+      );
+      const activeRun = ThreadManagementService.latestActiveRun(parent);
+      if (
+        activeRun === undefined ||
+        activeRun.rootNodeId === null ||
+        activeRun.providerInstanceId !== scope.thread.providerInstanceId
+      ) {
+        return yield* new DesktopToolError({
+          code: "parent_not_active",
+          reason: "Desktop actions require an active run owned by this MCP provider session.",
+        });
+      }
+
+      // 2. Start Windows-MCP runtime (idempotent).
+      yield* runtime.start.pipe(
+        Effect.mapError(
+          (error) => new DesktopToolError({ code: "runtime_failed", reason: error.detail }),
+        ),
+      );
+
+      // 3. Resolve real target and rewrite args (approved args === executed args).
+      const resolved = yield* resolveCall(tool, rawArgs);
+
+      // 4. Policy checkpoint (outside execution lock so approval waits never block other calls).
+      const auth = yield* checkpoint
+        .authorize({
+          threadId,
+          runId: activeRun.id,
+          nodeId: activeRun.rootNodeId,
+          providerInstanceId: scope.thread.providerInstanceId,
+          tool,
+          args: resolved.rewrittenArgs,
+          ...(resolved.target === undefined ? {} : { target: resolved.target }),
+          ...(resolved.launchIdentity === undefined
+            ? {}
+            : { launchIdentity: resolved.launchIdentity }),
+        })
+        .pipe(
+          Effect.mapError(
+            (error) => new DesktopToolError({ code: "checkpoint_failed", reason: error.message }),
+          ),
+        );
+
+      // 5. Declined or refused: nothing executes.
+      if (!auth.allowed) {
+        return yield* new DesktopToolError({
+          code: "policy_denied",
+          reason: auth.reason,
+        });
+      }
+
+      // 6. Execute under the per-environment execution lock after re-verifying target identity.
+      const result = yield* executionLock.withPermits(1)(
+        Effect.gen(function* () {
+          const unchanged = yield* verifyTargetUnchanged(resolved.verify);
+          if (!unchanged) {
+            const riskClass = decide({
+              tool,
+              args: resolved.rewrittenArgs,
+              ...(resolved.target === undefined ? {} : { target: resolved.target }),
+              level: "read",
+              allowlist: [],
+              sensitiveApps: [],
+              screenshotConsent: false,
+            }).class;
+            const rawTargetProcess = nonEmptyString(resolved.target?.processName);
+            yield* store
+              .appendAction({
+                threadId,
+                providerInstanceId: scope.thread.providerInstanceId,
+                tool,
+                mode: nonEmptyString(resolved.rewrittenArgs.mode) ?? null,
+                riskClass,
+                args: resolved.rewrittenArgs,
+                targetProcess:
+                  rawTargetProcess === undefined ? null : normalizeProcessName(rawTargetProcess),
+                decision: "refuse",
+                floorRule: "target_changed",
+                approver: "policy",
+                outcome: "refused",
+              })
+              .pipe(
+                Effect.catch((error) =>
+                  Effect.logWarning("Could not audit target_changed desktop refusal", {
+                    error: error.message,
+                  }),
+                ),
+              );
+            return yield* new DesktopToolError({
+              code: "target_changed",
+              reason:
+                "The desktop target changed after authorization and before execution. Take a fresh desktop_snapshot and retry.",
+            });
+          }
+
+          return yield* runtime
+            .callTool({ name: tool, arguments: resolved.rewrittenArgs })
+            .pipe(
+              Effect.mapError(
+                (error) => new DesktopToolError({ code: "runtime_failed", reason: error.detail }),
+              ),
+            );
+        }),
+      );
+
+      // 7. Return text and image content without logging raw args or typed text.
+      const content = extractCallToolContent(result);
+      if (result.isError === true) {
+        return yield* new DesktopToolError({
+          code: "runtime_failed",
+          reason: content.text.trim() || `Desktop tool "${tool}" returned an error.`,
+        });
+      }
+      return content;
+    },
+  );
+
+  const status: DesktopActions["Service"]["status"] = Effect.fn("DesktopActions.status")(
+    function* (rawScope) {
+      const scope = yield* requireDesktopCapability(rawScope);
+      const threadId: ThreadId = scope.thread.threadId;
+      const [runtimeStatus, level] = yield* Effect.all([
+        runtime.status,
+        store.getLevel(threadId).pipe(
+          Effect.mapError(
+            () =>
+              new DesktopToolError({
+                code: "checkpoint_failed",
+                reason: "Could not read the desktop policy level for this thread.",
+              }),
+          ),
+        ),
+      ]);
+      return { runtime: runtimeStatus, level };
+    },
+  );
+
+  return DesktopActions.of({ run, status });
+});
+
+export const layer = Layer.effect(DesktopActions, make);

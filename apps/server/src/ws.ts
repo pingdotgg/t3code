@@ -165,6 +165,7 @@ import * as Workflows from "./workflows/Workflows.ts";
 import * as WorkflowRuntime from "./workflows/WorkflowRuntime.ts";
 import * as SecretRequests from "./secrets/SecretRequests.ts";
 import * as FeedbackStore from "./feedback/FeedbackStore.ts";
+import * as DesktopPolicyService from "./vanator/policy/DesktopPolicyService.ts";
 import * as PolicyCheckpoint from "./vanator/policy/PolicyCheckpoint.ts";
 import * as GuestShareService from "./guest/GuestShareService.ts";
 import {
@@ -2052,6 +2053,7 @@ export const layerWsRpc = (
       const secretRequests = yield* SecretRequests.SecretRequests;
       const feedbackStore = yield* FeedbackStore.FeedbackStore;
       const policyCheckpoint = yield* PolicyCheckpoint.PolicyCheckpoint;
+      const desktopPolicy = yield* DesktopPolicyService.DesktopPolicyService;
       const guestShares = yield* GuestShareService.GuestShareService;
       const pullRequests = yield* PullRequestService.PullRequestService;
       const issues = yield* IssueService.IssueService;
@@ -3193,6 +3195,23 @@ export const layerWsRpc = (
           Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
             Effect.andThen(policyCheckpoint.answer(input)),
           ),
+        [WS_METHODS.desktopPolicyGet]: (input) =>
+          (input.threadId === undefined
+            ? Effect.void
+            : Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId })
+          ).pipe(Effect.andThen(desktopPolicy.get(input))),
+        [WS_METHODS.desktopPolicySetLevel]: (input) =>
+          Effect.annotateCurrentSpan({
+            "orchestration_v2.thread_id": input.threadId,
+            "desktop_policy.level": input.level,
+          }).pipe(Effect.andThen(desktopPolicy.setLevel(input))),
+        [WS_METHODS.desktopPolicySetLists]: (input) => desktopPolicy.setLists(input),
+        [WS_METHODS.desktopConsentSet]: (input) =>
+          Effect.annotateCurrentSpan({
+            "orchestration_v2.thread_id": input.threadId,
+            "desktop_policy.consent_scope": input.scope,
+            "desktop_policy.consent_granted": input.granted,
+          }).pipe(Effect.andThen(desktopPolicy.setConsent(input))),
         [WS_METHODS.agentFeedbackAnswerRequest]: (input) => feedbackStore.answer(input),
         [WS_METHODS.scheduledTasksListWebhookDeliveries]: (input) =>
           Effect.annotateCurrentSpan({ "scheduled_task.id": input.id }).pipe(
@@ -4725,6 +4744,7 @@ export const layer = Layer.unwrap(
     const peerThreadRelay = yield* PeerThreadRelay.PeerThreadRelay;
     const peerClientPairing = yield* PeerClientPairing.PeerClientPairing;
     const threadHandoff = yield* ThreadHandoff.ThreadHandoff;
+    const desktopPolicy = yield* DesktopPolicyService.DesktopPolicyService;
     const sql = yield* SqlClient.SqlClient;
     return HttpRouter.add(
       "GET",
@@ -4837,6 +4857,9 @@ export const layer = Layer.unwrap(
               Layer.provide(Layer.succeed(PeerThreadRelay.PeerThreadRelay, peerThreadRelay)),
               Layer.provide(Layer.succeed(PeerClientPairing.PeerClientPairing, peerClientPairing)),
               Layer.provide(Layer.succeed(ThreadHandoff.ThreadHandoff, threadHandoff)),
+              Layer.provide(
+                Layer.succeed(DesktopPolicyService.DesktopPolicyService, desktopPolicy),
+              ),
               Layer.provide(
                 SourceControlDiscovery.layer.pipe(
                   Layer.provide(

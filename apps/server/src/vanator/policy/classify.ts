@@ -200,7 +200,7 @@ export function normalizeShortcut(raw: unknown): string | null {
   return normalized.toSorted().join("+");
 }
 
-function hasSensitiveActionWording(value: string | undefined): boolean {
+export function hasSensitiveActionWording(value: string | undefined): boolean {
   if (value === undefined || value.trim().length === 0) return false;
   if (ENGLISH_SENSITIVE_ACTION_RE.test(value)) return true;
   return ARABIC_SENSITIVE_ACTION_TERMS.some((term) => value.includes(term));
@@ -294,11 +294,22 @@ export function decide(rawInput: DecideInput): Decision {
   }
 
   // Rule 6 also covers App(mode=launch), which resolves `name` through the Start Menu.
-  // Windows-MCP matches that name fuzzily, so D3 must resolve the real target before calling here.
-  const launchAppName =
-    input.tool === "App" && (mode ?? "launch") === "launch"
-      ? stringArg(input.args, "name")?.trim()
-      : undefined;
+  // Windows-MCP matches that name fuzzily, so D3 resolves the real target before calling here.
+  const isLaunch = input.tool === "App" && (mode ?? "launch") === "launch";
+  const launchAppName = isLaunch ? stringArg(input.args, "name")?.trim() : undefined;
+  const resolvedLaunchProcess = isLaunch ? input.target?.processName?.trim() : undefined;
+  if (
+    resolvedLaunchProcess !== undefined &&
+    resolvedLaunchProcess.length > 0 &&
+    isShellOrInterpreter(resolvedLaunchProcess)
+  ) {
+    return {
+      kind: "refuse",
+      class: riskClass,
+      floorRule: "shell_or_interpreter",
+      reason: `Launching shell or interpreter executable "${normalizeExecutableBaseName(resolvedLaunchProcess)}" is refused.`,
+    };
+  }
   if (
     launchAppName !== undefined &&
     (isShellOrInterpreter(launchAppName) || SHELL_APP_NAME_RE.test(launchAppName))

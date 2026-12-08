@@ -23,6 +23,7 @@ const ALL_MCP_CAPABILITIES = [
   "orchestration",
   "worktree",
   "device",
+  "desktop",
   "pull-requests",
   "issues",
   "background-wait",
@@ -237,6 +238,21 @@ export const hiddenWithoutBackgroundWait = (): boolean => {
   );
 };
 
+/**
+ * `McpSchema.EnabledWhen` for Windows desktop control tools: hidden from outside clients,
+ * subagents, and threads without the `"desktop"` capability. Discovery only; handlers also refuse.
+ */
+export const hiddenWithoutDesktop = (): boolean => {
+  const fiber = Fiber.getCurrent();
+  const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
+  return (
+    scope !== undefined &&
+    scope.thread !== undefined &&
+    scope.thread.subagent !== true &&
+    scope.capabilities.has("desktop")
+  );
+};
+
 /** `McpSchema.EnabledWhen` for tools only a client outside a thread drives, such as the CLI. */
 export const hiddenFromThreads = (): boolean => {
   const fiber = Fiber.getCurrent();
@@ -323,7 +339,7 @@ export const requireMcpCapability = <const C extends McpCapability>(
     Effect.withSpan("mcp.requireCapability"),
   );
 
-export const requireThreadMcpCapability = <const C extends "preview" | "device">(
+export const requireThreadMcpCapability = <const C extends "preview" | "device" | "desktop">(
   capability: C,
 ): Effect.Effect<McpThreadInvocationScope, McpCapabilityError<C>, McpInvocationContext> =>
   McpInvocationContext.pipe(

@@ -15,7 +15,7 @@ import { DesktopRuntimeError } from "./DesktopRuntimeError.ts";
 /** The owner's fork of CursorTouch/Windows-MCP; see VANATOR.md on its `vanator` branch. */
 const WINDOWS_MCP_REPOSITORY = "https://github.com/tarekmhmd/vanator-windows-mcp.git";
 /** Load-bearing for the security posture: excluded tools and telemetry are version-dependent. */
-const WINDOWS_MCP_COMMIT = "281e6b59f5313d4317320945509834487e709687";
+const WINDOWS_MCP_COMMIT = "dc5dc29f999e342bccacb9650652e8c019dc9df9";
 const WINDOWS_MCP_PYTHON = "3.14";
 
 /** Shell, files, registry and scraping stay with T3's own tools and provider modes. */
