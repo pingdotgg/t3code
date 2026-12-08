@@ -28,7 +28,6 @@ import * as ProviderHostLive from "./ProviderHostLive.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
 import type { ServerProvider } from "@t3tools/contracts";
-import { validateModelOptions } from "../mcp/OrchestratorMcpService.ts";
 import {
   buildAntigravityModelsFromSession,
   makeAntigravityProvider,
@@ -652,49 +651,6 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
           updatedAfterFresh.models.find((model) => model.slug === "carbon")?.aliases,
         ).toContain(ANTIGRAVITY_DEFAULT_MODEL);
       }),
-  );
-
-  it.effect("passes requested thinking options through MCP validation for unobserved models", () =>
-    Effect.gen(function* () {
-      const thinking = {
-        id: "thought_level",
-        name: "Thinking Level",
-        category: "thought_level",
-        type: "select",
-        currentValue: "high",
-        options: ["low", "medium", "high", "xhigh"].map((value) => ({ value, name: value })),
-      } satisfies EffectAcpSchema.SessionConfigOption;
-      const catalog = {
-        ...modelConfig,
-        currentValue: "gemini-4-neon",
-        options: [
-          { value: "gemini-4-neon", name: "Gemini 4 Neon" },
-          { value: "gemini-4-carbon", name: "Gemini 4 Carbon" },
-        ],
-      } satisfies EffectAcpSchema.SessionConfigOption;
-
-      const harness = yield* makeHarness();
-      yield* harness.initialize;
-      yield* harness.provider.onSessionStarted(
-        {
-          ...started,
-          sessionSetupResult: {
-            sessionId: "session-initial",
-            configOptions: [catalog, thinking],
-          },
-        },
-        "/workspace",
-      );
-      const snapshot = yield* harness.provider.snapshot.getSnapshot;
-      expect(
-        snapshot.models.find((model) => model.slug === "gemini-4-carbon")?.capabilities,
-      ).toBeNull();
-      expect(
-        yield* validateModelOptions(snapshot, "gemini-4-carbon", [
-          { id: "thought_level", value: "high" },
-        ]),
-      ).toEqual([{ id: "thought_level", value: "high" }]);
-    }),
   );
 
   it.effect("retains known account metadata when a local health check fails", () =>

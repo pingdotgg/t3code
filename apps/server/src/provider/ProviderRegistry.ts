@@ -316,9 +316,11 @@ const mergeProviderModels = (
     if (!previousModel) {
       return model;
     }
+    // `null` means not observed yet, so even a confirmed empty list is worth keeping.
     const retainCapabilities =
-      (!hasModelCapabilities(model) && hasModelCapabilities(previousModel)) ||
-      (model.capabilities === null && previousModel.capabilities !== null);
+      model.capabilities === null
+        ? previousModel.capabilities !== null
+        : !hasModelCapabilities(model) && hasModelCapabilities(previousModel);
     const retainDefault = preserveDefault && previousModel.isDefault === true;
     if (!retainCapabilities && !retainDefault) {
       return model;
