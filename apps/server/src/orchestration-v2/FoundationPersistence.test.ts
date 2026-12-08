@@ -2317,7 +2317,14 @@ it.layer(layerTest)("orchestration V2 foundation persistence", (it) => {
 
       const createdAt = DateTime.formatIso(now);
       const completedAt = DateTime.formatIso(DateTime.subtractDuration(now, old));
-      const insertRun = (thread: string, id: string, ordinal: number, status: string, endedAt: string | null, source?: string) =>
+      const insertRun = (
+        thread: string,
+        id: string,
+        ordinal: number,
+        status: string,
+        endedAt: string | null,
+        source?: string,
+      ) =>
         sql`INSERT INTO orchestration_v2_projection_runs (
           run_id, thread_id, ordinal, provider, status, requested_at, completed_at, payload_json
         ) VALUES (${id}, ${thread}, ${ordinal}, 'codex', ${status}, ${createdAt}, ${endedAt},
@@ -2344,7 +2351,14 @@ it.layer(layerTest)("orchestration V2 foundation persistence", (it) => {
       `;
       assert.deepEqual(
         remaining.map((row) => row.effect_id),
-        ["continue:live-cut", "continue:prune:latest-failed", "failed-old:1", "pending:1", "running:1", "succeeded-recent:1"],
+        [
+          "continue:live-cut",
+          "continue:prune:latest-failed",
+          "failed-old:1",
+          "pending:1",
+          "running:1",
+          "succeeded-recent:1",
+        ],
       );
       assert.equal(yield* outbox.pruneSettled, 0);
     }).pipe(Effect.provide(layerIsolatedOutbox)),

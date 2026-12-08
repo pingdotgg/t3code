@@ -482,20 +482,24 @@ const make = Effect.gen(function* () {
       yield* requireCapability(callerScope);
       const scope = yield* requireThreadScope(callerScope);
       // Acquire and register cleanup atomically so cancellation cannot strand the guard until restart.
-      return yield* Effect.uninterruptibleMask((restore) => Effect.gen(function* () {
-        if (handoffThreadsInFlight.has(scope.thread.threadId)) {
-          return yield* failure(
-            "handoff_in_progress",
-            `A worktree handoff is already in progress for thread '${scope.thread.threadId}'.`,
+      return yield* Effect.uninterruptibleMask((restore) =>
+        Effect.gen(function* () {
+          if (handoffThreadsInFlight.has(scope.thread.threadId)) {
+            return yield* failure(
+              "handoff_in_progress",
+              `A worktree handoff is already in progress for thread '${scope.thread.threadId}'.`,
+            );
+          }
+          handoffThreadsInFlight.add(scope.thread.threadId);
+          const releaseWorkspace = yield* orchestrator.reserveWorkspace(scope.thread.threadId);
+          return yield* restore(performHandoff(scope, input)).pipe(
+            Effect.ensuring(releaseWorkspace),
+            Effect.ensuring(
+              Effect.sync(() => handoffThreadsInFlight.delete(scope.thread.threadId)),
+            ),
           );
-        }
-        handoffThreadsInFlight.add(scope.thread.threadId);
-        const releaseWorkspace = yield* orchestrator.reserveWorkspace(scope.thread.threadId);
-        return yield* restore(performHandoff(scope, input)).pipe(
-          Effect.ensuring(releaseWorkspace),
-          Effect.ensuring(Effect.sync(() => handoffThreadsInFlight.delete(scope.thread.threadId))),
-        );
-      }));
+        }),
+      );
     },
   );
 

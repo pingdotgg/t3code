@@ -1556,6 +1556,23 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
       const projection = yield* orchestrator.getThreadProjection(threadId);
       const scope = projection.checkpointScopes[0]!;
       const now = yield* DateTime.now;
+      yield* eventSink.write({
+        commandId: CommandId.make("command:runtime-reconcile:rollback-readiness-complete"),
+        events: [
+          {
+            id: EventId.make("runtime-rollback-readiness-complete"),
+            type: "run.updated",
+            threadId,
+            occurredAt: now,
+            payload: {
+              ...projection.runs[0]!,
+              status: "completed",
+              startedAt: now,
+              completedAt: now,
+            },
+          },
+        ],
+      });
 
       for (const status of ["missing", "error", "stale", "ready"] as const) {
         const checkpointId = CheckpointId.make("runtime-rollback-checkpoint");
@@ -9690,21 +9707,28 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         const continuation = (yield* runFor("continuation", continuationMessageId))!;
         assert.isNotNull(continuation.rootNodeId);
         const queued = (yield* runFor("queued"))!;
-        if (!decline) yield* write("queued:recovery-held", {
-          ...queued,
-          queueHeld: true,
-          queueHoldRecoveryOfRunId: cut.id,
-        });
+        if (!decline)
+          yield* write("queued:recovery-held", {
+            ...queued,
+            queueHeld: true,
+            queueHoldRecoveryOfRunId: cut.id,
+          });
         const outbox = yield* EffectOutbox.EffectOutboxV2;
         const recorded = yield* Deferred.make<void>();
         const enqueue = outbox.enqueue;
-        const enqueueSpy = vi.spyOn(outbox, "enqueue").mockImplementation((effects) =>
-          enqueue(effects).pipe(Effect.tap(() =>
-            effects.some((effect) => effect.id === `effect:restart-continuation:${continuation.id}`)
-              ? Deferred.succeed(recorded, undefined)
-              : Effect.void,
-          )),
-        );
+        const enqueueSpy = vi
+          .spyOn(outbox, "enqueue")
+          .mockImplementation((effects) =>
+            enqueue(effects).pipe(
+              Effect.tap(() =>
+                effects.some(
+                  (effect) => effect.id === `effect:restart-continuation:${continuation.id}`,
+                )
+                  ? Deferred.succeed(recorded, undefined)
+                  : Effect.void,
+              ),
+            ),
+          );
         yield* Effect.gen(function* () {
           const now = yield* DateTime.now;
           yield* write("continuation:failed", { ...continuation, status: "failed" }, [
@@ -9773,7 +9797,10 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           });
           assert.equal((yield* runFor("wake"))?.status, "queued");
           assert.notEqual((yield* runFor("wake"))?.queueHeld, true);
-          assert.equal((yield* runFor("queued"))?.queueHoldRecoveryOfRunId, decline ? undefined : cut.id);
+          assert.equal(
+            (yield* runFor("queued"))?.queueHoldRecoveryOfRunId,
+            decline ? undefined : cut.id,
+          );
         }
         const retriesOf = Effect.map(orchestrator.getThreadProjection(threadId), ({ runs }) =>
           runs.filter((run) => run.restartContinuationOfRunId === continuation.id),
@@ -9806,16 +9833,21 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           });
         }
         const wakeStarting = decline
-          ? yield* eventSink.stream({
-              threadId,
-              afterSequence: yield* orchestrator.getThreadEventSequence(threadId),
-            }).pipe(
-              Stream.filter((stored) => stored.event.type === "run.updated" &&
-                stored.event.payload.userMessageId === messageId("wake") &&
-                stored.event.payload.status === "starting"),
-              Stream.runHead,
-              Effect.forkScoped,
-            )
+          ? yield* eventSink
+              .stream({
+                threadId,
+                afterSequence: yield* orchestrator.getThreadEventSequence(threadId),
+              })
+              .pipe(
+                Stream.filter(
+                  (stored) =>
+                    stored.event.type === "run.updated" &&
+                    stored.event.payload.userMessageId === messageId("wake") &&
+                    stored.event.payload.status === "starting",
+                ),
+                Stream.runHead,
+                Effect.forkScoped,
+              )
           : undefined;
         if (decline) {
           const settings = yield* ServerSettings.ServerSettingsService;
@@ -9824,8 +9856,18 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
             yield* TestClock.adjust("61 seconds");
             yield* worker.drain();
             assert.isTrue(Option.isSome(yield* Fiber.join(wakeStarting!)));
-          }).pipe(Effect.ensuring(settings.updateSettings({ continueThreadsAfterServerUpdate: true }).pipe(Effect.orDie)));
-          assert.equal(Option.getOrThrow(yield* outbox.get(`effect:restart-continuation:${continuation.id}`)).status, "succeeded");
+          }).pipe(
+            Effect.ensuring(
+              settings
+                .updateSettings({ continueThreadsAfterServerUpdate: true })
+                .pipe(Effect.orDie),
+            ),
+          );
+          assert.equal(
+            Option.getOrThrow(yield* outbox.get(`effect:restart-continuation:${continuation.id}`))
+              .status,
+            "succeeded",
+          );
           assert.isTrue((yield* runFor("queued"))?.queueHeld);
           assert.isUndefined((yield* runFor("queued"))?.queueHoldRecoveryOfRunId);
         } else {
@@ -10349,10 +10391,14 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
                     status: outcome,
                     startedAt: now,
                     completedAt: now,
-                    ...((restartAfterCompletion || workspaceBinding) && !pendingCheckpoint ? { checkpointId } : {}),
+                    ...((restartAfterCompletion || workspaceBinding) && !pendingCheckpoint
+                      ? { checkpointId }
+                      : {}),
                   },
                 },
-                ...((restartAfterCompletion || workspaceBinding) && !pendingCheckpoint ? [captureEvent] : []),
+                ...((restartAfterCompletion || workspaceBinding) && !pendingCheckpoint
+                  ? [captureEvent]
+                  : []),
               ],
             });
             if (workspaceBinding) {
@@ -10374,17 +10420,33 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
                 yield* orchestrator.dispatch(bind);
                 const reserved = yield* orchestrator.getThreadProjection(threadId);
                 assert.equal(reserved.runs.find((run) => run.id === first.id)?.status, "queued");
-                assert.equal(reserved.runs.find((run) => run.userMessageId === bind.continuation.messageId)?.status, "queued");
-                assert.deepEqual(yield* (yield* EffectOutbox.EffectOutboxV2).listByCommandId(
-                  CommandId.make(`command:system:start-queued:${first.id}`),
-                ), []);
+                assert.equal(
+                  reserved.runs.find((run) => run.userMessageId === bind.continuation.messageId)
+                    ?.status,
+                  "queued",
+                );
+                assert.deepEqual(
+                  yield* (yield* EffectOutbox.EffectOutboxV2).listByCommandId(
+                    CommandId.make(`command:system:start-queued:${first.id}`),
+                  ),
+                  [],
+                );
               }).pipe(Effect.ensuring(release));
               assert.isTrue(Option.isSome(yield* Fiber.join(changed!)));
               const bound = yield* orchestrator.getThreadProjection(threadId);
               const root = bound.nodes.find((node) => node.id === first.rootNodeId)!;
-              assert.equal(bound.checkpointScopes.find((scope) => scope.id === root.checkpointScopeId)?.cwd, worktreePath);
-              assert.equal(bound.runs.find((run) => run.userMessageId === bind.continuation.messageId)?.status, "queued");
-              assert.deepEqual(bound.runs.find((run) => run.id === queued[1]!.id), held.runs.find((run) => run.id === queued[1]!.id));
+              assert.equal(
+                bound.checkpointScopes.find((scope) => scope.id === root.checkpointScopeId)?.cwd,
+                worktreePath,
+              );
+              assert.equal(
+                bound.runs.find((run) => run.userMessageId === bind.continuation.messageId)?.status,
+                "queued",
+              );
+              assert.deepEqual(
+                bound.runs.find((run) => run.id === queued[1]!.id),
+                held.runs.find((run) => run.id === queued[1]!.id),
+              );
               assert.isTrue((yield* orchestrator.dispatch(bind)).replayed);
               const replay = yield* ProjectionReplay.ProjectionReplay;
               assert.isTrue((yield* replay.rebuild).valid);
