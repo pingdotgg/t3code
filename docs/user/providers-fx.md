@@ -14,7 +14,7 @@ Run [fx](https://fx.sh) in T3 Code using the fx login and backends configured on
 All fx instances on a machine share that machine's fx login.
 
 - **Updates**: Click **Update now** in **Settings → Providers** for standalone (`fx upgrade`) or Homebrew (`fx-agent`) installs. Update mise, MacPorts, Nix, or dev-channel installs manually.
-- **Usage**: Allow **Usage access** to include saved fx session history in token and cost totals, including custom backends. If a launcher uses a separate fx profile, set the same `FX_HOME` in the provider's environment settings.
+- **Usage**: Allow **Usage access** to include saved fx session history in token and cost totals, including custom backends. Older fx history formats are not imported. If a launcher uses a separate fx profile, set the same `FX_HOME` in the provider's environment settings.
 
 ## Backends, models, skills, and MCP
 
