@@ -87,7 +87,7 @@ import { BROWSER_DEVICE_TOOLBAR_HEIGHT } from "~/browser/browserViewportLayout";
 import { useBrowserLayoutZoomFactor } from "~/browser/useBrowserLayoutZoomFactor";
 import { previewRuntimeTabId } from "~/browser/previewRuntimeTabId";
 import { isBrowserSettingsReadError } from "~/browser/openFileInPreview";
-import { PreviewFileNotShown, PreviewUnreachable } from "./PreviewUnreachable";
+import { PreviewUnreachable, ServerTabFileNotShown } from "./PreviewUnreachable";
 import type { MessageResolver } from "~/i18n/messages";
 import { revealInFileExplorerLabel } from "./fileExplorerLabel";
 import { Badge } from "~/components/ui/badge";
@@ -144,30 +144,6 @@ function previewProfileName(
 }
 
 const localApi = typeof window === "undefined" ? null : ensureLocalApi();
-
-function ServerTabFileNotShown(props: {
-  readonly threadRef: ScopedThreadRef;
-  readonly tabId: string;
-  readonly url: string;
-  readonly download: { readonly id: string; readonly fileName: string };
-}) {
-  const access = usePreviewStreamAccess(props.threadRef.environmentId);
-  return (
-    <PreviewFileNotShown
-      url={props.url}
-      fileName={props.download.fileName}
-      downloadUrl={
-        access
-          ? previewStreamDownloadUrl(
-              { access, threadId: props.threadRef.threadId, tabId: props.tabId },
-              props.download.id,
-            )
-          : null
-      }
-      onOpen={() => void localApi?.shell.openExternal(props.url).catch(() => undefined)}
-    />
-  );
-}
 
 function focusPreviewWebview(runtimeTabId: string) {
   document

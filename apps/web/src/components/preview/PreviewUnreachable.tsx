@@ -1,7 +1,11 @@
+import { previewStreamDownloadUrl } from "@t3tools/client-runtime/preview/server-browser-stream";
+import type { ScopedThreadRef } from "@t3tools/contracts";
 import { T, useGT, useMessages, Var } from "gt-react";
 import { useState } from "react";
 
 import { Button } from "~/components/ui/button";
+import { ensureLocalApi } from "~/localApi";
+import { usePreviewStreamAccess } from "~/state/previewStream";
 
 import { describePreviewError } from "./errorCodeMessages";
 
@@ -154,4 +158,30 @@ function safeHost(url: string): string | null {
   } catch {
     return null;
   }
+}
+
+const localApi = typeof window === "undefined" ? null : ensureLocalApi();
+
+export function ServerTabFileNotShown(props: {
+  readonly threadRef: ScopedThreadRef;
+  readonly tabId: string;
+  readonly url: string;
+  readonly download: { readonly id: string; readonly fileName: string };
+}) {
+  const access = usePreviewStreamAccess(props.threadRef.environmentId);
+  return (
+    <PreviewFileNotShown
+      url={props.url}
+      fileName={props.download.fileName}
+      downloadUrl={
+        access
+          ? previewStreamDownloadUrl(
+              { access, threadId: props.threadRef.threadId, tabId: props.tabId },
+              props.download.id,
+            )
+          : null
+      }
+      onOpen={() => void localApi?.shell.openExternal(props.url).catch(() => undefined)}
+    />
+  );
 }

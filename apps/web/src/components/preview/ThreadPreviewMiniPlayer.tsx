@@ -48,7 +48,7 @@ import { useDeviceState } from "~/state/device";
 import { deviceStreamScreenAtom } from "../device/deviceStreamScreen";
 import { DeviceStreamView } from "../device/DeviceStreamView";
 import { previewBridge } from "./previewBridge";
-import { PreviewUnreachable } from "./PreviewUnreachable";
+import { PreviewUnreachable, ServerTabFileNotShown } from "./PreviewUnreachable";
 import { showPreviewPopup } from "./showPreviewPopup";
 import {
   type PreviewMiniPlayerGesture,
@@ -227,16 +227,25 @@ function BrowserMiniPlayer({ threadRef, tabId, miniPlayer }: Props & { readonly 
                 )
               }
               onPopup={(popupTabId) => showPreviewPopup(threadRef, popupTabId, "floating")}
-              className="size-full"
+              className={cn("size-full", loadFailed && "invisible")}
             />
             {loadFailed ? (
               <div className="absolute inset-0 z-10 overflow-hidden rounded-[inherit]">
-                <PreviewUnreachable
-                  url={loadFailed.url}
-                  code={loadFailed.code}
-                  description={loadFailed.description}
-                  onReload={() => serverSurfaceRef.current?.reload()}
-                />
+                {loadFailed.download ? (
+                  <ServerTabFileNotShown
+                    threadRef={threadRef}
+                    tabId={tabId}
+                    url={loadFailed.url}
+                    download={loadFailed.download}
+                  />
+                ) : (
+                  <PreviewUnreachable
+                    url={loadFailed.url}
+                    code={loadFailed.code}
+                    description={loadFailed.description}
+                    onReload={() => serverSurfaceRef.current?.reload()}
+                  />
+                )}
               </div>
             ) : null}
           </div>
