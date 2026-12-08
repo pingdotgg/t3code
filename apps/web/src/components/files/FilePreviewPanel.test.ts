@@ -538,6 +538,19 @@ describe("document preview contents", () => {
     );
   });
 
+  it("keeps ODT frame text in a link or span out of the formatting of its bold paragraph", async () => {
+    // Writer keeps a text box inside the link it was inserted in, and gives it its own span in formatted text.
+    const archive = new JSZip().file(
+      "content.xml",
+      '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" xmlns:xlink="http://www.w3.org/1999/xlink"><office:automatic-styles><style:style style:name="P1" style:family="paragraph"><style:text-properties fo:font-weight="bold"/></style:style><style:style style:name="T1" style:family="text"><style:text-properties fo:font-style="italic"/></style:style></office:automatic-styles><office:body><office:text><text:p text:style-name="P1">Bold <text:a xlink:type="simple" xlink:href="https://example.com/" text:style-name="Internet_20_link">link <draw:frame draw:name="F1" text:anchor-type="as-char" svg:width="1.1811in"><draw:text-box><text:p text:style-name="Frame_20_contents">plain box</text:p></draw:text-box></draw:frame><text:s/>more</text:a> end</text:p><text:p text:style-name="P1">Bold <text:span text:style-name="T1">it </text:span><text:span text:style-name="T1"><draw:frame draw:name="F2" text:anchor-type="as-char" svg:width="1.1811in"><draw:text-box><text:p text:style-name="Frame_20_contents">box two</text:p></draw:text-box></draw:frame></text:span> end</text:p></office:text></office:body></office:document-content>',
+    );
+    const result = await openDocument(archive, "odt");
+    if (result.type !== "document") throw new Error("Expected document");
+    expect(result.pages[0]!.html).toBe(
+      "<p><strong>Bold link </strong><p>plain box</p><strong><span data-odf-whitespace> </span>more end</strong></p><p><strong>Bold <span><em>it </em></span></strong><span><p>box two</p></span><strong> end</strong></p>",
+    );
+  });
+
   it("keeps ODT footnote citations inline on styled paragraphs", async () => {
     const archive = new JSZip().file(
       "content.xml",
