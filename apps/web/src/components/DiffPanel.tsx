@@ -504,7 +504,8 @@ export default function DiffPanel({
       : (orderedTurnDiffSummaries.find((summary) => summary.runId === selectedRunId) ??
         orderedTurnDiffSummaries[0]);
   const selectedCheckpointTurnCount = selectedTurn?.checkpointTurnCount;
-  const gitSectionId = selectedCommitSha !== null ? `commit:${selectedCommitSha}` : selectedGitScope;
+  const gitSectionId =
+    selectedCommitSha !== null ? `commit:${selectedCommitSha}` : selectedGitScope;
   const reviewSectionId = toolCallSelection
     ? `tool-call:${toolCallSelection.threadId}:${toolCallSelection.itemId}`
     : selectedTurn
