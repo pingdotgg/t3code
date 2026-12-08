@@ -578,9 +578,10 @@ it.live.each([
             expect((yield* b.orchestrator.getShellSnapshot()).threads).toHaveLength(1);
             yield* fileSystem.remove(laptopRepo, { recursive: true });
           }
-          if (!sentBundleKept && before.thread.handoff) {
+          const departing = before.thread.handoff;
+          if (!sentBundleKept && departing?.state === "departing") {
             // A move left departing by a version that did not record the bundle it sent.
-            const { sentBundle: _, ...unrecorded } = before.thread.handoff;
+            const { sentBundle: _, ...unrecorded } = departing;
             yield* a.orchestrator.dispatch({
               type: "thread.handoff.update",
               commandId: CommandId.make("command:handoff:unrecorded-bundle"),
