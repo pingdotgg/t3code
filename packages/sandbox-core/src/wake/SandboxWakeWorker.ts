@@ -8,6 +8,7 @@ import {
   SandboxEnsureRpcError,
   type SandboxEnsureErrorReason,
   type SandboxEnsureRequest,
+  type SandboxRestartRequest,
 } from "@t3tools/contracts/sandbox";
 import { sandboxEnvironmentIdForUser } from "@t3tools/shared/sandboxEnvironmentId";
 import * as Context from "effect/Context";
@@ -192,6 +193,23 @@ export const layerEnvironmentWakeRpcHandlers = EnvironmentWakeRpcs.toLayer(
             }),
           );
         return { outcome: woken.outcome };
+      }),
+      restartSandbox: Effect.fn("SandboxWakeWorker.restartSandbox")(function* (
+        request: SandboxRestartRequest,
+      ) {
+        const environmentId = sandboxEnvironmentIdForUser(request.userId);
+        const failed =
+          (reason: SandboxEnsureErrorReason) => (error: { readonly message: string }) =>
+            new SandboxEnsureRpcError({ environmentId, reason, detail: error.message });
+        const existing = yield* registry
+          .findByEnvironment({ userId: request.userId, environmentId })
+          .pipe(Effect.mapError(failed("lookup_failed")));
+        if (Option.isNone(existing)) {
+          return yield* failed("restart_failed")({ message: "the account has no sandbox" });
+        }
+        yield* provider
+          .restart({ environmentId, ref: existing.value })
+          .pipe(Effect.mapError(failed("restart_failed")));
       }),
       retainIdleTunnel: Effect.fn("SandboxWakeWorker.retainIdleTunnel")(function* (
         target: EnvironmentWakeTarget,

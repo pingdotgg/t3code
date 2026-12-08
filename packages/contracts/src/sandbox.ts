@@ -85,6 +85,7 @@ export const SandboxEnsureErrorReason = Schema.Literals([
   "create_failed",
   "wake_failed",
   "link_failed",
+  "restart_failed",
 ]);
 export type SandboxEnsureErrorReason = typeof SandboxEnsureErrorReason.Type;
 
@@ -109,6 +110,15 @@ const ensureSandboxRpc = Rpc.make("ensureSandbox", {
   error: SandboxEnsureRpcError,
 });
 
+/** Reboots the account's own sandbox, which restarts the server its image starts. */
+export const SandboxRestartRequest = Schema.Struct({ userId: TrimmedNonEmptyString });
+export type SandboxRestartRequest = typeof SandboxRestartRequest.Type;
+
+const restartSandboxRpc = Rpc.make("restartSandbox", {
+  payload: SandboxRestartRequest,
+  error: SandboxEnsureRpcError,
+});
+
 /**
  * Provider-agnostic Effect RPC contract for Worker-to-Worker wake, idle-tunnel retention and
  * sandbox provisioning calls (consumed over Cloudflare Service Bindings via `Cloudflare.RpcWorker`).
@@ -117,4 +127,5 @@ export class EnvironmentWakeRpcs extends RpcGroup.make(
   wakeEnvironmentRpc,
   retainIdleTunnelRpc,
   ensureSandboxRpc,
+  restartSandboxRpc,
 ) {}

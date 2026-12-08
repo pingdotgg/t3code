@@ -280,7 +280,12 @@ const makeEnsureHarness = (options: {
       Effect.flatMap((handler) => handler(request, {} as never)),
       Effect.provide(layer),
     );
-  return { calls, ensure };
+  const restart = (userId: string) =>
+    EnvironmentWakeRpcs.accessHandler("restartSandbox").pipe(
+      Effect.flatMap((handler) => handler({ userId }, {} as never)),
+      Effect.provide(layer),
+    );
+  return { calls, ensure, restart };
 };
 
 describe("SandboxWakeWorker.ensureSandbox", () => {
@@ -358,6 +363,23 @@ describe("SandboxWakeWorker.ensureSandbox", () => {
         status: "unavailable",
       });
       expect(calls).toEqual([]);
+    }),
+  );
+
+  it.effect("restarts only the account's own sandbox", () =>
+    Effect.gen(function* () {
+      const { calls, restart } = makeEnsureHarness({
+        sandboxes: [{ userId: USER_ID }, { userId: "user_2" }],
+      });
+      yield* restart(USER_ID);
+      expect(calls).toEqual([`restart:sbx-${USER_ID}`]);
+
+      const missing = yield* Effect.result(restart("user_3"));
+      expect(Result.isFailure(missing) && missing.failure).toMatchObject({
+        _tag: "SandboxEnsureRpcError",
+        reason: "restart_failed",
+      });
+      expect(calls).toEqual([`restart:sbx-${USER_ID}`]);
     }),
   );
 
