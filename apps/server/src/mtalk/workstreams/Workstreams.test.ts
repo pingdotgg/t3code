@@ -334,7 +334,11 @@ it.effect(
       let stall = false;
       const stalled = yield* Deferred.make<void>();
       let placementReply = JSON.stringify({
-        placements: [{ key: "1", name: "Feature", goal: "Ship it" }],
+        placements: [
+          { key: "1", name: "Feature", goal: "Ship it" },
+          { key: "2", name: "Feature", goal: "Ship it" },
+          { key: "3", name: "Solo", goal: "Alone" },
+        ],
       });
       let gate: Deferred.Deferred<void> | undefined;
       const entered = yield* Deferred.make<void>();
@@ -444,10 +448,19 @@ it.effect(
         latestMessageId: "m2",
         finished: true,
       });
-      expect(
-        (yield* rpc["mtalk.workstreams.place"]({ threads: [t], digests: [], accounts: [] }))[0]
-          ?.name,
-      ).toBe("Feature");
+      const t2 = { ...t, threadId: ThreadId.make("t2"), title: "Feature follow-up" };
+      const t3 = { ...t, threadId: ThreadId.make("t3"), title: "Unrelated" };
+      const firstRun = yield* rpc["mtalk.workstreams.place"]({
+        threads: [t, t2, t3],
+        digests: [],
+        accounts: [],
+      });
+      // A new workstream needs two threads; the lone "Solo" proposal is recorded as none.
+      expect(firstRun.map((p) => [p.threadId, p.name])).toEqual([
+        ["t", "Feature"],
+        ["t2", "Feature"],
+        ["t3", null],
+      ]);
       expect(
         yield* rpc["mtalk.workstreams.place"]({ threads: [t], digests: [], accounts: [] }),
       ).toEqual([]);
@@ -487,6 +500,7 @@ it.effect(
         makeThread("omitted"),
         makeThread("invalid"),
         makeThread("new"),
+        makeThread("new2"),
       ];
       placementReply = JSON.stringify({
         placements: [
@@ -494,6 +508,7 @@ it.effect(
           { key: "2", name: "ungrouped", goal: "Bad" },
           { key: "4", name: 123, goal: "Bad" },
           { key: "5", name: "New name", goal: "New goal" },
+          { key: "6", name: "New name", goal: "New goal" },
         ],
       });
       const anchor = { ...t, threadId: ThreadId.make("anchor"), tags: ["ws:Feature"] };
@@ -508,6 +523,7 @@ it.effect(
         ["omitted", null, 2],
         ["invalid", null, 2],
         ["new", "New name", 2],
+        ["new2", "New name", 2],
       ]);
       expect((yield* service.briefRead("New name"))?.goal).toBe("New goal");
       expect(

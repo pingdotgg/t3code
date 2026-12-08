@@ -200,8 +200,8 @@ export const make = Effect.gen(function* () {
           );
         const completedAt = DateTime.toEpochMillis(yield* DateTime.now);
         yield* store(() => db.placementResult(completedAt, generated._tag === "Success"));
-        if (generated._tag === "Success")
-          for (const [i, t] of batch.entries()) {
+        if (generated._tag === "Success") {
+          const answered = batch.map((t, i) => {
             const answer = generated.success.placements.find((p) => p.key === String(i + 1));
             let name: string | null = null;
             let goal = "";
@@ -221,6 +221,18 @@ export const make = Effect.gen(function* () {
                     : "";
               }
             }
+            return { t, name, goal };
+          });
+          // A new workstream needs at least two threads; a lone thread waits for a better fit.
+          const newNameCounts = new Map<string, number>();
+          for (const a of answered)
+            if (a.name && !names.includes(a.name))
+              newNameCounts.set(a.name, (newNameCounts.get(a.name) ?? 0) + 1);
+          for (const { t, name: proposed, goal } of answered) {
+            const name =
+              proposed && !names.includes(proposed) && (newNameCounts.get(proposed) ?? 0) < 2
+                ? null
+                : proposed;
             results.push({
               environmentId: t.environmentId,
               threadId: t.threadId,
@@ -245,6 +257,7 @@ export const make = Effect.gen(function* () {
                 }),
               );
           }
+        }
       }
       yield* store(() => {
         for (const p of results) db.savePlacement(p);
