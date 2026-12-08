@@ -422,7 +422,6 @@ export function SandboxesPage({
   const [createName, setCreateName] = useState("");
   const [createRepo, setCreateRepo] = useState("");
   const [createBranch, setCreateBranch] = useState("");
-  const [createBaseImage, setCreateBaseImage] = useState("");
   const [mutatingSandbox, setMutatingSandbox] = useState<string | null>(null);
   const [syncingSessions, setSyncingSessions] = useState(false);
   const [operation, setOperation] = useState<ActiveSandboxOperation | null>(null);
@@ -573,7 +572,6 @@ export function SandboxesPage({
         setCreatePanelOpen(false);
         setCreateName("");
         setCreateBranch("");
-        setCreateBaseImage("");
       },
     });
   };
@@ -730,7 +728,6 @@ export function SandboxesPage({
     const trimmedName = createName.trim();
     const trimmedRepo = createRepo.trim();
     const trimmedBranch = createBranch.trim();
-    const trimmedBaseImage = createBaseImage.trim();
     await runOpenFlow({
       targetLabel: trimmedName || effectiveCreateProfile,
       mode: "new",
@@ -742,7 +739,6 @@ export function SandboxesPage({
         : {}),
       ...(trimmedRepo ? { repo: trimmedRepo } : {}),
       ...(trimmedBranch ? { branch: trimmedBranch } : {}),
-      ...(trimmedBaseImage ? { baseImage: trimmedBaseImage } : {}),
     });
   };
 
@@ -1002,22 +998,6 @@ export function SandboxesPage({
                 onChange={(event) => setCreateBranch(event.target.value)}
               />
             </div>
-
-            <div className="flex flex-col gap-1 sm:col-span-2">
-              <label
-                htmlFor="sandboxes-create-base-image"
-                className="font-medium text-xs text-muted-foreground"
-              >
-                <T>Base image (optional)</T>
-              </label>
-              <Input
-                id="sandboxes-create-base-image"
-                size="compact"
-                value={createBaseImage}
-                placeholder="debian:bookworm-slim"
-                onChange={(event) => setCreateBaseImage(event.target.value)}
-              />
-            </div>
           </div>
 
           <div className="flex items-center justify-end gap-2">
@@ -1251,6 +1231,11 @@ export function SandboxesPage({
                           <Badge size="sm" variant="outline">
                             {sandbox.profile}
                           </Badge>
+                          {sandbox.provider ? (
+                            <Badge size="sm" variant="secondary">
+                              {sandbox.provider}
+                            </Badge>
+                          ) : null}
                           {isConnectedLive ? (
                             <Badge size="sm" variant="success">
                               <T>Connected</T>
@@ -1489,6 +1474,11 @@ export function SandboxesPage({
                       </div>
                     </div>
                     <div className="flex shrink-0 flex-wrap items-center gap-1">
+                      {profile.hasS3Plugin ? (
+                        <Badge size="sm" variant="info">
+                          s3
+                        </Badge>
+                      ) : null}
                       {profile.hasT3Plugin ? (
                         <Badge size="sm" variant="info">
                           t3

@@ -4205,6 +4205,18 @@ export const layerWsRpc = (
           controlPlaneSignIn
             .withSignIn(input)
             .pipe(Effect.flatMap(sandboxService.setProfileSetting)),
+        [WS_METHODS.sandboxCreateProfile]: (input) =>
+          controlPlaneSignIn.withSignIn(input).pipe(Effect.flatMap(sandboxService.createProfile)),
+        [WS_METHODS.sandboxRemoveProfile]: (input) =>
+          controlPlaneSignIn.withSignIn(input).pipe(Effect.flatMap(sandboxService.removeProfile)),
+        [WS_METHODS.sandboxTeam]: (input) =>
+          controlPlaneSignIn.withSignIn(input).pipe(Effect.flatMap(sandboxService.team)),
+        [WS_METHODS.sandboxAddTeamMember]: (input) =>
+          controlPlaneSignIn.withSignIn(input).pipe(Effect.flatMap(sandboxService.addTeamMember)),
+        [WS_METHODS.sandboxRemoveTeamMember]: (input) =>
+          controlPlaneSignIn
+            .withSignIn(input)
+            .pipe(Effect.flatMap(sandboxService.removeTeamMember)),
         [WS_METHODS.sandboxRemove]: (input) =>
           controlPlaneSignIn.withSignIn(input).pipe(Effect.flatMap(sandboxService.remove)),
         [WS_METHODS.sandboxControlPlaneSignInState]: (input) => controlPlaneSignIn.state(input.url),

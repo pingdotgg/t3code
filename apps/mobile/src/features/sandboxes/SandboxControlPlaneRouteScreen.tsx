@@ -5,7 +5,8 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { normalizeSandboxControlPlaneUrl } from "@t3tools/client-runtime/state/sandbox";
-import type { EnvironmentId, SandboxProfileSetting } from "@t3tools/contracts";
+import type { EnvironmentId, SandboxProfileInfo, SandboxProfileSetting } from "@t3tools/contracts";
+import { validateProfileName } from "@t3tools/shared/sandbox/cliParser";
 import { AsyncResult } from "effect/reactivity";
 import { T, useGT } from "gt-react-native";
 import { useState } from "react";
@@ -14,7 +15,9 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
+import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
+import { ListActionRow } from "../../components/ui/ListActionRow";
 import { ListRow } from "../../components/ui/ListRow";
 import { Menu } from "../../components/ui/Menu";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
@@ -31,9 +34,12 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { SettingsRow } from "../settings/components/SettingsRow";
 import { SettingsScreen } from "../settings/components/SettingsScreen";
 import { SettingsSection } from "../settings/components/SettingsSection";
-import { TextFieldRow } from "./SandboxFormRows";
+import { SettingsSwitchRow } from "../settings/components/SettingsSwitchRow";
+import { MenuSelectRow, TextFieldRow } from "./SandboxFormRows";
 import { useSandboxHost, useSandboxPreferences } from "./useSandboxHost";
-import { useSandboxProfileSettings, useSandboxStatus } from "./useSandboxStatus";
+import { useSandboxProfileSettings, useSandboxStatus, useSandboxTeam } from "./useSandboxStatus";
+
+const PROFILE_PROVIDERS = ["modal", "nitro", "exe"] as const;
 
 export function SandboxControlPlaneRouteScreen() {
   const gt = useGT();
@@ -100,31 +106,399 @@ export function SandboxControlPlaneRouteScreen() {
               <Text className="p-4 text-base text-foreground-muted">
                 <T>Loading profiles…</T>
               </Text>
-            ) : status.data.profiles.length === 0 ? (
-              <Text className="p-4 text-base text-foreground-muted">
-                {status.data.error ?? gt`This control plane has no profiles for you.`}
-              </Text>
             ) : (
-              status.data.profiles.map((profile) => (
-                <ListRow
-                  key={profile.name}
-                  label={profile.name}
-                  description={profile.provider}
-                  detail={
-                    profile.isDefault || profile.name === status.data?.defaultProfile
-                      ? gt`Default`
-                      : undefined
-                  }
-                  onPress={() =>
-                    navigation.navigate("SettingsSandboxProfile", { profile: profile.name })
-                  }
+              <>
+                {status.data.profiles.length === 0 ? (
+                  <Text className="p-4 text-base text-foreground-muted">
+                    {status.data.error ?? gt`This control plane has no profiles yet.`}
+                  </Text>
+                ) : (
+                  status.data.profiles.map((profile) => (
+                    <ListRow
+                      key={profile.name}
+                      label={profile.name}
+                      description={profile.provider}
+                      detail={
+                        profile.isDefault || profile.name === status.data?.defaultProfile
+                          ? gt`Default`
+                          : undefined
+                      }
+                      onPress={() =>
+                        navigation.navigate("SettingsSandboxProfile", { profile: profile.name })
+                      }
+                    />
+                  ))
+                )}
+                <NewControlPlaneProfileRow
+                  hostId={hostId}
+                  profiles={status.data.profiles}
+                  onCreated={status.refresh}
                 />
-              ))
+              </>
             )}
           </SettingsSection>
         ) : null}
+
+        {saved !== null && hostId !== null ? <ControlPlaneTeamSection hostId={hostId} /> : null}
       </ScrollView>
     </SettingsScreen>
+  );
+}
+
+function NewControlPlaneProfileRow(props: {
+  readonly hostId: EnvironmentId;
+  readonly profiles: ReadonlyArray<SandboxProfileInfo>;
+  readonly onCreated: () => void;
+}) {
+  const gt = useGT();
+  const createProfile = useAtomCommand(sandboxHostCommands.createProfile, {
+    label: "sandbox create profile",
+    reportFailure: false,
+  });
+  const canOperate = useAtomValue(sandboxHostCommands.createProfile.permissionAtom(props.hostId));
+  const [open, setOpen] = useState(false);
+  const [name, setName] = useState("");
+  const [repo, setRepo] = useState("");
+  const [provider, setProvider] = useState<string | null>(null);
+  const [like, setLike] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const validName = validateProfileName(name);
+
+  const submit = async () => {
+    if (!validName || busy) return;
+    setBusy(true);
+    const result = await createProfile({
+      environmentId: props.hostId,
+      input: {
+        name: validName,
+        ...(provider ? { provider } : {}),
+        ...(repo.trim() ? { repo: repo.trim() } : {}),
+        ...(like ? { like } : {}),
+      },
+    });
+    setBusy(false);
+    if (result._tag === "Failure") {
+      if (!isAtomCommandInterrupted(result)) {
+        Dialog.alert(gt`Could not create profile`, String(squashAtomCommandFailure(result)));
+      }
+      return;
+    }
+    if (!result.value.ok) {
+      Dialog.alert(gt`Could not create profile`, result.value.message);
+      return;
+    }
+    setName("");
+    setRepo("");
+    setProvider(null);
+    setLike(null);
+    setOpen(false);
+    props.onCreated();
+  };
+
+  if (!open) {
+    return (
+      <ListActionRow
+        icon="plus"
+        label={gt`New profile`}
+        disabled={!canOperate}
+        onPress={() => setOpen(true)}
+      />
+    );
+  }
+
+  return (
+    <View className="border-t border-border-subtle">
+      <TextFieldRow
+        label={gt`Name`}
+        value={name}
+        onChange={setName}
+        placeholder={gt`e.g. api`}
+        error={
+          name.trim().length > 0 && !validName
+            ? gt`Lowercase letters, digits, and dashes, starting with a letter (max 20).`
+            : null
+        }
+      />
+      <TextFieldRow
+        borderTop
+        label={gt`Repository`}
+        value={repo}
+        onChange={setRepo}
+        placeholder={gt`Optional, e.g. owner/repo`}
+        keyboardType="url"
+      />
+      <MenuSelectRow
+        borderTop
+        label={gt`Provider`}
+        value={provider ?? gt`Default`}
+        actions={[
+          { id: "__default__", title: gt`Default`, state: provider === null ? "on" : "off" },
+          ...PROFILE_PROVIDERS.map((candidate) => ({
+            id: candidate,
+            title: candidate,
+            state: provider === candidate ? ("on" as const) : ("off" as const),
+          })),
+        ]}
+        onSelect={(value) => setProvider(value === "__default__" ? null : value)}
+      />
+      {props.profiles.length > 0 ? (
+        <MenuSelectRow
+          borderTop
+          label={gt`Copy from`}
+          value={like ?? gt`Defaults`}
+          actions={[
+            { id: "__none__", title: gt`Defaults`, state: like === null ? "on" : "off" },
+            ...props.profiles.map((candidate) => ({
+              id: candidate.name,
+              title: candidate.name,
+              state: like === candidate.name ? ("on" as const) : ("off" as const),
+            })),
+          ]}
+          onSelect={(value) => setLike(value === "__none__" ? null : value)}
+        />
+      ) : null}
+      <View className="flex-row gap-3 border-t border-border-subtle p-4">
+        <Button
+          label={gt`Create profile`}
+          size="compact"
+          tone="primary"
+          disabled={!validName || !canOperate || busy}
+          loading={busy}
+          onPress={() => void submit()}
+        />
+        <Button label={gt`Cancel`} size="compact" disabled={busy} onPress={() => setOpen(false)} />
+      </View>
+    </View>
+  );
+}
+
+/** Who may sign in to the control plane, with admin actions when the signed-in person is one. */
+function ControlPlaneTeamSection({ hostId }: { readonly hostId: EnvironmentId }) {
+  const gt = useGT();
+  const team = useSandboxTeam(hostId);
+  const addMember = useAtomCommand(sandboxHostCommands.addTeamMember, {
+    label: "sandbox add team member",
+    reportFailure: false,
+  });
+  const removeMember = useAtomCommand(sandboxHostCommands.removeTeamMember, {
+    label: "sandbox remove team member",
+    reportFailure: false,
+  });
+  const canOperate = useAtomValue(sandboxHostCommands.addTeamMember.permissionAtom(hostId));
+  const [adding, setAdding] = useState(false);
+  const [email, setEmail] = useState("");
+  const [sandboxName, setSandboxName] = useState("");
+  const [isAdmin, setIsAdmin] = useState(false);
+  const [busy, setBusy] = useState(false);
+
+  // Older control planes have no `team ls`: hide quietly unless data loaded.
+  if (!team.data) return null;
+  const data = team.data;
+
+  const submitAdd = async () => {
+    const trimmed = email.trim();
+    if (!trimmed || busy) return;
+    setBusy(true);
+    const result = await addMember({
+      environmentId: hostId,
+      input: {
+        email: trimmed,
+        admin: isAdmin,
+        ...(sandboxName.trim() ? { name: sandboxName.trim() } : {}),
+      },
+    });
+    setBusy(false);
+    if (result._tag === "Failure") {
+      if (!isAtomCommandInterrupted(result)) {
+        Dialog.alert(gt`Could not add team member`, String(squashAtomCommandFailure(result)));
+      }
+      return;
+    }
+    if (!result.value.ok) {
+      Dialog.alert(gt`Could not add team member`, result.value.message);
+      return;
+    }
+    setEmail("");
+    setSandboxName("");
+    setIsAdmin(false);
+    setAdding(false);
+    team.refresh();
+  };
+
+  const toggleAdmin = async (memberEmail: string, nextAdmin: boolean) => {
+    const result = await addMember({
+      environmentId: hostId,
+      input: { email: memberEmail, admin: nextAdmin },
+    });
+    if (result._tag === "Failure") {
+      if (!isAtomCommandInterrupted(result)) {
+        Dialog.alert(gt`Could not update team member`, String(squashAtomCommandFailure(result)));
+      }
+      return;
+    }
+    if (!result.value.ok) Dialog.alert(gt`Could not update team member`, result.value.message);
+    team.refresh();
+  };
+
+  const confirmRemove = (memberEmail: string) => {
+    Dialog.alert(
+      gt`Remove ${{ email: memberEmail }}?`,
+      gt`They will no longer be able to sign in to this control plane. Their sandboxes stay.`,
+      [
+        { text: gt`Cancel`, style: "cancel" },
+        {
+          text: gt`Remove`,
+          style: "destructive",
+          onPress: () => {
+            void (async () => {
+              const result = await removeMember({
+                environmentId: hostId,
+                input: { email: memberEmail },
+              });
+              if (result._tag === "Failure") {
+                if (!isAtomCommandInterrupted(result)) {
+                  Dialog.alert(
+                    gt`Could not remove team member`,
+                    String(squashAtomCommandFailure(result)),
+                  );
+                }
+                return;
+              }
+              if (!result.value.ok) {
+                Dialog.alert(gt`Could not remove team member`, result.value.message);
+              }
+              team.refresh();
+            })();
+          },
+        },
+      ],
+    );
+  };
+
+  return (
+    <SettingsSection
+      title={gt`Team`}
+      footer={
+        data.allowDomain
+          ? gt`Who may sign in to this control plane (plus everyone at ${{ domain: data.allowDomain }}).`
+          : gt`Who may sign in to this control plane.`
+      }
+    >
+      {data.members.map((member, index) => {
+        const editable = data.admin && member.from === "control plane";
+        const isSelf = member.name !== null && member.name === data.you;
+        const detail = [
+          ...(member.name ? [member.name] : []),
+          ...(member.admin ? [gt`admin`] : []),
+          member.from === "config file" ? gt`config file` : gt`control plane`,
+        ].join(" · ");
+        return (
+          <View
+            key={member.email}
+            className={
+              index === 0
+                ? "flex-row items-center gap-1 py-3 pl-4 pr-1"
+                : "flex-row items-center gap-1 border-t border-border-subtle py-3 pl-4 pr-1"
+            }
+          >
+            <View className="min-w-0 flex-1 gap-1">
+              <Text textRole="body" className="text-foreground" numberOfLines={1}>
+                {member.email}
+              </Text>
+              <Text className="text-sm text-foreground-muted" numberOfLines={1}>
+                {detail}
+              </Text>
+            </View>
+            {editable ? (
+              <Menu
+                actions={[
+                  {
+                    id: "toggle-admin",
+                    title: member.admin ? gt`Remove admin` : gt`Make admin`,
+                    attributes: { disabled: !canOperate || (member.admin && isSelf) },
+                  },
+                  {
+                    id: "remove",
+                    title: gt`Remove`,
+                    attributes: { destructive: true, disabled: !canOperate || isSelf },
+                  },
+                ]}
+                onPressAction={({ nativeEvent }) => {
+                  if (nativeEvent.event === "toggle-admin") {
+                    void toggleAdmin(member.email, !member.admin);
+                  } else if (nativeEvent.event === "remove") {
+                    confirmRemove(member.email);
+                  }
+                }}
+              >
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={gt`Actions for ${{ email: member.email }}`}
+                  className="h-11 w-11 items-center justify-center"
+                >
+                  <SymbolView
+                    name="ellipsis"
+                    size={18}
+                    tintColorClassName="accent-icon"
+                    type="monochrome"
+                  />
+                </Pressable>
+              </Menu>
+            ) : null}
+          </View>
+        );
+      })}
+      {data.admin ? (
+        adding ? (
+          <View className="border-t border-border-subtle">
+            <TextFieldRow
+              label={gt`Email`}
+              value={email}
+              onChange={setEmail}
+              placeholder="name@example.com"
+              keyboardType="email-address"
+            />
+            <TextFieldRow
+              borderTop
+              label={gt`Sandbox username`}
+              value={sandboxName}
+              onChange={setSandboxName}
+              placeholder={gt`Optional`}
+            />
+            <SettingsSwitchRow
+              label={gt`Admin`}
+              value={isAdmin}
+              disabled={!canOperate || busy}
+              onValueChange={setIsAdmin}
+            />
+            <View className="flex-row gap-3 border-t border-border-subtle p-4">
+              <Button
+                label={gt`Add member`}
+                size="compact"
+                tone="primary"
+                disabled={!email.trim() || !canOperate || busy}
+                loading={busy}
+                onPress={() => void submitAdd()}
+              />
+              <Button
+                label={gt`Cancel`}
+                size="compact"
+                disabled={busy}
+                onPress={() => setAdding(false)}
+              />
+            </View>
+          </View>
+        ) : (
+          <ListActionRow
+            icon="person.badge.plus"
+            label={gt`Add member`}
+            disabled={!canOperate}
+            onPress={() => setAdding(true)}
+          />
+        )
+      ) : null}
+    </SettingsSection>
   );
 }
 
@@ -175,31 +549,77 @@ function ControlPlaneAccountSection() {
 
 /** Where a change is kept: the control plane says, or (older ones) it is the person's. */
 function settingScope(setting: SandboxProfileSetting): "yours" | "team" | null {
-  if (setting.scope !== undefined) return setting.scope;
-  return setting.changeable ? "yours" : null;
+  if (setting.scope === "yours" || setting.scope === "team") return setting.scope;
+  if (!setting.changeable) return null;
+  return setting.scope === null ? "team" : "yours";
 }
 
-/** A value the team set on the control plane, not the profile's config file. */
+/** A value kept on the control plane (team override or control-plane-created profile). */
 function isTeamKept(setting: SandboxProfileSetting): boolean {
-  return setting.from.startsWith("team (");
+  return setting.from.startsWith("team (") || setting.from.startsWith("profile (");
 }
 
 export function SandboxProfileRouteScreen({
   route,
 }: StaticScreenProps<{ readonly profile: string }>) {
   const gt = useGT();
+  const navigation = useNavigation();
   const insets = useSafeAreaInsets();
   const { host } = useSandboxHost();
   const hostId = host?.environmentId ?? null;
   const profile = route.params.profile;
   const settings = useSandboxProfileSettings(hostId, profile);
+  const removeProfile = useAtomCommand(sandboxHostCommands.removeProfile, {
+    label: "sandbox remove profile",
+    reportFailure: false,
+  });
+  const canRemove = useAtomValue(sandboxHostCommands.removeProfile.permissionAtom(hostId));
   const all = settings.data?.settings ?? [];
+  const stored = settings.data?.stored === true;
+  const isAdmin = settings.data?.admin === true;
   const yours = all.filter((setting) => settingScope(setting) === "yours");
-  // The team's changed on the control plane first, then the rest.
+  // Settings changed on the control plane first, then the rest.
   const team = all
     .filter((setting) => settingScope(setting) === "team")
     .sort((a, b) => Number(isTeamKept(b)) - Number(isTeamKept(a)));
   const history = settings.data?.history ?? [];
+
+  const confirmRemoveProfile = () => {
+    if (hostId === null) return;
+    Dialog.alert(
+      gt`Remove profile ${{ profile }}?`,
+      gt`It will be removed from the control plane once it has no sandboxes left.`,
+      [
+        { text: gt`Cancel`, style: "cancel" },
+        {
+          text: gt`Remove`,
+          style: "destructive",
+          onPress: () => {
+            void (async () => {
+              const result = await removeProfile({
+                environmentId: hostId,
+                input: { name: profile },
+              });
+              if (result._tag === "Failure") {
+                if (!isAtomCommandInterrupted(result)) {
+                  Dialog.alert(
+                    gt`Could not remove profile`,
+                    String(squashAtomCommandFailure(result)),
+                  );
+                }
+                return;
+              }
+              if (!result.value.ok) {
+                Dialog.alert(gt`Could not remove profile`, result.value.message);
+                return;
+              }
+              if (navigation.canGoBack()) navigation.goBack();
+            })();
+          },
+        },
+      ],
+    );
+  };
 
   return (
     <SettingsScreen title={profile}>
@@ -237,6 +657,7 @@ export function SandboxProfileRouteScreen({
                 profile={profile}
                 setting={setting}
                 scope="yours"
+                stored={stored}
                 onChanged={settings.refresh}
               />
             ))
@@ -244,8 +665,18 @@ export function SandboxProfileRouteScreen({
         </SettingsSection>
         {hostId !== null && team.length > 0 ? (
           <SettingsSection
-            title={gt`Team (you are an admin)`}
-            footer={gt`A change here applies to everyone who uses this profile, from their next sandbox on. Reset puts back what the profile's config file says.`}
+            title={
+              stored
+                ? isAdmin
+                  ? gt`Profile (you are an admin)`
+                  : gt`Profile`
+                : gt`Team (you are an admin)`
+            }
+            footer={
+              stored
+                ? gt`A change here updates this profile for everyone, from their next sandbox on. Reset restores the control plane's defaults.`
+                : gt`A change here applies to everyone who uses this profile, from their next sandbox on. Reset puts back what the profile's config file says.`
+            }
           >
             {team.map((setting, index) => (
               <ProfileSettingRow
@@ -255,6 +686,7 @@ export function SandboxProfileRouteScreen({
                 profile={profile}
                 setting={setting}
                 scope="team"
+                stored={stored}
                 onChanged={settings.refresh}
               />
             ))}
@@ -279,6 +711,17 @@ export function SandboxProfileRouteScreen({
             ))}
           </SettingsSection>
         ) : null}
+        {hostId !== null && stored && team.length > 0 ? (
+          <SettingsSection>
+            <ListActionRow
+              icon="trash"
+              tone="danger"
+              label={gt`Remove profile`}
+              disabled={!canRemove}
+              onPress={confirmRemoveProfile}
+            />
+          </SettingsSection>
+        ) : null}
       </ScrollView>
     </SettingsScreen>
   );
@@ -299,6 +742,7 @@ function ProfileSettingRow(props: {
   readonly profile: string;
   readonly setting: SandboxProfileSetting;
   readonly scope: "yours" | "team";
+  readonly stored: boolean;
   readonly onChanged: () => void;
 }) {
   const gt = useGT();
@@ -311,7 +755,7 @@ function ProfileSettingRow(props: {
     sandboxHostCommands.setProfileSetting.permissionAtom(props.hostId),
   );
   const value = settingValueText(setting.value);
-  // What can be taken back out: a value of the person's own, or one the team set here.
+  // What can be taken back out: a value of the person's own, or one kept on the control plane.
   const resettable = props.scope === "yours" ? setting.from === "yours" : isTeamKept(setting);
   const source =
     props.scope === "yours"
@@ -319,8 +763,12 @@ function ProfileSettingRow(props: {
         ? gt`yours`
         : setting.from
       : isTeamKept(setting)
-        ? gt`changed`
-        : gt`file`;
+        ? props.stored
+          ? gt`profile`
+          : gt`changed`
+        : props.stored
+          ? gt`default`
+          : gt`file`;
 
   const save = async (next: string | null) => {
     const result = await setProfileSetting({
@@ -365,7 +813,9 @@ function ProfileSettingRow(props: {
             id: "reset",
             title:
               props.scope === "team"
-                ? gt`Reset to the config file's value`
+                ? props.stored
+                  ? gt`Reset to defaults`
+                  : gt`Reset to the config file's value`
                 : gt`Reset to the team's value`,
             attributes: { disabled: !canOperate || !resettable },
           },

@@ -26,22 +26,27 @@ import {
   CommandId,
   type EnvironmentId,
   ProjectId,
+  type SandboxActionResult,
+  type SandboxAddTeamMemberInput,
   type SandboxBuildBaseImageEvent,
   type SandboxBuildBaseImageInput,
   type SandboxConnectionInfo,
   type SandboxControlPlane,
   type SandboxControlPlaneSignInState,
+  type SandboxCreateProfileInput,
   type SandboxEnsureEvent,
   type SandboxEnsureInput,
   type SandboxEntry,
-  type SandboxActionResult,
   SandboxOperationError,
   type SandboxProfileSettingsResult,
   type SandboxRemoveInput,
+  type SandboxRemoveProfileInput,
+  type SandboxRemoveTeamMemberInput,
   type SandboxSetProfileSettingInput,
   type SandboxSleepInput,
   type SandboxStatusInput,
   type SandboxStatusResult,
+  type SandboxTeamResult,
 } from "@t3tools/contracts";
 import type { ControlPlaneFetch } from "@t3tools/shared/sandbox/controlPlane";
 import * as ControlPlaneSandboxes from "@t3tools/shared/sandbox/controlPlaneSandboxes";
@@ -254,6 +259,14 @@ const directProfileSettingsAtom = Atom.family((profile: string) =>
   }).pipe(Atom.setIdleTTL(60_000), Atom.withLabel("sandbox:direct-profile-settings")),
 );
 
+const directTeamAtom = Atom.make((get) => {
+  get(directStatusRevisionAtom);
+  get(controlPlaneUrlAtom);
+  return viaControlPlane((controlPlane) =>
+    ControlPlaneSandboxes.team(controlPlane, { fetch: controlPlaneFetch }),
+  );
+}).pipe(Atom.setIdleTTL(60_000), Atom.withLabel("sandbox:direct-team"));
+
 /** The sandboxes and profiles a host lists: the control plane's own in direct mode. */
 export function sandboxStatusAtom(
   hostEnvironmentId: EnvironmentId,
@@ -272,6 +285,15 @@ export function sandboxProfileSettingsAtom(
   return isControlPlaneSandboxHost(hostEnvironmentId)
     ? directProfileSettingsAtom(profile)
     : sandboxEnvironment.profileSettings({ environmentId: hostEnvironmentId, input: { profile } });
+}
+
+/** Who may sign in to the control plane, through a host or directly. */
+export function sandboxTeamAtom(
+  hostEnvironmentId: EnvironmentId,
+): Atom.Atom<AsyncResult.AsyncResult<SandboxTeamResult, unknown>> {
+  return isControlPlaneSandboxHost(hostEnvironmentId)
+    ? directTeamAtom
+    : sandboxEnvironment.team({ environmentId: hostEnvironmentId, input: {} });
 }
 
 type SandboxHostTarget<Input> = {
@@ -328,6 +350,28 @@ export const sandboxHostCommands = {
     unknown
   >(sandboxEnvironment.setProfileSetting, (controlPlane, input) =>
     ControlPlaneSandboxes.setProfileSetting(controlPlane, input, { fetch: controlPlaneFetch }),
+  ),
+  createProfile: sandboxHostCommand<SandboxCreateProfileInput, SandboxActionResult, unknown>(
+    sandboxEnvironment.createProfile,
+    (controlPlane, input) =>
+      ControlPlaneSandboxes.createProfile(controlPlane, input, { fetch: controlPlaneFetch }),
+  ),
+  removeProfile: sandboxHostCommand<SandboxRemoveProfileInput, SandboxActionResult, unknown>(
+    sandboxEnvironment.removeProfile,
+    (controlPlane, input) =>
+      ControlPlaneSandboxes.removeProfile(controlPlane, input.name, { fetch: controlPlaneFetch }),
+  ),
+  addTeamMember: sandboxHostCommand<SandboxAddTeamMemberInput, SandboxActionResult, unknown>(
+    sandboxEnvironment.addTeamMember,
+    (controlPlane, input) =>
+      ControlPlaneSandboxes.addTeamMember(controlPlane, input, { fetch: controlPlaneFetch }),
+  ),
+  removeTeamMember: sandboxHostCommand<SandboxRemoveTeamMemberInput, SandboxActionResult, unknown>(
+    sandboxEnvironment.removeTeamMember,
+    (controlPlane, input) =>
+      ControlPlaneSandboxes.removeTeamMember(controlPlane, input.email, {
+        fetch: controlPlaneFetch,
+      }),
   ),
 };
 
@@ -721,7 +765,7 @@ async function connectAndPrepareSandboxEnvironment(input: {
  * checkout when there is one. Null means it has to be woken or connected first.
  */
 export function findLiveSandboxWorkspace(
-  sandbox: Pick<SandboxEntry, "name" | "sshHost">,
+  sandbox: Pick<SandboxEntry, "name" | "sshHost" | "s3EnvironmentId">,
 ): PreparedSandboxWorkspace | null {
   const environmentId = sandboxConnectedEnvironmentId(sandbox);
   if (environmentId === null || !environmentIsLive(environmentId)) return null;
@@ -735,7 +779,7 @@ export function findLiveSandboxWorkspace(
 
 /** The saved environment that reaches a sandbox: the one remembered for it, else one that matches. */
 export function findSandboxEnvironmentId(input: {
-  readonly sandbox: Pick<SandboxEntry, "name" | "sshHost">;
+  readonly sandbox: Pick<SandboxEntry, "name" | "sshHost" | "s3EnvironmentId">;
   readonly entries: ReadonlyMap<EnvironmentId, ConnectionCatalogEntry>;
   readonly sandboxEnvironments: Readonly<Record<string, string>>;
 }): EnvironmentId | null {
@@ -749,7 +793,7 @@ export function findSandboxEnvironmentId(input: {
 }
 
 function sandboxConnectedEnvironmentId(
-  sandbox: Pick<SandboxEntry, "name" | "sshHost">,
+  sandbox: Pick<SandboxEntry, "name" | "sshHost" | "s3EnvironmentId">,
 ): EnvironmentId | null {
   return findSandboxEnvironmentId({
     sandbox,

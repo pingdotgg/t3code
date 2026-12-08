@@ -99,6 +99,7 @@ describe("control plane sign-in", () => {
       signedIn: true,
       email: "ada@example.com",
       person: "ada",
+      admin: false,
     });
     expect(kept.get("https://sbx.example.com")?.refreshToken).toBe("refresh");
     expect(await signIns.controlPlane("https://sbx.example.com")).toEqual({

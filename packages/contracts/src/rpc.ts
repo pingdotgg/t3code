@@ -165,12 +165,16 @@ import {
 } from "./worktreeSetup.ts";
 import {
   SandboxActionResult,
+  SandboxAddTeamMemberInput,
   SandboxBuildBaseImageEvent,
   SandboxBuildBaseImageInput,
+  SandboxCreateProfileInput,
   SandboxEnsureEvent,
   SandboxEnsureInput,
   SandboxOperationError,
   SandboxRemoveInput,
+  SandboxRemoveProfileInput,
+  SandboxRemoveTeamMemberInput,
   SandboxSearchSessionsInput,
   SandboxSearchSessionsResult,
   SandboxShowSessionInput,
@@ -186,6 +190,8 @@ import {
   SandboxStatusResult,
   SandboxSyncSessionsInput,
   SandboxSyncSessionsResult,
+  SandboxTeamInput,
+  SandboxTeamResult,
   SandboxTrustRepoInput,
 } from "./sandbox.ts";
 import {
@@ -814,6 +820,11 @@ export const WS_METHODS = {
   sandboxBuildBaseImage: "sandbox.buildBaseImage",
   sandboxProfileSettings: "sandbox.profileSettings",
   sandboxSetProfileSetting: "sandbox.setProfileSetting",
+  sandboxCreateProfile: "sandbox.createProfile",
+  sandboxRemoveProfile: "sandbox.removeProfile",
+  sandboxTeam: "sandbox.team",
+  sandboxAddTeamMember: "sandbox.addTeamMember",
+  sandboxRemoveTeamMember: "sandbox.removeTeamMember",
   sandboxControlPlaneSignInState: "sandbox.controlPlaneSignInState",
   sandboxControlPlaneSignInStart: "sandbox.controlPlaneSignInStart",
   sandboxControlPlaneSignInFinish: "sandbox.controlPlaneSignInFinish",
@@ -2126,6 +2137,36 @@ const WsSandboxSetProfileSettingRpc = Rpc.make(WS_METHODS.sandboxSetProfileSetti
   error: Schema.Union([SandboxOperationError, EnvironmentAuthorizationError]),
 });
 
+const WsSandboxCreateProfileRpc = Rpc.make(WS_METHODS.sandboxCreateProfile, {
+  payload: SandboxCreateProfileInput,
+  success: SandboxActionResult,
+  error: Schema.Union([SandboxOperationError, EnvironmentAuthorizationError]),
+});
+
+const WsSandboxRemoveProfileRpc = Rpc.make(WS_METHODS.sandboxRemoveProfile, {
+  payload: SandboxRemoveProfileInput,
+  success: SandboxActionResult,
+  error: Schema.Union([SandboxOperationError, EnvironmentAuthorizationError]),
+});
+
+const WsSandboxTeamRpc = Rpc.make(WS_METHODS.sandboxTeam, {
+  payload: SandboxTeamInput,
+  success: SandboxTeamResult,
+  error: Schema.Union([SandboxOperationError, EnvironmentAuthorizationError]),
+});
+
+const WsSandboxAddTeamMemberRpc = Rpc.make(WS_METHODS.sandboxAddTeamMember, {
+  payload: SandboxAddTeamMemberInput,
+  success: SandboxActionResult,
+  error: Schema.Union([SandboxOperationError, EnvironmentAuthorizationError]),
+});
+
+const WsSandboxRemoveTeamMemberRpc = Rpc.make(WS_METHODS.sandboxRemoveTeamMember, {
+  payload: SandboxRemoveTeamMemberInput,
+  success: SandboxActionResult,
+  error: Schema.Union([SandboxOperationError, EnvironmentAuthorizationError]),
+});
+
 const WsSandboxControlPlaneSignInStateRpc = Rpc.make(WS_METHODS.sandboxControlPlaneSignInState, {
   payload: SandboxControlPlaneSignInInput,
   success: SandboxControlPlaneSignInState,
@@ -3027,6 +3068,11 @@ export const WsRpcGroup = RpcGroup.make(
   WsSandboxSleepRpc,
   WsSandboxProfileSettingsRpc,
   WsSandboxSetProfileSettingRpc,
+  WsSandboxCreateProfileRpc,
+  WsSandboxRemoveProfileRpc,
+  WsSandboxTeamRpc,
+  WsSandboxAddTeamMemberRpc,
+  WsSandboxRemoveTeamMemberRpc,
   WsSandboxControlPlaneSignInStateRpc,
   WsSandboxControlPlaneSignInStartRpc,
   WsSandboxControlPlaneSignInFinishRpc,

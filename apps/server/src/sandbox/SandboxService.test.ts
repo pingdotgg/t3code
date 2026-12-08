@@ -394,7 +394,7 @@ exit 1
   );
 
   it.effect(
-    "forwards --base-image, --image-cmd, and t3.json defaults on ensure(mode: 'new') and uses --prebuilt-image when prebuilt",
+    "uses upstream sbx up --json flags, accepts object ls --json output, and connects s3 profiles via relay",
     () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
@@ -403,13 +403,6 @@ exit 1
         const projectDir = path.join(tempDir, "repo");
         const stateDir = path.join(tempDir, "sbx-state");
         yield* fs.makeDirectory(projectDir, { recursive: true });
-        yield* fs.writeFileString(
-          path.join(projectDir, "t3.json"),
-          JSON.stringify({
-            sandboxBaseImage: "ubuntu:24.04",
-            sandboxImageCommands: ["RUN apt-get update && apt-get install -y ripgrep"],
-          }),
-        );
         const argsLog = path.join(tempDir, "args.log");
         const fakeSbx = path.join(tempDir, "sbx");
         yield* fs.writeFileString(
@@ -420,16 +413,16 @@ for arg in "$@"; do
 done
 printf '%s\n' '---' >> "${argsLog}"
 if [ "$1" = "profile" ] && [ "$2" = "ls" ]; then
-  printf '{"defaultProfile":"dev","repoConfig":null,"untrusted":null,"profiles":[{"name":"dev","provider":"Modal dev","sandboxCount":0,"plugins":["t3"],"isDefault":true,"source":"~/.config/sbx/config.toml","shared":false}]}\n'
+  printf '{"defaultProfile":"dev","profiles":[{"name":"dev","provider":"Modal dev","plugins":["s3"],"state":"DynamoDB","sandboxes":1}]}\n'
   exit 0
 fi
 if [ "$1" = "ls" ]; then
-  printf '[]\n'
+  printf '{"sandboxes":[{"name":"existing-box","profile":"dev","status":"awake","kind":"dev","repo":"acme/repo","branch":"main","workdir":"/work/repo","owner":"cole","provider":"nitro","s3EnvironmentId":"env-existing","tags":{"team":"core"}}]}\n'
   exit 0
 fi
 if [ "$1" = "-p" ]; then
-  echo "WORKDIR:/work/repo"
-  echo "pairing: http://127.0.0.1:4321/pair#token=abc"
+  echo "sbx: creating from-s3" >&2
+  printf '{"sandbox":{"name":"from-s3","workdir":"/work/repo","s3EnvironmentId":"env-new-1"}}\n'
   exit 0
 fi
 echo "unexpected: $*" >&2
@@ -439,127 +432,127 @@ exit 1
         yield* fs.chmod(fakeSbx, 0o755);
 
         const sandbox = yield* SandboxService;
-        yield* sandbox
+        const env = { PATH: tempDir, SBX_BIN: fakeSbx, SBX_STATE_DIR: stateDir };
+        const currentStatus = yield* sandbox
+          .status({ projectCwd: projectDir })
+          .pipe(
+            Effect.provideService(HostProcess.HomeDirectory, tempDir),
+            Effect.provideService(HostProcess.Environment, env),
+          );
+        assert.equal(currentStatus.sandboxes.length, 1);
+        assert.equal(currentStatus.sandboxes[0]?.provider, "nitro");
+        assert.equal(currentStatus.sandboxes[0]?.s3EnvironmentId, "env-existing");
+        assert.equal(currentStatus.sandboxes[0]?.hasS3Plugin, true);
+        assert.deepEqual(currentStatus.sandboxes[0]?.tags, { team: "core" });
+
+        const events = yield* sandbox
           .ensure({
             mode: "new",
-            name: "from-project-file",
+            name: "from-s3",
             profile: "dev",
+            provider: "nitro",
             repo: "acme/repo",
+            branch: "main",
             projectCwd: projectDir,
           })
           .pipe(
             Stream.runCollect,
             Effect.provideService(HostProcess.HomeDirectory, tempDir),
-            Effect.provideService(HostProcess.Environment, {
-              PATH: tempDir,
-              SBX_BIN: fakeSbx,
-              SBX_STATE_DIR: stateDir,
-            }),
+            Effect.provideService(HostProcess.Environment, env),
           );
 
-        yield* sandbox
-          .ensure({
-            mode: "new",
-            name: "from-prebuilt",
-            profile: "dev",
-            repo: "acme/repo",
-            baseImage: "im-prebuilt123",
-            baseImagePrebuilt: true,
-            imageCommands: ["RUN echo ignored-when-prebuilt"],
-            projectCwd: projectDir,
-          })
-          .pipe(
-            Stream.runCollect,
-            Effect.provideService(HostProcess.HomeDirectory, tempDir),
-            Effect.provideService(HostProcess.Environment, {
-              PATH: tempDir,
-              SBX_BIN: fakeSbx,
-              SBX_STATE_DIR: stateDir,
-            }),
-          );
+        const ready = events.find((event) => event.stage === "ready");
+        assert.deepEqual(ready?.connection, {
+          kind: "relay",
+          environmentId: "env-new-1",
+          sandboxWorkdir: "/work/repo",
+        });
 
         const logged = yield* fs.readFileString(argsLog);
-        assert.include(logged, "<--base-image>\n<ubuntu:24.04>");
-        assert.include(logged, "<--image-cmd>\n<RUN apt-get update && apt-get install -y ripgrep>");
-        assert.include(logged, "<--prebuilt-image>\n<im-prebuilt123>");
-        assert.isFalse(logged.includes("<RUN echo ignored-when-prebuilt>"));
+        assert.include(logged, "<--provider>\n<nitro>");
+        assert.include(logged, "<--no-open>\n<--json>");
+        assert.isFalse(logged.includes("<--base-image>"));
+        assert.isFalse(logged.includes("<--prebuilt-image>"));
+        assert.isFalse(logged.includes("<--image-cmd>"));
       }),
   );
 
-  it.effect("streams buildBaseImage progress and parses JSON imageId for build and bake", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const tempDir = yield* fs.makeTempDirectoryScoped();
-      const projectDir = path.join(tempDir, "repo");
-      yield* fs.makeDirectory(projectDir, { recursive: true });
-      const argsLog = path.join(tempDir, "build-args.log");
-      const fakeSbx = path.join(tempDir, "sbx");
-      yield* fs.writeFileString(
-        fakeSbx,
-        `#!/bin/sh
+  it.effect(
+    "streams buildBaseImage progress and parses upstream image build/bake JSON output",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const tempDir = yield* fs.makeTempDirectoryScoped();
+        const projectDir = path.join(tempDir, "repo");
+        yield* fs.makeDirectory(projectDir, { recursive: true });
+        const argsLog = path.join(tempDir, "build-args.log");
+        const fakeSbx = path.join(tempDir, "sbx");
+        yield* fs.writeFileString(
+          fakeSbx,
+          `#!/bin/sh
 for arg in "$@"; do
   printf '<%s>\n' "$arg" >> "${argsLog}"
 done
 printf '%s\n' '---' >> "${argsLog}"
 echo "sbx: building image layer" >&2
 if echo "$*" | grep -q "bake"; then
-  printf '{"imageId":"im-baked-99","base":"debian:bookworm-slim","repo":"acme/repo","branch":"main","prebuilt":true}\n'
+  printf '{"image":"modal:im-baked-99","provider":"modal","base":"debian:bookworm-slim","layers":["base"],"repo":"acme/repo","branch":"main","seconds":12}\n'
 else
-  printf '{"imageId":"im-built-42","base":"debian:bookworm-slim","steps":["RUN apt-get update"],"prebuilt":true}\n'
+  printf '{"image":"modal:im-built-42","provider":"modal","base":"debian:bookworm-slim","layers":["base"],"seconds":8}\n'
 fi
 `,
-      );
-      yield* fs.chmod(fakeSbx, 0o755);
-
-      const sandbox = yield* SandboxService;
-      const buildEvents = yield* sandbox
-        .buildBaseImage({
-          mode: "build",
-          profile: "dev",
-          baseImage: "debian:bookworm-slim",
-          imageCommands: ["RUN apt-get update"],
-          projectCwd: projectDir,
-        })
-        .pipe(
-          Stream.runCollect,
-          Effect.provideService(HostProcess.HomeDirectory, tempDir),
-          Effect.provideService(HostProcess.Environment, {
-            PATH: tempDir,
-            SBX_BIN: fakeSbx,
-          }),
         );
+        yield* fs.chmod(fakeSbx, 0o755);
 
-      const readyBuild = buildEvents.find((event) => event.stage === "ready");
-      assert.equal(readyBuild?.imageId, "im-built-42");
-      assert.equal(readyBuild?.prebuilt, true);
-      assert.isTrue(buildEvents.some((event) => event.logLine === "sbx: building image layer"));
+        const sandbox = yield* SandboxService;
+        const buildEvents = yield* sandbox
+          .buildBaseImage({
+            mode: "build",
+            profile: "dev",
+            projectCwd: projectDir,
+          })
+          .pipe(
+            Stream.runCollect,
+            Effect.provideService(HostProcess.HomeDirectory, tempDir),
+            Effect.provideService(HostProcess.Environment, {
+              PATH: tempDir,
+              SBX_BIN: fakeSbx,
+            }),
+          );
 
-      const bakeEvents = yield* sandbox
-        .buildBaseImage({
-          mode: "bake",
-          profile: "dev",
-          baseImage: "debian:bookworm-slim",
-          repo: "acme/repo",
-          branch: "main",
-          setupCmd: "pnpm install",
-          projectCwd: projectDir,
-        })
-        .pipe(
-          Stream.runCollect,
-          Effect.provideService(HostProcess.HomeDirectory, tempDir),
-          Effect.provideService(HostProcess.Environment, {
-            PATH: tempDir,
-            SBX_BIN: fakeSbx,
-          }),
+        const readyBuild = buildEvents.find((event) => event.stage === "ready");
+        assert.equal(readyBuild?.imageId, "modal:im-built-42");
+        assert.equal(readyBuild?.prebuilt, true);
+        assert.isTrue(buildEvents.some((event) => event.logLine === "sbx: building image layer"));
+
+        const bakeEvents = yield* sandbox
+          .buildBaseImage({
+            mode: "bake",
+            profile: "dev",
+            repo: "acme/repo",
+            branch: "main",
+            projectCwd: projectDir,
+          })
+          .pipe(
+            Stream.runCollect,
+            Effect.provideService(HostProcess.HomeDirectory, tempDir),
+            Effect.provideService(HostProcess.Environment, {
+              PATH: tempDir,
+              SBX_BIN: fakeSbx,
+            }),
+          );
+
+        const readyBake = bakeEvents.find((event) => event.stage === "ready");
+        assert.equal(readyBake?.imageId, "modal:im-baked-99");
+        const logged = yield* fs.readFileString(argsLog);
+        assert.include(logged, "<-p>\n<dev>\n<image>\n<build>\n<--json>");
+        assert.include(
+          logged,
+          "<-p>\n<dev>\n<image>\n<bake>\n<--repo>\n<acme/repo>\n<--branch>\n<main>\n<--json>",
         );
-
-      const readyBake = bakeEvents.find((event) => event.stage === "ready");
-      assert.equal(readyBake?.imageId, "im-baked-99");
-      const logged = yield* fs.readFileString(argsLog);
-      assert.include(logged, "<-p>\n<dev>\n<image>\n<build>");
-      assert.include(logged, "<--setup-cmd>\n<pnpm install>");
-      assert.include(logged, "<--json>");
-    }),
+        assert.isFalse(logged.includes("<--setup-cmd>"));
+        assert.isFalse(logged.includes("<--base-image>"));
+      }),
   );
 });

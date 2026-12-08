@@ -1101,6 +1101,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const projectScopeFilter = useComboboxFilter();
   const allProjectSnapshotsReady = useAllEnvironmentProjectSnapshotsReady();
   const allProjectConfigsReady = useAtomValue(environmentProjects.projectConfigsReadyAtom);
+  const pendingSyncKeys = useAtomValue(threadEnvironment.pendingSyncKeysAtom);
   // Safari may click after Ctrl+click opens settings; suppress that selection until the picker reopens.
   const suppressNextScopeChangeRef = useRef(false);
   const highlightedProjectScopeKeyRef = useRef<string | null>(null);
@@ -3973,6 +3974,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       dragState === null || isContextDrag
                         ? undefined
                         : groupOutlines.get(dragState.activeKey);
+                    const settledHasPendingSync =
+                      pendingSyncKeys.size > 0 &&
+                      renderedSettledThreads.some((thread) => {
+                        const key = threadShellKey(thread);
+                        return !outlines.has(key) && pendingSyncKeys.has(key);
+                      });
                     const renderThreadRow = (
                       thread: EnvironmentThreadShell,
                       section: SidebarSection,
@@ -4075,6 +4082,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           isSandbox={sandboxEnvironmentIds.has(thread.environmentId)}
                           sandboxSleepState={
                             sandboxSleepStates.byEnvironmentId.get(thread.environmentId) ?? null
+                          }
+                          reservePendingStatusWidth={
+                            section === "settled" && rowVariant === "slim" && settledHasPendingSync
                           }
                           project={
                             projectByKey.get(`${thread.environmentId}:${thread.projectId}`) ?? null

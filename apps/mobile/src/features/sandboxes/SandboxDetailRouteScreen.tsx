@@ -38,7 +38,11 @@ export function SandboxDetailRouteScreen({ route }: StaticScreenProps<{ readonly
   const [now] = useState(Date.now);
   const name = route.params.name;
   const sandbox = status.data?.sandboxes.find((candidate) => candidate.name === name) ?? null;
-  const connection = connectionOf({ name, sshHost: sandbox?.sshHost ?? null });
+  const connection = connectionOf({
+    name,
+    sshHost: sandbox?.sshHost ?? null,
+    ...(sandbox?.s3EnvironmentId !== undefined ? { s3EnvironmentId: sandbox.s3EnvironmentId } : {}),
+  });
   const chats = threadShells
     .filter(
       (thread) => thread.environmentId === connection.environmentId && thread.archivedAt === null,
@@ -72,6 +76,9 @@ export function SandboxDetailRouteScreen({ route }: StaticScreenProps<{ readonly
                 detail={connection.connected ? gt`Connected` : gt`Not connected`}
               />
               <ListRowLayout label={gt`Profile`} detail={sandbox.profile} />
+              {sandbox.provider ? (
+                <ListRowLayout label={gt`Runs on`} detail={sandbox.provider} />
+              ) : null}
               {sandbox.repo ? (
                 <ListRowLayout label={gt`Repository`} detail={sandboxRepoLabel(sandbox.repo)} />
               ) : null}

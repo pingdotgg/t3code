@@ -19,7 +19,7 @@ export function TextFieldRow(props: {
   readonly error?: string | null;
   readonly disabled?: boolean;
   readonly multiline?: boolean;
-  readonly keyboardType?: "default" | "url";
+  readonly keyboardType?: "default" | "url" | "email-address";
   readonly borderTop?: boolean;
 }) {
   return (
