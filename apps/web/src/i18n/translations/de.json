@@ -23201,5 +23201,10 @@
   "dbda6ae6084ee85b": "Computersteuerung ist eingeschaltet, aber Cua Driver konnte nicht neu starten. Öffne das Setup erneut.",
   "143cde2e0b8d2e7c": "Einrichten",
   "3abca8abdc50c25b": "cua driver apps desktop bildschirm klicken tippen agenten steuerung computersteuerung mac linux windows",
-  "a0809e01f812ef4f": "Das Speichern ist fehlgeschlagen. Versuch es erneut."
+  "a0809e01f812ef4f": "Das Speichern ist fehlgeschlagen. Versuch es erneut.",
+  "30befc98db5c22b7": "Verwendet deinen Computer",
+  "f624d18fa6181f60": "Stoppen",
+  "e08615e08e925ba9": "Schwebende Vorschau der Computersteuerung",
+  "8ee720af9d54a762": "Vorschau nicht verfügbar",
+  "7d057a319b98d72b": "Wartet auf den Agenten…"
 }
