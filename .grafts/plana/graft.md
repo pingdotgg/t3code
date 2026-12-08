@@ -11,7 +11,6 @@ fork:
   repo: .
   upstream: https://github.com/pingdotgg/t3code.git
   install: none
-  track: main
 status: applied
 ---
 
