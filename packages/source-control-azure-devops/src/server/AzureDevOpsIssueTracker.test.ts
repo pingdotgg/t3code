@@ -1,6 +1,9 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
@@ -248,6 +251,48 @@ describe("AzureDevOpsIssueTracker", () => {
       const workflow = yield* Effect.flip(api.getIssue({ ...target, scope: "acme/Other" }));
       expect(workflow).toMatchObject({ operation: "getIssue", reason: "failed" });
       expect(workflow.cause).toMatchObject({ cause: "workitemtypes unavailable" });
+    }),
+  );
+
+  it.effect("shares a types read between details opened together, and only while it runs", () =>
+    Effect.gen(function* () {
+      const typeReads: string[] = [];
+      const gate = yield* Deferred.make<void>();
+      // The item, comments and updates of all three details, each started after its types read.
+      let otherReads = 0;
+      const allStarted = yield* Deferred.make<void>();
+      const api = yield* AzureDevOpsIssueTracker.make.pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            NodeFileSystem.layer,
+            Layer.mock(AzureDevOpsCli.AzureDevOpsCli)({
+              execute: ({ args }) => {
+                const types = args[args.indexOf("--resource") + 1] === "workitemtypes";
+                if (types) typeReads.push(args[args.indexOf("--organization") + 1]!);
+                else if ((otherReads += 1) === 9) Deferred.doneUnsafe(allStarted, Exit.void);
+                return Effect.as(
+                  types ? Deferred.await(gate) : Effect.void,
+                  TestSourceControlHost.processOutput(answer(args)),
+                );
+              },
+            }),
+          ),
+        ),
+      );
+      const detail = (key: string, scope = "acme/Web App") =>
+        api.getIssue({ cwd: "/w", host: "dev.azure.com", scope, key });
+      const together = yield* Effect.forkChild(
+        Effect.all([detail("7"), detail("8"), detail("7", "other/Web App")], {
+          concurrency: "unbounded",
+        }),
+      );
+      yield* Deferred.await(allStarted);
+      yield* Deferred.succeed(gate, undefined);
+      yield* Fiber.join(together);
+      expect(typeReads).toEqual(["https://dev.azure.com/acme", "https://dev.azure.com/other"]);
+      // A detail opened afterwards reads the project's workflow as it is now.
+      yield* detail("7");
+      expect(typeReads).toHaveLength(3);
     }),
   );
 

@@ -147,6 +147,13 @@ function parseScope(
   return { organization: `https://${host}/${encodeURIComponent(organization)}`, project };
 }
 
+function projectKey(
+  cwd: string,
+  scope: { readonly organization: string; readonly project: string },
+): string {
+  return JSON.stringify([cwd, scope.organization, scope.project]);
+}
+
 function parseNumber(key: string): number | null {
   return /^[1-9]\d{0,9}$/.test(key) ? Number(key) : null;
 }
@@ -377,6 +384,15 @@ export const make: Effect.Effect<
       capacity: 256,
       timeToLive: (exit) => (Exit.isSuccess(exit) ? CLOSED_STATES_TTL : Duration.zero),
     });
+  // Details opened together, as after a restart, share one in-flight types read per project
+  // instead of each queueing its own `az` for the same answer. Nothing outlives the read.
+  const detailTypeReads = yield* Cache.makeWith(
+    (key: string) => {
+      const [cwd, organization, project] = JSON.parse(key) as [string, string, string];
+      return workItemTypes({ cwd, organization, project, operation: "getIssue" });
+    },
+    { capacity: Infinity, timeToLive: () => Duration.zero },
+  );
 
   const workItem = (input: {
     readonly cwd: string;
@@ -706,7 +722,9 @@ export const make: Effect.Effect<
         Effect.flatMap(
           Effect.fnUntraced(function* (scope) {
             const at = { ...scope, cwd: input.cwd, operation: "getIssue" };
-            const typesRead = yield* Effect.cached(workItemTypes(at));
+            const typesRead = yield* Effect.cached(
+              Cache.get(detailTypeReads, projectKey(input.cwd, scope)),
+            );
             const closed = Effect.map(typesRead, closedStateNames);
             // Every `az` call costs seconds of startup, so nothing that needs only the id waits on
             // another read. A failed workflow read still decides the error, then the item's own.
