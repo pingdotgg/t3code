@@ -410,6 +410,7 @@ export function applyServerSettingsPatch(
     // Entry replacement: deepMerge would keep keys the client meant to clear.
     projectSettingsOverrides: projectSettingsOverridesPatch,
     projectThreadFolders: projectThreadFoldersPatch,
+    mcpAppAllowedServers: mcpAppAllowedServersPatch,
     projectAgentBrowserAccessOverrides: _legacyBrowserAccess,
     projectAutoPullOverrides: _legacyAutoPull,
     projectScriptOverrides: _legacyScripts,
@@ -606,6 +607,14 @@ export function applyServerSettingsPatch(
           projectThreadFolders: mergeSettingsEntries(
             current.projectThreadFolders,
             projectThreadFoldersPatch,
+          ),
+        }
+      : {}),
+    ...(mcpAppAllowedServersPatch !== undefined
+      ? {
+          mcpAppAllowedServers: mergeSettingsEntries(
+            current.mcpAppAllowedServers,
+            mcpAppAllowedServersPatch,
           ),
         }
       : {}),

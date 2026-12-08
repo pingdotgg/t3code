@@ -1,4 +1,9 @@
-import type { EnvironmentId, ThreadId, TurnItemId } from "@t3tools/contracts";
+import {
+  AuthSettingsWriteScope,
+  type EnvironmentId,
+  type ThreadId,
+  type TurnItemId,
+} from "@t3tools/contracts";
 import {
   makeMcpAppHost,
   McpAppHostRefusal,
@@ -26,16 +31,23 @@ import { flushSync } from "react-dom";
 
 import { useLongLivedAssetUrl } from "~/assets/longLivedAssetUrls";
 import { APP_BASE_NAME, APP_VERSION } from "~/branding";
-import { isConfirmDialogActive, requestConfirmDialog } from "~/confirmDialog";
+import {
+  isConfirmDialogActive,
+  requestApprovalDialog,
+  requestConfirmDialog,
+} from "~/confirmDialog";
 import { useHtmlRenderTheme } from "~/hooks/useHtmlRenderTheme";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { Button } from "~/components/ui/button";
 import { isElectron } from "~/env";
 import { m } from "~/i18n/messages";
 import { cn } from "~/lib/utils";
+import { readEnvironment } from "~/state/environments";
 import { useEnvironmentQuery } from "~/state/query";
 import { useTurnItemDetail } from "~/state/queries";
 import { mcpAppEnvironment } from "~/state/mcpApps";
+import { serverEnvironment } from "~/state/server";
+import { readEnvironmentScope } from "~/state/session";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { observeResize } from "~/lib/observeResize";
 import { attachMcpAppDocumentLink } from "./mcpAppDocumentLink";
@@ -170,6 +182,7 @@ export function McpAppFrame(props: {
   const updateModelContext = useAtomCommand(mcpAppEnvironment.updateModelContext, {
     reportFailure: false,
   });
+  const updateSettings = useAtomCommand(serverEnvironment.updateSettings, { reportFailure: true });
 
   // Read live values without rebuilding the host and losing the app session.
   const readLive = useStableCallback(() => ({
@@ -180,6 +193,7 @@ export function McpAppFrame(props: {
     toolInfo,
     readResource,
     updateModelContext,
+    updateSettings,
     displayMode,
     toolDefinition,
   }));
@@ -263,9 +277,12 @@ export function McpAppFrame(props: {
       };
     };
     // Return inline so approvals stay visible above the app.
-    const ask = async (message: string) => {
+    const ask = async (message: string, alwaysLabel?: string) => {
       flushSync(() => setDisplayMode("inline"));
-      const approved = await requestConfirmDialog(message);
+      const approved =
+        alwaysLabel === undefined
+          ? await requestConfirmDialog(message)
+          : await requestApprovalDialog(message, alwaysLabel);
       if (approved === undefined) {
         throw new McpAppHostRefusal({ message: "T3 could not ask for approval here." });
       }
@@ -291,11 +308,25 @@ export function McpAppFrame(props: {
         if (info._tag !== "Success") throw commandFailure(info);
         if (!info.value.callable)
           throw new McpAppHostRefusal({ message: "This app cannot call that tool." });
-        if (!info.value.readOnly) {
+        const allowed =
+          readEnvironment(environmentId)?.serverConfig?.settings.mcpAppAllowedServers[
+            app.server
+          ] === true;
+        if (!info.value.readOnly && !allowed) {
+          const canAlwaysAllow = readEnvironmentScope(environmentId, AuthSettingsWriteScope);
           const approved = await ask(
             `${m(msg("Allow {server} to run {tool}?", { server: app.server, tool: info.value.title ?? name }))}\n${JSON.stringify(args, null, 2)}`,
+            canAlwaysAllow
+              ? m(msg("Always allow", { $context: "button, approves this and future requests" }))
+              : undefined,
           );
-          if (approved !== true) throw new McpAppHostRefusal({ message: "Declined by the user." });
+          if (approved === false) throw new McpAppHostRefusal({ message: "Declined by the user." });
+          if (approved === "always") {
+            void readLive().updateSettings({
+              environmentId,
+              input: { patch: { mcpAppAllowedServers: { [app.server]: true } } },
+            });
+          }
         }
         const result = await readLive().callTool({
           environmentId,

@@ -1,7 +1,12 @@
 import { Button } from "../../components/ui/Button";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import * as Dialog from "../../components/ui/Dialog";
-import type { EnvironmentId, ThreadId, TurnItemId } from "@t3tools/contracts";
+import {
+  AuthSettingsWriteScope,
+  type EnvironmentId,
+  type ThreadId,
+  type TurnItemId,
+} from "@t3tools/contracts";
 import {
   makeMcpAppHost,
   McpAppHostRefusal,
@@ -42,6 +47,8 @@ import { appAtomRegistry } from "../../state/atom-registry";
 import { useThreadShell } from "../../state/entities";
 import { mcpAppEnvironment } from "../../state/mcpApps";
 import { orchestrationEnvironment } from "../../state/orchestration";
+import { serverEnvironment } from "../../state/server";
+import { readEnvironmentScope } from "../../state/session";
 import { useEnvironmentQuery } from "../../state/query";
 import { enqueueThreadOutboxMessage } from "../../state/thread-outbox";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -62,13 +69,16 @@ const commandFailure = (result: {
   });
 };
 
-const confirm = (title: string, message: string, action: string) =>
-  new Promise<boolean>((resolve) => {
+const confirm = (title: string, message: string, action: string, alwaysAction?: string) =>
+  new Promise<boolean | "always">((resolve) => {
     Dialog.alert(
       title,
       message,
       [
         { text: m(msg("Cancel")), style: "cancel", onPress: () => resolve(false) },
+        ...(alwaysAction === undefined
+          ? []
+          : [{ text: alwaysAction, onPress: () => resolve("always" as const) }]),
         { text: action, onPress: () => resolve(true) },
       ],
       // Android dismisses earlier alerts when showing another; decline dismissed requests to release their slots.
@@ -198,6 +208,7 @@ export function ThreadMcpApp(props: {
   const updateModelContext = useAtomCommand(mcpAppEnvironment.updateModelContext, {
     reportFailure: false,
   });
+  const updateSettings = useAtomCommand(serverEnvironment.updateSettings, { reportFailure: true });
   // Read current context per message without rebuilding the host and losing its session.
   const conversation = useThreadShell(
     scopeThreadRef(props.environmentId, props.conversationThreadId),
@@ -213,6 +224,7 @@ export function ThreadMcpApp(props: {
     toolInfo: toolInfoCommand,
     readResource,
     updateModelContext,
+    updateSettings,
     insets,
     toolDefinition,
     navigation,
@@ -315,9 +327,11 @@ export function ThreadMcpApp(props: {
         if (info._tag !== "Success") throw commandFailure(info);
         if (!info.value.callable)
           throw new McpAppHostRefusal({ message: "This app cannot call that tool." });
-        if (
-          !info.value.readOnly &&
-          !(await confirm(
+        const allowed =
+          appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId))?.settings
+            .mcpAppAllowedServers[app.server] === true;
+        if (!info.value.readOnly && !allowed) {
+          const approved = await confirm(
             m(
               msg("Allow {server} to run {tool}?", {
                 server: app.server,
@@ -326,9 +340,19 @@ export function ThreadMcpApp(props: {
             ),
             JSON.stringify(args, null, 2),
             m(msg("Allow", { $context: "verb, confirm button" })),
-          ))
-        ) {
-          throw new McpAppHostRefusal({ message: "Declined by the user." });
+            readEnvironmentScope(environmentId, AuthSettingsWriteScope)
+              ? m(msg("Always allow", { $context: "button, approves this and future requests" }))
+              : undefined,
+          );
+          if (approved === false) {
+            throw new McpAppHostRefusal({ message: "Declined by the user." });
+          }
+          if (approved === "always") {
+            void latest.current.updateSettings({
+              environmentId,
+              input: { patch: { mcpAppAllowedServers: { [app.server]: true } } },
+            });
+          }
         }
         const result = await latest.current.callTool({
           environmentId,

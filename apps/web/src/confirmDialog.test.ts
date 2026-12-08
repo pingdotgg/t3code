@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it } from "vite-plus/test";
 import {
   completeConfirmDialogClose,
   readConfirmDialogState,
+  requestApprovalDialog,
   requestConfirmDialog,
   resetConfirmDialogForTests,
   respondToConfirmDialog,
@@ -50,6 +51,25 @@ describe("confirm dialog coordinator", () => {
     await expect(second).resolves.toBe(true);
     completeConfirmDialogClose();
     expect(readConfirmDialogState()).toEqual({ status: "idle" });
+    unregister();
+  });
+
+  it("offers an always action only to approval requests", async () => {
+    const unregister = mountHost();
+    const approval = requestApprovalDialog("Allow datadog to run flags?", "Always allow");
+    expect(readConfirmDialogState()).toMatchObject({
+      status: "confirming",
+      alwaysLabel: "Always allow",
+    });
+
+    respondToConfirmDialog("always");
+    await expect(approval).resolves.toBe("always");
+    completeConfirmDialogClose();
+
+    const plain = requireConfirmation(requestConfirmDialog("Delete the thread?"));
+    expect(readConfirmDialogState()).toMatchObject({ alwaysLabel: undefined });
+    respondToConfirmDialog(true);
+    await expect(plain).resolves.toBe(true);
     unregister();
   });
 

@@ -933,6 +933,13 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("ghq clone destination host owner repository root layout")],
   },
   {
+    id: "mcp-app-allowed-servers",
+    title: msg("Always-allowed MCP servers"),
+    to: "/settings/threads",
+    scope: "environment-defaults",
+    searchTerms: [msg("mcp app tool approval confirm prompt trust always allow")],
+  },
+  {
     id: "unpin-confirmation",
     title: msg("Unpin confirmation"),
     to: "/settings/general",

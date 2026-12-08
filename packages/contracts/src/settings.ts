@@ -1501,6 +1501,10 @@ export const ServerSettings = Schema.Struct({
   ),
   /** Fold once so restarts cannot undo later UI resets. */
   projectSettingsFolded: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  /** MCP servers whose embedded apps may call tools without asking, keyed by server name. */
+  mcpAppAllowedServers: Schema.Record(TrimmedNonEmptyString, Schema.Literal(true)).pipe(
+    Schema.withDecodingDefault(Effect.succeed({})),
+  ),
 
   enableAgentDeviceAccess: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   /** Enabling the Device panel must not grant providers device control. */
@@ -1955,6 +1959,10 @@ export const ServerSettingsPatch = Schema.Struct({
   /** Replaces each project's folders; null removes them. */
   projectThreadFolders: Schema.optionalKey(
     Schema.Record(ProjectId, Schema.NullOr(Schema.Array(ProjectThreadFolder))),
+  ),
+  /** Null removes a server. */
+  mcpAppAllowedServers: Schema.optionalKey(
+    Schema.Record(TrimmedNonEmptyString, Schema.NullOr(Schema.Literal(true))),
   ),
   /** Replaces each project's override set; null removes it. Omitted providerInstances retains its stored value. */
   projectSettingsOverrides: Schema.optionalKey(

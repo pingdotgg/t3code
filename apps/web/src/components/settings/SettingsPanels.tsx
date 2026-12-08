@@ -3,7 +3,7 @@ import { m as resolveMessage } from "~/i18n/messages";
 import { useAtomValue } from "@effect/atom-react";
 import { NotificationSettings } from "./NotificationSettings";
 import { PRIVACY_POLICY_URL } from "../../legalLinks";
-import { CheckIcon } from "lucide-react";
+import { CheckIcon, XIcon } from "lucide-react";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useRef, useState } from "react";
@@ -2372,7 +2372,55 @@ export function ThreadsSettingsPanel() {
           />
         </AdvancedSettings>
       </SettingsSection>
+      {isProjectScope ? null : (
+        <SettingsSection id="mcp-apps" title={gt("MCP apps")}>
+          <McpAppAllowedServersSetting />
+        </SettingsSection>
+      )}
     </SettingsPageContainer>
+  );
+}
+
+function McpAppAllowedServersSetting() {
+  const setting = useSearchableSetting();
+  const gt = useGT();
+  const servers = useScopedSettings((settings) => Object.keys(settings.mcpAppAllowedServers));
+  const updateSettings = useUpdateScopedSettings();
+
+  return (
+    <SettingsRow
+      serverScoped
+      settingKeys={["mcpAppAllowedServers"]}
+      {...setting("mcp-app-allowed-servers")}
+      description={
+        <T>
+          Apps from these MCP servers run tools without asking. Choose Always allow when an app asks
+          to add its server.
+        </T>
+      }
+      control={
+        servers.length === 0 ? (
+          <span className="text-muted-foreground text-sm">
+            <T>None</T>
+          </span>
+        ) : (
+          <div className="flex flex-wrap justify-end gap-1.5">
+            {servers.map((server) => (
+              <Button
+                key={server}
+                size="compact"
+                variant="outline"
+                aria-label={gt("Ask again before {server} runs tools", { server })}
+                onClick={() => updateSettings({ mcpAppAllowedServers: { [server]: null } })}
+              >
+                {server}
+                <XIcon />
+              </Button>
+            ))}
+          </div>
+        )
+      }
+    />
   );
 }
 

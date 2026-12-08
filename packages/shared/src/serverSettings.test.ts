@@ -728,6 +728,16 @@ describe("serverSettings helpers", () => {
     expect(removed.projectThreadFolders).toEqual({ [api]: [folder("db", ["t3"])] });
   });
 
+  it("adds and removes always-allowed MCP app servers one at a time", () => {
+    const added = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
+      mcpAppAllowedServers: { datadog: true },
+    });
+    const both = applyServerSettingsPatch(added, { mcpAppAllowedServers: { linear: true } });
+    expect(both.mcpAppAllowedServers).toEqual({ datadog: true, linear: true });
+    const removed = applyServerSettingsPatch(both, { mcpAppAllowedServers: { datadog: null } });
+    expect(removed.mcpAppAllowedServers).toEqual({ linear: true });
+  });
+
   it("replaces and removes individual usage prices without clobbering other models", () => {
     const prices = { inputCostPerMillionTokens: 2, outputCostPerMillionTokens: 8 };
     const current = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
