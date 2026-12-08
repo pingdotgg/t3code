@@ -1,10 +1,11 @@
+import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { T, useGT } from "gt-react";
 import { ArchiveIcon, ExternalLinkIcon, PlayIcon } from "lucide-react";
-import type { DragEvent } from "react";
+import { useState, type DragEvent } from "react";
 
+import { useNewThreadHandler } from "../../hooks/useHandleNewThread";
 import { useProjects } from "../../state/entities";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
-import { usePullRequestHandoffs } from "../pullRequest/usePullRequestActions";
 import { Button } from "../ui/button";
 import type { KanbanReviewEntry } from "./kanbanReviewRequests";
 import { type KanbanCardKey, useKanbanStore } from "./kanbanStore";
@@ -24,13 +25,23 @@ export function KanbanReviewCard(props: {
       (candidate) =>
         candidate.environmentId === entry.environmentId && candidate.id === entry.projectId,
     ) ?? null;
-  const { handoff, startHandoff } = usePullRequestHandoffs({
-    environmentId: entry.environmentId,
-    detail:
-      project === null
-        ? null
-        : { projectId: entry.projectId, workspaceRoot: project.workspaceRoot, url: entry.url },
-  });
+  const handleNewThread = useNewThreadHandler();
+  const [starting, setStarting] = useState(false);
+  // A worktree of its own, cut from the request's branch, so the main checkout never moves.
+  const startReview = () => {
+    setStarting(true);
+    void handleNewThread(scopeProjectRef(entry.environmentId, entry.projectId), {
+      prompt: gt`Review this merge request: ${{ url: entry.url }}. Read the changes, then list the problems you find, most important first.`,
+      envMode: "worktree",
+      branch: entry.headBranch,
+      worktreePath: null,
+      startFromOrigin: true,
+    }).then((opened) => {
+      setStarting(false);
+      // The thread's own card follows the review from here.
+      if (opened !== null) archiveCard(props.cardKey);
+    });
+  };
   return (
     <article
       draggable
@@ -59,16 +70,8 @@ export function KanbanReviewCard(props: {
         <Button
           size="xs"
           variant="ghost"
-          disabled={project === null || handoff !== null}
-          onClick={() =>
-            void startHandoff(
-              "review",
-              {
-                prompt: gt`Review this merge request: ${{ url: entry.url }}. Read the changes, then list the problems you find, most important first.`,
-              },
-              "worktree",
-            )
-          }
+          disabled={project === null || starting}
+          onClick={startReview}
         >
           <PlayIcon />
           <T>Start review</T>

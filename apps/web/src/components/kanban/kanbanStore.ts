@@ -120,6 +120,9 @@ interface KanbanStoreState {
   /** Worktrees the user kept or removed after their card was archived or merged: no more asking. */
   readonly settledWorktrees: Readonly<Record<string, true>>;
   settleWorktree: (worktreePath: string) => void;
+  /** To review shows only requests with one of these labels; none shows them all. */
+  readonly reviewLabels: ReadonlyArray<string>;
+  setReviewLabels: (labels: ReadonlyArray<string>) => void;
   /** Adds a card to Backlog, or to `column` as if it were dragged there. */
   addCard: (input: KanbanCardContent, column?: KanbanColumnId) => string;
   updateCard: (id: string, input: KanbanCardContent) => void;
@@ -206,6 +209,12 @@ function decodeCoordinator(value: unknown): KanbanCoordinatorRef | null {
   const { environmentId, threadId, draftId } = value as Record<string, unknown>;
   if (typeof environmentId !== "string" || typeof threadId !== "string") return null;
   return { environmentId, threadId, draftId: typeof draftId === "string" ? draftId : null };
+}
+
+function decodeReviewLabels(value: unknown): string[] {
+  return Array.isArray(value)
+    ? value.filter((label): label is string => typeof label === "string")
+    : [];
 }
 
 function decodeSettledWorktrees(value: unknown): Record<string, true> {
@@ -316,10 +325,12 @@ export const useKanbanStore = create<KanbanStoreState>()(
       coordinator: null,
       baseBranchByProject: {},
       settledWorktrees: {},
+      reviewLabels: [],
       assistantModel: null,
       assistantThreads: {},
       setCoordinator: (coordinator) => set({ coordinator }),
       setAssistantModel: (assistantModel) => set({ assistantModel }),
+      setReviewLabels: (reviewLabels) => set({ reviewLabels }),
       settleWorktree: (worktreePath) =>
         set((state) => ({
           settledWorktrees: { ...state.settledWorktrees, [worktreePath]: true },
@@ -430,6 +441,7 @@ export const useKanbanStore = create<KanbanStoreState>()(
           coordinator: decodeCoordinator(value.coordinator),
           baseBranchByProject: decodeBaseBranches(value.baseBranchByProject),
           settledWorktrees: decodeSettledWorktrees(value.settledWorktrees),
+          reviewLabels: decodeReviewLabels(value.reviewLabels),
           assistantModel: decodeAssistantModel(value.assistantModel),
           assistantThreads: decodeAssistantThreads(value.assistantThreads),
         };
@@ -443,6 +455,7 @@ export const useKanbanStore = create<KanbanStoreState>()(
           coordinator: decodeCoordinator(value.coordinator),
           baseBranchByProject: decodeBaseBranches(value.baseBranchByProject),
           settledWorktrees: decodeSettledWorktrees(value.settledWorktrees),
+          reviewLabels: decodeReviewLabels(value.reviewLabels),
           assistantModel: decodeAssistantModel(value.assistantModel),
           assistantThreads: decodeAssistantThreads(value.assistantThreads),
         };
@@ -453,6 +466,7 @@ export const useKanbanStore = create<KanbanStoreState>()(
         coordinator,
         baseBranchByProject,
         settledWorktrees,
+        reviewLabels,
         assistantModel,
         assistantThreads,
       }) => ({
@@ -461,6 +475,7 @@ export const useKanbanStore = create<KanbanStoreState>()(
         coordinator,
         baseBranchByProject,
         settledWorktrees,
+        reviewLabels,
         assistantModel,
         assistantThreads,
       }),

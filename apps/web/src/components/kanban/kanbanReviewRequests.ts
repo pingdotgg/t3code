@@ -2,6 +2,7 @@ import type { ThreadPullRequestLink } from "@t3tools/contracts";
 import { useEffect } from "react";
 
 import { useProjects } from "../../state/entities";
+import { useKanbanStore } from "./kanbanStore";
 import { usePullRequestHostList } from "../../state/pullRequests";
 import type { EnvironmentPullRequestEntry } from "../pullRequest/pullRequestList.logic";
 
@@ -18,9 +19,12 @@ export type KanbanReviewEntry = EnvironmentPullRequestEntry;
  */
 export function useKanbanReviewRequests(): {
   readonly requests: ReadonlyArray<KanbanReviewEntry>;
+  /** Every label on the requests awaiting review, for the column's filter. */
+  readonly labels: ReadonlyArray<string>;
   readonly isColleaguePullRequest: (environmentId: string, link: ThreadPullRequestLink) => boolean;
 } {
   const projects = useProjects();
+  const reviewLabels = useKanbanStore((state) => state.reviewLabels);
   const environmentIds = [
     ...new Set(
       projects
@@ -44,14 +48,25 @@ export function useKanbanReviewRequests(): {
   const viewers = list.data?.viewers ?? {};
   const viewerOf = (environmentId: string, host: string): string | null =>
     viewers[`${environmentId} ${host}`] ?? viewers[host] ?? null;
-  const requests = (list.data?.entries ?? []).filter((entry) => {
+  const awaiting = (list.data?.entries ?? []).filter((entry) => {
+    if (entry.isDraft) return false;
     const viewer = viewerOf(entry.environmentId, entry.host);
     const author = entry.author?.login ?? null;
     if (viewer !== null && author !== null && sameLogin(viewer, author)) return false;
     return entry.viewerReviewRequested || (viewer !== null && author !== null);
   });
+  const requests =
+    reviewLabels.length === 0
+      ? awaiting
+      : awaiting.filter((entry) => entry.labels.some((label) => reviewLabels.includes(label.name)));
   return {
     requests,
+    labels: [
+      ...new Set([
+        ...reviewLabels,
+        ...awaiting.flatMap((entry) => entry.labels.map((label) => label.name)),
+      ]),
+    ].toSorted((left, right) => left.localeCompare(right)),
     isColleaguePullRequest: (environmentId, link) => {
       const viewer = viewerOf(environmentId, link.host);
       const author = link.snapshot?.author?.login ?? null;

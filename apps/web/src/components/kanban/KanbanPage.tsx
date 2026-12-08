@@ -3,7 +3,7 @@ import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environ
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { useNavigate } from "@tanstack/react-router";
 import { T, useGT, Var } from "gt-react";
-import { ArchiveIcon, ArchiveRestoreIcon, ImageIcon, PlusIcon, XIcon } from "lucide-react";
+import { ArchiveIcon, ArchiveRestoreIcon, ImageIcon, PlusIcon, TagIcon, XIcon } from "lucide-react";
 import {
   useEffect,
   useState,
@@ -24,7 +24,7 @@ import { useProjects, useVisibleThreadShells } from "../../state/entities";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
-import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
+import { Menu, MenuCheckboxItem, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { SidebarInset } from "../ui/sidebar";
 import { Textarea } from "../ui/textarea";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
@@ -199,6 +199,7 @@ export function KanbanPage() {
                     className={cn("size-2 shrink-0 rounded-full", COLUMN_ACCENTS[column].dot)}
                   />
                   <span className="flex-1 text-foreground">{labels[column]}</span>
+                  {column === "to_review" ? <ReviewLabelFilter labels={reviews.labels} /> : null}
                   <span>{board.columns[column].length}</span>
                   <NewCardMenu
                     trigger={
@@ -245,6 +246,54 @@ export function KanbanPage() {
         <KanbanBoardAssistant board={board} />
       </div>
     </SidebarInset>
+  );
+}
+
+/** Picks the GitLab labels a request needs to show in To review; none picked shows them all. */
+function ReviewLabelFilter(props: { readonly labels: ReadonlyArray<string> }) {
+  const gt = useGT();
+  const selected = useKanbanStore((state) => state.reviewLabels);
+  const setReviewLabels = useKanbanStore((state) => state.setReviewLabels);
+  return (
+    <Menu>
+      <MenuTrigger
+        render={
+          <Button
+            size="icon-xs"
+            variant={selected.length > 0 ? "secondary" : "ghost"}
+            aria-label={gt`Filter by label`}
+          />
+        }
+      >
+        <TagIcon />
+      </MenuTrigger>
+      <MenuPopup align="end" className="max-h-80">
+        {props.labels.length === 0 ? (
+          <MenuItem disabled>
+            <T>No labels on these requests</T>
+          </MenuItem>
+        ) : (
+          props.labels.map((label) => (
+            <MenuCheckboxItem
+              key={label}
+              checked={selected.includes(label)}
+              onCheckedChange={(checked) =>
+                setReviewLabels(
+                  checked ? [...selected, label] : selected.filter((entry) => entry !== label),
+                )
+              }
+            >
+              {label}
+            </MenuCheckboxItem>
+          ))
+        )}
+        {selected.length > 0 ? (
+          <MenuItem onClick={() => setReviewLabels([])}>
+            <T>Show all</T>
+          </MenuItem>
+        ) : null}
+      </MenuPopup>
+    </Menu>
   );
 }
 
