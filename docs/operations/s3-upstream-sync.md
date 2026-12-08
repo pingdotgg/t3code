@@ -21,7 +21,11 @@ You are running unattended. Nobody reads along, so the rules below are not sugge
 cd /work/t3code
 git remote get-url upstream >/dev/null 2>&1 || git remote add upstream https://github.com/pingdotgg/t3code.git
 git fetch origin && git fetch upstream main --no-tags
+git config user.name "S3 upstream sync"
+git config user.email "$(gh api user --jq '"\(.id)+\(.login)@users.noreply.github.com"')"
 ```
+
+Commits are made under that name, with the address of the GitHub account whose token the profile holds, so they link to the account that pushed them.
 
 A run that is still going holds `.git/s3-sync.lock`. If that file is under three hours old, another run is working: stop without touching anything. Otherwise a run died: `git merge --abort` if a merge is in progress, then `git checkout -f main && git reset --hard origin/main && git clean -fd`, and write the lock anew (`date -u > .git/s3-sync.lock`). Remove the lock when you finish, whatever the outcome.
 
@@ -102,3 +106,4 @@ End with a short report as your final message: the upstream range merged (or tha
 - **See it:** the sandbox panel in S3 Code, or `sbx ls`, `sbx inspect s3-sync`, `sbx wake s3-sync`.
 - **Pause it:** `sbx wake s3-sync --off` stops the wakes; the scheduled tasks in its T3 server then never get a chance to run. `sbx wake s3-sync --cron "50 5,13,21 * * *"` (UTC) turns them back on.
 - **Run it now:** wake it (`sbx up s3-sync`) and run one of its scheduled tasks from the Scheduled tasks screen.
+- **Making the sandbox again:** the toolchain was installed in `s3-sync` by hand and lives on its disk, not in the profile's image. In a new one, as root: `apt-get install -y build-essential`, install Vite+ as [00_development.md](00_development.md) says, `vp env on && vp env setup`, and link `vp`, `node`, `npm`, `npx` and `pnpm` from `~/.local/share/vite-plus/bin` into `/usr/local/bin` (the T3 server's agents do not read a shell profile). Then `vp i` in `/work/t3code`, and create the three scheduled tasks (06:00, 14:00 and 22:00 UTC) whose prompt points at this file.
