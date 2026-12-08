@@ -1,5 +1,7 @@
+import { mediaMimeType } from "@t3tools/shared/mediaPreview";
 import {
   markdownCodeRanges,
+  markdownHtmlTags,
   decodeMarkdownDestination,
   markdownReferenceDefinitionUrls,
   markdownReferenceDefinitionsForFragments,
@@ -190,12 +192,26 @@ const multilineFileLinks = cached((markdown: string) => {
 export const markdownWithMultilineFileLinks = (markdown: string) =>
   multilineFileLinks(markdown).markdown;
 
+function nativeHtmlFenceSource(markdown: string): string {
+  if (!/<(?:details|summary)\b/i.test(markdown) || !/`{3}|~{3}/.test(markdown)) return markdown;
+  let result = "";
+  let cursor = 0;
+  // Raw HTML blocks swallow fence openers through the first blank line in native.
+  for (const tag of markdownHtmlTags(markdown)) {
+    if (!/^<\/?(?:details|summary)\b/i.test(tag[0])) continue;
+    result += markdown.slice(cursor, tag.index) + tag[0].replace(/[^\r\n]/g, "");
+    cursor = tag.index + tag[0].length;
+  }
+  return cursor === 0 ? markdown : result + markdown.slice(cursor);
+}
+
 /** Keeps native image destinations associated with their authored callback identity. */
 export const nativeMarkdownDocument = cached((markdown: string) => {
   const imageHrefByUrl = new Map<string, string>();
+  const videoByUrl = new Map<string, MarkdownImage>();
   const imageUrlByHref = new Map<string, string>();
   const serializedHrefByUrl = new Map<string, string>();
-  const rewritten = multilineFileLinks(splitLeadingBom(markdown)[1]);
+  const rewritten = multilineFileLinks(nativeHtmlFenceSource(splitLeadingBom(markdown)[1]));
   const tableSource = rewriteImageUrls(
     rewritten.markdown,
     new Map(),
@@ -204,6 +220,9 @@ export const nativeMarkdownDocument = cached((markdown: string) => {
       if (!imageHrefByUrl.has(url)) imageHrefByUrl.set(url, href);
       if (!serializedHrefByUrl.has(markdownUrl)) serializedHrefByUrl.set(markdownUrl, href);
       if (!imageUrlByHref.has(href)) imageUrlByHref.set(href, url);
+    },
+    (url, image) => {
+      if (!videoByUrl.has(url)) videoByUrl.set(url, image);
     },
   );
   for (const [url, href] of serializedHrefByUrl)
@@ -214,6 +233,7 @@ export const nativeMarkdownDocument = cached((markdown: string) => {
     lineBySourceLine: rewritten.lineBySourceLine,
     imageHrefByUrl,
     imageUrlByHref,
+    videoByUrl,
   };
 });
 
@@ -785,6 +805,7 @@ function rewriteImageUrls(
   replacements: ReadonlyMap<string, string>,
   normalizeForNative: boolean,
   onRewrittenImage?: (href: string, renderedUrl: string, markdownUrl: string) => void,
+  onRewrittenVideo?: (url: string, image: MarkdownImage) => void,
 ): string {
   const hasHtmlImage = /<img(?=[\s/>])/i.test(markdown);
   if (
@@ -824,6 +845,17 @@ function rewriteImageUrls(
         if (parsed !== null) {
           const nativeUrl =
             parsed.destStart < 0 ? parsed.image.url : decodeMarkdownDestination(parsed.image.url);
+          if (normalizeForNative && mediaMimeType(nativeUrl)?.startsWith("video/")) {
+            const label = (parsed.image.alt || "▶").replace(/[\\[\]|]/g, "\\$&");
+            out += line.slice(cursor, parsed.start);
+            const destination = imageDestination(nativeUrl.replaceAll("\\", "\\\\"))!;
+            out += `[${label}](<${destination}>)`;
+            onRewrittenVideo?.(decodeMarkdownDestination(destination), parsed.image);
+            cursor = parsed.end;
+            pos = parsed.end;
+            changed = true;
+            continue;
+          }
           const replacement = imageDestination(
             replacements.get(parsed.image.url) ??
               (normalizeForNative && (parsed.destStart < 0 || nativeUrl !== parsed.image.url)
@@ -868,7 +900,10 @@ function rewriteImageUrls(
           onRewrittenImage?.(parsed.url, decodeMarkdownDestination(replacement), replacement);
           const escapedAlt = parsed.alt.replace(/\r\n|[\r\n]/g, " ").replace(/[\\[\]|]/g, "\\$&");
           out += line.slice(cursor, pos);
-          out += `![${escapedAlt}](<${replacement}>)`;
+          const marker =
+            normalizeForNative && mediaMimeType(parsed.url)?.startsWith("video/") ? "" : "!";
+          out += `${marker}[${marker === "" ? escapedAlt || "▶" : escapedAlt}](<${replacement}>)`;
+          if (marker === "") onRewrittenVideo?.(decodeMarkdownDestination(replacement), parsed);
           cursor = pos + tag.length;
         }
         pos += tag.length;

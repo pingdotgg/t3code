@@ -3,6 +3,7 @@ import { markdownReferenceDefinitionsForFragments } from "@t3tools/shared/markdo
 
 import {
   extractInlineMarkdownImageUrls,
+  nativeMarkdownDocument,
   markdownLinksJson,
   markdownParts,
   markdownWithMultilineFileLinks,
@@ -11,6 +12,64 @@ import {
 } from "./markdownDocument.ts";
 
 describe("markdownParts", () => {
+  it("keeps HTML-contained fenced examples literal across blank lines", () => {
+    expect(extractInlineMarkdownImageUrls("<span>![Visible](./visible.png)</span>")).toEqual([
+      "./visible.png",
+    ]);
+    for (const ending of ["\n", "\r\n", "\r"]) {
+      const source = [
+        "<details>",
+        "~~~md",
+        "Example",
+        "",
+        "![Literal](./literal.png)",
+        "~~~",
+        "![Outside](./outside.png)",
+        "</details>",
+      ].join(ending);
+      expect(extractInlineMarkdownImageUrls(source)).toEqual(["./outside.png"]);
+      expect(markdownForNativeRendering(source)).not.toContain("<details>");
+      expect(markdownForNativeRendering(source)).toContain(
+        ["~~~md", "Example", "", "![Literal](./literal.png)", "~~~"].join(ending),
+      );
+      expect(markdownParts(source).filter((part) => part.kind === "image")).toMatchObject([
+        { image: { url: "./outside.png" } },
+      ]);
+    }
+  });
+
+  it("keeps video rows in tables as playable links while preserving image cells", () => {
+    const source =
+      "- Clips\n  Clip\n  | --- |\n  ![Walkthrough](https://example.com/demo.mp4)\n  ![Poster](https://example.com/poster.png)";
+    expect(markdownParts(source).every((part) => part.kind === "markdown")).toBe(true);
+    const native = markdownForNativeRendering(source);
+    expect(native).toContain("[Walkthrough](<https://example.com/demo.mp4>)");
+    expect(native).not.toContain("![Walkthrough]");
+    expect(nativeMarkdownDocument(source).videoByUrl.get("https://example.com/demo.mp4")).toEqual({
+      url: "https://example.com/demo.mp4",
+      alt: "Walkthrough",
+    });
+    expect(native).toContain("![Poster]");
+    expect(markdownForNativeRendering(native)).toBe(native);
+  });
+
+  it("finds only referenced definitions despite caption entities and escaped or Unicode labels", () => {
+    const source =
+      "[plain]: ./plain.png\n[Revenue &amp; cost]: ./entity.png\n[café]: ./unicode.png\n[escaped\\]]: ./escaped.png";
+    const fragments = [
+      "Revenue & cost: ![Plot][plain]",
+      "![Revenue &amp; cost]",
+      "![café]",
+      "![escaped\\]]",
+    ];
+    expect(markdownReferenceDefinitionsForFragments(source, fragments)).toEqual([
+      ["[plain]: ./plain.png"],
+      ["[Revenue &amp; cost]: ./entity.png"],
+      ["[café]: ./unicode.png"],
+      ["[escaped\\]]: ./escaped.png"],
+    ]);
+  });
+
   it("keeps undefined full references literal while resolving shortcut and collapsed images", () => {
     const source =
       "- Intro\n  | Plot |\n  | --- |\n  | ![Plot][missing] |\n\n[Plot]: https://example.com/p.png";

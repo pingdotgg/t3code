@@ -204,6 +204,12 @@ export type DetailRoutes = AddProjectRoutes & {
       readonly sizeBytes: number;
     };
   };
+  VideoPreview: {
+    readonly environmentId: EnvironmentId;
+    readonly title: string;
+    readonly media: { readonly name: string; readonly mimeType: string };
+    readonly srcFragment?: string;
+  } & ({ readonly url: string } | { readonly resource: AssetResource });
   /** One image or a multi-image swipe gallery full screen, like apps/mobile's image preview. */
   ImagePreview: {
     readonly environmentId: EnvironmentId;

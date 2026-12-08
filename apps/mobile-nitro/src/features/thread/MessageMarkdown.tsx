@@ -692,12 +692,34 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
   const m = useMessages();
   const workspaceRoot = useThreadWorkspaceRoot(threadRef);
   const openLink = useThreadLinkPress(threadRef, directory);
+  const text = useMemo(() => renderCodexInlineDirectivesAsMarkdown(props.text), [props.text]);
+  const mediaContext = useMemo<MessageImageContext>(
+    () => ({
+      environmentId: threadRef.environmentId,
+      threadId: threadRef.threadId,
+      workspaceRoot,
+      directory,
+    }),
+    [threadRef.environmentId, threadRef.threadId, workspaceRoot, directory],
+  );
   // apps/mobile: a model mention says what it is, a skill mention opens its instructions.
   const onLinkPress = useCallback(
     (url: string) => {
       const mention = mentionTarget?.(url) ?? null;
       if (mention === null) {
-        openLink(url);
+        const video = nativeMarkdownDocument(text).videoByUrl.get(url);
+        const media =
+          video === undefined ? null : resolveMessageMedia(video.url, video.alt, mediaContext);
+        if (media?.kind === "direct-video" || media?.kind === "environment-video") {
+          navigation.push("VideoPreview", {
+            environmentId: threadRef.environmentId,
+            title: media.title,
+            media: { name: media.name, mimeType: media.mimeType },
+            ...(media.kind === "direct-video"
+              ? { url: media.uri }
+              : { resource: media.resource, srcFragment: media.srcFragment }),
+          });
+        } else openLink(url);
       } else if (mention.kind === "model") {
         void showAlert(mention.title, mention.details);
       } else if (mention.instructionsPath !== undefined) {
@@ -705,9 +727,8 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
         if (paths !== null) navigation.push("ThreadFile", { ...threadRef, path: paths.open });
       }
     },
-    [mentionTarget, openLink, navigation, threadRef],
+    [mentionTarget, openLink, navigation, threadRef, text, mediaContext],
   );
-  const text = useMemo(() => renderCodexInlineDirectivesAsMarkdown(props.text), [props.text]);
   // A streaming message keeps the default menus until it settles, so a tick does not rescan it.
   const linkMenusJson = useMemo(
     () =>
@@ -717,16 +738,6 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
   const onLinkMenuAction = useCallback(
     (url: string, id: string) => runLinkMenuAction(id, url, threadRef, directory, onLinkPress),
     [threadRef, directory, onLinkPress],
-  );
-
-  const mediaContext = useMemo<MessageImageContext>(
-    () => ({
-      environmentId: threadRef.environmentId,
-      threadId: threadRef.threadId,
-      workspaceRoot,
-      directory,
-    }),
-    [threadRef.environmentId, threadRef.threadId, workspaceRoot, directory],
   );
 
   const { gallery, inlineAssets } = useMemo(() => {

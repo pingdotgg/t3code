@@ -524,14 +524,17 @@ export function markdownReferenceDefinitionsForFragments(
   }
   return fragments.map((fragment) => {
     const flattened = splitLeadingBom(markdownWithHtml(fragment))[1];
-    // Only plain ASCII labels can be safely excluded by a literal search.
-    const literalLabels = /[\\&\u0080-\uFFFF]/.test(flattened) ? null : flattened.toUpperCase();
-    const candidates = [...firstDefinitions].filter(
-      ([identifier]) =>
-        literalLabels === null ||
-        !/^[a-z0-9_-]+$/i.test(identifier) ||
-        literalLabels.includes(identifier.toUpperCase()),
+    const labels = new Set(
+      [...flattened.matchAll(/\[((?:\\.|[^\]\\[])*)\]/g)].map((match) => match[1]!),
     );
+    const identifiers = new Set(
+      [...labels].every((label) => /^[a-z0-9_-]+$/i.test(label))
+        ? [...labels].map((label) => label.toLowerCase())
+        : parse([...labels].map((label) => `[${label}]: /`).join("\n"))
+            .children.filter((node) => node.type === "definition")
+            .map((node) => node.identifier),
+    );
+    const candidates = [...firstDefinitions].filter(([identifier]) => identifiers.has(identifier));
     if (candidates.length === 0) return [];
     const fragmentPrefix = `${candidates.map(([, definition]) => definition).join("\n")}\n\n`;
     const used = new Set<string>();
@@ -751,6 +754,20 @@ function mayNeedTableNormalization(markdown: string): boolean {
 export function markdownCodeRanges(markdown: string): ReadonlyArray<readonly [number, number]> {
   const [bom, source] = splitLeadingBom(markdown);
   const ranges: Array<readonly [number, number]> = [];
+  const literalTags = source.includes("<") ? markdownHtmlTags(source) : [];
+  const tags = literalTags.filter((tag) => /^<(?:!--|\/?[a-z][a-z0-9-]*(?=[\s/>]))/i.test(tag[0]));
+  // HTML is transparent to the native image scan; retain offsets without adding code indentation.
+  const codeSource = applyMarkdownEdits(
+    source,
+    tags.map((tag) => ({
+      start: tag.index,
+      end: tag.index + tag[0].length,
+      content: tag[0].replace(/[^\r\n]/g, "\u200B"),
+    })),
+  );
+  for (const tag of literalTags)
+    if (!/^<img[\s/>]/i.test(tag[0]))
+      ranges.push([bom.length + tag.index, bom.length + tag.index + tag[0].length]);
   const visit = (node: MarkdownNode) => {
     if ((node.type === "inlineCode" || node.type === "code") && node.position) {
       ranges.push([
@@ -783,7 +800,14 @@ export function markdownCodeRanges(markdown: string): ReadonlyArray<readonly [nu
           ]);
     } else if ("children" in node) node.children.forEach(visit);
   };
-  visit(parse(source));
+  if (codeSource !== source) {
+    const visitHtml = (node: MarkdownNode) => {
+      if (node.type === "html") visit(node);
+      else if ("children" in node) node.children.forEach(visitHtml);
+    };
+    visitHtml(parse(source));
+  }
+  visit(parse(codeSource));
   return ranges.sort(([a], [b]) => a - b);
 }
 

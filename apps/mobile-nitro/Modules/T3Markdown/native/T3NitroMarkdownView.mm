@@ -928,6 +928,11 @@ static void T3UpdateNestedViewports(UIView *view, ENRMVisibleArea *area, BOOL fo
     } else if ([view isKindOfClass:[ENRMCodeBlockContainerView class]]) {
       ((ENRMCodeBlockContainerView *)view).dynamicProps = _dynamicBlockProps;
     }
+#if ENRICHED_MARKDOWN_MATH
+    else if ([view isKindOfClass:[ENRMMathContainerView class]]) {
+      ((ENRMMathContainerView *)view).dynamicProps = _dynamicBlockProps;
+    }
+#endif
 #if ENRICHED_MARKDOWN_VIDEO
     else if ([view isKindOfClass:[ENRMVideoContainerView class]]) {
       ((ENRMVideoContainerView *)view).dynamicProps = _dynamicBlockProps;
