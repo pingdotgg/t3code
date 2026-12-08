@@ -53,7 +53,6 @@ import { I18nProvider } from "./i18n/I18nProvider";
 import { DEFAULT_LOCALE } from "./i18n/locales";
 import { appAtomRegistry } from "./state/atom-registry";
 import { environmentCatalog } from "./connection/catalog";
-import { prewarmDpopProofKeyPair } from "./features/cloud/dpop";
 import { subscribeComposerDraftModelReconciliation } from "./state/use-composer-drafts";
 import { environmentThreadShells, foregroundReturnsAtom, threadEnvironment } from "./state/threads";
 import { environmentShell, shellCachesReadAtom } from "./state/shell";
@@ -121,9 +120,7 @@ if (process.env.EXPO_PUBLIC_SHOWCASE === "1") {
   prepareNativeShowcaseCapture();
 }
 
-void SplashScreen.preventAutoHideAsync().catch(() => {});
 void hydrateWorkspaceSelections();
-prewarmDpopProofKeyPair();
 
 const linkingConfig = {
   initialRouteName: "Home",

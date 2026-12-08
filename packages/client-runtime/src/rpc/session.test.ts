@@ -68,6 +68,7 @@ class TestWebSocket {
   static readonly CLOSED = 3;
 
   readyState = TestWebSocket.CONNECTING;
+  upgradeStatus: number | undefined;
   readonly sent: string[] = [];
   readonly url: string;
   readonly sentChanges: Queue.Queue<void>;
@@ -364,6 +365,31 @@ describe("RpcSessionFactory", () => {
           });
         }
       }).pipe(Effect.scoped),
+  );
+
+  it.effect.each([
+    { label: "a header-authorized socket", socketHeaders: { authorization: "DPoP token" } },
+    { label: "a ticket socket", socketHeaders: undefined },
+  ])("reports a refused upgrade's HTTP status only for $label", ({ socketHeaders }) =>
+    Effect.gen(function* () {
+      const { factory, sockets } = yield* makeFactory();
+      const session = yield* factory.connect({
+        ...PREPARED,
+        ...(socketHeaders === undefined ? {} : { socketHeaders }),
+      });
+      const ready = yield* Effect.forkChild(Effect.flip(session.ready));
+      const socket = yield* awaitSocket(sockets);
+      socket.upgradeStatus = 401;
+      socket.close(1006, "");
+
+      expect(yield* Fiber.join(ready)).toMatchObject({
+        _tag: "ConnectionTransientError",
+        reason: "transport",
+      });
+      expect((yield* Fiber.join(ready)).httpStatus).toBe(
+        socketHeaders === undefined ? undefined : 401,
+      );
+    }).pipe(Effect.scoped),
   );
 
   it.effect("connects while a large config snapshot downloads at 4000 bytes per second", () =>

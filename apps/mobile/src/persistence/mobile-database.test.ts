@@ -3,9 +3,9 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { vi } from "vite-plus/test";
 
-const openDatabaseAsync = vi.hoisted(() => vi.fn());
+const openDatabaseSync = vi.hoisted(() => vi.fn());
 
-vi.mock("expo-sqlite", () => ({ openDatabaseAsync }));
+vi.mock("expo-sqlite", () => ({ openDatabaseSync }));
 
 import * as MobileDatabase from "./mobile-database";
 
@@ -18,23 +18,20 @@ describe("offline pull request cache", () => {
     const sqlite = new DatabaseSync(":memory:");
     sqlite.exec("PRAGMA user_version = 1");
     const database = {
-      execAsync: async (sql: string) => {
-        sqlite.exec(sql);
-      },
+      execSync: (sql: string) => sqlite.exec(sql),
+      getFirstSync: (sql: string) => sqlite.prepare(sql).get(),
+      withTransactionSync: (run: () => void) => run(),
       runAsync: async (sql: string, ...args: Array<string | number>) =>
         sqlite.prepare(sql).run(...args),
       getFirstAsync: async (sql: string, ...args: Array<string | number>) =>
         sqlite.prepare(sql).get(...args),
       getAllAsync: async (sql: string, ...args: Array<string | number>) =>
         sqlite.prepare(sql).all(...args),
-      withExclusiveTransactionAsync: async (run: (transaction: unknown) => Promise<void>) => {
-        await run(database);
-      },
       closeAsync: async () => {
         sqlite.close();
       },
     };
-    openDatabaseAsync.mockResolvedValueOnce(database);
+    openDatabaseSync.mockReturnValueOnce(database);
     return sqlite;
   }
 

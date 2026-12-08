@@ -30,12 +30,12 @@ vi.mock("expo", async () => {
 });
 
 vi.mock("expo-secure-store", () => ({
-  getItemAsync: (key: string) => {
+  getItem: (key: string) => {
     if (failNextRead) {
       failNextRead = false;
-      return Promise.reject(new Error("keychain locked"));
+      throw new Error("keychain locked");
     }
-    return Promise.resolve(secureStore.get(key) ?? null);
+    return secureStore.get(key) ?? null;
   },
   setItemAsync: (key: string, value: string) => {
     secureStore.set(key, value);

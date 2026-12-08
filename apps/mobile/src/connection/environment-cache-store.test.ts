@@ -23,6 +23,10 @@ import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
+import { vi } from "vite-plus/test";
+
+// No database opens here; mobile-database loads expo-sqlite on import.
+vi.mock("expo-sqlite", () => ({}));
 
 import * as MobileDatabase from "../persistence/mobile-database";
 import { setListScrolling } from "../lib/list-scroll-activity";

@@ -5,7 +5,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import type { SQLiteDatabase } from "expo-sqlite";
+import { openDatabaseSync, type SQLiteDatabase } from "expo-sqlite";
 
 const DATABASE_NAME = "t3code-client.db";
 const DATABASE_SCHEMA_VERSION = 1;
@@ -120,12 +120,11 @@ export class MobileDatabase extends Context.Service<
 >()("@t3tools/mobile/persistence/mobile-database/MobileDatabase") {}
 
 const makeAvailable = Effect.gen(function* () {
+  // Opened and migrated synchronously: launch builds this layer in the task that starts the
+  // connections, and an async open would resume only after the UI modules evaluate.
   const database = yield* Effect.acquireRelease(
-    Effect.tryPromise({
-      try: async () => {
-        const SQLite = await import("expo-sqlite");
-        return SQLite.openDatabaseAsync(DATABASE_NAME);
-      },
+    Effect.try({
+      try: () => openDatabaseSync(DATABASE_NAME),
       catch: databaseError("open"),
     }),
     (openDatabase) =>
@@ -135,14 +134,14 @@ const makeAvailable = Effect.gen(function* () {
       }).pipe(Effect.ignore),
   );
 
-  yield* Effect.tryPromise({
-    try: async () => {
-      await database.execAsync("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;");
-      const schema = await database.getFirstAsync<{ readonly user_version: number }>(
+  yield* Effect.try({
+    try: () => {
+      database.execSync("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;");
+      const schema = database.getFirstSync<{ readonly user_version: number }>(
         "PRAGMA user_version",
       );
-      await database.withExclusiveTransactionAsync(async (transaction) => {
-        await transaction.execAsync(`
+      database.withTransactionSync(() => {
+        database.execSync(`
               CREATE TABLE IF NOT EXISTS client_cache (
                 environment_id TEXT NOT NULL,
                 kind TEXT NOT NULL,
@@ -164,7 +163,7 @@ const makeAvailable = Effect.gen(function* () {
             `);
       });
       if ((schema?.user_version ?? 0) < DATABASE_SCHEMA_VERSION) {
-        await database.execAsync(`PRAGMA user_version = ${DATABASE_SCHEMA_VERSION};`);
+        database.execSync(`PRAGMA user_version = ${DATABASE_SCHEMA_VERSION};`);
       }
     },
     catch: databaseError("migrate"),

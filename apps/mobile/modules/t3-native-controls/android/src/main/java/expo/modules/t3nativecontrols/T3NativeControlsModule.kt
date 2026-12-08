@@ -52,6 +52,9 @@ class T3NativeControlsModule : Module() {
 
     AsyncFunction("signDpop") { key: ByteArray, input: ByteArray -> T3DpopKeys.sign(key, input) }
 
+    // On the JS thread: a launch connect signs before the UI modules load.
+    Function("signDpopSync") { key: ByteArray, input: ByteArray -> T3DpopKeys.sign(key, input) }
+
     AsyncFunction("openFile") { uri: String, mimeType: String, promise: Promise ->
       check(filePreviewPromise == null) { "A document viewer is already open." }
       val activity = appContext.currentActivity ?: error("The app is not active.")

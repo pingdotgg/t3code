@@ -1,4 +1,5 @@
 import { Connection } from "@t3tools/client-runtime/connection";
+import { HeaderSocketValidated } from "@t3tools/client-runtime/rpc";
 import { ShellSnapshotLoader } from "@t3tools/client-runtime/state/shell";
 import { PullRequestDiffLoader } from "@t3tools/client-runtime/state/pull-requests";
 import {
@@ -6,14 +7,17 @@ import {
   ThreadHistoryController,
 } from "@t3tools/client-runtime/state/threads";
 import { Platform } from "react-native";
+import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { Atom } from "effect/reactivity";
 
 import type { FoundationHotModule } from "../lib/foundation-fast-refresh";
 import { hotSwappableAtomRuntime } from "../lib/hot-swappable-atom-runtime";
 import * as Runtime from "../lib/runtime";
+import * as NativeWebSocket from "../native/nativeWebSocket";
 import { appAtomRegistry } from "../state/atom-registry";
 import * as BackgroundActivity from "./background-activity";
+import { recordValidatedHeaderSocket } from "./launch-hint";
 import * as ConnectionPlatform from "./platform";
 
 declare const module: { readonly hot?: FoundationHotModule } | undefined;
@@ -35,10 +39,16 @@ type ConnectionLayerSource =
   | typeof BackgroundActivity.layerObserver
   | typeof BackgroundActivity.layerReporter;
 
+// A validated header socket becomes the native early socket's launch hint for the next cold start.
+const layerHeaderSocketValidated = Layer.succeed(HeaderSocketValidated, (input) =>
+  Effect.sync(() => recordValidatedHeaderSocket(input)),
+);
+
 const layerProvidedClientConnection = layerSnapshotLoader.pipe(
   Layer.provideMerge(
     Connection.layerWithOptions({
       routeOrder: Platform.OS === "android" ? "saved" : "responsive",
+      upgradeHeaders: NativeWebSocket.supportsUpgradeHeaders,
       omitKeybindings: true,
       sparseSettings: true,
       usageLimitSources: true,
@@ -59,6 +69,7 @@ const layerProvidedClientConnection = layerSnapshotLoader.pipe(
       Runtime.layer,
       layerProvidedConnectionPlatform,
       BackgroundActivity.layerObserver,
+      layerHeaderSocketValidated,
     ),
   ),
 );

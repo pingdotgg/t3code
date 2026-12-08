@@ -125,6 +125,9 @@ vi.mock("expo-notifications", () => ({
   getPermissionsAsync: vi.fn(() => Promise.resolve({ granted: true })),
 }));
 
+// No database opens here; mobile-database loads expo-sqlite on import.
+vi.mock("expo-sqlite", () => ({}));
+
 vi.mock("expo-crypto", () => ({
   CryptoDigestAlgorithm: {
     SHA1: "SHA-1",

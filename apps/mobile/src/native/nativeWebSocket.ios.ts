@@ -8,7 +8,8 @@ type EventType = "open" | "message" | "error" | "close";
 interface NativeEvents {
   readonly open: { readonly id: number };
   readonly message: { readonly id: number; readonly text?: string; readonly data?: Uint8Array };
-  readonly error: { readonly id: number; readonly message: string };
+  /** `status` is the HTTP status of a refused upgrade. */
+  readonly error: { readonly id: number; readonly message: string; readonly status?: number };
   readonly close: {
     readonly id: number;
     readonly code: number;
@@ -17,8 +18,41 @@ interface NativeEvents {
   };
 }
 
+/** How the socket opened at process start fared. */
+interface EarlyConnectionStatus {
+  readonly outcome: "none" | "pending" | "claimed" | "refused" | "closed" | "timeout" | "forgotten";
+}
+
+/** The socket iOS opened at process start, handed to JS. */
+export interface EarlyConnectionClaim {
+  readonly id: number;
+  readonly alreadyOpen: boolean;
+}
+
 export interface NativeModule {
   connect(url: string, protocols: ReadonlyArray<string>): number;
+  /** Missing from dev clients built before upgrade headers. */
+  connectWithHeaders?(
+    url: string,
+    protocols: ReadonlyArray<string>,
+    headers: Readonly<Record<string, string>>,
+  ): number;
+  /**
+   * Claims the socket iOS opened at process start when its target, protocols, and authorization
+   * match, or returns null when no matching open or connecting early socket is pending.
+   */
+  claimEarlyConnection?(
+    url: string,
+    protocols: ReadonlyArray<string>,
+    headers: Readonly<Record<string, string>>,
+  ): EarlyConnectionClaim | null;
+  earlyConnectionStatus?(): EarlyConnectionStatus;
+  /** Saves what the next launch needs to open this socket early. */
+  setLaunchHint?(hint: string): void;
+  /** Drops the saved hint when it names this environment. */
+  forgetLaunchHint?(environmentId: string): void;
+  /** Drops the saved hint when it uses a relay-backed credential (e.g. cloud sign-out). */
+  forgetRelayLaunchHint?(): void;
   sendText(id: number, text: string): void;
   sendBinary(id: number, bytes: Uint8Array): void;
   close(id: number, code: number, reason: string): void;
@@ -42,18 +76,33 @@ export class Connection implements Socket.WebSocketLike {
 
   readonly url: string;
   readyState: number = Connection.CONNECTING;
+  /** The HTTP status of a refused upgrade, which a browser's socket hides. */
+  upgradeStatus: number | undefined;
 
   readonly #id: number;
   readonly #sockets: Sockets;
   readonly #listeners = new Map<EventType, Array<Listener>>();
 
-  constructor(sockets: Sockets, url: string, protocols?: string | ReadonlyArray<string>) {
+  constructor(
+    sockets: Sockets,
+    url: string,
+    protocols?: string | ReadonlyArray<string>,
+    headers?: Readonly<Record<string, string>>,
+  ) {
     this.url = url;
     this.#sockets = sockets;
-    this.#id = sockets.native.connect(
-      url,
-      protocols === undefined ? [] : typeof protocols === "string" ? [protocols] : protocols,
-    );
+    const protocolList =
+      protocols === undefined ? [] : typeof protocols === "string" ? [protocols] : protocols;
+    const native = sockets.native;
+    if (headers === undefined) {
+      this.#id = native.connect(url, protocolList);
+    } else if (native.connectWithHeaders !== undefined) {
+      const claim = sockets.claimEarly(url, protocolList, headers);
+      this.#id = claim?.id ?? native.connectWithHeaders(url, protocolList, headers);
+      if (claim?.alreadyOpen === true) this.readyState = Connection.OPEN;
+    } else {
+      throw new TypeError("This build's native WebSocket cannot send upgrade headers");
+    }
     sockets.register(this.#id, this);
   }
 
@@ -109,6 +158,7 @@ export class Connection implements Socket.WebSocketLike {
 
   handleError(event: NativeEvents["error"]): void {
     if (this.readyState === Connection.CLOSED) return;
+    if (this.readyState === Connection.CONNECTING) this.upgradeStatus = event.status;
     this.#dispatch("error", { type: "error", message: event.message });
   }
 
@@ -140,6 +190,7 @@ export class Sockets {
   readonly native: NativeModule;
   readonly #open = new Map<number, Connection>();
   readonly #subscriptions: ReadonlyArray<{ remove(): void }>;
+  #earlySettled = false;
 
   constructor(native: NativeModule) {
     this.native = native;
@@ -149,6 +200,21 @@ export class Sockets {
       native.addListener("error", (event) => this.#open.get(event.id)?.handleError(event)),
       native.addListener("close", (event) => this.#open.get(event.id)?.handleClose(event)),
     ];
+  }
+
+  /** Header sockets try to claim the early socket until it is claimed or no longer pending. */
+  claimEarly(
+    url: string,
+    protocols: ReadonlyArray<string>,
+    headers: Readonly<Record<string, string>>,
+  ): EarlyConnectionClaim | null {
+    if (this.#earlySettled || this.native.claimEarlyConnection === undefined) return null;
+    const claim = this.native.claimEarlyConnection(url, protocols, headers);
+    const outcome = this.native.earlyConnectionStatus?.().outcome;
+    if (claim !== null || (outcome !== undefined && outcome !== "pending")) {
+      this.#earlySettled = true;
+    }
+    return claim;
   }
 
   register(id: number, socket: Connection): void {
@@ -176,17 +242,29 @@ function layerFromModule(native: NativeModule): Layer.Layer<Socket.WebSocketCons
         Effect.sync(() => new Sockets(native)),
         (sockets) => Effect.sync(() => sockets.dispose()),
       ),
-      (sockets) => (url, options) => {
-        if (options !== undefined && typeof options !== "string" && !Array.isArray(options)) {
-          throw new TypeError("WebSocket client options are not supported by the native WebSocket");
-        }
-        return new Connection(sockets, url, options);
-      },
+      (sockets) => (url, options) =>
+        options === undefined || typeof options === "string" || Array.isArray(options)
+          ? new Connection(sockets, url, options)
+          : new Connection(sockets, url, options.protocols, options.headers),
     ),
   );
 }
 
 const native = requireOptionalNativeModule<NativeModule>("T3WebSocket");
+
+export const supportsUpgradeHeaders = native?.connectWithHeaders !== undefined;
+
+export function setLaunchHint(hint: string): void {
+  native?.setLaunchHint?.(hint);
+}
+
+export function forgetLaunchHint(environmentId: string): void {
+  native?.forgetLaunchHint?.(environmentId);
+}
+
+export function forgetRelayLaunchHint(): void {
+  native?.forgetRelayLaunchHint?.();
+}
 
 // A dev client built before this module shipped still has SocketRocket.
 export const layer: Layer.Layer<Socket.WebSocketConstructor> =
