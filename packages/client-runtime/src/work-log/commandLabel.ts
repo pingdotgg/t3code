@@ -13,6 +13,8 @@ const WINDOWS_SHELL_PROGRAMS = new Set([
   "pwsh.exe",
 ]);
 const SHELL_OPTIONS_WITH_VALUE = new Set(["-o", "-O", "--rcfile", "--init-file"]);
+const FISH_LONG_OPTION_WITH_VALUE =
+  /^--(?:init-command|debug(?:-stack-frames|-output)?|profile(?:-startup)?|features)$/;
 // `-euo pipefail` and `+o history`: a short-option bundle ending in o or O takes the next word.
 const SHELL_OPTION_BUNDLE_WITH_VALUE = /^[-+][a-zA-Z]*[oO]$/;
 const TIMEOUT_OPTION =
@@ -252,6 +254,15 @@ function shellCommandArgumentIndex(
     const option = tokens[index]!;
     if (option === "--" || option === "-") return commandMode ? index + 1 : null;
     if (!/^[-+]/.test(option)) return commandMode ? index : null;
+    if (shell === "fish") {
+      // fish takes the next token as the script even when it is `--`.
+      if (option === "--command") return index + 1;
+      // A short value option ends the bundle; its value is attached (`-dcomplete`) or the next token.
+      const [, letter, attached] = /^-[hilnNPv]*([cCdDopf])(.*)$/.exec(option) ?? [];
+      if (letter === "c") return attached ? null : index + 1;
+      if ((letter && !attached) || FISH_LONG_OPTION_WITH_VALUE.test(option)) index += 1;
+      continue;
+    }
     // zsh and ksh attach `-o` names (`-onoclobber`), which end the bundle.
     const attachesName = shell === "zsh" || shell === "ksh";
     const takesValue = attachesName
@@ -265,7 +276,7 @@ function shellCommandArgumentIndex(
     if (shell === "zsh" && /^[-+][a-zA-Z]*b[a-zA-Z]*$/.test(flags)) {
       return commandMode || hasShortCommand ? index + 1 + Number(takesValue) : null;
     }
-    if (hasShortCommand && shell !== "fish") {
+    if (hasShortCommand) {
       index += attachesName ? Number(takesValue) : (flags.match(/[oO]/g)?.length ?? 0);
       commandMode = true;
       continue;
@@ -274,9 +285,8 @@ function shellCommandArgumentIndex(
       index += 1;
       continue;
     }
-    if (option === "--command" || hasShortCommand) {
-      // fish takes the next token as the script even when it is `--`.
-      return index + (shell !== "fish" && tokens[index + 1] === "--" ? 2 : 1);
+    if (option === "--command") {
+      return index + (tokens[index + 1] === "--" ? 2 : 1);
     }
   }
   return commandMode ? tokens.length : null;
@@ -554,7 +564,13 @@ function tokenizeShellCommand(
     }
     if (character === "\\" && quote !== "'") {
       const nextCharacter = input[index + 1];
-      const isWindowsPath = quote === null && /^(?:[A-Za-z]:|\.{1,2})(?:\\[^\s]*)?$/u.test(current);
+      const isWindowsPath =
+        quote === null &&
+        (payloadShell === "windows" ||
+          /^(?:[A-Za-z]:|\.{1,2})(?:\\[^\s]*)?$/u.test(current) ||
+          // A launcher's arguments are its payload, but `\ ` stays a POSIX escape.
+          (!hasWordSeparator(nextCharacter ?? " ") &&
+            WINDOWS_SHELL_PROGRAMS.has(tokens[0]?.split(/[\\/]/u).at(-1)?.toLowerCase() ?? "")));
       if (
         (quote === '"' || isWindowsPath) &&
         nextCharacter !== undefined &&
@@ -746,6 +762,8 @@ function commandWithoutShellComments(
   return result + command.slice(cursor, end);
 }
 
+const ANSI_C_QUOTED = /\$'(?:[^'\\]|\\[\s\S])*'/uy;
+
 function readHeredocDelimiter(
   command: string,
   start: number,
@@ -780,6 +798,20 @@ function readHeredocDelimiter(
     if (character === '"' || character === "'") {
       quote = character;
       quoted = true;
+      continue;
+    }
+    if (character === "$" && command[index + 1] === "$") {
+      delimiter += "$$";
+      index += 1;
+      continue;
+    }
+    if (character === "$" && command[index + 1] === "'") {
+      ANSI_C_QUOTED.lastIndex = index;
+      const span = ANSI_C_QUOTED.exec(command)?.[0];
+      if (span === undefined) return null;
+      delimiter += tokenizeShellCommand(span)?.[0] ?? "";
+      quoted = true;
+      index += span.length - 1;
       continue;
     }
     if (/\s/u.test(character) || ";&|<>()".includes(character)) break;
@@ -1131,7 +1163,9 @@ function scriptWrappedCommand(tokens: ReadonlyArray<string>, index: number) {
   for (let i = index + 1, token = tokens[i]; token !== undefined; token = tokens[++i]) {
     if (token.startsWith("--command=")) return token.slice("--command=".length);
     if (/^(?:-[adefkpqr]*c|--command)$/u.test(token)) return tokens[i + 1] ?? null;
-    if (/^-[adefkpqr]+$/u.test(token)) continue;
+    const attachedCommand = /^-[adefkpqr]*c(.+)$/su.exec(token);
+    if (attachedCommand) return attachedCommand[1]!;
+    if (/^(?:-[adefkpqr]+|--(?:append|flush|force|quiet|return))$/u.test(token)) continue;
     if (token.startsWith("-") || SHELL_REDIRECTION_OPERATOR.test(token)) return null;
     if (fileIndex) return fileIndex > index + 1 ? i : null;
     fileIndex = i;
@@ -1218,7 +1252,7 @@ function leadingPowerShellLiteral(command: string): string | null {
   let value = "";
   for (let index = 1; index < input.length; index += 1) {
     const character = input[index]!;
-    if (character === "`" && input[index + 1] !== undefined) {
+    if (quote === '"' && character === "`" && input[index + 1] !== undefined) {
       value += input[index + 1];
       index += 1;
       continue;
@@ -1237,7 +1271,7 @@ function leadingPowerShellLiteral(command: string): string | null {
 }
 
 function powerShellCallOperatorProgramName(command: string): string | null | undefined {
-  const match = command.match(/^\s*&\s+([\s\S]*)$/u);
+  const match = command.match(/^\s*&(?:\s+|(?=["']))([\s\S]*)$/u);
   return match ? leadingPowerShellLiteral(match[1]!) : undefined;
 }
 
