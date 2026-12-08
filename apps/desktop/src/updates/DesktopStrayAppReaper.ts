@@ -105,29 +105,34 @@ const make = Effect.gen(function* () {
   // Only a packaged macOS build installs through ShipIt.
   const enabled = environment.platform === "darwin" && environment.isPackaged;
 
-  const run = (command: string, args: ReadonlyArray<string>, timeout: Duration.Duration) =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const child = yield* spawner.spawn(
-          ChildProcess.make(command, args, {
-            stdin: "ignore",
-            stdout: "pipe",
-            stderr: "ignore",
-            killSignal: "SIGTERM",
-            forceKillAfter: ROUND_KILL_GRACE,
-          }),
-        );
-        return yield* Effect.all(
-          [Stream.mkString(Stream.decodeText(child.stdout)), child.exitCode],
-          { concurrency: 2 },
-        );
-      }),
-    ).pipe(
-      Effect.timeout(timeout),
-      Effect.flatMap(([stdout, exitCode]) =>
-        exitCode === 0 ? Effect.succeed(stdout) : Effect.fail("nonzero-exit" as const),
+  const run = Effect.fn("DesktopStrayAppReaper.run")(
+    function* (command: string, args: ReadonlyArray<string>, _timeout: Duration.Duration) {
+      return yield* Effect.scoped(
+        Effect.gen(function* () {
+          const child = yield* spawner.spawn(
+            ChildProcess.make(command, args, {
+              stdin: "ignore",
+              stdout: "pipe",
+              stderr: "ignore",
+              killSignal: "SIGTERM",
+              forceKillAfter: ROUND_KILL_GRACE,
+            }),
+          );
+          return yield* Effect.all(
+            [Stream.mkString(Stream.decodeText(child.stdout)), child.exitCode],
+            { concurrency: 2 },
+          );
+        }),
+      );
+    },
+    (effect, _command, _args, timeout) =>
+      effect.pipe(
+        Effect.timeout(timeout),
+        Effect.flatMap(([stdout, exitCode]) =>
+          exitCode === 0 ? Effect.succeed(stdout) : Effect.fail("nonzero-exit" as const),
+        ),
       ),
-    );
+  );
 
   // T3 Code's own long-lived helpers (snapshot workers, settings window watcher) are direct
   // children of this process and are stopped by its quit. Strays descend from stopped backends.

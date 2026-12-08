@@ -924,39 +924,48 @@ const makeReaper = (
 ) => {
   let spawns = 0;
   const excludedPids: Array<ReadonlyArray<string>> = [];
+  const spawnSpans: Array<string> = [];
+  const recordSpan = Effect.option(Effect.currentSpan).pipe(
+    Effect.map((span) =>
+      spawnSpans.push(Option.isSome(span) && span.value._tag === "Span" ? span.value.name : "none"),
+    ),
+  );
   const spawner = ChildProcessSpawner.make((command) =>
-    Effect.sync(() => {
-      const standard = ChildProcess.isStandardCommand(command) ? command : undefined;
-      const listing = standard?.command === "/bin/ps";
-      const round: Round = listing
-        ? { stdout: `  ${process.pid} 1\n 4100 ${process.pid}\n 4200 4100\n` }
-        : (rounds[spawns] ?? "hang");
-      if (!listing) {
-        spawns += 1;
-        excludedPids.push((standard?.args ?? []).slice(4).map(String));
-      }
-      const stdout =
-        round === "hang"
-          ? Stream.never
-          : Stream.make(
-              encoder.encode("stdout" in round ? round.stdout : JSON.stringify(round.report)),
-            );
-      const exitCode = ChildProcessSpawner.ExitCode(round === "hang" ? 0 : (round.exitCode ?? 0));
-      return ChildProcessSpawner.makeHandle({
-        pid: ChildProcessSpawner.ProcessId(spawns + 1),
-        exitCode: round === "hang" ? Effect.never : Effect.succeed(exitCode),
-        exitStatus: Effect.succeed({ _tag: "Exited", code: exitCode }),
-        isRunning: Effect.succeed(false),
-        kill: () => Effect.void,
-        unref: Effect.succeed(Effect.void),
-        stdin: Sink.drain,
-        stdout,
-        stderr: Stream.empty,
-        all: Stream.empty,
-        getInputFd: () => Sink.drain,
-        getOutputFd: () => Stream.empty,
-      });
-    }),
+    Effect.andThen(
+      recordSpan,
+      Effect.sync(() => {
+        const standard = ChildProcess.isStandardCommand(command) ? command : undefined;
+        const listing = standard?.command === "/bin/ps";
+        const round: Round = listing
+          ? { stdout: `  ${process.pid} 1\n 4100 ${process.pid}\n 4200 4100\n` }
+          : (rounds[spawns] ?? "hang");
+        if (!listing) {
+          spawns += 1;
+          excludedPids.push((standard?.args ?? []).slice(4).map(String));
+        }
+        const stdout =
+          round === "hang"
+            ? Stream.never
+            : Stream.make(
+                encoder.encode("stdout" in round ? round.stdout : JSON.stringify(round.report)),
+              );
+        const exitCode = ChildProcessSpawner.ExitCode(round === "hang" ? 0 : (round.exitCode ?? 0));
+        return ChildProcessSpawner.makeHandle({
+          pid: ChildProcessSpawner.ProcessId(spawns + 1),
+          exitCode: round === "hang" ? Effect.never : Effect.succeed(exitCode),
+          exitStatus: Effect.succeed({ _tag: "Exited", code: exitCode }),
+          isRunning: Effect.succeed(false),
+          kill: () => Effect.void,
+          unref: Effect.succeed(Effect.void),
+          stdin: Sink.drain,
+          stdout,
+          stderr: Stream.empty,
+          all: Stream.empty,
+          getInputFd: () => Sink.drain,
+          getOutputFd: () => Stream.empty,
+        });
+      }),
+    ),
   );
   const layerEnvironment = DesktopEnvironment.layer({
     dirname: "/repo/apps/desktop/src",
@@ -979,7 +988,7 @@ const makeReaper = (
     Layer.provide(layerEnvironment),
     Layer.provide(Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner)),
   );
-  return { layer, spawns: () => spawns, excludedPids };
+  return { layer, spawns: () => spawns, excludedPids, spawnSpans };
 };
 
 const reap = DesktopStrayAppReaper.DesktopStrayAppReaper.use((reaper) => reaper.reap);
@@ -1025,6 +1034,11 @@ describe("DesktopStrayAppReaper", () => {
       assert.equal(reaper.spawns(), rounds.length);
       // Direct children are the app's own helpers; the grandchild is a stray to reap.
       assert.deepEqual(reaper.excludedPids[0], [String(process.pid), "4100"]);
+      // Every process listing and osascript round runs under the named operation span.
+      assert.deepEqual(
+        reaper.spawnSpans,
+        Array.from({ length: rounds.length * 2 }, () => "DesktopStrayAppReaper.run"),
+      );
     }).pipe(Effect.provide(reaper.layer));
   });
 
