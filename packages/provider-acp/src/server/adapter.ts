@@ -2193,6 +2193,8 @@ interface ActiveAcpTurn {
   unsettledReplyVerifyFiber: Fiber.Fiber<void> | undefined;
   /** `replyEndsWithUsageUpdate`: output arrived and its closing `usage_update` has not. */
   replyOpen: boolean;
+  /** `replyEndsWithUsageUpdate`: a reply closed and the agent has not replied since; command progress does not reopen it. */
+  replyEnded: boolean;
   /** One `postSettleCommandHold` timer per turn. */
   commandHoldArmed: boolean;
   /** Unlike `lastProgressAt`, a paused inactivity watchdog does not move it. */
@@ -7959,6 +7961,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             } else if (context.nativeThreadId === notification.sessionId) {
               if (update.sessionUpdate === "usage_update") {
                 context.replyOpen = false;
+                context.replyEnded = true;
                 yield* reconcileOutlivingSubagents(context);
                 yield* rearmDeferredFinalize(context);
                 yield* scheduleUnsettledReplyVerification(context);
@@ -7978,6 +7981,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   context.replyOpen = true;
                   yield* cancelUnsettledReplyVerification(context);
                 }
+                if (update.sessionUpdate !== "tool_call_update") context.replyEnded = false;
               }
             }
           }
@@ -11390,9 +11394,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             const hold = flavor.postSettleCommandHold;
             if (hold === undefined || context.commandHoldArmed || context.finalized) return;
             // A flavor may keep the prompt itself open on a command it waits for after replying.
-            const turnHeld = () =>
-              context.promptSettled ||
-              (flavor.replyEndsWithUsageUpdate === true && !context.replyOpen);
+            const turnHeld = () => context.promptSettled || context.replyEnded;
             if (!turnHeld()) return;
             context.commandHoldArmed = true;
             const timeoutMillis = Duration.toMillis(hold.timeout);
@@ -12380,6 +12382,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               unsettledReplyVerifyGeneration: 0,
               unsettledReplyVerifyFiber: undefined,
               replyOpen: false,
+              replyEnded: false,
               commandHoldArmed: false,
               lastAgentProgressAt: 0,
               nativePromptId: undefined,

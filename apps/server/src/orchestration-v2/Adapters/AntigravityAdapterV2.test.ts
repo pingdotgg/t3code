@@ -2541,6 +2541,31 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
     }).pipe(Effect.provide(layerSession)),
   );
 
+  it.effect("settles a replied run whose command reports progress after the reply", () =>
+    Effect.gen(function* () {
+      const { startTurn, until, throughTerminal, send, command } =
+        yield* openSessionWithRunningCommand({ WaitMsBeforeAsync: 1000 }, undefined, {
+          agentVersion: "1.5.26",
+          holdsFirstPrompt: true,
+        });
+      yield* startTurn(1, false);
+      yield* until(
+        (event) =>
+          event.type === "turn_item.updated" && event.turnItem.type === "assistant_message",
+      );
+      yield* TestClock.adjust("1 minute");
+      yield* send({
+        sessionUpdate: "tool_call_update",
+        toolCallId: command.toolCallId,
+        status: "in_progress",
+        content: [{ type: "content", content: { type: "text", text: "fetched 10 of 100" } }],
+      });
+      yield* TestClock.adjust("31 minutes");
+      const terminal = (yield* throughTerminal).at(-1);
+      assert.equal(terminal?.type === "turn.terminal" && terminal.status, "completed");
+    }).pipe(Effect.provide(layerSession)),
+  );
+
   it.effect("keeps a held prompt open on a silent command the agent has not replied past", () =>
     Effect.gen(function* () {
       const { startTurn, until, events } = yield* openSessionWithRunningCommand(
