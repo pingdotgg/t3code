@@ -276,7 +276,7 @@ export const repointLauncher = Effect.fn("cli.update.repoint_launcher")(function
 });
 
 /** Windows executables see their own path, so locate the installer shims by matching their target. */
-export const findWindowsShims = Effect.fn("cli.update.find_windows_shims")(function* (
+const findWindowsShims = Effect.fn("cli.update.find_windows_shims")(function* (
   executablePath: string,
   versionsDir?: string,
 ) {
