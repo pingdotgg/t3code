@@ -1,5 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 import {
+  CheckpointId,
   DEFAULT_SERVER_SETTINGS,
   EventId,
   MessageId,
@@ -282,11 +283,12 @@ describe("IdleCompactionService", () => {
           }),
           Layer.mock(ProjectionStore.ProjectionStoreV2)({
             getThread: () => Effect.succeed(data.thread),
-            getThreadRecords: (_threadId, keys) =>
+            getThreadRecords: () =>
               Effect.sync(() => {
-                if (keys.length > 1) historyReads++;
+                historyReads++;
                 return data;
               }),
+            getMessagesById: () => Effect.succeed(new Map()),
           }),
           Layer.mock(ServerSettings.ServerSettingsService)({
             getSettings: Effect.succeed({
@@ -397,6 +399,7 @@ describe("IdleCompactionService", () => {
                   (message.runId !== null && options.messageRunIds.includes(message.runId)),
               ),
             }),
+          getMessagesById: () => Effect.succeed(new Map()),
         }),
         Layer.mock(ServerSettings.ServerSettingsService)({
           getSettings: Effect.succeed({
@@ -426,6 +429,13 @@ describe("IdleCompactionService", () => {
       dispatches: 0,
     },
     {
+      label: "after expiry, and its capture committed before the effect settled",
+      nextRunInMs: 2 * 60 * MINUTE_MS,
+      capturing: true,
+      captured: true,
+      dispatches: 1,
+    },
+    {
       label: "in a fresh session",
       nextRunInMs: 2 * 60 * MINUTE_MS,
       threadMode: "fresh_session",
@@ -438,6 +448,9 @@ describe("IdleCompactionService", () => {
       const base = records({ cacheExpiresInMs: 60 * MINUTE_MS });
       const data: OrchestrationV2ThreadProjection = {
         ...base,
+        runs: base.runs.map((run) =>
+          "captured" in test ? { ...run, checkpointId: CheckpointId.make("checkpoint-1") } : run,
+        ),
         messages: [{ ...base.messages[0]!, scheduledTaskId: taskId }],
         attempts: [],
         nodes: [],
@@ -484,6 +497,8 @@ describe("IdleCompactionService", () => {
         Layer.mock(ProjectionStore.ProjectionStoreV2)({
           getThread: () => Effect.succeed(data.thread),
           getThreadRecords: () => Effect.succeed(data),
+          getMessagesById: () =>
+            Effect.succeed(new Map(data.messages.map((message) => [message.id, message]))),
         }),
         Layer.mock(ServerSettings.ServerSettingsService)({
           getSettings: Effect.succeed({ ...DEFAULT_SERVER_SETTINGS, idleCompaction: "onReturn" }),

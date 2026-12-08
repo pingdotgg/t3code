@@ -37,11 +37,9 @@ export const make = Effect.gen(function* () {
     threadId: ThreadId,
     userMessageId: MessageId,
   ) {
-    const {
-      messages: [message],
-    } = yield* projections.getThreadRecords(threadId, ["messages"], {
-      messageIds: [userMessageId],
-    });
+    const message = (yield* projections.getMessagesById(threadId, [userMessageId])).get(
+      userMessageId,
+    );
     if (message?.scheduledTaskId === undefined) return null;
     const task = yield* scheduledTasks.find(message.scheduledTaskId);
     if (
@@ -136,11 +134,16 @@ export const make = Effect.gen(function* () {
         const window = idleCompactionWindow(records, nowMs);
         if (window?.runId !== run.id) return;
         // The next scheduled run would miss the cache, so compact while it is warm.
-        const compactNow = nextRunMs !== null && nextRunMs > window.startMs;
+        const compactNow = nextRunMs !== null && nextRunMs > window.endMs;
         if (!compactNow && recordsMode !== "beforeCacheExpires") return;
         // Dispatch treats the run as busy until its turn-end capture commits, and that commit
-        // reports the run again, which restarts this check.
-        if (compactNow && (yield* orchestrator.hasUnsettledCheckpointCapture(threadId))) return;
+        // reports the run again, with its checkpoint, before the capture effect settles.
+        if (
+          compactNow &&
+          !latestRun?.checkpointId &&
+          (yield* orchestrator.hasUnsettledCheckpointCapture(threadId))
+        )
+          return;
         if (!compactNow && nowMs < window.startMs) {
           yield* Effect.sleep(Duration.millis(window.startMs - nowMs));
           continue;
