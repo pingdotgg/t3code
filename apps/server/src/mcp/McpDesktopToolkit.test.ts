@@ -102,6 +102,7 @@ function makeHarness(options?: {
   }>;
   readonly includeToolSearch?: boolean;
   readonly disableDesktopDuringAuthorize?: boolean;
+  readonly forceStopGate?: Effect.Effect<void>;
 }) {
   return Effect.gen(function* () {
     const events = yield* Ref.make<Array<string>>([]);
@@ -139,7 +140,9 @@ function makeHarness(options?: {
     const runtimeLayer = Layer.mock(DesktopRuntime.DesktopRuntime)({
       status: Effect.succeed({ state: "running" as const, pid: 777 }),
       start: Ref.update(events, (list) => [...list, "start"]),
-      forceStop: Ref.update(forceStopCalls, (count) => count + 1),
+      forceStop: (options?.forceStopGate ?? Effect.void).pipe(
+        Effect.andThen(Ref.update(forceStopCalls, (count) => count + 1)),
+      ),
       callTool: (input) =>
         Effect.gen(function* () {
           if (input.name === "VanatorResolveApp") {
@@ -819,6 +822,42 @@ describe("McpDesktopToolkit", () => {
           }),
         ).pipe(Effect.provide(harness.fullLayer));
       }),
+  );
+
+  it.effect("an interrupted stopAll caller still completes the whole stop", () =>
+    Effect.gen(function* () {
+      const forceStopEntered = yield* Deferred.make<void>();
+      const releaseForceStop = yield* Deferred.make<void>();
+      const harness = yield* makeHarness({
+        forceStopGate: Deferred.succeed(forceStopEntered, undefined).pipe(
+          Effect.andThen(Deferred.await(releaseForceStop)),
+        ),
+      });
+
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const actions = yield* DesktopActions.DesktopActions;
+          yield* actions.run(invocation(), "Click", { loc: [10, 20] });
+
+          const stopping = yield* actions.stopAll().pipe(Effect.forkChild);
+          yield* Deferred.await(forceStopEntered);
+          const interrupting = yield* Fiber.interrupt(stopping).pipe(
+            Effect.forkChild({ startImmediately: true }),
+          );
+          // Let the interrupt reach the stopping fiber before forceStop may finish.
+          for (let i = 0; i < 20; i++) yield* Effect.yieldNow;
+          yield* Deferred.succeed(releaseForceStop, undefined);
+          yield* Fiber.join(interrupting);
+
+          expect(yield* Ref.get(harness.forceStopCalls)).toBe(1);
+          expect(yield* Ref.get(harness.interruptedThreads)).toHaveLength(1);
+          const blocked = yield* actions
+            .run(invocation(), "Click", { loc: [10, 20] })
+            .pipe(Effect.flip);
+          expect(blocked.code).toBe("stopped");
+        }),
+      ).pipe(Effect.provide(harness.fullLayer));
+    }),
   );
 
   it.effect("desktop_stop blocks the caller's active run without stopping the shared runtime", () =>

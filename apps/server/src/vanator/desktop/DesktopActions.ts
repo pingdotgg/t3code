@@ -12,7 +12,6 @@ import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Ref from "effect/Ref";
 import * as Semaphore from "effect/Semaphore";
 
 import * as McpInvocationContext from "../../mcp/McpInvocationContext.ts";
@@ -311,22 +310,20 @@ const make = Effect.gen(function* () {
   const threadManagement = yield* ThreadManagementService.ThreadManagementService;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const executionLock = yield* Semaphore.make(1);
-  const globalStopSignal = yield* Ref.make(yield* Deferred.make<void>());
+  let globalStopSignal = Deferred.makeUnsafe<void>();
   const threadStopSignals = new Map<ThreadId, Deferred.Deferred<void>>();
   const activeDesktopRuns = new Map<ThreadId, RunId>();
   const stoppedRuns = new Set<string>();
   const failureStreaks = new Map<string, number>();
   let stopCommandSequence = 0;
 
-  // Synchronous so two concurrent calls on one thread always share the signal desktop_stop completes.
-  const getThreadStopSignal = (threadId: ThreadId) =>
-    Effect.sync(() => {
-      const existing = threadStopSignals.get(threadId);
-      if (existing !== undefined) return existing;
-      const fresh = Deferred.makeUnsafe<void>();
-      threadStopSignals.set(threadId, fresh);
-      return fresh;
-    });
+  const threadStopSignalOf = (threadId: ThreadId) => {
+    const existing = threadStopSignals.get(threadId);
+    if (existing !== undefined) return existing;
+    const fresh = Deferred.makeUnsafe<void>();
+    threadStopSignals.set(threadId, fresh);
+    return fresh;
+  };
 
   const requireNotStopped = (runKey: string): Effect.Effect<void, DesktopToolError> =>
     stoppedRuns.has(runKey)
@@ -886,10 +883,18 @@ const make = Effect.gen(function* () {
       const rootNodeId = activeRun.rootNodeId;
 
       const runKey = runKeyOf(threadId, activeRun.id);
-      const globalSignal = yield* Ref.get(globalStopSignal);
-      const threadSignal = yield* getThreadStopSignal(threadId);
-      yield* requireNotStopped(runKey);
-      activeDesktopRuns.set(threadId, activeRun.id);
+      // One synchronous step, so stopAll either sees this run or this run sees the stop.
+      const { globalSignal, threadSignal } = yield* Effect.suspend(() =>
+        stoppedRuns.has(runKey)
+          ? Effect.fail(new DesktopToolError({ code: "stopped", reason: STOPPED_TOOL_REASON }))
+          : Effect.sync(() => {
+              activeDesktopRuns.set(threadId, activeRun.id);
+              return {
+                globalSignal: globalStopSignal,
+                threadSignal: threadStopSignalOf(threadId),
+              };
+            }),
+      );
 
       const isObserve = OBSERVE_TOOLS.has(tool);
       const recordFailure = (error: DesktopToolError) => {
@@ -1052,17 +1057,21 @@ const make = Effect.gen(function* () {
   const stopAll: DesktopActions["Service"]["stopAll"] = Effect.fn("DesktopActions.stopAll")(
     function* (reason) {
       const stopReason = nonEmptyString(reason) ?? DEFAULT_STOP_REASON;
-      const affected = [...activeDesktopRuns.entries()];
-      activeDesktopRuns.clear();
-      for (const [threadId, runId] of affected) {
-        addBoundedSet(stoppedRuns, runKeyOf(threadId, runId));
-      }
-
-      // Complete the previous signals before forceStop so in-flight actions interrupt right away.
+      // Marking runs and swapping signals is one synchronous step, so no run slips between them.
       // A global stop covers every thread, so the per-thread signals are spent with it.
-      const prevGlobal = yield* Ref.getAndSet(globalStopSignal, Deferred.makeUnsafe<void>());
-      const prevThreadSignals = [...threadStopSignals.values()];
-      threadStopSignals.clear();
+      const { affected, prevGlobal, prevThreadSignals } = yield* Effect.sync(() => {
+        const affected = [...activeDesktopRuns.entries()];
+        activeDesktopRuns.clear();
+        for (const [threadId, runId] of affected) {
+          addBoundedSet(stoppedRuns, runKeyOf(threadId, runId));
+        }
+        const prevGlobal = globalStopSignal;
+        globalStopSignal = Deferred.makeUnsafe<void>();
+        const prevThreadSignals = [...threadStopSignals.values()];
+        threadStopSignals.clear();
+        return { affected, prevGlobal, prevThreadSignals };
+      });
+      // Complete the previous signals before forceStop so in-flight actions interrupt right away.
       yield* Deferred.succeed(prevGlobal, undefined);
       yield* Effect.forEach(prevThreadSignals, (signal) => Deferred.succeed(signal, undefined), {
         discard: true,
