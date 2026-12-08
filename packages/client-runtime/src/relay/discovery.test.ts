@@ -546,10 +546,16 @@ describe("RelayEnvironmentDiscovery", () => {
           );
           yield* Ref.set(harness.statusRequests, new Map([[host.environmentId, upgraded]]));
           yield* harness.wake("application-active-long");
-          yield* Deferred.await(harness.secondListCall);
-          yield* TestClock.adjust(0);
+          yield* SubscriptionRef.changes(discovery.state).pipe(
+            Stream.filter(
+              (state) =>
+                Option.getOrUndefined(state.environments.get(host.environmentId)!.status)
+                  ?.descriptor?.serverVersion === "2.0.0",
+            ),
+            Stream.runHead,
+          );
 
-          expect((yield* descriptor).serverVersion).toBe("2.0.0");
+          expect(orchestrationProtocolCompatibilityError(yield* descriptor)).toBeNull();
         }).pipe(Effect.provide(harness.layer), Effect.scoped);
       }),
   );
