@@ -15,13 +15,9 @@
       "types": "./src/wake/SandboxWakeWorker.ts",
       "import": "./src/wake/SandboxWakeWorker.ts"
     },
-    "./daytona/DaytonaV2EnvironmentRegistry": {
-      "types": "./src/daytona/DaytonaV2EnvironmentRegistry.ts",
-      "import": "./src/daytona/DaytonaV2EnvironmentRegistry.ts"
-    },
-    "./daytona/DaytonaV2SandboxProvisioner": {
-      "types": "./src/daytona/DaytonaV2SandboxProvisioner.ts",
-      "import": "./src/daytona/DaytonaV2SandboxProvisioner.ts"
+    "./daytona/DaytonaSandboxProvisioner": {
+      "types": "./src/daytona/DaytonaSandboxProvisioner.ts",
+      "import": "./src/daytona/DaytonaSandboxProvisioner.ts"
     }
   },
   "scripts": {
@@ -30,7 +26,7 @@
   },
   "dependencies": {
     "@alchemy.run/cloudflare": "catalog:",
-    "@alchemy.run/daytona": "file:deps/alchemy-daytona-969b35a.tgz",
+    "@alchemy.run/daytona": "file:deps/alchemy-daytona-f505005.tgz",
     "@t3tools/contracts": "workspace:*",
     "@t3tools/shared": "workspace:*",
     "alchemy": "catalog:",

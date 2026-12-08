@@ -1,8 +1,7 @@
 // @effect-diagnostics anyUnknownInErrorContext:off - Cloudflare.RpcWorker exposes framework-owned requirements.
 import * as Cloudflare from "@alchemy.run/cloudflare";
-import * as DaytonaV2 from "@alchemy.run/daytona/v2";
-import * as DaytonaV2EnvironmentRegistry from "@t3tools/sandbox-core/daytona/DaytonaV2EnvironmentRegistry";
-import * as DaytonaV2SandboxProvisioner from "@t3tools/sandbox-core/daytona/DaytonaV2SandboxProvisioner";
+import * as Daytona from "@alchemy.run/daytona";
+import * as DaytonaSandboxProvisioner from "@t3tools/sandbox-core/daytona/DaytonaSandboxProvisioner";
 import {
   SandboxWakeWorker,
   layerEnvironmentWakeRpcHandlers,
@@ -37,7 +36,7 @@ const SANDBOX_ENV_NAMES = [
  * this stage, whose URL resolves at runtime.
  */
 const makeProvisionerLayer = Effect.fn(function* (
-  sandboxes: DaytonaV2SandboxProvisioner.DaytonaV2Sandboxes,
+  sandboxes: DaytonaSandboxProvisioner.DaytonaSandboxes,
 ) {
   const provisioning = yield* Config.option(Config.String("PLANA_SANDBOX_PROVISIONING"));
   const relayUrl = yield* Config.option(Config.NonEmptyString("T3CODE_RELAY_URL"));
@@ -78,7 +77,7 @@ const makeProvisionerLayer = Effect.fn(function* (
           "The PlanaPolicy Worker of this stage has no URL; deploy PlanaPolicy first",
         );
       }
-      return DaytonaV2SandboxProvisioner.layerProvisioner({
+      return DaytonaSandboxProvisioner.layerProvisioner({
         sandboxes,
         orgId: orgId.value,
         relayUrl: relayUrl.value,
@@ -108,17 +107,17 @@ export const layer = SandboxWakeWorker.make(
     const apiKey = yield* Config.Redacted("DAYTONA_SANDBOX_WAKE_API_KEY");
     // Every sandbox lives in the Daytona project this key belongs to and boots from the image.
     // Retained like the stack's own declaration: Daytona won't delete an image a sandbox boots from.
-    const client = yield* DaytonaV2.CreateSandbox(PlanaSandboxImage, { apiKey }).pipe(
+    const client = yield* Daytona.CreateSandbox(PlanaSandboxImage, { apiKey }).pipe(
       RemovalPolicy.retain(),
     );
     const runtimeContext: Alchemy.BaseRuntimeContext = yield* Cloudflare.Worker;
     const sandboxes = { client, runtimeContext };
     const handlers = layerEnvironmentWakeRpcHandlers.pipe(
       Layer.provide(yield* makeProvisionerLayer(sandboxes)),
-      Layer.provide(DaytonaV2EnvironmentRegistry.layer(sandboxes)),
+      Layer.provide(DaytonaSandboxProvisioner.layerRegistry(sandboxes)),
     );
     return makeSandboxWakeHttpEffect.pipe(Effect.provide(handlers));
-  }).pipe(Effect.provide(DaytonaV2.CreateSandboxHttp)),
+  }).pipe(Effect.provide(Daytona.CreateSandboxHttp)),
 );
 
 export default layer;

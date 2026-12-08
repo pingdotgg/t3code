@@ -30,7 +30,7 @@ const layerStaticSandboxRegistry = (environmentIds: ReadonlyArray<string>) =>
     SandboxWakeWorker.EnvironmentSandboxRegistry,
     SandboxWakeWorker.EnvironmentSandboxRegistry.of({
       hasSandbox: (target) =>
-        target.environmentId === "env-lookup-fails"
+        target.userId === "user-lookup-fails"
           ? Effect.fail(
               new SandboxWakeWorker.EnvironmentSandboxRegistryError({
                 environmentId: target.environmentId,
@@ -46,7 +46,7 @@ describe("SandboxWakeWorker", () => {
     const restarted: Array<string> = [];
     const keptAwake: Array<string> = [];
     const serverLayer = SandboxWakeWorker.layerEnvironmentWakeRpcHandlers.pipe(
-      Layer.provide(layerStaticSandboxRegistry(["env-sandbox"])),
+      Layer.provide(layerStaticSandboxRegistry([sandboxEnvironmentIdForUser("user-1")])),
       Layer.provide(
         Layer.succeed(
           SandboxWakeWorker.SandboxProvisioner,
@@ -104,10 +104,23 @@ describe("SandboxWakeWorker", () => {
         yield* client.retainIdleTunnel({ userId: "user-1", environmentId: "env-laptop" }),
       ).toBe(false);
       expect(
-        yield* client.retainIdleTunnel({ userId: "user-1", environmentId: "env-sandbox" }),
+        yield* client.retainIdleTunnel({
+          userId: "user-1",
+          environmentId: sandboxEnvironmentIdForUser("user-1"),
+        }),
       ).toBe(true);
+      // Another account's sandbox id is not this account's sandbox.
       expect(
-        yield* client.retainIdleTunnel({ userId: "user-1", environmentId: "env-lookup-fails" }),
+        yield* client.retainIdleTunnel({
+          userId: "user-2",
+          environmentId: sandboxEnvironmentIdForUser("user-1"),
+        }),
+      ).toBe(false);
+      expect(
+        yield* client.retainIdleTunnel({
+          userId: "user-lookup-fails",
+          environmentId: sandboxEnvironmentIdForUser("user-lookup-fails"),
+        }),
       ).toBe(true);
 
       yield* client.restartSandbox({ userId: "user-1" });

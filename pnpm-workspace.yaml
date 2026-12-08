@@ -111,22 +111,22 @@ catalog:
   unified: 11.0.5
 
 overrides:
-  # Alchemy from alchemy#3982 at 969b35a8f8 (pnpm pack of each package) and the distilled SDKs
+  # Alchemy from alchemy#3982 at f505005813 (pnpm pack of each package) and the distilled SDKs
   # its submodule pins, 346a99ffbe (distilled's own preview tarballs). Their state store speaks v11;
   # npm's beta.88 speaks v9. Drop these once alchemy publishes a release that speaks v11.
-  alchemy: "file:packages/sandbox-core/deps/alchemy-969b35a.tgz"
-  "@alchemy.run/acme": "file:packages/sandbox-core/deps/alchemy-acme-969b35a.tgz"
-  "@alchemy.run/axiom": "file:packages/sandbox-core/deps/alchemy-axiom-969b35a.tgz"
-  "@alchemy.run/cloudflare": "file:packages/sandbox-core/deps/alchemy-cloudflare-969b35a.tgz"
-  "@alchemy.run/cloudflare-runtime": "file:packages/sandbox-core/deps/alchemy-cloudflare-runtime-969b35a.tgz"
-  "@alchemy.run/daytona": "file:packages/sandbox-core/deps/alchemy-daytona-969b35a.tgz"
-  "@alchemy.run/docker": "file:packages/sandbox-core/deps/alchemy-docker-969b35a.tgz"
-  "@alchemy.run/drizzle": "file:packages/sandbox-core/deps/alchemy-drizzle-969b35a.tgz"
-  "@alchemy.run/infisical": "file:packages/sandbox-core/deps/alchemy-infisical-969b35a.tgz"
-  "@alchemy.run/node-utils": "file:packages/sandbox-core/deps/alchemy-node-utils-969b35a.tgz"
-  "@alchemy.run/planetscale": "file:packages/sandbox-core/deps/alchemy-planetscale-969b35a.tgz"
-  "@alchemy.run/sql": "file:packages/sandbox-core/deps/alchemy-sql-969b35a.tgz"
-  "@alchemy.run/test": "file:packages/sandbox-core/deps/alchemy-test-969b35a.tgz"
+  alchemy: "file:packages/sandbox-core/deps/alchemy-f505005.tgz"
+  "@alchemy.run/acme": "file:packages/sandbox-core/deps/alchemy-acme-f505005.tgz"
+  "@alchemy.run/axiom": "file:packages/sandbox-core/deps/alchemy-axiom-f505005.tgz"
+  "@alchemy.run/cloudflare": "file:packages/sandbox-core/deps/alchemy-cloudflare-f505005.tgz"
+  "@alchemy.run/cloudflare-runtime": "file:packages/sandbox-core/deps/alchemy-cloudflare-runtime-f505005.tgz"
+  "@alchemy.run/daytona": "file:packages/sandbox-core/deps/alchemy-daytona-f505005.tgz"
+  "@alchemy.run/docker": "file:packages/sandbox-core/deps/alchemy-docker-f505005.tgz"
+  "@alchemy.run/drizzle": "file:packages/sandbox-core/deps/alchemy-drizzle-f505005.tgz"
+  "@alchemy.run/infisical": "file:packages/sandbox-core/deps/alchemy-infisical-f505005.tgz"
+  "@alchemy.run/node-utils": "file:packages/sandbox-core/deps/alchemy-node-utils-f505005.tgz"
+  "@alchemy.run/planetscale": "file:packages/sandbox-core/deps/alchemy-planetscale-f505005.tgz"
+  "@alchemy.run/sql": "file:packages/sandbox-core/deps/alchemy-sql-f505005.tgz"
+  "@alchemy.run/test": "file:packages/sandbox-core/deps/alchemy-test-f505005.tgz"
   "@distilled.cloud/acme": "file:packages/sandbox-core/deps/distilled-acme-346a99f.tgz"
   "@distilled.cloud/aws": "file:packages/sandbox-core/deps/distilled-aws-346a99f.tgz"
   "@distilled.cloud/aws4signer": "file:packages/sandbox-core/deps/distilled-aws4signer-346a99f.tgz"

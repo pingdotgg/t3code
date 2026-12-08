@@ -147,7 +147,7 @@ directory with `vp test run <file>`.
   dies stops asking, so its sandbox still pauses.
   `infra/relay/src/environments/EnvironmentWakeClient.test.ts` ("asks the worker about sandbox
   environments only, and maps ensure errors"),
-  `packages/sandbox-core/src/daytona/DaytonaV2SandboxProvisioner.test.ts` ("restarts the idle
+  `packages/sandbox-core/src/daytona/DaytonaSandboxProvisioner.test.ts` ("restarts the idle
   clock of the account's running sandbox, waking none"),
   `packages/sandbox-core/src/wake/SandboxWakeWorker.test.ts`,
   `apps/server/src/background/KeepAwake.test.ts`.
@@ -170,20 +170,27 @@ directory with `vp test run <file>`.
   ordinary challenge as one"), `infra/relay/src/http/Api.test.ts` ("links the account the grant
   names, with no bearer", "refuses a challenge that is no grant before linking anything",
   "ensures the bearer's own sandbox and links it with a grant for its environment"),
-  `packages/sandbox-core/src/daytona/DaytonaV2SandboxProvisioner.test.ts` ("links with t3
+  `packages/sandbox-core/src/daytona/DaytonaSandboxProvisioner.test.ts` ("links with t3
   connect --grant on the sandbox's state dir").
 - **Deleting an account deletes its sandbox.** Every pass of the relay's account deletion asks
   the wake Worker to delete the account's sandbox, after the relay's own data. Daytona deletes
   every sandbox carrying the name, and a missing one counts as deleted.
   `infra/relay/src/accounts/AccountDeletion.test.ts` ("tears down tunnels, locks each
   environment identity before deleting its rows, then deletes the sandbox"),
-  `packages/sandbox-core/src/daytona/DaytonaV2SandboxProvisioner.test.ts` ("deletes every
+  `packages/sandbox-core/src/daytona/DaytonaSandboxProvisioner.test.ts` ("deletes every
   sandbox named after the account, and deleting again succeeds").
+- **The wake Worker knows a sandbox by its name alone.** The name is the environment id derived
+  from the account, so the Worker stores no mapping and reads no owner label. It answers for an
+  environment only when the id is the calling account's own, and looks the sandbox up with the
+  library's `find`, which never wakes or creates one.
+  `packages/sandbox-core/src/wake/SandboxWakeWorker.test.ts`,
+  `packages/sandbox-core/src/daytona/DaytonaSandboxProvisioner.test.ts` ("knows an account's
+  sandbox by its name, without waking it").
 - **One sandbox per account, by name.** The wake Worker gets the account's sandbox with
   Daytona's `getOrCreate`, named after its environment id, so concurrent first-time ensures make
   one sandbox. A restart reboots it and waits through Daytona's transient `stopped` with the same
   call. A sandbox Daytona can't bring up fails the ensure as `ensure_failed`.
-  `packages/sandbox-core/src/daytona/DaytonaV2SandboxProvisioner.test.ts`,
+  `packages/sandbox-core/src/daytona/DaytonaSandboxProvisioner.test.ts`,
   `packages/sandbox-core/src/wake/SandboxWakeWorker.test.ts`,
   `infra/relay/src/environments/EnvironmentWakeClient.test.ts`.
 - **The sandbox image declaration loads inside a Worker.** The wake Worker declares the sandbox
@@ -271,7 +278,7 @@ keys; `vp run i18n:check` confirms the catalogs. `pnpm-lock.yaml` misses wheneve
 changes dependencies near the fork's. Don't resolve the lockfile by hand: take upstream's
 version and run `vp i`. Keep the fork's `pnpm-workspace.yaml` overrides of `alchemy`,
 `@alchemy.run/*` and `@distilled.cloud/*`, and its `@alchemy.run/sql` peer rule. The overrides point at
-tarballs in `packages/sandbox-core/deps`, packed from alchemy#3982 at 969b35a8f8 and its pinned
+tarballs in `packages/sandbox-core/deps`, packed from alchemy#3982 at f505005813 and its pinned
 distilled submodule (346a99ffbe), because npm's beta.88 speaks state store v9 and the shared
 store runs v11. Drop them once alchemy publishes a release that speaks v11.
 

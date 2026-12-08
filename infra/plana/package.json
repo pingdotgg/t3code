@@ -10,7 +10,7 @@
   },
   "dependencies": {
     "@alchemy.run/cloudflare": "catalog:",
-    "@alchemy.run/daytona": "file:../../packages/sandbox-core/deps/alchemy-daytona-969b35a.tgz",
+    "@alchemy.run/daytona": "file:../../packages/sandbox-core/deps/alchemy-daytona-f505005.tgz",
     "@alchemy.run/drizzle": "catalog:",
     "@alchemy.run/infisical": "catalog:",
     "@alchemy.run/planetscale": "catalog:",

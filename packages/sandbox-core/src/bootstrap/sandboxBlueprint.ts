@@ -1,4 +1,4 @@
-import type * as DaytonaV2 from "@alchemy.run/daytona/v2";
+import type * as Daytona from "@alchemy.run/daytona";
 import type { EnvironmentId } from "@t3tools/contracts";
 
 export const SANDBOX_LOOPBACK_HOST = "127.0.0.1";
@@ -10,8 +10,6 @@ export const SANDBOX_REGION = "us-east-ash-1";
  * The relay account that may wake the sandbox. An environment id is self-asserted when an
  * account links an environment, so the id alone does not prove who owns the sandbox.
  */
-export const SANDBOX_OWNER_LABEL = "t3.user_id";
-export const SANDBOX_ENVIRONMENT_LABEL = "t3.environment_id";
 
 export interface SandboxContainerEnvInput {
   readonly environmentId: EnvironmentId;
@@ -109,7 +107,7 @@ export function buildServerAnswersProbeArgv(input: {
  */
 export function planaSandboxInput(
   input: PlanaSandboxInput,
-): Omit<DaytonaV2.CreateSandboxInput, "name" | "wait" | "idempotencyKey"> {
+): Omit<Daytona.CreateSandboxInput, "name" | "wait" | "idempotencyKey"> {
   return {
     regionId: SANDBOX_REGION,
     persistent: true,
@@ -123,8 +121,8 @@ export function planaSandboxInput(
     env: { ...buildSandboxContainerEnv(input) },
     labels: {
       "plana.org_id": input.orgId,
-      [SANDBOX_ENVIRONMENT_LABEL]: input.environmentId,
-      [SANDBOX_OWNER_LABEL]: input.ownerUserId,
+      "t3.environment_id": input.environmentId,
+      "t3.user_id": input.ownerUserId,
     },
   };
 }

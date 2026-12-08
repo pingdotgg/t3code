@@ -1,6 +1,6 @@
 // @effect-diagnostics anyUnknownInErrorContext:off - Alchemy provider helpers expose framework-owned any requirements.
 import * as Cloudflare from "@alchemy.run/cloudflare";
-import * as DaytonaV2 from "@alchemy.run/daytona/v2";
+import * as Daytona from "@alchemy.run/daytona";
 import * as Infisical from "@alchemy.run/infisical";
 import { SandboxWakeWorker } from "@t3tools/sandbox-core/wake/SandboxWakeWorker";
 import * as Alchemy from "alchemy";
@@ -16,7 +16,7 @@ import * as SandboxWake from "./src/sandboxWake.ts";
 export default Alchemy.Stack(
   "PlanaSandboxWake",
   {
-    providers: DaytonaV2.providers().pipe(Layer.provideMerge(Cloudflare.providers())),
+    providers: Daytona.providers().pipe(Layer.provideMerge(Cloudflare.providers())),
     state: Cloudflare.state(),
     secrets: [
       Infisical.Secrets(({ stage }) => ({

@@ -1,4 +1,4 @@
-import type * as DaytonaV2 from "@alchemy.run/daytona/v2";
+import type * as Daytona from "@alchemy.run/daytona";
 import type { EnvironmentId } from "@t3tools/contracts";
 import * as Alchemy from "alchemy";
 import * as Duration from "effect/Duration";
@@ -12,22 +12,21 @@ import {
   planaSandboxInput,
 } from "../bootstrap/sandboxBlueprint.ts";
 import {
+  EnvironmentSandboxRegistry,
+  EnvironmentSandboxRegistryError,
   type RunningSandbox,
   SandboxProvisioner,
   SandboxServerNotReady,
 } from "../wake/SandboxWakeWorker.ts";
 
-export class DaytonaV2LinkError extends Schema.TaggedError<DaytonaV2LinkError>()(
-  "DaytonaV2LinkError",
-  {
-    sandboxId: Schema.String,
-    detail: Schema.optionalKey(Schema.String),
-    cause: Schema.optional(Schema.Defect()),
-  },
-) {
+export class DaytonaLinkError extends Schema.TaggedError<DaytonaLinkError>()("DaytonaLinkError", {
+  sandboxId: Schema.String,
+  detail: Schema.optionalKey(Schema.String),
+  cause: Schema.optional(Schema.Defect()),
+}) {
   override get message(): string {
     const suffix = this.detail ? `: ${this.detail}` : "";
-    return `Daytona v2 sandbox '${this.sandboxId}' could not link to its account${suffix}`;
+    return `Daytona sandbox '${this.sandboxId}' could not link to its account${suffix}`;
   }
 }
 
@@ -40,8 +39,8 @@ const LINK_TIMEOUT = Duration.seconds(45);
 const SERVER_ANSWER_TIMEOUT = Duration.seconds(20);
 
 /** One Daytona project's `CreateSandbox` binding, and the Worker it runs in. */
-export interface DaytonaV2Sandboxes {
-  readonly client: DaytonaV2.CreateSandboxClient;
+export interface DaytonaSandboxes {
+  readonly client: Daytona.CreateSandboxClient;
   readonly runtimeContext: Alchemy.BaseRuntimeContext;
 }
 
@@ -50,11 +49,11 @@ export interface DaytonaV2Sandboxes {
  * runs `t3` on every boot with the env set at create, and the command links that server.
  */
 const linkable = (
-  sandbox: DaytonaV2.ScopedDaytonaV2Sandbox,
+  sandbox: Daytona.ScopedDaytonaSandbox,
   environmentId: EnvironmentId,
   provide: <A, E>(effect: Effect.Effect<A, E, Alchemy.RuntimeContext>) => Effect.Effect<A, E>,
 ): RunningSandbox => ({
-  link: Effect.fn("DaytonaV2SandboxProvisioner.link")(function* (linkGrant: string) {
+  link: Effect.fn("DaytonaSandboxProvisioner.link")(function* (linkGrant: string) {
     // `t3 connect --grant` needs the running server.
     yield* provide(
       sandbox.waitUntilReady(
@@ -76,10 +75,10 @@ const linkable = (
         timeout: LINK_TIMEOUT,
       }),
     ).pipe(
-      Effect.mapError((cause) => new DaytonaV2LinkError({ sandboxId: sandbox.sandboxId, cause })),
+      Effect.mapError((cause) => new DaytonaLinkError({ sandboxId: sandbox.sandboxId, cause })),
     );
     if (linked.exitCode !== 0) {
-      return yield* new DaytonaV2LinkError({
+      return yield* new DaytonaLinkError({
         sandboxId: sandbox.sandboxId,
         detail: `t3 connect --grant exited with code ${linked.exitCode}: ${linked.stderr.trim()}`,
       });
@@ -94,7 +93,7 @@ const linkable = (
  * reaches only sandboxes created after it.
  */
 export const layerProvisioner = (options: {
-  readonly sandboxes: DaytonaV2Sandboxes;
+  readonly sandboxes: DaytonaSandboxes;
   readonly orgId: string;
   readonly relayUrl: string;
   readonly env?: Readonly<Record<string, string>>;
@@ -119,35 +118,25 @@ export const layerProvisioner = (options: {
   return Layer.succeed(
     SandboxProvisioner,
     SandboxProvisioner.of({
-      ensure: Effect.fn("DaytonaV2SandboxProvisioner.ensure")(function* (input) {
+      ensure: Effect.fn("DaytonaSandboxProvisioner.ensure")(function* (input) {
         const sandbox = yield* getOrCreate(input);
         return linkable(sandbox, input.environmentId, provide);
       }),
       // A restart passes through `stopped` on its way back to `running`, so the restart only
       // asks and `getOrCreate` does the waiting.
-      restart: Effect.fn("DaytonaV2SandboxProvisioner.restart")(function* (input) {
+      restart: Effect.fn("DaytonaSandboxProvisioner.restart")(function* (input) {
         const sandbox = yield* getOrCreate(input);
         yield* provide(sandbox.restartSandbox());
         yield* getOrCreate(input);
       }),
       // Only Daytona's API and toolbox count as activity, not the server's turns or its tunnel.
-      keepAwake: Effect.fn("DaytonaV2SandboxProvisioner.keepAwake")(function* (input) {
-        const page = yield* provide(
-          client.search({ labels: { name: input.environmentId }, status: ["running"] }),
-        );
-        yield* Effect.forEach(
-          page.sandboxes,
-          (found) =>
-            provide(client.get(found.id)).pipe(
-              Effect.flatMap((sandbox) =>
-                sandbox === undefined ? Effect.void : provide(sandbox.resetSandboxIdleTimer()),
-              ),
-            ),
-          { discard: true },
-        );
+      keepAwake: Effect.fn("DaytonaSandboxProvisioner.keepAwake")(function* (input) {
+        const found = yield* provide(client.find(input.environmentId));
+        if (found?.status !== "running") return;
+        yield* provide(found.sandbox.resetSandboxIdleTimer());
       }),
-      // Names aren't unique in Daytona v2, so every sandbox labelled with the name goes.
-      delete: Effect.fn("DaytonaV2SandboxProvisioner.delete")(function* (input) {
+      // Names aren't unique in Daytona, and `find` gives one, so every sandbox labelled with the name goes.
+      delete: Effect.fn("DaytonaSandboxProvisioner.delete")(function* (input) {
         const page = yield* provide(client.search({ labels: { name: input.environmentId } }));
         yield* Effect.forEach(page.sandboxes, (sandbox) => provide(client.delete(sandbox.id)), {
           discard: true,
@@ -156,3 +145,24 @@ export const layerProvisioner = (options: {
     }),
   );
 };
+
+/**
+ * Whether an account's sandbox exists, by the name `getOrCreate` gave it, without waking it. The
+ * name is the environment id derived from the account, so no mapping is stored.
+ */
+export const layerRegistry = ({ client, runtimeContext }: DaytonaSandboxes) =>
+  Layer.succeed(
+    EnvironmentSandboxRegistry,
+    EnvironmentSandboxRegistry.of({
+      hasSandbox: Effect.fn("DaytonaSandboxProvisioner.hasSandbox")(function* (target) {
+        const found = yield* client.find(target.environmentId).pipe(
+          Effect.provideService(Alchemy.RuntimeContext, runtimeContext),
+          Effect.mapError(
+            (cause) =>
+              new EnvironmentSandboxRegistryError({ environmentId: target.environmentId, cause }),
+          ),
+        );
+        return found !== undefined;
+      }),
+    }),
+  );

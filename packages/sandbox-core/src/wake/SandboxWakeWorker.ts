@@ -184,6 +184,8 @@ export const layerEnvironmentWakeRpcHandlers = EnvironmentWakeRpcs.toLayer(
       retainIdleTunnel: Effect.fn("SandboxWakeWorker.retainIdleTunnel")(function* (
         target: EnvironmentWakeTarget,
       ) {
+        // Only the id derived from the account names its sandbox; any other is not one.
+        if (target.environmentId !== sandboxEnvironmentIdForUser(target.userId)) return false;
         return yield* registry.hasSandbox(target).pipe(
           // Fail safe: retain the tunnel if the registry lookup fails transiently.
           Effect.orElseSucceed(() => true),

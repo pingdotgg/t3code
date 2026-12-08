@@ -1,4 +1,4 @@
-import * as DaytonaV2 from "@alchemy.run/daytona/v2";
+import * as Daytona from "@alchemy.run/daytona";
 import { describe, expect, it } from "@effect/vitest";
 import { sandboxEnvironmentIdForUser } from "@t3tools/shared/sandboxEnvironmentId";
 import type * as Alchemy from "alchemy";
@@ -6,15 +6,15 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
 
-import { SandboxProvisioner } from "../wake/SandboxWakeWorker.ts";
-import * as DaytonaV2SandboxProvisioner from "./DaytonaV2SandboxProvisioner.ts";
+import { EnvironmentSandboxRegistry, SandboxProvisioner } from "../wake/SandboxWakeWorker.ts";
+import * as DaytonaSandboxProvisioner from "./DaytonaSandboxProvisioner.ts";
 
 const FAKE_RUNTIME_CONTEXT = {} as Alchemy.BaseRuntimeContext;
 const USER_ID = "user_acme";
 const ENVIRONMENT_ID = sandboxEnvironmentIdForUser(USER_ID);
 const BASE_DIR = `/var/lib/t3/${ENVIRONMENT_ID}`;
 
-type GetOrCreateInput = Parameters<DaytonaV2.CreateSandboxClient["getOrCreate"]>[1];
+type GetOrCreateInput = Parameters<Daytona.CreateSandboxClient["getOrCreate"]>[1];
 
 /**
  * One Daytona project. A restart passes through `stopped`, where starting fails with Daytona's
@@ -35,8 +35,10 @@ const makeDaytona = () => {
       ["sbx_acme_2", ENVIRONMENT_ID],
       ["sbx_other", "env-other"],
     ]),
-    paused: new Set(["sbx_acme_2"]),
-    idleResets: [] as Array<string>,
+    // What `find` answers for the account's name: the live sandbox and its status, or none.
+    found: "running" as string | undefined,
+    findFails: false,
+    idleResets: 0,
   };
   const ok = (stdout = "") => ({ exitCode: 0, stdout, stderr: "", result: stdout });
   const failed = (stderr: string) => ({ exitCode: 1, stdout: "", stderr, result: stderr });
@@ -55,7 +57,7 @@ const makeDaytona = () => {
     waitUntilReady: (_check: unknown, options: { readonly timeout: Duration.Duration }) => {
       if (state.server === "never") {
         return Effect.fail(
-          new DaytonaV2.SandboxNotReady({
+          new Daytona.SandboxNotReady({
             check: "command",
             timeout: Duration.format(options.timeout),
           }),
@@ -80,33 +82,35 @@ const makeDaytona = () => {
         state.status = "running";
         return sandbox;
       }),
-    search: (input: {
-      readonly labels: Record<string, string>;
-      readonly status?: ReadonlyArray<string>;
-    }) =>
+    search: (input: { readonly labels: Record<string, string> }) =>
       Effect.sync(() => ({
         sandboxes: [...state.named]
           .filter(([, name]) => name === input.labels.name)
-          .filter(
-            ([id]) =>
-              input.status === undefined ||
-              input.status.includes(state.paused.has(id) ? "paused" : "running"),
-          )
           .map(([id]) => ({ id })),
       })),
-    get: (sandboxId: string) =>
-      Effect.succeed({
-        resetSandboxIdleTimer: () => Effect.sync(() => void state.idleResets.push(sandboxId)),
-      }),
+    find: (name: string) =>
+      state.findFails
+        ? Effect.fail({ _tag: "DaytonaUnavailable" })
+        : Effect.succeed(
+            name === ENVIRONMENT_ID && state.found !== undefined
+              ? {
+                  status: state.found,
+                  sandbox: {
+                    resetSandboxIdleTimer: () => Effect.sync(() => void (state.idleResets += 1)),
+                  },
+                }
+              : undefined,
+          ),
     delete: (sandboxId: string) => Effect.sync(() => void state.named.delete(sandboxId)),
-  } as unknown as DaytonaV2.CreateSandboxClient;
-  const layer = DaytonaV2SandboxProvisioner.layerProvisioner({
-    sandboxes: { client, runtimeContext: FAKE_RUNTIME_CONTEXT },
+  } as unknown as Daytona.CreateSandboxClient;
+  const sandboxes = { client, runtimeContext: FAKE_RUNTIME_CONTEXT };
+  const layer = DaytonaSandboxProvisioner.layerProvisioner({
+    sandboxes,
     orgId: "org_acme",
     relayUrl: "https://relay.example.com",
     env: { T3CODE_POLICY_URL: "https://policy.example.com/v1/orgs/org_acme/policy" },
   });
-  return { state, layer };
+  return { state, layer, registry: DaytonaSandboxProvisioner.layerRegistry(sandboxes) };
 };
 
 const target = { userId: USER_ID, environmentId: ENVIRONMENT_ID };
@@ -118,7 +122,7 @@ const keepAwake = SandboxProvisioner.pipe(
 );
 const remove = SandboxProvisioner.pipe(Effect.flatMap((sandboxes) => sandboxes.delete(target)));
 
-describe("DaytonaV2SandboxProvisioner", () => {
+describe("DaytonaSandboxProvisioner", () => {
   it.effect("asks every time for the one sandbox named after the account, with one input", () => {
     const { state, layer } = makeDaytona();
     return Effect.gen(function* () {
@@ -159,9 +163,32 @@ describe("DaytonaV2SandboxProvisioner", () => {
     const { state, layer } = makeDaytona();
     return Effect.gen(function* () {
       yield* keepAwake;
-      expect(state.idleResets).toEqual(["sbx_acme_1"]);
+      expect(state.idleResets).toBe(1);
+      state.found = "paused";
+      yield* keepAwake;
+      state.found = undefined;
+      yield* keepAwake;
+      expect(state.idleResets).toBe(1);
       expect(state.getOrCreates).toHaveLength(0);
     }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("knows an account's sandbox by its name, without waking it", () => {
+    const { state, registry } = makeDaytona();
+    return Effect.gen(function* () {
+      const sandboxes = yield* EnvironmentSandboxRegistry;
+      state.found = "paused";
+      expect(yield* sandboxes.hasSandbox(target)).toBe(true);
+      expect(yield* sandboxes.hasSandbox({ ...target, environmentId: "env-laptop" })).toBe(false);
+      state.found = undefined;
+      expect(yield* sandboxes.hasSandbox(target)).toBe(false);
+      state.findFails = true;
+      const failed = yield* Effect.result(sandboxes.hasSandbox(target));
+      expect(Result.isFailure(failed) && failed.failure._tag).toBe(
+        "EnvironmentSandboxRegistryError",
+      );
+      expect(state.getOrCreates).toHaveLength(0);
+    }).pipe(Effect.provide(registry));
   });
 
   it.effect("deletes every sandbox named after the account, and deleting again succeeds", () => {
@@ -213,7 +240,7 @@ describe("DaytonaV2SandboxProvisioner", () => {
     return Effect.gen(function* () {
       const result = yield* Effect.result(link);
       expect(Result.isFailure(result) && result.failure).toMatchObject({
-        _tag: "DaytonaV2LinkError",
+        _tag: "DaytonaLinkError",
         detail: "t3 connect --grant exited with code 1: T3 Connect refused the link (HTTP 400).",
       });
     }).pipe(Effect.provide(layer));

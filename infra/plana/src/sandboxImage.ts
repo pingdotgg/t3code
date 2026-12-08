@@ -1,4 +1,4 @@
-import * as DaytonaV2 from "@alchemy.run/daytona/v2";
+import * as Daytona from "@alchemy.run/daytona";
 import { SANDBOX_REGION } from "@t3tools/sandbox-core/bootstrap/sandboxBlueprint";
 import { planaSandboxImageBuildArgs } from "@t3tools/sandbox-core/bootstrap/sandboxImage";
 
@@ -6,7 +6,7 @@ import { planaSandboxImageBuildArgs } from "@t3tools/sandbox-core/bootstrap/sand
  * The image every new sandbox boots from. Its context holds `t3` from this checkout: run
  * `scripts/pack-sandbox-t3.ts` first.
  */
-export const PlanaSandboxImage = DaytonaV2.Image("PlanaSandboxImage", {
+export const PlanaSandboxImage = Daytona.Image("PlanaSandboxImage", {
   context: `${import.meta.dirname}/../sandbox-image`,
   build: { args: planaSandboxImageBuildArgs() },
   regionId: SANDBOX_REGION,
