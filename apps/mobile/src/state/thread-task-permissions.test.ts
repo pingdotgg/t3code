@@ -453,7 +453,7 @@ describe("mobile task permissions", () => {
     const composer = useThreadComposerState(NO_SIDE_CHATS);
     const beforeDispatch = vi.fn(async () => "responded" as const);
     expect(await composer.onSendMessage(undefined, beforeDispatch)).toBeNull();
-    expect(beforeDispatch).toHaveBeenCalledWith("/clear", false);
+    expect(beforeDispatch).toHaveBeenCalledWith("/clear", false, false);
     expect(state.setFreshPending).not.toHaveBeenCalled();
   });
 
@@ -681,14 +681,22 @@ describe("mobile task permissions", () => {
     expect(state.clearDraft).not.toHaveBeenCalled();
     await sendWith({ moveWithMessage: moved });
     expect(state.clearDraft).toHaveBeenCalledOnce();
-    // Its uploads finishing, or an idle thread reporting it moved and dropping the pick, leave
-    // the same message, which the send clears.
+    // Its uploads finishing, an idle thread reporting it moved and dropping the pick, or the
+    // server confirming a model so the draft lets go of it, leave the same message, which the
+    // send clears.
     await sendWith({
       moveWithMessage: async () => {
         const { machinePick: _pick, ...rest } = state.draft as typeof state.draft & {
           machinePick?: unknown;
         };
-        state.draft = { ...rest, attachments: [...state.draft.attachments] };
+        state.draft = {
+          ...rest,
+          attachments: [...state.draft.attachments],
+          modelSelection: {
+            instanceId: ProviderInstanceId.make("claudeAgent"),
+            model: "claude-haiku-5-5",
+          },
+        };
         return { outcome: "moving" as const, reason: "" };
       },
     });
@@ -742,8 +750,12 @@ describe("mobile task permissions", () => {
     };
     const composer = useThreadComposerState(NO_SIDE_CHATS);
     expect(await composer.onSendMessage()).toBeNull();
-    // A redirect is a new message too.
-    expect(await composer.onSendMessage(undefined, async () => true)).toBeNull();
+    // A redirect is a new message too, and is told so before it declines the approval.
+    const redirect = vi.fn(async (_text: string, _extras: boolean, answersOnly: boolean) =>
+      answersOnly ? false : true,
+    );
+    expect(await composer.onSendMessage(undefined, redirect)).toBeNull();
+    expect(redirect).toHaveBeenCalledExactlyOnceWith(expect.any(String), false, true);
     expect(state.enqueue).not.toHaveBeenCalled();
     // Feedback answering the approval the turn waits on goes through, so the move can go.
     const feedback = vi.fn(async () => "responded" as const);

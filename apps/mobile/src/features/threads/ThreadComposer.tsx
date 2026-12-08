@@ -750,10 +750,11 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   );
 
   const machineChip = props.machineChip ?? null;
+  // Its name shows only where the row has room for it beside the model label.
+  const machineShowsLabel = compactEditor.isExpanded && compactRowWidth >= 500;
   const machineControl =
     machineChip === null ? null : (
-      // Truncates like the model control beside it, so the two read as one pair.
-      <View className={compactEditor.isExpanded ? "min-w-0 shrink" : "shrink-0"}>
+      <View className={machineShowsLabel ? "min-w-0 shrink" : "shrink-0"}>
         <ComposerInlineControl
           size={usesLargeControls ? "large" : "regular"}
           accessibilityLabel={machineChip.accessibilityLabel}
@@ -774,10 +775,9 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
           )}
           label={machineChip.label}
           selected={machineChip.picked}
-          iconOnly={!compactEditor.isExpanded}
+          iconOnly={!machineShowsLabel}
           static={machineChip.onPress === null}
-          // The one-row composer keeps only the icon, so the editor keeps its share.
-          showChevron={machineChip.onPress !== null && compactEditor.isExpanded}
+          showChevron={machineChip.onPress !== null && machineShowsLabel}
           maxWidth="100%"
           onPress={machineChip.onPress ?? undefined}
         />

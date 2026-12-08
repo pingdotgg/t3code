@@ -86,7 +86,7 @@ import { pendingThreadCreationMessage } from "./pending-thread-creation";
 import type { SideChatMessage } from "../features/threads/useStartSideChat";
 import type { ComposerMachinePick } from "../features/threads/useComposerMachinePick";
 import type { HeldMachinePick } from "@t3tools/client-runtime/machine-pick";
-import { sameSentComposerDraft } from "./sent-composer-draft";
+import { sameSentComposerContent, sameSentComposerDraft } from "./sent-composer-draft";
 import {
   composerAttachmentUploadBlockReason,
   composerAttachmentUploadsAtom,
@@ -648,6 +648,7 @@ export function useThreadComposerState(input: {
     beforeDispatch?: (
       text: string,
       hasAttachmentsOrContext: boolean,
+      answersOnly: boolean,
     ) => Promise<boolean | "responded">,
     onWillEnqueue?: () => void,
   ) => {
@@ -954,7 +955,7 @@ export function useThreadComposerState(input: {
       // Only the draft this send took is this send's to clear.
       if (result.outcome === "moving" || result.outcome === "kept") {
         // The pick may already be gone: an idle thread can report it moved before the reply.
-        if (sameSentComposerDraft(getComposerDraftSnapshot(threadKey), draft)) {
+        if (sameSentComposerContent(getComposerDraftSnapshot(threadKey), draft)) {
           clearComposerDraftContent(threadKey);
         }
         return null;
@@ -999,11 +1000,18 @@ export function useThreadComposerState(input: {
     }
 
     if (beforeDispatch !== undefined) {
+      // While a move waits, only an answer to the approval goes: a decline-and-redirect would
+      // decline it and then have its message refused.
+      const moveQueued = queuedMove?.state === "pending" && queuedMove.message !== undefined;
       const response = await beforeDispatch(
         text,
         attachments.length > 0 || draft.context !== undefined,
+        moveQueued,
       );
-      if (!response) return null;
+      if (!response) {
+        if (moveQueued) refuseWhileMoveQueued();
+        return null;
+      }
       // A context paste still landing, or any draft or settings change while approvals were
       // declined, means this snapshot is no longer what the user sent.
       if (appAtomRegistry.get(composerContextImportsAtom)[threadKey]) return null;
@@ -1012,7 +1020,6 @@ export function useThreadComposerState(input: {
         clearComposerDraftContent(threadKey);
         return null;
       }
-      // A redirect is a new message, which the thread takes no more of while a move waits.
       if (refuseWhileMoveQueued()) return null;
     }
 

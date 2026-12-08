@@ -337,6 +337,7 @@ export interface ThreadDetailScreenProps {
     beforeDispatch?: (
       text: string,
       hasAttachmentsOrContext: boolean,
+      answersOnly: boolean,
     ) => Promise<boolean | "responded">,
     onWillEnqueue?: () => void,
   ) => Promise<MessageId | null>;
@@ -1398,7 +1399,7 @@ function ThreadDetailBody(
     const approvalsToDecline = props.activePendingApprovals;
     const declineBeforeDispatch =
       approvalsToDecline.length > 0 && props.activePendingUserInput === null
-        ? async (text: string, hasAttachmentsOrContext: boolean) => {
+        ? async (text: string, hasAttachmentsOrContext: boolean, answersOnly: boolean) => {
             if (scope.aborted || stillSendable?.() === false || props.respondingApprovalId !== null)
               return false;
             const feedbackTarget = approvalsToDecline[0];
@@ -1414,6 +1415,8 @@ function ThreadDetailBody(
                 ? ("responded" as const)
                 : false;
             }
+            // Declining to redirect needs a new message, which the caller is refusing.
+            if (answersOnly) return false;
             return (
               props.respondingApprovalId === null &&
               (await declinePendingApprovals(approvalsToDecline, props.onRespondToApproval)) &&
