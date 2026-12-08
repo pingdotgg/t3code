@@ -79,18 +79,21 @@ export const outlineGroupId = (rowId: string) => /^group:[a-z]+:(.+)$/.exec(rowI
 /** The section a heading's row id lists in. */
 export const outlineSection = (rowId: string) => /^group:([a-z]+):/.exec(rowId)?.[1];
 
-// Pinned and Active cannot list the same group together, so sharing the bare group id
-// preserves collapse state across pin/unpin and keeps existing saved entries working.
-// Parked shelves (Snoozed, Settled) keep section-scoped keys so toggling there never
-// collapses or expands the same group above the viewport.
+// Snoozed and Settled hold threads set aside, so their groups start collapsed.
+const startsCollapsed = (section: SidebarSection) => section === "snoozed" || section === "settled";
+
+// A saved key is a group toggled away from how its section starts. Pinned and Active cannot
+// list the same group together, so sharing the bare group id preserves the state across
+// pin/unpin and keeps existing saved entries working. Parked shelves keep section-scoped keys
+// so toggling there never collapses or expands the same group above the viewport.
 function collapseKey(section: SidebarSection, groupId: string) {
-  return section === "pinned" || section === "active" ? groupId : `group:${section}:${groupId}`;
+  return startsCollapsed(section) ? `${section}:${groupId}` : groupId;
 }
 
-// One outline for each group in each section. `collapsed` holds collapse keys.
+// One outline for each group in each section. `toggled` holds collapse keys.
 function sidebarOutlines(
   sections: ReadonlyArray<readonly [SidebarSection, readonly Thread[]]>,
-  collapsed: ReadonlySet<string>,
+  toggled: ReadonlySet<string>,
   activeKey: string | null,
   projects: ReadonlyMap<string, string>,
   settledThreads: readonly Thread[],
@@ -113,7 +116,7 @@ function sidebarOutlines(
         partial:
           section === "settled" && (settledGroups.get(groupId)?.length ?? 0) > members.length,
         active: activeKey !== null && keys.includes(activeKey),
-        collapsed: collapsed.has(collapseKey(section, groupId)),
+        collapsed: toggled.has(collapseKey(section, groupId)) !== startsCollapsed(section),
         differences: groupDifferences(members, projectKey),
         sharedWakeAt:
           section === "snoozed" && members.every((t) => t.snoozedUntil === members[0]!.snoozedUntil)
@@ -152,7 +155,6 @@ export function useSidebarOutlines(input: {
     NO_COLLAPSED_GROUPS,
     CollapsedGroupIds,
   );
-  const collapsed = new Set(stored);
   const toggleGroup = (section: SidebarSection, groupId: string) => {
     const key = collapseKey(section, groupId);
     // The list can hide a group's threads, so ids it does not show stay saved. The cap bounds storage.
@@ -164,7 +166,7 @@ export function useSidebarOutlines(input: {
   };
   const outlines = sidebarOutlines(
     input.sections,
-    collapsed,
+    new Set(stored),
     routeKey,
     input.projects,
     input.settledThreads,
@@ -179,11 +181,10 @@ export function useSidebarOutlines(input: {
       [...outlines.values()].map((outline) => [outline.group.id, outline]),
     ),
     toggleGroup,
-    orderedThreadKeys:
-      collapsed.size === 0
-        ? threadKeys
-        : // A collapsed group still shows the open thread's row, so settling it finds the thread after it.
-          threadKeys.filter((key) => key === routeKey || !outlines.get(key)?.collapsed),
+    // A collapsed group still shows the open thread's row, so settling it finds the thread after it.
+    orderedThreadKeys: threadKeys.filter(
+      (key) => key === routeKey || !outlines.get(key)?.collapsed,
+    ),
   };
 }
 
