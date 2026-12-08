@@ -258,6 +258,18 @@ function cssUnescape(value: string) {
   );
 }
 
+// An @import condition is an optional supports() followed by a media query list.
+function importCondition(condition: string) {
+  if (!/^supports\(/i.test(condition)) return { media: condition };
+  let depth = 0;
+  for (let i = 8; i < condition.length; i++) {
+    if (condition[i] === "(") depth++;
+    else if (condition[i] === ")" && --depth === 0)
+      return { supports: condition.slice(9, i), media: condition.slice(i + 1).trim() };
+  }
+  return { media: condition };
+}
+
 function localPath(archive: JSZip, base: string, href: string) {
   const path = archivePath(base, href.trim());
   if (path && archive.file(path)) return path;
@@ -718,7 +730,7 @@ export async function openEpub(archive: JSZip) {
     const stylePaths = new Set<string>();
     let styleBytes = 0;
     // Media queries cannot be joined with "and" ("screen and print" is invalid), so an import's
-    // condition under an outer query nests as @media blocks around the imported sheet.
+    // media under an outer query, and any supports(), nest as blocks around the imported sheet.
     async function addStyle(
       css: string,
       base: string,
@@ -739,29 +751,27 @@ export async function openEpub(archive: JSZip) {
           base,
           cssUnescape(match[1] ?? match[2] ?? match[3] ?? ""),
         );
-        const condition = match[5]?.trim() ?? "";
+        const { supports, media } = importCondition(match[5]?.trim() ?? "");
         if (target && !stylePaths.has(target)) {
           stylePaths.add(target);
           const imported = await archive.file(target)!.async("string");
-          await addStyle(
-            imported,
-            target,
-            query || condition,
-            depth + 1,
-            query && condition ? [...nested, condition] : nested,
-          );
+          await addStyle(imported, target, query || media, depth + 1, [
+            ...nested,
+            ...(supports === undefined ? [] : [`@supports (${supports})`]),
+            ...(query && media ? [`@media ${media}`] : []),
+          ]);
           stylePaths.delete(target);
         }
       }
       if (css.trim()) {
-        // @namespace is invalid inside @media, so it stays ahead of the nested blocks.
+        // @namespace is invalid inside conditional rules, so it stays ahead of the nested blocks.
         const namespaces =
           /^(?:\s*(?:\/\*[^*]*\*+(?:[^/*][^*]*\*+)*\/\s*)*@namespace\s[^;{]*;)*/i.exec(css)![0];
         styles.push({
           css: (
             namespaces +
             nested.reduceRight(
-              (inner, condition) => `@media ${condition}{${inner}}`,
+              (inner, prelude) => `${prelude}{${inner}}`,
               await cssUrls(css.slice(namespaces.length), base),
             )
           )
