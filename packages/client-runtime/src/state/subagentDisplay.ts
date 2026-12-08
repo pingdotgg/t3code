@@ -179,7 +179,7 @@ export function subagentDetailPreview(input: {
         units += 1;
       }
     }
-    const character = String.fromCodePoint(detail.codePointAt(index)!);
+    const character = String.fromCodePoint(detail.codePointAt(index) ?? 0);
     index += character.length;
     if (units + character.length > 280) {
       const end = characters.length;
