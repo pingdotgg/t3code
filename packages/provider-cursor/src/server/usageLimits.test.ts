@@ -83,46 +83,75 @@ describe("Cursor usage limits", () => {
     }),
   );
 
-  it.effect.each([{ usagePercent: 33.4 }, {}])(
-    "uses the unified weekly window before the legacy billing buckets ($usagePercent)",
-    ({ usagePercent }) =>
-      readCursorUsageLimits({ apiEndpoint: "" }, { CURSOR_AUTH_TOKEN: "auth-token" }).pipe(
-        Effect.provideService(
-          HttpClient.HttpClient,
-          HttpClient.make((request) =>
-            Effect.succeed(
-              HttpClientResponse.fromWeb(
-                request,
-                Response.json(
-                  request.url.endsWith("/GetSandUsageStatus")
-                    ? {
-                        isUnified: true,
-                        hasNonZeroIncludedLimit: true,
-                        currentPeriodStart: "2026-12-01T21:06:33.363Z",
-                        nextResetTimestampUtc: "2026-12-08T21:06:33.363Z",
-                        usagePercent,
-                      }
-                    : { planUsage: { autoPercentUsed: 33.4, totalPercentUsed: 33.4 } },
-                ),
+  const weeklyPeriod = {
+    currentPeriodStart: "2026-12-01T21:06:33.363Z",
+    nextResetTimestampUtc: "2026-12-08T21:06:33.363Z",
+  };
+  const weeklyWindow = (usedPercent: number) => ({
+    id: "weeklyIncluded",
+    kind: "weekly",
+    label: "Weekly included usage",
+    usedPercent,
+    resetsAt: weeklyPeriod.nextResetTimestampUtc,
+    windowDurationMins: 10080,
+  });
+  const legacyWindow = {
+    id: "totalPercentUsed",
+    kind: "monthly",
+    label: "Overall",
+    usedPercent: 37,
+  };
+
+  it.effect.each([
+    {
+      name: "reports usage from the unified pool before legacy buckets",
+      status: { ...weeklyPeriod, hasNonZeroIncludedLimit: true, usagePercent: 33.4 },
+      window: weeklyWindow(33.4),
+    },
+    {
+      name: "treats an omitted usage percentage as zero for a confirmed pool",
+      status: { ...weeklyPeriod, hasNonZeroIncludedLimit: true },
+      window: weeklyWindow(0),
+    },
+    {
+      name: "keeps a fresh weekly pool with a valid period and no included-limit flag",
+      status: { ...weeklyPeriod, usagePercent: 0 },
+      window: weeklyWindow(0),
+    },
+    {
+      name: "falls back when the included-limit flag is explicitly false",
+      status: { ...weeklyPeriod, hasNonZeroIncludedLimit: false, usagePercent: 33.4 },
+      window: legacyWindow,
+    },
+    {
+      name: "falls back when the included limit is explicitly zero",
+      status: { ...weeklyPeriod, includedLimitZero: true, hasNonZeroIncludedLimit: true },
+      window: legacyWindow,
+    },
+    {
+      name: "falls back when zero usage has no flag or period",
+      status: { usagePercent: 0 },
+      window: legacyWindow,
+    },
+  ])("$name", ({ status, window }) =>
+    readCursorUsageLimits({ apiEndpoint: "" }, { CURSOR_AUTH_TOKEN: "auth-token" }).pipe(
+      Effect.provideService(
+        HttpClient.HttpClient,
+        HttpClient.make((request) =>
+          Effect.succeed(
+            HttpClientResponse.fromWeb(
+              request,
+              Response.json(
+                request.url.endsWith("/GetSandUsageStatus")
+                  ? { isUnified: true, ...status }
+                  : { planUsage: { totalPercentUsed: legacyWindow.usedPercent } },
               ),
             ),
           ),
         ),
-        Effect.tap((limits) =>
-          Effect.sync(() =>
-            expect(limits.windows).toEqual([
-              {
-                id: "weeklyIncluded",
-                kind: "weekly",
-                label: "Weekly included usage",
-                usedPercent: usagePercent ?? 0,
-                resetsAt: "2026-12-08T21:06:33.363Z",
-                windowDurationMins: 10080,
-              },
-            ]),
-          ),
-        ),
       ),
+      Effect.tap((limits) => Effect.sync(() => expect(limits.windows).toEqual([window]))),
+    ),
   );
 
   it.effect("keeps the legacy budget when key exchange and the unified probe take time", () =>

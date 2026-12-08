@@ -43,16 +43,15 @@ const UNIFIED_PROBE_TIMEOUT = Duration.seconds(3);
 function unifiedWeeklyWindow(
   status: typeof UnifiedUsageStatus.Type,
 ): ServerProviderUsageWindow | undefined {
+  if (!status.isUnified || status.includedLimitZero) return undefined;
+
   const usedPercent = status.usagePercent ?? 0;
-  if (
-    !status.isUnified ||
-    status.includedLimitZero ||
-    !(status.hasNonZeroIncludedLimit ?? usedPercent > 0)
-  ) {
-    return undefined;
-  }
   const startMs = Date.parse(status.currentPeriodStart ?? "");
   const resetMs = Date.parse(status.nextResetTimestampUtc ?? "");
+  // A fresh pool can report its period before reporting any usage or included-limit flag.
+  const hasIncludedLimit = status.hasNonZeroIncludedLimit ?? (usedPercent > 0 || resetMs > startMs);
+  if (!hasIncludedLimit) return undefined;
+
   const reset = DateTime.make(resetMs);
   const duration = Math.round((resetMs - startMs) / 60_000);
   return {
