@@ -1436,13 +1436,14 @@ function feedEntryToTurnFoldReplyEntries(entry: ThreadFeedEntry): TurnFoldReplyE
     ];
   }
   if (entry.type === "activity-group") {
-    return entry.activities.map((activity) =>
-      activity.workEntry.questionAnswer !== undefined
-        ? { kind: "question-answer" }
-        : turnItemFoldReplyEntry(activity.projectedItem.item),
-    );
+    return entry.activities.flatMap((activity) => {
+      if (activity.workEntry.questionAnswer !== undefined) return [{ kind: "question-answer" }];
+      const foldEntry = turnItemFoldReplyEntry(activity.projectedItem.item);
+      return foldEntry === null ? [] : [foldEntry];
+    });
   }
-  return [turnItemFoldReplyEntry(undefined)];
+  const fallback = turnItemFoldReplyEntry(undefined);
+  return fallback === null ? [] : [fallback];
 }
 
 interface FeedRunGroup {
@@ -1962,36 +1963,62 @@ function zenAnswerMessageIds(
   const lastReplyByResponse = new Map<string, MessageId>();
   const keptAnswers = new Set(finalAnswerIds(feed));
   let userMessages = 0;
+  let steerRunId: RunId | null = null;
   let awaitingReply = false;
-  let candidate: MessageId | null = null;
+  let candidate: { readonly id: MessageId; readonly runId: RunId | null } | null = null;
   let answeringFrom = answering ? start : feed.length;
   for (let index = start; index < feed.length; index += 1) {
     const entry = feed[index]!;
-    if (
-      entry.type === "activity-group" &&
-      entry.activities.every((activity) => activity.workEntry.itemType === "reasoning")
-    ) {
-      continue;
+    if (answering && startsResponse(entry)) answeringFrom = index + 1;
+    if (entry.type === "activity-group") {
+      const isInformationalOnly = entry.activities.every((activity) => {
+        if (activity.workEntry.questionAnswer !== undefined) return false;
+        const foldEntry = turnItemFoldReplyEntry(activity.projectedItem.item);
+        return foldEntry === null || foldEntry.kind === "reasoning";
+      });
+      if (isInformationalOnly) {
+        const hasNotification = entry.activities.some(
+          (activity) => activity.projectedItem.item.type === "notification",
+        );
+        const activeRunId = candidate?.runId ?? (awaitingReply ? steerRunId : null);
+        const isNewRunNotification =
+          hasNotification &&
+          (entry.runId == null || activeRunId == null || entry.runId !== activeRunId);
+        if (!isNewRunNotification) continue;
+        candidate = null;
+        awaitingReply = false;
+        steerRunId = null;
+        continue;
+      }
     }
     const reply =
       entry.type === "message" && entry.message.role === "assistant" ? entry.message : null;
-    if (candidate !== null && reply !== null) keptAnswers.add(candidate);
+    const isAsync =
+      reply !== null &&
+      reply.projectedItem?.item.type === "assistant_message" &&
+      reply.projectedItem.item.delivery === "async";
+    if (isAsync) {
+      replies.push({ message: reply, index });
+      continue;
+    }
+    if (
+      candidate !== null &&
+      reply !== null &&
+      (candidate.runId === null || reply.runId == null || candidate.runId === reply.runId)
+    ) {
+      keptAnswers.add(candidate.id);
+    }
     candidate = null;
-    if (answering && startsResponse(entry)) answeringFrom = index + 1;
     if (entry.type === "message" && entry.message.role === "user") {
       userMessages += 1;
       awaitingReply = isSteerMessage(entry.message);
+      steerRunId = awaitingReply ? (entry.message.runId ?? null) : null;
     } else if (reply !== null) {
       replies.push({ message: reply, index });
-      const isAsync =
-        reply.projectedItem?.item.type === "assistant_message" &&
-        reply.projectedItem.item.delivery === "async";
-      if (!isAsync) {
-        lastReplyByResponse.set(reply.runId ?? `runless:${userMessages}`, reply.id);
-        if (awaitingReply) {
-          candidate = reply.id;
-          awaitingReply = false;
-        }
+      lastReplyByResponse.set(reply.runId ?? `runless:${userMessages}`, reply.id);
+      if (awaitingReply) {
+        candidate = { id: reply.id, runId: reply.runId ?? null };
+        awaitingReply = false;
       }
     }
   }

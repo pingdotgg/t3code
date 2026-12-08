@@ -1145,7 +1145,10 @@ function timelineEntryToTurnFoldReplyEntry(entry: TimelineEntry): TurnFoldReplyE
   if (entry.kind === "work") {
     if (entry.entry.questionAnswer !== undefined) return { kind: "question-answer" };
     if (entry.entry.itemType === "reasoning") return { kind: "reasoning" };
-    return turnItemFoldReplyEntry(entry.entry.projectedItem?.item);
+    return turnItemFoldReplyEntry(
+      entry.entry.projectedItem?.item ??
+        (entry.entry.itemType === undefined ? undefined : { type: entry.entry.itemType }),
+    );
   }
   return turnItemFoldReplyEntry(entry.kind === "event" ? entry.projectedItem.item : undefined);
 }
@@ -1633,19 +1636,56 @@ function workShownAsFinalAnswerOnly(
 
 function deriveInFlightSteerAnswerIds(entries: ReadonlyArray<TimelineEntry>): ReadonlySet<string> {
   const ids = new Set<string>();
+  let steerRunId: RunId | null = null;
   let awaitingReply = false;
-  let candidate: string | null = null;
+  let candidate: { readonly id: string; readonly runId: RunId | null } | null = null;
   for (const entry of entries) {
-    if (entry.kind === "work" && entry.entry.itemType === "reasoning") continue;
+    if (entry.kind === "work") {
+      const item =
+        entry.entry.projectedItem?.item ??
+        (entry.entry.itemType === undefined ? undefined : { type: entry.entry.itemType });
+      const foldEntry =
+        entry.entry.questionAnswer !== undefined
+          ? { kind: "question-answer" as const }
+          : turnItemFoldReplyEntry(item);
+      if (foldEntry === null || foldEntry.kind === "reasoning") {
+        const activeRunId = candidate?.runId ?? (awaitingReply ? steerRunId : null);
+        const isNewRunNotification =
+          item?.type === "notification" &&
+          (entry.entry.runId == null || activeRunId == null || entry.entry.runId !== activeRunId);
+        if (!isNewRunNotification) continue;
+        candidate = null;
+        awaitingReply = false;
+        steerRunId = null;
+        continue;
+      }
+    }
     const reply = entry.kind === "message" && entry.message.role === "assistant" ? entry : null;
-    if (candidate !== null && reply !== null) ids.add(candidate);
+    if (
+      reply !== null &&
+      reply.projectedItem?.item.type === "assistant_message" &&
+      reply.projectedItem.item.delivery === "async"
+    ) {
+      continue;
+    }
+    if (
+      candidate !== null &&
+      reply !== null &&
+      (candidate.runId === null ||
+        reply.message.runId == null ||
+        candidate.runId === reply.message.runId)
+    ) {
+      ids.add(candidate.id);
+    }
     candidate = null;
-    if (timelineEntryIsSteer(entry)) {
+    if (entry.kind === "message" && timelineEntryIsSteer(entry)) {
       awaitingReply = true;
+      steerRunId = entry.message.runId ?? null;
     } else if (entry.kind === "message" && entry.message.role === "user") {
       awaitingReply = false;
+      steerRunId = null;
     } else if (reply !== null && awaitingReply) {
-      candidate = reply.message.id;
+      candidate = { id: reply.message.id, runId: reply.message.runId ?? null };
       awaitingReply = false;
     }
   }

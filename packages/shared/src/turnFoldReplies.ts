@@ -1,4 +1,5 @@
 import type { OrchestrationV2TurnItem } from "@t3tools/contracts";
+import { markdownVisibleTextLength } from "./markdownLinks.ts";
 import { looksLikeInterimNarration } from "./orchestrationV2Timeline.ts";
 
 type AssistantMessagePhase = Extract<
@@ -41,10 +42,19 @@ const MIN_ANSWER_LENGTH = 180;
 // Trimmed replies longer than this fail isThinReply (<=260) and isShortInterimNarration (<320)
 // and exceed the max 1.5x thin-reply ratio (260 * 1.5 = 390).
 export const TURN_FOLD_CLASSIFICATION_TEXT_MAX_CHARS = 400;
+// Cap raw length when discounting inline Markdown links so SQL and client parity stays bounded.
+export const TURN_FOLD_CLASSIFICATION_LINK_TEXT_MAX_CHARS = 2000;
 
-function isShortInterimNarration(text: string): boolean {
+function visibleReplyLength(text: string): number {
+  if (text.length > TURN_FOLD_CLASSIFICATION_LINK_TEXT_MAX_CHARS || !text.includes("](")) {
+    return text.length;
+  }
+  return markdownVisibleTextLength(text);
+}
+
+function isShortInterimNarration(text: string, visibleLength = visibleReplyLength(text)): boolean {
   return (
-    text.length < 320 &&
+    visibleLength < 320 &&
     !text.includes("\n\n") &&
     !RICH_STRUCTURE_RE.test(text) &&
     !text.match(LIST_ITEM_RE) &&
@@ -53,13 +63,20 @@ function isShortInterimNarration(text: string): boolean {
 }
 
 /** A short sign-off with no headings, code, tables, or real list. */
-function isThinReply(text: string): boolean {
+function isThinReply(text: string, visibleLength = visibleReplyLength(text)): boolean {
   return (
-    text.length <= 260 &&
+    visibleLength <= 260 &&
     !RICH_STRUCTURE_RE.test(text) &&
     (text.match(LIST_ITEM_RE)?.length ?? 0) < 2
   );
 }
+
+const NON_WORK_TURN_ITEM_TYPES: ReadonlySet<OrchestrationV2TurnItem["type"]> = new Set([
+  "checkpoint",
+  "notification",
+  "system_notice",
+  "todo_list",
+]);
 
 const INTERACTIVE_REQUEST_TYPES: ReadonlySet<OrchestrationV2TurnItem["type"]> = new Set([
   "user_input_request",
@@ -70,13 +87,14 @@ const INTERACTIVE_REQUEST_TYPES: ReadonlySet<OrchestrationV2TurnItem["type"]> = 
   "handoff_request",
 ]);
 
-/** How a non-reply turn item counts between two replies. Anything unlisted is work. */
+/** How a non-reply turn item counts between two replies. Null items do not block retention; anything unlisted is work. */
 export function turnItemFoldReplyEntry(
   item:
     | (Pick<OrchestrationV2TurnItem, "type"> & { readonly toolName?: string | null | undefined })
     | undefined,
-): TurnFoldReplyEntry {
+): TurnFoldReplyEntry | null {
   if (item?.type === "reasoning") return { kind: "reasoning" };
+  if (item !== undefined && NON_WORK_TURN_ITEM_TYPES.has(item.type)) return null;
   if (item !== undefined && INTERACTIVE_REQUEST_TYPES.has(item.type)) {
     return { kind: "interactive-pause" };
   }
@@ -191,11 +209,19 @@ export function selectRetainedTurnFoldAssistantIds(
   const terminal = entries[terminalIndex];
   if (terminal?.kind !== "assistant") return retained;
   const terminalText = terminal.text.trim();
-  if (!isThinReply(terminalText)) return retained;
+  const terminalLength = visibleReplyLength(terminalText);
+  if (!isThinReply(terminalText, terminalLength)) return retained;
   let housekeepingTools = 0;
   const reply = replyBefore(entries, terminalIndex, (skipped) => {
     if (skipped.kind === "assistant") {
-      return isAsyncAssistantReply(skipped) || skipped.text.trim().length < MIN_ANSWER_LENGTH;
+      if (isAsyncAssistantReply(skipped)) return true;
+      const skippedText = skipped.text.trim();
+      if (skippedText.length < MIN_ANSWER_LENGTH) return true;
+      const skippedVisibleLength = visibleReplyLength(skippedText);
+      return (
+        skippedVisibleLength < MIN_ANSWER_LENGTH &&
+        isShortInterimNarration(skippedText, skippedVisibleLength)
+      );
     }
     if (!toolMatches(skipped, HOUSEKEEPING_TOOL_RE)) return false;
     housekeepingTools += 1;
@@ -203,7 +229,7 @@ export function selectRetainedTurnFoldAssistantIds(
   });
   if (reply === null || reply.phase !== undefined) return retained;
   const text = reply.text.trim();
-  if (text.length >= terminalText.length * 1.5 && !isShortInterimNarration(text)) {
+  if (text.length >= terminalLength * 1.5 && !isShortInterimNarration(text)) {
     retained.add(reply.id);
   }
   return retained;

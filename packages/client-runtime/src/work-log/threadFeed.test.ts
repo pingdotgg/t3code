@@ -1702,6 +1702,63 @@ describe("buildThreadFeed", () => {
     ).toBe(true);
     expect(rows([user, confirmed, passed, final], "zen")).toEqual(["user", "answer", "final"]);
     expect(rows([user, steer, step, passed, final], "zen")).toEqual(["user", "steer", "final"]);
+    // Mid-run notification and system_notice do not block retaining a substantive reply before a link-bearing thin follow-up.
+    const substantive: OrchestrationV2TurnItem = {
+      ...say("substantive", 3),
+      text: "Closed #25391, #24213, and #16016 as fixed, verified every schema migration and client cache, updated the projection tests across server and client-runtime, and confirmed all targeted suites pass cleanly.\n\n- Option A: keep the existing cached projection rows until the next rollout window.\n- Option B: drop the unbacked preview entries now and proceed with the upgrade.\n\nWhich option do you want me to apply?",
+    };
+    const midRunNotif: OrchestrationV2TurnItem = {
+      ...base("mid-notif", at(4), 4),
+      type: "notification",
+      source: { kind: "background_task" },
+      outcome: "completed",
+      summary: "Background task finished",
+    };
+    const midRunNotice: OrchestrationV2TurnItem = {
+      ...base("mid-notice", at(5), 5),
+      type: "system_notice",
+      message: "Background check completed",
+      level: "info",
+    };
+    const linkedFollowUp: OrchestrationV2TurnItem = {
+      ...say("linked-final", 6),
+      text: "Quick update: the full [verify.sh](/home/developer/workspace/organization-repo/scripts/verify.sh) check just finished cleanly too — all 108 checks passed with zero warnings, and the generated manifest matches the committed digest. Ready whenever you answer above.",
+    };
+    const midRunFeed = buildThreadFeed(
+      [user, passed, substantive, midRunNotif, midRunNotice, linkedFollowUp].map((item, index) =>
+        projected(item, index),
+      ),
+    );
+    expect(
+      deriveThreadFeedPresentation(midRunFeed, null, new Set()).some(
+        (row) => row.type === "message" && row.message.id === substantive.messageId,
+      ),
+    ).toBe(true);
+    // Same-run mid-turn notification preserves Zen steer-answer tracking; mixed real-work groups clear it.
+    expect(rows([user, steer, answer, midRunNotif, final], "zen")).toEqual([
+      "user",
+      "steer",
+      "answer",
+      "mid-notif",
+      "final",
+    ]);
+    const midRunReasoning: OrchestrationV2TurnItem = {
+      ...base("mid-reasoning", at(5), 5),
+      type: "reasoning",
+      text: "Checking command output.",
+      streaming: false,
+    };
+    expect(rows([user, steer, answer, midRunReasoning, passed, final], "zen")).toEqual([
+      "user",
+      "steer",
+      "final",
+    ]);
+    expect(rows([user, steer, answer, midRunNotice, passed, final], "zen")).toEqual([
+      "user",
+      "steer",
+      "mid-notice",
+      "final",
+    ]);
     expect(rows([user, steer, answer, step], "zen", running)).toEqual([
       "user",
       "steer",
@@ -1731,6 +1788,14 @@ describe("buildThreadFeed", () => {
       "final",
       "wake",
       "thinking:",
+    ]);
+    const wakeFirst = { ...say("wake-first", 7), runId: nextRun.runId };
+    const wakeSecond = { ...say("wake-second", 8), runId: nextRun.runId };
+    expect(rows([user, steer, wake, wakeFirst, wakeSecond], "zen")).toEqual([
+      "user",
+      "steer",
+      "wake",
+      "wake-second",
     ]);
   });
 });

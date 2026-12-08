@@ -14846,7 +14846,9 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           runAnchor,
           nodeAnchor,
           ord++,
-          "Watching PR now.",
+          // Raw length > 400 (TURN_FOLD_CLASSIFICATION_TEXT_MAX_CHARS) solely from Markdown links;
+          // visible text is short so SQL text bounding must still classify it as a thin sign-off.
+          "Watching [#25632](https://github.com/pingdotgg/t3code/pull/25632) — verified [turnFoldReplies.ts:56](/Users/developer/projects/upstream-t3code-workspace/packages/shared/src/turnFoldReplies.ts:56), [ProjectionStore.ts:2701](/Users/developer/projects/upstream-t3code-workspace/apps/server/src/orchestration-v2/ProjectionStore.ts:2701), and [threadHistoryPaging.ts:440](/Users/developer/projects/upstream-t3code-workspace/apps/server/src/orchestration-v2/threadHistoryPaging.ts:440).",
         );
         const anchoredSnap = yield* store.getThreadSnapshotWindow(anchorThread, {
           rowLimit: THREAD_HISTORY_SNAPSHOT_ROW_LIMIT,
