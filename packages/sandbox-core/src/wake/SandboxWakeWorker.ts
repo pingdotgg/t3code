@@ -8,6 +8,7 @@ import {
   type SandboxDeleteRequest,
   type SandboxEnsureErrorReason,
   type SandboxEnsureRequest,
+  type SandboxKeepAwakeRequest,
   type SandboxRestartRequest,
 } from "@t3tools/contracts/sandbox";
 import { sandboxEnvironmentIdForUser } from "@t3tools/shared/sandboxEnvironmentId";
@@ -80,6 +81,11 @@ export class SandboxProvisioner extends Context.Service<
     }) => Effect.Effect<RunningSandbox, Error>;
     /** Reboots the sandbox, which reruns its server, and waits until it runs again. */
     readonly restart: (input: {
+      readonly userId: string;
+      readonly environmentId: EnvironmentId;
+    }) => Effect.Effect<void, Error>;
+    /** Restarts the idle clock of the account's sandbox while it runs. One that doesn't run is left alone. */
+    readonly keepAwake: (input: {
       readonly userId: string;
       readonly environmentId: EnvironmentId;
     }) => Effect.Effect<void, Error>;
@@ -163,6 +169,17 @@ export const layerEnvironmentWakeRpcHandlers = EnvironmentWakeRpcs.toLayer(
             environmentId: sandboxEnvironmentIdForUser(request.userId),
           })
           .pipe(Effect.mapError(failedFor(request.userId, "delete_failed")));
+      }),
+      keepSandboxAwake: Effect.fn("SandboxWakeWorker.keepSandboxAwake")(function* (
+        request: SandboxKeepAwakeRequest,
+      ) {
+        if (Option.isNone(provisioner)) return;
+        yield* provisioner.value
+          .keepAwake({
+            userId: request.userId,
+            environmentId: sandboxEnvironmentIdForUser(request.userId),
+          })
+          .pipe(Effect.mapError(failedFor(request.userId, "keep_awake_failed")));
       }),
       retainIdleTunnel: Effect.fn("SandboxWakeWorker.retainIdleTunnel")(function* (
         target: EnvironmentWakeTarget,

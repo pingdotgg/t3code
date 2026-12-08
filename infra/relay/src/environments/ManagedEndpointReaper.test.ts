@@ -264,6 +264,7 @@ function harness(input?: {
                 EnvironmentWakeClient.EnvironmentWakeClient.of({
                   retainIdleTunnel: (target) =>
                     Effect.succeed(input.retainEnvironmentIds?.has(target.environmentId) ?? false),
+                  keepSandboxAwake: () => Effect.void,
                 }),
               )
             : EnvironmentWakeClient.layerNoop,

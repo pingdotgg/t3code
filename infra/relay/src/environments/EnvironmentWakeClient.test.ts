@@ -30,11 +30,13 @@ const stalled: EnvironmentWakeClient.EnvironmentWakeRpcInvoker = {
   ensureSandbox: () => Effect.never,
   restartSandbox: () => Effect.never,
   deleteSandbox: () => Effect.never,
+  keepSandboxAwake: () => Effect.never,
 };
 
 describe("EnvironmentWakeClient.layerRpc", () => {
-  it.effect("asks the worker to retain only sandbox tunnels, and maps ensure errors", () => {
+  it.effect("asks the worker about sandbox environments only, and maps ensure errors", () => {
     const retentionAsked: Array<string> = [];
+    const keptAwake: Array<string> = [];
     const rpcClient: EnvironmentWakeClient.EnvironmentWakeRpcInvoker = {
       retainIdleTunnel: (target) => {
         retentionAsked.push(target.environmentId);
@@ -54,6 +56,10 @@ describe("EnvironmentWakeClient.layerRpc", () => {
             : Effect.succeed({ status: "ready", environmentId: EnvironmentId.make("env-1") }),
       restartSandbox: () => Effect.void,
       deleteSandbox: () => Effect.void,
+      keepSandboxAwake: (request) => {
+        keptAwake.push(request.userId);
+        return request.userId === "user-rpc-down" ? rpcDown() : Effect.void;
+      },
     };
 
     return Effect.gen(function* () {
@@ -72,6 +78,15 @@ describe("EnvironmentWakeClient.layerRpc", () => {
         }),
       ).toBe(true);
       expect(retentionAsked).toEqual([sandbox, sandboxEnvironmentIdForUser("user-rpc-down")]);
+
+      yield* wakeClient.keepSandboxAwake({ userId: "user-1", environmentId: sandbox });
+      yield* wakeClient.keepSandboxAwake({ userId: "user-1", environmentId: "env-laptop" });
+      // A keep-awake the worker misses is not the caller's failure.
+      yield* wakeClient.keepSandboxAwake({
+        userId: "user-rpc-down",
+        environmentId: sandboxEnvironmentIdForUser("user-rpc-down"),
+      });
+      expect(keptAwake).toEqual(["user-1", "user-rpc-down"]);
 
       const sandboxes = yield* EnvironmentWakeClient.SandboxEnsureClient;
       expect(yield* sandboxes.ensureSandbox({ userId: "user-1", linked: true })).toEqual({

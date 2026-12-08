@@ -5,6 +5,7 @@ import {
   type SandboxEnsureRequest,
   type SandboxEnsureResult,
   type SandboxEnsureRpcError,
+  type SandboxKeepAwakeRequest,
   type SandboxRestartRequest,
 } from "@t3tools/contracts/sandbox";
 import { sandboxEnvironmentIdForUser } from "@t3tools/shared/sandboxEnvironmentId";
@@ -64,6 +65,9 @@ export interface EnvironmentWakeRpcInvoker {
   readonly deleteSandbox: (
     request: SandboxDeleteRequest,
   ) => Effect.Effect<void, SandboxEnsureRpcError | RpcClientError.RpcClientError>;
+  readonly keepSandboxAwake: (
+    request: SandboxKeepAwakeRequest,
+  ) => Effect.Effect<void, SandboxEnsureRpcError | RpcClientError.RpcClientError>;
 }
 
 /**
@@ -87,6 +91,11 @@ export class EnvironmentWakeClient extends Context.Service<
      * paused environment keeps its Cloudflare Tunnel across pause/resume.
      */
     readonly retainIdleTunnel: (target: EnvironmentWakeTarget) => Effect.Effect<boolean>;
+    /**
+     * Holds off the idle pause of the account's sandbox, when the environment is that sandbox.
+     * Best effort: a missed call only lets the sandbox pause sooner.
+     */
+    readonly keepSandboxAwake: (target: EnvironmentWakeTarget) => Effect.Effect<void>;
   }
 >()("t3code-relay/environments/EnvironmentWakeClient") {}
 
@@ -112,6 +121,7 @@ const layerWakeNoop = Layer.succeed(
     retainIdleTunnel: Effect.fn("EnvironmentWakeClient.retainIdleTunnel")(() =>
       Effect.succeed(false),
     ),
+    keepSandboxAwake: Effect.fn("EnvironmentWakeClient.keepSandboxAwake")(() => Effect.void),
   }),
 );
 
@@ -156,12 +166,27 @@ const layerWakeRpc = (client: EnvironmentWakeRpcInvoker) =>
           ),
         );
       }),
+      keepSandboxAwake: Effect.fn("EnvironmentWakeClient.keepSandboxAwake")(function* (target) {
+        if (target.environmentId !== sandboxEnvironmentIdForUser(target.userId)) return;
+        yield* callWorker(
+          client.keepSandboxAwake({ userId: target.userId }),
+          KEEP_SANDBOX_AWAKE_RPC_TIMEOUT,
+        ).pipe(
+          Effect.catch((error) =>
+            Effect.logWarning("Could not keep the sandbox awake", {
+              environmentId: target.environmentId,
+              reason: error.reason,
+            }),
+          ),
+        );
+      }),
     }),
   );
 
 /** Covers the Worker's 30 s Daytona deadline and its lookup. */
 const RESTART_SANDBOX_RPC_TIMEOUT = Duration.seconds(45);
 const DELETE_SANDBOX_RPC_TIMEOUT = Duration.seconds(45);
+const KEEP_SANDBOX_AWAKE_RPC_TIMEOUT = Duration.seconds(10);
 
 const callWorker = <A>(
   call: Effect.Effect<A, SandboxEnsureRpcError | RpcClientError.RpcClientError>,

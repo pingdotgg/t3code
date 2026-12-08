@@ -1761,6 +1761,26 @@ export const layerServerApi = HttpApiBuilder.group(
         }, mapRelayCommonApiErrors("not_authorized")),
       )
       .handle(
+        "keepAwake",
+        Effect.fn("relay.api.server.keepAwake")(function* ({ params }) {
+          yield* requireOwnEnvironment(params.environmentId);
+          const principal = yield* RelayEnvironmentPrincipal;
+          const links = yield* EnvironmentLinks.EnvironmentLinks;
+          const wake = yield* EnvironmentWakeClient.EnvironmentWakeClient;
+          const owners = yield* links.findActiveManagedForEnvironment({
+            environmentId: params.environmentId,
+            environmentPublicKey: principal.environmentPublicKey,
+          });
+          yield* Effect.forEach(
+            owners,
+            (link) =>
+              wake.keepSandboxAwake({ userId: link.userId, environmentId: params.environmentId }),
+            { discard: true },
+          );
+          return { ok: true };
+        }, mapRelayCommonApiErrors("not_authorized")),
+      )
+      .handle(
         "wakeHeldHooks",
         Effect.fn("relay.api.server.wakeHeldHooks")(function* ({ params }) {
           yield* requireOwnEnvironment(params.environmentId);

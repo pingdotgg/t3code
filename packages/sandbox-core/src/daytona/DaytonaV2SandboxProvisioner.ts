@@ -130,6 +130,22 @@ export const layerProvisioner = (options: {
         yield* provide(sandbox.restartSandbox());
         yield* getOrCreate(input);
       }),
+      // Only Daytona's API and toolbox count as activity, not the server's turns or its tunnel.
+      keepAwake: Effect.fn("DaytonaV2SandboxProvisioner.keepAwake")(function* (input) {
+        const page = yield* provide(
+          client.search({ labels: { name: input.environmentId }, status: ["running"] }),
+        );
+        yield* Effect.forEach(
+          page.sandboxes,
+          (found) =>
+            provide(client.get(found.id)).pipe(
+              Effect.flatMap((sandbox) =>
+                sandbox === undefined ? Effect.void : provide(sandbox.resetSandboxIdleTimer()),
+              ),
+            ),
+          { discard: true },
+        );
+      }),
       // Names aren't unique in Daytona v2, so every sandbox labelled with the name goes.
       delete: Effect.fn("DaytonaV2SandboxProvisioner.delete")(function* (input) {
         const page = yield* provide(client.search({ labels: { name: input.environmentId } }));

@@ -1335,6 +1335,14 @@ const RelayServerGroup = HttpApiGroup.make("server")
         error: RelayAuthAndInternalErrors,
       },
     ),
+    HttpApiEndpoint.post("keepAwake", "/v1/environments/:environmentId/keep-awake", {
+      params: Schema.Struct({ environmentId: EnvironmentId }),
+      success: RelayOkResponse,
+      error: RelayAuthAndInternalErrors,
+    }).annotate(
+      OpenApi.Summary,
+      "Keep the environment's sandbox from pausing while its agents work",
+    ),
     HttpApiEndpoint.post("wakeHeldHooks", "/v1/environments/:environmentId/hooks/wake", {
       params: Schema.Struct({ environmentId: EnvironmentId }),
       success: RelayWakeHeldHooksResponse,

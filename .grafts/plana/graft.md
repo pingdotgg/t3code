@@ -121,6 +121,19 @@ directory with `vp test run <file>`.
   with SIGKILL, because SIGTERM waits for connections that will never drain.
   `apps/server/src/cloud/ManagedEndpointRuntime.test.ts` ("restarts the relay client as soon as
   the host wakes from sleep").
+- **A sandbox stays up while its agents work, and pauses once they stop.** Daytona pauses a
+  sandbox five minutes after its last API or toolbox call. A running turn, the server's tunnel
+  and other outbound traffic don't count. Upstream's keep-awake hold (active runs, the
+  `keepAwakeWhileAgentsWork` setting, a 60 s grace) also asks the relay every minute to keep the
+  environment awake. The relay forwards that only for the account's own sandbox, and the wake
+  Worker resets the running sandbox's idle timer without waking or creating one. A server that
+  dies stops asking, so its sandbox still pauses.
+  `infra/relay/src/environments/EnvironmentWakeClient.test.ts` ("asks the worker about sandbox
+  environments only, and maps ensure errors"),
+  `packages/sandbox-core/src/daytona/DaytonaV2SandboxProvisioner.test.ts` ("restarts the idle
+  clock of the account's running sandbox, waking none"),
+  `packages/sandbox-core/src/wake/SandboxWakeWorker.test.ts`,
+  `apps/server/src/background/KeepAwake.test.ts`.
 - **A new account's sandbox is made and linked before its first launch.** Where the relay runs
   sandboxes, Clerk's `user.created` webhook queues an ensure that a queue consumer runs, with
   retries and a dead-letter queue. Without a wake stack, `user.created` stays a no-op as
@@ -204,6 +217,9 @@ After resolving a sync, also run `vp run check:changed` from the repo root.
   enrollment API group, where the fork adds a grant's `environmentId` claim, its check and the
   bearer-free grant route; and `t3 connect` in the server CLI, which gains `--grant` next to
   upstream's `--for`.
+- **Keep awake.** Upstream's server keep-awake service, which holds a sleep inhibitor while runs
+  are active. The fork holds a relay keep-awake call next to it, served by a route in the relay
+  HTTP API's environment group and by the wake client.
 - **Clerk sign-in.** The web's cloud public config, the Clerk sign-in prompt and the relay
   token options. Editing the company policy signs in through them.
 - **Company policy edit mode.** Upstream's Settings layout, its row component and the scoped

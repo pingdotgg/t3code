@@ -44,6 +44,7 @@ const layerStaticSandboxRegistry = (environmentIds: ReadonlyArray<string>) =>
 describe("SandboxWakeWorker", () => {
   it.effect("round-trips EnvironmentWakeRpcs over RpcServer <-> RpcClient", () => {
     const restarted: Array<string> = [];
+    const keptAwake: Array<string> = [];
     const serverLayer = SandboxWakeWorker.layerEnvironmentWakeRpcHandlers.pipe(
       Layer.provide(layerStaticSandboxRegistry(["env-sandbox"])),
       Layer.provide(
@@ -55,6 +56,7 @@ describe("SandboxWakeWorker", () => {
               userId === "user-1"
                 ? Effect.sync(() => void restarted.push(environmentId))
                 : Effect.fail(new DaytonaFailed({ message: "Daytona refused the restart" })),
+            keepAwake: ({ environmentId }) => Effect.sync(() => void keptAwake.push(environmentId)),
             delete: () => Effect.void,
           }),
         ),
@@ -110,6 +112,8 @@ describe("SandboxWakeWorker", () => {
 
       yield* client.restartSandbox({ userId: "user-1" });
       expect(restarted).toEqual([sandboxEnvironmentIdForUser("user-1")]);
+      yield* client.keepSandboxAwake({ userId: "user-1" });
+      expect(keptAwake).toEqual([sandboxEnvironmentIdForUser("user-1")]);
 
       const refused = yield* Effect.result(client.restartSandbox({ userId: "user-2" }));
       expect(Result.isFailure(refused)).toBe(true);
@@ -171,6 +175,7 @@ const makeEnsureHarness = (options: {
               },
               restart: ({ environmentId }) =>
                 Effect.sync(() => void calls.push(`restart:${environmentId}`)),
+              keepAwake: () => Effect.void,
               delete: ({ environmentId }) =>
                 Effect.sync(() => void calls.push(`delete:${environmentId}`)),
             }),

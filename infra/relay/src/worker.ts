@@ -175,6 +175,7 @@ const layerSandboxWakeBinding = Layer.effect(
       ensureSandbox: (request) => call((client) => client.ensureSandbox(request)),
       restartSandbox: (request) => call((client) => client.restartSandbox(request)),
       deleteSandbox: (request) => call((client) => client.deleteSandbox(request)),
+      keepSandboxAwake: (request) => call((client) => client.keepSandboxAwake(request)),
     });
   }).pipe(Effect.orDie),
 );

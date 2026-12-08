@@ -13,13 +13,19 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
+import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import { readRelayConnection } from "../cloud/config.ts";
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
+import { makeRelayEnvironmentClient } from "../relay/relayEnvironmentClient.ts";
 import { windowsPowerShellPath } from "@t3tools/shared/windowsSystem";
 import { forkParked } from "../serverActivation.ts";
 import * as Settings from "../serverSettings.ts";
 
 // Bridges gaps between back-to-back runs, so a long-idle machine does not sleep mid-queue.
 const RELEASE_GRACE = Duration.seconds(60);
+// Well inside the 5-minute idle pause of a relay-provisioned sandbox, which only its relay can hold off.
+const RELAY_KEEP_AWAKE_INTERVAL = Duration.seconds(60);
 
 // ES_CONTINUOUS | ES_SYSTEM_REQUIRED, held by the calling thread until the script ends.
 const WINDOWS_HOLD_SCRIPT = `$t = Add-Type -Name Power -Namespace T3 -PassThru -MemberDefinition '[DllImport("kernel32.dll")] public static extern uint SetThreadExecutionState(uint f);'; [void]$t::SetThreadExecutionState([uint32]2147483649); [Console]::Out.WriteLine()`;
@@ -148,7 +154,8 @@ export const layer = Layer.effectDiscard(
         Effect.orElseSucceed(() => false),
       ));
     const command = inhibitorCommand(platform, process.pid, isWsl, yield* HostProcess.Environment);
-    if (command === undefined) return;
+    const serverEnvironment = yield* ServerEnvironment.ServerEnvironment;
+    const secrets = yield* ServerSecretStore.ServerSecretStore;
     const settings = yield* Settings.ServerSettingsService;
     const events = yield* OrchestrationEventStore.OrchestrationEventStore;
     const sql = yield* SqlClient.SqlClient;
@@ -204,7 +211,9 @@ export const layer = Layer.effectDiscard(
       }),
     );
 
-    const holdOnce = Effect.gen(function* () {
+    const holdOnce = Effect.fnUntraced(function* (
+      command: NonNullable<ReturnType<typeof inhibitorCommand>>,
+    ) {
       const child = yield* spawner.spawn(
         ChildProcess.make(command.command, command.args, {
           detached: false,
@@ -239,11 +248,36 @@ export const layer = Layer.effectDiscard(
         exitCode: Number(exitCode),
         stderr: (yield* Fiber.join(stderr)).trim(),
       });
-    }).pipe(Effect.scoped);
-    const hold = holdOnce.pipe(
-      retryWithBackoff("keep-awake sleep inhibitor stopped"),
-      Effect.ignore,
+    }, Effect.scoped);
+    const holdInhibitor =
+      command === undefined
+        ? Effect.never
+        : holdOnce(command).pipe(
+            retryWithBackoff("keep-awake sleep inhibitor stopped"),
+            Effect.ignore,
+          );
+    // A relay-provisioned sandbox has no inhibitor to hold; its relay holds off its idle pause.
+    const keepRelayAwake = Effect.gen(function* () {
+      const connection = yield* readRelayConnection;
+      if (connection === null) return;
+      const environmentId = yield* serverEnvironment.getEnvironmentId;
+      const client = yield* makeRelayEnvironmentClient(connection);
+      yield* client.server.keepAwake({ params: { environmentId } });
+    }).pipe(
+      Effect.timeout("10 seconds"),
+      Effect.provideService(ServerSecretStore.ServerSecretStore, secrets),
+      Effect.catchCause((cause) =>
+        Effect.logWarning("keep-awake could not reach T3 Connect", { cause }),
+      ),
     );
+    const holdRelay = keepRelayAwake.pipe(
+      Effect.repeat(Schedule.spaced(RELAY_KEEP_AWAKE_INTERVAL)),
+      Effect.asVoid,
+    );
+    const hold = Effect.all([holdInhibitor, holdRelay], {
+      concurrency: "unbounded",
+      discard: true,
+    });
 
     yield* forkParked(
       holdWhileWanted(

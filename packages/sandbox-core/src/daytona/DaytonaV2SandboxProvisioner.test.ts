@@ -35,6 +35,8 @@ const makeDaytona = () => {
       ["sbx_acme_2", ENVIRONMENT_ID],
       ["sbx_other", "env-other"],
     ]),
+    paused: new Set(["sbx_acme_2"]),
+    idleResets: [] as Array<string>,
   };
   const ok = (stdout = "") => ({ exitCode: 0, stdout, stderr: "", result: stdout });
   const failed = (stderr: string) => ({ exitCode: 1, stdout: "", stderr, result: stderr });
@@ -78,12 +80,24 @@ const makeDaytona = () => {
         state.status = "running";
         return sandbox;
       }),
-    search: (input: { readonly labels: Record<string, string> }) =>
+    search: (input: {
+      readonly labels: Record<string, string>;
+      readonly status?: ReadonlyArray<string>;
+    }) =>
       Effect.sync(() => ({
         sandboxes: [...state.named]
           .filter(([, name]) => name === input.labels.name)
+          .filter(
+            ([id]) =>
+              input.status === undefined ||
+              input.status.includes(state.paused.has(id) ? "paused" : "running"),
+          )
           .map(([id]) => ({ id })),
       })),
+    get: (sandboxId: string) =>
+      Effect.succeed({
+        resetSandboxIdleTimer: () => Effect.sync(() => void state.idleResets.push(sandboxId)),
+      }),
     delete: (sandboxId: string) => Effect.sync(() => void state.named.delete(sandboxId)),
   } as unknown as DaytonaV2.CreateSandboxClient;
   const layer = DaytonaV2SandboxProvisioner.layerProvisioner({
@@ -99,6 +113,9 @@ const target = { userId: USER_ID, environmentId: ENVIRONMENT_ID };
 const ensure = SandboxProvisioner.pipe(Effect.flatMap((sandboxes) => sandboxes.ensure(target)));
 const link = ensure.pipe(Effect.flatMap((sandbox) => sandbox.link("grant-1")));
 const restart = SandboxProvisioner.pipe(Effect.flatMap((sandboxes) => sandboxes.restart(target)));
+const keepAwake = SandboxProvisioner.pipe(
+  Effect.flatMap((sandboxes) => sandboxes.keepAwake(target)),
+);
 const remove = SandboxProvisioner.pipe(Effect.flatMap((sandboxes) => sandboxes.delete(target)));
 
 describe("DaytonaV2SandboxProvisioner", () => {
@@ -135,6 +152,15 @@ describe("DaytonaV2SandboxProvisioner", () => {
       expect(state.restarts).toBe(1);
       expect(state.status).toBe("running");
       expect(state.getOrCreates.map((call) => call.name)).toEqual([ENVIRONMENT_ID, ENVIRONMENT_ID]);
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("restarts the idle clock of the account's running sandbox, waking none", () => {
+    const { state, layer } = makeDaytona();
+    return Effect.gen(function* () {
+      yield* keepAwake;
+      expect(state.idleResets).toEqual(["sbx_acme_1"]);
+      expect(state.getOrCreates).toHaveLength(0);
     }).pipe(Effect.provide(layer));
   });
 
