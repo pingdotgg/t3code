@@ -52,6 +52,15 @@ if (
     runtimeMain: import.meta.main,
   })
 ) {
+  // A name lookup holds a libuv pool thread until the resolver answers, and a timeout cannot
+  // cancel it, so libuv's default 4 let a few slow peer names stall every other lookup.
+  // libuv reads the size on first use; the variable is removed again so children keep theirs.
+  if (process.env.UV_THREADPOOL_SIZE === undefined) {
+    process.env.UV_THREADPOOL_SIZE = "32";
+    NodeFS.stat(".", ignoreOutputError);
+    delete process.env.UV_THREADPOOL_SIZE;
+  }
+
   // oxlint-disable-next-line t3code/no-global-process-runtime -- The bootstrap runs before the CLI runtime.
   if (process.platform === "linux") {
     // Write /proc/self/comm instead of setting process.title so /proc/self/cmdline and
