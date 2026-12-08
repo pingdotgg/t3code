@@ -284,6 +284,12 @@ export class TerminalManager extends Context.Service<
     readonly subscribeMetadata: (
       listener: (event: TerminalMetadataStreamEvent) => Effect.Effect<void>,
     ) => Effect.Effect<() => void>;
+
+    /** For the quiet restart gate: also true while a terminal's subprocess check is unsettled. */
+    readonly hasBusyTerminal: Effect.Effect<boolean>;
+
+    /** For the quiet restart gate: calls `listener` whenever `hasBusyTerminal` may have changed. */
+    readonly subscribeBusyChanges: (listener: () => void) => Effect.Effect<() => void>;
   }
 >()("t3/terminal/Manager/TerminalManager") {}
 
@@ -370,7 +376,7 @@ interface TerminalSessionState {
   unsubscribeData: (() => void) | null;
   unsubscribeExit: (() => void) | null;
   hasRunningSubprocess: boolean;
-  // Keeps metadata reporting busy after a write until two covering childless polls settle.
+  // Keeps the quiet restart gate busy after a write until two covering childless polls settle.
   pendingSubprocessCheckInputCount: number | null;
   pendingSubprocessCheckSnapshots: number;
   childCommandLabel: string | null;
@@ -601,7 +607,7 @@ function summary(session: TerminalSessionState): TerminalSummary {
     pid: session.pid,
     exitCode: session.exitCode,
     exitSignal: session.exitSignal,
-    hasRunningSubprocess: effectiveHasRunningSubprocess(session),
+    hasRunningSubprocess: session.hasRunningSubprocess,
     label: terminalWireLabel(session),
     updatedAt: session.updatedAt,
   };
@@ -2355,8 +2361,13 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
   const threadLocks = yield* KeyedLock.make<string>();
   const terminalEventListeners = new Set<(event: TerminalEvent) => Effect.Effect<void>>();
   const metadataListeners = new Set<(change: TerminalMetadataChange) => void>();
+  const busyListeners = new Set<() => void>();
+  const notifyBusyChange = () => {
+    for (const listener of busyListeners) listener();
+  };
   const enqueueMetadataChange = (change: TerminalMetadataChange) => {
     for (const listener of metadataListeners) listener(change);
+    notifyBusyChange();
   };
   const sessionStarted = yield* Latch.make();
   const workerScope = yield* Scope.make("sequential");
@@ -3759,13 +3770,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
           liveSession.value.hasRunningSubprocess === next.hasRunningSubprocess &&
           liveSession.value.childCommandLabel === nextChildLabel
         ) {
-          if (wasBusy !== effectiveHasRunningSubprocess(liveSession.value)) {
-            enqueueMetadataChange({
-              type: "changed",
-              threadId: liveSession.value.threadId,
-              terminalId: liveSession.value.terminalId,
-            });
-          }
+          if (wasBusy !== effectiveHasRunningSubprocess(liveSession.value)) notifyBusyChange();
           return [Option.none(), state] as const;
         }
 
@@ -4531,13 +4536,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
               liveSession.pendingSubprocessCheckInputCount = writtenInputCount;
               liveSession.pendingSubprocessCheckSnapshots = 0;
             }
-            if (!wasBusy) {
-              enqueueMetadataChange({
-                type: "changed",
-                threadId: liveSession.threadId,
-                terminalId: liveSession.terminalId,
-              });
-            }
+            if (!wasBusy) notifyBusyChange();
             return [undefined, state] as const;
           });
         }),
@@ -4912,13 +4911,27 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     // A failed process query falls back to the last poll's answer.
     const isActive = (session: (typeof running)[number]) =>
       Result.isFailure(inspector)
-        ? Effect.succeed(effectiveHasRunningSubprocess(session))
+        ? Effect.succeed(session.hasRunningSubprocess)
         : inspector.success(session.pid, session.shell).pipe(
             Effect.map((result) => result.hasRunningSubprocess),
-            Effect.orElseSucceed(() => effectiveHasRunningSubprocess(session)),
+            Effect.orElseSucceed(() => session.hasRunningSubprocess),
           );
     return Option.isSome(yield* Effect.findFirst(running, isActive));
   });
+
+  const hasBusyTerminal = readManagerState.pipe(
+    Effect.map((state) =>
+      [...state.sessions.values()].some((session) => effectiveHasRunningSubprocess(session)),
+    ),
+  );
+
+  const subscribeBusyChanges: TerminalManager["Service"]["subscribeBusyChanges"] = (listener) =>
+    Effect.sync(() => {
+      busyListeners.add(listener);
+      return () => {
+        busyListeners.delete(listener);
+      };
+    });
 
   return TerminalManager.of({
     open,
@@ -4938,6 +4951,8 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     subscribe,
     listMetadata,
     subscribeMetadata,
+    hasBusyTerminal,
+    subscribeBusyChanges,
   });
 });
 

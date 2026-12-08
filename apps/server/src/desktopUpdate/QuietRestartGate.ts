@@ -521,10 +521,7 @@ export const layer = Layer.effect(
           Effect.map((sessions) => sessions.filter(isRemoteConnectedClientSession).length),
           Effect.orElseSucceed(() => 1),
         ),
-        hasRunningTerminalSubprocess: terminalManager.listMetadata.pipe(
-          Effect.map((terminals) => terminals.some((terminal) => terminal.hasRunningSubprocess)),
-          Effect.orElseSucceed(() => true),
-        ),
+        hasRunningTerminalSubprocess: terminalManager.hasBusyTerminal,
         publishUpdateMarker: fileSystem.makeDirectory(runtimeDir, { recursive: true }).pipe(
           Effect.andThen(DesktopUpdateMarker.publish(markerFile)),
           Effect.provideService(FileSystem.FileSystem, fileSystem),
@@ -605,9 +602,9 @@ export const layer = Layer.effect(
       // Terminal activity and exit events carry subprocess state changes that runs and sessions miss.
       const terminalChanges = Stream.callback<void>((queue) =>
         Effect.acquireRelease(
-          terminalManager.subscribeMetadata(() =>
-            Queue.offer(queue, undefined).pipe(Effect.asVoid),
-          ),
+          terminalManager.subscribeBusyChanges(() => {
+            Queue.offerUnsafe(queue, undefined);
+          }),
           (unsubscribe) => Effect.sync(unsubscribe),
         ),
       );
