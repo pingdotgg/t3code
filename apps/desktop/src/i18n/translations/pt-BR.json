@@ -151,39 +151,6 @@
   ],
   "eb2ce7d5b0fa3cb5": "O Context Agent vai usar o backend do Windows nesta execução e tentar o WSL de novo na próxima vez que o app iniciar.",
   "ba001602af10aafc": "Usando o backend do Windows para que o Context Agent possa abrir. Reative o backend do WSL em Configurações > Compartilhamento e acesso quando a distro do WSL for corrigida.",
-  "08ed7619ff86d606": "Outro servidor do Context Agent, como o serviço em segundo plano, está usando este diretório de dados, ou um serviço em segundo plano mais antigo está configurado para ele. Pare esse servidor ou tente `t3 update`. Se o inicializador mais antigo não conseguir atualizar, execute `t3 service uninstall` e, se quiser, reinstale com `t3 service install` a partir de uma CLI atual. Use `npx t3@latest` se o `t3` estiver ausente ou desatualizado e passe `--base-dir` com o T3 home do serviço em cada comando. Depois, reabra o Context Agent. Você também pode definir um T3CODE_HOME separado e parear com o servidor em execução.",
-  "1d7b53e9731ec298": [
-    "O serviço em segundo plano do Context Agent está usando este T3 home (PID ",
-    ["pid"],
-    ", porta ",
-    ["port"],
-    ", versão ",
-    ["version"],
-    "). Pare-o com `t3 service uninstall`, passando `--base-dir` com este T3 home, e reabra o Context Agent. Você também pode definir um T3CODE_HOME separado e parear com o servidor em execução."
-  ],
-  "10d715f6ccaa9017": [
-    "O serviço em segundo plano do Context Agent está usando este T3 home (PID ",
-    ["pid"],
-    ", porta ",
-    ["port"],
-    "). Pare-o com `t3 service uninstall`, passando `--base-dir` com este T3 home, e reabra o Context Agent. Você também pode definir um T3CODE_HOME separado e parear com o servidor em execução."
-  ],
-  "3468c374b54b44fd": [
-    "Outro servidor do Context Agent (por exemplo, `t3 serve` ou um iniciado por SSH) está usando este T3 home (PID ",
-    ["pid"],
-    ", porta ",
-    ["port"],
-    ", versão ",
-    ["version"],
-    "). Se um app do Context Agent em outra máquina o iniciou por SSH, esse app o reinicia: remova ou desconecte esse ambiente SSH lá ou feche esse app. Depois, pare o servidor e reabra o Context Agent. Você também pode definir um T3CODE_HOME separado e parear com o servidor em execução."
-  ],
-  "9e1fa6b8a3d302bd": [
-    "Outro servidor do Context Agent (por exemplo, `t3 serve` ou um iniciado por SSH) está usando este T3 home (PID ",
-    ["pid"],
-    ", porta ",
-    ["port"],
-    "). Se um app do Context Agent em outra máquina o iniciou por SSH, esse app o reinicia: remova ou desconecte esse ambiente SSH lá ou feche esse app. Depois, pare o servidor e reabra o Context Agent. Você também pode definir um T3CODE_HOME separado e parear com o servidor em execução."
-  ],
   "9f24255afb8cff89": "↑ Arraste o Context Agent para a lista acima",
   "e16e85cd797122a2": "Arraste o Context Agent para os Ajustes do Sistema ou clique para mostrar no Finder",
   "e5f185ba56ee5eae": "O macOS impediu o Context Agent de usar sua câmera e seu microfone",
@@ -199,5 +166,38 @@
   "fb08e27e93e54f02": ["O Context Agent ", ["version"], " já está sendo baixado."],
   "58481e258f509979": "Uma nova versão do Context Agent está pronta para instalar.",
   "b2d08e417099fcd7": ["O Context Agent ", ["version"], " está pronto para instalar."],
-  "a3c3fad8ba35cf9c": "O Context Agent será reiniciado para instalá-la. As tarefas em execução serão interrompidas."
+  "a3c3fad8ba35cf9c": "O Context Agent será reiniciado para instalá-la. As tarefas em execução serão interrompidas.",
+  "570aefb994e5ccb8": "Outro servidor do Context Agent, como o serviço em segundo plano, está usando este diretório de dados, ou um serviço em segundo plano mais antigo está configurado para ele. Pare esse servidor ou tente `ca-desktop update`. Se o inicializador mais antigo não conseguir atualizar, execute `ca-desktop service uninstall` e, se quiser, reinstale com `ca-desktop service install` a partir de uma CLI atual. Execute o script de instalação do Context Agent se o `ca-desktop` estiver ausente ou desatualizado e passe `--base-dir` com o T3 home do serviço em cada comando. Depois, reabra o Context Agent. Você também pode definir um T3CODE_HOME separado e parear com o servidor em execução.",
+  "d6792b2d0859a95a": [
+    "O serviço em segundo plano do Context Agent está usando este T3 home (PID ",
+    ["pid"],
+    ", porta ",
+    ["port"],
+    ", versão ",
+    ["version"],
+    "). Pare-o com `ca-desktop service uninstall`, passando `--base-dir` com este T3 home, e reabra o Context Agent. Você também pode definir um T3CODE_HOME separado e parear com o servidor em execução."
+  ],
+  "1d1804142ddd7ffb": [
+    "O serviço em segundo plano do Context Agent está usando este T3 home (PID ",
+    ["pid"],
+    ", porta ",
+    ["port"],
+    "). Pare-o com `ca-desktop service uninstall`, passando `--base-dir` com este T3 home, e reabra o Context Agent. Você também pode definir um T3CODE_HOME separado e parear com o servidor em execução."
+  ],
+  "804d0933984ea29b": [
+    "Outro servidor do Context Agent (por exemplo, `ca-desktop serve` ou um iniciado por SSH) está usando este T3 home (PID ",
+    ["pid"],
+    ", porta ",
+    ["port"],
+    ", versão ",
+    ["version"],
+    "). Se um app do Context Agent em outra máquina o iniciou por SSH, esse app o reinicia: remova ou desconecte esse ambiente SSH lá ou feche esse app. Depois, pare o servidor e reabra o Context Agent. Você também pode definir um T3CODE_HOME separado e parear com o servidor em execução."
+  ],
+  "333067d32fe1b0c5": [
+    "Outro servidor do Context Agent (por exemplo, `ca-desktop serve` ou um iniciado por SSH) está usando este T3 home (PID ",
+    ["pid"],
+    ", porta ",
+    ["port"],
+    "). Se um app do Context Agent em outra máquina o iniciou por SSH, esse app o reinicia: remova ou desconecte esse ambiente SSH lá ou feche esse app. Depois, pare o servidor e reabra o Context Agent. Você também pode definir um T3CODE_HOME separado e parear com o servidor em execução."
+  ]
 }
