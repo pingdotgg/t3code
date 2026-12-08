@@ -118,7 +118,7 @@ export function ClaudeAccount(props: {
         }}
       >
         <View layout={{ flex: 1, gap: 2 }}>
-          <Text fontSize={17} color={theme.foreground} numberOfLines={1} iosRenderer="core-text">
+          <Text fontSize={17} color={theme.foreground} numberOfLines={1} iosRenderer="label">
             {name}
           </Text>
           <Text fontSize={14} color={theme.secondary} numberOfLines={2}>

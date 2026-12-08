@@ -84,7 +84,7 @@ function EnvironmentRow(props: {
               fontWeight="medium"
               color={theme.foreground}
               numberOfLines={1}
-              iosRenderer="core-text"
+              iosRenderer="label"
             >
               {props.title}
             </Text>

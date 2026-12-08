@@ -15,6 +15,7 @@ describe("commandProgramName", () => {
     ['powershell -NoP -exec bypass -c "git status"', "git"],
     ['powershell -Command ".venv\\Scripts\\python.exe -m pytest"', "python.exe"],
     ['cmd /c "node_modules\\.bin\\vitest run"', "vitest"],
+    ["cmd /c node_modules\\.bin\\vitest.cmd run", "vitest.cmd"],
     // cmd strips the outer pair of doubled quotes, leaving the spaced path quoted
     ['cmd /s /c ""C:\\Program Files\\Git\\cmd\\git.exe" status"', "git.exe"],
     // one quoted pair cannot be told from an inline script: the first word is the program
@@ -30,6 +31,9 @@ describe("commandProgramName", () => {
     ["zsh script.sh -c 'git status'", "zsh"],
     ["my\\tool --version", "mytool"],
     ["a\\b\\c --version", "abc"],
+    // PowerShell's call operator needs no space before a quoted executable
+    ['&"C:\\Program Files\\Git\\cmd\\git.exe" status', "git.exe"],
+    ["&'C:\\tools\\run.exe' -Release", "run.exe"],
   ])("preserves ordinary programs and actual shell launches: %s", (command, program) => {
     expect(commandProgramName(command)).toBe(program);
   });

@@ -59,11 +59,11 @@ function ProjectChoiceRow(props: {
           fontWeight="medium"
           color={theme.foreground}
           numberOfLines={1}
-          iosRenderer="core-text"
+          iosRenderer="label"
         >
           {props.label}
         </Text>
-        <Text fontSize={12} color={theme.muted} numberOfLines={1} iosRenderer="core-text">
+        <Text fontSize={12} color={theme.muted} numberOfLines={1} iosRenderer="label">
           {props.description}
         </Text>
       </View>

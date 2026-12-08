@@ -9,7 +9,7 @@ import {
   type VcsListRefsResult,
   type VcsRef,
 } from "@t3tools/contracts";
-import { foldRefSearchText, sanitizeNewRefName } from "@t3tools/shared/git";
+import { refSearchMatches, sanitizeNewRefName } from "@t3tools/shared/git";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { useEffect, useMemo, useState } from "react";
@@ -179,9 +179,9 @@ export function ScheduledTaskBranchScreen() {
 
   if (session === null) return <MissingDraft />;
 
-  const needle = foldRefSearchText(query.trim());
+  const needle = query.trim();
   const visibleBranches = pages.branches.filter(
-    (branch) => !branch.isRemote && foldRefSearchText(branch.name).includes(needle),
+    (branch) => !branch.isRemote && refSearchMatches(branch.name, needle),
   );
   const selectedBranchName =
     trimAsciiWhitespace(session.draft.baseRef) || sanitizedQuery.length > 0 || !pages.loaded
@@ -260,7 +260,7 @@ export function ScheduledTaskBranchScreen() {
                       fontSize={16}
                       color={theme.foreground}
                       numberOfLines={1}
-                      iosRenderer="core-text"
+                      iosRenderer="label"
                       ellipsizeMode="tail"
                     >
                       {branch.name}
@@ -270,7 +270,7 @@ export function ScheduledTaskBranchScreen() {
                         fontSize={12}
                         color={theme.secondary}
                         numberOfLines={1}
-                        iosRenderer="core-text"
+                        iosRenderer="label"
                       >
                         {subtitle}
                       </Text>
