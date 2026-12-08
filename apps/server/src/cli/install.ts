@@ -1,5 +1,9 @@
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { pathSetupCommand, resolveCommandPath } from "@t3tools/shared/shell";
+import {
+  INSTALL_POWERSHELL_SCRIPT_URL,
+  INSTALL_SCRIPT_URL,
+} from "@t3tools/shared/sourceRepository";
 import * as Console from "effect/Console";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -59,8 +63,8 @@ export const installCli = Effect.fn("cli.install.install")(function* () {
   const windows = platform === "win32";
   if (Option.isNone(runtime)) {
     const script = windows
-      ? "irm https://t3.codes/install.ps1 | iex"
-      : "curl -fsSL https://t3.codes/install.sh | sh";
+      ? `irm ${INSTALL_POWERSHELL_SCRIPT_URL} | iex`
+      : `curl -fsSL ${INSTALL_SCRIPT_URL} | sh`;
     return yield* new CliInstallError({
       reason: `Only the standalone t3 can install itself. Use \`${script}\`, or Settings in the desktop app.`,
     });
