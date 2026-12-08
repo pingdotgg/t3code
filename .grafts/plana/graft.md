@@ -56,6 +56,11 @@ directory with `vp test run <file>`.
   user's settings without their pre-approved tools.
   `apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts` ("policy-locked
   environment"), `apps/server/src/textGeneration/ClaudeTextGeneration.test.ts`.
+- **A sandbox's server keeps the id it was provisioned with.** On its first start, a server
+  adopts `T3CODE_ENVIRONMENT_ID` as its environment id. After that the persisted id wins. The
+  sandbox image starts `t3` before anything else can write the id file, so the relay and the
+  wake Worker depend on this. `apps/server/src/environment/ServerEnvironment.test.ts`
+  ("adopts T3CODE_ENVIRONMENT_ID on first start").
 - **Clients follow managed policy updates.** Updates are applied, deduplicated and cleared, and
   the policy's default theme is adopted.
   `packages/client-runtime/src/state/serverConfigProjection.test.ts`,
@@ -88,6 +93,8 @@ After resolving a sync, also run `vp run check:changed` from the repo root.
   projects it into settings. The fork adds a remote source next to the OS sources and polls it.
   Locks, pins and the runtime-mode ceiling are applied in the server settings service, where
   settings are read and patched.
+- **Server identity.** Where a server creates and persists its environment id on first
+  start. The fork lets an environment variable name that id.
 - **Provider launch.** Where the Claude adapter builds Claude Code's settings and environment
   for a session, and where text generation (review guides) launches Claude.
 - **Client settings and themes.** The client-runtime projection of server config updates, and
