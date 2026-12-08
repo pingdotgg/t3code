@@ -140,13 +140,7 @@ it.layer(NodeServices.layer)("t3 install", (it) => {
         link,
         posixLauncherScript(path.join(alias, "runtime/versions/0.0.1/t3")),
       );
-      const refreshed = yield* provide(installCli()).pipe(
-        Effect.as("installed"),
-        Effect.catchTags({
-          CliInstallError: (error) => Effect.succeed(error.message.split(` ${link}`)[0]),
-        }),
-      );
-      assert.equal(refreshed, "installed");
+      yield* provide(installCli());
       assert.equal(yield* fs.readFileString(link), posixLauncherScript(executable));
 
       // An empty spot is created exclusively: a file that appears first is kept.
