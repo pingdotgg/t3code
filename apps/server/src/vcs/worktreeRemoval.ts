@@ -5,6 +5,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 
+import { removeSubvolume } from "./CheckoutCloner.ts";
 import type * as GitVcsDriver from "./GitVcsDriver.ts";
 
 const INDEX_LIST_MAX_BYTES = 64 * 1024 * 1024;
@@ -245,19 +246,24 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
     .readFileString(gitFile)
     .pipe(Effect.mapError(() => notAWorktree));
   const failedToDelete = (cause: unknown) => refuse(`failed to delete '${worktreePath}'`, cause);
-  for (const name of yield* fileSystem
-    .readDirectory(worktreePath)
-    .pipe(Effect.mapError(failedToDelete))) {
-    if (name === ".git") continue;
-    yield* fileSystem
-      .remove(path.join(worktreePath, name), { recursive: true })
-      .pipe(Effect.mapError(failedToDelete));
+  // A worktree cloned as a Btrfs snapshot goes in one step, `.git` and all.
+  if (!(yield* removeSubvolume(worktreePath))) {
+    for (const name of yield* fileSystem
+      .readDirectory(worktreePath)
+      .pipe(Effect.mapError(failedToDelete))) {
+      if (name === ".git") continue;
+      yield* fileSystem
+        .remove(path.join(worktreePath, name), { recursive: true })
+        .pipe(Effect.mapError(failedToDelete));
+    }
+    yield* fileSystem.remove(gitFile).pipe(Effect.mapError(failedToDelete));
+    yield* fileSystem.remove(worktreePath, { recursive: true }).pipe(
+      Effect.tapError(() =>
+        fileSystem.writeFileString(gitFile, gitFileContents).pipe(Effect.ignore),
+      ),
+      Effect.mapError(failedToDelete),
+    );
   }
-  yield* fileSystem.remove(gitFile).pipe(Effect.mapError(failedToDelete));
-  yield* fileSystem.remove(worktreePath, { recursive: true }).pipe(
-    Effect.tapError(() => fileSystem.writeFileString(gitFile, gitFileContents).pipe(Effect.ignore)),
-    Effect.mapError(failedToDelete),
-  );
   // The folder is gone, so Git only drops the worktree's metadata. The caller's `cwd` may
   // have been inside it; the common Git directory survives, and is named explicitly
   // because `safe.bareRepository=explicit` refuses to discover it.

@@ -35,6 +35,12 @@ const MAX_LIST_BYTES = 256 * 1024 * 1024;
 const NULL_OID = "0".repeat(40);
 // 2.42 names its system attributes file, which the fingerprint needs; `git hook run` is from 2.36.
 const MIN_GIT = [2, 42] as const;
+// Beside the worktree folders of a volume the cache folder is not on.
+const VOLUME_CACHE = ".t3-checkout-cache";
+// In the cache folder: those other caches, so clearing finds them.
+const ROOTS_FILE = "roots";
+// In each of those other caches: `owner-<hash of the cache folder>`, naming the server that made it.
+const OWNER_PREFIX = "owner-";
 // Settings that change what a checkout writes. Read in the new worktree, so conditional includes apply.
 const CHECKOUT_CONFIG =
   "^(core\\.(autocrlf|eol|symlinks|safecrlf|checkroundtripencoding|precomposeunicode|ignorecase|filemode|attributesfile|sparsecheckout)|filter\\.|lfs\\.|extensions\\.)";
@@ -95,16 +101,16 @@ interface CacheEntry {
 }
 
 /**
- * Clones a private, Git-written checkout with APFS copy-on-write, then rewrites the index's stat
- * data so Git trusts the clones without re-reading them. An older cached checkout is moved to the
- * requested tree with `read-tree -m -u`. Undefined where the platform cannot clone a folder.
+ * Clones a private, Git-written checkout copy-on-write, then rewrites the index's stat data so Git
+ * trusts the clones without re-reading them. An older cached checkout is moved to the requested
+ * tree with `read-tree -m -u`. Undefined where the platform cannot clone a folder.
  */
 export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")(function* (input: {
   readonly cacheDir: string;
   readonly execute: GitVcsDriver.GitVcsDriver["Service"]["execute"];
 }) {
-  const clone = yield* CheckoutCloner.CheckoutCloner;
-  if (clone === undefined) return undefined;
+  const volumeOf = yield* CheckoutCloner.CheckoutCloner;
+  if (volumeOf === undefined) return undefined;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const scope = yield* Effect.scope;
@@ -114,7 +120,12 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
   const pendingBuilds = new Set<string>();
   // Bumped by `clear`, so a build that started before it does not publish its result.
   let generation = 0;
+  let claimedPrimaryRoot: string | null = null;
   const { cacheDir, execute } = input;
+  const ownerMarker = `${OWNER_PREFIX}${NodeCrypto.createHash("sha256")
+    .update(path.resolve(cacheDir))
+    .digest("hex")
+    .slice(0, 16)}`;
 
   const git = (
     operation: string,
@@ -177,14 +188,194 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
       .update(realCommonDir)
       .digest("hex")
       .slice(0, 16);
-    return {
-      commonDir,
-      commit,
-      tree,
-      indexHook: path.resolve(cwd, indexHook),
-      bucket: path.join(cacheDir, repositoryKey),
-    };
+    return { commonDir, commit, tree, indexHook: path.resolve(cwd, indexHook), repositoryKey };
   });
+
+  // Still the folder this server made: a real folder at its recorded real path, with its marker.
+  const ownsRoot = (root: string) =>
+    Effect.all([
+      fileSystem.lstat(root),
+      fileSystem.realPath(root),
+      fileSystem.lstat(path.join(root, ownerMarker)),
+      fileSystem.readFileString(path.join(root, ownerMarker)),
+    ]).pipe(
+      Effect.map(
+        ([info, real, marker, markerText]) =>
+          info.type === "Directory" &&
+          real === root &&
+          marker.type === "File" &&
+          markerText.trim() === root,
+      ),
+      Effect.orElseSucceed(() => false),
+    );
+
+  const readRootsFrom = (primaryReal: string) =>
+    fileSystem.readFileString(path.join(primaryReal, ROOTS_FILE)).pipe(
+      Effect.map((contents) => contents.split("\0").filter(Boolean)),
+      Effect.orElseSucceed((): Array<string> => []),
+    );
+
+  const rememberRoot = Effect.fn("WorktreeCheckoutCache.rememberRoot")(function* (
+    primaryReal: string,
+    root: string,
+  ) {
+    const roots = yield* readRootsFrom(primaryReal);
+    if (roots.includes(root)) return;
+    yield* fileSystem.writeFileString(
+      path.join(primaryReal, ROOTS_FILE),
+      [...roots, root].map((r) => `${r}\0`).join(""),
+    );
+  });
+
+  const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
+  const REPO_BUCKET_NAME = new RegExp(`^[0-9a-f]{16}(?:\\.trash-${UUID})?$`);
+  const STAGING_ENTRY_NAME = new RegExp(`^\\.staging-${UUID}(?:\\.trash-${UUID})?$`);
+  const TRASHED_CACHE_ENTRY_NAME = new RegExp(`^[0-9a-f]{40}-[0-9a-f]{16}\\.trash-${UUID}$`);
+  const ATTRIBUTES_TEMP_FILE = new RegExp(`^\\.attributes-${UUID}(?:\\.lock)?$`);
+
+  /**
+   * Recognizes a primary cache created before owner markers existed: a real directory at its
+   * canonical path holding only 16-hex repository bucket directories (or trashed buckets) whose
+   * contents match the exact cache entry, staging, trash, and `.attributes-<uuid>` layout.
+   */
+  const isLegacyPrimaryCache = Effect.fnUntraced(
+    function* (root: string) {
+      const [info, real] = yield* Effect.all([fileSystem.lstat(root), fileSystem.realPath(root)]);
+      if (info.type !== "Directory" || real !== root) return false;
+      const top = yield* fileSystem.readDirectory(root);
+      if (top.length === 0) return false;
+      for (const name of top) {
+        if (!REPO_BUCKET_NAME.test(name)) return false;
+        const bucketPath = path.join(root, name);
+        if ((yield* fileSystem.lstat(bucketPath)).type !== "Directory") return false;
+        for (const child of yield* fileSystem.readDirectory(bucketPath)) {
+          const childPath = path.join(bucketPath, child);
+          const childInfo = yield* fileSystem.lstat(childPath);
+          if (ATTRIBUTES_TEMP_FILE.test(child)) {
+            if (childInfo.type !== "File") return false;
+            continue;
+          }
+          if (childInfo.type !== "Directory") return false;
+          if (STAGING_ENTRY_NAME.test(child) || TRASHED_CACHE_ENTRY_NAME.test(child)) continue;
+          if (!ENTRY_NAME.test(child)) return false;
+          const [filesInfo, indexInfo] = yield* Effect.all([
+            fileSystem.lstat(path.join(childPath, "files")),
+            fileSystem.lstat(path.join(childPath, "index")),
+          ]);
+          if (filesInfo.type !== "Directory" || indexInfo.type !== "File") return false;
+        }
+      }
+      return true;
+    },
+    Effect.orElseSucceed(() => false),
+  );
+
+  const ownsPrimaryRoot = (root: string) =>
+    ownsRoot(root).pipe(
+      Effect.flatMap((owned) => (owned ? Effect.succeed(true) : isLegacyPrimaryCache(root))),
+    );
+
+  const existingOwnedPrimaryRoot = Effect.gen(function* () {
+    const candidate =
+      claimedPrimaryRoot ??
+      (yield* fileSystem.realPath(cacheDir).pipe(Effect.orElseSucceed(() => null)));
+    if (candidate === null) return null;
+    if (!(yield* ownsPrimaryRoot(candidate))) return null;
+    return candidate;
+  });
+
+  /**
+   * Claims the primary cache directory at its canonical real path. Uses non-recursive mkdir so a
+   * concurrent creator cannot sneak an unverified directory past ownership checks, and adopts
+   * empty or legacy pre-marker primary caches without stamping unrelated directories.
+   */
+  const ensurePrimaryRoot = Effect.fn("WorktreeCheckoutCache.ensurePrimaryRoot")(function* () {
+    yield* fileSystem.makeDirectory(path.dirname(cacheDir), { recursive: true });
+    const createdFresh = yield* fileSystem.makeDirectory(cacheDir).pipe(
+      Effect.as(true),
+      Effect.orElseSucceed(() => false),
+    );
+    const info = yield* fileSystem.lstat(cacheDir).pipe(Effect.option);
+    if (Option.isNone(info) || info.value.type !== "Directory") return null;
+    const real = yield* fileSystem.realPath(cacheDir);
+    if (claimedPrimaryRoot !== null && real !== claimedPrimaryRoot) return null;
+    if (createdFresh) {
+      const realInfo = yield* fileSystem.lstat(real);
+      if (realInfo.type !== "Directory") return null;
+      yield* fileSystem.writeFileString(path.join(real, ownerMarker), `${real}\n`);
+      claimedPrimaryRoot = real;
+      return real;
+    }
+    if (yield* ownsRoot(real)) {
+      claimedPrimaryRoot = real;
+      return real;
+    }
+    const entries = yield* fileSystem.readDirectory(real);
+    if (entries.length > 0 && !(yield* isLegacyPrimaryCache(real))) return null;
+    yield* fileSystem.writeFileString(path.join(real, ownerMarker), `${real}\n`);
+    claimedPrimaryRoot = real;
+    return real;
+  });
+
+  /**
+   * Where checkouts are cached for the worktree: on the device of the folder that holds it, as a
+   * clone stays on one device. Validates device and ownership before mutating any candidate.
+   */
+  const resolveCacheRoot = Effect.fn("WorktreeCheckoutCache.resolveCacheRoot")(function* (
+    worktreePath: string,
+    mode: "read" | "write",
+  ) {
+    const parent = yield* fileSystem.realPath(path.dirname(worktreePath));
+    const parentInfo = yield* fileSystem.stat(parent);
+    const primaryReal =
+      mode === "write" ? yield* ensurePrimaryRoot() : yield* existingOwnedPrimaryRoot;
+    if (primaryReal !== null) {
+      const primaryInfo = yield* fileSystem.stat(primaryReal).pipe(Effect.option);
+      if (Option.isSome(primaryInfo) && primaryInfo.value.dev === parentInfo.dev) {
+        return primaryReal;
+      }
+    }
+    const above = path.dirname(parent);
+    const aboveInfo = yield* fileSystem.stat(above);
+    // A folder that is a Btrfs subvolume or a mount point is on another device than its parent.
+    const candidate = path.join(aboveInfo.dev === parentInfo.dev ? above : parent, VOLUME_CACHE);
+    const existing = yield* fileSystem.lstat(candidate).pipe(Effect.option);
+    if (Option.isSome(existing)) {
+      if (existing.value.type !== "Directory") return null;
+      const existingStat = yield* fileSystem.stat(candidate);
+      if (existingStat.dev !== parentInfo.dev) return null;
+      if (!(yield* ownsRoot(candidate))) return null;
+      if (mode === "write" && primaryReal !== null) {
+        yield* rememberRoot(primaryReal, candidate);
+      }
+      return candidate;
+    }
+    if (mode === "read" || primaryReal === null) return null;
+    yield* fileSystem.makeDirectory(candidate);
+    const created = yield* fileSystem.lstat(candidate);
+    const createdStat = yield* fileSystem.stat(candidate);
+    const realCandidate = yield* fileSystem.realPath(candidate);
+    if (
+      created.type !== "Directory" ||
+      createdStat.dev !== parentInfo.dev ||
+      realCandidate !== candidate
+    ) {
+      return null;
+    }
+    yield* fileSystem.writeFileString(path.join(candidate, ownerMarker), `${candidate}\n`);
+    yield* rememberRoot(primaryReal, candidate);
+    return candidate;
+  });
+
+  // The volume's own removal, which drops a Btrfs subvolume at once.
+  const removeTree = (target: string) =>
+    volumeOf(path.dirname(target)).pipe(
+      Effect.flatMap((volume) =>
+        volume === undefined
+          ? fileSystem.remove(target, { recursive: true })
+          : volume.removeDirectory(target),
+      ),
+    );
 
   // Empty when `GIT_ATTR_NOSYSTEM` turns the system attributes file off.
   const systemAttributePaths = yield* Effect.cached(
@@ -302,20 +493,56 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
   });
 
   /**
+   * Git reads a file again when its mtime is not older than the index, to the second, so the files
+   * from the newest second move one second back: older than any index written from now on.
+   */
+  const backdateNewest = Effect.fnUntraced(function* (
+    root: string,
+    paths: ReadonlyArray<string>,
+    stats: ReadonlyArray<IndexEntryStat | undefined>,
+  ) {
+    let newest = 0;
+    for (const stat of stats) {
+      if (stat !== undefined && stat.kind !== "directory") {
+        newest = Math.max(newest, stat.mtimeSeconds);
+      }
+    }
+    const recent = paths.filter(
+      (_, index) => stats[index]?.kind !== "directory" && stats[index]?.mtimeSeconds === newest,
+    );
+    if (recent.length === 0) return stats;
+    yield* Effect.tryPromise({
+      try: () =>
+        Promise.all(
+          recent.map((entryPath) =>
+            NodeFSP.lutimes(`${root}/${entryPath}`, newest - 1, newest - 1),
+          ),
+        ),
+      catch: (cause) =>
+        new WorktreeCheckoutCacheError({ detail: `could not backdate cached files: ${cause}` }),
+    });
+    // Changing the mtime changed the ctime, which the index records too.
+    return yield* statEntries(root, paths);
+  });
+
+  /**
    * Writes `target` from the index at `source` with stat data from the files under `root`, and
-   * returns what it read. Null when the index or the files cannot be trusted.
+   * returns what it read. "verify" trusts files only while they still match the index; "seal"
+   * records the files' own stat data, as the cache's last word on them. Null when the index or
+   * the files cannot be trusted.
    */
   const restate = Effect.fn("WorktreeCheckoutCache.restate")(function* (input: {
     readonly source: string;
     readonly target: string;
     readonly root: string;
-    readonly verify: boolean;
+    readonly mode: "verify" | "seal";
   }) {
     const parsed = parseIndex(yield* fileSystem.readFile(input.source));
     if (parsed === null) return null;
     const paths = parsed.entries.map((entry) => entry.path);
-    const stats = yield* statEntries(input.root, paths);
-    const restated = restatIndex(parsed, stats, { verify: input.verify });
+    const read = yield* statEntries(input.root, paths);
+    const stats = input.mode === "seal" ? yield* backdateNewest(input.root, paths, read) : read;
+    const restated = restatIndex(parsed, stats, { verify: input.mode === "verify" });
     if (restated === null) return null;
     const temporary = `${input.target}.t3-${NodeCrypto.randomUUID()}`;
     yield* Effect.uninterruptible(
@@ -486,7 +713,7 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
     function* (target: string) {
       const trashed = `${target}.trash-${NodeCrypto.randomUUID()}`;
       yield* fileSystem.rename(target, trashed);
-      yield* fileSystem.remove(trashed, { recursive: true });
+      yield* removeTree(trashed);
     },
     // Uninterruptible: deleting is not resumable, and a half-deleted folder must not be left named.
     (effect) => Effect.ignore(Effect.uninterruptible(effect)),
@@ -507,6 +734,34 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
   });
 
   /**
+   * Fills a worktree that holds only Git's `.git` file with one clone of `files`: the clone gets
+   * the `.git` file, then replaces the worktree folder. On failure the worktree is as it was.
+   */
+  const cloneWhole = Effect.fn("WorktreeCheckoutCache.cloneWhole")(function* (
+    volume: CheckoutCloner.VolumeCloner,
+    files: string,
+    worktreePath: string,
+  ) {
+    const copy = `${worktreePath}.cow-${NodeCrypto.randomUUID()}`;
+    const gitFile = path.join(worktreePath, ".git");
+    const gitFileContents = yield* fileSystem.readFile(gitFile);
+    const removeCopy = volume.removeDirectory(copy).pipe(Effect.ignore);
+    yield* volume.clone(files, copy).pipe(Effect.onError(() => removeCopy));
+    // Written rather than moved: Btrfs renames nothing across subvolumes, and the clone is one.
+    yield* fileSystem.writeFile(path.join(copy, ".git"), gitFileContents).pipe(
+      Effect.andThen(fileSystem.remove(gitFile)),
+      // A folder can be renamed over an empty one.
+      Effect.andThen(fileSystem.rename(copy, worktreePath)),
+      Effect.onError(() =>
+        fileSystem
+          .writeFile(gitFile, gitFileContents)
+          .pipe(Effect.ignore, Effect.andThen(removeCopy)),
+      ),
+      Effect.uninterruptible,
+    );
+  });
+
+  /**
    * Creates the worktree from the cache. False means nothing was created and the caller should
    * run `git worktree add`; any partial worktree has been removed again.
    */
@@ -521,18 +776,24 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
     const worktreePath = path.resolve(input.cwd, input.worktreePath);
     const requested = yield* describe(input.cwd, input.refName);
     if (requested === null) return false;
-    const entries = yield* listEntries(requested.bucket);
-    if (entries.length === 0) return false;
-    // A clone only works within one volume.
     const parent = path.dirname(worktreePath);
     yield* fileSystem.makeDirectory(parent, { recursive: true }).pipe(Effect.ignore);
+    const root = yield* resolveCacheRoot(worktreePath, "read").pipe(
+      Effect.orElseSucceed(() => null),
+    );
+    if (root === null) return false;
+    const bucket = path.join(root, requested.repositoryKey);
+    const entries = yield* listEntries(bucket);
+    if (entries.length === 0) return false;
     const [bucketInfo, parentInfo] = yield* Effect.all([
-      fileSystem.stat(requested.bucket),
+      fileSystem.stat(bucket),
       fileSystem.stat(parent),
     ]).pipe(Effect.orElseSucceed(() => [null, null] as const));
     if (bucketInfo === null || parentInfo === null || bucketInfo.dev !== parentInfo.dev) {
       return false;
     }
+    const volume = yield* volumeOf(parent);
+    if (volume === undefined) return false;
 
     const populate = Effect.gen(function* () {
       // What Git checked out, which can differ from `requested` when a tag shares the branch name.
@@ -557,15 +818,18 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
           directory: entry.directory,
         }).pipe(Effect.andThen(discard(entry.directory)), Effect.as(null));
       if (!(yield* directoriesUnchanged(base))) return yield* reject(base);
-      yield* Effect.all([touch(base.directory), touch(requested.bucket)], { discard: true });
+      yield* Effect.all([touch(base.directory), touch(bucket)], { discard: true });
 
       const files = path.join(base.directory, "files");
-      // The worktree folder already holds Git's `.git` file, so its entries are cloned one by one.
-      yield* Effect.forEach(
-        yield* fileSystem.readDirectory(files),
-        (name) => clone(path.join(files, name), path.join(worktreePath, name)),
-        { discard: true },
-      );
+      if (volume.snapshots) yield* cloneWhole(volume, files, worktreePath);
+      else {
+        // The worktree folder already holds Git's `.git` file, so its entries are cloned one by one.
+        yield* Effect.forEach(
+          yield* fileSystem.readDirectory(files),
+          (name) => volume.clone(path.join(files, name), path.join(worktreePath, name)),
+          { discard: true },
+        );
+      }
       // Checked again: a file added during the clone would otherwise come along unnoticed.
       if (!(yield* directoriesUnchanged(base))) return yield* reject(base);
       // A tracked hooks folder only exists once the files do; Git would have run this hook.
@@ -574,7 +838,7 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
         source: path.join(base.directory, "index"),
         target: path.join(yield* gitDirOf(worktreePath), "index"),
         root: worktreePath,
-        verify: true,
+        mode: "verify",
       });
       if (restated === null) return yield* reject(base);
       if (base.tree === target.tree || changes === null) return target;
@@ -697,7 +961,7 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
       const info = yield* fileSystem.stat(target);
       const modified = Option.getOrUndefined(info.mtime)?.getTime() ?? 0;
       if ((yield* Clock.currentTimeMillis) - modified > maxAgeMs) {
-        yield* fileSystem.remove(target, { recursive: true });
+        yield* removeTree(target);
       }
     },
     (effect) => Effect.ignore(effect),
@@ -710,13 +974,23 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
     generationAtStart: number,
   ) {
     if (!(yield* gitSupported)) return;
+    const volume = yield* volumeOf(path.dirname(worktreePath));
+    if (volume === undefined) return;
     const target = yield* describe(worktreePath, "HEAD");
     if (target === null) return;
     const entryFingerprint = yield* fingerprint(worktreePath, target.commonDir);
     if (entryFingerprint === null) return;
     const entryName = `${target.tree}-${entryFingerprint}`;
-    yield* fileSystem.makeDirectory(target.bucket, { recursive: true });
-    const entries = yield* listEntries(target.bucket);
+    const root = yield* resolveCacheRoot(worktreePath, "write");
+    if (root === null) return;
+    const bucket = path.join(root, target.repositoryKey);
+    yield* fileSystem.makeDirectory(bucket, { recursive: true });
+    const [bucketInfo, parentInfo] = yield* Effect.all([
+      fileSystem.stat(bucket),
+      fileSystem.stat(path.dirname(worktreePath)),
+    ]);
+    if (bucketInfo.dev !== parentInfo.dev) return;
+    const entries = yield* listEntries(bucket);
     const compatible = entries.filter((entry) => entry.fingerprint === entryFingerprint);
     if (compatible.some((entry) => entry.tree === target.tree)) return;
     // Skip when a cached checkout is close enough to move forward cheaply.
@@ -727,18 +1001,18 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
       if (changes.count < REBUILD_AFTER_CHANGED_FILES) return;
       base ??= entry;
     }
-    if (yield* usesFilter(worktreePath, target.bucket, target.tree)) return;
+    if (yield* usesFilter(worktreePath, bucket, target.tree)) return;
 
-    for (const name of yield* fileSystem.readDirectory(target.bucket)) {
+    for (const name of yield* fileSystem.readDirectory(bucket)) {
       if (!ENTRY_NAME.test(name)) {
-        const leftover = path.join(target.bucket, name);
+        const leftover = path.join(bucket, name);
         yield* removeIfAbandoned(
           leftover,
           name.includes(".trash-") ? ABANDONED_TRASH_MS : ABANDONED_STAGING_MS,
         );
       }
     }
-    const staging = path.join(target.bucket, `.staging-${NodeCrypto.randomUUID()}`);
+    const staging = path.join(bucket, `.staging-${NodeCrypto.randomUUID()}`);
     const stagingFiles = path.join(staging, "files");
     const stagingIndex = path.join(staging, "index");
     yield* fileSystem.makeDirectory(staging);
@@ -752,24 +1026,26 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
       if (base !== undefined && (yield* directoriesUnchanged(base))) {
         const from = base;
         built = yield* Effect.gen(function* () {
-          yield* Effect.uninterruptible(clone(path.join(from.directory, "files"), stagingFiles));
+          yield* Effect.uninterruptible(
+            volume.clone(path.join(from.directory, "files"), stagingFiles),
+          );
           if (!(yield* directoriesUnchanged(from))) return false;
           const restated = yield* restate({
             source: path.join(from.directory, "index"),
             target: stagingIndex,
             root: stagingFiles,
-            verify: true,
+            mode: "verify",
           });
           if (restated === null) return false;
           return (yield* withIndex(["read-tree", "-m", "-u", from.tree, target.tree])) !== null;
         }).pipe(Effect.orElseSucceed(() => false));
         if (!built) {
-          yield* fileSystem.remove(stagingFiles, { recursive: true }).pipe(Effect.ignore);
+          yield* volume.removeDirectory(stagingFiles).pipe(Effect.ignore);
           yield* fileSystem.remove(stagingIndex).pipe(Effect.ignore);
         }
       }
       if (!built) {
-        yield* fileSystem.makeDirectory(stagingFiles);
+        yield* volume.makeDirectory(stagingFiles);
         if ((yield* withIndex(["read-tree", "--reset", "-u", target.tree])) === null) {
           return yield* new WorktreeCheckoutCacheError({ detail: "git read-tree failed" });
         }
@@ -779,7 +1055,7 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
         source: stagingIndex,
         target: stagingIndex,
         root: stagingFiles,
-        verify: false,
+        mode: "seal",
       });
       if (recorded === null) {
         return yield* new WorktreeCheckoutCacheError({
@@ -790,32 +1066,30 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
       if (generation !== generationAtStart) {
         return yield* new WorktreeCheckoutCacheError({ detail: "the cache was cleared" });
       }
-      yield* Effect.uninterruptible(
-        fileSystem.rename(staging, path.join(target.bucket, entryName)),
-      );
+      yield* Effect.uninterruptible(fileSystem.rename(staging, path.join(bucket, entryName)));
     }).pipe(Effect.onError(() => discard(staging)));
 
-    yield* touch(target.bucket);
+    yield* touch(bucket);
     yield* Effect.forEach(
-      (yield* listEntries(target.bucket)).slice(KEEP_PER_REPOSITORY),
+      (yield* listEntries(bucket)).slice(KEEP_PER_REPOSITORY),
       (entry) => discard(entry.directory),
       { discard: true },
     );
     const now = yield* Clock.currentTimeMillis;
-    for (const name of yield* fileSystem.readDirectory(cacheDir)) {
-      const bucket = path.join(cacheDir, name);
-      if (bucket === target.bucket) continue;
+    for (const name of yield* fileSystem.readDirectory(root)) {
+      const other = path.join(root, name);
+      if (other === bucket || name === ROOTS_FILE || name.startsWith(OWNER_PREFIX)) continue;
       if (name.includes(".trash-")) {
-        yield* removeIfAbandoned(bucket, ABANDONED_TRASH_MS);
+        yield* removeIfAbandoned(other, ABANDONED_TRASH_MS);
         continue;
       }
-      const info = yield* fileSystem.stat(bucket).pipe(Effect.option);
+      const info = yield* fileSystem.stat(other).pipe(Effect.option);
       const used = info.pipe(
         Option.flatMap((value) => value.mtime),
         Option.map((date) => date.getTime()),
       );
       if (Option.isSome(used) && now - used.value > UNUSED_REPOSITORY_MS) {
-        yield* discard(bucket);
+        yield* discard(other);
       }
     }
   });
@@ -837,15 +1111,23 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
   /** Deletes every cached checkout in the background; builds already running are dropped. */
   const clear = Effect.suspend(() => {
     generation++;
-    return fileSystem.exists(cacheDir);
-  }).pipe(
-    Effect.flatMap((exists) =>
-      exists
-        ? discard(cacheDir).pipe(builds.withPermits(1), Effect.forkIn(scope), Effect.asVoid)
-        : Effect.void,
-    ),
-    Effect.ignore,
-  );
+    return Effect.gen(function* () {
+      const primaryReal = yield* existingOwnedPrimaryRoot;
+      if (primaryReal !== null) {
+        const roots = yield* readRootsFrom(primaryReal);
+        yield* Effect.forEach(
+          roots,
+          (root) =>
+            ownsRoot(root).pipe(Effect.flatMap((owned) => (owned ? discard(root) : Effect.void))),
+          { discard: true },
+        );
+        if (yield* ownsPrimaryRoot(primaryReal)) {
+          yield* discard(primaryReal);
+        }
+        if (claimedPrimaryRoot === primaryReal) claimedPrimaryRoot = null;
+      }
+    }).pipe(builds.withPermits(1), Effect.forkIn(scope), Effect.asVoid);
+  });
 
   /** Pass to `schedule` from before a checkout starts. */
   const currentGeneration = Effect.sync(() => generation);

@@ -254,7 +254,9 @@ export const make = Effect.gen(function* () {
       settledWorktreeCleanup: true,
       orphanWorktreeCleanup: true,
       worktreesDirectory: true,
-      ...(hostPlatform === "darwin" ? { fastWorktreeCheckout: true } : {}),
+      ...(hostPlatform === "darwin" || hostPlatform === "linux"
+        ? { fastWorktreeCheckout: true }
+        : {}),
       threadAutoSettlementScope: true,
       threadRestartContinuation: true,
       projectSettingsOverrides: true,
