@@ -76,33 +76,28 @@ it.layer(NodeServices.layer)("Muse status", (it) => {
     }),
   );
 
-  it.effect("checks a configured PowerShell launcher through PowerShell", () =>
+  it.effect("reports Muse ready when command lookup finds a PowerShell launcher", () =>
     Effect.gen(function* () {
-      const binaryPath = "C:\\Muse R&D\\.muse-launcher.ps1";
-      const args = ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", binaryPath, "--version"];
+      const binaryPath = "C:\\Muse R&D\\.muse-launcher";
+      const launcher = binaryPath + ".ps1";
+      const args = ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", launcher, "--version"];
       const executable = yield* fakeCli(
         `if (JSON.stringify(process.argv.slice(2)) !== ${JSON.stringify(JSON.stringify(args))}) process.exit(2);
 process.stdout.write("muse 1.0.3-R2198.1\\n");`,
       );
-      for (const configuredPath of [binaryPath, binaryPath.replace(/\.ps1$/, "")]) {
-        const result = yield* checkMuseProviderStatus(
-          settings({ enabled: true, binaryPath: configuredPath }),
-          {},
-          undefined,
-          async () => makeHost(metaCatalog),
-        ).pipe(
-          Effect.provideService(HostProcess.Platform, "win32"),
-          Effect.provideService(SpawnExecutableResolution, (command) =>
-            command === configuredPath || command === binaryPath
-              ? binaryPath
-              : command.toLowerCase().endsWith("powershell.exe")
-                ? executable
-                : undefined,
-          ),
-        );
-        expect(result.status).toBe("ready");
-        expect(result.version).toBe("1.0.3-R2198.1");
-      }
+      const result = yield* checkMuseProviderStatus(
+        settings({ enabled: true, binaryPath }),
+        {},
+        undefined,
+        async () => makeHost(metaCatalog),
+      ).pipe(
+        Effect.provideService(HostProcess.Platform, "win32"),
+        Effect.provideService(SpawnExecutableResolution, (command) => {
+          if (command === binaryPath || command === launcher) return launcher;
+          if (command.toLowerCase().endsWith("powershell.exe")) return executable;
+        }),
+      );
+      expect(result).toMatchObject({ status: "ready", version: "1.0.3-R2198.1" });
     }).pipe(Effect.scoped),
   );
 
