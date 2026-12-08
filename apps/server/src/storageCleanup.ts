@@ -405,6 +405,9 @@ const make = Effect.gen(function* () {
     Effect.orElseSucceed(() => null),
   );
 
+  // Where the last walk of each worktree found a nested repository. Checked before walking, so
+  // a worktree kept for one is not walked in full again on every sweep while it stays.
+  const nestedRepositoryHints = new Map<string, string>();
   const measureWorktree = Effect.fn("storageCleanup.measureWorktree")(
     function* (
       worktreePath: string,
@@ -479,6 +482,43 @@ const make = Effect.gen(function* () {
         },
         Effect.orElseSucceed(() => false),
       );
+      const holdsRepository = Effect.fnUntraced(function* (
+        target: string,
+        names: ReadonlyArray<string>,
+      ) {
+        if (!isNestedRepository(target, names)) return false;
+        const live = yield* Effect.filter(names, (name) =>
+          name.toLowerCase() === ".git"
+            ? Effect.map(isDanglingGitfile(target, name), (dangling) => !dangling)
+            : Effect.succeed(true),
+        );
+        return isNestedRepository(target, live);
+      });
+      const nested = (target: string) =>
+        Effect.as(
+          Effect.annotateCurrentSpan({
+            "storage_cleanup.keep_cause": "nested_repository",
+            "storage_cleanup.nested_repository": path.relative(root, target),
+          }),
+          { bytes: null, reason: "contains a nested Git repository" },
+        );
+      const hint = nestedRepositoryHints.get(root);
+      // The walk would reach the hint: inside the root, through no symlink, outside skipped checkouts.
+      if (
+        inspectRepositories &&
+        hint !== undefined &&
+        (hint === root || inside(root, hint)) &&
+        !Array.from(ownCheckouts).some(
+          (checkout) => checkout === pathKey(hint) || inside(checkout, hint),
+        ) &&
+        (yield* fs.realPath(hint).pipe(Effect.orElseSucceed(() => null))) === hint &&
+        (yield* holdsRepository(
+          hint,
+          yield* fs.readDirectory(hint).pipe(Effect.orElseSucceed(() => [])),
+        ))
+      )
+        return yield* nested(hint);
+      nestedRepositoryHints.delete(root);
       const pending = [root];
       let entries = 1;
       let directories = 1;
@@ -524,19 +564,9 @@ const make = Effect.gen(function* () {
         );
         for (const result of inspected) {
           if (result === null) return yield* incomplete("symlinked_directory");
-          if (inspectRepositories && isNestedRepository(result.target, result.names)) {
-            const names = yield* Effect.filter(result.names, (name) =>
-              name.toLowerCase() === ".git"
-                ? Effect.map(isDanglingGitfile(result.target, name), (dangling) => !dangling)
-                : Effect.succeed(true),
-            );
-            if (isNestedRepository(result.target, names)) {
-              yield* Effect.annotateCurrentSpan({
-                "storage_cleanup.keep_cause": "nested_repository",
-                "storage_cleanup.nested_repository": path.relative(root, result.target),
-              });
-              return { bytes: null, reason: "contains a nested Git repository" };
-            }
+          if (inspectRepositories && (yield* holdsRepository(result.target, result.names))) {
+            nestedRepositoryHints.set(root, result.target);
+            return yield* nested(result.target);
           }
           let children = result.children;
           if (!bytesExceeded) {
