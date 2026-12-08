@@ -1,3 +1,4 @@
+import { mediaMimeTypeFromExtension } from "@t3tools/shared/mediaPreview";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -188,7 +189,10 @@ const serveDesktopAsset = Effect.fn("desktop.protocol.serveAsset")(function* (
       : new Uint8Array(contents);
   return new Response(request.method === "HEAD" ? null : body, {
     headers: {
-      "content-type": Option.getOrElse(Mime.getType(filePath), () => "application/octet-stream"),
+      "content-type": Option.getOrElse(
+        Mime.getType(filePath),
+        () => mediaMimeTypeFromExtension(path.extname(filePath)) ?? "application/octet-stream",
+      ),
     },
   });
 });
