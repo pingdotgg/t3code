@@ -17,6 +17,7 @@ import {
   THREAD_OPEN_DEDUPE_MS,
   type ThreadSearchSubject,
 } from "@t3tools/shared/paletteSearch";
+import { foldLatinDiacritics } from "@t3tools/shared/path";
 import { threadSearchPullRequests } from "@t3tools/shared/threadPullRequests";
 
 import type { EnvironmentThreadShell } from "./models.ts";
@@ -78,6 +79,16 @@ export interface ThreadSearchResultsState {
     readonly environmentId: EnvironmentId;
     readonly read: OrchestrationV2ThreadFamily;
   }>;
+}
+
+const foldTitle = (text: string) => foldLatinDiacritics(text).toLocaleLowerCase();
+
+/**
+ * Local title filter for pickers that also show server title search results.
+ * Folds accents like the server search, so it keeps the older threads that search returned.
+ */
+export function threadTitleMatchesQuery(title: string, query: string): boolean {
+  return foldTitle(title).includes(foldTitle(query.trim()));
 }
 
 /**
