@@ -219,10 +219,7 @@ export const make = Effect.fn("CuaDriver.make")(function* (
         Effect.sync(() => {
           attempt.failure = error.message;
         });
-      const host = yield* createHost.pipe(
-        Effect.tapError(rememberFailure),
-        Effect.timeout(START_TIMEOUT),
-      );
+      const host = yield* createHost.pipe(Effect.tapError(rememberFailure));
       attempt.host = host;
       if (closed || current !== attempt) {
         yield* stop(attempt);
@@ -259,8 +256,10 @@ export const make = Effect.fn("CuaDriver.make")(function* (
         Effect.catchCause(() =>
           mutex.withPermits(1)(
             Effect.gen(function* () {
-              if (current === attempt) current = undefined;
-              lastFailure = attempt.failure ?? "Cua Driver could not start.";
+              if (current === attempt) {
+                current = undefined;
+                lastFailure = attempt.failure ?? "Cua Driver could not start.";
+              }
               yield* stop(attempt);
               yield* Deferred.succeed(attempt.ready, Option.none());
               yield* Effect.logWarning(
@@ -478,7 +477,7 @@ export const makeDesktopHostFactory = Effect.fn("CuaDriver.desktopHostFactory")(
               pending.delete(stopId);
               pending.delete(requestId);
               exits.delete(requestId);
-            }),
+            }).pipe(Effect.andThen(Deferred.succeed(exit, undefined))),
           ),
         );
       }),

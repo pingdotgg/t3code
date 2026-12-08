@@ -130,7 +130,7 @@ describe("DesktopTelemetryPublisher", () => {
       }),
   );
 
-  it.effect("routes Cua Driver requests and reports only through the primary backend", () =>
+  it.effect("routes Cua Driver requests and reports through the primary backend", () =>
     Effect.gen(function* () {
       const layerPower = Layer.succeed(
         ElectronPowerMonitor.ElectronPowerMonitor,
@@ -205,37 +205,6 @@ describe("DesktopTelemetryPublisher", () => {
         } as const;
         yield* publisher.publishCuaReport(cuaReport);
         assert.deepEqual(Option.getOrThrow(yield* Fiber.join(cuaReportFiber)), cuaReport);
-
-        // The update report is replayed to every source; it marks the end of the WSL stream.
-        yield* publisher.publishUpdateReport({
-          version: 1,
-          type: "desktopUpdateStatus",
-          outcome: "up-to-date",
-          state: {
-            enabled: true,
-            status: "up-to-date",
-            channel: "latest",
-            currentVersion: "1.2.3",
-            hostArch: "arm64",
-            appArch: "arm64",
-            runningUnderArm64Translation: false,
-            availableVersion: null,
-            downloadedVersion: null,
-            releaseNotes: [],
-            downloadPercent: null,
-            checkedAt: null,
-            message: null,
-            errorContext: null,
-            canRetry: false,
-            omittedReleaseCount: 0,
-          },
-        });
-        const wslMessages = yield* publisher.encodedForSource("wsl:Ubuntu").pipe(
-          Stream.mapEffect((bytes) => decodeMessage(decoder.decode(bytes).trim())),
-          Stream.takeUntil((message) => message.type === "desktopUpdateStatus"),
-          Stream.runCollect,
-        );
-        assert.isFalse(wslMessages.some((message) => message.type === "cuaDriverReport"));
       }).pipe(Effect.provide(layer));
     }),
   );

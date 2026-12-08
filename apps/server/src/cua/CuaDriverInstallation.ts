@@ -129,10 +129,11 @@ export const make = Effect.fn("CuaDriverInstallation.make")(function* (options: 
     archivePath: string,
     destination: string,
   ) {
+    const tar = (args: ReadonlyArray<string>) =>
+      ChildProcess.make("tar", args, { stdin: "ignore", stderr: "ignore" });
+    const unpackFailure = wrapFailure("Could not unpack Cua Driver with tar.");
     const run = (args: ReadonlyArray<string>) =>
-      spawner
-        .string(ChildProcess.make("tar", args, { stdin: "ignore", stderr: "ignore" }))
-        .pipe(Effect.mapError(wrapFailure("Could not unpack Cua Driver with tar.")));
+      spawner.string(tar(args)).pipe(Effect.mapError(unpackFailure));
     const names = (yield* run(["-tzf", archivePath])).trim().split("\n");
     const types = (yield* run(["-tvzf", archivePath])).trim().split("\n");
     if (
@@ -144,7 +145,11 @@ export const make = Effect.fn("CuaDriverInstallation.make")(function* (options: 
       return yield* unsafeEntry;
     }
     yield* fs.makeDirectory(destination);
-    yield* run(["-xzf", archivePath, "-C", destination]);
+    // `string` ignores the exit status; a failed extraction can leave truncated files.
+    const exitCode = yield* spawner
+      .exitCode(tar(["-xzf", archivePath, "-C", destination]))
+      .pipe(Effect.mapError(unpackFailure));
+    if (exitCode !== 0) return yield* unpackFailure(`tar exited with ${exitCode}.`);
   });
 
   const extractZip = Effect.fn("CuaDriverInstallation.extractZip")(function* (
