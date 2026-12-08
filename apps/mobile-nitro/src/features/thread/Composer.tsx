@@ -1168,7 +1168,7 @@ export function Composer(props: {
             onPress={() => {
               if (savingEdit) return;
               endQueuedRunEdit(props.threadRef);
-              replaceDraft("");
+              clearDraft();
               clearDraftAttachments(composerKey, environmentId);
             }}
             layout={{ height: 36, justifyContent: "center", paddingLeft: 8, paddingRight: 8 }}
