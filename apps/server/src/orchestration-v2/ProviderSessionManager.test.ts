@@ -5664,10 +5664,12 @@ it.effect(
         const initialToken = initialConfig?.authorizationHeader.replace(/^Bearer\s+/, "");
         assert.isDefined(initialToken);
 
-        // Enabling a delegation target and changing roles mid-session must not mutate the live session's
-        // prompt settings (preserving KV prompt cache) or rotate its MCP credential.
+        // Enabling a delegation target, changing roles and withdrawing browser access mid-session
+        // must not mutate the live session's prompt settings or rotate its MCP credential: the
+        // running provider still holds the bearer it captured at startup.
         yield* Ref.update(settingsRef, (current) => ({
           ...current,
+          enableAgentBrowserAccess: false,
           defaultDelegateModelSelection: delegateSelection,
           delegateRoles: { reviewer: { enabled: false } },
         }));
@@ -5711,9 +5713,11 @@ it.effect(
         assert.equal(
           afterGlobalEnable?.authorizationHeader,
           initialConfig?.authorizationHeader,
-          "credential stays stable when only delegation settings change",
+          "credential stays stable when access or delegation settings change mid-turn",
         );
-        assert.equal((yield* registry.resolve(initialToken!))?.thread.threadId, threadId);
+        const resolved = yield* registry.resolve(initialToken!);
+        assert.equal(resolved?.thread.threadId, threadId);
+        assert.isTrue(resolved?.capabilities.has("preview"));
 
         // Project-specific delegation target applies to newly opened sessions for that project.
         yield* Ref.update(settingsRef, (current) => ({

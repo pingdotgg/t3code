@@ -768,6 +768,7 @@ export const layerWithOptions = (
       const prepareMcpSession = (
         threadId: ThreadId,
         providerInstanceId: ProviderInstanceId,
+        prepareOptions: { readonly keepLiveCredential?: boolean } = {},
       ): Effect.Effect<PreparedMcpCredential> =>
         options.configureMcp === false
           ? mcpSessions
@@ -820,17 +821,25 @@ export const layerWithOptions = (
                       reservedForCleanup = existing.providerSessionId;
                       const rawToken = existing.authorizationHeader.replace(/^Bearer\s+/, "");
                       const resolved = yield* mcpSessionRegistry.resolve(rawToken);
-                      if (
+                      const liveCredential =
                         resolved !== undefined &&
                         resolved.thread.threadId === threadId &&
-                        resolved.thread.providerInstanceId === providerInstanceId &&
+                        resolved.thread.providerInstanceId === providerInstanceId;
+                      const capabilitiesMatch =
+                        liveCredential &&
                         resolved.capabilities.has("preview") === browserToolsAvailable &&
                         resolved.capabilities.has("device") === deviceToolsAvailable &&
                         // A failed capability read cannot tell that the live credential is wrong.
                         (Option.isNone(backgroundWait) ||
                           resolved.capabilities.has("background-wait") === backgroundWait.value) &&
                         // A credential issued while the lineage read failed is replaced once it works.
-                        (resolved.thread.subagent === true) === subagent
+                        (resolved.thread.subagent === true) === subagent;
+                      // A running provider captured this bearer at startup; rotating it here would
+                      // leave its MCP bridge holding a revoked credential. Access changes take
+                      // effect on the next open, which starts a new provider client.
+                      if (
+                        capabilitiesMatch ||
+                        (prepareOptions.keepLiveCredential === true && liveCredential)
                       ) {
                         // The credential stays; user tools are re-read on every prepare so a reopened
                         // process picks up edits, while delegation prompt settings stay frozen on the
@@ -2260,7 +2269,13 @@ export const layerWithOptions = (
                 .get(sessionKey(input.providerSessionId))
                 ?.attachedThreadIds.has(input.threadId);
               if (alreadyAttached) {
-                const prepared = yield* prepareMcpSession(input.threadId, input.providerInstanceId);
+                const prepared = yield* prepareMcpSession(
+                  input.threadId,
+                  input.providerInstanceId,
+                  {
+                    keepLiveCredential: true,
+                  },
+                );
                 preparedForCleanup = prepared;
                 if (prepared.mcpCredentialId !== undefined) {
                   const mcpCredentialId = prepared.mcpCredentialId;
@@ -2325,9 +2340,17 @@ export const layerWithOptions = (
                   ),
             ),
           );
-          return threadAttachment
-            .withLock(threadAttachmentKey(input), attach)
-            .pipe(Effect.ensuring(Effect.sync(dropReservation)));
+          return threadAttachment.withLock(threadAttachmentKey(input), attach).pipe(
+            Effect.ensuring(
+              Effect.suspend(() => {
+                dropReservation();
+                const id = preparedForCleanup?.mcpCredentialId;
+                return id === undefined
+                  ? Effect.void
+                  : clearMcpSessionIfUnreferenced(input.threadId, id);
+              }),
+            ),
+          );
         });
 
       // Marks only the entry this runtime belongs to: a released or replaced session must not
@@ -3643,8 +3666,23 @@ export const layerWithOptions = (
                 }
               });
               let sessionScope: Scope.Closeable | undefined;
-              const cleanupUnpublishedOpen = Effect.suspend(() =>
-                dropReservation.pipe(
+              let publishedEntry: LiveSessionEntry | undefined;
+              const cleanupUnpublishedOpen = Effect.suspend(() => {
+                const published = publishedEntry;
+                const discard =
+                  published === undefined
+                    ? Effect.void
+                    : Ref.modify(sessions, (current) => {
+                        if (current.get(key) !== published) return [false, current] as const;
+                        const updated = new Map(current);
+                        updated.delete(key);
+                        if (latestOpenGeneration.get(key) === published.openGeneration) {
+                          latestOpenGeneration.delete(key);
+                        }
+                        return [true, updated] as const;
+                      }).pipe(Effect.asVoid);
+                return discard.pipe(
+                  Effect.andThen(dropReservation),
                   Effect.andThen(
                     mcpCredentialId === undefined
                       ? Effect.void
@@ -3658,8 +3696,8 @@ export const layerWithOptions = (
                           reason: "open_failed",
                         }),
                   ),
-                ),
-              );
+                );
+              });
               const { entry, sessionClosed } = yield* Effect.gen(function* () {
                 const forkedScope = yield* Scope.fork(sessionScopes);
                 sessionScope = forkedScope;
@@ -3742,6 +3780,7 @@ export const layerWithOptions = (
                   const updated = new Map(current);
                   updated.set(key, newEntry);
                   latestOpenGeneration.set(key, newEntry.openGeneration);
+                  publishedEntry = newEntry;
                   return updated;
                 }).pipe(Effect.andThen(dropReservation), Effect.uninterruptible);
                 return { entry: newEntry, sessionClosed };
