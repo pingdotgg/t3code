@@ -667,6 +667,7 @@ const makeInstructionCompactionHarness = Effect.fnUntraced(function* (
     endpoint: "http://127.0.0.1:43123/mcp",
     authorizationHeader: "Bearer instruction-compaction-token",
     browserToolsAvailable: true,
+    capabilities: new Set(["preview"]),
   });
   type Runtime = AcpSessionRuntime.AcpSessionRuntime["Service"];
   let sessionUpdate: Parameters<Runtime["handleSessionUpdate"]>[0] | undefined;
@@ -675,6 +676,9 @@ const makeInstructionCompactionHarness = Effect.fnUntraced(function* (
     | undefined;
   let duringNextPreparation: Effect.Effect<void, EffectAcpErrors.AcpError> = Effect.void;
   let nextPromptStopReason: "cancelled" | "refusal" | "error" | undefined;
+  let duringNextPrompt: Effect.Effect<void, EffectAcpErrors.AcpError> = Effect.void;
+  let afterNextPromptCallback: Effect.Effect<void> = Effect.void;
+  let native: Runtime | undefined;
   const prepare = Effect.suspend(() => {
     const during = duringNextPreparation;
     duringNextPreparation = Effect.void;
@@ -707,6 +711,7 @@ const makeInstructionCompactionHarness = Effect.fnUntraced(function* (
           handleSessionUpdate: (next) =>
             Effect.sync(() => {
               sessionUpdate = next;
+              native = runtime;
             }).pipe(Effect.andThen(runtime.handleSessionUpdate(next))),
           handleExtNotification: (method, payload, next) =>
             Effect.sync(() => {
@@ -718,6 +723,11 @@ const makeInstructionCompactionHarness = Effect.fnUntraced(function* (
           prompt: (payload, options) =>
             runtime.prompt(payload, options).pipe(
               Effect.tap(() => runtime.drainEvents),
+              Effect.tap(() => {
+                const during = duringNextPrompt;
+                duringNextPrompt = Effect.void;
+                return during;
+              }),
               // Grok's local cancel reports `cancelled` even when the agent never saw the prompt.
               Effect.map((result) => {
                 if (nextPromptStopReason === undefined) return result;
@@ -730,6 +740,13 @@ const makeInstructionCompactionHarness = Effect.fnUntraced(function* (
       }),
     },
     selfInvocation,
+    testHooks: {
+      afterPromptCallback: () => {
+        const after = afterNextPromptCallback;
+        afterNextPromptCallback = Effect.void;
+        return after;
+      },
+    },
   });
   const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
     runtimeMode: "full-access",
@@ -747,7 +764,9 @@ const makeInstructionCompactionHarness = Effect.fnUntraced(function* (
   const now = yield* DateTime.now;
   let ordinal = 0;
   const sessionId = "mock-session-1";
+  let lastTurnEvents: ReadonlyArray<Stream.Success<typeof runtime.events>> = [];
   return {
+    lastTurnEvents: () => lastTurnEvents,
     runTurn: Effect.fnUntraced(function* (messageText: string, expectedStatus = "completed") {
       yield* runtime.startTurn(
         makeTurnInput({
@@ -760,11 +779,17 @@ const makeInstructionCompactionHarness = Effect.fnUntraced(function* (
           messageText,
         }),
       );
-      const terminal = yield* runtime.events.pipe(
-        Stream.filter((event) => event.type === "turn.terminal"),
-        Stream.runHead,
+      lastTurnEvents = Array.from(
+        yield* runtime.events.pipe(
+          Stream.takeUntil((event) => event.type === "turn.terminal"),
+          Stream.runCollect,
+        ),
       );
-      assert.equal(Option.getOrThrow(terminal).status, expectedStatus);
+      const terminal = lastTurnEvents.at(-1);
+      assert.equal(
+        terminal?.type === "turn.terminal" ? terminal.status : undefined,
+        expectedStatus,
+      );
       while (true) {
         const event = yield* Queue.take(protocolEvents);
         if (event.direction === "outgoing" && rawProtocolMethod(event) === "session/prompt") {
@@ -779,6 +804,19 @@ const makeInstructionCompactionHarness = Effect.fnUntraced(function* (
     reportNextPromptStopped: (stopReason: "cancelled" | "refusal" | "error") =>
       Effect.sync(() => {
         nextPromptStopReason = stopReason;
+      }),
+    exitAgentAfterNextPrompt: Effect.sync(() => {
+      afterNextPromptCallback = Effect.suspend(() => {
+        assert.isDefined(native);
+        return native.notify("_test/exit", {});
+      }).pipe(Effect.orDie);
+    }),
+    sessionUpdateDuringNextPrompt: (update: EffectAcpSchema.SessionUpdate) =>
+      Effect.sync(() => {
+        duringNextPrompt = Effect.suspend(() => {
+          assert.isDefined(sessionUpdate);
+          return sessionUpdate({ sessionId, update });
+        });
       }),
     sessionUpdateDuringNextPreparation: (update: EffectAcpSchema.SessionUpdate) =>
       Effect.sync(() => {
@@ -2381,7 +2419,7 @@ describe("AcpAdapterV2", () => {
         const firstDefault = yield* runTurn(2, defaultPolicy, "First default request.");
         assert.equal(firstDefault.textBlockCount, 2);
         assert.include(firstDefault.prompt, "T3 Code interaction mode: Default");
-        assert.include(firstDefault.prompt, "## T3 Code browser");
+        assert.notInclude(firstDefault.prompt, "## T3 Code browser");
         assert.include(firstDefault.prompt, "T3 Code orchestration");
         assert.include(firstDefault.prompt, "<runtime_info>");
         assert.notInclude(
@@ -2545,7 +2583,44 @@ describe("AcpAdapterV2", () => {
           yield* runTurn("Continue after the undelivered prompt."),
           "Continue after the undelivered prompt.",
         );
+        const fragment = '    if ready:\n        print("go")';
+        assert.deepEqual(yield* runTurn(`\n${fragment}\n`), [
+          { type: "text", text: stopReason === "error" ? fragment : `\n${fragment}\n` },
+        ]);
       }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.live.each([
+    { ending: "agent stays alive", agentExits: false },
+    { ending: "agent exits", agentExits: true },
+  ])("settles a prompt the agent cancels when nobody stopped it ($ending)", ({ agentExits }) =>
+    Effect.gen(function* () {
+      const harness = yield* makeInstructionCompactionHarness({});
+      yield* harness.sessionUpdateDuringNextPrompt({
+        sessionUpdate: "tool_call",
+        toolCallId: "orphaned-tool",
+        title: "sleep 300",
+        kind: "execute",
+        status: "in_progress",
+      });
+      yield* harness.reportNextPromptStopped("cancelled");
+      if (agentExits) yield* harness.exitAgentAfterNextPrompt;
+      yield* harness.runTurn("Start a long command.", agentExits ? "failed" : "cancelled");
+      const events = harness.lastTurnEvents();
+      const terminal = events.at(-1);
+      assert.equal(
+        terminal?.type === "turn.terminal" ? terminal.failure?.class : undefined,
+        agentExits ? "transport_error" : undefined,
+      );
+      const statuses = events.flatMap((event) =>
+        event.type === "turn_item.updated" &&
+        event.turnItem.nativeItemRef?.nativeId === "orphaned-tool"
+          ? [event.turnItem.status]
+          : [],
+      );
+      assert.equal(statuses[0], "running");
+      assert.equal(statuses.at(-1), agentExits ? "failed" : "interrupted");
+    }).pipe(Effect.provide(layerTest)),
   );
 
   it.live(
@@ -4440,6 +4515,13 @@ describe("AcpAdapterV2", () => {
         results: [
           { fileName: "src/a.ts", line: 3, preview: "const needle = 1;" },
           { fileName: "src/b.ts", line: 9, preview: "needle();" },
+        ],
+      });
+      assert.deepEqual(fileSearch("structured-search-single-file"), {
+        pattern: "name",
+        results: [
+          { fileName: "package.json", line: 2, preview: '  "name": "t3",' },
+          { fileName: "package.json", line: 3, preview: '  "version": "0.0.0",' },
         ],
       });
       assert.deepEqual(fileSearch("structured-search-query-no-output"), {
@@ -6776,6 +6858,70 @@ describe("AcpAdapterV2", () => {
       assert.lengthOf(prompts, 2);
       // The mock agent reuses its session id, so only the rollback reset resends these notes.
       assert.include(prompts[1]?.at(-1)?.text ?? "", "<runtime_info>");
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("keeps the running agent process on a conversation rollback in the same thread", () =>
+    Effect.gen(function* () {
+      const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const selfInvocation = yield* resolveSelfInvocation();
+      const mockAgentPath = yield* bundledMockAgentPath;
+      const instanceId = ProviderInstanceId.make("acp-test-rollback-keeps-process");
+      const makeRuntime = makeMockRuntime({ childProcessSpawner, mockAgentPath });
+      let closedRuntimes = 0;
+      const adapter = yield* makeAcpAdapterV2({
+        instanceId,
+        flavor: {
+          driver: ACP_TEST_DRIVER,
+          capabilities: AcpProviderCapabilitiesV2,
+          makeRuntime: (runtimeInput) =>
+            Effect.addFinalizer(() =>
+              Effect.sync(() => {
+                closedRuntimes += 1;
+              }),
+            ).pipe(Effect.andThen(makeRuntime(runtimeInput))),
+        },
+        selfInvocation,
+      });
+      const threadId = ThreadId.make("thread-acp-rollback-keeps-process");
+      const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        cwd: process.cwd(),
+      });
+      const modelSelection = { instanceId, model: "default" } as const;
+      const runtime = yield* adapter.openSession({
+        threadId,
+        providerSessionId: ProviderSessionId.make("provider-session-acp-rollback-keeps-process"),
+        modelSelection,
+        runtimePolicy,
+      });
+      const providerThread = yield* runtime.ensureThread({
+        threadId,
+        modelSelection,
+        runtimePolicy,
+      });
+
+      const rolledBack = yield* runtime.rollbackThread({
+        providerThread,
+        providerThreadTurns: [],
+        target: {
+          type: "thread_start",
+          checkpointId: CheckpointId.make("checkpoint-acp-rollback-keeps-process"),
+          appRunOrdinal: 0,
+        },
+      });
+      // The next turn recovers the kept conversation in a fresh session.
+      yield* runtime.ensureThread({
+        threadId,
+        modelSelection,
+        runtimePolicy,
+        existingProviderThread: { ...rolledBack.providerThread, nativeThreadRef: null },
+        forceNewNativeThread: true,
+      });
+
+      // Closing the agent's process closes the PTYs of the dev servers it started.
+      assert.equal(closedRuntimes, 0);
     }).pipe(Effect.provide(layerTest)),
   );
 

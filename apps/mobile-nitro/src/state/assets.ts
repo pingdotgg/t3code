@@ -49,6 +49,34 @@ export function useAssetUrlState(
   );
 }
 
+/**
+ * `useAssetUrlState` outside React: `onChange` gets each state until the returned stop runs, so a
+ * URL refused while offline arrives once the host reconnects.
+ */
+export function watchAssetUrlState(
+  environmentId: EnvironmentId,
+  resource: AssetResource,
+  onChange: (state: AssetUrlState) => void,
+): () => void {
+  const atom = assetEnvironment.createUrl({ environmentId, input: { resource } });
+  const connectionAtom = environmentSession.preparedConnectionValueAtom(environmentId);
+  const emit = () => {
+    const connection = appAtomRegistry.get(connectionAtom);
+    onChange(
+      assetUrlStateFromResult(
+        appAtomRegistry.get(atom) as Parameters<typeof assetUrlStateFromResult>[0],
+        connection._tag === "Some" ? connection.value.httpBaseUrl : null,
+      ),
+    );
+  };
+  const stopUrl = appAtomRegistry.subscribe(atom, emit);
+  const stopConnection = appAtomRegistry.subscribe(connectionAtom, emit, { immediate: true });
+  return () => {
+    stopUrl();
+    stopConnection();
+  };
+}
+
 /** A signed URL for `resource` on the environment, or null while it is minted or refused. */
 export function useAssetUrl(
   environmentId: EnvironmentId | null,
