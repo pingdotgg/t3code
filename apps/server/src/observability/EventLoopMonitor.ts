@@ -21,6 +21,9 @@ import * as Metrics from "./Metrics.ts";
 // Subtract the histogram's timer resolution; this can undercount stalls by up to RESOLUTION_MS.
 const RESOLUTION_MS = 1000;
 const STALL_THRESHOLD_MS = 2000;
+// Repeated sub-second lag is felt but never reaches the stall threshold, so it is logged to the
+// file only, without a warning or span.
+const LAG_LOG_THRESHOLD_MS = 250;
 const SAMPLE_INTERVAL = "30 seconds";
 const STALL_LOG_MAX_BYTES = 256 * 1024;
 // Long enough that users felt it. Shorter stalls stay in the log only.
@@ -107,10 +110,10 @@ const makeNodeSampler = Effect.gen(function* () {
   });
 });
 
-const stallMs = ({ delayMaxNs, activeMs }: EventLoopReadings) => {
+const lagMs = ({ delayMaxNs, activeMs }: EventLoopReadings) => {
   const delayMs = Math.round(delayMaxNs / 1e6) - RESOLUTION_MS;
   // libuv clocks run during macOS/Windows sleep; idle poll time distinguishes it from stalls.
-  if (delayMs <= STALL_THRESHOLD_MS || activeMs < delayMs) return undefined;
+  if (delayMs <= LAG_LOG_THRESHOLD_MS || activeMs < delayMs) return undefined;
   return delayMs;
 };
 
@@ -136,7 +139,7 @@ export interface StallLogOptions {
   readonly maxBytes: number;
 }
 
-const layerWith = (
+export const layerWith = (
   makeSampler: Effect.Effect<Effect.Effect<EventLoopReadings>, never, Scope.Scope>,
   stallLog: StallLogOptions,
 ) =>
@@ -174,8 +177,9 @@ const layerWith = (
       const tick = Effect.gen(function* () {
         const readings = yield* sample;
         yield* recordGauges(readings);
-        const delayMaxMs = stallMs(readings);
+        const delayMaxMs = lagMs(readings);
         if (delayMaxMs === undefined) return;
+        const stalled = delayMaxMs > STALL_THRESHOLD_MS;
         const { utilization, usage, rssBytes, loadAverage, cpuCount } = readings;
         const now = yield* DateTime.now;
         const detectedAt = DateTime.formatIso(now);
@@ -202,9 +206,11 @@ const layerWith = (
           involuntaryContextSwitches: usage.involuntaryContextSwitches,
           rssMb: Math.round(rssBytes / 1024 / 1024),
         };
-        yield* Effect.logWarning(`event loop stalled for ${delayMaxMs} ms`).pipe(
-          Effect.withSpan("server.eventLoop.stall", { root: true, level: "Warn", attributes }),
-        );
+        if (stalled) {
+          yield* Effect.logWarning(`event loop stalled for ${delayMaxMs} ms`).pipe(
+            Effect.withSpan("server.eventLoop.stall", { root: true, level: "Warn", attributes }),
+          );
+        }
         if (stallSink !== undefined) {
           yield* encodeStallLine({ time: detectedAt, ...attributes }).pipe(
             Effect.flatMap((line) =>
