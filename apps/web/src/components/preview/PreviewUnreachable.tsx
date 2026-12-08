@@ -44,7 +44,7 @@ function PreviewFileNotShown({
             from <Var>{host}</Var> was downloaded instead.
           </T>
         </p>
-        <div className="mt-auto flex flex-wrap items-center justify-end gap-2 pt-8">
+        <div className="sticky bottom-0 -mb-3 mt-auto flex flex-wrap items-center justify-end gap-2 bg-background pt-8 pb-3">
           <Button type="button" variant="outline" size="sm" onClick={onOpen}>
             <T>Open in browser</T>
           </Button>
@@ -111,7 +111,7 @@ export function PreviewUnreachable({ url, code, description, onReload, move }: P
           {errorLabel}
         </div>
 
-        <div className="mt-auto flex items-center gap-2 pt-8">
+        <div className="sticky bottom-0 -mb-3 mt-auto flex items-center gap-2 bg-background pt-8 pb-3">
           <Button
             type="button"
             variant="outline"
