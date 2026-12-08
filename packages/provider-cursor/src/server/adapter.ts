@@ -324,6 +324,17 @@ function nativeThreadId(providerThread: OrchestrationV2ProviderThread): string {
   return id;
 }
 
+const delegationSnapshot = (
+  session: Pick<
+    McpProviderSession.McpProviderSessionConfig,
+    "configuredDelegationTarget" | "delegateRoles"
+  >,
+) =>
+  JSON.stringify({
+    target: session.configuredDelegationTarget === true,
+    roles: session.delegateRoles?.map((role) => [role.id, role.description ?? null]) ?? null,
+  });
+
 /** The SDK loads no CLI settings unless `settingSources` is supplied. */
 const CURSOR_AGENT_SETTING_SOURCES = [
   "project",
@@ -1115,6 +1126,8 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
   const continuationRequests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
   const adapterOptions = options;
+  // A native Cursor conversation outlives T3's session; remember the guidance it last received.
+  const deliveredDelegationSnapshots = new Map<string, string>();
   const apiKey = adapterOptions.environment.CURSOR_API_KEY?.trim() || undefined;
 
   return ProviderAdapter.ProviderAdapterV2.of({
@@ -2574,6 +2587,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
             case "summary-completed":
               if (update.failed !== true) {
                 context.compacted = true;
+                deliveredDelegationSnapshots.delete(context.run.agentId);
                 yield* Ref.set(told, {
                   agent: context.run.agentId,
                   orchestration: false,
@@ -3107,6 +3121,16 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
                     backgroundWait: false,
                     runtime: undefined,
                   };
+            // A reopened session has no `told` state even though its native conversation survives.
+            // Conversations without a recorded snapshot predate this tracking and keep their cache.
+            const currentDelegationSnapshot = delegationSnapshot(mcpSession ?? {});
+            const promptDelivered = {
+              ...delivered,
+              orchestration:
+                delivered.orchestration &&
+                (deliveredDelegationSnapshots.get(agent.nativeThreadId) ??
+                  currentDelegationSnapshot) === currentDelegationSnapshot,
+            };
             const interrupted = yield* Ref.get(interruptedPrompt);
             const runCheckpointed = (runId?: string) =>
               agent.session.runCheckpointed?.(runId) ?? Effect.succeed(false);
@@ -3167,7 +3191,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
                         mcpServers,
                         hasDeviceTools,
                         hasBrowserTools,
-                        delivered,
+                        promptDelivered,
                         dropped?.text,
                         mcpSession?.configuredDelegationTarget,
                         mcpSession?.delegateRoles,
@@ -3262,6 +3286,9 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
             );
             // A resume sends no new instructions, and a native one still continues the stopped request.
             if (resume === undefined) {
+              if (!compacted && mcpServers !== undefined) {
+                deliveredDelegationSnapshots.set(agent.nativeThreadId, currentDelegationSnapshot);
+              }
               yield* Ref.set(told, {
                 agent: agent.nativeThreadId,
                 orchestration: !compacted && (delivered.orchestration || mcpServers !== undefined),
@@ -3819,6 +3846,9 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
               // The kept turns may predate a compaction, so the instructions are sent again.
               const forgetConversation = (agent: string) =>
                 Effect.all([
+                  Effect.sync(() => {
+                    deliveredDelegationSnapshots.delete(agent);
+                  }),
                   Ref.set(told, {
                     agent,
                     orchestration: false,
