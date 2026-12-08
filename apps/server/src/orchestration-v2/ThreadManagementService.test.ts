@@ -606,10 +606,7 @@ it.effect("waitForThread can wait past an ended run for the thread's delegated w
   }),
 );
 
-it.effect.each([
-  { name: "work from a message queued behind it", followUpCompletes: false },
-  { name: "unfinished work from an earlier message", followUpCompletes: true },
-])("a run's delegated work does not include $name", ({ followUpCompletes }) =>
+it.effect("a run's delegated work does not include a message queued behind it", () =>
   Effect.gen(function* () {
     const projectId = ProjectId.make("project:thread-management:wait-queued");
     const threadId = ThreadId.make("thread:thread-management:wait-queued");
@@ -630,7 +627,7 @@ it.effect.each([
     // The run ended; another message was sent to the thread and waits behind it.
     let runs = [run(runId, 1, "completed", 1), run(queuedRunId, 2, "queued", 0)];
     let messages: Array<object> = [{ runId: queuedRunId, role: "user", createdBy: "agent" }];
-    let subagents: Array<{ runId: RunId; status: "running" | "completed" }> = [];
+    let subagents: Array<object> = [];
     const stored = (sequence: number, event: object) =>
       ({ sequence, event: { threadId, ...event } }) as unknown as OrchestrationV2StoredEvent;
     const layerTest = ThreadManagementService.layer.pipe(
@@ -639,8 +636,7 @@ it.effect.each([
         Layer.mock(Orchestrator.OrchestratorV2)({
           getThreadEventSequence: () => Effect.succeed(0),
           restartContinuationPending: () => Effect.succeed(false),
-          delegatedTaskResultPending: () =>
-            Effect.sync(() => subagents.some((task) => task.status === "running")),
+          delegatedTaskResultPending: () => Effect.succeed(false),
           streamStoredEventsFrom: (input) =>
             input?.eventType === "subagent.updated"
               ? Stream.fromEffect(Deferred.succeed(subscribed, undefined)).pipe(
@@ -680,21 +676,8 @@ it.effect.each([
       resultRun: { id: runId, status: "completed" },
     });
 
-    subagents = [{ runId, status: "running" }];
-    if (followUpCompletes) {
-      runs = [runs[0]!, run(queuedRunId, 2, "completed", 2)];
-      const followUp = yield* service
-        .waitForThread({ ...wait, runId: queuedRunId, timeoutMs: 1_000 })
-        .pipe(Effect.forkChild);
-      yield* Effect.raceFirst(Deferred.await(subscribed), Fiber.await(followUp));
-      yield* TestClock.adjust("1 second");
-      const outcome = yield* Fiber.join(followUp);
-      expect(outcome.timedOut).toBe(false);
-      expect(outcome.resultRun?.id).toBe(queuedRunId);
-      return;
-    }
-
     // A task the run delegated still holds it, and its wake answers, ahead of the queued send.
+    subagents = [{ runId, status: "running" }];
     const fiber = yield* service.waitForThread(wait).pipe(Effect.forkChild);
     yield* Effect.raceFirst(Deferred.await(subscribed), Fiber.await(fiber));
     subagents = [{ runId, status: "completed" }];
@@ -704,6 +687,75 @@ it.effect.each([
     expect(yield* Fiber.join(fiber)).toMatchObject({
       timedOut: false,
       resultRun: { id: wakeRunId, status: "completed" },
+    });
+  }),
+);
+
+it.effect("a run's delegated work excludes an earlier run's tasks, not a later run's restart", () =>
+  Effect.gen(function* () {
+    const projectId = ProjectId.make("project:thread-management:wait-earlier");
+    const threadId = ThreadId.make("thread:thread-management:wait-earlier");
+    const earlierRunId = RunId.make("run:thread-management:wait-earlier:earlier");
+    const runId = RunId.make("run:thread-management:wait-earlier");
+    const monitorRunId = RunId.make("run:thread-management:wait-earlier:monitor");
+    const at = (seconds: number) => DateTime.makeUnsafe(seconds * 1_000);
+    const run = (id: RunId, ordinal: number) =>
+      ({
+        id,
+        ordinal,
+        status: "completed",
+        startedAt: at(ordinal - 1),
+        completedAt: at(ordinal),
+      }) as unknown as OrchestrationV2Run;
+    const monitorNotice = {
+      runId: monitorRunId,
+      role: "user",
+      notification: { source: { kind: "monitor" }, outcome: "updated" },
+    };
+    // The earlier run's task is still running; a monitor update after the run lost its process.
+    let monitorContinuationPending = true;
+    const layerTest = ThreadManagementService.layer.pipe(
+      Layer.provide(Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({})),
+      Layer.provide(
+        Layer.mock(Orchestrator.OrchestratorV2)({
+          getThreadEventSequence: () => Effect.succeed(0),
+          restartContinuationPending: (pendingRun) =>
+            Effect.sync(() => pendingRun.id === monitorRunId && monitorContinuationPending),
+          streamStoredEventsFrom: () => Stream.never,
+          getThreadRecords: () =>
+            Effect.succeed({
+              thread: { id: threadId, projectId, deletedAt: null },
+              runs: [run(earlierRunId, 1), run(runId, 2), run(monitorRunId, 3)],
+              messages: [monitorNotice],
+              subagents: [{ runId: earlierRunId, status: "running" }],
+              providerThreads: [],
+            } as unknown as OrchestrationV2ThreadProjection),
+        }),
+      ),
+      Layer.provide(ServerSettings.layerTest()),
+      Layer.provide(layerReceiptsTest),
+    );
+    const service = yield* ThreadManagementService.ThreadManagementService.pipe(
+      Effect.provide(layerTest),
+    );
+    const wait = {
+      projectId,
+      threadId,
+      runId,
+      timeoutMs: 1_000,
+      untilDelegatedWorkSettled: true,
+    };
+
+    const held = yield* service.waitForThread(wait).pipe(Effect.forkChild);
+    yield* TestClock.adjust("1 second");
+    expect((yield* Fiber.join(held)).timedOut).toBe(true);
+
+    monitorContinuationPending = false;
+    const settled = yield* service.waitForThread(wait).pipe(Effect.forkChild);
+    yield* TestClock.adjust("1 second");
+    expect(yield* Fiber.join(settled)).toMatchObject({
+      timedOut: false,
+      resultRun: { id: runId },
     });
   }),
 );
