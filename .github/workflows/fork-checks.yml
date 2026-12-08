@@ -49,7 +49,7 @@ jobs:
           fi
           [ "$rc" -eq 1 ] || exit "$rc"
 
-  # Mirrors the check jobs in release.yml. Keep the two in step.
+  # Mirrors the check jobs in release.yml, plus ci.yml's knip check. Keep them in step.
   quality:
     name: Quality checks
     needs: markers
@@ -70,6 +70,9 @@ jobs:
 
       - name: Ensure Electron runtime is installed
         run: vp run --filter @t3tools/desktop ensure:electron
+
+      - name: Check unused code
+        run: vp run knip:check
 
       - name: Check
         run: vp check
