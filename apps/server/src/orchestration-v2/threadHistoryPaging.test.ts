@@ -453,6 +453,41 @@ describe("threadHistoryPaging", () => {
     expect(older.hasMoreHistory).toBe(true);
   });
 
+  it("issues a request-sized cursor the server accepts when the page starts at a multi-KB item id", () => {
+    // Gemini via LiteLLM embeds a base64 thought signature in tool-call ids.
+    const longId = TurnItemId.make(
+      `turn-item:provider:pi:native-item:call_1858327478202799560__thought__${"A".repeat(31_000)}`,
+    );
+    const initial = Array.from({ length: 20 }, (_, index) => {
+      const row = makeRow(index);
+      return index === 15
+        ? { ...row, sourceItemId: longId, item: { ...row.item, id: longId } }
+        : row;
+    });
+    const recent = selectRecentTimelineWindow({
+      items: initial,
+      snapshotSequence: 2,
+      policy: { maxItems: 5, maxEncodedBytes: 10_000_000 },
+    });
+    expect(recent.items[0]?.sourceItemId).toBe(longId);
+    const cursor = recent.nextCursor!;
+    // Node rejects request headers over 16 KB before any route runs.
+    expect(cursor.length).toBeLessThan(4_096);
+    const older = selectHistoryPageFromCursor({
+      items: initial,
+      cursor,
+      snapshotSequence: 2,
+      policy: { maxItems: 5, maxEncodedBytes: 10_000_000 },
+    });
+    expect(older.items.map((row) => row.sourceItemId)).toEqual([
+      "item-10",
+      "item-11",
+      "item-12",
+      "item-13",
+      "item-14",
+    ]);
+  });
+
   it("builds a bounded projection that preserves non-timeline control state", () => {
     const full = makeProjection(Array.from({ length: 40 }, (_, index) => makeRow(index)));
     const bounded = buildBoundedThreadProjection({
