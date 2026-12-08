@@ -489,6 +489,44 @@ describe("check-rebrand", () => {
     ]);
   });
 
+  it("flags storage keys that kept the upstream namespace", () => {
+    const violations = findViolations(
+      [
+        { file: "apps/web/src/store.ts", line: 'const KEY = "t3code:sidebar:expanded";' },
+        {
+          file: "apps/web/src/onboarding/welcomeState.ts",
+          line: "  `t3code:welcome-import-selection:${environmentId}`;",
+        },
+        { file: "apps/web/src/Panel.tsx", line: 'widthStorageKey="t3code:workflow-pane-width"' },
+        {
+          file: "apps/web/src/example.ts",
+          line: 'localStorage.setItem("t3code:theme", "dark");',
+        },
+        {
+          file: "scripts/scenarios/a.e2e.ts",
+          line: 'if (key !== "t3code:closed-views:v2") return;',
+        },
+        { file: "infra/task-cache/src/Cache.ts", line: "  key: `t3code:${operation}`," },
+        { file: "apps/web/src/store.ts", line: 'const KEY = "t2code:sidebar:expanded";' },
+        {
+          file: "apps/web/src/upstream.ts",
+          line: 'const url = "https://github.com/pingdotgg/t3code/blob/main/docs";',
+        },
+        {
+          file: "apps/desktop/src/preview/Partition.ts",
+          line: `partition: "persist:t3code-preview-abc123",`,
+        },
+        {
+          file: "apps/desktop/src/legacyLocalStorageMerge.ts",
+          line: 'const PROMPT_STASH_KEY = "t3code:prompt-stash:v2";',
+        },
+      ],
+      EMPTY_BASELINE,
+    );
+    expect(violations).toHaveLength(6);
+    expect(new Set(violations.map((v) => v.rule.id))).toEqual(new Set(["t2-key-namespace"]));
+  });
+
   it("honors baseline entries for known legacy-compat strings", () => {
     const entries = [
       { file: "apps/desktop/src/app/DesktopEnvironment.ts", line: LEGACY_USER_DATA_LINE },
@@ -578,7 +616,6 @@ describe("check-rebrand", () => {
         { file: "apps/server/src/b.ts", line: "  t3code: Schema.optionalKey(Schema.Unknown)," },
         { file: "apps/server/src/a.ts", line: "const spec = `@t2code/cli@${version}`;" },
         { file: "apps/server/src/a.ts", line: "const head = manifest.t2code?.databaseMigration;" },
-        { file: "apps/web/src/a.ts", line: 'const KEY = "t3code:sidebar:expanded";' },
         { file: "packages/shared/src/cliRelease.ts", line: "decoded?.t3code" },
       ],
       EMPTY_BASELINE,

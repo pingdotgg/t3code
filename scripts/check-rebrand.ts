@@ -382,6 +382,13 @@ const RULES: Rule[] = [
     violates: (_file, line) => /\b(?:3773|3_773|13_773)\b/.test(line),
   },
   {
+    // Keys cross into the user's browser profile: a t3code: write is invisible
+    // to the renamed readers, and a test fixture is where this keeps recurring.
+    id: "t2-key-namespace",
+    hint: 'storage keys use the "t2code:" namespace (localStorage, IndexedDB, element keys); only the desktop legacy-merge seam reads "t3code:"',
+    violates: (_file, line) => /(?<![\w-])t3code:(?:[A-Za-z_]|\$\{)/i.test(line),
+  },
+  {
     id: "t2-scheme",
     hint: 'deep-link schemes are "t2code"/"t2code-dev"; bare "t3code" schemes no longer exist in the fork',
     violates: (_file, line) => /scheme/i.test(line) && /(['"])t3code(-dev)?\1/.test(line),
