@@ -220,9 +220,24 @@ function decodeBoundedText(bounded: Uint8Array, truncated: boolean) {
 
 export function decodeFilePreviewText(bytes: Uint8Array, truncated = false) {
   const bounded = bytes.subarray(0, FILE_TEXT_PREVIEW_MAX_BYTES);
+  const isTruncated = truncated || bytes.length > bounded.length;
+  // UTF-16 text is full of NUL bytes; Windows PowerShell 5.1 writes it with a BOM by default.
+  const utf16 =
+    bounded[0] === 0xff && bounded[1] === 0xfe
+      ? "utf-16le"
+      : bounded[0] === 0xfe && bounded[1] === 0xff
+        ? "utf-16be"
+        : null;
+  if (utf16) {
+    try {
+      const text = new TextDecoder(utf16, { fatal: true }).decode(bounded, {
+        stream: isTruncated,
+      });
+      if (!text.includes("\0")) return { text, truncated: isTruncated };
+    } catch {}
+  }
   if (bounded.some((byte) => byte === 0))
     throw new Error("This file contains binary data and cannot be shown as text.");
-  const isTruncated = truncated || bytes.length > bounded.length;
   const text = decodeBoundedText(bounded, isTruncated);
   if (text === null)
     throw new Error("This file is not UTF-8 text. Open it in another app to view its contents.");
