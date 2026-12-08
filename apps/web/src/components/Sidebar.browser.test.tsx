@@ -1076,3 +1076,89 @@ describe("sidebar thread card layout", () => {
     expect(withoutBadgeRow.querySelector('[role="img"][aria-label*="subagent"]')).toBeNull();
   });
 });
+
+// regression: #49117 grouped sidebar promoted working threads to the top even when thread sort was "created_at"
+describe("boring sidebar thread sort order", () => {
+  it.each([
+    { sortOrder: "created_at", expectedIds: ["thread-newer", "thread-older"] },
+    { sortOrder: "updated_at", expectedIds: ["thread-older", "thread-newer"] },
+  ] as const)(
+    "orders a working thread by $sortOrder inside its project folder",
+    async ({ sortOrder, expectedIds }) => {
+      using stack = new DisposableStack();
+      const previousSettings = getClientSettings();
+      stack.defer(() => __setClientSettingsForTests(previousSettings));
+      __setClientSettingsForTests({
+        ...DEFAULT_CLIENT_SETTINGS,
+        boringSidebarEnabled: true,
+        sidebarWorkingShelfEnabled: false,
+        sidebarThreadSortOrder: sortOrder,
+      });
+
+      const proj = project("proj");
+      const olderWorking = makeThreadFixture({
+        environmentId: proj.environmentId,
+        id: ThreadId.make("thread-older"),
+        projectId: proj.id,
+        title: "Older thread",
+        createdAt: "2026-06-01T10:00:00.000Z",
+        updatedAt: "2026-06-01T12:00:00.000Z",
+        latestUserMessageAt: "2026-06-01T12:00:00.000Z",
+        latestUserAuthoredMessageAt: "2026-06-01T12:00:00.000Z",
+        runtime: {
+          status: "running",
+          activeRunId: RunId.make("run-older"),
+          providerInstanceId: ProviderInstanceId.make("codex"),
+          providerName: "codex",
+          lastError: null,
+          updatedAt: "2026-06-01T12:00:00.000Z",
+        },
+        latestRun: {
+          runId: RunId.make("run-older"),
+          status: "running",
+          requestedAt: "2026-06-01T12:00:00.000Z",
+          startedAt: "2026-06-01T12:00:00.000Z",
+          completedAt: null,
+          assistantMessageId: null,
+        },
+      });
+      const newerIdle = makeThreadFixture({
+        environmentId: proj.environmentId,
+        id: ThreadId.make("thread-newer"),
+        projectId: proj.id,
+        title: "Newer thread",
+        createdAt: "2026-06-01T11:00:00.000Z",
+        updatedAt: "2026-06-01T11:00:00.000Z",
+        latestUserMessageAt: "2026-06-01T11:00:00.000Z",
+        latestUserAuthoredMessageAt: "2026-06-01T11:00:00.000Z",
+      });
+
+      vi.mocked(useProjects).mockReturnValue([proj]);
+      vi.mocked(useQuietThreadShells).mockReturnValue([olderWorking, newerIdle]);
+      vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+      vi.mocked(useHandleNewThread).mockReturnValue({
+        activeDraftThread: null,
+        activeThread: null,
+        defaultProjectRef: { environmentId: proj.environmentId, projectId: proj.id },
+        defaultProjectFallbackReady: true,
+        handleNewThread: vi.fn().mockResolvedValue(null),
+        routeDraftId: null,
+        routeThreadRef: null,
+      });
+
+      await using screen = await render(
+        <SidebarProvider>
+          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+        </SidebarProvider>,
+      );
+
+      await expect.element(screen.getByText("Older thread")).toBeVisible();
+      await expect.element(screen.getByText("Newer thread")).toBeVisible();
+
+      const renderedIds = Array.from(
+        screen.container.querySelectorAll<HTMLElement>("li[data-thread-item]"),
+      ).map((row) => row.dataset.threadItem?.split(":")[1]);
+      expect(renderedIds).toEqual(expectedIds);
+    },
+  );
+});

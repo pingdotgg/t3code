@@ -1,4 +1,5 @@
 import { ProjectId, type EnvironmentId, type ThreadId } from "@t3tools/contracts";
+import type { SidebarThreadSortOrder } from "@t3tools/contracts/settings";
 import { foldSearchQuery, rankSearchItems, scoreThreadSearch } from "@t3tools/shared/paletteSearch";
 
 import { scopeThreadRef, scopedThreadKey } from "../environment/scoped.ts";
@@ -22,6 +23,7 @@ import {
   sortActiveThreadsByOrderKey,
   sortPinnedThreadsByOrderKey,
   sortSettledThreads,
+  sortThreads,
   type SettledThreadTimestampInput,
 } from "./threadSort.ts";
 
@@ -189,8 +191,8 @@ export interface PartitionThreadListInput<T extends PartitionableThread> {
   /** Settled threads with queued offline outbox messages stay out of Settled. */
   readonly queuedThreadKeys?: ReadonlySet<string> | undefined;
   readonly workingShelfEnabled?: boolean | undefined;
-  /** Boring mode: sort active threads by user's latest message instead of order key. */
-  readonly sortActiveBySend?: boolean | undefined;
+  /** Boring mode: sort active threads by user's latest message or creation time instead of order key. */
+  readonly activeSortOrder?: SidebarThreadSortOrder | undefined;
   readonly isWorking?: ((thread: T) => boolean) | undefined;
   readonly inboxReturnAt?: ((thread: T) => number | undefined) | undefined;
   readonly sortSettled?: ((threads: readonly T[]) => readonly T[]) | undefined;
@@ -265,11 +267,13 @@ export function partitionThreadList<T extends PartitionableThread>(
   placeInboxGroups(pinned, active, working);
   const pinnedThreads = adjacentGroupMembers(sortPinnedThreadsByOrderKey(pinned));
   const activeThreads = adjacentGroupMembers(
-    input.sortActiveBySend
-      ? sortWorkingThreadsBySend(active)
-      : workingShelfEnabled
-        ? sortInboxThreadsByReturn(active, input.inboxReturnAt)
-        : sortActiveThreadsByOrderKey(active),
+    input.activeSortOrder === "created_at"
+      ? sortThreads(active, "created_at")
+      : input.activeSortOrder === "updated_at"
+        ? sortWorkingThreadsBySend(active)
+        : workingShelfEnabled
+          ? sortInboxThreadsByReturn(active, input.inboxReturnAt)
+          : sortActiveThreadsByOrderKey(active),
   );
   const workingThreads = adjacentGroupMembers(sortWorkingThreadsBySend(working));
   const snoozedThreads = adjacentGroupMembers(sortSnoozedThreads(snoozed));
