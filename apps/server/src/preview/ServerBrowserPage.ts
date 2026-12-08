@@ -1142,27 +1142,36 @@ export const select = async (
         ? Array.from(
             (element as unknown as { options: ArrayLike<{ value: string; label: string }> })
               .options,
-            ({ value, label }) => ({ value, label: label.trim() }),
+            ({ value, label }) => ({ value, label }),
           )
         : null,
     undefined,
     { timeout },
   );
-  const values =
-    options &&
-    input.values.map(
-      (entry) =>
-        (
-          options.find((option) => option.value === entry) ??
-          options.find((option) => option.label === entry.trim())
-        )?.value ?? entry,
-    );
-  if (values === null)
+  if (options === null)
     throw new ServerBrowserOperationError({
       tag: "PreviewAutomationTargetNotEditableError",
       message: "This element is not a <select>. Click a custom dropdown, then click its option.",
     });
-  return { selected: await locator.selectOption(values, { timeout }) };
+  // A label match passes value and label: options can share a value, and Playwright matches labels
+  // whitespace-normalized, so either alone can pick an earlier option.
+  const choices = input.values.map((entry) => {
+    if (options.some((option) => option.value === entry)) return { value: entry };
+    const option =
+      options.find((option) => option.label === entry) ??
+      options.find((option) => option.label.trim() === entry.trim());
+    return option && { value: option.value, label: option.label };
+  });
+  const resolved = choices.filter((choice) => choice !== undefined);
+  // Playwright takes all strings or all objects, so an option not loaded yet sends resolved ones as values.
+  return {
+    selected: await locator.selectOption(
+      resolved.length === choices.length
+        ? resolved
+        : choices.map((choice, index) => choice?.value ?? input.values[index]!),
+      { timeout },
+    ),
+  };
 };
 
 export const drag = async (
