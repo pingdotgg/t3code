@@ -18,7 +18,8 @@ permissions:
 jobs:
   release:
     name: slop3 macOS arm64
-    runs-on: macos-15
+    # macOS 26 as in upstream's release: the Apple Speech helper needs Xcode 26.
+    runs-on: macos-26
     timeout-minutes: 90
     concurrency:
       group: desktop-slop3-macos
