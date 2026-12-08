@@ -1,6 +1,6 @@
 # Plana: Clerk and the organization admin
 
-Plana signs in through one Clerk application. This page covers what Plana adds on top of upstream's [Clerk setup](./02_connect-setup.md#clerk-setup). Do upstream's steps by hand first: the CLI OAuth application, the `t3-relay` JWT template, desktop redirects and the account deletion webhook.
+Plana signs in through one Clerk application. This page covers what Plana adds on top of upstream's [Clerk setup](./02_connect-setup.md#clerk-setup). Do upstream's steps by hand first: the CLI OAuth application, the `t3-relay` JWT template and desktop redirects. The setup script below makes the relay's webhook.
 
 ## Instances
 
@@ -15,11 +15,11 @@ Each customer is one Clerk organization. Its id (`org_…`) is the policy servic
 
 - [`infra/plana/clerk/instance-config.json`](../../infra/plana/clerk/instance-config.json): restricted (invite-only) sign-up, email sign-in only (Google and Microsoft off), organizations on, at most 20 members per organization. Twenty is the most the Hobby plan allows without the B2B add-on.
 - The `t3-relay` template also carries `org_id` and `org_role`. The policy service accepts a Clerk token only when `org_role` is `org:admin` and `org_id` is the organization in the URL.
-- Subscribe the account deletion webhook to `user.created` as well. The relay then makes a new user's sandbox before their first launch, instead of when the app first asks for it.
+- The relay's webhook gets `user.created` as well as `user.deleted`. The relay then makes and links a new user's sandbox before their first launch, instead of when the app first asks for it.
 - In the dashboard, under **Organizations → Settings**, turn off **Allow user-created organizations**, so only Plana creates customer organizations.
 - The Hobby plan covers restricted sign-up and organizations, but not the email allowlist. Clerk refuses to deploy an app whose development instance has the allowlist on, so leave it off in development too.
 
-[`infra/plana/scripts/clerk-setup.ts`](../../infra/plana/scripts/clerk-setup.ts) applies the config file, adds the two claims to the template (keeping any others), and creates customer organizations. It runs the official Clerk CLI and writes nothing without `--apply`. Re-running it changes only what differs. Run it from `infra/plana` after `npx clerk@4.6.0 auth login`:
+[`infra/plana/scripts/clerk-setup.ts`](../../infra/plana/scripts/clerk-setup.ts) applies the config file, adds the two claims to the template (keeping any others), and creates customer organizations. With `--webhook-url https://<relay>/v1/webhooks/clerk` it also makes or updates the relay's webhook, and `--webhook-secret-out <file>` writes its signing secret as a `.env` line for the stage's `/relay` `CLERK_WEBHOOK_SIGNING_SECRET` (`infisical secrets set --file`); delete the file after, and redeploy the relay. It runs the official Clerk CLI and writes nothing without `--apply`. Re-running it changes only what differs. Run it from `infra/plana` after `npx clerk@4.6.0 auth login`:
 
 ```sh
 export CLERK_APP_ID=app_3MxhcvQyHjLDKrKGqZ8tpjU6sJT CLERK_INSTANCE=prod

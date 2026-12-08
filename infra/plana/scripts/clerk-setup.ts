@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Applies Plana's Clerk settings on top of upstream's (docs/operations/06_plana-clerk.md).
 // Dry run unless `--apply`. Uses `clerk auth login` with CLERK_APP_ID, or else the instance's
-// CLERK_SECRET_KEY, which can't set the sign-up mode.
+// CLERK_SECRET_KEY, which can't set the sign-up mode. `--webhook-url` points the relay's webhook
+// at that URL; `--webhook-secret-out` writes its signing secret as a .env line.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
@@ -14,6 +15,8 @@ const { values: flags } = NodeUtil.parseArgs({
   options: {
     apply: { type: "boolean", default: false },
     customer: { type: "string", multiple: true, default: [] },
+    "webhook-url": { type: "string" },
+    "webhook-secret-out": { type: "string" },
   },
 });
 const apply = flags.apply;
@@ -115,5 +118,75 @@ for (const customer of customers) {
     console.log(
       `Organization "${customer.slug}" created: ${(JSON.parse(output) as { id: string }).id}`,
     );
+  }
+}
+
+// 4. The relay's webhook: account deletion, and a new account's sandbox on `user.created`.
+// Clerk's API only makes the Svix app and a portal login, whose token manages the endpoints.
+const webhookUrl = flags["webhook-url"];
+if (webhookUrl !== undefined) {
+  const events = ["user.created", "user.deleted"];
+  const portalUrl = (): string =>
+    (
+      JSON.parse(clerk(["api", "/webhooks/svix_url", "-X", "POST", "--yes"])) as {
+        svix_url: string;
+      }
+    ).svix_url;
+  let login: string;
+  try {
+    login = portalUrl();
+  } catch (error) {
+    if (!apply) throw error;
+    clerk(["api", "/webhooks/svix", "-X", "POST", "--yes"]);
+    login = portalUrl();
+  }
+  const key = JSON.parse(
+    Buffer.from(new URL(login).hash.replace(/^#key=/, ""), "base64").toString(),
+  ) as { appId: string; oneTimeToken: string; region: string };
+  const svixApi = `https://api.${key.region}.svix.com/api/v1`;
+  const svix = async <A>(method: string, path: string, body?: unknown): Promise<A> => {
+    const response = await fetch(`${svixApi}${path}`, {
+      method,
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+    if (!response.ok) throw new Error(`Svix ${method} ${path}: ${response.status}`);
+    return (await response.json()) as A;
+  };
+  let token = key.oneTimeToken;
+  token = (await svix<{ token: string }>("POST", "/auth/one-time-token", { oneTimeToken: token }))
+    .token;
+  type Endpoint = { id: string; url: string; filterTypes?: ReadonlyArray<string> | null };
+  const endpoints = await svix<{ data: ReadonlyArray<Endpoint> }>(
+    "GET",
+    `/app/${key.appId}/endpoint`,
+  );
+  let endpoint = endpoints.data.find((candidate) => candidate.url === webhookUrl);
+  const filterTypes = [...new Set([...(endpoint?.filterTypes ?? []), ...events])];
+  if (endpoint === undefined) {
+    console.log(`${apply ? "" : "[dry run] "}Svix: add the webhook ${webhookUrl} (${events})`);
+    if (apply) {
+      endpoint = await svix<Endpoint>("POST", `/app/${key.appId}/endpoint`, {
+        url: webhookUrl,
+        filterTypes,
+        description: "T3 relay",
+      });
+    }
+  } else if (filterTypes.length !== (endpoint.filterTypes ?? []).length) {
+    console.log(`${apply ? "" : "[dry run] "}Svix: subscribe ${webhookUrl} to ${events}`);
+    if (apply) {
+      await svix("PATCH", `/app/${key.appId}/endpoint/${endpoint.id}`, { filterTypes });
+    }
+  } else {
+    console.log(`Webhook ${webhookUrl} is up to date.`);
+  }
+  const secretOut = flags["webhook-secret-out"];
+  if (apply && endpoint !== undefined && secretOut !== undefined) {
+    const { key: secret } = await svix<{ key: string }>(
+      "GET",
+      `/app/${key.appId}/endpoint/${endpoint.id}/secret`,
+    );
+    NodeFS.writeFileSync(secretOut, `CLERK_WEBHOOK_SIGNING_SECRET=${secret}\n`, { mode: 0o600 });
+    console.log(`Wrote the webhook's signing secret to ${secretOut}.`);
   }
 }
