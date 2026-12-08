@@ -95,6 +95,13 @@ directory with `vp test run <file>`.
   `packages/sandbox-core/src/daytona/DaytonaV2SandboxProvisioner.test.ts`,
   `packages/sandbox-core/src/wake/SandboxWakeWorker.test.ts`,
   `infra/relay/src/environments/EnvironmentWakeClient.test.ts`.
+- **The sandbox image declaration loads inside a Worker.** The wake Worker declares the sandbox
+  image it boots sandboxes from, and the image bakes in the cloudflared release the server pins.
+  That table lives in `@t3tools/shared/cloudflaredRelease`, which imports nothing, because
+  `relayClient` imports `node:sea` (through `HostProcess`) and workerd can't load it. When
+  upstream bumps cloudflared in `relayClient`, move the new table there.
+  `packages/sandbox-core/src/bootstrap/sandboxBlueprint.test.ts` ("bakes in the cloudflared
+  release the server pins"), `packages/shared/src/relayClient.test.ts`.
 - **Plana's own packages keep passing.** These packages don't exist upstream, so an upstream
   change can only break them through shared code. Run the tests in `infra/plana` and
   `packages/sandbox-core`.
@@ -134,9 +141,11 @@ Expect misses in shared lists that both sides append to. The translation catalog
 usual case, because both sides add keys in the same place. Resolve them by keeping both sides'
 keys; `vp run i18n:check` confirms the catalogs. `pnpm-lock.yaml` misses whenever upstream
 changes dependencies near the fork's. Don't resolve the lockfile by hand: take upstream's
-version and run `vp i`. Keep the fork's `pnpm-workspace.yaml` overrides of `@distilled.cloud/core`
-and `@distilled.cloud/daytona`: they point at tarballs packed from alchemy#3982's pinned distilled
-submodule, because npm's build of the same version lacks Daytona v2.
+version and run `vp i`. Keep the fork's `pnpm-workspace.yaml` overrides of `alchemy`,
+`@alchemy.run/*` and `@distilled.cloud/*`, and its `@alchemy.run/sql` peer rule. The overrides point at
+tarballs in `packages/sandbox-core/deps`, packed from alchemy#3982 at 969b35a8f8 and its pinned
+distilled submodule (346a99ffbe), because npm's beta.88 speaks state store v9 and the shared
+store runs v11. Drop them once alchemy publishes a release that speaks v11.
 
 ## History
 

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import { EnvironmentId } from "@t3tools/contracts";
 import * as Option from "effect/Option";
+import { CLOUDFLARED_VERSION } from "@t3tools/shared/relayClient";
 
 import {
   SANDBOX_CLOUDFLARED_PATH,
@@ -13,8 +14,15 @@ import {
   planaSandboxInput,
   sandboxStateBaseDir,
 } from "./sandboxBlueprint.ts";
+import { planaSandboxImageBuildArgs } from "./sandboxImage.ts";
 
 describe("sandbox blueprint", () => {
+  it("bakes in the cloudflared release the server pins", () => {
+    expect(planaSandboxImageBuildArgs().CLOUDFLARED_URL).toContain(
+      `/download/${CLOUDFLARED_VERSION}/cloudflared-linux-amd64`,
+    );
+  });
+
   it("builds container env and the t3 connect --for request", () => {
     const environmentId = EnvironmentId.make("env-user-sandbox-1");
     const expectedHome = sandboxStateBaseDir(environmentId, SANDBOX_LOCAL_STATE_ROOT);

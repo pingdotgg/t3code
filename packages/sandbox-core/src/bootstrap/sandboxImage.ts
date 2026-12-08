@@ -1,4 +1,4 @@
-import { CLOUDFLARED_RELEASE_ASSETS } from "@t3tools/shared/relayClient";
+import { CLOUDFLARED_RELEASE_ASSETS } from "@t3tools/shared/cloudflaredRelease";
 
 import { SANDBOX_CLOUDFLARED_PATH, SANDBOX_LOCAL_STATE_ROOT } from "./sandboxBlueprint.ts";
 
