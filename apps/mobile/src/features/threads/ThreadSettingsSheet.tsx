@@ -344,7 +344,6 @@ type ThreadSettingsSessionValue = {
   readonly searchQuery: string;
   readonly showLegacy: boolean;
   readonly applyOptionChange: (id: string, value: string | boolean) => void;
-  readonly commitPendingModel: () => boolean;
   readonly isApplied: (option: ModelOption) => boolean;
   readonly isDisplayed: (option: ModelOption) => boolean;
   readonly pressModel: (option: ModelOption) => void;
@@ -365,6 +364,7 @@ function ThreadSettingsSessionProvider(
   const gt = useGT();
   const messages = useMessages();
   const registry = use(RegistryContext);
+  const navigation = useNavigation();
   const preferences = useAtomValue(mobilePreferencesAtom);
   const configs = useAtomValue(environmentServerConfigsAtom);
   const config = props.environmentId ? configs.get(props.environmentId) : undefined;
@@ -585,27 +585,29 @@ function ThreadSettingsSessionProvider(
   const hasLegacyModels = props.providerGroups.some((group) =>
     group.models.some((model) => model.isLegacy),
   );
-  const commitPendingModel = () => {
-    if (pendingModel) {
-      if (!canCommitPendingModel(pendingModel, props.providerGroups)) {
-        Dialog.alert(
-          gt`Model unavailable`,
-          gt`Set up this provider on web or desktop, or select another model.`,
-        );
-        return false;
-      }
-      void Haptics.selectionAsync();
-      props.onSelectModel(pendingModel);
-      if (pendingPrompt !== null && pendingPrompt !== props.prompt) {
-        props.onPromptChange(pendingPrompt);
-      }
-      // The sheet previews the staged model's runtime; Save keeps what it showed.
-      if (compatibleRuntimeMode !== props.runtimeMode) {
-        props.onUpdateRuntimeMode(compatibleRuntimeMode);
-      }
+  // Every way out of the sheet removes its route, so this is the one place a staged pick lands.
+  // Reasoning and Runtime push on the inner stack, and the `key` remount after a queued edit
+  // ends removes no route, so that stale pick is still dropped.
+  const commitPendingModel = useEffectEvent(() => {
+    if (!pendingModel) return;
+    if (!canCommitPendingModel(pendingModel, props.providerGroups)) {
+      Dialog.alert(
+        gt`Model unavailable`,
+        gt`Set up this provider on web or desktop, or select another model.`,
+      );
+      return;
     }
-    return true;
-  };
+    props.onSelectModel(pendingModel);
+    if (pendingPrompt !== null && pendingPrompt !== props.prompt) {
+      props.onPromptChange(pendingPrompt);
+    }
+    // The sheet previews the staged model's runtime; closing keeps what it showed.
+    if (compatibleRuntimeMode !== props.runtimeMode) {
+      props.onUpdateRuntimeMode(compatibleRuntimeMode);
+    }
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- commits the staged pick when the sheet's route is removed, however it was dismissed
+  useEffect(() => navigation.addListener("beforeRemove", () => commitPendingModel()), [navigation]);
 
   const applyOptionChange = (id: string, value: string | boolean) => {
     const descriptor = displayedDescriptors.find((entry) => entry.id === id);
@@ -701,7 +703,6 @@ function ThreadSettingsSessionProvider(
     searchQuery,
     showLegacy: showLegacyToggle,
     applyOptionChange,
-    commitPendingModel,
     isApplied,
     isDisplayed,
     pressModel,
@@ -1443,10 +1444,6 @@ function ThreadSettingsModelsScreen() {
   const navigation = useNavigation<NativeStackNavigationProp<ThreadSettingsPickerStackParams>>();
   const hasCustomCatalogFilter =
     session.favoritesOnly || session.providerFilter !== null || session.showLegacy;
-  const commitAndClose = useEffectEvent(() => {
-    if (!session.commitPendingModel()) return;
-    presentation.onClose();
-  });
   const search: AppBarSearch = {
     value: session.searchQuery,
     onChangeText: session.setSearchQuery,
@@ -1470,7 +1467,6 @@ function ThreadSettingsModelsScreen() {
       <AppBar
         title={gt`Thread settings`}
         onClose={presentation.onClose}
-        closeAccessibilityLabel={gt`Cancel thread settings`}
         search={search}
         menus={[
           {
@@ -1515,12 +1511,6 @@ function ThreadSettingsModelsScreen() {
           session.showLegacy,
           session.hasLegacyModels,
         ]}
-        confirm={{
-          label: session.pendingModel
-            ? gt({ context: "verb, button" })`Save`
-            : gt({ context: "button that closes the sheet" })`Done`,
-          onPress: commitAndClose,
-        }}
         hideBottomBorder
       />
       <ScreenContent>
