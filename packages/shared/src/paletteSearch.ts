@@ -29,6 +29,7 @@ interface SearchField {
   readonly text: string;
   /** 1 where a word starts in `text`. */
   readonly wordStarts: Uint8Array;
+  readonly accented: boolean;
 }
 
 export interface SearchRange {
@@ -174,7 +175,7 @@ function foldSearchField(source: string): SearchField {
     }
     index += character.length;
   }
-  return { text: foldInPlace(source), wordStarts };
+  return { text: foldInPlace(source), wordStarts, accented: COMBINING_ACCENT.test(source) };
 }
 
 function prepareSearchField(source: string): SearchField {
@@ -299,10 +300,12 @@ function matchToken(
   let best: TokenMatch | null = null;
   let ownBoundary: boolean | undefined;
   for (
-    let index = field.text.indexOf(token);
+    let index = field.text.indexOf(field.accented ? token[0]! : token);
     index !== -1;
-    index = field.text.indexOf(token, index + 1)
+    index = field.text.indexOf(field.accented ? token[0]! : token, index + 1)
   ) {
+    const end = field.accented ? wordEndAt(field.text, token, index) : index + token.length;
+    if (end === -1) continue;
     // A token that opens with punctuation (".ts") brings its own boundary, as in messages.
     if (
       field.wordStarts[index] ||
@@ -310,20 +313,25 @@ function matchToken(
     ) {
       // Whole when the match ends where a word ends: "t3c" is a prefix of
       // "t3code", ".ts" whole in "index.ts" but a prefix in "parser.tsx".
-      const end = index + token.length;
       const whole =
         end >= field.text.length ||
-        field.wordStarts[end] === 1 ||
-        !ALPHANUMERIC.test(field.text[end]!);
-      let runEnd = end;
-      while (runEnd < field.text.length && ALPHANUMERIC.test(field.text[runEnd]!)) runEnd++;
+        (!marksContinueWord(field.text, end) &&
+          (field.wordStarts[end] === 1 || !ALPHANUMERIC.test(field.text[end]!)));
+      let runEnd = index + token.length;
+      for (
+        let at = end;
+        at < field.text.length &&
+        (ALPHANUMERIC.test(field.text[at]!) || marksContinueWord(field.text, at));
+        runEnd++
+      )
+        at = field.accented ? skipAccents(field.text, at + 1) : at + 1;
       const score = whole ? WHOLE_WORD : 0.7 + (0.2 * token.length) / (runEnd - index);
       if (best === null || score > best.score) {
-        best = { score, start: index, end: index + token.length };
+        best = { score, start: index, end };
       }
       if (score === WHOLE_WORD) return best;
     } else if (midWord && token.length >= 4 && best === null) {
-      best = { score: MID_WORD, start: index, end: index + token.length };
+      best = { score: MID_WORD, start: index, end };
     }
   }
   // Joined words are exact, so they count without the typo pass: a strong
@@ -391,7 +399,14 @@ function matchJoinedWords(field: SearchField, token: string): TokenMatch | null 
         runs.push({ start: at, end });
         rest = rest.slice(end - at);
         at = end;
-        while (at < field.text.length && !field.wordStarts[at]) at++;
+        // "dont" ends in the letters after the apostrophe of "Don't"; a longer query
+        // ("vscodesettings" for "VS Code's settings") goes on at the next word.
+        const endsAfterApostrophe =
+          field.text[at] === "'" &&
+          rest.length <= wordEnd(field, at + 1) - at - 1 &&
+          field.text.startsWith(rest, at + 1);
+        if (endsAfterApostrophe) at++;
+        else while (at < field.text.length && !field.wordStarts[at]) at++;
       } else {
         break;
       }
@@ -508,7 +523,7 @@ function wordEndAt(text: string, word: string, at: number): number {
     if (!COMBINING_ACCENT.test(text[end]!)) afterLetter = ALPHANUMERIC.test(text[end]!);
     end++;
   }
-  return end;
+  return afterLetter ? skipAccents(text, end) : end;
 }
 
 // Where `words` sit side by side in `field` as whole words, whatever whitespace is between them.
@@ -631,7 +646,13 @@ function matchSearchFields(
     else notWhole ||= token.length < PICK_PREFIX_MIN_LENGTH || best < WHOLE_WORD;
   }
   let quality = total / counted;
-  if (primary) {
+  if (primary?.accented) {
+    const exact = wordEndAt(primary.text, normalizedQuery, 0) === primary.text.length;
+    let start = !exact && tokens.length > 1 ? primary.text.indexOf(normalizedQuery[0]!) : -1;
+    while (start !== -1 && wordEndAt(primary.text, normalizedQuery, start) === -1)
+      start = primary.text.indexOf(normalizedQuery[0]!, start + 1);
+    quality += exact ? WHOLE_NAME - WHOLE_WORD : start !== -1 ? 0.25 : 0;
+  } else if (primary) {
     if (primary.text === normalizedQuery) quality += WHOLE_NAME - WHOLE_WORD;
     else if (tokens.length > 1 && primary.text.includes(normalizedQuery)) quality += 0.25;
   }
@@ -717,7 +738,7 @@ function wordsTogether(words: ReadonlyArray<string>, exact: boolean): RegExp | n
   return exact
     ? new RegExp(`${escaped.join(`${between}\\s{1,${EXACT_PHRASE_GAP}}`)}${accents("")}`, "giu")
     : new RegExp(
-        `(?<![\\p{L}\\p{N}])${escaped.join(`${between}\\s+`)}(?!${COMBINING_ACCENT.source}*[\\p{L}\\p{N}])`,
+        `(?<![\\p{L}\\p{N}])${escaped.join(`${between}\\s+`)}${between}(?!${COMBINING_ACCENT.source}*[\\p{L}\\p{N}])`,
         "giu",
       );
 }
@@ -740,18 +761,31 @@ const MESSAGE_NEAR_BONUS = 0.1;
 // About what a result row shows.
 const MESSAGE_NEAR_SPAN = 60;
 
+export function isMessagePhraseMatch(quality: number | undefined): boolean {
+  return (quality ?? 0) >= 1 + MESSAGE_PHRASE_BONUS;
+}
+
 const NON_ASCII = /[\u0080-\uffff]/;
 // A message token shorter than this must start a word: "fts" is not in "drafts".
 const MESSAGE_WORD_START_LENGTH = 4;
 const MESSAGE_PREFIX = 0.8;
 
+// The last position at or before `from` that is not a combining accent, keeping
+// index 0 for leading marks as `foldSearchField` does so "Cafe\u0301Tools" splits like "CaféTools".
+function skipAccentsBack(text: string, from: number): number {
+  let position = from;
+  while (position > 0 && COMBINING_ACCENT.test(text[position]!)) position--;
+  return position;
+}
+
 function startsWordAt(text: string, index: number): boolean {
   const character = text[index]!;
   // A token that opens with punctuation (such as ".ts") brings its own boundary.
   if (!ALPHANUMERIC.test(character) && !SYMBOL.test(character)) return true;
+  const previousIndex = skipAccentsBack(text, index - 1);
   return isWordStart(
-    text[index - 2] ?? "",
-    text[index - 1] ?? "",
+    text[skipAccentsBack(text, previousIndex - 1)] ?? "",
+    text[previousIndex] ?? "",
     character,
     text[skipAccents(text, index + 1)] ?? "",
   );
@@ -1064,8 +1098,11 @@ export function findSearchTokenRanges(text: string, query: string): SearchRange[
         ? !startsWordAt(text, start) || !endsWordAt(end)
         : needsWordStart && !ownBoundary && !field.wordStarts[start];
       if (skipped || isInteriorHexHit(start, end)) continue;
-      ranges.push({ start, end });
-      lit = end;
+      // Keep trailing decomposed accents inside the highlight so splitSearchText never detaches them.
+      const matchEnd =
+        end > start && ALPHANUMERIC.test(text[end - 1] ?? "") ? skipAccents(text, end) : end;
+      ranges.push({ start, end: matchEnd });
+      lit = matchEnd;
     }
   }
   return exact ? separateExactRanges(ranges) : mergeRanges(ranges);
@@ -1210,6 +1247,11 @@ const SETTLED_PENALTY = 0.15;
  * scheduled threads stay below human-engaged threads.
  */
 function threadUsageBoost(thread: ThreadSearchSubject, now: number): number {
+  return Math.min(USE_BOOST_LIMIT, threadUse(thread, now));
+}
+
+/** Use before the cap: it orders threads whose capped scores tie. */
+function threadUse(thread: ThreadSearchSubject, now: number): number {
   if (thread.untouchedAutomated === true) {
     return UNTOUCHED_AUTOMATED_BOOST;
   }
@@ -1219,7 +1261,7 @@ function threadUsageBoost(thread: ThreadSearchSubject, now: number): number {
     : 0;
   const lifecycle =
     (thread.pinned === true ? PINNED_BOOST : 0) - (thread.settled === true ? SETTLED_PENALTY : 0);
-  return Math.min(USE_BOOST_LIMIT, 1 + recency + 0.5 * Math.log2(1 + opens) + lifecycle);
+  return 1 + recency + 0.5 * Math.log2(1 + opens) + lifecycle;
 }
 
 const REFERENCE_PREFIX_MIN = 8;
@@ -1299,6 +1341,8 @@ export interface ThreadSearchMatch {
   readonly pickedExactly?: boolean;
   /** Below the whole-name class; see `scoreThreadSearch`. */
   readonly groupQuality: number;
+  /** Use past the cap; breaks ties between equal scores. */
+  readonly use: number;
 }
 
 export type SearchMatchHintField =
@@ -1472,8 +1516,10 @@ export function scoreThreadSearch(
           ? { field: "reference", label: "ID or link", text: normalizedQuery, ranges: [] }
           : (checkedHint ?? matchHint(fieldQuery, thread, typos));
   const pick = options?.picks === false ? undefined : activePick(thread, normalizedQuery, now);
+  const use = threadUse(thread, now);
   return {
-    score: match.quality * threadUsageBoost(thread, now),
+    score: match.quality * Math.min(USE_BOOST_LIMIT, use),
+    use,
     quality: match.quality,
     wholeWords: match.wholeWords,
     // A thread's whole title never lifts its group over a command or project
@@ -1503,7 +1549,7 @@ function messageMatchWeight(hits: number): number {
 
 const USER_MESSAGE_SOURCE_BOOST = 1.35;
 
-/** `withoutTitleMatches` reserves message rows for threads the palette has not already listed. */
+/** `withoutTitleMatches` reserves message rows for threads with a better match in their messages. */
 export function rankMessageMatches<
   T extends {
     readonly source?: "user" | "assistant";
@@ -1522,19 +1568,20 @@ export function rankMessageMatches<
     .flatMap((match) => {
       const subject = subjectOf(match);
       if (!subject) return [];
-      if (
-        options?.withoutTitleMatches &&
-        scoreThreadSearch(normalizedQuery, subject, now, { picks: false }) !== null
-      ) {
-        return [];
-      }
       // Older servers send no quality; their matches count as words.
       const quality = match.quality ?? 1;
+      const matchTier = isMessagePhraseMatch(quality) ? 2 : quality >= MESSAGE_PREFIX ? 1 : 0;
+      if (options?.withoutTitleMatches) {
+        const titleMatch = scoreThreadSearch(normalizedQuery, subject, now, { picks: false });
+        if (titleMatch !== null && (matchTier < 2 || isWholeNameMatch(titleMatch.quality)))
+          return [];
+      }
       const sourceBoost = match.source === "user" ? USER_MESSAGE_SOURCE_BOOST : 1;
       return [
         {
           match,
           quality,
+          matchTier,
           pickedAt:
             options?.picks === false ? 0 : (activePick(subject, normalizedQuery, now)?.at ?? 0),
           score: messageMatchWeight(match.hits ?? 1) * threadUsageBoost(subject, now) * sourceBoost,
@@ -1543,8 +1590,7 @@ export function rankMessageMatches<
     })
     .sort(
       (left, right) =>
-        // Word matches first; among them a pick, then the closer match.
-        Number(right.quality >= MESSAGE_PREFIX) - Number(left.quality >= MESSAGE_PREFIX) ||
+        right.matchTier - left.matchTier ||
         right.pickedAt - left.pickedAt ||
         right.quality - left.quality ||
         right.score - left.score ||
@@ -1559,9 +1605,13 @@ export const PALETTE_MESSAGE_LIMIT = 10;
 /** Next to matching threads, other groups show only their best few rows. */
 export const PALETTE_SECONDARY_LIMIT = 3;
 
+export function isWholeNameMatch(quality: number): boolean {
+  return quality >= WHOLE_NAME;
+}
+
 // Whole words and prefixes share a class so "Compact" does not lift settings over "Compaction".
 function matchClass(quality: number): number {
-  return quality >= WHOLE_NAME ? 3 : quality >= 0.7 ? 2 : quality >= 0.4 ? 1 : 0;
+  return isWholeNameMatch(quality) ? 3 : quality >= 0.7 ? 2 : quality >= 0.4 ? 1 : 0;
 }
 
 export interface RankedSearchItem<T, M> {
@@ -1584,6 +1634,7 @@ export function rankSearchGroups<
     readonly pickedExactly?: boolean;
     readonly groupQuality?: number;
     readonly wholeWords?: boolean;
+    readonly use?: number;
   },
 >(
   groups: ReadonlyArray<{ readonly group: G; readonly items: ReadonlyArray<T> }>,
@@ -1620,7 +1671,8 @@ export function rankSearchGroups<
           matchClass(right.match.quality) - matchClass(left.match.quality) ||
           (right.match.pickedAt ?? 0) - (left.match.pickedAt ?? 0) ||
           wholeWord(right.match) - wholeWord(left.match) ||
-          right.match.score - left.match.score,
+          right.match.score - left.match.score ||
+          (right.match.use ?? 0) - (left.match.use ?? 0),
       );
       const best = Math.max(
         ...items.map(({ match }) => matchClass(match.groupQuality ?? match.quality)),

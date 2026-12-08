@@ -1,5 +1,8 @@
 import type { ReadAloudHighlight } from "@t3tools/client-runtime/read-aloud";
+import { fileLinkLabelParts } from "@t3tools/shared/fileLinks";
 import {
+  readAloudFileParts,
+  readAloudShownText,
   readAloudSourceAtShown,
   spokenWordAt,
   type ReadAloudCue,
@@ -9,9 +12,14 @@ import { readAloudController } from "./readAloud";
 const BLOCK_HIGHLIGHT = "t3-read-aloud-block";
 const WORD_HIGHLIGHT = "t3-read-aloud-word";
 const HOVER_HIGHLIGHT = "t3-read-aloud-hover";
+/** On the root while a reply is read aloud; the `::highlight` rules match only under it. */
+const HIGHLIGHT_MARKER = "data-read-aloud-highlights";
 /** Text a listener never hears: controls, icons, labels the UI adds, and math markup. */
 const UNSPOKEN_SELECTOR =
   "svg, button, [role=button], [data-thread-find-ignore], [aria-hidden=true], .katex";
+/** A file chip. Read aloud says the ones marked spoken, as the name and lines in their label. */
+const FILE_CHIP_SELECTOR = ".chat-markdown-file-link";
+const FILE_LABEL_SELECTOR = "[data-slot=context-chip-label]";
 /** After the user scrolls, following waits this long and for the word to be back in view. */
 const FOLLOW_PAUSE_MS = 3_000;
 /** Following holds still this long after the pointer lands on a word, so a click hits that word. */
@@ -40,13 +48,15 @@ let scroller: HTMLElement | null = null;
 let userScrolledAt: number | null = null;
 let hoveredAt: number | null = null;
 let readingId: string | null = null;
+let alignedBlock: { root: HTMLElement; start: number; element: HTMLElement } | null = null;
 // The word being read, for the player's way back to it.
 let readingRange: Range | null = null;
 // Where the word being read is, relative to the view, while it is out of view.
 let away: "above" | "below" | null = null;
 let tinted: HTMLElement[] = [];
 const awayListeners = new Set<() => void>();
-let reveal: ((id: string) => boolean) | null = null;
+// One per mounted timeline; each reveals only replies in its own thread.
+const revealers = new Set<(id: string) => boolean>();
 
 function setAway(next: typeof away) {
   if (next === away) return;
@@ -75,9 +85,9 @@ export function subscribeReadAloudAway(listener: () => void) {
 
 /** The timeline lends this a way to scroll a reply back in after virtualization dropped it. */
 export function setReadAloudRevealer(next: (id: string) => boolean) {
-  reveal = next;
+  revealers.add(next);
   return () => {
-    if (reveal === next) reveal = null;
+    revealers.delete(next);
   };
 }
 
@@ -85,8 +95,10 @@ export function setReadAloudRevealer(next: (id: string) => boolean) {
 export function returnToReadAloud() {
   if (!readingId) return;
   userScrolledAt = null;
-  if (readingRange?.startContainer.isConnected) follow(readingRange, true);
-  else reveal?.(readingId);
+  if (readingRange?.startContainer.isConnected) return follow(readingRange, true);
+  for (const reveal of revealers) {
+    if (reveal(readingId)) return;
+  }
 }
 
 const supported = () =>
@@ -108,6 +120,8 @@ export function readAloudHighlightRoot(id: string) {
       CSS.highlights.set(WORD_HIGHLIGHT, highlights.word);
       CSS.highlights.set(HOVER_HIGHLIGHT, highlights.hover);
       readAloudController.subscribeHighlight(paint);
+      readAloudController.subscribe(markReading);
+      markReading();
     }
     roots.set(id, element);
     paint();
@@ -147,6 +161,15 @@ function formulaAt(root: HTMLElement, start: number, end: number) {
   return null;
 }
 
+/** The hover underline shows as soon as a reply is being read, before its first word is spoken. */
+function markReading() {
+  const { status } = readAloudController.getSnapshot();
+  document.documentElement.toggleAttribute(
+    HIGHLIGHT_MARKER,
+    status !== "idle" && status !== "error",
+  );
+}
+
 function paint() {
   if (!highlights) return;
   const highlight = readAloudController.getHighlight();
@@ -156,6 +179,7 @@ function paint() {
   tinted = [];
   if (!highlight) {
     readingId = null;
+    alignedBlock = null;
     readingRange = null;
     highlights.hover.clear();
     watchScroller(null);
@@ -167,7 +191,7 @@ function paint() {
     userScrolledAt = null;
   }
   const root = roots.get(highlight.id);
-  const block = root?.isConnected ? blockElement(root, highlight.block) : null;
+  const block = root?.isConnected ? blockElement(root, highlight) : null;
   // A word spoken for a formula has no cue: the formula is tinted as one word.
   const formula =
     root?.isConnected && !highlight.word.cue
@@ -210,7 +234,8 @@ function paint() {
 }
 
 /** The element that renders the block: by its markdown range, else by its text. */
-function blockElement(root: HTMLElement, block: ReadAloudHighlight["block"]) {
+function blockElement(root: HTMLElement, highlight: ReadAloudHighlight) {
+  const { block } = highlight;
   let best: { element: HTMLElement; start: number } | null = null;
   for (const element of root.querySelectorAll<HTMLElement>("[data-speech-start]")) {
     const start = Number(element.dataset.speechStart);
@@ -219,25 +244,51 @@ function blockElement(root: HTMLElement, block: ReadAloudHighlight["block"]) {
     if (start <= block.start && end >= block.end && (!best || start >= best.start))
       best = { element, start };
   }
-  return best ? best.element : blockElementByText(root, block);
+  return best ? best.element : blockElementByText(root, highlight);
 }
 
 /**
  * Words writes source positions only on list items, so paragraphs, headings and table rows
- * carry no range. Take the first innermost block whose text holds the block's first and last words.
+ * carry no range. Take the innermost block whose text holds the block's first and last words.
  */
-function blockElementByText(root: HTMLElement, block: ReadAloudHighlight["block"]) {
+function blockElementByText(root: HTMLElement, highlight: ReadAloudHighlight) {
+  const { block } = highlight;
+  if (
+    alignedBlock?.root === root &&
+    alignedBlock.start === block.start &&
+    root.contains(alignedBlock.element)
+  ) {
+    return alignedBlock.element;
+  }
   // A block shown only as math has no text to match; its formula is tinted instead.
   const { first: firstCue, last: lastCue } = block;
   if (!firstCue || !lastCue) return null;
   const candidates = [...root.querySelectorAll<HTMLElement>(SPEECH_BLOCK_SELECTOR)]
     .filter((element) => !element.querySelector(SPEECH_BLOCK_SELECTOR))
     .map((element) => ({ element, text: spokenText(element) }));
-  for (const { element, text } of candidates) {
+  const matches = candidates.filter(({ text }) => {
     const first = locate(text, firstCue);
     const last = locate(text, lastCue);
-    if (first && last && first.start <= last.start) return element;
+    return first && last && first.start <= last.start;
+  });
+  // Cues distinguish words within a block. Align the whole reply when several blocks match.
+  if (matches.length > 1) {
+    const markdown = readAloudController.getReadingMarkdown(highlight.id);
+    if (markdown !== undefined) {
+      const shown = spokenText(root);
+      const mapping = readAloudShownText(markdown, shown.value, {
+        math: root.querySelector(MATH_SELECTOR) !== null,
+      })(highlight);
+      const anchor = mapping.word ?? mapping.block;
+      const target = anchor && point(shown, anchor.start, false);
+      const element = target?.node.parentElement?.closest<HTMLElement>(SPEECH_BLOCK_SELECTOR);
+      if (element && matches.some((match) => match.element === element)) {
+        alignedBlock = { root, start: block.start, element };
+        return element;
+      }
+    }
   }
+  if (matches[0]) return matches[0].element;
   // A chip, footnote mark, or rendered formula can show an end word differently from how it is
   // spoken; the block still starts or ends with the other one.
   const edge = (text: string) => text.trim().replace(/[^\p{L}\p{N}]+$/u, "");
@@ -352,27 +403,51 @@ export function jumpReadAloudOnClick(id: string, markdown: string, event: MouseE
   return from === null ? null : readAloudController.jump(id, from);
 }
 
+/** The text cues are searched in, and the stretch of a text node behind each piece of it. */
 type SpokenText = {
   readonly value: string;
-  readonly nodes: ReadonlyArray<{ readonly node: Text; readonly at: number }>;
+  readonly nodes: ReadonlyArray<{
+    readonly node: Text;
+    readonly at: number;
+    readonly from: number;
+    readonly length: number;
+  }>;
 };
 
+/**
+ * The stretches of a text node that are spoken. A file's chip or path holds its name and lines
+ * among text that is not said, such as a folder or the chip's `L`, which no cue counts.
+ */
+function spokenParts(node: Text, block: HTMLElement) {
+  const parent = node.parentElement;
+  const chip = parent?.closest<HTMLElement>(FILE_CHIP_SELECTOR);
+  if (chip && block.contains(chip))
+    return "spokenFile" in chip.dataset && parent?.matches(FILE_LABEL_SELECTOR)
+      ? fileLinkLabelParts(node.data)
+      : [];
+  const unspoken = parent?.closest(UNSPOKEN_SELECTOR);
+  if (unspoken && block.contains(unspoken)) return [];
+  const path = parent?.localName === "code" && !parent.closest("pre");
+  return (path && readAloudFileParts(node.data)) || [{ start: 0, end: node.length }];
+}
+
 function spokenText(block: HTMLElement): SpokenText {
-  const nodes: Array<{ node: Text; at: number }> = [];
+  const nodes: Array<SpokenText["nodes"][number]> = [];
   let value = "";
   let previous: Element | null = null;
   const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
     if (!(node instanceof Text)) continue;
-    const unspoken = node.parentElement?.closest(UNSPOKEN_SELECTOR);
-    if (unspoken && block.contains(unspoken)) continue;
-    // Table cells and blocks render apart but hold no whitespace between them, which would run
-    // "Edit" and "edit" together into one word no spoken word matches.
-    const container = node.parentElement?.closest(`td, th, ${SPEECH_BLOCK_SELECTOR}`) ?? null;
-    if (container !== previous && value && !/\s$/.test(value)) value += "\n";
-    previous = container;
-    nodes.push({ node, at: value.length });
-    value += node.data;
+    for (const [index, part] of spokenParts(node, block).entries()) {
+      // Table cells and blocks render apart but hold no whitespace between them, which would run
+      // "Edit" and "edit" together into one word no spoken word matches.
+      const container = node.parentElement?.closest(`td, th, ${SPEECH_BLOCK_SELECTOR}`) ?? null;
+      if (container !== previous && value && !/\s$/.test(value)) value += "\n";
+      else if (index) value += " ";
+      previous = container;
+      nodes.push({ node, at: value.length, from: part.start, length: part.end - part.start });
+      value += node.data.slice(part.start, part.end);
+    }
   }
   return { value, nodes };
 }
@@ -382,7 +457,8 @@ function textOffset(text: SpokenText, node: Node, offset: number) {
   const at = document.createRange();
   at.setStart(node, offset);
   for (const entry of text.nodes) {
-    if (entry.node === node) return entry.at + Math.min(offset, entry.node.length);
+    if (entry.node === node && offset <= entry.from + entry.length)
+      return entry.at + Math.max(offset - entry.from, 0);
     if (at.comparePoint(entry.node, 0) > 0) return entry.at;
   }
   return null;
@@ -401,7 +477,7 @@ function point(text: SpokenText, offset: number, end: boolean) {
   for (let index = text.nodes.length - 1; index >= 0; index--) {
     const entry = text.nodes[index];
     if (entry && (entry.at < offset || (!end && entry.at === offset)))
-      return { node: entry.node, offset: Math.min(offset - entry.at, entry.node.length) };
+      return { node: entry.node, offset: entry.from + Math.min(offset - entry.at, entry.length) };
   }
   return null;
 }

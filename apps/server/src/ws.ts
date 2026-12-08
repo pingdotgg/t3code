@@ -401,6 +401,7 @@ const withLateConfigDiscovery = <E, R>(
     "resolve" | "streamDirectEndpoints" | "streamTailscaleServeFailure"
   >,
   environmentLabel: Effect.Effect<string>,
+  scratchRoot: Effect.Effect<Option.Option<string>>,
   options?: { readonly discoveryDeltas?: boolean },
 ) => {
   const discoveryDeltas = options?.discoveryDeltas === true;
@@ -476,6 +477,16 @@ const withLateConfigDiscovery = <E, R>(
     Stream.map((failure) => ({ type: "tailscaleServeFailureUpdated" as const, failure })),
   );
 
+  // A Git check that timed out during the snapshot left scratch off; deliver it once Git answers.
+  const lateScratchRoot =
+    config.scratchWorkspaceRoot === undefined
+      ? Stream.fromEffect(scratchRoot).pipe(
+          Stream.catchCause(() => Stream.empty),
+          Stream.filter(Option.isSome),
+          Stream.map((root) => ({ type: "scratchRootResolved" as const, root: root.value })),
+        )
+      : Stream.empty;
+
   let streamUpdatedDirectEndpoints = false;
 
   return Stream.merge(
@@ -484,7 +495,10 @@ const withLateConfigDiscovery = <E, R>(
       lateEditorConfig,
       Stream.merge(
         lateRemoteOpenTargets,
-        Stream.merge(lateDirectEndpoints, tailscaleServeFailureUpdates),
+        Stream.merge(
+          lateDirectEndpoints,
+          Stream.merge(tailscaleServeFailureUpdates, lateScratchRoot),
+        ),
       ),
     ),
   ).pipe(
@@ -569,6 +583,10 @@ const withLateConfigDiscovery = <E, R>(
                   : { version: 1, type: "snapshot", config: next },
               ],
             ];
+          }
+          case "scratchRootResolved": {
+            const next = { ...current, scratchWorkspaceRoot: event.root };
+            return [next, [{ version: 1, type: "snapshot", config: next }]];
           }
           case "keybindingsUpdated":
             return [{ ...current, ...event.payload }, [event]];
@@ -2541,6 +2559,11 @@ export const layerWsRpc = (
           observability: {
             logsDirectoryPath: config.logsDir,
             localTracingEnabled: true,
+            browserTraceUpload: {
+              gzip: true,
+              sampleRoutineSpans:
+                config.otlpTracesUrl === undefined && ServerConfig.sampleRoutineSpans(config),
+            },
             ...(config.otlpTracesUrl !== undefined
               ? {
                   otlpTracesUrl: HttpObservability.redactConfiguredUrl(config.otlpTracesUrl),
@@ -3038,6 +3061,7 @@ export const layerWsRpc = (
                         runtimeMode: input.runtimeMode,
                         interactionMode: input.interactionMode,
                         workspaceStrategy,
+                        ...(input.group === undefined ? {} : { group: input.group }),
                         ...(input.initialMessage === undefined
                           ? {}
                           : {
@@ -4630,6 +4654,7 @@ export const layerWsRpc = (
                   streamTailscaleServeFailure: directEndpoints.streamTailscaleServeFailure,
                 },
                 serverEnvironment.getDescriptor.pipe(Effect.map((descriptor) => descriptor.label)),
+                managedFolders.settledScratchRoot,
                 { discoveryDeltas: input.discoveryDeltas === true },
               );
               const events = Stream.concat(

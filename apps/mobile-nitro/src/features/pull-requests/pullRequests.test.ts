@@ -17,6 +17,7 @@ import {
   nextPullRequestListInput,
   pullRequestListHead,
   pullRequestListInput,
+  pullRequestListNotices,
   pullRequestStatKey,
   readPullRequestStat,
   withAnsweredPullRequestStats,
@@ -126,6 +127,20 @@ describe("pull request list pagination and stats cache", () => {
     expect(merged.entries.map((row) => [row.number, row.environmentId])).toEqual([
       [2, second],
       [1, first],
+    ]);
+  });
+
+  it("shows each notice once when environments report the same project error", () => {
+    const error = { projectId, projectTitle: "code", message: "GitHub sign-in expired" };
+    const merged = mergeEnvironmentPullRequestPages(
+      [first, second].map((environmentId) => ({
+        environmentId,
+        pages: pullRequestListHead(null, listResult([], { errors: [error] })),
+      })),
+    );
+    expect(pullRequestListNotices(["Laptop: timed out"], merged.errors)).toEqual([
+      "Laptop: timed out",
+      "code: GitHub sign-in expired",
     ]);
   });
 

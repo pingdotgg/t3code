@@ -16,7 +16,10 @@ import {
   type SubagentThreadTarget,
   subagentThreadTarget,
 } from "@t3tools/client-runtime/state/thread-subagents";
-import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-message";
+import {
+  resolveUserMessageFileCards,
+  resolveUserMessagePresentation,
+} from "@t3tools/client-runtime/user-message";
 import {
   isJsonToolText,
   threadReadTarget,
@@ -40,10 +43,10 @@ import {
 } from "@t3tools/client-runtime/work-log/presentation";
 import {
   type AssistantCitation,
-  type ChatAttachment,
   type EnvironmentId,
   isThreadMoveMessage,
   MessageId,
+  type OrchestrationMessageContext,
   type OrchestrationV2ProjectedTurnItem,
   type RunId,
   type ScopedThreadRef,
@@ -54,7 +57,10 @@ import {
   assistantCitationsToPlainText,
   collectAssistantCitations,
 } from "@t3tools/shared/assistantCitations";
-import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
+import {
+  collectComposerContextReferences,
+  replaceComposerContextReferences,
+} from "@t3tools/shared/composerContextReferences";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { proposedPlanTitle, stripDisplayedPlanMarkdown } from "@t3tools/shared/proposedPlanText";
 import { hostedThreadLink } from "@t3tools/shared/threadLinks";
@@ -63,23 +69,21 @@ import { msg, plural, part } from "gt-i18n";
 import { createContext, memo, useContext, useEffect, useRef, useState } from "react";
 import { useSecondClock } from "../../lib/useSecondClock.ts";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
-import { Image, Text, View } from "nitro-ui-renderer";
+import { Text, View } from "nitro-ui-renderer";
+import type { View as NativeView } from "nitro-ui-renderer/hybrids";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { copyText, openUrl } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
-import { useAssetUrl } from "../../state/assets.ts";
 import { orchestrationEnvironment } from "../../state/orchestration.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentThreadDetails, environmentThreadShells } from "../../state/threads.ts";
 import { Button } from "../../ui/Button.tsx";
-import { fileIconName, Icon } from "../../ui/Icon.tsx";
+import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
-import { imageLoaderFor } from "../../ui/RemoteImage.tsx";
 import { type Theme, useTheme } from "../../ui/theme.ts";
 import { alert, prompt } from "../../ui/uikit.ts";
-import { openAttachment } from "../files/openAttachment.ts";
 import { AgentRequestCard, isAgentRequestActivityGroup } from "./AgentRequestCards.tsx";
 import {
   openAssistantCitationSheet,
@@ -101,6 +105,14 @@ import {
   ThreadMovedDivider,
 } from "./ThreadHandoffRow.tsx";
 import { ViewedImages } from "./ViewedImages.tsx";
+import {
+  AttachmentFileCard,
+  AttachmentImage,
+  isImageAttachment,
+  isMediaAttachment,
+  UserMessageMedia,
+} from "./MessageAttachments.tsx";
+import { useTimelineEmbedWidth } from "./embedWidth.ts";
 import { type WorktreeSetupCardProps, WorktreeSetupFoldChip } from "./WorktreeSetupCard.tsx";
 
 /** What a row needs from the screen besides its own entry: toggles, copy and history. */
@@ -136,6 +148,8 @@ export interface TimelineRow {
   readonly compactionActive: boolean;
   readonly foldLoadFailed?: boolean;
   readonly worktreeSetupFold?: WorktreeSetupCardProps | null;
+  /** The cached entry can be out of date while the thread checks in. */
+  readonly dimmed?: boolean;
 }
 
 // toLocaleString builds a new ICU formatter per call, which is slow on Hermes.
@@ -252,12 +266,6 @@ const USER_OUTER_LAYOUT = {
   gap: 6,
 } as const;
 const USER_ATTRIBUTION_LAYOUT = { marginRight: 4 } as const;
-const USER_IMAGES_LAYOUT = {
-  flexDirection: "row",
-  flexWrap: "wrap",
-  justifyContent: "flex-end",
-  gap: 8,
-} as const;
 const USER_BUBBLE_LAYOUT = {
   gap: 8,
   paddingLeft: 14,
@@ -387,86 +395,23 @@ export const CopyButton = memo(function CopyButton(props: {
   );
 });
 
-function attachmentResource(attachment: ChatAttachment) {
-  return {
-    _tag: "attachment",
-    attachmentId: attachment.id,
-    fileName: attachment.name,
-    mimeType: attachment.mimeType,
-    disposition: "inline",
-  } as const;
-}
-
-function AttachmentImage(props: {
-  readonly environmentId: EnvironmentId;
-  readonly attachment: ChatAttachment;
-  readonly gallery?: ReadonlyArray<ChatAttachment>;
-  readonly width: number;
-  readonly height: number;
-}) {
-  const theme = useTheme();
-  const open = useOpenAttachment(props.attachment, props.gallery);
-  const url = useAssetUrl(props.environmentId, attachmentResource(props.attachment));
-  return (
-    <Pressable onPress={open}>
-      {url === null ? (
-        <View
-          layout={{ width: props.width, height: props.height }}
-          style={{ background: theme.subtle, cornerRadius: 14 }}
-        />
-      ) : (
-        <Image
-          image={imageLoaderFor(url)}
-          resizeMode="cover"
-          layout={{ width: props.width, height: props.height, overflow: "hidden" }}
-          style={{ background: theme.subtle, cornerRadius: 14 }}
-        />
-      )}
-    </Pressable>
+/** Attachments the message's text references as inline chips, which apps/mobile leaves out of its bubble. */
+function inlineReferencedAttachmentIds(message: {
+  readonly text: string;
+  readonly context?: OrchestrationMessageContext | undefined;
+}): ReadonlySet<string> {
+  const records = message.context?.records ?? [];
+  if (records.length === 0) return EMPTY_IDS;
+  const referenced = new Set(
+    collectComposerContextReferences(message.text).map((reference) => reference.contextId),
+  );
+  return new Set(
+    records.flatMap((record) =>
+      "attachmentId" in record && referenced.has(record.contextId) ? [record.attachmentId] : [],
+    ),
   );
 }
-
-function useOpenAttachment(attachment: ChatAttachment, gallery?: ReadonlyArray<ChatAttachment>) {
-  const { threadRef } = useActions();
-  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
-  return () => openAttachment(navigation, threadRef, attachment, gallery);
-}
-
-function AttachmentFile(props: {
-  readonly attachment: ChatAttachment;
-  readonly onBubble: boolean;
-}) {
-  const theme = useTheme();
-  const open = useOpenAttachment(props.attachment);
-  const color = props.onBubble ? theme.userBubbleForeground : theme.foreground;
-  return (
-    <Pressable
-      onPress={open}
-      layout={{
-        flexDirection: "row",
-        alignItems: "center",
-        gap: 8,
-        paddingLeft: 10,
-        paddingRight: 12,
-        paddingTop: 8,
-        paddingBottom: 8,
-      }}
-      style={{
-        background: props.onBubble ? `${theme.userBubbleForeground}26` : theme.subtle,
-        cornerRadius: 12,
-      }}
-    >
-      <Icon name={fileIconName(props.attachment.name)} size={16} color={color} />
-      <Text fontSize={14} color={color} numberOfLines={1} layout={{ flexShrink: 1 }}>
-        {props.attachment.name}
-      </Text>
-    </Pressable>
-  );
-}
-
-function isImage(attachment: ChatAttachment): boolean {
-  return attachment.type === "image" || attachment.mimeType.startsWith("image/");
-}
+const EMPTY_IDS: ReadonlySet<string> = new Set();
 
 const UserMessage = memo(function UserMessage(props: {
   readonly entry: Extract<ThreadFeedEntry, { type: "message" }>;
@@ -476,6 +421,9 @@ const UserMessage = memo(function UserMessage(props: {
   const m = useMessages();
   const { threadRef } = useActions();
   const { message } = props.entry;
+  // The column right of USER_OUTER_LAYOUT's 56 pt inset.
+  const mediaWidth = Math.max(0, useTimelineEmbedWidth() - 40);
+  const bubbleViews = useState(() => new Map<string, NativeView>())[0];
   if (isThreadMoveMessage(message)) {
     return (
       <ThreadMovedDivider
@@ -500,8 +448,24 @@ const UserMessage = memo(function UserMessage(props: {
   // Null for text that markdown would draw the same, which keeps its plain text node.
   const markdown = text.length > 0 ? userMessageMarkdown(presentation.text, shown) : null;
   const attachments = message.attachments ?? [];
-  const images = attachments.filter(isImage);
-  const files = attachments.filter((attachment) => !isImage(attachment));
+  // apps/mobile: media stands above the bubble, and a message of only files is file cards.
+  const standaloneMedia =
+    presentation.attribution !== "agent" && presentation.attribution !== "guest";
+  const media = standaloneMedia ? attachments.filter(isMediaAttachment) : [];
+  const fileCards = standaloneMedia
+    ? resolveUserMessageFileCards({
+        text: presentation.text,
+        attachments,
+        context: message.context,
+      })
+    : null;
+  const inlineAttachmentIds = inlineReferencedAttachmentIds(message);
+  const bubbleAttachments =
+    fileCards !== null
+      ? []
+      : // A referenced file reads as a plain label in the text, so its card stays to open it.
+        attachments.filter((attachment) => !(standaloneMedia && isMediaAttachment(attachment)));
+  const bubbleImages = bubbleAttachments.filter(isImageAttachment);
   return (
     <View>
       {modelSwitch ? (
@@ -523,21 +487,20 @@ const UserMessage = memo(function UserMessage(props: {
         ) : presentation.attribution === "guest" ? (
           <GuestMessageName name={presentation.guestName ?? m(msg("Guest"))} />
         ) : null}
-        {images.length > 0 ? (
-          <View layout={USER_IMAGES_LAYOUT}>
-            {images.map((attachment) => (
-              <AttachmentImage
-                key={attachment.id}
-                environmentId={threadRef.environmentId}
-                attachment={attachment}
-                gallery={images}
-                width={180}
-                height={140}
-              />
-            ))}
-          </View>
+        {media.length > 0 ? (
+          <UserMessageMedia threadRef={threadRef} attachments={media} maxWidth={mediaWidth} />
         ) : null}
-        {text.length > 0 || files.length > 0 || citations.length > 0 ? (
+        {fileCards?.map((attachment) => (
+          <AttachmentFileCard
+            key={attachment.id}
+            threadRef={threadRef}
+            attachment={attachment}
+            maxWidth={mediaWidth}
+            download
+          />
+        ))}
+        {fileCards === null &&
+        (text.length > 0 || bubbleAttachments.length > 0 || citations.length > 0) ? (
           <View layout={USER_BUBBLE_LAYOUT} style={styles.userBubble}>
             {presentation.attribution === "guest" ? <GuestBubbleTint /> : null}
             {citations.length > 0 ? (
@@ -566,6 +529,7 @@ const UserMessage = memo(function UserMessage(props: {
                       fontWeight="medium"
                       color={theme.userBubbleForeground}
                       numberOfLines={1}
+                      iosRenderer="label"
                     >
                       {assistantCitationLabel(match.citation)}
                     </Text>
@@ -573,9 +537,31 @@ const UserMessage = memo(function UserMessage(props: {
                 ))}
               </View>
             ) : null}
-            {files.map((attachment) => (
-              <AttachmentFile key={attachment.id} attachment={attachment} onBubble />
-            ))}
+            {bubbleAttachments.map((attachment) =>
+              isImageAttachment(attachment) ? (
+                <AttachmentImage
+                  key={attachment.id}
+                  threadRef={threadRef}
+                  attachment={attachment}
+                  gallery={bubbleImages}
+                  views={bubbleViews}
+                  size={
+                    inlineAttachmentIds.size > 0
+                      ? { width: 96, height: 96 }
+                      : { width: mediaWidth - 28, height: Math.round((mediaWidth - 28) / 1.3) }
+                  }
+                  cornerRadius={14}
+                  background={`${theme.userBubbleForeground}26`}
+                />
+              ) : (
+                <AttachmentFileCard
+                  key={attachment.id}
+                  threadRef={threadRef}
+                  attachment={attachment}
+                  maxWidth={mediaWidth - 28}
+                />
+              ),
+            )}
             {markdown !== null ? (
               <MessageMarkdown threadRef={threadRef} text={markdown} variant="userBubble" />
             ) : text.length > 0 ? (
@@ -605,6 +591,8 @@ const AssistantMessage = memo(function AssistantMessage(props: {
   const theme = useTheme();
   const { threadRef, canQuote, onQuote } = useActions();
   const { message } = props.entry;
+  const embedWidth = useTimelineEmbedWidth();
+  const views = useState(() => new Map<string, NativeView>())[0];
   const itemId = message.projectedItem?.item.id;
   const liveText = useAtomValue(
     message.streaming && itemId !== undefined
@@ -621,16 +609,24 @@ const AssistantMessage = memo(function AssistantMessage(props: {
         <MessageMarkdown threadRef={threadRef} text={text} streaming={message.streaming} />
       ) : null}
       {attachments.map((attachment) =>
-        isImage(attachment) ? (
+        isImageAttachment(attachment) ? (
           <AttachmentImage
             key={attachment.id}
-            environmentId={threadRef.environmentId}
+            threadRef={threadRef}
             attachment={attachment}
-            width={220}
-            height={170}
+            gallery={attachments.filter(isImageAttachment)}
+            views={views}
+            fitWidth={embedWidth}
+            cornerRadius={14}
+            background={theme.subtle}
           />
         ) : (
-          <AttachmentFile key={attachment.id} attachment={attachment} onBubble={false} />
+          <AttachmentFileCard
+            key={attachment.id}
+            threadRef={threadRef}
+            attachment={attachment}
+            maxWidth={embedWidth}
+          />
         ),
       )}
       {props.showMeta ? (
@@ -725,6 +721,7 @@ const RunFold = memo(function RunFold(props: {
             fontWeight="medium"
             color={theme.muted}
             numberOfLines={1}
+            iosRenderer="core-text"
             layout={FLEX_SHRINK}
           >
             {label}
@@ -764,7 +761,7 @@ function ThinkingRow(props: { readonly entry: Extract<ThreadFeedEntry, { type: "
       }}
     >
       <Icon name="brain" size={14} color={theme.iconSubtle} />
-      <Text fontSize={14} color={theme.working} numberOfLines={1}>
+      <Text fontSize={14} color={theme.working} numberOfLines={1} iosRenderer="label">
         {label}
       </Text>
     </View>
@@ -805,6 +802,7 @@ const WorkToggle = memo(function WorkToggle(props: {
           fontSize={14}
           color={entry.shimmer ? theme.working : theme.secondary}
           numberOfLines={1}
+          iosRenderer="label"
           layout={FLEX_ONE}
         >
           {entry.summary}
@@ -1316,7 +1314,13 @@ function Subagents(props: {
         >
           <Icon name="person.2" size={16} color={theme.iconMuted} />
           <View layout={{ flex: 1, gap: 2 }}>
-            <Text fontSize={14} fontWeight="medium" color={theme.foreground} numberOfLines={1}>
+            <Text
+              fontSize={14}
+              fontWeight="medium"
+              color={theme.foreground}
+              numberOfLines={1}
+              iosRenderer="label"
+            >
               {m(
                 msg`${plural({ count: agents.length }, { one: part`${{ count: agents.length }} subagent`, other: part`${{ count: agents.length }} subagents` })}`,
               )}
@@ -1329,6 +1333,7 @@ function Subagents(props: {
                   : theme.muted
               }
               numberOfLines={1}
+              iosRenderer="label"
             >
               {summary}
             </Text>
@@ -1384,6 +1389,7 @@ function Subagents(props: {
                   fontWeight="medium"
                   color={theme.foreground}
                   numberOfLines={1}
+                  iosRenderer="label"
                   layout={{ flexShrink: 1 }}
                 >
                   {formatSubagentDisplayTitle(agent.title || m(msg("Subagent")))}
@@ -1393,6 +1399,7 @@ function Subagents(props: {
                   color={live ? theme.working : theme.muted}
                   layout={{ flex: 1 }}
                   numberOfLines={1}
+                  iosRenderer="label"
                 >
                   {summarizeSubagentStatuses([agent.status], m)}
                 </Text>
@@ -1505,8 +1512,20 @@ const ActivityGroup = memo(function ActivityGroup(props: {
   );
 });
 
+const SYNC_DIMMED_STYLE = { opacity: 0.76 } as const;
+const UNDIMMED_STYLE = { opacity: 1 } as const;
+
 /** One timeline cell, as apps/mobile's renderFeedEntry draws each entry kind. */
 export const TimelineEntry = memo(function TimelineEntry(props: { readonly row: TimelineRow }) {
+  // Always wrapped, so a sync that starts or ends does not rebuild the cell.
+  return (
+    <View style={props.row.dimmed ? SYNC_DIMMED_STYLE : UNDIMMED_STYLE}>
+      <TimelineEntryContent row={props.row} />
+    </View>
+  );
+});
+
+function TimelineEntryContent(props: { readonly row: TimelineRow }) {
   const { entry } = props.row;
   switch (entry.type) {
     case "message":
@@ -1538,7 +1557,7 @@ export const TimelineEntry = memo(function TimelineEntry(props: { readonly row: 
     case "mcp-app":
       return <McpAppEntry entry={entry} />;
   }
-});
+}
 
 function SentMessageEntry(props: { readonly text: string }) {
   const { threadRef } = useActions();
@@ -1591,6 +1610,8 @@ export function PendingGuestMessageRow(props: {
   readonly message: ThreadGuestMessage;
 }) {
   const { threadRef } = useActions();
+  // Inside the pending bubble's 14 pt padding and 1 pt border.
+  const mediaWidth = Math.max(0, useTimelineEmbedWidth() - 40 - 30);
   return (
     <ThreadGuestPendingMessage
       threadRef={threadRef}
@@ -1598,26 +1619,22 @@ export function PendingGuestMessageRow(props: {
       message={props.message}
       renderAttachments={(attachments) => {
         if (attachments.length === 0) return null;
-        const images = attachments.filter(isImage);
-        const files = attachments.filter((attachment) => !isImage(attachment));
+        const media = attachments.filter(isMediaAttachment);
         return (
-          <View layout={{ gap: 6 }}>
-            {images.length > 0 ? (
-              <View layout={USER_IMAGES_LAYOUT}>
-                {images.map((attachment) => (
-                  <AttachmentImage
-                    key={attachment.id}
-                    environmentId={threadRef.environmentId}
-                    attachment={attachment}
-                    width={180}
-                    height={140}
-                  />
-                ))}
-              </View>
+          <View layout={{ gap: 6, alignItems: "flex-end" }}>
+            {media.length > 0 ? (
+              <UserMessageMedia threadRef={threadRef} attachments={media} maxWidth={mediaWidth} />
             ) : null}
-            {files.map((attachment) => (
-              <AttachmentFile key={attachment.id} attachment={attachment} onBubble={false} />
-            ))}
+            {attachments
+              .filter((attachment) => !isMediaAttachment(attachment))
+              .map((attachment) => (
+                <AttachmentFileCard
+                  key={attachment.id}
+                  threadRef={threadRef}
+                  attachment={attachment}
+                  maxWidth={mediaWidth}
+                />
+              ))}
           </View>
         );
       }}
