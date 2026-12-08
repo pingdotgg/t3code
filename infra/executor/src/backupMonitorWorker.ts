@@ -25,37 +25,39 @@ export default BackupMonitor.make(
         workersDev: false,
         env: {
           EXECUTOR_STAGE: stage,
-          EXECUTOR_BACKUP_BUCKET: `${name}-backups`,
         },
       };
     }),
   ),
   Effect.gen(function* () {
-    const bucket = yield* Cloudflare.R2.ReadBucket(yield* ExecutorBackups);
-    const stage = yield* Config.String("EXECUTOR_STAGE");
-    const bucketName = yield* Config.String("EXECUTOR_BACKUP_BUCKET");
+    const backups = yield* ExecutorBackups;
+    const bucket = yield* Cloudflare.R2.ReadBucket(backups);
+    const bucketNameOutput = yield* backups.bucketName;
     const webhookUrl = Option.filter(
       yield* Config.option(Config.Redacted("EXECUTOR_BACKUP_ALERT_WEBHOOK_URL")),
       (value) => Redacted.value(value).trim().length > 0,
     );
 
     yield* Cloudflare.Workers.cron(BACKUP_MONITOR_CRON, () =>
-      checkBackupFreshness({
-        bucket,
-        bucketName,
-        stage,
-        webhookUrl,
-      }).pipe(
-        Effect.provide(FetchHttpClient.layer),
-        Effect.catchTags({
-          BackupAlertWebhookError: (error) =>
-            Effect.logError("Executor backup alert webhook delivery failed", {
-              bucket: bucketName,
-              stage,
-              status: error.status,
-            }),
-        }),
-      ),
+      Effect.gen(function* () {
+        const bucketName = yield* bucketNameOutput;
+        const stage = yield* Config.String("EXECUTOR_STAGE").pipe(Config.withDefault("unknown"));
+        yield* checkBackupFreshness({
+          bucket,
+          bucketName,
+          stage,
+          webhookUrl,
+        }).pipe(
+          Effect.catchTags({
+            BackupAlertWebhookError: (error) =>
+              Effect.logError("Executor backup alert webhook delivery failed", {
+                bucket: bucketName,
+                stage,
+                status: error.status,
+              }),
+          }),
+        );
+      }).pipe(Effect.provide(FetchHttpClient.layer)),
     );
 
     return {};
