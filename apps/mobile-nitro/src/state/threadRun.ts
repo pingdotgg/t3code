@@ -29,12 +29,20 @@ import { msg } from "gt-i18n";
 
 import { m as mNow } from "../i18n/messages.ts";
 import { randomUUID } from "../platform/native.ts";
+import { freshSessionAtom } from "./composerDrafts.ts";
 import { appAtomRegistry } from "./registry.ts";
 import { environmentThreadDetails, threadEnvironment } from "./threads.ts";
 
 type ThreadRef = { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
 
 const threadKey = (ref: ThreadRef) => `${ref.environmentId}:${ref.threadId}`;
+
+// Continuing the interrupted run would stay in the session /clear is about to replace.
+const resumableRunIdOf = (
+  projection: Parameters<typeof deriveResumableRunId>[0],
+  runtime: Parameters<typeof deriveResumableRunId>[1],
+  freshSessionPending: boolean,
+) => (freshSessionPending ? null : deriveResumableRunId(projection, runtime));
 
 /** What the composer offers while a thread works or waits: Stop, Steer, Resume and the queue. */
 export interface ThreadRunControls {
@@ -57,6 +65,7 @@ export function useThreadRunControls(ref: ThreadRef): ThreadRunControls {
   const thread = useAtomValue(environmentThreadDetails.threadAtom(ref));
   const workflow = useAtomValue(environmentThreadDetails.queueWorkflowAtom(ref));
   const queuedCount = useAtomValue(environmentThreadDetails.queuedCountAtom(ref));
+  const freshSessionPending = useAtomValue(freshSessionAtom(threadKey(ref)));
   if (thread === null) return { ...IDLE, queuedCount };
   const { projection } = thread;
   const runtime = deriveThreadRuntime(projection);
@@ -70,7 +79,7 @@ export function useThreadRunControls(ref: ThreadRef): ThreadRunControls {
     canSteer: workflow?.canPromoteToSteer === true && !runStopRequested(projection, activeRunId),
     canResume: canResumeThread(
       projection,
-      deriveResumableRunId(projection, runtime),
+      resumableRunIdOf(projection, runtime, freshSessionPending),
       workflow?.isHeld === true,
     ),
     queuedCount,
@@ -102,7 +111,11 @@ export function resumeThreadRun(ref: ThreadRef, modelSelection: ModelSelection |
       runtimeMode: projection.thread.runtimeMode,
       interactionMode: projection.thread.interactionMode,
     },
-    resumableRunId: deriveResumableRunId(projection, runtime),
+    resumableRunId: resumableRunIdOf(
+      projection,
+      runtime,
+      appAtomRegistry.get(freshSessionAtom(threadKey(ref))),
+    ),
     queueHeld: workflow?.isHeld === true,
     runtimeMode: projection.thread.runtimeMode,
     interactionMode: projection.thread.interactionMode,

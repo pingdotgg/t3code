@@ -457,6 +457,33 @@ it("Enter on an empty prompt resumes an interrupted thread", async () => {
   );
 });
 
+it("/clear on an interrupted thread offers Send instead of Resume", async () => {
+  const history = threadWithHistory("interrupted-clear", 1);
+  const interruptedRun = { ...history.runs[0]!, status: "interrupted" as const };
+  const thread = { ...history, runs: [interruptedRun] };
+  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  await expect.element(page.getByRole("button", { name: "Resume thread" })).toBeVisible();
+
+  await userEvent.click(page.getByTestId("composer-editor"));
+  await insertText("/clear");
+  await userEvent.keyboard("{Enter}");
+
+  await expect.element(page.getByText("Your next message starts a fresh session")).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Resume thread" })).not.toBeInTheDocument();
+});
+
 it("a mounted thread view lets go of the thread structures it has replaced", async () => {
   // Items are shared with the fixture, so a reopen's snapshot also carries the earlier updates.
   const history = threadWithHistory("updated", 3);
