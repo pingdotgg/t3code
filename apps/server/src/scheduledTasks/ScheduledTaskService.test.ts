@@ -13,6 +13,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
@@ -706,6 +707,101 @@ it.effect("a one-time task is removed once its turn completes", () =>
       yield* TestClock.adjust("2 minutes");
       // The dispatch alone keeps it: the turn can still fail.
       assert.isNull(Option.getOrThrow(yield* Fiber.join(recorded))?.nextRunAt);
+      yield* Deferred.succeed(ended, undefined);
+      yield* Fiber.join(gone);
+      assert.lengthOf((yield* service.list()).tasks, 0);
+    }).pipe(Effect.provide(layer));
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("a one-time task is removed when a queued run completes after more than 24 hours", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(Date.parse("2026-11-01T07:00:00.000Z"));
+    const projectId = ProjectId.make("project:test");
+    const ended = yield* Deferred.make<void>();
+    const sent = yield* Ref.make("");
+    const currentRun = yield* Ref.make<{
+      readonly id: string;
+      readonly status: "queued" | "completed";
+      readonly rootNodeId: string;
+    }>({ id: "run:1", status: "queued", rootNodeId: "node:root" });
+    const waitCalls = yield* Ref.make(0);
+    const layer = ScheduledTaskService.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          ManagedPolicy.layerTest(),
+          Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
+          Layer.mock(ThreadManagementService.ThreadManagementService)({
+            sendToThread: (input) => Ref.set(sent, input.messageId).pipe(Effect.as({} as never)),
+            getThreadShell: () => Effect.succeed(threadShell(projectId)),
+            getProjectThreadRecords: () =>
+              Effect.zipWith(Ref.get(sent), Ref.get(currentRun), (userMessageId, run) => ({
+                runs: [{ ...run, userMessageId }],
+              })) as never,
+            waitForThread: (input) =>
+              Ref.update(waitCalls, (count) => count + 1).pipe(
+                Effect.flatMap(() =>
+                  Effect.raceFirst(
+                    Deferred.await(ended),
+                    Effect.sleep(Duration.millis(input.timeoutMs)),
+                  ),
+                ),
+                Effect.flatMap(() => Ref.get(currentRun)),
+                Effect.map(
+                  (run) =>
+                    ({
+                      threadId: input.threadId,
+                      run: { ...run, id: input.runId, userMessageId: "" },
+                      timedOut: run.status !== "completed",
+                    }) as never,
+                ),
+              ),
+          }),
+          Layer.mock(SecretRequests.SecretRequests)({}),
+          Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+            namedProjectsRoot: "/projects",
+            isScratchProject: () => Effect.succeed(false),
+          }),
+          NodeCrypto.layer,
+          Scheduler.layer,
+        ),
+      ),
+    );
+    yield* Effect.gen(function* () {
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      const { task } = yield* service.upsert({
+        id: ScheduledTaskId.make("task:once-queued"),
+        title: "Release notes",
+        prompt: "Draft the release notes",
+        enabled: true,
+        schedule: { type: "once", runAt: "2026-11-01T07:01:00.000Z" },
+        projectId,
+        threadId: ThreadId.make("thread:once"),
+        workspaceStrategy: { type: "root" },
+        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+      });
+      const dispatched = service.subscribeList().pipe(
+        Stream.map(({ tasks }) => tasks.find((candidate) => candidate.id === task.id)),
+        Stream.filter((current) => current?.lastRunStatus === "succeeded"),
+        Stream.runHead,
+      );
+      const removed = service.subscribeList().pipe(
+        Stream.filter(({ tasks }) => tasks.every((candidate) => candidate.id !== task.id)),
+        Stream.runHead,
+      );
+      const recorded = yield* Effect.forkChild(dispatched);
+      const gone = yield* Effect.forkChild(removed);
+      yield* TestClock.adjust("2 minutes");
+      assert.isNull(Option.getOrThrow(yield* Fiber.join(recorded))?.nextRunAt);
+      yield* TestClock.adjust("25 hours");
+      assert.equal(yield* Ref.get(waitCalls), 2);
+      yield* Ref.set(currentRun, {
+        id: "run:1",
+        status: "completed" as const,
+        rootNodeId: "node:root",
+      });
       yield* Deferred.succeed(ended, undefined);
       yield* Fiber.join(gone);
       assert.lengthOf((yield* service.list()).tasks, 0);

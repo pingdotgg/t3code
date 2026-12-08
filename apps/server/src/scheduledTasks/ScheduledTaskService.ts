@@ -1003,13 +1003,25 @@ export const layer = Layer.effect(
         scheduledRunMessageId: messageId,
       });
       if (dispatched === undefined) return yield* finished;
-      const { run } = yield* threadManagement.waitForThread({
-        ...thread,
-        runId: dispatched.id,
-        timeoutMs: RUN_OUTCOME_WAIT_MS,
-      });
-      if (run === null) return yield* finished;
-      if (!ThreadManagementService.isTerminalRunStatus(run.status)) return;
+      let runId = dispatched.id;
+      let run = dispatched;
+      while (true) {
+        const waited = yield* threadManagement.waitForThread({
+          ...thread,
+          runId,
+          timeoutMs: RUN_OUTCOME_WAIT_MS,
+        });
+        if (waited.run === null) return yield* finished;
+        run = waited.run;
+        if (ThreadManagementService.isTerminalRunStatus(run.status)) break;
+        runId = run.id;
+        const stillPending = yield* sql<{ pending: number }>`
+          SELECT 1 AS pending FROM scheduled_tasks
+          WHERE task_id = ${taskId} AND pending_outcome_message_id = ${messageId}
+          LIMIT 1
+        `;
+        if (stillPending.length === 0) return;
+      }
       const clearHeldWarning = () =>
         sql`
           UPDATE scheduled_tasks
