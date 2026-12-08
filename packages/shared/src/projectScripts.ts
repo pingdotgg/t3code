@@ -80,12 +80,12 @@ export function projectScriptTerminalInput(
 /**
  * The shell exiting ends the session, and clients close a terminal whose shell exits.
  * A trailing `;` would leave `; && exit`, which shells reject. A trailing comment
- * swallows the exit, and multiline commands are left alone because a heredoc delimiter
- * must stay alone on its line, so those terminals just stay open.
+ * swallows the exit. Multiline commands (a heredoc delimiter must stay alone on its line)
+ * and ones whose trimmed end is a backslash escape are left alone and stay open.
  */
 export function closeOnSuccessCommand(command: string): string {
   const trimmed = command.replace(/[\s;]+$/, "");
-  return /[\r\n]/.test(trimmed) ? command : `${trimmed} && exit`;
+  return /[\r\n]|\\$/.test(trimmed) ? command : `${trimmed} && exit`;
 }
 
 /**
