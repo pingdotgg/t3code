@@ -9570,15 +9570,19 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
     { trigger: "startup", started: false, resume: "manual" },
     { trigger: "shutdown", started: false, resume: "manual" },
     { trigger: "startup", started: true, resume: "completed" },
+    { trigger: "startup", started: true, resume: "completed", background: true },
+    { trigger: "shutdown", started: true, resume: "completed", background: true },
     { trigger: "startup", started: true, resume: "stopped" },
     { trigger: "startup", started: true, resume: "failed" },
   ] as const)(
     "preserves queued messages across $trigger with started=$started and resume=$resume",
-    ({ trigger, started, resume: outcome }) =>
+    (scenario) =>
       Effect.gen(function* () {
+        const { trigger, started, resume: outcome } = scenario;
+        const background = "background" in scenario;
         const orchestrator = yield* Orchestrator.OrchestratorV2;
         const recovery = yield* ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService;
-        const threadId = ThreadId.make(`queue-hold-${trigger}-${started}-${outcome}`);
+        const threadId = ThreadId.make(`queue-hold-${trigger}-${started}-${outcome}-${background}`);
         yield* orchestrator.dispatch({
           type: "thread.create",
           createdBy: "user",
@@ -9632,10 +9636,66 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
                   runAttemptId: source.activeAttemptId,
                   nativeTurnRef: null,
                   ordinal: 1,
-                  status: "running",
+                  status: background ? "completed" : "running",
                   startedAt: yield* DateTime.now,
-                  completedAt: null,
+                  completedAt: background ? yield* DateTime.now : null,
                 },
+              },
+            ],
+          });
+        }
+        if (background) {
+          const now = yield* DateTime.now;
+          const providerThread = before.providerThreads.find(
+            (row) => row.id === source.providerThreadId,
+          )!;
+          const sessionId = ProviderSessionId.make(`${threadId}:session`);
+          yield* (yield* EventSink.EventSinkV2).write({
+            events: [
+              {
+                id: EventId.make(`${threadId}:background-session`),
+                type: "provider-session.attached",
+                threadId,
+                occurredAt: now,
+                payload: {
+                  id: sessionId,
+                  driver,
+                  providerInstanceId: source.providerInstanceId,
+                  status: "ready",
+                  cwd: process.cwd(),
+                  model: modelSelection.model,
+                  capabilities: CodexProviderCapabilitiesV2,
+                  createdAt: now,
+                  updatedAt: now,
+                  lastError: null,
+                },
+              },
+              {
+                id: EventId.make(`${threadId}:background-thread`),
+                type: "provider-thread.updated",
+                threadId,
+                occurredAt: now,
+                payload: {
+                  ...providerThread,
+                  providerSessionId: sessionId,
+                  status: "active",
+                  updatedAt: now,
+                  nativeThreadRef: {
+                    driver: providerThread.driver,
+                    nativeId: `${threadId}:native`,
+                    strength: "strong",
+                  },
+                  pendingBackgroundTasks: [
+                    { taskId: "awaited-command", kind: "command", awaited: true },
+                  ],
+                },
+              },
+              {
+                id: EventId.make(`${threadId}:background-completed`),
+                type: "run.updated",
+                threadId,
+                occurredAt: now,
+                payload: { ...source, status: "completed", startedAt: now, completedAt: now },
               },
             ],
           });
@@ -9663,7 +9723,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         const held = yield* orchestrator.getThreadProjection(threadId);
         assert.deepEqual(
           held.runs.map((run) => run.status),
-          [started ? "cancelled" : "queued", "queued", "queued"],
+          [background ? "completed" : started ? "cancelled" : "queued", "queued", "queued"],
         );
         if (!started) {
           assert.deepInclude(

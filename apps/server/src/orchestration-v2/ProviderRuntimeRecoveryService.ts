@@ -261,6 +261,12 @@ export const make = Effect.gen(function* () {
     ) {
       const now = yield* DateTime.now;
       const projection = yield* rewindUnacceptedRuns(stored);
+      const continuationSource = continueAfterRestart
+        ? restartContinuationRun(
+            { ...projection, providerSessions: sessionsLiveAtStart(projection, stoppedThisPass) },
+            now,
+          )
+        : undefined;
       let runs = [] as Array<OrchestrationV2ThreadProjection["runs"][number]>;
       for (const run of nonterminalRuns(projection)) {
         if (run.status === "waiting") {
@@ -582,6 +588,7 @@ export const make = Effect.gen(function* () {
       runs = runs.filter((run) => !keptRuns.some((kept) => kept.id === run.id));
       const interruptedRun = runs.at(-1);
       const queueHoldRecoveryOfRunId =
+        continuationSource?.id ??
         interruptedRun?.usageLimitContinuationOfRunId ??
         interruptedRun?.id ??
         projection.thread.limitRecovery?.runId;
@@ -1011,13 +1018,7 @@ export const make = Effect.gen(function* () {
           },
         });
       }
-      const continuationRun =
-        continueAfterRestart && trigger === "startup"
-          ? restartContinuationRun(
-              { ...projection, providerSessions: sessionsLiveAtStart(projection, stoppedThisPass) },
-              now,
-            )
-          : undefined;
+      const continuationRun = trigger === "startup" ? continuationSource : undefined;
       let processLossCount = 1;
       // Normal upgrades must not exhaust an unfinished turn's crash allowance.
       if (
