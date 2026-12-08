@@ -4,6 +4,11 @@ import { describe, expect, it } from "vite-plus/test";
 import { chooseLoadBalancedEnvironment } from "./loadBalancing.ts";
 
 const now = 100_000;
+const GiB = 1024 ** 3;
+const disk = (freeGiB: number, totalGiB: number) => ({
+  diskFreeBytes: freeGiB * GiB,
+  diskTotalBytes: totalGiB * GiB,
+});
 const host: HostResourcesSnapshot = {
   sampledAt: now,
   cpuUtilization: 0.1,
@@ -95,6 +100,147 @@ describe("chooseLoadBalancedEnvironment", () => {
         now,
       ),
     ).toBe("old");
+  });
+
+  it("drains to the host with disk room and calm storage, as between max-1 and max-2", () => {
+    const max = { ...host, totalMemoryBytes: 128 * GiB, availableMemoryBytes: 96 * GiB };
+    const choice = chooseLoadBalancedEnvironment(
+      [
+        {
+          environmentId: "max-1",
+          resources: {
+            ...max,
+            cpuUtilization: 0.25,
+            loadAverage: 8,
+            diskFreeBytes: Math.round(0.118 * 2048 * GiB),
+            diskTotalBytes: 2048 * GiB,
+            ioPressureLevel: "elevated",
+          },
+          weight: 1,
+        },
+        {
+          environmentId: "max-2",
+          resources: {
+            ...max,
+            cpuUtilization: 0.43,
+            loadAverage: 13.76,
+            diskFreeBytes: Math.round(0.54 * 2048 * GiB),
+            diskTotalBytes: 2048 * GiB,
+            ioPressureLevel: "none",
+          },
+          weight: 1,
+        },
+      ],
+      now,
+    );
+    expect(choice).toBe("max-2");
+  });
+
+  it("prefers a busy host with disk room over an idle one that is nearly full", () => {
+    const nearlyFull = { ...host, diskFreeBytes: 3 * GiB, diskTotalBytes: 1024 * GiB };
+    expect(
+      chooseLoadBalancedEnvironment(
+        [
+          { environmentId: "nearly-full", resources: nearlyFull, weight: 1 },
+          {
+            environmentId: "busy",
+            resources: { ...host, loadAverage: 28, ...disk(512, 1024) },
+            weight: 1,
+          },
+        ],
+        now,
+      ),
+    ).toBe("busy");
+    // A fleet with no disk room still places the chat.
+    expect(
+      chooseLoadBalancedEnvironment(
+        [
+          { environmentId: "nearly-full", resources: nearlyFull, weight: 1 },
+          {
+            environmentId: "full-and-busy",
+            resources: { ...nearlyFull, loadAverage: 28, diskFreeBytes: GiB },
+            weight: 1,
+          },
+        ],
+        now,
+      ),
+    ).toBe("nearly-full");
+  });
+
+  it("counts the gigabytes left on a small disk, not only its share", () => {
+    const choice = chooseLoadBalancedEnvironment(
+      [
+        { environmentId: "small-disk", resources: { ...host, ...disk(6, 40) }, weight: 1 },
+        {
+          environmentId: "large-disk",
+          resources: { ...host, loadAverage: 20, ...disk(512, 1024) },
+          weight: 1,
+        },
+      ],
+      now,
+    );
+    expect(choice).toBe("large-disk");
+  });
+
+  it("prefers a busier host whose storage keeps up over an idle one stalled on IO", () => {
+    const choice = chooseLoadBalancedEnvironment(
+      [
+        { environmentId: "stalled", resources: { ...host, ioPressureLevel: "severe" }, weight: 1 },
+        {
+          environmentId: "keeping-up",
+          resources: { ...host, loadAverage: 24, ioPressureLevel: "none" },
+          weight: 1,
+        },
+      ],
+      now,
+    );
+    expect(choice).toBe("keeping-up");
+  });
+
+  it("uses the tightest T3 storage volume when multiple volumes are reported", () => {
+    const choice = chooseLoadBalancedEnvironment(
+      [
+        {
+          environmentId: "tight-data-volume",
+          resources: {
+            ...host,
+            ...disk(190, 4096),
+            disks: [
+              { mount: "/", freeBytes: 4 * GiB, totalBytes: 40 * GiB, isT3Storage: true },
+              { mount: "/bulk", freeBytes: 190 * GiB, totalBytes: 4096 * GiB, isT3Storage: true },
+              { mount: "/boot", freeBytes: 500 * 1024 ** 2, totalBytes: GiB, isT3Storage: false },
+            ],
+          },
+          weight: 1,
+        },
+        {
+          environmentId: "healthy-peer",
+          resources: { ...host, loadAverage: 24, ...disk(2000, 4096) },
+          weight: 1,
+        },
+      ],
+      now,
+    );
+    expect(choice).toBe("healthy-peer");
+  });
+
+  it("ignores non-finite disk bytes so NaN never poisons selection", () => {
+    const choice = chooseLoadBalancedEnvironment(
+      [
+        {
+          environmentId: "bad-disk",
+          resources: { ...host, loadAverage: 28, diskFreeBytes: Number.NaN, diskTotalBytes: 100 },
+          weight: 1,
+        },
+        {
+          environmentId: "healthy",
+          resources: { ...host, loadAverage: 4, ...disk(512, 1024) },
+          weight: 1,
+        },
+      ],
+      now,
+    );
+    expect(choice).toBe("healthy");
   });
 
   it("never picks a host with no free cores over one with room", () => {

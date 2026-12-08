@@ -3,6 +3,7 @@ import { assert, describe, expect, it } from "@effect/vitest";
 import type * as NodeOS from "node:os";
 import * as AgentScope from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { chooseLoadBalancedEnvironment } from "@t3tools/shared/loadBalancing";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -357,6 +358,41 @@ describe("HostResources.layer", () => {
     }).pipe(Effect.provide(layerConfig)),
   );
 
+  it.effect(
+    "summarizes the tightest T3 volume for placement even when mount discovery omits it",
+    () =>
+      Effect.gen(function* () {
+        setup();
+        host.disk = { bavail: 4 * 1024 * 1024, blocks: 40 * 1024 * 1024, bsize: 1024 };
+        host.worktreesDisk = {
+          bavail: 190 * 1024 * 1024,
+          blocks: 4096 * 1024 * 1024,
+          bsize: 1024,
+        };
+        const snapshot = yield* read;
+        expect(snapshot.diskFreeBytes).toBe(4 * GiB);
+        expect(snapshot.diskTotalBytes).toBe(40 * GiB);
+        expect(snapshot.disks).toBeUndefined();
+
+        const healthyPeer = {
+          ...snapshot,
+          cpuUtilization: 0.6,
+          loadAverage: 5,
+          diskFreeBytes: 2048 * GiB,
+          diskTotalBytes: 4096 * GiB,
+        };
+        expect(
+          chooseLoadBalancedEnvironment(
+            [
+              { environmentId: "constrained", resources: snapshot, weight: 1 },
+              { environmentId: "healthy", resources: healthyPeer, weight: 1 },
+            ],
+            snapshot.sampledAt,
+          ),
+        ).toBe("healthy");
+      }).pipe(Effect.provide(linuxHost(unlimitedCgroup))),
+  );
+
   it.effect("bounds total in-flight native FS probes when realpath and statfs stall", () =>
     Effect.gen(function* () {
       setup();
@@ -664,6 +700,18 @@ describe("pressure levels", () => {
     expect(HostResources.nextPressureLevels(levels(previous), sample)).toEqual(levels(expected));
   });
 
+  it.each([
+    { total: 4096, free: 600, expected: "none" },
+    { total: 4096, free: 400, expected: "elevated" },
+    { total: 4096, free: 190, expected: "severe" },
+    { total: 40, free: 8, expected: "none" },
+    { total: 40, free: 5, expected: "elevated" },
+    { total: 40, free: 3, expected: "severe" },
+  ] as const)("grades $free GiB free of $total GiB as $expected", ({ total, free, expected }) => {
+    const sample = { ...quiet, diskFreeBytes: free * GiB, diskTotalBytes: total * GiB };
+    expect(HostResources.nextPressureLevels(HostResources.CALM, sample).disk).toBe(expected);
+  });
+
   it("does not say memory is slowing agents while only a job outside T3 stalls at its own limit", () => {
     // Host-wide `full` tracks one cgroup throttled at its own limit while the agents never wait.
     const sample = { ...quiet, memorySome: 35, memoryFull: 33, agentsMemoryFull: 0 };
@@ -750,6 +798,63 @@ describe("HostResources pressure on Linux", () => {
     ),
   );
 
+  it.effect("reports storage stalls in the snapshot linked machines place chats by", () =>
+    Effect.gen(function* () {
+      setup();
+      expect((yield* read).ioPressureLevel).toBe("elevated");
+    }).pipe(
+      Effect.provide(
+        pressured({
+          "/proc/pressure/io": ["some avg10=20.00 avg60=20.00\nfull avg10=12.00 avg60=12.00\n"],
+        }),
+      ),
+    ),
+  );
+
+  it.effect("keeps snapshot IO hysteresis independent of pressure subscribers and expires it", () =>
+    Effect.gen(function* () {
+      setup();
+      expect((yield* read).ioPressureLevel).toBe("elevated");
+      yield* TestClock.adjust("6 seconds");
+      expect((yield* read).ioPressureLevel).toBe("elevated");
+      yield* TestClock.adjust("35 seconds");
+      expect((yield* read).ioPressureLevel).toBe("none");
+    }).pipe(
+      Effect.provide(
+        pressured({
+          "/proc/pressure/io": [
+            "some avg10=20.00 avg60=20.00\nfull avg10=20.00 avg60=20.00\n",
+            "some avg10=10.00 avg60=10.00\nfull avg10=6.00 avg60=6.00\n",
+            "some avg10=10.00 avg60=10.00\nfull avg10=6.00 avg60=6.00\n",
+          ],
+        }),
+      ),
+    ),
+  );
+
+  it.effect("drops stale IO hysteresis in read snapshots after pressure stops being watched", () =>
+    Effect.gen(function* () {
+      setup();
+      expect((yield* readPressure).io).toBe("elevated");
+      yield* TestClock.adjust("35 seconds");
+      expect((yield* read).ioPressureLevel).toBe("none");
+      expect((yield* readPressure).io).toBe("none");
+      yield* TestClock.adjust("6 seconds");
+      expect((yield* read).ioPressureLevel).toBe("none");
+    }).pipe(
+      Effect.provide(
+        pressured({
+          "/proc/pressure/io": [
+            "some avg10=20.00 avg60=20.00\nfull avg10=15.00 avg60=15.00\n",
+            "some avg10=10.00 avg60=10.00\nfull avg10=6.00 avg60=6.00\n",
+            "some avg10=10.00 avg60=10.00\nfull avg10=6.00 avg60=6.00\n",
+            "some avg10=10.00 avg60=10.00\nfull avg10=6.00 avg60=6.00\n",
+          ],
+        }),
+      ),
+    ),
+  );
+
   it.effect("reports a nearly full disk with its free space", () =>
     Effect.gen(function* () {
       setup();
@@ -761,6 +866,68 @@ describe("HostResources pressure on Linux", () => {
         pressured({
           "/proc/pressure/cpu": ["some avg10=0.00 avg60=0.00\nfull avg10=0.00 avg60=0.00\n"],
         }),
+      ),
+    ),
+  );
+
+  it.effect("selects the worst disk with reset hysteresis after an episode gap", () =>
+    Effect.gen(function* () {
+      setup();
+      const hostResources = yield* HostResources.HostResources;
+      host.disk = { bavail: 2 * 1024 * 1024, blocks: 40 * 1024 * 1024, bsize: 1024 };
+      host.worktreesDisk = { bavail: 190 * 1024 * 1024, blocks: 4096 * 1024 * 1024, bsize: 1024 };
+      expect((yield* hostResources.readPressure).disk).toBe("severe");
+
+      // After a 35 s gap, 3.9/40 GiB is only elevated when graded fresh while 190/4096 GiB stays severe.
+      yield* TestClock.adjust("35 seconds");
+      host.disk = { bavail: 3_993_600, blocks: 40 * 1024 * 1024, bsize: 1024 };
+      const afterGap = yield* hostResources.readPressure;
+      expect(afterGap.disk).toBe("severe");
+      // `roundCoarsely` buckets 190 GiB to 192 GiB; the 3.9 GiB disk would read as 4 GiB.
+      expect(afterGap.diskFreeBytes).toBe(192 * GiB);
+    }).pipe(
+      Effect.provide(
+        pressured({
+          "/proc/pressure/cpu": ["some avg10=0.00 avg60=0.00\nfull avg10=0.00 avg60=0.00\n"],
+        }),
+      ),
+    ),
+  );
+
+  it.effect("uses one gap decision when a slow disk probe straddles the episode gap", () =>
+    Effect.gen(function* () {
+      setup();
+      const config = yield* Config.ServerConfig;
+      const hostResources = yield* HostResources.HostResources;
+      host.disk = { bavail: 2 * 1024 * 1024, blocks: 40 * 1024 * 1024, bsize: 1024 };
+      host.worktreesDisk = { bavail: 190 * 1024 * 1024, blocks: 4096 * 1024 * 1024, bsize: 1024 };
+      const first = yield* hostResources.readPressure;
+      expect(first.disk).toBe("severe");
+
+      // Start at 29.9 s and complete at 30.3 s across the 30 s episode gap.
+      yield* TestClock.adjust("29900 millis");
+      host.disk = { bavail: 3_993_600, blocks: 40 * 1024 * 1024, bsize: 1024 };
+      const probeStarted = yield* Deferred.make<void>();
+      host.deferredStatfs.set(config.baseDir, () => {});
+      host.onStatfsStart = (path) => {
+        if (path === config.baseDir) Deferred.doneUnsafe(probeStarted, Exit.void);
+      };
+      const fiber = yield* Effect.forkChild(hostResources.readPressure);
+      yield* Deferred.await(probeStarted);
+      yield* TestClock.adjust("400 millis");
+      host.deferredStatfs.get(config.baseDir)?.();
+      const second = yield* Fiber.join(fiber);
+      expect(second.disk).toBe("severe");
+      expect(second.diskFreeBytes).toBe(192 * GiB);
+      expect(second.severeSince?.disk).not.toBe(first.severeSince?.disk);
+    }).pipe(
+      Effect.provide(
+        Layer.merge(
+          layerConfig,
+          pressured({
+            "/proc/pressure/cpu": ["some avg10=0.00 avg60=0.00\nfull avg10=0.00 avg60=0.00\n"],
+          }),
+        ),
       ),
     ),
   );

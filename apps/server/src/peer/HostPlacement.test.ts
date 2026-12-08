@@ -12,6 +12,7 @@ import * as HostPlacement from "./HostPlacement.ts";
 import { hostMocks, load, REPOSITORY, type Peer, type PeerCall } from "./HostPlacement.testkit.ts";
 
 type Calls = ReadonlyArray<PeerCall>;
+const GiB = 1024 ** 3;
 
 const placement = (input: {
   readonly here: ReturnType<typeof load>;
@@ -69,6 +70,23 @@ it.effect("starts here when this server is the least busy", () => {
   });
   return Effect.gen(function* () {
     assert.isTrue(Option.isNone(yield* choose()));
+  }).pipe(Effect.provide(layer));
+});
+
+it.effect("moves a chat off this machine while its disk fills and its storage stalls", () => {
+  const max = (cpuUtilization: number, diskFreeShare: number, io: "none" | "elevated") => ({
+    ...load(cpuUtilization, 96),
+    loadAverage: cpuUtilization * 32,
+    diskFreeBytes: Math.round(diskFreeShare * 2048 * GiB),
+    diskTotalBytes: 2048 * GiB,
+    ioPressureLevel: io,
+  });
+  const { layer } = placement({
+    here: max(0.25, 0.118, "elevated"),
+    peers: [{ environmentId: "max-2", resources: max(0.43, 0.54, "none") }],
+  });
+  return Effect.gen(function* () {
+    assert.equal(Option.getOrUndefined(yield* choose())?.link.environmentId, "max-2");
   }).pipe(Effect.provide(layer));
 });
 

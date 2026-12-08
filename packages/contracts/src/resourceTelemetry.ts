@@ -128,6 +128,8 @@ export const HostResourcesSnapshot = Schema.Struct({
   diskTotalBytes: Schema.optionalKey(Schema.NullOr(NonNegativeInt)),
   /** Mounted local storage volumes on the host; absent from older servers or when unreadable. */
   disks: Schema.optionalKey(Schema.Array(HostDiskSnapshot)),
+  /** `HostPressure.io`; absent where it cannot be read and from older servers. */
+  ioPressureLevel: Schema.optionalKey(HostPressureLevel),
 });
 export type HostResourcesSnapshot = typeof HostResourcesSnapshot.Type;
 

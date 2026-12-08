@@ -12,6 +12,7 @@ import type {
 import { CALM_HOST_PRESSURE, HOST_PRESSURE_KINDS, ThreadId } from "@t3tools/contracts";
 import * as AgentScope from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { volumeDiskRoom } from "@t3tools/shared/loadBalancing";
 import { windowsPowerShellPath } from "@t3tools/shared/windowsSystem";
 import * as Cache from "effect/Cache";
 import * as Clock from "effect/Clock";
@@ -202,6 +203,8 @@ function grade(
 const cpuPsiLevel = (previous: HostPressureLevel, cpuSome: number) =>
   grade(previous, cpuSome, 25, 60);
 
+const ioPsiLevel = (previous: HostPressureLevel, ioFull: number) => grade(previous, ioFull, 10, 30);
+
 /**
  * Waiting work counts as CPU overload only while the CPUs are nearly all busy, with the same
  * hysteresis. Load also counts disk waits, and host PSI also counts a cgroup outside T3 held at
@@ -218,11 +221,14 @@ function whileCpusBusy(
   return level !== "none" && busy("elevated") ? "elevated" : "none";
 }
 
+/** A share of the volume, raised to a GiB floor on mid-size disks; a GiB cap kept 4 TiB calm. */
 function diskLevel(previous: HostPressureLevel, free: number, total: number): HostPressureLevel {
   const below = (level: HostPressureLevel, limit: number) =>
     free < (RANK[previous] >= RANK[level] ? limit * 1.25 : limit);
-  if (below("severe", Math.min(5 * GiB, total * 0.05))) return "severe";
-  return below("elevated", Math.min(20 * GiB, total * 0.15)) ? "elevated" : "none";
+  if (below("severe", Math.min(total * 0.08, Math.max(5 * GiB, total * 0.05)))) return "severe";
+  return below("elevated", Math.min(total * 0.15, Math.max(20 * GiB, total * 0.1)))
+    ? "elevated"
+    : "none";
 }
 
 /**
@@ -272,7 +278,7 @@ export function nextPressureLevels(
             sample.cpuIdle,
           )
         : previous.cpu;
-  const io = sample.ioFull === null ? previous.io : grade(previous.io, sample.ioFull, 10, 30);
+  const io = sample.ioFull === null ? previous.io : ioPsiLevel(previous.io, sample.ioFull);
   const disk =
     sample.diskFreeBytes === null || sample.diskTotalBytes === null
       ? previous.disk
@@ -618,6 +624,10 @@ const make = Effect.fn("makeHostResources")(function* () {
   const levels = yield* Ref.make(CALM);
   const severeSince = yield* Ref.make<HostPressureSevereSince>({});
   const lastSampledAt = yield* Ref.make<number | null>(null);
+  const lastSnapshotIo = yield* Ref.make<{
+    readonly level: HostPressureLevel;
+    readonly at: number;
+  } | null>(null);
   const unreadSamples = yield* Ref.make({ memory: 0, cpu: 0, io: 0, disk: 0 });
   const lastHostCpu = yield* Ref.make<CpuReading | null>(null);
   const lastAgentCpu = yield* Ref.make<{
@@ -775,16 +785,22 @@ const make = Effect.fn("makeHostResources")(function* () {
     );
   };
 
-  const t3DiskDirs = [...new Set([config.baseDir, config.worktreesDir])];
+  // Pick the T3 volume with the least placement headroom so snapshot summaries match load balancing
+  // even when mount discovery times out or omits a volume.
+  const pickTightestDiskSpace = (
+    volumes: ReadonlyArray<{ readonly free: number; readonly total: number } | null>,
+  ) =>
+    volumes.reduce<{ readonly free: number; readonly total: number } | null>((chosen, volume) => {
+      if (volume === null) return chosen;
+      if (chosen === null) return volume;
+      const volumeRoom = volumeDiskRoom(volume.free, volume.total);
+      const chosenRoom = volumeDiskRoom(chosen.free, chosen.total);
+      return volumeRoom < chosenRoom || (volumeRoom === chosenRoom && volume.free < chosen.free)
+        ? volume
+        : chosen;
+    }, null);
 
-  // The volume under the most pressure decides, so a severe small volume is not hidden by a larger one.
-  const diskSpace = Effect.gen(function* () {
-    const previous = (yield* Ref.get(levels)).disk;
-    const volumes = yield* Effect.forEach(t3DiskDirs, (dir) => readDiskSpace(dir), {
-      concurrency: MAX_IN_FLIGHT_PRIMARY_PROBES,
-    });
-    return pickWorstDiskSpace(previous, volumes);
-  });
+  const t3DiskDirs = [...new Set([config.baseDir, config.worktreesDir])];
 
   const resolvedStorageDirs = new Map<string, string>();
 
@@ -873,11 +889,10 @@ const make = Effect.fn("makeHostResources")(function* () {
   });
 
   const sampleDisks = Effect.gen(function* () {
-    const previous = (yield* Ref.get(levels)).disk;
     const primaryStats = yield* Effect.forEach(t3DiskDirs, (dir) => readDiskSpace(dir), {
       concurrency: MAX_IN_FLIGHT_PRIMARY_PROBES,
     });
-    const disk = pickWorstDiskSpace(previous, primaryStats);
+    const disk = pickTightestDiskSpace(primaryStats);
     const statsByPath = new Map(t3DiskDirs.map((dir, index) => [dir, primaryStats[index] ?? null]));
     let mounts: ReadonlyArray<DiscoveredMount> = [];
     // Reserve primary slots strictly for `t3DiskDirs`; run all optional discovery and mount probes
@@ -948,11 +963,16 @@ const make = Effect.fn("makeHostResources")(function* () {
       cpuSome === null && platform !== "win32"
         ? NodeOS.loadavg()[0]! / Math.max(1, NodeOS.availableParallelism())
         : null;
-    const previous = yield* Ref.get(levels);
+    const sampledBeforeStart = yield* Ref.get(lastSampledAt);
+    const previousCpuAtStart =
+      sampledBeforeStart !== null &&
+      (yield* Clock.currentTimeMillis) - sampledBeforeStart <= EPISODE_GAP_MS
+        ? (yield* Ref.get(levels)).cpu
+        : "none";
     // Host PSI also counts tasks a cgroup outside T3 holds back at its own cpu.max, so a level it
     // would raise is checked against the CPUs and the quotas the server itself has.
     const cgroup =
-      cpuSome !== null && cpuPsiLevel(previous.cpu, cpuSome) !== "none"
+      cpuSome !== null && cpuPsiLevel(previousCpuAtStart, cpuSome) !== "none"
         ? yield* serverCgroup
         : undefined;
     // Load can far exceed busy CPUs (Linux counts disk waits; a swapping Mac read 9.6 on 8 cores
@@ -978,7 +998,16 @@ const make = Effect.fn("makeHostResources")(function* () {
       cpuIdle = cpuIdleBetween(earlier, hostCpu);
     }
     yield* Ref.set(lastHostCpu, hostCpu);
-    const disk = yield* diskSpace;
+    const diskVolumes = yield* Effect.forEach(t3DiskDirs, (dir) => readDiskSpace(dir), {
+      concurrency: MAX_IN_FLIGHT_PRIMARY_PROBES,
+    });
+    // Use one gap decision for volume selection, level grading, and episode timestamps so a slow
+    // probe straddling EPISODE_GAP_MS cannot mix stale hysteresis with a fresh episode.
+    const now = yield* Clock.currentTimeMillis;
+    const sampledBefore = yield* Ref.getAndSet(lastSampledAt, now);
+    const unwatched = sampledBefore === null || now - sampledBefore > EPISODE_GAP_MS;
+    const previous = unwatched ? CALM : yield* Ref.get(levels);
+    const disk = pickWorstDiskSpace(previous.disk, diskVolumes);
     const sample: PressureSample = {
       memorySome: psiAverage(memoryPsi, "some", "avg10"),
       memoryFull: psiAverage(memoryPsi, "full", "avg10"),
@@ -1016,9 +1045,6 @@ const make = Effect.fn("makeHostResources")(function* () {
       disk: unread.disk >= MAX_UNREAD_PRESSURE_SAMPLES ? "none" : graded.disk,
     } satisfies PressureLevels;
     yield* Ref.set(levels, next);
-    const now = yield* Clock.currentTimeMillis;
-    const sampledBefore = yield* Ref.getAndSet(lastSampledAt, now);
-    const unwatched = sampledBefore === null || now - sampledBefore > EPISODE_GAP_MS;
     const since = yield* Ref.updateAndGet(severeSince, (previous) =>
       Object.fromEntries(
         HOST_PRESSURE_KINDS.flatMap((kind) =>
@@ -1159,6 +1185,19 @@ const make = Effect.fn("makeHostResources")(function* () {
     const pinned = cpu.count !== NodeOS.cpus().length;
     const loadAverage =
       platform === "win32" || cpu.quota !== null || pinned ? null : NodeOS.loadavg()[0]!;
+    const ioFull =
+      platform === "linux"
+        ? psiAverage(yield* readFile("/proc/pressure/io"), "full", "avg60")
+        : null;
+    let ioPressureLevel: HostPressureLevel | undefined;
+    if (ioFull !== null) {
+      const now = yield* Clock.currentTimeMillis;
+      const previous = yield* Ref.get(lastSnapshotIo);
+      const previousIo =
+        previous !== null && now - previous.at <= EPISODE_GAP_MS ? previous.level : "none";
+      ioPressureLevel = ioPsiLevel(previousIo, ioFull);
+      yield* Ref.set(lastSnapshotIo, { level: ioPressureLevel, at: now });
+    }
     return {
       sampledAt: DateTime.toEpochMillis(yield* DateTime.now),
       cpuUtilization,
@@ -1169,6 +1208,7 @@ const make = Effect.fn("makeHostResources")(function* () {
       diskFreeBytes: disk?.free ?? null,
       diskTotalBytes: disk?.total ?? null,
       ...(disks.length > 0 ? { disks } : {}),
+      ...(ioPressureLevel === undefined ? {} : { ioPressureLevel }),
     };
   });
 

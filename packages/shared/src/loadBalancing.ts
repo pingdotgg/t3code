@@ -11,6 +11,38 @@ function freeCores(resources: HostResourcesSnapshot, cpuUtilization: number): nu
     : Math.max(0, resources.cpuCount - resources.loadAverage);
 }
 
+const GiB = 1024 ** 3;
+
+/**
+ * 1 at 15% and 20 GiB free, scaling down below either. Under 3% or 5 GiB writes start failing, so
+ * the host becomes a last resort. A peer that reports no disk counts as 1.
+ */
+export function volumeDiskRoom(freeBytes: number | null, totalBytes: number | null): number {
+  if (
+    freeBytes === null ||
+    totalBytes === null ||
+    !Number.isFinite(freeBytes) ||
+    !Number.isFinite(totalBytes) ||
+    totalBytes <= 0
+  ) {
+    return 1;
+  }
+  const share = freeBytes / totalBytes;
+  if (freeBytes < 5 * GiB || share < 0.03) return 0.01;
+  return Math.min(1, share / 0.15, freeBytes / (20 * GiB));
+}
+
+function diskRoom(resources: HostResourcesSnapshot): number {
+  let worst = volumeDiskRoom(resources.diskFreeBytes ?? null, resources.diskTotalBytes ?? null);
+  for (const volume of resources.disks ?? []) {
+    if (!volume.isT3Storage) continue;
+    worst = Math.min(worst, volumeDiskRoom(volume.freeBytes, volume.totalBytes));
+  }
+  return worst;
+}
+
+const IO_PRESSURE_FACTOR = { none: 1, elevated: 0.5, severe: 0.1 } as const;
+
 /** Callers supply only connected machines hosting the project and selected provider. */
 export function chooseLoadBalancedEnvironment(
   candidates: ReadonlyArray<{
@@ -56,8 +88,13 @@ export function chooseLoadBalancedEnvironment(
     const memoryAvailable = resources.availableMemoryBytes / resources.totalMemoryBytes;
     if (memoryAvailable <= 0.05) continue;
     const free = Math.max(0, freeCores(resources, resources.cpuUtilization) - pendingChats);
-    const score = weight * free * memoryAvailable;
-    if (score <= 0) continue;
+    const score =
+      weight *
+      free *
+      memoryAvailable *
+      diskRoom(resources) *
+      IO_PRESSURE_FACTOR[resources.ioPressureLevel ?? "none"];
+    if (!Number.isFinite(score) || score <= 0) continue;
     const stays = alwaysOn !== false;
     if (stays === selectedStays ? score > bestScore : stays) {
       selected = environmentId;
