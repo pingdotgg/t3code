@@ -115,6 +115,13 @@ const passes = (rows: ReadonlyArray<typeof Row.Type>, model: string, id: string)
   return own.length > 0 && own.filter((row) => row.problems.length > 0).length < own.length / 2;
 };
 
+// Read before the run: the baseline may be the results file this run overwrites.
+const baseline = values.baseline
+  ? NodeFS.readFileSync(values.baseline, "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => decodeRow(line))
+  : undefined;
 NodeFS.mkdirSync(outDirectory, { recursive: true });
 const summary = await Effect.runPromise(
   Effect.gen(function* () {
@@ -144,12 +151,6 @@ const summary = await Effect.runPromise(
       NodePath.join(outDirectory, "results.ndjson"),
       rows.map((row) => encodeRow(row)).join("\n") + "\n",
     );
-    const baseline = values.baseline
-      ? NodeFS.readFileSync(values.baseline, "utf8")
-          .trim()
-          .split("\n")
-          .map((line) => decodeRow(line))
-      : undefined;
     const words = skill.split(/\s+/).length;
     const lines = [`skill ${skillFile}, ${words} words, ${count} samples per case`, ""];
     lines.push("| model | case | samples passed | verdict | baseline |", "|---|---|---|---|---|");
