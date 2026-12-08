@@ -17901,29 +17901,43 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
    * subagents for a delete, side chats for an archive or unarchive.
    */
   // Steers that a hold for editing kept out at their target's start join it once the hold ends.
+  // Every running turn is checked: an edit can turn the released steer into a command, which
+  // drops its target but no longer blocks the steers behind it.
   const deliverReleasedSteers = Effect.fn("Orchestrator.deliverReleasedSteers")(
-    function* (threadId: ThreadId, targetRunId: RunId) {
+    function* (threadId: ThreadId) {
       const { runs } = yield* projectionStore.getThreadRecords(threadId, ["runs"], {
         runStatuses: ["queued", "running"],
       });
-      const target = runs.find((run) => run.id === targetRunId && run.status === "running");
-      if (target?.activeAttemptId == null) return;
-      const { providerTurns } = yield* projectionStore.getThreadRecords(
-        threadId,
-        ["providerTurns"],
-        { providerTurnAttemptIds: [target.activeAttemptId] },
-      );
-      if (!providerTurns.some((turn) => turn.status === "running")) return;
-      for (const queued of deliverableSteers(runs, target.id)) {
-        yield* dispatchWithReceiptEffect({
-          type: "queued-message.promote-to-steer",
-          commandId: CommandId.make(
-            `command:deferred-steer:${queued.id}:${target.id}:${target.activeAttemptId}`,
-          ),
+      for (const target of runs) {
+        if (target.status !== "running" || target.activeAttemptId == null) continue;
+        const steers = deliverableSteers(runs, target.id);
+        if (steers.length === 0) continue;
+        const { providerTurns } = yield* projectionStore.getThreadRecords(
           threadId,
-          queuedRunId: queued.id,
-          targetRunId: target.id,
-        });
+          ["providerTurns"],
+          { providerTurnAttemptIds: [target.activeAttemptId] },
+        );
+        if (!providerTurns.some((turn) => turn.status === "running")) continue;
+        for (const queued of steers) {
+          yield* dispatchWithReceiptEffect({
+            type: "queued-message.promote-to-steer",
+            commandId: CommandId.make(
+              `command:deferred-steer:${queued.id}:${target.id}:${target.activeAttemptId}`,
+            ),
+            threadId,
+            queuedRunId: queued.id,
+            targetRunId: target.id,
+          }).pipe(
+            // A rejected steer stays queued; the steers after it are still delivered.
+            Effect.catchCause((cause) =>
+              Effect.logWarning("Failed to deliver a deferred steer", {
+                threadId,
+                runId: queued.id,
+                cause,
+              }),
+            ),
+          );
+        }
       }
     },
     // The release already committed, so a failed steer must not keep the queue from advancing.
@@ -18218,16 +18232,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       (command.type === "queued-message.promote-to-steer" &&
         !command.commandId.startsWith("command:deferred-steer:"))
     ) {
-      const steerTargets = new Set(
-        committed.storedEvents.flatMap(({ event }) =>
-          event.type === "run.updated" && event.payload.steerWhenReadyRunId !== undefined
-            ? [event.payload.steerWhenReadyRunId]
-            : [],
-        ),
-      );
-      for (const targetRunId of steerTargets) {
-        yield* deliverReleasedSteers(command.threadId, targetRunId);
-      }
+      yield* deliverReleasedSteers(command.threadId);
     }
     if (
       (command.type === "message.dispatch" && command.steerFollowUpOfRunId !== undefined) ||
