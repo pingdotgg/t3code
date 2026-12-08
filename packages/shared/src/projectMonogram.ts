@@ -34,10 +34,16 @@ const WORD = new RegExp(
   `(?:${TAI_THAM_STACK}|[\\p{L}\\p{N}])(?:${TAI_THAM_STACK}|(?=${CONJUNCT})\\p{M}\u200D|[\\p{L}\\p{N}\\p{M}])*`,
   "gu",
 );
+const CONJUNCT_CLUSTER = new RegExp(
+  `([\\p{L}\\p{N}]\\p{M}*)(?:(?:${CONJUNCT})(?:(?!${CONJUNCT})\\p{M})*)+`,
+  "gu",
+);
 
-// Older ICU versions split a sakot stack into two graphemes; count it as one on every runtime.
+// ICU splits some conjuncts (Kannada, Gurmukhi, Sinhala, older Tai Tham) across graphemes.
 export function countProjectMonogramGraphemes(text: string, segmenter: Intl.Segmenter): number {
-  return Array.from(segmenter.segment(text.replace(taiThamStack, "$1"))).length;
+  return Array.from(
+    segmenter.segment(text.replace(taiThamStack, "$1").replace(CONJUNCT_CLUSTER, "$1")),
+  ).length;
 }
 
 function splitGlyphs(value: string) {

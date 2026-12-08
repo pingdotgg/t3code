@@ -1242,6 +1242,11 @@ const SETTLED_PENALTY = 0.15;
  * scheduled threads stay below human-engaged threads.
  */
 function threadUsageBoost(thread: ThreadSearchSubject, now: number): number {
+  return Math.min(USE_BOOST_LIMIT, threadUse(thread, now));
+}
+
+/** Use before the cap: it orders threads whose capped scores tie. */
+function threadUse(thread: ThreadSearchSubject, now: number): number {
   if (thread.untouchedAutomated === true) {
     return UNTOUCHED_AUTOMATED_BOOST;
   }
@@ -1251,7 +1256,7 @@ function threadUsageBoost(thread: ThreadSearchSubject, now: number): number {
     : 0;
   const lifecycle =
     (thread.pinned === true ? PINNED_BOOST : 0) - (thread.settled === true ? SETTLED_PENALTY : 0);
-  return Math.min(USE_BOOST_LIMIT, 1 + recency + 0.5 * Math.log2(1 + opens) + lifecycle);
+  return 1 + recency + 0.5 * Math.log2(1 + opens) + lifecycle;
 }
 
 const REFERENCE_PREFIX_MIN = 8;
@@ -1331,6 +1336,8 @@ export interface ThreadSearchMatch {
   readonly pickedExactly?: boolean;
   /** Below the whole-name class; see `scoreThreadSearch`. */
   readonly groupQuality: number;
+  /** Use past the cap; breaks ties between equal scores. */
+  readonly use: number;
 }
 
 export type SearchMatchHintField =
@@ -1504,8 +1511,10 @@ export function scoreThreadSearch(
           ? { field: "reference", label: "ID or link", text: normalizedQuery, ranges: [] }
           : (checkedHint ?? matchHint(fieldQuery, thread, typos));
   const pick = options?.picks === false ? undefined : activePick(thread, normalizedQuery, now);
+  const use = threadUse(thread, now);
   return {
-    score: match.quality * threadUsageBoost(thread, now),
+    score: match.quality * Math.min(USE_BOOST_LIMIT, use),
+    use,
     quality: match.quality,
     wholeWords: match.wholeWords,
     // A thread's whole title never lifts its group over a command or project
@@ -1620,6 +1629,7 @@ export function rankSearchGroups<
     readonly pickedExactly?: boolean;
     readonly groupQuality?: number;
     readonly wholeWords?: boolean;
+    readonly use?: number;
   },
 >(
   groups: ReadonlyArray<{ readonly group: G; readonly items: ReadonlyArray<T> }>,
@@ -1656,7 +1666,8 @@ export function rankSearchGroups<
           matchClass(right.match.quality) - matchClass(left.match.quality) ||
           (right.match.pickedAt ?? 0) - (left.match.pickedAt ?? 0) ||
           wholeWord(right.match) - wholeWord(left.match) ||
-          right.match.score - left.match.score,
+          right.match.score - left.match.score ||
+          (right.match.use ?? 0) - (left.match.use ?? 0),
       );
       const best = Math.max(
         ...items.map(({ match }) => matchClass(match.groupQuality ?? match.quality)),
