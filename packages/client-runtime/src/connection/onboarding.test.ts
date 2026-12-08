@@ -823,8 +823,14 @@ describe("pairing directly over T3 Connect", () => {
                 effect.pipe(
                   Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
                 ),
-              register: (registration) =>
-                Effect.sync(() => options.registered.push(registration)).pipe(Effect.as(true)),
+              relayGeneration: Effect.succeed(3),
+              // Saving checks the sign-out generation the pairing started in.
+              register: (registration, registerOptions) =>
+                Effect.sync(() => {
+                  if (registerOptions?.connectGeneration !== 3) return false;
+                  options.registered.push(registration);
+                  return true;
+                }),
             }),
             Layer.mock(ClientCapabilities.SshEnvironmentGateway)({}),
             Layer.mock(ConnectionCredentialStore.ConnectionCredentialStore)({}),

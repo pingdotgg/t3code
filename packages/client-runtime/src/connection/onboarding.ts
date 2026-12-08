@@ -284,6 +284,8 @@ const pairDirectlyConnection = Effect.fn("clientRuntime.connection.onboarding.pa
         msg("Only an address T3 Connect found can be paired directly."),
       );
     }
+    // A sign-out while this runs must not leave the previous account's credential behind.
+    const connectGeneration = yield* registry.relayGeneration;
     const mintCode = Effect.gen(function* () {
       const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
       const prepared = Option.getOrNull(yield* SubscriptionRef.get(supervisor.prepared));
@@ -362,7 +364,9 @@ const pairDirectlyConnection = Effect.fn("clientRuntime.connection.onboarding.pa
         pairedOver: "t3-connect",
       }),
     });
-    yield* registry.register(registration);
+    if (!(yield* registry.register(registration, { connectGeneration }))) {
+      return yield* directPairingError(msg("You signed out of T3 Connect while pairing."));
+    }
   },
 );
 

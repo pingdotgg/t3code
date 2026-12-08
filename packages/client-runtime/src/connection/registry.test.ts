@@ -1842,6 +1842,27 @@ describe("EnvironmentRegistry routes", () => {
     }),
   );
 
+  it.effect("a credential minted over T3 Connect is not saved after a sign-out ended it", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness([RELAY_TARGET]);
+      yield* Effect.gen(function* () {
+        const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+        const connectGeneration = yield* registry.relayGeneration;
+        yield* registry.removeRelayEnvironments();
+
+        expect(yield* registry.register(lanRegistration(), { connectGeneration })).toBe(false);
+        expect(hasRoutes(yield* Ref.get(harness.storedTargets), LAN_TARGET.environmentId)).toBe(
+          false,
+        );
+        expect(
+          yield* registry.register(lanRegistration(), {
+            connectGeneration: yield* registry.relayGeneration,
+          }),
+        ).toBe(true);
+      }).pipe(Effect.provide(harness.layer), Effect.scoped);
+    }),
+  );
+
   it.effect("a server rename updates every route's label without reconnecting", () =>
     Effect.gen(function* () {
       const environmentId = LAN_TARGET.environmentId;

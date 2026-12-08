@@ -22780,5 +22780,6 @@
   "bd39cd5c108bc45b": "paired over T3 Connect",
   "1ed563e1ec14a8ef": "Pair this address so it keeps working without T3 Connect. The host lists this device under Sharing & access.",
   "621b9cb6cfa5b290": "Pair directly",
-  "4d46008614db6682": "Connect to this environment through T3 Connect before pairing directly."
+  "4d46008614db6682": "Connect to this environment through T3 Connect before pairing directly.",
+  "392aee0f679754d8": "You signed out of T3 Connect while pairing."
 }

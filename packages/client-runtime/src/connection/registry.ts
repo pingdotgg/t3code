@@ -116,6 +116,8 @@ export class EnvironmentRegistry extends Context.Service<
         readonly knownAddressOnly?: boolean;
         readonly sshTunnelClaim?: string;
         readonly adopt?: number;
+        /** For a credential minted over T3 Connect: saves only if no sign-out ran since. */
+        readonly connectGeneration?: number;
       },
     ) => Effect.Effect<boolean, Persistence.ConnectionPersistenceError | ConnectionBlockedError>;
     /** Counts sign-out cleanups, each of which ends the T3 Connect listings before it. */
@@ -600,6 +602,7 @@ export const make = Effect.gen(function* () {
       readonly knownAddressOnly?: boolean;
       readonly sshTunnelClaim?: string;
       readonly adopt?: number;
+      readonly connectGeneration?: number;
     },
   ) {
     const registered = connectionRegistrationCatalogEntry(registration);
@@ -615,6 +618,12 @@ export const make = Effect.gen(function* () {
         }
         if (options?.knownAddressOnly === true) {
           yield* assertKnownAddress(incoming);
+        }
+        if (
+          options?.connectGeneration !== undefined &&
+          options.connectGeneration !== (yield* Ref.get(relayGeneration))
+        ) {
+          return false;
         }
         const previous = (yield* SubscriptionRef.get(entries)).get(environmentId);
         if (
@@ -653,7 +662,9 @@ export const make = Effect.gen(function* () {
         return true;
       }),
     );
-    return yield* options?.adopt === undefined ? save : relayAdoptionLock.withPermits(1)(save);
+    return yield* options?.adopt === undefined && options?.connectGeneration === undefined
+      ? save
+      : relayAdoptionLock.withPermits(1)(save);
   });
 
   const replaceRoutesLocked = Effect.fn("EnvironmentRegistry.replaceRoutesLocked")(function* (
