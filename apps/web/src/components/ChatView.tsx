@@ -3260,9 +3260,8 @@ export default function ChatView(props: ChatViewProps) {
                 : null;
   const openSideChatStable = useStableCallback(() => void sideChat.open());
   // The citation goes to the side chat's own draft, unsent; this thread's draft stays as it is.
-  const askInSideChatStable = useStableCallback(
-    (citation: AssistantCitation) =>
-      void sideChat.openDraft(formatAssistantCitationForComposer(citation)),
+  const askInSideChatStable = useStableCallback((citation: AssistantCitation) =>
+    sideChat.openDraft(formatAssistantCitationForComposer(citation)),
   );
   const openSurfaceInMainView = useOpenSurfaceInMainView(activeThreadRef);
   const sendSideChatStable = useStableCallback(sideChat.open);
