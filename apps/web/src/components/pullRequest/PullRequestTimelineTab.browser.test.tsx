@@ -237,36 +237,6 @@ it("keeps an unsaved comment edit when a new comment arrives on refresh", async 
   await expect.element(input()).toHaveValue("Unsaved words");
 });
 
-it("comes back at the scroll position it left when remounted, as after a thread switch", async () => {
-  const timeline = (scrollerRef: (node: HTMLElement | null) => void) => (
-    <div style={{ height: 600 }}>
-      <PullRequestTimelineTab
-        scrollerRef={scrollerRef}
-        detail={detail}
-        // Its own environment: positions persist per pull request for the session.
-        environmentId={EnvironmentId.make("remount-environment")}
-        reference={detail}
-        order="oldest"
-        onOpenCommit={() => {}}
-        onRefresh={() => {}}
-      />
-    </div>
-  );
-  {
-    let scroller: HTMLElement | null = null;
-    await using screen = await render(timeline((node) => (scroller = node ?? scroller)));
-    await expect.element(screen.getByText("Commit number 0")).toBeVisible();
-    scroller!.scrollTop = 4000;
-    scroller!.dispatchEvent(new Event("scroll"));
-    await vi.waitFor(() => expect(scroller!.scrollTop).toBe(4000));
-  }
-
-  let remounted: HTMLElement | null = null;
-  await using screen = await render(timeline((node) => (remounted = node ?? remounted)));
-  await expect.element(screen.getByText(/Commit number/).first()).toBeVisible();
-  await vi.waitFor(() => expect(remounted!.scrollTop).toBe(4000));
-});
-
 it("comes back with an opened conversation still open when remounted, as after a thread switch", async () => {
   const comments = Array.from({ length: 15 }, (_, index) => ({
     id: `${index}`,

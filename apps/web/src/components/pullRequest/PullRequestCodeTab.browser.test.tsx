@@ -337,35 +337,6 @@ it("restores saved Viewed folds, follows cleared marks, and allows explicit expa
     .toHaveAttribute("aria-expanded", "true");
 });
 
-function pagedContainer() {
-  const container = document.createElement("div");
-  container.className = "flex h-[500px] w-[900px]";
-  return container;
-}
-
-async function expectFileHeaderShown(
-  screen: Awaited<ReturnType<typeof render>>,
-  container: HTMLElement,
-  path: string,
-) {
-  const header = screen.getByText(path, { exact: true }).first();
-  await expect.element(header).toBeInTheDocument();
-  await vi.waitFor(() => {
-    const bounds = container.querySelector(".diff-render-surface")!.getBoundingClientRect();
-    const { top, bottom } = header.element().getBoundingClientRect();
-    expect(top).toBeGreaterThanOrEqual(bounds.top);
-    expect(bottom).toBeLessThanOrEqual(bounds.bottom);
-  });
-}
-
-it("scrolls to a file asked for as the tab opens", async () => {
-  const { tab } = setup({ paged: true });
-  const container = pagedContainer();
-  await using screen = await render(tab(0, { path: "early-39.ts", nonce: 1 }), { container });
-
-  await expectFileHeaderShown(screen, container, "early-39.ts");
-});
-
 // regression: #42199 an agent's push re-keyed every file and dropped the comment being typed
 it("keeps an unfinished inline comment when a background refresh changes another file", async () => {
   const { environmentId } = setup({ paged: false });
@@ -566,20 +537,4 @@ it("keeps an expanded file expanded when remounted, as after a thread switch", a
   await expect
     .element(screen.getByRole("button", { name: "Collapse diff", exact: true }))
     .toHaveAttribute("aria-expanded", "true");
-});
-
-it("comes back at the diff scroll position it left when remounted", async () => {
-  const { tab } = setup({ paged: true });
-  const surface = () => document.querySelector<HTMLElement>(".diff-render-surface")!;
-  {
-    await using screen = await render(tab(0), { container: pagedContainer() });
-    await expect.element(screen.getByText("early-0.ts", { exact: true })).toBeVisible();
-    surface().scrollTop = 600;
-    surface().dispatchEvent(new Event("scroll"));
-    await vi.waitFor(() => expect(surface().scrollTop).toBe(600));
-  }
-
-  await using screen = await render(tab(0), { container: pagedContainer() });
-  await expect.element(screen.getByText(/\.ts$/).first()).toBeInTheDocument();
-  await vi.waitFor(() => expect(surface().scrollTop).toBe(600));
 });

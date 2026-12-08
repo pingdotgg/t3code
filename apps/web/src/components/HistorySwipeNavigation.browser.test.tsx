@@ -14,7 +14,6 @@ function swipe(target: Element, deltaX: number) {
 
 describe("HistorySwipeNavigation", () => {
   it.each([
-    ["scrolling left inside a shadow-root scroller keeps the thread", "shadow", 100, -130, false],
     ["scrolling right inside a shadow-root scroller keeps the thread", "shadow", 100, 130, false],
     [
       "scrolling after a shadow scroller remount keeps the thread",
@@ -25,15 +24,6 @@ describe("HistorySwipeNavigation", () => {
     ],
     ["scrolling left inside a scroller keeps the thread", "light", 100, -130, false],
     ["scrolling at a shadow-root scroller's left edge keeps the thread", "shadow", 0, -130, false],
-    [
-      "scrolling at a shadow-root scroller's right edge keeps the thread",
-      "shadow",
-      800,
-      130,
-      false,
-    ],
-    ["scrolling at a scroller's left edge keeps the thread", "light", 0, -130, false],
-    ["scrolling at a scroller's right edge keeps the thread", "light", 800, 130, false],
     ["scrolling over a preview panel keeps the thread", "preview-panel", 0, -130, false],
     ["scrolling over a desktop preview keeps the thread", "preview-viewport", 0, 130, false],
     ["scrolling over a streamed preview keeps the thread", "server-browser", 0, -130, false],

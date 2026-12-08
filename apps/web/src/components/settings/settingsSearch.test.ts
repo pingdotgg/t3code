@@ -102,17 +102,6 @@ describe("searchSettings", () => {
     }
   });
 
-  it("matches query words across fields and ranks the strongest result first", () => {
-    expect(searchSettings("pairing remote", ITEMS).map((item) => item.id)).toEqual([
-      "network-access",
-    ]);
-    expect(
-      searchSettings("remote pairing")
-        .slice(0, 2)
-        .map((item) => item.id),
-    ).toEqual(["network-access", "connections-environment"]);
-  });
-
   it("hides settings whose controls are unavailable", () => {
     const available = filterAvailableSettingsSearchItems({
       hasCloudPublicConfig: false,

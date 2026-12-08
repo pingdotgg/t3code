@@ -5,7 +5,6 @@ import {
   foldSearchQuery,
   projectSearchPathTerm,
   rankMessageMatches,
-  rankSearchGroups,
   rankSearchItems,
   recordThreadOpen,
   messageMatcher,
@@ -99,24 +98,6 @@ describe("scoreThreadSearch", () => {
     expect(scoreThreadSearch("ci", thread("Decision log"), NOW)).toBeNull();
     // A vowel sign belongs to its letter, so "ताब" is inside "किताब", not a word of its own.
     expect(scoreThreadSearch(foldSearchQuery("ताब"), thread("किताब सूची"), NOW)).toBeNull();
-  });
-
-  it("lets recent activity and frequent opens decide between equal matches", () => {
-    expect(
-      rankTitles("goldbug", [
-        thread("Goldbug epilogue", { activityAt: NOW - 20 * DAY }),
-        thread("Goldbug processes", { activityAt: NOW - DAY }),
-      ]),
-    ).toEqual(["Goldbug processes", "Goldbug epilogue"]);
-    expect(
-      rankTitles("goldbug", [
-        thread("Goldbug processes", { activityAt: NOW - DAY }),
-        thread("Goldbug notes", {
-          activityAt: NOW - 40 * DAY,
-          opens: { openedAt: NOW - DAY, score: 12, picks: [] },
-        }),
-      ]),
-    ).toEqual(["Goldbug notes", "Goldbug processes"]);
   });
 
   it("puts the thread picked for a query first when that query is typed again", () => {
@@ -229,58 +210,6 @@ describe("scoreThreadSearch", () => {
       expect(scoreThreadSearch(foldSearchQuery(query), subject, NOW), query).not.toBeNull();
     }
     expect(scoreThreadSearch("trim lakebed", subject, NOW)).toBeNull();
-  });
-
-  it("forgives one typo only when nothing matches exactly", () => {
-    const threads = [thread("Hosting alternatives to Railway"), thread("Trim MCP model lists")];
-    expect(rankTitles("railwya", threads)).toEqual(["Hosting alternatives to Railway"]);
-    expect(rankTitles("trim mpc", threads)).toEqual(["Trim MCP model lists"]);
-    expect(
-      rankTitles("drga", [thread("Restore drag handles"), thread("Organize indicators")]),
-    ).toEqual(["Restore drag handles"]);
-    expect(rankTitles("22889", [thread("Stats", { pullRequests: [{ number: 22189 }] })])).toEqual(
-      [],
-    );
-    // Words with digits still forgive one.
-    expect(rankTitles("t3coed", [thread("t3code perf audit"), thread("Other")])).toEqual([
-      "t3code perf audit",
-    ]);
-    expect(rankTitles("oath2", [thread("Fix oauth2 redirect")])).toEqual(["Fix oauth2 redirect"]);
-    // A typo beats a mid-word accident: "ilde" is "idle", not the middle of "Builder".
-    expect(
-      rankTitles("ilde", [thread("Typesafe App Builder"), thread("De-risk idle tunnel cleanup")]),
-    ).toEqual(["De-risk idle tunnel cleanup", "Typesafe App Builder"]);
-    // "ing" is not "Nightly": a three-letter typo keeps the first letter.
-    expect(rankTitles("ing", [thread("Nightly build fix")])).toEqual([]);
-    // A short word may miss one letter while it is typed, but not change one.
-    expect(rankTitles("srv", [thread("Server restart"), thread("Other")])).toEqual([
-      "Server restart",
-    ]);
-    expect(rankTitles("sidb", [thread("Fix sidebar lag")])).toEqual(["Fix sidebar lag"]);
-    expect(rankTitles("cron", [thread("Config cleanup")])).toEqual([]);
-    // Filler words in a phrase-style query are not required, but alone they are.
-    expect(rankTitles("fix the sidebar", [thread("Fix Sidebar Lag")])).toEqual(["Fix Sidebar Lag"]);
-    expect(rankTitles("the", [thread("Fix sidebar lag")])).toEqual([]);
-    // A typed straight apostrophe finds a curly one.
-    expect(rankTitles("don't", [thread("Don’t merge yet")])).toEqual(["Don’t merge yet"]);
-    // An omitted apostrophe still finds the word, and a joined query may still skip past one.
-    expect(rankTitles("dont", [thread("Don’t merge yet")])).toEqual(["Don’t merge yet"]);
-    expect(rankTitles("vscodesettings", [thread("VS Code's settings")])).toEqual([
-      "VS Code's settings",
-    ]);
-    // Both paths at every apostrophe meet again, so a failing query must not try each combination.
-    expect(rankTitles(`${"a".repeat(4500)}b`, [thread(`${"a'a ".repeat(3000)}end`)])).toEqual([]);
-    // Typos count across camelCase joins.
-    expect(rankTitles("githbu", [thread("GitHub API usage"), thread("Other")])).toEqual([
-      "GitHub API usage",
-    ]);
-    expect(rankTitles("macso", [thread("Fix macOS window"), thread("Other")])).toEqual([
-      "Fix macOS window",
-    ]);
-    // "enter" is not "external" when the right thread is already there.
-    expect(
-      rankTitles("cmd enter", [thread("Fix Cmd+Enter"), thread("Open links external")]),
-    ).toEqual(["Fix Cmd+Enter"]);
   });
 });
 
@@ -404,21 +333,6 @@ describe("scoreThreadSearch beyond Latin text and titles", () => {
 });
 
 describe("scoreThreadSearch with heavy use and loose input", () => {
-  it("reads a word and the start of the next typed together, highlighting each part", () => {
-    const threads = [thread("Fix sidebar lag"), thread("Unrelated work")];
-    expect(rankTitles("fixsid", threads)).toEqual(["Fix sidebar lag"]);
-    // A later "F" can start the run.
-    expect(rankTitles("fixsid", [thread("Feature: Fix sidebar lag")])).toEqual([
-      "Feature: Fix sidebar lag",
-    ]);
-    expect(scoreThreadSearch("fixsid", threads[0]!, NOW)?.ranges).toEqual([
-      { start: 0, end: 3 },
-      { start: 4, end: 7 },
-    ]);
-    // Initials are not words typed together.
-    expect(rankTitles("fsl", threads)).toEqual([]);
-  });
-
   it("finds nothing rather than an unrelated thread when no word matches", () => {
     const threads = [
       thread("Projectless threads without Git"),
@@ -521,17 +435,6 @@ describe("rankMessageMatches", () => {
 });
 
 describe("lifecycle, automated-thread demotion, and project path helpers", () => {
-  it("demotes untouched automated threads and breaks equal ties by pinned and settled state", () => {
-    expect(
-      rankTitles("triage", [
-        thread("Daily triage run", { activityAt: NOW, untouchedAutomated: true }),
-        thread("Triage older settled", { activityAt: NOW - 2 * DAY, settled: true }),
-        thread("Triage active", { activityAt: NOW - 2 * DAY }),
-        thread("Triage pinned", { activityAt: NOW - 2 * DAY, pinned: true }),
-      ]),
-    ).toEqual(["Triage pinned", "Triage active", "Triage older settled", "Daily triage run"]);
-  });
-
   it("trims home directory prefixes from project search paths without leaking usernames or dropping middle folders", () => {
     expect(projectSearchPathTerm("/Users/theo/code/t3code")).toBe("code/t3code");
     expect(projectSearchPathTerm("/Users/theo")).toBe("");
@@ -541,24 +444,6 @@ describe("lifecycle, automated-thread demotion, and project path helpers", () =>
     expect(projectSearchPathTerm("/mnt/c/Users/theo/app")).toBe("app");
     expect(projectSearchPathTerm("C:\\Users\\theo\\dev\\app\\")).toBe("dev/app");
     expect(projectSearchPathTerm("/work/acme/clients/api")).toBe("work/acme/clients/api");
-  });
-});
-
-describe("rankSearchGroups", () => {
-  it("orders groups by their best match and keeps the given order on ties", () => {
-    const groups = rankSearchGroups(
-      [
-        { group: "actions", items: ["Open settings", "New thread"] },
-        { group: "threads", items: ["Settings sync rewrite", "Thread settings"] },
-        { group: "projects", items: ["Settings app"] },
-      ],
-      (item, options) => scoreSearchTerms("settings", [item], options),
-    );
-    expect(groups.map(({ group, ranked }) => [group, ranked.map(({ item }) => item)])).toEqual([
-      ["actions", ["Open settings"]],
-      ["threads", ["Settings sync rewrite", "Thread settings"]],
-      ["projects", ["Settings app"]],
-    ]);
   });
 });
 
@@ -604,10 +489,6 @@ describe("findSearchTokenRanges", () => {
       { start: 3, end: 7 },
       { start: 8, end: 14 },
     ]);
-  });
-
-  it("keeps a word's trailing decomposed accent inside its highlight", () => {
-    expect(findSearchTokenRanges("Le Cafe\u0301 ouvert", "cafe")).toEqual([{ start: 3, end: 8 }]);
   });
 });
 

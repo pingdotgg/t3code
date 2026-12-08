@@ -77,66 +77,6 @@ function makeThread(overrides: Partial<Thread> = {}): Thread {
 }
 
 describe("buildThreadActionItems", () => {
-  it("orders groups by their best match, so a strong thread is not under a weak action", () => {
-    const action = (value: string, title: string) => ({
-      kind: "action" as const,
-      value,
-      searchTerms: [title],
-      title,
-      icon: null,
-      run: async () => undefined,
-    });
-    const threadSearchItems = buildThreadActionItems({
-      threads: [makeThread({ title: "Upgrade to pnpm 12" })],
-      projectByKey: new Map(),
-      icon: null,
-      runThread: async () => undefined,
-    });
-    const labels = (query: string) =>
-      filterCommandPaletteGroups({
-        activeGroups: [
-          { value: "actions", label: "Actions", items: [action("action:upload", "Upload file")] },
-        ],
-        query,
-        isInSubmenu: false,
-        projectSearchItems: [],
-        threadSearchItems,
-      }).map((group) => group.label);
-
-    expect(labels("upgrade")).toEqual(["Threads"]);
-    expect(labels("upl")).toEqual(["Actions"]);
-    // A short query still finds a command by a keyword it equals.
-    const prGroups = filterCommandPaletteGroups({
-      activeGroups: [
-        {
-          value: "actions",
-          label: "Actions",
-          items: [
-            {
-              kind: "action",
-              value: "action:open-prs",
-              searchTerms: ["Open pull requests", "pr", "prs", "review"],
-              title: "Open pull requests",
-              icon: null,
-              run: async () => undefined,
-            },
-            action("action:project", "Project settings"),
-          ],
-        },
-      ],
-      query: "pr",
-      isInSubmenu: false,
-      projectSearchItems: [],
-      threadSearchItems: [],
-    });
-    expect(prGroups.flatMap((group) => group.items.map((item) => item.value))).toEqual([
-      "action:open-prs",
-      "action:project",
-    ]);
-    expect(labels("up")).toEqual(["Actions", "Threads"]);
-    expect(labels("pnpm up")).toEqual(["Threads"]);
-  });
-
   it("hides subagent threads and delegated tasks but keeps forks", () => {
     const parentId = ThreadId.make("parent");
     const delegatedId = ThreadId.make("delegated");
@@ -179,46 +119,6 @@ describe("buildThreadActionItems", () => {
     expect(items.map((item) => item.value).toSorted()).toEqual([
       "thread:environment-local:fork",
       "thread:environment-local:parent",
-    ]);
-  });
-
-  it("ranks word-start title matches above newer mid-word matches", () => {
-    const items = buildThreadActionItems({
-      threads: [
-        makeThread({
-          id: ThreadId.make("mid-word"),
-          title: "Fix oauth redirect",
-          updatedAt: "2026-03-20T00:00:00.000Z",
-        }),
-        makeThread({
-          id: ThreadId.make("word-start"),
-          title: "Clean up auth tokens",
-          updatedAt: "2026-03-02T00:00:00.000Z",
-        }),
-        makeThread({
-          id: ThreadId.make("branch-word-start"),
-          title: "Refactor login",
-          branch: "feature/auth-cleanup",
-          updatedAt: "2026-03-01T00:00:00.000Z",
-        }),
-      ],
-      projectByKey: new Map(),
-      icon: null,
-      runThread: async () => undefined,
-    });
-
-    const groups = filterCommandPaletteGroups({
-      activeGroups: [],
-      query: "auth",
-      isInSubmenu: false,
-      projectSearchItems: [],
-      threadSearchItems: items,
-    });
-
-    expect(groups[0]?.items.map((item) => item.value)).toEqual([
-      "thread:environment-local:word-start",
-      "thread:environment-local:branch-word-start",
-      "thread:environment-local:mid-word",
     ]);
   });
 

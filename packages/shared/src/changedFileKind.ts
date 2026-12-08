@@ -94,7 +94,7 @@ export function isTestChangedFile(path: string): boolean {
 }
 
 // Paths come from Git, where `/` is the only separator and `\` is a legal filename character.
-export function classifyChangedFile(path: string): ChangedFileKind {
+function classifyChangedFile(path: string): ChangedFileKind {
   const segments = path.split("/");
   const name = segments.pop() ?? "";
   const dirs = segments.map((segment) => segment.toLowerCase());

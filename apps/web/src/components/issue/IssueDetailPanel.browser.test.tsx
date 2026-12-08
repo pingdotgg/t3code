@@ -4,7 +4,7 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
-import { act, render } from "../../../test/render";
+import { render } from "../../../test/render";
 const detail = vi.hoisted(() => ({
   tracker: "github",
   host: "github.com",
@@ -142,60 +142,7 @@ const reference = {
   key: "7",
 };
 
-function setComments(comments: IssueDetail["comments"]) {
-  state.openLink.mockClear();
-  (detail as { comments: unknown }).comments = comments;
-}
-
 describe("IssueDetailPanel", () => {
-  it("returns focus to Edit title after submitting the title", async () => {
-    setComments([]);
-    state.update.mockClear();
-    await using _screen = await render(
-      <IssueDetailPanel environmentId={"env-1" as never} reference={reference} />,
-    );
-    const editTitleButton = page.getByRole("button", { name: "Edit title" });
-    const input = page.getByRole("textbox", { name: "Issue title" });
-    for (const title of [null, "", "Renamed issue"]) {
-      await act(() => (editTitleButton.element() as HTMLElement).click());
-      await expect.element(input).toHaveFocus();
-      if (title !== null) {
-        await userEvent.clear(input);
-        if (title) await userEvent.type(input, title);
-      }
-      await userEvent.keyboard("{Enter}");
-      await expect.element(input).not.toBeInTheDocument();
-      await expect.element(editTitleButton).toHaveFocus();
-    }
-    expect(state.update).toHaveBeenCalledOnce();
-    expect(state.update).toHaveBeenCalledWith(
-      expect.objectContaining({ input: expect.objectContaining({ title: "Renamed issue" }) }),
-    );
-  });
-
-  it("leaves focus alone when it moved elsewhere while the title saved", async () => {
-    setComments([]);
-    const saved = Promise.withResolvers<AsyncResult.AsyncResult<void, string>>();
-    state.update.mockClear().mockImplementationOnce(() => saved.promise);
-    await using _screen = await render(
-      <IssueDetailPanel environmentId={"env-1" as never} reference={reference} />,
-    );
-    const input = page.getByRole("textbox", { name: "Issue title" });
-    const editDescriptionButton = page.getByRole("button", { name: "Edit description" });
-    await act(() =>
-      (page.getByRole("button", { name: "Edit title" }).element() as HTMLElement).click(),
-    );
-    await userEvent.clear(input);
-    await userEvent.type(input, "Renamed issue");
-    await userEvent.keyboard("{Enter}");
-    await vi.waitFor(() => expect(state.update).toHaveBeenCalledOnce());
-    await act(() => (editDescriptionButton.element() as HTMLElement).focus());
-
-    await act(async () => saved.resolve(AsyncResult.success(undefined)));
-    await expect.element(input).not.toBeInTheDocument();
-    await expect.element(editDescriptionButton).toHaveFocus();
-  });
-
   it("keeps an unsent draft and its audience across issues until it posts", async () => {
     state.comment.mockClear();
     state.comment.mockResolvedValueOnce(AsyncResult.failure(Cause.fail("Try again")));

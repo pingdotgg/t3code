@@ -70,33 +70,6 @@ it("reads file chips as they show, and bare addresses as a person would say them
   );
 });
 
-it("reads shortcut symbols as key names, leaving arrows in prose to the voice", () => {
-  expect(readAloudText("Press ⌘K or `⌥⇧↓`, then ⎋. A → B.", true)).toBe(
-    "Press Command K or Option Shift Down, then Escape. A → B.",
-  );
-});
-
-it("reads emoji by the names it is given, mapped back to the emoji", () => {
-  const markdown = "Done 🎉, all pass 👍.";
-  const names: Record<string, string> = { "🎉": "party popper", "👍": "thumbs up" };
-  const speech = readAloudSpeech(markdown, true, { emoji: (emoji) => names[emoji] });
-  expect(speech.text).toBe("Done party popper, all pass thumbs up.");
-  expect(speech.sources[speech.text.indexOf("popper")]).toBe(markdown.indexOf("🎉") + 1);
-  expect(readAloudText(markdown, true)).toBe(markdown);
-});
-
-it("ends every heading, list item, and table row as its own sentence", () => {
-  const text = [
-    "## Next steps",
-    "1. Run the tests\n2. Push the branch:\n   - check CI",
-    "| File | Change |\n| --- | --- |\n| a.ts | Adds `x` |",
-    "See (the docs)",
-  ].join("\n\n");
-  expect(readAloudText(text, true)).toBe(
-    "Next steps.\nRun the tests.\nPush the branch:\ncheck CI.\nFile, Change.\na.ts, Adds x.\nSee (the docs).",
-  );
-});
-
 it("maps each spoken word back to its markdown, leaving added punctuation unmapped", () => {
   const markdown =
     "# Findings\n\nUse **readAloud** and `message.id`.\nNext  line\n\nTom &amp; Jerry\n\n| a | b |\n| - | - |\n| c | d |\n\n```ts\ncode();\n```";

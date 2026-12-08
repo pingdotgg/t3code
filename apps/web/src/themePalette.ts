@@ -358,7 +358,7 @@ function environmentThemeDefinition(theme: EnvironmentTheme): ThemeDefinition {
  * card while "Use" resolved the built-in, and a published `dark.json` would
  * capture everyone whose stored preference is the stock `"dark"`.
  */
-export function publishedThemeDefinitions(
+function publishedThemeDefinitions(
   themes: ReadonlyArray<EnvironmentTheme>,
 ): ReadonlyArray<ThemeDefinition> {
   return themes
