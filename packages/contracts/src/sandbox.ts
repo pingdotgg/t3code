@@ -23,6 +23,8 @@ export const SandboxProfileInfo = Schema.Struct({
   hasT3Plugin: Schema.Boolean,
   hasSshPlugin: Schema.Boolean,
   hasTailscalePlugin: Schema.Boolean,
+  hasS3Plugin: Schema.optional(Schema.Boolean),
+  defaultRepo: Schema.optional(Schema.NullOr(Schema.String)),
   error: Schema.optional(Schema.NullOr(Schema.String)),
 });
 export type SandboxProfileInfo = typeof SandboxProfileInfo.Type;
@@ -39,6 +41,10 @@ export const SandboxEntry = Schema.Struct({
   sshHost: Schema.NullOr(Schema.String),
   hasT3Plugin: Schema.Boolean,
   hasSshPlugin: Schema.Boolean,
+  hasS3Plugin: Schema.optional(Schema.Boolean),
+  provider: Schema.optional(Schema.NullOr(Schema.String)),
+  s3EnvironmentId: Schema.optional(Schema.NullOr(Schema.String)),
+  tags: Schema.optional(Schema.Record(Schema.String, Schema.String)),
 });
 export type SandboxEntry = typeof SandboxEntry.Type;
 
@@ -206,6 +212,10 @@ export const SandboxProfileSettingsResult = Schema.Struct({
   settings: Schema.Array(SandboxProfileSetting),
   /** The person is an admin of the profile: they change the team's settings too. */
   admin: Schema.optional(Schema.Boolean),
+  /** True when the profile itself was created on the control plane (`sbx profile add --control`). */
+  stored: Schema.optional(Schema.Boolean),
+  /** Where the profile definition comes from, as reported by `sbx profile settings`. */
+  source: Schema.optional(Schema.String),
   /** The team's settings' changes, newest first (admins see them; empty when there are none). */
   history: Schema.optional(Schema.Array(SandboxProfileSettingChange)),
 });
@@ -216,9 +226,75 @@ export const SandboxSetProfileSettingInput = Schema.Struct({
   profile: Schema.String,
   setting: Schema.String,
   value: Schema.NullOr(Schema.String),
+  /** For admins: set a person-scoped setting as the team's default (`--team`). */
+  team: Schema.optional(Schema.Boolean),
   controlPlane: Schema.optional(SandboxControlPlane),
 });
 export type SandboxSetProfileSettingInput = typeof SandboxSetProfileSettingInput.Type;
+
+/** Make a profile on a control plane (`sbx profile add NAME --control`). */
+export const SandboxCreateProfileInput = Schema.Struct({
+  name: Schema.String,
+  provider: Schema.optional(Schema.String),
+  repo: Schema.optional(Schema.String),
+  like: Schema.optional(Schema.String),
+  settings: Schema.optional(Schema.String),
+  dryRun: Schema.optional(Schema.Boolean),
+  controlPlane: Schema.optional(SandboxControlPlane),
+});
+export type SandboxCreateProfileInput = typeof SandboxCreateProfileInput.Type;
+
+/** Remove a profile made on a control plane (`sbx profile rm NAME`). */
+export const SandboxRemoveProfileInput = Schema.Struct({
+  name: Schema.String,
+  controlPlane: Schema.optional(SandboxControlPlane),
+});
+export type SandboxRemoveProfileInput = typeof SandboxRemoveProfileInput.Type;
+
+/** Someone who may sign in to a control plane (`sbx team ls`). */
+export const SandboxTeamMember = Schema.Struct({
+  email: Schema.String,
+  name: Schema.NullOr(Schema.String),
+  admin: Schema.Boolean,
+  from: Schema.String,
+  by: Schema.optional(Schema.String),
+  at: Schema.optional(Schema.String),
+});
+export type SandboxTeamMember = typeof SandboxTeamMember.Type;
+
+export const SandboxTeamProgram = Schema.Struct({
+  name: Schema.String,
+  issuer: Schema.String,
+});
+export type SandboxTeamProgram = typeof SandboxTeamProgram.Type;
+
+export const SandboxTeamInput = Schema.Struct({
+  controlPlane: Schema.optional(SandboxControlPlane),
+});
+export type SandboxTeamInput = typeof SandboxTeamInput.Type;
+
+export const SandboxTeamResult = Schema.Struct({
+  members: Schema.Array(SandboxTeamMember),
+  allowDomain: Schema.optional(Schema.NullOr(Schema.String)),
+  programs: Schema.Array(SandboxTeamProgram),
+  you: Schema.String,
+  admin: Schema.Boolean,
+});
+export type SandboxTeamResult = typeof SandboxTeamResult.Type;
+
+export const SandboxAddTeamMemberInput = Schema.Struct({
+  email: Schema.String,
+  admin: Schema.optional(Schema.Boolean),
+  name: Schema.optional(Schema.String),
+  controlPlane: Schema.optional(SandboxControlPlane),
+});
+export type SandboxAddTeamMemberInput = typeof SandboxAddTeamMemberInput.Type;
+
+export const SandboxRemoveTeamMemberInput = Schema.Struct({
+  email: Schema.String,
+  controlPlane: Schema.optional(SandboxControlPlane),
+});
+export type SandboxRemoveTeamMemberInput = typeof SandboxRemoveTeamMemberInput.Type;
 
 /** A control plane, to sign in to at the issuer it names. */
 export const SandboxControlPlaneSignInInput = Schema.Struct({ url: Schema.String });
@@ -230,6 +306,7 @@ export const SandboxControlPlaneSignInState = Schema.Struct({
   signedIn: Schema.Boolean,
   email: Schema.NullOr(Schema.String),
   person: Schema.NullOr(Schema.String),
+  admin: Schema.optional(Schema.Boolean),
 });
 export type SandboxControlPlaneSignInState = typeof SandboxControlPlaneSignInState.Type;
 

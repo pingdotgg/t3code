@@ -1,12 +1,17 @@
 import {
   type EnvironmentId,
+  type SandboxAddTeamMemberInput,
   type SandboxControlPlane,
+  type SandboxCreateProfileInput,
   SandboxOperationError,
   type SandboxProfileSettingsInput,
   type SandboxRemoveInput,
+  type SandboxRemoveProfileInput,
+  type SandboxRemoveTeamMemberInput,
   type SandboxSetProfileSettingInput,
   type SandboxSleepInput,
   type SandboxStatusInput,
+  type SandboxTeamInput,
   WS_METHODS,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -152,6 +157,57 @@ export function createSandboxEnvironmentAtoms<R, ER>(
           Effect.flatMap((payload) => requestGuarded(WS_METHODS.sandboxSetProfileSetting, payload)),
         ),
       // The settings shown, and the profiles (a team change can move where they run), anew.
+      onSuccess: (target, registry) =>
+        Effect.sync(() => invalidateStatus(registry, target.environmentId, true)),
+    }),
+    createProfile: createEnvironmentRpcCommand(runtime, {
+      label: "sandbox:create-profile",
+      tag: WS_METHODS.sandboxCreateProfile,
+      execute: (input: SandboxCreateProfileInput) =>
+        withControlPlane(input).pipe(
+          Effect.flatMap((payload) => requestGuarded(WS_METHODS.sandboxCreateProfile, payload)),
+        ),
+      onSuccess: (target, registry) =>
+        Effect.sync(() => invalidateStatus(registry, target.environmentId, true)),
+    }),
+    removeProfile: createEnvironmentRpcCommand(runtime, {
+      label: "sandbox:remove-profile",
+      tag: WS_METHODS.sandboxRemoveProfile,
+      execute: (input: SandboxRemoveProfileInput) =>
+        withControlPlane(input).pipe(
+          Effect.flatMap((payload) => requestGuarded(WS_METHODS.sandboxRemoveProfile, payload)),
+        ),
+      onSuccess: (target, registry) =>
+        Effect.sync(() => invalidateStatus(registry, target.environmentId, true)),
+    }),
+    team: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "sandbox:team",
+      tag: WS_METHODS.sandboxTeam,
+      staleTimeMs: 15_000,
+      idleTtlMs: 60_000,
+      refreshTrigger: ({ environmentId }) => statusRevisionAtom(environmentId),
+      execute: (input: SandboxTeamInput) =>
+        withControlPlane(input).pipe(
+          Effect.flatMap((payload) => request(WS_METHODS.sandboxTeam, payload)),
+        ),
+    }),
+    addTeamMember: createEnvironmentRpcCommand(runtime, {
+      label: "sandbox:add-team-member",
+      tag: WS_METHODS.sandboxAddTeamMember,
+      execute: (input: SandboxAddTeamMemberInput) =>
+        withControlPlane(input).pipe(
+          Effect.flatMap((payload) => requestGuarded(WS_METHODS.sandboxAddTeamMember, payload)),
+        ),
+      onSuccess: (target, registry) =>
+        Effect.sync(() => invalidateStatus(registry, target.environmentId, true)),
+    }),
+    removeTeamMember: createEnvironmentRpcCommand(runtime, {
+      label: "sandbox:remove-team-member",
+      tag: WS_METHODS.sandboxRemoveTeamMember,
+      execute: (input: SandboxRemoveTeamMemberInput) =>
+        withControlPlane(input).pipe(
+          Effect.flatMap((payload) => requestGuarded(WS_METHODS.sandboxRemoveTeamMember, payload)),
+        ),
       onSuccess: (target, registry) =>
         Effect.sync(() => invalidateStatus(registry, target.environmentId, true)),
     }),

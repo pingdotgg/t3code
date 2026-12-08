@@ -8,6 +8,9 @@ import {
   SandboxOperationError,
   type SandboxProfileSetting,
   type SandboxProfileSettingChange,
+  type SandboxTeamMember,
+  type SandboxTeamProgram,
+  type SandboxTeamResult,
 } from "@t3tools/contracts";
 
 /** What one command printed, and how it ended. */
@@ -107,13 +110,21 @@ const send = async (
 /** One `sbx` command on the control plane, answered at the end. */
 export async function callControlPlane(
   controlPlane: SandboxControlPlane,
-  request: { readonly profile?: string | undefined; readonly argv: ReadonlyArray<string> },
+  request: {
+    readonly profile?: string | undefined;
+    readonly argv: ReadonlyArray<string>;
+    readonly stdin?: string | undefined;
+  },
   get: ControlPlaneFetch = fetch,
 ): Promise<ControlPlaneResult> {
   const response = await send(
     controlPlane,
     "/v1/call",
-    { ...(request.profile ? { profile: request.profile } : {}), argv: request.argv },
+    {
+      ...(request.profile ? { profile: request.profile } : {}),
+      argv: request.argv,
+      ...(request.stdin !== undefined ? { stdin: request.stdin } : {}),
+    },
     get,
     timeoutSignal(120_000),
   );
@@ -131,7 +142,11 @@ export async function callControlPlane(
  */
 export async function runControlPlane(
   controlPlane: SandboxControlPlane,
-  request: { readonly profile?: string | undefined; readonly argv: ReadonlyArray<string> },
+  request: {
+    readonly profile?: string | undefined;
+    readonly argv: ReadonlyArray<string>;
+    readonly stdin?: string | undefined;
+  },
   onLine: (line: string) => void,
   get: ControlPlaneFetch = fetch,
   signal?: AbortSignal,
@@ -139,7 +154,11 @@ export async function runControlPlane(
   const response = await send(
     controlPlane,
     "/v1/run",
-    { ...(request.profile ? { profile: request.profile } : {}), argv: request.argv },
+    {
+      ...(request.profile ? { profile: request.profile } : {}),
+      argv: request.argv,
+      ...(request.stdin !== undefined ? { stdin: request.stdin } : {}),
+    },
     get,
     signal,
   );
@@ -228,9 +247,12 @@ export function parseUpResult(stdout: string): {
 export function parseProfileSettingsDocument(stdout: string): {
   readonly settings: ReadonlyArray<SandboxProfileSetting>;
   readonly admin?: boolean;
+  readonly stored?: boolean;
+  readonly source?: string;
 } {
   let document: {
     admin?: unknown;
+    source?: unknown;
     sections?: ReadonlyArray<{
       name?: unknown;
       entries?: ReadonlyArray<{
@@ -249,27 +271,96 @@ export function parseProfileSettingsDocument(stdout: string): {
   } catch {
     throw failure("The control plane's profile settings could not be read.");
   }
+  const source = typeof document.source === "string" ? document.source : undefined;
   const settings = (document.sections ?? []).flatMap((section) =>
-    (section.entries ?? []).map((entry) => ({
-      setting:
-        typeof entry.setting === "string"
-          ? entry.setting
-          : `${String(section.name ?? "")}.${String(entry.key ?? "")}`,
-      value: entry.value,
-      from: String(entry.from ?? ""),
-      changeable: entry.changeable === true,
-      ...(entry.scope === "yours" || entry.scope === "team" || entry.scope === null
-        ? { scope: entry.scope as "yours" | "team" | null }
-        : {}),
-      ...(typeof entry.about === "string" ? { about: entry.about } : {}),
-    })),
+    (section.entries ?? []).map((entry) => {
+      const changeable = entry.changeable === true;
+      // On profiles made on the control plane (`sbx profile add --control`), `changeable` can be
+      // true for the maker or an admin while `scope` is null (settingLayer only checks team files);
+      // those writes change the profile itself for everyone.
+      const scope: "yours" | "team" | null | undefined =
+        entry.scope === "yours" || entry.scope === "team"
+          ? entry.scope
+          : entry.scope === null
+            ? changeable
+              ? "team"
+              : null
+            : undefined;
+      return {
+        setting:
+          typeof entry.setting === "string"
+            ? entry.setting
+            : `${String(section.name ?? "")}.${String(entry.key ?? "")}`,
+        value: entry.value,
+        from: String(entry.from ?? ""),
+        changeable,
+        ...(scope !== undefined ? { scope } : {}),
+        ...(typeof entry.about === "string" ? { about: entry.about } : {}),
+      };
+    }),
   );
-  return typeof document.admin === "boolean" ? { settings, admin: document.admin } : { settings };
+  const stored =
+    (source !== undefined && source.includes("(made on its control plane")) ||
+    settings.some((entry) => entry.from.startsWith("profile ("));
+  return {
+    settings,
+    ...(typeof document.admin === "boolean" ? { admin: document.admin } : {}),
+    ...(stored ? { stored: true } : {}),
+    ...(source !== undefined ? { source } : {}),
+  };
 }
 
 /** `sbx profile settings NAME --json`, one entry for each setting. */
 export function parseProfileSettings(stdout: string): ReadonlyArray<SandboxProfileSetting> {
   return parseProfileSettingsDocument(stdout).settings;
+}
+
+/** `sbx team ls --json`: who may sign in to the control plane, and whether the caller is an admin. */
+export function parseTeamDocument(stdout: string): SandboxTeamResult {
+  let document: {
+    members?: unknown;
+    allowDomain?: unknown;
+    programs?: unknown;
+    you?: unknown;
+    admin?: unknown;
+  };
+  try {
+    document = JSON.parse(stdout.trim()) as typeof document;
+  } catch {
+    throw failure("The control plane's team list could not be read.");
+  }
+  const members: SandboxTeamMember[] = Array.isArray(document.members)
+    ? document.members.flatMap((entry: unknown) => {
+        if (typeof entry !== "object" || entry === null) return [];
+        const raw = entry as Record<string, unknown>;
+        if (typeof raw.email !== "string") return [];
+        return [
+          {
+            email: raw.email,
+            name: typeof raw.name === "string" ? raw.name : null,
+            admin: raw.admin === true,
+            from: typeof raw.from === "string" ? raw.from : "control plane",
+            ...(typeof raw.by === "string" ? { by: raw.by } : {}),
+            ...(typeof raw.at === "string" ? { at: raw.at } : {}),
+          },
+        ];
+      })
+    : [];
+  const programs: SandboxTeamProgram[] = Array.isArray(document.programs)
+    ? document.programs.flatMap((entry: unknown) => {
+        if (typeof entry !== "object" || entry === null) return [];
+        const raw = entry as Record<string, unknown>;
+        if (typeof raw.name !== "string") return [];
+        return [{ name: raw.name, issuer: typeof raw.issuer === "string" ? raw.issuer : "" }];
+      })
+    : [];
+  return {
+    members,
+    ...(typeof document.allowDomain === "string" ? { allowDomain: document.allowDomain } : {}),
+    programs,
+    you: typeof document.you === "string" ? document.you : "",
+    admin: document.admin === true,
+  };
 }
 
 /** `sbx profile history NAME --json`: the team's settings' changes, newest first; [] if unreadable. */

@@ -1,12 +1,16 @@
 import {
   type SandboxActionResult,
+  type SandboxAddTeamMemberInput,
   type SandboxBuildBaseImageEvent,
   type SandboxBuildBaseImageInput,
   type SandboxBuildBaseImageStage,
   type SandboxConnectionInfo,
   type SandboxControlPlane,
+  type SandboxCreateProfileInput,
   type SandboxProfileSettingsInput,
   type SandboxProfileSettingsResult,
+  type SandboxRemoveProfileInput,
+  type SandboxRemoveTeamMemberInput,
   type SandboxSetProfileSettingInput,
   type SandboxEnsureEvent,
   type SandboxEnsureInput,
@@ -16,14 +20,13 @@ import {
   type SandboxSleepInput,
   type SandboxStatusInput,
   type SandboxStatusResult,
+  type SandboxTeamInput,
+  type SandboxTeamResult,
   type SandboxTrustRepoInput,
-  T3_PROJECT_FILE_NAME,
-  type T3ProjectFile,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NetService from "@t3tools/shared/Net";
 import { setPairingTokenOnUrl } from "@t3tools/shared/remote";
-import { parseT3ProjectFile } from "@t3tools/shared/t3ProjectFile";
 import { SshPasswordPrompt } from "@t3tools/ssh/auth";
 import { resolveSshTarget } from "@t3tools/ssh/command";
 import { SshEnvironmentManager } from "@t3tools/ssh/tunnel";
@@ -60,7 +63,7 @@ import {
   validateSandboxName,
 } from "./SandboxCliParser.ts";
 import { resolveSbxBinary } from "./resolveSbxBinary.ts";
-import { fromControlPlanePromise } from "./SandboxControlPlane.ts";
+import { fromControlPlanePromise, parseUpResult } from "./SandboxControlPlane.ts";
 import * as SharedSessionStore from "../sharedSessions/SharedSessionStore.ts";
 
 export interface SandboxServiceShape {
@@ -88,6 +91,21 @@ export interface SandboxServiceShape {
   readonly setProfileSetting: (
     input: SandboxSetProfileSettingInput,
   ) => Effect.Effect<SandboxActionResult, SandboxOperationError>;
+  readonly createProfile: (
+    input: SandboxCreateProfileInput,
+  ) => Effect.Effect<SandboxActionResult, SandboxOperationError>;
+  readonly removeProfile: (
+    input: SandboxRemoveProfileInput,
+  ) => Effect.Effect<SandboxActionResult, SandboxOperationError>;
+  readonly team: (
+    input: SandboxTeamInput,
+  ) => Effect.Effect<SandboxTeamResult, SandboxOperationError>;
+  readonly addTeamMember: (
+    input: SandboxAddTeamMemberInput,
+  ) => Effect.Effect<SandboxActionResult, SandboxOperationError>;
+  readonly removeTeamMember: (
+    input: SandboxRemoveTeamMemberInput,
+  ) => Effect.Effect<SandboxActionResult, SandboxOperationError>;
 }
 
 export class SandboxService extends Context.Service<SandboxService, SandboxServiceShape>()(
@@ -111,22 +129,40 @@ const decodeSshHostsMap = Schema.decodeUnknownOption(
 );
 const decodeBuildImageResult = Schema.decodeUnknownOption(
   Schema.fromJsonString(
-    Schema.Struct({
-      imageId: Schema.String,
-      prebuilt: Schema.optional(Schema.Boolean),
-    }),
+    Schema.Union([
+      Schema.Struct({
+        image: Schema.String,
+        prebuilt: Schema.optional(Schema.Boolean),
+      }),
+      Schema.Struct({
+        imageId: Schema.String,
+        prebuilt: Schema.optional(Schema.Boolean),
+      }),
+    ]),
   ),
 );
 
-function parseBuildImageOutput(stdout: string) {
+function parseBuildImageOutput(
+  stdout: string,
+): Option.Option<{ readonly imageId: string; readonly prebuilt?: boolean | undefined }> {
+  const normalize = (
+    decoded: Option.Option<
+      | { readonly image: string; readonly prebuilt?: boolean | undefined }
+      | { readonly imageId: string; readonly prebuilt?: boolean | undefined }
+    >,
+  ) =>
+    Option.map(decoded, (value) => ({
+      imageId: "image" in value ? value.image : value.imageId,
+      prebuilt: value.prebuilt,
+    }));
   const trimmed = stdout.trim();
-  const direct = decodeBuildImageResult(trimmed);
+  const direct = normalize(decodeBuildImageResult(trimmed));
   if (Option.isSome(direct)) {
     return direct;
   }
   const lastBrace = trimmed.lastIndexOf("{");
   if (lastBrace >= 0) {
-    return decodeBuildImageResult(trimmed.slice(lastBrace));
+    return normalize(decodeBuildImageResult(trimmed.slice(lastBrace)));
   }
   return Option.none();
 }
@@ -173,17 +209,6 @@ const make = Effect.gen(function* () {
       Effect.orElseSucceed(() => undefined),
     );
   };
-
-  const readProjectFileSandboxDefaults = Effect.fn("SandboxService.readProjectFileSandboxDefaults")(
-    function* (cwd: string | undefined): Effect.fn.Return<T3ProjectFile | null> {
-      if (!cwd) return null;
-      const contents = yield* fs
-        .readFileString(path.join(cwd, T3_PROJECT_FILE_NAME))
-        .pipe(Effect.orElseSucceed(() => null));
-      if (contents === null) return null;
-      return parseT3ProjectFile(contents);
-    },
-  );
 
   const hasConfiguredSshHost = Effect.fn("SandboxService.hasConfiguredSshHost")(function* (
     sandboxName: string,
@@ -324,6 +349,54 @@ const make = Effect.gen(function* () {
     );
   });
 
+  const createProfile = Effect.fn("SandboxService.createProfile")(function* (
+    input: SandboxCreateProfileInput,
+  ): Effect.fn.Return<SandboxActionResult, SandboxOperationError> {
+    const controlPlane = input.controlPlane;
+    if (!controlPlane) return yield* noControlPlane;
+    return yield* fromControlPlanePromise(() =>
+      ControlPlaneSandboxes.createProfile(controlPlane, input),
+    );
+  });
+
+  const removeProfile = Effect.fn("SandboxService.removeProfile")(function* (
+    input: SandboxRemoveProfileInput,
+  ): Effect.fn.Return<SandboxActionResult, SandboxOperationError> {
+    const controlPlane = input.controlPlane;
+    if (!controlPlane) return yield* noControlPlane;
+    return yield* fromControlPlanePromise(() =>
+      ControlPlaneSandboxes.removeProfile(controlPlane, input.name),
+    );
+  });
+
+  const team = Effect.fn("SandboxService.team")(function* (
+    input: SandboxTeamInput,
+  ): Effect.fn.Return<SandboxTeamResult, SandboxOperationError> {
+    const controlPlane = input.controlPlane;
+    if (!controlPlane) return yield* noControlPlane;
+    return yield* fromControlPlanePromise(() => ControlPlaneSandboxes.team(controlPlane));
+  });
+
+  const addTeamMember = Effect.fn("SandboxService.addTeamMember")(function* (
+    input: SandboxAddTeamMemberInput,
+  ): Effect.fn.Return<SandboxActionResult, SandboxOperationError> {
+    const controlPlane = input.controlPlane;
+    if (!controlPlane) return yield* noControlPlane;
+    return yield* fromControlPlanePromise(() =>
+      ControlPlaneSandboxes.addTeamMember(controlPlane, input),
+    );
+  });
+
+  const removeTeamMember = Effect.fn("SandboxService.removeTeamMember")(function* (
+    input: SandboxRemoveTeamMemberInput,
+  ): Effect.fn.Return<SandboxActionResult, SandboxOperationError> {
+    const controlPlane = input.controlPlane;
+    if (!controlPlane) return yield* noControlPlane;
+    return yield* fromControlPlanePromise(() =>
+      ControlPlaneSandboxes.removeTeamMember(controlPlane, input.email),
+    );
+  });
+
   const status = Effect.fn("SandboxService.status")(function* (
     input: SandboxStatusInput,
   ): Effect.fn.Return<SandboxStatusResult, SandboxOperationError> {
@@ -352,7 +425,10 @@ const make = Effect.gen(function* () {
     );
     const fetchSandboxes = runBuffered(binary, [...baseLsArgs, "--json"], cwd).pipe(
       Effect.filterOrElse(
-        (res) => res.exitCode === 0 && res.stdout.trim().startsWith("["),
+        (res) => {
+          const trimmed = res.stdout.trim();
+          return res.exitCode === 0 && (trimmed.startsWith("[") || trimmed.startsWith("{"));
+        },
         () => runBuffered(binary, baseLsArgs, cwd),
       ),
     );
@@ -521,6 +597,7 @@ const make = Effect.gen(function* () {
           (yield* hasConfiguredSshHost(sandboxName));
 
         let fullOutput = "";
+        let stdoutOutput = "";
         if (canSkipUp) {
           yield* emit({
             stage: "connecting",
@@ -559,40 +636,28 @@ const make = Effect.gen(function* () {
             if (branch) {
               upArgs.push("--branch", branch);
             }
-            const projectFile = yield* readProjectFileSandboxDefaults(cwd);
-            const explicitBaseImage = input.baseImage?.trim() ?? "";
-            const effectiveBaseImage =
-              explicitBaseImage || projectFile?.sandboxBaseImage?.trim() || "";
-            const isPrebuilt = Boolean(explicitBaseImage && input.baseImagePrebuilt);
-            const effectiveImageCommands = (
-              input.imageCommands && input.imageCommands.length > 0
-                ? input.imageCommands
-                : (projectFile?.sandboxImageCommands ?? [])
-            )
-              .map((cmd) => cmd.trim())
-              .filter((cmd) => cmd.length > 0);
-            if (isPrebuilt) {
-              upArgs.push("--prebuilt-image", effectiveBaseImage);
-            } else {
-              if (effectiveBaseImage) {
-                upArgs.push("--base-image", effectiveBaseImage);
-              }
-              for (const cmd of effectiveImageCommands) {
-                upArgs.push("--image-cmd", cmd);
-              }
-            }
           }
           if (initialProfileInfo?.hasT3Plugin) {
             upArgs.push("--pair");
           }
-          upArgs.push("--no-open");
+          upArgs.push("--no-open", "--json");
 
           const handleLine = Effect.fn("SandboxService.ensure.handleLine")(function* (
             rawLine: string,
+            fromStdout = false,
           ) {
             const line = rawLine.trimEnd();
             if (!line.trim()) return;
+            if (fromStdout) {
+              stdoutOutput += `${line}\n`;
+            }
             fullOutput += `${line}\n`;
+            if (
+              fromStdout &&
+              (line.trimStart().startsWith("{") || stdoutOutput.trimStart().startsWith("{"))
+            ) {
+              return;
+            }
             const classified = classifyEnsureLogLine(line, input.mode);
             if (classified) {
               currentStage = classified.stage;
@@ -625,12 +690,12 @@ const make = Effect.gen(function* () {
               const readOut = child.stdout.pipe(
                 Stream.decodeText(),
                 Stream.splitLines,
-                Stream.runForEach(handleLine),
+                Stream.runForEach((line) => handleLine(line, true)),
               );
               const readErr = child.stderr.pipe(
                 Stream.decodeText(),
                 Stream.splitLines,
-                Stream.runForEach(handleLine),
+                Stream.runForEach((line) => handleLine(line, false)),
               );
               const [code] = yield* Effect.all([child.exitCode, readOut, readErr], {
                 concurrency: "unbounded",
@@ -665,19 +730,25 @@ const make = Effect.gen(function* () {
         const profileInfo = postStatus.profiles.find(
           (profile) => profile.name === resolvedProfileName,
         );
-        const sandboxWorkdir = yield* probeSandboxWorkdir(
-          binary,
-          sandboxName,
-          cwd,
-          knownRepo ?? sandboxEntry?.repo,
-          fullOutput,
-          input.mode,
-        );
+        const upJson = parseUpResult(stdoutOutput);
+        const sandboxWorkdir =
+          upJson.workdir ??
+          (yield* probeSandboxWorkdir(
+            binary,
+            sandboxName,
+            cwd,
+            knownRepo ?? sandboxEntry?.repo,
+            fullOutput,
+            input.mode,
+          ));
 
         const sshHost = profileInfo?.hasSshPlugin ? `sbx-${sandboxName}` : null;
         let connection: SandboxConnectionInfo;
 
         const pairingFromUp = extractPairingUrl(fullOutput);
+        const relayEnvironmentId =
+          upJson.s3EnvironmentId ??
+          (profileInfo?.hasS3Plugin ? (sandboxEntry?.s3EnvironmentId ?? null) : null);
         if (pairingFromUp) {
           connection = {
             kind: "pairing",
@@ -685,6 +756,12 @@ const make = Effect.gen(function* () {
             httpBaseUrl: pairingFromUp.httpBaseUrl,
             sandboxWorkdir,
             sshHost,
+          };
+        } else if (relayEnvironmentId) {
+          connection = {
+            kind: "relay",
+            environmentId: relayEnvironmentId,
+            sandboxWorkdir,
           };
         } else if (profileInfo?.hasT3Plugin) {
           yield* emit({
@@ -770,7 +847,7 @@ const make = Effect.gen(function* () {
           }
         } else {
           return yield* new SandboxOperationError({
-            message: `Profile "${resolvedProfileName ?? "default"}" has neither the [ssh] nor [t3] plugin enabled. Enable [ssh] enabled = true (or [t3] enabled = true) in ~/.config/sbx/config.toml to connect from S3 Code.`,
+            message: `Profile "${resolvedProfileName ?? "default"}" has none of the [ssh], [t3], or [s3] plugins enabled. Enable one in your sbx config to connect from S3 Code.`,
           });
         }
 
@@ -815,41 +892,21 @@ const make = Effect.gen(function* () {
 
         const binary = yield* requireBinary;
         const cwd = yield* resolveExistingCwd(input.projectCwd);
-        const projectFile = yield* readProjectFileSandboxDefaults(cwd);
 
         const profile = input.profile?.trim();
-        const baseImage = input.baseImage?.trim() || projectFile?.sandboxBaseImage?.trim() || "";
-        const imageCommands = (
-          input.imageCommands && input.imageCommands.length > 0
-            ? input.imageCommands
-            : (projectFile?.sandboxImageCommands ?? [])
-        )
-          .map((cmd) => cmd.trim())
-          .filter((cmd) => cmd.length > 0);
-
         const args: string[] = [];
         if (profile) {
           args.push("-p", profile);
         }
         args.push("image", input.mode);
-        if (baseImage) {
-          args.push("--base-image", baseImage);
-        }
-        for (const cmd of imageCommands) {
-          args.push("--image-cmd", cmd);
-        }
         if (input.mode === "bake") {
           const repo = input.repo?.trim();
           const branch = input.branch?.trim();
-          const setupCmd = input.setupCmd?.trim();
           if (repo) {
             args.push("--repo", repo);
           }
           if (branch) {
             args.push("--branch", branch);
-          }
-          if (setupCmd) {
-            args.push("--setup-cmd", setupCmd);
           }
         }
         args.push("--json");
@@ -1044,6 +1101,11 @@ const make = Effect.gen(function* () {
     trustRepo,
     profileSettings,
     setProfileSetting,
+    createProfile,
+    removeProfile,
+    team,
+    addTeamMember,
+    removeTeamMember,
   });
 });
 

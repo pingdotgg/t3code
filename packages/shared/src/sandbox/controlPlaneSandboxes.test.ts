@@ -358,7 +358,7 @@ describe("control plane sandboxes", () => {
       ),
     ).toEqual({ ok: true, message: "modal.gpu is the team's again." });
     expect(plane.asked.map((one) => one.body)).toEqual([
-      { profile: "team", argv: ["profile", "set", "team", "provider", "--", "aws", "--json"] },
+      { profile: "team", argv: ["profile", "set", "team", "provider", "--json", "--", "aws"] },
       { profile: "team", argv: ["profile", "unset", "team", "modal.gpu", "--json"] },
     ]);
     await expect(
@@ -416,6 +416,112 @@ describe("control plane sandboxes", () => {
     expect(changed).toEqual(["a"]);
     expect(
       plane.asked.filter((one) => one.body.argv[1] === "set").map((one) => one.body.argv),
-    ).toEqual([["profile", "set", "a", "s3.account", "--", "ada@example.com", "--json"]]);
+    ).toEqual([["profile", "set", "a", "s3.account", "--json", "--", "ada@example.com"]]);
+  });
+
+  it("creates and removes profiles on the control plane, and manages its team", async () => {
+    const plane = controlPlane((asked) => {
+      if (asked.body.argv[0] === "team" && asked.body.argv[1] === "ls") {
+        return called(
+          0,
+          JSON.stringify({
+            members: [
+              { email: "ada@example.com", name: "ada", admin: true, from: "config file" },
+              {
+                email: "bo@example.com",
+                name: "bo",
+                admin: false,
+                from: "control plane",
+                by: "ada",
+                at: "2026-12-08T20:00:00Z",
+              },
+            ],
+            allowDomain: "example.com",
+            programs: [{ name: "ci", issuer: "https://token.actions.githubusercontent.com" }],
+            you: "ada",
+            admin: true,
+          }),
+        );
+      }
+      return called(0, "{}", "");
+    });
+
+    await ControlPlaneSandboxes.createProfile(
+      CONTROL_PLANE,
+      { name: "api", provider: "nitro", repo: "acme/api", like: "team" },
+      { fetch: plane.fetch },
+    );
+    await ControlPlaneSandboxes.removeProfile(CONTROL_PLANE, "api", { fetch: plane.fetch });
+    const team = await ControlPlaneSandboxes.team(CONTROL_PLANE, { fetch: plane.fetch });
+    expect(team.admin).toBe(true);
+    expect(team.allowDomain).toBe("example.com");
+    expect(team.members.map((member) => member.email)).toEqual([
+      "ada@example.com",
+      "bo@example.com",
+    ]);
+    await ControlPlaneSandboxes.addTeamMember(
+      CONTROL_PLANE,
+      { email: "cy@example.com", admin: true, name: "cy" },
+      { fetch: plane.fetch },
+    );
+    await ControlPlaneSandboxes.removeTeamMember(CONTROL_PLANE, "cy@example.com", {
+      fetch: plane.fetch,
+    });
+    expect(plane.asked.map((one) => one.body)).toEqual([
+      {
+        argv: [
+          "profile",
+          "add",
+          "api",
+          "--provider",
+          "nitro",
+          "--repo",
+          "acme/api",
+          "--like",
+          "team",
+          "--json",
+        ],
+      },
+      { profile: "api", argv: ["profile", "rm", "api", "--json"] },
+      { argv: ["team", "ls", "--json"] },
+      { argv: ["team", "add", "cy@example.com", "--admin", "--name", "cy", "--json"] },
+      { argv: ["team", "rm", "cy@example.com", "--json"] },
+    ]);
+  });
+
+  it("treats changeable settings with null scope on control-plane profiles as profile-level", async () => {
+    const plane = controlPlane((asked) =>
+      asked.body.argv[1] === "settings"
+        ? called(
+            0,
+            JSON.stringify({
+              profile: "web",
+              source: "/etc/sbx/config.toml (made on its control plane by bo)",
+              admin: false,
+              sections: [
+                {
+                  name: "sandbox",
+                  entries: [
+                    {
+                      setting: "sandbox.cpu",
+                      key: "cpu",
+                      value: 8,
+                      from: "profile (control plane)",
+                      changeable: true,
+                      scope: null,
+                    },
+                  ],
+                },
+              ],
+            }),
+          )
+        : called(0, JSON.stringify({ changes: [] })),
+    );
+    const result = await ControlPlaneSandboxes.profileSettings(CONTROL_PLANE, "web", {
+      fetch: plane.fetch,
+    });
+    expect(result.stored).toBe(true);
+    expect(result.admin).toBe(false);
+    expect(result.settings[0]?.scope).toBe("team");
   });
 });

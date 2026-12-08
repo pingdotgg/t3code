@@ -192,6 +192,7 @@ export function isSandboxCatalogEntry(entry: ConnectionCatalogEntry): boolean {
 export function findMatchingSandboxEnvironmentIds(input: {
   readonly sandboxName: string;
   readonly sshHost?: string | null;
+  readonly s3EnvironmentId?: string | null;
   readonly catalogEntries: ReadonlyMap<EnvironmentId, ConnectionCatalogEntry>;
   readonly hostEnvironmentId?: EnvironmentId | null;
 }): EnvironmentId[] {
@@ -200,6 +201,10 @@ export function findMatchingSandboxEnvironmentIds(input: {
   for (const [environmentId, entry] of input.catalogEntries) {
     if (environmentId === input.hostEnvironmentId) continue;
     if (entry.target._tag === "PrimaryConnectionTarget") continue;
+    if (input.s3EnvironmentId && environmentId === input.s3EnvironmentId) {
+      matched.push(environmentId);
+      continue;
+    }
     const extractedName = extractSandboxNameFromCatalogEntry(entry);
     if (extractedName === input.sandboxName || catalogEntryHasSshHost(entry, expectedSshHost)) {
       matched.push(environmentId);
@@ -209,11 +214,14 @@ export function findMatchingSandboxEnvironmentIds(input: {
 }
 
 /**
- * Selects sandboxes that can be connected (`hasSshPlugin` or `hasT3Plugin`) and do not yet
- * have a matching connection entry in the client's catalog, preserving input order.
+ * Selects sandboxes that can be connected (`hasSshPlugin`, `hasT3Plugin`, or `hasS3Plugin`) and
+ * do not yet have a matching connection entry in the client's catalog, preserving input order.
  */
 export function selectDisconnectedConnectableSandboxes<
-  T extends Pick<SandboxEntry, "name" | "sshHost" | "hasSshPlugin" | "hasT3Plugin">,
+  T extends Pick<
+    SandboxEntry,
+    "name" | "sshHost" | "hasSshPlugin" | "hasT3Plugin" | "hasS3Plugin" | "s3EnvironmentId"
+  >,
 >(input: {
   readonly sandboxes: ReadonlyArray<T>;
   readonly catalogEntries: ReadonlyMap<EnvironmentId, ConnectionCatalogEntry>;
@@ -221,21 +229,28 @@ export function selectDisconnectedConnectableSandboxes<
 }): T[] {
   return input.sandboxes.filter(
     (sandbox) =>
-      (sandbox.hasSshPlugin || sandbox.hasT3Plugin) &&
+      (sandbox.hasSshPlugin || sandbox.hasT3Plugin || Boolean(sandbox.hasS3Plugin)) &&
       findMatchingSandboxEnvironmentIds({
         sandboxName: sandbox.name,
         sshHost: sandbox.sshHost ?? null,
+        s3EnvironmentId: sandbox.s3EnvironmentId ?? null,
         catalogEntries: input.catalogEntries,
         hostEnvironmentId: input.hostEnvironmentId ?? null,
       }).length === 0,
   );
 }
 
-/** The saved connection that reaches a sandbox: by its SSH host first, then by its label. */
+/** The saved connection that reaches a sandbox: by S3 Connect environment ID, SSH host, then label. */
 export function matchSandboxConnectedEnvironment(
-  sandbox: Pick<SandboxEntry, "name" | "sshHost">,
+  sandbox: Pick<SandboxEntry, "name" | "sshHost" | "s3EnvironmentId">,
   entries: ReadonlyMap<EnvironmentId, ConnectionCatalogEntry>,
 ): EnvironmentId | null {
+  if (sandbox.s3EnvironmentId) {
+    const entry = entries.get(sandbox.s3EnvironmentId as EnvironmentId);
+    if (entry && entry.enabled && entry.unsupportedReason === undefined) {
+      return sandbox.s3EnvironmentId as EnvironmentId;
+    }
+  }
   for (const [environmentId, entry] of entries) {
     if (!entry.enabled || entry.unsupportedReason !== undefined) continue;
     if (sandbox.sshHost && catalogEntryHasSshHost(entry, sandbox.sshHost)) {

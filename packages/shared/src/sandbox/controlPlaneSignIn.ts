@@ -35,6 +35,7 @@ export interface ControlPlaneSession {
   readonly expiresAt?: number | undefined;
   readonly email?: string | undefined;
   readonly person?: string | undefined;
+  readonly admin?: boolean | undefined;
 }
 
 /** A sign-in waiting for the person to approve it at the issuer. */
@@ -215,6 +216,7 @@ const sessionFrom = (
     ...(expiresAt !== undefined ? { expiresAt } : {}),
     ...(before?.email ? { email: before.email } : {}),
     ...(before?.person ? { person: before.person } : {}),
+    ...(before?.admin !== undefined ? { admin: before.admin } : {}),
   };
 };
 
@@ -318,7 +320,11 @@ function controlPlaneFromSession(session: ControlPlaneSession): SandboxControlPl
 async function controlPlaneWhoami(
   controlPlane: SandboxControlPlane,
   get: ControlPlaneFetch = fetch,
-): Promise<{ readonly person: string; readonly email: string | null } | null> {
+): Promise<{
+  readonly person: string;
+  readonly email: string | null;
+  readonly admin?: boolean | undefined;
+} | null> {
   const base = controlPlaneBase(controlPlane.url);
   try {
     const response = await get(`${base}/v1/me`, {
@@ -331,7 +337,10 @@ async function controlPlaneWhoami(
     if (!response.ok) return null;
     const me = await readJson(response);
     const person = str(me.person);
-    return person ? { person, email: str(me.email) ?? null } : null;
+    const admin = typeof me.admin === "boolean" ? me.admin : undefined;
+    return person
+      ? { person, email: str(me.email) ?? null, ...(admin !== undefined ? { admin } : {}) }
+      : null;
   } catch {
     return null;
   }
@@ -349,6 +358,7 @@ export interface ControlPlaneSignInState {
   readonly signedIn: boolean;
   readonly email: string | null;
   readonly person: string | null;
+  readonly admin?: boolean | undefined;
 }
 
 /**
@@ -402,6 +412,7 @@ export function createControlPlaneSignIns(options: {
       signedIn: kept !== null,
       email: kept?.email ?? null,
       person: kept?.person ?? null,
+      ...(kept?.admin !== undefined ? { admin: kept.admin } : {}),
     };
   };
 
@@ -430,6 +441,7 @@ export function createControlPlaneSignIns(options: {
         ...signedIn,
         ...(me?.email ? { email: me.email } : {}),
         ...(me?.person ? { person: me.person } : {}),
+        ...(me?.admin !== undefined ? { admin: me.admin } : {}),
       };
       await options.store.write(pending.url, kept);
       return {
@@ -437,6 +449,7 @@ export function createControlPlaneSignIns(options: {
         signedIn: true,
         email: kept.email ?? null,
         person: kept.person ?? null,
+        ...(kept.admin !== undefined ? { admin: kept.admin } : {}),
       };
     },
     signOut: async (url: string): Promise<ControlPlaneSignInState> => {

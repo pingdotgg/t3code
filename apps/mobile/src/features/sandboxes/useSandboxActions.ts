@@ -38,7 +38,7 @@ export function useSandboxConnections() {
   const entries = useAtomValue(environmentCatalog.catalogValueAtom).entries;
   const { presentationById } = useEnvironments();
   const { sandboxEnvironments } = useSandboxPreferences();
-  return (sandbox: Pick<SandboxEntry, "name" | "sshHost">) => {
+  return (sandbox: Pick<SandboxEntry, "name" | "sshHost" | "s3EnvironmentId">) => {
     const environmentId = findSandboxEnvironmentId({ sandbox, entries, sandboxEnvironments });
     return {
       environmentId,

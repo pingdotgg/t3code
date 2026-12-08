@@ -5,8 +5,10 @@
  */
 import {
   type SandboxActionResult,
+  type SandboxAddTeamMemberInput,
   type SandboxConnectionInfo,
   type SandboxControlPlane,
+  type SandboxCreateProfileInput,
   type SandboxEnsureEvent,
   type SandboxEnsureInput,
   type SandboxEnsureStage,
@@ -14,6 +16,7 @@ import {
   type SandboxProfileSetting,
   type SandboxProfileSettingsResult,
   type SandboxStatusResult,
+  type SandboxTeamResult,
 } from "@t3tools/contracts";
 
 import {
@@ -22,6 +25,7 @@ import {
   inferRepoDirname,
   parseProfileListOutput,
   parseSandboxListOutput,
+  validateProfileName,
   validateSandboxName,
 } from "./cliParser.ts";
 import {
@@ -30,6 +34,7 @@ import {
   controlPlaneError,
   parseProfileHistory,
   parseProfileSettingsDocument,
+  parseTeamDocument,
   parseUpResult,
   runControlPlane,
 } from "./controlPlane.ts";
@@ -93,10 +98,17 @@ export async function status(
     };
   }
   // A control plane answers `ls` for the profile it is asked about only (its default without
-  // one), so each of its profiles is asked, all at once.
+  // one), so each of its healthy profiles is asked, all at once.
+  const queryableProfiles = parsedProfiles.profiles.filter((profile) => !profile.error);
   const listed = await Promise.all(
-    parsedProfiles.profiles.map((profile) =>
-      callControlPlane(controlPlane, { profile: profile.name, argv: ["ls", "--json"] }, get),
+    queryableProfiles.map((profile) =>
+      callControlPlane(controlPlane, { profile: profile.name, argv: ["ls", "--json"] }, get).catch(
+        (cause: unknown) => ({
+          exit: 1,
+          stdout: "",
+          stderr: cause instanceof Error ? cause.message : String(cause),
+        }),
+      ),
     ),
   );
   const seen = new Set<string>();
@@ -324,6 +336,8 @@ export async function profileSettings(
     profile,
     settings: parsed.settings,
     ...(parsed.admin !== undefined ? { admin: parsed.admin } : {}),
+    ...(parsed.stored !== undefined ? { stored: parsed.stored } : {}),
+    ...(parsed.source !== undefined ? { source: parsed.source } : {}),
     history: history && history.exit === 0 ? parseProfileHistory(history.stdout) : [],
   };
 }
@@ -331,15 +345,21 @@ export async function profileSettings(
 /** Sets one of a profile's settings (the person's own, or the team's for an admin); null resets it. */
 export async function setProfileSetting(
   controlPlane: SandboxControlPlane,
-  input: { readonly profile: string; readonly setting: string; readonly value: string | null },
+  input: {
+    readonly profile: string;
+    readonly setting: string;
+    readonly value: string | null;
+    readonly team?: boolean | undefined;
+  },
   options?: ControlPlaneSandboxOptions,
 ): Promise<SandboxActionResult> {
   const problem = profileSettingNameProblem(input.setting);
   if (problem) throw failure(problem);
+  const teamFlag = input.team ? ["--team"] : [];
   const argv =
     input.value === null
-      ? ["profile", "unset", input.profile, input.setting, "--json"]
-      : ["profile", "set", input.profile, input.setting, "--", input.value, "--json"];
+      ? ["profile", "unset", input.profile, input.setting, ...teamFlag, "--json"]
+      : ["profile", "set", input.profile, input.setting, ...teamFlag, "--json", "--", input.value];
   const result = await callControlPlane(
     controlPlane,
     { profile: input.profile, argv },
@@ -357,6 +377,131 @@ export async function setProfileSetting(
         ? `${input.setting} is the team's again.`
         : `${input.setting} is now yours.`),
   };
+}
+
+/** Makes a profile on the control plane (`sbx profile add NAME --control`). */
+export async function createProfile(
+  controlPlane: SandboxControlPlane,
+  input: Omit<SandboxCreateProfileInput, "controlPlane">,
+  options?: ControlPlaneSandboxOptions,
+): Promise<SandboxActionResult> {
+  const name = validateProfileName(input.name);
+  if (!name) {
+    throw failure(
+      `"${input.name}" is not a valid profile name: lowercase letters, digits and dashes, starting with a letter (max 20 characters, not "defaults").`,
+    );
+  }
+  const argv = ["profile", "add", name];
+  const provider = requestedSandboxProvider({ provider: input.provider });
+  if (provider) argv.push("--provider", provider);
+  const repo = input.repo?.trim();
+  if (repo) argv.push("--repo", repo);
+  const like = input.like?.trim();
+  if (like) argv.push("--like", like);
+  const settings = input.settings?.trim();
+  if (settings) argv.push("--settings", "-");
+  if (input.dryRun) argv.push("--dry-run");
+  argv.push("--json");
+  const result = await callControlPlane(
+    controlPlane,
+    { argv, ...(settings ? { stdin: settings } : {}) },
+    fetchOf(options),
+  );
+  if (result.exit !== 0) {
+    throw failure(controlPlaneError(result, `Could not create profile "${name}".`));
+  }
+  const told = lastMeaningfulLines(result.stderr, 2).replace(/^sbx:\s*/gm, "");
+  return {
+    ok: true,
+    message: told || `Created profile "${name}" on the control plane.`,
+  };
+}
+
+/** Removes a profile made on the control plane (`sbx profile rm NAME`). */
+export async function removeProfile(
+  controlPlane: SandboxControlPlane,
+  name: string,
+  options?: ControlPlaneSandboxOptions,
+): Promise<SandboxActionResult> {
+  const validated = validateProfileName(name);
+  if (!validated) throw failure(`Invalid profile name "${name}".`);
+  const result = await callControlPlane(
+    controlPlane,
+    { profile: validated, argv: ["profile", "rm", validated, "--json"] },
+    fetchOf(options),
+  );
+  if (result.exit !== 0) {
+    throw failure(controlPlaneError(result, `Could not remove profile "${validated}".`));
+  }
+  const told = lastMeaningfulLines(result.stderr, 1).replace(/^sbx:\s*/gm, "");
+  return {
+    ok: true,
+    message: told || `Removed profile "${validated}" from the control plane.`,
+  };
+}
+
+/** Lists who may sign in to the control plane (`sbx team ls --json`). */
+export async function team(
+  controlPlane: SandboxControlPlane,
+  options?: ControlPlaneSandboxOptions,
+): Promise<SandboxTeamResult> {
+  const result = await callControlPlane(
+    controlPlane,
+    { argv: ["team", "ls", "--json"] },
+    fetchOf(options),
+  );
+  if (result.exit !== 0) {
+    throw failure(controlPlaneError(result, "Could not list the control plane's team."));
+  }
+  return parseTeamDocument(result.stdout);
+}
+
+/** Adds someone to the control plane team, or updates their admin/name (`sbx team add`). */
+export async function addTeamMember(
+  controlPlane: SandboxControlPlane,
+  input: Omit<SandboxAddTeamMemberInput, "controlPlane">,
+  options?: ControlPlaneSandboxOptions,
+): Promise<SandboxActionResult> {
+  const email = input.email.trim().toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    throw failure(`"${input.email}" is not a valid email address.`);
+  }
+  const argv = ["team", "add", email];
+  if (input.admin === true) argv.push("--admin");
+  else if (input.admin === false) argv.push("--not-admin");
+  const name = input.name?.trim();
+  if (name) argv.push("--name", name);
+  argv.push("--json");
+  const result = await callControlPlane(controlPlane, { argv }, fetchOf(options));
+  if (result.exit !== 0) {
+    throw failure(controlPlaneError(result, `Could not update ${email} on the control plane.`));
+  }
+  const told = lastMeaningfulLines(result.stderr, 1).replace(/^sbx:\s*/gm, "");
+  return { ok: true, message: told || `Updated ${email} on the control plane.` };
+}
+
+/** Removes someone from the control plane team (`sbx team rm`). */
+export async function removeTeamMember(
+  controlPlane: SandboxControlPlane,
+  email: string,
+  options?: ControlPlaneSandboxOptions,
+): Promise<SandboxActionResult> {
+  const normalized = email.trim().toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalized)) {
+    throw failure(`"${email}" is not a valid email address.`);
+  }
+  const result = await callControlPlane(
+    controlPlane,
+    { argv: ["team", "rm", normalized, "--json"] },
+    fetchOf(options),
+  );
+  if (result.exit !== 0) {
+    throw failure(
+      controlPlaneError(result, `Could not remove ${normalized} from the control plane.`),
+    );
+  }
+  const told = lastMeaningfulLines(result.stderr, 1).replace(/^sbx:\s*/gm, "");
+  return { ok: true, message: told || `Removed ${normalized} from the control plane.` };
 }
 
 /** The S3 Connect account a control plane links a person's sandboxes to (sbxctl's `s3` plugin). */

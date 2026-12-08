@@ -14,6 +14,7 @@ import { decodeJsonResult } from "../schemaJson.ts";
 import { parseUrl } from "../url.ts";
 
 const SANDBOX_NAME_RE = /^[a-z0-9][a-z0-9-]{0,30}$/;
+const PROFILE_NAME_RE = /^[a-z][a-z0-9-]{0,19}$/;
 
 const JsonUntrustedRepoConfigSchema = Schema.Union([
   Schema.String,
@@ -34,6 +35,7 @@ const JsonProfileEntrySchema = Schema.Struct({
   fromRepo: Schema.optional(Schema.NullOr(Schema.String)),
   defaultRepo: Schema.optional(Schema.NullOr(Schema.String)),
   base: Schema.optional(Schema.NullOr(Schema.String)),
+  state: Schema.optional(Schema.NullOr(Schema.String)),
   shared: Schema.optional(Schema.Boolean),
   error: Schema.optional(Schema.NullOr(Schema.String)),
   providers: Schema.optional(
@@ -61,6 +63,9 @@ const JsonSandboxEntrySchema = Schema.Struct({
   repo: Schema.optional(Schema.NullOr(Schema.String)),
   branch: Schema.optional(Schema.NullOr(Schema.String)),
   kind: Schema.optional(Schema.NullOr(Schema.String)),
+  provider: Schema.optional(Schema.NullOr(Schema.String)),
+  s3EnvironmentId: Schema.optional(Schema.NullOr(Schema.String)),
+  tags: Schema.optional(Schema.Record(Schema.String, Schema.String)),
 });
 
 const JsonSandboxListSchema = Schema.Union([
@@ -76,6 +81,12 @@ const decodeSandboxListJson = decodeJsonResult(JsonSandboxListSchema);
 export function validateSandboxName(name: string): string | null {
   const trimmed = name.trim();
   return SANDBOX_NAME_RE.test(trimmed) ? trimmed : null;
+}
+
+export function validateProfileName(name: string): string | null {
+  const trimmed = name.trim();
+  if (trimmed === "defaults") return null;
+  return PROFILE_NAME_RE.test(trimmed) ? trimmed : null;
 }
 
 export function generateSandboxName(
@@ -143,6 +154,7 @@ function buildProfileInfo(input: {
   readonly isDefault: boolean;
   readonly source: string | null;
   readonly shared: boolean;
+  readonly defaultRepo?: string | null;
   readonly error?: string | null;
   readonly providers?: ReadonlyArray<{ readonly name: string; readonly description: string }>;
 }): SandboxProfileInfo {
@@ -158,6 +170,8 @@ function buildProfileInfo(input: {
     hasT3Plugin: plugins.includes("t3"),
     hasSshPlugin: plugins.includes("ssh"),
     hasTailscalePlugin: plugins.includes("tailscale"),
+    ...(plugins.includes("s3") ? { hasS3Plugin: true } : {}),
+    ...(input.defaultRepo !== undefined ? { defaultRepo: input.defaultRepo } : {}),
     ...(input.providers
       ? { providers: input.providers.map(({ name, description }) => ({ name, description })) }
       : {}),
@@ -192,7 +206,8 @@ export function parseProfileListOutput(stdout: string): {
               profile.isDefault ??
               (value.defaultProfile !== null && profile.name === value.defaultProfile),
             source: profile.source ?? profile.fromRepo ?? null,
-            shared: profile.shared ?? false,
+            shared: profile.shared ?? Boolean(profile.state),
+            ...(profile.defaultRepo !== undefined ? { defaultRepo: profile.defaultRepo } : {}),
             ...(profile.error !== undefined ? { error: profile.error } : {}),
             ...(profile.providers && profile.providers.length > 1
               ? { providers: profile.providers }
@@ -299,12 +314,16 @@ function enrichSandboxEntry(
     readonly repo: string | null;
     readonly branch: string | null;
     readonly kind: string | null;
+    readonly provider?: string | null;
+    readonly s3EnvironmentId?: string | null;
+    readonly tags?: Readonly<Record<string, string>>;
   },
   profiles: ReadonlyArray<SandboxProfileInfo>,
 ): SandboxEntry {
   const profileInfo = profiles.find((profile) => profile.name === raw.profile);
   const hasT3Plugin = profileInfo?.hasT3Plugin ?? false;
   const hasSshPlugin = profileInfo?.hasSshPlugin ?? false;
+  const hasS3Plugin = Boolean(profileInfo?.hasS3Plugin || raw.s3EnvironmentId);
   return {
     name: raw.name,
     profile: raw.profile,
@@ -317,6 +336,10 @@ function enrichSandboxEntry(
     sshHost: hasSshPlugin ? `sbx-${raw.name}` : null,
     hasT3Plugin,
     hasSshPlugin,
+    ...(hasS3Plugin ? { hasS3Plugin: true } : {}),
+    ...(raw.provider ? { provider: raw.provider } : {}),
+    ...(raw.s3EnvironmentId ? { s3EnvironmentId: raw.s3EnvironmentId } : {}),
+    ...(raw.tags && Object.keys(raw.tags).length > 0 ? { tags: { ...raw.tags } } : {}),
   };
 }
 
@@ -358,6 +381,11 @@ export function parseSandboxListOutput(
             repo: entry.repo ?? null,
             branch: entry.branch ?? null,
             kind: entry.kind ?? null,
+            ...(entry.provider !== undefined ? { provider: entry.provider } : {}),
+            ...(entry.s3EnvironmentId !== undefined
+              ? { s3EnvironmentId: entry.s3EnvironmentId }
+              : {}),
+            ...(entry.tags !== undefined ? { tags: entry.tags } : {}),
           },
           profiles,
         );
@@ -372,23 +400,24 @@ export function parseSandboxListOutput(
   for (const rawLine of lines) {
     const trimmedLine = rawLine.trim();
     if (!inTable) {
-      if (/^NAME\s+PROFILE\s+STATUS\s+SINCE\s+BY\s+REPO/.test(trimmedLine)) {
+      if (/^NAME\s+PROFILE\s+(?:ON\s+)?STATUS\s+SINCE\s+BY\s+REPO/.test(trimmedLine)) {
         inTable = true;
       }
       continue;
     }
     if (!trimmedLine) continue;
     const match =
-      /^(\S+)\s+(\S+)\s+(awake|asleep|new|crashed)\s+(-|\d{2}-\d{2}\s+\d{2}:\d{2})\s+(\S+)\s+(.+)$/.exec(
+      /^(\S+)\s+(\S+)\s+(?:(\S+)\s+)?(awake|asleep|new|crashed)\s+(-|\d{2}-\d{2}\s+\d{2}:\d{2})\s+(\S+)\s+(.+)$/.exec(
         trimmedLine,
       );
     if (!match) continue;
     const name = match[1]!;
     const profile = match[2]!;
-    const status = match[3]!;
-    const since = match[4]!;
-    const owner = match[5]!;
-    const what = match[6]!.trim();
+    const provider = match[3] && match[3] !== "-" ? match[3] : null;
+    const status = match[4]!;
+    const since = match[5]!;
+    const owner = match[6]!;
+    const what = match[7]!.trim();
 
     let repo: string | null = what === "-" ? null : what;
     let branch: string | null = null;
@@ -412,6 +441,7 @@ export function parseSandboxListOutput(
           repo,
           branch,
           kind,
+          ...(provider ? { provider } : {}),
         },
         profiles,
       ),

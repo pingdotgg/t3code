@@ -8,7 +8,6 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { openSandbox } from "../../state/sandbox";
-import { isControlPlaneSandboxHost } from "../../state/sandbox-host";
 import { workspaceHasColumns } from "../layout/workspace/workspace-selection-store";
 import { SettingsScreen } from "../settings/components/SettingsScreen";
 import { SettingsSection } from "../settings/components/SettingsSection";
@@ -136,20 +135,6 @@ export function SandboxNewRouteScreen() {
             placeholder={gt`Optional, the default branch otherwise`}
           />
         </SettingsSection>
-        {/* A control plane starts each sandbox from its profile's image: it takes no other. */}
-        {isControlPlaneSandboxHost(hostId) ? null : (
-          <SettingsSection
-            title={gt`Image`}
-            footer={gt`The image the sandbox starts from. Leave blank to use the profile's own.`}
-          >
-            <TextFieldRow
-              label={gt`Base image`}
-              value={draft.baseImage}
-              onChange={(baseImage) => edit({ baseImage })}
-              placeholder={gt`Default`}
-            />
-          </SettingsSection>
-        )}
         <Button
           label={gt`Create & open`}
           tone="primary"
