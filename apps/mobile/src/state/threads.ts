@@ -91,6 +91,10 @@ const steadyShells = createSteadyShellAtoms({
  * environments that miss it, not once per environment. Requests and removals do not wait.
  */
 export const steadyShellsHoldingAtom = steadyShells.holdingAtom;
+/** Environments whose listed rows are checking in, after a short delay; see client-runtime. */
+export const syncingThreadRowEnvironmentIdsAtom = steadyShells.syncingEnvironmentIdsAtom;
+/** The environment's socket has not answered since the app came back. */
+export const unconfirmedEnvironmentAtom = steadyShells.unconfirmedAtom;
 
 /** Shows every environment's latest rows now, for an action that plans from the list. */
 export function showLatestThreadRows() {

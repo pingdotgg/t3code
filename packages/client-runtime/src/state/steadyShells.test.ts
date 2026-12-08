@@ -21,6 +21,7 @@ import {
   createSteadyShellAtoms,
   EMPTY_STEADY_SHELLS_STATE,
   stepSteadyShells,
+  SYNCING_SHOW_DELAY_MS,
   type SteadyShellInput,
   type SteadyShellSignals,
   type SteadyShellsState,
@@ -599,6 +600,56 @@ describe("createSteadyShellAtoms", () => {
 
     vi.advanceTimersByTime(TRAILING);
     expect(registry.get(steady.snapshotAtom(B))).toBe(freshB);
+    release();
+  });
+
+  it("marks only a resumed environment whose socket has not answered as syncing, after a delay", () => {
+    const catalog = Atom.make<EnvironmentCatalogState>({
+      isReady: true,
+      entries: new Map([
+        [A, entry(A)],
+        [B, entry(B)],
+      ]),
+    });
+    const cached = new Map([
+      [A, snapshot(1)],
+      [B, snapshot(2)],
+    ]);
+    const connections = Atom.family((_: EnvironmentId) => Atom.make(connected));
+    const foreground = Atom.make(0);
+    const steady = createSteadyShellAtoms({
+      catalogValueAtom: catalog,
+      snapshotAtom: Atom.family((environmentId: EnvironmentId) =>
+        Atom.make<OrchestrationV2ShellSnapshot | null>(cached.get(environmentId) ?? null),
+      ),
+      shellStateAtom: Atom.family((_: EnvironmentId) =>
+        Atom.make<EnvironmentShellState>({ ...EMPTY_SHELL_STATE, status: "live" }),
+      ),
+      rowActionsAtom: Atom.family((_: EnvironmentId) => Atom.make(0)),
+      connectionStateAtom: connections,
+      serverConfigValueAtom: Atom.family((_: EnvironmentId) => Atom.make(null)),
+      foregroundAtom: foreground,
+    });
+    const registry = AtomRegistry.make();
+    const release = registry.mount(steady.syncingEnvironmentIdsAtom);
+    const answered = AsyncResult.success<SupervisorConnectionState>({
+      ...AVAILABLE_CONNECTION_STATE,
+      desired: true,
+      phase: "connected",
+      confirmedResumes: 1,
+    });
+
+    // The app returns. B's socket answers at once; A's does not.
+    registry.set(foreground, 1);
+    registry.set(connections(B), answered);
+    expect(registry.get(steady.unconfirmedAtom(A))).toBe(true);
+    expect(registry.get(steady.syncingEnvironmentIdsAtom).size).toBe(0);
+    vi.advanceTimersByTime(SYNCING_SHOW_DELAY_MS);
+    expect([...registry.get(steady.syncingEnvironmentIdsAtom)]).toEqual([A]);
+
+    registry.set(connections(A), answered);
+    expect(registry.get(steady.syncingEnvironmentIdsAtom).size).toBe(0);
+    expect(registry.get(steady.unconfirmedAtom(A))).toBe(false);
     release();
   });
 });

@@ -27,6 +27,11 @@ const STEADY_SHELL_RELEASE_WINDOW_MS = 3_000;
  * than the others. Rows that miss this update too show like any reconnect's.
  */
 const STEADY_SHELL_TRAILING_WINDOW_MS = 5_000;
+/**
+ * How long rows must stay uncertain before they show as syncing. A resume whose socket answers
+ * at once shows nothing.
+ */
+export const SYNCING_SHOW_DELAY_MS = 180;
 
 export interface SteadyShellInput {
   readonly environmentId: EnvironmentId;
@@ -61,6 +66,8 @@ export interface SteadyShellSignals {
   /** A list shows the rows. While none does, the rows show as they come. */
   readonly onScreen: boolean;
 }
+
+const NO_ENVIRONMENTS: ReadonlySet<EnvironmentId> = new Set();
 
 const DEFAULT_SIGNALS: SteadyShellSignals = { foreground: 0, requests: 0, onScreen: true };
 
@@ -439,6 +446,17 @@ function activeConnection(connection: SupervisorConnectionState, alwaysOn: boole
   return connection.phase === "connected" || (connection.phase === "connecting" && alwaysOn);
 }
 
+/**
+ * The connection is checking in: connected, or on a first attempt. Retries after a failure are
+ * not, so the reconnect and error statuses stay the only ones a failing machine shows.
+ */
+function checkingIn(connection: SupervisorConnectionState): boolean {
+  return (
+    connection.phase === "connected" ||
+    (connection.phase === "connecting" && connection.lastFailure === null)
+  );
+}
+
 /** When a retry that waits out its delay connects again. Not for a host that must approve it. */
 function retryingAt(connection: SupervisorConnectionState): number | null {
   return connection.phase === "backoff" && connection.lastFailure?.reason !== "approval-pending"
@@ -544,6 +562,62 @@ export function createSteadyShellAtoms<E>(input: {
   const holdingAtom = Atom.make((get) => get(holdingEnvironmentIdsAtom).size > 0).pipe(
     Atom.withLabel("steady-shells-holding"),
   );
+  const checkingInAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get) =>
+      checkingIn(
+        AsyncResult.getOrElse(
+          get(input.connectionStateAtom(environmentId)),
+          () => AVAILABLE_CONNECTION_STATE,
+        ),
+      ),
+    ),
+  );
+
+  // Kept outside the atom, like `state`: when the current run of uncertain rows began.
+  let syncingSince: number | null = null;
+  const syncingEnvironmentIdsAtom = Atom.make((get): ReadonlySet<EnvironmentId> => {
+    const { shells } = get(stateAtom);
+    const ids = new Set<EnvironmentId>();
+    for (const environmentId of enabledEnvironmentIds(get(input.catalogValueAtom))) {
+      const shell = shells.get(environmentId);
+      if (shell === undefined || shell.shown === null || !get(checkingInAtom(environmentId))) {
+        continue;
+      }
+      const status = get(input.shellStateAtom(environmentId)).status;
+      if (
+        shell.unconfirmed ||
+        (status === "synchronizing" && !shell.caughtUp) ||
+        shell.shown !== get(input.snapshotAtom(environmentId))
+      ) {
+        ids.add(environmentId);
+      }
+    }
+    if (ids.size === 0) {
+      syncingSince = null;
+      return NO_ENVIRONMENTS;
+    }
+    syncingSince ??= now();
+    const showAt = syncingSince + SYNCING_SHOW_DELAY_MS;
+    if (now() < showAt) {
+      const timer = setTimeout(() => get.refreshSelf(), showAt - now());
+      get.addFinalizer(() => clearTimeout(timer));
+      return NO_ENVIRONMENTS;
+    }
+    const previous = Option.getOrNull(get.self<ReadonlySet<EnvironmentId>>());
+    return previous !== null &&
+      previous.size === ids.size &&
+      [...ids].every((id) => previous.has(id))
+      ? previous
+      : ids;
+  }).pipe(Atom.withLabel("steady-shells-syncing-environments"));
+
+  const unconfirmedAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make(
+      (get) =>
+        get(stateAtom).shells.get(environmentId)?.unconfirmed === true &&
+        get(checkingInAtom(environmentId)),
+    ).pipe(Atom.withLabel(`steady-shells-unconfirmed:${environmentId}`)),
+  );
 
   return {
     /** The snapshot a thread list shows for an environment. */
@@ -554,5 +628,16 @@ export function createSteadyShellAtoms<E>(input: {
     holdingEnvironmentIdsAtom,
     /** Add one to show every environment's latest rows now, for an action that plans from them. */
     latestRequestsAtom,
+    /**
+     * The environments whose listed rows may be out of date while they check in: the socket has
+     * not answered since the app came back, a replay is not complete, or newer rows wait. Empty
+     * until that has lasted `SYNCING_SHOW_DELAY_MS`, so a quick resume shows nothing.
+     */
+    syncingEnvironmentIdsAtom,
+    /**
+     * The environment's socket read live when the app came back and has not answered since, so
+     * a thread it shows can be out of date even though its state reads live.
+     */
+    unconfirmedAtom,
   };
 }
