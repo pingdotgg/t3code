@@ -73,27 +73,31 @@ it.each<{ focus: string; control: ReactNode; toggles: boolean }>([
   },
 );
 
-it.each<{ keys: string; toggles: boolean; text?: string }>([
-  { keys: "{Alt>}1{/Alt}", toggles: true, text: "" },
-  { keys: "1", toggles: false, text: "1" },
-  { keys: "{Meta>}1{/Meta}", toggles: false },
-])("$keys in the answer box toggles an option: $toggles", async ({ keys, toggles, text }) => {
+it("picks an option with Alt+1 from the answer box while keeping bare digits typing", async () => {
   const onToggleOption = vi.fn(() => true);
   await using screen = await render(
     <>
+      <button type="button" aria-label="Outside" />
       <div contentEditable data-testid="composer-editor" role="textbox" aria-label="Answer" />
       {panel(onToggleOption)}
     </>,
   );
-  await expect.element(screen.getByText("Incremental")).toBeVisible();
+  const optionButton = screen.getByRole("button", { name: /Incremental/ });
+  await expect.element(optionButton.getByText(/^1$/)).toBeVisible();
+
   screen.getByLabelText("Answer").element().focus();
+  await expect.element(optionButton.getByText(/^(?:⌥|Alt\+)1$/)).toBeVisible();
 
-  await userEvent.keyboard(keys);
+  await userEvent.keyboard("{Alt>}1{/Alt}");
+  expect(onToggleOption.mock.calls).toEqual([["question", "Incremental"]]);
+  expect(screen.getByLabelText("Answer").element().textContent).toBe("");
 
-  expect(onToggleOption.mock.calls).toEqual(toggles ? [["question", "Incremental"]] : []);
-  if (text !== undefined) {
-    expect(screen.getByLabelText("Answer").element().textContent).toBe(text);
-  }
+  await userEvent.keyboard("{Meta>}1{/Meta}{Alt>}{Shift>}1{/Shift}{/Alt}1");
+  expect(onToggleOption.mock.calls).toEqual([["question", "Incremental"]]);
+  expect(screen.getByLabelText("Answer").element().textContent).toBe("1");
+
+  screen.getByLabelText("Outside").element().focus();
+  await expect.element(optionButton.getByText(/^1$/)).toBeVisible();
 });
 
 it.each<{ focus: string; html: string; nested?: boolean; typed: string; toggles: boolean }>([
