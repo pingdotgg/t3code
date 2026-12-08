@@ -66,6 +66,10 @@ final class HybridNavigationBarItems: HybridNavigationBarItemsSpec {
     didSet { view.statusProgress = statusProgress }
   }
 
+  var statusSymbol: String = "" {
+    didSet { view.statusSymbol = statusSymbol }
+  }
+
   var statusColor: String = "" {
     didSet { view.statusColor = cssColor(statusColor) }
   }
@@ -120,6 +124,7 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
   var onTitleMenuSelected: (any Callback<(String), Void>)?
   var statusTitle: String? { didSet { if statusTitle != oldValue { dirty = true } } }
   var statusProgress = false { didSet { if statusProgress != oldValue { dirty = true } } }
+  var statusSymbol = "" { didSet { if statusSymbol != oldValue { dirty = true } } }
   var statusColor: UIColor? { didSet { if statusColor != oldValue { dirty = true } } }
   var statusIconColor: UIColor? { didSet { if statusIconColor != oldValue { dirty = true } } }
   var onStatusTitlePressed: (any Callback<(), Void>)?
@@ -716,9 +721,9 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
   }
 
   /// Places compose per device posture, matching apps/mobile:
-  /// - Duo folded: Chats root's trailing bar (UIKit lifts it into the vertical rail); never on pushed threads.
-  /// - Duo unfolded (landscape & portrait): detail column's trailing bar (Thread & empty detail); never in sidebar.
-  /// - iPad Split View: detail column's leading bar beside the sidebar toggle.
+  /// - Duo folded: workspace tab roots' trailing bar (UIKit lifts it into the vertical rail); never on pushed screens.
+  /// - Duo unfolded (landscape & portrait): detail column's trailing bar (Thread & empty detail) and full-width tab roots (Usage); never in sidebar.
+  /// - iPad Split View: detail column's leading bar beside the sidebar toggle, and full-width tab roots' trailing bar (Usage) when floating compose is hidden.
   private func applyCompose(
     _ item: UINavigationItem, controller: UIViewController,
     columnInfo: (split: UISplitViewController, column: SplitColumnKind)?,
@@ -726,6 +731,7 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
   ) {
     let isRootOfColumn = controller.navigationController?.viewControllers.first === controller
     let isUnfoldedDuo = posture == "duo-unfolded-landscape" || posture == "duo-unfolded-portrait"
+    let isFullWidthWorkspaceRoot = columnInfo == nil && isRootOfColumn
     let wantsTrailingCompose =
       railCompose
       && WorkspaceComposeAction.action != nil
@@ -733,9 +739,10 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
       && !isPresentedModal
       && ((posture == "duo-folded" && isRootOfColumn)
         || (isUnfoldedDuo
-          && columnInfo?.column == .secondary
-          && columnInfo?.split.isCollapsed == false
-          && isRootOfColumn))
+          && isRootOfColumn
+          && (columnInfo == nil
+            || (columnInfo?.column == .secondary && columnInfo?.split.isCollapsed == false)))
+        || (posture == "pad" && isFullWidthWorkspaceRoot && !ComposeTab.showsFloatingCompose))
     let withoutRight = (item.rightBarButtonItems ?? []).filter { $0 !== composeButton }
     if wantsTrailingCompose, let action = WorkspaceComposeAction.action {
       let button =
@@ -888,6 +895,7 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
     statusView.configure(
       title: title,
       progress: statusProgress,
+      symbol: statusSymbol.isEmpty ? "wifi.slash" : statusSymbol,
       labelColor: labelColor,
       iconColor: iconColor,
       onPress: { [weak self] in self?.onStatusTitlePressed?.callAndForget(()) }
@@ -1110,7 +1118,7 @@ private final class BrandTitleView: UIView {
   }
 }
 
-/// apps/mobile's WorkspaceConnectionTitle: offline symbol or activity spinner + bold muted label,
+/// apps/mobile's WorkspaceConnectionTitle: a symbol or activity spinner + bold label,
 /// tappable to open environment settings, hosted in `UINavigationItem.titleView`.
 private final class StatusTitleView: UIView {
   private let stack = UIStackView()
@@ -1147,8 +1155,8 @@ private final class StatusTitleView: UIView {
     stack.translatesAutoresizingMaskIntoConstraints = false
     addSubview(stack)
 
-    let symbolConfig = UIImage.SymbolConfiguration(pointSize: 15, weight: .regular)
-    iconView.image = UIImage(systemName: "wifi.slash", withConfiguration: symbolConfig)
+    iconView.preferredSymbolConfiguration = UIImage.SymbolConfiguration(
+      pointSize: 15, weight: .regular)
     iconView.contentMode = .scaleAspectFit
     iconView.setContentHuggingPriority(.required, for: .horizontal)
     iconView.setContentCompressionResistancePriority(.required, for: .horizontal)
@@ -1184,10 +1192,11 @@ private final class StatusTitleView: UIView {
   }
 
   func configure(
-    title: String, progress: Bool, labelColor: UIColor, iconColor: UIColor,
+    title: String, progress: Bool, symbol: String, labelColor: UIColor, iconColor: UIColor,
     onPress: @escaping () -> Void
   ) {
     self.onPress = onPress
+    iconView.image = UIImage(systemName: symbol)
     accessibilityLabel = title
     label.text = title
     label.textColor = labelColor
@@ -1210,7 +1219,9 @@ private final class StatusTitleView: UIView {
 
   override var intrinsicContentSize: CGSize {
     let fitted = stack.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize)
-    return CGSize(width: ceil(fitted.width), height: max(32, ceil(fitted.height)))
+    // 44pt where the bar has room, so the status is a full-size tap target; the label stays
+    // centered, and the 32pt minimum above still holds in compact bars.
+    return CGSize(width: ceil(fitted.width), height: max(44, ceil(fitted.height)))
   }
 
   required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
