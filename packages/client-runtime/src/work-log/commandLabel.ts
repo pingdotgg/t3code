@@ -554,7 +554,13 @@ function tokenizeShellCommand(
     }
     if (character === "\\" && quote !== "'") {
       const nextCharacter = input[index + 1];
-      const isWindowsPath = quote === null && /^(?:[A-Za-z]:|\.{1,2})(?:\\[^\s]*)?$/u.test(current);
+      const isWindowsPath =
+        quote === null &&
+        (payloadShell === "windows" ||
+          /^(?:[A-Za-z]:|\.{1,2})(?:\\[^\s]*)?$/u.test(current) ||
+          // A launcher's arguments are its payload, but `\ ` stays a POSIX escape.
+          (!hasWordSeparator(nextCharacter ?? " ") &&
+            WINDOWS_SHELL_PROGRAMS.has(tokens[0]?.split(/[\\/]/u).at(-1)?.toLowerCase() ?? "")));
       if (
         (quote === '"' || isWindowsPath) &&
         nextCharacter !== undefined &&
@@ -1237,7 +1243,7 @@ function leadingPowerShellLiteral(command: string): string | null {
 }
 
 function powerShellCallOperatorProgramName(command: string): string | null | undefined {
-  const match = command.match(/^\s*&\s+([\s\S]*)$/u);
+  const match = command.match(/^\s*&(?:\s+|(?=["']))([\s\S]*)$/u);
   return match ? leadingPowerShellLiteral(match[1]!) : undefined;
 }
 
