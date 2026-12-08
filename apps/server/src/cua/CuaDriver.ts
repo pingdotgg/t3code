@@ -181,16 +181,15 @@ export const make = Effect.fn("CuaDriver.make")(function* (
   let closed = false;
   let lastFailure: string | undefined;
 
-  const stop = (attempt: Attempt) =>
-    Effect.suspend(() => {
-      if (!attempt.host || attempt.stopped) return Effect.void;
-      attempt.stopped = true;
-      return attempt.host.stop.pipe(
-        Effect.interruptible,
-        Effect.timeout(STOP_TIMEOUT),
-        Effect.catchCause(() => Effect.logWarning("Cua Driver host cleanup did not complete.")),
-      );
-    });
+  const stop = Effect.fn("CuaDriver.stop")(function* (attempt: Attempt) {
+    if (!attempt.host || attempt.stopped) return;
+    attempt.stopped = true;
+    yield* attempt.host.stop.pipe(
+      Effect.interruptible,
+      Effect.timeout(STOP_TIMEOUT),
+      Effect.catchCause(() => Effect.logWarning("Cua Driver host cleanup did not complete.")),
+    );
+  });
 
   const revoke = mutex.withPermits(1)(
     Effect.gen(function* () {

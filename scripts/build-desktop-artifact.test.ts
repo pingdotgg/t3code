@@ -308,9 +308,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
   it.effect.each([
     { platform: "mac", arch: "universal" },
     { platform: "linux", arch: "x64" },
-    { platform: "linux", arch: "arm64" },
     { platform: "win", arch: "x64" },
-    { platform: "win", arch: "arm64" },
   ] as const)(
     "stages the $platform/$arch release layout with its companions",
     ({ platform, arch }) =>

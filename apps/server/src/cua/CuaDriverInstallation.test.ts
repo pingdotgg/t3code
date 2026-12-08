@@ -65,7 +65,7 @@ const makeHarness = Effect.fn("test.makeCuaDriverInstallation")(function* (
   const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-cua-install-test-" });
   const body = options.archive ?? archive;
   const requests: Array<string> = [];
-  const installation = yield* CuaDriverInstallation.makeCuaDriverInstallation({
+  const installation = yield* CuaDriverInstallation.make({
     baseDir,
     release: {
       version: "9.9.9",
