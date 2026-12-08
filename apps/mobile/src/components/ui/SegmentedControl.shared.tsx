@@ -9,6 +9,7 @@ import Animated, {
 } from "react-native-reanimated";
 
 import { segmentedControlColors } from "./segmentedControlColors";
+import { cn } from "../../lib/cn";
 import { AppText } from "./AppText";
 import { useControlTheme } from "./useControlTheme";
 import type { SegmentedControlProps } from "./SegmentedControl.types";
@@ -28,6 +29,8 @@ export function SegmentedControl<Value extends string | number>(
   const [segmentLayouts, setSegmentLayouts] = useState<readonly (SegmentLayout | undefined)[]>([]);
   // Equal shares split a long word mid-word, so a segment is never narrower than its longest word.
   const [longestWordWidths, setLongestWordWidths] = useState<Readonly<Record<string, number>>>({});
+  const neededWidths = props.options.map((option) => (longestWordWidths[option.label] ?? 0) + 16);
+  const widened = widenedSegments(neededWidths, Math.max(0, trackWidth - 6));
   const reduceMotion = useReducedMotion();
   const selectedIndex = props.options.findIndex((option) => option.value === props.selected);
   const layouts = Array.from(segmentLayouts.slice(0, props.options.length));
@@ -106,10 +109,13 @@ export function SegmentedControl<Value extends string | number>(
                   return next;
                 });
               }}
-              className="flex-1 items-center justify-center rounded-full px-2 py-1 active:opacity-70"
+              className={cn(
+                "items-center justify-center rounded-full px-2 py-1 active:opacity-70",
+                !widened[index] && "flex-1",
+              )}
               style={{
                 minHeight: minHeight - 6,
-                minWidth: (longestWordWidths[option.label] ?? 0) + 16,
+                width: widened[index] ? neededWidths[index] : undefined,
               }}
             >
               <AppText
@@ -145,4 +151,28 @@ export function SegmentedControl<Value extends string | number>(
       </View>
     </View>
   );
+}
+
+/** Segments whose longest word does not fit an equal share of what the wider ones leave. */
+function widenedSegments(neededWidths: readonly number[], availableWidth: number) {
+  const widened = neededWidths.map(() => false);
+  if (availableWidth <= 0) return widened;
+  let changed = true;
+  while (changed) {
+    changed = false;
+    let remaining = availableWidth;
+    let equalCount = 0;
+    neededWidths.forEach((needed, index) => {
+      if (widened[index]) remaining -= needed;
+      else equalCount += 1;
+    });
+    const share = remaining / Math.max(1, equalCount);
+    neededWidths.forEach((needed, index) => {
+      if (!widened[index] && needed > share) {
+        widened[index] = true;
+        changed = true;
+      }
+    });
+  }
+  return widened;
 }
