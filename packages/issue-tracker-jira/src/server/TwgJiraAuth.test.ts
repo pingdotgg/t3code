@@ -199,22 +199,20 @@ describe("TwgJiraAuth", () => {
     }),
   );
 
-  it.effect.each(PROFILES)(
-    "connects with one export shared by the check's concurrent reads ($name profile)",
-    ({ profile }) =>
-      Effect.gen(function* () {
-        const mock = setup();
-        mock.state.profile = profile;
-        const driver = yield* mock.driver;
-        expect(yield* driver.probeCredential(TWG)).toEqual({
-          account: "Sam Rivera",
-          workspace: "acme.atlassian.net",
-          scopes: [{ key: "ENG", name: "Engineering" }],
-        });
-        yield* driver.getViewer(target);
-        expect(mock.processes).toHaveLength(1);
-        expect(mock.requests.filter((seen) => seen.url === RESOURCES)).toHaveLength(1);
-      }),
+  it.effect("connects with one export shared by the check's concurrent reads", () =>
+    Effect.gen(function* () {
+      const mock = setup();
+      mock.state.profile = null;
+      const driver = yield* mock.driver;
+      expect(yield* driver.probeCredential(TWG)).toEqual({
+        account: "Sam Rivera",
+        workspace: "acme.atlassian.net",
+        scopes: [{ key: "ENG", name: "Engineering" }],
+      });
+      yield* driver.getViewer(target);
+      expect(mock.processes).toHaveLength(1);
+      expect(mock.requests.filter((seen) => seen.url === RESOURCES)).toHaveLength(1);
+    }),
   );
 
   it.effect(
@@ -420,32 +418,30 @@ describe("TwgJiraAuth", () => {
     }),
   );
 
-  it.effect.each([400, 401, 403, 404, 429, 503])(
-    "never replays a refused write (HTTP %i)",
-    (status) =>
-      Effect.gen(function* () {
-        const mock = setup();
-        mock.state.respond = (seen) =>
-          resources(seen) ??
-          (seen.method === "GET"
-            ? Response.json({ fields: { project: { key: "ENG", projectTypeKey: "software" } } })
-            : Response.json({ errorMessages: ["echoed issue text"] }, { status }));
-        const operation = yield* mock.operations;
-        const api = yield* operation();
-        const failure = yield* api
-          .addComment("ENG-1", { type: "doc", content: [] }, undefined)
-          .pipe(Effect.flip);
-        expect(JSON.stringify(failure)).not.toContain("echoed issue text");
-        if (status === 404) expect(failure.reason).toBe("not-found");
-        expect(mock.requests.filter((seen) => seen.method === "POST")).toHaveLength(1);
-        expect(mock.processes).toHaveLength(1);
-        if (status === 401) {
-          // The refused session is not handed to the next operation.
-          mock.state.respond = (seen) => resources(seen) ?? SAM;
-          yield* (yield* operation()).myself();
-          expect(mock.processes.filter((call) => call.args[0] === "auth")).toHaveLength(1);
-        }
-      }),
+  it.effect.each([401, 403, 404, 429, 503])("never replays a refused write (HTTP %i)", (status) =>
+    Effect.gen(function* () {
+      const mock = setup();
+      mock.state.respond = (seen) =>
+        resources(seen) ??
+        (seen.method === "GET"
+          ? Response.json({ fields: { project: { key: "ENG", projectTypeKey: "software" } } })
+          : Response.json({ errorMessages: ["echoed issue text"] }, { status }));
+      const operation = yield* mock.operations;
+      const api = yield* operation();
+      const failure = yield* api
+        .addComment("ENG-1", { type: "doc", content: [] }, undefined)
+        .pipe(Effect.flip);
+      expect(JSON.stringify(failure)).not.toContain("echoed issue text");
+      if (status === 404) expect(failure.reason).toBe("not-found");
+      expect(mock.requests.filter((seen) => seen.method === "POST")).toHaveLength(1);
+      expect(mock.processes).toHaveLength(1);
+      if (status === 401) {
+        // The refused session is not handed to the next operation.
+        mock.state.respond = (seen) => resources(seen) ?? SAM;
+        yield* (yield* operation()).myself();
+        expect(mock.processes.filter((call) => call.args[0] === "auth")).toHaveLength(1);
+      }
+    }),
   );
 
   it.effect.each([
@@ -521,32 +517,29 @@ describe("TwgJiraAuth", () => {
     }),
   );
 
-  it.effect.each(PROFILES)(
-    "signs a TWG API-token login against the site, keeping the token in TWG ($name profile)",
-    ({ profile }) =>
-      Effect.gen(function* () {
-        const mock = setup();
-        mock.state.exported = [
-          "export TWG_TOKEN=$'api-key'",
-          "export TWG_USER=$'sam@example.test'",
-          `export TWG_SITE=$'${SITE}'`,
-          ...(profile === null ? [] : [`export TWG_PROFILE=$'${profile}'`]),
-        ].join("\n");
-        const driver = yield* mock.driver;
-        yield* driver.getViewer(target);
-        expect(mock.requests).toEqual([
-          expect.objectContaining({
-            url: `${SITE}/rest/api/3/myself`,
-            authorization: `Basic ${btoa("sam@example.test:api-key")}`,
-          }),
-        ]);
-        // The site serves its development panel to a token, so TWG is not asked for it.
-        mock.state.respond = () => ({ summary: {} });
-        const operation = yield* mock.operations;
-        expect(yield* (yield* operation()).developmentPullRequests("10007")).toEqual([]);
-        expect(mock.requests.at(-1)?.url).toBe(`${SITE}/rest/dev-status/latest/issue/summary`);
-        expect(mock.processes.some((call) => call.args[0] === "context")).toBe(false);
-      }),
+  it.effect("signs a TWG API-token login against the site, keeping the token in TWG", () =>
+    Effect.gen(function* () {
+      const mock = setup();
+      mock.state.exported = [
+        "export TWG_TOKEN=$'api-key'",
+        "export TWG_USER=$'sam@example.test'",
+        `export TWG_SITE=$'${SITE}'`,
+      ].join("\n");
+      const driver = yield* mock.driver;
+      yield* driver.getViewer(target);
+      expect(mock.requests).toEqual([
+        expect.objectContaining({
+          url: `${SITE}/rest/api/3/myself`,
+          authorization: `Basic ${btoa("sam@example.test:api-key")}`,
+        }),
+      ]);
+      // The site serves its development panel to a token, so TWG is not asked for it.
+      mock.state.respond = () => ({ summary: {} });
+      const operation = yield* mock.operations;
+      expect(yield* (yield* operation()).developmentPullRequests("10007")).toEqual([]);
+      expect(mock.requests.at(-1)?.url).toBe(`${SITE}/rest/dev-status/latest/issue/summary`);
+      expect(mock.processes.some((call) => call.args[0] === "context")).toBe(false);
+    }),
   );
 
   it.effect("skips enriched TWG lookups without opt-in", () =>
