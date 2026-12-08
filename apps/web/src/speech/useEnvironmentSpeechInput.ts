@@ -32,7 +32,11 @@ import {
   useEnvironmentSettings,
 } from "../hooks/useSettings";
 import { useEnvironment } from "../state/environments";
-import { useEnvironmentScope, usePreparedConnection } from "../state/session";
+import {
+  useEnvironmentScope,
+  useEnvironmentScopeDenied,
+  usePreparedConnection,
+} from "../state/session";
 import { useAppleSpeechLocales } from "./appleSpeech";
 import { preferredSpeechLanguages } from "./preferredSpeechLanguages";
 import { runEnvironmentSpeech } from "./runEnvironmentSpeech";
@@ -136,6 +140,7 @@ export function useVoiceTranscriptionDestination() {
   const environment = useEnvironment(environmentId);
   const connection = Option.getOrNull(usePreparedConnection(environmentId));
   const canDictate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const denied = useEnvironmentScopeDenied(environmentId, AuthOrchestrationOperateScope);
   const cloud = grant?.destination.kind === "cloud" ? grant.destination : undefined;
   const provider = cloud?.provider;
   const model = cloud?.provider === "openrouter" ? cloud.model : undefined;
@@ -150,6 +155,7 @@ export function useVoiceTranscriptionDestination() {
     ...(provider ? { cloudProvider: provider } : {}),
     ...(model ? { cloudModel: model } : {}),
     grantId: grant?.id ?? null,
+    denied,
     label: device
       ? APPLE_SPEECH_LABEL
       : provider && environment
@@ -203,6 +209,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
 
   const session = useRetainedVoiceInputSession({
     environmentId: destination.environmentId,
+    denied: destination.denied,
     prepared,
     grantId,
     onDevice,

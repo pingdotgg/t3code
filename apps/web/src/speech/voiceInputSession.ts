@@ -439,6 +439,8 @@ function subscribeRegistry(listener: () => void): () => void {
 /** Holds the destination's shared session while mounted; null until it is retained. */
 export function useRetainedVoiceInputSession(input: {
   readonly environmentId: EnvironmentId | null;
+  /** The host refused dictation: unlike a dropped connection, this ends a take in progress. */
+  readonly denied?: boolean | undefined;
   readonly prepared: PreparedConnection | null;
   readonly grantId: string | null;
   readonly onDevice?: boolean | undefined;
@@ -449,7 +451,8 @@ export function useRetainedVoiceInputSession(input: {
   const onDevice = input.onDevice === true;
   const environmentId = onDevice ? null : input.environmentId;
   const prepared = onDevice ? null : input.prepared;
-  const hasDestination = grantId !== null && (onDevice || environmentId !== null);
+  const hasDestination =
+    grantId !== null && (onDevice || (environmentId !== null && input.denied !== true));
   const session = useSyncExternalStore(subscribeRegistry, () =>
     hasDestination ? findSession({ environmentId, grantId, cloudProvider, cloudModel }) : null,
   );

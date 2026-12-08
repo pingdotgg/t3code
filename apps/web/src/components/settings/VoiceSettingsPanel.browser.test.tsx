@@ -167,6 +167,7 @@ it.each([{ cpu: null, accelerated: 2.1 }])(
         environmentId: prepared.environmentId,
         label: prepared.label,
         grantId: "test",
+        denied: false,
         prepared,
       }),
       async () => {
@@ -301,7 +302,13 @@ it("tests the selected model after download and preserves its transcript across 
   const transcript = "Keep this transcript.";
   using _scope = vi.mocked(useEnvironmentScope).mockReturnValue(true);
   await vi.mocked(useVoiceTranscriptionDestination).withImplementation(
-    () => ({ environmentId: target.environmentId, label: target.label, grantId: "test", prepared }),
+    () => ({
+      environmentId: target.environmentId,
+      label: target.label,
+      grantId: "test",
+      denied: false,
+      prepared,
+    }),
     async () => {
       await vi.mocked(useEnvironmentSpeechInput).withImplementation(
         (input) => ({
@@ -487,6 +494,7 @@ it.each([{ tier: "cpu", legacy: false }] as const)(
       environmentId: target.environmentId,
       label: target.label,
       grantId: "test",
+      denied: false,
       prepared,
     }));
     await using screen = await render(
