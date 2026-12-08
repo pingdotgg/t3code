@@ -211,7 +211,7 @@ const RECOVERY_KIND_SET = {
   "delegated-completions": true,
   "unread-steers": true,
 } satisfies Record<ProjectionStore.ProjectionRecoveryKind, true>;
-const RECOVERY_KINDS = Object.keys(
+export const RECOVERY_KINDS = Object.keys(
   RECOVERY_KIND_SET,
 ) as ReadonlyArray<ProjectionStore.ProjectionRecoveryKind>;
 
