@@ -67,7 +67,8 @@ export const THREAD_HISTORY_SNAPSHOT_ROW_LIMIT = THREAD_HISTORY_PAGE_POLICY.maxI
 export const THREAD_HISTORY_TURN_SNAPSHOT_ROW_LIMIT = THREAD_HISTORY_PAGE_POLICY.maxTurnItems + 2;
 
 const THREAD_HISTORY_CURSOR_MAX_LENGTH = 4_096;
-const THREAD_HISTORY_CURSOR_ITEM_ID_MAX_LENGTH = 256;
+// Below this, raw IDs keep the cursor under its length limit and the indexed anchor lookup.
+const THREAD_HISTORY_CURSOR_ITEM_ID_MAX_LENGTH = 2_048;
 const THREAD_HISTORY_CURSOR_ITEM_ID_HASH_PREFIX = "sha256:";
 
 function normalizeCursorItemId(sourceItemId: string): string {
