@@ -1979,26 +1979,28 @@ const make = Effect.gen(function* () {
             allowNonZeroExit: true,
           });
           // A rebase or cherry-pick land rewrites SHAs; patch-equivalent commits still count.
-          // Merge commits have no patch id, so `--cherry-pick` never drops them.
+          // Merge commits have no patch id, so `--cherry-pick` never drops them. Removal drops a
+          // detached HEAD's commits, so only a merged pull request naming it exactly ships those.
           const integrated =
             ancestor.exitCode === 0 ||
-            (yield* git
-              .execute({
-                operation: "StorageCleanup.integratedPatches",
-                cwd: worktreePath,
-                args: [
-                  "rev-list",
-                  "--cherry-pick",
-                  "--right-only",
-                  `${base.commitSha}...${head.commitSha}`,
-                ],
-                allowNonZeroExit: true,
-              })
-              .pipe(
-                Effect.map(
-                  (result) => result.exitCode === 0 && trimAsciiWhitespace(result.stdout) === "",
-                ),
-              ));
+            (!detached &&
+              (yield* git
+                .execute({
+                  operation: "StorageCleanup.integratedPatches",
+                  cwd: worktreePath,
+                  args: [
+                    "rev-list",
+                    "--cherry-pick",
+                    "--right-only",
+                    `${base.commitSha}...${head.commitSha}`,
+                  ],
+                  allowNonZeroExit: true,
+                })
+                .pipe(
+                  Effect.map(
+                    (result) => result.exitCode === 0 && trimAsciiWhitespace(result.stdout) === "",
+                  ),
+                )));
           eligible = integrated && unchangedApplies;
           if (eligible)
             removalReason =
@@ -2076,7 +2078,7 @@ const make = Effect.gen(function* () {
           }
           // Squash and rebase merges leave a subagent's commits off the default branch, so
           // its work counts as shipped when a parent's merged pull request head contains it.
-          if (!eligible && subagentFinished && remote !== null) {
+          if (!eligible && subagentFinished && remote !== null && !detached) {
             const seen = new Set<string>([thread.id]);
             let child: Pick<OrchestrationV2ThreadShell, "lineage"> = thread;
             while (!eligible && child.lineage.relationshipToParent === "subagent") {
