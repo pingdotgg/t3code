@@ -528,6 +528,30 @@ const prefetchThread = ({
   return prefetch.pipe(EnvironmentServices.streamInEnvironment(environmentId));
 };
 
+/**
+ * apps/web's intent prefetch at pointerdown: a pressed row loads its thread at once, so the thread
+ * syncs while its view mounts and the click paints its timeline in the first frame.
+ */
+export class PrefetchThread extends Command.Service<PrefetchThread>()("sidebar/PrefetchThread", {
+  args: { thread: ScopedThreadRef },
+  success: Component.Noop,
+}) {
+  static readonly layer = this.toLayer(
+    Effect.map(
+      Effect.context<ThreadApi.ThreadApi | EnvironmentServices.EnvironmentServices>(),
+      (context) =>
+        ({ thread }) =>
+          Effect.flatMap(Effect.service(ThreadApi.ThreadApi), (api) =>
+            api.prefetch(thread.threadId),
+          ).pipe(
+            EnvironmentServices.inEnvironment(thread.environmentId),
+            Effect.provideContext(context),
+            Effect.as(Component.noop),
+          ),
+    ),
+  );
+}
+
 /** The projects to scan, as `[projectKey, cwd, faviconPath]` entries in JSON. */
 const faviconScanKey = (
   projects: ReadonlyArray<{
@@ -1043,6 +1067,8 @@ export const SidebarNoDeps = SidebarDef.make({
     LeftThreadRow: ($, { row }) => $.combine(leftThreadRow(row)),
     MovedFocusedThread: ($, { shelf }) => $.combine(movedFocusedThread(shelf)),
     RestedOnThread: ($, { thread }) => $.evolve({ intentThread: thread }),
+    PressedThreadRow: ($, { thread }) =>
+      sameThreadRef(thread, $.props.selectedThread) ? $ : $.run(PrefetchThread.make({ thread })),
     DoubleClickedThread: ($, { thread }) => $.combine(startRename(thread)),
     RightClickedThread: ($, { thread, x, y }) => $.combine(openedThreadMenu(thread, x, y)),
     RightClickedProject: ($, { project, x, y }) => {
@@ -2344,5 +2370,6 @@ export const Sidebar = SidebarNoDeps.pipe(
   Component.provide(CreateGuestShare.layer),
   Component.provide(LoadOlderSettled.layer),
   Component.provide(AttachDroppedFiles.layer),
+  Component.provide(PrefetchThread.layer),
   Component.provide(OpenDroppedFolders.layer),
 );

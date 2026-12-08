@@ -23,6 +23,7 @@ import { memoryEnvironmentId } from "../services/T3Server.test-fixtures.ts";
 import {
   AttachDroppedFiles,
   heldFileDropOutcome,
+  PrefetchThread,
   SidebarEvents,
   SidebarMessage,
   SidebarNoDeps,
@@ -458,6 +459,16 @@ describe("Sidebar", () => {
     s.resolve(HtmlCommand.Focus, { found: true }).send(SidebarMessage.LeftThreadRow({ row: key }));
     assert.isNull(s.model.focusedRow);
     assert.notInclude(s.subscriptions.join(), "focusFollowsRow");
+  });
+
+  it("loads a pressed row's thread at once, so its view opens on synced data, as apps/web", () => {
+    const s = story()
+      .send(SidebarMessage.PressedThreadRow({ thread: second!.ref }))
+      .expectExact(PrefetchThread.make({ thread: second!.ref }))
+      .resolve(PrefetchThread, Component.noop);
+    // The open thread already holds its own sync.
+    s.send(SidebarMessage.PressedThreadRow({ thread: first!.ref }));
+    assert.deepStrictEqual(s.current.pending, []);
   });
 
   it("slides out while the edge is dragged past the collapse threshold", () => {

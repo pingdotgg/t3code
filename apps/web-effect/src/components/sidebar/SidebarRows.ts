@@ -571,6 +571,7 @@ function rowSurface(
     .on("pointerenter", () =>
       view.intent ? undefined : SidebarMessage.RestedOnThread({ thread: thread.ref }),
     )
+    .on("pointerdown", () => SidebarMessage.PressedThreadRow({ thread: thread.ref }))
     .on(
       "keydown",
       (press) =>
