@@ -163,6 +163,7 @@ const setup = Effect.fnUntraced(function* (
     Layer.mock(ThreadManagementService)({}),
     Layer.succeed(ThreadCommands, {
       list: () => Effect.succeed(options.existing ?? []),
+      revision: () => Effect.succeed(null),
       follow: () =>
         Effect.succeed({
           existing: options.existing ?? [],

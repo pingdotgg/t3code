@@ -104,6 +104,7 @@ const makeHarness = Effect.fnUntraced(function* (options?: {
   };
   const threadCommands = Layer.succeed(ThreadCommands.ThreadCommands, {
     list: () => Effect.succeed(options?.existing ?? []),
+    revision: () => Effect.succeed(null),
     follow: () =>
       Effect.succeed({
         existing: options?.existing ?? [],
@@ -1317,6 +1318,7 @@ const makeBoardServiceWithRuns = Effect.fnUntraced(function* (
       Layer.mergeAll(
         Layer.succeed(ThreadCommands.ThreadCommands, {
           list: () => Effect.succeed([]),
+          revision: () => Effect.succeed(null),
           follow: () => Effect.succeed({ existing: [], completed: Stream.empty }),
         }),
         Layer.succeed(

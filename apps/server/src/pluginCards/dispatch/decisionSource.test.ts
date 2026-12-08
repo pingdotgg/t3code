@@ -113,6 +113,8 @@ const setup = Effect.fnUntraced(function* (options?: {
     readonly checkoutB: string;
   }) => Partial<Record<ThreadId, ReadonlyArray<RecognizableCommand>>>;
   readonly pids?: Record<number, ThreadId>;
+  /** Each chat's event revision; a missing entry is unknown. */
+  readonly commandsRevision?: ReadonlyMap<ThreadId, number>;
   /** Run feed text, given the checkouts. */
   readonly runFeed?: (checkouts: { readonly checkoutA: string }) => string;
 }) {
@@ -147,6 +149,7 @@ const setup = Effect.fnUntraced(function* (options?: {
     yield* fs.makeDirectory(path.dirname(runFeedPath), { recursive: true });
     yield* fs.writeFileString(runFeedPath, options?.runFeed?.({ checkoutA }) ?? "");
     const commands = options?.commands?.({ checkoutA, checkoutB }) ?? {};
+    let commandReads = 0;
 
     const lookup = {
       threadForClaudeSession: (session: string) => Effect.succeed(SESSIONS[session] ?? null),
@@ -175,7 +178,13 @@ const setup = Effect.fnUntraced(function* (options?: {
     const source = yield* makeDispatchDecisionSource({
       ...(options?.rootFromEnv === true ? {} : { initiativesRoot }),
       runFeedPath,
-      commandsOf: (threadId) => Effect.succeed(commands[threadId] ?? []),
+      commandsOf: (threadId) =>
+        Effect.sync(() => {
+          commandReads++;
+          return commands[threadId] ?? [];
+        }),
+      commandsRevision: (threadId) =>
+        Effect.sync(() => options?.commandsRevision?.get(threadId) ?? null),
     }).pipe(
       Effect.provide(Layer.mergeAll(index, Layer.mock(ProcessRunner.ProcessRunner)({}))),
       Effect.provideService(ExternalSessionHolds, {
@@ -206,6 +215,8 @@ const setup = Effect.fnUntraced(function* (options?: {
       ready,
       events,
       lookupReads: () => lookupReads,
+      commands,
+      commandReads: () => commandReads,
     };
   }).pipe(Effect.provide(Layer.mergeAll(fsLayer, NodePath.layer)));
 });
@@ -708,6 +719,31 @@ it.effect("uses the mapped owner or the first chat with an owning command", () =
       ],
     );
     assert.deepStrictEqual(live.waitingThreadIds, [THREAD_A, THREAD_B]);
+  }),
+);
+
+it.effect("reads a chat's commands again only once its event revision moves", () =>
+  Effect.gen(function* () {
+    const revisions = new Map<ThreadId, number>([[THREAD_B, 1]]);
+    const { source, checkoutB, write, commands, commandReads } = yield* setup({
+      transcriptFor: THREAD_B,
+      commandsRevision: revisions,
+    });
+    yield* write(checkoutB, decisionRecord("unclaimed"));
+    const owners = Effect.map(source.live, (live) =>
+      live.decisions.map(({ decisionId, threadId }) => [decisionId, threadId]),
+    );
+
+    assert.deepStrictEqual(yield* owners, [["unclaimed", null]]);
+    assert.strictEqual(commandReads(), 2);
+    assert.deepStrictEqual(yield* owners, [["unclaimed", null]]);
+    // Thread A's revision is unknown, so only it is read again.
+    assert.strictEqual(commandReads(), 3);
+
+    commands[THREAD_B] = [command("dp decision wait unclaimed", null, checkoutB)];
+    revisions.set(THREAD_B, 2);
+    assert.deepStrictEqual(yield* owners, [["unclaimed", THREAD_B]]);
+    assert.strictEqual(commandReads(), 5);
   }),
 );
 

@@ -291,7 +291,11 @@ export const make = Effect.fn("PluginCards.make")(function* (options?: {
     options?.decisionSource === null
       ? null
       : yield* (
-          options?.decisionSource ?? makeDispatchDecisionSource({ commandsOf: threadCommands.list })
+          options?.decisionSource ??
+          makeDispatchDecisionSource({
+            commandsOf: threadCommands.list,
+            commandsRevision: threadCommands.revision,
+          })
         );
   const cardSources: ReadonlyArray<PluginCardSource> = [
     ...(decisionSource === null ? [] : [decisionSource]),
