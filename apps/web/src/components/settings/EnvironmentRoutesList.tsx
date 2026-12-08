@@ -77,6 +77,7 @@ export function EnvironmentRoutesList({
   const reorder = useAtomCommand(environmentCatalog.reorderRoutes, "Reorder routes");
   const removeRoute = useAtomCommand(environmentCatalog.removeRoute, "Remove route");
   const pairDirectly = useAtomCommand(pairRouteDirectly, "Pair directly");
+  const [pairingRouteId, setPairingRouteId] = useState<string | null>(null);
   // A code is minted over the live session, on a host that can bind it to this device.
   const canMintDirectPairing =
     signsInThroughConnect(
@@ -90,7 +91,9 @@ export function EnvironmentRoutesList({
   );
 
   const pairRouteAndReport = async (routeId: string) => {
+    setPairingRouteId(routeId);
     const result = await pairDirectly({ environmentId: environment.environmentId, routeId });
+    setPairingRouteId(null);
     if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
     const failure = squashAtomCommandFailure(result);
     toastManager.add(
@@ -150,6 +153,7 @@ ${{ address }}`,
                 refused={environment.refusedRouteIds.includes(connectionRouteId(route.target))}
                 removable={canRemoveRoute(routes, route)}
                 onRemove={() => void confirmRemove(route)}
+                pairingRouteId={pairingRouteId}
                 onPairDirectly={
                   canMintDirectPairing && isRelayLearnedRoute(route)
                     ? () => void pairRouteAndReport(connectionRouteId(route.target))
@@ -177,6 +181,7 @@ function SortableRouteRow({
   refused,
   removable,
   onRemove,
+  pairingRouteId,
   onPairDirectly,
 }: {
   readonly route: ConnectionRoute;
@@ -185,6 +190,7 @@ function SortableRouteRow({
   readonly refused: boolean;
   readonly removable: boolean;
   readonly onRemove: () => void;
+  readonly pairingRouteId: string | null;
   readonly onPairDirectly: (() => void) | null;
 }) {
   const gt = useGT();
@@ -250,7 +256,16 @@ function SortableRouteRow({
       </div>
       {onPairDirectly !== null ? (
         <SharedTooltipTrigger
-          render={<Button type="button" size="xs" variant="ghost-muted" onClick={onPairDirectly} />}
+          render={
+            <Button
+              type="button"
+              size="xs"
+              variant="ghost-muted"
+              disabled={pairingRouteId !== null}
+              aria-busy={pairingRouteId === id}
+              onClick={onPairDirectly}
+            />
+          }
           label={
             <T>
               Pair this address so it keeps working without T3 Connect. The host lists this device
@@ -258,7 +273,7 @@ function SortableRouteRow({
             </T>
           }
         >
-          <T>Pair directly</T>
+          {pairingRouteId === id ? <T>Pairing…</T> : <T>Pair directly</T>}
         </SharedTooltipTrigger>
       ) : null}
       <button

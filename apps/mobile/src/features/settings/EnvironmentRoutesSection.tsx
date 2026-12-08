@@ -82,6 +82,7 @@ export function EnvironmentRoutesSection({
   const reorder = useAtomCommand(environmentCatalog.reorderRoutes, "route reorder");
   const removeRoute = useAtomCommand(environmentCatalog.removeRoute, "route removal");
   const pairDirectly = useAtomCommand(pairRouteDirectly, "direct pairing");
+  const [pairingRouteId, setPairingRouteId] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
   const saved = entry === undefined ? [] : connectionRoutes(entry);
   const savedIds = saved.map((route) => connectionRouteId(route.target));
@@ -136,7 +137,9 @@ export function EnvironmentRoutesSection({
     return to;
   };
   const pairRouteAndReport = async (routeId: string) => {
+    setPairingRouteId(routeId);
     const result = await pairDirectly({ environmentId, routeId });
+    setPairingRouteId(null);
     if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
     Dialog.alert(
       gt`Could not pair directly`,
@@ -253,6 +256,7 @@ export function EnvironmentRoutesSection({
             }}
             onStep={(direction) => move(index, direction === "up" ? index - 1 : index + 1)}
             onRemove={canRemoveRoute(routes, route) ? () => confirmRemove(route) : undefined}
+            pairingRouteId={pairingRouteId}
             onPairDirectly={
               canMintDirectPairing && isRelayLearnedRoute(route)
                 ? () => void pairRouteAndReport(id)
@@ -281,11 +285,13 @@ function RouteRow(props: {
   readonly onDragEnd: (translation: number, cancelled: boolean) => void;
   readonly onStep: (direction: "up" | "down") => void;
   readonly onRemove: (() => void) | undefined;
+  readonly pairingRouteId: string | null;
   readonly onPairDirectly: (() => void) | undefined;
 }) {
   const gt = useGT();
   const messages = useMessages();
   const { route, lifted, offset } = props;
+  const pairing = props.pairingRouteId === connectionRouteId(route.target);
   const label = connectionRouteLabelText(route, messages);
   const address = connectionRouteAddress(route);
   const refusedHint =
@@ -384,7 +390,13 @@ function RouteRow(props: {
       </View>
       {!props.editing && props.onPairDirectly ? (
         <View className="pr-4">
-          <Button label={gt`Pair directly`} tone="text" onPress={props.onPairDirectly} />
+          <Button
+            label={pairing ? gt`Pairing…` : gt`Pair directly`}
+            tone="text"
+            disabled={props.pairingRouteId !== null}
+            loading={pairing}
+            onPress={props.onPairDirectly}
+          />
         </View>
       ) : null}
       {props.editing ? (

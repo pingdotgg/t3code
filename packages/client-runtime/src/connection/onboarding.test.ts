@@ -824,10 +824,12 @@ describe("pairing directly over T3 Connect", () => {
                   Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
                 ),
               relayGeneration: Effect.succeed(3),
-              // Saving checks the sign-out generation the pairing started in.
               register: (registration, registerOptions) =>
                 Effect.sync(() => {
-                  if (registerOptions?.connectGeneration !== 3) return false;
+                  expect(registerOptions?.directPairing).toEqual({
+                    generation: 3,
+                    routeId: LEARNED_ID,
+                  });
                   options.registered.push(registration);
                   return true;
                 }),
