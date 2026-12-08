@@ -669,9 +669,12 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
       environment,
       hostEnvironment,
     );
-    // Devin is the only registry agent with a usage read; local executables and
-    // other agents report no limits.
-    const isDevinAgent = effectiveConfig.source !== "local" && effectiveConfig.agentId === "devin";
+    // Devin is the only agent with a usage read, whether it comes from the
+    // registry or runs as a local `devin` command; everything else reports no limits.
+    const isDevinAgent =
+      (effectiveConfig.source !== "local" && effectiveConfig.agentId === "devin") ||
+      (effectiveConfig.source === "local" &&
+        /^devin(\.exe|\.cmd)?$/i.test(effectiveConfig.commandPath.split(/[\\/]/).pop() ?? ""));
     const readUsageLimits = readDevinUsageLimits(processEnvironment).pipe(
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(Path.Path, path),

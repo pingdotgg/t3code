@@ -48,6 +48,7 @@ const Int64ish = Schema.Union([Schema.Number, Schema.String]);
 const DevinUserStatusResponse = Schema.Struct({
   userStatus: Schema.optional(
     Schema.Struct({
+      userId: Schema.optional(Schema.String),
       email: Schema.optional(Schema.String),
       planStatus: Schema.optional(
         Schema.Struct({
@@ -144,9 +145,14 @@ export function devinUserStatusToLimits(
   if (windows.length === 0) {
     return makeUnavailableUsageLimits({ checkedAt, reason: "unsupported" });
   }
+  // Registry and local Devin instances share one login, so one fingerprint
+  // collapses them into a single account in `collectLimitAccounts`.
+  const accountIdentity =
+    response.userStatus?.userId?.trim() || response.userStatus?.email?.trim().toLowerCase();
   const webappHost = planInfo?.devinInfo?.webappHost?.trim() || DEFAULT_WEBAPP_HOST;
   return {
     ...makeUsageLimits({ checkedAt, windows }),
+    ...(accountIdentity ? { credentialFingerprint: `devin:${accountIdentity}` } : {}),
     externalUsage: {
       label: "Manage usage",
       url: `https://${webappHost}/settings/usage`,

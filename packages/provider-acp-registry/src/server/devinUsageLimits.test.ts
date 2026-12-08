@@ -110,6 +110,22 @@ describe("Devin usage limits", () => {
     ]);
   });
 
+  it("fingerprints the account by userId, then email, then nothing", () => {
+    const base = {
+      weeklyQuotaRemainingPercent: 94,
+      weeklyQuotaResetAtUnix: 1797148800,
+    } as const;
+    const withUser = (userStatus: object) =>
+      devinUserStatusToLimits({ userStatus: { planStatus: base, ...userStatus } }, checkedAt);
+    expect(withUser({ userId: "user-123", email: "Dev@Example.com" }).credentialFingerprint).toBe(
+      "devin:user-123",
+    );
+    expect(withUser({ email: "Dev@Example.com" }).credentialFingerprint).toBe(
+      "devin:dev@example.com",
+    );
+    expect(withUser({}).credentialFingerprint).toBeUndefined();
+  });
+
   it("decodes string-encoded protobuf int64 fields", () => {
     const limits = devinUserStatusToLimits(
       {
