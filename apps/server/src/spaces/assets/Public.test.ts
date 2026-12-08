@@ -855,7 +855,10 @@ describe("Spaces public asset wiring", () => {
                 .pipe(Effect.flip),
             ).toMatchObject({ _tag: "SpacesDisabledError" });
             yield* settings.updateSettings({ spacesEnabled: true });
-            expect((yield* request(signed.relativeUrl)).status).toBe(200);
+            const live = yield* request(signed.relativeUrl);
+            expect(live.status).toBe(200);
+            // An unread body keeps the asset file handle open until it is read or cancelled.
+            yield* Effect.promise(() => live.arrayBuffer());
             yield* Effect.gen(function* () {
               const sql = yield* SqlClient.SqlClient;
               yield* sql`UPDATE spaces_assets SET state = 'deleted' WHERE asset_id = ${minted.assetId}`;
@@ -1031,7 +1034,9 @@ it.effect(
         const old = yield* issueAssetUrl({
           resource: { _tag: "spaces-asset", environmentId, assetId: first.assetId },
         });
-        expect((yield* request(old.relativeUrl)).status).toBe(200);
+        const oldLive = yield* request(old.relativeUrl);
+        expect(oldLive.status).toBe(200);
+        yield* Effect.promise(() => oldLive.arrayBuffer());
         yield* service.maintainAssets;
         expect((yield* request(old.relativeUrl)).status).toBe(404);
         const next = yield* receive("new-generation");
