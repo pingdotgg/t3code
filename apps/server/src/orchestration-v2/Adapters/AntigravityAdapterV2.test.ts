@@ -3093,12 +3093,13 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
     );
   });
 
-  // Files as agy 1.5.12 wrote them: the launch sits in the child's inbox, and the child's report
-  // lands in the parent's inbox with no session update. Only the agent's own reply follows.
+  // The launch sits in the child's inbox; the report or runtime idle notice lands in
+  // the parent's inbox with no session update. Only the parent's own reply follows.
   it.effect.each([
-    { reports: "after the prompt ends", duringPrompt: false },
-    { reports: "while the prompt runs", duringPrompt: true },
-  ])("keeps a detached subagent running until it reports $reports", ({ duringPrompt }) =>
+    { reports: "after the prompt ends", duringPrompt: false, idle: false },
+    { reports: "while the prompt runs", duringPrompt: true, idle: false },
+    { reports: "idle through agy 1.5.18", duringPrompt: false, idle: true },
+  ])("keeps a detached subagent running until it reports $reports", ({ duringPrompt, idle }) =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
@@ -3113,14 +3114,25 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
               fileSystem.writeFileString(path.join(directory, name), JSON.stringify(value)),
             ),
           );
-      yield* write(records("mock-session-1", "subagents"), "child-1.json", {});
+      yield* write(records("mock-session-1", "subagents"), "child-1.json", {
+        conversationId: "child-1",
+        state: "SUBAGENT_STATE_ALIVE",
+      });
       yield* write(records("child-1", "messages"), "launch.json", {
         sender: "mock-session-1",
         sourceMetadata: { tool: { toolCall: { id: "call_research", name: "invoke_subagent" } } },
       });
-      const report = write(records("mock-session-1", "messages"), "report.json", {
-        sender: "child-1",
-      });
+      const report = write(
+        records("mock-session-1", "messages"),
+        "report.json",
+        idle
+          ? {
+              sender: "system",
+              content:
+                "Subagent child-1 has gone idle. This was the subagent's most recent response: PONG",
+            }
+          : { sender: "child-1" },
+      );
       if (duringPrompt) yield* report;
 
       const { usage, offers, send, startTurn, until, throughPromptSettled } =

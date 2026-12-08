@@ -412,7 +412,7 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
           .pipe(Effect.andThen(fs.writeFileString(file, JSON.stringify(value))));
       };
 
-      // Shapes as agy 1.5.19 writes them when a `self` child ends its turn without send_message:
+      // agy 1.5.18 and 1.5.19 both report idle when a child ends its turn without send_message:
       // the record stays ALIVE and the parent's inbox gets a `system` notice naming the child.
       yield* writeJson([ROOT, ".system_generated", "subagents", `${CHILD}.json`], {
         conversationId: CHILD,
@@ -426,12 +426,44 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
           tool: { conversationId: ROOT, toolCall: { id: "call_idle", name: "invoke_subagent" } },
         },
       });
-      yield* writeJson([ROOT, ".system_generated", "messages", "idle.json"], {
+      const atWork = () =>
+        readAntigravityChildrenAtWork({
+          profileDirectory: profile,
+          rootSessionId: ROOT,
+          toolCallIds: ["call_idle"],
+        });
+      const noticePath = [ROOT, ".system_generated", "messages", "idle.json"];
+      const notice = {
         id: "idle",
         recipient: ROOT,
         sender: "system",
         priority: "MESSAGE_PRIORITY_HIGH",
         content: `Subagent ${CHILD} has gone idle. This was the subagent's most recent response: PONG`,
+      };
+
+      expect(yield* atWork()).toEqual(["call_idle"]);
+
+      // A peer message quoting the notice is not a report from this child.
+      yield* writeJson(noticePath, { ...notice, sender: "another-child" });
+      expect(yield* atWork()).toEqual(["call_idle"]);
+
+      // Nor is an unrelated system notice with the idle marker only in its body.
+      yield* writeJson(noticePath, { ...notice, content: `Earlier notice: ${notice.content}` });
+      expect(yield* atWork()).toEqual(["call_idle"]);
+
+      // Structured metadata remains authoritative when available (agy 1.5.19).
+      yield* writeJson(noticePath, {
+        ...notice,
+        sourceMetadata: { conversationId: "another-child" },
+      });
+      expect(yield* atWork()).toEqual(["call_idle"]);
+
+      // agy 1.5.18 puts the child ID only in the system notice's prefix.
+      yield* writeJson(noticePath, notice);
+      expect(yield* atWork()).toEqual([]);
+
+      yield* writeJson(noticePath, {
+        ...notice,
         sourceMetadata: {
           conversationId: CHILD,
           stepIndex: 1,
@@ -439,14 +471,32 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
           contentKind: "CONTENT_KIND_CONVERSATION",
         },
       });
+      expect(yield* atWork()).toEqual([]);
 
-      expect(
-        yield* readAntigravityChildrenAtWork({
-          profileDirectory: profile,
-          rootSessionId: ROOT,
-          toolCallIds: ["call_idle"],
-        }),
-      ).toEqual([]);
+      // Inbox files live in different directories and have no common enumeration order.
+      // With no timestamp in the legacy notice, compare parent instructions to its file time.
+      yield* writeJson(noticePath, notice);
+      const noticeTime = new Date("2026-01-01T00:00:02Z");
+      const noticeFile = path.join(profile, "antigravity-acp", "brain", ...noticePath);
+      yield* fs.utimes(noticeFile, noticeTime, noticeTime);
+      const instructionPath = [CHILD, ".system_generated", "messages", "instruction.json"];
+      yield* writeJson(instructionPath, {
+        sender: ROOT,
+        timestamp: "2026-01-01T00:00:01Z",
+        content: "Earlier task",
+      });
+      expect(yield* atWork()).toEqual([]);
+      yield* writeJson(instructionPath, {
+        sender: ROOT,
+        timestamp: "2026-01-01T00:00:03Z",
+        content: "New task after the idle notice",
+      });
+      expect(yield* atWork()).toEqual(["call_idle"]);
+
+      // A new dated idle notice retires the child again, even if its file time is older.
+      yield* writeJson(noticePath, { ...notice, timestamp: "2026-01-01T00:00:04Z" });
+      yield* fs.utimes(noticeFile, noticeTime, noticeTime);
+      expect(yield* atWork()).toEqual([]);
     }),
   );
 

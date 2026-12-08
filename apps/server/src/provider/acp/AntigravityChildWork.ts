@@ -188,6 +188,7 @@ interface InvokeRecord {
 }
 
 const NATIVE_ID = /^[A-Za-z0-9-]{1,64}$/;
+const SUBAGENT_IDLE_NOTICE = /^Subagent ([A-Za-z0-9-]{1,64}) has gone idle\./;
 
 /** Undefined for steps this reader cannot decode, so they never count as proof. */
 const safely =
@@ -1244,7 +1245,10 @@ async function readInbox(profileRoot: string, conversationId: string) {
     names.map(async (name) => {
       const file = await antigravityManagedPath(profileRoot, [...directory, name], "file");
       if (file === undefined || file.info.size > MAX_STEP_BYTES) throw new Error("Unreadable");
-      return Option.getOrThrow(decodeChildMessage(await NodeFSP.readFile(file.path, "utf8")));
+      const message = Option.getOrThrow(
+        decodeChildMessage(await NodeFSP.readFile(file.path, "utf8")),
+      );
+      return { ...message, fileModifiedAt: file.info.mtimeMs };
     }),
   );
 }
@@ -1284,15 +1288,25 @@ const messageTime = (message: ChildMessage, missing: number) => {
   return Number.isNaN(time) ? missing : time;
 };
 
-/** Latest report per child in the parent's inbox; an undated report counts as the latest. */
+/** Latest report per child in the parent's inbox. */
 function lastReportTimes(parentInbox: ReadonlyArray<ChildMessage>) {
   const reported = new Map<string | undefined, number>();
   for (const message of parentInbox) {
-    // A child that ends its turn without send_message is reported by the runtime's
-    // "has gone idle" notice, which names the child only in its metadata.
+    // agy 1.5.18 may name the child only in the idle notice's content.
+    const legacyIdleChild =
+      message.sender === "system" && message.sourceMetadata?.conversationId === undefined
+        ? SUBAGENT_IDLE_NOTICE.exec(message.content ?? "")?.[1]
+        : undefined;
     const childId =
-      message.sender === "system" ? message.sourceMetadata?.conversationId : message.sender;
-    const time = messageTime(message, Number.POSITIVE_INFINITY);
+      message.sender === "system"
+        ? (message.sourceMetadata?.conversationId ?? legacyIdleChild)
+        : message.sender;
+    // The two inboxes are separate directories. For an undated legacy notice, use
+    // its file time so a later dated instruction can win. Keep other reports unchanged.
+    const time = messageTime(
+      message,
+      legacyIdleChild === undefined ? Number.POSITIVE_INFINITY : message.fileModifiedAt,
+    );
     reported.set(childId, Math.max(reported.get(childId) ?? Number.NEGATIVE_INFINITY, time));
   }
   return reported;
