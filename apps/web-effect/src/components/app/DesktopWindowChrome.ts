@@ -1,4 +1,4 @@
-import { Subscription, UiSchema } from "effect/ui";
+import { Component, Mount, Subscription, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
 import * as Effect from "effect/Effect";
@@ -70,6 +70,20 @@ const quitHints = Stream.unwrap(
       );
     }),
   ),
+);
+
+/**
+ * Dialogs and menus here sit in the browser's top layer, which paints over any z-index, so the
+ * quit hint joins it as it appears, above whatever popup was already open (apps/web's z-[150]).
+ */
+const RaiseToTopLayer = Mount.make("RaiseToTopLayer", { args: {} }, (node: HTMLElement) =>
+  Effect.sync(() => {
+    if ("showPopover" in node) {
+      node.popover = "manual";
+      node.showPopover();
+    }
+    return Component.noop;
+  }),
 );
 
 const SWIPE_TRIGGER_DISTANCE = 120;
@@ -323,7 +337,11 @@ export const DesktopWindowChrome = Html.component({
       model.quitHint !== null &&
         h.div
           .attr("role", "status")
-          .class("pointer-events-none fixed inset-x-0 top-[22%] z-[150] flex justify-center")
+          // Resets the popover's own box (margin, border, background, centred inset).
+          .class(
+            "pointer-events-none fixed inset-x-0 top-[22%] bottom-auto z-[150] m-0 flex h-fit w-auto justify-center overflow-visible border-0 bg-transparent p-0",
+          )
+          .onMount(RaiseToTopLayer({}))
           .children(
             h.div
               .class(
