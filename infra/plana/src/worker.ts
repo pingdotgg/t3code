@@ -10,12 +10,18 @@ import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as HttpRouter from "effect/http/HttpRouter";
 
+import * as PlanaAiGateway from "./aiGateway.ts";
 import { makeClerkTokenVerifier } from "./clerkAuth.ts";
 import * as PlanaDbResources from "./db.ts";
 import { layer as policyHttpLayer, type OrgScopedTokens } from "./http.ts";
 import { PlanaDb, PolicyKek, layerPostgres } from "./service.ts";
 
 const POLICY_PROD_DOMAIN = "policy.planasolutions.ai";
+// Keep console/exception logs without recording per-request invocation URLs/headers.
+const POLICY_WORKER_OBSERVABILITY = {
+  enabled: true,
+  logs: { enabled: true, invocationLogs: false },
+} as const;
 
 export class PolicyApi extends Cloudflare.Worker<PolicyApi, {}>()("PlanaPolicyApi") {}
 
@@ -57,6 +63,9 @@ export const layer = PolicyApi.make(
       name: stage === "prod" ? "plana-policy-api" : `plana-policy-api-${stage}`,
       main: import.meta.filename,
       compatibility: { date: "2026-09-11", flags: ["nodejs_compat"] },
+      // Co-locate with PlanetScale eu-central so Postgres queries stay in EU.
+      placement: { region: "aws:eu-central-1" as const },
+      observability: POLICY_WORKER_OBSERVABILITY,
       ...(stage === "prod" ? { domain: POLICY_PROD_DOMAIN, workersDev: false } : {}),
     })),
   ),
@@ -81,16 +90,51 @@ export const layer = PolicyApi.make(
     });
     const readToken = yield* Config.option(Config.Redacted("PLANA_POLICY_READ_TOKEN"));
     const orgTokensRaw = yield* Config.option(Config.Redacted("PLANA_POLICY_ORG_TOKENS"));
+    const aiGateway = yield* PlanaAiGateway.PlanaAiGateway;
+    const aiGatewayRunToken = yield* PlanaAiGateway.PlanaAiGatewayRunToken;
+    const aiGatewayAccountId = yield* aiGateway.accountId;
+    const aiGatewayId = yield* aiGateway.gatewayId;
+    const aiGatewayToken = yield* aiGatewayRunToken.value;
+    const runtimeContext: Alchemy.BaseRuntimeContext = yield* Cloudflare.Worker;
+    const rawAiGatewayProviders = yield* Config.option(Config.String("PLANA_AI_GATEWAY_PROVIDERS"));
+    const enabledAiGatewayProviders = yield* PlanaAiGateway.resolveEnabledAiGatewayProviders(
+      Option.getOrUndefined(rawAiGatewayProviders),
+    ).pipe(Effect.orDie);
 
     const dbLayer = Layer.succeed(PlanaDb, db);
     const appLayer = layerPostgres.pipe(
       Layer.provide([dbLayer, Layer.succeed(PolicyKek, { kek, keyVersion: 1 })]),
     );
 
+    const overlayReadPolicy =
+      enabledAiGatewayProviders.length === 0
+        ? undefined
+        : Effect.fn("PolicyWorker.overlayReadPolicy")(function* (input: {
+            readonly orgId: string;
+            readonly document: Parameters<typeof PlanaAiGateway.applyAiGatewayPolicy>[0];
+          }) {
+            const [accountId, gatewayId, token] = yield* Effect.all([
+              aiGatewayAccountId,
+              aiGatewayId,
+              aiGatewayToken,
+            ]).pipe(Effect.provideService(Alchemy.RuntimeContext, runtimeContext));
+            return PlanaAiGateway.applyAiGatewayPolicy(
+              input.document,
+              {
+                accountId,
+                gatewayId,
+                gatewayToken: Redacted.value(token),
+                orgId: input.orgId,
+              },
+              enabledAiGatewayProviders,
+            );
+          });
+
     const fetch = policyHttpLayer({
       verifyClerkToken,
       readToken: Option.getOrUndefined(readToken),
       orgTokens: yield* parseOrgTokens(orgTokensRaw),
+      overlayReadPolicy,
     }).pipe(
       Layer.provide(appLayer),
       HttpRouter.toHttpEffect,

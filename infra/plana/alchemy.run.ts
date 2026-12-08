@@ -8,6 +8,7 @@ import * as Secrets from "alchemy/Secrets";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
+import * as PlanaAiGateway from "./src/aiGateway.ts";
 import * as PlanaDbResources from "./src/db.ts";
 import * as PolicyWorker from "./src/worker.ts";
 
@@ -29,12 +30,16 @@ export default Alchemy.Stack(
   Effect.gen(function* () {
     const db = yield* PlanaDbResources.PlanaDatabase;
     const hyperdrive = yield* PlanaDbResources.PlanaHyperdrive;
+    const aiGateway = yield* PlanaAiGateway.PlanaAiGateway;
+    const aiGatewayProviderKeys = yield* PlanaAiGateway.PlanaAiGatewayProviderKeys;
     const api = yield* PolicyWorker.PolicyApi;
 
     return {
       databaseName: db.database.name,
       databaseBranchName: db.branch?.name ?? "main",
       hyperdriveName: hyperdrive.name,
+      aiGatewayId: aiGateway.gatewayId,
+      aiGatewayProviders: aiGatewayProviderKeys.map(({ provider }) => provider.providerSlug),
       workerName: api.workerName,
       url: api.url,
     };

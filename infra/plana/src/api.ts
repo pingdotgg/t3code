@@ -37,6 +37,11 @@ export class PolicyActor extends Context.Service<PolicyActor, string>()(
   "t3code-plana-policy/api/PolicyActor",
 ) {}
 
+/** Whether the authenticated caller holds read-only (sandbox) or org-admin access. */
+export class PolicyAccessLevel extends Context.Service<PolicyAccessLevel, "read" | "admin">()(
+  "t3code-plana-policy/api/PolicyAccessLevel",
+) {}
+
 const orgAccess = {
   error: [PolicyBadRequest, PolicyUnauthorized, PolicyForbidden],
   security: { bearer: HttpApiSecurity.bearer },
@@ -45,13 +50,13 @@ const orgAccess = {
 /** The read token, this org's scoped tokens, or a Clerk admin of this org. */
 export class PolicyReadAccess extends HttpApiMiddleware.Service<
   PolicyReadAccess,
-  { provides: PolicyActor }
+  { provides: PolicyActor | PolicyAccessLevel }
 >()("PolicyReadAccess", orgAccess) {}
 
 /** This org's scoped admin token, or a Clerk admin of this org. */
 export class PolicyAdminAccess extends HttpApiMiddleware.Service<
   PolicyAdminAccess,
-  { provides: PolicyActor }
+  { provides: PolicyActor | PolicyAccessLevel }
 >()("PolicyAdminAccess", orgAccess) {}
 
 /** Renders request decoding failures as the API's `{ error }` 400 body. */

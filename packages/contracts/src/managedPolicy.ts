@@ -27,7 +27,11 @@ export const ManagedProviderInstance = Schema.Struct({
   locked: Schema.Boolean,
   environment: Schema.optionalKey(
     Schema.Array(
-      Schema.Struct({ name: ProviderInstanceEnvironmentVariableName, value: Schema.String }),
+      Schema.Struct({
+        name: ProviderInstanceEnvironmentVariableName,
+        value: Schema.String,
+        sensitive: Schema.optionalKey(Schema.Boolean),
+      }),
     ).check(
       Schema.makeFilter(
         (variables) => new Set(variables.map(({ name }) => name)).size === variables.length,

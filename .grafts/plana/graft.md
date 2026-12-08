@@ -54,7 +54,10 @@ directory with `vp test run <file>`.
   last valid policy after an error. `apps/server/src/policy/ManagedPolicy.test.ts`.
 - **Locked settings and pins hold.** Policy-pinned provider fields are applied when settings
   are read, and edits to locked fields are refused. Antigravity's Vertex project stays pinned
-  under a runtime-mode ceiling. `apps/server/src/serverSettings.test.ts`.
+  under a runtime-mode ceiling. Sensitive pinned environment variables reach providers unredacted,
+  are redacted for clients, and accept redacted echoes without persisting the secret.
+  `apps/server/src/serverSettings.test.ts` ("redacts sensitive pinned environment variables for
+  clients and accepts redacted echoes").
 - **Locked environment variables beat the user's Claude settings.** Only locked variables go
   into Claude Code's flag settings, ranked above `settings.json` env. A review guide gets the
   user's settings without their pre-approved tools.

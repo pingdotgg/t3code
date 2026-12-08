@@ -2329,6 +2329,88 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
         });
       }).pipe(Effect.provide(layerServerSettings(policy))),
     );
+
+    it.effect(
+      "redacts sensitive pinned environment variables for clients and accepts redacted echoes",
+      () => {
+        const sensitivePolicy: ManagedPolicyDocument = {
+          schemaVersion: 1,
+          organization: "Example Corp",
+          limits: {
+            providers: {
+              instances: {
+                [claude]: {
+                  locked: true,
+                  environment: [
+                    { name: "ANTHROPIC_BASE_URL", value: "https://gateway.example/anthropic" },
+                    {
+                      name: "ANTHROPIC_CUSTOM_HEADERS",
+                      value: "cf-aig-authorization: Bearer cf-secret-token",
+                      sensitive: true,
+                    },
+                  ],
+                },
+              },
+            },
+          },
+        };
+        return Effect.gen(function* () {
+          const service = yield* ServerSettingsModule.ServerSettingsService;
+          const config = yield* ServerConfig.ServerConfig;
+          const fs = yield* FileSystem.FileSystem;
+          const claudeId = ProviderInstanceId.make("claudeAgent");
+
+          const effective = yield* service.getSettings;
+          assert.deepEqual(effective.providerInstances[claudeId]?.environment, [
+            {
+              name: "ANTHROPIC_BASE_URL",
+              value: "https://gateway.example/anthropic",
+              sensitive: false,
+              locked: true,
+            },
+            {
+              name: "ANTHROPIC_CUSTOM_HEADERS",
+              value: "cf-aig-authorization: Bearer cf-secret-token",
+              sensitive: true,
+              locked: true,
+            },
+          ]);
+
+          const forClient = ServerSettingsModule.redactServerSettingsForClient(effective, {
+            secretReferences: true,
+          });
+          assert.deepEqual(forClient.providerInstances[claudeId]?.environment, [
+            {
+              name: "ANTHROPIC_BASE_URL",
+              value: "https://gateway.example/anthropic",
+              sensitive: false,
+              locked: true,
+            },
+            {
+              name: "ANTHROPIC_CUSTOM_HEADERS",
+              value: "",
+              sensitive: true,
+              valueRedacted: true,
+              locked: true,
+            },
+          ]);
+
+          // Saving an unrelated edit while echoing the redacted pinned variable succeeds without
+          // persisting the gateway token into stored settings.
+          yield* service.updateProviderInstance({
+            operation: "upsert",
+            instanceId: claudeId,
+            instance: { ...forClient.providerInstances[claudeId]!, displayName: "Claude" },
+          });
+          const rawStored = yield* fs.readFileString(config.settingsPath);
+          assert.notInclude(rawStored, "cf-secret-token");
+          assert.deepEqual(JSON.parse(rawStored).providerInstances[claudeId], {
+            driver: claude,
+            displayName: "Claude",
+          });
+        }).pipe(Effect.provide(layerServerSettings(sensitivePolicy)));
+      },
+    );
   },
 );
 

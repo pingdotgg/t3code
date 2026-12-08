@@ -6,6 +6,7 @@ import * as Redacted from "effect/Redacted";
 import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpServer from "effect/http/HttpServer";
 
+import { applyAiGatewayPolicy } from "./aiGateway.ts";
 import { ClerkTokenRejected } from "./clerkAuth.ts";
 import * as PolicyHttp from "./http.ts";
 import { PolicyControlPlane, PolicyKek, layerMemory } from "./service.ts";
@@ -344,4 +345,127 @@ it.effect("HTTP handler enforces auth and returns 304 Not Modified on matching E
     });
     assert.equal(matchingWrite.status, 200);
   }),
+);
+
+it.effect(
+  "overlays AI Gateway pins only for read callers without leaking tokens to org admins",
+  () =>
+    Effect.gen(function* () {
+      const { layer } = makeTestLayer();
+      let gatewayToken = "cf-aig-token-v1";
+      const auth: PolicyHttp.PolicyHttpAuthConfig = {
+        verifyClerkToken: () => Effect.fail(new ClerkTokenRejected({ cause: "test" })),
+        orgTokens: {
+          acme: {
+            read: Redacted.make("acme-read-secret"),
+            admin: Redacted.make("acme-admin-secret"),
+          },
+        },
+        overlayReadPolicy: ({ orgId, document }) =>
+          Effect.sync(() =>
+            applyAiGatewayPolicy(document, {
+              accountId: "cf-acct-1",
+              gatewayId: "plana",
+              gatewayToken,
+              orgId,
+            }),
+          ),
+      };
+      const { handler } = yield* Effect.acquireRelease(
+        Effect.sync(() =>
+          HttpRouter.toWebHandler(
+            PolicyHttp.layer(auth).pipe(Layer.provide([layer, HttpServer.layerServices])),
+            { disableLogger: true },
+          ),
+        ),
+        ({ dispose }) => Effect.promise(dispose),
+      );
+
+      const runRequest = (input: {
+        method: string;
+        url: string;
+        headers?: Record<string, string>;
+        body?: unknown;
+      }) =>
+        Effect.promise(() =>
+          handler(
+            new Request(`https://policy.plana.local${input.url}`, {
+              method: input.method,
+              headers: {
+                ...(input.body !== undefined ? { "content-type": "application/json" } : {}),
+                ...input.headers,
+              },
+              ...(input.body !== undefined ? { body: JSON.stringify(input.body) } : {}),
+            }),
+          ),
+        );
+
+      // Admin reads the clean stored policy (no gateway token) and saves back with If-Match.
+      const adminRead = yield* runRequest({
+        method: "GET",
+        url: "/v1/orgs/acme/policy",
+        headers: { authorization: "Bearer acme-admin-secret" },
+      });
+      assert.equal(adminRead.status, 200);
+      const adminEtag = adminRead.headers.get("etag")!;
+      const adminBody = yield* Effect.promise(() => adminRead.text());
+      assert.notInclude(adminBody, gatewayToken);
+      assert.deepEqual(JSON.parse(adminBody), STARTING_ORG_POLICY);
+
+      // Sandbox read caller receives the overlaid AI Gateway routing and a distinct ETag.
+      const sandboxRead = yield* runRequest({
+        method: "GET",
+        url: "/v1/orgs/acme/policy",
+        headers: { authorization: "Bearer acme-read-secret" },
+      });
+      assert.equal(sandboxRead.status, 200);
+      const sandboxEtagV1 = sandboxRead.headers.get("etag")!;
+      assert.notEqual(sandboxEtagV1, adminEtag);
+      const sandboxDoc = (yield* Effect.promise(() => sandboxRead.json())) as {
+        limits?: {
+          providers?: {
+            instances?: {
+              claudeAgent?: {
+                locked?: boolean;
+                environment?: ReadonlyArray<{ name: string; value: string; sensitive?: boolean }>;
+              };
+            };
+          };
+        };
+      };
+      const claudeEnv = sandboxDoc.limits?.providers?.instances?.claudeAgent?.environment;
+      assert.equal(sandboxDoc.limits?.providers?.instances?.claudeAgent?.locked, true);
+      const customHeaders = claudeEnv?.find((entry) => entry.name === "ANTHROPIC_CUSTOM_HEADERS");
+      assert.equal(customHeaders?.sensitive, true);
+      assert.include(customHeaders?.value ?? "", `cf-aig-authorization: Bearer ${gatewayToken}`);
+      assert.include(customHeaders?.value ?? "", 'cf-aig-metadata: {"orgId":"acme"}');
+
+      // Matching ETag returns 304 Not Modified.
+      const cached = yield* runRequest({
+        method: "GET",
+        url: "/v1/orgs/acme/policy",
+        headers: { authorization: "Bearer acme-read-secret", "if-none-match": sandboxEtagV1 },
+      });
+      assert.equal(cached.status, 304);
+
+      // Rotating the gateway token busts the sandbox ETag so sandboxes fetch the new token.
+      gatewayToken = "cf-aig-token-v2";
+      const afterRotation = yield* runRequest({
+        method: "GET",
+        url: "/v1/orgs/acme/policy",
+        headers: { authorization: "Bearer acme-read-secret", "if-none-match": sandboxEtagV1 },
+      });
+      assert.equal(afterRotation.status, 200);
+      assert.notEqual(afterRotation.headers.get("etag"), sandboxEtagV1);
+      assert.include(yield* Effect.promise(() => afterRotation.text()), "cf-aig-token-v2");
+
+      // Admin PUT with the original stored ETag still succeeds cleanly.
+      const adminWrite = yield* runRequest({
+        method: "PUT",
+        url: "/v1/orgs/acme/policy",
+        headers: { authorization: "Bearer acme-admin-secret", "if-match": adminEtag },
+        body: { ...STARTING_ORG_POLICY, organization: "Acme Updated" },
+      });
+      assert.equal(adminWrite.status, 200);
+    }),
 );

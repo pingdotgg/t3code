@@ -278,7 +278,7 @@ const overlayInstance = (
   const pinnedEnvironment = (rule.pin?.environment ?? []).map((variable) => ({
     name: variable.name,
     value: variable.value,
-    sensitive: false,
+    sensitive: variable.sensitive === true,
     ...(rule.pin?.locked === true ? { locked: true } : {}),
   }));
   const pinnedByName = new Map(
@@ -477,8 +477,17 @@ export function makeManagedProviders(
     const storedUnchanged = (variable: ProviderInstanceEnvironmentVariable) =>
       (stored?.environment ?? []).some((existing) => sameVariable(variable, existing));
     const echoed = (variable: ProviderInstanceEnvironmentVariable) =>
-      !variable.sensitive &&
-      pinned.some((pin) => pin.name === variable.name && pin.value === variable.value);
+      pinned.some((pin) => {
+        if (pin.name !== variable.name) return false;
+        if (pin.sensitive === true) {
+          return (
+            variable.sensitive &&
+            (variable.value === pin.value ||
+              (variable.valueRedacted === true && variable.value === ""))
+          );
+        }
+        return !variable.sensitive && variable.value === pin.value;
+      });
     if (rule.environment === "all") {
       // Only the pinned variables were shown, so the user's own stay as stored.
       for (const variable of next.environment ?? []) {
