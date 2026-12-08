@@ -587,4 +587,43 @@ it.layer(NodeServices.layer)("waitForAntigravityProfileMcpServers", (it) => {
       yield* Fiber.join(fiber);
     }),
   );
+
+  it.effect("checks enabled plugin servers agy loads, by their folder-prefixed name", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const profile = yield* fs.makeTempDirectoryScoped();
+      const plugins = path.join(profile, "config", "plugins");
+      for (const plugin of ["fast", "off", "bare"]) {
+        yield* fs.makeDirectory(path.join(plugins, plugin), { recursive: true });
+        yield* fs.writeFileString(
+          path.join(plugins, plugin, "mcp_config.json"),
+          JSON.stringify({ mcpServers: { srv: { command: "x" } } }),
+        );
+        if (plugin !== "bare") {
+          yield* fs.writeFileString(path.join(plugins, plugin, "plugin.json"), "{}");
+        }
+      }
+      yield* fs.writeFileString(
+        path.join(profile, "config", "config.json"),
+        JSON.stringify({ plugins: { off: { enabled: false } } }),
+      );
+      for (const server of ["fast_srv", "off_srv", "bare_srv"]) {
+        yield* fs.makeDirectory(path.join(profile, "antigravity-acp", "mcp", server), {
+          recursive: true,
+        });
+      }
+      const checked: Array<string> = [];
+      yield* waitForAntigravityProfileMcpServers(profile, spawnedAt).pipe(
+        Effect.provideService(FileSystem.FileSystem, {
+          ...fs,
+          stat: (file) =>
+            fs
+              .stat(file)
+              .pipe(Effect.tap(() => Effect.sync(() => checked.push(path.basename(file))))),
+        }),
+      );
+      expect(checked).toEqual(["fast_srv"]);
+    }),
+  );
 });

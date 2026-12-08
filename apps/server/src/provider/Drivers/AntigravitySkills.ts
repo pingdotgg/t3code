@@ -60,7 +60,7 @@ const decodeSkillsConfig = Schema.decodeUnknownOption(
   ),
 );
 // agy reads only the first manifest present, and skips the plugin when that one does not parse.
-const PLUGIN_MANIFEST_PATHS = [
+export const PLUGIN_MANIFEST_PATHS = [
   [".antigravity-plugin", "plugin.json"],
   [".gemini-plugin", "plugin.json"],
   ["plugin.json"],
@@ -77,7 +77,7 @@ const decodePluginManifest = Schema.decodeUnknownOption(
     }),
   ),
 );
-const decodePluginPreferences = Schema.decodeUnknownOption(
+export const decodePluginPreferences = Schema.decodeUnknownOption(
   Schema.fromJsonString(
     Schema.Struct({
       plugins: Schema.optional(

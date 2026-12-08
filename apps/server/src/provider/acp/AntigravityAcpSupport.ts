@@ -36,6 +36,7 @@ import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import { T3_MCP_TOOL_NAMES } from "@t3tools/shared/t3McpToolPresentation";
 import packageJson from "../../../package.json" with { type: "json" };
 import { TOOL_CALL, TOOL_SEARCH } from "../../mcp/McpToolExposure.ts";
+import { decodePluginPreferences, PLUGIN_MANIFEST_PATHS } from "../Drivers/AntigravitySkills.ts";
 import { normalizeAntigravitySessionUpdate } from "./AntigravityProtocol.ts";
 
 export interface AntigravityAcpRuntimeInput extends Omit<
@@ -579,21 +580,51 @@ const decodeAntigravityMcpConfig = Schema.decodeEffect(
 );
 
 /**
- * agy loads `config/mcp_config.json` servers after the session starts, so a prompt sent right away
- * misses their tools, and delegated tasks start a new agy process every turn. agy rewrites
- * `antigravity-acp/mcp/<server>/` once a server lists its tools; a broken server costs the cap.
+ * agy loads `config/mcp_config.json` and plugin servers after the session starts, so a prompt sent
+ * right away misses their tools (eager plugin tools stay missing for that whole turn), and delegated
+ * tasks start a new agy process every turn. agy rewrites `antigravity-acp/mcp/<server>/` once a
+ * server lists its tools; a broken server costs the cap.
  */
 export const waitForAntigravityProfileMcpServers = Effect.fn("waitForAntigravityProfileMcpServers")(
   function* (profileDirectory: string, spawnedAt: number) {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const config = yield* fs
-      .readFileString(path.join(profileDirectory, "config", "mcp_config.json"))
-      .pipe(Effect.flatMap(decodeAntigravityMcpConfig), Effect.option);
-    if (Option.isNone(config)) return;
-    const names = Object.entries(config.value.mcpServers)
-      .filter(([, server]) => server.disabled !== true)
-      .map(([name]) => name);
+    const config = path.join(profileDirectory, "config");
+    const enabledServers = (file: string, prefix: string) =>
+      fs.readFileString(file).pipe(
+        Effect.flatMap(decodeAntigravityMcpConfig),
+        Effect.map((parsed) =>
+          Object.entries(parsed.mcpServers)
+            .filter(([, server]) => server.disabled !== true)
+            .map(([name]) => prefix + name),
+        ),
+        Effect.orElseSucceed((): ReadonlyArray<string> => []),
+      );
+    const pluginSettings = yield* fs
+      .readFileString(path.join(config, "config.json"))
+      .pipe(Effect.map(decodePluginPreferences), Effect.orElseSucceed(Option.none));
+    const pluginEnabled = (plugin: string) =>
+      Option.getOrUndefined(pluginSettings)?.plugins?.[plugin]?.enabled !== false;
+    // agy keys a plugin by its folder name, in `config.json` and in `<plugin>_<server>`.
+    const plugins = yield* fs
+      .readDirectory(path.join(config, "plugins"))
+      .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
+    // agy skips a plugin folder without a manifest, so its servers would never write their folder.
+    const loadedPlugins = yield* Effect.filter(plugins.filter(pluginEnabled), (plugin) =>
+      Effect.forEach(PLUGIN_MANIFEST_PATHS, (segments) =>
+        fs.exists(path.join(config, "plugins", plugin, ...segments)),
+      ).pipe(
+        Effect.map((found) => found.some(Boolean)),
+        Effect.orElseSucceed(() => false),
+      ),
+    );
+    const names = [
+      ...(yield* enabledServers(path.join(config, "mcp_config.json"), "")),
+      ...(yield* Effect.forEach(loadedPlugins, (plugin) =>
+        enabledServers(path.join(config, "plugins", plugin, "mcp_config.json"), `${plugin}_`),
+      )).flat(),
+    ];
+    if (names.length === 0) return;
     const loaded = (name: string) =>
       fs.stat(path.join(profileDirectory, "antigravity-acp", "mcp", name)).pipe(
         Effect.map((info) => Option.exists(info.mtime, (mtime) => mtime.getTime() >= spawnedAt)),
