@@ -7,6 +7,7 @@ import {
   OrchestratorMcpThreadWaitResult,
   ProjectId,
   RunId,
+  ThreadExportFormat,
   ThreadId,
   TrimmedNonEmptyString,
   type OrchestratorMcpThreadDetail,
@@ -16,6 +17,7 @@ import {
   type OrchestratorMcpThreadTimelineItem,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { formatThreadExport } from "@t3tools/shared/threadExport";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -33,7 +35,10 @@ import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as ServerConfig from "../config.ts";
 import { mcpToolSession, type McpToolSession } from "../mcp/AcpMcpStdioBridge.ts";
 import { isNativeMaintenanceCommand } from "../orchestration-v2/CommandPolicy.ts";
+import * as LegacyV1ThreadImporter from "../orchestration-v2/legacy/LegacyV1ThreadImporter.ts";
+import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import { expandHomePath } from "../os-jank.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import { readLiveServerRuntimeState } from "../serverRuntimeState.ts";
 import { unsetInheritedRepositoryEnv } from "../vcs/VcsProcess.ts";
@@ -142,6 +147,24 @@ export class ThreadRunEndedError extends Schema.TaggedError<ThreadRunEndedError>
   }
 }
 
+class ThreadNotFoundError extends Schema.TaggedError<ThreadNotFoundError>()("ThreadNotFoundError", {
+  threadId: ThreadId,
+}) {
+  override readonly [Runtime.errorReported] = false;
+  override get message(): string {
+    return `Thread '${this.threadId}' was not found.`;
+  }
+}
+
+class ThreadExportError extends Schema.TaggedError<ThreadExportError>()("ThreadExportError", {
+  detail: Schema.String,
+}) {
+  override readonly [Runtime.errorReported] = false;
+  override get message(): string {
+    return this.detail;
+  }
+}
+
 const ThreadCliError = Schema.Union([
   ThreadServerNotRunningError,
   ThreadServerUnreachableError,
@@ -151,8 +174,11 @@ const ThreadCliError = Schema.Union([
   ThreadProjectNotFoundError,
   ThreadNeedsInputError,
   ThreadRunEndedError,
+  ThreadNotFoundError,
+  ThreadExportError,
 ]);
 const isThreadCliError = Schema.is(ThreadCliError);
+const isServerOwnsDatabaseError = Schema.is(SqlitePersistence.ServerOwnsDatabaseError);
 
 /**
  * These errors are expected outcomes for a script, so they print as one line
@@ -958,9 +984,19 @@ const threadArgument = Argument.String("thread").pipe(Argument.withDescription("
 
 const decodeThreadIdValue = Schema.decodeUnknownEffect(ThreadId);
 const decodeTitle = Schema.decodeUnknownEffect(TrimmedNonEmptyString);
+const decodeExportFormatValue = Schema.decodeUnknownEffect(ThreadExportFormat);
 const decodeThreadId = (value: string) =>
   decodeThreadIdValue(value.trim()).pipe(
     Effect.mapError(() => new ThreadUsageError({ detail: `'${value}' is not a thread id.` })),
+  );
+const decodeExportFormat = (value: string) =>
+  decodeExportFormatValue(value.trim()).pipe(
+    Effect.mapError(
+      () =>
+        new ThreadUsageError({
+          detail: `Invalid export format '${value}'. Expected 'md' or 'json'.`,
+        }),
+    ),
   );
 
 const threadListCommand = Command.make("list", {
@@ -1196,12 +1232,121 @@ const threadShowCommand = Command.make("show", {
   ),
 );
 
+const threadExportCommand = Command.make("export", {
+  ...projectLocationFlags,
+  thread: threadArgument,
+  format: Flag.String("format").pipe(
+    Flag.withDescription("Export format: md or json. Defaults to md."),
+    Flag.withDefault("md"),
+  ),
+  out: Flag.String("out").pipe(
+    Flag.withDescription("Write the export to a file path instead of stdout."),
+    Flag.optional,
+  ),
+  includeTools: Flag.Boolean("include-tools").pipe(
+    Flag.withDescription("Include tool calls, command output, and file diffs in the export."),
+    Flag.withDefault(false),
+  ),
+}).pipe(
+  Command.withDescription("Export a thread transcript as Markdown or JSON."),
+  Command.withHandler((flags) =>
+    Effect.gen(function* () {
+      const threadId = yield* decodeThreadId(flags.thread);
+      const format = yield* decodeExportFormat(flags.format);
+      const logLevel = yield* GlobalFlag.LogLevel;
+      const config = yield* resolveCliAuthConfig(flags, logLevel, { quietLogs: true });
+      const fileSystem = yield* FileSystem.FileSystem;
+      const hasDatabase = yield* fileSystem.exists(config.dbPath).pipe(
+        Effect.mapError(
+          () =>
+            new ThreadExportError({
+              detail: `Could not access the T3 Code database at ${config.dbPath}.`,
+            }),
+        ),
+      );
+      if (!hasDatabase) {
+        return yield* new ThreadExportError({
+          detail: `No T3 Code database found at ${config.dbPath}.`,
+        });
+      }
+
+      const snapshot = yield* Effect.gen(function* () {
+        if (yield* LegacyV1ThreadImporter.hasPendingLegacyTranscript(threadId)) {
+          return yield* new ThreadExportError({
+            detail: `Thread '${threadId}' has migrated V1 history that has not been imported yet. Open the thread in T3 Code once or let the server finish migration, then retry.`,
+          });
+        }
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        return yield* projections.getThreadSnapshot(threadId);
+      }).pipe(
+        Effect.catchTags({
+          ProjectionStoreThreadNotFoundError: () =>
+            Effect.fail(new ThreadNotFoundError({ threadId })),
+          ProjectionStoreReadError: () =>
+            Effect.fail(
+              new ThreadExportError({
+                detail: `Failed to read thread '${threadId}' from the T3 Code database.`,
+              }),
+            ),
+        }),
+        Effect.provide(
+          ProjectionStore.layer.pipe(
+            Layer.provideMerge(SqlitePersistence.layerCliConfig),
+            Layer.provide(ServerConfig.layer(config)),
+            Layer.provide(Layer.succeed(References.MinimumLogLevel, "Error")),
+          ),
+        ),
+        Effect.catchIf(
+          (error) => !isThreadCliError(error),
+          (error) =>
+            Effect.fail(
+              new ThreadExportError({
+                detail: isServerOwnsDatabaseError(error)
+                  ? error.message
+                  : `Failed to export thread '${threadId}'.`,
+              }),
+            ),
+        ),
+      );
+
+      const exported = formatThreadExport(snapshot.projection, {
+        format,
+        includeTools: flags.includeTools,
+      });
+
+      if (Option.isSome(flags.out)) {
+        const path = yield* Path.Path;
+        const resolvedOut = path.resolve(
+          yield* HostProcess.WorkingDirectory,
+          yield* expandHomePath(flags.out.value),
+        );
+        yield* fileSystem.makeDirectory(path.dirname(resolvedOut), { recursive: true }).pipe(
+          Effect.andThen(fileSystem.writeFileString(resolvedOut, exported.content)),
+          Effect.mapError(
+            () =>
+              new ThreadExportError({
+                detail: `Failed to write thread export to ${resolvedOut}.`,
+              }),
+          ),
+        );
+        return;
+      }
+
+      const output = exported.content.endsWith("\n")
+        ? exported.content.slice(0, -1)
+        : exported.content;
+      yield* Console.log(output);
+    }).pipe(Effect.scoped, reportThreadErrors),
+  ),
+);
+
 export const threadCommand = Command.make("thread").pipe(
-  Command.withDescription("Start, message, and read threads on the running server."),
+  Command.withDescription("Start, message, read, and export threads."),
   Command.withSubcommands([
     threadListCommand,
     threadStartCommand,
     threadSendCommand,
     threadShowCommand,
+    threadExportCommand,
   ]),
 );

@@ -4,7 +4,15 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { AuthSessionId, ProjectId, RunId, ThreadId } from "@t3tools/contracts";
+import {
+  AuthSessionId,
+  EventId,
+  OrchestrationV2AppThread,
+  OrchestrationV2TurnItem,
+  ProjectId,
+  RunId,
+  ThreadId,
+} from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NetService from "@t3tools/shared/Net";
 import * as ConfigProvider from "effect/ConfigProvider";
@@ -15,6 +23,8 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import * as TestClock from "effect/testing/TestClock";
 import * as TestConsole from "effect/testing/TestConsole";
@@ -22,6 +32,10 @@ import { Command } from "effect/cli";
 import { vi } from "vite-plus/test";
 
 import * as McpBridge from "../mcp/AcpMcpStdioBridge.ts";
+import * as EventSink from "../orchestration-v2/EventSink.ts";
+import * as EventStore from "../orchestration-v2/EventStore.ts";
+import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import {
   makePersistedServerRuntimeState,
   persistServerRuntimeState,
@@ -645,4 +659,283 @@ it.live("resolves a path inside a git worktree of the project's repository to th
     yield* Effect.addFinalizer(() => Effect.sync(() => vi.unstubAllEnvs()));
     assert.deepStrictEqual(yield* resolveFrom([sample], path.join(worktree, "pkg")), sample);
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+const decodeExportAppThread = Schema.decodeSync(OrchestrationV2AppThread);
+const decodeExportTurnItem = Schema.decodeUnknownSync(OrchestrationV2TurnItem);
+
+const seedExportDatabase = Effect.fn("test.seedExportDatabase")(function* (baseDir: string) {
+  const path = yield* Path.Path;
+  const dbPath = path.join(baseDir, "userdata", "statev2.sqlite");
+  const now = DateTime.makeUnsafe("2026-07-01T12:00:00.000Z");
+  const exportedThreadId = ThreadId.make("thread-cli-export");
+  const thread = decodeExportAppThread({
+    id: exportedThreadId,
+    projectId: ProjectId.make("project-export"),
+    title: "CLI export thread",
+    providerInstanceId: "codex",
+    modelSelection: { instanceId: "codex", model: "gpt-5.4" },
+    runtimeMode: "full-access",
+    interactionMode: "default",
+    branch: "feat/export",
+    worktreePath: null,
+    activeProviderThreadId: null,
+    lineage: { rootThreadId: exportedThreadId, parentThreadId: null, relationshipToParent: null },
+    forkedFrom: null,
+    createdBy: "user",
+    creationSource: "web",
+    createdAt: now,
+    updatedAt: now,
+    archivedAt: null,
+    settledOverride: null,
+    settledAt: null,
+    lastVisitedAt: null,
+    deletedAt: null,
+  });
+  const userMessage = decodeExportTurnItem({
+    id: "cli-export-user",
+    threadId: exportedThreadId,
+    runId: null,
+    nodeId: null,
+    providerThreadId: null,
+    providerTurnId: null,
+    nativeItemRef: null,
+    parentItemId: null,
+    ordinal: 0,
+    type: "user_message",
+    createdBy: "user",
+    creationSource: "web",
+    messageId: "cli-export-msg-1",
+    inputIntent: "turn_start",
+    text: "Show the diff",
+    attachments: [],
+    status: "completed",
+    title: null,
+    startedAt: now,
+    completedAt: now,
+    updatedAt: now,
+  });
+  const fileChange = decodeExportTurnItem({
+    id: "cli-export-diff",
+    threadId: exportedThreadId,
+    runId: null,
+    nodeId: null,
+    providerThreadId: null,
+    providerTurnId: null,
+    nativeItemRef: null,
+    parentItemId: null,
+    ordinal: 1,
+    type: "file_change",
+    fileName: "README.md",
+    additions: 1,
+    deletions: 0,
+    diffStr: "@@ -1 +1,2 @@\n # Title\n+Exported",
+    status: "completed",
+    title: null,
+    startedAt: now,
+    completedAt: now,
+    updatedAt: now,
+  });
+  const assistantMessage = decodeExportTurnItem({
+    id: "cli-export-assistant",
+    threadId: exportedThreadId,
+    runId: null,
+    nodeId: null,
+    providerThreadId: null,
+    providerTurnId: null,
+    nativeItemRef: null,
+    parentItemId: null,
+    ordinal: 2,
+    type: "assistant_message",
+    messageId: "cli-export-msg-2",
+    text: "Done exporting.",
+    streaming: false,
+    status: "completed",
+    title: null,
+    startedAt: now,
+    completedAt: now,
+    updatedAt: now,
+  });
+
+  yield* EventSink.EventSinkV2.pipe(
+    Effect.flatMap((eventSink) =>
+      eventSink.write({
+        events: [
+          {
+            id: EventId.make("cli-export-ev-thread"),
+            type: "thread.created",
+            threadId: exportedThreadId,
+            occurredAt: now,
+            payload: thread,
+          },
+          {
+            id: EventId.make("cli-export-ev-user"),
+            type: "turn-item.updated",
+            threadId: exportedThreadId,
+            occurredAt: now,
+            payload: userMessage,
+          },
+          {
+            id: EventId.make("cli-export-ev-diff"),
+            type: "turn-item.updated",
+            threadId: exportedThreadId,
+            occurredAt: now,
+            payload: fileChange,
+          },
+          {
+            id: EventId.make("cli-export-ev-assistant"),
+            type: "turn-item.updated",
+            threadId: exportedThreadId,
+            occurredAt: now,
+            payload: assistantMessage,
+          },
+        ],
+      }),
+    ),
+    Effect.provide(
+      EventSink.layer.pipe(
+        Layer.provide(Layer.mergeAll(EventStore.layer, ProjectionStore.layer)),
+        Layer.provide(SqlitePersistence.layerFromPath(dbPath)),
+      ),
+    ),
+  );
+  return exportedThreadId;
+});
+
+it.effect(
+  "export prints Markdown to stdout by default and writes JSON with --include-tools --out",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-thread-export-" });
+      const exportedThreadId = yield* seedExportDatabase(baseDir);
+
+      yield* Command.runWith(threadCommand, { version: "0.0.0" })([
+        "export",
+        exportedThreadId,
+        "--base-dir",
+        baseDir,
+      ]);
+      const stdoutMd = String((yield* TestConsole.logLines).at(-1));
+      assert.include(stdoutMd, "# CLI export thread");
+      assert.include(stdoutMd, "Show the diff");
+      assert.include(stdoutMd, "Done exporting.");
+      assert.notInclude(stdoutMd, "Tool: File Change");
+
+      const outPath = path.join(baseDir, "exports", "thread.json");
+      yield* Command.runWith(threadCommand, { version: "0.0.0" })([
+        "export",
+        exportedThreadId,
+        "--format",
+        "json",
+        "--include-tools",
+        "--out",
+        outPath,
+        "--base-dir",
+        baseDir,
+      ]);
+      const written = JSON.parse(yield* fs.readFileString(outPath)) as {
+        includeTools: boolean;
+        thread: { id: string; model: string };
+        entries: Array<{ kind: string; toolType?: string; diff?: string }>;
+      };
+      assert.strictEqual(written.includeTools, true);
+      assert.strictEqual(written.thread.id, exportedThreadId);
+      assert.strictEqual(written.thread.model, "gpt-5.4");
+      assert.deepStrictEqual(
+        written.entries.map((entry) => entry.toolType ?? entry.kind),
+        ["message", "file_change", "message"],
+      );
+      assert.include(written.entries[1]?.diff ?? "", "+Exported");
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer)),
+    ),
+);
+
+it.effect(
+  "export fails cleanly for unknown thread IDs, invalid formats, and missing databases",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-thread-export-err-" });
+      yield* seedExportDatabase(baseDir);
+
+      const invalidFormat = yield* Effect.flip(
+        Command.runWith(threadCommand, { version: "0.0.0" })([
+          "export",
+          "thread-cli-export",
+          "--format",
+          "yaml",
+          "--base-dir",
+          baseDir,
+        ]),
+      );
+      assert.strictEqual(invalidFormat._tag, "ThreadUsageError");
+      assert.include(invalidFormat.message, "Invalid export format 'yaml'");
+
+      const missingThread = yield* Effect.flip(
+        Command.runWith(threadCommand, { version: "0.0.0" })([
+          "export",
+          "does-not-exist",
+          "--base-dir",
+          baseDir,
+        ]),
+      );
+      assert.strictEqual(missingThread._tag, "ThreadNotFoundError");
+      assert.include(missingThread.message, "does-not-exist");
+
+      const emptyBaseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-thread-export-empty-" });
+      const missingDb = yield* Effect.flip(
+        Command.runWith(threadCommand, { version: "0.0.0" })([
+          "export",
+          "thread-cli-export",
+          "--base-dir",
+          emptyBaseDir,
+        ]),
+      );
+      assert.strictEqual(missingDb._tag, "ThreadExportError");
+      assert.include(missingDb.message, "No T3 Code database found");
+      assert.isFalse(yield* fs.exists(path.join(emptyBaseDir, "userdata", "statev2.sqlite")));
+
+      const dbPath = path.join(baseDir, "userdata", "statev2.sqlite");
+      yield* SqlClient.SqlClient.pipe(
+        Effect.flatMap(
+          (sql) => sql`
+            INSERT INTO orchestration_v2_legacy_imports (
+              thread_id,
+              source_updated_at,
+              shell_imported_at,
+              transcript_imported_at,
+              imported_message_count,
+              last_error
+            )
+            VALUES (
+              ${"thread-cli-export"},
+              ${"2026-07-01T12:00:00.000Z"},
+              ${"2026-07-01T12:00:00.000Z"},
+              NULL,
+              2,
+              NULL
+            )
+          `,
+        ),
+        Effect.provide(SqlitePersistence.layerFromPath(dbPath)),
+      );
+      const pendingLegacy = yield* Effect.flip(
+        Command.runWith(threadCommand, { version: "0.0.0" })([
+          "export",
+          "thread-cli-export",
+          "--base-dir",
+          baseDir,
+        ]),
+      );
+      assert.strictEqual(pendingLegacy._tag, "ThreadExportError");
+      assert.include(pendingLegacy.message, "migrated V1 history");
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer)),
+    ),
 );

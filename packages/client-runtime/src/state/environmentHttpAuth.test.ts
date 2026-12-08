@@ -9,6 +9,7 @@ import {
   type OrchestrationV2ShellSnapshot,
   OrchestrationV2ThreadDetailSnapshot,
   OrchestrationV2ThreadBoundedSnapshot,
+  OrchestrationV2ThreadExport,
   OrchestrationV2ThreadTranscript,
   type OrchestrationV2ThreadHistoryPage,
 } from "@t3tools/contracts";
@@ -51,6 +52,7 @@ import * as PullRequestDiffLoader from "./pullRequestDiffHttp.ts";
 import { fetchEnvironmentSessionState, sessionDeniesScope } from "./session.ts";
 import { fetchEnvironmentShellSnapshot } from "./shellSnapshotHttp.ts";
 import * as ThreadSnapshotLoader from "./threadSnapshotHttp.ts";
+import { fetchEnvironmentThreadExport } from "./threadExportHttp.ts";
 import { fetchEnvironmentThreadTranscript } from "./threadTranscriptHttp.ts";
 import { fetchEnvironmentBoundedThreadSnapshot } from "./boundedThreadSnapshotHttp.ts";
 import * as BoundedThreadSnapshotHttp from "./boundedThreadSnapshotHttp.ts";
@@ -110,6 +112,14 @@ const TRANSCRIPT = {
   updatedAt: v2Projection.updatedAt,
   items: v2Projection.visibleTurnItems,
 } satisfies OrchestrationV2ThreadTranscript;
+const THREAD_EXPORT = {
+  threadId: v2Projection.thread.id,
+  title: v2Projection.thread.title,
+  format: "md",
+  filename: "thread.md",
+  mimeType: "text/markdown; charset=utf-8",
+  content: "# Thread\n",
+} satisfies OrchestrationV2ThreadExport;
 const BOUNDED_THREAD = {
   ...THREAD,
   historyCursor: "older-page",
@@ -248,6 +258,19 @@ const LOADERS: ReadonlyArray<{
     expected: TRANSCRIPT,
     load: (input: HttpInput) =>
       fetchEnvironmentThreadTranscript({ ...input, threadId: TRANSCRIPT.threadId }),
+  },
+  {
+    name: "thread export",
+    method: "GET",
+    path: `/api/orchestration/threads/${THREAD_EXPORT.threadId}/export`,
+    response: THREAD_EXPORT,
+    expected: THREAD_EXPORT,
+    load: (input: HttpInput) =>
+      fetchEnvironmentThreadExport({
+        ...input,
+        threadId: THREAD_EXPORT.threadId,
+        format: "md",
+      }),
   },
   {
     name: "bounded thread snapshot",

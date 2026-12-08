@@ -21,6 +21,7 @@ import {
   OrchestrationV2Subagent,
   OrchestrationV2ThreadBoundedSnapshot,
   OrchestrationV2ThreadDetailSnapshot,
+  OrchestrationV2ThreadExport,
   OrchestrationV2ThreadHistoryPage,
   OrchestrationV2TurnItem,
   OrchestrationV2ThreadTranscript,
@@ -73,6 +74,9 @@ class TranscriptTestApi extends HttpApi.make("environment").add(
 ) {}
 const decodeTranscript = Schema.decodeUnknownEffect(
   Schema.toCodecJson(OrchestrationV2ThreadTranscript),
+);
+const decodeThreadExport = Schema.decodeUnknownEffect(
+  Schema.toCodecJson(OrchestrationV2ThreadExport),
 );
 const decodeShellHttp = Schema.decodeUnknownEffect(
   Schema.toCodecJson(OrchestrationV2ShellHttpSnapshot),
@@ -1845,5 +1849,101 @@ it.effect(
         (r) => r.item.runId === runId && r.item.deferredWork !== undefined,
       );
       expect(detachedActivityAnchor?.item.deferredWork?.deferredTurn).toBe(true);
+    }),
+);
+
+it.effect(
+  "threadExport serves Markdown and JSON exports, gates scope, and handles missing threads",
+  () =>
+    Effect.gen(function* () {
+      let permitted = true;
+      const { handler, eventSink, services } = yield* serveOrchestrationHttp(() => permitted);
+      const userMessage = yield* decodeTurnItem({
+        id: "export-item-user",
+        threadId: thread.id,
+        runId: null,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 0,
+        type: "user_message",
+        createdBy: "user",
+        creationSource: "web",
+        messageId: "export-msg-user",
+        inputIntent: "turn_start",
+        text: "Hello export",
+        attachments: [],
+        status: "completed",
+        title: null,
+        startedAt: now,
+        completedAt: now,
+        updatedAt: now,
+      });
+      const commandItem = items.find((item) => item.type === "command_execution")!;
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make("export-user"),
+            type: "turn-item.updated",
+            threadId: thread.id,
+            occurredAt: now,
+            payload: userMessage,
+          },
+          {
+            id: EventId.make("export-cmd"),
+            type: "turn-item.updated",
+            threadId: thread.id,
+            occurredAt: now,
+            payload: { ...commandItem, ordinal: 1, output: "Done" },
+          },
+        ],
+      });
+
+      const requestExport = (threadId: string, query = "") =>
+        Effect.promise(() =>
+          handler(
+            new Request(`http://localhost/api/orchestration/threads/${threadId}/export${query}`, {
+              headers: { [ORCHESTRATION_PROTOCOL_HEADER]: ORCHESTRATION_PROTOCOL_VERSION_TEXT },
+            }),
+          ),
+        );
+
+      const mdResponse = yield* requestExport(thread.id, "?format=md");
+      expect(mdResponse.status).toBe(200);
+      const mdExport = yield* decodeThreadExport(yield* Effect.promise(() => mdResponse.json()));
+      expect(mdExport.format).toBe("md");
+      expect(mdExport.content).toContain("Hello export");
+      expect(mdExport.content).not.toContain("Tool: Command");
+
+      const jsonResponse = yield* requestExport(thread.id, "?format=json&includeTools=1");
+      expect(jsonResponse.status).toBe(200);
+      const jsonExport = yield* decodeThreadExport(
+        yield* Effect.promise(() => jsonResponse.json()),
+      );
+      expect(jsonExport.format).toBe("json");
+      const parsed = JSON.parse(jsonExport.content) as {
+        includeTools: boolean;
+        entries: Array<{ kind: string }>;
+      };
+      expect(parsed.includeTools).toBe(true);
+      expect(parsed.entries.map((entry) => entry.kind)).toEqual(["message", "tool"]);
+
+      expect((yield* requestExport("missing-thread")).status).toBe(404);
+      const sql = Context.get(services, SqlClient.SqlClient);
+      yield* sql`
+        UPDATE orchestration_v2_projection_turn_items
+        SET payload_json = json_set(payload_json, '$.output', printf('%.*c', ${PROVIDER_SEND_TURN_MAX_FILE_BYTES + 1}, 'x'))
+        WHERE turn_item_id = ${commandItem.id}
+      `;
+      const oversizedResponse = yield* requestExport(thread.id, "?format=json&includeTools=1");
+      expect(oversizedResponse.status).toBe(400);
+      expect(yield* Effect.promise(() => oversizedResponse.json())).toMatchObject({
+        _tag: "EnvironmentRequestInvalidError",
+        reason: "thread_export_too_large",
+      });
+      permitted = false;
+      expect((yield* requestExport(thread.id)).status).toBe(403);
     }),
 );

@@ -33,6 +33,9 @@ export type ThreadActionMenuId =
   | "copy-branch"
   | "copy-thread"
   | "copy-thread-id"
+  | "export"
+  | "export-markdown"
+  | "export-json"
   | "archive"
   | "delete";
 
@@ -159,6 +162,9 @@ export function threadActionRequiresOperate(action: ThreadActionMenuId): boolean
     "copy-branch",
     "copy-thread",
     "copy-thread-id",
+    "export",
+    "export-markdown",
+    "export-json",
   ].includes(action);
 }
 
@@ -419,6 +425,23 @@ export function buildThreadActionMenuItems(
           icon: "message-square",
         },
         { id: "copy-thread-id", label: resolve(msg("Thread ID")), icon: "hash" },
+      ],
+    },
+    {
+      id: "export",
+      label: resolve(msg("Export thread")),
+      icon: "download",
+      children: [
+        {
+          id: "export-markdown",
+          label: resolve(msg("Markdown (.md)")),
+          icon: "file-text",
+        },
+        {
+          id: "export-json",
+          label: resolve(msg("JSON (.json)")),
+          icon: "file-code",
+        },
       ],
     },
     { id: "project-settings", label: resolve(msg("Project settings")), icon: "settings" },
