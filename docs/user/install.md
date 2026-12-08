@@ -8,7 +8,7 @@ You need at least one installed, authenticated coding agent (provider) before st
 
 ## Command line
 
-Install the `t3` command to `~/.local/bin`:
+Install the `ca-desktop` command to `~/.local/bin`:
 
 ```bash
 # macOS / Linux
@@ -22,21 +22,21 @@ irm https://raw.githubusercontent.com/CreeJee/context-generactive-t3code/main/sc
 
 Set `T3CODE_CHANNEL=nightly` for nightly builds or `T3CODE_VERSION=<ver>` to pin a version.
 
-| Task                          | Command                                                                 |
-| ----------------------------- | ----------------------------------------------------------------------- |
-| Start server and open web app | `t3` (or `t3 ./my-project`)                                             |
-| Start server without browser  | `t3 serve`                                                              |
-| Set up remote access          | `t3 up` ([Remote access](./remote-access.md))                           |
-| Run in the background         | `t3 service install` ([Background service](./background-service.md))    |
-| Update                        | `t3 update`                                                             |
-| Reclaim database space        | `t3 doctor` ([Details](./background-service.md#reclaim-database-space)) |
-| Uninstall                     | `t3 uninstall`                                                          |
+| Task                          | Command                                                                         |
+| ----------------------------- | ------------------------------------------------------------------------------- |
+| Start server and open web app | `ca-desktop` (or `ca-desktop ./my-project`)                                     |
+| Start server without browser  | `ca-desktop serve`                                                              |
+| Set up remote access          | `ca-desktop up` ([Remote access](./remote-access.md))                           |
+| Run in the background         | `ca-desktop service install` ([Background service](./background-service.md))    |
+| Update                        | `ca-desktop update`                                                             |
+| Reclaim database space        | `ca-desktop doctor` ([Details](./background-service.md#reclaim-database-space)) |
+| Uninstall                     | `ca-desktop uninstall`                                                          |
 
-If `t3` reports a server is already running, connect with `t3 pair` or pass a separate `--base-dir`. Run `t3 --help` for all commands.
+If `ca-desktop` reports a server is already running, connect with `ca-desktop pair` or pass a separate `--base-dir`. Run `ca-desktop --help` for all commands.
 
 ### Intel Macs
 
-There is no standalone `t3` binary for Intel Macs—use the desktop app, or build a server from source with `vp` ([development runbook](https://github.com/CreeJee/context-generactive-t3code/blob/main/docs/operations/00_development.md#first-checkout)):
+There is no standalone `ca-desktop` binary for Intel Macs—use the desktop app, or build a server from source with `vp` ([development runbook](https://github.com/CreeJee/context-generactive-t3code/blob/main/docs/operations/00_development.md#first-checkout)):
 
 ```bash
 git clone https://github.com/CreeJee/context-generactive-t3code
@@ -51,11 +51,11 @@ Download from [GitHub Releases](https://github.com/CreeJee/context-generactive-t
 - **Debian / Ubuntu**: `sudo apt install ./Context-Agent-*.deb`. `.deb` self-updates with a password prompt.
 - **Linux AppImage**: `chmod +x ./Context-Agent-*.AppImage && ./Context-Agent-*.AppImage` (x86_64 and ARM64).
 
-### The `t3` command
+### The `ca-desktop` command
 
-The desktop app bundles `t3` and sets it up on first launch (manage anytime under **Settings → About → t3 command**). Use **Add to PATH** if needed, then open a new terminal.
+The desktop app bundles `ca-desktop` and sets it up on first launch (manage anytime under **Settings → About → ca-desktop command**). Use **Add to PATH** if needed, then open a new terminal.
 
-- **Open a folder in the running desktop app**: Run `t3 app` (or `t3 app ../my-project`) from a terminal, or drag folders from your file manager onto the desktop sidebar.
+- **Open a folder in the running desktop app**: Run `ca-desktop app` (or `ca-desktop app ../my-project`) from a terminal, or drag folders from your file manager onto the desktop sidebar.
 
 ### Windows Subsystem for Linux
 
@@ -91,10 +91,10 @@ Open **Settings → Providers** (web or desktop), select the environment, and en
 
 ### Provider check timeouts
 
-If a working CLI times out during T3 Code's readiness check, increase its probe deadline (in milliseconds) in the server's environment (or systemd override / `service.env`) and restart:
+If a working CLI times out during Context Agent's readiness check, increase its probe deadline (in milliseconds) in the server's environment (or systemd override / `service.env`) and restart:
 
 ```bash
-T3CODE_CODEX_PROBE_TIMEOUT_MS=60000 T3CODE_CLAUDE_PROBE_TIMEOUT_MS=60000 t3 serve
+T3CODE_CODEX_PROBE_TIMEOUT_MS=60000 T3CODE_CLAUDE_PROBE_TIMEOUT_MS=60000 ca-desktop serve
 ```
 
 | Provider     | Environment variable                   |
@@ -112,8 +112,8 @@ T3CODE_CODEX_PROBE_TIMEOUT_MS=60000 T3CODE_CLAUDE_PROBE_TIMEOUT_MS=60000 t3 serv
 
 ## Next steps
 
-- [User guide index](./README.md): overview of how T3 Code works.
+- [User guide index](./README.md): overview of how Context Agent works.
 - [Working with threads](./thread-sidebar.md): start tasks and organize parallel work.
 - [Permission modes](./permission-modes.md): control when agents ask before acting.
 - [Remote access](./remote-access.md): connect from another device.
-- [Updating T3 Code](./updating.md): keep apps, servers, and providers up to date.
+- [Updating Context Agent](./updating.md): keep apps, servers, and providers up to date.

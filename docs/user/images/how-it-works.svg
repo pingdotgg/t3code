@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="960" height="410" viewBox="0 0 960 410" role="img" aria-labelledby="title desc">
-  <title id="title">How T3 Code fits together</title>
-  <desc id="desc">Desktop, web, and phone clients connect to a T3 Code server on your host machine over the same machine, your network, Tailscale, SSH, or T3 Connect. The server drives the coding agents installed on the host, which talk directly to your provider.</desc>
+  <title id="title">How Context Agent fits together</title>
+  <desc id="desc">Desktop, web, and phone clients connect to a Context Agent server on your host machine over the same machine, your network, Tailscale, SSH, or T3 Connect. The server drives the coding agents installed on the host, which talk directly to your provider.</desc>
   <defs>
     <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
       <path d="M0 0 10 5 0 10z" fill="#8b7bff"/>
@@ -36,7 +36,7 @@
   <text x="360" y="52" class="eyebrow">HOST · YOUR COMPUTER OR SERVER</text>
   <rect x="360" y="70" width="340" height="300" rx="14" class="host"/>
   <rect x="380" y="90" width="300" height="72" rx="10" class="card"/>
-  <text x="400" y="120" class="label">T3 Code server</text>
+  <text x="400" y="120" class="label">Context Agent server</text>
   <text x="400" y="142" class="sub">Threads, history, settings</text>
   <rect x="380" y="180" width="300" height="72" rx="10" class="card"/>
   <text x="400" y="210" class="label">Coding agents</text>
@@ -63,6 +63,6 @@
   <text x="760" y="280" class="note">Your subscription or</text>
   <text x="760" y="298" class="note">API key. Code and</text>
   <text x="760" y="316" class="note">prompts never pass</text>
-  <text x="760" y="334" class="note">through T3 Code.</text>
+  <text x="760" y="334" class="note">through Context Agent.</text>
 
 </svg>
