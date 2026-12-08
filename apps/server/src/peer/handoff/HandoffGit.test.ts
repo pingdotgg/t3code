@@ -1212,8 +1212,19 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
         assert.match(added.message, /Git LFS files changed here are not on the remote/);
         // Under another name it is still the file the remote has.
         yield* fileSystem.remove(path.join(laptop, "more.bin"));
-        yield* sh(laptop, ["mv", "asset.bin", " renamed.bin"]);
+        yield* fileSystem.rename(path.join(laptop, "asset.bin"), path.join(laptop, " renamed.bin"));
+        const unstaged = yield* Effect.flip(
+          handoff.pack({ cwd: laptop, handoffId: "lfs-unstaged", outDir }),
+        );
+        assert.match(unstaged.message, /Stage the changes to Git LFS files/);
+        yield* sh(laptop, ["add", "--all"]);
         yield* handoff.pack({ cwd: laptop, handoffId: "lfs-renamed", outDir });
+
+        yield* sh(laptop, ["rm", "--force", " renamed.bin"]);
+        yield* sh(laptop, ["commit", "--quiet", "-m", "Remove the asset"]);
+        yield* sh(laptop, ["push", "--quiet", "--no-verify", "origin", "HEAD"]);
+        yield* sh(laptop, ["checkout", "main", "--", "asset.bin"]);
+        yield* handoff.pack({ cwd: laptop, handoffId: "lfs-restored", outDir });
       }),
     ),
   );
@@ -1236,11 +1247,13 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
         yield* sh(busy, ["commit", "--quiet", "-m", "subagent: bisect notes"]);
         yield* fileSystem.writeFileString(path.join(busy, "scratch.txt"), "half done\n");
 
+        const branch = "t3code/moved/hsub/1-sub-bisect";
+        const isolated = { cwd: busy, branch };
         const packed = yield* handoff.pack({
           cwd: laptop,
           handoffId: "h-sub",
           outDir,
-          extras: [busy, idle],
+          extras: [isolated, { cwd: idle, branch: "t3code/moved/hsub/2-idle" }],
         });
         const [carried, nothing] = packed.extras;
         assert.isTrue(carried?.uncommitted);
@@ -1249,7 +1262,6 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
         assert.deepEqual(yield* status(busy), ["?? scratch.txt"]);
 
         const worktree = path.join(root, "box-worktree");
-        const branch = "t3code/moved/hsub/1-sub-bisect";
         const applied = yield* handoff.apply({
           repoRoot: box,
           worktreePath: worktree,
@@ -1273,6 +1285,26 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
           3,
         );
 
+        const onward = yield* handoff.pack({
+          cwd: worktree,
+          handoffId: "onward",
+          outDir,
+          extras: [{ branch }],
+        });
+        const third = path.join(root, "third");
+        yield* sh(root, ["clone", "--quiet", path.join(root, "origin.git"), third]);
+        yield* handoff.apply({
+          repoRoot: third,
+          worktreePath: path.join(root, "third-worktree"),
+          handoffId: "onward",
+          bundlePath: onward.bundlePath,
+          branch: onward.branch,
+          tip: onward.tip,
+          snapshot: onward.snapshot,
+          extras: [{ branch, commit: onward.extras[0]!.commit! }],
+        });
+        assert.equal(yield* sh(third, ["show", `${branch}:scratch.txt`]), "half done");
+
         // A name outside the move's own prefix is refused, and undo takes the branch back out.
         const refused = yield* Effect.flip(
           handoff.apply({
@@ -1290,6 +1322,22 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
         yield* applied.undo;
         assert.equal(yield* sh(box, ["branch", "--list", "t3code/moved/*"]), "");
         assert.equal(yield* sh(box, ["for-each-ref", "refs/t3code"]), "");
+
+        // The worktree now matches the parent, but the index still holds a new file.
+        yield* fileSystem.writeFileString(path.join(idle, "index.md"), "staged only");
+        yield* sh(idle, ["add", "index.md"]);
+        yield* fileSystem.remove(path.join(idle, "index.md"));
+        const staged = yield* handoff.pack({
+          cwd: laptop,
+          handoffId: "staged-child",
+          outDir,
+          extras: [{ cwd: idle, branch }],
+        });
+        assert.isTrue(staged.extras[0]?.separateIndex);
+        assert.equal(
+          yield* sh(laptop, ["show", `${staged.extras[0]!.commit}^:index.md`]),
+          "staged only",
+        );
       }),
     ),
   );

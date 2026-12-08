@@ -4,6 +4,8 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   CommandId,
   EnvironmentId,
+  EventId,
+  NodeId,
   linkOriginIsFenced,
   MessageId,
   OrchestratorMcpFailure,
@@ -395,6 +397,7 @@ const makeLaptop = (
     const here = yield* Layer.build(layerHere);
     return {
       links: Context.get(linking, PeerLinks.PeerLinks),
+      sink: Context.get(core, EventSink.EventSinkV2),
       orchestrator: Context.get(core, Orchestrator.OrchestratorV2),
       threads: Context.get(core, ThreadManagement.ThreadManagementService),
       handoff: Context.get(here, ThreadHandoff.ThreadHandoff),
@@ -662,6 +665,14 @@ it.live("a thread whose subagents were stopped moves with their task and their w
         .childThreadId!;
       const own = path.join(root, "laptop-subagent");
       yield* git(laptopRepo, ["worktree", "add", "--quiet", "-b", "sub/bisect", own]);
+      // Only the subagent branch uses LFS.
+      yield* fileSystem.writeFileString(
+        path.join(own, "asset.bin"),
+        `version https://git-lfs.github.com/spec/v1\noid sha256:${"a".repeat(64)}\nsize 123\n`,
+      );
+      yield* git(own, ["add", "asset.bin"]);
+      yield* git(own, ["commit", "--quiet", "-m", "Add LFS asset"]);
+      yield* git(own, ["push", "--quiet", "--no-verify", "origin", "HEAD"]);
       yield* fileSystem.writeFileString(path.join(own, "bisect.md"), "# first bad commit\n");
       yield* a.orchestrator.dispatch({
         type: "thread.metadata.update",
@@ -680,18 +691,41 @@ it.live("a thread whose subagents were stopped moves with their task and their w
         parentThreadId: threadId,
         taskId: stopped!.id,
       });
+      // Older reports together exceed the provider history budget.
+      yield* a.sink.write({
+        events: Array.from({ length: 8 }, (_, index) => ({
+          type: "subagent.updated" as const,
+          threadId,
+          id: EventId.make(`event:report:${index}`),
+          occurredAt: stopped!.updatedAt,
+          payload: {
+            ...stopped!,
+            id: NodeId.make(`node:report:${index}`),
+            childThreadId: null,
+            startedAt: null,
+            origin: "provider_native" as const,
+            status: "completed" as const,
+            prompt: "Check the log",
+            result: "LOG_RESULT " + "x".repeat(7900),
+          },
+        })),
+      });
       yield* a.handoff.start({ threadId, environmentId: box.environmentId });
       const moved = (yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff;
       if (moved?.state !== "departed") return yield* Effect.die("the thread did not move");
-      const there = yield* b.orchestrator.getThreadProjection(moved.threadId);
+      const there = yield* idle(b.orchestrator, moved.threadId);
       const reports = there.messages.find((message) =>
-        message.text.startsWith("Subagents this thread started before it moved."),
+        message.text.includes("Task: SUBAGENT_TASK: bisect the flake"),
       );
       expect(reports?.role).toBe("assistant");
       expect(reports?.text).toContain("(interrupted)");
-      expect(reports?.text).toContain("Task: SUBAGENT_TASK: bisect the flake");
-      // The agent there is told the branch, and the branch holds the file.
       const branch = `t3code/moved/${moved.handoffId.slice(0, 8)}/1-sub-bisect`;
+      expect(there.thread.movedSubagentBranches).toEqual([branch]);
+      const first = (yield* Ref.get(turns)).find((turn) => turn.threadId === moved.threadId);
+      expect(first?.text).toContain(`${branch} (Git LFS pointers)`);
+      expect(first?.text).toContain("LFS endpoint already trusted on this machine");
+      expect(first?.text).toContain("LOG_RESULT");
+      expect(first?.text).toContain("SUBAGENT_TASK");
       expect(reports?.text).toContain(`here as the branch ${branch}, whose last commit holds`);
       expect((yield* git(boxRepo, ["show", `${branch}:bisect.md`])).trim()).toBe(
         "# first bad commit",

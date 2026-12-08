@@ -1,4 +1,5 @@
 import {
+  MAX_HANDOFF_SUBAGENT_BRANCHES,
   T3_PROJECT_FILE_NAME,
   VcsProcessTimeoutError,
   type WorktreeSubmodules,
@@ -12,6 +13,7 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
@@ -64,9 +66,12 @@ export interface HandoffPackage {
  * `left` says why it stays behind.
  */
 export interface HandoffExtra {
-  readonly cwd: string;
+  readonly branch: string;
+  readonly cwd?: string;
   readonly commit: string | null;
   readonly uncommitted: boolean;
+  readonly separateIndex?: boolean;
+  readonly lfs?: boolean;
   readonly left?: string;
 }
 
@@ -165,8 +170,8 @@ export class HandoffGit extends Context.Service<
       readonly handoffId: string;
       readonly outDir: string;
       readonly trackedFolders?: ReadonlyArray<{ readonly path: string; readonly name: string }>;
-      /** Other checkouts of the same repository whose work rides along, as commits. */
-      readonly extras?: ReadonlyArray<string>;
+      /** A new subagent checkout, or a branch carried by a previous move. */
+      readonly extras?: ReadonlyArray<Pick<HandoffExtra, "branch" | "cwd">>;
     }) => Effect.Effect<HandoffPackage, HandoffGitError>;
     /**
      * Applies a package in `repoRoot`: a new worktree at `worktreePath` on its
@@ -475,18 +480,26 @@ const make = Effect.gen(function* () {
     Effect.suspend(() => {
       const staged = new Map<string, string>();
       const unmerged = new Set<string>();
-      return streamNullRecords(repoRoot, ["ls-files", "--stage", "-z", "--full-name"], (entry) => {
-        if (!entry.startsWith("160000 ")) return;
-        const tab = entry.indexOf("\t");
-        if (tab === -1) return;
-        const header = entry.slice(0, tab).split(" ");
-        const sha = header[1];
-        const stage = header[2];
-        const entryPath = entry.slice(tab + 1);
-        if (!sha || !entryPath) return;
-        if (stage !== "0") unmerged.add(entryPath);
-        else staged.set(entryPath, sha);
-      }).pipe(Effect.map(() => ({ staged, unmerged: [...unmerged].sort() })));
+      let flagged = false;
+      return streamNullRecords(
+        repoRoot,
+        ["ls-files", "-v", "--stage", "-z", "--full-name"],
+        (record) => {
+          // A copied index must not let assume-unchanged or skip-worktree hide edits.
+          if (record[0] !== "H") flagged = true;
+          const entry = record.slice(2);
+          if (!entry.startsWith("160000 ")) return;
+          const tab = entry.indexOf("\t");
+          if (tab === -1) return;
+          const header = entry.slice(0, tab).split(" ");
+          const sha = header[1];
+          const stage = header[2];
+          const entryPath = entry.slice(tab + 1);
+          if (!sha || !entryPath) return;
+          if (stage !== "0") unmerged.add(entryPath);
+          else staged.set(entryPath, sha);
+        },
+      ).pipe(Effect.map(() => ({ staged, unmerged: [...unmerged].sort(), flagged })));
     });
 
   const readGitmodules = Effect.fn("HandoffGit.readGitmodules")(function* (
@@ -792,53 +805,96 @@ const make = Effect.gen(function* () {
       ),
     );
 
-  /**
-   * A bundle carries LFS pointers but not the files they stand for; the other machine downloads
-   * those from the remote. A pointer is the same blob wherever it sits, so one that a commit
-   * the remote has holds, at any path, is already there. Returns whether `commit` holds any.
-   */
+  const revList = Effect.fn("HandoffGit.revList")(function* (
+    cwd: string,
+    args: ReadonlyArray<string>,
+    take: (oid: string) => void,
+  ) {
+    let partial = "";
+    yield* git(cwd, ["rev-list", ...args], {
+      onStdoutChunk: (chunk) => {
+        const lines = (partial + Buffer.from(chunk).toString("ascii")).split("\n");
+        partial = lines.pop() ?? "";
+        for (const line of lines) take(line.trim());
+      },
+    });
+    if (partial !== "") take(partial.trim());
+  });
+
   const requireLfsOnRemote = Effect.fn("HandoffGit.requireLfsOnRemote")(function* (
     topLevel: string,
-    commit: string,
+    tip: string,
     remote: string | null,
+    trees: ReadonlyArray<string>,
+    checkout?: { readonly index: string; readonly working: string },
   ) {
-    const pointers = yield* lfsPointerBlobs(topLevel, commit);
-    if (pointers.size === 0) return false;
-    const onRemote: Array<string> = [];
-    let unpushed = remote === null;
-    if (remote !== null) {
-      let partial = "";
-      const take = (lines: ReadonlyArray<string>) => {
-        for (const line of lines) {
-          if (line.trim() === "") continue;
-          unpushed = true;
-          if (line.startsWith("-")) onRemote.push(line.slice(1).trim());
-        }
-      };
-      yield* git(topLevel, ["rev-list", "--boundary", commit, "--not", `--remotes=${remote}`], {
-        onStdoutChunk: (chunk) => {
-          const lines = (partial + Buffer.from(chunk).toString("ascii")).split("\n");
-          partial = lines.pop() ?? "";
-          take(lines);
-        },
-      });
-      take([partial]);
+    const pointers = new Set<string>();
+    for (const tree of new Set(trees)) {
+      for (const oid of yield* lfsPointerBlobs(topLevel, tree)) pointers.add(oid);
     }
-    // Nothing unpushed: the remote has the commit, and with it every file it names.
-    if (!unpushed) return true;
-    for (const base of onRemote) {
-      if (pointers.size === 0) break;
+    if (pointers.size === 0) return false;
+
+    // Pull hydrates the index. An unstaged rename would recreate the old path and leave
+    // the new one as a pointer. Compare paths as well as blobs, even for a copy.
+    let unstaged = false;
+    if (checkout && checkout.index !== checkout.working) {
+      let header = true;
       yield* streamNullRecords(
         topLevel,
-        ["ls-tree", "-r", "-z", "--full-tree", "--format=%(objectname)", base],
-        (blob) => pointers.delete(blob),
+        [
+          "diff-tree",
+          "-r",
+          "--raw",
+          "--no-abbrev",
+          "--no-renames",
+          "-z",
+          checkout.index,
+          checkout.working,
+        ],
+        (record) => {
+          if (header) {
+            const [, , before = "", after = ""] = record.split(" ");
+            if (before !== after && (pointers.has(before) || pointers.has(after))) unstaged = true;
+          }
+          header = !header;
+        },
       );
+    }
+    if (remote !== null) {
+      const bases: string[] = [];
+      let pushed = true;
+      yield* revList(topLevel, ["--boundary", tip, "--not", `--remotes=${remote}`], (line) => {
+        pushed = false;
+        if (line.startsWith("-")) bases.push(line.slice(1));
+      });
+      if (pushed) bases.push(tip);
+      for (const base of bases) {
+        if (pointers.size === 0) break;
+        yield* streamNullRecords(
+          topLevel,
+          ["ls-tree", "-r", "-z", "--full-tree", "--format=%(objectname)", base],
+          (blob) => pointers.delete(blob),
+        );
+      }
+      // A restored file can be absent from every boundary tree but still in remote history.
+      if (pointers.size > 0) {
+        yield* revList(topLevel, ["--objects", "--no-object-names", `--remotes=${remote}`], (oid) =>
+          pointers.delete(oid),
+        );
+      }
     }
     if (pointers.size > 0) {
       return yield* new HandoffGitStepError({
         step: "lfs",
         detail:
           "Git LFS files changed here are not on the remote yet. Commit and push them, then move again.",
+      });
+    }
+    if (unstaged) {
+      return yield* new HandoffGitStepError({
+        step: "lfs",
+        detail:
+          "Stage the changes to Git LFS files before moving, so git lfs pull preserves the same files there.",
       });
     }
     return true;
@@ -1022,6 +1078,7 @@ const make = Effect.gen(function* () {
     readonly tip: string;
     readonly indexPath: string;
     readonly message: string;
+    readonly extra?: boolean;
     readonly env: NodeJS.ProcessEnv;
   }) {
     const { topLevel, tip, indexPath } = input;
@@ -1041,7 +1098,48 @@ const make = Effect.gen(function* () {
         ["ls-files", "-z", "--cached", "--ignored", "--exclude-standard", "--full-name"],
         (entry) => forceAdded.push(entry),
       );
-      yield* git(topLevel, [...NO_HOOKS_ARGS, "read-tree", "HEAD"], { env });
+      const tipTree = yield* out(topLevel, ["rev-parse", `${tip}^{tree}`]);
+      const userIndex = yield* outPath(topLevel, [
+        "rev-parse",
+        "--path-format=absolute",
+        "--git-path",
+        "index",
+      ]);
+      let indexTree = tipTree;
+      const stat = yield* fileSystem.stat(userIndex).pipe(
+        Effect.catchIf(
+          (error) => error.reason._tag === "NotFound",
+          () => Effect.undefined,
+        ),
+        Effect.mapError((cause) => new HandoffGitStepError({ step: "index", cause })),
+      );
+      if (stat) {
+        yield* fileSystem
+          .copyFile(userIndex, indexPath)
+          .pipe(Effect.mapError((cause) => new HandoffGitStepError({ step: "index", cause })));
+        const written = yield* git(topLevel, [...NO_HOOKS_ARGS, "write-tree"], {
+          env,
+          allowNonZeroExit: true,
+        });
+        if (written.exitCode === 0) indexTree = written.stdout.trim();
+        else if (input.extra)
+          return yield* new HandoffGitStepError({
+            step: "write-tree",
+            detail: "Its staged changes could not be read.",
+          });
+      }
+      const mtime = stat && Option.getOrUndefined(stat.mtime);
+      if (mtime && !indexGitlinks.flagged) {
+        // Keep unchanged entries' stat cache so add need not clean every large LFS asset.
+        // Preserve Git's racy-file check even if copying or read-tree advanced the timestamp.
+        yield* git(topLevel, [...NO_HOOKS_ARGS, "read-tree", "--reset", tip], { env });
+        const seconds = (mtime.getTime() - 1) / 1000;
+        yield* fileSystem
+          .utimes(indexPath, seconds, seconds)
+          .pipe(Effect.mapError((cause) => new HandoffGitStepError({ step: "index", cause })));
+      } else {
+        yield* git(topLevel, [...NO_HOOKS_ARGS, "read-tree", tip], { env });
+      }
       // `:/` is the whole working tree, wherever in it the thread's checkout sits.
       yield* git(topLevel, [...NO_HOOKS_ARGS, "add", "--all", "--", ":/"], { env });
       // `add --all` skips ignored paths that HEAD lacks, even when the user force-added them.
@@ -1109,13 +1207,22 @@ const make = Effect.gen(function* () {
           depth: 0,
         });
       }
-      const snapshot = (yield* git(
-        topLevel,
-        [...NO_HOOKS_ARGS, "commit-tree", tree, "-p", tip, "-m", input.message],
-        { env },
-      )).stdout.trim();
-      const uncommitted = tree !== (yield* out(topLevel, ["rev-parse", `${tip}^{tree}`]));
-      return { snapshot, uncommitted };
+      const commitTree = (treeId: string, parent: string, message: string) =>
+        git(topLevel, [...NO_HOOKS_ARGS, "commit-tree", treeId, "-p", parent, "-m", message], {
+          env,
+        }).pipe(Effect.map((result) => result.stdout.trim()));
+      // The main checkout restores its index separately. On a branch, a distinct staged
+      // version lives in the commit immediately before the working tree.
+      const staged =
+        indexTree === tipTree || (input.extra && indexTree === tree)
+          ? null
+          : yield* commitTree(indexTree, tip, "T3 Code handoff index");
+      const uncommitted = tree !== tipTree || staged !== null;
+      const snapshot =
+        input.extra && !uncommitted
+          ? tip
+          : yield* commitTree(tree, input.extra ? (staged ?? tip) : tip, input.message);
+      return { snapshot, staged, uncommitted, tipTree, indexTree, tree };
     }).pipe(
       Effect.ensuring(
         Effect.forEach([indexPath, `${indexPath}.lock`, forceAddedPathsFile], (file) =>
@@ -1136,12 +1243,27 @@ const make = Effect.gen(function* () {
       readonly snapshot: string;
       readonly remote: string | null;
     },
-    cwd: string,
+    extra: Pick<HandoffExtra, "branch" | "cwd">,
     indexName: string,
   ) {
-    const nothing: HandoffExtra = { cwd, commit: null, uncommitted: false };
-    if (!(yield* fileSystem.exists(cwd).pipe(Effect.orElseSucceed(() => false)))) return nothing;
-    if (!(yield* ok(cwd, ["rev-parse", "--verify", "HEAD"]))) return nothing;
+    const nothing: HandoffExtra = { ...extra, commit: null, uncommitted: false };
+    const { cwd, branch } = extra;
+    if (cwd === undefined) {
+      const ref = `refs/heads/${branch}`;
+      const found = yield* git(main.topLevel, ["rev-parse", "--verify", "--quiet", ref], {
+        allowNonZeroExit: true,
+      });
+      if (found.exitCode !== 0) return { ...nothing, left: "The branch no longer exists here." };
+      const commit = found.stdout.trim();
+      const lfs = yield* requireLfsOnRemote(main.topLevel, commit, main.remote, [commit]);
+      return { ...nothing, commit, lfs };
+    }
+    if (
+      !(yield* fileSystem.exists(cwd).pipe(Effect.orElseSucceed(() => false))) ||
+      !(yield* ok(cwd, ["rev-parse", "--verify", "HEAD"]))
+    ) {
+      return { ...nothing, left: "The checkout is no longer available." };
+    }
     const topLevel = yield* outPath(cwd, ["rev-parse", "--show-toplevel"]);
     if (topLevel === main.topLevel) return nothing;
     if ((yield* commonDirOf(topLevel)) !== main.repository) {
@@ -1154,9 +1276,10 @@ const make = Effect.gen(function* () {
       tip,
       indexPath: path.join(gitDir, `t3-handoff-index-${indexName}`),
       message: "Uncommitted work when its thread moved",
+      extra: true,
       env: yield* noHooksEnvFor(topLevel),
     });
-    const commit = taken.uncommitted ? taken.snapshot : tip;
+    const commit = taken.snapshot;
     const lacking = yield* out(main.topLevel, [
       "rev-list",
       "-n",
@@ -1167,8 +1290,18 @@ const make = Effect.gen(function* () {
       ...(main.remote === null ? [] : [`--remotes=${main.remote}`]),
     ]);
     if (lacking === "") return nothing;
-    yield* requireLfsOnRemote(topLevel, commit, main.remote);
-    return { cwd, commit, uncommitted: taken.uncommitted };
+    const lfs = yield* requireLfsOnRemote(topLevel, tip, main.remote, [
+      taken.tipTree,
+      taken.indexTree,
+      taken.tree,
+    ]);
+    return {
+      ...extra,
+      commit,
+      lfs,
+      uncommitted: taken.uncommitted,
+      separateIndex: taken.staged !== null,
+    };
   });
 
   const pack: HandoffGit["Service"]["pack"] = Effect.fn("HandoffGit.pack")(function* (input) {
@@ -1188,89 +1321,81 @@ const make = Effect.gen(function* () {
     const gitDir = yield* outPath(topLevel, ["rev-parse", "--path-format=absolute", "--git-dir"]);
     const packNoHooksEnv = yield* noHooksEnvFor(topLevel);
     const indexPath = path.join(gitDir, `t3-handoff-index-${input.handoffId}`);
-    const { snapshot } = yield* snapshotWorkingTree({
+    const { snapshot, staged, indexTree, tree, tipTree } = yield* snapshotWorkingTree({
       topLevel,
       tip,
       indexPath,
       message: `T3 Code handoff ${input.handoffId}`,
       env: packNoHooksEnv,
     });
-    // Git's index as a commit on the tip, so staged content the working tree no longer has
-    // survives. Written from a copy so the user's index is never locked or rewritten.
-    const stagedIndexPath = `${indexPath}-staged`;
-    const staged = yield* Effect.gen(function* () {
-      const userIndex = yield* outPath(topLevel, [
-        "rev-parse",
-        "--path-format=absolute",
-        "--git-path",
-        "index",
-      ]);
-      const copied = yield* fileSystem.copyFile(userIndex, stagedIndexPath).pipe(
-        Effect.as(true),
-        Effect.orElseSucceed(() => false),
-      );
-      if (!copied) return null;
-      const env = { ...packNoHooksEnv, GIT_INDEX_FILE: stagedIndexPath, ...IDENTITY };
-      // Fails on unmerged entries; a conflicted index is left behind as before.
-      const written = yield* git(topLevel, [...NO_HOOKS_ARGS, "write-tree"], {
-        env,
-        allowNonZeroExit: true,
-      });
-      const tree = written.stdout.trim();
-      if (written.exitCode !== 0 || tree === (yield* out(topLevel, ["rev-parse", `${tip}^{tree}`])))
-        return null;
-      return (yield* git(
-        topLevel,
-        [...NO_HOOKS_ARGS, "commit-tree", tree, "-p", tip, "-m", `T3 Code handoff index`],
-        { env },
-      )).stdout.trim();
-    }).pipe(
-      Effect.ensuring(
-        Effect.forEach([stagedIndexPath, `${stagedIndexPath}.lock`], (file) =>
-          fileSystem.remove(file, { force: true }).pipe(Effect.ignore),
-        ),
-      ),
-    );
     // `origin` first: the peer most likely has it. The branch's own remote covers a clone without one.
     const baseRemote = yield* readFirstRemote(topLevel, [
       "origin",
       yield* readConfiguredRemote(topLevel, branch),
     ]);
     const remote = baseRemote?.name ?? null;
-    // The tip and the index too: `git lfs pull` there reads what is checked out and staged.
-    let lfs = false;
-    for (const commit of [tip, snapshot, ...(staged === null ? [] : [staged])]) {
-      lfs = (yield* requireLfsOnRemote(topLevel, commit, remote)) || lfs;
-    }
+    const lfs = yield* requireLfsOnRemote(topLevel, tip, remote, [tipTree, indexTree, tree], {
+      index: indexTree,
+      working: tree,
+    });
     const repository = yield* commonDirOf(topLevel);
     // One that cannot travel stays behind with its reason; the thread still moves.
-    const asked = yield* Effect.forEach(input.extras ?? [], (cwd, index) =>
-      packExtra(
+    const asked: HandoffExtra[] = [];
+    // Leave room for git commit-tree's -p arguments on Windows with SHA-256 repositories.
+    const limit =
+      hostPlatform === "win32" && tip.length === 64 ? 450 : MAX_HANDOFF_SUBAGENT_BRANCHES;
+    let carried = 0;
+    for (const extra of input.extras ?? []) {
+      if (carried >= limit) {
+        asked.push({
+          ...extra,
+          commit: null,
+          uncommitted: false,
+          left: `A move carries at most ${limit} subagent branches.`,
+        });
+        continue;
+      }
+      const packed = yield* packExtra(
         { topLevel, repository, snapshot, remote },
-        cwd,
-        `${input.handoffId}-${index}`,
+        extra,
+        `${input.handoffId}-${asked.length}`,
       ).pipe(
         Effect.catch((error) =>
           Effect.succeed<HandoffExtra>({
-            cwd,
+            ...extra,
             commit: null,
             uncommitted: false,
-            left: error.message,
+            left: error.message.slice(0, 512),
           }),
         ),
-      ),
-    );
+      );
+      if (packed.commit !== null) carried++;
+      asked.push(packed);
+    }
     const bundlePath = path.join(input.outDir, `${input.handoffId}.bundle`);
     const bundle = Effect.fn("HandoffGit.bundle")(function* (extras: ReadonlyArray<HandoffExtra>) {
       const refs = [
         { ref: handoffRef(input.handoffId, "snapshot"), commit: snapshot },
         ...(staged === null ? [] : [{ ref: handoffRef(input.handoffId, "index"), commit: staged }]),
-        ...extras.flatMap((extra, index) =>
-          extra.commit === null
-            ? []
-            : [{ ref: handoffRef(input.handoffId, `extra/${index}`), commit: extra.commit }],
-        ),
       ];
+      // A single temporary commit keeps every branch tip reachable, including tips that
+      // git bundle would otherwise omit because they have since been pushed.
+      const parents = new Set(extras.flatMap(({ commit }) => (commit === null ? [] : [commit])));
+      if (parents.size > 0) {
+        const held = yield* git(
+          topLevel,
+          [
+            ...NO_HOOKS_ARGS,
+            "commit-tree",
+            tree,
+            ...[...parents].flatMap((id) => ["-p", id]),
+            "-m",
+            `T3 Code handoff branches ${input.handoffId}`,
+          ],
+          { env: { ...packNoHooksEnv, ...IDENTITY } },
+        );
+        refs.push({ ref: handoffRef(input.handoffId, "branches"), commit: held.stdout.trim() });
+      }
       yield* Effect.forEach(
         refs,
         ({ ref, commit }) =>
@@ -1319,9 +1444,10 @@ const make = Effect.gen(function* () {
         extra.commit === null
           ? extra
           : {
-              cwd: extra.cwd,
+              ...extra,
               commit: null,
               uncommitted: false,
+              lfs: false,
               left: "It did not fit in the move beside the thread's own work.",
             },
       );
@@ -1748,6 +1874,9 @@ const make = Effect.gen(function* () {
   const apply: HandoffGit["Service"]["apply"] = Effect.fn("HandoffGit.apply")(function* (input) {
     const fetched = handoffRef(input.handoffId, "snapshot");
     const fetchedStaged = handoffRef(input.handoffId, "index");
+    const fetchedBranches = handoffRef(input.handoffId, "branches");
+    const extras = input.extras ?? [];
+    const temporaryRefs = [fetched, fetchedStaged, ...(extras.length ? [fetchedBranches] : [])];
     const undo: Array<Effect.Effect<void>> = [];
     let rolledBack = false;
     let commonDir: string | null = null;
@@ -1807,7 +1936,7 @@ const make = Effect.gen(function* () {
         })).stdout.trim() !== "";
       // Registered before fetch: a failing fetch can still leave the refs behind.
       undo.push(
-        Effect.forEach([fetched, fetchedStaged], (ref) =>
+        Effect.forEach(temporaryRefs, (ref) =>
           git(repoRoot, [...NO_HOOKS_ARGS, "update-ref", "-d", ref], {
             env: noHooksEnv,
           }).pipe(Effect.ignore),
@@ -1826,6 +1955,7 @@ const make = Effect.gen(function* () {
           // retry's new snapshot is not a fast-forward of it.
           `+${handoffRef(input.handoffId, "snapshot")}:${fetched}`,
           ...(hasStaged ? [`+${fetchedStaged}:${fetchedStaged}`] : []),
+          ...(extras.length ? [`+${fetchedBranches}:${fetchedBranches}`] : []),
         ],
         { env: noHooksEnv },
       );
@@ -1854,38 +1984,9 @@ const make = Effect.gen(function* () {
           detail: "The staged changes were not made on the commit they were sent with.",
         });
       }
-      // Work from other checkouts lands as new branches: nothing here is moved or checked out.
-      const extras = input.extras ?? [];
-      const held = `${handoffRef(input.handoffId, "extra")}/`;
-      const dropHeld = out(repoRoot, ["for-each-ref", "--format=%(refname)", held]).pipe(
-        Effect.flatMap((names) =>
-          Effect.forEach(
-            names.split("\n").filter((name) => name !== ""),
-            (name) =>
-              git(repoRoot, [...NO_HOOKS_ARGS, "update-ref", "-d", name], { env: noHooksEnv }),
-            { discard: true },
-          ),
-        ),
-        Effect.ignore,
-      );
       if (extras.length > 0) {
-        undo.push(dropHeld);
-        yield* git(
-          repoRoot,
-          [
-            ...NO_HOOKS_ARGS,
-            "fetch",
-            "--quiet",
-            "--no-tags",
-            "--no-recurse-submodules",
-            input.bundlePath,
-            `+${held}*:${held}*`,
-          ],
-          { env: noHooksEnv },
-        );
-        const sent = new Set(
-          (yield* out(repoRoot, ["for-each-ref", "--format=%(objectname)", held])).split("\n"),
-        );
+        const parents = yield* out(repoRoot, ["rev-list", "--parents", "-n", "1", fetchedBranches]);
+        const sent = new Set(parents.split(" ").slice(1));
         for (const extra of extras) {
           if (
             !sent.has(extra.commit) ||
@@ -2196,12 +2297,11 @@ const make = Effect.gen(function* () {
         ],
         { env: worktreeNoHooksEnv },
       );
-      yield* Effect.forEach([fetched, fetchedStaged], (ref) =>
+      yield* Effect.forEach(temporaryRefs, (ref) =>
         git(repoRoot, [...NO_HOOKS_ARGS, "update-ref", "-d", ref], {
           env: noHooksEnv,
         }).pipe(Effect.ignore),
       );
-      if (extras.length > 0) yield* dropHeld;
       return { branch, undo: repoLocks.withLock(resolvedCommonDir, rollback) };
       // An interrupted apply is taken back like a failed one.
     }).pipe(
