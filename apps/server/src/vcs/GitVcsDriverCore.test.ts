@@ -5302,12 +5302,19 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         yield* git(cwd, ["push", "upstream", "main"]);
         yield* git(cwd, ["fetch", "canonical/team"]);
         yield* git(cwd, ["branch", "release/v2"]);
+        yield* git(cwd, ["branch", "upstream/release"]);
         yield* git(cwd, ["checkout", "-b", "feature/configured-base"]);
         yield* writeTextFile(cwd, "feature.txt", "intended branch change\n");
         yield* git(cwd, ["add", "feature.txt"]);
         yield* git(cwd, ["commit", "-m", "feature work"]);
 
-        for (const baseRef of ["upstream/main", "canonical/team/main", "release/v2"]) {
+        for (const baseRef of [
+          "upstream/main",
+          "canonical/team/main",
+          "release/v2",
+          // A local branch whose name starts with a remote name stays that local branch.
+          "upstream/release",
+        ]) {
           yield* git(cwd, ["config", "branch.feature/configured-base.gh-merge-base", baseRef]);
           const status = yield* driver.statusDetailsLocal(cwd, { includeBranchChanges: true });
           assert.deepStrictEqual(status.branchChanges, { baseRef, insertions: 1, deletions: 0 });

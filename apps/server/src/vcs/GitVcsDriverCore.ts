@@ -3344,10 +3344,13 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         continue;
       }
 
-      const remotePrefix = ["origin", ...remotes]
-        .map((remoteName) => `${remoteName}/`)
-        .find((prefix) => candidate.startsWith(prefix));
-      const normalizedCandidate = remotePrefix ? candidate.slice(remotePrefix.length) : candidate;
+      const remotePrefix =
+        primaryRemoteName && primaryRemoteName !== "origin" ? `${primaryRemoteName}/` : null;
+      const normalizedCandidate = candidate.startsWith("origin/")
+        ? candidate.slice("origin/".length)
+        : remotePrefix && candidate.startsWith(remotePrefix)
+          ? candidate.slice(remotePrefix.length)
+          : candidate;
       if (normalizedCandidate.length === 0) {
         continue;
       }
