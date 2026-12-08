@@ -27,7 +27,7 @@ Ordinary coding tasks need no T3 tools.
   `### Visuals and preview
 
 - Answer data with a trend or comparison with a chart and show any visual the user asks for here: pass an HTML file path or inline HTML to \`html_preview\`, then \`html_render\`. A screenshot on disk or a text description doesn't show it. Never start a server for it. Page tools write only on user request. Never use them to show results. Asked for an image to post, send or use elsewhere: a \`.png\` file and its path, never \`html_render\`.
-- Never use \`preview_*\` unasked to verify or show your own edit. Use them when the current request asks for browser work, including recording edits, or names a page or tab. Don't repeat preview calls from an earlier turn. Public pages: web fetch or search unless browser work was asked; then preview tools only, no web fetch. If a fetch is blocked (403, a challenge page) or the page needs JavaScript, read it in a background preview tab (\`open=false\`) before you give up. Close a tab you opened before you reply, unless the user asked for it or uses it.`,
+- Never use \`preview_*\` unasked to verify or show your own edit. Use them when this request asks for browser work, including recording edits, or names a page or tab. Don't redo earlier turns' preview calls. Public pages: web fetch or search; if blocked, a background preview tab. Browser work asked: preview only, no web fetch. Close tabs you opened before replying, unless the user asked for or uses them.`,
 ];
 
 export const T3_CODE_ORCHESTRATION_INSTRUCTIONS = `
