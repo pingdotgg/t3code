@@ -1,3 +1,4 @@
+import { DesktopHostTelemetryMessage } from "@t3tools/contracts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
@@ -5,6 +6,7 @@ import * as Context from "effect/Context";
 import * as Option from "effect/Option";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
@@ -26,6 +28,10 @@ const layerHistory = Layer.succeed(DesktopRendererHistory.DesktopRendererHistory
   recordMetrics: () => Effect.void,
   shutdown: Effect.void,
 });
+
+const decodeMessage = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(DesktopHostTelemetryMessage),
+);
 
 function layerElectronApp(
   metrics: ReadonlyArray<Electron.ProcessMetric>,
@@ -122,6 +128,85 @@ describe("DesktopTelemetryPublisher", () => {
 
         assert.isDefined(closeFiber.pollUnsafe());
       }),
+  );
+
+  it.effect("routes Cua Driver requests and reports through the primary backend", () =>
+    Effect.gen(function* () {
+      const layerPower = Layer.succeed(
+        ElectronPowerMonitor.ElectronPowerMonitor,
+        ElectronPowerMonitor.ElectronPowerMonitor.of({
+          isOnBatteryPower: Effect.succeed(false),
+          getSystemIdleTime: Effect.succeed(0),
+          getSystemIdleState: () => Effect.succeed("active"),
+          getCurrentThermalState: Effect.succeed("nominal"),
+          onSimpleEvent: () => Effect.void,
+          onThermalStateChange: () => Effect.void,
+          onSpeedLimitChange: () => Effect.void,
+        }),
+      );
+      const layer = DesktopTelemetryPublisher.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            layerElectronApp([]),
+            layerPower,
+            layerHistory,
+            Layer.mock(DesktopShellEnvironment.DesktopShellEnvironment, { updates: Stream.empty }),
+          ),
+        ),
+      );
+
+      yield* Effect.gen(function* () {
+        const publisher = yield* DesktopTelemetryPublisher.DesktopTelemetryPublisher;
+        const decoder = new TextDecoder();
+
+        yield* publisher.handleControlForSource("wsl:Ubuntu", {
+          version: 1,
+          type: "cuaDriverRequest",
+          requestId: "remote",
+          enabled: true,
+        });
+        yield* publisher.handleControlForSource("primary", {
+          version: 1,
+          type: "cuaDriverRequest",
+          requestId: "local",
+          enabled: true,
+        });
+        const cuaRequest = yield* Stream.runHead(publisher.cuaRequests);
+        assert.equal(Option.getOrThrow(cuaRequest).requestId, "local");
+        yield* publisher.removeControlSource("wsl:Ubuntu");
+        yield* publisher.removeControlSource("primary");
+        const detachRequest = Option.getOrThrow(yield* Stream.runHead(publisher.cuaRequests));
+        assert.equal(detachRequest.requestId, "desktop-primary-detached");
+        assert.equal(detachRequest.enabled, false);
+
+        const primaryAttached = yield* Deferred.make<void>();
+        const cuaReportFiber = yield* publisher.encodedForSource("primary").pipe(
+          Stream.mapEffect((bytes) => decodeMessage(decoder.decode(bytes).trim())),
+          Stream.tap((message) =>
+            message.type === "desktopTelemetryHello"
+              ? Deferred.succeed(primaryAttached, undefined)
+              : Effect.void,
+          ),
+          Stream.filter((message) => message.type === "cuaDriverReport"),
+          Stream.runHead,
+          Effect.forkChild,
+        );
+        yield* Deferred.await(primaryAttached);
+        const cuaReport = {
+          version: 1,
+          type: "cuaDriverReport",
+          requestId: "local",
+          status: "ready",
+          mcp: {
+            command: "/driver",
+            args: ["mcp"],
+            environment: [{ name: "SESSION", value: "opaque" }],
+          },
+        } as const;
+        yield* publisher.publishCuaReport(cuaReport);
+        assert.deepEqual(Option.getOrThrow(yield* Fiber.join(cuaReportFiber)), cuaReport);
+      }).pipe(Effect.provide(layer));
+    }),
   );
 });
 
