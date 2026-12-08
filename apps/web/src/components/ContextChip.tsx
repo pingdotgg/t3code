@@ -30,6 +30,7 @@ const contextChipVariants = cva(
         thread: "[--context-chip-accent:var(--context-chip-thread)]",
         environment: "[--context-chip-accent:var(--context-chip-environment)]",
         app: "[--context-chip-accent:var(--context-chip-app)]",
+        browser: "[--context-chip-accent:var(--context-chip-browser)]",
         citation: "[--context-chip-accent:var(--context-chip-citation)]",
         // PDF red reads as the invalid state, so only the icon carries it.
         "doc-pdf":

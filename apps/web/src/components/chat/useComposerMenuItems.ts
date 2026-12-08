@@ -51,6 +51,7 @@ import {
 } from "../pullRequest/pullRequestList.logic";
 import type { ComposerCommandItem } from "./ComposerCommandMenu";
 import { matchComposerAppItems } from "./composerAppMentions";
+import { matchComposerBrowserItem } from "./composerBrowserMention";
 import { matchComposerModelItems } from "./composerModelMentions";
 import type { ModelEsque } from "./providerIconUtils";
 import type { ProviderInstanceEntry } from "../../providerInstances";
@@ -220,6 +221,14 @@ export function useComposerMenuItems({
     if (!composerTrigger) return [];
     if (composerTrigger.kind === "path") {
       return [
+        // An answer to an agent's question carries no instructions for the agent.
+        ...(questionAttachmentTarget === null
+          ? matchComposerBrowserItem({
+              query: composerTrigger.query,
+              label: gt("Browser"),
+              description: gt("Have the agent use the built-in browser"),
+            })
+          : []),
         ...matchComposerThreadItems(
           {
             shells: environmentThreadShells,

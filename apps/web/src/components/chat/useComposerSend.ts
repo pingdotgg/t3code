@@ -706,6 +706,7 @@ export function useComposerSend(input: ComposerSendInput) {
             text: snapshot.messageText || ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
             context: buildMessageContext({
               ...snapshot,
+              prompt: snapshot.messageText,
               attachments: snapshot.attachments.map((attachment, index) => ({
                 attachment,
                 attachmentId: attachmentIds[index]!,
@@ -1110,6 +1111,7 @@ export function useComposerSend(input: ComposerSendInput) {
         environmentContexts: composerEnvironmentContextsSnapshot,
         appContexts: composerAppContextsSnapshot,
         replyTo,
+        prompt: messageTextForSend,
         attachments: composerAttachmentsSnapshot.map((attachment, index) => ({
           attachment,
           attachmentId: attachmentIds[index] ?? attachment.id,

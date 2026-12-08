@@ -205,6 +205,7 @@ import {
   environmentContextReference,
   appContextRecord,
   appContextReference,
+  browserContextReference,
 } from "~/lib/composerContextRecords";
 import { rememberCopiedComposerAttachments } from "~/lib/copiedComposerAttachments";
 import { useThreadContextDrop, threadContextDropTargetProps } from "./threadContextDrag";
@@ -2310,6 +2311,20 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         addComposerDraftAppContexts(composerDraftTarget, [record], { appendReference: false });
         setComposerHighlightedItemId(null);
       }
+      return;
+    }
+    if (item.type === "browser") {
+      if (trigger.kind !== "path") return;
+      const replacement = `${formatInlineContextReference(browserContextReference(item.label))} `;
+      const replacementRangeEnd = extendReplacementRangeForTrailingSpace(
+        snapshot.value,
+        trigger.rangeEnd,
+        replacement,
+      );
+      const applied = applyPromptReplacement(trigger.rangeStart, replacementRangeEnd, replacement, {
+        expectedText: snapshot.value.slice(trigger.rangeStart, replacementRangeEnd),
+      });
+      if (applied) setComposerHighlightedItemId(null);
       return;
     }
   };

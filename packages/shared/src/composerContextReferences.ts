@@ -431,6 +431,8 @@ function formatComposerContextProviderPayload(record: KnownComposerContextRecord
         ...(record.bundleId ? [`bundleId: ${record.bundleId}`] : []),
         `The user means this app on this machine. Drive it with the open-computer-use MCP server's tools: start with get_app_state(${JSON.stringify({ app: record.bundleId ?? record.label })}), then act on what it returns. If those tools are not available, say so instead of scripting the app another way.`,
       ].join("\n");
+    case "browser":
+      return "The user means T3 Code's built-in browser, the one you share with them. Do the browser work in it with the preview_* tools: preview_status first, then preview_open if no tab can be automated. Use another browser or web fetch only if those tools are absent or preview_open says unsupported, and say so.";
   }
 }
 

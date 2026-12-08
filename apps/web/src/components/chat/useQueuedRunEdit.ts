@@ -111,7 +111,10 @@ interface QueuedRunEditContent {
 }
 
 const isDraftOwnedRecord = (record: ComposerContextRecord) =>
-  record.kind === "thread" || record.kind === "environment";
+  record.kind === "thread" ||
+  record.kind === "environment" ||
+  record.kind === "app" ||
+  record.kind === "browser";
 
 async function submitQueuedRunEdit(input: {
   readonly environmentId: EnvironmentId;
@@ -174,6 +177,7 @@ async function submitQueuedRunEdit(input: {
         environmentContexts: content.environmentContexts,
         appContexts: content.appContexts,
         replyTo: content.replyTo ?? null,
+        prompt: editText,
         attachments: newAttachments.map((attachment, index) => ({
           attachment,
           attachmentId: uploads[editing.existingAttachments.length + index]?.id ?? attachment.id,

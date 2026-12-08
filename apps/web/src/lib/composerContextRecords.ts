@@ -14,6 +14,7 @@ import type {
   ComposerContextId,
   ComposerContextRecord,
   AppContextRecord,
+  BrowserContextRecord,
   EnvironmentContextRecord,
   EnvironmentId,
   FileContextRecord,
@@ -401,6 +402,34 @@ export function appContextRecord(app: LocalApp): AppContextRecord {
   };
 }
 
+/**
+ * The built-in browser is one thing, so its mention has one fixed id and carries nothing but
+ * its label. The prompt's reference is the whole draft state: no store entry backs the chip.
+ */
+export const BROWSER_CONTEXT_ID = toKindScopedComposerContextId("browser", "builtin");
+
+export function browserContextReference(label: string): ComposerContextReference {
+  return {
+    kind: "browser",
+    contextId: BROWSER_CONTEXT_ID,
+    label: sanitizeComposerContextLabel(label, "browser"),
+  };
+}
+
+/** The browser record a prompt needs, when its text mentions the browser. */
+function browserContextRecordForPrompt(prompt: string): BrowserContextRecord | null {
+  const reference = collectComposerContextReferences(prompt).find(
+    (occurrence) => occurrence.contextId === BROWSER_CONTEXT_ID,
+  );
+  if (!reference) return null;
+  return {
+    version: 1,
+    kind: "browser",
+    contextId: BROWSER_CONTEXT_ID,
+    label: sanitizeComposerContextLabel(reference.label, "browser"),
+  };
+}
+
 export function terminalContextRecord(context: TerminalContextDraft): TerminalContextRecord {
   return {
     version: 1,
@@ -572,7 +601,10 @@ export function buildMessageContext(input: {
   appContexts?: ReadonlyArray<AppContextRecord>;
   replyTo?: ResponseContextRecord | null;
   attachments?: ReadonlyArray<BoundComposerAttachment>;
+  /** The text being sent, for mentions that live only in it. */
+  prompt?: string;
 }): OrchestrationMessageContext | undefined {
+  const browser = browserContextRecordForPrompt(input.prompt ?? "");
   const screenshotAttachmentIds = new Set(
     (input.attachments ?? []).flatMap(({ attachment }) =>
       attachment.type === "image" ? [attachment.id] : [],
@@ -584,6 +616,7 @@ export function buildMessageContext(input: {
     ...(input.threadContexts ?? []),
     ...(input.environmentContexts ?? []),
     ...(input.appContexts ?? []),
+    ...(browser ? [browser] : []),
     ...(input.replyTo ? [input.replyTo] : []),
     ...input.previewAnnotations.map((annotation) =>
       previewAnnotationContextRecord(annotation, {

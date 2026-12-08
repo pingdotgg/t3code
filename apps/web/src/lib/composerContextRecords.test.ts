@@ -18,6 +18,8 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   asKnownContextRecord,
+  BROWSER_CONTEXT_ID,
+  browserContextReference,
   buildMessageContext,
   composerContextImportLookupIds,
   isSameComposerContextPayload,
@@ -115,6 +117,14 @@ describe("composerContextRecords", () => {
         undefined,
       ),
     ).toMatchObject({ attachmentId: "persisted-file", contextId: "file_local-file" });
+  });
+  it("sends a browser record only when the prompt mentions the browser", () => {
+    const empty = { terminalContexts: [], reviewComments: [], previewAnnotations: [] };
+    const chip = formatInlineContextReference(browserContextReference("브라우저"));
+    expect(buildMessageContext({ ...empty, prompt: `Open it in ${chip}` })?.records).toEqual([
+      { version: 1, kind: "browser", contextId: BROWSER_CONTEXT_ID, label: "브라우저" },
+    ]);
+    expect(buildMessageContext({ ...empty, prompt: "Open it in the browser" })).toBeUndefined();
   });
   it("does not bind an annotation screenshot to a same-ID file", () => {
     const context = buildMessageContext({

@@ -125,6 +125,7 @@ const knownRecords: Record<(typeof COMPOSER_CONTEXT_KINDS)[number], Record<strin
     appPath: "/Applications/Slack.app",
     bundleId: "com.tinyspeck.slackmacgap",
   },
+  browser: { ...base, kind: "browser", label: "Browser" },
   response: {
     ...base,
     kind: "response",

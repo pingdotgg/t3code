@@ -481,6 +481,20 @@ describe("provider projection", () => {
     expect(nameOnly).toContain('get_app_state({"app":"Slack"})');
   });
 
+  it("projects a mentioned browser as a request to use the built-in browser tools", () => {
+    const projected = projectComposerContextForProvider({
+      text: "Check the login page in [브라우저](t3-context://v1/browser/browser_builtin)",
+      records: [
+        { version: 1, kind: "browser", contextId: ctx("browser_builtin"), label: "브라우저" },
+      ],
+    });
+    expect(
+      projected.startsWith("Check the login page in [Browser: 브라우저; ref=browser_builtin]"),
+    ).toBe(true);
+    expect(projected).toContain('<context kind="browser" id="browser_builtin">');
+    expect(projected).toContain("preview_status first, then preview_open");
+  });
+
   it("marks duplicate identities unavailable instead of choosing one payload", () => {
     const projected = projectComposerContextForProvider({
       text: "[log](t3-context://v1/terminal/ctx_t)",

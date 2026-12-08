@@ -156,11 +156,16 @@ export function recallComposerMessage(
   const threadRecords = records.filter(isThreadContextRecord);
   const environmentRecords = records.filter(isEnvironmentContextRecord);
   const appRecords = records.filter(isAppContextRecord);
+  // The browser mention needs no draft record: its reference in the text is enough.
+  const browserIds = records.flatMap((record) =>
+    record.kind === "browser" ? [record.contextId] : [],
+  );
   const prompt = recallableComposerPrompt(
     message.text,
-    new Set(
-      [...threadRecords, ...environmentRecords, ...appRecords].map((record) => record.contextId),
-    ),
+    new Set([
+      ...[...threadRecords, ...environmentRecords, ...appRecords].map((record) => record.contextId),
+      ...browserIds,
+    ]),
   );
   // A record whose chip is gone from the text would put the chip back when written to the draft.
   const referenced = new Set<string>(

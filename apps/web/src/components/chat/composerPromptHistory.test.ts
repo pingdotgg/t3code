@@ -11,7 +11,11 @@ import {
   stepComposerPromptHistory,
   type ComposerPromptHistoryPosition,
 } from "./composerPromptHistory";
-import { appContextRecord, environmentContextRecord } from "../../lib/composerContextRecords";
+import {
+  appContextRecord,
+  BROWSER_CONTEXT_ID,
+  environmentContextRecord,
+} from "../../lib/composerContextRecords";
 
 const entries = buildComposerPromptHistoryEntries([
   { id: "m1", role: "user", text: "first" },
@@ -104,6 +108,25 @@ describe("buildComposerPromptHistoryEntries", () => {
       { id: "m3", prompt: "other" },
       { id: "m4", prompt: "same" },
     ]);
+  });
+
+  it("keeps a browser mention, whose chip needs no draft record", () => {
+    const browser = {
+      version: 1,
+      kind: "browser",
+      contextId: BROWSER_CONTEXT_ID,
+      label: "브라우저",
+    } as const;
+    const browserChip = formatComposerContextReference(browser);
+    const [entry] = buildComposerPromptHistoryEntries([
+      {
+        id: "m1",
+        role: "user",
+        text: `Check login in ${browserChip}`,
+        context: { version: 1, records: [browser] },
+      },
+    ]);
+    expect(entry?.prompt).toBe(`Check login in ${browserChip}`);
   });
 
   it("keeps thread, machine and app mentions with the records the draft needs to resolve them", () => {

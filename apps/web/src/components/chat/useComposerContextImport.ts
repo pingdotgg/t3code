@@ -484,6 +484,12 @@ export function useComposerContextImport(input: {
           rewritten.set(record.contextId, record.contextId);
           break;
         }
+        case "browser": {
+          // Its reference is its whole draft state; an answer to an agent's question drops it.
+          if (questionAttachmentTarget !== null) break;
+          rewritten.set(record.contextId, record.contextId);
+          break;
+        }
         case "image":
         case "file": {
           if (skippedDependentAttachmentIds.has(record.contextId)) break;

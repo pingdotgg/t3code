@@ -30,6 +30,7 @@ export const COMPOSER_CONTEXT_KINDS = [
   "thread",
   "environment",
   "app",
+  "browser",
   "response",
 ] as const;
 export type KnownComposerContextKind = (typeof COMPOSER_CONTEXT_KINDS)[number];
@@ -243,6 +244,13 @@ export const AppContextRecord = Schema.Struct({
 });
 export type AppContextRecord = typeof AppContextRecord.Type;
 
+/** T3 Code's built-in browser, mentioned so the agent does the browser work there. */
+export const BrowserContextRecord = Schema.Struct({
+  ...recordBase,
+  kind: Schema.Literal("browser"),
+});
+export type BrowserContextRecord = typeof BrowserContextRecord.Type;
+
 /**
  * An earlier assistant response the user is replying to. Only its identity and opening travel:
  * the agent rereads the rest by item id, so a reply costs the same however long the response is.
@@ -299,6 +307,7 @@ export const KnownComposerContextRecord = Schema.Union([
   ThreadContextRecord,
   EnvironmentContextRecord,
   AppContextRecord,
+  BrowserContextRecord,
   ResponseContextRecord,
 ]);
 export type KnownComposerContextRecord = typeof KnownComposerContextRecord.Type;

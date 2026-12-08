@@ -6,6 +6,7 @@ import { fileDisplayName } from "@t3tools/shared/path";
 import {
   AppWindowIcon,
   CircleDashedIcon,
+  GlobeIcon,
   ImageIcon,
   MessageCircleIcon,
   MessagesSquareIcon,
@@ -42,6 +43,7 @@ const CONTEXT_REFERENCE_ICONS: Record<
   thread: () => <MessagesSquareIcon />,
   environment: () => <MonitorIcon />,
   app: () => <AppWindowIcon />,
+  browser: () => <GlobeIcon />,
 };
 
 // Mirrors the editor's chip: only a draft record of the same kind resolves a reference.

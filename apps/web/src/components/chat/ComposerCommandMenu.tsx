@@ -19,6 +19,7 @@ import {
 import {
   BlocksIcon,
   FolderIcon,
+  GlobeIcon,
   MessagesSquareIcon,
   PackageIcon,
   SettingsIcon,
@@ -100,6 +101,12 @@ export type ComposerCommandItem =
       type: "app";
       app: LocalApp;
       environmentId: EnvironmentId;
+      label: string;
+      description: string;
+    }
+  | {
+      id: string;
+      type: "browser";
       label: string;
       description: string;
     }
@@ -289,6 +296,9 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
           appPath={props.item.app.path}
           className="size-4 shrink-0 text-secondary-label"
         />
+      ) : null}
+      {props.item.type === "browser" ? (
+        <GlobeIcon className="size-4 shrink-0 text-secondary-label" />
       ) : null}
       {props.item.type === "model" ? (
         <ProviderInstanceIcon

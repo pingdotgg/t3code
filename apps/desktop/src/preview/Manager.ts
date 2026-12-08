@@ -2282,12 +2282,20 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
       }),
     );
 
-  const openDevTools = Effect.fn("PreviewManager.openDevTools")(function* (tabId: string) {
+  /** With `inspectAt`, DevTools also selects the element at that page point. */
+  const openDevTools = Effect.fn("PreviewManager.openDevTools")(function* (
+    tabId: string,
+    inspectAt?: { readonly x: number; readonly y: number },
+  ) {
     const wc = yield* requireWebContents(tabId);
+    const inspect = () => {
+      if (inspectAt) wc.inspectElement(inspectAt.x, inspectAt.y);
+    };
     if (wc.isDevToolsOpened()) {
-      yield* attempt({ operation: "openDevTools.focus", tabId, webContentsId: wc.id }, () =>
-        wc.devToolsWebContents?.focus(),
-      );
+      yield* attempt({ operation: "openDevTools.focus", tabId, webContentsId: wc.id }, () => {
+        inspect();
+        wc.devToolsWebContents?.focus();
+      });
       return;
     }
     yield* detachControlSession(wc.id);
@@ -2296,6 +2304,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
         if (!wc.isDestroyed()) runFork(restoreControlSession(tabId, wc));
       });
       wc.openDevTools({ mode: "detach" });
+      inspect();
     });
   });
 
@@ -4005,7 +4014,10 @@ export class PreviewManager extends Context.Service<
     ) => Effect.Effect<void, PreviewManagerError>;
     readonly setShown: (tabId: string, shown: boolean) => Effect.Effect<void>;
     readonly setCaptureDrawn: (tabId: string, drawn: boolean) => Effect.Effect<void>;
-    readonly openDevTools: (tabId: string) => Effect.Effect<void, PreviewManagerError>;
+    readonly openDevTools: (
+      tabId: string,
+      inspectAt?: { readonly x: number; readonly y: number },
+    ) => Effect.Effect<void, PreviewManagerError>;
     readonly clearCookies: (
       partitions?: ReadonlyArray<string>,
     ) => Effect.Effect<void, PreviewManagerError>;

@@ -56,7 +56,8 @@ describe("composerContextRecordsFromDraft", () => {
         { attachment: file, attachmentId: "uploaded-file" },
       ],
     })!;
-    expect(draftRecords.size).toBe(3);
+    // Plus the browser, which every draft resolves.
+    expect(draftRecords.size).toBe(4);
     for (const record of message.records) {
       expect(draftRecords.get(record.contextId)?.kind).toBe(record.kind);
     }

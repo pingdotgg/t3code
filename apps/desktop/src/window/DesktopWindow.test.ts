@@ -102,6 +102,7 @@ function makeFakeBrowserWindow(webContentsId = 1) {
     }),
     once: vi.fn<(eventName: string, listener: (...args: readonly unknown[]) => void) => void>(),
     openDevTools: vi.fn(),
+    inspectElement: vi.fn(),
     reload: vi.fn(),
     reloadIgnoringCache: vi.fn(),
     replaceMisspelling: vi.fn(),
@@ -256,6 +257,10 @@ function layerTest(input: {
   readonly previewAnnotationTarget?: (
     webContentsId: number,
   ) => { readonly tabId: string; readonly annotating: boolean } | null;
+  readonly onPreviewOpenDevTools?: (
+    tabId: string,
+    inspectAt?: { readonly x: number; readonly y: number },
+  ) => void;
   readonly onReveal?: (window: Electron.BrowserWindow) => void;
   readonly focusedWindow?: Electron.BrowserWindow;
   readonly fallbackWindow?: Electron.BrowserWindow;
@@ -383,6 +388,8 @@ function layerTest(input: {
           prepareWebview: () => Effect.void,
           annotationTarget: (webContentsId) =>
             Effect.sync(() => input.previewAnnotationTarget?.(webContentsId) ?? null),
+          openDevTools: (tabId, inspectAt) =>
+            Effect.sync(() => input.onPreviewOpenDevTools?.(tabId, inspectAt)),
           isBrowserPartition: (partition) => partition.startsWith("persist:t3code-preview-"),
           getBrowserPartition: () => Effect.succeed("persist:t3code-preview-test"),
           reapplyZoom: () =>
@@ -972,7 +979,7 @@ describe("DesktopWindow", () => {
     }),
   );
 
-  it.effect("toggles annotation for the preview tab whose page was right-clicked", () =>
+  it.effect("offers annotation and element inspection for the right-clicked browser page", () =>
     Effect.gen(function* () {
       const main = makeFakeBrowserWindow();
       const guest = makeFakeBrowserWindow(7);
@@ -981,6 +988,7 @@ describe("DesktopWindow", () => {
       const mainWindow = yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none());
       const menus = yield* Queue.unbounded<ElectronMenu.ElectronMenuTemplateInput>();
       let annotating = false;
+      const inspected: Array<[string, { readonly x: number; readonly y: number } | undefined]> = [];
 
       yield* Effect.gen(function* () {
         const desktopWindow = yield* DesktopWindow.DesktopWindow;
@@ -1004,6 +1012,8 @@ describe("DesktopWindow", () => {
               misspelledWord: "",
               linkURL: "",
               mediaType: "none",
+              x: 12,
+              y: 34,
               editFlags: { canCut: false, canCopy: true, canPaste: false, canSelectAll: true },
             },
           );
@@ -1013,10 +1023,20 @@ describe("DesktopWindow", () => {
         const labels = (template: ReadonlyArray<Electron.MenuItemConstructorOptions>) =>
           template.filter((item) => item.label && !item.role).map((item) => item.label);
         assert.deepEqual(labels(yield* openMenu(main)), []);
-        assert.deepEqual(labels(yield* openMenu(popup)), ["Reload"]);
+        const popupMenu = yield* openMenu(popup);
+        assert.deepEqual(labels(popupMenu), ["Reload", "Inspect Element"]);
+        popupMenu
+          .find((item) => item.label === "Inspect Element")
+          ?.click?.({} as Electron.MenuItem, main.window, {} as KeyboardEvent);
+        assert.deepEqual(vi.mocked(popup.window.webContents.inspectElement).mock.calls, [[12, 34]]);
 
         const idle = yield* openMenu(guest);
-        assert.deepEqual(labels(idle), ["Reload", "Annotate"]);
+        assert.deepEqual(labels(idle), ["Reload", "Annotate", "Inspect Element"]);
+        idle
+          .find((item) => item.label === "Inspect Element")
+          ?.click?.({} as Electron.MenuItem, main.window, {} as KeyboardEvent);
+        assert.deepEqual(inspected, [["tab-7", { x: 12, y: 34 }]]);
+        assert.equal(vi.mocked(guest.window.webContents.inspectElement).mock.calls.length, 0);
         idle
           .find((item) => item.label === "Annotate")
           ?.click?.({} as Electron.MenuItem, main.window, {} as KeyboardEvent);
@@ -1024,7 +1044,7 @@ describe("DesktopWindow", () => {
 
         annotating = true;
         const active = yield* openMenu(guest);
-        assert.deepEqual(labels(active), ["Reload", "Cancel Annotation"]);
+        assert.deepEqual(labels(active), ["Reload", "Cancel Annotation", "Inspect Element"]);
         main.send.mockClear();
         vi.mocked(main.window.webContents.isDestroyed).mockReturnValue(true);
         active
@@ -1040,6 +1060,7 @@ describe("DesktopWindow", () => {
             onPopupTemplate: (menu) => Queue.offer(menus, menu).pipe(Effect.asVoid),
             previewAnnotationTarget: (webContentsId) =>
               webContentsId === 7 ? { tabId: "tab-7", annotating } : null,
+            onPreviewOpenDevTools: (tabId, inspectAt) => inspected.push([tabId, inspectAt]),
           }),
         ),
       );

@@ -763,6 +763,7 @@ export const make = Effect.gen(function* () {
         void runPromise(
           Effect.gen(function* () {
             const browserItems: Electron.MenuItemConstructorOptions[] = [];
+            const inspectItems: Electron.MenuItemConstructorOptions[] = [];
             if (isBrowserContents) {
               browserItems.push({
                 label: m(msg("Reload")),
@@ -783,10 +784,31 @@ export const make = Effect.gen(function* () {
                 });
               }
               browserItems.push({ type: "separator" });
+              inspectItems.push(
+                { type: "separator" },
+                {
+                  label: m(msg("Inspect Element")),
+                  click: () => {
+                    if (contents.isDestroyed()) return;
+                    // A tab's automation debugger must detach first, which the preview manager does.
+                    if (!annotation) {
+                      contents.inspectElement(params.x, params.y);
+                      return;
+                    }
+                    void runPromise(
+                      previewManager
+                        .openDevTools(annotation.tabId, { x: params.x, y: params.y })
+                        .pipe(
+                          Effect.catch(() => logWindowWarning("failed to inspect browser element")),
+                        ),
+                    );
+                  },
+                },
+              );
             }
             yield* electronMenu.popupTemplate({
               window: ownerWindow,
-              template: [...browserItems, ...menuTemplate],
+              template: [...browserItems, ...menuTemplate, ...inspectItems],
               ...(params.frame ? { frame: params.frame } : {}),
             });
           }),

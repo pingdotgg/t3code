@@ -27,6 +27,7 @@ import {
 import { PREFERRED_HIGHLIGHTER } from "../../lib/syntaxHighlighting";
 import ChatMarkdown from "../ChatMarkdown";
 import { AppContextChip } from "../AppContextChip";
+import { BrowserContextChip } from "../BrowserContextChip";
 import { EnvironmentContextChip } from "../EnvironmentContextChip";
 import { ThreadContextChip } from "../ThreadContextChip";
 import { ResponseReplyCard } from "./AssistantCitationChip";
@@ -379,6 +380,13 @@ const userMessageContextPresentationRegistry = createContextPresentationRegistry
         ) : (
           <UnavailableUserMessageContextChip {...context} />
         ),
+    },
+    {
+      kind: "browser",
+      canRender: (record) => record.kind === "browser",
+      render: (record, context) => (
+        <BrowserContextChip label={record.label} copyMarkdown={context.copyMarkdown} />
+      ),
     },
     {
       kind: "image",

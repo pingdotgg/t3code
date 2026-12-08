@@ -28,6 +28,7 @@ import {
 import { useAttachmentUploadProgress } from "~/hooks/useAttachmentUploadProgress";
 import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
 import {
+  BROWSER_CONTEXT_ID,
   fileContextReference,
   imageContextReference,
   isPullRequestSummaryContext,
@@ -47,6 +48,7 @@ import type { ReviewCommentContext } from "~/reviewCommentContext";
 import { isQueuedFileAttachment, isQueuedImageAttachment } from "./chat/queuedMessageEdit";
 import { ComposerPendingTerminalContextChip } from "./chat/ComposerPendingTerminalContexts";
 import { AppContextChip } from "./AppContextChip";
+import { BrowserContextChip } from "./BrowserContextChip";
 import { EnvironmentContextChip } from "./EnvironmentContextChip";
 import { ThreadContextChip } from "./ThreadContextChip";
 import { useLinkedEnvironments } from "~/state/peerLinks";
@@ -93,7 +95,8 @@ export type ComposerDraftContextRecord =
     }
   | { kind: "thread"; record: ThreadContextRecord }
   | { kind: "environment"; record: EnvironmentContextRecord }
-  | { kind: "app"; record: AppContextRecord };
+  | { kind: "app"; record: AppContextRecord }
+  | { kind: "browser" };
 
 export {
   ComposerContextActionsContext,
@@ -197,6 +200,8 @@ export function composerContextRecordsFromDraft(input: {
   for (const record of input.appContexts ?? []) {
     records.set(record.contextId, { kind: "app", record });
   }
+  // The browser's reference in the prompt is its whole state, so it always resolves.
+  records.set(BROWSER_CONTEXT_ID, { kind: "browser" });
   return records;
 }
 
@@ -541,6 +546,7 @@ const composerContextPresentationRegistry = createContextPresentationRegistry<
     "thread",
     "environment",
     "app",
+    "browser",
   ],
   handlers: [
     {
@@ -646,6 +652,11 @@ const composerContextPresentationRegistry = createContextPresentationRegistry<
         ) : (
           <UnresolvedContextChip label={context.label} />
         ),
+    },
+    {
+      kind: "browser",
+      canRender: (entry) => entry.kind === "browser",
+      render: (_entry, context) => <BrowserContextChip label={context.label} />,
     },
   ],
   fallback: (_kind, _entry, context) => <UnresolvedContextChip label={context.label} />,
