@@ -1130,13 +1130,30 @@ const make = Effect.gen(function* () {
     const afterSequence = yield* orchestrator
       .getThreadEventSequence(input.threadId)
       .pipe(Effect.mapError(loadError));
-    const readRuns = getProjectThreadRecords(
-      input,
-      ["runs"],
-      input.runId === undefined
-        ? undefined
-        : { runIds: [input.runId], includeRestartContinuations: true },
-    ).pipe(Effect.map(({ runs }) => runs));
+    const readRunsWith = (runIds: ReadonlyArray<RunId> | undefined) =>
+      getProjectThreadRecords(
+        input,
+        ["runs"],
+        runIds === undefined ? undefined : { runIds, includeRestartContinuations: true },
+      ).pipe(Effect.map(({ runs }) => runs));
+    // Send now cancels a queued run and moves its message into the running turn, which then
+    // answers for it.
+    let steeredIntoRunId: RunId | undefined;
+    const readRuns = Effect.gen(function* () {
+      if (steeredIntoRunId !== undefined && input.runId !== undefined) {
+        return yield* readRunsWith([input.runId, steeredIntoRunId]);
+      }
+      const runs = yield* readRunsWith(input.runId === undefined ? undefined : [input.runId]);
+      const requested = runs.find((candidate) => candidate.id === input.runId);
+      if (requested === undefined || requested.status !== "cancelled") return runs;
+      const { messages } = yield* getProjectThreadRecords(input, ["messages"], {
+        messageIds: [requested.userMessageId],
+      });
+      const movedTo = messages[0]?.runId;
+      if (movedTo == null || movedTo === requested.id) return runs;
+      steeredIntoRunId = movedTo;
+      return yield* readRunsWith([requested.id, movedTo]);
+    });
     const runs = yield* readRuns;
     const selectedRun =
       input.runId === undefined
@@ -1155,6 +1172,8 @@ const make = Effect.gen(function* () {
     // so a cut run is not the answer while its continuation is pending.
     // Runs per matching event and is already covered by the waitForThread span.
     let targetRunId = selectedRun.id;
+    // Work counts from the run that answers, so sends queued after it are left out.
+    let anchorRun = selectedRun;
     const outcome = Effect.fnUntraced(function* (runs: ReadonlyArray<OrchestrationV2Run>) {
       const found = runs.find((candidate) => candidate.id === targetRunId);
       if (found === undefined) {
@@ -1164,10 +1183,13 @@ const make = Effect.gen(function* () {
         });
       }
       const current =
-        input.runId === undefined && found.status === "cancelled"
-          ? (latestUnheldRun(runs.filter((candidate) => candidate.ordinal <= found.ordinal)) ??
-            found)
-          : found;
+        found.id === input.runId && steeredIntoRunId !== undefined
+          ? (runs.find((candidate) => candidate.id === steeredIntoRunId) ?? found)
+          : input.runId === undefined && found.status === "cancelled"
+            ? (latestUnheldRun(runs.filter((candidate) => candidate.ordinal <= found.ordinal)) ??
+              found)
+            : found;
+      if (current.id === steeredIntoRunId) anchorRun = current;
       targetRunId = current.id;
       const run = latestRestartContinuation(runs, current);
       const pending =
@@ -1191,7 +1213,7 @@ const make = Effect.gen(function* () {
       // counts when it continues a counted run or wakes for one. Notifications without a source
       // run still count when they start a run on their own.
       const laterRuns = all.runs
-        .filter((run) => input.runId !== undefined && run.ordinal > selectedRun.ordinal)
+        .filter((run) => input.runId !== undefined && run.ordinal > anchorRun.ordinal)
         .toSorted((a, b) => a.ordinal - b.ordinal);
       const laterMessages =
         laterRuns.length === 0
@@ -1202,19 +1224,19 @@ const make = Effect.gen(function* () {
             })).messages;
       const messagesByRun = Map.groupBy(laterMessages, (message) => message.runId);
       const dropped = new Set<RunId>();
-      // Work an earlier run left open is that run's, unless the selected run continues it.
+      // Work an earlier run left open is that run's, unless the answering run continues it.
       if (input.runId !== undefined) {
         const runsById = new Map(all.runs.map((run) => [run.id, run]));
         const continued = new Set<RunId>();
         for (
-          let ancestor = selectedRun.restartContinuationOfRunId;
+          let ancestor = anchorRun.restartContinuationOfRunId;
           ancestor !== undefined && !continued.has(ancestor);
           ancestor = runsById.get(ancestor)?.restartContinuationOfRunId
         ) {
           continued.add(ancestor);
         }
         for (const run of all.runs) {
-          if (run.ordinal < selectedRun.ordinal && !continued.has(run.id)) dropped.add(run.id);
+          if (run.ordinal < anchorRun.ordinal && !continued.has(run.id)) dropped.add(run.id);
         }
       }
       for (const run of laterRuns) {

@@ -503,6 +503,39 @@ export function buildDiffReviewComment(input: {
   };
 }
 
+/** Moves a diff comment to the rows it quotes in a refreshed diff, or null when they are gone. */
+export function relocateDiffReviewComment(
+  fileDiff: FileDiffMetadata,
+  comment: ReviewCommentContext,
+): ReviewCommentContext | null {
+  const quoted = comment.diff.split("\n").filter((line) => !line.startsWith("@@"));
+  const rows = buildDiffReviewLines(fileDiff, !fileDiff.isPartial).map((row) => ({
+    row,
+    text: `${diffChangeMarker(row.change)}${row.content}`,
+  }));
+  let match = -1;
+  for (let index = 0; index + quoted.length <= rows.length; index += 1) {
+    if (quoted.some((line, offset) => rows[index + offset]!.text !== line)) continue;
+    // Repeated lines match more than once; keep the one nearest the old position.
+    if (match < 0 || Math.abs(index - comment.startIndex) < Math.abs(match - comment.startIndex)) {
+      match = index;
+    }
+  }
+  if (match < 0 || quoted.length === 0) return null;
+  const start = getDiffReviewSelectionPoint(rows[match]!.row);
+  const end = getDiffReviewSelectionPoint(rows[match + quoted.length - 1]!.row);
+  if (!start || !end) return null;
+  return buildDiffReviewComment({
+    id: comment.id,
+    sectionId: comment.sectionId,
+    sectionTitle: comment.sectionTitle,
+    filePath: comment.filePath,
+    text: comment.text,
+    fileDiff,
+    range: { start: start.lineNumber, side: start.side, end: end.lineNumber, endSide: end.side },
+  });
+}
+
 export function buildReviewCommentRenderablePatch(comment: ReviewCommentContext): string {
   // A Files panel comment quotes file lines, not hunks, even when the file is a `.diff`.
   if ((comment.fenceLanguage ?? "diff") !== "diff" || comment.sectionId.startsWith("file:")) {

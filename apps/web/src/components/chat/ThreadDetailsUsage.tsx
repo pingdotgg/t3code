@@ -493,8 +493,8 @@ export function UsageRow({
           )}
           <span
             className={cn(
-              "w-7.5 shrink-0 text-end tabular-nums text-muted-foreground",
-              fill === null && "w-auto",
+              "min-w-7.5 shrink-0 text-end whitespace-nowrap tabular-nums text-muted-foreground",
+              fill === null && "min-w-0",
               tone === "error" && "text-error-foreground",
               tone === "warning" && "text-warning-foreground",
             )}
