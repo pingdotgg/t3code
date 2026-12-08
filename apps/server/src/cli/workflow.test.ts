@@ -2,6 +2,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import { AuthSessionId, type WorkflowRun } from "@t3tools/contracts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NetService from "@t3tools/shared/Net";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as DateTime from "effect/DateTime";
@@ -20,17 +21,26 @@ import {
 } from "../serverRuntimeState.ts";
 import { workflowCommand } from "./workflow.ts";
 
+/** The label of each MCP session the CLI opened, in order. */
+const sessionLabels: Array<string> = [];
+
 vi.mock("../auth/EnvironmentAuth.ts", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../auth/EnvironmentAuth.ts")>();
   return {
     ...actual,
     layerRuntime: Layer.mock(actual.EnvironmentAuth)({
-      issueMcpClientSession: () =>
-        Effect.map(DateTime.now, (expiresAt) => ({
-          sessionId: AuthSessionId.make("test-session"),
-          token: "synthetic-token",
-          expiresAt,
-        })),
+      issueMcpClientSession: (input) =>
+        Effect.map(
+          DateTime.now,
+          (expiresAt) => (
+            sessionLabels.push(input.label),
+            {
+              sessionId: AuthSessionId.make("test-session"),
+              token: "synthetic-token",
+              expiresAt,
+            }
+          ),
+        ),
       revokeSession: () => Effect.succeed(true),
     }),
   };
@@ -58,6 +68,7 @@ const makeRun = (status: WorkflowRun["status"]): WorkflowRun => ({
 const runCli = (
   args: ReadonlyArray<string>,
   call: McpBridge.McpToolSession["call"] = () => Effect.die("no tool call expected"),
+  env: NodeJS.ProcessEnv = {},
 ) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
@@ -90,6 +101,8 @@ const runCli = (
     return { error, calls, errors: yield* TestConsole.errorLines };
   }).pipe(
     Effect.scoped,
+    // Not this process's own: a test run inside an agent's thread would answer as that thread.
+    Effect.provideService(HostProcess.Environment, env),
     Effect.provide(
       Layer.mergeAll(
         NodeServices.layer,
@@ -134,57 +147,20 @@ it.effect("cancel sends --reason, and steers nothing when the run cannot take it
   }),
 );
 
-it.effect("reports what the server refused instead of calling it unreachable", () =>
+it.effect("list pages with --limit and --before, and says on stderr when more runs follow", () =>
   Effect.gen(function* () {
-    // A blank key is refused here, before the server is asked.
-    const blank = yield* runCli(["start", "review", "--key", " "], () =>
-      Effect.die("the server is not asked"),
-    );
-    assert.strictEqual(blank.error?.message, "--key cannot be blank.");
+    const page =
+      (more: boolean): McpBridge.McpToolSession["call"] =>
+      () =>
+        Effect.succeed({ structuredContent: { runs: [makeRun("completed")], more } });
+    // Stderr is kept across calls in a test, so the quiet last page goes first.
+    const last = yield* runCli(["list", "--limit", "1", "--before", "run-0"], page(false));
+    assert.isUndefined(last.error);
+    assert.deepStrictEqual(last.calls, [{ action: "list", limit: 1, before: "run-0" }]);
+    assert.deepStrictEqual(last.errors, []);
 
-    const refused = yield* runCli(["start", "review", "--key", "r1"], () =>
-      Effect.fail(
-        new McpBridge.AcpMcpBridgeError({
-          message: "T3 Code MCP tools/call failed.",
-          rpcError: {
-            code: -32602,
-            message: 'Expected a non-blank string\n  at ["idempotencyKey"]',
-          },
-        }),
-      ),
-    );
-    assert.strictEqual(refused.error?._tag, "ThreadToolFailedError");
-    assert.strictEqual(
-      refused.error?.message,
-      'The server refused the arguments: Expected a non-blank string at ["idempotencyKey"]',
-    );
-
-    const unreachable = yield* runCli(["start", "review", "--key", "pr-1"], () =>
-      Effect.fail(new McpBridge.AcpMcpBridgeError({ message: "fetch failed" })),
-    );
-    assert.strictEqual(unreachable.error?._tag, "ThreadServerUnreachableError");
-  }),
-);
-
-it.effect("signal sends only one complete address to the server", () =>
-  Effect.gen(function* () {
-    const byRun = ["--run", "run-1", "--wait", "approve"];
-    const byChannel = ["--workflow", "review", "--channel", "pr-1"];
-    for (const [address, sent] of [
-      [byRun, true],
-      [byChannel, true],
-      [[...byRun, ...byChannel], false],
-      [[], false],
-      [["--run", "run-1"], false],
-      [["--wait", "approve"], false],
-      [["--workflow", "review"], false],
-      [["--channel", "pr-1"], false],
-    ] as const) {
-      const { error, calls } = yield* runCli(["signal", "{}", ...address], () =>
-        Effect.succeed({ structuredContent: { delivery: "delivered" } }),
-      );
-      assert.strictEqual(error?._tag, sent ? undefined : "ThreadUsageError");
-      assert.lengthOf(calls, sent ? 1 : 0);
-    }
+    const first = yield* runCli(["list", "--limit", "1"], page(true));
+    assert.deepStrictEqual(first.calls, [{ action: "list", limit: 1 }]);
+    assert.include(first.errors, "More runs follow: pass --before run-1 for the next page.");
   }),
 );

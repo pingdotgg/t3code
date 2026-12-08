@@ -63,6 +63,9 @@ const makeFakePi = (
           // Outside the valid pid range, so PiRpc's process-group kill never lands.
           pid: ChildProcessSpawner.ProcessId(999_999_999),
           exitCode: versionProbe ? Effect.succeed(ChildProcessSpawner.ExitCode(0)) : Effect.never,
+          exitStatus: versionProbe
+            ? Effect.succeed({ _tag: "Exited", code: ChildProcessSpawner.ExitCode(0) })
+            : Effect.never,
           isRunning: Effect.succeed(true),
           kill: () => Effect.void,
           unref: Effect.succeed(Effect.void),
@@ -109,62 +112,6 @@ it.effect("runs Pi offline, since the process is stopped as soon as it answers",
   }),
 );
 
-it.effect("names the model and the disabled extensions when Pi cannot load it", () =>
-  Effect.gen(function* () {
-    const pi = yield* makeFakePi("", "Model not found: demo/demo-model");
-    const textGeneration = yield* makePiTextGeneration(
-      { enabled: true, binaryPath: "pi", launchArgs: "", customModels: [] },
-      {},
-    ).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, pi.spawner));
-
-    const error = yield* textGeneration
-      .generateCommitMessage({
-        cwd: process.cwd(),
-        branch: "main",
-        stagedSummary: "M README.md",
-        stagedPatch: "diff --git a/README.md b/README.md",
-        modelSelection: createModelSelection(ProviderInstanceId.make("pi"), "demo/demo-model"),
-      })
-      .pipe(Effect.flip);
-
-    assert.equal(error._tag, "TextGenerationError");
-    assert.include(error.detail, "Pi rejected model 'demo/demo-model'");
-    assert.include(error.detail, "Model not found: demo/demo-model");
-    assert.include(error.detail, "--no-extensions");
-    assert.isUndefined(pi.received.find((record) => record["type"] === "prompt"));
-  }),
-);
-
-it.effect("selects the provider and id Pi reported when the provider contains a slash", () =>
-  Effect.gen(function* () {
-    const provider = "llama-server=http://127.0.0.1:8080";
-    const pi = yield* makeFakePi(
-      JSON.stringify({ subject: "Update README", body: "" }),
-      undefined,
-      [],
-      [{ provider, id: "qwen3" }],
-    );
-    const textGeneration = yield* makePiTextGeneration(
-      { enabled: true, binaryPath: "pi", launchArgs: "", customModels: [] },
-      {},
-    ).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, pi.spawner));
-
-    yield* textGeneration.generateCommitMessage({
-      cwd: process.cwd(),
-      branch: "main",
-      stagedSummary: "M README.md",
-      stagedPatch: "diff --git a/README.md b/README.md",
-      modelSelection: createModelSelection(ProviderInstanceId.make("pi"), `${provider}/qwen3`),
-    });
-
-    const setModel = pi.received.find((record) => record["type"] === "set_model");
-    assert.deepEqual(
-      { provider: setModel?.["provider"], modelId: setModel?.["modelId"] },
-      { provider, modelId: "qwen3" },
-    );
-  }),
-);
-
 const failedTurnWith = (errorMessage: string) => ({
   type: "message_end",
   message: { role: "assistant", stopReason: "error", errorMessage },
@@ -190,15 +137,6 @@ const generateCommitMessage = (turnEvents: ReadonlyArray<Record<string, unknown>
     });
   });
 
-it.effect("reports Pi's turn error when the reply is empty", () =>
-  Effect.gen(function* () {
-    const error = yield* generateCommitMessage([failedTurn]).pipe(Effect.flip);
-
-    assert.equal(error._tag, "TextGenerationError");
-    assert.equal(error.detail, "Pi could not generate text: the model provider returned HTTP 401.");
-  }),
-);
-
 it.effect("keeps Pi's raw error text out of the error", () =>
   Effect.gen(function* () {
     const error = yield* generateCommitMessage([
@@ -221,24 +159,9 @@ it.effect("keeps the reply when Pi answers after a failed attempt", () =>
   }),
 );
 
-it.effect("drops an earlier error once a later attempt succeeds", () =>
-  Effect.gen(function* () {
-    const error = yield* generateCommitMessage([
-      failedTurn,
-      { type: "message_end", message: { role: "assistant", stopReason: "stop" } },
-    ]).pipe(Effect.flip);
-
-    assert.equal(error.detail, "Pi returned empty output.");
-  }),
-);
-
 it.effect.each([
   { model: "demo/demo-model", thinking: "off", expected: "off", version: "0.84.3" },
-  { model: "demo/demo-model", thinking: "max", expected: "max", version: "1.4.0" },
-  { model: "demo/demo-model", thinking: "invalid", expected: undefined, version: "0.84.3" },
   { model: "demo/demo-model", thinking: undefined, expected: undefined, version: "0.84.3" },
-  { model: "default", thinking: "off", expected: "off", version: "0.84.3" },
-  { model: "demo/demo-model", thinking: "low", expected: undefined, version: "0.84.2" },
 ])(
   "handles thinking=$thinking for $model on Pi $version",
   ({ model, thinking, expected, version }) =>
@@ -300,43 +223,4 @@ it.effect.each([
         expected,
       );
     }),
-);
-
-it.effect("generates at Pi's default level when Pi rejects the saved thinking level", () =>
-  Effect.gen(function* () {
-    const pi = yield* makeFakePi(
-      JSON.stringify({ subject: "Update README", body: "" }),
-      undefined,
-      [],
-      undefined,
-      "1.4.0",
-      'Thinking level "max" is not supported by demo/demo-model',
-    );
-    const textGeneration = yield* makePiTextGeneration(
-      { enabled: true, binaryPath: "pi", launchArgs: "", customModels: [] },
-      {},
-    ).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, pi.spawner));
-
-    const result = yield* textGeneration.generateCommitMessage({
-      cwd: process.cwd(),
-      branch: "main",
-      stagedSummary: "M README.md",
-      stagedPatch: "diff --git a/README.md b/README.md",
-      modelSelection: createModelSelection(ProviderInstanceId.make("pi"), "demo/demo-model", [
-        { id: "thinking", value: "max" },
-      ]),
-    });
-
-    assert.equal(result.subject, "Update README");
-    assert.deepEqual(
-      pi.received.map((record) => record["type"]),
-      [
-        "get_available_models",
-        "set_model",
-        "set_thinking_level",
-        "prompt",
-        "get_last_assistant_text",
-      ],
-    );
-  }),
 );

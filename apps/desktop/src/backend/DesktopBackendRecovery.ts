@@ -14,13 +14,16 @@ import {
   loadMacProcessAuditToken,
   type MacProcessAuditToken,
 } from "./MacProcessAuditToken.ts";
+import { linuxProcessIdentity } from "./LinuxProcessIdentity.ts";
+import { ownsPrivateFile, recoveryDirectory } from "./DesktopBackendRecoveryDirectory.ts";
 
 const exec = NodeUtil.promisify(NodeChildProcess.execFile);
-const directoryName = "t3code-backend-recovery";
 const maxRecordBytes = 512;
-// Darwin sys/fcntl.h. Node accepts these open flags but does not export them.
-const O_SHLOCK = 0x10;
-const O_EXLOCK = 0x20;
+const isDarwin = NodeProcess.platform === "darwin";
+// Darwin sys/fcntl.h. Node accepts these open flags but does not export them. Linux has no
+// open-time locks, so there a record is written under a temporary name and renamed into place.
+const O_SHLOCK = isDarwin ? 0x10 : 0;
+const O_EXLOCK = isDarwin ? 0x20 : 0;
 const observedFileName = /^[0-9a-f]{64}\.[0-9a-f-]{36}\.json$/;
 const scopePattern = /^[0-9a-f]{64}$/;
 const bootIdPattern = /^[0-9a-f-]{36}$/i;
@@ -71,10 +74,6 @@ function decodeRecord(raw: string): RecordReadResult {
 
 const isErrorCode = (error: unknown, code: string) =>
   (error as NodeJS.ErrnoException)?.code === code;
-
-function ownsPrivateFile(info: { uid: number; mode: number }): boolean {
-  return info.uid === NodeProcess.getuid?.() && (info.mode & 0o077) === 0;
-}
 
 async function readRecord(path: string): Promise<RecordReadResult> {
   const file = await NodeFSP.open(
@@ -144,7 +143,8 @@ async function recoverRecord(
   const ownsOrphan = () =>
     status(native, record.launcher) === "gone" &&
     status(native, record.backend) === "same" &&
-    native.parent(backendPid) === 1;
+    // macOS reparents orphans to launchd; Linux may pick a subreaper such as systemd --user.
+    native.parent(backendPid) !== auditTokenPid(record.launcher);
 
   if (status(native, record.backend) === "gone") return true;
   if (!ownsOrphan()) return false;
@@ -160,13 +160,17 @@ async function recoverRecord(
 }
 
 async function readBootId(): Promise<string> {
-  const { stdout } = await exec("/usr/sbin/sysctl", ["-n", "kern.bootsessionuuid"], {
-    timeout: 1_000,
-  });
-  const bootId = stdout.trim();
-  if (!bootIdPattern.test(bootId)) throw new Error("Could not identify the current macOS boot");
+  const bootId = isDarwin
+    ? (
+        await exec("/usr/sbin/sysctl", ["-n", "kern.bootsessionuuid"], { timeout: 1_000 })
+      ).stdout.trim()
+    : (await NodeFSP.readFile("/proc/sys/kernel/random/boot_id", "utf8")).trim();
+  if (!bootIdPattern.test(bootId)) throw new Error("Could not identify the current boot");
   return bootId;
 }
+
+const loadProcessIdentity = (): Promise<MacProcessAuditToken> =>
+  isDarwin ? loadMacProcessAuditToken() : Promise.resolve(linuxProcessIdentity);
 
 // A first launch can precede creation of the state directory. Resolve existing
 // ancestors so a symlinked home keeps the same key after that directory appears.
@@ -187,23 +191,19 @@ export function make(input: {
   readonly onRecovery: (pid: number) => void;
   readonly onError: (operation: string, error: unknown) => void;
 }) {
-  // Use Application Support even when the T3 home or the app lives on removable storage.
-  const directory = NodePath.join(input.appDataDirectory, directoryName);
+  const directory = recoveryDirectory(input.appDataDirectory);
   const scope = async () => {
-    const [home, executable] = await Promise.all([
+    const appImage = isDarwin ? undefined : NodeProcess.env.APPIMAGE?.trim();
+    const [home, executable, installation] = await Promise.all([
       canonicalHome(input.stateDir),
       NodeFSP.realpath(NodeProcess.execPath),
+      // An AppImage runs from a new mount path each launch; its file path is the stable install.
+      appImage ? NodeFSP.realpath(appImage) : undefined,
     ]);
     const prefix = NodeCrypto.createHash("sha256")
-      .update(JSON.stringify([home, executable]))
+      .update(JSON.stringify([home, installation ?? executable]))
       .digest("hex");
     return { prefix, executable };
-  };
-  const privateDirectory = async () => {
-    const info = await NodeFSP.lstat(directory);
-    if (!info.isDirectory() || !ownsPrivateFile(info)) {
-      throw new Error("Backend recovery records must be in an owner-only directory");
-    }
   };
 
   return {
@@ -211,7 +211,7 @@ export function make(input: {
     async track(backendPid: number): Promise<string | undefined> {
       try {
         const [native, bootId, { prefix, executable }] = await Promise.all([
-          loadMacProcessAuditToken(),
+          loadProcessIdentity(),
           readBootId(),
           scope(),
         ]);
@@ -227,15 +227,16 @@ export function make(input: {
         ) {
           throw new Error("Could not verify desktop ownership of the backend");
         }
-        await NodeFSP.mkdir(directory, { mode: 0o700 }).catch((error) => {
+        await NodeFSP.mkdir(directory.path, { mode: 0o700 }).catch((error) => {
           if (!isErrorCode(error, "EEXIST")) throw error;
         });
-        await privateDirectory();
-        const path = NodePath.join(directory, `${prefix}.${NodeCrypto.randomUUID()}.json`);
+        await directory.verify();
+        const path = NodePath.join(directory.path, `${prefix}.${NodeCrypto.randomUUID()}.json`);
+        const writePath = isDarwin ? path : `${path}.partial`;
         // Take the lock at creation so recovery can distinguish a partial write from a crash.
         {
           await using file = await NodeFSP.open(
-            path,
+            writePath,
             NodeFS.constants.O_WRONLY |
               NodeFS.constants.O_CREAT |
               NodeFS.constants.O_EXCL |
@@ -246,6 +247,7 @@ export function make(input: {
             JSON.stringify({ version: 1, bootId, scope: prefix, launcher, backend }),
           );
         }
+        if (writePath !== path) await NodeFSP.rename(writePath, path);
         return path;
       } catch (error) {
         input.onError("record backend", error);
@@ -254,17 +256,17 @@ export function make(input: {
     },
     async recover(signal: AbortSignal = new AbortController().signal): Promise<void> {
       try {
-        await privateDirectory();
+        await directory.verify();
         const { prefix } = await scope();
-        const records = (await NodeFSP.readdir(directory)).filter(
+        const records = (await NodeFSP.readdir(directory.path)).filter(
           (name) => name.startsWith(`${prefix}.`) && observedFileName.test(name),
         );
         if (records.length === 0) return;
 
-        const [bootId, native] = await Promise.all([readBootId(), loadMacProcessAuditToken()]);
+        const [bootId, native] = await Promise.all([readBootId(), loadProcessIdentity()]);
         await Promise.all(
           records.map(async (name) => {
-            const path = NodePath.join(directory, name);
+            const path = NodePath.join(directory.path, name);
             try {
               const record = await readRecord(path);
               if (

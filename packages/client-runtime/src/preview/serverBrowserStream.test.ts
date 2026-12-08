@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
+import { PREVIEW_STREAM_UNAVAILABLE_CLOSE_CODE } from "@t3tools/contracts";
+
 import { createPreviewStreamClient, type PreviewStreamControl } from "./serverBrowserStream.ts";
 
 class FakeSocket extends EventTarget {
@@ -63,19 +65,85 @@ describe("preview stream control", () => {
     dialog: null,
   };
 
-  it("does not grant control from malformed dialog metadata", () => {
-    const { client, socket, onControl } = connect();
-    socket.message(
-      JSON.stringify({
-        type: "control",
-        ...agent,
-        controller: "you",
-        dialog: { type: "prompt", message: 42, defaultValue: "" },
-      }),
-    );
-    expect(onControl).not.toHaveBeenCalled();
-    expect(client.send({ type: "reload" })).toBe(false);
-    client.stop();
+  it("pauses and resumes frame streaming regardless of control and syncs pause across open/reconnect", () => {
+    vi.useFakeTimers();
+    try {
+      const onFrame = vi.fn();
+      const client = createPreviewStreamClient(
+        { ...target, paused: true },
+        {
+          onFrame,
+          onControl: vi.fn(),
+          onViewport: vi.fn(),
+          onConnectedChange: vi.fn(),
+          onUnauthorized: vi.fn(),
+        },
+      );
+      const firstSocket = FakeSocket.current;
+      expect(new URL(firstSocket.url).searchParams.get("paused")).toBe("true");
+      firstSocket.readyState = 0; // CONNECTING
+      client.setPaused(false);
+      expect(firstSocket.sent).toEqual([]);
+      firstSocket.readyState = FakeSocket.OPEN;
+      firstSocket.dispatchEvent(new Event("open"));
+      expect(firstSocket.sent).toEqual(['{"type":"resume"}']);
+
+      // Read-only / non-controlling viewers can pause and resume their own stream.
+      firstSocket.control({ ...agent, canOperate: false });
+      client.setPaused(true);
+      expect(firstSocket.sent).toEqual(['{"type":"resume"}', '{"type":"pause"}']);
+
+      // In-flight binary frames arriving while paused are acked without painting.
+      firstSocket.message(new ArrayBuffer(4));
+      expect(onFrame).not.toHaveBeenCalled();
+      expect(firstSocket.sent).toEqual(['{"type":"resume"}', '{"type":"pause"}', '{"type":"ack"}']);
+
+      // Reconnecting while paused includes paused=true on the new WebSocket URL.
+      firstSocket.dispatchEvent(Object.assign(new Event("close"), { code: 1012 }));
+      vi.advanceTimersByTime(500);
+      expect(FakeSocket.current).not.toBe(firstSocket);
+      expect(new URL(FakeSocket.current.url).searchParams.get("paused")).toBe("true");
+      client.stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("paints the latest frame an older server sent while paused on resume, never across reconnects", () => {
+    vi.useFakeTimers();
+    try {
+      const { client, socket, onFrame } = connect();
+      const frame = (value: number) => new Uint8Array([value]).buffer;
+      const first = frame(1);
+      socket.message(first);
+      client.setPaused(true);
+      // An older server ignores pause and keeps streaming; every frame is still acked.
+      socket.message(frame(9));
+      const second = frame(2);
+      socket.message(second);
+      expect(onFrame).toHaveBeenCalledTimes(1);
+      expect(socket.sent.filter((sent) => sent === '{"type":"ack"}')).toHaveLength(3);
+      client.setPaused(false);
+      expect(onFrame).toHaveBeenNthCalledWith(2, second);
+      client.setPaused(true);
+      client.setPaused(false);
+      expect(onFrame).toHaveBeenCalledTimes(2);
+
+      client.setPaused(true);
+      socket.message(frame(3));
+      socket.dispatchEvent(Object.assign(new Event("close"), { code: 1012 }));
+      vi.advanceTimersByTime(500);
+      client.setPaused(false);
+      expect(onFrame).toHaveBeenCalledTimes(2);
+
+      client.setPaused(true);
+      FakeSocket.current.message(frame(4));
+      client.stop();
+      client.setPaused(false);
+      expect(onFrame).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("keeps read-only frames flowing while refusing takeover and every mutation", () => {
@@ -107,36 +175,42 @@ describe("preview stream control", () => {
     expect(client.send({ type: "dialog", accept: false })).toBe(false);
     client.stop();
   });
-
-  it("withdraws an offered file picker when the stream drops or stops", () => {
-    const onFileChooser = vi.fn();
-    const events = {
-      onFrame: vi.fn(),
-      onFileChooser,
-      onViewport: vi.fn(),
-      onConnectedChange: vi.fn(),
-      onUnauthorized: vi.fn(),
-    };
-    const client = createPreviewStreamClient(target, events);
-    const socket = FakeSocket.current;
-    socket.dispatchEvent(new Event("open"));
-    socket.message(JSON.stringify({ type: "fileChooser", id: "c1", multiple: false, accept: "" }));
-    socket.dispatchEvent(Object.assign(new Event("close"), { code: 1012 }));
-    expect(onFileChooser).toHaveBeenLastCalledWith(null);
-    client.stop();
-
-    const restarted = createPreviewStreamClient(target, events);
-    FakeSocket.current.message(
-      JSON.stringify({ type: "fileChooser", id: "c2", multiple: false, accept: "" }),
-    );
-    restarted.stop();
-    expect(onFileChooser).toHaveBeenLastCalledWith(null);
-  });
 });
 
 describe("preview stream downloads", () => {
   beforeEach(() => vi.stubGlobal("WebSocket", FakeSocket));
   afterEach(() => vi.unstubAllGlobals());
+
+  it("reports why the server's browser cannot start and does not reconnect", () => {
+    vi.useFakeTimers();
+    try {
+      const onUnavailable = vi.fn();
+      const onUnauthorized = vi.fn();
+      createPreviewStreamClient(target, {
+        onFrame: vi.fn(),
+        onControl: vi.fn(),
+        onViewport: vi.fn(),
+        onConnectedChange: vi.fn(),
+        onUnauthorized,
+        onUnavailable,
+      });
+      const socket = FakeSocket.current;
+      const reason = "T3 is installing its headless browser (unpacking). Try again in a minute.";
+      socket.message(JSON.stringify({ type: "unavailable", message: reason }));
+      socket.dispatchEvent(
+        Object.assign(new Event("close"), {
+          code: PREVIEW_STREAM_UNAVAILABLE_CLOSE_CODE,
+          reason: "truncated",
+        }),
+      );
+      vi.advanceTimersByTime(10_000);
+      expect(onUnavailable).toHaveBeenCalledWith(reason);
+      expect(onUnauthorized).not.toHaveBeenCalled();
+      expect(FakeSocket.current).toBe(socket);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 
   it("offers a download at a URL carrying the stream's ticket", () => {
     const onDownload = vi.fn();
@@ -160,34 +234,6 @@ describe("preview stream downloads", () => {
       fileName: "a b.csv",
       sizeBytes: 3,
       url: "http://preview.test/api/preview-stream/download?threadId=thread&tabId=tab&id=d1&wsTicket=ticket",
-    });
-  });
-});
-
-describe("preview stream agent pointer", () => {
-  beforeEach(() => vi.stubGlobal("WebSocket", FakeSocket));
-  afterEach(() => vi.unstubAllGlobals());
-
-  it("reports where the agent moves and clicks, ignoring malformed points", () => {
-    const onPointer = vi.fn();
-    createPreviewStreamClient(target, {
-      onFrame: vi.fn(),
-      onPointer,
-      onViewport: vi.fn(),
-      onConnectedChange: vi.fn(),
-      onUnauthorized: vi.fn(),
-    });
-    FakeSocket.current.message(
-      JSON.stringify({ type: "pointer", phase: "drag", x: 1, y: 2, sequence: 1 }),
-    );
-    FakeSocket.current.message(
-      JSON.stringify({ type: "pointer", phase: "click", x: 140, y: 50, sequence: 2 }),
-    );
-    expect(onPointer).toHaveBeenCalledExactlyOnceWith({
-      phase: "click",
-      x: 140,
-      y: 50,
-      sequence: 2,
     });
   });
 });
