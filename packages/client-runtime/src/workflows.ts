@@ -19,6 +19,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { markdownLinkDestinationScanner } from "@t3tools/shared/markdownLinks";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
+import { graphemeCutIndex } from "@t3tools/shared/String";
 import { parseUrl } from "@t3tools/shared/url";
 
 export interface WorkflowQuestionChoice {
@@ -928,13 +929,19 @@ export function workflowSaidStart(said: string, limit: number): string | null {
   }
   // One paragraph that runs on is cut at a word, which can still split markup but not a word.
   // Text with no space before the limit, such as Chinese, is cut at the limit, never inside a
-  // surrogate pair.
+  // character such as a flag or joined emoji.
   if (kept.length > limit * 2) {
     const space = kept.lastIndexOf(" ", limit);
-    const before = kept.charCodeAt(limit - 1);
-    const highSurrogateLast = before >= 0xd800 && before <= 0xdbff;
-    const end = space > 0 ? space : highSurrogateLast ? limit - 1 : limit;
-    kept = `${kept.slice(0, end)}…`;
+    if (space > 0) {
+      kept = `${kept.slice(0, space)}…`;
+    } else {
+      const characters = Array.from(kept);
+      let end = 0;
+      for (let units = 0; units + characters[end]!.length <= limit; end++) {
+        units += characters[end]!.length;
+      }
+      kept = `${characters.slice(0, graphemeCutIndex(characters, end)).join("")}…`;
+    }
   }
   return kept === normalized ? null : kept;
 }
@@ -1123,9 +1130,10 @@ export function workflowOneLine(text: string): string {
     .replace(
       /(?<![/\\*])(?!\*\.[\p{L}\p{N}_{*])(\*{1,3})(?![*/])(\S(?:.*?\S)??)(?<![/\\*])\1(?!\*)/gu,
       "$2",
-    )
-    .replace(/\0(\d+)\0/g, (match, index: string) => code[Number(index)] ?? match);
+    );
   // CJK sentences end in full-width marks with no space after them, before any closing quote.
+  // Code is still a placeholder here, so its punctuation never ends the sentence.
   const end = /[.!?](?=\s|$)|[。！？]["'”’）」』]?/.exec(plain);
-  return end === null ? plain : plain.slice(0, end.index + end[0].length);
+  const sentence = end === null ? plain : plain.slice(0, end.index + end[0].length);
+  return sentence.replace(/\0(\d+)\0/g, (match, index: string) => code[Number(index)] ?? match);
 }
