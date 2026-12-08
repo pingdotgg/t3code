@@ -450,8 +450,11 @@ function parseMarkdownImageAt(
   return null;
 }
 
-/** Collects link reference definitions outside fenced code blocks. */
-function collectReferenceDefinitions(lines: ReadonlyArray<string>): Map<string, string> {
+/** Collects link reference definitions outside fenced code blocks, and their lines when given `into`. */
+function collectReferenceDefinitions(
+  lines: ReadonlyArray<string>,
+  into?: string[],
+): Map<string, string> {
   const definitions = new Map<string, string>();
   let fence: string | null = null;
   for (const line of lines) {
@@ -468,6 +471,7 @@ function collectReferenceDefinitions(lines: ReadonlyArray<string>): Map<string, 
     }
     const match = LINK_REF_DEF.exec(line);
     if (match !== null) {
+      into?.push(line);
       const label = normalizeRefLabel(match[1]!);
       if (!definitions.has(label)) {
         definitions.set(label, (match[2] ?? match[3]!).trim());
@@ -582,22 +586,19 @@ export const markdownParts = cached((markdown: string): ReadonlyArray<MarkdownPa
     return [{ kind: "markdown", line: 0, text: markdown }];
   }
   const rawLines = markdown.split(/\r?\n/);
+  const definitionLines: string[] = [];
   const definitions = markdown.includes("]:")
-    ? collectReferenceDefinitions(rawLines)
+    ? collectReferenceDefinitions(rawLines, definitionLines)
     : new Map<string, string>();
   const parts: MarkdownPart[] = [];
   let lines: string[] = [];
   let start = 0;
   let fence: string | null = null;
   const flush = () => {
-    // A part renders without the document's definitions, so its reference images go inline.
-    const joined = lines.join("\n");
-    const text =
-      definitions.size === 0
-        ? joined
-        : rewriteMarkdownImages(joined, definitions, (url, reference) =>
-            reference ? url : undefined,
-          );
+    let text = lines.join("\n");
+    // Each part renders alone, so it carries the document's definitions for its references.
+    const missing = fence === null ? definitionLines.filter((line) => !lines.includes(line)) : [];
+    if (missing.length > 0 && text.trim().length > 0) text += `\n\n${missing.join("\n")}`;
     if (text.trim().length > 0) parts.push({ kind: "markdown", line: start, text });
     lines = [];
   };
@@ -680,23 +681,10 @@ export function rewriteInlineMarkdownImageUrls(
   if (replacements.size === 0 || (!markdown.includes("![") && !/<img\b/i.test(markdown))) {
     return markdown;
   }
-  const definitions = markdown.includes("]:")
-    ? collectReferenceDefinitions(markdown.split(/\r?\n/))
-    : new Map<string, string>();
-  return rewriteMarkdownImages(markdown, definitions, (url) => replacements.get(url));
-}
-
-/**
- * Rewrites the images outside code whose `replacement` is defined to inline `![alt](<url>)`
- * images. `reference` is true for images resolved through `definitions`.
- */
-function rewriteMarkdownImages(
-  markdown: string,
-  definitions: ReadonlyMap<string, string>,
-  replacement: (url: string, reference: boolean) => string | undefined,
-): string {
-  if (!markdown.includes("![") && !/<img\b/i.test(markdown)) return markdown;
   const rawLines = markdown.split(/\r?\n/);
+  const definitions = markdown.includes("]:")
+    ? collectReferenceDefinitions(rawLines)
+    : new Map<string, string>();
   let fence: string | null = null;
   let changed = false;
   const rewritten = rawLines.map((line) => {
@@ -732,17 +720,17 @@ function rewriteMarkdownImages(
       if (ch === "!" && line[pos + 1] === "[") {
         const parsed = parseMarkdownImageAt(line, pos, definitions);
         if (parsed !== null) {
-          const url = replacement(parsed.image.url, parsed.destStart < 0);
-          if (url !== undefined) {
+          const replacement = replacements.get(parsed.image.url);
+          if (replacement !== undefined) {
             changed = true;
             if (parsed.destStart >= 0 && parsed.destEnd >= parsed.destStart) {
               out += line.slice(cursor, parsed.destStart);
-              out += parsed.angled ? url : `<${url}>`;
+              out += parsed.angled ? replacement : `<${replacement}>`;
               cursor = parsed.destEnd;
             } else {
               const escapedAlt = parsed.image.alt.replace(/[\\[\]]/g, "\\$&");
               out += line.slice(cursor, parsed.start);
-              out += `![${escapedAlt}](<${url}>)`;
+              out += `![${escapedAlt}](<${replacement}>)`;
               cursor = parsed.end;
             }
           }
@@ -755,12 +743,12 @@ function rewriteMarkdownImages(
         const match = HTML_IMG_TAG.exec(line);
         if (match !== null && match.index === pos) {
           const parsed = parseHtmlImgTag(match[0]);
-          const url = parsed ? replacement(parsed.url, false) : undefined;
-          if (parsed !== null && url !== undefined) {
+          const replacement = parsed ? replacements.get(parsed.url) : undefined;
+          if (parsed !== null && replacement !== undefined) {
             changed = true;
             const escapedAlt = parsed.alt.replace(/[\\[\]]/g, "\\$&");
             out += line.slice(cursor, pos);
-            out += `![${escapedAlt}](<${url}>)`;
+            out += `![${escapedAlt}](<${replacement}>)`;
             cursor = pos + match[0].length;
           }
           pos += match[0].length;
