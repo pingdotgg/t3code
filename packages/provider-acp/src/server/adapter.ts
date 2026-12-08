@@ -6234,7 +6234,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             if (flavor.outlivingSubagentsAtWork !== undefined) {
               const carryover = yield* Ref.get(carryoverSubagents);
               const tracked = new Set([
-                ...context.subagents.keys(),
+                ...[...context.subagents.values()].map(nativeTaskId),
                 ...(idleOutlivingSubagents.get(context.nativeThreadId)?.keys() ?? []),
                 ...(carryover?.sessionId === context.nativeThreadId
                   ? carryover.subagents.map(nativeTaskId)
