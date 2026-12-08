@@ -176,8 +176,55 @@ const makeManualProviderMaintenanceCapabilities = (provider: ProviderDriverKind)
     packageName: null,
   });
 
-const hasModelCapabilities = (model: ServerProvider["models"][number]): boolean =>
-  (model.capabilities?.optionDescriptors?.length ?? 0) > 0;
+const hasCapabilityDescriptors = (
+  capabilities: ServerProvider["models"][number]["capabilities"],
+): boolean => (capabilities?.optionDescriptors?.length ?? 0) > 0;
+
+function mergeModelCapabilities(
+  previous: ServerProvider["models"][number]["capabilities"],
+  next: ServerProvider["models"][number]["capabilities"],
+  preserveDescriptorDefaults: boolean,
+): ServerProvider["models"][number]["capabilities"] {
+  if (!hasCapabilityDescriptors(next) && hasCapabilityDescriptors(previous)) {
+    return previous;
+  }
+  if (!preserveDescriptorDefaults) {
+    return next;
+  }
+  const previousDescriptors = previous?.optionDescriptors;
+  const nextDescriptors = next?.optionDescriptors;
+  if (!previousDescriptors?.length || !nextDescriptors?.length || next === null) {
+    return next;
+  }
+  let changed = false;
+  const mergedDescriptors = nextDescriptors.map((descriptor) => {
+    if (descriptor.currentValue !== undefined) return descriptor;
+    if (
+      descriptor.type === "select" &&
+      descriptor.options.some((option) => option.isDefault === true)
+    ) {
+      return descriptor;
+    }
+    const previousDescriptor = previousDescriptors.find(
+      (candidate) => candidate.id === descriptor.id && candidate.type === descriptor.type,
+    );
+    if (previousDescriptor?.currentValue === undefined) return descriptor;
+    if (
+      descriptor.type === "select" &&
+      typeof previousDescriptor.currentValue === "string" &&
+      descriptor.options.some((option) => option.id === previousDescriptor.currentValue)
+    ) {
+      changed = true;
+      return { ...descriptor, currentValue: previousDescriptor.currentValue };
+    }
+    if (descriptor.type === "boolean" && typeof previousDescriptor.currentValue === "boolean") {
+      changed = true;
+      return { ...descriptor, currentValue: previousDescriptor.currentValue };
+    }
+    return descriptor;
+  });
+  return changed ? { ...next, optionDescriptors: mergedDescriptors } : next;
+}
 
 const MAX_WORKSPACE_SNAPSHOTS_PER_PROVIDER = 16;
 
@@ -311,12 +358,20 @@ const mergeProviderModels = (
   const previousBySlug = new Map(previousModels.map((model) => [model.slug, model] as const));
   const preserveDefault =
     nextModels.length > 0 && !nextModels.some((model) => model.isDefault === true);
+  // Only Antigravity live sessions emit option lists without an authoritative default;
+  // other drivers (e.g. Codex when config/read fails) omit currentValue intentionally.
+  const preserveDescriptorDefaults = provider.driver === ProviderDriverKind.make("antigravity");
   const mergedModels = nextModels.map((model) => {
     const previousModel = previousBySlug.get(model.slug);
     if (!previousModel) {
       return model;
     }
-    const retainCapabilities = !hasModelCapabilities(model) && hasModelCapabilities(previousModel);
+    const mergedCapabilities = mergeModelCapabilities(
+      previousModel.capabilities,
+      model.capabilities,
+      preserveDescriptorDefaults,
+    );
+    const retainCapabilities = !Equal.equals(mergedCapabilities, model.capabilities);
     const retainDefault = preserveDefault && previousModel.isDefault === true;
     if (!retainCapabilities && !retainDefault) {
       return model;
@@ -326,7 +381,7 @@ const mergeProviderModels = (
       : undefined;
     return {
       ...model,
-      ...(retainCapabilities ? { capabilities: previousModel.capabilities } : {}),
+      ...(retainCapabilities ? { capabilities: mergedCapabilities } : {}),
       ...(retainDefault
         ? {
             isDefault: true,

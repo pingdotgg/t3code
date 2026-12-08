@@ -1951,6 +1951,148 @@ it.layer(
       );
     });
 
+    it("preserves cached descriptor defaults for Antigravity live updates without restoring withheld Codex defaults", () => {
+      const previousProvider = {
+        instanceId: ProviderInstanceId.make("antigravity"),
+        driver: ProviderDriverKind.make("antigravity"),
+        status: "ready",
+        enabled: true,
+        installed: true,
+        auth: { status: "authenticated", type: "oauth-personal" },
+        checkedAt: "2026-04-14T00:00:00.000Z",
+        version: "1.5.24",
+        models: [
+          {
+            slug: "gemini-4-carbon",
+            name: "Gemini 4 Carbon",
+            isCustom: false,
+            capabilities: createModelCapabilities({
+              optionDescriptors: [
+                {
+                  id: "thought_level",
+                  label: "Thinking Level",
+                  type: "select",
+                  role: "reasoning",
+                  currentValue: "medium",
+                  options: [
+                    { id: "low", label: "Low" },
+                    { id: "medium", label: "Medium" },
+                    { id: "high", label: "High" },
+                  ],
+                },
+              ],
+            }),
+          },
+        ],
+        slashCommands: [],
+        skills: [],
+      } satisfies ServerProvider;
+
+      const liveUpdate = {
+        ...previousProvider,
+        checkedAt: "2026-04-14T00:01:00.000Z",
+        models: [
+          {
+            slug: "gemini-4-carbon",
+            name: "Gemini 4 Carbon",
+            isCustom: false,
+            capabilities: createModelCapabilities({
+              optionDescriptors: [
+                {
+                  id: "thought_level",
+                  label: "Thinking Level",
+                  type: "select",
+                  role: "reasoning",
+                  options: [
+                    { id: "low", label: "Low" },
+                    { id: "medium", label: "Medium" },
+                    { id: "high", label: "High" },
+                    { id: "xhigh", label: "Extra High" },
+                  ],
+                },
+              ],
+            }),
+          },
+        ],
+      } satisfies ServerProvider;
+
+      const merged = ProviderRegistry.mergeProviderSnapshot(previousProvider, liveUpdate);
+      assert.deepStrictEqual(
+        merged.models.find((model) => model.slug === "gemini-4-carbon")?.capabilities
+          ?.optionDescriptors?.[0],
+        {
+          id: "thought_level",
+          label: "Thinking Level",
+          type: "select",
+          role: "reasoning",
+          currentValue: "medium",
+          options: [
+            { id: "low", label: "Low" },
+            { id: "medium", label: "Medium" },
+            { id: "high", label: "High" },
+            { id: "xhigh", label: "Extra High" },
+          ],
+        },
+      );
+
+      const previousCodex = {
+        ...previousProvider,
+        instanceId: ProviderInstanceId.make("codex"),
+        driver: ProviderDriverKind.make("codex"),
+        models: [
+          {
+            slug: "gpt-5.4",
+            name: "GPT-5.4",
+            isCustom: false,
+            capabilities: createModelCapabilities({
+              optionDescriptors: [
+                {
+                  id: "cyberAccessProgram",
+                  label: "Cyber Access",
+                  type: "select",
+                  currentValue: "daybreakBlue",
+                  options: [
+                    { id: "standard", label: "Standard" },
+                    { id: "daybreakBlue", label: "Daybreak Blue", isDefault: true },
+                  ],
+                },
+              ],
+            }),
+          },
+        ],
+      } satisfies ServerProvider;
+      const withheldCodex = {
+        ...previousCodex,
+        checkedAt: "2026-04-14T00:01:00.000Z",
+        models: [
+          {
+            slug: "gpt-5.4",
+            name: "GPT-5.4",
+            isCustom: false,
+            capabilities: createModelCapabilities({
+              optionDescriptors: [
+                {
+                  id: "cyberAccessProgram",
+                  label: "Cyber Access",
+                  type: "select",
+                  options: [
+                    { id: "standard", label: "Standard" },
+                    { id: "daybreakBlue", label: "Daybreak Blue" },
+                  ],
+                },
+              ],
+            }),
+          },
+        ],
+      } satisfies ServerProvider;
+
+      const mergedCodex = ProviderRegistry.mergeProviderSnapshot(previousCodex, withheldCodex);
+      assert.strictEqual(
+        mergedCodex.models[0]?.capabilities?.optionDescriptors?.[0]?.currentValue,
+        undefined,
+      );
+    });
+
     it.effect("invalidates model caches only for an explicit model refresh", () =>
       Effect.gen(function* () {
         const forceRefreshCalls = yield* Ref.make(0);
