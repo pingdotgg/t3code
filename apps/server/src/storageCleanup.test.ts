@@ -718,10 +718,12 @@ const runCleanupTest = <A, E>(
 const legacyCheckpointRef = (threadId: string, turn: number) =>
   `refs/t3/checkpoints/${Base64Url.encode(threadId)}/turn/${turn}`;
 
-const checkpointCleanupFixture = Effect.fn("test.checkpointCleanupFixture")(function* () {
+const checkpointCleanupFixture = Effect.fn("test.checkpointCleanupFixture")(function* (
+  storageCleanup: StorageCleanupSettings = DEFAULT_SERVER_SETTINGS.storageCleanup,
+) {
   const sql = yield* SqlClient.SqlClient;
   const git = yield* GitVcsDriver.GitVcsDriver;
-  const fixture = yield* cleanupFixture(DEFAULT_SERVER_SETTINGS.storageCleanup, sql);
+  const fixture = yield* cleanupFixture(storageCleanup, sql);
   const { repo, worktree, command } = fixture;
   const timestamp = DateTime.formatIso(at(0));
   yield* sql`INSERT INTO projection_projects ${sql.insert({
@@ -832,6 +834,29 @@ describe("checkpoint ref cleanup", () => {
         yield* sql`UPDATE orchestration_v2_projection_threads SET deleted_at = 'deleted' WHERE thread_id = 'child'`;
         yield* service.runNow;
         expect(yield* listRefs()).toEqual([]);
+      }).pipe(Effect.provide(Sqlite.layerMemory)),
+    ),
+  );
+
+  it.live.each([
+    { fork: false, label: "prunes" },
+    { fork: true, label: "keeps a fork source's" },
+  ])("$label refs of a live thread whose worktree cleanup removes", ({ fork }) =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        const { service, fs, worktree, addThread, listRefs } = yield* checkpointCleanupFixture({
+          ...DEFAULT_SERVER_SETTINGS.storageCleanup,
+          worktreeAfterDays: 8,
+        });
+        const removed = yield* addThread("thread-1");
+        const retained = [
+          ...(fork ? removed : []),
+          ...(yield* addThread("other", fork ? { source: "thread-1" } : {})),
+        ];
+        const report = yield* service.runNow;
+        expect(report.entries.find((entry) => entry.path === worktree)?.outcome).toBe("removed");
+        expect(yield* fs.exists(worktree)).toBe(false);
+        expect(yield* listRefs()).toEqual(retained.sort());
       }).pipe(Effect.provide(Sqlite.layerMemory)),
     ),
   );
