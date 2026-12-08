@@ -8,6 +8,7 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
+import * as DateTime from "effect/DateTime";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -312,6 +313,7 @@ const make = Effect.gen(function* () {
   const executionLock = yield* Semaphore.make(1);
   let globalStopSignal = Deferred.makeUnsafe<void>();
   let stopEpoch = 0;
+  let lastGlobalStopAt = 0;
   const threadStopSignals = new Map<ThreadId, Deferred.Deferred<void>>();
   const activeDesktopRuns = new Map<ThreadId, RunId>();
   const stoppedRuns = new Set<string>();
@@ -888,7 +890,16 @@ const make = Effect.gen(function* () {
       const runKey = runKeyOf(threadId, activeRun.id);
       // One synchronous step, so stopAll either sees this run or this run sees the stop.
       const signals = yield* Effect.sync(() => {
-        if (stopEpoch !== entryStopEpoch) addBoundedSet(stoppedRuns, runKey);
+        if (stopEpoch !== entryStopEpoch) {
+          // Only the run the stop cut into stays stopped; one that started after it resumes.
+          if (
+            activeRun.startedAt != null &&
+            DateTime.toEpochMillis(activeRun.startedAt) <= lastGlobalStopAt
+          ) {
+            addBoundedSet(stoppedRuns, runKey);
+          }
+          return undefined;
+        }
         if (stoppedRuns.has(runKey)) return undefined;
         activeDesktopRuns.set(threadId, activeRun.id);
         return { globalSignal: globalStopSignal, threadSignal: threadStopSignalOf(threadId) };
@@ -1059,6 +1070,7 @@ const make = Effect.gen(function* () {
   const stopAll: DesktopActions["Service"]["stopAll"] = Effect.fn("DesktopActions.stopAll")(
     function* (reason) {
       const stopReason = nonEmptyString(reason) ?? DEFAULT_STOP_REASON;
+      const stoppedAt = yield* Clock.currentTimeMillis;
       // Marking runs and swapping signals is one synchronous step, so no run slips between them.
       // A global stop covers every thread, so the per-thread signals are spent with it.
       const { affected, prevGlobal, prevThreadSignals } = yield* Effect.sync(() => {
@@ -1068,6 +1080,7 @@ const make = Effect.gen(function* () {
           addBoundedSet(stoppedRuns, runKeyOf(threadId, runId));
         }
         stopEpoch += 1;
+        lastGlobalStopAt = stoppedAt;
         const prevGlobal = globalStopSignal;
         globalStopSignal = Deferred.makeUnsafe<void>();
         const prevThreadSignals = [...threadStopSignals.values()];
