@@ -21,7 +21,10 @@ export class FileSaveCoordinator<A = unknown, E = unknown> {
   private lastChangeAt = 0;
   private saving = false;
   private disposed = false;
+  private discarded = false;
+  private flushFailed = false;
   private flushing = false;
+  private settleWaiters: Array<(succeeded: boolean) => void> = [];
   /** Set when the editor flushes or closes during a write, so a failed write of the newest draft is retried once. */
   private retryFailedWrite = false;
 
@@ -41,12 +44,23 @@ export class FileSaveCoordinator<A = unknown, E = unknown> {
     return this.latestRevision === this.confirmedRevision ? null : this.latestContents;
   }
 
-  /** Writes the newest draft now instead of after the debounce, then any draft queued behind it. */
-  flush(): void {
+  /** Writes the newest draft now; resolves true only when that draft reached the server. */
+  flush(): Promise<boolean> {
     this.clearTimer();
     this.flushing = true;
     this.retryFailedWrite = this.saving;
+    const settled = new Promise<boolean>((resolve) => this.settleWaiters.push(resolve));
     void this.persistLatest();
+    return settled;
+  }
+
+  /** Drops the pending draft without writing it, for a file that was deleted. */
+  discard(): void {
+    this.discarded = true;
+    this.disposed = true;
+    this.clearTimer();
+    this.options.onPendingChange(false);
+    this.settle();
   }
 
   dispose(): void {
@@ -71,6 +85,10 @@ export class FileSaveCoordinator<A = unknown, E = unknown> {
   }
 
   private async persistLatest(): Promise<void> {
+    if (this.discarded) {
+      this.settle();
+      return;
+    }
     if (this.saving) return;
     if (this.latestRevision === this.confirmedRevision || this.options.canPersist?.() === false) {
       this.settle();
@@ -84,9 +102,11 @@ export class FileSaveCoordinator<A = unknown, E = unknown> {
     const succeeded = result._tag === "Success";
     let confirmed = false;
     if (succeeded) {
+      this.flushFailed = false;
       this.confirmedRevision = revision;
       confirmed = this.options.onConfirmed(contents) !== false;
     } else {
+      this.flushFailed = true;
       this.options.onFailed?.(result);
     }
 
@@ -115,6 +135,9 @@ export class FileSaveCoordinator<A = unknown, E = unknown> {
   private settle(): void {
     this.flushing = false;
     this.retryFailedWrite = false;
+    const waiters = this.settleWaiters;
+    this.settleWaiters = [];
+    for (const resolve of waiters) resolve(!this.flushFailed);
     this.options.onSettled?.();
   }
 }

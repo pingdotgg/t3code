@@ -199,6 +199,21 @@ export function useChatTerminalActions(input: ChatTerminalActionsInput) {
     void launched.result;
   };
   const createNewTerminalStable = useStableCallback(createNewTerminal);
+  /** Opens the folder in the bottom drawer as a new tab. */
+  const openTerminalAtFolder = (folderPath: string) => {
+    if (!activeThreadRef || !hasTerminalWriteAccess()) return;
+    // The drawer lives in the chat column, which is inert while the right panel is maximized.
+    useRightPanelStore.getState().setMaximized(activeThreadRef, false);
+    const launched = terminalActions.launchTerminal({
+      place: (terminalId) => storeNewTerminal(activeThreadRef, terminalId),
+      location: { cwd: folderPath, worktreePath: activeThread?.worktreePath ?? null },
+    });
+    if (!launched) return;
+    focusTerminal(activeThreadRef, launched.terminalId);
+    focusActiveDrawerTerminal(activeThreadRef);
+    void launched.result;
+  };
+  const openTerminalAtFolderStable = useStableCallback(openTerminalAtFolder);
   const closeTerminal = (terminalId: string) => {
     if (!hasTerminalWriteAccess() || !activeThreadRef) return;
     terminalActions.closeTerminalSession(terminalId, activeThreadRef);
@@ -467,6 +482,7 @@ export function useChatTerminalActions(input: ChatTerminalActionsInput) {
     addTerminalSurfaceStable,
     closePanelTerminalStable,
     createNewTerminalStable,
+    openTerminalAtFolderStable,
     lastInvokedScriptByProjectId,
     requestClosePanelTerminalStable,
     requestCloseTerminalStable,

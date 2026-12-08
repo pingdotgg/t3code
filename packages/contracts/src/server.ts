@@ -1114,6 +1114,10 @@ export const ServerConfig = Schema.Struct({
   shellOlderSettled: Schema.optionalKey(Schema.Boolean),
   shellRevealInFileManager: Schema.optionalKey(Schema.Boolean),
   shellRevealInFileManagerKind: Schema.optionalKey(FileManagerRevealKind),
+  /** The server can move deleted entries to the host's OS trash. */
+  canTrash: Schema.optionalKey(Schema.Boolean),
+  /** The server exposes create-directory and delete-entry for the Files panel. */
+  fileManagement: Schema.optionalKey(Schema.Boolean),
   threadResumeCompletionMarker: Schema.optionalKey(Schema.Boolean),
   /** Send window fields only when advertised. */
   threadSnapshotPagination: Schema.optionalKey(Schema.Boolean),

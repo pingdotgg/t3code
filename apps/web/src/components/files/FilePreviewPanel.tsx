@@ -177,6 +177,10 @@ interface FilePreviewPanelProps {
   /** Retained descendant breadcrumb path after navigating up; see navigateFolder. */
   folderTrail: string | undefined;
   onPendingChange: (relativePath: string, pending: boolean) => void;
+  onEntryDeleted?: (relativePath: string) => void;
+  onBeforeDelete?: (relativePath: string) => boolean | void | Promise<boolean | void>;
+  onDeleteFailed?: (relativePath: string) => void;
+  onOpenTerminalAtFolder?: (absolutePath: string) => void;
   selectedFilePending: boolean;
   workspaceMutationId: string | null;
 }
@@ -1351,6 +1355,10 @@ function FilePreviewPanelContent({
   onNavigateFolder,
   folderTrail,
   onPendingChange,
+  onEntryDeleted,
+  onBeforeDelete,
+  onDeleteFailed,
+  onOpenTerminalAtFolder,
   selectedFilePending,
   workspaceMutationId,
 }: FilePreviewPanelProps) {
@@ -2101,6 +2109,10 @@ function FilePreviewPanelContent({
                 }}
                 answersPanelFind={!previewPath}
                 workspaceMutationId={workspaceMutationId}
+                {...(onEntryDeleted ? { onEntryDeleted } : {})}
+                {...(onBeforeDelete ? { onBeforeDelete } : {})}
+                {...(onDeleteFailed ? { onDeleteFailed } : {})}
+                {...(onOpenTerminalAtFolder ? { onOpenTerminalAtFolder } : {})}
                 {...(previewPath
                   ? {
                       onRefreshSelectedFile: () => {

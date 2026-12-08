@@ -80,6 +80,7 @@
     "stream-json": "3.7.0",
     "tldts": "catalog:",
     "transcribe-cpp": "0.4.1",
+    "trash": "10.1.1",
     "undici": "catalog:",
     "yaml": "catalog:",
     "yauzl": "^3.4.0",
