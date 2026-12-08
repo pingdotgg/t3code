@@ -348,6 +348,7 @@ export function DevicePreviewScreen(props?: { readonly inspector?: DevicePreview
                 fontWeight="medium"
                 color={theme.foreground}
                 numberOfLines={1}
+                iosRenderer="label"
                 textAlign="center"
                 layout={{ flex: 1 }}
               >
