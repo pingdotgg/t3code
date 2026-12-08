@@ -42,6 +42,7 @@ import {
   readAntigravityPendingReply,
   readAntigravitySubagentTranscript,
 } from "../../provider/acp/AntigravityChildWork.ts";
+import { ANTIGRAVITY_CONVERSATION_PROGRESS_INSTRUCTIONS } from "../../provider/acp/antigravityConversationProgress.halo.ts";
 import { readAntigravityClientTextFile } from "../../provider/acp/AntigravityClientFiles.ts";
 import { watchAntigravityPromptOutcome } from "../../provider/acp/AntigravityTurnOutcome.ts";
 import {
@@ -178,11 +179,7 @@ export function makeAntigravityAcpAdapterFlavor(
           options.makeRuntime({
             ...input,
             clientFileReads: true,
-            sessionSystemPromptAppend: `${PULL_REQUEST_LINKING_INSTRUCTIONS}
-
-<conversation_progress>
-For work involving multiple steps or tools, send a brief progress update to the user in your normal assistant message before starting. Share another brief update when you make a meaningful discovery or decision. Keep routine execution details in tool calls, and answer simple requests directly.
-</conversation_progress>`,
+            sessionSystemPromptAppend: `${PULL_REQUEST_LINKING_INSTRUCTIONS}\n\n${ANTIGRAVITY_CONVERSATION_PROGRESS_INSTRUCTIONS}`,
           }),
         )
         .pipe(Effect.provideService(Scope.Scope, scope));
