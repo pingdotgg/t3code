@@ -723,6 +723,26 @@ describe("Working shelf (beta)", () => {
         ).toEqual(["Project web on Machine local", "Project web on Machine remote"]);
       });
 
+      it.each([
+        { name: "under its heading", over: "heading:W" },
+        { name: "between its members", over: "w1" },
+      ])("adds a thread dropped $name to a group listed under Working", ({ over }) => {
+        // One member of W runs, so the whole group lists under Working.
+        const working: readonly SidebarListItem[] = [
+          marker("pinned-header"),
+          marker("pinned-divider"),
+          row("a", "active"),
+          row("b", "active"),
+          marker("working-header"),
+          { kind: "group", key: "heading:W", section: "working", group: "W" },
+          { kind: "thread", key: "w1", section: "working", group: "W" },
+          { kind: "thread", key: "w2", section: "working", group: "W" },
+          marker("settled-header"),
+          row("s1", "settled"),
+        ];
+        expect(resolveSidebarDropTarget(working, "b", over)?.group).toBe("W");
+      });
+
       it("moves a group as one block, past another group and never into it", () => {
         expect(resolveSidebarDropTarget(grouped, "heading:G", "s1")).toBeNull();
         const target = resolveSidebarDropTarget(grouped, "heading:G", "heading:H")!;
