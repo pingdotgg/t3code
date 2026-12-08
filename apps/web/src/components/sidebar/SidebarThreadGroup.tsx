@@ -195,6 +195,7 @@ export function SidebarThreadGroup(props: {
   draggable: boolean;
   /** The drag left the list, so the heading stays in place. */
   contextDrag: boolean;
+  isDropTarget: boolean;
   onToggle: () => void;
   onSettle: () => void;
   timestampFormat: TimestampFormat;
@@ -264,6 +265,7 @@ export function SidebarThreadGroup(props: {
         onClick={props.onToggle}
         className={cn(
           "flex h-full min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md px-1.5 text-left text-sm font-medium outline-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+          props.isDropTarget && "bg-sidebar-row-hover",
           active ? "text-thread-group" : "text-sidebar-foreground",
         )}
       >

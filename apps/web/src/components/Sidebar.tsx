@@ -2338,7 +2338,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   }, [listMotionPass, shelfLayoutKey]);
   const handleThreadDragOver = (event: DragOverEvent) => {
     const target = event.over
-      ? resolveSidebarDropTarget(sidebarListItems, String(event.active.id), String(event.over.id))
+      ? (planWorkingGroupDrop(String(event.active.id), String(event.over.id)) ??
+        resolveSidebarDropTarget(sidebarListItems, String(event.active.id), String(event.over.id)))
       : null;
     const targetSection = target?.section ?? null;
     const targetGroup = target?.group ?? null;
@@ -2378,6 +2379,27 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   );
   const draggedKey = dragState?.activeKey;
   const dragActivationY = dragState?.activationY;
+  // Working order follows activity. Dropping on a group only changes membership, like the menu.
+  const planWorkingGroupDrop = (activeKey: string, overId: string) => {
+    const source = sectionByThreadKey.get(activeKey);
+    if (source !== "pinned" && source !== "active") return null;
+    const outline = groupOutlines.get(overId) ?? outlines.get(overId);
+    if (outline?.section !== "working") return null;
+    const thread = threadByKey.get(activeKey);
+    if (
+      !thread ||
+      thread.group?.id === outline.group.id ||
+      !reorderableKeys.has(activeKey) ||
+      !readEnvironmentThreadGroupsEnabled(thread.environmentId)
+    ) {
+      return null;
+    }
+    return {
+      section: outline.section,
+      group: outline.group.id,
+      change: { thread, group: outline.group },
+    };
+  };
   // What dropping the dragged row on `overId` does. Null when the drop changes nothing.
   const planDrop = (activeKey: string, overId: string) => {
     const target = resolveSidebarDropTarget(sidebarListItems, activeKey, overId);
@@ -2463,15 +2485,26 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const dndCollisionDetection =
     draggedKey === undefined
       ? createSidebarCollisionDetection(() => true)
-      : createSidebarCollisionDetection((id) => planDrop(draggedKey, id) !== null, {
-          items: sidebarListItems,
-          activationY: dragActivationY ?? null,
-        });
+      : createSidebarCollisionDetection(
+          (id) =>
+            planWorkingGroupDrop(draggedKey, id) !== null || planDrop(draggedKey, id) !== null,
+          { items: sidebarListItems, activationY: dragActivationY ?? null },
+        );
   const handleThreadDragEnd = (event: DragEndEvent) => {
     if (projectFolders !== null) return;
     // dnd-kit publishes `over` in an effect, one commit behind the measured collisions.
     const overId = event.collisions?.[0]?.id ?? event.over?.id;
-    const planned = overId === undefined ? null : planDrop(String(event.active.id), String(overId));
+    if (overId === undefined) return;
+    const draggedId = String(event.active.id);
+    const targetId = String(overId);
+    const workingGroup = planWorkingGroupDrop(draggedId, targetId);
+    if (workingGroup) {
+      if (checkThreadOperations([workingGroup.change.thread])) {
+        void setThreadGroups([workingGroup.change]);
+      }
+      return;
+    }
+    const planned = planDrop(draggedId, targetId);
     if (planned === null) return;
     const { plan, target, thread: activeThread, group } = planned;
     const activeKey = threadShellKey(activeThread);
@@ -4086,6 +4119,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             canEdit={canOperateThreads(outline.members)}
                             canSettle={canOperateThreads(outline.members, true)}
                             contextDrag={isContextDrag}
+                            isDropTarget={
+                              item.section === "working" &&
+                              dragTargetSection === "working" &&
+                              dragState?.targetGroup === item.group
+                            }
                             draggable={
                               (item.section === "pinned" || item.section === "active") &&
                               optimisticDrop === null

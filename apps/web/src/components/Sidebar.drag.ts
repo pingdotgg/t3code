@@ -93,6 +93,11 @@ export function createSidebarCollisionDetection(
   const divider = items?.findIndex((item) => sidebarListItemId(item) === dividerId) ?? -1;
   const shelf = items?.findIndex(isShelfHeader) ?? -1;
   const shelfId = items && shelf >= 0 ? sidebarListItemId(items[shelf]!) : null;
+  const workingGroupRows = new Set(
+    items
+      ?.filter((item) => item.kind !== "marker" && item.section === "working" && item.group)
+      .map(sidebarListItemId),
+  );
   let previousY = activationY;
   let previousTop: number | undefined;
   let section: "pinned" | "active" | undefined;
@@ -113,6 +118,22 @@ export function createSidebarCollisionDetection(
     };
     if (items && source?.kind === "group")
       return [{ id: groupDragOver(items, source, args, valid) }];
+    if (
+      pointer &&
+      source?.kind === "thread" &&
+      (source.section === "active" || source.section === "pinned") &&
+      workingGroupRows.size > 0
+    ) {
+      // Joining a Working group doesn't open a reorder slot. Use the row under the pointer.
+      const owner = args.droppableContainers.find(({ id }) => id === source.key)?.node.current
+        ?.ownerDocument;
+      const hits = owner?.elementsFromPoint(pointer.x, pointer.y);
+      const hit = args.droppableContainers.find(
+        ({ id, node }) =>
+          workingGroupRows.has(String(id)) && node.current && hits?.includes(node.current),
+      );
+      if (hit && valid(String(hit.id))) return [{ id: hit.id }];
+    }
     if (items && pointer && boundary && source && divider >= 0) {
       section ??= source.section === "pinned" ? "pinned" : "active";
       // Scroll moves the pointer through the list too. Opening a gap moves only the label.
@@ -151,7 +172,11 @@ export function createSidebarCollisionDetection(
     nearest ??= closestCenter(args)[0]?.id;
     if (nearest === undefined) return [];
     if (nearest === active.id) return [{ id: nearest }];
-    return [{ id: valid(String(nearest)) ? nearest : active.id }];
+    return [
+      {
+        id: !workingGroupRows.has(String(nearest)) && valid(String(nearest)) ? nearest : active.id,
+      },
+    ];
   };
 }
 
