@@ -20,4 +20,6 @@ RUN npm install -g /tmp/t3.tgz @anthropic-ai/claude-code@2.1.332 @openai/codex@0
   && rm -rf /tmp/t3.tgz /root/.npm
 COPY profile.d/ /etc/profile.d/
 # Daytona runs this on every boot with the sandbox's env, which names everything per sandbox.
-CMD ["t3"]
+# Daytona does not restart a CMD that exits, so a crashed `t3` comes back here; a stop still
+# reaches `t3` and ends the loop.
+CMD ["sh", "-c", "trap 'kill -TERM $pid 2>/dev/null; wait $pid; exit 0' TERM INT; while :; do t3 & pid=$!; wait $pid; echo \"t3 exited with code $?; restarting\" >&2; sleep 2; done"]
