@@ -130,6 +130,23 @@ function cpuIdleBetween(before: CpuReading | null, after: CpuReading | null): nu
   );
 }
 
+// hwmon drivers that report the CPU package or its cores, not the chipset, GPU or drives.
+const CPU_HWMON_NAMES = new Set([
+  "coretemp",
+  "k10temp",
+  "zenpower",
+  "cpu_thermal",
+  "cpu-thermal",
+  "soc_thermal",
+]);
+// Thermal zones some hosts expose instead, such as VMs or ARM boards without a CPU hwmon.
+const CPU_THERMAL_ZONE_TYPE = /^(x86_pkg_temp|cpu|soc)/i;
+
+function hottestReading(readings: ReadonlyArray<number | null>): number | null {
+  const valid = readings.filter((reading) => reading !== null);
+  return valid.length === 0 ? null : Math.round(Math.max(...valid));
+}
+
 function darwinAvailableMemory(output: string): number | null {
   const pageSize = /page size of (\d+) bytes/.exec(output)?.[1];
   const free = /^Pages free:\s+(\d+)\./m.exec(output)?.[1];
@@ -1090,6 +1107,63 @@ const make = Effect.fn("makeHostResources")(function* () {
     } satisfies HostPressure;
   });
 
+  const listDirectory = (path: string) =>
+    fs.readDirectory(path).pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
+  const readMilliCelsius = Effect.fnUntraced(function* (path: string) {
+    const value = Number((yield* readFile(path)).trim()) / 1000;
+    // Disconnected sensors read 0 or absurd values.
+    return Number.isFinite(value) && value > 0 && value < 150 ? value : null;
+  });
+
+  // Linux only: macOS and Windows expose CPU sensors only to privileged or native readers.
+  const readCpuTemperature = Effect.fnUntraced(function* () {
+    if (platform !== "linux") return null;
+    const hwmonReadings: Array<number | null> = [];
+    for (const entry of yield* listDirectory("/sys/class/hwmon")) {
+      const directory = `/sys/class/hwmon/${entry}`;
+      if (!CPU_HWMON_NAMES.has((yield* readFile(`${directory}/name`)).trim())) continue;
+      for (const file of yield* listDirectory(directory)) {
+        if (!/^temp\d+_input$/.test(file)) continue;
+        hwmonReadings.push(yield* readMilliCelsius(`${directory}/${file}`));
+      }
+    }
+    const fromHwmon = hottestReading(hwmonReadings);
+    if (fromHwmon !== null) return fromHwmon;
+    const zoneReadings: Array<number | null> = [];
+    for (const entry of yield* listDirectory("/sys/class/thermal")) {
+      if (!entry.startsWith("thermal_zone")) continue;
+      const directory = `/sys/class/thermal/${entry}`;
+      if (!CPU_THERMAL_ZONE_TYPE.test((yield* readFile(`${directory}/type`)).trim())) continue;
+      zoneReadings.push(yield* readMilliCelsius(`${directory}/temp`));
+    }
+    return hottestReading(zoneReadings);
+  });
+
+  const osName = yield* Effect.cached(
+    Effect.gen(function* () {
+      if (platform === "linux") {
+        const release = yield* readFile("/etc/os-release");
+        const pretty = /^PRETTY_NAME=(.*)$/m.exec(release)?.[1]?.replace(/^["']|["']$/g, "");
+        return pretty?.trim() || null;
+      }
+      if (platform === "darwin") {
+        const version = yield* spawner
+          .string(
+            ChildProcess.make("/usr/bin/sw_vers", ["-productVersion"], {
+              stdin: "ignore",
+              stderr: "ignore",
+            }),
+          )
+          .pipe(
+            Effect.timeout("1 second"),
+            Effect.orElseSucceed(() => ""),
+          );
+        return version.trim() ? `macOS ${version.trim()}` : "macOS";
+      }
+      return NodeOS.version().trim() || null;
+    }),
+  );
+
   const sample = Effect.fn("HostResources.sample")(function* () {
     const cgroup = yield* serverCgroup;
     const previousCpu = yield* readServerCpu(cgroup);
@@ -1155,7 +1229,11 @@ const make = Effect.fn("makeHostResources")(function* () {
       );
     }
     const { disk, disks } = yield* sampleDisks;
+    const name = yield* osName;
     return {
+      cpuTemperatureCelsius: yield* readCpuTemperature(),
+      uptimeSeconds: Math.max(0, Math.floor(NodeOS.uptime())),
+      ...(name === null ? {} : { osName: name }),
       sampledAt: DateTime.toEpochMillis(yield* DateTime.now),
       cpuUtilization,
       cpuCount,
