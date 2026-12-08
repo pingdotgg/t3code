@@ -614,31 +614,37 @@ export function createSteadyShellAtoms<E>(input: {
   };
 
   /**
-   * The enabled environments `matches` picks, empty until some have matched for
+   * The enabled environments `matches` picks, each once it has matched for
    * `SYNCING_SHOW_DELAY_MS`, so a quick resume shows nothing.
    */
   const delayedEnvironmentIdsAtom = (
     label: string,
     matches: (get: Atom.AtomContext, environmentId: EnvironmentId) => boolean,
   ) => {
-    // Kept outside the atom, like `state`: when the current run of matches began.
-    let since: number | null = null;
+    // Kept outside the atom, like `state`: when each environment's current run of matches began.
+    const since = new Map<EnvironmentId, number>();
     return Atom.make((get): ReadonlySet<EnvironmentId> => {
+      const at = now();
+      const matched = new Set<EnvironmentId>();
       const ids = new Set<EnvironmentId>();
+      let wakeAt = Infinity;
       for (const environmentId of enabledEnvironmentIds(get(input.catalogValueAtom))) {
-        if (matches(get, environmentId)) ids.add(environmentId);
+        if (!matches(get, environmentId)) continue;
+        matched.add(environmentId);
+        const start = since.get(environmentId) ?? at;
+        since.set(environmentId, start);
+        const showAt = start + SYNCING_SHOW_DELAY_MS;
+        if (at >= showAt) ids.add(environmentId);
+        else wakeAt = Math.min(wakeAt, showAt);
       }
-      if (ids.size === 0) {
-        since = null;
-        return NO_ENVIRONMENTS;
+      for (const environmentId of since.keys()) {
+        if (!matched.has(environmentId)) since.delete(environmentId);
       }
-      since ??= now();
-      const showAt = since + SYNCING_SHOW_DELAY_MS;
-      if (now() < showAt) {
-        const timer = setTimeout(() => get.refreshSelf(), showAt - now());
+      if (wakeAt !== Infinity) {
+        const timer = setTimeout(() => get.refreshSelf(), wakeAt - at);
         get.addFinalizer(() => clearTimeout(timer));
-        return NO_ENVIRONMENTS;
       }
+      if (ids.size === 0) return NO_ENVIRONMENTS;
       const previous = Option.getOrNull(get.self<ReadonlySet<EnvironmentId>>());
       return previous !== null &&
         previous.size === ids.size &&

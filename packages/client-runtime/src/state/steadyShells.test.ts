@@ -699,6 +699,21 @@ describe("createSteadyShellAtoms", () => {
     setA({ phase: "connecting", stage: "preparing", attempt: 2, lastFailure }, "synchronizing");
     expect(shown()).toEqual([[A], []]);
 
+    // The app returns again while A still retries. B gets its own delay, and answers within it.
+    registry.set(foreground, 2);
+    expect(shown()).toEqual([[A], []]);
+    registry.set(
+      connections(B),
+      AsyncResult.success<SupervisorConnectionState>({
+        ...AVAILABLE_CONNECTION_STATE,
+        desired: true,
+        phase: "connected",
+        confirmedResumes: 2,
+      }),
+    );
+    vi.advanceTimersByTime(SYNCING_SHOW_DELAY_MS);
+    expect(shown()).toEqual([[A], []]);
+
     // Fresh rows from the new socket end the doubt.
     setA({ phase: "connected" }, "live");
     expect(shown()).toEqual([[], []]);
