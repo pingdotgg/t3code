@@ -614,6 +614,19 @@ describe("synchronized model preferences", () => {
       ],
     });
     expect(clearedLabel.pins).toEqual([{ provider, model: "sol", options: standardHighOptions }]);
+    const staleRename = applyServerSettingsPatch(removed, {
+      setModelPins: [
+        {
+          provider,
+          model: "sol",
+          options: fastHighOptions,
+          label: "Gone",
+          pin: true,
+          renameOnly: true,
+        },
+      ],
+    });
+    expect(staleRename.pins).toEqual(removed.pins);
   });
 
   it("allows duplicate model pins with distinct ids and renames/removes them independently", () => {

@@ -170,7 +170,7 @@ export function ModelRowContent(
         className={cn(
           "min-h-[44px] w-[30px] items-center justify-center android:min-h-[48px]",
           "-mr-[5.5px]",
-          props.onToggleHidden ? "-ml-[9.5px]" : "-ml-2",
+          props.onToggleHidden ? "ml-0" : "-ml-2",
         )}
         disabled={!props.favoritesLoaded}
         onPress={props.onToggleFavorite}

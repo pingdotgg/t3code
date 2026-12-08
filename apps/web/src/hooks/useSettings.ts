@@ -677,6 +677,7 @@ export function useRenameEnvironmentModelPin(environmentId: EnvironmentId | null
           ...(normalizedOptions ? { options: normalizedOptions } : {}),
           label: trimmed.length > 0 ? trimmed : null,
           pin: true,
+          renameOnly: true,
         },
       ],
     });

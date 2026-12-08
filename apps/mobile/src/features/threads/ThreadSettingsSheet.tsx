@@ -1,4 +1,5 @@
 import {
+  getPinPromptChange,
   getPromptControlledTraits,
   getTraitSelectChange,
 } from "@t3tools/client-runtime/model-traits";
@@ -114,7 +115,6 @@ import {
 import { useSearchToolbarInset } from "../../components/ui/useBarInset";
 import type { AppBarSearch } from "../../components/ui/AppBar";
 import type { AppBarMenuItem } from "../../components/ui/AppBar.types";
-import { NATIVE_MAIL_SEARCH_TOOLBAR_SUPPORTED } from "../layout/native-mail-search-toolbar";
 import { ModelRow, ChoiceRow } from "./ThreadSettingsRows";
 import {
   buildEffectivePinOptions,
@@ -675,7 +675,7 @@ function ThreadSettingsSessionProvider(
     const nextPin: ModelPin = {
       id: uuidv4(),
       provider: currentSelection.instanceId,
-      model: currentSelection.model,
+      model: displayedModel.slug,
       ...(explicitOptions.length > 0 ? { options: [...explicitOptions] } : {}),
     };
     const nextPins = [...modelPins, nextPin];
@@ -750,6 +750,7 @@ function ThreadSettingsSessionProvider(
               ...(normalizedOptions ? { options: normalizedOptions } : {}),
               label: trimmed.length > 0 ? trimmed : null,
               pin: true,
+              renameOnly: true,
             },
           ],
         },
@@ -769,7 +770,24 @@ function ThreadSettingsSessionProvider(
       );
       return false;
     }
+    const promptChange = getPinPromptChange(
+      resolveProviderOptionDescriptors({
+        capabilities: item.option.capabilities,
+        selections: [...item.explicitOptions],
+      }),
+      props.prompt,
+    );
+    if (!promptChange) {
+      Dialog.alert(
+        gt`Reasoning controlled by prompt`,
+        gt`Your prompt contains "ultrathink" in the text. Remove it to change this option.`,
+      );
+      return false;
+    }
     void Haptics.selectionAsync();
+    if (promptChange.prompt !== props.prompt) {
+      props.onPromptChange(promptChange.prompt);
+    }
     if (isApplied(item.option)) {
       setPendingModel(null);
       setStagedPrompt(null);
@@ -1166,7 +1184,9 @@ function buildThreadSettingsCatalogItems(
     session.providerFilter === null
       ? session.providerGroups
       : session.providerGroups.filter((group) => group.providerKey === session.providerFilter);
-  const resolvedPins = searching ? [] : resolveVisiblePinnedModels(session.modelPins, scopedGroups);
+  const allResolvedPins = resolveVisiblePinnedModels(session.modelPins, scopedGroups);
+  const resolvedPins = searching ? [] : allResolvedPins;
+  const pinnedKeys = new Set(allResolvedPins.map((pin) => pin.option.key));
   const showPinnedModelsSection =
     !searching &&
     (resolvedPins.length > 0 ||
@@ -1222,6 +1242,7 @@ function buildThreadSettingsCatalogItems(
         query: session.searchQuery,
         favoriteKeys: session.favoriteKeys,
         favoritesOnly: session.favoritesOnly,
+        pinnedKeys,
         showLegacy: session.manageHidden || session.showLegacy,
         isDisplayed: session.isDisplayed,
       });
@@ -1737,15 +1758,6 @@ function ThreadSettingsModelsScreen() {
       ],
     },
   ];
-  // The native bottom search toolbar opens its menu upward and lists items bottom-first.
-  const modelFilterMenuItems = NATIVE_MAIL_SEARCH_TOOLBAR_SUPPORTED
-    ? modelFilterItems
-        .map((item) =>
-          "items" in item && item.inline ? { ...item, items: [...item.items].reverse() } : item,
-        )
-        .reverse()
-    : modelFilterItems;
-
   return (
     <>
       <AppBar
@@ -1759,7 +1771,8 @@ function ThreadSettingsModelsScreen() {
             icon: hasCustomCatalogFilter
               ? "line.3.horizontal.decrease.circle.fill"
               : "line.3.horizontal.decrease",
-            items: modelFilterMenuItems,
+            bottomFirstInSearchToolbar: true,
+            items: modelFilterItems,
           },
         ]}
         optionsVersion={[

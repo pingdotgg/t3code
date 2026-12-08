@@ -2179,6 +2179,8 @@ export const ServerSettingsPatch = Schema.Struct({
         ...ModelPin.fields,
         label: Schema.optionalKey(Schema.NullOr(TrimmedNonEmptyString)),
         pin: Schema.Boolean,
+        /** A rename of an existing pin; it never adds one another client has since removed. */
+        renameOnly: Schema.optionalKey(Schema.Boolean),
       }),
     ),
   ),

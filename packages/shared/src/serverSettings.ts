@@ -505,7 +505,7 @@ export function applyServerSettingsPatch(
         const existingIndex = current.findIndex((pin) => modelPinsEqual(pin, targetPin));
         if (change.pin) {
           if (existingIndex === -1) {
-            current.push(targetPin);
+            if (!change.renameOnly) current.push(targetPin);
           } else if (change.label !== undefined) {
             const existing = current[existingIndex]!;
             const { label: _existingLabel, ...restExisting } = existing;

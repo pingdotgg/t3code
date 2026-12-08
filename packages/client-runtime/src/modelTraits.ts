@@ -85,6 +85,18 @@ export function getPromptControlledTraits(
   return { primarySelectDescriptor, ultrathinkPromptControlled, ultrathinkInBodyText };
 }
 
+/** A pin's effort replaces a typed leading Ultrathink; null when the prompt text itself owns the effort. */
+export function getPinPromptChange(
+  descriptors: ReadonlyArray<ProviderOptionDescriptor>,
+  prompt: string,
+): { readonly prompt: string } | null {
+  const traits = getPromptControlledTraits(descriptors, prompt);
+  if (traits.ultrathinkInBodyText) return null;
+  return {
+    prompt: traits.ultrathinkPromptControlled ? prompt.replace(/^Ultrathink:\s*/i, "") : prompt,
+  };
+}
+
 export function getTraitSelectChange(
   selected: ReturnType<typeof getPromptControlledTraits> & {
     descriptors: ReadonlyArray<ProviderOptionDescriptor>;

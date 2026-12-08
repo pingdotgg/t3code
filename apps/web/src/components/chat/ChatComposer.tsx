@@ -75,9 +75,11 @@ import {
 import { splitTransferredFiles } from "./workspaceFileDrop";
 import {
   createModelSelection,
+  getProviderOptionDescriptors,
   normalizeModelSlug,
   withImplicitFastModeDefault,
 } from "@t3tools/shared/model";
+import { getPinPromptChange } from "@t3tools/client-runtime/model-traits";
 import { USAGE_LIMITS_COMMAND } from "@t3tools/shared/usageLimits";
 import {
   lazy,
@@ -261,7 +263,7 @@ import {
   resolveComposerBottomRowMode,
 } from "./composerProviderState";
 import { getProviderModelCapabilities } from "../../providerModels";
-import { readPromptUltrathink } from "./TraitsPicker";
+import { readPromptUltrathink, ULTRATHINK_IN_BODY_NOTE } from "./TraitsPicker";
 import { useApplyThreadModelPick } from "./useApplyThreadModelPick";
 import {
   buildAttachmentVideoPreview,
@@ -2520,6 +2522,17 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     );
     const pinOptions = withImplicitFastModeDefault(pinCaps, pin.options);
     const nextModelSelection = createModelSelection(pin.provider, resolvedSlug, pinOptions);
+    const promptChange = getPinPromptChange(
+      getProviderOptionDescriptors({ caps: pinCaps, selections: pinOptions }),
+      promptRef.current,
+    );
+    if (!promptChange) {
+      toastManager.add({
+        type: "info",
+        title: m(ULTRATHINK_IN_BODY_NOTE),
+      });
+      return;
+    }
     if (multipleModelSelections !== null) {
       handleMultipleModelSelectionsChangeStable(null);
     }
@@ -2530,7 +2543,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       // A queued message's model is its own; it never becomes the thread's remembered pick.
       rememberAsSticky: !isEditingQueuedMessage,
     });
-    void applyThreadModelPick(composerDraftTarget);
+    if (!isEditingQueuedMessage) {
+      void applyThreadModelPick(composerDraftTarget);
+    }
+    if (promptChange.prompt !== promptRef.current) {
+      applyPromptReplacement(0, promptRef.current.length, promptChange.prompt);
+    }
     setComposerModeOverride({
       scopeKey: composerPinModeScopeKey,
       mode: "custom",
