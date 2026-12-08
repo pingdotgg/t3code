@@ -58,6 +58,7 @@ const probeWith = Effect.fn("probeWith")(function* (input: {
   readonly script: string;
   readonly version?: string | null;
   readonly signedIn?: boolean;
+  readonly authMethod?: "oauth-personal" | "oauth-business";
   readonly environment?: NodeJS.ProcessEnv;
 }) {
   const fs = yield* FileSystem.FileSystem;
@@ -76,7 +77,7 @@ const probeWith = Effect.fn("probeWith")(function* (input: {
   yield* fs.chmod(executablePath, 0o755);
   const usage = yield* makeAntigravityUsageProbe({
     profileDirectory,
-    authMethod: "oauth-personal",
+    authMethod: input.authMethod ?? "oauth-personal",
     environment: { PATH: "/usr/bin:/bin", ...input.environment },
     executable: Effect.succeed({
       executablePath,
@@ -174,11 +175,12 @@ describe("Antigravity usage limits", () => {
       }).pipe(Effect.scoped),
     );
 
-    it.effect("reads `agy usage --json` via the OS keyring when no profile token file exists", () =>
+    it.effect("reads Gemini Enterprise limits from the OS keyring sign-in", () =>
       Effect.gen(function* () {
         if (yield* HostProcess.isWindows) return;
         const limits = yield* probeWith({
           signedIn: false,
+          authMethod: "oauth-business",
           environment: { HOME: "/real/user/home", AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1" },
           script: [
             `[ "$HOME" = "/real/user/home" ] || exit 7`,
@@ -193,6 +195,21 @@ describe("Antigravity usage limits", () => {
           "gemini-weekly",
           "3p-5h",
         ]);
+      }).pipe(Effect.scoped),
+    );
+
+    it.effect("does not read the shared keyring for a signed-out Google account", () =>
+      Effect.gen(function* () {
+        if (yield* HostProcess.isWindows) return;
+        const limits = yield* probeWith({
+          signedIn: false,
+          script: `printf '%s' ${shellQuote(JSON.stringify(USAGE_OUTPUT))}`,
+        });
+        expect(limits.windows).toEqual([]);
+        expect(limits.unavailable).toMatchObject({
+          reason: "unsupported",
+          message: expect.stringContaining("Sign in"),
+        });
       }).pipe(Effect.scoped),
     );
 

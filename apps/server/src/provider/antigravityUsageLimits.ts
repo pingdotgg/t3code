@@ -149,6 +149,15 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
     const hasInstanceToken = yield* fs.exists(tokenPath);
     if (!hasInstanceToken) {
       yield* fs.remove(usageTokenPath, { force: true });
+      // Google sign-ins are forced into the profile's token file, so without it this instance is
+      // signed out and the shared keyring may hold another account. Gemini Enterprise signs in there.
+      if (input.authMethod === "oauth-personal") {
+        return makeUnavailableUsageLimits({
+          checkedAt,
+          reason: "unsupported",
+          message: SIGN_IN_MESSAGE,
+        });
+      }
     }
     const executable = yield* input.executable;
     if (
