@@ -10,6 +10,7 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import * as ForkUpdaterService from "./ForkUpdaterService.ts";
+import { forkUpdateStageOrder, forkUpdateStageWeights } from "./forkUpdateStatus.ts";
 
 function setEnv(key: string, value: string | undefined): string | undefined {
   const previous = process.env[key];
@@ -88,6 +89,42 @@ const writeConfig = Effect.fnUntraced(function* (input: {
   );
 });
 
+const writeUpdateStatus = Effect.fnUntraced(function* (input: {
+  readonly path: string;
+  readonly result: "running" | "succeeded" | "failed" | "cancelled";
+  readonly pid?: number;
+  readonly startedAt?: number;
+  readonly finishedAt?: number | null;
+  readonly error?: string | null;
+  readonly detail?: string | null;
+  readonly builtSha?: string | null;
+  readonly stages?: ReadonlyArray<{
+    readonly id: "merge" | "build" | "prepare" | "package" | "install" | "relaunch";
+    readonly startedAt: number;
+    readonly finishedAt: number | null;
+  }>;
+}) {
+  const fileSystem = yield* FileSystem.FileSystem;
+  yield* fileSystem.writeFileString(
+    input.path,
+    `${JSON.stringify({
+      version: 1,
+      runId: "test-run",
+      pid: input.pid ?? process.pid,
+      pgid: input.pid ?? process.pid,
+      command: "update.sh --local --restart",
+      logPath: "/tmp/fork-update.log",
+      startedAt: input.startedAt ?? 0,
+      finishedAt: input.finishedAt ?? null,
+      result: input.result,
+      error: input.error ?? null,
+      detail: input.detail ?? null,
+      builtSha: input.builtSha ?? null,
+      stages: input.stages ?? [],
+    })}\n`,
+  );
+});
+
 function makeSuccessfulHandle() {
   return ChildProcessSpawner.makeHandle({
     pid: ChildProcessSpawner.ProcessId(1),
@@ -126,6 +163,10 @@ describe("ForkUpdaterService", () => {
         "T3_FORK_UPDATER_CONFIG",
         "/tmp/t3-fork-updater-test-missing.json",
       );
+      const previousStatus = setEnv(
+        "T3_FORK_UPDATE_STATUS",
+        "/tmp/t3-fork-update-status-test-missing.json",
+      );
       try {
         yield* Effect.gen(function* () {
           const service = yield* ForkUpdaterService.ForkUpdaterService;
@@ -140,6 +181,7 @@ describe("ForkUpdaterService", () => {
       } finally {
         restoreEnv("T3_FORK_UPDATE_PREVIEW", previous);
         restoreEnv("T3_FORK_UPDATER_CONFIG", previousConfig);
+        restoreEnv("T3_FORK_UPDATE_STATUS", previousStatus);
       }
     }).pipe(Effect.provide(NodeServices.layer)),
   );
@@ -150,6 +192,7 @@ describe("ForkUpdaterService", () => {
       yield* setEnvScoped("T3_FORK_UPDATER_CONFIG", fixture.configPath);
       yield* setEnvScoped("T3_FORK_REPO_DIR", undefined);
       yield* setEnvScoped("T3_FORK_UPDATE_PREVIEW", undefined);
+      yield* setEnvScoped("T3_FORK_UPDATE_STATUS", `${fixture.root}/status.json`);
       yield* writeConfig({
         path: fixture.configPath,
         repoDir: fixture.root,
@@ -179,6 +222,7 @@ describe("ForkUpdaterService", () => {
       yield* setEnvScoped("T3_FORK_UPDATER_CONFIG", fixture.configPath);
       yield* setEnvScoped("T3_FORK_REPO_DIR", undefined);
       yield* setEnvScoped("T3_FORK_UPDATE_PREVIEW", undefined);
+      yield* setEnvScoped("T3_FORK_UPDATE_STATUS", `${fixture.root}/status.json`);
       yield* writeConfig({
         path: fixture.configPath,
         repoDir: fixture.root,
@@ -216,6 +260,7 @@ describe("ForkUpdaterService", () => {
       yield* setEnvScoped("T3_FORK_UPDATER_CONFIG", fixture.configPath);
       yield* setEnvScoped("T3_FORK_REPO_DIR", fixture.root);
       yield* setEnvScoped("T3_FORK_UPDATE_PREVIEW", undefined);
+      yield* setEnvScoped("T3_FORK_UPDATE_STATUS", `${fixture.root}/status.json`);
 
       yield* Effect.gen(function* () {
         const service = yield* ForkUpdaterService.ForkUpdaterService;
@@ -236,6 +281,7 @@ describe("ForkUpdaterService", () => {
       yield* setEnvScoped("T3_FORK_UPDATER_CONFIG", fixture.configPath);
       yield* setEnvScoped("T3_FORK_REPO_DIR", undefined);
       yield* setEnvScoped("T3_FORK_UPDATE_PREVIEW", undefined);
+      yield* setEnvScoped("T3_FORK_UPDATE_STATUS", `${fixture.root}/status.json`);
       const rebuildCommand = "touch /tmp/fork-updater-ran";
       yield* writeConfig({
         path: fixture.configPath,
@@ -273,12 +319,299 @@ describe("ForkUpdaterService", () => {
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
-  it.effect("reports an error when a detached rebuild is older than twenty minutes", () =>
+  it.effect("reports running update progress and caps overdue stage progress", () =>
+    Effect.gen(function* () {
+      const fixture = yield* makeGitRepoFixture();
+      yield* setEnvScoped("T3_FORK_UPDATER_CONFIG", `${fixture.root}/missing-config.json`);
+      yield* setEnvScoped("T3_FORK_REPO_DIR", `${fixture.root}/not-a-repo`);
+      yield* setEnvScoped("T3_FORK_UPDATE_PREVIEW", undefined);
+      yield* setEnvScoped("T3_FORK_UPDATE_STATUS", `${fixture.root}/status.json`);
+      yield* writeUpdateStatus({
+        path: `${fixture.root}/status.json`,
+        result: "running",
+        stages: [
+          { id: "merge", startedAt: 0, finishedAt: 0 },
+          { id: "build", startedAt: 0, finishedAt: 0 },
+          { id: "prepare", startedAt: 0, finishedAt: 0 },
+          { id: "package", startedAt: 0, finishedAt: null },
+        ],
+      });
+
+      yield* Effect.gen(function* () {
+        const service = yield* ForkUpdaterService.ForkUpdaterService;
+        yield* TestClock.adjust("10 seconds");
+        const state = yield* service.check();
+        assert.equal(state.phase, "rebuilding");
+        assert.equal(state.progress?.stage, "package");
+        assert.equal(state.progress?.stageIndex, 3);
+        assert.equal(state.progress?.stageCount, forkUpdateStageOrder.length);
+        const packageIndex = forkUpdateStageOrder.indexOf("package");
+        const packageBefore = forkUpdateStageOrder
+          .slice(0, packageIndex)
+          .reduce((total, stage) => total + forkUpdateStageWeights[stage], 0);
+        const totalWeight = Object.values(forkUpdateStageWeights).reduce(
+          (total, weight) => total + weight,
+          0,
+        );
+        assert.equal(state.progress?.fraction, (packageBefore + 10) / totalWeight);
+
+        yield* TestClock.adjust("90 seconds");
+        const capped = yield* service.check();
+        assert.equal(
+          capped.progress?.fraction,
+          (packageBefore + forkUpdateStageWeights.package * 0.95) / totalWeight,
+        );
+      }).pipe(Effect.provide(serviceLayer));
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("reports an error when the running update process is dead", () =>
+    Effect.gen(function* () {
+      const fixture = yield* makeGitRepoFixture();
+      yield* setEnvScoped("T3_FORK_UPDATER_CONFIG", `${fixture.root}/missing-config.json`);
+      yield* setEnvScoped("T3_FORK_REPO_DIR", `${fixture.root}/not-a-repo`);
+      yield* setEnvScoped("T3_FORK_UPDATE_PREVIEW", undefined);
+      yield* setEnvScoped("T3_FORK_UPDATE_STATUS", `${fixture.root}/status.json`);
+      yield* writeUpdateStatus({
+        path: `${fixture.root}/status.json`,
+        result: "running",
+        pid: 999999,
+        stages: [{ id: "build", startedAt: 0, finishedAt: null }],
+      });
+
+      yield* Effect.gen(function* () {
+        const service = yield* ForkUpdaterService.ForkUpdaterService;
+        const state = yield* service.check();
+        assert.equal(state.phase, "error");
+        assert.equal(state.error, "Update stopped unexpectedly");
+        assert.equal(state.progress, null);
+      }).pipe(Effect.provide(serviceLayer));
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("shows the failure detail from the update status", () =>
+    Effect.gen(function* () {
+      const fixture = yield* makeGitRepoFixture();
+      yield* setEnvScoped("T3_FORK_UPDATER_CONFIG", `${fixture.root}/missing-config.json`);
+      yield* setEnvScoped("T3_FORK_REPO_DIR", `${fixture.root}/not-a-repo`);
+      yield* setEnvScoped("T3_FORK_UPDATE_PREVIEW", undefined);
+      yield* setEnvScoped("T3_FORK_UPDATE_STATUS", `${fixture.root}/status.json`);
+      yield* writeUpdateStatus({
+        path: `${fixture.root}/status.json`,
+        result: "failed",
+        error: "desktop build failed",
+        detail: "apps/web: Type error in ChatView.tsx:412",
+        finishedAt: 1,
+        stages: [{ id: "build", startedAt: 0, finishedAt: 1 }],
+      });
+
+      yield* Effect.gen(function* () {
+        const service = yield* ForkUpdaterService.ForkUpdaterService;
+        const state = yield* service.check();
+        assert.equal(state.phase, "error");
+        assert.equal(state.error, "apps/web: Type error in ChatView.tsx:412");
+      }).pipe(Effect.provide(serviceLayer));
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("returns to the config state when an observed running update succeeds", () =>
     Effect.gen(function* () {
       const fixture = yield* makeGitRepoFixture();
       yield* setEnvScoped("T3_FORK_UPDATER_CONFIG", fixture.configPath);
       yield* setEnvScoped("T3_FORK_REPO_DIR", undefined);
       yield* setEnvScoped("T3_FORK_UPDATE_PREVIEW", undefined);
+      yield* setEnvScoped("T3_FORK_UPDATE_STATUS", `${fixture.root}/status.json`);
+      yield* writeConfig({
+        path: fixture.configPath,
+        repoDir: fixture.root,
+        builtSha: fixture.initialSha,
+        branches: { main: fixture.initialSha },
+      });
+      yield* writeUpdateStatus({
+        path: `${fixture.root}/status.json`,
+        result: "running",
+        stages: [{ id: "merge", startedAt: 0, finishedAt: null }],
+      });
+
+      yield* Effect.gen(function* () {
+        const service = yield* ForkUpdaterService.ForkUpdaterService;
+        const running = yield* service.check();
+        assert.equal(running.phase, "rebuilding");
+        yield* writeUpdateStatus({
+          path: `${fixture.root}/status.json`,
+          result: "succeeded",
+          finishedAt: 1,
+          builtSha: fixture.initialSha,
+          stages: [{ id: "merge", startedAt: 0, finishedAt: 1 }],
+        });
+        const finished = yield* service.check();
+        assert.equal(finished.phase, "idle");
+        assert.equal(finished.progress, null);
+        assert.equal(finished.runningSha, fixture.initialSha);
+      }).pipe(Effect.provide(serviceLayer));
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("ignores a succeeded status and falls back to the config state", () =>
+    Effect.gen(function* () {
+      const fixture = yield* makeGitRepoFixture();
+      yield* setEnvScoped("T3_FORK_UPDATER_CONFIG", fixture.configPath);
+      yield* setEnvScoped("T3_FORK_REPO_DIR", undefined);
+      yield* setEnvScoped("T3_FORK_UPDATE_PREVIEW", undefined);
+      yield* setEnvScoped("T3_FORK_UPDATE_STATUS", `${fixture.root}/status.json`);
+      yield* writeConfig({
+        path: fixture.configPath,
+        repoDir: fixture.root,
+        builtSha: fixture.initialSha,
+        branches: { main: fixture.initialSha },
+      });
+      yield* writeUpdateStatus({
+        path: `${fixture.root}/status.json`,
+        result: "succeeded",
+        finishedAt: 1,
+        builtSha: fixture.initialSha,
+        stages: [{ id: "merge", startedAt: 0, finishedAt: 1 }],
+      });
+
+      yield* Effect.gen(function* () {
+        const service = yield* ForkUpdaterService.ForkUpdaterService;
+        const state = yield* service.check();
+        assert.equal(state.phase, "idle");
+        assert.equal(state.runningSha, fixture.initialSha);
+        assert.equal(state.progress, null);
+      }).pipe(Effect.provide(serviceLayer));
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("ignores invalid update status JSON", () =>
+    Effect.gen(function* () {
+      const fixture = yield* makeGitRepoFixture();
+      const fileSystem = yield* FileSystem.FileSystem;
+      yield* setEnvScoped("T3_FORK_UPDATER_CONFIG", `${fixture.root}/missing-config.json`);
+      yield* setEnvScoped("T3_FORK_REPO_DIR", `${fixture.root}/not-a-repo`);
+      yield* setEnvScoped("T3_FORK_UPDATE_PREVIEW", undefined);
+      yield* setEnvScoped("T3_FORK_UPDATE_STATUS", `${fixture.root}/status.json`);
+      yield* fileSystem.writeFileString(`${fixture.root}/status.json`, "not json\n");
+
+      yield* Effect.gen(function* () {
+        const service = yield* ForkUpdaterService.ForkUpdaterService;
+        const state = yield* service.check();
+        assert.equal(state.enabled, false);
+        assert.equal(state.phase, "idle");
+        assert.equal(state.progress, null);
+      }).pipe(Effect.provide(serviceLayer));
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("ignores an old failed status while a restarted update is starting", () =>
+    Effect.gen(function* () {
+      const fixture = yield* makeGitRepoFixture();
+      yield* setEnvScoped("T3_FORK_UPDATER_CONFIG", fixture.configPath);
+      yield* setEnvScoped("T3_FORK_REPO_DIR", undefined);
+      yield* setEnvScoped("T3_FORK_UPDATE_PREVIEW", undefined);
+      yield* setEnvScoped("T3_FORK_UPDATE_STATUS", `${fixture.root}/status.json`);
+      yield* writeConfig({
+        path: fixture.configPath,
+        repoDir: fixture.root,
+        builtSha: fixture.initialSha,
+        branches: { main: fixture.initialSha },
+      });
+      yield* writeUpdateStatus({
+        path: `${fixture.root}/status.json`,
+        result: "failed",
+        pid: 999999,
+        startedAt: -100,
+        finishedAt: -99,
+        error: "desktop build failed",
+        detail: "old failure detail",
+        stages: [{ id: "build", startedAt: -100, finishedAt: -99 }],
+      });
+      const recording = yield* makeRecordingSpawner();
+      const layer = ForkUpdaterService.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            schedulerLayer,
+            Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, recording.spawner),
+          ),
+        ),
+      );
+
+      yield* Effect.gen(function* () {
+        const service = yield* ForkUpdaterService.ForkUpdaterService;
+        const failed = yield* service.check();
+        assert.equal(failed.phase, "error");
+        assert.equal(failed.error, "old failure detail");
+
+        yield* service.restart();
+        const starting = yield* service.check();
+        assert.equal(starting.phase, "rebuilding");
+        assert.equal(starting.error, null);
+
+        yield* writeUpdateStatus({
+          path: `${fixture.root}/status.json`,
+          result: "running",
+          startedAt: 0,
+          stages: [{ id: "merge", startedAt: 0, finishedAt: null }],
+        });
+        yield* TestClock.adjust("4 seconds");
+        const running = yield* service.check();
+        assert.equal(running.phase, "rebuilding");
+        assert.equal(running.progress?.stage, "merge");
+      }).pipe(Effect.provide(layer));
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("ignores an old dead running status while a restarted update is starting", () =>
+    Effect.gen(function* () {
+      const fixture = yield* makeGitRepoFixture();
+      yield* setEnvScoped("T3_FORK_UPDATER_CONFIG", fixture.configPath);
+      yield* setEnvScoped("T3_FORK_REPO_DIR", undefined);
+      yield* setEnvScoped("T3_FORK_UPDATE_PREVIEW", undefined);
+      yield* setEnvScoped("T3_FORK_UPDATE_STATUS", `${fixture.root}/status.json`);
+      yield* writeConfig({
+        path: fixture.configPath,
+        repoDir: fixture.root,
+        builtSha: fixture.initialSha,
+        branches: { main: fixture.initialSha },
+      });
+      yield* writeUpdateStatus({
+        path: `${fixture.root}/status.json`,
+        result: "running",
+        pid: 999999,
+        startedAt: -100,
+        stages: [{ id: "build", startedAt: -100, finishedAt: null }],
+      });
+      const recording = yield* makeRecordingSpawner();
+      const layer = ForkUpdaterService.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            schedulerLayer,
+            Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, recording.spawner),
+          ),
+        ),
+      );
+
+      yield* Effect.gen(function* () {
+        const service = yield* ForkUpdaterService.ForkUpdaterService;
+        const failed = yield* service.check();
+        assert.equal(failed.phase, "error");
+        assert.equal(failed.error, "Update stopped unexpectedly");
+
+        yield* service.restart();
+        const starting = yield* service.check();
+        assert.equal(starting.phase, "rebuilding");
+        assert.equal(starting.error, null);
+      }).pipe(Effect.provide(layer));
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("errors when no status appears within sixty seconds of restart", () =>
+    Effect.gen(function* () {
+      const fixture = yield* makeGitRepoFixture();
+      yield* setEnvScoped("T3_FORK_UPDATER_CONFIG", fixture.configPath);
+      yield* setEnvScoped("T3_FORK_REPO_DIR", undefined);
+      yield* setEnvScoped("T3_FORK_UPDATE_PREVIEW", undefined);
+      yield* setEnvScoped("T3_FORK_UPDATE_STATUS", `${fixture.root}/status.json`);
       yield* writeConfig({
         path: fixture.configPath,
         repoDir: fixture.root,
@@ -297,15 +630,53 @@ describe("ForkUpdaterService", () => {
 
       yield* Effect.gen(function* () {
         const service = yield* ForkUpdaterService.ForkUpdaterService;
-        const restarting = yield* service.restart();
-        assert.equal(restarting.phase, "rebuilding");
-        yield* TestClock.adjust("21 minutes");
+        yield* service.restart();
+        yield* TestClock.adjust("61 seconds");
         const state = yield* service.check();
         assert.equal(state.phase, "error");
         assert.equal(
           state.error,
-          "Fork rebuild did not finish; check ~/dev/t3code-fork-update/logs",
+          "Fork rebuild failed to start; check ~/dev/t3code-fork-update/logs",
         );
+      }).pipe(Effect.provide(layer));
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("does not error when status appears within sixty seconds of restart", () =>
+    Effect.gen(function* () {
+      const fixture = yield* makeGitRepoFixture();
+      yield* setEnvScoped("T3_FORK_UPDATER_CONFIG", fixture.configPath);
+      yield* setEnvScoped("T3_FORK_REPO_DIR", undefined);
+      yield* setEnvScoped("T3_FORK_UPDATE_PREVIEW", undefined);
+      yield* setEnvScoped("T3_FORK_UPDATE_STATUS", `${fixture.root}/status.json`);
+      yield* writeConfig({
+        path: fixture.configPath,
+        repoDir: fixture.root,
+        builtSha: fixture.initialSha,
+        branches: { main: fixture.initialSha },
+      });
+      const recording = yield* makeRecordingSpawner();
+      const layer = ForkUpdaterService.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            schedulerLayer,
+            Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, recording.spawner),
+          ),
+        ),
+      );
+
+      yield* Effect.gen(function* () {
+        const service = yield* ForkUpdaterService.ForkUpdaterService;
+        yield* service.restart();
+        yield* writeUpdateStatus({
+          path: `${fixture.root}/status.json`,
+          result: "running",
+          stages: [{ id: "merge", startedAt: 0, finishedAt: null }],
+        });
+        yield* TestClock.adjust("10 seconds");
+        const state = yield* service.check();
+        assert.equal(state.phase, "rebuilding");
+        assert.equal(state.progress?.stage, "merge");
       }).pipe(Effect.provide(layer));
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );

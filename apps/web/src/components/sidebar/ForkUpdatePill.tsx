@@ -1,7 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { ForkUpdaterState } from "@t3tools/contracts";
 import { useGT } from "gt-react";
-import { CloudDownloadIcon } from "lucide-react";
+import { CloudAlertIcon, CloudDownloadIcon } from "lucide-react";
 import { useState } from "react";
 
 import { cn } from "../../lib/utils";
@@ -12,6 +12,9 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { useCheckProviderUpdates } from "../ProviderUpdatesAction";
 import { SidebarMenuItem } from "../ui/sidebar";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+
+const RING_RADIUS = 12.25;
+const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
 
 export function useForkUpdaterState(): ForkUpdaterState | null {
   const environmentId = useAtomValue(primaryEnvironmentIdAtom);
@@ -38,19 +41,35 @@ export function ForkUpdatePill({ state }: { readonly state: ForkUpdaterState }) 
 
   const isReady = state.phase === "ready";
   const isRebuilding = state.phase === "rebuilding";
+  const isError = state.phase === "error";
   const isBusy = checking || isRebuilding;
+  const stageLabels = {
+    merge: gt`Merging branches`,
+    build: gt`Building`,
+    prepare: gt`Preparing app`,
+    package: gt`Packaging`,
+    install: gt`Installing`,
+    relaunch: gt`Relaunching`,
+  } as const;
+  const progressLabel = state.progress
+    ? gt`${{ stage: stageLabels[state.progress.stage] }} · ${{
+        index: state.progress.stageIndex + 1,
+      }} of ${{ count: state.progress.stageCount }}`
+    : null;
 
   const tooltipLabel = isRebuilding
-    ? gt`Rebuilding fork...`
-    : isReady
-      ? gt`Restart to update`
-      : checking
-        ? gt`Checking for updates...`
-        : gt`Check for updates`;
+    ? (progressLabel ?? gt`Rebuilding fork...`)
+    : isError
+      ? (state.error ?? gt`Fork update failed`)
+      : isReady
+        ? gt`Restart to update`
+        : checking
+          ? gt`Checking for updates...`
+          : gt`Check for updates`;
 
   const handleClick = () => {
     if (environmentId === null || isBusy) return;
-    if (isReady) {
+    if (isReady || isError) {
       if (!canRestart) return;
       void restartForkUpdate({ environmentId, input: {} });
       return;
@@ -75,7 +94,7 @@ export function ForkUpdatePill({ state }: { readonly state: ForkUpdaterState }) 
               data-fork-phase={state.phase}
               aria-label={tooltipLabel}
               aria-busy={isBusy}
-              disabled={isBusy || (isReady && !canRestart)}
+              disabled={isBusy || ((isReady || isError) && !canRestart)}
               onClick={handleClick}
               className={cn(
                 "relative inline-flex size-7 items-center justify-center rounded-full transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
@@ -83,19 +102,24 @@ export function ForkUpdatePill({ state }: { readonly state: ForkUpdaterState }) 
                   ? "bg-info text-white shadow-sm hover:bg-info/90"
                   : isRebuilding
                     ? "bg-info text-white"
-                    : "text-muted-foreground hover:bg-accent hover:text-foreground",
+                    : isError
+                      ? "bg-error/10 text-error-foreground hover:bg-error/16"
+                      : "text-muted-foreground hover:bg-accent hover:text-foreground",
               )}
             >
               {isRebuilding ? (
                 <svg
-                  className="pointer-events-none absolute inset-0 size-full animate-spin motion-reduce:animate-none"
+                  className={cn(
+                    "pointer-events-none absolute inset-0 size-full",
+                    !state.progress && "animate-spin motion-reduce:animate-none",
+                  )}
                   viewBox="0 0 28 28"
                   aria-hidden="true"
                 >
                   <circle
                     cx="14"
                     cy="14"
-                    r="12.25"
+                    r={RING_RADIUS}
                     fill="none"
                     stroke="currentColor"
                     strokeOpacity="0.28"
@@ -104,16 +128,33 @@ export function ForkUpdatePill({ state }: { readonly state: ForkUpdaterState }) 
                   <circle
                     cx="14"
                     cy="14"
-                    r="12.25"
+                    r={RING_RADIUS}
                     fill="none"
                     stroke="currentColor"
                     strokeWidth="2.25"
                     strokeLinecap="round"
-                    strokeDasharray="24 58"
+                    className={
+                      state.progress
+                        ? "transition-[stroke-dasharray] ease-linear motion-reduce:transition-none"
+                        : undefined
+                    }
+                    style={state.progress ? { transitionDuration: "5000ms" } : undefined}
+                    strokeDasharray={
+                      state.progress
+                        ? `${state.progress.fraction * RING_CIRCUMFERENCE} ${RING_CIRCUMFERENCE}`
+                        : "24 58"
+                    }
+                    transform={state.progress ? "rotate(-90 14 14)" : undefined}
                   />
                 </svg>
               ) : null}
-              <CloudDownloadIcon className={cn("size-4", isRebuilding && "scale-85 opacity-90")} />
+              {isError ? (
+                <CloudAlertIcon className="size-4" />
+              ) : (
+                <CloudDownloadIcon
+                  className={cn("size-4", isRebuilding && "scale-85 opacity-90")}
+                />
+              )}
             </button>
           }
         />

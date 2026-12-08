@@ -22018,5 +22018,26 @@
   "ca834f7ebabb9f37": [["label"], ": 계정 ", ["accounts"], "개에서 ", ["used"], "% 사용"],
   "39b83a62239554fc": "사용량 한도 막대 방향을 기본값으로 재설정",
   "1d28859f957f9a4b": "사용",
-  "4817dcff4ca87b3a": ["지금까지 ", ["elapsed"], "% 사용"]
+  "4817dcff4ca87b3a": ["지금까지 ", ["elapsed"], "% 사용"],
+  "d0f1c09ce8cffc05": [
+    {
+      "i": 1,
+      "v": "rt"
+    },
+    " 보관됨 · ",
+    {
+      "i": 2,
+      "v": "rt"
+    },
+    " 생성됨"
+  ],
+  "87f5d0c61b335f38": "연결된 계정으로 ChatGPT에서 사용량을 확인하세요.",
+  "328ba6ffd1395d70": "Merging branches",
+  "dbd1df6ba1f7b7fa": "Building",
+  "f64c42520b0fc628": "Preparing app",
+  "6b3b232d665775c4": "Packaging",
+  "fabd1e9c76a3b35a": "Installing",
+  "b63288ab5105c71a": "Relaunching",
+  "fdcd21bcf3d70f23": [["stage"], " · ", ["index"], " of ", ["count"]],
+  "4e8d4667a190171b": "Fork update failed"
 }

@@ -22185,5 +22185,26 @@
   "ca834f7ebabb9f37": [["label"], ": ", ["accounts"], " 個のアカウントで ", ["used"], "% 使用済み"],
   "39b83a62239554fc": "使用量上限バーの方向をデフォルトにリセット",
   "1d28859f957f9a4b": "使用済み",
-  "4817dcff4ca87b3a": ["現時点で ", ["elapsed"], "% 使用済み"]
+  "4817dcff4ca87b3a": ["現時点で ", ["elapsed"], "% 使用済み"],
+  "d0f1c09ce8cffc05": [
+    "アーカイブ: ",
+    {
+      "i": 1,
+      "v": "rt"
+    },
+    " · 作成: ",
+    {
+      "i": 2,
+      "v": "rt"
+    }
+  ],
+  "87f5d0c61b335f38": "接続したアカウントで ChatGPT の使用量を表示します。",
+  "328ba6ffd1395d70": "Merging branches",
+  "dbd1df6ba1f7b7fa": "Building",
+  "f64c42520b0fc628": "Preparing app",
+  "6b3b232d665775c4": "Packaging",
+  "fabd1e9c76a3b35a": "Installing",
+  "b63288ab5105c71a": "Relaunching",
+  "fdcd21bcf3d70f23": [["stage"], " · ", ["index"], " of ", ["count"]],
+  "4e8d4667a190171b": "Fork update failed"
 }

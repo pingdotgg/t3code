@@ -24848,5 +24848,26 @@
   "ca834f7ebabb9f37": [["label"], ": wykorzystano ", ["used"], "% na ", ["accounts"], " kontach"],
   "39b83a62239554fc": "Zresetuj kierunek pasków limitów użycia do domyślnego",
   "1d28859f957f9a4b": "Wykorzystano",
-  "4817dcff4ca87b3a": ["Do tej pory wykorzystano ", ["elapsed"], "%"]
+  "4817dcff4ca87b3a": ["Do tej pory wykorzystano ", ["elapsed"], "%"],
+  "d0f1c09ce8cffc05": [
+    "Zarchiwizowano ",
+    {
+      "i": 1,
+      "v": "rt"
+    },
+    " · Utworzono ",
+    {
+      "i": 2,
+      "v": "rt"
+    }
+  ],
+  "87f5d0c61b335f38": "Zobacz użycie w ChatGPT na swoim połączonym koncie.",
+  "328ba6ffd1395d70": "Merging branches",
+  "dbd1df6ba1f7b7fa": "Building",
+  "f64c42520b0fc628": "Preparing app",
+  "6b3b232d665775c4": "Packaging",
+  "fabd1e9c76a3b35a": "Installing",
+  "b63288ab5105c71a": "Relaunching",
+  "fdcd21bcf3d70f23": [["stage"], " · ", ["index"], " of ", ["count"]],
+  "4e8d4667a190171b": "Fork update failed"
 }

@@ -18,6 +18,7 @@ import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import { readForkUpdaterConfig, type ForkUpdaterConfig } from "./forkUpdaterConfig.ts";
+import { forkUpdateProcessAlive, progressFor, readForkUpdateStatus } from "./forkUpdateStatus.ts";
 
 function runGit(
   spawnerOpt: Option.Option<ChildProcessSpawner.ChildProcessSpawner["Service"]>,
@@ -51,9 +52,9 @@ function readRebuildCommand(): string | undefined {
   return process.env.T3_FORK_REBUILD_CMD;
 }
 
-const detachedRebuildTimeoutMillis = Duration.toMillis(Duration.minutes(20));
-const detachedRebuildTimeoutError =
-  "Fork rebuild did not finish; check ~/dev/t3code-fork-update/logs";
+const detachedRebuildStartTimeoutMillis = Duration.toMillis(Duration.seconds(60));
+const detachedRebuildStartTimeoutError =
+  "Fork rebuild failed to start; check ~/dev/t3code-fork-update/logs";
 
 export class ForkUpdaterService extends Context.Service<
   ForkUpdaterService,
@@ -71,6 +72,8 @@ const make = Effect.gen(function* () {
   const updates = yield* PubSub.unbounded<ForkUpdaterState>();
   const readConfig = () =>
     readForkUpdaterConfig().pipe(Effect.provideService(FileSystem.FileSystem, fileSystem));
+  const readStatus = () =>
+    readForkUpdateStatus().pipe(Effect.provideService(FileSystem.FileSystem, fileSystem));
 
   const stateForConfig = Effect.fnUntraced(function* (
     config: ForkUpdaterConfig,
@@ -85,6 +88,7 @@ const make = Effect.gen(function* () {
         headSha: config.builtSha,
         aheadCount: NonNegativeInt.make(0),
         error: null,
+        progress: null,
       };
     }
 
@@ -111,6 +115,7 @@ const make = Effect.gen(function* () {
       headSha,
       aheadCount: NonNegativeInt.make(aheadCount),
       error: null,
+      progress: null,
     };
   });
 
@@ -131,6 +136,7 @@ const make = Effect.gen(function* () {
     headSha: runningSha,
     aheadCount: NonNegativeInt.make(previewPhase === "ready" ? 2 : 0),
     error: null,
+    progress: null,
   };
   const initialConfig = yield* readConfig();
   const installedInitialState = initialConfig ? yield* stateForConfig(initialConfig) : null;
@@ -142,11 +148,13 @@ const make = Effect.gen(function* () {
           phase: previewPhase,
           aheadCount: NonNegativeInt.make(previewPhase === "ready" ? 2 : 0),
           error: null,
+          progress: null,
         }
       : (installedInitialState ?? fallbackInitialState);
 
   const stateRef = yield* Ref.make<ForkUpdaterState>(initialState);
   const detachedRebuildStartedAtRef = yield* Ref.make(Option.none<number>());
+  const rebuildSourceRef = yield* Ref.make(Option.none<"detached" | "status" | "command">());
 
   const publish = Effect.fnUntraced(function* (next: ForkUpdaterState) {
     yield* Ref.set(stateRef, next);
@@ -165,7 +173,11 @@ const make = Effect.gen(function* () {
       next.runningSha !== current.runningSha ||
       next.aheadCount !== current.aheadCount ||
       next.branch !== current.branch ||
-      next.error !== current.error
+      next.error !== current.error ||
+      next.progress?.stage !== current.progress?.stage ||
+      next.progress?.stageIndex !== current.progress?.stageIndex ||
+      next.progress?.stageCount !== current.progress?.stageCount ||
+      next.progress?.fraction !== current.progress?.fraction
     ) {
       return yield* publish(next);
     }
@@ -174,22 +186,82 @@ const make = Effect.gen(function* () {
 
   const check: ForkUpdaterService["Service"]["check"] = Effect.fn("ForkUpdaterService.check")(
     function* () {
+      let status = yield* readStatus();
       const config = yield* readConfig();
       const current = yield* Ref.get(stateRef);
-      if (current.phase === "rebuilding") {
-        const detachedStartedAt = yield* Ref.get(detachedRebuildStartedAtRef);
-        if (Option.isSome(detachedStartedAt)) {
-          const now = yield* Clock.currentTimeMillis;
-          if (now - detachedStartedAt.value > detachedRebuildTimeoutMillis) {
-            yield* Ref.set(detachedRebuildStartedAtRef, Option.none());
-            return yield* publish({
+      const now = yield* Clock.currentTimeMillis;
+      const rebuildSource = yield* Ref.get(rebuildSourceRef);
+      const detachedStartedAt = yield* Ref.get(detachedRebuildStartedAtRef);
+      if (
+        Option.isSome(rebuildSource) &&
+        rebuildSource.value === "detached" &&
+        Option.isSome(detachedStartedAt) &&
+        status !== null &&
+        status.startedAt * 1000 < detachedStartedAt.value - 5_000
+      ) {
+        status = null;
+      }
+      if (status?.result === "running") {
+        if (!forkUpdateProcessAlive(status.pid)) {
+          return yield* publishIfChanged(
+            {
               ...current,
+              enabled: true,
               phase: "error",
-              error: detachedRebuildTimeoutError,
-            });
+              error: "Update stopped unexpectedly",
+              progress: null,
+            },
+            current,
+          );
+        }
+        yield* Ref.set(rebuildSourceRef, Option.some("status"));
+        return yield* publishIfChanged(
+          {
+            ...current,
+            enabled: true,
+            phase: "rebuilding",
+            branch: "fork/live",
+            error: null,
+            progress: progressFor(status, now),
+          },
+          current,
+        );
+      }
+      if (status?.result === "failed") {
+        return yield* publishIfChanged(
+          {
+            ...current,
+            enabled: true,
+            phase: "error",
+            error: status.detail ?? status.error ?? "Fork update failed",
+            progress: null,
+          },
+          current,
+        );
+      }
+      if (current.phase === "rebuilding") {
+        if (Option.isSome(rebuildSource) && rebuildSource.value === "command") return current;
+        if (Option.isSome(rebuildSource) && rebuildSource.value === "detached") {
+          if (Option.isSome(detachedStartedAt)) {
+            const statusMatchesLaunch =
+              status !== null && status.startedAt * 1000 >= detachedStartedAt.value - 5_000;
+            if (!statusMatchesLaunch) {
+              if (now - detachedStartedAt.value > detachedRebuildStartTimeoutMillis) {
+                yield* Ref.set(detachedRebuildStartedAtRef, Option.none());
+                yield* Ref.set(rebuildSourceRef, Option.none());
+                return yield* publish({
+                  ...current,
+                  phase: "error",
+                  error: detachedRebuildStartTimeoutError,
+                  progress: null,
+                });
+              }
+              return current;
+            }
           }
         }
-        return current;
+        yield* Ref.set(detachedRebuildStartedAtRef, Option.none());
+        yield* Ref.set(rebuildSourceRef, Option.none());
       }
       const override = parsePreviewOverride();
       if (override !== null) {
@@ -199,6 +271,7 @@ const make = Effect.gen(function* () {
           phase: override,
           aheadCount: NonNegativeInt.make(override === "ready" ? 2 : 0),
           error: null,
+          progress: null,
         });
       }
       if (config) {
@@ -228,6 +301,7 @@ const make = Effect.gen(function* () {
         headSha: headSha ?? current.headSha,
         aheadCount: NonNegativeInt.make(aheadCount),
         error: null,
+        progress: null,
       };
       return yield* publishIfChanged(next, current);
     },
@@ -242,6 +316,7 @@ const make = Effect.gen(function* () {
         enabled: true,
         phase: "rebuilding",
         error: null,
+        progress: null,
       };
       yield* publish(rebuilding);
 
@@ -259,6 +334,7 @@ const make = Effect.gen(function* () {
           });
         }
         yield* Ref.set(detachedRebuildStartedAtRef, Option.some(yield* Clock.currentTimeMillis));
+        yield* Ref.set(rebuildSourceRef, Option.some("detached"));
         const spawnError = yield* spawnerOpt.value
           .exitCode(
             ChildProcess.make(
@@ -281,6 +357,7 @@ const make = Effect.gen(function* () {
           );
         if (spawnError !== null) {
           yield* Ref.set(detachedRebuildStartedAtRef, Option.none());
+          yield* Ref.set(rebuildSourceRef, Option.none());
           return yield* publish({
             ...rebuilding,
             phase: "error",
@@ -293,6 +370,7 @@ const make = Effect.gen(function* () {
       const rebuildCmd = readRebuildCommand();
       if (rebuildCmd && repoRoot && Option.isSome(spawnerOpt)) {
         const spawner = spawnerOpt.value;
+        yield* Ref.set(rebuildSourceRef, Option.some("command"));
         yield* Effect.forkDetach(
           spawner.string(ChildProcess.make("zsh", ["-lc", rebuildCmd], { cwd: repoRoot })).pipe(
             Effect.tap(() =>

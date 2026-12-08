@@ -4,6 +4,24 @@ import { NonNegativeInt } from "./baseSchemas.ts";
 export const ForkUpdaterPhase = Schema.Literals(["idle", "ready", "rebuilding", "error"]);
 export type ForkUpdaterPhase = typeof ForkUpdaterPhase.Type;
 
+export const ForkUpdaterStage = Schema.Literals([
+  "merge",
+  "build",
+  "prepare",
+  "package",
+  "install",
+  "relaunch",
+]);
+export type ForkUpdaterStage = typeof ForkUpdaterStage.Type;
+
+export const ForkUpdaterProgress = Schema.Struct({
+  stage: ForkUpdaterStage,
+  stageIndex: NonNegativeInt,
+  stageCount: NonNegativeInt,
+  fraction: Schema.Number,
+});
+export type ForkUpdaterProgress = typeof ForkUpdaterProgress.Type;
+
 export const ForkUpdaterState = Schema.Struct({
   enabled: Schema.Boolean,
   phase: ForkUpdaterPhase,
@@ -12,6 +30,7 @@ export const ForkUpdaterState = Schema.Struct({
   headSha: Schema.NullOr(Schema.String),
   aheadCount: NonNegativeInt,
   error: Schema.NullOr(Schema.String),
+  progress: Schema.NullOr(ForkUpdaterProgress),
 });
 export type ForkUpdaterState = typeof ForkUpdaterState.Type;
 
