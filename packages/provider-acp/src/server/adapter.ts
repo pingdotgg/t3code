@@ -3866,6 +3866,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         let runtimeScope: Scope.Closeable | undefined;
         let runtime!: AcpSessionRuntime.AcpSessionRuntime["Service"];
         let runtimeMcpBridge: AcpMcpOverAcpBridge | undefined;
+        // The process environment carries this thread's identity and MCP access.
+        let runtimeThreadId: ThreadId | null = null;
         yield* Effect.addFinalizer(() =>
           runtimeScope === undefined
             ? Effect.void
@@ -9646,6 +9648,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           resumeSessionId?: string,
         ) {
           runtimeScope = yield* Scope.make();
+          runtimeThreadId = threadId;
           const mcpContext = yield* readMcpContext(threadId);
           runtimeMcpBridge = yield* makeRuntimeMcpBridge(mcpContext, runtimeScope);
           const runtimeGeneration = yield* Ref.get(runtimeCallbackGeneration);
@@ -9819,6 +9822,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   yield* quarantineNativeTransportAtGeneration(previousGeneration);
                   runtime = replacementExit.value.replacementRuntime;
                   runtimeScope = replacementScope;
+                  runtimeThreadId = threadId;
                   runtimeMcpBridge = replacementMcpBridge;
                   openAgentRequests = replacementAgentRequests;
                   latestRuntimePolicy = candidatePolicy;
@@ -9947,6 +9951,39 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             );
           },
         );
+
+        // A new process is only needed when this one is gone, belongs to another thread, or cannot
+        // share one process across sessions: replacing it ends the agent's terminals and dev servers.
+        const startFreshSession = Effect.fnUntraced(function* (
+          threadId: ThreadId | null,
+          candidatePolicy = latestRuntimePolicy,
+          beforeCommit: Effect.Effect<
+            void,
+            ProviderAdapter.ProviderAdapterProtocolError
+          > = Effect.void,
+        ) {
+          if (
+            flavor.restartRuntimeOnSessionSwitch === true ||
+            threadId !== runtimeThreadId ||
+            (yield* Ref.get(runtimeRestartRequired)) ||
+            runtimeWorkspaceKey(candidatePolicy) !== runtimeSpawnedWorkspaceKey
+          ) {
+            return yield* startReplacementAcpRuntime(
+              threadId,
+              candidatePolicy,
+              undefined,
+              beforeCommit,
+            );
+          }
+          yield* beforeCommit;
+          const started = yield* runtime.newSession(
+            acpMcpActivation(yield* readMcpContext(threadId)),
+          );
+          yield* cancelPendingRuntimeRequests();
+          latestRuntimePolicy = candidatePolicy;
+          yield* commitReplacementSession(threadId, started);
+          return started;
+        });
 
         // Read before the session exists: its own config updates replace what the client showed.
         const unsetOptionDefaults = yield* flavor.unsetOptionDefaults ?? Effect.succeed([]);
@@ -12586,10 +12623,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     const previousItemIdentityVersion = itemIdentityVersion;
                     itemIdentityVersion = 2;
                     prepareTerminalEnvironment(yield* readMcpContext(threadInput.threadId));
-                    yield* startReplacementAcpRuntime(
+                    yield* startFreshSession(
                       threadInput.threadId,
                       threadInput.runtimePolicy,
-                      undefined,
                       guardSessionReplacement,
                     ).pipe(
                       Effect.tapError(() =>
@@ -13412,7 +13448,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   prepareTerminalEnvironment(
                     yield* readMcpContext(rollbackInput.providerThread.appThreadId),
                   );
-                  const replacement = yield* startReplacementAcpRuntime(
+                  const replacement = yield* startFreshSession(
                     rollbackInput.providerThread.appThreadId,
                   ).pipe(Effect.retry({ times: 1 }));
                   const now = yield* DateTime.now;
