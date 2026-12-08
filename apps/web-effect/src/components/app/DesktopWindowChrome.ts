@@ -323,7 +323,7 @@ export const DesktopWindowChrome = Html.component({
       model.quitHint !== null &&
         h.div
           .attr("role", "status")
-          .class("pointer-events-none fixed inset-x-0 top-[22%] z-100 flex justify-center")
+          .class("pointer-events-none fixed inset-x-0 top-[22%] z-[150] flex justify-center")
           .children(
             h.div
               .class(
