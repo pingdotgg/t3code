@@ -197,9 +197,9 @@ export function PullRequestFilesScreen(props?: {
           if (!next.delete(directory)) next.add(directory);
           return next;
         }),
-      loadMore: diff.loadMore,
+      loadMore: diff.loadMoreOrRetry,
     }),
-    [diff.loadMore, navigation, params],
+    [diff.loadMoreOrRetry, navigation, params],
   );
 
   // The native List owns its rows outside React.

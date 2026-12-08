@@ -68,6 +68,11 @@ export function usePullRequestDiff(params: PullRequestParams) {
     if (nextCursor === null || nextCursor === cursor || pending || error !== null) return;
     setState({ key, cursor: nextCursor, pages });
   }, [cursor, error, key, nextCursor, pages, pending]);
+  /** For a "Load more" press: reads a failed page again, keeping the files already loaded. */
+  const loadMoreOrRetry = useCallback(() => {
+    if (error === null) loadMore();
+    else if (!appAtomRegistry.get(pageAtom).waiting) appAtomRegistry.refresh(pageAtom);
+  }, [error, loadMore, pageAtom]);
   const refresh = useCallback(() => {
     setState({ key, cursor: null, pages: NO_PAGES });
     appAtomRegistry.refresh(pullRequests.diff(target));
@@ -81,9 +86,10 @@ export function usePullRequestDiff(params: PullRequestParams) {
       error,
       nextCursor,
       loadMore,
+      loadMoreOrRetry,
       refresh,
     }),
-    [error, loadMore, nextCursor, pages, parsed, pending, refresh],
+    [error, loadMore, loadMoreOrRetry, nextCursor, pages, parsed, pending, refresh],
   );
 }
 

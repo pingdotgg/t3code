@@ -1140,7 +1140,7 @@ export function PullRequestScreen() {
         setView({ kind: next.kind, newestFirst: next.newestFirst });
       },
       openFile,
-      loadMoreFiles: diff.loadMore,
+      loadMoreFiles: diff.loadMoreOrRetry,
       guideNoticeAction: () => {
         if (guideNoticeState(guide, m).kind === "unavailable") guide.refresh();
         else void guide.write();
@@ -1157,7 +1157,7 @@ export function PullRequestScreen() {
       },
       rewriteGuide: () => void guide.write(),
     }),
-    [diff.loadMore, filter.bots, filter.resolved, guide, m, navigation, openFile, params],
+    [diff.loadMoreOrRetry, filter.bots, filter.resolved, guide, m, navigation, openFile, params],
   );
   const refreshRef = useRef(refresh);
   useLayoutEffect(() => {
