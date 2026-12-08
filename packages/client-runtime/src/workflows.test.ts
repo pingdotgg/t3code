@@ -15,6 +15,7 @@ import {
   groupWorkflowRuns,
   readWorkflowQuestion,
   workflowAgentSummary,
+  workflowChip,
   workflowFlowFocus,
   workflowPausedBeat,
   workflowRunInvolves,
@@ -213,6 +214,13 @@ describe("applyWorkflowRunsUpdate", () => {
       ["b", "completed"],
     ]);
     expect(next.questions).toEqual([question("c", { title: "Ship now?" }), later]);
+  });
+});
+
+describe("workflowChip", () => {
+  it("keeps combining marks and joined emoji whole", () => {
+    expect(workflowChip("e\u0301clair build").letters).toBe("E\u0301B");
+    expect(workflowChip("\u{1F469}\u200D\u{1F4BB}").letters).toBe("\u{1F469}\u200D\u{1F4BB}");
   });
 });
 
