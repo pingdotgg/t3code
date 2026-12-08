@@ -68,6 +68,9 @@ const OUTPUT_TRUNCATED_MARKER = "\n\n[truncated]";
 const VCS_PROCESS_CONCURRENCY = 8;
 // Forge CLIs can take seconds per call; cap them together so git, checkpoints included, keeps slots.
 const NON_GIT_PROCESS_CONCURRENCY = VCS_PROCESS_CONCURRENCY / 2;
+// Backed-off checkpoint probes can stage for minutes; cap them well below VCS_PROCESS_CONCURRENCY
+// so foreground Git commands keep most of the shared pool across concurrent threads and projects.
+const EXTENDED_CHECKPOINT_PROBE_CONCURRENCY = Math.max(1, Math.floor(VCS_PROCESS_CONCURRENCY / 4));
 
 /**
  * Background non-git calls, such as the pull request sync sweep's, get slots of their own and take
@@ -240,6 +243,7 @@ export const make = Effect.gen(function* () {
   const processRunner = yield* ProcessRunner.ProcessRunner;
   const hostPlatform = yield* HostProcess.Platform;
   const vcsProcesses = yield* Semaphore.make(VCS_PROCESS_CONCURRENCY);
+  const extendedCheckpointProbes = yield* Semaphore.make(EXTENDED_CHECKPOINT_PROBE_CONCURRENCY);
   const nonGitProcesses = yield* Semaphore.make(NON_GIT_PROCESS_CONCURRENCY);
   const backgroundProcesses = yield* Semaphore.make(NON_GIT_PROCESS_CONCURRENCY - 1);
   const keyedProcesses = new Map<string, Semaphore.Semaphore>();
@@ -417,10 +421,14 @@ export const make = Effect.gen(function* () {
       input.operation === CHECKPOINT_CAPTURE_OPERATION &&
       input.onStdoutChunk === undefined
     ) {
-      return yield* bounded.pipe(
+      const extendedProbe = (input.timeoutMs ?? DEFAULT_TIMEOUT_MS) > DEFAULT_TIMEOUT_MS;
+      // Taken outside `vcsProcesses` so waiting probes hold no foreground Git permit.
+      const permit = extendedProbe ? extendedCheckpointProbes.withPermits(1)(bounded) : bounded;
+      return yield* permit.pipe(
         Effect.tapError((error) =>
           Effect.logDebug("checkpoint Git command failed", {
             operation: input.operation,
+            cwd: input.cwd,
             errorTag: error._tag,
           }),
         ),

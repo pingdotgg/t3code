@@ -2,6 +2,7 @@ import * as NodeBuffer from "node:buffer";
 
 import * as Arr from "effect/Array";
 import * as Context from "effect/Context";
+import * as Duration from "effect/Duration";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -10,6 +11,8 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import type * as PlatformError from "effect/PlatformError";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import { ChildProcessSpawner } from "effect/process";
 
@@ -613,6 +616,15 @@ const WORKSPACE_FILES_MAX_OUTPUT_BYTES = 16 * 1024 * 1024;
 const FLAGGED_INDEX_ENTRIES_MAX_BYTES = 1024 * 1024;
 const CHECKPOINT_RECOVERY_MAX_CANDIDATES = 64;
 const CHECKPOINT_RECOVERY_TIMEOUT = "5 seconds";
+const SCRATCH_REMOVE_RETRIES = 3;
+const SCRATCH_REMOVE_INITIAL_DELAY = Duration.millis(50);
+
+const isTransientScratchRemoveError = (error: PlatformError.PlatformError) =>
+  error.reason._tag === "Busy" ||
+  error.reason._tag === "PermissionDenied" ||
+  (error.reason.cause instanceof Error &&
+    "code" in error.reason.cause &&
+    error.reason.cause.code === "ENOTEMPTY");
 const GIT_CHECK_IGNORE_MAX_STDIN_BYTES = 256 * 1024;
 // Reflog subjects that only point a ref at an existing commit. Anything else counts as creating
 // one, so an unknown subject keeps its commit attributed.
@@ -1392,15 +1404,32 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           ? `${lastMove.at} ${headMoves.filter((move) => move.at === lastMove.at).length}`
           : undefined;
       const indexId = yield* random.uuidV4();
-      const tempIndexPath = path.join(gitCommonDir, `t3-checkpoint-index-${indexId}`);
+      const tempIndexPath = path.join(
+        gitCommonDir,
+        CheckpointCaptureIndex.tempIndexName((yield* DateTime.now).epochMilliseconds, indexId),
+      );
       const hostEnv = yield* HostProcess.Environment;
       // VcsProcess clears inherited object selectors, so every other command uses this store.
       const sharedObjects = path.join(gitCommonDir, "objects");
       const quotedObjects = quoteGitPatchPath(sharedObjects);
+      // Windows Defender or lingering child handles can transiently lock scratch right after kill.
+      const removeScratch = (target: string, recursive: boolean) =>
+        Effect.suspend(() =>
+          fileSystem.remove(target, recursive ? { recursive: true, force: true } : { force: true }),
+        ).pipe(
+          Effect.retry({
+            times: SCRATCH_REMOVE_RETRIES,
+            while: isTransientScratchRemoveError,
+            schedule: Schedule.exponential(SCRATCH_REMOVE_INITIAL_DELAY),
+          }),
+        );
       // Isolate bulk-checkin packs so cleanup cannot remove another Git writer's objects.
       const privateObjects = yield* Effect.acquireRelease(
         fileSystem
-          .makeTempDirectory({ directory: sharedObjects, prefix: "tmp_objdir-t3-checkpoint-" })
+          .makeTempDirectory({
+            directory: sharedObjects,
+            prefix: CheckpointCaptureIndex.PRIVATE_OBJECTS_PREFIX,
+          })
           .pipe(
             Effect.mapError(
               (cause) =>
@@ -1413,9 +1442,10 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
             ),
           ),
         (directory) =>
-          fileSystem.remove(directory, { recursive: true, force: true }).pipe(
+          removeScratch(directory, true).pipe(
             Effect.catch((cause) =>
               Effect.logWarning("Could not remove private checkpoint objects", {
+                cwd: input.cwd,
                 reason: cause.reason._tag,
               }),
             ),
@@ -1508,7 +1538,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       const keptIndexPath = `${tempIndexPath}.keep`;
       const cleanupTempIndex = Effect.forEach(
         [tempIndexPath, `${tempIndexPath}.lock`, keptIndexPath],
-        (indexFile) => fileSystem.remove(indexFile, { force: true }).pipe(Effect.ignore),
+        (indexFile) => removeScratch(indexFile, false).pipe(Effect.ignore),
         { discard: true },
       );
 
@@ -1529,7 +1559,10 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           sparseCheckout = /--(?:\[no-\])?sparse\b/.test(`${help.stdout}${help.stderr}`);
         }
         const captureIndex =
-          head === undefined || topLevel === undefined || sparseCheckout || workspaceIgnored
+          topLevel === undefined ||
+          (headExists && head === undefined) ||
+          sparseCheckout ||
+          workspaceIgnored
             ? undefined
             : {
                 location: captureIndexes.locate({
@@ -1554,7 +1587,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
                 topLevel: topLevel!,
                 prefix,
                 excludePaths: input.excludePaths ?? [],
-                head: head!,
+                head,
                 indexFile: tempIndexPath,
                 env: commitEnv,
                 indexConfig,
@@ -1788,6 +1821,8 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
               ...exclusions,
             ],
             env: commitEnv,
+            ...(input.stagingTimeoutMs === undefined ? {} : { timeoutMs: input.stagingTimeoutMs }),
+            ...(input.onStagingStart === undefined ? {} : { onSpawn: input.onStagingStart }),
           }).pipe(
             // With --ignore-errors, exit 1 only reports the files it skipped.
             Effect.catchIf(
@@ -1798,13 +1833,13 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           );
         yield* stageFiles([]).pipe(
           Effect.catchTags({
-            VcsProcessExitError: (error) =>
-              Effect.gen(function* () {
-                // Recovery keeps indexed versions of unreadable files, which must be HEAD's.
-                if (previousTree !== undefined) {
-                  return yield* new CheckpointCaptureIndex.StaleCaptureIndex();
-                }
-                // Git cannot stage uncommitted embedded repos; scan for them only after staging fails.
+            VcsProcessExitError: Effect.fnUntraced(function* (error) {
+              // Recovery keeps indexed versions of unreadable files, which must be HEAD's.
+              if (previousTree !== undefined) {
+                return yield* new CheckpointCaptureIndex.StaleCaptureIndex();
+              }
+              // Git cannot stage uncommitted embedded repos; scan for them only after staging fails.
+              const exclusions = yield* Effect.gen(function* () {
                 const untracked = yield* execute({
                   operation,
                   cwd: input.cwd,
@@ -1835,7 +1870,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
                   GIT_ALTERNATE_OBJECT_DIRECTORIES: undefined,
                   GIT_QUARANTINE_PATH: undefined,
                 };
-                const exclusions: Array<string> = [];
+                const found: Array<string> = [];
                 for (const entry of candidates) {
                   const nestedCwd = path.join(input.cwd, entry);
                   if (
@@ -1844,16 +1879,18 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
                       .pipe(Effect.mapError(() => error))) &&
                     !(yield* hasHeadCommit(nestedCwd, nestedRepoEnv))
                   ) {
-                    exclusions.push(`:(exclude,literal)${entry}`);
+                    found.push(`:(exclude,literal)${entry}`);
                   }
                 }
-                return yield* stageFiles(exclusions, true);
+                return found;
               }).pipe(
                 Effect.timeoutOrElse({
                   duration: CHECKPOINT_RECOVERY_TIMEOUT,
                   orElse: () => Effect.fail(error),
                 }),
-              ),
+              );
+              return yield* stageFiles(exclusions, true);
+            }),
           }),
         );
 

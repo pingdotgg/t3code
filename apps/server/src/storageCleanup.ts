@@ -66,6 +66,7 @@ import * as GitVcsDriver from "./vcs/GitVcsDriver.ts";
 import { isNonRepositoryGitStderr } from "./vcs/GitVcsDriverCore.ts";
 import { isLinkedWorktree, removeLinkedWorktree } from "./vcs/worktreeRemoval.ts";
 import * as TaskFolders from "./workspace/TaskFolders.ts";
+import * as WorkspaceFolders from "./workspace/WorkspaceFolders.ts";
 import { withWorkspaceLease } from "./workspace/workspaceLease.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
@@ -2315,6 +2316,70 @@ const make = Effect.gen(function* () {
         Effect.catch((cause) => Effect.logWarning("checkpoint ref cleanup failed", { cause })),
       );
     }
+    return new Set(repositories.keys());
+  });
+  const cleanCheckpointScratch = Effect.fn("StorageCleanup.cleanCheckpointScratch")(function* (
+    now: number,
+    knownCommonDirs: ReadonlySet<string>,
+  ) {
+    const candidates = new Set<string>();
+    const projects = yield* projectStore
+      .list({ includeDeleted: true })
+      .pipe(Effect.orElseSucceed(() => []));
+    for (const project of projects) {
+      if (isWslSharePath(project.workspaceRoot)) continue;
+      candidates.add(path.resolve(project.workspaceRoot));
+      const folders = yield* WorkspaceFolders.projectFolders({
+        workspaceRoot: project.workspaceRoot,
+        trackedFolders: project.trackedFolders ?? [],
+      }).pipe(
+        Effect.provideService(FileSystem.FileSystem, fs),
+        Effect.provideService(Path.Path, path),
+      );
+      for (const folder of folders) {
+        if (!isWslSharePath(folder.path)) {
+          candidates.add(path.resolve(folder.path));
+        }
+      }
+    }
+    const scopeRows = yield* sql<{ cwd: string | null }>`
+      SELECT DISTINCT json_extract(payload_json, '$.cwd') AS cwd
+      FROM orchestration_v2_projection_checkpoint_scopes
+      WHERE json_extract(payload_json, '$.cwd') IS NOT NULL
+    `.pipe(
+      NodeSqliteClient.readOnly,
+      Effect.orElseSucceed(() => [] as ReadonlyArray<{ cwd: string | null }>),
+    );
+    for (const row of scopeRows) {
+      if (row.cwd !== null && !isWslSharePath(row.cwd)) {
+        candidates.add(path.resolve(row.cwd));
+      }
+    }
+    const commonDirs = new Set(knownCommonDirs);
+    for (const cwd of candidates) {
+      yield* Effect.gen(function* () {
+        if (!(yield* fs.exists(cwd))) return;
+        const result = yield* git.execute({
+          operation: "StorageCleanup.checkpointScratchRepository",
+          cwd,
+          args: ["rev-parse", "--path-format=absolute", "--git-common-dir"],
+          allowNonZeroExit: true,
+        });
+        if (result.exitCode !== 0) return;
+        commonDirs.add(yield* fs.realPath(result.stdout.trim()));
+      }).pipe(
+        Effect.catch((cause) =>
+          Effect.logWarning("checkpoint scratch repository inspection failed", { cause }),
+        ),
+      );
+    }
+    let removed = 0;
+    for (const commonDir of commonDirs) {
+      removed += yield* CheckpointCaptureIndex.removeStaleScratch(fs, path, commonDir, now);
+    }
+    if (removed > 0) {
+      yield* Effect.logInfo("storage cleanup removed stale checkpoint scratch", { removed });
+    }
   });
   // Only deleted threads' worktrees wait on session stops: any stop while one waits, or a stop inside one kept for another reason.
   // A deletion stays pending until a sweep that started after it finishes.
@@ -2330,9 +2395,14 @@ const make = Effect.gen(function* () {
     const serverSettings = yield* settingsService.getSettings;
     const settings = serverSettings.storageCleanup;
     const entries: StorageCleanupReportEntry[] = [];
-    yield* cleanCheckpointRefs().pipe(
-      Effect.catch((cause) => Effect.logWarning("checkpoint ref cleanup failed", { cause })),
+    const knownCheckpointRepos = yield* cleanCheckpointRefs().pipe(
+      Effect.catch((cause) =>
+        Effect.logWarning("checkpoint ref cleanup failed", { cause }).pipe(
+          Effect.as(new Set<string>()),
+        ),
+      ),
     );
+    yield* cleanCheckpointScratch(now, knownCheckpointRepos);
     yield* retryLeftovers(entries).pipe(
       Effect.catch((error) =>
         Effect.gen(function* () {

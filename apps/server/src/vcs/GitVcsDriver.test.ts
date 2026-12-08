@@ -4,6 +4,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Cause from "effect/Cause";
 import * as Exit from "effect/Exit";
+import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -23,6 +24,7 @@ import * as ServerConfig from "../config.ts";
 import { gitCommandDuration, gitCommandsTotal } from "../observability/Metrics.ts";
 import * as ProcessLauncher from "../process/ProcessLauncher.ts";
 import * as ProcessRunner from "../processRunner.ts";
+import * as CheckpointCaptureIndex from "./checkpointCaptureIndex.ts";
 import * as GitVcsDriver from "./GitVcsDriver.ts";
 import * as VcsProcess from "./VcsProcess.ts";
 import { runVcsDriverContractSuite } from "./testing/VcsDriverContractHarness.ts";
@@ -919,6 +921,182 @@ it.effect("checkpoint capture skips untracked nested repositories without a comm
       "nested\n",
     );
   }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+);
+
+it.effect("checkpoint capture reuses its kept index in an unborn-HEAD repository", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const liveProcess = yield* VcsProcess.VcsProcess;
+    const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-checkpoint-unborn-index-" });
+    const driver = yield* GitVcsDriver.makeVcsDriverShape();
+    const git = (args: ReadonlyArray<string>) =>
+      driver.execute({ operation: "test.git", cwd, args });
+    yield* git(["init"]);
+    yield* fs.writeFileString(path.join(cwd, "a.txt"), "alpha\n");
+    yield* fs.writeFileString(path.join(cwd, "b.txt"), "beta\n");
+
+    const checkpointRef = CheckpointRef.make("refs/t3/checkpoints/unborn-index/0");
+    const nextRef = CheckpointRef.make("refs/t3/checkpoints/unborn-index/1");
+    yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
+
+    // A kept capture index is saved even without HEAD.
+    const indexRoot = path.join(cwd, ".git", "t3-checkpoint-indexes");
+    assert.isTrue(yield* fs.exists(indexRoot));
+    const scopes = yield* fs.readDirectory(indexRoot);
+    assert.strictEqual(scopes.length, 1);
+
+    // Capturing again after ignoring b.txt reuses the kept index (diff-tree against empty tree,
+    // cat-file confirms kept blobs, single add without fallback) and matches a fresh capture.
+    yield* fs.writeFileString(path.join(cwd, ".gitignore"), "b.txt\n");
+    let diffTreeCalls = 0;
+    let catFileCalls = 0;
+    let addCalls = 0;
+    let stagingStarts = 0;
+    const trackedDriver = yield* GitVcsDriver.makeVcsDriverShape().pipe(
+      Effect.provideService(VcsProcess.VcsProcess, {
+        run: (input) => {
+          if (input.operation === VcsProcess.CHECKPOINT_CAPTURE_OPERATION) {
+            if (input.args.includes("diff-tree")) diffTreeCalls++;
+            if (input.args.includes("cat-file")) catFileCalls++;
+            if (input.args.includes("add")) {
+              addCalls++;
+              // Pre-staging commands must not have fired onStagingStart yet.
+              assert.strictEqual(stagingStarts, 0);
+            }
+          }
+          return liveProcess.run(input);
+        },
+      }),
+    );
+    yield* trackedDriver.checkpoints.captureCheckpoint({
+      cwd,
+      checkpointRef: nextRef,
+      onStagingStart: () => {
+        stagingStarts++;
+      },
+    });
+    assert.isAbove(diffTreeCalls, 0);
+    assert.strictEqual(catFileCalls, 1);
+    assert.strictEqual(addCalls, 1);
+    assert.strictEqual(stagingStarts, 1);
+
+    const freshRef = CheckpointRef.make("refs/t3/checkpoints/unborn-fresh/0");
+    yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef: freshRef });
+    assert.strictEqual(
+      (yield* git(["rev-parse", `${nextRef}^{tree}`])).stdout,
+      (yield* git(["rev-parse", `${freshRef}^{tree}`])).stdout,
+    );
+    yield* git(["fsck", "--connectivity-only"]);
+  }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+);
+
+it.effect("checkpoint recovery staging is not cut off by the 5-second scan timeout", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const liveProcess = yield* VcsProcess.VcsProcess;
+    const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-checkpoint-recovery-timeout-" });
+    const baseDriver = yield* GitVcsDriver.makeVcsDriverShape();
+    const { git, checkpointRef } = yield* makeCheckpointFixture(baseDriver, cwd);
+    yield* git(["init", "empty-nested"]);
+    yield* fs.writeFileString(path.join(cwd, "work.txt"), "data\n");
+
+    const retryStarted = yield* Deferred.make<void>();
+    const releaseRetry = yield* Deferred.make<void>();
+    const stagingTimeouts: Array<number | undefined> = [];
+    const driver = yield* GitVcsDriver.makeVcsDriverShape().pipe(
+      Effect.provideService(VcsProcess.VcsProcess, {
+        run: (input) => {
+          if (input.args.includes("add")) stagingTimeouts.push(input.timeoutMs);
+          if (input.args.includes("add") && input.args.includes("--ignore-errors")) {
+            return Deferred.succeed(retryStarted, undefined).pipe(
+              Effect.andThen(Deferred.await(releaseRetry)),
+              Effect.andThen(liveProcess.run(input)),
+            );
+          }
+          return liveProcess.run(input);
+        },
+      }),
+    );
+    const fiber = yield* driver.checkpoints
+      .captureCheckpoint({ cwd, checkpointRef, stagingTimeoutMs: 600_000 })
+      .pipe(Effect.forkChild);
+    yield* Deferred.await(retryStarted);
+    // Advance past CHECKPOINT_RECOVERY_TIMEOUT (5s) while retry staging is running.
+    yield* TestClock.adjust("6 seconds");
+    yield* Deferred.succeed(releaseRetry, undefined);
+    yield* Fiber.join(fiber);
+
+    assert.strictEqual((yield* git(["show", `${checkpointRef}:work.txt`])).stdout, "data\n");
+    assert.deepStrictEqual(stagingTimeouts, [600_000, 600_000]);
+  }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+);
+
+it.effect(
+  "stale scratch sweep preserves an active capture's temp index even when the source index is old",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const liveProcess = yield* VcsProcess.VcsProcess;
+      const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-checkpoint-active-sweep-" });
+      const baseDriver = yield* GitVcsDriver.makeVcsDriverShape();
+      const git = (args: ReadonlyArray<string>) =>
+        baseDriver.execute({ operation: "test.git", cwd, args });
+      yield* git(["init"]);
+      yield* git(["config", "user.name", "Test"]);
+      yield* git(["config", "user.email", "test@test.com"]);
+      yield* fs.makeDirectory(path.join(cwd, "sub"));
+      yield* fs.writeFileString(path.join(cwd, "outside.txt"), "outside\n");
+      yield* fs.writeFileString(path.join(cwd, "sub/.gitignore"), "ignored.txt\n");
+      yield* fs.writeFileString(path.join(cwd, "sub/a.txt"), "a\n");
+      yield* fs.writeFileString(path.join(cwd, "sub/ignored.txt"), "tracked-ignored\n");
+      yield* git(["add", "-f", "outside.txt", "sub/.gitignore", "sub/a.txt", "sub/ignored.txt"]);
+      yield* git(["commit", "-m", "initial"]);
+
+      // Give the repository's user index an mtime well past the stale-scratch threshold.
+      yield* TestClock.setTime(1_700_000_000_000);
+      const nowMs = yield* Clock.currentTimeMillis;
+      const oldIndexSec = Math.floor((nowMs - 48 * 60 * 60 * 1000) / 1000);
+      yield* fs.utimes(path.join(cwd, ".git", "index"), oldIndexSec, oldIndexSec);
+
+      let swept = false;
+      const driver = yield* GitVcsDriver.makeVcsDriverShape().pipe(
+        Effect.provideService(VcsProcess.VcsProcess, {
+          run: (input) =>
+            input.args.includes("add")
+              ? CheckpointCaptureIndex.removeStaleScratch(
+                  fs,
+                  path,
+                  path.join(cwd, ".git"),
+                  nowMs,
+                ).pipe(
+                  Effect.tap(() =>
+                    Effect.sync(() => {
+                      swept = true;
+                    }),
+                  ),
+                  Effect.andThen(liveProcess.run(input)),
+                )
+              : liveProcess.run(input),
+        }),
+      );
+      const checkpointRef = CheckpointRef.make("refs/t3/checkpoints/active-sweep/0");
+      yield* driver.checkpoints.captureCheckpoint({ cwd: path.join(cwd, "sub"), checkpointRef });
+
+      assert.isTrue(swept);
+      const tree = (yield* git(["ls-tree", "-r", "--name-only", checkpointRef])).stdout
+        .trim()
+        .split("\n")
+        .sort();
+      assert.deepStrictEqual(tree, [
+        "outside.txt",
+        "sub/.gitignore",
+        "sub/a.txt",
+        "sub/ignored.txt",
+      ]);
+    }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
 // Root reads mode-000 files, so the permission failure only exists for other users.

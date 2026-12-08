@@ -15,10 +15,30 @@ import * as VcsProcess from "./VcsProcess.ts";
  * or modified file. The index lives in the common Git directory, never in the worktree.
  */
 const DIRECTORY = "t3-checkpoint-indexes";
+export const PRIVATE_OBJECTS_PREFIX = "tmp_objdir-t3-checkpoint-";
+const TEMP_INDEX_PREFIX = "t3-checkpoint-index-";
+// A capture renames a kept index into place and sets its mtime to the index's own time, so only
+// the name can say when the capture started.
+export const tempIndexName = (nowMs: number, id: string) => `${TEMP_INDEX_PREFIX}t${nowMs}-${id}`;
+const tempIndexStartedAt = (name: string) => {
+  const match = /^t(\d+)-/.exec(name.slice(TEMP_INDEX_PREFIX.length));
+  return match === null ? undefined : Number(match[1]);
+};
+// Earlier releases named temp indexes `t3-checkpoint-index-<uuid>[.lock|.keep]` without a start time.
+const LEGACY_TEMP_INDEX_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?:\.(?:lock|keep))?$/i;
+// A capture can queue behind Git process permits before its own timeout starts, so this stays far
+// above any realistic wait rather than near the staging timeout.
+const STALE_SCRATCH_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+const EMPTY_TREE_SHA1 = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
+const EMPTY_TREE_SHA256 = "6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321";
 // Archived threads stop capturing; their indexes age out instead of waiting for a delete.
 const IDLE_MS = 14 * 24 * 60 * 60 * 1000;
 const MAX_INDEXES = 32;
 const LIST_MAX_OUTPUT_BYTES = 16 * 1024 * 1024;
+// Without HEAD the diff lists every captured file (about 100 bytes plus its path), which passes
+// LIST_MAX_OUTPUT_BYTES near 100k files. Rehashing them instead is what times captures out.
+const UNBORN_LIST_MAX_OUTPUT_BYTES = 256 * 1024 * 1024;
 
 const operation = VcsProcess.CHECKPOINT_CAPTURE_OPERATION;
 
@@ -68,6 +88,103 @@ export const removeForScopes = Effect.fn("GitVcsDriver.checkpoints.removeCapture
     );
   },
   (effect) => Effect.ignore(effect),
+);
+
+/**
+ * Removes checkpoint scratch left behind by a crash, hard kill, or locked handle. Captures finish or
+ * time out long before `maxAgeMs`, so anything older belongs to none that is still running.
+ */
+export const removeStaleScratch = Effect.fn("GitVcsDriver.checkpoints.removeStaleScratch")(
+  function* (
+    fileSystem: FileSystem.FileSystem,
+    path: Path.Path,
+    gitCommonDir: string,
+    nowMs: number,
+    maxAgeMs = STALE_SCRATCH_MAX_AGE_MS,
+  ) {
+    const cutoff = nowMs - maxAgeMs;
+    const isStaleMtime = (mtime: Option.Option<Date>) =>
+      Option.isSome(mtime) && mtime.value.getTime() <= cutoff;
+    let removed = 0;
+
+    const rootEntries = yield* fileSystem
+      .readDirectory(gitCommonDir)
+      .pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<string>));
+    // Process `.lock` files first so a stale lock removed here does not block removing its index.
+    const orderedRootEntries = rootEntries.toSorted(
+      (left, right) => Number(right.endsWith(".lock")) - Number(left.endsWith(".lock")),
+    );
+    const liveEntries = new Set(rootEntries);
+    for (const entry of orderedRootEntries) {
+      if (!entry.startsWith(TEMP_INDEX_PREFIX)) continue;
+      const startedAt = tempIndexStartedAt(entry);
+      const target = path.join(gitCommonDir, entry);
+      if (startedAt !== undefined) {
+        if (startedAt > cutoff) continue;
+        const stat = yield* fileSystem.lstat(target).pipe(Effect.orElseSucceed(() => null));
+        if (stat === null || stat.type !== "File") continue;
+      } else {
+        if (!LEGACY_TEMP_INDEX_PATTERN.test(entry.slice(TEMP_INDEX_PREFIX.length))) continue;
+        const stat = yield* fileSystem.lstat(target).pipe(Effect.orElseSucceed(() => null));
+        if (stat === null || stat.type !== "File" || !isStaleMtime(stat.mtime)) continue;
+        // Git creates `.lock` files fresh without backdating mtime; non-lock legacy indexes may
+        // carry a backdated mtime from `.git/index`, so also require creation age and no live lock.
+        if (!entry.endsWith(".lock")) {
+          const baseIndex = entry.endsWith(".keep") ? entry.slice(0, -".keep".length) : entry;
+          if (liveEntries.has(`${baseIndex}.lock`)) continue;
+          if (
+            Option.isSome(stat.birthtime) &&
+            stat.birthtime.value.getTime() > 0 &&
+            stat.birthtime.value.getTime() > cutoff
+          ) {
+            continue;
+          }
+        }
+      }
+      const deleted = yield* fileSystem.remove(target, { force: true }).pipe(
+        Effect.as(true),
+        Effect.orElseSucceed(() => false),
+      );
+      if (deleted) {
+        liveEntries.delete(entry);
+        removed++;
+      }
+    }
+
+    const objectsDir = path.join(gitCommonDir, "objects");
+    const objectsStat = yield* fileSystem.lstat(objectsDir).pipe(Effect.orElseSucceed(() => null));
+    if (objectsStat === null || objectsStat.type !== "Directory") return removed;
+    const objectEntries = yield* fileSystem
+      .readDirectory(objectsDir)
+      .pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<string>));
+    for (const entry of objectEntries) {
+      if (!entry.startsWith(PRIVATE_OBJECTS_PREFIX)) continue;
+      const target = path.join(objectsDir, entry);
+      const stat = yield* fileSystem.lstat(target).pipe(Effect.orElseSucceed(() => null));
+      if (stat === null || stat.type !== "Directory" || !isStaleMtime(stat.mtime)) continue;
+      const children = yield* fileSystem
+        .readDirectory(target)
+        .pipe(Effect.orElseSucceed(() => null));
+      if (children === null) continue;
+      let activeChild = false;
+      for (const child of children) {
+        const childStat = yield* fileSystem
+          .lstat(path.join(target, child))
+          .pipe(Effect.orElseSucceed(() => null));
+        if (childStat === null || !isStaleMtime(childStat.mtime)) {
+          activeChild = true;
+          break;
+        }
+      }
+      if (activeChild) continue;
+      const deleted = yield* fileSystem.remove(target, { recursive: true, force: true }).pipe(
+        Effect.as(true),
+        Effect.orElseSucceed(() => false),
+      );
+      if (deleted) removed++;
+    }
+    return removed;
+  },
 );
 
 /**
@@ -263,7 +380,7 @@ export const make = (
       readonly topLevel: string;
       readonly prefix: string;
       readonly excludePaths: ReadonlyArray<string>;
-      readonly head: string;
+      readonly head: string | undefined;
       readonly indexFile: string;
       readonly env: NodeJS.ProcessEnv;
       readonly indexConfig: ReadonlyArray<string>;
@@ -287,6 +404,14 @@ export const make = (
       }
       const staged = stagedPaths(input);
       if (staged === undefined) return undefined;
+      const targetTree =
+        input.head ??
+        (meta.tree.length === 64
+          ? EMPTY_TREE_SHA256
+          : meta.tree.length === 40
+            ? EMPTY_TREE_SHA1
+            : undefined);
+      if (targetTree === undefined) return undefined;
 
       const diff = yield* execute({
         operation,
@@ -299,9 +424,10 @@ export const make = (
           "--no-abbrev",
           "--no-renames",
           meta.tree,
-          input.head,
+          targetTree,
         ],
-        maxOutputBytes: LIST_MAX_OUTPUT_BYTES,
+        maxOutputBytes:
+          input.head === undefined ? UNBORN_LIST_MAX_OUTPUT_BYTES : LIST_MAX_OUTPUT_BYTES,
         outputMode: "error",
       });
       // Records are ":<old mode> <new mode> <old oid> <new oid> <status> NUL <path> NUL".
@@ -379,7 +505,19 @@ export const make = (
       }
       return meta.tree;
     },
-    Effect.orElseSucceed(() => undefined),
+    (effect, input) =>
+      effect.pipe(
+        Effect.tap((tree) =>
+          tree === undefined
+            ? fileSystem.remove(input.indexFile, { force: true }).pipe(Effect.ignore)
+            : Effect.void,
+        ),
+        Effect.catch(() =>
+          fileSystem
+            .remove(input.indexFile, { force: true })
+            .pipe(Effect.ignore, Effect.as(undefined)),
+        ),
+      ),
   );
 
   /**

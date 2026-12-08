@@ -535,4 +535,89 @@ describe("VcsProcess.run", () => {
       expect(Buffer.concat(chunks).toString()).toBe("x".repeat(131072) + "\0S final\0");
     }).pipe(provideLive),
   );
+
+  it.effect("caps extended checkpoint probes so foreground Git commands keep shared slots", () =>
+    Effect.gen(function* () {
+      const releaseProbes = yield* Deferred.make<void>();
+      const startedProbes = yield* Queue.unbounded<number>();
+      const activeProbes = yield* Ref.make(0);
+      const maxActiveProbes = yield* Ref.make(0);
+      let nextProbe = 0;
+
+      const runnerLayer = Layer.effect(VcsProcess.VcsProcess, VcsProcess.make).pipe(
+        Layer.provide(
+          Layer.succeed(ProcessRunner.ProcessRunner, {
+            run: (input) => {
+              const isProbe = input.timeout === 600_000;
+              if (!isProbe) {
+                return Effect.succeed({
+                  stdout: "ok\n",
+                  stderr: "",
+                  code: ChildProcessSpawner.ExitCode(0),
+                  timedOut: false,
+                  stdoutTruncated: false,
+                  stderrTruncated: false,
+                  stdoutInvalidUtf8: false,
+                  stderrInvalidUtf8: false,
+                });
+              }
+              return Effect.gen(function* () {
+                const id = ++nextProbe;
+                const current = yield* Ref.updateAndGet(activeProbes, (count) => count + 1);
+                yield* Ref.update(maxActiveProbes, (best) => Math.max(best, current));
+                yield* Queue.offer(startedProbes, id);
+                yield* Deferred.await(releaseProbes);
+                yield* Ref.update(activeProbes, (count) => count - 1);
+                return {
+                  stdout: "",
+                  stderr: "",
+                  code: ChildProcessSpawner.ExitCode(0),
+                  timedOut: false,
+                  stdoutTruncated: false,
+                  stderrTruncated: false,
+                  stdoutInvalidUtf8: false,
+                  stderrInvalidUtf8: false,
+                };
+              });
+            },
+          }),
+        ),
+      );
+
+      yield* Effect.gen(function* () {
+        const probes = yield* Effect.forEach([1, 2, 3, 4], (index) =>
+          run({
+            operation: VcsProcess.CHECKPOINT_CAPTURE_OPERATION,
+            command: "git",
+            args: ["add", "-A"],
+            cwd: `/repo/${index}`,
+            timeoutMs: 600_000,
+          }).pipe(Effect.forkChild),
+        );
+        // Wait for the capped probes (2) to enter the runner.
+        yield* Queue.take(startedProbes);
+        yield* Queue.take(startedProbes);
+
+        // Six foreground Git commands complete immediately while all 4 extended probes are in flight.
+        const foreground = yield* Effect.forEach(
+          [1, 2, 3, 4, 5, 6],
+          (index) =>
+            run({
+              operation: "GitVcsDriver.status",
+              command: "git",
+              args: ["status"],
+              cwd: `/other/${index}`,
+            }),
+          { concurrency: "unbounded" },
+        );
+        assert.strictEqual(foreground.length, 6);
+        assert.strictEqual(yield* Ref.get(activeProbes), 2);
+        assert.strictEqual(yield* Ref.get(maxActiveProbes), 2);
+
+        yield* Deferred.succeed(releaseProbes, undefined);
+        yield* Effect.forEach(probes, Fiber.join, { discard: true });
+        assert.strictEqual(yield* Ref.get(maxActiveProbes), 2);
+      }).pipe(Effect.provide(runnerLayer));
+    }),
+  );
 });

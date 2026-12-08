@@ -497,3 +497,407 @@ it.effect("copies the baseline of a repository whose uncommitted work a turn lef
     }).pipe(Effect.provide(layerTest));
   }),
 );
+
+it.effect(
+  "backs off after repeated capture timeouts, then warms the capture index off the turn",
+  () =>
+    Effect.gen(function* () {
+      const rootScope: OrchestrationV2CheckpointScope = {
+        id: CheckpointScopeId.make("checkpoint-scope:backoff-root"),
+        threadId: ThreadId.make("thread:backoff"),
+        runId: RunId.make("run:backoff:1"),
+        nodeId: NodeId.make("node:backoff:1"),
+        parentScopeId: null,
+        providerThreadId: ProviderThreadId.make("provider-thread:backoff"),
+        kind: "root_run",
+        ordinalWithinParent: 0,
+        advancesAppRunCount: true,
+        cwd: "/repo/slow-root",
+        createdAt: DateTime.makeUnsafe("2026-07-28T00:00:00.000Z"),
+      };
+      const nestedRepoCwd = "/repo/slow-root/nested";
+      const thread = { projectId: ProjectId.make("project:backoff"), worktreePath: null };
+      const rootCaptures = yield* Ref.make(0);
+      const nestedCaptures = yield* Ref.make(0);
+      const nestedHead = yield* Ref.make<string | null>(null);
+      const nestedFast = yield* Ref.make(false);
+      const refs = yield* Ref.make(new Set<string>());
+      const warmed = yield* Ref.make(false);
+      const warmupStarted = yield* Deferred.make<void>();
+      const releaseWarmup = yield* Deferred.make<void>();
+      const warmupRefDeleted = yield* Deferred.make<void>();
+      const timeoutError = (cwd: string) =>
+        new VcsProcessTimeoutError({
+          operation: "GitVcsDriver.checkpoints.captureCheckpoint",
+          command: "git",
+          cwd,
+          timeoutMs: 30_000,
+        });
+      const layerTest = CheckpointService.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            NodeServices.layer,
+            Layer.mock(WorkspaceFolders.WorkspaceFolders)({
+              forThread: () =>
+                Effect.succeed({
+                  folders: [{ name: "nested", path: nestedRepoCwd, isGitRepository: true }],
+                  extraRoots: [],
+                }),
+              submodules: () => Effect.succeed([]),
+            }),
+            Layer.mock(CheckpointStore.CheckpointStore)({
+              isGitRepository: () => Effect.succeed(true),
+              resolveCleanHead: (cwd) =>
+                cwd === nestedRepoCwd ? Ref.get(nestedHead) : Effect.succeed(null),
+              hasCheckpointRef: ({ checkpointRef }) =>
+                Ref.get(refs).pipe(Effect.map((written) => written.has(checkpointRef))),
+              captureHeadCheckpoint: ({ checkpointRef }) =>
+                Ref.update(refs, (written) => new Set(written).add(checkpointRef)),
+              copyCheckpointRefIfUnchanged: () => Effect.succeed(false),
+              diffCheckpoints: () => Effect.succeed("1\t0\tfile.ts\0"),
+              listAuthoredPaths: () => Effect.succeed(null),
+              deleteCheckpointRefs: () => Deferred.succeed(warmupRefDeleted, undefined),
+              // Staging this workspace outlasts the default Git timeout until its index is warm.
+              captureCheckpoint: ({ cwd, stagingTimeoutMs }) =>
+                Effect.gen(function* () {
+                  yield* Ref.update(
+                    cwd === nestedRepoCwd ? nestedCaptures : rootCaptures,
+                    (count) => count + 1,
+                  );
+                  if (cwd === nestedRepoCwd && (yield* Ref.get(nestedFast))) {
+                    return {
+                      from: "a".repeat(40),
+                      to: "b".repeat(40),
+                      fromCapturedAt: "1700000000",
+                      startHead: "a".repeat(40),
+                      endHead: "a".repeat(40),
+                      unchanged: false,
+                    };
+                  }
+                  if ((stagingTimeoutMs ?? 0) > 30_000) {
+                    yield* Deferred.succeed(warmupStarted, undefined);
+                    yield* Deferred.await(releaseWarmup);
+                    yield* Ref.set(warmed, true);
+                    return null;
+                  }
+                  if (cwd !== nestedRepoCwd && (yield* Ref.get(warmed))) return null;
+                  return yield* timeoutError(cwd);
+                }),
+            }),
+          ),
+        ),
+        Layer.provideMerge(NodeCrypto.layer),
+      );
+
+      yield* Effect.gen(function* () {
+        const checkpoints = yield* CheckpointService.CheckpointServiceV2;
+        const captureTurn = (ordinalWithinScope: number) =>
+          checkpoints.capture({
+            scope: rootScope,
+            runId: rootScope.runId!,
+            nodeId: rootScope.nodeId,
+            ordinalWithinScope,
+            appRunOrdinal: ordinalWithinScope,
+            capturedAt: rootScope.createdAt,
+          });
+
+        // Two consecutive full capture timeouts enter post-turn cooldown.
+        assert.strictEqual((yield* captureTurn(1)).status, "error");
+        assert.strictEqual((yield* captureTurn(2)).status, "error");
+        assert.strictEqual(yield* Ref.get(rootCaptures), 2);
+
+        // During cooldown, post-turn captures skip immediately without invoking Git.
+        assert.strictEqual((yield* captureTurn(3)).status, "error");
+        assert.strictEqual((yield* captureTurn(4)).status, "error");
+        assert.strictEqual(yield* Ref.get(rootCaptures), 2);
+
+        // Once the cooldown elapses, the long staging runs in the background: the turn does not
+        // wait on it, and captures skip while it runs.
+        yield* TestClock.adjust("5 minutes");
+        assert.strictEqual((yield* captureTurn(5)).status, "error");
+        yield* Deferred.await(warmupStarted);
+        assert.strictEqual((yield* captureTurn(6)).status, "error");
+        assert.strictEqual(yield* Ref.get(rootCaptures), 3);
+        yield* Deferred.succeed(releaseWarmup, undefined);
+        yield* Deferred.await(warmupRefDeleted);
+
+        // The next turn's baseline still skips, so its short budget cannot discard the warmed index.
+        yield* checkpoints.captureBaseline({ scope: rootScope, ordinalWithinScope: 6 });
+        assert.strictEqual(yield* Ref.get(rootCaptures), 3);
+
+        // The warmed index lets the next capture finish within the default budget.
+        assert.strictEqual((yield* captureTurn(7)).status, "ready");
+        assert.strictEqual(yield* Ref.get(rootCaptures), 4);
+
+        // Tracked nested repository baselines also record timeouts and skip once backed off.
+        yield* Effect.result(
+          checkpoints.captureBaseline({ scope: rootScope, ordinalWithinScope: 10, thread }),
+        );
+        yield* Effect.result(
+          checkpoints.captureBaseline({ scope: rootScope, ordinalWithinScope: 11, thread }),
+        );
+        assert.strictEqual(yield* Ref.get(nestedCaptures), 2);
+
+        yield* Effect.result(
+          checkpoints.captureBaseline({ scope: rootScope, ordinalWithinScope: 12, thread }),
+        );
+        assert.strictEqual(yield* Ref.get(nestedCaptures), 2);
+
+        // Backoff only skips staging: once the repository is committed clean, another thread
+        // still records the commit its turn starts from AND clears the timeout backoff so a small
+        // edit later in that turn captures without waiting for cooldown.
+        const otherRoot: OrchestrationV2CheckpointScope = {
+          ...rootScope,
+          id: CheckpointScopeId.make("checkpoint-scope:backoff-other"),
+          threadId: ThreadId.make("thread:backoff-other"),
+        };
+        const [otherNested] = yield* checkpoints.repositoryScopes({
+          rootScope: otherRoot,
+          ...thread,
+        });
+        // Two post-turn timeouts put the nested repo into post-turn cooldown.
+        const timedOutTurn = (ordinalWithinScope: number) =>
+          checkpoints.captureRepository({
+            scope: otherNested!,
+            runId: otherRoot.runId!,
+            nodeId: otherRoot.nodeId,
+            ordinalWithinScope,
+            capturedAt: otherRoot.createdAt,
+            baselineCapturedAt: otherRoot.createdAt,
+            baselineRecorded: true,
+          });
+        assert.strictEqual(Option.getOrThrow(yield* timedOutTurn(1)).checkpoint.status, "error");
+        assert.strictEqual(Option.getOrThrow(yield* timedOutTurn(2)).checkpoint.status, "error");
+
+        // Now the repo is committed clean: baseline observes clean HEAD and clears backoff.
+        yield* Ref.set(nestedHead, "a".repeat(40));
+        yield* Effect.result(
+          checkpoints.captureBaseline({ scope: otherRoot, ordinalWithinScope: 3, thread }),
+        );
+        // A small edit makes the repo dirty again; post-turn capture runs immediately (no cooldown)
+        // and succeeds even with the default staging timeout.
+        yield* Ref.set(nestedFast, true);
+        yield* Ref.set(nestedHead, null);
+        const recovered = yield* checkpoints.captureRepository({
+          scope: otherNested!,
+          runId: otherRoot.runId!,
+          nodeId: otherRoot.nodeId,
+          ordinalWithinScope: 4,
+          capturedAt: otherRoot.createdAt,
+          baselineCapturedAt: otherRoot.createdAt,
+          baselineRecorded: false,
+        });
+        assert.strictEqual(Option.getOrThrow(recovered).baseline?.status, "ready");
+        assert.strictEqual(Option.getOrThrow(recovered).checkpoint.status, "ready");
+        assert.strictEqual(yield* Ref.get(nestedCaptures), 5);
+      }).pipe(Effect.provide(layerTest));
+    }),
+);
+
+it.effect(
+  "records enclosing nested-baseline deadlines only for captures actively staging, under the workspace lock",
+  () =>
+    Effect.gen(function* () {
+      const rootScope: OrchestrationV2CheckpointScope = {
+        id: CheckpointScopeId.make("checkpoint-scope:nested-deadline"),
+        threadId: ThreadId.make("thread:nested-deadline"),
+        runId: RunId.make("run:nested-deadline:1"),
+        nodeId: NodeId.make("node:nested-deadline:1"),
+        parentScopeId: null,
+        providerThreadId: ProviderThreadId.make("provider-thread:nested-deadline"),
+        kind: "root_run",
+        ordinalWithinParent: 0,
+        advancesAppRunCount: true,
+        cwd: "/wrapper-deadline",
+        createdAt: DateTime.makeUnsafe("2026-07-28T00:00:00.000Z"),
+      };
+      const slowStagingCwd = "/wrapper-deadline/slow-staging";
+      const permitWaitCwd = "/wrapper-deadline/permit-wait";
+      const thread = { projectId: ProjectId.make("project:nested-deadline"), worktreePath: null };
+      const stagingCount = yield* Ref.make(0);
+      const permitWaitCount = yield* Ref.make(0);
+      const permitWaitFast = yield* Ref.make(false);
+      const allowStagingSuccess = yield* Ref.make(false);
+      let holdPermitFinalizer: Deferred.Deferred<void> | null = null;
+      let permitFinalizing: Deferred.Deferred<void> | null = null;
+      let prepStarted = yield* Deferred.make<void>();
+      let stagingStarted = yield* Deferred.make<void>();
+      let permitWaitEntered = yield* Deferred.make<void>();
+
+      const layerTest = CheckpointService.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            NodeServices.layer,
+            Layer.mock(WorkspaceFolders.WorkspaceFolders)({
+              forThread: () =>
+                Effect.succeed({
+                  folders: [
+                    { name: "slow-staging", path: slowStagingCwd, isGitRepository: true },
+                    { name: "permit-wait", path: permitWaitCwd, isGitRepository: true },
+                  ],
+                  extraRoots: [],
+                }),
+              submodules: () => Effect.succeed([]),
+            }),
+            Layer.mock(CheckpointStore.CheckpointStore)({
+              isGitRepository: (cwd) => Effect.succeed(cwd !== rootScope.cwd),
+              resolveCleanHead: (cwd) =>
+                Effect.gen(function* () {
+                  if (cwd === slowStagingCwd) {
+                    // Nonzero preparation so the enclosing 5s budget expires before the inner 5s timer.
+                    yield* Deferred.succeed(prepStarted, undefined);
+                    yield* Effect.sleep("1 second");
+                    return null;
+                  }
+                  return null;
+                }),
+              hasCheckpointRef: () => Effect.succeed(false),
+              captureCheckpoint: ({ cwd, onStagingStart }) =>
+                Effect.gen(function* () {
+                  if (cwd === slowStagingCwd) {
+                    yield* Ref.update(stagingCount, (count) => count + 1);
+                    onStagingStart?.();
+                    if (yield* Ref.get(allowStagingSuccess)) return null;
+                    yield* Deferred.succeed(stagingStarted, undefined);
+                    return yield* Effect.never;
+                  }
+                  yield* Ref.update(permitWaitCount, (count) => count + 1);
+                  if (yield* Ref.get(permitWaitFast)) {
+                    onStagingStart?.();
+                    return null;
+                  }
+                  // Simulates waiting for a VCS permit or pre-staging discovery (onStagingStart never fires).
+                  yield* Deferred.succeed(permitWaitEntered, undefined);
+                  return yield* Effect.never.pipe(
+                    Effect.onInterrupt(() =>
+                      holdPermitFinalizer === null || permitFinalizing === null
+                        ? Effect.void
+                        : Deferred.succeed(permitFinalizing, undefined).pipe(
+                            Effect.andThen(Deferred.await(holdPermitFinalizer)),
+                          ),
+                    ),
+                  );
+                }),
+            }),
+          ),
+        ),
+        Layer.provideMerge(NodeCrypto.layer),
+      );
+
+      yield* Effect.gen(function* () {
+        const checkpoints = yield* CheckpointService.CheckpointServiceV2;
+
+        // External interruption while staging must not count as a budget timeout.
+        const cancelled = yield* checkpoints
+          .captureBaseline({ scope: rootScope, ordinalWithinScope: 0, thread })
+          .pipe(Effect.forkChild);
+        yield* Deferred.await(prepStarted);
+        yield* TestClock.adjust("1 second");
+        yield* Deferred.await(stagingStarted);
+        yield* Fiber.interrupt(cancelled);
+        assert.strictEqual(yield* Ref.get(stagingCount), 1);
+
+        // Two enclosing 5s deadlines interrupt slow-staging after 1s of status prep.
+        // permit-wait is interrupted BEFORE onStagingStart fires, so it must not be charged.
+        for (const ordinalWithinScope of [1, 2]) {
+          prepStarted = yield* Deferred.make<void>();
+          stagingStarted = yield* Deferred.make<void>();
+          permitWaitEntered = yield* Deferred.make<void>();
+          const baseline = yield* checkpoints
+            .captureBaseline({ scope: rootScope, ordinalWithinScope, thread })
+            .pipe(Effect.forkChild);
+          yield* Deferred.await(prepStarted);
+          yield* Deferred.await(permitWaitEntered);
+          yield* TestClock.adjust("1 second");
+          yield* Deferred.await(stagingStarted);
+          yield* TestClock.adjust("4 seconds");
+          yield* Fiber.join(baseline);
+        }
+        assert.strictEqual(yield* Ref.get(stagingCount), 3);
+        assert.strictEqual(yield* Ref.get(permitWaitCount), 3);
+
+        // Turn 3: slow-staging is now backed off (skipped), while permit-wait was never
+        // penalized and still snapshots once unblocked.
+        prepStarted = yield* Deferred.make<void>();
+        yield* Ref.set(permitWaitFast, true);
+        const third = yield* checkpoints
+          .captureBaseline({ scope: rootScope, ordinalWithinScope: 3, thread })
+          .pipe(Effect.forkChild);
+        yield* Deferred.await(prepStarted);
+        yield* TestClock.adjust("5 seconds");
+        yield* Fiber.join(third);
+        assert.strictEqual(yield* Ref.get(stagingCount), 3);
+        assert.strictEqual(yield* Ref.get(permitWaitCount), 4);
+
+        // Lock-ordering race: recover slow-staging, then interrupt a baseline while permit-wait
+        // delays batch finalization; a queued capture on slow-staging succeeds immediately after
+        // slow-staging releases its lock and must NOT have its cleared streak clobbered later.
+        yield* Ref.set(allowStagingSuccess, true);
+        const [slowScope] = yield* checkpoints.repositoryScopes({ rootScope, ...thread });
+        assert.strictEqual(
+          (yield* checkpoints.capture({
+            scope: slowScope!,
+            runId: rootScope.runId!,
+            nodeId: rootScope.nodeId,
+            ordinalWithinScope: 4,
+            appRunOrdinal: 4,
+            capturedAt: rootScope.createdAt,
+          })).status,
+          "ready",
+        );
+
+        yield* Ref.set(allowStagingSuccess, false);
+        yield* Ref.set(permitWaitFast, false);
+        prepStarted = yield* Deferred.make<void>();
+        stagingStarted = yield* Deferred.make<void>();
+        permitWaitEntered = yield* Deferred.make<void>();
+        holdPermitFinalizer = yield* Deferred.make<void>();
+        permitFinalizing = yield* Deferred.make<void>();
+
+        const racingBaseline = yield* checkpoints
+          .captureBaseline({ scope: rootScope, ordinalWithinScope: 5, thread })
+          .pipe(Effect.forkChild);
+        yield* Deferred.await(prepStarted);
+        yield* Deferred.await(permitWaitEntered);
+        yield* TestClock.adjust("1 second");
+        yield* Deferred.await(stagingStarted);
+
+        // Queue a capture on slow-staging that will succeed as soon as the interrupted baseline
+        // releases slow-staging's lock (while permit-wait is still finalizing).
+        yield* Ref.set(allowStagingSuccess, true);
+        const queuedCapture = yield* checkpoints
+          .capture({
+            scope: slowScope!,
+            runId: rootScope.runId!,
+            nodeId: rootScope.nodeId,
+            ordinalWithinScope: 6,
+            appRunOrdinal: 6,
+            capturedAt: rootScope.createdAt,
+          })
+          .pipe(Effect.forkChild);
+
+        yield* TestClock.adjust("4 seconds");
+        yield* Deferred.await(permitFinalizing);
+        assert.strictEqual((yield* Fiber.join(queuedCapture)).status, "ready");
+        yield* Deferred.succeed(holdPermitFinalizer, undefined);
+        yield* Fiber.join(racingBaseline);
+
+        // If the interrupted baseline had written its timeout after releasing the lock, one more
+        // timeout would wrongly hit 2 and skip; since the queued success won, two more are needed.
+        const beforeNext = yield* Ref.get(stagingCount);
+        holdPermitFinalizer = null;
+        permitFinalizing = null;
+        yield* Ref.set(permitWaitFast, true);
+        prepStarted = yield* Deferred.make<void>();
+        const afterRecovery = yield* checkpoints
+          .captureBaseline({ scope: rootScope, ordinalWithinScope: 7, thread })
+          .pipe(Effect.forkChild);
+        yield* Deferred.await(prepStarted);
+        yield* TestClock.adjust("1 second");
+        yield* Fiber.join(afterRecovery);
+        assert.strictEqual(yield* Ref.get(stagingCount), beforeNext + 1);
+      }).pipe(Effect.provide(layerTest));
+    }),
+);
