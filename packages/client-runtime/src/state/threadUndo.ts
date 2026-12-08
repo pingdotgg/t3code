@@ -94,6 +94,7 @@ export function planThreadUndo(
   const snooze = snoozedUntil != null ? [{ action: "snooze" as const, snoozedUntil }] : [];
   if (action === "unpin") return [pin, ...snooze];
   // Settling clears the pin and the manual active position; a pinned thread keeps both for unpin.
+  // The server rejects active reorders while pinned, so the active order goes first.
   const active: ThreadUndoStep[] =
     thread?.activeOrderKey != null
       ? [{ action: "reorderActive", orderKey: thread.activeOrderKey }]
