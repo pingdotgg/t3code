@@ -31,6 +31,7 @@ import {
 import {
   backgroundWorkHoldsCompletion,
   derivePendingBackgroundWork,
+  isPullRequestWatchTask,
 } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import {
   DEFAULT_VARIANT_CHOICE_ID,
@@ -41,7 +42,7 @@ import {
   withLegacyUltracodeEffort,
 } from "@t3tools/shared/model";
 import { unsentManualContinuationSource } from "@t3tools/shared/orchestrationV2ManualContinuation";
-import { formatDuration } from "@t3tools/shared/orchestrationTiming";
+import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import * as DateTime from "effect/DateTime";
 
 import {
@@ -54,14 +55,31 @@ import {
 } from "./models.ts";
 import { commandDisplayText } from "../work-log/commandLabel.ts";
 import { formatSubagentDisplayTitle } from "./subagentDisplay.ts";
-import { mFallback, msg } from "gt-i18n";
+import { mFallback, msg, plural, part, type Msg } from "gt-i18n";
 import { markedTextEnglish } from "../errors/translatable.ts";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M } from "gt-i18n";
 
 const ACTIVITY_RUN_STATUSES = new Set(["preparing", "starting", "running", "waiting"]);
 const INTERRUPTIBLE_RUN_STATUSES = new Set(["preparing", "starting", "running"]);
 // Preparing runs show their workspace setup instead.
 const PROVIDER_STARTING_RUN_STATUSES = new Set(["starting", "running"]);
+const LIVE_PROVIDER_SESSION_STATUSES = new Set(["ready", "running", "waiting"]);
+
+/** The startup a send to this instance waits on, or null when its session is live and idle. */
+export function pendingProviderStartup(
+  projection: ThreadStructure | null,
+  instanceId: ProviderInstanceId,
+): { readonly phase: string | undefined } | null {
+  const session = projection?.providerSessions.findLast(
+    (candidate) => candidate.providerInstanceId === instanceId,
+  );
+  const phase = projection === null ? undefined : startupPhaseFor(projection, session);
+  return phase !== undefined || sessionNeedsLaunch(session) ? { phase } : null;
+}
+
+function sessionNeedsLaunch(session: Pick<OrchestrationV2ProviderSession, "status"> | undefined) {
+  return session === undefined || !LIVE_PROVIDER_SESSION_STATUSES.has(session.status);
+}
 
 const EMPTY_EXTENSION_STATUSES: NonNullable<OrchestrationV2ProviderSession["extensionStatuses"]> =
   [];
@@ -119,19 +137,19 @@ function latestMatchingRun(
 function providerStartingPhase(phase: string | undefined, provider: string) {
   switch (phase) {
     case "plugins":
-      return msg("Loading {provider} plugins", { provider });
+      return msg`Loading ${{ provider }} plugins`;
     case "mcp":
-      return msg("Starting {provider} MCP servers", { provider });
+      return msg`Starting ${{ provider }} MCP servers`;
     case "hooks":
-      return msg("Loading {provider} hooks", { provider });
+      return msg`Loading ${{ provider }} hooks`;
     case "skills":
-      return msg("Loading {provider} rules and skills", { provider });
+      return msg`Loading ${{ provider }} rules and skills`;
     case "resume":
-      return msg("Resuming {provider} session", { provider });
+      return msg`Resuming ${{ provider }} session`;
     case "connecting":
-      return msg("Connecting to {provider}", { provider });
+      return msg`Connecting to ${{ provider }}`;
     default:
-      return msg("Starting {provider}", { provider });
+      return msg`Starting ${{ provider }}`;
   }
 }
 
@@ -150,7 +168,7 @@ export function presentProviderStarting(input: {
   const name = input.driver === undefined ? undefined : PROVIDER_DISPLAY_NAMES[input.driver];
   const label =
     name === undefined
-      ? msg("Starting", { $context: "a provider is launching" })
+      ? msg({ context: "a provider is launching" })`Starting`
       : providerStartingPhase(input.phase, name);
   return {
     providerStartingLabel: markedTextEnglish([label]),
@@ -216,11 +234,12 @@ function summarizeThreadRun(
       projection.messages.findLast(
         (message) => message.runId === run.id && message.role === "assistant",
       )?.id ?? null,
-    // A run counts as running before its provider opens; until a turn appears,
-    // the provider can still be launching for minutes. Some providers keep
-    // preparing after their turn opens and report that step until the first output.
+    // A run counts as running before its provider opens, which can take minutes. A live
+    // session reaches its turn at once unless it reports a slow step, and some providers
+    // keep reporting that step after their turn opens, until the first output.
     ...(turnStatus === undefined
-      ? PROVIDER_STARTING_RUN_STATUSES.has(run.status)
+      ? PROVIDER_STARTING_RUN_STATUSES.has(run.status) &&
+        (phase !== undefined || sessionNeedsLaunch(session))
         ? providerStarting(run, session, phase, providers)
         : {}
       : turnStatus === "pending" || turnStatus === "running"
@@ -402,7 +421,7 @@ const SUBAGENT_STATUS_LABELS: Record<OrchestrationV2ExecutionNode["status"], str
 export function formatProviderSubagentStatus(
   status: ProviderSubagentStatus | null,
   nowMs: number,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): string {
   if (status === null) return resolve(msg("Starting"));
   const label = resolve(SUBAGENT_STATUS_LABELS[status.status]);
@@ -415,10 +434,13 @@ export function formatProviderSubagentStatus(
       ? Number.NaN
       : Date.parse(status.completedAt);
   if (!Number.isFinite(start) || !Number.isFinite(end)) return label;
-  const elapsed = formatDuration(Math.max(1_000, Math.floor((end - start) / 1_000) * 1_000));
+  const elapsed = formatDuration(
+    Math.max(1_000, Math.floor((end - start) / 1_000) * 1_000),
+    resolve,
+  );
   return live
-    ? resolve(msg("{label} {elapsed}", { label, elapsed }))
-    : resolve(msg("{label} in {elapsed}", { label, elapsed }));
+    ? resolve(msg`${{ label }} ${{ elapsed }}`)
+    : resolve(msg`${{ label }} in ${{ elapsed }}`);
 }
 
 /** The run a manual continuation resumes; the server holds the queue until it does. */
@@ -673,27 +695,59 @@ type BackgroundWorkKind = OrchestrationV2PendingBackgroundTask["kind"];
 
 const BACKGROUND_WORK_KINDS: Record<
   BackgroundWorkKind,
-  { readonly order: number; readonly singular: string; readonly count: string }
+  {
+    readonly order: number;
+    readonly singular: string;
+    readonly count: (values: { count: number }) => string | Msg;
+  }
 > = {
   subagent: {
     order: 0,
     singular: msg("subagent"),
-    count: msg("{count, plural, one {{count} subagent} other {{count} subagents}}"),
+    count: ({ count }: { count: number }) =>
+      msg`${plural(
+        { count },
+        {
+          one: part`${{ count }} subagent`,
+          other: part`${{ count }} subagents`,
+        },
+      )}`,
   },
   command: {
     order: 1,
     singular: msg("command"),
-    count: msg("{count, plural, one {{count} command} other {{count} commands}}"),
+    count: ({ count }: { count: number }) =>
+      msg`${plural(
+        { count },
+        {
+          one: part`${{ count }} command`,
+          other: part`${{ count }} commands`,
+        },
+      )}`,
   },
   monitor: {
     order: 2,
     singular: msg("monitor"),
-    count: msg("{count, plural, one {{count} monitor} other {{count} monitors}}"),
+    count: ({ count }: { count: number }) =>
+      msg`${plural(
+        { count },
+        {
+          one: part`${{ count }} monitor`,
+          other: part`${{ count }} monitors`,
+        },
+      )}`,
   },
   background_task: {
     order: 3,
     singular: msg("background task"),
-    count: msg("{count, plural, one {{count} background task} other {{count} background tasks}}"),
+    count: ({ count }: { count: number }) =>
+      msg`${plural(
+        { count },
+        {
+          one: part`${{ count }} background task`,
+          other: part`${{ count }} background tasks`,
+        },
+      )}`,
   },
 };
 
@@ -732,7 +786,7 @@ export function presentRunStop(
     | Extract<ThreadStructure["turnItems"][number], { type: "run_interrupt_request" }>
     | undefined;
   for (const item of projection.turnItems) {
-    if (item.runId !== run.id) continue;
+    if (item.runId !== run.id || item.status === "cancelled") continue;
     if (item.type === "run_interrupt_result") return null;
     if (item.type === "run_interrupt_request") request = item;
   }
@@ -759,11 +813,41 @@ export interface PendingBackgroundWorkPresentation {
   readonly waiting: boolean;
 }
 
-function joinWithAnd(parts: ReadonlyArray<string>, resolve: MFunctionType): string {
+function joinWithAnd(parts: ReadonlyArray<string>, resolve: M): string {
   if (parts.length <= 1) return parts.join("");
-  return resolve(
-    msg("{items} and {last}", { items: parts.slice(0, -1).join(", "), last: parts.at(-1)! }),
-  );
+  return resolve(msg`${{ items: parts.slice(0, -1).join(", ") }} and ${{ last: parts.at(-1)! }}`);
+}
+
+export function compactBackgroundWorkLabels<Label>(
+  items: ReadonlyArray<{
+    readonly taskId: string;
+    readonly kind: BackgroundWorkKind;
+    readonly label: Label;
+  }>,
+  resolve: M = mFallback,
+) {
+  if (items.length < 2) return items;
+
+  const watches = new Map<string, string>();
+  for (const item of items) {
+    if (item.kind !== "monitor" || !isPullRequestWatchTask(item)) continue;
+    const reference = /#\d+$/u.exec(item.taskId)?.[0];
+    if (reference !== undefined) watches.set(item.taskId, reference);
+  }
+  if (watches.size < 2) return items;
+
+  const numbers = [...watches.values()];
+  const references =
+    new Set(numbers).size === numbers.length
+      ? numbers
+      : [...watches.keys()].map((taskId) => taskId.slice(taskId.indexOf(":") + 1));
+  const list = joinWithAnd(references, resolve);
+  const label = resolve(msg`Watching pull requests ${{ references: list }}`);
+  const first = watches.keys().next().value;
+  return items.flatMap<{ readonly taskId: string; readonly label: Label | string }>((item) => {
+    if (item.taskId === first) return [{ taskId: item.taskId, label }];
+    return watches.has(item.taskId) ? [] : [item];
+  });
 }
 
 // The Claude adapter forces a stuck query closed after 10 seconds.
@@ -788,7 +872,7 @@ export function isBackgroundWorkStopPending(
 
 export function presentPendingBackgroundWork(
   tasks: ReadonlyArray<OrchestrationV2PendingBackgroundTask>,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): PendingBackgroundWorkPresentation | null {
   if (tasks.length === 0) return null;
   const waiting = backgroundWorkHoldsCompletion(tasks);
@@ -824,31 +908,25 @@ export function presentPendingBackgroundWork(
     const named = only.label !== noun;
     const title = named
       ? waiting
-        ? resolve(msg("Waiting · {label}", { label: only.label }))
-        : resolve(msg("Running · {label}", { label: only.label }))
+        ? resolve(msg`Waiting · ${{ label: only.label }}`)
+        : resolve(msg`Running · ${{ label: only.label }}`)
       : backgroundWorkSingleTitle(only.kind, waiting, resolve);
     return { title, items, waiting };
   }
   const counts = new Map<BackgroundWorkKind, number>();
   for (const item of items) counts.set(item.kind, (counts.get(item.kind) ?? 0) + 1);
   const groups = joinWithAnd(
-    Array.from(counts, ([kind, count]) => resolve(BACKGROUND_WORK_KINDS[kind].count, { count })),
+    Array.from(counts, ([kind, count]) => resolve(BACKGROUND_WORK_KINDS[kind].count({ count }))),
     resolve,
   );
   return {
-    title: waiting
-      ? resolve(msg("Waiting on {groups}", { groups }))
-      : resolve(msg("Running {groups}", { groups })),
+    title: waiting ? resolve(msg`Waiting on ${{ groups }}`) : resolve(msg`Running ${{ groups }}`),
     items,
     waiting,
   };
 }
 
-function backgroundWorkSingleTitle(
-  kind: BackgroundWorkKind,
-  waiting: boolean,
-  resolve: MFunctionType,
-): string {
+function backgroundWorkSingleTitle(kind: BackgroundWorkKind, waiting: boolean, resolve: M): string {
   switch (kind) {
     case "subagent":
       return waiting ? resolve(msg("Waiting on a subagent")) : resolve(msg("Running a subagent"));
@@ -867,7 +945,29 @@ export interface ProviderGoalPresentation {
   readonly title: string;
   readonly objective: string;
   readonly usage: string | null;
-  readonly canResume: boolean;
+}
+
+/**
+ * The goal controls to offer. The server rejects every Antigravity goal control and Claude
+ * resume. Resume would stop unrelated work, so it waits for the thread to go idle.
+ */
+export function providerGoalControls(input: {
+  readonly goal: OrchestrationV2ProviderGoal;
+  /** The thread's provider driver; unset until its provider is known. */
+  readonly driver: ProviderDriverKind | null | undefined;
+  readonly busy: boolean;
+}) {
+  const { driver, goal } = input;
+  const canClear = driver !== "antigravity";
+  return {
+    canClear,
+    canResume:
+      canClear &&
+      driver !== "claudeAgent" &&
+      !input.busy &&
+      goal.status !== "active" &&
+      goal.status !== "complete",
+  };
 }
 
 const PROVIDER_GOAL_TITLES: Record<OrchestrationV2ProviderGoal["status"], string> = {
@@ -889,28 +989,31 @@ function formatGoalTokens(tokens: number): string {
 export function presentProviderGoal(
   goal: OrchestrationV2ProviderGoal,
   working: boolean,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): ProviderGoalPresentation {
   const usage: Array<string> = [];
   if (goal.tokensUsed !== undefined && goal.tokensUsed > 0) {
     usage.push(
       goal.tokenBudget == null
-        ? resolve(msg("{used} tokens", { used: formatGoalTokens(goal.tokensUsed) }))
+        ? resolve(msg`${{ used: formatGoalTokens(goal.tokensUsed) }} tokens`)
         : resolve(
-            msg("{used} / {budget} tokens", {
-              used: formatGoalTokens(goal.tokensUsed),
-              budget: formatGoalTokens(goal.tokenBudget),
-            }),
+            msg`${{ used: formatGoalTokens(goal.tokensUsed) }} / ${{ budget: formatGoalTokens(goal.tokenBudget) }} tokens`,
           ),
     );
   }
   if (goal.timeUsedSeconds !== undefined && goal.timeUsedSeconds >= 60) {
-    usage.push(formatDuration(goal.timeUsedSeconds * 1_000));
+    usage.push(formatDuration(goal.timeUsedSeconds * 1_000, resolve));
   }
   if (goal.checks !== undefined && goal.checks > 0) {
     usage.push(
       resolve(
-        msg("{count, plural, one {{count} check} other {{count} checks}}", { count: goal.checks }),
+        msg`${plural(
+          { count: goal.checks },
+          {
+            one: part`${{ count: goal.checks }} check`,
+            other: part`${{ count: goal.checks }} checks`,
+          },
+        )}`,
       ),
     );
   }
@@ -921,7 +1024,6 @@ export function presentProviderGoal(
         : resolve(PROVIDER_GOAL_TITLES[goal.status]),
     objective: goal.objective,
     usage: usage.length === 0 ? null : usage.join(" · "),
-    canResume: goal.status !== "active" && goal.status !== "complete",
   };
 }
 
