@@ -899,6 +899,41 @@ it.live.each([
     ),
 );
 
+it.live("does not walk a kept worktree again while its nested repository stays", () =>
+  runCleanupTest(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      let reads = 0;
+      const { service, repo, worktree, command, setPolicy } = yield* cleanupFixture().pipe(
+        Effect.provideService(FileSystem.FileSystem, {
+          ...fs,
+          readDirectory: (directory, options) => {
+            reads++;
+            return fs.readDirectory(directory, options);
+          },
+        }),
+      );
+      setPolicy("tracked-changes");
+      for (let index = 0; index < 50; index++)
+        yield* fs.makeDirectory(`${worktree}/dist/pkg-${index}/lib`, { recursive: true });
+      const nested = `${worktree}/dist/nested`;
+      yield* command(repo, ["clone", "--no-hardlinks", repo, nested]);
+      const kept = { outcome: "kept", reason: "Contains a nested Git repository" };
+      const first = yield* service.runNow;
+      expect(first.entries.find((entry) => entry.path === worktree)).toMatchObject(kept);
+      const firstReads = reads;
+      reads = 0;
+      const second = yield* service.runNow;
+      expect(second.entries.find((entry) => entry.path === worktree)).toMatchObject(kept);
+      expect(reads).toBeLessThan(firstReads - 50);
+      // Once the repository is gone, the next sweep walks the worktree and removes it.
+      yield* fs.remove(nested, { recursive: true });
+      const third = yield* service.runNow;
+      expect(third.entries.find((entry) => entry.path === worktree)?.outcome).toBe("removed");
+    }),
+  ),
+);
+
 const submoduleCleanupFixture = () =>
   Effect.gen(function* () {
     const fixture = yield* cleanupFixture();
