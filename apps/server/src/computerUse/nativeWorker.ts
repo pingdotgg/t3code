@@ -160,24 +160,80 @@ export function clickNeedsPointer(
 // the text in it does nothing, and a posted click only focuses a background window's list.
 const ROW_CONTENT = new Set(["table_cell", "text_field", "static_text", "image"]);
 
+/** The outline row `element` is, or sits in as its text, cell or icon. */
+async function outlineRow(element: Element): Promise<Element | undefined> {
+  let current: Element | null = element;
+  for (let level = 0; current && level < 4; level++) {
+    // xa11y also names disclosure triangles tree_item; only AXRow is a row.
+    if (current.role === "tree_item" && current.raw.ax_role === "AXRow") return current;
+    if (!ROW_CONTENT.has(current.role)) return undefined;
+    current = await current.parent();
+  }
+  return undefined;
+}
+
 /** The unselected native outline row a left click on `element` should select, if any. */
 async function rowToSelect(
   element: Element,
   elementInWeb: boolean | undefined,
 ): Promise<Element | undefined> {
-  let current: Element | null = element;
-  for (let level = 0; current && level < 4; level++) {
-    // xa11y also names disclosure triangles tree_item; only AXRow is a row.
-    if (current.role === "tree_item" && current.raw.ax_role === "AXRow") {
-      if (current.selected) return undefined;
-      const inWeb =
-        level === 0 && elementInWeb !== undefined ? elementInWeb : await insideWebArea(current);
-      return inWeb ? undefined : current;
-    }
-    if (!ROW_CONTENT.has(current.role)) return undefined;
-    current = await current.parent();
+  const row = await outlineRow(element);
+  if (!row || row.selected) return undefined;
+  const inWeb =
+    row === element && elementInWeb !== undefined ? elementInWeb : await insideWebArea(row);
+  return inWeb ? undefined : row;
+}
+
+const LIST_ROLES = new Set(["AXOutline", "AXTable", "AXBrowser", "AXScrollArea"]);
+
+/** The file dialog's Open button, searched for outside its file lists and sidebar. */
+async function dialogOpenButton(dialog: Element): Promise<Element | undefined> {
+  const queue = [dialog];
+  for (let visited = 0; queue.length && visited < 400; visited++) {
+    const next = queue.shift()!;
+    if (next.role === "button" && next.stableId === "OKButton") return next;
+    if (!LIST_ROLES.has(String(next.raw.ax_role))) queue.push(...(await next.children()));
   }
   return undefined;
+}
+
+/**
+ * Opens a file or folder in the macOS open dialog by selecting its row and pressing Open. Its
+ * accessibility open action errors, often leaves the file unpicked and brings the app forward.
+ * The dialog and its Open button carry identifiers that don't change with the language.
+ */
+async function openFromFileDialog(element: Element): Promise<WorkerResponse | undefined> {
+  if (!element.actions.includes("open")) return undefined;
+  const row = await outlineRow(element);
+  const list = await row?.parent();
+  if (!row || !list) return undefined;
+  let dialog: Element | null = list;
+  for (let level = 0; dialog && level < 16 && dialog.stableId !== "open-panel"; level++)
+    dialog = await dialog.parent();
+  if (dialog?.stableId !== "open-panel") return undefined;
+  const found = await dialogOpenButton(dialog);
+  const parent = await found?.parent();
+  if (!found || !parent) return undefined;
+  const othersSelected = async () =>
+    (await list.children()).some(
+      (e) => e.raw.ax_role === "AXRow" && e.selected && !sameBounds(e.bounds, row.bounds),
+    );
+  // Open is enabled with nothing selected only where the dialog chooses folders, and there it
+  // picks the folder instead of going into it.
+  if (found.enabled && !row.selected && !(await othersSelected())) return undefined;
+  if (!row.selected) await row.select();
+  // Where the dialog takes several files, Open would also send the ones already selected.
+  if (await othersSelected()) return { ok: false, code: "failed" };
+  // The dialog enables Open a moment after the selection changes.
+  for (let waited = 0; waited <= 500; waited += 50) {
+    const open = (await parent.children()).find((e) => e.stableId === "OKButton");
+    if (open?.enabled) {
+      await open.performAction("press");
+      return { ok: true, via: "accessibility" };
+    }
+    await NodeTimersPromises.setTimeout(50);
+  }
+  return { ok: false, code: "failed" };
 }
 
 async function insideWebArea(element: Element): Promise<boolean> {
@@ -1166,6 +1222,10 @@ async function act(
         // A row xa11y cannot select still gets the press or posted click below.
       }
     }
+  }
+  if (action.kind === "perform" && action.action === "open") {
+    const opened = await openFromFileDialog(element);
+    if (opened) return opened;
   }
   const background =
     foreground || pointerOnly ? undefined : backgroundAction(action, element.actions);
