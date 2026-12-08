@@ -242,6 +242,15 @@
   ],
   "packageOverrides": [
     {
+      "name": "tr46",
+      "version": "0.0.3",
+      "sourceUrl": "https://github.com/jsdom/tr46/tree/0.0.3",
+      "generatedNotice": {
+        "licenseId": "MIT",
+        "copyrights": ["Copyright (c) 2016 Sebastian Mayr"]
+      }
+    },
+    {
       "name": "entities",
       "version": "8.1.0",
       "license": "BSD-2-Clause",

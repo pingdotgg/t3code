@@ -130,12 +130,10 @@ const refsFor = (page: Page) => {
   return state;
 };
 
-const targetLocator = (
+export const resolveTarget = (
   page: Page,
-  input: { readonly locator?: string | undefined; readonly selector?: string | undefined },
-): Locator | null => {
-  const selector = input.locator ?? input.selector;
-  if (selector === undefined) return null;
+  selector: string,
+): { readonly selector: string } | { readonly ref: string } => {
   const engines = selector.replace(
     /\\.|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`/g,
     " ",
@@ -151,10 +149,19 @@ const targetLocator = (
         detail: { staleRef: true },
       });
     }
-    return page.locator(`aria-ref=${nativeRef}`);
+    return { ref: nativeRef };
   }
-  // Playwright's strict locators reject ambiguous controls rather than acting on row one.
-  return page.locator(selector);
+  return { selector };
+};
+
+const targetLocator = (
+  page: Page,
+  input: { readonly locator?: string | undefined; readonly selector?: string | undefined },
+): Locator | null => {
+  const selector = input.locator ?? input.selector;
+  if (selector === undefined) return null;
+  const target = resolveTarget(page, selector);
+  return page.locator("ref" in target ? `aria-ref=${target.ref}` : target.selector);
 };
 
 export type PointerReporter = (
@@ -480,7 +487,7 @@ const maskTree = (tree: string, dotted: RegExp) =>
     .join("\n");
 
 /** Chromium sizes the capture, so the reported size is read from the PNG header. */
-const pngSize = (base64: string) => {
+export const pngSize = (base64: string) => {
   const header = Buffer.from(base64.slice(0, 32), "base64");
   return { width: header.readUInt32BE(16), height: header.readUInt32BE(20) };
 };
@@ -850,6 +857,47 @@ const capture = async (
       : { mimeType: "image/png" as const, data, ...pngSize(data) },
     ...(full !== undefined ? { fullScreenshot: { data: full, ...pngSize(full) } } : {}),
   };
+};
+
+export const stagehandTree = async (
+  page: Page,
+  cdp: CDPSession,
+  includeIframes: boolean,
+  captureTree: (includeIframes: boolean) => Promise<string>,
+) => {
+  const state = refsFor(page);
+  invalidateRefs(page);
+  const generation = state.generation;
+  const { read } = await openReaders(page, cdp);
+  const before = await read();
+  const includeFrames = includeIframes && before.every((values) => values !== undefined);
+  const tree = await captureTree(includeFrames);
+  const after = await read(before);
+  if (
+    generation !== state.generation ||
+    after.some(
+      (values, index) => values && JSON.stringify(values) !== JSON.stringify(before[index]),
+    )
+  )
+    throw pageChanged();
+  if (includeFrames && after.some((values) => values === undefined)) throw frameUnanswered();
+  const masked = dottedPattern(after.flatMap((values) => values ?? []));
+  const redacted = withoutTreeDataPayloads(tree);
+  const lines: string[] = [];
+  let length = 0;
+  for (const line of redacted.split("\n")) {
+    const target = /^(\s*)\[(\d+-\d+)\]/.exec(line);
+    const body = target ? line.slice(target[0].length) : line;
+    const clean = masked ? body.replace(masked, MASKED_VALUE) : body;
+    const nativeRef = target?.[2];
+    const ref = nativeRef ? `t3-${generation}-${nativeRef}` : undefined;
+    const safe = ref ? `${target?.[1] ?? ""}[${ref}]${clean}` : clean;
+    if (length + safe.length > MAX_VISIBLE_TEXT_LENGTH) break;
+    if (nativeRef && ref) state.refs.set(ref, nativeRef);
+    lines.push(safe);
+    length += safe.length + 1;
+  }
+  return lines.join("\n");
 };
 
 /** Snapshots begun per page; observers' snapshots aren't queued, so two can overlap. */

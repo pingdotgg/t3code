@@ -140,6 +140,11 @@ const EnvServerConfig = Config.all({
   port: Config.Port("T3CODE_PORT").pipe(Config.option, Config.map(Option.getOrUndefined)),
   host: Config.String("T3CODE_HOST").pipe(Config.option, Config.map(Option.getOrUndefined)),
   t3Home: Config.String("T3CODE_HOME").pipe(Config.option, Config.map(Option.getOrUndefined)),
+  stagehandBrowser: Config.Boolean("T3_PREVIEW_STAGEHAND").pipe(Config.withDefault(false)),
+  experimentalChromePath: Config.String("T3_PREVIEW_CHROME_PATH").pipe(
+    Config.option,
+    Config.map(Option.getOrUndefined),
+  ),
   devUrl: Config.URL("VITE_DEV_SERVER_URL").pipe(Config.option, Config.map(Option.getOrUndefined)),
   devAllowedOrigins: Config.String("T3CODE_DEV_ALLOWED_ORIGINS").pipe(
     Config.withDefault(""),
@@ -545,6 +550,10 @@ export const resolveServerConfig = Effect.fn("config.resolveServerConfig")(funct
     devUrl,
     ...(devAuthToken === undefined ? {} : { devAuthToken }),
     devAllowedOrigins: env.devAllowedOrigins,
+    ...(env.stagehandBrowser ? { stagehandBrowser: true } : {}),
+    ...(env.experimentalChromePath === undefined
+      ? {}
+      : { experimentalChromePath: env.experimentalChromePath }),
     noBrowser,
     startupPresentation,
     desktopBootstrapToken,
