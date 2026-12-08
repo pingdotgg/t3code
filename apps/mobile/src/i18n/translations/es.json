@@ -11827,6 +11827,14 @@
   "f521ba506542db04": "Actualizar sandboxes",
   "f32b25fca47f6fa0": "Opciones de sandboxes",
   "a1ab6178d9e02a79": "No se pudieron cargar los sandboxes",
+  "b3d32de7e73f3a09": [
+    ["error"],
+    " Las solicitudes de sandbox pasan por ",
+    ["host"],
+    ". Un sandbox no puede responderlas: conecta un ordenador que ejecute ",
+    ["product"],
+    "."
+  ],
   "ebca3621c6f2c4c2": [["host"], " no tiene sbxctl"],
   "c79068a6edf39c80": "Instala sbxctl allí, gestiona los sandboxes a través de otro entorno o define un plano de control más abajo.",
   "cc61c0e08d01bcfe": "Todos",

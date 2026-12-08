@@ -205,7 +205,7 @@ function HostSandboxes(props: {
         {status.error ? (
           <EmptyState
             title={gt`Could not load sandboxes`}
-            detail={status.error}
+            detail={gt`${{ error: status.error }} Sandbox requests go through ${{ host: props.host.label }}. A sandbox cannot answer them: connect a computer running ${{ product: "S3 Code" }}.`}
             actionLabel={gt`Retry`}
             onAction={refresh}
           />

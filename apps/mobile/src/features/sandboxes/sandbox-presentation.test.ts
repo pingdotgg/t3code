@@ -81,6 +81,41 @@ describe("resolveSandboxHost", () => {
     expect(result.candidates).toEqual([box]);
   });
 
+  it("tries the chosen environment first, then machines, then sandboxes", () => {
+    const other = environment("env-other", "Mac mini");
+    expect(
+      resolveSandboxHost({
+        environments: [box, mac, other],
+        preferredEnvironmentId: "env-other",
+        sandboxEnvironments,
+      }).candidates,
+    ).toEqual([other, mac, box]);
+  });
+
+  it("passes over an environment that failed a sandbox request", () => {
+    // A sandbox added from the account sheet is not known to be one, and its server has no sandbox API.
+    const unknownSandbox = environment("env-unknown", "sbx-e2e");
+    expect(
+      resolveSandboxHost({
+        environments: [unknownSandbox, mac],
+        preferredEnvironmentId: undefined,
+        sandboxEnvironments: {},
+        failed: [unknownSandbox.environmentId],
+      }).host,
+    ).toBe(mac);
+  });
+
+  it("stays on the first environment when every one of them failed", () => {
+    expect(
+      resolveSandboxHost({
+        environments: [mac, box],
+        preferredEnvironmentId: undefined,
+        sandboxEnvironments,
+        failed: [mac.environmentId, box.environmentId],
+      }).host,
+    ).toBe(mac);
+  });
+
   it("has no host when nothing is connected", () => {
     expect(
       resolveSandboxHost({

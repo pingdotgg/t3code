@@ -92,6 +92,25 @@ export const sandboxEnvironment = createSandboxEnvironmentAtoms(connectionAtomRu
   controlPlane: controlPlaneForRequest,
 });
 
+/**
+ * Of these environments, in the order they are tried as hosts, the leading ones whose server
+ * failed its sandbox status request. It stops at the first that did not, so later ones are
+ * never asked.
+ */
+export const failedSandboxHostsAtom = Atom.family((orderedEnvironmentIds: string) =>
+  Atom.make((get) => {
+    const failed: EnvironmentId[] = [];
+    for (const environmentId of orderedEnvironmentIds.split("\n").filter(Boolean)) {
+      const id = environmentId as EnvironmentId;
+      if (get(sandboxEnvironment.status({ environmentId: id, input: {} }))._tag !== "Failure") {
+        break;
+      }
+      failed.push(id);
+    }
+    return failed;
+  }),
+);
+
 export function invalidateSandboxStatus(environmentId: EnvironmentId, forceRefresh = false): void {
   sandboxEnvironment.invalidateStatus(appAtomRegistry, environmentId, forceRefresh);
 }

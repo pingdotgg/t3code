@@ -23,27 +23,30 @@ export interface SandboxHostCandidate {
 }
 
 /**
- * The environment whose server sandbox requests go through: the one the person chose while it
- * is connected, otherwise a connected machine before a connected sandbox.
+ * The environment whose server sandbox requests go through, and every connected one in the order
+ * they are tried: the one the person chose, then machines, then sandboxes. One that failed a
+ * sandbox request is passed over, since a sandbox's own server has no sandbox API.
  */
 export function resolveSandboxHost<Candidate extends SandboxHostCandidate>(input: {
   readonly environments: ReadonlyArray<Candidate>;
   readonly preferredEnvironmentId: string | undefined;
   readonly sandboxEnvironments: Readonly<Record<string, string>>;
+  readonly failed?: ReadonlyArray<EnvironmentId>;
 }): { readonly host: Candidate | null; readonly candidates: ReadonlyArray<Candidate> } {
-  const candidates = input.environments.filter(
-    (environment) => environment.connection.phase === "connected",
-  );
-  const isSandbox = (environment: Candidate) =>
-    environment.environmentId in input.sandboxEnvironments ||
-    isSandboxCatalogEntry(environment.entry);
+  const rank = (environment: Candidate) =>
+    environment.environmentId === input.preferredEnvironmentId
+      ? 0
+      : environment.environmentId in input.sandboxEnvironments ||
+          isSandboxCatalogEntry(environment.entry)
+        ? 2
+        : 1;
+  const candidates = input.environments
+    .filter((environment) => environment.connection.phase === "connected")
+    .sort((left, right) => rank(left) - rank(right));
   return {
     candidates,
     host:
-      candidates.find(
-        (environment) => environment.environmentId === input.preferredEnvironmentId,
-      ) ??
-      candidates.find((environment) => !isSandbox(environment)) ??
+      candidates.find((environment) => !input.failed?.includes(environment.environmentId)) ??
       candidates[0] ??
       null,
   };

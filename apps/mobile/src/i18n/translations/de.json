@@ -11858,6 +11858,14 @@
   "f521ba506542db04": "Sandboxes aktualisieren",
   "f32b25fca47f6fa0": "Sandbox-Optionen",
   "a1ab6178d9e02a79": "Sandboxes konnten nicht geladen werden",
+  "b3d32de7e73f3a09": [
+    ["error"],
+    " Sandbox-Anfragen laufen über ",
+    ["host"],
+    ". Eine Sandbox kann sie nicht beantworten: Verbinde einen Computer, auf dem ",
+    ["product"],
+    " läuft."
+  ],
   "ebca3621c6f2c4c2": [["host"], " hat kein sbxctl"],
   "c79068a6edf39c80": "Installiere sbxctl dort, verwalte Sandboxes über eine andere Umgebung oder lege unten eine Steuerungsebene fest.",
   "cc61c0e08d01bcfe": "Alle",

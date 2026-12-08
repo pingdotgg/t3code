@@ -11878,6 +11878,14 @@
   "f521ba506542db04": "Actualiser les bacs à sable",
   "f32b25fca47f6fa0": "Options des bacs à sable",
   "a1ab6178d9e02a79": "Impossible de charger les bacs à sable",
+  "b3d32de7e73f3a09": [
+    ["error"],
+    " Les requêtes de bac à sable passent par ",
+    ["host"],
+    ". Un bac à sable ne peut pas y répondre : connectez un ordinateur qui exécute ",
+    ["product"],
+    "."
+  ],
   "ebca3621c6f2c4c2": [["host"], " n’a pas sbxctl"],
   "c79068a6edf39c80": "Installez-y sbxctl, gérez les bacs à sable via un autre environnement, ou définissez un plan de contrôle ci-dessous.",
   "cc61c0e08d01bcfe": "Tous",

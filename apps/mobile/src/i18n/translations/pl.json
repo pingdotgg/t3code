@@ -12802,6 +12802,14 @@
   "f521ba506542db04": "Odśwież sandboxy",
   "f32b25fca47f6fa0": "Opcje sandboxów",
   "a1ab6178d9e02a79": "Nie udało się wczytać sandboxów",
+  "b3d32de7e73f3a09": [
+    ["error"],
+    " Żądania dotyczące sandboxów przechodzą przez ",
+    ["host"],
+    ". Sandbox nie może na nie odpowiedzieć: połącz komputer z uruchomionym ",
+    ["product"],
+    "."
+  ],
   "ebca3621c6f2c4c2": ["Na ", ["host"], " nie ma sbxctl"],
   "c79068a6edf39c80": "Zainstaluj tam sbxctl, zarządzaj sandboxami przez inne środowisko albo ustaw poniżej warstwę sterowania.",
   "cc61c0e08d01bcfe": "Wszystkie",

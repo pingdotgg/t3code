@@ -11723,6 +11723,14 @@
   "f521ba506542db04": "Uppdatera sandlådor",
   "f32b25fca47f6fa0": "Sandlådealternativ",
   "a1ab6178d9e02a79": "Kunde inte läsa in sandlådor",
+  "b3d32de7e73f3a09": [
+    ["error"],
+    " Sandlådeförfrågningar går via ",
+    ["host"],
+    ". En sandlåda kan inte besvara dem: anslut en dator som kör ",
+    ["product"],
+    "."
+  ],
   "ebca3621c6f2c4c2": [["host"], " har inte sbxctl"],
   "c79068a6edf39c80": "Installera sbxctl där, hantera sandlådor via en annan miljö eller ange ett kontrollplan nedan.",
   "cc61c0e08d01bcfe": "Alla",
