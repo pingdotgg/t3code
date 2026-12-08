@@ -55,6 +55,35 @@ describe("RemoteRequestHeaders", () => {
     });
   });
 
+  it("keeps Origin on CORS preflights so proxies that answer them accept the request", () => {
+    const preflightHeaders = {
+      Origin: "t3code://app",
+      "Sec-Fetch-Mode": "cors",
+      "Access-Control-Request-Method": "POST",
+      "Access-Control-Request-Headers": "authorization,content-type",
+    };
+    assert.isUndefined(
+      stripDesktopOriginHeaders(packagedPolicy, {
+        url: "https://remote.example.com/api/auth/websocket-ticket/rpc",
+        method: "OPTIONS",
+        webContentsId: 42,
+        frame: { parent: null },
+        requestHeaders: preflightHeaders,
+      }),
+    );
+
+    assert.deepEqual(
+      stripDesktopOriginHeaders(packagedPolicy, {
+        url: "https://remote.example.com/api/test",
+        method: "OPTIONS",
+        webContentsId: 42,
+        frame: { parent: null },
+        requestHeaders: { Origin: "t3code://app", "Sec-Fetch-Mode": "cors" },
+      }),
+      {},
+    );
+  });
+
   it("preserves headers for Clerk frontend API requests", () => {
     for (const url of ["https://clerk.t3.codes/v1/client", "https://CLERK.T3.CODES./v1/client"]) {
       const headers = stripDesktopOriginHeaders(packagedPolicy, {

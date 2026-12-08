@@ -15,6 +15,7 @@ export interface MainWindowRequestHeaderPolicy {
 
 export interface MainWindowRequestHeaderDetails {
   readonly url: string;
+  readonly method?: string | undefined;
   readonly webContentsId?: number | undefined;
   readonly frame?: { readonly parent: unknown } | null | undefined;
   readonly requestHeaders: Record<string, string>;
@@ -69,6 +70,17 @@ function hasExactDesktopOriginHeader(
   return matched;
 }
 
+// A CORS preflight without `Origin` is malformed, and proxies that answer preflights
+// themselves (Cloudflare Access, Traefik CORS rules) reject it.
+function isCorsPreflight(details: MainWindowRequestHeaderDetails): boolean {
+  return (
+    details.method === "OPTIONS" &&
+    Object.keys(details.requestHeaders).some(
+      (name) => name.toLowerCase() === "access-control-request-method",
+    )
+  );
+}
+
 function shouldPreserveOriginHeader(policy: MainWindowRequestHeaderPolicy, url: URL): boolean {
   const hostname = normalizeHostname(url.hostname);
   if (
@@ -87,6 +99,7 @@ function shouldPreserveOriginHeader(policy: MainWindowRequestHeaderPolicy, url: 
 /**
  * Strips Electron's synthetic `Origin` (`t3code://app`) and `Sec-Fetch-*` headers on outbound
  * main-window requests so origin-checking reverse proxies treat Desktop like native T3 clients.
+ * CORS preflights keep their headers.
  */
 export function stripDesktopOriginHeaders(
   policy: MainWindowRequestHeaderPolicy,
@@ -94,6 +107,7 @@ export function stripDesktopOriginHeaders(
 ): Record<string, string> | undefined {
   if (details.webContentsId !== policy.mainWebContentsId) return undefined;
   if (isSubframe(details)) return undefined;
+  if (isCorsPreflight(details)) return undefined;
   if (!hasExactDesktopOriginHeader(details.requestHeaders, policy.desktopOrigin)) {
     return undefined;
   }
