@@ -28,6 +28,7 @@ const INITIAL_SHARE_CHECK_DELAY_MS = 350;
 let installed = false;
 let running = false;
 let pendingRerun = false;
+// Held only while a failed clear can replay the handoff; identical content may be shared again.
 let lastIngestedFingerprint: string | null = null;
 let waitingForTarget: ParsedIncomingShare | null = null;
 
@@ -118,6 +119,7 @@ async function ingestOnce(): Promise<void> {
     await cleanupShareFiles(parsed.allFileURIs);
     try {
       platform.clearIncomingSharePayloads();
+      lastIngestedFingerprint = null;
     } catch {}
     return;
   }
@@ -130,6 +132,7 @@ async function ingestOnce(): Promise<void> {
     await cleanupShareFiles(parsed.allFileURIs);
     try {
       platform.clearIncomingSharePayloads();
+      lastIngestedFingerprint = null;
     } catch {}
   } else if (resolveNewChatEnvironmentId() === null) {
     waitingForTarget = parsed;
@@ -139,6 +142,7 @@ async function ingestOnce(): Promise<void> {
     await cleanupShareFiles(parsed.allFileURIs);
     try {
       platform.clearIncomingSharePayloads();
+      lastIngestedFingerprint = null;
     } catch {}
   }
 }
