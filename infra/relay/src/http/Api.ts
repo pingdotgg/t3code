@@ -1056,6 +1056,7 @@ export const layerClientApi = HttpApiBuilder.group(
     const tunnelLimits = yield* ManagedTunnelLimits.ManagedTunnelLimits;
     const sandboxes = yield* EnvironmentWakeClient.SandboxEnsureClient;
     const hostRequests = yield* HostRequests.HostRequests;
+    const accountAddresses = yield* HostRequests.AccountAddresses;
     return handlers
       .handle(
         "ensureSandbox",
@@ -1068,11 +1069,19 @@ export const layerClientApi = HttpApiBuilder.group(
               userId,
               environmentId: sandboxEnvironmentIdForUser(userId),
             });
-            return yield* sandboxes.ensureSandbox({ userId, linked: link !== null });
+            if (link !== null) return yield* sandboxes.ensureSandbox({ userId, linked: true });
+            // The sandbox asks to join this address, so only this account can approve it.
+            const email = yield* accountAddresses.verifiedAddress(userId);
+            if (email === null) return { status: "unavailable" as const };
+            return yield* sandboxes.ensureSandbox({ userId, linked: false, email });
           },
           Effect.catchTags({
             SandboxEnsureError: (error) =>
               Effect.logWarning("Sandbox ensure failed", { reason: error.reason }).pipe(
+                Effect.andThen(relayInternalErrorResponse("upstream_unavailable")),
+              ),
+            HostRequestDirectoryError: () =>
+              Effect.logWarning("Sandbox ensure could not read the account's addresses").pipe(
                 Effect.andThen(relayInternalErrorResponse("upstream_unavailable")),
               ),
           }),

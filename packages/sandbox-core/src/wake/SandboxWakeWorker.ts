@@ -22,7 +22,6 @@ import * as RpcServer from "effect/rpc/RpcServer";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 
-import type { ConnectLinkPrompt } from "../bootstrap/sandboxBlueprint.ts";
 import * as SandboxProvider from "../SandboxProvider.ts";
 
 export class EnvironmentSandboxRegistryError extends Schema.TaggedError<EnvironmentSandboxRegistryError>()(
@@ -62,21 +61,16 @@ export class SandboxProvisioner extends Context.Service<
       readonly environmentId: EnvironmentId;
     }) => SandboxCreateRequest;
     /**
-     * Makes sure the sandbox runs its link-then-serve process and says where that process is.
-     * `needs_approval`: it waits for `userId` to approve its device code; repeated calls keep one
-     * code. `authorized`: the sandbox holds a credential, so the process is the server or about
-     * to be. With `linked`, a live process is left alone and only a dead one is started again.
+     * Starts the sandbox's server unless it runs. With `requestLinkFor`, a verified address of
+     * the account, the sandbox also asks to join it (`t3 connect --for`) unless it is linked or
+     * about to be. Answers the request that waits for approval, if any; repeated calls answer
+     * the same one.
      */
-    readonly startLink: (input: {
-      readonly userId: string;
+    readonly serve: (input: {
       readonly environmentId: EnvironmentId;
       readonly ref: SandboxProviderRef;
-      readonly linked: boolean;
-    }) => Effect.Effect<
-      | ({ readonly status: "needs_approval" } & ConnectLinkPrompt)
-      | { readonly status: "authorized" },
-      Error
-    >;
+      readonly requestLinkFor?: string;
+    }) => Effect.Effect<{ readonly requestId: string; readonly code: string } | null, Error>;
   }
 >()("@t3tools/sandbox-core/wake/SandboxWakeWorker/SandboxProvisioner") {}
 
@@ -143,22 +137,21 @@ export const layerEnvironmentWakeRpcHandlers = EnvironmentWakeRpcs.toLayer(
         }
         // Also for a linked sandbox: its server does not survive a stop and start, so it is
         // started again here before the answer says `ready`.
-        const prompt = yield* provisioner.value
-          .startLink({ userId: request.userId, environmentId, ref, linked: request.linked })
+        const approval = yield* provisioner.value
+          .serve({
+            environmentId,
+            ref,
+            ...(request.linked ? {} : { requestLinkFor: request.email }),
+          })
           .pipe(Effect.mapError(failed("link_failed")));
-        if (prompt.status === "authorized") {
+        if (approval === null) {
           // Without the relay's link the server is still registering; the caller asks again.
           return {
             status: request.linked ? ("ready" as const) : ("starting" as const),
             environmentId,
           };
         }
-        return {
-          status: "needs_approval" as const,
-          environmentId,
-          verificationUri: prompt.verificationUri,
-          userCode: prompt.userCode,
-        };
+        return { status: "needs_approval" as const, environmentId, ...approval };
       }),
       wake: Effect.fn("SandboxWakeWorker.wake")(function* (target: EnvironmentWakeTarget) {
         // Every connect asks, and most environments are not sandboxes. A lookup that fails or

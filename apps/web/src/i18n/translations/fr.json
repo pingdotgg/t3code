@@ -7396,6 +7396,8 @@
   "99020a2649fd8ba8": "Donnez-nous une étoile sur GitHub pour nous le faire savoir !",
   "0bd1b8f50cb4b363": "Mettre une étoile sur GitHub",
   "a9c009ddc444e832": "Ignorer",
+  "fc6cf86984137861": "Impossible d'ajouter l'espace de travail",
+  "d87189f4efe88d9a": "Réessayez dans un instant.",
   "6df5a5badc04a75a": "Cet ordinateur est éteint",
   "ae659281075cedc6": "Aucun ordinateur connecté",
   "3ad17519c118edf8": "Rallumez-le ou connectez un autre ordinateur.",
@@ -7403,8 +7405,8 @@
   "5ba39b13f1bfe4f5": "Vos agents tournent sur votre ordinateur. Lancez d’abord T3 Code dessus.",
   "0e2f68b7c6915c72": "Ouvrir Environnements",
   "de254b8a02094601": "Your workspace is being prepared",
-  "efae85212ed52342": [
-    "Approve it to finish. The page shows the code",
+  "850bb8474b8512b7": [
+    "Ajoutez-le à votre compte pour terminer. Code de vérification",
     " ",
     {
       "t": "code",
@@ -7416,7 +7418,7 @@
     },
     "."
   ],
-  "2464b9af8e601ed1": "Approve workspace",
+  "a1aa4502a86198d6": "Ajouter l'espace de travail",
   "6b4bbecf3df324fa": "Réessayer la connexion",
   "83be7aade7ff6360": "Connecté",
   "ec21b232e0eacd4a": "Se connecter",
@@ -12043,7 +12045,6 @@
   "a4461ecfdea68985": "Aucun autre environnement n’est encore publié sur votre compte. Publiez-en un depuis un autre appareil et il apparaîtra ici.",
   "f86e7e678621647e": "Impossible d'ajouter la machine",
   "8b883c038d6b98a6": "Impossible de refuser la machine",
-  "d87189f4efe88d9a": "Réessayez dans un instant.",
   "cd54512f1e4f9f95": "Machines en attente d'ajout",
   "d0f0ffdbc8828415": [
     "Indiqué : ",

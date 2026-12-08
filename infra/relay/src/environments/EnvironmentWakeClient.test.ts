@@ -111,7 +111,9 @@ describe("EnvironmentWakeClient.layerRpc", () => {
         ["user-create-fails", "create_failed"],
         ["user-binding-rejects", "rpc_failed"],
       ] as const) {
-        const failed = yield* Effect.result(sandboxes.ensureSandbox({ userId, linked: false }));
+        const failed = yield* Effect.result(
+          sandboxes.ensureSandbox({ userId, linked: false, email: "owner@example.com" }),
+        );
         expect(Result.isFailure(failed) && failed.failure.reason).toBe(reason);
       }
     }).pipe(Effect.provide(EnvironmentWakeClient.layerRpc(rpcClient)));
@@ -120,7 +122,13 @@ describe("EnvironmentWakeClient.layerRpc", () => {
   it.effect("answers unavailable on a relay without a wake worker", () =>
     Effect.gen(function* () {
       const sandboxes = yield* EnvironmentWakeClient.SandboxEnsureClient;
-      expect(yield* sandboxes.ensureSandbox({ userId: "user-1", linked: false })).toEqual({
+      expect(
+        yield* sandboxes.ensureSandbox({
+          userId: "user-1",
+          linked: false,
+          email: "owner@example.com",
+        }),
+      ).toEqual({
         status: "unavailable",
       });
     }).pipe(Effect.provide(EnvironmentWakeClient.layerNoop)),
@@ -130,7 +138,9 @@ describe("EnvironmentWakeClient.layerRpc", () => {
     Effect.gen(function* () {
       const sandboxes = yield* EnvironmentWakeClient.SandboxEnsureClient;
       const ensure = yield* Effect.forkChild(
-        Effect.result(sandboxes.ensureSandbox({ userId: "user-1", linked: false })),
+        Effect.result(
+          sandboxes.ensureSandbox({ userId: "user-1", linked: false, email: "owner@example.com" }),
+        ),
       );
       yield* TestClock.adjust("60 seconds");
       const result = yield* Fiber.join(ensure);

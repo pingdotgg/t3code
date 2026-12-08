@@ -7349,6 +7349,8 @@
   "99020a2649fd8ba8": "Dê uma estrela no GitHub para nos contar!",
   "0bd1b8f50cb4b363": "Dar estrela no GitHub",
   "a9c009ddc444e832": "Dispensar",
+  "fc6cf86984137861": "Não foi possível adicionar o espaço de trabalho",
+  "d87189f4efe88d9a": "Tente novamente em instantes.",
   "6df5a5badc04a75a": "Este computador está desligado",
   "ae659281075cedc6": "Nenhum computador conectado",
   "3ad17519c118edf8": "Ligue-o novamente ou conecte outro computador.",
@@ -7356,8 +7358,8 @@
   "5ba39b13f1bfe4f5": "Seus agentes rodam no seu computador. Inicie o T3 Code nele primeiro.",
   "0e2f68b7c6915c72": "Abrir Ambientes",
   "de254b8a02094601": "Your workspace is being prepared",
-  "efae85212ed52342": [
-    "Approve it to finish. The page shows the code",
+  "850bb8474b8512b7": [
+    "Adicione-o à sua conta para concluir. Código de verificação",
     " ",
     {
       "t": "code",
@@ -7369,7 +7371,7 @@
     },
     "."
   ],
-  "2464b9af8e601ed1": "Approve workspace",
+  "a1aa4502a86198d6": "Adicionar espaço de trabalho",
   "6b4bbecf3df324fa": "Tentar entrar novamente",
   "83be7aade7ff6360": "Conectado",
   "ec21b232e0eacd4a": "Entrar",
@@ -11999,7 +12001,6 @@
   "a4461ecfdea68985": "Nenhum outro ambiente foi publicado na sua conta ainda. Publique um a partir de outro dispositivo e ele aparecerá aqui.",
   "f86e7e678621647e": "Não foi possível adicionar a máquina",
   "8b883c038d6b98a6": "Não foi possível rejeitar a máquina",
-  "d87189f4efe88d9a": "Tente novamente em instantes.",
   "cd54512f1e4f9f95": "Máquinas aguardando entrada",
   "d0f0ffdbc8828415": [
     "Informado: ",

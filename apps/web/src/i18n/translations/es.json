@@ -7349,6 +7349,8 @@
   "99020a2649fd8ba8": "¡Danos una estrella en GitHub para que lo sepamos!",
   "0bd1b8f50cb4b363": "Dar estrella en GitHub",
   "a9c009ddc444e832": "Descartar",
+  "fc6cf86984137861": "No se pudo añadir el espacio de trabajo",
+  "d87189f4efe88d9a": "Inténtalo de nuevo en un momento.",
   "6df5a5badc04a75a": "Este equipo está apagado",
   "ae659281075cedc6": "No hay ningún equipo conectado",
   "3ad17519c118edf8": "Vuelve a encenderlo o conecta otro equipo.",
@@ -7356,8 +7358,8 @@
   "5ba39b13f1bfe4f5": "Tus agentes se ejecutan en tu equipo. Inicia T3 Code allí primero.",
   "0e2f68b7c6915c72": "Abrir Entornos",
   "de254b8a02094601": "Your workspace is being prepared",
-  "efae85212ed52342": [
-    "Approve it to finish. The page shows the code",
+  "850bb8474b8512b7": [
+    "Añádelo a tu cuenta para terminar. Código de verificación",
     " ",
     {
       "t": "code",
@@ -7369,7 +7371,7 @@
     },
     "."
   ],
-  "2464b9af8e601ed1": "Approve workspace",
+  "a1aa4502a86198d6": "Añadir espacio de trabajo",
   "6b4bbecf3df324fa": "Reintentar inicio de sesión",
   "83be7aade7ff6360": "Sesión iniciada",
   "ec21b232e0eacd4a": "Iniciar sesión",
@@ -11959,7 +11961,6 @@
   "a4461ecfdea68985": "Aún no hay otros entornos publicados en tu cuenta. Publica uno desde otro dispositivo y aparecerá aquí.",
   "f86e7e678621647e": "No se pudo añadir el equipo",
   "8b883c038d6b98a6": "No se pudo rechazar el equipo",
-  "d87189f4efe88d9a": "Inténtalo de nuevo en un momento.",
   "cd54512f1e4f9f95": "Equipos que esperan unirse",
   "d0f0ffdbc8828415": [
     "Informado: ",

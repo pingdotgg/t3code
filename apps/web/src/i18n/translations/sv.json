@@ -7288,6 +7288,8 @@
   "99020a2649fd8ba8": "Ge oss en stjärna på GitHub och berätta det!",
   "0bd1b8f50cb4b363": "Stjärnmärk på GitHub",
   "a9c009ddc444e832": "Stäng",
+  "fc6cf86984137861": "Det gick inte att lägga till arbetsytan",
+  "d87189f4efe88d9a": "Försök igen om en stund.",
   "6df5a5badc04a75a": "Den här datorn är avstängd",
   "ae659281075cedc6": "Ingen dator ansluten",
   "3ad17519c118edf8": "Slå på den igen eller anslut en annan dator.",
@@ -7295,8 +7297,8 @@
   "5ba39b13f1bfe4f5": "Dina agenter körs på din dator. Starta T3 Code där först.",
   "0e2f68b7c6915c72": "Öppna Miljöer",
   "de254b8a02094601": "Din arbetsyta förbereds",
-  "efae85212ed52342": [
-    "Godkänn den för att slutföra. Sidan visar koden",
+  "850bb8474b8512b7": [
+    "Lägg till den i ditt konto för att slutföra. Verifieringskod",
     " ",
     {
       "t": "code",
@@ -7308,7 +7310,7 @@
     },
     "."
   ],
-  "2464b9af8e601ed1": "Godkänn arbetsytan",
+  "a1aa4502a86198d6": "Lägg till arbetsyta",
   "6b4bbecf3df324fa": "Försök logga in igen",
   "83be7aade7ff6360": "Inloggad",
   "ec21b232e0eacd4a": "Logga in",
@@ -11915,7 +11917,6 @@
   "a4461ecfdea68985": "Inga andra miljöer är publicerade på ditt konto än. Publicera en från en annan enhet så visas den här.",
   "f86e7e678621647e": "Det gick inte att lägga till datorn",
   "8b883c038d6b98a6": "Det gick inte att avvisa datorn",
-  "d87189f4efe88d9a": "Försök igen om en stund.",
   "cd54512f1e4f9f95": "Datorer som väntar på att ansluta",
   "d0f0ffdbc8828415": [
     "Rapporterat: ",

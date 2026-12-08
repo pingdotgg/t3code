@@ -173,17 +173,25 @@ const retainIdleTunnelRpc = Rpc.make("retainIdleTunnel", {
   success: Schema.Boolean,
 });
 
-export const SandboxEnsureRequest = Schema.Struct({
-  userId: TrimmedNonEmptyString,
-  /** Whether the relay holds an environment link for this account's sandbox environment. */
-  linked: Schema.Boolean,
-});
+/**
+ * `linked`: the relay holds an environment link for this account's sandbox environment.
+ * Otherwise `email` is a verified address of the account, which the sandbox asks to join.
+ */
+export const SandboxEnsureRequest = Schema.Union([
+  Schema.Struct({ userId: TrimmedNonEmptyString, linked: Schema.Literal(true) }),
+  Schema.Struct({
+    userId: TrimmedNonEmptyString,
+    linked: Schema.Literal(false),
+    email: TrimmedNonEmptyString,
+  }),
+]);
 export type SandboxEnsureRequest = typeof SandboxEnsureRequest.Type;
 
 /**
- * `unavailable`: this deployment creates no sandboxes. `needs_approval`: the sandbox waits for
- * the account to approve its T3 Connect device code at `verificationUri`. `starting`: the sandbox
- * needs no approval and its server is registering with the relay; ask again until `ready`.
+ * `unavailable`: this deployment creates no sandboxes. `needs_approval`: the sandbox asked to be
+ * added to the account (`t3 connect --for`) and waits for request `requestId`, whose
+ * verification code is `code`, to be approved. `starting`: the sandbox needs no approval and its
+ * server is registering with the relay; ask again until `ready`.
  */
 export const SandboxEnsureResult = Schema.Union([
   Schema.Struct({ status: Schema.Literal("unavailable") }),
@@ -192,8 +200,8 @@ export const SandboxEnsureResult = Schema.Union([
   Schema.Struct({
     status: Schema.Literal("needs_approval"),
     environmentId: EnvironmentId,
-    verificationUri: TrimmedNonEmptyString,
-    userCode: TrimmedNonEmptyString,
+    requestId: TrimmedNonEmptyString,
+    code: TrimmedNonEmptyString,
   }),
 ]);
 export type SandboxEnsureResult = typeof SandboxEnsureResult.Type;
