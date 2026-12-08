@@ -104,9 +104,25 @@ export function attachTimelineViewport(
     emit({ source: "wheel", direction: event.deltaY < 0 ? "up" : "down" });
   };
   const handleTouchMove = () => emit({ source: "touch" });
+  // A text selection dragged past the viewport's edge scrolls it with no wheel, key or touch
+  // event, so that scroll counts while the mouse button that started the selection is held.
+  let mouseHeld = false;
+  const releaseMouse = () => {
+    mouseHeld = false;
+  };
+  const selectingText = () => {
+    const selection = document.getSelection();
+    return (
+      mouseHeld &&
+      selection !== null &&
+      !selection.isCollapsed &&
+      scrollNode.contains(selection.anchorNode)
+    );
+  };
   // Scrollbar drags produce no wheel/touch events. The scroll node's own padding
   // also targets it, so only a press at its trailing edge counts.
-  const handlePointerDown = (event: PointerEvent) =>
+  const handlePointerDown = (event: PointerEvent) => {
+    mouseHeld = event.button === 0 && event.pointerType === "mouse";
     emit({
       source: "pointer",
       onScrollbar:
@@ -114,6 +130,7 @@ export function attachTimelineViewport(
         scrollNode.getBoundingClientRect().right - event.clientX <=
           Math.max(SCROLLBAR_HIT_PX, scrollNode.offsetWidth - scrollNode.clientWidth),
     });
+  };
   // Clicking message text can leave DOM focus on body, and keyboard scrolling
   // bypasses wheel and pointer events, so scroll keys are heard app-wide.
   // Body keys belong to the main timeline; a side chat's hears only its own.
@@ -162,7 +179,7 @@ export function attachTimelineViewport(
         height: scrollNode.scrollHeight,
         programmatic: programmaticHolds > 0,
       }) &&
-      frameHasInput() &&
+      (selectingText() || frameHasInput()) &&
       // LegendList updates its scroll state on the next animation frame.
       resolveTimelineIsAtEnd({
         contentLength: scrollNode.scrollHeight,
@@ -194,6 +211,8 @@ export function attachTimelineViewport(
   scrollNode.addEventListener("wheel", handleWheel, { passive: true });
   scrollNode.addEventListener("touchmove", handleTouchMove, { passive: true });
   scrollNode.addEventListener("pointerdown", handlePointerDown, { passive: true });
+  window.addEventListener("pointerup", releaseMouse, true);
+  window.addEventListener("pointercancel", releaseMouse, true);
   const unregisterKeyDown = registerCommands({}, { observe: handleKeyDown });
   return {
     scrollNode,
@@ -226,6 +245,8 @@ export function attachTimelineViewport(
       scrollNode.removeEventListener("wheel", handleWheel);
       scrollNode.removeEventListener("touchmove", handleTouchMove);
       scrollNode.removeEventListener("pointerdown", handlePointerDown);
+      window.removeEventListener("pointerup", releaseMouse, true);
+      window.removeEventListener("pointercancel", releaseMouse, true);
       unregisterKeyDown();
     },
   };
