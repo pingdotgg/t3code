@@ -906,6 +906,12 @@ describe("Working shelf (beta)", () => {
           expect(listedByKeys(next, new Map([["g3", "G"]]))).toEqual(target.activeOrder);
         });
 
+        it("takes the heading's slot when it carries every member of its group", () => {
+          const target = resolveSidebarDropTarget(grouped, "g2", "heading:G", new Set(["g1"]))!;
+          expect(target.group).toBeNull();
+          expect(target.activeOrder).toEqual(["a", "g1", "g2", "b", "h1", "c"]);
+        });
+
         it("keys every pin when a pin made from the menu has no key", () => {
           const pins: readonly SidebarListItem[] = [
             marker("pinned-header"),

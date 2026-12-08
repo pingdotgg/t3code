@@ -325,8 +325,15 @@ export function resolveSidebarDropTarget(
   const overRest = rest.indexOf(over);
   let at: number;
   if (!carries) at = down ? Math.max(activeIndex, overIndex - block.length + 1) : overIndex;
-  else if (overIndex === activeIndex)
-    at = items.slice(0, activeIndex).filter((item) => rest.includes(item)).length;
+  else if (
+    overIndex === activeIndex ||
+    // The heading of a group the selection empties still shows until the drop: its slot.
+    (overRest < 0 &&
+      over.kind === "group" &&
+      active.kind === "thread" &&
+      over.group === active.group)
+  )
+    at = items.slice(0, overIndex).filter((item) => rest.includes(item)).length;
   else if (overRest < 0) return null;
   else at = down ? overRest + 1 : overRest;
   const prior = rest[at - 1];
@@ -339,7 +346,7 @@ export function resolveSidebarDropTarget(
         at -= 1;
       }
     }
-  } else if (over.kind === "group" && !down && overIndex !== activeIndex) {
+  } else if (over.kind === "group" && !down && overIndex !== activeIndex && overRest >= 0) {
     // The heading of a collapsed group has no member row to drop between.
     const next = carries ? rest[overRest + 1] : items[overIndex + 1];
     if (!inGroup(next, over.group) || (next?.kind === "thread" && next.hidden)) at += 1;

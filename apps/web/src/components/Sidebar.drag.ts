@@ -146,12 +146,14 @@ export function createSidebarCollisionDetection(
     const to = new Map(rects);
     const hidden = new Set<string>();
     let before = 0;
+    let shelved = false;
     for (const [index, item] of items.entries()) {
-      if (isShelfHeader(item)) break;
+      shelved ||= isShelfHeader(item);
       const id = sidebarListItemId(item);
+      if (folds(item)) hidden.add(id);
+      if (shelved) continue;
       const rect = rects.get(id);
       if (folds(item)) {
-        hidden.add(id);
         before += (rect?.height ?? 0) + 1;
         continue;
       }

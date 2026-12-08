@@ -207,6 +207,43 @@ describe("sidebar collision detection", () => {
     expect(hit[0]?.id).toBe("c");
   });
 
+  it("never targets a carried row on a shelf", () => {
+    const items = [
+      pinnedHeader,
+      divider,
+      thread("a", "active"),
+      settledHeader,
+      thread("s1", "settled"),
+    ];
+    const { rects, activeIndex } = layout(items, "a", "a");
+    const grabbed = rects[activeIndex]!;
+    const shelf = rects[4]!;
+    const collisionRect = { ...grabbed, top: shelf.top, bottom: shelf.top + grabbed.height };
+    const detect = createSidebarCollisionDetection(() => true, {
+      items,
+      carried: new Set(["s1"]),
+    });
+    const hit = detect({
+      active: {
+        id: "a",
+        data: { current: {} },
+        rect: { current: { initial: grabbed, translated: collisionRect } },
+      },
+      collisionRect,
+      droppableRects: new Map(items.map((item, index) => [sidebarListItemId(item), rects[index]!])),
+      droppableContainers: items.map((item, index) => ({
+        id: sidebarListItemId(item),
+        key: sidebarListItemId(item),
+        disabled: false,
+        data: { current: {} },
+        node: { current: null },
+        rect: { current: rects[index]! },
+      })),
+      pointerCoordinates: null,
+    });
+    expect(hit[0]?.id).toBe(sidebarListItemId(settledHeader));
+  });
+
   it("keeps rows in place when a group's only member is picked up alone", () => {
     const items = [
       pinnedHeader,
