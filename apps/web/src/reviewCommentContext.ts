@@ -1,6 +1,7 @@
 import type { FileDiffMetadata, SelectedLineRange, SelectionSide } from "@pierre/diffs";
 import { PullRequestContextMetadata, type PullRequestReviewPosition } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
+import { trimMessageText } from "@t3tools/shared/model";
 import {
   type DiffExcerptLine,
   diffChangeMarker,
@@ -79,7 +80,7 @@ export function buildFileReviewComment(input: {
     endIndex: endLine - 1,
     // oxlint-disable-next-line t3code/no-untranslated-copy -- stored in the review comment record sent to the agent
     rangeLabel: startLine === endLine ? `L${startLine}` : `L${startLine} to L${endLine}`,
-    text: input.text.trim(),
+    text: trimMessageText(input.text),
     diff: selectedLines.join("\n"),
     fenceLanguage: inferReviewCommentFenceLanguage(input.filePath),
   };
@@ -497,7 +498,7 @@ export function buildDiffReviewComment(input: {
     startIndex: normalizedStartIndex,
     endIndex: normalizedEndIndex,
     rangeLabel: formatDiffReviewRangeLabel(selectedLines),
-    text: input.text.trim(),
+    text: trimMessageText(input.text),
     diff: formatDiffExcerpt(selectedLines),
     fenceLanguage: "diff",
     selection,

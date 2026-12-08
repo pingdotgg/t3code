@@ -8,6 +8,7 @@ import type {
 } from "@pierre/diffs";
 import type { CodeViewHandle, CodeViewProps } from "@pierre/diffs/react";
 import type { EnvironmentId, ProjectId, ScopedThreadRef } from "@t3tools/contracts";
+import { trimMessageText } from "@t3tools/shared/model";
 import { useEffect, useState, type ReactNode, type Ref } from "react";
 
 import { type DraftId, useComposerDraftStore } from "~/composerDraftStore";
@@ -268,7 +269,7 @@ export function AnnotatableCodeView({
 
   const submitEntry = (entryId: string, text: string) => {
     if (draft?.comment.id !== entryId) return;
-    addReviewComment(composerDraftTarget, { ...draft.comment, text: text.trim() });
+    addReviewComment(composerDraftTarget, { ...draft.comment, text: trimMessageText(text) });
     setSelectedLines(null);
     setDraft(null);
     setDraftText("");
