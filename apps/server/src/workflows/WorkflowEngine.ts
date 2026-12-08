@@ -41,7 +41,7 @@ import { checkOutput, rejectionText } from "../orchestration-v2/runOutput.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import {
   currentFixedTimeSlot,
-  isMissedFixedTimeRun,
+  isMissedScheduledRun,
   nextScheduledRunAt,
 } from "../scheduledTasks/Schedule.ts";
 import { currentScheduleId } from "./triggers.ts";
@@ -461,7 +461,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
         if (due !== undefined) {
           const dueAt = DateTime.makeUnsafe(due);
           if (DateTime.isLessThan(now, dueAt)) continue;
-          const missed = isMissedFixedTimeRun(trigger.schedule, dueAt, now);
+          const missed = isMissedScheduledRun(trigger.schedule, dueAt, now);
           // A missed daily time does not skip a later one the server is back in time for.
           const slot = missed ? currentFixedTimeSlot(trigger.schedule, now) : dueAt;
           if (slot !== null) {

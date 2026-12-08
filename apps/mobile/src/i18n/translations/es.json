@@ -13905,5 +13905,15 @@
   "ee904ce2d9eb12e8": "No se pudo cargar esta imagen.",
   "3b4425712658dc07": "Permite que T3 Code añada fotos en Ajustes.",
   "9cbfb8fc9be6b579": ["Siguiendo las solicitudes de incorporación ", ["references"]],
-  "8aa9ad39cfb09049": "El relay está limitando las actualizaciones de actividad del agente de este entorno."
+  "8aa9ad39cfb09049": "El relay está limitando las actualizaciones de actividad del agente de este entorno.",
+  "ea79a9bdaf3f211e": "Las franjas horarias no están disponibles aquí",
+  "97de3739aca711e7": "Actualiza este entorno para usar franjas horarias de intervalo.",
+  "173ed27942abcae5": "Franja horaria",
+  "b72e8f72cbb9e9b3": "Inicio",
+  "65ae1d201eebbc6c": "Fin",
+  "e08770fb8b445af3": "Franja horaria",
+  "dcc72e4732f57181": "La hora de fin debe ser posterior a la de inicio.",
+  "40373ae98a848e74": ["Every ", ["minutes"], " min"],
+  "9cb25f85b72e8dcf": "cada día",
+  "e07b6233a5cd85ce": [["interval"], ", ", ["days"], " ", ["start"], "–", ["end"]]
 }

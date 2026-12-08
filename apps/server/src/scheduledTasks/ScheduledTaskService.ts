@@ -64,7 +64,7 @@ import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2Pe
 import { latestRootProviderFailure } from "@t3tools/shared/orchestrationV2ThreadError";
 import {
   currentFixedTimeSlot,
-  isMissedFixedTimeRun,
+  isMissedScheduledRun,
   isSameSchedule,
   nextScheduledRunAt,
 } from "./Schedule.ts";
@@ -1131,6 +1131,15 @@ export const layer = Layer.effect(
         ) {
           return { task: active, threadId: null, dispatchFailed: false };
         }
+        if (
+          trigger === "scheduled" &&
+          active.schedule.type === "interval" &&
+          Option.isSome(parsedNextRunAt) &&
+          isMissedScheduledRun(active.schedule, parsedNextRunAt.value, startedAt)
+        ) {
+          yield* rescheduleMissedRun(active, startedAt);
+          return { task: active, threadId: null, dispatchFailed: false };
+        }
         // A thread that stays busy would otherwise collect one copy of the
         // prompt per interval. A failed read falls through to the normal send.
         if (
@@ -1451,16 +1460,17 @@ export const layer = Layer.effect(
           due,
           ({ task, dueAt }) =>
             Effect.suspend(() => {
-              // A missed slot does not skip a later one the server is back in time for.
-              const slot = isMissedFixedTimeRun(task.schedule, dueAt, now)
-                ? currentFixedTimeSlot(task.schedule, now)
-                : dueAt;
+              // A missed fixed-time slot does not skip a later one within its grace period.
+              const missed = isMissedScheduledRun(task.schedule, dueAt, now);
+              const slot = missed ? currentFixedTimeSlot(task.schedule, now) : dueAt;
               return slot === null
                 ? rescheduleMissedRun(
                     task,
                     now,
                     "missed",
-                    "Missed a scheduled run because the server was not running at that time.",
+                    task.schedule.type === "fixed_time"
+                      ? "Missed a scheduled run because the server was not running at that time."
+                      : undefined,
                   )
                 : runTask(task, "scheduled", undefined, slot);
             }).pipe(

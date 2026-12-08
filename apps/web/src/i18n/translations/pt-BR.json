@@ -23072,5 +23072,19 @@
   "b04d07a7e53f477b": "O modelo do OpenRouter que transcreve seu ditado.",
   "e7099a2abf7a2773": "tts texto para fala ler em voz alta voz reprodução Grok OpenRouter ElevenLabs",
   "9cbfb8fc9be6b579": ["Monitorando os pull requests ", ["references"]],
-  "8aa9ad39cfb09049": "O relay está limitando as atualizações de atividade do agente deste ambiente."
+  "8aa9ad39cfb09049": "O relay está limitando as atualizações de atividade do agente deste ambiente.",
+  "ea79a9bdaf3f211e": "Janelas de horário não estão disponíveis aqui",
+  "97de3739aca711e7": "Atualize este ambiente para usar janelas de horário em intervalos.",
+  "e08770fb8b445af3": "Janela de horário",
+  "5435566ccb3acc50": "Execute somente entre estes horários nos dias abaixo. Desativado significa o dia todo, todos os dias. Usa o fuso horário do ambiente, que pode ser diferente do telefone.",
+  "7a4e5e17bc86fd03": "Início",
+  "e72a5d4b2081c99a": "Fim",
+  "9cb25f85b72e8dcf": "todos os dias",
+  "068622feb6500600": [["cadence"], ", ", ["days"], " ", ["start"], "–", ["end"]],
+  "c5735137dd60d908": [["cadence"], ", ", ["days"], " ", ["start"], "–", ["end"], " ", ["zone"]],
+  "a059de8e68c36ebb": "Janela de horário inválida",
+  "a2f7b8d400f9345e": "Informe um horário de início e de fim.",
+  "6658b7af9942d482": "O fim deve ser posterior ao início.",
+  "3ee11581d8862b41": "Escolher dias",
+  "3837bda636c984a9": "Selecione pelo menos um dia."
 }

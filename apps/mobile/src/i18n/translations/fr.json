@@ -13950,5 +13950,15 @@
   "ee904ce2d9eb12e8": "Impossible de charger cette image.",
   "3b4425712658dc07": "Autorisez T3 Code à ajouter des photos dans Réglages.",
   "9cbfb8fc9be6b579": ["Suivi des demandes de fusion ", ["references"]],
-  "8aa9ad39cfb09049": "Le relais limite les mises à jour d'activité de l'agent provenant de cet environnement."
+  "8aa9ad39cfb09049": "Le relais limite les mises à jour d'activité de l'agent provenant de cet environnement.",
+  "ea79a9bdaf3f211e": "Les plages horaires ne sont pas disponibles ici",
+  "97de3739aca711e7": "Mettez à jour cet environnement pour utiliser des plages horaires pour les intervalles.",
+  "173ed27942abcae5": "Plage horaire",
+  "b72e8f72cbb9e9b3": "Début",
+  "65ae1d201eebbc6c": "Fin",
+  "e08770fb8b445af3": "Plage horaire",
+  "dcc72e4732f57181": "L’heure de fin doit suivre l’heure de début.",
+  "40373ae98a848e74": ["Every ", ["minutes"], " min"],
+  "9cb25f85b72e8dcf": "tous les jours",
+  "e07b6233a5cd85ce": [["interval"], ", ", ["days"], " ", ["start"], "–", ["end"]]
 }

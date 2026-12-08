@@ -13690,5 +13690,15 @@
   "ee904ce2d9eb12e8": "This image could not be loaded.",
   "3b4425712658dc07": "Allow T3 Code to add photos in Settings.",
   "9cbfb8fc9be6b579": ["Watching pull requests ", ["references"]],
-  "8aa9ad39cfb09049": "Relay is limiting agent activity updates from this environment."
+  "8aa9ad39cfb09049": "Relay is limiting agent activity updates from this environment.",
+  "ea79a9bdaf3f211e": "Time windows are not available here",
+  "97de3739aca711e7": "Update this environment to use interval time windows.",
+  "173ed27942abcae5": "Time window",
+  "b72e8f72cbb9e9b3": "Start",
+  "65ae1d201eebbc6c": "End",
+  "e08770fb8b445af3": "Time window",
+  "dcc72e4732f57181": "End time must be after the start time.",
+  "40373ae98a848e74": ["Every ", ["minutes"], " min"],
+  "9cb25f85b72e8dcf": "every day",
+  "e07b6233a5cd85ce": [["interval"], ", ", ["days"], " ", ["start"], "–", ["end"]]
 }
