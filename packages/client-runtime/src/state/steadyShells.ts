@@ -387,6 +387,14 @@ export function stepSteadyShells(
     put(input.environmentId, next);
   }
 
+  // Nothing waits or is owed, as after a quiet resume or reconnect, so no update ends the wait.
+  if (!waitingRows && !owed) {
+    for (const environmentId of ready) {
+      const shell = shells.get(environmentId);
+      if (shell?.mode === "waiting") put(environmentId, { ...shell, mode: "following" });
+    }
+  }
+
   let releaseAt = waitingRows ? releaseBy : null;
   let trailingAt = trailingBy;
   // The trailing update, or a request, ends the wait for what missed the last update.
