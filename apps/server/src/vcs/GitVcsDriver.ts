@@ -2493,6 +2493,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         // removing `components/a` deletes the `Components/a` it just wrote. The index now matches
         // the checkpoint, so a second pass only writes back what is missing.
         if (ignoreCase) {
+          yield* recreateWorkspace;
           const missing = yield* execute({
             operation,
             cwd: input.cwd,
