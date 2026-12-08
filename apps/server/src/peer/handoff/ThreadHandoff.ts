@@ -988,24 +988,29 @@ const make = Effect.gen(function* () {
   const start_: ThreadHandoff["Service"]["start_"] = () =>
     forkParked(
       Effect.gen(function* () {
-        const movesIn = (states: ReadonlyArray<HandoffState>) =>
-          Stream.fromEffect(
-            projections.getShellSnapshot().pipe(
-              Effect.map((snapshot) =>
-                snapshot.threads.flatMap((shell) =>
-                  shell.handoff !== undefined && states.includes(shell.handoff.state)
-                    ? [shell.id]
-                    : [],
-                ),
-              ),
-              Effect.orElseSucceed(() => []),
-            ),
-          ).pipe(Stream.flatMap(Stream.fromIterable));
+        const snapshot = yield* projections.getShellSnapshot().pipe(Effect.option);
         // Moves a restart cut short, or that were waiting for a turn that ended meanwhile.
-        yield* Stream.runForEach(movesIn(["pending", "departing"]), settle);
-        // Moves accepted while that ran may have missed their turn's end; departing ones
-        // the sweep could not finish are retried with the recovery tick instead.
-        yield* threads.streamDomainEvents.pipe(
+        yield* Effect.forEach(
+          Option.match(snapshot, {
+            onNone: () => [],
+            onSome: (shells) =>
+              shells.threads.filter(
+                (shell) =>
+                  shell.handoff?.state === "pending" || shell.handoff?.state === "departing",
+              ),
+          }),
+          (shell) => settle(shell.id),
+          { discard: true },
+        );
+        // Turns that ended from the snapshot on, during that sweep included, still settle.
+        const ended = Option.match(snapshot, {
+          onNone: () => threads.streamDomainEvents,
+          onSome: ({ snapshotSequence }) =>
+            threads
+              .streamStoredEventsFrom({ afterSequence: snapshotSequence, eventType: "run.updated" })
+              .pipe(Stream.map((stored) => stored.event)),
+        });
+        yield* ended.pipe(
           Stream.filter(
             (event) =>
               event.type === "run.updated" &&
@@ -1014,7 +1019,6 @@ const make = Effect.gen(function* () {
               ),
           ),
           Stream.map((event) => event.threadId),
-          Stream.merge(movesIn(["pending"])),
           Stream.merge(
             Stream.tick("30 seconds").pipe(
               Stream.flatMap(() => Stream.fromIterable([...recovering.keys()])),
