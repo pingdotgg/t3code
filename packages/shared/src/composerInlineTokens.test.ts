@@ -156,6 +156,9 @@ describe("collectComposerInlineTokens", () => {
     expect(collectComposerInlineTokens("看 [a.md](a.md)。谢谢")).toEqual([
       { type: "mention", value: "a.md", source: "[a.md](a.md)", start: 2, end: 14 },
     ]);
+    expect(collectComposerInlineTokens("看（[a.md](a.md)）谢谢")).toEqual([
+      { type: "mention", value: "a.md", source: "[a.md](a.md)", start: 2, end: 14 },
+    ]);
   });
 
   it("keeps a file link chip inside bold, italic or strikethrough markers", () => {
