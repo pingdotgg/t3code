@@ -439,11 +439,17 @@ function runStepsTarget(
   if (!args || args.pid !== undefined || !Array.isArray(args.steps)) return args;
   for (const step of args.steps.toReversed()) {
     const record = asRecord(step);
-    if (record?.pid === undefined) continue;
+    // Steps are flat, `{ tool, args }`, or shorthand like `{ click: { ... } }`.
+    const shorthand =
+      record && Object.keys(record).length === 1 ? asRecord(Object.values(record)[0]) : undefined;
+    const target = [record, asRecord(record?.args), shorthand].find(
+      (candidate) => candidate?.pid !== undefined,
+    );
+    if (!target) continue;
     return {
       ...args,
-      pid: record.pid,
-      ...(record.window_id === undefined ? {} : { window_id: record.window_id }),
+      pid: target.pid,
+      ...(target.window_id === undefined ? {} : { window_id: target.window_id }),
     };
   }
   return args;

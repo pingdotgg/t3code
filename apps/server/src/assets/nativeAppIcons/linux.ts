@@ -64,7 +64,14 @@ export function rankDesktopEntry(entry: DesktopEntry, app: ToolActivityNativeApp
   if (app._tag === "app-id" && stem === wanted) return 4;
   if (name === wanted || stem === wanted) return 3;
   if (wanted.startsWith(`${stem}-`) || wanted.startsWith(`${name}-`)) return 2;
-  if (name.length >= 3 && wanted.startsWith(name)) return 1;
+  // A longer word is another app: `Code` must not match `Codex`.
+  if (
+    name.length >= 3 &&
+    wanted.startsWith(name) &&
+    !/[\p{L}\p{N}]/u.test(wanted.charAt(name.length))
+  ) {
+    return 1;
+  }
   return 0;
 }
 

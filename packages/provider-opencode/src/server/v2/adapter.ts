@@ -1605,13 +1605,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               : undefined,
         },
       );
-      // OpenCode names the thread's Cua tools `cua-driver-<thread>_<tool>`.
-      const cua = rootOf(state).cua;
-      const cuaPrefix = cua === undefined ? undefined : `${cua.name}_`;
-      const cuaTool =
-        cuaPrefix !== undefined && tool.name.startsWith(cuaPrefix)
-          ? tool.name.slice(cuaPrefix.length)
-          : undefined;
+      // OpenCode names the thread's Cua tools `cua-driver-<thread>_<tool>`; matched by name so a
+      // stream reconnect, which forgets the registration, keeps their presentation.
+      const cuaTool = /^cua-driver-[0-9a-f]{16}_(.+)$/u.exec(tool.name)?.[1];
       yield* emit({
         type: "turn_item.updated",
         driver,
