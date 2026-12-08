@@ -31,7 +31,11 @@ const oauthServer = (
     readonly tokenError?: string;
     /** Where the metadata lives: the usual well-knowns, only under an issuer's path (OpenID
      * Connect), or only in the challenge to an unauthenticated request. */
-    readonly discovery?: "standard" | "oidc-appended" | "challenge";
+    readonly discovery?:
+      | "standard"
+      | "oidc-appended"
+      | "challenge"
+      | "challenge-with-root-mismatch";
     /** Metadata past the size T3 reads. */
     readonly oversizedMetadata?: boolean;
   } = {},
@@ -68,10 +72,18 @@ const oauthServer = (
                 authorization_servers: [options.authorizationServer ?? issuer],
               };
               if (path.startsWith("/.well-known/oauth-protected-resource")) {
-                return discovery === "challenge" ? json(404, {}) : json(200, resourceDocument);
+                if (discovery === "challenge") return json(404, {});
+                if (discovery === "challenge-with-root-mismatch") {
+                  return path === "/.well-known/oauth-protected-resource"
+                    ? json(200, { resource: base, authorization_servers: [issuer] })
+                    : json(404, {});
+                }
+                return json(200, resourceDocument);
               }
-              if (discovery === "challenge" && path === "/prm") return json(200, resourceDocument);
-              if (discovery === "challenge" && path === "/mcp" && request.method === "GET") {
+              const usesChallenge =
+                discovery === "challenge" || discovery === "challenge-with-root-mismatch";
+              if (usesChallenge && path === "/prm") return json(200, resourceDocument);
+              if (usesChallenge && path === "/mcp" && request.method === "GET") {
                 response.writeHead(401, {
                   "www-authenticate": `Bearer resource_metadata="${base}/prm"`,
                 });
@@ -405,7 +417,11 @@ it.effect("keeps one grant per server address, even when two share a name", () =
 
 it.effect("finds metadata under an issuer's path and in a sign-in challenge", () =>
   Effect.gen(function* () {
-    for (const discovery of ["oidc-appended", "challenge"] as const) {
+    for (const discovery of [
+      "oidc-appended",
+      "challenge",
+      "challenge-with-root-mismatch",
+    ] as const) {
       const mock = yield* oauthServer({ discovery });
       const oauth = yield* McpClientOAuth.McpClientOAuth;
       const server: ResolvedMcpServer = {

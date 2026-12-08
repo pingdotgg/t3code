@@ -354,8 +354,8 @@ const make = Effect.gen(function* () {
     const resourcePath = resource.pathname === "/" ? "" : resource.pathname;
     const protectedResource =
       (yield* metadata(`${resource.origin}/.well-known/oauth-protected-resource${resourcePath}`)) ??
-      (yield* metadata(`${resource.origin}/.well-known/oauth-protected-resource`)) ??
-      (yield* challengedMetadata(resource));
+      (yield* challengedMetadata(resource)) ??
+      (yield* metadata(`${resource.origin}/.well-known/oauth-protected-resource`));
     // A resource document naming another resource describes some other server (RFC 9728 §3.3).
     const named = stringOf(protectedResource?.resource);
     if (named !== undefined && !sameIdentifier(named, url)) {
