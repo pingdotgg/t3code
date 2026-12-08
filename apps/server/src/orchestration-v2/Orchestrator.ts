@@ -6,6 +6,7 @@ import type {
   OrchestrationV2ThreadHistoryPage,
   ProjectId,
   ServerSettings as ServerSettingsValue,
+  ThreadGroup,
 } from "@t3tools/contracts";
 import {
   latestExecutedRun,
@@ -237,6 +238,7 @@ import {
   isForkableSourceRunStatus,
   ThreadForkServiceV2,
 } from "./ThreadForkService.ts";
+import { newGroupFor } from "./threadGroups.ts";
 import { planThreadDeletion } from "./ThreadDeletion.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ServerSettings from "../serverSettings.ts";
@@ -4831,17 +4833,26 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         });
       }
     }
-    if (
-      command.type === "thread.group.set" &&
-      command.expectedGroup !== undefined &&
-      (command.expectedGroup?.id !== thread.group?.id ||
-        command.expectedGroup?.name !== thread.group?.name)
-    ) {
-      return yield* new OrchestratorDispatchError({
-        commandId: command.commandId,
-        commandType: command.type,
-        cause: "The thread group changed. Review its membership and try again.",
-      });
+    if (command.type === "thread.group.set") {
+      const sameGroup = (group: ThreadGroup | null | undefined) =>
+        group?.id === thread.group?.id && group?.name === thread.group?.name;
+      // Clients hide groups while the setting is off. This refuses one that still writes.
+      if (!(yield* serverSettings.getSettings.pipe(Effect.orDie)).threadGroupsEnabled) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: "Thread groups is off on this machine. Turn it on in its Settings → Labs.",
+        });
+      }
+      if (command.expectedGroup !== undefined && !sameGroup(command.expectedGroup)) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: "The thread group changed. Review its membership and try again.",
+        });
+      }
+      // No event for a group the thread already has: a launch claims its command id this way.
+      if (sameGroup(command.group)) return;
     }
     if (
       command.type === "thread.metadata.update" &&
@@ -6646,14 +6657,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         type: "fork",
       }),
     );
-    // A fork the user sees as its own thread stays with its source's group. A side chat does not.
-    const sourceGroup = sourceProjection.thread.group;
-    const group =
-      sourceGroup &&
+    // A fork the user sees as its own thread stays with its source's group, and an ungrouped
+    // source joins a new one with it. A side chat does not. The source's lock is held here.
+    const groupsFork =
       command.sideChat !== true &&
-      (yield* serverSettings.getSettings.pipe(Effect.orDie)).threadGroupsEnabled
-        ? sourceGroup
-        : undefined;
+      (yield* serverSettings.getSettings.pipe(Effect.orDie)).threadGroupsEnabled;
+    const sourceGroup = sourceProjection.thread.group ?? undefined;
+    const madeGroup =
+      groupsFork && sourceGroup === undefined ? newGroupFor(sourceProjection.thread) : undefined;
+    const group = groupsFork ? (sourceGroup ?? madeGroup) : undefined;
     const { targetThread, transfer } = yield* threadForkService
       .plan({
         sourceProjection,
@@ -6685,6 +6697,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       occurredAt: now,
       payload: targetThread,
     });
+    if (madeGroup !== undefined) {
+      yield* emitEvent({
+        type: "thread.tags-updated",
+        threadId: sourceProjection.thread.id,
+        providerInstanceId: sourceProjection.thread.providerInstanceId,
+        occurredAt: now,
+        payload: { ...sourceProjection.thread, group: madeGroup },
+      });
+    }
     yield* emitEvent({
       type: "context-transfer.created",
       threadId: command.targetThreadId,

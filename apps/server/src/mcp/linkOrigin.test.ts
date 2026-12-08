@@ -47,6 +47,7 @@ import * as SourceControlRepositoryService from "../sourceControl/SourceControlR
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as McpHttpServer from "./McpHttpServer.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
+import * as SpawnGroup from "./spawnGroup.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
 import * as ThreadSearch from "../orchestration-v2/ThreadSearch.ts";
 import * as PeerLinkRequests from "../peer/PeerLinkRequests.ts";
@@ -73,7 +74,7 @@ const layerOrchestrator = Layer.mergeAll(
   ProviderReplayHarness.layerWithRegistry(
     { name: "link-origin" },
     ProviderAdapterRegistry.layerFromAdapters([adapter]),
-    { databaseLayer: layerDatabase, runEffectWorker: false },
+    { databaseLayer: layerDatabase, runEffectWorker: false, threadGroupsEnabled: true },
   ),
 );
 const layerOrchestration = ThreadManagement.layer.pipe(
@@ -496,22 +497,94 @@ it.layer(Layer.provideMerge(layerTools, layerOrchestration))("work a link starts
         group: { id: "sneaky", name: "Sneaky" },
       }).pipe(Effect.flip);
       assert.include(String(direct), "not found");
-      const ungrouped = yield* launch(agent(false), "Launched while off");
+      const offRetry = { clientRequestId: "launched-while-off" };
+      const ungrouped = yield* launch(agent(false), "Launched while off", offRetry);
       assert.equal(yield* groupOf(ungrouped), null);
       assert.equal(yield* groupOf(parent), null);
+      let commands = 0;
+      const setGroup = (
+        threadId: ThreadId,
+        group: { readonly id: string; readonly name: string } | null,
+      ) =>
+        orchestrator.dispatch({
+          type: "thread.group.set",
+          commandId: CommandId.make(`groups-test:${commands++}`),
+          threadId,
+          group,
+        });
 
       // On: a launch puts the parent and the new thread in one group named after the parent.
       assert.isTrue((yield* offered(agent(true))).some((tool) => tool.name === "t3_thread_group"));
-      const first = yield* launch(agent(true), "First worker");
+      const retry = { clientRequestId: "first-worker" };
+      const first = yield* launch(agent(true), "First worker", retry);
       const group = yield* groupOf(parent);
       assert.equal(group?.name, "Ship the importer");
       assert.deepEqual(yield* groupOf(first), group);
       assert.deepEqual(yield* groupOf(yield* launch(agent(true), "Second worker")), group);
       assert.deepEqual((yield* listed(agent(true))).group, group);
 
+      // A retry groups nothing: not a thread launched while off, nor one the user took out.
+      assert.equal(yield* launch(agent(true), "Launched while off", offRetry), ungrouped);
+      assert.equal(yield* groupOf(ungrouped), null);
+      yield* setGroup(first, null);
+      assert.equal(yield* launch(agent(true), "First worker", retry), first);
+      assert.equal(yield* groupOf(first), null);
+      const moved = { id: "moved", name: "Moved" };
+      yield* setGroup(parent, moved);
+      assert.equal(yield* launch(agent(true), "First worker", retry), first);
+      assert.equal(yield* groupOf(first), null);
+
+      // An ungrouped parent joins a new group with its next launch. Earlier ones stay put.
+      yield* setGroup(parent, null);
+      yield* setGroup(first, group);
+      const later = yield* launch(agent(true), "Later worker");
+      const fresh = yield* groupOf(parent);
+      assert.isNotNull(fresh);
+      assert.notEqual(fresh?.id, group?.id);
+      assert.deepEqual(yield* groupOf(later), fresh);
+      assert.deepEqual(yield* groupOf(first), group);
+
+      // Launches that race from an ungrouped parent share one new group.
+      yield* setGroup(parent, null);
+      const raced = yield* Effect.all(
+        [launch(agent(true), "Racing worker A"), launch(agent(true), "Racing worker B")],
+        { concurrency: "unbounded" },
+      );
+      const shared = yield* groupOf(parent);
+      assert.isNotNull(shared);
+      assert.notEqual(shared?.id, fresh?.id);
+      assert.deepEqual(yield* Effect.forEach(raced, groupOf), [shared, shared]);
+      assert.deepEqual(yield* groupOf(later), fresh);
+
+      // A linked launch runs its group step once per launched thread, so its retry changes nothing.
+      const threads = yield* ThreadManagement.ThreadManagementService;
+      let joins = 0;
+      const linked = (join: Effect.Effect<void, string>) =>
+        SpawnGroup.groupSpawnedThread(
+          agent(true),
+          threads,
+          parent,
+          () => Effect.suspend(() => (joins++, join)),
+          "environment:laptop:thread:remote",
+        );
+      yield* linked(Effect.void);
+      yield* linked(Effect.void);
+      assert.equal(joins, 1);
+      // A machine that cannot group the new thread leaves an ungrouped parent ungrouped.
+      yield* setGroup(parent, null);
+      yield* SpawnGroup.groupSpawnedThread(
+        agent(true),
+        threads,
+        parent,
+        () => Effect.fail("unsupported"),
+        "environment:laptop:thread:old-peer",
+      );
+      assert.equal(yield* groupOf(parent), null);
+      yield* setGroup(parent, shared);
+
       // Off again: the threads keep their group, and no result shows it.
       assert.isFalse("group" in (yield* listed(agent(false))));
-      assert.deepEqual(yield* groupOf(parent), group);
+      assert.deepEqual(yield* groupOf(parent), shared);
     }),
   );
 

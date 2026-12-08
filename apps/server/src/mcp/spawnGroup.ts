@@ -1,95 +1,86 @@
 // @effect-diagnostics nodeBuiltinImport:off
 import * as NodeCrypto from "node:crypto";
 
-import {
-  CommandId,
-  isListedThreadLineage,
-  type EnvironmentId,
-  type OrchestrationV2ThreadShell,
-  type ThreadGroup,
-  type ThreadId,
-} from "@t3tools/contracts";
+import { CommandId, type ThreadGroup, type ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 
+import { newGroupFor } from "../orchestration-v2/threadGroups.ts";
 import type * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import type { McpInvocationScope } from "./McpInvocationContext.ts";
 
-const NAME_MAX_LENGTH = 80;
-
-/** A thread title as a group name: one line, within the length limit, never empty. */
-const groupName = (title: string) => {
-  let name = "";
-  for (const character of title.replace(/[\p{Cc}\s]+/gu, " ").trim()) {
-    if (name.length + character.length > NAME_MAX_LENGTH) break;
-    name += character;
-  }
-  return name.trim() || "Thread group";
-};
+type Threads = ThreadManagement.ThreadManagementService["Service"];
 
 /**
- * The group a thread joins when `parent` launches it: the parent's own, else one named after the
- * parent. Its id comes from the parent, so launches that race make one group. Undefined for a
- * parent that thread lists show under another thread or run.
+ * Puts a thread this machine just created in `group`. The command id is the thread's, so it joins
+ * a launch group once, and never again after the user moves it.
  */
-export const spawnGroupOf = (
-  environmentId: EnvironmentId,
-  parent: Pick<
-    OrchestrationV2ThreadShell,
-    "id" | "title" | "group" | "lineage" | "delegatedFrom" | "workflowRun"
-  >,
-): ThreadGroup | undefined => {
-  if (
-    !isListedThreadLineage(parent.lineage) ||
-    parent.delegatedFrom != null ||
-    parent.workflowRun != null
-  )
-    return undefined;
-  return (
-    parent.group ?? {
-      id: NodeCrypto.createHash("sha256")
-        .update(`${environmentId}\0${parent.id}`)
-        .digest("hex")
-        .slice(0, 32),
-      name: groupName(parent.title),
-    }
-  );
-};
-
-/**
- * Puts an ungrouped thread in `group`. The command id is the pair, so a launch retry or a later
- * launch never puts a thread back in a group the user took it out of.
- */
-export const joinSpawnGroup = (
-  threads: ThreadManagement.ThreadManagementService["Service"],
-  threadId: ThreadId,
-  group: ThreadGroup,
-) =>
+export const joinSpawnGroup = (threads: Threads, threadId: ThreadId, group: ThreadGroup) =>
   threads.dispatch({
     type: "thread.group.set",
-    commandId: CommandId.make(`spawn-group:${group.id}:${threadId}`),
+    commandId: CommandId.make(`spawn-group:child:${threadId}`),
     threadId,
     group,
     expectedGroup: null,
   });
 
 /**
- * After the thread `parentId` launched another thread: `joinChild` puts the new thread in the
- * parent's group, and an ungrouped parent then joins the group made for both. Nothing happens
- * while Thread groups is off here, and a failure leaves the launch as it was.
+ * Groups a thread that `parentId` just launched, while Thread groups is on. An ungrouped parent
+ * joins a new group first, so racing launches share it, and leaves it if `joinChild` fails.
+ * Never call it for a retry. A linked launch cannot tell, so it passes `once`, a key that lets
+ * the parent's command run one time per launched thread.
  */
 export const groupSpawnedThread = Effect.fn("SpawnGroup.groupSpawnedThread")(function* <E, R>(
   scope: McpInvocationScope,
-  threads: ThreadManagement.ThreadManagementService["Service"],
+  threads: Threads,
   parentId: ThreadId,
   joinChild: (group: ThreadGroup) => Effect.Effect<unknown, E, R>,
+  once?: string,
 ) {
   if (scope.threadGroups !== true) return;
+  const groupOfParent = threads.getThreadShell(parentId).pipe(
+    Effect.map((parent) => parent?.group ?? undefined),
+    Effect.orElseSucceed(() => undefined),
+  );
   const parent = yield* threads.getThreadShell(parentId).pipe(Effect.orElseSucceed(() => null));
-  const group = parent === null ? undefined : spawnGroupOf(scope.environmentId, parent);
-  if (parent === null || group === undefined) return;
+  if (parent === null) return;
+  const made = parent.group ? undefined : newGroupFor(parent);
+  let group = parent.group ?? made;
+  if (group === undefined) return;
+  let madeHere = false;
+  if (made !== undefined || once !== undefined) {
+    const claim = yield* threads
+      .dispatch({
+        type: "thread.group.set",
+        commandId: CommandId.make(`spawn-group:launch:${once ?? NodeCrypto.randomUUID()}`),
+        threadId: parentId,
+        group,
+        expectedGroup: parent.group ?? null,
+      })
+      .pipe(
+        Effect.match({
+          onSuccess: (result) => (result.replayed ? "seen" : "claimed"),
+          onFailure: (error) =>
+            error._tag === "OrchestratorCommandPreviouslyRejectedError" ? "seen" : "lost",
+        }),
+      );
+    if (claim === "seen") return;
+    // Another launch or the user changed the parent's group first. The new thread follows it.
+    if (claim === "lost") group = yield* groupOfParent;
+    if (group === undefined) return;
+    madeHere = claim === "claimed" && made !== undefined;
+  }
   const joined = yield* joinChild(group).pipe(
     Effect.as(true),
     Effect.orElseSucceed(() => false),
   );
-  if (joined && !parent.group) yield* joinSpawnGroup(threads, parentId, group).pipe(Effect.ignore);
+  if (!joined && madeHere)
+    yield* threads
+      .dispatch({
+        type: "thread.group.set",
+        commandId: CommandId.make(`spawn-group:undo:${NodeCrypto.randomUUID()}`),
+        threadId: parentId,
+        group: null,
+        expectedGroup: group,
+      })
+      .pipe(Effect.ignore);
 });

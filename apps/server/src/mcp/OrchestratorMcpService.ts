@@ -3709,12 +3709,14 @@ const make = Effect.gen(function* () {
                     ),
                   ),
                 );
-              yield* SpawnGroup.groupSpawnedThread(
-                scope,
-                threadManagement,
-                scope.thread.threadId,
-                (group) => SpawnGroup.joinSpawnGroup(threadManagement, threadId, group),
-              );
+              // A retry leaves the thread's group to the user.
+              if (!isRetryOfAcceptedCreation)
+                yield* SpawnGroup.groupSpawnedThread(
+                  scope,
+                  threadManagement,
+                  scope.thread.threadId,
+                  (group) => SpawnGroup.joinSpawnGroup(threadManagement, threadId, group),
+                );
               return {
                 threadId,
                 link: formatThreadLink(

@@ -553,7 +553,8 @@ const launchesThread = McpToolAccess.startsThreads(
       );
       const thread = result.projection.thread;
       const run = result.projection.runs.find((run) => run.userMessageId === messageId);
-      if (caller !== undefined)
+      // A retry leaves the thread's group to the user.
+      if (caller !== undefined && !replaying)
         yield* SpawnGroup.groupSpawnedThread(scope, context.threads, caller.id, (group) =>
           SpawnGroup.joinSpawnGroup(context.threads, thread.id, group),
         );
@@ -586,12 +587,17 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
         )
           return launched;
         // The machine there refuses while its Thread groups is off, and an older one has no such tool.
-        yield* SpawnGroup.groupSpawnedThread(scope, threads, caller.id, (group) =>
-          forwarding.value.call(scope, ThreadToolkit.tools.t3_thread_group, environmentId, {
-            threadId: launched.threadId,
-            action: "group",
-            group,
-          }),
+        yield* SpawnGroup.groupSpawnedThread(
+          scope,
+          threads,
+          caller.id,
+          (group) =>
+            forwarding.value.call(scope, ThreadToolkit.tools.t3_thread_group, environmentId, {
+              threadId: launched.threadId,
+              action: "group",
+              group,
+            }),
+          `${environmentId}:${launched.threadId}`,
         );
         return launched;
       }).pipe(Effect.orElseSucceed(() => launched)),
@@ -669,9 +675,12 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
                 bundle,
                 uploadOwner: McpInvocationContext.pendingUploadOwner(scope),
               });
+        // A moved thread keeps its group only where Thread groups is on.
+        const { group, ...moved } = input;
         return yield* imports
           .importThread({
-            ...input,
+            ...moved,
+            ...(scope.threadGroups === true && group !== undefined ? { group } : {}),
             ...(worktreePath === undefined ? {} : { worktreePath }),
             runtimeMode: offeredMode,
             interactionMode,
