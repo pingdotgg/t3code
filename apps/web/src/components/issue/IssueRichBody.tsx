@@ -48,7 +48,7 @@ function JiraImage({
   }
   return (
     <img
-      alt={block.alt || gt("Image")}
+      alt={block.alt || gt`Image`}
       src={`data:${image.data.mimeType};base64,${image.data.base64}`}
       className="max-h-120 max-w-full rounded-md object-contain"
     />

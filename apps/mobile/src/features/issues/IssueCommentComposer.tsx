@@ -73,7 +73,11 @@ export function IssueCommentComposer(props: {
 }) {
   const gt = useGT();
   const registry = useContext(RegistryContext);
-  const draftAtom = issueCommentDraftAtom(props.environmentId, props.issueUrl);
+  const draftAtom = issueCommentDraftAtom(
+    props.environmentId,
+    props.issueUrl,
+    props.richText ? "html" : undefined,
+  );
   const { audience, body: draft, posting } = useAtomValue(draftAtom);
   const editorRef = useRef<ComposerEditorHandle>(null);
   const richEditor = useRef<IssueRichTextEditorHandle>(null);
@@ -152,8 +156,8 @@ export function IssueCommentComposer(props: {
   const editor = props.richText ? (
     <IssueRichTextEditor
       initialHtml={draft}
-      label={gt("Add a comment")}
-      placeholder={gt("Leave a comment")}
+      label={gt`Add a comment`}
+      placeholder={gt`Leave a comment`}
       disabled={posting || props.blocked !== null}
       readOnly={voiceInput.freezesEditor}
       audience={props.audiences ? audience : undefined}

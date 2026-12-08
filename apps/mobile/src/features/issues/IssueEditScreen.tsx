@@ -89,7 +89,7 @@ export function IssueEditScreen({ route }: StaticScreenProps<IssueEditParams>) {
         <IssueRichTextEditor
           initialHtml={original ?? ""}
           revision={detail?.bodyEditorRevision}
-          label={gt("Issue description")}
+          label={gt`Issue description`}
           disabled={busy || !allowed}
           autofocus
           editorRef={richEditor}
@@ -104,9 +104,9 @@ export function IssueEditScreen({ route }: StaticScreenProps<IssueEditParams>) {
           multiline={!isTitle}
           editable={!busy && original !== null}
           autoFocus
-          accessibilityLabel={isTitle ? gt("Issue title") : gt("Issue description")}
+          accessibilityLabel={isTitle ? gt`Issue title` : gt`Issue description`}
           placeholder={
-            isTitle ? gt("Title", { $context: "issue title field" }) : gt("Write in Markdown…")
+            isTitle ? gt({ context: "issue title field" })`Title` : gt`Write in Markdown…`
           }
           placeholderTextColorClassName="accent-foreground-muted"
           maxLength={isTitle ? 1024 : 65536}

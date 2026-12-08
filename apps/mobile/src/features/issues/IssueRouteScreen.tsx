@@ -666,7 +666,7 @@ function IssueRoute({ params }: { readonly params: IssueParams }) {
                         : [
                             {
                               id: "edit-description",
-                              title: gt("Edit description"),
+                              title: gt`Edit description`,
                               icon: "doc.text",
                               onPress: () =>
                                 navigation.navigate("IssueEdit", { ...identity, field: "body" }),
@@ -771,7 +771,7 @@ function IssueRoute({ params }: { readonly params: IssueParams }) {
                   <>
                     {detail.richBody ? (
                       <View className="gap-3">
-                        <PullRequestSectionHeading>{gt("Description")}</PullRequestSectionHeading>
+                        <PullRequestSectionHeading>{gt`Description`}</PullRequestSectionHeading>
                         <IssueRichBody blocks={detail.richBody} context={{ params }} />
                         {descriptionReactions}
                       </View>

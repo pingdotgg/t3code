@@ -23,6 +23,7 @@ import { Button } from "../ui/button";
 export interface IssueRichTextEditorHandle {
   read: () => string | null;
   clear: () => void;
+  focus: () => void;
   insertTranscript: (text: string) => void;
 }
 
@@ -78,17 +79,17 @@ export function IssueRichTextEditor({
   const [activeFormats, setActiveFormats] = useState<ReadonlyArray<string>>([]);
   const [tooLong, setTooLong] = useState(false);
   const format = [
-    { command: "bold", label: gt("Bold"), Icon: BoldIcon },
-    { command: "italic", label: gt("Italic"), Icon: ItalicIcon },
-    { command: "strikeThrough", label: gt("Strikethrough"), Icon: StrikethroughIcon },
-    { command: "insertUnorderedList", label: gt("Bulleted list"), Icon: ListIcon },
-    { command: "insertOrderedList", label: gt("Numbered list"), Icon: ListOrderedIcon },
-    { command: "insertHTML", label: gt("Insert table"), Icon: TableIcon, html: ISSUE_EDITOR_TABLE },
+    { command: "bold", label: gt`Bold`, Icon: BoldIcon },
+    { command: "italic", label: gt`Italic`, Icon: ItalicIcon },
+    { command: "strikeThrough", label: gt`Strikethrough`, Icon: StrikethroughIcon },
+    { command: "insertUnorderedList", label: gt`Bulleted list`, Icon: ListIcon },
+    { command: "insertOrderedList", label: gt`Numbered list`, Icon: ListOrderedIcon },
+    { command: "insertHTML", label: gt`Insert table`, Icon: TableIcon, html: ISSUE_EDITOR_TABLE },
     {
       command: "insertHTML",
-      label: gt("Insert expand block"),
+      label: gt`Insert expand block`,
       Icon: ChevronsUpDownIcon,
-      html: issueEditorExpand(gt("Details")),
+      html: issueEditorExpand(gt`Details`),
     },
   ];
   const snapshot = (element: HTMLDivElement) => {
@@ -148,7 +149,11 @@ export function IssueRichTextEditor({
     publish(element);
   };
   useImperativeHandle(editorRef, () => ({
-    read: () => (field.current ? snapshot(field.current).html : null),
+    read: () => {
+      if (!field.current) return null;
+      const { html, empty } = snapshot(field.current);
+      return empty ? null : html;
+    },
     clear: () => {
       const element = field.current;
       if (!element) return;
@@ -156,6 +161,7 @@ export function IssueRichTextEditor({
       selection.current = null;
       publish(element);
     },
+    focus: () => field.current?.focus({ preventScroll: true }),
     insertTranscript: (text) => apply("insertText", text, true),
   }));
 
@@ -163,7 +169,7 @@ export function IssueRichTextEditor({
     <div className={compact ? undefined : "rounded-lg border border-border/60"}>
       <div
         role="toolbar"
-        aria-label={gt("Formatting")}
+        aria-label={gt`Formatting`}
         className={cn(
           "flex flex-wrap gap-1 border-b border-border/60 px-2 py-1",
           compact && "border-b-0",
@@ -193,7 +199,8 @@ export function IssueRichTextEditor({
           if (!element || element.dataset["initialized"] === "true") return;
           element.innerHTML = sanitizeIssueEditorHtml(seed.current);
           element.dataset["initialized"] = "true";
-          setTooLong(snapshot(element).html === null);
+          if (compact) publish(element);
+          else setTooLong(snapshot(element).html === null);
           if (autofocus) element.focus();
         }}
         role="textbox"
@@ -231,7 +238,12 @@ export function IssueRichTextEditor({
         onDrop={(event) => event.preventDefault()}
         onKeyDown={(event) => {
           if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-          if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && !event.shiftKey) {
+          if (
+            event.key === "Enter" &&
+            (event.metaKey || event.ctrlKey) &&
+            !event.shiftKey &&
+            !event.altKey
+          ) {
             event.preventDefault();
             if (!disabled && !event.repeat && snapshot(event.currentTarget).html !== null)
               onSubmit();
@@ -240,7 +252,7 @@ export function IssueRichTextEditor({
       />
       {tooLong ? (
         <p role="alert" className="px-3.5 pb-2 text-sm text-destructive">
-          {gt("This text is too long. Shorten it to continue.")}
+          {gt`This text is too long. Shorten it to continue.`}
         </p>
       ) : null}
     </div>

@@ -46,7 +46,7 @@ export function IssueCommentComposer({
 }) {
   const gt = useGT();
   const registry = useContext(RegistryContext);
-  const draftAtom = issueCommentDraftAtom(environmentId, issueUrl);
+  const draftAtom = issueCommentDraftAtom(environmentId, issueUrl, richText ? "html" : undefined);
   const { audience, body, posting: submitting } = useAtomValue(draftAtom);
   const setBody = (body: string) => editIssueCommentDraft(registry, draftAtom, { body });
   const [richEmpty, setRichEmpty] = useState(body === "");
@@ -70,7 +70,7 @@ export function IssueCommentComposer({
     if (blocked !== null) return;
     const pending = beginIssueCommentPost(registry, draftAtom, text);
     if (pending === null) return;
-    const form = textareaRef.current?.form;
+    const form = formRef.current;
     if (form?.contains(document.activeElement)) form.focus({ preventScroll: true });
     const result = await comment({
       environmentId,
@@ -84,8 +84,14 @@ export function IssueCommentComposer({
     flushSync(() =>
       finishIssueCommentPost(registry, draftAtom, pending, result._tag === "Success"),
     );
-    if (document.activeElement === form) textareaRef.current?.focus({ preventScroll: true });
-    if (result._tag === "Success") refreshIssueLists(environmentId);
+    if (result._tag === "Success") {
+      richEditor.current?.clear();
+      refreshIssueLists(environmentId);
+    }
+    if (document.activeElement === form) {
+      if (richText) richEditor.current?.focus();
+      else textareaRef.current?.focus({ preventScroll: true });
+    }
     if (result._tag === "Failure") {
       toastManager.add({
         type: "error",
@@ -96,7 +102,6 @@ export function IssueCommentComposer({
         ),
       });
     }
-    if (result._tag === "Success") richEditor.current?.clear();
   };
   const submitAfterDictation = () =>
     speech.submitAfterDictation(
@@ -123,8 +128,8 @@ export function IssueCommentComposer({
             {richText ? (
               <IssueRichTextEditor
                 initialHtml={body}
-                label={gt("Add a comment")}
-                placeholder={blocked ?? gt("Leave a comment")}
+                label={gt`Add a comment`}
+                placeholder={blocked ?? gt`Leave a comment`}
                 disabled={locked}
                 readOnly={speech.freezesEditor}
                 compact
@@ -146,8 +151,8 @@ export function IssueCommentComposer({
                   // Two full lines above the audience row; the padding counts against min-height.
                   audiences ? "min-h-[calc(2lh+1rem)]" : "min-h-[2lh]",
                 )}
-                aria-label={gt("Add a comment")}
-                placeholder={blocked ?? gt("Leave a comment")}
+                aria-label={gt`Add a comment`}
+                placeholder={blocked ?? gt`Leave a comment`}
                 value={body}
                 // Lock while posting because success clears the draft.
                 disabled={locked}

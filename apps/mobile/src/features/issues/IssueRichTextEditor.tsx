@@ -51,7 +51,7 @@ const EDITOR_SCRIPT = String.raw`
     const html = field.innerHTML;
     const text = field.textContent;
     const changed = html !== initialHtml;
-    if (kind === "submit" && !changed) return;
+    if (kind === "submit" && configuration.requireChange && !changed) return;
     send(tooLong(html, text)
       ? { kind: "tooLong", html: html.length <= configuration.maxHtmlLength ? html : undefined }
       : { kind, html, empty: !text.trim(), changed, ...submission });
@@ -134,7 +134,10 @@ const EDITOR_SCRIPT = String.raw`
       if (field.isContentEditable) report("submit", { audience, fromButton });
     },
     clearIfUnchanged: (submittedHtml) => {
-      if (field.innerHTML !== submittedHtml) return;
+      if (field.innerHTML !== submittedHtml) {
+        report();
+        return;
+      }
       field.replaceChildren();
       selection = null;
       report();
@@ -179,7 +182,7 @@ const EDITOR_SCRIPT = String.raw`
   });
   field.addEventListener("keydown", (event) => {
     if (event.isComposing || event.keyCode === 229) return;
-    if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && !event.shiftKey) {
+    if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey) {
       event.preventDefault();
       if (!event.repeat) t3IssueEditor.submit();
     }
@@ -273,19 +276,19 @@ export function IssueRichTextEditor({
   const labels = {
     label,
     placeholder,
-    formatting: gt("Formatting"),
+    formatting: gt`Formatting`,
     tools: [
-      { command: "bold", label: gt("Bold"), glyph: "B" },
-      { command: "italic", label: gt("Italic"), glyph: "𝘐" },
-      { command: "strikeThrough", label: gt("Strikethrough"), glyph: "S̶" },
-      { command: "insertUnorderedList", label: gt("Bulleted list"), glyph: "•≡" },
-      { command: "insertOrderedList", label: gt("Numbered list"), glyph: "1≡" },
-      { command: "insertHTML", label: gt("Insert table"), glyph: "⊞", html: ISSUE_EDITOR_TABLE },
+      { command: "bold", label: gt`Bold`, glyph: "B" },
+      { command: "italic", label: gt`Italic`, glyph: "𝘐" },
+      { command: "strikeThrough", label: gt`Strikethrough`, glyph: "S̶" },
+      { command: "insertUnorderedList", label: gt`Bulleted list`, glyph: "•≡" },
+      { command: "insertOrderedList", label: gt`Numbered list`, glyph: "1≡" },
+      { command: "insertHTML", label: gt`Insert table`, glyph: "⊞", html: ISSUE_EDITOR_TABLE },
       {
         command: "insertHTML",
-        label: gt("Insert expand block"),
+        label: gt`Insert expand block`,
         glyph: "▸",
-        html: issueEditorExpand(gt("Details")),
+        html: issueEditorExpand(gt`Details`),
       },
     ],
   };
@@ -297,6 +300,7 @@ export function IssueRichTextEditor({
     const configuration = {
       html: seedHtml,
       draftHtml,
+      requireChange: seedRevision !== undefined,
       maxHtmlLength: ISSUE_HTML_BODY_MAX_LENGTH,
       maxTextLength: ISSUE_BODY_MAX_LENGTH,
       ...editingState,
@@ -445,12 +449,12 @@ export function IssueRichTextEditor({
       </View>
       {partialDraft ? (
         <Text accessibilityRole="alert" className="px-2 pt-1 text-sm text-danger-foreground">
-          {gt("The editor recovered an earlier draft. Some of your changes may be missing.")}
+          {gt`The editor recovered an earlier draft. Some of your changes may be missing.`}
         </Text>
       ) : null}
       {tooLong ? (
         <Text accessibilityRole="alert" className="px-2 pt-1 text-sm text-danger-foreground">
-          {gt("This text is too long. Shorten it to continue.")}
+          {gt`This text is too long. Shorten it to continue.`}
         </Text>
       ) : null}
     </View>

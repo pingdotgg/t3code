@@ -59,8 +59,16 @@ function commentDraftEnvironmentPrefix(environmentId: EnvironmentId) {
   return `${JSON.stringify(environmentId)}:`;
 }
 
-export function issueCommentDraftAtom(environmentId: EnvironmentId, issueUrl: string) {
-  return commentDraftFamily(commentDraftEnvironmentPrefix(environmentId) + issueUrl);
+export function issueCommentDraftAtom(
+  environmentId: EnvironmentId,
+  issueUrl: string,
+  format?: "html",
+) {
+  return commentDraftFamily(
+    commentDraftEnvironmentPrefix(environmentId) +
+      issueUrl +
+      (format === "html" ? "\u0000html" : ""),
+  );
 }
 
 export function clearIssueCommentDraftsEnvironment(

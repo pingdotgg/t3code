@@ -106,12 +106,13 @@ vi.mock(import("~/state/issues"), async (original) => {
       url: "https://example.atlassian.net/browse/SUP-13",
     }),
   );
-  const richServiceDeskAtom = Atom.make(AsyncResult.success({
-    ...serviceDeskDetail,
-    key: "SUP-14",
-    displayKey: "SUP-14",
-    url: "https://example.atlassian.net/browse/SUP-14",
-    bodyEditorHtml: "<p>Sample description</p>",
+  const richServiceDeskAtom = Atom.make(
+    AsyncResult.success({
+      ...serviceDeskDetail,
+      key: "SUP-14",
+      displayKey: "SUP-14",
+      url: "https://example.atlassian.net/browse/SUP-14",
+      bodyEditorHtml: "<p>Sample description</p>",
       richBody: [
         {
           kind: "quote",
@@ -244,22 +245,30 @@ describe("IssueDetailPanel", () => {
     await expect.element(editDescriptionButton).toHaveFocus();
   });
 
-  it("keeps an unsent draft and its audience across issues until it posts", async () => {
+  it.each([
+    { key: "SUP-12", richText: false },
+    { key: "SUP-14", richText: true },
+  ])("keeps an unsent draft and its audience across issues for $key", async ({ key, richText }) => {
     state.comment.mockClear();
     state.comment.mockResolvedValueOnce(AsyncResult.failure(Cause.fail("Try again")));
-    const panel = (key: string) => (
+    const panel = (issueKey: string) => (
       <IssueDetailPanel
-        key={key}
+        key={issueKey}
         environmentId={EnvironmentId.make("draft-env")}
-        reference={{ ...reference, tracker: "jira" as never, scope: "SUP", key }}
+        reference={{ ...reference, tracker: "jira" as never, scope: "SUP", key: issueKey }}
       />
     );
     const body = "The billing portal is available again.";
-    await using screen = await render(panel("SUP-12"));
+    await using screen = await render(panel(key));
     const field = screen.getByRole("textbox", { name: "Add a comment" });
     const send = screen.getByRole("button", { name: "Comment", exact: true });
     const internal = screen.getByRole("button", { name: "Internal note" });
     const reply = screen.getByRole("button", { name: "Reply to customer" });
+    const expectDraft = async (draft: string) => {
+      if (!richText) await expect.element(field).toHaveValue(draft);
+      else if (draft) await expect.element(field).toHaveTextContent(draft);
+      else await expect.element(field).toBeEmptyDOMElement();
+    };
 
     await userEvent.fill(field, body);
     await userEvent.keyboard("{Control>}{Alt>}{Enter}{/Alt}{/Control}");
@@ -271,15 +280,15 @@ describe("IssueDetailPanel", () => {
     await expect.element(field).toHaveValue("");
     await expect.element(internal).toBeInTheDocument();
 
-    await screen.rerender(panel("SUP-12"));
-    await expect.element(field).toHaveValue(body);
+    await screen.rerender(panel(key));
+    await expectDraft(body);
     await expect.element(reply).toBeInTheDocument();
     await send.click();
     await expect.element(send).toBeEnabled();
-    await expect.element(field).toHaveValue(body);
+    await expectDraft(body);
 
     await send.click();
-    await expect.element(field).toHaveValue("");
+    await expectDraft("");
     await expect.element(field).toHaveFocus();
     await expect.element(internal).toBeInTheDocument();
     expect(state.comment).toHaveBeenLastCalledWith(
@@ -388,7 +397,7 @@ describe("IssueDetailPanel", () => {
       <IssueDetailPanel
         environmentId={"env-1" as never}
         reference={{ ...reference, tracker: "jira" as never, scope: "SUP", key: "SUP-14" }}
-      />,
+      />
     );
     let recording = false;
     await speechHook.withImplementation(

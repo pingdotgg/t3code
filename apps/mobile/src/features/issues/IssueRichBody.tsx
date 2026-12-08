@@ -46,7 +46,7 @@ function JiraImage({
   return (
     <Image
       source={`data:${image.data.mimeType};base64,${image.data.base64}`}
-      accessibilityLabel={block.alt || gt("Image")}
+      accessibilityLabel={block.alt || gt`Image`}
       accessibilityRole="image"
       accessible
       style={{ width: "100%", aspectRatio: ratio, maxHeight: 360, borderRadius: 8 }}

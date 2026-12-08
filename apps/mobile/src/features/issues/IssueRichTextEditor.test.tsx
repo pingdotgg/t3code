@@ -25,7 +25,6 @@ vi.mock("react-native-webview", () => ({
     return null;
   },
 }));
-vi.mock("gt-react-native", () => ({ useGT: () => (text: string) => text }));
 vi.mock("../../components/ui/AppText", () => ({
   AppText: ({ children }: { children: ReactNode }) => <span>{children}</span>,
 }));
@@ -34,6 +33,7 @@ vi.mock("../settings/appearance/AppearancePreferencesProvider", () => ({
 }));
 
 function mountEditor() {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const root = createRoot(document.createElement("div"));
   const ref = createRef<IssueRichTextEditorHandle>();
   const onChange = vi.fn();
@@ -59,7 +59,10 @@ function mountEditor() {
     onSubmit,
     render,
     view,
-    [Symbol.dispose]: () => act(() => root.unmount()),
+    [Symbol.dispose]: () => {
+      act(() => root.unmount());
+      vi.unstubAllGlobals();
+    },
   };
 }
 
