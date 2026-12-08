@@ -18,6 +18,7 @@ import type { PreviewableServer } from "./useDiscoveredLocalServers";
 
 const mocks = vi.hoisted(() => ({
   navigate: vi.fn(async (_tabId: string, _url: string): Promise<boolean> => true),
+  hardReload: vi.fn(async (_tabId: string): Promise<void> => undefined),
   rememberPreviewUrl: vi.fn(),
   readPreparedConnection: vi.fn(() => ({ httpBaseUrl: "http://172.25.85.75:3773" })),
   readEnvironmentScope: vi.fn((_environmentId?: unknown, _scope?: unknown) => true),
@@ -70,7 +71,7 @@ vi.mock(import("./previewBridge"), async (original) => ({
     refresh: vi.fn(async () => undefined),
     goBack: vi.fn(async () => undefined),
     goForward: vi.fn(async () => undefined),
-    hardReload: vi.fn(async () => undefined),
+    hardReload: mocks.hardReload,
     openDevTools: vi.fn(async () => undefined),
     setColorScheme: vi.fn(async () => undefined),
     zoomIn: vi.fn(async () => undefined),
@@ -271,6 +272,17 @@ describe("PreviewView", () => {
         <ToastProvider timeout={0}>{view()}</ToastProvider>
       </ComposerHandleContext>,
     );
+
+  it("hard-reloads a natively rendered server tab through the desktop", async () => {
+    setup();
+    mocks.nativeServerTab = true;
+    await using _screen = await render(<ToastProvider timeout={0}>{view()}</ToastProvider>);
+
+    await userEvent.click(page.getByRole("button", { name: "Preview menu" }));
+    await userEvent.click(page.getByRole("menuitem", { name: "Hard reload" }));
+
+    await vi.waitFor(() => expect(mocks.hardReload).toHaveBeenCalledWith(TEST_RUNTIME_TAB_ID));
+  });
 
   it("remembers a typed address only when the page lets it leave", async () => {
     setup();
