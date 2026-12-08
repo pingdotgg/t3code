@@ -45,7 +45,8 @@ export function useReviewGuide(params: PullRequestParams, visible = true) {
   const [starting, setStarting] = useState(false);
   const [startError, setStartError] = useState<string | null>(null);
   const pending = useRef(false);
-  const running = starting || reviewGuideState(data).running;
+  // A failed read keeps the last good answer, whose Running run can no longer be confirmed.
+  const running = starting || (!error && reviewGuideState(data).running);
 
   // Polls the server while the guide is on screen and an agent is writing it.
   useEffect(() => {
@@ -86,7 +87,7 @@ export type GuideNoticeInput = Pick<
 /** apps/mobile's guideNoticeState. */
 export function guideNoticeState(state: GuideNoticeInput, resolve: MessageResolver) {
   const { guide, stale, failure } = reviewGuideState(state.data);
-  if (state.running)
+  if (state.running && !state.error)
     return {
       kind: "writing" as const,
       title: resolve(msg("Rewriting guide")),
