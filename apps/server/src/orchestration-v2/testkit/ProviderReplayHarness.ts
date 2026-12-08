@@ -153,6 +153,7 @@ export function makeReplayServerConfig(
       dbPath: path.join(stateDir, "state.sqlite"),
       keybindingsConfigPath: path.join(stateDir, "keybindings.json"),
       settingsPath: path.join(stateDir, "settings.json"),
+      settingsDefaultsPath: path.join(baseDir, "settings-defaults.json"),
       providerStatusCacheDir,
       worktreesDir,
       worktreeCheckoutCacheDir: path.join(providerStatusCacheDir, "worktree-checkouts"),

@@ -61,7 +61,9 @@ import {
   isModelSelectionProviderEnabled,
 } from "@t3tools/shared/serverSettings";
 import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
+import { readHostSettingsDefaults } from "./hostSettingsDefaults.ts";
 import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
+import * as ManagedSettings from "./policy/managedSettings.ts";
 import { secretProviderDefinitions } from "./secrets/secretProviderDefinitions.ts";
 import { watchDirectoryReplacements } from "./watchDirectoryReplacements.ts";
 import {
@@ -504,12 +506,14 @@ const decodePersistedServerSettingsExit = Schema.decodeUnknownExit(PersistedServ
  * database, no write, no legacy migration. A missing or unreadable file reads as the defaults.
  */
 export const readServerSettingsFromDisk = Effect.gen(function* () {
-  const { settingsPath } = yield* ServerConfig.ServerConfig;
+  const { settingsPath, settingsDefaultsPath } = yield* ServerConfig.ServerConfig;
   const fs = yield* FileSystem.FileSystem;
   const { settings: managed } = yield* ManagedPolicy.ManagedPolicy;
+  const hostDefaults = yield* readHostSettingsDefaults(settingsDefaultsPath);
+  const effective = ManagedSettings.composeManagedSettings(hostDefaults.settings, managed);
   const raw = yield* fs.readFileString(settingsPath).pipe(Effect.option);
-  return managed.applyLocks(
-    Option.isNone(raw) ? managed.defaults : decodeSettingsFile(raw.value, managed).settings,
+  return effective.applyLocks(
+    Option.isNone(raw) ? effective.defaults : decodeSettingsFile(raw.value, effective).settings,
   );
 }).pipe(Effect.withSpan("ServerSettings.readServerSettingsFromDisk"));
 const LegacyProviderSettingsJson = fromLenientJson(
@@ -802,20 +806,7 @@ function fallbackTextGenerationProvider(
   return fallback === null ? settings : { ...settings, textGenerationModelSelection: fallback };
 }
 
-const ATOMIC_SETTINGS_KEYS: ReadonlySet<string> = new Set([
-  "backgroundActivity",
-  "automaticGitFetchInterval",
-  "providerHealthRefreshInterval",
-  "sourceControlWriterModelSelection",
-  "reviewGuideModelSelection",
-  "textGenerationModelSelection",
-  "fallbackModelSelection",
-  "pullRequestMergeMethod",
-  // Empty by default, these hold one whole value, which a managed policy can default.
-  ...Object.entries(DEFAULT_SERVER_SETTINGS).flatMap(([key, value]) =>
-    value === null ? [key] : [],
-  ),
-]);
+const ATOMIC_SETTINGS_KEYS = ManagedSettings.ATOMIC_SETTINGS_KEYS;
 
 function stripDefaultServerSettings(current: unknown, defaults: unknown): unknown | undefined {
   if (Array.isArray(current) || Array.isArray(defaults)) {
@@ -931,7 +922,7 @@ function foldLegacyProjectSettings(
 }
 
 const make = Effect.gen(function* () {
-  const { settingsPath } = yield* ServerConfig.ServerConfig;
+  const { settingsPath, settingsDefaultsPath } = yield* ServerConfig.ServerConfig;
   const fs = yield* FileSystem.FileSystem;
   const pathService = yield* Path.Path;
   const secretStore = yield* ServerSecretStore.ServerSecretStore;
@@ -941,6 +932,24 @@ const make = Effect.gen(function* () {
     providers: managedProviders,
     summary: managedPolicy,
   } = yield* ManagedPolicy.ManagedPolicy;
+  // Track which host default keys were last logged so repeated reloads stay quiet.
+  let lastLoggedHostDefaultsKey: string | undefined;
+  const loadEffectiveSettingsPolicy = Effect.gen(function* () {
+    const hostDefaults = yield* readHostSettingsDefaults(settingsDefaultsPath).pipe(
+      Effect.provideService(FileSystem.FileSystem, fs),
+    );
+    const nextLogKey = hostDefaults.paths.join(",");
+    if (hostDefaults.paths.length > 0 && nextLogKey !== lastLoggedHostDefaultsKey) {
+      lastLoggedHostDefaultsKey = nextLogKey;
+      yield* Effect.logInfo("Host settings defaults apply.", {
+        path: settingsDefaultsPath,
+        paths: hostDefaults.paths,
+      });
+    } else if (hostDefaults.paths.length === 0) {
+      lastLoggedHostDefaultsKey = undefined;
+    }
+    return ManagedSettings.composeManagedSettings(hostDefaults.settings, managed);
+  });
   // Locks are laid over every settings value that leaves this service, never persisted.
   const toEffective = (settings: ServerSettings) =>
     resolveTextGenerationProvider(
@@ -988,12 +997,12 @@ const make = Effect.gen(function* () {
   });
 
   const writeSettingsAtomically = Effect.fnUntraced(
-    function* (settings: ServerSettings) {
-      const stripped = stripDefaultServerSettings(settings, managed.defaults) ?? {};
+    function* (settings: ServerSettings, effective: ManagedSettings.ManagedSettings) {
+      const stripped = stripDefaultServerSettings(settings, effective.defaults) ?? {};
       const sparseSettingsJson = yield* encodeServerSettingsJson(
-        managed.keepStored === undefined
+        effective.keepStored === undefined
           ? stripped
-          : managed.keepStored(stripped, settings, yield* readStoredSettings, (key) =>
+          : effective.keepStored(stripped, settings, yield* readStoredSettings, (key) =>
               ATOMIC_SETTINGS_KEYS.has(key),
             ),
       );
@@ -1064,13 +1073,14 @@ const make = Effect.gen(function* () {
   );
 
   const loadSettingsFromDisk = Effect.gen(function* () {
-    let settings = managed.defaults;
+    const effective = yield* loadEffectiveSettingsPolicy;
+    let settings = effective.defaults;
     let legacyProviders: Readonly<Record<string, unknown>> | undefined;
     let legacySourceControl: Parameters<typeof migrateLegacySourceControlSettings>[1] = {};
     let parseFailure = Option.none<unknown>();
 
     if (yield* readConfigExists) {
-      const file = decodeSettingsFile(yield* readRawConfig, managed);
+      const file = decodeSettingsFile(yield* readRawConfig, effective);
       if (file.legacy !== undefined) {
         legacyProviders = file.legacy.providers;
         legacySourceControl = { bitbucket: file.legacy.bitbucket, github: file.legacy.github };
@@ -1186,12 +1196,12 @@ const make = Effect.gen(function* () {
       (settingsFileTrusted && legacyProviders !== undefined) ||
       hasLegacySourceControl
     ) {
-      yield* writeSettingsAtomically(migrated);
+      yield* writeSettingsAtomically(migrated, effective);
       for (const move of sourceControlMigration.secretMoves) {
         yield* secretStore.remove(move.from).pipe(Effect.ignore);
       }
     }
-    return { settings: migrated, parseFailure };
+    return { settings: migrated, parseFailure, effective };
   });
 
   const settingsCache = yield* Cache.makeWith((_key: typeof cacheKey) => loadSettingsFromDisk, {
@@ -1500,7 +1510,7 @@ const make = Effect.gen(function* () {
   ): Effect.Effect<ServerSettings, ServerSettingsError> =>
     writeSemaphore.withPermits(1)(
       Effect.gen(function* () {
-        const { settings: current, parseFailure } = yield* reloadSettings;
+        const { settings: current, parseFailure, effective } = yield* reloadSettings;
         if (Option.isSome(parseFailure)) {
           return yield* new ServerSettingsError({
             settingsPath,
@@ -1560,7 +1570,7 @@ const make = Effect.gen(function* () {
               yield* rollbackSecretChanges;
               return yield* Effect.failCause(materializedExit.cause);
             }
-            const writeExit = yield* Effect.exit(writeSettingsAtomically(next));
+            const writeExit = yield* Effect.exit(writeSettingsAtomically(next, effective));
             if (Exit.isFailure(writeExit)) {
               yield* rollbackSecretChanges;
               return yield* Effect.failCause(writeExit.cause);
@@ -1568,6 +1578,7 @@ const make = Effect.gen(function* () {
             yield* Cache.set(settingsCache, cacheKey, {
               settings: next,
               parseFailure: Option.none(),
+              effective,
             });
             materialized = { source: next, value: toEffective(materializedExit.value) };
             return materialized.value;
@@ -1656,58 +1667,255 @@ const make = Effect.gen(function* () {
     const revalidateAndEmitSafely = revalidateAndEmit.pipe(Effect.ignoreCause({ log: true }));
 
     // Watch symlink targets' directories for rewrites; re-resolve link changes to follow repointing.
-    const watchLinkTarget = Effect.gen(function* () {
-      const linkTargetPath = yield* resolveSymlinkTarget(settingsPath).pipe(
-        Effect.provideService(FileSystem.FileSystem, fs),
-        Effect.provideService(Path.Path, pathService),
-      );
-      if (linkTargetPath === pathService.resolve(settingsPath)) {
-        return Option.none<string>();
-      }
-      yield* fs
-        .makeDirectory(pathService.dirname(linkTargetPath), { recursive: true })
-        .pipe(Effect.ignore({ log: true }));
-      return Option.some(linkTargetPath);
-    }).pipe(Effect.orElseSucceed(() => Option.none<string>()));
+    const watchTarget = Effect.fn("serverSettings.watchTarget")(function* (
+      targetPath: string,
+      targetReady: Deferred.Deferred<void>,
+      options: { readonly createLinkTargetParent: boolean },
+    ) {
+      const watchLinkTarget = Effect.gen(function* () {
+        const linkTargetPath = yield* resolveSymlinkTarget(targetPath).pipe(
+          Effect.provideService(FileSystem.FileSystem, fs),
+          Effect.provideService(Path.Path, pathService),
+        );
+        if (linkTargetPath === pathService.resolve(targetPath)) {
+          return Option.none<string>();
+        }
+        if (options.createLinkTargetParent) {
+          yield* fs
+            .makeDirectory(pathService.dirname(linkTargetPath), { recursive: true })
+            .pipe(Effect.ignore({ log: true }));
+        }
+        return Option.some(linkTargetPath);
+      }).pipe(Effect.orElseSucceed(() => Option.none<string>()));
 
-    const settingsReady = yield* Deferred.make<void>();
-    const linkTargetReady = yield* Deferred.make<void>();
-    yield* Effect.gen(function* () {
-      const [settingsEvents, resolveEvents] = yield* watchFileChanges(
-        settingsPath,
-        settingsReady,
-      ).pipe(
+      const fileReady = yield* Deferred.make<void>();
+      const [fileEvents, resolveEvents] = yield* watchFileChanges(targetPath, fileReady).pipe(
         Stream.ignoreCause({ log: true }),
         Stream.broadcastN({ n: 2, capacity: 1, strategy: "sliding" }),
       );
-      // Buffer settings path changes while resolving the first target.
+      // Buffer file path changes while resolving the first target.
       const linkTargetEvents = Stream.fromEffect(
-        Deferred.await(settingsReady).pipe(Effect.andThen(watchLinkTarget)),
+        Deferred.await(fileReady).pipe(Effect.andThen(watchLinkTarget)),
       ).pipe(
         Stream.concat(resolveEvents.pipe(Stream.mapEffect(() => watchLinkTarget))),
         Stream.changes,
         Stream.switchMap(
           Option.match({
             onNone: () =>
-              Stream.fromEffect(Deferred.succeed(linkTargetReady, undefined)).pipe(Stream.drain),
-            onSome: (linkTargetPath) => watchLinkTargetChanges(linkTargetPath, linkTargetReady),
+              Stream.fromEffect(Deferred.succeed(targetReady, undefined)).pipe(Stream.drain),
+            onSome: (linkTargetPath) => watchLinkTargetChanges(linkTargetPath, targetReady),
           }),
         ),
       );
+      return Stream.merge(fileEvents, linkTargetEvents);
+    });
+
+    // Resolve symlinks along any existing ancestor, including dangling symlinks with missing
+    // child segments beneath them (e.g. `links/config/second` where `links/config -> targets/first`).
+    const resolveDirThroughAncestors = Effect.fn("serverSettings.resolveDirThroughAncestors")(
+      function* (inputDir: string) {
+        let current = pathService.resolve(inputDir);
+        const symlinkAncestors = new Set<string>();
+        let walk = current;
+        while (pathService.dirname(walk) !== walk) {
+          const info = yield* fs.lstat(walk).pipe(Effect.option);
+          if (Option.isSome(info) && info.value.type === "SymbolicLink") {
+            symlinkAncestors.add(walk);
+          }
+          walk = pathService.dirname(walk);
+        }
+        for (let hops = 0; hops < 40; hops++) {
+          const trailing: string[] = [];
+          let probe = current;
+          while (pathService.dirname(probe) !== probe) {
+            const info = yield* fs.lstat(probe).pipe(Effect.option);
+            if (Option.isSome(info)) {
+              if (info.value.type === "SymbolicLink") {
+                symlinkAncestors.add(probe);
+              }
+              break;
+            }
+            trailing.unshift(pathService.basename(probe));
+            probe = pathService.dirname(probe);
+          }
+          const resolvedProbe = yield* resolveSymlinkTarget(probe).pipe(
+            Effect.provideService(FileSystem.FileSystem, fs),
+            Effect.provideService(Path.Path, pathService),
+            Effect.orElseSucceed(() => probe),
+          );
+          if (resolvedProbe !== probe) {
+            symlinkAncestors.add(probe);
+          }
+          const next =
+            trailing.length === 0 ? resolvedProbe : pathService.join(resolvedProbe, ...trailing);
+          if (next === current) {
+            const real = yield* fs.realPath(current).pipe(Effect.orElseSucceed(() => current));
+            return { resolvedDir: real, symlinkAncestors: [...symlinkAncestors] };
+          }
+          current = next;
+        }
+        return { resolvedDir: current, symlinkAncestors: [...symlinkAncestors] };
+      },
+    );
+
+    const watchAnyEntry = (
+      entries: ReadonlyArray<string>,
+      ready: Deferred.Deferred<void>,
+      extraReady?: Deferred.Deferred<void>,
+    ) =>
+      Stream.unwrap(
+        Effect.gen(function* () {
+          const readyGates = yield* Effect.forEach(entries, () => Deferred.make<void>());
+          const merged = entries.reduce<Stream.Stream<void>>(
+            (acc, entry, index) =>
+              Stream.merge(
+                acc,
+                watchFileChanges(entry, readyGates[index]!).pipe(Stream.ignoreCause({ log: true })),
+              ),
+            Stream.empty,
+          );
+          const signalReady = Stream.fromEffect(
+            Effect.forEach(readyGates, (gate) => Deferred.await(gate), {
+              concurrency: "unbounded",
+            }).pipe(Effect.andThen(Deferred.succeed(ready, undefined))),
+          ).pipe(Stream.drain);
+          const cleanup =
+            extraReady === undefined
+              ? Deferred.succeed(ready, undefined)
+              : Deferred.succeed(ready, undefined).pipe(
+                  Effect.andThen(Deferred.succeed(extraReady, undefined)),
+                );
+          return Stream.merge(merged, signalReady).pipe(Stream.ensuring(cleanup));
+        }),
+      );
+
+    const watchDefaultsTarget = (defaultsPath: string, ready: Deferred.Deferred<void>) => {
+      const targetDir = pathService.resolve(pathService.dirname(defaultsPath));
+      const watchStep = (currentDir: string): Stream.Stream<void> =>
+        Stream.unwrap(
+          Effect.gen(function* () {
+            const { resolvedDir, symlinkAncestors } = yield* resolveDirThroughAncestors(currentDir);
+            const dirExists = yield* fs.exists(resolvedDir).pipe(Effect.orElseSucceed(() => false));
+            if (dirExists) {
+              const registered = yield* Deferred.make<void>();
+              const events = yield* watchTarget(defaultsPath, registered, {
+                createLinkTargetParent: false,
+              });
+              const readyEvent = Stream.fromEffect(
+                Deferred.await(registered).pipe(Effect.andThen(Deferred.succeed(ready, undefined))),
+              ).pipe(
+                Stream.filter((completedStartup) => !completedStartup),
+                Stream.as(undefined),
+              );
+              const inner = Stream.merge(events, readyEvent);
+              const extraTriggers = [
+                ...new Set([
+                  ...symlinkAncestors,
+                  ...(resolvedDir !== currentDir ? [resolvedDir] : []),
+                ]),
+              ].filter((entry) => entry !== currentDir && pathService.dirname(entry) !== entry);
+              if (extraTriggers.length > 0) {
+                let armedExtra = false;
+                return watchDirectoryReplacements(
+                  (triggerReady) => watchAnyEntry(extraTriggers, triggerReady),
+                  Stream.suspend(() => {
+                    if (!armedExtra) {
+                      armedExtra = true;
+                      return inner;
+                    }
+                    return watchStep(currentDir);
+                  }),
+                );
+              }
+              return inner;
+            }
+
+            // Walk up to the deepest existing ancestor so multi-level missing paths and dangling
+            // ancestor symlinks re-arm as soon as the next directory segment appears or repoints.
+            let missing = resolvedDir;
+            while (pathService.dirname(missing) !== missing) {
+              const parent = pathService.dirname(missing);
+              if (yield* fs.exists(parent).pipe(Effect.orElseSucceed(() => false))) {
+                break;
+              }
+              missing = parent;
+            }
+            if (pathService.dirname(missing) === missing) {
+              const completedStartup = yield* Deferred.succeed(ready, undefined);
+              return completedStartup ? Stream.empty : Stream.make(undefined);
+            }
+            const watchedTriggers = [
+              missing,
+              ...symlinkAncestors.filter(
+                (entry) => entry !== missing && pathService.dirname(entry) !== entry,
+              ),
+            ];
+            let armedInitial = false;
+            return watchDirectoryReplacements(
+              (ancestorReady) => watchAnyEntry(watchedTriggers, ancestorReady, ready),
+              Stream.unwrap(
+                Effect.gen(function* () {
+                  const completedStartup = yield* Deferred.succeed(ready, undefined);
+                  if (!armedInitial) {
+                    armedInitial = true;
+                    if (yield* fs.exists(missing).pipe(Effect.orElseSucceed(() => false))) {
+                      return watchStep(currentDir);
+                    }
+                    return completedStartup ? Stream.empty : Stream.make(undefined);
+                  }
+                  return watchStep(currentDir);
+                }),
+              ),
+            );
+          }),
+        );
+
+      if (pathService.dirname(targetDir) === targetDir) {
+        return watchStep(targetDir);
+      }
+      return watchDirectoryReplacements(
+        (outerReady) => watchFileChanges(targetDir, outerReady),
+        watchStep(targetDir),
+      );
+    };
+
+    const resolvedSettingsPath = pathService.resolve(settingsPath);
+    const watchedDefaultsPath =
+      settingsDefaultsPath !== undefined &&
+      settingsDefaultsPath.trim().length > 0 &&
+      pathService.resolve(settingsDefaultsPath) !== resolvedSettingsPath
+        ? settingsDefaultsPath
+        : undefined;
+
+    const settingsLinkReady = yield* Deferred.make<void>();
+    const defaultsLinkReady = yield* Deferred.make<void>();
+    yield* Effect.gen(function* () {
+      const settingsEvents = yield* watchTarget(settingsPath, settingsLinkReady, {
+        createLinkTargetParent: true,
+      });
+      const defaultsEvents =
+        watchedDefaultsPath === undefined
+          ? Stream.fromEffect(Deferred.succeed(defaultsLinkReady, undefined)).pipe(Stream.drain)
+          : watchDefaultsTarget(watchedDefaultsPath, defaultsLinkReady);
 
       // Saves emit multiple events; fs.watch may fire before content is flushed.
-      yield* Stream.merge(settingsEvents, linkTargetEvents).pipe(
+      yield* Stream.merge(settingsEvents, defaultsEvents).pipe(
         Stream.debounce(Duration.millis(100)),
         Stream.runForEach(() => revalidateAndEmitSafely),
       );
     }).pipe(
       Effect.scoped,
       Effect.ignoreCause({ log: true }),
-      Effect.ensuring(Deferred.succeed(linkTargetReady, undefined)),
+      Effect.ensuring(
+        Deferred.succeed(settingsLinkReady, undefined).pipe(
+          Effect.andThen(Deferred.succeed(defaultsLinkReady, undefined)),
+        ),
+      ),
       Effect.forkIn(watcherScope),
     );
     // Edits made once `start` returns must reach a registered watch.
-    yield* Deferred.await(linkTargetReady);
+    yield* Deferred.await(settingsLinkReady);
+    yield* Deferred.await(defaultsLinkReady);
   });
 
   const start = Effect.gen(function* () {

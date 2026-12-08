@@ -862,4 +862,38 @@ it.layer(NodeServices.layer)("cli config resolution", (it) => {
       });
     }),
   );
+
+  it.effect(
+    "resolves settingsDefaultsPath from baseDir by default and overrides via T3CODE_SETTINGS_DEFAULTS_PATH",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-cli-settings-defaults-" });
+        const baseDir = path.join(home, ".t3");
+
+        const resolveWith = (env: Record<string, string>) =>
+          resolveServerConfig(minimalWebFlags(baseDir), Option.none(), {
+            prepareDirectories: false,
+          }).pipe(
+            Effect.provide(
+              Layer.merge(NetService.layer, ConfigProvider.layer(ConfigProvider.fromEnv({ env }))),
+            ),
+            Effect.provideService(HostProcess.HomeDirectory, home),
+            Effect.provideService(HostProcess.Platform, "linux"),
+          );
+
+        expect((yield* resolveWith({})).settingsDefaultsPath).toBe(
+          path.join(baseDir, "settings-defaults.json"),
+        );
+        expect(
+          (yield* resolveWith({ T3CODE_SETTINGS_DEFAULTS_PATH: "   " })).settingsDefaultsPath,
+        ).toBe(path.join(baseDir, "settings-defaults.json"));
+        expect(
+          (yield* resolveWith({
+            T3CODE_SETTINGS_DEFAULTS_PATH: "~/.config/t3code/settings-defaults.json",
+          })).settingsDefaultsPath,
+        ).toBe(path.join(home, ".config/t3code/settings-defaults.json"));
+      }),
+  );
 });

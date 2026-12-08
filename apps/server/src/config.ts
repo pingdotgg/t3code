@@ -40,6 +40,8 @@ export interface ServerDerivedPaths {
   readonly dbPath: string;
   readonly keybindingsConfigPath: string;
   readonly settingsPath: string;
+  /** Optional sparse JSON defaults layered below userdata/settings.json (`T3CODE_SETTINGS_DEFAULTS_PATH`). */
+  readonly settingsDefaultsPath: string;
   readonly environmentThemesDir: string;
   readonly providerStatusCacheDir: string;
   readonly worktreesDir: string;
@@ -168,6 +170,7 @@ export const deriveServerPaths = Effect.fn(function* (
     dbPath,
     keybindingsConfigPath: join(stateDir, "keybindings.json"),
     settingsPath: join(stateDir, "settings.json"),
+    settingsDefaultsPath: join(baseDir, "settings-defaults.json"),
     environmentThemesDir: join(stateDir, "themes"),
     providerStatusCacheDir,
     worktreesDir: join(baseDir, "worktrees"),
