@@ -11,6 +11,82 @@ import {
 } from "./markdownDocument.ts";
 
 describe("markdownParts", () => {
+  it("resolves retained image references discovered inside HTML for native rendering", () => {
+    for (const ending of ["\n", "\r\n", "\r"]) {
+      const source = [
+        "- Results",
+        "  Plot",
+        "  | --- |",
+        "  ![Plot][p]",
+        "",
+        "<details>",
+        "[p]: https://example.com/plot.png?first=1&second=2",
+        "</details>",
+        "",
+        "[p]: https://example.com/duplicate.png",
+      ].join(ending);
+      expect(markdownParts(source).map((part) => part.kind)).toEqual(["markdown"]);
+      expect(extractInlineMarkdownImageUrls(source)).toEqual([
+        "https://example.com/plot.png?first=1&second=2",
+      ]);
+      expect(markdownForNativeRendering(source)).toContain(
+        "![Plot](<https://example.com/plot.png?first=1&amp;second=2>)",
+      );
+      expect(markdownForNativeRendering("[p]: https://first.png\n\n" + source)).toContain(
+        "![Plot](<https://first.png>)",
+      );
+    }
+    const windows = String.raw`- Results
+  Plot
+  | --- |
+  ![Plot][p]
+
+[p]: <C:\work\plot.png>`;
+    expect(markdownForNativeRendering(windows)).toContain(
+      String.raw`![Plot](<C:\\work\\plot.png>)`,
+    );
+  });
+
+  it("ends an unclosed HTML-contained list fence at its outdented image", () => {
+    for (const ending of ["\n", "\r\n", "\r"]) {
+      for (const fence of ["~~~", "```"]) {
+        for (const [marker, inner, outer] of [
+          ["- ", "  ", ""],
+          ["2. ", "   ", ""],
+          ["> - ", ">   ", "> "],
+        ]) {
+          const source = [
+            "<details>",
+            `${marker}${fence}md`,
+            `${inner}![Example](./example.png)`,
+            `${outer}![Outside](./outside.png)`,
+            "</details>",
+          ].join(ending);
+          expect(extractInlineMarkdownImageUrls(source)).toEqual(["./outside.png"]);
+          const rewritten = rewriteInlineMarkdownImageUrls(
+            source,
+            new Map([
+              ["./example.png", "https://wrong"],
+              ["./outside.png", "https://signed"],
+            ]),
+          );
+          expect(rewritten).toContain("![Outside](<https://signed>)");
+          expect(rewritten).toContain("![Example](./example.png)");
+          if (outer === "")
+            expect(markdownParts(source).filter((part) => part.kind === "image")).toMatchObject([
+              { image: { alt: "Outside", url: "./outside.png" } },
+            ]);
+        }
+        const topLevel = [
+          "<details>",
+          `${fence}md`,
+          "![Example](./example.png)",
+          "</details>",
+        ].join(ending);
+        expect(extractInlineMarkdownImageUrls(topLevel)).toEqual([]);
+      }
+    }
+  });
   it("splits out images alone on a line, but not ones in code or lists", () => {
     const markdown = [
       "Before",
@@ -118,7 +194,11 @@ describe("markdownParts", () => {
   });
 
   it("retains table image references across outside-image splits", () => {
-    for (const reference of ["![Plot][p]", "![p][]", "![p]"]) {
+    for (const [reference, alt] of [
+      ["![Plot][p]", "Plot"],
+      ["![p][]", "p"],
+      ["![p]", "p"],
+    ]) {
       const source = `- Results\n  Plot\n  | --- |\n  ${reference}\n  Following row\n\n![Outside](./outside.png)\n\n[p]: <./plot.png> \"Plot title\"`;
       const parts = markdownParts(source);
       expect(parts.filter((part) => part.kind === "image")).toEqual([
@@ -135,7 +215,7 @@ describe("markdownParts", () => {
         ),
       ).toContain("(<https://signed.example/plot>)");
       expect(markdownForNativeRendering(table.text)).toContain(
-        `| ${reference} |\n  | Following row |`,
+        `| ![${alt}](<./plot.png>) |\n  | Following row |`,
       );
     }
   });

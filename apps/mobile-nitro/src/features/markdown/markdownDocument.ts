@@ -759,11 +759,12 @@ export function rewriteInlineMarkdownImageUrls(
 function rewriteImageUrls(
   markdown: string,
   replacements: ReadonlyMap<string, string>,
-  normalizeHtml: boolean,
+  normalizeForNative: boolean,
 ): string {
   const hasHtmlImage = /<img(?=[\s/>])/i.test(markdown);
+  const hasReferences = normalizeForNative && markdown.includes("![") && markdown.includes("]:");
   if (
-    (replacements.size === 0 && (!normalizeHtml || !hasHtmlImage)) ||
+    (replacements.size === 0 && !hasReferences && (!normalizeForNative || !hasHtmlImage)) ||
     (!markdown.includes("![") && !hasHtmlImage)
   ) {
     return markdown;
@@ -797,7 +798,12 @@ function rewriteImageUrls(
       if (ch === "!" && line[pos + 1] === "[") {
         const parsed = parseMarkdownImageAt(line, pos, definitions);
         if (parsed !== null) {
-          const replacement = imageDestination(replacements.get(parsed.image.url));
+          const replacement = imageDestination(
+            replacements.get(parsed.image.url) ??
+              (normalizeForNative && parsed.destStart < 0
+                ? parsed.image.url.replaceAll("\\", "\\\\")
+                : undefined),
+          );
           if (replacement !== undefined) {
             changed = true;
             if (parsed.destStart >= 0 && parsed.destEnd >= parsed.destStart) {
@@ -822,7 +828,7 @@ function rewriteImageUrls(
           const parsed = parseHtmlImgTag(match[0]);
           const replacement = imageDestination(
             parsed
-              ? (replacements.get(parsed.url) ?? (normalizeHtml ? parsed.url : undefined))
+              ? (replacements.get(parsed.url) ?? (normalizeForNative ? parsed.url : undefined))
               : undefined,
           );
           if (parsed !== null && replacement !== undefined) {

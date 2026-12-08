@@ -174,6 +174,35 @@ function isFenceOpening(content: string, opening: RegExpExecArray): boolean {
   return BACKTICK_FENCE_INFO.test(content);
 }
 
+function listFenceEnd(content: string, opening: RegExpExecArray): number {
+  const lineStart =
+    Math.max(
+      content.lastIndexOf("\n", opening.index - 1),
+      content.lastIndexOf("\r", opening.index - 1),
+    ) + 1;
+  const prefix = content.slice(lineStart, opening.index);
+  if (!/(?:[-+*]|\d{1,9}[.)])[ \t]/.test(prefix)) return content.length;
+  const columns = (text: string) => {
+    let width = 0;
+    for (const char of text) width += char === "\t" ? 4 - (width % 4) : 1;
+    return width;
+  };
+  const indent = columns(prefix);
+  const lines = /(?:\r\n|[\r\n])([^\r\n]*)/g;
+  lines.lastIndex = opening.index + opening[0].length;
+  let next: RegExpExecArray | null;
+  while ((next = lines.exec(content)) !== null) {
+    const line = next[1]!;
+    if (!line.replace(/[ \t>]/g, "")) continue;
+    if (columns(/^[ \t>]*/.exec(line)![0]) < indent)
+      return next.index + next[0].length - line.length;
+    const close = /^[ \t>]*(`{3,}|~{3,})[ \t]*$/.exec(line);
+    if (close && close[1]![0] === opening[0][0] && close[1]!.length >= opening[0].length)
+      return next.index + next[0].length;
+  }
+  return content.length;
+}
+
 function htmlCodeRanges(content: string, tags: RegExpExecArray[]) {
   // An HTML block such as <details> can also contain Markdown fences and code spans.
   const codeRanges: Array<{ start: number; end: number }> = [];
@@ -196,9 +225,11 @@ function htmlCodeRanges(content: string, tags: RegExpExecArray[]) {
     const opener = escaped ? opening[0].slice(1) : opening[0];
     if (!opener) continue;
     const openerStart = opening.index + (escaped ? 1 : 0);
+    const fenceEnd = fenced ? listFenceEnd(content, opening) : content.length;
     let closingIndex = -1;
     for (let candidate = index + 1; candidate < delimiters.length; candidate += 1) {
       const closing = delimiters[candidate]!;
+      if (closing.index >= fenceEnd) break;
       if (!fenced && isFenceOpening(content, closing)) break;
       if (!fenced && closing[0] === opener) {
         closingIndex = candidate;
@@ -213,9 +244,10 @@ function htmlCodeRanges(content: string, tags: RegExpExecArray[]) {
     }
     if (closingIndex === -1) {
       if (!fenced) continue;
-      // An unclosed fence runs to the end of the content, so no later opener matters.
-      codeRanges.push({ start: opening.index, end: content.length });
-      break;
+      codeRanges.push({ start: opening.index, end: fenceEnd });
+      lastCodeEnd = fenceEnd;
+      while (delimiters[index + 1] && delimiters[index + 1]!.index < fenceEnd) index += 1;
+      continue;
     }
     const closing = delimiters[closingIndex]!;
     lastCodeEnd = closing.index + closing[0].length;

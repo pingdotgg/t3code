@@ -1196,6 +1196,7 @@ private constructor(
           }
           while (i < lines.size) {
             val cur = lines[i]
+            if (cur.contains("|") && i + 1 < lines.size && TABLE_SEP_RE.matches(lines[i + 1].trim())) break
             val u = UL_RE.matchEntire(cur)
             val o = if (u == null) OL_RE.matchEntire(cur) else null
             if (u == null && o == null) {
