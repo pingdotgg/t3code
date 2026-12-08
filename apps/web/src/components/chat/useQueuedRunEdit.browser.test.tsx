@@ -663,6 +663,9 @@ describe("useQueuedRunEdit", () => {
     await act(() =>
       requireHook(hook).beginEdit({ runId: RUN, messageId, text, attachments: [screenshot] }),
     );
+    expect(requireHook(hook).editingAttachments?.[0]?.annotationContextIds).toEqual([
+      record.contextId,
+    ]);
     const draft = useComposerDraftStore.getState().getComposerDraft(requireHook(hook).draftTarget);
     const previewAnnotations = (draft?.previewAnnotations ?? []).map((annotation) => ({
       ...annotation,

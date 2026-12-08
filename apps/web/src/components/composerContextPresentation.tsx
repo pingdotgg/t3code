@@ -72,13 +72,15 @@ export interface ComposerImageContextAttachment extends Omit<ComposerImageAttach
   readonly uploadedAttachmentId?: string | undefined;
 }
 
+type AnnotationScreenshot = Pick<ComposerImageAttachment, "previewUrl">;
+
 export type ComposerDraftContextRecord =
   | { kind: "terminal"; record: TerminalContextDraft }
   | { kind: "review-comment"; record: ReviewCommentContext }
   | {
       kind: "preview-annotation";
       record: PreviewAnnotationPayload;
-      screenshot?: ComposerImageAttachment | undefined;
+      screenshot?: AnnotationScreenshot | undefined;
     }
   | {
       kind: "image";
@@ -126,6 +128,7 @@ export function composerContextRecordsFromDraft(input: {
         readonly attachment: ChatAttachment;
         readonly url: string | null;
         readonly contextIds?: ReadonlyArray<ComposerContextId> | undefined;
+        readonly annotationContextIds?: ReadonlyArray<ComposerContextId> | undefined;
       }>
     | undefined;
   environmentId?: EnvironmentId | undefined;
@@ -180,11 +183,19 @@ export function composerContextRecordsFromDraft(input: {
     records.set(reviewCommentContextId(record.id), { kind: "review-comment", record });
   }
   const imagesById = new Map((input.images ?? []).map((image) => [image.id, image]));
+  const queuedScreenshots = new Map(
+    (input.existingAttachments ?? []).flatMap(({ attachment, url, annotationContextIds }) =>
+      isQueuedImageAttachment(attachment) && url !== null
+        ? (annotationContextIds ?? []).map((contextId) => [contextId, { previewUrl: url }] as const)
+        : [],
+    ),
+  );
   for (const record of input.previewAnnotations ?? []) {
-    records.set(previewAnnotationContextId(record.id), {
+    const contextId = previewAnnotationContextId(record.id);
+    records.set(contextId, {
       kind: "preview-annotation",
       record,
-      screenshot: imagesById.get(record.id),
+      screenshot: imagesById.get(record.id) ?? queuedScreenshots.get(contextId),
     });
   }
   for (const record of input.threadContexts ?? []) {
@@ -467,7 +478,7 @@ function ComposerReviewCommentDetails({ comment }: { comment: ReviewCommentConte
 
 function PreviewAnnotationContextChip(props: {
   annotation: PreviewAnnotationPayload;
-  screenshot: ComposerImageAttachment | undefined;
+  screenshot: AnnotationScreenshot | undefined;
   detailsMode: ContextPresentationCapability["details"];
 }) {
   const m = useMessages();
@@ -493,7 +504,7 @@ function ComposerPreviewAnnotationDetails({
   screenshot,
 }: {
   annotation: PreviewAnnotationPayload;
-  screenshot: ComposerImageAttachment | undefined;
+  screenshot: AnnotationScreenshot | undefined;
 }) {
   const gt = useGT();
   const m = useMessages();
