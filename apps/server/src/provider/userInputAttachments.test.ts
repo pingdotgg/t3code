@@ -462,6 +462,18 @@ describe("question answer paths", () => {
         {
           ext: "epub",
           parts: {
+            "META-INF/container.xml":
+              '<container><rootfile full-path="OEBPS/my%20package" media-type="application/oebps-package+xml"/></container>',
+            "OEBPS/my package":
+              '<package><manifest><item id="a" href="a.xhtml"/></manifest><spine><itemref idref="a"/></spine></package>',
+            "OEBPS/a.xhtml": "<html><body><p>Take the 07:15 ferry.</p></body></html>",
+          },
+          expected: ["## Chapter 1\nTake the 07:15 ferry."],
+          absent: ["Skipped document part"],
+        },
+        {
+          ext: "epub",
+          parts: {
             "META-INF/container.xml": '<container><rootfile full-path="book.opf"/></container>',
             "book.opf":
               '<package><manifest><item id="schedule" href="schedule.csv" media-type="text/csv" fallback="data"/>' +
