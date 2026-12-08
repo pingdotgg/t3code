@@ -1130,17 +1130,32 @@ const decodeGitText = (bytes: Uint8Array, truncated = false): string => {
     for (const [groupIndex, lines] of groups.entries()) {
       const isTruncated = (index: number) =>
         truncated && groupIndex === groups.length - 1 && index === lines.length - 1;
-      const detector = createLegacyTextEncodingDetector();
+      // The old and new file versions in a diff section may use different encodings.
+      const isDiff = startsWithDiffFileHeader(lines[0]!);
+      const sideOf = (line: Uint8Array) =>
+        !isDiff ? "any" : line[0] === 0x2d ? "old" : line[0] === 0x2b ? "new" : "any";
+      const detectors = {
+        any: createLegacyTextEncodingDetector(),
+        old: createLegacyTextEncodingDetector(),
+        new: createLegacyTextEncodingDetector(),
+      };
       for (const [index, line] of lines.entries()) {
         try {
           decodeStrictUtf8(line, isTruncated(index));
         } catch {
-          detector.push(line);
+          const side = sideOf(line);
+          if (side !== "new") detectors.old.push(line);
+          if (side !== "old") detectors.new.push(line);
+          detectors.any.push(line);
         }
       }
-      const legacy = detector.encoding();
+      const legacy = {
+        any: detectors.any.encoding(),
+        old: detectors.old.encoding(),
+        new: detectors.new.encoding(),
+      };
       for (const [index, line] of lines.entries())
-        text += decodeUtf8OrLegacy(line, isTruncated(index), legacy);
+        text += decodeUtf8OrLegacy(line, isTruncated(index), legacy[sideOf(line)]);
     }
     return text;
   }
