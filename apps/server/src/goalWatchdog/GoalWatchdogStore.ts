@@ -3,6 +3,8 @@ import {
   NonNegativeInt,
   ProjectId,
   ThreadId,
+  isLiveSubagentShell,
+  type GoalWatchdogEventKind,
   type GoalWatchdogStatus,
   type GoalWatchdogThreadState,
 } from "@t3tools/contracts";
@@ -15,6 +17,7 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import type {
   GoalWatchdogChildSnapshot,
@@ -23,16 +26,7 @@ import type {
   GoalWatchdogRunSnapshot,
 } from "./GoalWatchdogLogic.ts";
 
-function formatProgressFingerprint(input: {
-  readonly gitHead: string | null;
-  readonly checkpointCount: number;
-  readonly toolItemCount: number;
-  readonly childRunCount: number;
-  readonly childCount: number;
-  readonly childSignature: string;
-}): string {
-  return JSON.stringify(input);
-}
+const MAX_AUDIT_EVENTS_PER_THREAD = 50;
 
 export class GoalWatchdogStoreError extends Schema.TaggedError<GoalWatchdogStoreError>()(
   "GoalWatchdogStoreError",
@@ -61,6 +55,37 @@ interface GoalWatchdogRow {
   readonly last_observed_run_id: string | null;
   readonly idle_since: string | null;
   readonly updated_at: string;
+}
+
+export interface GoalWatchdogAuditEvent {
+  readonly id: number;
+  readonly threadId: ThreadId;
+  readonly kind: GoalWatchdogEventKind;
+  readonly reason: string | null;
+  readonly continuationCount: number;
+  readonly consecutiveStalls: number;
+  readonly createdAt: string;
+}
+
+interface GoalWatchdogEventRow {
+  readonly id: number;
+  readonly thread_id: string;
+  readonly kind: string;
+  readonly reason: string | null;
+  readonly continuation_count: number;
+  readonly consecutive_stalls: number;
+  readonly created_at: string;
+}
+
+function formatProgressFingerprint(input: {
+  readonly gitHead: string | null;
+  readonly checkpointCount: number;
+  readonly toolItemCount: number;
+  readonly childRunCount: number;
+  readonly childCount: number;
+  readonly childSignature: string;
+}): string {
+  return JSON.stringify(input);
 }
 
 function rowToRecord(row: GoalWatchdogRow): GoalWatchdogRecord {
@@ -118,6 +143,18 @@ function parseJsonObject(raw: string | null): Record<string, unknown> {
 function readStringField(obj: Record<string, unknown>, key: string): string | null {
   const value = obj[key];
   return typeof value === "string" && value.length > 0 ? value : null;
+}
+
+function hasActivePullRequestWatch(threadPayload: Record<string, unknown>): boolean {
+  const links = threadPayload.pullRequests;
+  if (!Array.isArray(links)) return false;
+  return links.some(
+    (entry) =>
+      entry !== null &&
+      typeof entry === "object" &&
+      "watch" in entry &&
+      (entry as { readonly watch?: unknown }).watch != null,
+  );
 }
 
 function resolveGitHead(
@@ -180,6 +217,18 @@ export class GoalWatchdogStore extends Context.Service<
       readonly idleSince: string | null;
       readonly nowIso: string;
     }) => Effect.Effect<void, GoalWatchdogStoreError>;
+    readonly appendEvent: (input: {
+      readonly threadId: ThreadId;
+      readonly kind: GoalWatchdogEventKind;
+      readonly reason: string | null;
+      readonly continuationCount: number;
+      readonly consecutiveStalls: number;
+      readonly nowIso: string;
+    }) => Effect.Effect<void, GoalWatchdogStoreError>;
+    readonly listEvents: (
+      threadId: ThreadId,
+      limit?: number,
+    ) => Effect.Effect<ReadonlyArray<GoalWatchdogAuditEvent>, GoalWatchdogStoreError>;
     readonly readMonitorSnapshot: (input: {
       readonly threadId: ThreadId;
       readonly enabledAt: string | null;
@@ -189,6 +238,7 @@ export class GoalWatchdogStore extends Context.Service<
 
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
+  const projections = yield* ProjectionStore.ProjectionStoreV2;
   const projects = yield* ProjectService.ProjectService;
   const spawnerOpt = yield* Effect.serviceOption(ChildProcessSpawner.ChildProcessSpawner);
 
@@ -215,6 +265,29 @@ const make = Effect.gen(function* () {
     ON goal_watchdog_threads(enabled, status)
   `.pipe(
     Effect.mapError((cause) => new GoalWatchdogStoreError({ operation: "init_index", cause })),
+  );
+
+  yield* sql`
+    CREATE TABLE IF NOT EXISTS goal_watchdog_events (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      thread_id TEXT NOT NULL,
+      kind TEXT NOT NULL,
+      reason TEXT,
+      continuation_count INTEGER NOT NULL DEFAULT 0,
+      consecutive_stalls INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL
+    )
+  `.pipe(
+    Effect.mapError((cause) => new GoalWatchdogStoreError({ operation: "init_events", cause })),
+  );
+
+  yield* sql`
+    CREATE INDEX IF NOT EXISTS goal_watchdog_events_thread_idx
+    ON goal_watchdog_events(thread_id, id DESC)
+  `.pipe(
+    Effect.mapError(
+      (cause) => new GoalWatchdogStoreError({ operation: "init_events_index", cause }),
+    ),
   );
 
   const get: GoalWatchdogStore["Service"]["get"] = Effect.fn("GoalWatchdogStore.get")(
@@ -470,10 +543,88 @@ const make = Effect.gen(function* () {
     );
   });
 
+  const appendEvent: GoalWatchdogStore["Service"]["appendEvent"] = Effect.fn(
+    "GoalWatchdogStore.appendEvent",
+  )(function* (input) {
+    yield* sql`
+      INSERT INTO goal_watchdog_events (
+        thread_id, kind, reason, continuation_count, consecutive_stalls, created_at
+      ) VALUES (
+        ${input.threadId},
+        ${input.kind},
+        ${input.reason},
+        ${input.continuationCount},
+        ${input.consecutiveStalls},
+        ${input.nowIso}
+      )
+    `.pipe(
+      Effect.mapError(
+        (cause) =>
+          new GoalWatchdogStoreError({
+            operation: "appendEvent",
+            threadId: input.threadId,
+            cause,
+          }),
+      ),
+    );
+    yield* sql`
+      DELETE FROM goal_watchdog_events
+      WHERE thread_id = ${input.threadId}
+        AND id NOT IN (
+          SELECT id FROM goal_watchdog_events
+          WHERE thread_id = ${input.threadId}
+          ORDER BY id DESC
+          LIMIT ${MAX_AUDIT_EVENTS_PER_THREAD}
+        )
+    `.pipe(
+      Effect.mapError(
+        (cause) =>
+          new GoalWatchdogStoreError({
+            operation: "pruneEvents",
+            threadId: input.threadId,
+            cause,
+          }),
+      ),
+    );
+  });
+
+  const listEvents: GoalWatchdogStore["Service"]["listEvents"] = Effect.fn(
+    "GoalWatchdogStore.listEvents",
+  )(function* (threadId, limit = 20) {
+    const rows = yield* sql<GoalWatchdogEventRow>`
+      SELECT id, thread_id, kind, reason, continuation_count, consecutive_stalls, created_at
+      FROM goal_watchdog_events
+      WHERE thread_id = ${threadId}
+      ORDER BY id DESC
+      LIMIT ${limit}
+    `.pipe(
+      Effect.mapError(
+        (cause) => new GoalWatchdogStoreError({ operation: "listEvents", threadId, cause }),
+      ),
+    );
+    return rows.map((row) => ({
+      id: row.id,
+      threadId: ThreadId.make(row.thread_id),
+      kind: row.kind as GoalWatchdogEventKind,
+      reason: row.reason,
+      continuationCount: row.continuation_count,
+      consecutiveStalls: row.consecutive_stalls,
+      createdAt: row.created_at,
+    }));
+  });
+
   const readMonitorSnapshot: GoalWatchdogStore["Service"]["readMonitorSnapshot"] = Effect.fn(
     "GoalWatchdogStore.readMonitorSnapshot",
   )(function* (input) {
     const { threadId, enabledAt } = input;
+
+    const parentShell = yield* projections
+      .getThreadShell(threadId)
+      .pipe(
+        Effect.mapError(
+          (cause) => new GoalWatchdogStoreError({ operation: "readThreadShell", threadId, cause }),
+        ),
+      );
 
     const threadRows = yield* sql<{
       readonly thread_id: string;
@@ -493,12 +644,15 @@ const make = Effect.gen(function* () {
     );
 
     const threadRow = threadRows[0];
-    if (!threadRow) {
+    if (!threadRow && !parentShell) {
       return {
         threadExists: false,
         archivedOrDeleted: true,
         settled: false,
-        hasPendingBlockingRequest: false,
+        parentLive: false,
+        parentHasActiveProviderGoal: false,
+        parentHasActivePullRequestWatch: false,
+        parentUsageLimited: false,
         latestRun: null,
         assistantMessagesSinceEnabled: [],
         children: [],
@@ -506,10 +660,20 @@ const make = Effect.gen(function* () {
       };
     }
 
-    const threadPayload = parseJsonObject(threadRow.payload_json);
-    const archivedOrDeleted = threadRow.archived_at !== null || threadRow.deleted_at !== null;
-    const settled = threadPayload.settledOverride === "settled";
-    const worktreePath = readStringField(threadPayload, "worktreePath");
+    const threadPayload = parseJsonObject(threadRow?.payload_json ?? null);
+    const archivedOrDeleted =
+      (parentShell?.archivedAt ?? threadRow?.archived_at ?? null) !== null ||
+      (parentShell?.deletedAt ?? threadRow?.deleted_at ?? null) !== null;
+    const settled =
+      (parentShell?.settledOverride ?? threadPayload.settledOverride ?? null) === "settled";
+    const worktreePath =
+      parentShell?.worktreePath ?? readStringField(threadPayload, "worktreePath");
+    const parentLive = parentShell !== null ? isLiveSubagentShell(parentShell) : false;
+    const parentHasActiveProviderGoal = parentShell?.goal?.status === "active";
+    const parentHasActivePullRequestWatch = hasActivePullRequestWatch(threadPayload);
+    const parentUsageLimited =
+      (parentShell?.lastErrorClass ?? readStringField(threadPayload, "lastErrorClass")) ===
+      "usage_limit";
 
     const runRows = yield* sql<{
       readonly run_id: string;
@@ -559,23 +723,6 @@ const make = Effect.gen(function* () {
           readStringField(errorPayload, "message") ?? readStringField(errorPayload, "text"),
       };
     }
-
-    const pendingRequestRows = yield* sql<{
-      readonly payload_json: string;
-    }>`
-      SELECT payload_json
-      FROM orchestration_v2_projection_runtime_requests
-      WHERE thread_id = ${threadId} AND status = 'pending'
-    `.pipe(
-      Effect.mapError(
-        (cause) =>
-          new GoalWatchdogStoreError({ operation: "readRuntimeRequests", threadId, cause }),
-      ),
-    );
-    const hasPendingBlockingRequest = pendingRequestRows.some((row) => {
-      const payload = parseJsonObject(row.payload_json);
-      return payload.blocking !== false;
-    });
 
     const messageRows = enabledAt
       ? yield* sql<{
@@ -654,12 +801,20 @@ const make = Effect.gen(function* () {
 
     for (const sub of subagentRows) {
       const subPayload = parseJsonObject(sub.payload_json);
+      let childLive = false;
       let childLatestRunStatus: string | null = null;
       let childErrorClass: string | null = null;
       let childErrorMessage: string | null = null;
 
       if (sub.child_thread_id) {
         childThreadIds.push(sub.child_thread_id);
+        const childShell = yield* projections
+          .getThreadShell(ThreadId.make(sub.child_thread_id))
+          .pipe(Effect.orElseSucceed(() => null));
+        if (childShell !== null) {
+          childLive = isLiveSubagentShell(childShell);
+          childErrorClass = childShell.lastErrorClass ?? null;
+        }
         const childRuns = yield* sql<{
           readonly run_id: string;
           readonly status: string;
@@ -692,7 +847,7 @@ const make = Effect.gen(function* () {
             ),
           );
           const childErrorPayload = parseJsonObject(childErrorRows[0]?.payload_json ?? null);
-          childErrorClass = readStringField(childErrorPayload, "errorClass");
+          childErrorClass = readStringField(childErrorPayload, "errorClass") ?? childErrorClass;
           childErrorMessage =
             readStringField(childErrorPayload, "message") ??
             readStringField(childErrorPayload, "text");
@@ -708,13 +863,13 @@ const make = Effect.gen(function* () {
         completionDeliveryState: sub.completion_delivery_state,
         completedAt: sub.completed_at,
         updatedAt: sub.updated_at,
+        childLive,
         childLatestRunStatus,
         childErrorClass,
         childErrorMessage,
       });
     }
 
-    // Progress signals: tool calls (parent + children), child runs, checkpoints, git HEAD.
     const allThreadIds = [threadId, ...childThreadIds];
     let toolItemCount = 0;
     let childRunCount = 0;
@@ -767,9 +922,10 @@ const make = Effect.gen(function* () {
     const checkpointCount = checkpointRows[0]?.count ?? 0;
 
     let cwd = worktreePath;
-    if (!cwd) {
+    const projectId = parentShell?.projectId ?? threadRow?.project_id ?? null;
+    if (!cwd && projectId) {
       const projectOpt = yield* projects
-        .getById(ProjectId.make(threadRow.project_id))
+        .getById(ProjectId.make(projectId))
         .pipe(Effect.orElseSucceed(() => Option.none()));
       if (Option.isSome(projectOpt)) {
         cwd = projectOpt.value.workspaceRoot;
@@ -798,7 +954,10 @@ const make = Effect.gen(function* () {
       threadExists: true,
       archivedOrDeleted,
       settled,
-      hasPendingBlockingRequest,
+      parentLive,
+      parentHasActiveProviderGoal,
+      parentHasActivePullRequestWatch,
+      parentUsageLimited,
       latestRun,
       assistantMessagesSinceEnabled,
       children,
@@ -815,6 +974,8 @@ const make = Effect.gen(function* () {
     recordStop,
     recordBackoff,
     updateIdleState,
+    appendEvent,
+    listEvents,
     readMonitorSnapshot,
   });
 });

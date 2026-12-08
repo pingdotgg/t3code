@@ -3,11 +3,29 @@ import { IsoDateTime, NonNegativeInt, ThreadId } from "./baseSchemas.ts";
 
 export const GOAL_COMPLETE_SENTINEL = "<!-- GOAL_COMPLETE -->";
 export const GOAL_CANCELLED_SENTINEL = "<!-- GOAL_CANCELLED -->";
-export const GOAL_WATCHDOG_IDLE_TIMEOUT_MS = 3 * 60 * 1000;
+export const GOAL_WATCHDOG_SINGLE_IDLE_MS = 20 * 1000;
+export const GOAL_WATCHDOG_SWARM_IDLE_MS = 60 * 1000;
+export const GOAL_WATCHDOG_STALL_BACKOFF_MS = [
+  30 * 1000,
+  60 * 1000,
+  2 * 60 * 1000,
+  3 * 60 * 1000,
+  5 * 60 * 1000,
+] as const;
 export const GOAL_WATCHDOG_MAX_CONSECUTIVE_STALLS = 6;
 
 export const GoalWatchdogStatus = Schema.Literals(["active", "completed", "cancelled", "stalled"]);
 export type GoalWatchdogStatus = typeof GoalWatchdogStatus.Type;
+
+export const GoalWatchdogEventKind = Schema.Literals([
+  "enabled",
+  "disabled",
+  "wake",
+  "stop",
+  "backoff",
+  "skip",
+]);
+export type GoalWatchdogEventKind = typeof GoalWatchdogEventKind.Type;
 
 export const GoalWatchdogThreadState = Schema.Struct({
   threadId: ThreadId,

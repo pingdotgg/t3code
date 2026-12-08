@@ -2,14 +2,14 @@ import * as DateTime from "effect/DateTime";
 import {
   GOAL_CANCELLED_SENTINEL,
   GOAL_COMPLETE_SENTINEL,
-  GOAL_WATCHDOG_IDLE_TIMEOUT_MS,
   GOAL_WATCHDOG_MAX_CONSECUTIVE_STALLS,
+  GOAL_WATCHDOG_SINGLE_IDLE_MS,
+  GOAL_WATCHDOG_STALL_BACKOFF_MS,
+  GOAL_WATCHDOG_SWARM_IDLE_MS,
   detectGoalSentinel,
   type GoalWatchdogStatus,
   type ThreadId,
 } from "@t3tools/contracts";
-
-const ACTIVE_RUN_STATUSES = new Set(["preparing", "queued", "starting", "running", "waiting"]);
 
 const ACTIVE_SUBAGENT_STATUSES = new Set(["pending", "running", "waiting"]);
 const TERMINAL_DELIVERED_STATES = new Set(["delivered", "disposed"]);
@@ -49,6 +49,7 @@ export interface GoalWatchdogChildSnapshot {
   readonly completionDeliveryState: string | null;
   readonly completedAt: string | null;
   readonly updatedAt: string;
+  readonly childLive: boolean;
   readonly childLatestRunStatus: string | null;
   readonly childErrorClass: string | null;
   readonly childErrorMessage: string | null;
@@ -58,7 +59,14 @@ export interface GoalWatchdogMonitorSnapshot {
   readonly threadExists: boolean;
   readonly archivedOrDeleted: boolean;
   readonly settled: boolean;
-  readonly hasPendingBlockingRequest: boolean;
+  /** True when T3 Code's `isLiveSubagentShell(parentShell)` is true (active runs, pending requests, or pendingBackgroundTasks). */
+  readonly parentLive: boolean;
+  /** True when the provider itself already has an active native goal (`shell.goal?.status === "active"`). */
+  readonly parentHasActiveProviderGoal: boolean;
+  /** True when the thread has an active `watch_pull_request` watch. */
+  readonly parentHasActivePullRequestWatch: boolean;
+  /** True when the thread's latest failure is a usage/rate limit handled by UsageLimitRecoveryWorker. */
+  readonly parentUsageLimited: boolean;
   readonly latestRun: GoalWatchdogRunSnapshot | null;
   /** Assistant messages created at or after `enabledAt`, ordered newest first. */
   readonly assistantMessagesSinceEnabled: ReadonlyArray<{
@@ -66,7 +74,7 @@ export interface GoalWatchdogMonitorSnapshot {
     readonly text: string;
     readonly createdAt: string;
   }>;
-  /** Subagents/delegates belonging to this thread (created/updated during the thread). */
+  /** Subagents/delegates belonging to this thread. */
   readonly children: ReadonlyArray<GoalWatchdogChildSnapshot>;
   readonly progressFingerprint: string;
 }
@@ -75,6 +83,7 @@ export type GoalWatchdogDecision =
   | {
       readonly action: "noop";
       readonly idleSince: string | null;
+      readonly skipReason: string;
     }
   | {
       readonly action: "stop";
@@ -88,7 +97,7 @@ export type GoalWatchdogDecision =
     }
   | {
       readonly action: "wake";
-      readonly mode: "immediate" | "swarm_idle";
+      readonly mode: "single_idle" | "swarm_idle";
       readonly wakeKey: string;
       readonly prompt: string;
       readonly nextConsecutiveStalls: number;
@@ -99,19 +108,14 @@ export type GoalWatchdogDecision =
 
 export interface GoalWatchdogEvaluateOptions {
   readonly nowMs: number;
-  readonly idleTimeoutMs?: number;
+  readonly singleIdleMs?: number;
+  readonly swarmIdleMs?: number;
+  readonly stallBackoffMs?: ReadonlyArray<number>;
   readonly maxConsecutiveStalls?: number;
 }
 
-function isRunActiveStatus(status: string | null): boolean {
-  return status !== null && ACTIVE_RUN_STATUSES.has(status);
-}
-
 function isChildActive(child: GoalWatchdogChildSnapshot): boolean {
-  return (
-    ACTIVE_SUBAGENT_STATUSES.has(child.subagentStatus) ||
-    isRunActiveStatus(child.childLatestRunStatus)
-  );
+  return child.childLive || ACTIVE_SUBAGENT_STATUSES.has(child.subagentStatus);
 }
 
 function isQuotaError(errorClass: string | null, errorMessage: string | null): boolean {
@@ -182,7 +186,7 @@ export function diagnoseSwarmStall(snapshot: GoalWatchdogMonitorSnapshot): strin
 }
 
 function buildGoalWakePrompt(input: {
-  readonly mode: "immediate" | "swarm_idle";
+  readonly mode: "single_idle" | "swarm_idle";
   readonly continuationNumber: number;
   readonly consecutiveStalls: number;
   readonly maxConsecutiveStalls: number;
@@ -235,13 +239,27 @@ function computeIdleAnchorIso(
   return DateTime.formatIso(DateTime.makeUnsafe(latestActivityMs > 0 ? latestActivityMs : nowMs));
 }
 
+function requiredIdleWaitMs(input: {
+  readonly isSwarm: boolean;
+  readonly nextConsecutiveStalls: number;
+  readonly singleIdleMs: number;
+  readonly swarmIdleMs: number;
+  readonly stallBackoffMs: ReadonlyArray<number>;
+}): number {
+  const baseMs = input.isSwarm ? input.swarmIdleMs : input.singleIdleMs;
+  if (input.nextConsecutiveStalls <= 0) return baseMs;
+  const index = Math.min(input.nextConsecutiveStalls - 1, input.stallBackoffMs.length - 1);
+  const spacedMs = input.stallBackoffMs[index] ?? baseMs;
+  return input.isSwarm ? Math.max(input.swarmIdleMs, spacedMs) : spacedMs;
+}
+
 export function evaluateGoalWatchdogThread(
   record: GoalWatchdogRecord,
   snapshot: GoalWatchdogMonitorSnapshot,
   options: GoalWatchdogEvaluateOptions,
 ): GoalWatchdogDecision {
   if (!record.enabled || record.status !== "active") {
-    return { action: "noop", idleSince: null };
+    return { action: "noop", idleSince: null, skipReason: "disabled" };
   }
 
   if (!snapshot.threadExists || snapshot.archivedOrDeleted || snapshot.settled) {
@@ -271,85 +289,86 @@ export function evaluateGoalWatchdogThread(
   }
 
   if (snapshot.latestRun === null) {
-    return { action: "noop", idleSince: null };
+    return { action: "noop", idleSince: null, skipReason: "no_runs_yet" };
   }
 
-  if (isRunActiveStatus(snapshot.latestRun.status) || snapshot.hasPendingBlockingRequest) {
-    return { action: "noop", idleSince: null };
+  if (snapshot.parentLive) {
+    return { action: "noop", idleSince: null, skipReason: "parent_live" };
+  }
+
+  if (snapshot.parentHasActiveProviderGoal) {
+    return { action: "noop", idleSince: null, skipReason: "provider_goal_active" };
+  }
+
+  if (snapshot.parentHasActivePullRequestWatch) {
+    return { action: "noop", idleSince: null, skipReason: "pull_request_watch_active" };
   }
 
   if (
-    snapshot.latestRun.status === "failed" &&
-    isQuotaError(snapshot.latestRun.errorClass, snapshot.latestRun.errorMessage)
+    snapshot.parentUsageLimited ||
+    (snapshot.latestRun.status === "failed" &&
+      isQuotaError(snapshot.latestRun.errorClass, snapshot.latestRun.errorMessage))
   ) {
-    return { action: "noop", idleSince: null };
+    return { action: "noop", idleSince: null, skipReason: "parent_usage_limited" };
   }
 
   const activeChildren = snapshot.children.filter(isChildActive);
   if (activeChildren.length > 0) {
-    return { action: "noop", idleSince: null };
+    return { action: "noop", idleSince: null, skipReason: "children_live" };
   }
 
   const maxStalls = options.maxConsecutiveStalls ?? GOAL_WATCHDOG_MAX_CONSECUTIVE_STALLS;
-  const idleTimeoutMs = options.idleTimeoutMs ?? GOAL_WATCHDOG_IDLE_TIMEOUT_MS;
+  const singleIdleMs = options.singleIdleMs ?? GOAL_WATCHDOG_SINGLE_IDLE_MS;
+  const swarmIdleMs = options.swarmIdleMs ?? GOAL_WATCHDOG_SWARM_IDLE_MS;
+  const stallBackoffMs = options.stallBackoffMs ?? GOAL_WATCHDOG_STALL_BACKOFF_MS;
+  const isSwarm = snapshot.children.length > 0;
 
   const isProgressMade =
     record.lastProgressFingerprint === null ||
     record.lastProgressFingerprint !== snapshot.progressFingerprint;
   const nextConsecutiveStalls = isProgressMade ? 0 : record.consecutiveStalls + 1;
 
-  // Single-agent mode (0 child delegates): wake immediately when a parent turn finishes.
-  if (snapshot.children.length === 0 && snapshot.latestRun.id !== record.lastObservedRunId) {
-    if (nextConsecutiveStalls >= maxStalls) {
-      return {
-        action: "backoff",
-        consecutiveStalls: nextConsecutiveStalls,
-        reason: `Stopped after ${nextConsecutiveStalls} consecutive identical stalls with no new commits, tool calls, or child runs.`,
-      };
-    }
-    const nextContinuation = record.continuationCount + 1;
-    return {
-      action: "wake",
-      mode: "immediate",
-      wakeKey: `immediate:${snapshot.latestRun.id}:${nextContinuation}`,
-      prompt: buildGoalWakePrompt({
-        mode: "immediate",
-        continuationNumber: nextContinuation,
-        consecutiveStalls: nextConsecutiveStalls,
-        maxConsecutiveStalls: maxStalls,
-        stallReason: null,
-      }),
-      nextConsecutiveStalls,
-      nextFingerprint: snapshot.progressFingerprint,
-      stallReason: null,
-      observedRunId: snapshot.latestRun.id,
-    };
-  }
-
-  // Swarm / child delegates (or fallback if a thread parked): 3-minute idle check.
+  // Unified idle-wait check (20s single-agent, 60s swarm, spaced backoff on repeated stalls).
   const idleAnchorIso = computeIdleAnchorIso(record, snapshot, options.nowMs);
   const idleAnchorMs = Date.parse(idleAnchorIso);
   const idleElapsedMs = Number.isFinite(idleAnchorMs) ? options.nowMs - idleAnchorMs : 0;
-  if (idleElapsedMs < idleTimeoutMs) {
-    return { action: "noop", idleSince: idleAnchorIso };
+  const requiredMs = requiredIdleWaitMs({
+    isSwarm,
+    nextConsecutiveStalls: Math.min(nextConsecutiveStalls, maxStalls - 1),
+    singleIdleMs,
+    swarmIdleMs,
+    stallBackoffMs,
+  });
+
+  if (idleElapsedMs < requiredMs) {
+    return {
+      action: "noop",
+      idleSince: idleAnchorIso,
+      skipReason: `waiting_idle_window:${Math.ceil((requiredMs - idleElapsedMs) / 1000)}s`,
+    };
   }
 
-  const stallReason = diagnoseSwarmStall(snapshot);
+  const stallReason = isSwarm ? diagnoseSwarmStall(snapshot) : null;
+
   if (nextConsecutiveStalls >= maxStalls) {
+    const detail = stallReason
+      ? `Stopped after ${nextConsecutiveStalls} consecutive identical stalls (${stallReason})`
+      : `Stopped after ${nextConsecutiveStalls} consecutive identical stalls with no new commits, tool calls, or child runs.`;
     return {
       action: "backoff",
       consecutiveStalls: nextConsecutiveStalls,
-      reason: `Stopped after ${nextConsecutiveStalls} consecutive identical stalls (${stallReason})`,
+      reason: detail,
     };
   }
 
   const nextContinuation = record.continuationCount + 1;
+  const mode = isSwarm ? "swarm_idle" : "single_idle";
   return {
     action: "wake",
-    mode: "swarm_idle",
-    wakeKey: `swarm-idle:${snapshot.latestRun.id}:${nextContinuation}`,
+    mode,
+    wakeKey: `${mode}:${snapshot.latestRun.id}:${nextContinuation}`,
     prompt: buildGoalWakePrompt({
-      mode: "swarm_idle",
+      mode,
       continuationNumber: nextContinuation,
       consecutiveStalls: nextConsecutiveStalls,
       maxConsecutiveStalls: maxStalls,
