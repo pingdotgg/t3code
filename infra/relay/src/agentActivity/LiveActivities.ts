@@ -275,16 +275,6 @@ const make = Effect.gen(function* () {
         "relay.mobile.device_id": input.registration.deviceId,
       });
       const registered = yield* Effect.gen(function* () {
-        const [device] = yield* db
-          .select({ deviceId: relayMobileDevices.deviceId })
-          .from(relayMobileDevices)
-          .where(
-            and(
-              eq(relayMobileDevices.userId, input.userId),
-              eq(relayMobileDevices.deviceId, input.registration.deviceId),
-            ),
-          );
-        if (!device) return false;
         const updatedAt = DateTime.formatIso(yield* DateTime.now);
         const registration = input.registration;
         const [current] = yield* db
@@ -342,7 +332,28 @@ const make = Effect.gen(function* () {
               updatedAt,
             },
           });
-        return true;
+        // Checked after the write: the device prune skips devices with an armed card, so either it
+        // sees this row and keeps the device, or the device is already gone here.
+        const [device] = yield* db
+          .select({ deviceId: relayMobileDevices.deviceId })
+          .from(relayMobileDevices)
+          .where(
+            and(
+              eq(relayMobileDevices.userId, input.userId),
+              eq(relayMobileDevices.deviceId, registration.deviceId),
+            ),
+          );
+        if (device) return true;
+        yield* db
+          .delete(relayLiveActivities)
+          .where(
+            and(
+              eq(relayLiveActivities.userId, input.userId),
+              eq(relayLiveActivities.deviceId, registration.deviceId),
+              eq(relayLiveActivities.activityPushToken, registration.activityPushToken),
+            ),
+          );
+        return false;
       }).pipe(
         Effect.mapError(
           (cause) =>
