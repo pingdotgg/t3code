@@ -17,6 +17,7 @@ import { isSqlError } from "effect/sql/SqlError";
 
 import * as ProjectionMaintenance from "../orchestration-v2/ProjectionMaintenance.ts";
 import { rebuildMessageSearch } from "../orchestration-v2/messageSearchIndex.ts";
+import { restrictDatabaseFilePermissions } from "./databaseFilePermissions.ts";
 
 export class DatabaseMissingError extends Schema.TaggedError<DatabaseMissingError>()(
   "DatabaseMissingError",
@@ -263,6 +264,7 @@ const make = Effect.gen(function* () {
       onStep: (step: DatabaseCompactStep) => Effect.Effect<void> = () => Effect.void,
     ) {
       yield* locate(databasePath);
+      yield* restrictDatabaseFilePermissions(fs, databasePath);
       const beforeBytes = Number((yield* fs.stat(databasePath)).size);
       const result = yield* Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
