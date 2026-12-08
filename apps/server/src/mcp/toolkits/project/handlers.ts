@@ -32,6 +32,8 @@ import {
   resolvePlacementProfileId,
 } from "@t3tools/shared/placement";
 import * as Claims from "../../../orchestration-v2/AttachmentClaims.ts";
+import * as ServerConfig from "../../../config.ts";
+import * as DocumentText from "../../../provider/DocumentText.ts";
 import * as Project from "../../../project/ProjectService.ts";
 import * as ProjectCloneTracker from "../../../project/ProjectCloneTracker.ts";
 import { mutateProjectWithClone } from "../../../project/ProjectMutation.ts";
@@ -685,6 +687,9 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
         });
         const imports = yield* ThreadImportService.ThreadImportService;
         const handoffs = yield* HandoffImport.HandoffImport;
+        const claimContext = yield* Effect.context<
+          ServerConfig.ServerConfig | FileSystem.FileSystem | DocumentText.DocumentText
+        >();
         const bundle = input.bundle;
         const workspace =
           bundle === undefined
@@ -705,6 +710,16 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
             interactionMode,
             linkOrigin,
             ...(workspace === undefined ? {} : { workspace }),
+            attachments: {
+              claim: (threadId, attachments) =>
+                Claims.claimPendingAttachments({ threadId, attachments }).pipe(
+                  Effect.provideContext(claimContext),
+                ),
+              release: (claimedPaths) =>
+                Claims.releaseClaimedAttachments(claimedPaths).pipe(
+                  Effect.provideContext(claimContext),
+                ),
+            },
           })
           .pipe(
             Effect.mapError((error) =>

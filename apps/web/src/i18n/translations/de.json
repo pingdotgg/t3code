@@ -10814,6 +10814,7 @@
   "7f7d9cafe0ef59ce": "Zu normalem Thread machen",
   "25acf871e04fd9e1": ["Wird nach ", ["machine"], " verschoben, sobald diese Runde endet"],
   "baf64071cc2e04c5": "Wenn du eine Nachricht sendest, bleibt er stattdessen hier.",
+  "64e89360436e3b17": "Nachrichten, die du in die Warteschlange stellst, ziehen mit um und laufen dort.",
   "a7035bda0397843c": "Das Verschieben konnte nicht abgebrochen werden",
   "7741c39a6118bd1b": "Hier behalten",
   "9fc74d4e879282e0": ["Wird nach ", ["machine"], " verschoben…"],

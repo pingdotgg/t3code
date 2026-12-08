@@ -8,6 +8,8 @@ import {
   type ServerProvider,
   type ServerSettings,
   ThreadId,
+  UsageLimitSourceId,
+  type UsageLimitSourceSnapshot,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -273,6 +275,7 @@ const harness = (input: {
   readonly settings: ServerSettings;
   readonly nowMs: () => number;
   readonly queued?: ReadonlyArray<{ readonly id: string; readonly userMessageId: string }>;
+  readonly sources?: ReadonlyArray<UsageLimitSourceSnapshot>;
   readonly parentRecord?:
     | {
         readonly archivedAt?: DateTime.Utc | null;
@@ -301,7 +304,7 @@ const harness = (input: {
         getProviders: Effect.succeed([provider]),
       } as unknown as ProviderRegistry.ProviderRegistry["Service"]),
       Layer.succeed(UsageLimitSources.UsageLimitSources, {
-        current: Effect.succeed([]),
+        current: Effect.succeed(input.sources ?? []),
       } as unknown as UsageLimitSources.UsageLimitSources["Service"]),
       Layer.succeed(ProjectionStore.ProjectionStoreV2, {
         getShellSnapshot: () => Effect.sync(() => ({ threads: [state.thread] })),
@@ -630,6 +633,56 @@ describe("local placement worker", () => {
       });
       expect(dispatched[2]).toMatchObject({ beforeRunId: "run-queued" });
       expect(dispatched[4]).toMatchObject({ runId: "run-active" });
+    }),
+  );
+
+  it.effect("compacts right after a turn whose account takes no next turn, once", () =>
+    Effect.gen(function* () {
+      const nowMs = Date.parse("2026-11-21T18:00:00.000Z");
+      // At the switch point, but the session resets soon: the run finishes here, the next moves.
+      const { worker, dispatched } = yield* harness({
+        thread: profileThread({ status: "queued", latestRunId: RunId.make("run-queued") }),
+        settings: codingSettings(),
+        nowMs: () => nowMs,
+        queued: [{ id: "run-queued", userMessageId: "msg-user" }],
+        sources: [
+          {
+            id: UsageLimitSourceId.make("hub"),
+            kind: "cliproxy",
+            label: "hub",
+            checkedAt: "2026-11-21T18:00:00.000Z",
+            accounts: [
+              {
+                id: "claude-david",
+                driver: ProviderDriverKind.make("claudeAgent"),
+                models: [david.model],
+                usageLimits: {
+                  checkedAt: "2026-11-21T18:00:00.000Z",
+                  windows: [
+                    {
+                      id: "five_hour",
+                      kind: "session",
+                      label: "Session",
+                      usedPercent: 97,
+                      resetsAt: "2026-11-21T18:10:00.000Z",
+                    },
+                  ],
+                },
+              },
+            ],
+          },
+        ],
+      });
+      yield* worker.sweep();
+      expect(dispatched.map((cmd) => cmd.type)).toEqual(["message.dispatch", "queued-run.reorder"]);
+      expect(dispatched[0]).toMatchObject({
+        text: "/compact",
+        modelSelection: david,
+        dispatchMode: { type: "queue_after_active" },
+      });
+      expect(dispatched[1]).toMatchObject({ beforeRunId: "run-queued" });
+      yield* worker.sweep();
+      expect(dispatched).toHaveLength(2);
     }),
   );
 

@@ -1,6 +1,8 @@
 import {
+  type ChatAttachment,
   CommandId,
   EventId,
+  MessageId,
   threadMoveMessageId,
   type OrchestrationV2AppThread,
   type OrchestrationV2DomainEvent,
@@ -22,6 +24,7 @@ import * as Hex from "effect/encoding/Hex";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 
+import type * as AttachmentClaims from "./AttachmentClaims.ts";
 import { DispatchModeLimit } from "./DispatchModeLimit.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ImportedHistory from "./importedHistory.ts";
@@ -64,6 +67,14 @@ export type ThreadImportError =
   | ThreadImportOtherLinkError
   | ThreadImportProjectMismatchError;
 
+export interface QueuedAttachmentClaims {
+  readonly claim: (
+    threadId: ThreadId,
+    attachments: ReadonlyArray<ChatAttachment>,
+  ) => Effect.Effect<AttachmentClaims.ClaimedAttachments, AttachmentClaims.AttachmentClaimError>;
+  readonly release: (claimedPaths: ReadonlyArray<string>) => Effect.Effect<void>;
+}
+
 /** A checkout an import prepared for its thread. */
 export interface ImportedWorkspace {
   readonly worktreePath: string;
@@ -86,6 +97,8 @@ export class ThreadImportService extends Context.Service<
         readonly linkOrigin: OrchestrationV2LinkOrigin | undefined;
         /** Prepares the thread's checkout, only when this import creates the thread. */
         readonly workspace?: Effect.Effect<ImportedWorkspace, E>;
+        /** Claims a queued message's uploads for the thread, and releases them if it is refused. */
+        readonly attachments?: QueuedAttachmentClaims;
       },
     ) => Effect.Effect<OrchestratorMcpThreadImportResult, ThreadImportError | E>;
   }
@@ -230,8 +243,63 @@ const make = Effect.gen(function* () {
       }),
     );
     const runId = yield* startContinuation(threadId, input);
+    yield* queueMessages(threadId, input, runId !== null);
     return { threadId, projectId: input.projectId, created, runId };
   });
+
+  /**
+   * Queues the messages still waiting there, in order: the first starts unless a continuation
+   * already runs or Stop held them there. Ids derive from their place, so a retry queues none twice.
+   */
+  const queueMessages = (
+    threadId: ThreadId,
+    input: Parameters<ThreadImportService["Service"]["importThread"]>[0],
+    continuing: boolean,
+  ): Effect.Effect<void> =>
+    Effect.forEach(
+      input.queuedMessages ?? [],
+      (message, index) =>
+        Effect.gen(function* () {
+          const commandId = CommandId.make(`command:thread-import:${threadId}:queued:${index}`);
+          // A retry finds its uploads claimed already; the dispatch they went with stands.
+          if (message.attachments.length > 0 && (yield* threads.hasReceipt(commandId))) return;
+          const claimed =
+            message.attachments.length === 0 || input.attachments === undefined
+              ? { attachments: [], claimedPaths: [] }
+              : yield* input.attachments.claim(threadId, message.attachments);
+          yield* threads
+            .dispatch({
+              type: "message.dispatch",
+              commandId,
+              threadId,
+              messageId: MessageId.make(`${threadId}:queued:${index}`),
+              text: message.text,
+              attachments: claimed.attachments,
+              ...(index === 0 ? { modelSelection: input.modelSelection } : {}),
+              ...(input.queuedMessagesHeld === true ? { queueHeld: true as const } : {}),
+              dispatchMode:
+                index === 0 && !continuing && input.queuedMessagesHeld !== true
+                  ? { type: "start_immediately" }
+                  : { type: "queue_after_active" },
+              createdBy: "user",
+              creationSource: "mcp",
+            })
+            .pipe(
+              Effect.provideService(DispatchModeLimit, {
+                runtimeMode: input.runtimeMode,
+                interactionMode: input.interactionMode,
+              }),
+              Effect.tapError(
+                () => input.attachments?.release(claimed.claimedPaths) ?? Effect.void,
+              ),
+            );
+        }).pipe(
+          Effect.catch((cause) =>
+            Effect.logWarning("thread-import.queued-message-failed", { threadId, index, cause }),
+          ),
+        ),
+      { discard: true },
+    );
 
   /** Sends the continuation prompt once; a retry replays the same command. */
   const startContinuation = (

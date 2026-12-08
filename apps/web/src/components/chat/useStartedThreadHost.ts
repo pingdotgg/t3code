@@ -3,15 +3,15 @@ import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import {
-  executeAtomQuery,
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId } from "@t3tools/contracts";
+import { type EnvironmentId, ThreadHandoffError } from "@t3tools/contracts";
+import { Schema } from "effect";
 import { useGT } from "gt-react";
 
 import { followAutoThreads } from "../../lib/autoPlacementMigration";
-import { appAtomRegistry } from "../../rpc/atomRegistry";
+import { readEnvironment } from "../../state/environments";
 import { threadEnvironment } from "../../state/threads";
 import {
   canMoveThreadsAtom,
@@ -23,11 +23,13 @@ import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 
 const failureMessage = (error: unknown) => (error instanceof Error ? error.message : undefined);
+const isThreadHandoffError = Schema.is(ThreadHandoffError);
 
 /**
  * The host picker for a thread that has started: picking a machine moves the thread there and
  * pins it, picking the machine it is on pins it in place, and Auto hands it back to load
- * balancing. Null when the thread cannot move.
+ * balancing. Mid-turn, the move waits for the turn to end, as a model picked then applies from
+ * the next turn; picking again changes or drops it. Null when the thread cannot move.
  */
 export function useStartedThreadHost(input: {
   readonly thread: EnvironmentThreadShell | null;
@@ -43,6 +45,8 @@ export function useStartedThreadHost(input: {
     reportFailure: false,
   });
   const startMove = useAtomCommand(threadHandoffEnvironment.start, { reportFailure: false });
+  const cancelMove = useAtomCommand(threadHandoffEnvironment.cancel, { reportFailure: false });
+  const waiting = thread?.handoff?.state === "pending" ? thread.handoff : null;
   if (
     thread === null ||
     !input.envLocked ||
@@ -50,11 +54,12 @@ export function useStartedThreadHost(input: {
     !canMove ||
     thread.archivedAt !== null ||
     thread.lineage.relationshipToParent === "subagent" ||
-    !threadCanStartHandoff(thread.handoff)
+    (waiting === null && !threadCanStartHandoff(thread.handoff))
   ) {
     return null;
   }
   const autoPlaced = thread.autoPlaced === true;
+  const threadRef = scopeThreadRef(thread.environmentId, thread.id);
 
   const setAutoPlaced = async (next: boolean) => {
     const result = await updateMetadata({
@@ -74,34 +79,43 @@ export function useStartedThreadHost(input: {
     return false;
   };
 
-  const moveTo = async (target: EnvironmentId) => {
-    const listed = await executeAtomQuery(
-      appAtomRegistry,
-      threadHandoffEnvironment.options({
-        environmentId: thread.environmentId,
-        input: { threadId: thread.id },
+  /** Drops the move waiting for this turn to end, if there is one. */
+  const keepHere = async () => {
+    if (waiting === null) return true;
+    const result = await cancelMove({
+      environmentId: thread.environmentId,
+      input: { threadId: thread.id },
+    });
+    if (result._tag === "Success") return true;
+    if (isAtomCommandInterrupted(result)) return false;
+    toastManager.add(
+      stackedThreadToast({
+        type: "error",
+        title: gt`Could not cancel the move`,
+        description: failureMessage(squashAtomCommandFailure(result)),
       }),
-      { refresh: true, reportFailure: false },
     );
-    const option =
-      listed._tag === "Success"
-        ? listed.value.options.find((candidate) => candidate.environmentId === target)
-        : undefined;
-    // The dialog asks for the project, or says why the machine cannot take the thread.
-    if (option === undefined || option.reason !== null || option.projectSelectionRequired) {
-      openThreadHandoffDialog(scopeThreadRef(thread.environmentId, thread.id), target);
-      return;
-    }
+    return false;
+  };
+
+  const moveTo = async (target: EnvironmentId) => {
+    if (!(await keepHere())) return;
     const started = await startMove({
       environmentId: thread.environmentId,
       input: { threadId: thread.id, environmentId: target },
     });
     if (started._tag !== "Failure" || isAtomCommandInterrupted(started)) return;
+    const error = squashAtomCommandFailure(started);
+    // Only the project there is left to choose; the dialog asks for it.
+    if (isThreadHandoffError(error) && error.reason === "project_required") {
+      openThreadHandoffDialog(threadRef, target);
+      return;
+    }
     toastManager.add(
       stackedThreadToast({
         type: "error",
-        title: gt`Could not move the thread to ${{ machine: option.label }}`,
-        description: failureMessage(squashAtomCommandFailure(started)),
+        title: gt`Could not move the thread to ${{ machine: readEnvironment(target)?.label ?? target }}`,
+        description: failureMessage(error),
       }),
     );
   };
@@ -115,18 +129,22 @@ export function useStartedThreadHost(input: {
         : undefined,
     onAutoEnvironment: input.autoAvailable
       ? () => {
-          if (autoPlaced) return;
-          void setAutoPlaced(true).then((saved) => {
-            if (saved) followAutoThreads(thread.environmentId);
+          if (autoPlaced && waiting === null) return;
+          void keepHere().then(async (kept) => {
+            if (!kept || autoPlaced) return;
+            if (await setAutoPlaced(true)) followAutoThreads(thread.environmentId);
           });
         }
       : undefined,
     onEnvironmentChange: (target: EnvironmentId) => {
+      if (target === waiting?.environmentId) return;
       if (target !== thread.environmentId) {
         void moveTo(target);
-      } else if (autoPlaced) {
-        void setAutoPlaced(false);
+        return;
       }
+      void keepHere().then((kept) => {
+        if (kept && autoPlaced) void setAutoPlaced(false);
+      });
     },
   };
 }
