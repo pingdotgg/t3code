@@ -307,7 +307,7 @@ const antigravityUserConfigFiles = [
   ["config", "mcp_config.json"],
 ] as const;
 
-/** Private GEMINI_HOME isolates credentials and hooks; link global skills, rules and MCP servers from the real ~/.gemini. */
+/** Private GEMINI_HOME isolates credentials and hooks; link global skills, rules, MCP servers and their sign-ins from the real ~/.gemini. */
 const linkAntigravityUserConfig = Effect.fn("linkAntigravityUserConfig")(function* (input: {
   readonly profileDirectory: string;
   readonly userHome: string;
@@ -325,14 +325,22 @@ const linkAntigravityUserConfig = Effect.fn("linkAntigravityUserConfig")(functio
     // File symlinks need elevation or Developer Mode on Windows, so config files are copied there.
     ...(input.platform === "win32"
       ? []
-      : antigravityUserConfigFiles.map(
-          (segments) =>
-            [
-              path.join(input.profileDirectory, ...segments),
-              path.join(userGemini, ...segments),
-              "file",
-            ] as const,
-        )),
+      : [
+          ...antigravityUserConfigFiles.map(
+            (segments) =>
+              [
+                path.join(input.profileDirectory, ...segments),
+                path.join(userGemini, ...segments),
+                "file",
+              ] as const,
+          ),
+          // Linked rather than copied: a refresh rotates the tokens, which would void a second copy.
+          [
+            path.join(input.profileDirectory, "antigravity-acp", "mcp_oauth_tokens.json"),
+            path.join(userGemini, "antigravity-cli", "mcp_oauth_tokens.json"),
+            "file",
+          ] as const,
+        ]),
   ] as const) {
     yield* Effect.gen(function* () {
       // The harness creates these folders itself, and mkdir fails on a dangling link.
