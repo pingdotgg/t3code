@@ -156,6 +156,7 @@ export const openDevFrontend = Effect.fn("desktop.protocol.openDevFrontend")(fun
   };
 });
 
+// Untraced: it runs inside proxyRequest's span.
 const proxySigned = Effect.fnUntraced(function* (
   request: Request,
   targetUrl: URL,

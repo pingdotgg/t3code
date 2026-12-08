@@ -96,6 +96,7 @@ const make = Effect.gen(function* () {
   );
 
   type Opened = NonNullable<Effect.Success<ReturnType<typeof open>>>;
+  // Untraced: both branches are traced operations of their own.
   const open = Effect.fnUntraced(function* (input: FrontendInput | Selection) {
     return "server" in input
       ? yield* openDevFrontend(input)
@@ -104,6 +105,7 @@ const make = Effect.gen(function* () {
 
   // A restarted Vite gets a new instance id. Until the same checkout answers again,
   // requests fail against the old one and the window shows the unavailable page.
+  // Untraced: it lives as long as the frontend; each reconnect gets its own span.
   const follow = Effect.fnUntraced(function* (opened: Opened) {
     let next = opened;
     for (;;) {
@@ -118,6 +120,7 @@ const make = Effect.gen(function* () {
         Effect.andThen(reload),
         switches.withPermits(1),
         Effect.onInterrupt(() => reopened.cancel),
+        Effect.withSpan("desktop.customFrontend.reconnect"),
       );
     }
   });
