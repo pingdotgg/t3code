@@ -193,7 +193,7 @@ function isPersistentDynamicToolInput(input: unknown): boolean {
   if (input === null || typeof input !== "object" || Array.isArray(input)) {
     return false;
   }
-  return Reflect.get(input, "persistent") === true;
+  return Reflect.get(input, "persistent") === true || Reflect.get(input, "IsDaemon") === true;
 }
 
 function descriptionFromTurnItem(item: PendingBackgroundWorkTurnItem): string | undefined {

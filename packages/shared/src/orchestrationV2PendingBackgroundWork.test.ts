@@ -12,6 +12,7 @@ describe("backgroundWorkHoldsCompletion", () => {
     ["a dev server", false, [{ taskId: "dev", kind: "command" }]],
     ["a command the agent waits on", true, [{ taskId: "tests", kind: "command", awaited: true }]],
     ["a subagent", true, [{ taskId: "review", kind: "subagent" }]],
+    ["a scheduled wake", true, [{ taskId: "sched", kind: "background_task" }]],
   ] as const)("with %s pending, holds completion: %s", (_case, holds, tasks) => {
     expect(backgroundWorkHoldsCompletion(tasks)).toBe(holds);
   });
@@ -177,7 +178,7 @@ describe("derivePendingBackgroundWork", () => {
     expect(tasks).toEqual([{ taskId: "cmd-1", description: "npm test", kind: "command" }]);
   });
 
-  it("excludes Grok persistent monitors", () => {
+  it("excludes Grok persistent monitors and Antigravity daemon schedules", () => {
     const tasks = derivePendingBackgroundWork({
       latestRun: { id: "run-1" as never, ordinal: 1, status: "completed" },
       providerThreads: [{ id: "pt-1" as never }],
@@ -198,10 +199,27 @@ describe("derivePendingBackgroundWork", () => {
           nativeItemRef: { nativeId: "mon-2" },
           input: { persistent: false, command: "sleep 5" },
         },
+        {
+          id: "item-3" as never,
+          type: "dynamic_tool",
+          status: "running",
+          title: "Run schedule",
+          nativeItemRef: { nativeId: "sched-daemon" },
+          input: { CronExpression: "15 9,21 * * *", IsDaemon: true, Prompt: "Check status" },
+        },
+        {
+          id: "item-4" as never,
+          type: "dynamic_tool",
+          status: "running",
+          title: "Run schedule",
+          nativeItemRef: { nativeId: "sched-timer" },
+          input: { DurationSeconds: 30, Prompt: "Check status" },
+        },
       ],
     });
     expect(tasks).toEqual([
       { taskId: "mon-2", description: "finite monitor", kind: "background_task" },
+      { taskId: "sched-timer", description: "Run schedule", kind: "background_task" },
     ]);
   });
 
