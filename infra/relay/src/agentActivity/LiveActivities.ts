@@ -332,8 +332,8 @@ const make = Effect.gen(function* () {
               updatedAt,
             },
           });
-        // Checked after the write: the device prune skips devices with an armed card, so either it
-        // sees this row and keeps the device, or the device is already gone here.
+        // Checked after the write, since the device prune skips devices with an armed card. That
+        // narrows the race to a prune delete already running as this row commits; not a guarantee.
         const [device] = yield* db
           .select({ deviceId: relayMobileDevices.deviceId })
           .from(relayMobileDevices)

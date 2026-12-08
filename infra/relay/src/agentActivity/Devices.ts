@@ -301,24 +301,30 @@ const make = Effect.gen(function* () {
         .from(relayMobileDevices)
         .where(prunable)
         .limit(DEVICE_PRUNE_BATCH_SIZE);
-      if (keys.length === 0) return 0;
-      const keyCondition = (
-        table: typeof relayMobileDevices | typeof relayLiveActivities,
-        rows: typeof keys,
-      ) =>
-        or(
-          ...rows.map((key) => and(eq(table.userId, key.userId), eq(table.deviceId, key.deviceId))),
-        );
-      const deleted = yield* db
-        .delete(relayMobileDevices)
-        .where(and(keyCondition(relayMobileDevices, keys), prunable))
-        .returning({ userId: relayMobileDevices.userId, deviceId: relayMobileDevices.deviceId });
-      if (deleted.length === 0) return 0;
-      // Live Activity rows have no foreign key. Drop only those whose device is still gone, so a
-      // device registered again meanwhile keeps its card state, and only while still unarmed.
+      const deleted =
+        keys.length === 0
+          ? []
+          : yield* db
+              .delete(relayMobileDevices)
+              .where(
+                and(
+                  or(
+                    ...keys.map((key) =>
+                      and(
+                        eq(relayMobileDevices.userId, key.userId),
+                        eq(relayMobileDevices.deviceId, key.deviceId),
+                      ),
+                    ),
+                  ),
+                  prunable,
+                ),
+              )
+              .returning({ deviceId: relayMobileDevices.deviceId });
+      // Live Activity rows have no foreign key. Sweeping every unarmed, stale row without a device
+      // (not just this batch's) also clears rows a failed earlier run left behind, and keeps the
+      // row of a device that registered again after its delete.
       yield* db.delete(relayLiveActivities).where(
         and(
-          keyCondition(relayLiveActivities, deleted),
           isNull(relayLiveActivities.activityPushToken),
           lt(relayLiveActivities.updatedAt, before),
           notExists(
