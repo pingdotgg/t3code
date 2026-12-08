@@ -11035,7 +11035,6 @@
   "7396d44bd1e6a2d7": "Rensa sökning",
   "bb48cde32e9806cb": "Stäng granskaren",
   "5f8a3e7eb86b1879": "Stäng sökning",
-  "01b207e2441ffb52": "Visa sidofältet",
   "cf980ee0edaa713d": "PDF",
   "07d9fc3607440c16": "Kunde inte öppna dokumentet",
   "9f18808ae1cd9c06": "En kompatibel visare måste vara installerad. Kontrollera anslutningen och försök igen.",
@@ -11478,6 +11477,7 @@
   "94aec532dda0da44": "Granskaren kunde inte visas",
   "37f93cf8a394f529": "Sök",
   "c2d5baa7f1db1236": "Maximera innehållet",
+  "01b207e2441ffb52": "Visa sidofältet",
   "12019a2608ba018f": "Ändra storlek på detaljpanelen",
   "94085cbbb38a0351": "Gör panelen bredare",
   "d80ba0b64baf79e6": "Gör panelen smalare",
@@ -13808,9 +13808,6 @@
   "bb09c0d4b4b87d51": "Kodgranskning",
   "f86e230035fbc5eb": "Filtrera ärenden",
   "34bb3200495d37ad": "Filtrera pull requests",
-  "57779b58cfeec59d": "Starta en ny chatt",
-  "5bde05f5e3e6bce6": "Fortsätt i ditt senaste projekt eller öppna sidofältet för dina projekt.",
-  "1417f19e13b71a6d": "Sidofältsalternativ",
   "51e4c77f8ed218f0": [
     [
       "list",

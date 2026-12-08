@@ -11116,7 +11116,6 @@
   "7396d44bd1e6a2d7": "Borrar búsqueda",
   "bb48cde32e9806cb": "Cerrar inspector",
   "5f8a3e7eb86b1879": "Cerrar búsqueda",
-  "01b207e2441ffb52": "Mostrar barra lateral",
   "cf980ee0edaa713d": "PDF",
   "07d9fc3607440c16": "No se pudo abrir el documento",
   "9f18808ae1cd9c06": "Debe haber un visor compatible instalado. Revisa tu conexión e inténtalo de nuevo.",
@@ -11559,6 +11558,7 @@
   "94aec532dda0da44": "No se pudo mostrar el inspector",
   "37f93cf8a394f529": "Buscar",
   "c2d5baa7f1db1236": "Maximizar contenido",
+  "01b207e2441ffb52": "Mostrar barra lateral",
   "12019a2608ba018f": "Cambiar el tamaño del panel de detalles",
   "94085cbbb38a0351": "Ensanchar panel",
   "d80ba0b64baf79e6": "Estrechar panel",
@@ -13946,9 +13946,6 @@
   "bb09c0d4b4b87d51": "Revisión de código",
   "f86e230035fbc5eb": "Filtrar issues",
   "34bb3200495d37ad": "Filtrar pull requests",
-  "57779b58cfeec59d": "Iniciar un nuevo chat",
-  "5bde05f5e3e6bce6": "Continúa en tu último proyecto o abre la barra lateral para ver tus proyectos.",
-  "1417f19e13b71a6d": "Opciones de la barra lateral",
   "51e4c77f8ed218f0": [
     [
       "list",

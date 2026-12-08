@@ -11144,7 +11144,6 @@
   "7396d44bd1e6a2d7": "Suche leeren",
   "bb48cde32e9806cb": "Inspektor schließen",
   "5f8a3e7eb86b1879": "Suche schließen",
-  "01b207e2441ffb52": "Seitenleiste anzeigen",
   "cf980ee0edaa713d": "PDF",
   "07d9fc3607440c16": "Dokument konnte nicht geöffnet werden",
   "9f18808ae1cd9c06": "Ein kompatibler Viewer muss installiert sein. Prüfe deine Verbindung und versuch es erneut.",
@@ -11590,6 +11589,7 @@
   "94aec532dda0da44": "Der Inspektor konnte nicht angezeigt werden",
   "37f93cf8a394f529": "Suchen",
   "c2d5baa7f1db1236": "Inhalt maximieren",
+  "01b207e2441ffb52": "Seitenleiste anzeigen",
   "12019a2608ba018f": "Detailbereich skalieren",
   "94085cbbb38a0351": "Bereich verbreitern",
   "d80ba0b64baf79e6": "Bereich verschmälern",
@@ -13986,9 +13986,6 @@
   "bb09c0d4b4b87d51": "Code-Review",
   "f86e230035fbc5eb": "Issues filtern",
   "34bb3200495d37ad": "Pull Requests filtern",
-  "57779b58cfeec59d": "Neuen Chat starten",
-  "5bde05f5e3e6bce6": "Mach in deinem letzten Projekt weiter oder öffne die Seitenleiste für deine Projekte.",
-  "1417f19e13b71a6d": "Seitenleisten-Optionen",
   "51e4c77f8ed218f0": [
     [
       "list",

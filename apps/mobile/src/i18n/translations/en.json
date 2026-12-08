@@ -10922,7 +10922,6 @@
   "7396d44bd1e6a2d7": "Clear search",
   "bb48cde32e9806cb": "Close inspector",
   "5f8a3e7eb86b1879": "Close search",
-  "01b207e2441ffb52": "Show sidebar",
   "cf980ee0edaa713d": "PDF",
   "07d9fc3607440c16": "Could not open document",
   "9f18808ae1cd9c06": "A compatible viewer must be installed. Check your connection and try again.",
@@ -11364,6 +11363,7 @@
   "94aec532dda0da44": "The inspector couldn't be displayed",
   "37f93cf8a394f529": "Search",
   "c2d5baa7f1db1236": "Maximize content",
+  "01b207e2441ffb52": "Show sidebar",
   "12019a2608ba018f": "Resize detail pane",
   "94085cbbb38a0351": "Make pane wider",
   "d80ba0b64baf79e6": "Make pane narrower",
@@ -13726,9 +13726,6 @@
   "bb09c0d4b4b87d51": "Code review",
   "f86e230035fbc5eb": "Filter issues",
   "34bb3200495d37ad": "Filter pull requests",
-  "57779b58cfeec59d": "Start a new chat",
-  "5bde05f5e3e6bce6": "Pick up in your last project, or open the sidebar for your projects.",
-  "1417f19e13b71a6d": "Sidebar options",
   "51e4c77f8ed218f0": [
     [
       "list",

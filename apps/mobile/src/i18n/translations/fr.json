@@ -11167,7 +11167,6 @@
   "7396d44bd1e6a2d7": "Effacer la recherche",
   "bb48cde32e9806cb": "Fermer l’inspecteur",
   "5f8a3e7eb86b1879": "Fermer la recherche",
-  "01b207e2441ffb52": "Afficher la barre latérale",
   "cf980ee0edaa713d": "PDF",
   "07d9fc3607440c16": "Impossible d’ouvrir le document",
   "9f18808ae1cd9c06": "Un lecteur compatible doit être installé. Vérifiez votre connexion et réessayez.",
@@ -11609,6 +11608,7 @@
   "94aec532dda0da44": "L’inspecteur n’a pas pu être affiché",
   "37f93cf8a394f529": "Rechercher",
   "c2d5baa7f1db1236": "Agrandir le contenu",
+  "01b207e2441ffb52": "Afficher la barre latérale",
   "12019a2608ba018f": "Redimensionner le volet de détails",
   "94085cbbb38a0351": "Élargir le volet",
   "d80ba0b64baf79e6": "Rétrécir le volet",
@@ -13995,9 +13995,6 @@
   "bb09c0d4b4b87d51": "Revue de code",
   "f86e230035fbc5eb": "Filtrer les tickets",
   "34bb3200495d37ad": "Filtrer les pull requests",
-  "57779b58cfeec59d": "Démarrer une nouvelle discussion",
-  "5bde05f5e3e6bce6": "Reprenez dans votre dernier projet ou ouvrez la barre latérale pour accéder à vos projets.",
-  "1417f19e13b71a6d": "Options de la barre latérale",
   "51e4c77f8ed218f0": [
     [
       "list",

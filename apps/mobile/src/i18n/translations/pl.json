@@ -12086,7 +12086,6 @@
   "7396d44bd1e6a2d7": "Wyczyść wyszukiwanie",
   "bb48cde32e9806cb": "Zamknij inspektor",
   "5f8a3e7eb86b1879": "Zamknij wyszukiwanie",
-  "01b207e2441ffb52": "Pokaż pasek boczny",
   "cf980ee0edaa713d": "PDF",
   "07d9fc3607440c16": "Nie udało się otworzyć dokumentu",
   "9f18808ae1cd9c06": "Trzeba zainstalować zgodną przeglądarkę dokumentów. Sprawdź połączenie i spróbuj ponownie.",
@@ -12534,6 +12533,7 @@
   "94aec532dda0da44": "Nie udało się wyświetlić inspektora",
   "37f93cf8a394f529": "Szukaj",
   "c2d5baa7f1db1236": "Zmaksymalizuj zawartość",
+  "01b207e2441ffb52": "Pokaż pasek boczny",
   "12019a2608ba018f": "Zmień rozmiar panelu szczegółów",
   "94085cbbb38a0351": "Poszerz panel",
   "d80ba0b64baf79e6": "Zwęż panel",
@@ -15023,9 +15023,6 @@
   "bb09c0d4b4b87d51": "Przegląd kodu",
   "f86e230035fbc5eb": "Filtruj zgłoszenia",
   "34bb3200495d37ad": "Filtruj pull requesty",
-  "57779b58cfeec59d": "Rozpocznij nowy czat",
-  "5bde05f5e3e6bce6": "Kontynuuj w ostatnim projekcie lub otwórz pasek boczny, aby zobaczyć projekty.",
-  "1417f19e13b71a6d": "Opcje paska bocznego",
   "51e4c77f8ed218f0": [
     [
       "list",
