@@ -1,12 +1,12 @@
 import { useMessages } from "gt-react-native";
 import { memo, useMemo, useState } from "react";
-import { getFiletypeFromFileName } from "@pierre/diffs/utils/getFiletypeFromFileName";
 import { ScrollView, StyleSheet, Text as NativeText, View, type ColorValue } from "react-native";
 import { isUserAuthoredReviewComment } from "@t3tools/shared/reviewCommentFormat";
 import { SelectableMarkdownText } from "../../native/SelectableMarkdownText";
 import { useMarkdownPreviewStyles } from "../files/FileMarkdownPreview";
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
+import { resolveHighlightLanguage } from "../../lib/highlightLanguage";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { useAppearanceCodeSurface } from "../settings/appearance/useAppearanceCodeSurface";
@@ -65,10 +65,11 @@ export const ReviewCommentCard = memo(function ReviewCommentCard(props: {
     const rows = nativeReviewDiffData.rows.filter((row) => row.kind !== "file");
     return rows.length > 0 ? rows : buildNativeReviewSnippetRows(props.comment);
   }, [nativeReviewDiffData.rows, props.comment]);
-  const language =
-    props.comment.fenceLanguage && props.comment.fenceLanguage !== "diff"
-      ? props.comment.fenceLanguage
-      : getFiletypeFromFileName(props.comment.filePath);
+  // A file comment's fenceLanguage is the raw extension (`conf`, `cc`), so fall back to its path.
+  const language = resolveHighlightLanguage({
+    language: props.comment.fenceLanguage === "diff" ? undefined : props.comment.fenceLanguage,
+    path: props.comment.filePath,
+  });
   const addedRows = useMemo(
     () => compactNativeRows.filter((row) => row.kind === "line" && row.change !== "delete"),
     [compactNativeRows],
@@ -91,7 +92,7 @@ export const ReviewCommentCard = memo(function ReviewCommentCard(props: {
   });
   const snippetTokens = useMarkdownCodeHighlight({
     code: reviewCommentDiffText(props.comment.diff),
-    language: props.comment.fenceLanguage ?? language,
+    language: props.comment.fenceLanguage === "diff" ? "diff" : language,
     enabled: compactNativeRows.length === 0,
     theme: appearanceScheme,
   });
