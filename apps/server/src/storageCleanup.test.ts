@@ -1710,7 +1710,8 @@ describe("subagent worktree ownership", () => {
         // The review worktree starts on its own branch, then detaches at the fetched PR head.
         yield* command(worktree, ["checkout", "-b", "t3/review-7", "main"]);
         yield* command(worktree, ["fetch", "origin", "refs/pull/7/head"]);
-        yield* command(worktree, ["checkout", "--detach", "FETCH_HEAD"]);
+        yield* command(worktree, ["checkout", "--detach", prHead]);
+        expect((yield* command(worktree, ["rev-parse", "HEAD"])).stdout.trim()).toBe(prHead);
         yield* command(repo, ["merge", "--squash", "feature"]);
         yield* command(repo, ["commit", "-m", "squash pull request"]);
         yield* command(repo, ["push", "origin", "main"]);
