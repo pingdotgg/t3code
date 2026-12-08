@@ -72,7 +72,8 @@ test(
       .poll(() => point('[data-column-number="5"][data-line-type="change-addition"]'))
       .not.toBeNull();
     await expect.poll(noteSlot).toBe("annotation-additions-5");
-    const chip = () => browser.evaluate(() => /notes\.txt L\d+/.exec(document.body.innerText)?.[0]);
+    const chip = () =>
+      browser.evaluate(() => /notes\.txt L\d+/.exec(document.body.innerText)?.[0] ?? null);
     await app.screenshot("after-refresh");
     await expect.poll(chip).toBe("notes.txt L5");
   },
