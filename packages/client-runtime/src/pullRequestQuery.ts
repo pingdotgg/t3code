@@ -241,20 +241,19 @@ export function applyPullRequestFilterChange(
     const filters = parsePullRequestQuery(token).filters;
     return replaced.some((key) => filters[key] !== undefined);
   };
-  const matches = [...query.matchAll(QUERY_TOKEN)];
+  const cuts = [...query.matchAll(QUERY_TOKEN)].filter((match) => removes(match[0]));
   return {
     // Cut by source span so text the tokenizer skips, like an unclosed quote, stays as typed.
-    query: !matches.some((match) => removes(match[0]))
-      ? query
-      : matches
-          .reduceRight(
-            (rest, match) =>
-              removes(match[0])
-                ? rest.slice(0, match.index) + rest.slice(match.index + match[0].length).trimStart()
-                : rest,
-            query,
-          )
-          .trim(),
+    query:
+      cuts.length === 0
+        ? query
+        : cuts
+            .reduceRight(
+              (rest, match) =>
+                rest.slice(0, match.index) + rest.slice(match.index + match[0].length).trimStart(),
+              query,
+            )
+            .trim(),
     filters: {
       ...next,
       author: changed("author") ? next.author : menuFilters.author,
