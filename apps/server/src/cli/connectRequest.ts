@@ -90,7 +90,7 @@ const ensureBackgroundServer = Effect.fn("cli.connect.request_service")(function
 });
 
 /**
- * `t3 connect --for <email>`: files a request, makes sure the background server runs, and exits.
+ * `ca-desktop connect --for <email>`: files a request, makes sure the background server runs, and exits.
  * The server links after approval, even across restarts.
  */
 export const requestHostEnrollment = Effect.fn("cli.connect.request_host")(function* (flags: {
@@ -169,7 +169,7 @@ const describeStatus = (record: HostEnrollment.LocalHostRequest) => {
     case "expired":
     case "failed":
       return `${record.status[0]!.toUpperCase()}${record.status.slice(1)}. ${
-        record.lastError ?? "Run `t3 connect --for <email>` to ask again."
+        record.lastError ?? "Run `ca-desktop connect --for <email>` to ask again."
       }`;
   }
 };
@@ -253,6 +253,6 @@ const requestCancelCommand = Command.make("cancel", {
 );
 
 export const connectRequestCommand = Command.make("request").pipe(
-  Command.withDescription("Check or cancel a request made with `t3 connect --for`."),
+  Command.withDescription("Check or cancel a request made with `ca-desktop connect --for`."),
   Command.withSubcommands([requestStatusCommand, requestCancelCommand]),
 );
