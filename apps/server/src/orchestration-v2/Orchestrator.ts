@@ -3705,11 +3705,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     );
   });
 
-  // A hold waits for a person to review what they queued. Nobody reviews messages from agents,
-  // the server or scheduled tasks, so a later completed run releases those unless it was stopped.
-  const releaseUnattendedHolds = Effect.fn("Orchestrator.releaseUnattendedHolds")(function* (
+  // User holds belong to a person unless recovery recorded which interrupted work owns them.
+  const settleQueueHolds = Effect.fn("Orchestrator.settleQueueHolds")(function* (
     threadId: ThreadId,
-    completedRunId: RunId,
+    endedRunId: RunId,
   ) {
     const held = yield* projectionStore.getHeldQueuedRuns(threadId);
     if (held.length === 0) return;
@@ -3718,19 +3717,36 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ["runs", "messages", "turnItems"],
       {
         messageIds: held.map((run) => run.userMessageId),
-        turnItemTypes: ["run_interrupt_request"],
-        turnItemStatuses: ["completed"],
-        turnItemRunIds: [completedRunId],
+        turnItemTypes: ["run_interrupt_request", "error"],
+        turnItemRunIds: [endedRunId],
       },
     );
     // Only the newest run completing shows the thread moved past the hold; a late or
     // bookkeeping update to an older run, overtaken by a failure or Stop, does not.
-    if (
-      latestExecutedRun(projection.runs)?.id !== completedRunId ||
-      projection.turnItems.length > 0 ||
-      worktreeSetupPending(projection)
+    const endedRun = latestExecutedRun(projection.runs);
+    if (endedRun?.id !== endedRunId) return;
+    const completed = endedRun.status === "completed";
+    if (completed) {
+      if (
+        projection.turnItems.some(
+          (item) => item.type === "run_interrupt_request" && item.status === "completed",
+        ) ||
+        worktreeSetupPending(projection)
+      )
+        return;
+    } else if (
+      latestRootProviderFailure(endedRun, projection.turnItems)?.class === "usage_limit" ||
+      (endedRun.restartContinuationOfRunId !== undefined &&
+        (yield* awaitsRestartContinuation(endedRun)))
     )
       return;
+    const recoveredRunIds = new Set<RunId>();
+    let sourceId = endedRun.restartContinuationOfRunId ?? endedRun.usageLimitContinuationOfRunId;
+    while (sourceId !== undefined && !recoveredRunIds.has(sourceId)) {
+      recoveredRunIds.add(sourceId);
+      const source = projection.runs.find((run) => run.id === sourceId);
+      sourceId = source?.restartContinuationOfRunId ?? source?.usageLimitContinuationOfRunId;
+    }
     const { messages } = projection;
     const unattended = new Set(
       messages
@@ -3738,7 +3754,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         .map((message) => message.id),
     );
     const now = yield* DateTime.now;
-    const released = held.filter((run) => unattended.has(run.userMessageId));
+    const released = held.filter((run) =>
+      completed
+        ? unattended.has(run.userMessageId) ||
+          (run.queueHoldRecoveryOfRunId !== undefined &&
+            recoveredRunIds.has(run.queueHoldRecoveryOfRunId))
+        : run.queueHoldRecoveryOfRunId !== undefined,
+    );
     if (released.length === 0) return;
     yield* writeSystemEvents(
       released.map((run) => ({
@@ -3747,7 +3769,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         runId: run.id,
         providerInstanceId: run.providerInstanceId,
         occurredAt: now,
-        payload: { ...run, queueHeld: false },
+        payload: { ...run, queueHeld: !completed, queueHoldRecoveryOfRunId: undefined },
       })),
     );
   });
@@ -8679,7 +8701,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         runId: held.id,
         providerInstanceId: held.providerInstanceId,
         occurredAt: releasedAt,
-        payload: { ...held, queueHeld: false },
+        payload: { ...held, queueHeld: false, queueHoldRecoveryOfRunId: undefined },
       });
     }
     if (shouldQueue) {
@@ -8957,7 +8979,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             occurredAt: now,
             payload: {
               ...queued,
-              ...(heldRunsToRelease.includes(queued) ? { queueHeld: false } : {}),
+              ...(heldRunsToRelease.includes(queued)
+                ? { queueHeld: false, queueHoldRecoveryOfRunId: undefined }
+                : {}),
               queuePosition: (queued.queuePosition ?? queued.ordinal) + 1,
             },
           });
@@ -14116,7 +14140,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         runId: run.id,
         providerInstanceId: run.providerInstanceId,
         occurredAt: now,
-        payload: { ...run, queueHeld: false },
+        payload: { ...run, queueHeld: false, queueHoldRecoveryOfRunId: undefined },
       });
     }
   });
@@ -14759,14 +14783,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         );
         continue;
       }
-      if (run.queueHeld === true) continue;
+      if (run.queueHeld === true && run.queueHoldRecoveryOfRunId === undefined) continue;
       yield* emitEvent({
         type: "run.updated",
         threadId: thread.id,
         runId: run.id,
         providerInstanceId: run.providerInstanceId,
         occurredAt: input.now,
-        payload: { ...run, queueHeld: true },
+        payload: { ...run, queueHeld: true, queueHoldRecoveryOfRunId: undefined },
       });
     }
     const pullRequests = thread.pullRequests ?? [];
@@ -17681,7 +17705,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             runId: run.id,
             providerInstanceId: run.providerInstanceId,
             occurredAt: now,
-            payload: { ...run, queueHeld: false },
+            payload: { ...run, queueHeld: false, queueHoldRecoveryOfRunId: undefined },
           });
         }
         if (queued.length === 0) {
@@ -18392,8 +18416,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         yield* threadDispatch
           .withLock(
             threadId,
-            (run.status === "completed"
-              ? releaseUnattendedHolds(threadId, run.id)
+            (run.status === "completed" || run.status === "failed"
+              ? settleQueueHolds(threadId, run.id)
               : Effect.void
             ).pipe(
               Effect.andThen(

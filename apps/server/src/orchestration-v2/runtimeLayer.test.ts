@@ -9565,17 +9565,20 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
   );
 
   it.effect.each([
-    { trigger: "startup", started: true },
-    { trigger: "shutdown", started: true },
-    { trigger: "startup", started: false },
-    { trigger: "shutdown", started: false },
+    { trigger: "startup", started: true, resume: "manual" },
+    { trigger: "shutdown", started: true, resume: "manual" },
+    { trigger: "startup", started: false, resume: "manual" },
+    { trigger: "shutdown", started: false, resume: "manual" },
+    { trigger: "startup", started: true, resume: "completed" },
+    { trigger: "startup", started: true, resume: "stopped" },
+    { trigger: "startup", started: true, resume: "failed" },
   ] as const)(
-    "preserves and holds queued messages across $trigger with started=$started until explicitly resumed",
-    ({ trigger, started }) =>
+    "preserves queued messages across $trigger with started=$started and resume=$resume",
+    ({ trigger, started, resume: outcome }) =>
       Effect.gen(function* () {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
         const recovery = yield* ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService;
-        const threadId = ThreadId.make(`queue-hold-${trigger}-${started}`);
+        const threadId = ThreadId.make(`queue-hold-${trigger}-${started}-${outcome}`);
         yield* orchestrator.dispatch({
           type: "thread.create",
           createdBy: "user",
@@ -9639,6 +9642,19 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         }
         const queued = before.runs.filter((run) => run.status === "queued");
         assert.equal(queued.length, 2);
+        if (outcome !== "manual") {
+          yield* (yield* EventSink.EventSinkV2).write({
+            events: [
+              {
+                id: EventId.make(`${threadId}:prior-hold`),
+                type: "run.updated",
+                threadId,
+                occurredAt: yield* DateTime.now,
+                payload: { ...queued[1]!, queueHeld: true },
+              },
+            ],
+          });
+        }
         yield* recovery.reconcile(trigger);
         yield* recovery.reconcile("startup");
         const maintenance = yield* ProjectionReplay.ProjectionReplay;
@@ -9673,7 +9689,14 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         for (const [index, run] of queued.entries()) {
           assert.deepEqual(
             held.runs.find((row) => row.id === run.id),
-            { ...run, queueHeld: true, ...(started ? {} : { queuePosition: index + 2 }) },
+            {
+              ...run,
+              queueHeld: true,
+              ...(started && (outcome === "manual" || index === 0)
+                ? { queueHoldRecoveryOfRunId: source.id }
+                : {}),
+              ...(started ? {} : { queuePosition: index + 2 }),
+            },
           );
           assert.deepEqual(
             held.messages.find((row) => row.id === run.userMessageId),
@@ -9686,6 +9709,87 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           assert.equal(held.nodes.find((row) => row.id === run.rootNodeId)?.status, "pending");
         }
         const first = queued[0]!;
+        if (outcome !== "manual") {
+          const events = yield* EventSink.EventSinkV2;
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            createdBy: "agent",
+            creationSource: "server",
+            commandId: CommandId.make(`${threadId}:continue`),
+            threadId,
+            messageId: MessageId.make(`${threadId}:continue`),
+            text: "Continue where you left off.",
+            attachments: [],
+            dispatchMode: { type: "start_immediately" },
+            restartContinuationOfRunId: source.id,
+          });
+          const continuation = (yield* orchestrator.getThreadProjection(threadId)).runs.at(-1)!;
+          if (outcome === "stopped") {
+            yield* orchestrator.dispatch({
+              type: "thread.stop",
+              commandId: CommandId.make(`${threadId}:stop`),
+              threadId,
+            });
+          } else {
+            const changed = yield* events
+              .stream({
+                threadId,
+                afterSequence: yield* orchestrator.getThreadEventSequence(threadId),
+                eventType: "run.updated",
+              })
+              .pipe(
+                Stream.filter(
+                  (stored) =>
+                    stored.event.type === "run.updated" &&
+                    stored.event.payload.id === first.id &&
+                    stored.event.payload.queueHoldRecoveryOfRunId === undefined,
+                ),
+                Stream.runHead,
+                Effect.forkScoped,
+              );
+            yield* Effect.yieldNow;
+            const now = yield* DateTime.now;
+            yield* events.write({
+              events: [
+                {
+                  id: EventId.make(`${threadId}:continuation-turn`),
+                  type: "provider-turn.updated",
+                  threadId,
+                  runId: continuation.id,
+                  occurredAt: now,
+                  payload: {
+                    id: ProviderTurnId.make(`${threadId}:continuation-turn`),
+                    providerThreadId: continuation.providerThreadId!,
+                    nodeId: continuation.rootNodeId!,
+                    runAttemptId: continuation.activeAttemptId,
+                    nativeTurnRef: null,
+                    ordinal: 2,
+                    status: outcome,
+                    startedAt: now,
+                    completedAt: now,
+                  },
+                },
+                {
+                  id: EventId.make(`${threadId}:continuation-ended`),
+                  type: "run.updated",
+                  threadId,
+                  runId: continuation.id,
+                  occurredAt: now,
+                  payload: { ...continuation, status: outcome, startedAt: now, completedAt: now },
+                },
+              ],
+            });
+            yield* Fiber.join(changed);
+          }
+          const after = (yield* orchestrator.getThreadProjection(threadId)).runs;
+          assert.equal(
+            after.find((run) => run.id === first.id)?.queueHeld,
+            outcome !== "completed",
+          );
+          assert.isUndefined(after.find((run) => run.id === first.id)?.queueHoldRecoveryOfRunId);
+          assert.isTrue(after.find((run) => run.id === queued[1]!.id)?.queueHeld);
+          return;
+        }
         const second = started ? queued[1]! : source;
         if (started) {
           yield* orchestrator.dispatch({
@@ -9715,6 +9819,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         assert.equal(resumed.runs.find((run) => run.id === second.id)?.status, "starting");
         assert.equal(resumed.runs.find((run) => run.id === first.id)?.status, "queued");
         assert.isFalse(resumed.runs.some((run) => run.status === "queued" && run.queueHeld));
+        assert.isTrue(resumed.runs.every((run) => run.queueHoldRecoveryOfRunId === undefined));
         assert.equal(
           resumed.messages.find((row) => row.id === second.userMessageId)?.text,
           started ? "Edited second message" : "Active",

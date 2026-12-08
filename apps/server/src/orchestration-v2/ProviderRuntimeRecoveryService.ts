@@ -580,6 +580,11 @@ export const make = Effect.gen(function* () {
         });
       }
       runs = runs.filter((run) => !keptRuns.some((kept) => kept.id === run.id));
+      const interruptedRun = runs.at(-1);
+      const queueHoldRecoveryOfRunId =
+        interruptedRun?.usageLimitContinuationOfRunId ??
+        interruptedRun?.id ??
+        projection.thread.limitRecovery?.runId;
       const heldRuns = [
         ...retryableRuns,
         ...queuedRunsInDeliveryOrder({ runs: queuedRuns, messages: queuedMessages }),
@@ -601,6 +606,7 @@ export const make = Effect.gen(function* () {
             ...run,
             status: "queued",
             queueHeld: true,
+            ...(run.queueHeld === true ? {} : { queueHoldRecoveryOfRunId }),
             ...(retryableRuns.length === 0 ? {} : { queuePosition: index + 1 }),
           },
         });
