@@ -339,7 +339,8 @@ const LinkPullRequestTool = Tool.make("link_pull_request", {
   .annotate(Tool.OpenWorld, false);
 
 const LinkPullRequestsTool = Tool.make("link_pull_requests", {
-  description: "Link several PR URLs to a thread. See invalidUrls for refusals.",
+  description:
+    "Link several PRs to a thread. Use it instead of one `link_pull_request` per PR. URLs that are not PRs come back in `invalidUrls`.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     threadId: Schema.optional(ThreadId.annotate({ description: "Thread. Default: this thread." })),
@@ -369,7 +370,8 @@ const UnlinkPullRequestTool = Tool.make("unlink_pull_request", {
   .annotate(Tool.OpenWorld, false);
 
 const UnlinkPullRequestsTool = Tool.make("unlink_pull_requests", {
-  description: "Unlink a thread's PRs whose known state matches states.",
+  description:
+    "Unlink a thread's PRs whose last known state is in `states`. Use it instead of one `unlink_pull_request` per PR. PRs with no known state stay linked.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     threadId: Schema.optional(ThreadId.annotate({ description: "Thread. Default: this thread." })),
@@ -387,7 +389,7 @@ const UnlinkPullRequestsTool = Tool.make("unlink_pull_requests", {
 
 const ListThreadPullRequestsTool = Tool.make("list_thread_pull_requests", {
   description:
-    "List linked PRs with cached state and stack order, bottom first. Use pull_request_read for live status.",
+    "List a thread's PRs, with last known state and stack order (bottom to top). Not an end-of-work check.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     threadId: Schema.optional(ThreadId.annotate({ description: "Thread. Default: this thread." })),
@@ -416,7 +418,7 @@ const WatchPullRequestInput = Schema.Struct({
 
 const WatchPullRequestTool = Tool.make("watch_pull_request", {
   description:
-    "Link and watch an open PR. Wakes on failed checks, passed required checks, new comments or reviews, conflicts, and merge or close. Handle old comments first. End your turn after calling. Reuse the watch on wake. Verify merge readiness separately.",
+    "Watch an open PR for this thread, linking it if needed. T3 wakes you on failed checks, passed required checks, new comments or reviews, conflicts, and once on merge or close unless you did it via CLI. Handle old comments first; only new ones wake you. After this call, end your turn. The watch stays on: do not call this again on a wake. A wake is not a merge decision. Check readiness yourself.",
   parameters: WatchPullRequestInput,
   success: WatchPullRequestResult,
   failure: PullRequestToolError,
@@ -510,7 +512,6 @@ const ReadPullRequestGuideTool = Tool.make("read_pull_request_guide", {
 export const ThreadPullRequestInput = Schema.Struct({
   environmentId: OrchestratorMcpEnvironmentTarget,
   url: PullRequestTargetInput.fields.url,
-  host: PullRequestTargetInput.fields.host,
   number: Schema.optional(PositiveInt.annotate({ description: "Default: the branch's PR." })),
   repository: PullRequestTargetInput.fields.repository,
 });
@@ -651,7 +652,7 @@ export type MergePullRequestResult = typeof MergePullRequestResult.Type;
 
 const ReadPullRequestTool = Tool.make("pull_request_read", {
   description:
-    "Read PR state and checks. Pass url or repository and number. Host defaults to project host or github.com. include adds detail.",
+    "Read a PR's state and check counts. `include` adds detail. Name a PR by url, or by repository and number on the project's host or github.com.",
   parameters: Schema.Struct({
     ...ThreadPullRequestInput.fields,
     include: Schema.optional(
@@ -701,7 +702,7 @@ const UpdateNames = Schema.Array(TrimmedNonEmptyString).check(
 
 const CreatePullRequestTool = Tool.make("pull_request_create", {
   description:
-    "Push and link a PR for head or the thread's branch. Returns its existing open PR if any.",
+    "Push this thread's branch, or `head` when you work in another worktree, then open its PR and link it, or return its open PR.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     head: Schema.optional(TrimmedNonEmptyString),

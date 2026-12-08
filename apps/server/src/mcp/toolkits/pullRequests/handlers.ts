@@ -695,7 +695,7 @@ const make = Effect.gen(function* () {
         : (sourceControlDefinitions.repositorySelector(project.repositoryIdentity) ?? undefined);
     const explicit = input.url !== undefined || input.number !== undefined;
     const named =
-      explicit || input.repository !== undefined || input.host !== undefined
+      explicit || input.repository !== undefined
         ? { ...input, repository: input.repository ?? branchRepository }
         : branchPullRequest === null
           ? null

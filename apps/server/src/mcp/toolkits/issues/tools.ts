@@ -7,7 +7,6 @@ import {
   IssueTrackerKind,
   IssueUnavailableError,
   McpCapabilityUnavailableError,
-  OrchestratorMcpEnvironmentTarget,
   OrchestratorMcpFailure,
   ProjectId,
   ThreadId,
@@ -35,7 +34,6 @@ const dependencies = [
 ];
 
 const IssueScopeInput = {
-  environmentId: OrchestratorMcpEnvironmentTarget,
   projectId: Schema.optional(
     ProjectId.annotate({ description: "Defaults to this thread's project." }),
   ),
@@ -67,7 +65,6 @@ export const IssueTargetInput = Schema.Struct({
 export type IssueTargetInput = typeof IssueTargetInput.Type;
 
 const ThreadTargetInput = Schema.Struct({
-  environmentId: OrchestratorMcpEnvironmentTarget,
   threadId: Schema.optional(
     ThreadId.annotate({ description: "Thread to act on. Omit for this thread." }),
   ),
@@ -310,7 +307,7 @@ const CreateIssueTool = Tool.make("create_issue", {
 
 const CommentOnIssueTool = Tool.make("comment_on_issue", {
   description:
-    "Comment on an issue. Jira Service Management defaults to internal notes. Reply publicly only when asked. Keep a refused note internal.",
+    "Post a comment on an issue. On a Jira Service Management issue it is an internal note the customer never sees unless audience is public. Never resend a refused internal note as public.",
   parameters: Schema.Struct({
     ...IssueTargetInput.fields,
     body: Schema.String.check(Schema.isNonEmpty()).check(Schema.isMaxLength(65_536)),

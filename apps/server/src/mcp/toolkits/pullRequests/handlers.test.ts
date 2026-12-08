@@ -820,9 +820,7 @@ describe("source control tools", () => {
       expect(yield* harness.call("pull_request_read", { url })).toMatchObject({ url });
       expect(
         yield* harness.call("pull_request_read", {
-          host: "gitlab.com",
-          repository: "acme/api",
-          number: 42,
+          url: "https://gitlab.com/acme/api/-/merge_requests/42",
         }),
       ).toMatchObject({
         url: "https://gitlab.com/acme/api/-/merge_requests/42",
