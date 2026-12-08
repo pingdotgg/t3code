@@ -154,7 +154,7 @@ describe("ElectronProtocol", () => {
   );
 
   it.effect(
-    "restores only a trusted server, verifies its assets and falls back on disconnect",
+    "restores only a trusted server, verifies its assets and reconnects to the same checkout",
     () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
@@ -175,8 +175,8 @@ describe("ElectronProtocol", () => {
         });
         const request = (path: string) =>
           Effect.promise(() => handler!(new Request(`t3code://app${path}`)));
-        const restored = yield* Deferred.make<void>();
-        yield* frontend.onChange(() => Deferred.doneUnsafe(restored, Effect.void));
+        let changed = yield* Deferred.make<void>();
+        yield* frontend.onChange(() => Deferred.doneUnsafe(changed, Effect.void));
         const select = (server: string) => frontend.choose({ server }, () => Effect.succeed(true));
         for (const origin of [
           "http://127.0.0.1:5733@example.com:5733/",
@@ -191,10 +191,10 @@ describe("ElectronProtocol", () => {
         }
         assert.equal(netFetchMock.mock.calls.length, 0);
 
-        const stream = new TransformStream<Uint8Array, Uint8Array>();
+        let stream = new TransformStream<Uint8Array, Uint8Array>();
         const { privateKey, publicKey } = NodeCrypto.generateKeyPairSync("ed25519");
         const pin = publicKey.export({ format: "jwk" }).x!;
-        const instance = "vite";
+        let instance = "vite";
         netFetchMock.mockImplementation((url: string, init: RequestInit) => {
           const challenge = new Headers(init.headers).get(DESKTOP_FRONTEND_HEADER)!;
           const headers = new Headers({
@@ -245,11 +245,16 @@ describe("ElectronProtocol", () => {
         assert.equal((yield* request("/app.js")).status, 503);
         assert.equal(netFetchMock.mock.calls.at(-1)?.[1].redirect, "error");
 
-        yield* Effect.promise(() => stream.writable.close());
-        yield* Deferred.await(restored);
+        // A Vite restart: the same checkout key answers with a new instance.
+        const closed = stream.writable;
+        stream = new TransformStream<Uint8Array, Uint8Array>();
+        instance = "vite-2";
+        changed = yield* Deferred.make<void>();
+        yield* Effect.promise(() => closed.close());
+        yield* Deferred.await(changed);
         assert.deepEqual((yield* settings.get).customFrontend, { server, publicKey: pin });
-        const page = yield* request("/");
-        assert.equal(yield* Effect.promise(() => page.text()), "bundled");
+        const client = yield* request("/@vite/client");
+        assert.include(yield* Effect.promise(() => client.text()), server + "/@vite/client");
       }).pipe(Effect.provide(frontendLayer())),
   );
 

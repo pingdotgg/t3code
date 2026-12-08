@@ -24,12 +24,11 @@ export const pickCustomFrontend = Effect.fn("desktop.menu.pickCustomFrontend")(f
   const dialog = yield* ElectronDialog.ElectronDialog;
   const shell = yield* ElectronShell.ElectronShell;
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
+  // On macOS the app can run with every window closed; the picker then stands alone.
   const owner = yield* windows.main;
-  if (Option.isNone(owner)) return;
   const picker = yield* windows.create(
     {
-      parent: owner.value,
-      modal: true,
+      ...(Option.isSome(owner) ? { parent: owner.value, modal: true } : {}),
       width: 560,
       height: PICKER_HEIGHT,
       useContentSize: true,

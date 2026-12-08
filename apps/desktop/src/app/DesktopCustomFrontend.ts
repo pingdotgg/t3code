@@ -88,30 +88,38 @@ const make = Effect.gen(function* () {
           Stream.filterEffect(() => hasIndex),
           Stream.runForEach(() => reload),
           Effect.ignore,
+          Effect.andThen(Effect.never),
         ),
       };
     },
     Effect.orElseSucceed(() => undefined),
   );
 
+  type Opened = NonNullable<Effect.Success<ReturnType<typeof open>>>;
   const open = Effect.fnUntraced(function* (input: FrontendInput | Selection) {
     return "server" in input
       ? yield* openDevFrontend(input)
       : yield* openDirectory(input.directory);
   });
 
-  const activate = Effect.fn("desktop.customFrontend.activate")(function* (
-    source: CustomFrontendSource,
-    watch: Effect.Effect<void>,
-  ) {
-    current = source;
-    const onDisconnect = Effect.gen(function* () {
-      if (current !== source) return;
-      current = undefined;
-      yield* notify;
-      yield* reload;
-    });
-    yield* FiberHandle.run(watcher, watch.pipe(Effect.andThen(onDisconnect)));
+  // A restarted Vite gets a new instance id. Until the same checkout answers again,
+  // requests fail against the old one and the window shows the unavailable page.
+  const follow = Effect.fnUntraced(function* (opened: Opened) {
+    let next = opened;
+    for (;;) {
+      yield* next.watch;
+      let reopened: Opened | undefined;
+      while (!(reopened = yield* open(next.selection))) yield* Effect.sleep("1 second");
+      next = reopened;
+      yield* Effect.sync(() => {
+        current = next.source;
+      }).pipe(Effect.andThen(notify), Effect.andThen(reload), switches.withPermits(1));
+    }
+  });
+
+  const activate = Effect.fn("desktop.customFrontend.activate")(function* (opened: Opened) {
+    current = opened.source;
+    yield* FiberHandle.run(watcher, follow(opened));
   });
 
   const start = Effect.gen(function* () {
@@ -126,7 +134,9 @@ const make = Effect.gen(function* () {
       saved.directory !== next.source.assetDirectory
     )
       return;
-    yield* activate(next.source, next.watch);
+    yield* activate(next);
+    // The window may already have loaded the bundle while the saved server answered.
+    yield* reload;
   }).pipe(switches.withPermits(1));
 
   const choose = Effect.fn("desktop.customFrontend.choose")(
@@ -149,7 +159,7 @@ const make = Effect.gen(function* () {
       return yield* Effect.gen(function* () {
         const saved = yield* settings.setCustomFrontend(next.selection).pipe(Effect.isSuccess);
         if (!saved) return m(msg("Could not save the frontend preference"));
-        yield* activate(next.source, next.watch);
+        yield* activate(next);
         yield* notify;
         yield* reload;
       }).pipe(Effect.uninterruptible);

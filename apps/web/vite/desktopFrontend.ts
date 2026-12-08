@@ -8,7 +8,9 @@ import type { Plugin } from "vite-plus";
 
 import {
   DESKTOP_FRONTEND_HEADER,
+  DESKTOP_FRONTEND_HEARTBEAT_MS,
   DESKTOP_FRONTEND_KEY,
+  DESKTOP_FRONTEND_MAX_BYTES,
   DESKTOP_FRONTEND_PROOF,
   DESKTOP_FRONTEND_WATCH_PATH,
   frontendFingerprint,
@@ -70,12 +72,18 @@ export function desktopFrontendPlugin(
           res.setHeader("Content-Type", "text/event-stream");
           res.setHeader("Cache-Control", "no-store, no-transform");
           res.write(": connected\n\n");
+          const heartbeat = setInterval(
+            () => res.write(": ping\n\n"),
+            DESKTOP_FRONTEND_HEARTBEAT_MS,
+          );
+          res.on("close", () => clearInterval(heartbeat));
           return;
         }
 
         // Sign the uncompressed Vite response. Modules usually arrive in end(), but
         // static assets can be streamed. Electron checks the bytes before serving them.
         const chunks: Buffer[] = [];
+        let size = 0;
         const end = res.end.bind(res);
         const writeHead = res.writeHead;
         // Vite's static file middleware calls writeHead before piping the file.
@@ -101,11 +109,12 @@ export function desktopFrontendPlugin(
           encoding?: BufferEncoding | ((error?: Error | null) => void),
           callback?: (error?: Error | null) => void,
         ) => {
-          chunks.push(
+          const buffer =
             typeof chunk === "string"
               ? Buffer.from(chunk, typeof encoding === "string" ? encoding : undefined)
-              : Buffer.from(chunk),
-          );
+              : Buffer.from(chunk);
+          size += buffer.length;
+          if (size <= DESKTOP_FRONTEND_MAX_BYTES) chunks.push(buffer);
           if (typeof encoding === "function") encoding();
           else callback?.();
           return true;
@@ -118,6 +127,11 @@ export function desktopFrontendPlugin(
           if (chunk != null && typeof chunk !== "function")
             res.write(chunk, typeof encoding === "string" ? encoding : "utf8");
           res.writeHead = writeHead;
+          if (size > DESKTOP_FRONTEND_MAX_BYTES) {
+            chunks.length = 0;
+            res.statusCode = 502;
+            res.removeHeader("Content-Length");
+          }
           const body = chunks.length === 1 ? chunks[0]! : Buffer.concat(chunks);
           const type = String(res.getHeader("Content-Type") ?? "");
           const digest = NodeCrypto.createHash("sha256").update(body).digest("hex");
