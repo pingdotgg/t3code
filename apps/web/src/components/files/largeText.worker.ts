@@ -166,6 +166,15 @@ async function open(input: Extract<TextPreviewRequest, { type: "open" }>) {
       prefix = new Uint8Array(await new Blob(parts).arrayBuffer());
       delimiter = detected ?? detector.finish(false);
     }
+    // A UTF-16 BOM is only recognized whole in the first chunk.
+    const head = prefix ? [prefix] : [];
+    for (let length = prefix?.length ?? 0; length < 2;) {
+      const next = await reader.read();
+      if (next.done) break;
+      head.push(next.value);
+      length += next.value.length;
+    }
+    if (head.length > 0) prefix = new Uint8Array(await new Blob(head).arrayBuffer());
     while (true) {
       const { value, done } = prefix ? { value: prefix, done: false } : await reader.read();
       prefix = undefined;

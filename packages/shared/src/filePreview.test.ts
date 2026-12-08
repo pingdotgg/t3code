@@ -170,6 +170,13 @@ describe("attachment preview classification", () => {
     expect(decodeFilePreviewText(cp949.subarray(4, 21)).text).toBe("번호,건조 1존 OP\n");
     expect(decodeFilePreviewText(cp949.subarray(0, 8)).text).toBe("배정번호");
   });
+  it("decodes UTF-16 text with a byte-order mark instead of calling it binary", () => {
+    // Windows PowerShell 5.1 writes UTF-16 LE with a BOM by default.
+    const le = new Uint8Array([0xff, 0xfe, 0x41, 0x00, 0x0a, 0x00, 0x60, 0x4f]);
+    expect(decodeFilePreviewText(le)).toEqual({ text: "A\n你", truncated: false });
+    const be = new Uint8Array([0xfe, 0xff, 0x00, 0x41, 0x4f, 0x60]);
+    expect(decodeFilePreviewText(be).text).toBe("A你");
+  });
   it("still prefers UTF-8 when the bytes are valid UTF-8", () => {
     expect(decodeFilePreviewText(new TextEncoder().encode("// 中文注释\n")).text).toBe(
       "// 中文注释\n",
