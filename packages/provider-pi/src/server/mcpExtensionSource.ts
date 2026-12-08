@@ -1,4 +1,6 @@
+// @effect-diagnostics nodeBuiltinImport:off -- Match the Node HMAC at the Pi bridge boundary.
 // No T3 imports inside the string; resolve Pi and typebox from the user's Pi install.
+import * as NodeCrypto from "node:crypto";
 import { T3_CODE_ORCHESTRATION_INSTRUCTIONS } from "@t3tools/provider-core/server/orchestrationInstructions";
 import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@t3tools/provider-core/server/runtimeInstructions";
 
@@ -9,6 +11,16 @@ export const T3_MCP_BEARER_ENV = "T3_MCP_BEARER_TOKEN";
 export const T3_PI_RUNTIME_MODE_ENV = "T3_PI_RUNTIME_MODE";
 export const T3_PI_MCP_EXTENSION_PATH_ENV = "T3_PI_MCP_EXTENSION_PATH";
 export const PI_T3_SERVICE_TIER_COMMAND = "t3-service-tier";
+export const PI_T3_DELEGATED_RESULT_COMMAND = "t3-delegated-result";
+export const T3_PI_DELEGATED_RESULT_KEY_ENV = "T3_PI_DELEGATED_RESULT_KEY";
+
+export const createPiDelegatedResultKey = () => NodeCrypto.randomBytes(32).toString("hex");
+
+export function piDelegatedResultPrompt(key: string, id: string, text: string): string {
+  const encoded = Buffer.from(JSON.stringify({ id, text })).toString("base64url");
+  const signature = NodeCrypto.createHmac("sha256", key).update(encoded).digest("hex");
+  return `/${PI_T3_DELEGATED_RESULT_COMMAND} ${signature} ${encoded}`;
+}
 
 // These tools trigger file-change approvals, bypassed by Auto-accept edits.
 export const PI_FILE_CHANGE_TOOLS = ["edit", "write"] as const;
@@ -29,6 +41,8 @@ const EXTENSION_PATH_ENV = ${JSON.stringify(T3_PI_MCP_EXTENSION_PATH_ENV)};
 const ORCHESTRATION_INSTRUCTIONS = ${JSON.stringify(T3_CODE_ORCHESTRATION_INSTRUCTIONS.trim())};
 const PULL_REQUEST_LINKING_INSTRUCTIONS = ${JSON.stringify(PULL_REQUEST_LINKING_INSTRUCTIONS)};
 const SERVICE_TIER_COMMAND = ${JSON.stringify(PI_T3_SERVICE_TIER_COMMAND)};
+const DELEGATED_RESULT_COMMAND = ${JSON.stringify(PI_T3_DELEGATED_RESULT_COMMAND)};
+const DELEGATED_RESULT_KEY_ENV = ${JSON.stringify(T3_PI_DELEGATED_RESULT_KEY_ENV)};
 const PROTOCOL = "2025-06-18";
 const READ_ONLY_TOOLS = new Set(["read", "grep", "find", "ls"]);
 const FILE_CHANGE_TOOLS = new Set(${JSON.stringify(PI_FILE_CHANGE_TOOLS)});
@@ -367,6 +381,37 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
   // Pi has no service tier setting, so T3 sets one through this command before each turn.
   // Only a tier the active model advertises is sent; Standard sends none.
   let serviceTier: string | undefined;
+  // Pi RPC's prompt has no origin field. Authenticate this internal command before
+  // accepting any payload as host context rather than ordinary user input.
+  const delegatedResultKey = env(DELEGATED_RESULT_KEY_ENV);
+  if (delegatedResultKey !== undefined) {
+    const received = new Set<string>();
+    pi.registerCommand(DELEGATED_RESULT_COMMAND, {
+      description: "Internal T3 delegated result delivery",
+      handler: async (args) => {
+        const [signature, encoded, ...extra] = args.split(" ");
+        if (!signature || !encoded || extra.length || !/^[a-f0-9]{64}$/.test(signature)) {
+          throw new Error("Invalid T3 delegated result envelope");
+        }
+        const expected = NodeCrypto.createHmac("sha256", delegatedResultKey).update(encoded).digest();
+        if (!NodeCrypto.timingSafeEqual(Buffer.from(signature, "hex"), expected)) {
+          throw new Error("Invalid T3 delegated result signature");
+        }
+        const data = JSON.parse(Buffer.from(encoded, "base64url").toString("utf8"));
+        if (typeof data?.id !== "string" || typeof data?.text !== "string") {
+          throw new Error("Invalid T3 delegated result payload");
+        }
+        if (received.has(data.id)) return;
+        received.add(data.id);
+        // T3 only steers turns it still holds open, so a settled Pi must run again to answer.
+        pi.sendMessage({ customType: "t3-delegated-result", content: data.text, display: false }, {
+          deliverAs: "steer",
+          triggerTurn: true,
+        });
+      },
+    });
+  }
+
   pi.registerCommand(SERVICE_TIER_COMMAND, {
     description: "Set the service tier T3 Code sends with provider requests",
     handler: async (args) => {

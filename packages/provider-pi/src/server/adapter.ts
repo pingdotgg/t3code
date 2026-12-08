@@ -80,7 +80,13 @@ import {
   materializePiT3McpExtension,
   resolvePiLaunchArgs,
 } from "./mcpInjection.ts";
-import { PI_FILE_CHANGE_TOOLS, PI_T3_SERVICE_TIER_COMMAND } from "./mcpExtensionSource.ts";
+import {
+  PI_FILE_CHANGE_TOOLS,
+  createPiDelegatedResultKey,
+  piDelegatedResultPrompt,
+  PI_T3_SERVICE_TIER_COMMAND,
+  T3_PI_DELEGATED_RESULT_KEY_ENV,
+} from "./mcpExtensionSource.ts";
 import { PI_STANDARD_SERVICE_TIER } from "./modelCapabilities.ts";
 
 export const PI_PROVIDER = ProviderDriverKind.make("pi");
@@ -547,10 +553,15 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
       const startConnection = Effect.fnUntraced(function* (sessionPath?: string) {
         const connectionScope = yield* Scope.fork(scope, "sequential");
         return yield* Effect.gen(function* () {
+          const delegatedResultKey = createPiDelegatedResultKey();
           const launch = buildPiRpcLaunch({
             launchArgs: resolvedLaunchArgs.args,
             // PortScanner.AGENT_THREAD_ENV, as a literal because this package cannot reach apps/server.
-            environment: { ...options.environment, T3CODE_THREAD_ID: input.threadId },
+            environment: {
+              ...options.environment,
+              T3CODE_THREAD_ID: input.threadId,
+              [T3_PI_DELEGATED_RESULT_KEY_ENV]: delegatedResultKey,
+            },
             mcpSession,
             extensionPath,
             sessionPath,
@@ -590,7 +601,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
               Effect.forkIn(connectionScope),
             );
           }
-          return { connection, scope: connectionScope };
+          return { connection, scope: connectionScope, delegatedResultKey };
         }).pipe(
           Effect.provideService(Scope.Scope, connectionScope),
           Effect.onExit((exit) =>
@@ -3709,7 +3720,11 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             if (turn === null || turn.providerTurn.id !== steerInput.providerTurnId) {
               return yield* protocolError(`Pi turn ${steerInput.providerTurnId} is not active`);
             }
-            const compactCommand = parsePiCompactCommand(steerInput.message.text);
+            const delegatedCompletion = steerInput.message.delegatedCompletion;
+            const compactCommand =
+              delegatedCompletion === undefined
+                ? parsePiCompactCommand(steerInput.message.text)
+                : null;
             const payload =
               compactCommand === null
                 ? yield* resolvePromptPayload(
@@ -3724,6 +3739,11 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
                 if (threadState?.activeTurn !== turn) {
                   return yield* protocolError(`Pi turn ${steerInput.providerTurnId} is not active`);
                 }
+                if (delegatedCompletion !== undefined && turn.interrupted) {
+                  return yield* protocolError(
+                    "Pi turn was stopped before the delegated result arrived",
+                  );
+                }
                 if (compactCommand !== null) {
                   turn.manualCompactInFlight = true;
                   yield* connection.send(compactRpcRecord(compactCommand));
@@ -3732,13 +3752,21 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
                     kind: "steer",
                   });
                 } else if (payload !== null) {
+                  const message =
+                    delegatedCompletion === undefined
+                      ? payload.message
+                      : piDelegatedResultPrompt(
+                          started.delegatedResultKey,
+                          steerInput.message.messageId,
+                          payload.message,
+                        );
                   yield* sendPrompt({
                     providerTurnId: turn.providerTurn.id,
                     kind: "steer",
                     messageId: steerInput.message.messageId,
                     record: {
                       type: "prompt",
-                      message: payload.message,
+                      message,
                       streamingBehavior: "steer",
                       ...(payload.images.length === 0 ? {} : { images: payload.images }),
                     },
