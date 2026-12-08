@@ -410,7 +410,13 @@ it.live("finds indexed whole-word hits past the line preview", () =>
     const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-search-long-line-" });
     yield* fileSystem.writeFileString(
       path.join(cwd, "long.ts"),
-      `${" ".repeat(600)}needle\n${" ".repeat(600)}needleSuffix\n`,
+      [
+        `${" ".repeat(600)}needle`,
+        `${" ".repeat(600)}needleSuffix`,
+        // The preview is cut right after these hits, and inside the é.
+        `${" ".repeat(505)}needle\u00e9`,
+        `${" ".repeat(506)}needle ${"x".repeat(100)}`,
+      ].join("\n"),
     );
 
     const searchIndex = yield* WorkspaceSearchIndex.make(cwd, "content");
@@ -419,9 +425,9 @@ it.live("finds indexed whole-word hits past the line preview", () =>
         .searchContents({ query: "needle", limit: 10, caseSensitive: true, ...options })
         .pipe(Effect.map((result) => result.matches.map((match) => match.lineNumber)));
 
-    expect(yield* search({ wholeWord: false, useRegex: false })).toEqual([1, 2]);
-    expect(yield* search({ wholeWord: true, useRegex: false })).toEqual([1]);
-    expect(yield* search({ wholeWord: true, useRegex: true })).toEqual([1]);
+    expect(yield* search({ wholeWord: false, useRegex: false })).toEqual([1, 2, 3, 4]);
+    expect(yield* search({ wholeWord: true, useRegex: false })).toEqual([1, 4]);
+    expect(yield* search({ wholeWord: true, useRegex: true })).toEqual([1, 4]);
   }).pipe(Effect.scoped, Effect.provide(testLayer)),
 );
 
@@ -488,6 +494,32 @@ it.live("finds non-ASCII capitals as typed with match case off", () =>
       ["words.md", 151, [{ start: 0, end: 4 }]],
     ]);
   }).pipe(Effect.scoped, Effect.provide(testLayer)),
+);
+
+it.live(
+  "whole-word regex search finds a word past 100 lines that hold it inside longer words",
+  () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-search-regex-cap-" });
+      yield* fileSystem.writeFileString(
+        path.join(cwd, "words.ts"),
+        `${"getUserName\n".repeat(110)}getUser\n`,
+      );
+
+      const searchIndex = yield* WorkspaceSearchIndex.make(cwd, "content");
+      const result = yield* searchIndex.searchContents({
+        query: "get[U]ser",
+        limit: 10,
+        caseSensitive: true,
+        wholeWord: true,
+        useRegex: true,
+      });
+      expect(result.matches.map((match) => [match.lineNumber, match.matchRanges])).toEqual([
+        [111, [{ start: 0, end: 7 }]],
+      ]);
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
 );
 
 it.live("maps fff content match ranges on non-UTF-8 lines", () =>

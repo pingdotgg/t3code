@@ -628,10 +628,22 @@ function Row(props: {
       <ItemIcon item={item} theme={theme} />
       {props.slashSkill && item.type === "skill" ? (
         <View layout={{ flexDirection: "row", flexShrink: 0 }}>
-          <Text fontSize={16} fontWeight="medium" color={theme.muted} numberOfLines={1}>
+          <Text
+            fontSize={16}
+            fontWeight="medium"
+            color={theme.muted}
+            numberOfLines={1}
+            iosRenderer="label"
+          >
             skill:
           </Text>
-          <Text fontSize={16} fontWeight="medium" color={theme.foreground} numberOfLines={1}>
+          <Text
+            fontSize={16}
+            fontWeight="medium"
+            color={theme.foreground}
+            numberOfLines={1}
+            iosRenderer="label"
+          >
             {formatProviderSkillDisplayName(item.skill)}
           </Text>
         </View>
@@ -641,6 +653,7 @@ function Row(props: {
           fontWeight="medium"
           color={theme.foreground}
           numberOfLines={1}
+          iosRenderer="core-text"
           layout={{ flexShrink: item.type === "thread" ? 1 : 0 }}
         >
           {item.label}
@@ -651,6 +664,7 @@ function Row(props: {
           fontSize={13}
           color={theme.muted}
           numberOfLines={1}
+          iosRenderer="core-text"
           ellipsizeMode="tail"
           layout={{ flex: 1, minWidth: 0 }}
         >

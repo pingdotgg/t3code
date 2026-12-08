@@ -20,7 +20,8 @@ final class HybridT3UIKit: HybridT3UIKitSpec {
 
   func presentSheet(
     content: any HybridViewControllerSpec, title: String, searchPlaceholder: String,
-    onSearchTextChanged: any Callback<(String), Void>, onDismiss: any Callback<(), Void>
+    onSearchTextChanged: any Callback<(String), Void>, onDismiss: any Callback<(), Void>,
+    onConfirm: (any Callback<(), Void>)?
   ) throws {
     guard let hybrid = content as? HybridViewController else {
       throw RuntimeError("presentSheet needs a nitro-ui-renderer ViewController")
@@ -28,7 +29,7 @@ final class HybridT3UIKit: HybridT3UIKitSpec {
     DispatchQueue.main.async { MainActor.assumeIsolated {
       let sheet = SheetController(
         root: hybrid.viewController, title: title, searchPlaceholder: searchPlaceholder,
-        onSearchTextChanged: onSearchTextChanged, onDismiss: onDismiss
+        onSearchTextChanged: onSearchTextChanged, onDismiss: onDismiss, onConfirm: onConfirm
       ) { closed in
         // Closing a sheet takes the ones above it along, and UIKit reports only the one asked.
         guard let index = Self.sheets.firstIndex(where: { $0 === closed }) else { return }
@@ -85,9 +86,11 @@ final class HybridT3UIKit: HybridT3UIKitSpec {
       let cursor = color("inputCursor")
     else { return }
     let searchCursor = color("searchCursor") ?? cursor
+    let prominentAction = color("prominentAction")
     DispatchQueue.main.async {
       TextInputTheme.colors = TextInputColors(text: text, placeholder: placeholder, cursor: cursor)
       SearchFieldTint.color = searchCursor
+      SheetController.confirmTint = prominentAction
     }
   }
 
@@ -453,6 +456,10 @@ final class HybridT3UIKit: HybridT3UIKitSpec {
     }
   }
 
+  func preloadSymbols(symbols: [SymbolPreload]) throws {
+    MainActor.assumeIsolated { HybridSymbolIconView.preload(symbols) }
+  }
+
   func rasterizeSvg(svg: String, pixelSize: Double) throws -> any Promise<ArrayBuffer> {
     return .async {
       try ArrayBuffer.copy(data: try SvgRasterizer.png(Data(svg.utf8), pixelSize: pixelSize))
@@ -648,7 +655,7 @@ private final class DatePickerController: UIViewController,
 }
 
 @MainActor
-private func topViewController() -> UIViewController? {
+func topViewController() -> UIViewController? {
   let window = UIApplication.shared.connectedScenes
     .compactMap { ($0 as? UIWindowScene)?.keyWindow }
     .first
@@ -659,8 +666,8 @@ private func topViewController() -> UIViewController? {
 
 /// The sheet's bars stay horizontal on the iPhone Duo, like `HybridModalScreen`'s sheets: with the
 /// system's vertical rail the close and search buttons leave the sheet for the rail's column and
-/// the content is inset beside it. The window follows while the sheet is up, because the
-/// renderer's root controller defers to what it presents.
+/// the content is inset beside it. As with react-native-screens' sheets, the screen under it keeps
+/// its rail and only the status bar moves to the top.
 private final class SheetNavigationController: UINavigationController {
   #if canImport(UIKit, _version: 9127.0.85)
   @available(iOS 27.1, *)
@@ -678,6 +685,9 @@ private final class SheetNavigationController: UINavigationController {
 private final class SheetController: NSObject, UISearchResultsUpdating,
   UIAdaptivePresentationControllerDelegate
 {
+  /// The theme's prominent action color, from `setAndroidNavigationStyle`; nil keeps the tint.
+  nonisolated(unsafe) static var confirmTint: UIColor?
+
   private let root: UIViewController
   private let navigation: UINavigationController
   private let search = UISearchController(searchResultsController: nil)
@@ -690,7 +700,7 @@ private final class SheetController: NSObject, UISearchResultsUpdating,
   init(
     root: UIViewController, title: String, searchPlaceholder: String,
     onSearchTextChanged: any Callback<(String), Void>, onDismiss: any Callback<(), Void>,
-    onClosed: @escaping (SheetController) -> Void
+    onConfirm: (any Callback<(), Void>)?, onClosed: @escaping (SheetController) -> Void
   ) {
     self.root = root
     // A controller can sit in one navigation stack at a time; reopening reuses the content.
@@ -703,8 +713,22 @@ private final class SheetController: NSObject, UISearchResultsUpdating,
     super.init()
     root.title = title
     navigation.setNavigationBarHidden(title.isEmpty, animated: false)
+    // A sheet that applies its changes on confirm cancels them on close, as in apps/mobile. On
+    // iOS 26 the system draws Done as a prominent checkmark and Cancel as an X.
     root.navigationItem.leftBarButtonItem = UIBarButtonItem(
-      systemItem: .close, primaryAction: UIAction { [weak self] _ in self?.dismiss() })
+      systemItem: onConfirm == nil ? .close : .cancel,
+      primaryAction: UIAction { [weak self] _ in self?.dismiss() })
+    root.navigationItem.rightBarButtonItem = onConfirm.map { onConfirm in
+      let done = UIBarButtonItem(
+        systemItem: .done,
+        primaryAction: UIAction { [weak self] _ in
+          onConfirm.callAndForget(())
+          self?.dismiss()
+        })
+      // apps/mobile's prominent actions (Merge, a sheet's checkmark) take the theme's color.
+      done.tintColor = Self.confirmTint
+      return done
+    }
     // A sheet without a placeholder (the thread's queue) has no search field.
     if searchPlaceholder.isEmpty {
       root.navigationItem.searchController = nil
