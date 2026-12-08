@@ -678,8 +678,7 @@ function antigravityUpdateSteps(
   );
 }
 
-const ANTIGRAVITY_CONVERSATION_UUID_RE =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const isAntigravityConversationId = Schema.is(Schema.String.check(Schema.isUUID()));
 
 /**
  * `agy acp` forwards concurrent child subagent tool calls onto the root session with
@@ -695,7 +694,7 @@ export function antigravityChildToolSessionId(
   const suffix = toolCallId.slice(separator + 1);
   if (suffix.trim().length === 0) return undefined;
   const prefix = toolCallId.slice(0, separator);
-  if (!ANTIGRAVITY_CONVERSATION_UUID_RE.test(prefix)) return undefined;
+  if (!isAntigravityConversationId(prefix)) return undefined;
   if (prefix.toLowerCase() === sessionId.trim().toLowerCase()) return undefined;
   return prefix;
 }

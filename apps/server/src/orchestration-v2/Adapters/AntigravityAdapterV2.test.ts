@@ -5475,8 +5475,8 @@ describe("AntigravityAdapterV2 forwarded child tool calls", () => {
         const rootRead = {
           toolCallId: "call_root_read",
           kind: "read",
-          title: `Read ${sharedPath}`,
-          rawInput: { Path: sharedPath },
+          title: "Running client_view_file",
+          locations: [{ path: sharedPath }],
         } as const;
         const { startTurn, throughTerminal } = yield* openSessionWithRunningCommand(
           {},
@@ -5496,9 +5496,9 @@ describe("AntigravityAdapterV2 forwarded child tool calls", () => {
                   sessionUpdate: "tool_call",
                   toolCallId: `${childId}:call_early_read`,
                   kind: "read",
-                  title: `Read ${sharedPath}`,
+                  title: "Running client_view_file",
                   status: "in_progress",
-                  rawInput: { Path: sharedPath },
+                  locations: [{ path: sharedPath }],
                 });
                 yield* emit({
                   sessionUpdate: "tool_call_update",
@@ -5540,9 +5540,9 @@ describe("AntigravityAdapterV2 forwarded child tool calls", () => {
                   sessionUpdate: "tool_call",
                   toolCallId: `${childId}:call_read`,
                   kind: "read",
-                  title: `Read ${sharedPath}`,
+                  title: "Running client_view_file",
                   status: "in_progress",
-                  rawInput: { Path: sharedPath },
+                  locations: [{ path: sharedPath }],
                 });
                 yield* serveRead(
                   { sessionId: "mock-session-1", path: sharedPath },
