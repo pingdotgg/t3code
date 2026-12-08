@@ -64,6 +64,7 @@ import { PullRequestMetaRow, PullRequestSection } from "../pullRequest/PullReque
 import { holdScrollTop } from "../pullRequest/holdLinkedNodeInView";
 import { toastManager } from "../ui/toast";
 import { reportBoardFailure } from "../board/boardFailure";
+import { IssueStartThreadButton } from "./IssueStartThreadButton";
 import { PullRequestCandidatePicker } from "../pullRequest/PullRequestCandidatePicker";
 import { PullRequestCommentBody } from "../pullRequest/PullRequestCommentBody";
 import { PullRequestDetailTitleRow } from "../pullRequest/PullRequestDetailLayout";
@@ -761,6 +762,11 @@ export function IssueDetailPanel({
             </InlineButton>
             <span className="flex-1" />
             {stateControl}
+            <IssueStartThreadButton
+              environmentId={environmentId}
+              projectId={reference.projectId}
+              issue={detail}
+            />
             <IssueAddToBoardButton environmentId={environmentId} detail={detail} />
             <IssueThreadLinks
               key={`${environmentId}:${detail.url}`}

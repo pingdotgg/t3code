@@ -15,6 +15,7 @@ import {
   PullRequestLabelChip,
   PullRequestActorAvatar,
 } from "../pullRequest/pullRequestPresentation";
+import { IssueStartThreadButton } from "./IssueStartThreadButton";
 import { IssueStateGlyph, issueTrackerPresentation } from "./issuePresentation";
 
 export type IssueRowTarget = Pick<
@@ -47,7 +48,7 @@ function IssueRowImpl({
   return (
     <div
       className={cn(
-        "flex items-center rounded-md [content-visibility:auto] [contain-intrinsic-block-size:56.5px]",
+        "group/issue-row flex items-center rounded-md [content-visibility:auto] [contain-intrinsic-block-size:56.5px]",
         // The browser anchors scrolling on the selected row; a write that moves it to the top
         // would drag the list there with it.
         selected ? "bg-accent [overflow-anchor:none]" : "hover:bg-accent/60",
@@ -123,6 +124,13 @@ function IssueRowImpl({
           updatedAt={entry.updatedAt}
         />
       </button>
+      <span className="me-2 flex shrink-0 opacity-0 focus-within:opacity-100 group-hover/issue-row:opacity-100 pointer-coarse:opacity-100">
+        <IssueStartThreadButton
+          environmentId={entry.environmentId}
+          projectId={entry.projectId}
+          issue={entry}
+        />
+      </span>
     </div>
   );
 }
