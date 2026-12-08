@@ -10416,7 +10416,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           candidate.status = 'queued'
           AND (
             json_extract(candidate.payload_json, '$.queueHeld') IS 1
-            OR json_extract(candidate.payload_json, '$.editHeld') IS 1
+            OR EXISTS (
+              SELECT 1 FROM orchestration_v2_projection_runs held
+              WHERE held.thread_id = candidate.thread_id
+                AND held.status = 'queued'
+                AND json_extract(held.payload_json, '$.editHeld') IS 1
+            )
           )
         )
         AND NOT (

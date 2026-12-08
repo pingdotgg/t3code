@@ -127,10 +127,11 @@ export function usageLimitRunPresentedAsLatest(
 export function latestUnheldRun(
   runs: ReadonlyArray<OrchestrationV2Run>,
 ): OrchestrationV2Run | null {
+  // The queue waits at a message held for editing, so no queued message makes the thread work.
+  const editHold = runs.some((run) => run.status === "queued" && run.editHeld === true);
   let latest: OrchestrationV2Run | null = null;
   for (const run of runs) {
-    // A message held for editing has not been sent yet, so it does not make the thread work.
-    if (run.status === "queued" && (run.queueHeld === true || run.editHeld === true)) continue;
+    if (run.status === "queued" && (editHold || run.queueHeld === true)) continue;
     if (outlivedBeforeStart(run, runs)) continue;
     if (latest === null || run.ordinal > latest.ordinal) latest = run;
   }

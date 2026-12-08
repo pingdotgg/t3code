@@ -1717,6 +1717,37 @@ it.effect("SQL queue readiness skips held runs without bypassing active work", (
   }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("SQL and memory shells present no queued run while one is held for editing", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const threadId = yield* addRolledBackRecoveryCandidate("edit-held-queue");
+    const run = (yield* store.getThreadProjection(threadId)).runs[0]!;
+    const now = yield* DateTime.now;
+    const queued = { ...run, status: "queued" as const, startedAt: null, completedAt: null };
+    for (const payload of [
+      { ...run, status: "completed" as const, startedAt: now, completedAt: now },
+      { ...queued, id: RunId.make("edit-held-queue:held"), ordinal: 2, editHeld: true },
+      // The queue waits at the held message, so this one behind it does not make the thread work.
+      { ...queued, id: RunId.make("edit-held-queue:behind"), ordinal: 3 },
+    ]) {
+      yield* store.apply({
+        id: EventId.make(`edit-held-queue:${payload.id}:${payload.status}`),
+        type: "run.updated",
+        threadId,
+        occurredAt: now,
+        payload,
+      });
+    }
+    for (const shell of [
+      (yield* store.getShellSnapshot()).threads.find((row) => row.id === threadId)!,
+      ProjectionStore.threadShellFromProjection(yield* store.getThreadProjection(threadId)),
+    ]) {
+      assert.equal(shell.latestRunId, run.id);
+      assert.equal(shell.status, "completed");
+    }
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect(
   "SQL and memory shells count active subagents during a running turn without counting owed deliveries",
   () =>
