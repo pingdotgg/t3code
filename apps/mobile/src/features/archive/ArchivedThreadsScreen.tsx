@@ -17,7 +17,8 @@ import { AppBar } from "../../components/ui/AppBar";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { T, useGT } from "gt-react-native";
 import { useMemo, useRef, type ComponentProps } from "react";
-import { useWindowDimensions, View } from "react-native";
+import { Platform, useWindowDimensions, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { RefreshControl } from "../../components/ui/RefreshControl";
 import { GestureDetector, useNativeGesture } from "react-native-gesture-handler";
 import type { SwipeableMethods } from "react-native-gesture-handler/ReanimatedSwipeable";
@@ -55,30 +56,30 @@ function ArchivedThreadsHeader(props: {
   const hasCustomFilter = props.selectedEnvironmentId !== null || props.sortOrder !== "newest";
   return (
     <AppBar
-      title={gt("Archived threads")}
+      title={gt`Archived threads`}
       onBack={() => navigation.goBack()}
       search={{
         value: props.searchQuery,
         onChangeText: props.onSearchQueryChange,
-        placeholder: gt("Search archived threads"),
-        compactPlaceholder: gt("Search", { $context: "search field placeholder" }),
+        placeholder: gt`Search archived threads`,
+        compactPlaceholder: gt({ context: "search field placeholder" })`Search`,
         mode: "inline",
         compactToolbar: width < 700,
       }}
       menus={[
         {
-          title: gt("Archived thread options"),
+          title: gt`Archived thread options`,
           icon: hasCustomFilter
             ? "line.3.horizontal.decrease.circle.fill"
             : "line.3.horizontal.decrease.circle",
           items: [
             {
               id: "environment",
-              title: gt("Environment", { $context: "filter menu heading" }),
+              title: gt({ context: "filter menu heading" })`Environment`,
               items: [
                 {
-                  id: "environment:all",
-                  title: gt("All environments"),
+                  id: "all-environments",
+                  title: gt`All environments`,
                   selected: props.selectedEnvironmentId === null,
                   onPress: () => props.onEnvironmentChange(null),
                 },
@@ -92,17 +93,17 @@ function ArchivedThreadsHeader(props: {
             },
             {
               id: "sort",
-              title: gt("Sort by archived date"),
+              title: gt`Sort by archived date`,
               items: [
                 {
                   id: "sort:newest",
-                  title: gt("Newest first"),
+                  title: gt`Newest first`,
                   selected: props.sortOrder === "newest",
                   onPress: () => props.onSortOrderChange("newest"),
                 },
                 {
                   id: "sort:oldest",
-                  title: gt("Oldest first"),
+                  title: gt`Oldest first`,
                   selected: props.sortOrder === "oldest",
                   onPress: () => props.onSortOrderChange("oldest"),
                 },
@@ -110,7 +111,7 @@ function ArchivedThreadsHeader(props: {
             },
             {
               id: "refresh",
-              title: gt("Refresh archived threads"),
+              title: gt`Refresh archived threads`,
               onPress: props.onRefresh,
             },
           ],
@@ -259,9 +260,9 @@ function ArchivedThreadRow(props: {
       onSwipeableClose={props.onSwipeableClose}
       onSwipeableWillOpen={props.onSwipeableWillOpen}
       primaryAction={{
-        accessibilityLabel: gt("Unarchive {title}", { title: props.thread.title }),
+        accessibilityLabel: gt`Unarchive ${{ title: props.thread.title }}`,
         icon: "arrow.uturn.backward",
-        label: gt("Unarchive", { $context: "verb, swipe action" }),
+        label: gt({ context: "verb, swipe action" })`Unarchive`,
         onPress: props.onUnarchive,
       }}
       simultaneousWith={props.simultaneousSwipeGesture}
@@ -281,7 +282,7 @@ function ArchiveError(props: { readonly message: string; readonly onRetry: () =>
       </Text>
       <Text className="mt-1 text-sm text-foreground-muted">{props.message}</Text>
       <View className="mt-3">
-        <Button label={gt("Try again")} tone="secondary" onPress={props.onRetry} />
+        <Button label={gt`Try again`} tone="secondary" onPress={props.onRetry} />
       </View>
     </View>
   );
@@ -304,6 +305,7 @@ export function ArchivedThreadsScreen(props: {
 }) {
   const { onDeleteThread, onUnarchiveThread } = props;
   const gt = useGT();
+  const insets = useSafeAreaInsets();
   const openSwipeableRef = useRef<SwipeableMethods | null>(null);
   const archiveScrollGesture = useNativeGesture();
   const environmentLabelsById = useMemo(
@@ -397,10 +399,10 @@ export function ArchivedThreadsScreen(props: {
       <EmptyState
         detail={
           isFiltered
-            ? gt("Try another search or environment.")
-            : gt("Threads you archive will appear here.")
+            ? gt`Try another search or environment.`
+            : gt`Threads you archive will appear here.`
         }
-        title={isFiltered ? gt("No matching threads") : gt("No archived threads")}
+        title={isFiltered ? gt`No matching threads` : gt`No archived threads`}
       />
     );
   }, [gt, isFiltered, isInitialLoad]);
@@ -425,7 +427,7 @@ export function ArchivedThreadsScreen(props: {
             renderScrollComponent={NativeScrollView}
             className="flex-1"
             contentContainerStyle={{
-              paddingBottom: 32,
+              paddingBottom: Platform.OS === "ios" ? 32 : Math.max(insets.bottom, 16) + 16,
               paddingHorizontal: 16,
               paddingTop: 4,
             }}

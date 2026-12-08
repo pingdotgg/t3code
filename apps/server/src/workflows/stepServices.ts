@@ -16,12 +16,13 @@ import { type StepReferences, stepReferences } from "./runReferences.ts";
 import type { WorkflowDefinition } from "./workflow.ts";
 import { type SubjectInput, subjectReference, WorkflowForge } from "./WorkflowForge.ts";
 import type { WorkflowError, WorkflowInputError } from "./Workflows.ts";
-import type {
-  ReferenceInput,
-  RunParent,
-  SignalAddress,
-  WorkflowRunStatus,
-  WorkflowStore,
+import {
+  prefixUpperBound,
+  type ReferenceInput,
+  type RunParent,
+  type SignalAddress,
+  type WorkflowRunStatus,
+  type WorkflowStore,
 } from "./WorkflowStore.ts";
 
 /** The shared store as rows of JSON text. `store` puts schemas on top. */
@@ -73,6 +74,9 @@ export interface RunFilter {
   readonly tag?: string | undefined;
   /** A subject's kind and key, or a web address matched as `t3 workflow list --subject` does. */
   readonly subject?: { readonly kind: string; readonly key: string } | string | undefined;
+  /** Only runs listed after the run with this id. */
+  readonly before?: string | undefined;
+  readonly limit?: number | undefined;
 }
 
 /** Signals from the step that is running. Its signals are numbered, so a retry sends the same ones. */
@@ -289,8 +293,6 @@ export const layerKeyValues = Layer.effect(
   KeyValues,
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
-    // LIKE would read `%` and `_` in a prefix as patterns; a range does not.
-    const after = (prefix: string) => `${prefix}\u{10FFFF}`;
     return KeyValues.of({
       get: Effect.fn("KeyValues.get")(function* (key) {
         const rows = yield* sql<{ value_json: string }>`
@@ -311,9 +313,12 @@ export const layerKeyValues = Layer.effect(
         yield* sql`DELETE FROM workflow_store WHERE key = ${key}`.pipe(Effect.orDie);
       }),
       list: Effect.fn("KeyValues.list")(function* (prefix) {
+        // LIKE would read `%` and `_` in a prefix as patterns; a range does not.
+        const end = prefixUpperBound(prefix);
         const rows = yield* sql<{ key: string; value_json: string }>`
           SELECT key, value_json FROM workflow_store
-          WHERE key >= ${prefix} AND key < ${after(prefix)} ORDER BY key
+          WHERE ${sql.and([sql`key >= ${prefix}`, ...(end === null ? [] : [sql`key < ${end}`])])}
+          ORDER BY key
         `.pipe(Effect.orDie);
         return rows.map((row) => ({ key: row.key, valueJson: row.value_json }));
       }),
@@ -501,9 +506,9 @@ export const withdraw = (options: {
   });
 
 /**
- * Find runs: of one workflow, in one status, started with a key that begins with `keyPrefix`,
- * tagged with `tag`, about `subject`, or with an open question of `kind`. Newest first, 500 at
- * most. Inside `step` or `onEnd` only: the answer changes over time.
+ * Find runs by workflow, status, `keyPrefix`, `tag`, `subject` or open question `kind`. Newest
+ * first, `limit` (1 to 500, default 500) at most; pass the last run's `id` as `before` for the
+ * next page, and a shorter page is the last. Inside `step` or `onEnd` only: the answer changes.
  */
 export const runs = (filter?: {
   readonly workflow?: WorkflowName;
@@ -512,9 +517,24 @@ export const runs = (filter?: {
   readonly kind?: string;
   readonly tag?: string;
   readonly subject?: SubjectInput;
+  readonly before?: string | undefined;
+  readonly limit?: number;
 }) =>
   Effect.flatMap(Runs, (all) => {
-    checkOptions("runs", filter, ["workflow", "status", "keyPrefix", "kind", "tag", "subject"]);
+    checkOptions("runs", filter, [
+      "workflow",
+      "status",
+      "keyPrefix",
+      "kind",
+      "tag",
+      "subject",
+      "before",
+      "limit",
+    ]);
+    const limit = filter?.limit;
+    if (limit !== undefined && !(Number.isInteger(limit) && limit >= 1 && limit <= 500)) {
+      throw new Error(`runs' \`limit\` is a whole number from 1 to 500, not ${String(limit)}.`);
+    }
     const about =
       filter?.subject === undefined ? undefined : subjectReference("runs' subject", filter.subject);
     return all.list({
@@ -530,5 +550,7 @@ export const runs = (filter?: {
       keyPrefix: filter?.keyPrefix,
       kind: filter?.kind,
       tag: filter?.tag,
+      before: filter?.before,
+      limit,
     });
   });

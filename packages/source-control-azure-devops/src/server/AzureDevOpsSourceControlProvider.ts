@@ -49,8 +49,7 @@ export const discovery = {
   executable: "az",
   versionArgs: ["--version"],
   authArgs: ["account", "show", "--query", "user.name", "-o", "tsv"],
-  // `az --version` starts Python and takes ~6s on Windows, exceeding the default probe timeout.
-  probeTimeoutMs: 20_000,
+  probeTimeoutMs: AzureDevOpsCli.AZ_TIMEOUT_MS,
   parseAuth: parseAzureAuth,
   installHint:
     "Install the Azure command-line tools (`az`), then enable Azure DevOps support with `az extension add --name azure-devops`.",
@@ -118,7 +117,7 @@ export const make = Effect.gen(function* () {
         });
         return yield* AzureDevOpsChangeRequestTemplate.detect(
           cwd,
-          defaultRef.stdout.trim(),
+          defaultRef.stdout.replace(/\r?\n$/, ""),
           git.execute,
         );
       },

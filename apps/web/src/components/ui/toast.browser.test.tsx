@@ -2,7 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
-import { AnchoredToastProvider, ToastProvider, toastManager } from "./toast";
+import { ToastProvider, toastManager } from "./toast";
 
 describe("toastManager", () => {
   it("shows a toast added before any provider mounted", async () => {
@@ -13,22 +13,20 @@ describe("toastManager", () => {
     await expect.element(page.getByText("Raised before the first render")).toBeVisible();
   });
 
-  it("exposes one Notifications landmark when both toast providers mount", async () => {
-    await using _screen = await render(
-      <ToastProvider>
-        <AnchoredToastProvider>{null}</AnchoredToastProvider>
-      </ToastProvider>,
-    );
+  it("clamps a long error description unless the toast asks for all of it", async () => {
+    const clamped = "Clamped: the peer said no. ".repeat(8);
+    const whole = "Whole: the peer said no. ".repeat(8);
+    toastManager.add({ type: "error", title: "Clamped error", description: clamped });
+    toastManager.add({
+      type: "error",
+      title: "Whole error",
+      description: whole,
+      data: { fullDescription: true },
+    });
 
-    const notifications = page.getByRole("region", { name: "Notifications" });
-    await expect.element(notifications.first()).toBeInTheDocument();
-    expect(
-      notifications.elements(),
-      "only the corner toast viewport should be a Notifications landmark",
-    ).toHaveLength(1);
-    await expect.element(notifications).toHaveAttribute("data-slot", "toast-viewport");
+    await using _screen = await render(<ToastProvider>{null}</ToastProvider>);
 
-    const anchoredViewport = document.querySelector("[data-slot=toast-viewport-anchored]");
-    expect(anchoredViewport).toHaveAttribute("aria-live", "polite");
+    await expect.element(page.getByText(clamped.trim())).toHaveClass("line-clamp-4");
+    await expect.element(page.getByText(whole.trim())).not.toHaveClass("line-clamp-4");
   });
 });

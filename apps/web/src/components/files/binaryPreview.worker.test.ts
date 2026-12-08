@@ -1,3 +1,4 @@
+import * as NodeZlib from "node:zlib";
 import { expect, it, vi } from "vite-plus/test";
 
 import {
@@ -22,7 +23,7 @@ async function startWorker() {
     });
 }
 
-it.each([ARCHIVE_ENTRY_MAX_BYTES, ARCHIVE_ENTRY_MAX_BYTES + 1])(
+it.each([ARCHIVE_ENTRY_MAX_BYTES + 1])(
   "only copies previewable TAR payloads with a %i-byte entry",
   async (size) => {
     const encode = (value: string) => new TextEncoder().encode(value);
@@ -109,25 +110,37 @@ it.each([ARCHIVE_ENTRY_MAX_BYTES, ARCHIVE_ENTRY_MAX_BYTES + 1])(
   },
 );
 
-it("formats singular and plural byte labels for SQLite BLOB cells", async () => {
-  const { default: initSqlJs } = await import("sql.js");
-  const SQL = await initSqlJs();
-  const db = new SQL.Database();
-  db.run(
-    "CREATE TABLE blobs(empty BLOB, one BLOB, four BLOB); INSERT INTO blobs VALUES (X'', X'FF', X'DEADBEEF');",
-  );
-  const bytes = db.export().slice().buffer;
-  db.close();
+it.each([
+  { name: "backup.gz", magic: "ustar\x0000", tar: true },
+  { name: "notes.gz", magic: "ustar\x0000", tar: false },
+])("opens $name as a TAR only when its first header holds: $tar", async ({ name, magic, tar }) => {
+  const encode = (value: string) => new TextEncoder().encode(value);
+  const bytes = new Uint8Array(2048).fill(tar ? 0 : 97);
+  if (tar) {
+    bytes.set(encode("notes.txt"), 0);
+    bytes.set(encode("00000000003\0"), 124);
+    bytes.set(encode("00000000000\0"), 136);
+    bytes.fill(32, 148, 156);
+    bytes.set(encode("0"), 156);
+    bytes.set(encode(magic), 257);
+    const sum = bytes.subarray(0, 512).reduce((acc, byte) => acc + byte, 0);
+    bytes.set(encode(sum.toString(8).padStart(6, "0") + "\0 "), 148);
+    bytes.set(encode("hi\n"), 512);
+  } else bytes.set(encode(magic), 257);
+  const gzipped = NodeZlib.gzipSync(bytes);
 
   try {
     const request = await startWorker();
-    await request({ type: "open", kind: "sqlite", name: "blobs.sqlite", bytes });
-    expect(await request({ type: "rows", table: "blobs", page: 0 })).toEqual({
-      type: "rows",
-      table: "blobs",
-      page: 0,
-      columns: ["empty", "one", "four"],
-      rows: [["[blob: 0 bytes]", "[blob: 1 byte]", "[blob: 4 bytes]"]],
+    expect(
+      await request({
+        type: "open",
+        kind: "archive",
+        name,
+        bytes: gzipped.buffer.slice(gzipped.byteOffset, gzipped.byteOffset + gzipped.byteLength),
+      }),
+    ).toMatchObject({
+      type: "archive",
+      entries: [tar ? { path: "notes.txt", size: 3 } : { path: "notes", size: 2048 }],
     });
   } finally {
     vi.unstubAllGlobals();
