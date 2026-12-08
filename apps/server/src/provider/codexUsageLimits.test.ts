@@ -1,5 +1,5 @@
 import * as DateTime from "effect/DateTime";
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts";
+import { ProviderDriverKind } from "@t3tools/contracts";
 import { exhaustedUsageWindow } from "@t3tools/shared/usageLimits";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -27,20 +27,7 @@ describe("codexRateLimitsToLimits", () => {
     });
     expect(
       exhaustedUsageWindow(
-        {
-          instanceId: ProviderInstanceId.make("codex"),
-          driver: ProviderDriverKind.make("codex"),
-          enabled: true,
-          installed: true,
-          version: null,
-          status: "ready",
-          auth: { status: "authenticated" },
-          checkedAt,
-          models: [],
-          slashCommands: [],
-          skills: [],
-          usageLimits,
-        },
+        { driver: ProviderDriverKind.make("codex"), usageLimits },
         Date.parse(checkedAt),
         "gpt-6.1-sol",
       ),

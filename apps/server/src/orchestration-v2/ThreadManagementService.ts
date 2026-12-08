@@ -107,7 +107,11 @@ export function withCreationProvenance(
       } = command;
       return { ...rest, ...provenance };
     }
-    case "message.dispatch":
+    case "message.dispatch": {
+      // Only the server stamps early usage-limit clearance, so a client cannot forge it.
+      const { usageLimitClearedAt: _usageLimitClearedAt, ...rest } = command;
+      return { ...rest, ...provenance };
+    }
     case "thread.fork":
     case "thread.merge_back":
     case "delegated_task.request":

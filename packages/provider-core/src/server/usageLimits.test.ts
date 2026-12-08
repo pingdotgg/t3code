@@ -69,7 +69,74 @@ describe("applyUsageLimitsUpdate", () => {
     expect(next).not.toBe(published);
     expect(next).toEqual({
       checkedAt: "2026-09-03T12:00:05.000Z",
-      windows: [{ ...session, usedPercent: 55 }, weekly],
+      windows: [
+        { ...session, usedPercent: 55 },
+        { ...weekly, checkedAt },
+      ],
+    });
+
+    // Do not inherit a previous resetsAt that has already passed before the new update.
+    const afterExpiredReset = applyUsageLimitsUpdate({
+      previous: published,
+      checkedAt: "2026-09-03T14:05:00.000Z",
+      update: {
+        windows: [{ id: "five_hour", kind: "session", label: "Session", usedPercent: 100 }],
+      },
+    });
+    expect(afterExpiredReset?.windows[0]).toEqual({
+      id: "five_hour",
+      kind: "session",
+      label: "Session",
+      usedPercent: 100,
+      windowDurationMins: 300,
+    });
+  });
+
+  it("preserves older per-window checkedAt across partial updates until refreshed", () => {
+    const first = applyUsageLimitsUpdate({
+      previous: published,
+      checkedAt: "2026-09-03T12:00:05.000Z",
+      update: { windows: [{ ...session, usedPercent: 55 }] },
+    });
+    const second = applyUsageLimitsUpdate({
+      previous: first,
+      checkedAt: "2026-09-03T12:00:10.000Z",
+      update: { windows: [{ ...session, usedPercent: 60 }] },
+    });
+    expect(second).toEqual({
+      checkedAt: "2026-09-03T12:00:10.000Z",
+      windows: [
+        { ...session, usedPercent: 60 },
+        { ...weekly, checkedAt },
+      ],
+    });
+    // Once the untouched window is reported again—even with the same percent—its carried-forward
+    // timestamp refreshes to the new snapshot's checkedAt; repeating it again stays a no-op.
+    const refreshedUnchanged = applyUsageLimitsUpdate({
+      previous: second,
+      checkedAt: "2026-09-03T12:00:12.000Z",
+      update: { windows: [weekly] },
+    });
+    expect(refreshedUnchanged).toEqual({
+      checkedAt: "2026-09-03T12:00:12.000Z",
+      windows: [{ ...session, usedPercent: 60, checkedAt: "2026-09-03T12:00:10.000Z" }, weekly],
+    });
+    expect(
+      applyUsageLimitsUpdate({
+        previous: refreshedUnchanged,
+        checkedAt: "2026-09-03T12:00:13.000Z",
+        update: { windows: [weekly] },
+      }),
+    ).toBe(refreshedUnchanged);
+
+    const third = applyUsageLimitsUpdate({
+      previous: second,
+      checkedAt: "2026-09-03T12:00:15.000Z",
+      update: { windows: [{ ...session, usedPercent: 65 }, weekly] },
+    });
+    expect(third).toEqual({
+      checkedAt: "2026-09-03T12:00:15.000Z",
+      windows: [{ ...session, usedPercent: 65 }, weekly],
     });
   });
 });
@@ -102,6 +169,41 @@ describe("resolveUsageLimitsAfterProbe", () => {
     const newer = { ...probed, checkedAt: "2026-09-03T12:00:06.000Z" };
     expect(resolveUsageLimitsAfterProbe({ published: live, probed: sameTime })).toEqual(sameTime);
     expect(resolveUsageLimitsAfterProbe({ published: live, probed: newer })).toEqual(newer);
+  });
+
+  it("reconciles overlapping windows by per-window timestamp when a partial update advanced checkedAt", () => {
+    const partialLive = {
+      checkedAt: "2026-09-03T12:00:04.000Z",
+      windows: [
+        { ...session, usedPercent: 0, checkedAt: "2026-09-03T12:00:02.000Z" },
+        { ...weekly, usedPercent: 55 },
+      ],
+    };
+    const probed = {
+      checkedAt: "2026-09-03T12:00:03.000Z",
+      windows: [
+        { ...session, usedPercent: 100 },
+        { ...weekly, usedPercent: 50 },
+      ],
+    };
+
+    expect(resolveUsageLimitsAfterProbe({ published: partialLive, probed })).toEqual({
+      checkedAt: "2026-09-03T12:00:04.000Z",
+      windows: [
+        { ...session, usedPercent: 100, checkedAt: "2026-09-03T12:00:03.000Z" },
+        { ...weekly, usedPercent: 55 },
+      ],
+    });
+
+    // An older probe must not restore a window removed by a newer complete snapshot.
+    const completeLive = {
+      checkedAt: "2026-09-03T12:00:05.000Z",
+      windows: [{ ...session, usedPercent: 0 }],
+    };
+    expect(resolveUsageLimitsAfterProbe({ published: completeLive, probed })).toEqual({
+      checkedAt: "2026-09-03T12:00:05.000Z",
+      windows: [{ ...session, usedPercent: 0 }],
+    });
   });
 
   it("keeps the last good windows through a failed probe but not an unsupported one", () => {

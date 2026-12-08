@@ -98,6 +98,34 @@ describe("thread execution presentation", () => {
       lastError: "Plan limit reached",
       lastErrorClass: "usage_limit",
       lastErrorSource: "limit-error@2026-07-28T10:00:00.000Z",
+      usageLimitResetAt: null,
+    });
+    const savedResetAt = "2026-07-28T12:00:00.000Z";
+    const waitingRecovery = {
+      runId: failed.id,
+      resetAt: savedResetAt,
+      autoResume: true,
+      waitForReset: true,
+    };
+    expect(
+      deriveThreadRuntime({
+        ...projection,
+        thread: { ...projection.thread, limitRecovery: waitingRecovery },
+      }),
+    ).toMatchObject({
+      lastErrorClass: "usage_limit",
+      usageLimitResetAt: savedResetAt,
+    });
+    const explicitResetAt = "2026-07-28T13:00:00.000Z";
+    expect(
+      deriveThreadRuntime({
+        ...projection,
+        thread: { ...projection.thread, limitRecovery: waitingRecovery },
+        turnItems: [{ ...item, failure: { ...item.failure, resetAt: explicitResetAt } }],
+      }),
+    ).toMatchObject({
+      lastErrorClass: "usage_limit",
+      usageLimitResetAt: explicitResetAt,
     });
     // A retried run fails again through the same item, so only its failure time tells it apart.
     const later = DateTime.makeUnsafe("2026-07-28T10:05:00.000Z");
