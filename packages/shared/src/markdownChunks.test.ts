@@ -245,6 +245,10 @@ describe("splitMarkdown", () => {
       "> ===",
       "[ql]: /continues-the-quoted-list-item",
       "",
+      "> [qd]: /a-quoted-definition",
+      "> ===",
+      "[qx]: /continues-the-quoted-paragraph",
+      "",
       "> Quoted text",
       "[qp]: /continues-the-quoted-paragraph",
       "",
@@ -304,7 +308,7 @@ describe("splitMarkdown", () => {
       "  ```",
     ].join("\n");
     expect(splitMarkdown(text).definitions).toBe(
-      "[site]: https://example.com\n[b]: https://example.com/badge.svg 'Badge'\n[h]: /after-heading\n[t]: /after-break\n[qh]: /after-a-quoted-heading\n[qf]: /after-a-quoted-fence\n[qfm]: /after-a-quoted-fence-with-dollars\n[qt]: /after-a-quoted-break\n[qs]: /after-a-quoted-setext-heading\n[fence]: /after-fence\n[comment]: /after-a-closed-comment\n[html]: /after-an-html-block\n[one-line]: /after-a-one-line-comment\n[pre]: /after-a-one-line-html-block",
+      "[site]: https://example.com\n[b]: https://example.com/badge.svg 'Badge'\n[h]: /after-heading\n[t]: /after-break\n[qh]: /after-a-quoted-heading\n[qf]: /after-a-quoted-fence\n[qfm]: /after-a-quoted-fence-with-dollars\n[qt]: /after-a-quoted-break\n[qs]: /after-a-quoted-setext-heading\n[qd]: </a-quoted-definition>\n[fence]: /after-fence\n[comment]: /after-a-closed-comment\n[html]: /after-an-html-block\n[one-line]: /after-a-one-line-comment\n[pre]: /after-a-one-line-html-block",
     );
     const frontmatter = ["---", "title: x", "...", "[fm]: /after-frontmatter", "", "# A"];
     expect(splitMarkdown(frontmatter.join("\n")).definitions).toBe("[fm]: /after-frontmatter");

@@ -1040,6 +1040,8 @@ function splitMarkdownBlocks(
   let afterQuotedTextDepth = 0;
   // List items inside a quote own its later lines, so their underlines are not quoted headings.
   let afterQuotedList = false;
+  // A quoted paragraph that opens with a link definition never becomes setext heading content.
+  let afterQuotedDefinition = false;
   // A `$$` inside a quoted fence is code; a shallower quote line ends the fence with its quote.
   let quotedFence: { marker: string; depth: number } | undefined;
   // Remark-math's quoted `$$` can turn the quoted lines after it into paragraph text.
@@ -1237,6 +1239,7 @@ function splitMarkdownBlocks(
     let closedQuoteLeaf = false;
     let quotedTextDepth = 0;
     let quotedList = false;
+    let quotedDefinition = false;
     let setextHeading = false;
 
     // A block at the margin after a blank line closes every quote and list.
@@ -1736,13 +1739,18 @@ function splitMarkdownBlocks(
             quoted === undefined
               ? lazyQuoteLine && afterQuotedList
               : afterQuotedList || LIST_ITEM.test(quotedContent);
-          if (
+          const quotedParagraphLine =
             quotedProse &&
             !closedQuoteLeaf &&
             !quotedList &&
             (depth === afterQuotedTextDepth || !INDENTED_CODE.test(quotedContent)) &&
-            !opensNonParagraph(quotedContent, math)
-          ) {
+            !opensNonParagraph(quotedContent, math);
+          quotedDefinition =
+            (quotedParagraphLine &&
+              (afterQuotedDefinition ||
+                (depth !== afterQuotedTextDepth && LINK_DEFINITION_START.test(quotedContent)))) ||
+            (lazyQuoteLine && afterQuotedDefinition);
+          if (quotedParagraphLine && !quotedDefinition) {
             quotedTextDepth = depth;
           } else if (lazyQuoteLine) {
             quotedTextDepth = afterQuotedTextDepth;
@@ -1800,6 +1808,7 @@ function splitMarkdownBlocks(
     afterClosedQuoteLeaf = closedQuoteLeaf;
     afterQuotedTextDepth = quotedTextDepth;
     afterQuotedList = quotedList;
+    afterQuotedDefinition = quotedDefinition;
     afterHeading =
       !handledAsFootnote &&
       closes === null &&
