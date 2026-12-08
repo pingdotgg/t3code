@@ -22,6 +22,7 @@ import {
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -950,28 +951,33 @@ const make = Effect.gen(function* () {
       return yield* settled(parentThreadId, taskId);
     }
     if (!isTerminal(waited.status)) return false;
-    // The thread there names the run that answers for this one, leaving out runs other sends
-    // started. A peer from before that may name another follow-up's run; then this task's answer
-    // is its own run's latest restart, the one waited on.
-    const resultRunId = waited.resultRun?.runId;
-    const anotherTasks =
-      resultRunId !== undefined &&
-      resultRunId !== waited.runId &&
-      (yield* threads
-        .getThreadRecords(parentThreadId, ["subagents"])
-        .pipe(
-          Effect.map(({ subagents }) =>
-            subagents.some(
-              (other) =>
-                other.id !== taskId &&
-                other.remoteChild?.environmentId === remote.environmentId &&
-                other.remoteChild.threadId === remote.threadId &&
-                other.remoteChild.runId === resultRunId,
-            ),
-          ),
-        ));
+    // A peer without `runScopedThreadWait` names the thread's latest answer, which may be another
+    // open follow-up's run or its restart, and no run id here names a restart. While another task
+    // shares the thread, this task's answer is then its own run's latest restart, the one waited on.
+    const sharedThread =
+      waited.resultRun !== undefined &&
+      waited.resultRun.runId !== waited.runId &&
+      (yield* threads.getThreadRecords(parentThreadId, ["subagents"]).pipe(
+        Effect.map(({ subagents }) => {
+          const recordedAt = subagents.find((task) => task.id === taskId)?.startedAt ?? null;
+          return subagents.some(
+            (other) =>
+              other.id !== taskId &&
+              other.remoteChild?.environmentId === remote.environmentId &&
+              other.remoteChild.threadId === remote.threadId &&
+              // One that settled before this was recorded ran before it there.
+              (recordedAt === null ||
+                other.completedAt === null ||
+                DateTime.isGreaterThan(other.completedAt, recordedAt)),
+          );
+        }),
+      )) &&
+      !(yield* links.resolve(remote.environmentId).pipe(
+        Effect.map((peer) => peer.capabilities.runScopedThreadWait === true),
+        Effect.orElseSucceed(() => false),
+      ));
     const resultRun =
-      waited.resultRun !== undefined && !anotherTasks
+      waited.resultRun !== undefined && !sharedThread
         ? waited.resultRun
         : { runId: waited.runId, status: waited.status };
     const result = yield* lastReply(
