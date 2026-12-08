@@ -245,6 +245,13 @@ export const make = Effect.fn("CuaWindowPreview.make")(function* (
     return created;
   });
 
+  // Under reconcile's lock, so it cannot drop an entry between its creation and its claim.
+  const claim = (threadId: ThreadId, mark: (preview: ThreadPreview) => void) =>
+    previewFor(threadId).pipe(
+      Effect.tap((preview) => Effect.sync(() => mark(preview))),
+      mutex.withPermits(1),
+    );
+
   /**
    * One capture loop per thread, running only while a client is subscribed
    * and the agent is mid-turn with Cua attached. The SDK client lives for the
@@ -320,7 +327,7 @@ export const make = Effect.fn("CuaWindowPreview.make")(function* (
               return isCurrent()
                 ? publish(preview, {
                     status: "unavailable",
-                    detail: typeof error.cause === "string" ? error.cause : error.message,
+                    detail: error.message,
                   })
                 : Effect.void;
             },
@@ -348,34 +355,29 @@ export const make = Effect.fn("CuaWindowPreview.make")(function* (
       ),
   );
 
-  const reconcile = (threadId: ThreadId) =>
-    mutex.withPermits(1)(
-      Effect.gen(function* () {
-        const preview = threads.get(threadId);
-        if (!preview) return;
-        const socketPath = (yield* mcpSessions.read(threadId))?.cuaDriver?.socketPath;
-        const shouldRun = preview.live && preview.subscribers > 0 && socketPath !== undefined;
-        if (shouldRun && !preview.loop) {
-          const loopScope = yield* Scope.fork(scope);
-          preview.loop = loopScope;
-          yield* refreshLoop(threadId, preview, socketPath).pipe(
-            Effect.scoped,
-            Effect.forkIn(loopScope),
-          );
-          return;
-        }
-        if (!shouldRun && preview.loop) {
-          const loopScope = preview.loop;
-          preview.loop = undefined;
-          yield* Scope.close(loopScope, Exit.void);
-          if (preview.subscribers === 0) {
-            threads.delete(threadId);
-          } else if (!preview.live) {
-            yield* publish(preview, IDLE_STATE);
-          }
-        }
-      }),
-    );
+  const reconcile = Effect.fn("CuaWindowPreview.reconcile")(function* (threadId: ThreadId) {
+    const preview = threads.get(threadId);
+    if (!preview) return;
+    const socketPath = (yield* mcpSessions.read(threadId))?.cuaDriver?.socketPath;
+    const shouldRun = preview.live && preview.subscribers > 0 && socketPath !== undefined;
+    if (shouldRun && !preview.loop) {
+      const loopScope = yield* Scope.fork(scope);
+      preview.loop = loopScope;
+      yield* refreshLoop(threadId, preview, socketPath).pipe(
+        Effect.scoped,
+        Effect.forkIn(loopScope),
+      );
+      return;
+    }
+    if (!shouldRun && preview.loop) {
+      const loopScope = preview.loop;
+      preview.loop = undefined;
+      yield* Scope.close(loopScope, Exit.void);
+      if (preview.subscribers > 0 || preview.live) yield* publish(preview, IDLE_STATE);
+    }
+    // A live turn keeps its entry so a returning subscriber restarts capture.
+    if (!preview.loop && preview.subscribers === 0 && !preview.live) threads.delete(threadId);
+  }, mutex.withPermits(1));
 
   // A provider turn running on a thread with Cua attached makes it live; any
   // terminal status ends it.
@@ -385,8 +387,10 @@ export const make = Effect.fn("CuaWindowPreview.make")(function* (
     if (event.type !== "provider-turn.updated") return;
     const status = event.payload.status;
     if (status === "running") {
-      const preview = yield* previewFor(event.threadId);
-      preview.live = (yield* mcpSessions.read(event.threadId))?.cuaDriver?.socketPath !== undefined;
+      const live = (yield* mcpSessions.read(event.threadId))?.cuaDriver?.socketPath !== undefined;
+      yield* claim(event.threadId, (preview) => {
+        preview.live = live;
+      });
       yield* reconcile(event.threadId);
     } else if (status !== "pending") {
       clearCuaWindowTarget(event.threadId);
@@ -408,15 +412,16 @@ export const make = Effect.fn("CuaWindowPreview.make")(function* (
   const stream = (threadId: ThreadId): Stream.Stream<CuaWindowPreviewState> =>
     Stream.unwrap(
       Effect.gen(function* () {
-        const preview = yield* previewFor(threadId);
-        const subscription = yield* PubSub.subscribe(preview.changes);
-        preview.subscribers += 1;
+        const preview = yield* claim(threadId, (preview) => {
+          preview.subscribers += 1;
+        });
         yield* Effect.addFinalizer(() =>
           Effect.suspend(() => {
             preview.subscribers -= 1;
             return reconcile(threadId);
           }),
         );
+        const subscription = yield* PubSub.subscribe(preview.changes);
         yield* reconcile(threadId);
         return Stream.concat(Stream.make(preview.state), Stream.fromSubscription(subscription));
       }),

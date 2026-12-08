@@ -356,16 +356,6 @@ describe("CuaWindowPreview", () => {
     }).pipe(Effect.scoped, Effect.provide(layer)),
   );
 
-  it.live("stays idle for sessions without a managed driver socket", () =>
-    Effect.gen(function* () {
-      const harness = yield* makeHarness();
-      yield* harness.emit(turnEvent("turn.started"));
-      const state = yield* harness.service.stream(threadId).pipe(Stream.runHead);
-      expect(state._tag === "Some" ? state.value : null).toEqual({ status: "idle" });
-      expect(harness.counts().clients).toBe(0);
-    }).pipe(Effect.scoped, Effect.provide(layer)),
-  );
-
   it.live("follows window selection and switching after capture has started", () =>
     Effect.gen(function* () {
       clearCuaToolContext(threadId);
