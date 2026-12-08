@@ -34,6 +34,7 @@ function makeHarness(environmentIds: ReadonlyArray<EnvironmentId> = [environment
   const snapshotAtom = Atom.family((_environmentId: EnvironmentId) =>
     Atom.make<OrchestrationV2ShellSnapshot | null>(v2ShellSnapshot),
   );
+  const threadGroupsEnabledAtom = Atom.family((_environmentId: EnvironmentId) => Atom.make(true));
   const catalogValueAtom = Atom.make({
     isReady: true,
     entries: new Map(
@@ -57,16 +58,42 @@ function makeHarness(environmentIds: ReadonlyArray<EnvironmentId> = [environment
     snapshotAtom,
     catalogValueAtom,
     connectionPhaseAtom,
+    threadGroupsEnabledAtom,
     threads: createEnvironmentThreadShellAtoms({
       catalogValueAtom,
       snapshotAtom,
       connectionPhaseAtom,
       hiddenThreadTagsAtom: () => Atom.make(null),
+      threadGroupsEnabledAtom,
     }),
   };
 }
 
 describe("v2 thread shell lists", () => {
+  it("reads a machine's threads as ungrouped while its Thread groups setting is off", () => {
+    const { registry, threads, snapshotAtom, threadGroupsEnabledAtom } = makeHarness([
+      environmentId,
+      remoteEnvironmentId,
+    ]);
+    const group = { id: "launch", name: "Launch week" };
+    for (const id of [environmentId, remoteEnvironmentId]) {
+      registry.set(snapshotAtom(id), {
+        ...v2ShellSnapshot,
+        threads: [{ ...v2ThreadShell, group }],
+      });
+    }
+    const remoteRef = { environmentId: remoteEnvironmentId, threadId: v2ThreadShell.id };
+    const groups = () =>
+      registry.get(threads.threadShellsAtom).map((thread) => thread.group ?? null);
+
+    registry.set(threadGroupsEnabledAtom(remoteEnvironmentId), false);
+    expect(groups()).toEqual([group, null]);
+    expect(registry.get(threads.threadShellAtom(remoteRef))?.group ?? null).toBeNull();
+
+    registry.set(threadGroupsEnabledAtom(remoteEnvironmentId), true);
+    expect(groups()).toEqual([group, group]);
+  });
+
   it("updates cached point and list reads on connection loss and recovery without changing runtime", () => {
     const { registry, threads, snapshotAtom, connectionPhaseAtom } = makeHarness([
       environmentId,
