@@ -70,8 +70,14 @@ const TYPE_TIMEOUT_MS = 3_000;
 /** Lets a person see where the pointer lands before it acts. */
 const POINTER_LEAD_MS = 160;
 
+// xa11y reports a secure field's AX role as plain text_field, so read the raw role too.
 const secure = (element: Element) =>
-  /password|secure/i.test(`${element.role} ${String(element.raw.ax_subrole ?? "")}`);
+  /password|secure/i.test(
+    `${element.role} ${String(element.raw.ax_role ?? "")} ${String(element.raw.ax_subrole ?? "")}`,
+  );
+// xa11y names a top-level window with the AXDialog subrole a dialog.
+const isWindow = (element: { readonly role: string }) =>
+  element.role === "window" || element.role === "dialog";
 const clippedValue = (element: { readonly value: string | null }) =>
   element.value?.slice(0, 1000) ?? null;
 const sameBounds = (a: Rect | null, b: Rect | null) =>
@@ -228,7 +234,7 @@ async function appByName(App: Xa11y["App"], name: string): Promise<App | undefin
       throw cause;
     });
     if (app?.name !== name) continue;
-    if ((await app.children()).some((child) => child.role === "window")) return app;
+    if ((await app.children()).some(isWindow)) return app;
     first ??= app;
   }
   return first;
@@ -252,7 +258,7 @@ async function reread(
     const child = (await element.children())[index];
     if (!child) return undefined;
     element = child;
-    if (element.role === "window") window ??= element;
+    if (isWindow(element)) window ??= element;
   }
   return sameIdentity(element, target) ? { element, window, path } : undefined;
 }
@@ -272,16 +278,16 @@ async function resolve(app: App, target: ElementTarget): Promise<Resolved | unde
       break;
     }
     element = child;
-    if (element.role === "window") window ??= element;
+    if (isWindow(element)) window ??= element;
   }
   if (found && identityMatches(element, target)) return { element, window, path: target.path };
   const children = await app.children();
   const home = children[target.path[0] ?? -1];
   const scopes =
-    home?.role === "window"
+    home && isWindow(home)
       ? [{ element: home, path: [target.path[0]!] }]
       : children.flatMap((child, index) =>
-          child.role === "window" ? [{ element: child, path: [index] }] : [],
+          isWindow(child) ? [{ element: child, path: [index] }] : [],
         );
   const matches: Resolved[] = [];
   let visited = 0;
@@ -541,9 +547,7 @@ async function captureWindow(
   // A rooted snapshot's pixels must show the root's own window, never another one.
   const target = rooted
     ? (window?.bounds ?? null)
-    : (window?.bounds ??
-      (await app.children()).find((item) => item.role === "window")?.bounds ??
-      null);
+    : (window?.bounds ?? (await app.children()).find(isWindow)?.bounds ?? null);
   const windows = native.windows(app.pid).filter((item) => item.layer === 0);
   const match =
     (target &&
@@ -887,8 +891,7 @@ async function pointerGesture(
       if (point && !within(point, live.bounds)) return { ok: false, code: "target_changed" };
     captured = { id: live.id, bounds: live.bounds };
     window ??= (await app.children()).find(
-      (item) =>
-        item.role === "window" && !!item.bounds && sameWindowBounds(item.bounds, live.bounds),
+      (item) => isWindow(item) && !!item.bounds && sameWindowBounds(item.bounds, live.bounds),
     );
   }
   if (action.kind !== "drag") {
