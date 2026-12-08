@@ -1,4 +1,9 @@
-import { THREAD_LIST_SETTLED_PAGE_COUNT } from "@t3tools/client-runtime/state/thread-list";
+import type { HomeProjectScope } from "@t3tools/client-runtime/state/home-project-scopes";
+import { groupIconFallbacks } from "@t3tools/client-runtime/state/project-grouping";
+import {
+  THREAD_LIST_SETTLED_PAGE_COUNT,
+  type ProjectFolderDot,
+} from "@t3tools/client-runtime/state/thread-list";
 import { msg, plural, part } from "gt-i18n";
 import { Text, View } from "nitro-ui-renderer";
 
@@ -6,8 +11,9 @@ import { useMessages } from "../../i18n/messages.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
+import { ProjectFavicon } from "../../ui/ProjectFavicon.tsx";
 import { useSafeArea } from "../../ui/safeArea.ts";
-import { useTheme } from "../../ui/theme.ts";
+import { useTheme, type Theme } from "../../ui/theme.ts";
 
 const SHELF_LABELS = {
   working: msg({ context: "thread list section" })`Working`,
@@ -42,13 +48,149 @@ export function ShelfHeader(props: {
         paddingRight: props.sidebarPane === true ? SIDEBAR_EDGE_INSET : 20,
       }}
     >
-      <Text fontSize={13} fontWeight="medium" color={color} numberOfLines={1} layout={{ flex: 1 }}>
+      <Text
+        fontSize={13}
+        fontWeight="medium"
+        color={color}
+        numberOfLines={1}
+        iosRenderer="core-text"
+        layout={{ flex: 1 }}
+      >
         {m(SHELF_LABELS[props.kind])}
       </Text>
       <Text fontSize={13} color={color}>
         {String(props.count)}
       </Text>
       <Icon name={props.expanded ? "chevron.down" : "chevron.right"} size={12} color={color} />
+    </Pressable>
+  );
+}
+
+const FOLDER_DOT_COLOR: Record<ProjectFolderDot, (theme: Theme) => string> = {
+  attention: (theme) => theme.warningForeground,
+  failed: (theme) => theme.danger,
+  unread: (theme) => theme.done,
+  working: (theme) => theme.working,
+};
+
+export function ProjectFolderHeader(props: {
+  readonly scope: HomeProjectScope;
+  readonly collapsed: boolean;
+  readonly hiddenCount: number;
+  readonly dot: ProjectFolderDot | null;
+  readonly onToggle: () => void;
+  readonly onNewThread?: (() => void) | undefined;
+  readonly sidebarPane?: boolean;
+}) {
+  const theme = useTheme();
+  const project = props.scope.representative;
+  const sidebarPane = props.sidebarPane === true;
+  const titleColor = sidebarPane ? theme.drawerForeground : theme.foreground;
+  const mutedColor = sidebarPane ? theme.drawerForegroundMuted : theme.muted;
+  return (
+    <View
+      layout={{
+        flexDirection: "row",
+        alignItems: "center",
+        marginTop: 8,
+        paddingLeft: sidebarPane ? SIDEBAR_EDGE_INSET : 20,
+        paddingRight: sidebarPane ? 10 : 12,
+      }}
+    >
+      <Pressable
+        onPress={props.onToggle}
+        layout={{
+          flex: 1,
+          minHeight: 40,
+          flexDirection: "row",
+          alignItems: "center",
+          gap: 8,
+          paddingRight: 8,
+        }}
+      >
+        <ProjectFavicon
+          environmentId={project.environmentId}
+          projectTitle={project.title}
+          workspaceRoot={project.workspaceRoot}
+          faviconPath={project.faviconPath}
+          projectIcon={project.projectIcon}
+          size={20}
+          fallbackProjects={groupIconFallbacks(props.scope.projects, project)}
+        />
+        <Text
+          fontSize={16}
+          fontWeight="medium"
+          color={titleColor}
+          numberOfLines={1}
+          iosRenderer="label"
+          layout={{ flex: 1 }}
+        >
+          {props.scope.title}
+        </Text>
+        {props.dot !== null ? (
+          <View
+            layout={{ width: 6, height: 6 }}
+            style={{ background: FOLDER_DOT_COLOR[props.dot](theme), cornerRadius: 3 }}
+          />
+        ) : null}
+        {props.collapsed && props.hiddenCount > 0 ? (
+          <Text fontSize={12} color={mutedColor}>
+            {String(props.hiddenCount)}
+          </Text>
+        ) : null}
+      </Pressable>
+      {props.onNewThread === undefined ? null : (
+        <Pressable
+          onPress={props.onNewThread}
+          layout={{ width: 32, height: 40, alignItems: "center", justifyContent: "center" }}
+        >
+          <Icon name="plus" size={14} color={mutedColor} />
+        </Pressable>
+      )}
+      <Pressable
+        onPress={props.onToggle}
+        layout={{ width: 28, height: 40, alignItems: "center", justifyContent: "center" }}
+      >
+        <Icon
+          name={props.collapsed ? "chevron.right" : "chevron.down"}
+          size={12}
+          color={mutedColor}
+        />
+      </Pressable>
+    </View>
+  );
+}
+
+export function ProjectFolderMoreRow(props: {
+  readonly hiddenCount: number;
+  readonly onPress: () => void;
+  readonly sidebarPane?: boolean;
+}) {
+  const theme = useTheme();
+  const m = useMessages();
+  const sidebarPane = props.sidebarPane === true;
+  const color = sidebarPane ? theme.drawerForegroundMuted : theme.muted;
+  const count = props.hiddenCount;
+  return (
+    <Pressable
+      onPress={props.onPress}
+      layout={{
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 8,
+        minHeight: 36,
+        paddingLeft: sidebarPane ? SIDEBAR_EDGE_INSET + 28 : 48,
+        paddingRight: sidebarPane ? SIDEBAR_EDGE_INSET : 20,
+      }}
+    >
+      <Icon name={count === 0 ? "chevron.up" : "chevron.down"} size={13} color={color} />
+      <Text fontSize={14} color={color} layout={{ flex: 1 }}>
+        {count > 0
+          ? m(
+              msg`${plural({ count }, { one: part`Show ${{ count }} more`, other: part`Show ${{ count }} more` })}`,
+            )
+          : m(msg("Show less"))}
+      </Text>
     </Pressable>
   );
 }
