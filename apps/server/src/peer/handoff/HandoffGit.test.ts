@@ -304,12 +304,7 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
           const boxConfigBefore = yield* fileSystem.readFileString(
             path.join(box, ".git", "config"),
           );
-          const pack = yield* Effect.result(
-            handoff.pack({ cwd: laptop, handoffId: "module", outDir }),
-          );
-          assert.equal(pack._tag, "Success", pack._tag === "Failure" ? pack.failure.message : "");
-          if (pack._tag === "Failure") return;
-          const packed = pack.success;
+          const packed = yield* handoff.pack({ cwd: laptop, handoffId: "module", outDir });
           const worktree = path.join(root, "box-worktree");
           const applied = yield* handoff.apply({
             repoRoot: box,
