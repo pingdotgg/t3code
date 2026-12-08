@@ -998,6 +998,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     pinThread,
     unpinThread,
     confirmAndUnpinThread,
+    requestThreadGroupUnpinConfirmation,
     setThreadAutoSettle,
     turnThreadIntoProject,
     reorderPinnedThread,
@@ -2137,9 +2138,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       }
     })();
   };
-  const attemptUnpin = (threadRef: ScopedThreadRef) => {
+  const attemptUnpin = (
+    threadRef: ScopedThreadRef,
+    confirmation?: ReturnType<typeof requestThreadGroupUnpinConfirmation>,
+  ) => {
     void (async () => {
-      const result = await confirmAndUnpinThread(threadRef);
+      const result = await confirmAndUnpinThread(threadRef, confirmation);
       if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
         const error = squashAtomCommandFailure(result);
         toastManager.add(
@@ -4099,9 +4103,18 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             }
                             onPin={() => {
                               if (!checkThreadOperations(pinTargets)) return;
-                              const pin = outline.section === "pinned" ? attemptUnpin : attemptPin;
-                              for (const member of pinTargets)
-                                pin(scopeThreadRef(member.environmentId, member.id));
+                              const refs = pinTargets.map((member) =>
+                                scopeThreadRef(member.environmentId, member.id),
+                              );
+                              if (outline.section === "pinned") {
+                                const confirmation = requestThreadGroupUnpinConfirmation(
+                                  outline.group.name,
+                                );
+                                for (const ref of refs) attemptUnpin(ref, confirmation);
+                              } else {
+                                // Each pin goes to the top of Pinned, so pin the last thread first.
+                                for (const ref of refs.toReversed()) attemptPin(ref);
+                              }
                             }}
                             contextDrag={isContextDrag}
                             draggable={
