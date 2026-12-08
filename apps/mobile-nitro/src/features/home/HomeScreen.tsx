@@ -100,7 +100,12 @@ import {
 } from "../../platform/startupTrace.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { beginNewChat, selectNewChatProject } from "../../state/newChat.ts";
-import { preferencesAtom, readPreferences, savePreferences } from "../../state/preferences.ts";
+import {
+  preferencesAtom,
+  preferencesLoadedAtom,
+  readPreferences,
+  savePreferences,
+} from "../../state/preferences.ts";
 import {
   environmentOperateScopesAtom,
   threadShellSyncAtom,
@@ -491,6 +496,7 @@ function ChatsContent() {
   const listEnvironments = useAtomValue(threadListEnvironmentsAtom);
   const operateScopes = useAtomValue(environmentOperateScopesAtom);
   const preferences = useAtomValue(preferencesAtom);
+  const preferencesLoaded = useAtomValue(preferencesLoadedAtom);
   const connectionStatus = useConnectionStatus();
   // The native field cannot be filled from here, so a recalled search shows as a chip instead.
   const [recalledQuery, setRecalledQuery] = useState<string | null>(null);
@@ -850,6 +856,7 @@ function ChatsContent() {
         settledShelfExpanded,
         settledShelfHeaderIndex: layout.settledShelfHeaderIndex,
         collapsedGroupIds,
+        shelfPreferencesLoading: !preferencesLoaded,
         snoozeLabelNow,
         snoozeEnvironmentIds,
         moveAvailability,
@@ -859,6 +866,7 @@ function ChatsContent() {
       layout,
       pendingTasks,
       collapsedGroupIds,
+      preferencesLoaded,
       workingShelfExpanded,
       snoozedShelfExpanded,
       settledShelfExpanded,
@@ -1253,6 +1261,7 @@ function ChatsContent() {
             item: entry,
             sidebarPane: inSidebar,
             onToggle: () => {
+              if (entry.disabled) return;
               const next = toggleCollapsedThreadGroup(
                 readPreferences().threadListCollapsedGroups,
                 entry.groupId,

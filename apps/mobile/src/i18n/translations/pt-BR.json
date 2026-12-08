@@ -13916,5 +13916,7 @@
   "58e50732a57c3e94": "Removido quando você sai do T3 Connect ou troca de conta.",
   "5a6ecd53c23f1ef1": [["address"], " · pareado diretamente"],
   "d26940b4c84bc412": "Não foi possível parear diretamente",
-  "cf60d69dc03bf548": "Esta rota foi alterada ou removida durante o pareamento."
+  "cf60d69dc03bf548": "Esta rota foi alterada ou removida durante o pareamento.",
+  "ae2d36ed2f7b2c24": [["title"], ", recolhido, ", ["count"]],
+  "b1e6e6d7c5e7c9a8": [["title"], ", expandido, ", ["count"]]
 }

@@ -38,7 +38,7 @@ import { shouldRecedeThreadListRow } from "@t3tools/client-runtime/state/thread-
 import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import type { MenuAction } from "@react-native-menu/menu";
 import { StackActions, useNavigation } from "@react-navigation/native";
-import { msg, T, useGT, useMessages, plural, part, type Msg } from "gt-react-native";
+import { msg, T, useGT, useMessages, plural, part, type GT, type Msg } from "gt-react-native";
 import { memo, useCallback, useMemo, useState, type ComponentProps, type ReactNode } from "react";
 import {
   Platform,
@@ -529,19 +529,35 @@ const FOLDER_DOT_CLASS_NAME: Record<ProjectFolderDot, string> = {
   working: "bg-adaptive-sky-600-400",
 };
 
+function folderAccessibilityLabel(project: string, dot: ProjectFolderDot | null, gt: GT): string {
+  switch (dot) {
+    case "attention":
+      return gt`${{ project }}, needs you`;
+    case "failed":
+      return gt`${{ project }}, failed`;
+    case "unread":
+      return gt`${{ project }}, done`;
+    case "working":
+      return gt`${{ project }}, working`;
+    case null:
+      return project;
+  }
+}
+
 export function ThreadListV2ThreadGroupHeader(props: {
   readonly item: ThreadListV2ThreadGroupListItem;
-  readonly pane?: "sidebar";
+  readonly pane?: "sidebar" | undefined;
   readonly onToggle: (groupId: string) => void;
 }) {
   const { item, onToggle } = props;
+  const gt = useGT();
   const countLabel = item.hasMore ? `${item.count}+` : String(item.count);
   const sidebar = props.pane === "sidebar";
   const tone = sidebar ? "text-drawer-foreground-muted" : "text-foreground-muted";
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={item.name}
+      accessibilityLabel={folderAccessibilityLabel(item.name, item.dot, gt)}
       accessibilityValue={{ text: countLabel }}
       accessibilityState={{ expanded: !item.collapsed, disabled: item.disabled }}
       className={cn(
@@ -585,16 +601,7 @@ const ThreadListV2ProjectFolderHeader = memo(function ThreadListV2ProjectFolderH
   const sidebarPane = props.pane === "sidebar";
   const mutedText = sidebarPane ? "text-drawer-foreground-muted" : "text-foreground-muted";
   const mutedTint = sidebarPane ? "accent-drawer-foreground-muted" : "accent-foreground-muted";
-  const folderLabel =
-    props.dot === "attention"
-      ? gt`${{ project: scope.title }}, needs you`
-      : props.dot === "failed"
-        ? gt`${{ project: scope.title }}, failed`
-        : props.dot === "unread"
-          ? gt`${{ project: scope.title }}, done`
-          : props.dot === "working"
-            ? gt`${{ project: scope.title }}, working`
-            : scope.title;
+  const folderLabel = folderAccessibilityLabel(scope.title, props.dot, gt);
   return (
     <View className={cn("mt-2 flex-row items-center", sidebarPane ? "pl-3 pr-1" : "pl-5 pr-3")}>
       <Pressable

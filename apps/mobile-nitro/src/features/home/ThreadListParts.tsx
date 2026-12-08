@@ -11,6 +11,7 @@ import { Text, View } from "nitro-ui-renderer";
 import { useMessages } from "../../i18n/messages.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Icon } from "../../ui/Icon.tsx";
+import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ProjectFavicon } from "../../ui/ProjectFavicon.tsx";
 import { useSafeArea } from "../../ui/safeArea.ts";
@@ -81,11 +82,16 @@ export function ThreadGroupHeader(props: {
 }) {
   const theme = useTheme();
   const { item } = props;
+  const m = useMessages();
   const color = props.sidebarPane ? theme.drawerForegroundMuted : theme.muted;
   const inset = props.sidebarPane ? SIDEBAR_EDGE_INSET : 20;
+  const count = item.hasMore ? `${item.count}+` : String(item.count);
+  const title = item.name;
+  const accessibilityTitle = item.collapsed
+    ? m(msg`${{ title }}, collapsed, ${{ count }}`)
+    : m(msg`${{ title }}, expanded, ${{ count }}`);
   return (
-    <Pressable
-      onPress={props.onToggle}
+    <View
       layout={{
         flexDirection: "row",
         alignItems: "center",
@@ -105,9 +111,12 @@ export function ThreadGroupHeader(props: {
         />
       ) : null}
       <Text fontSize={13} color={color}>
-        {item.hasMore ? `${item.count}+` : String(item.count)}
+        {count}
       </Text>
-    </Pressable>
+      {!item.disabled ? (
+        <MenuOverlay accessibilityTitle={accessibilityTitle} onPress={props.onToggle} />
+      ) : null}
+    </View>
   );
 }
 

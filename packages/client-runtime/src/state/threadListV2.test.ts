@@ -3,7 +3,11 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { previewThreads } from "../threadRowPreviewThreads.ts";
 // Through the entry apps import, which evaluates threadListV2.ts before threadList.ts.
-import { buildThreadListV2Items, buildThreadListV2ListItems } from "./threadList.ts";
+import {
+  buildThreadListV2Items,
+  buildThreadListV2ListItems,
+  threadGroupListItemsAreEqual,
+} from "./threadList.ts";
 
 const NOW = "2026-06-02T00:00:00.000Z";
 const [pinned, active, working, settledOpen, settledOther] = previewThreads({
@@ -78,6 +82,7 @@ describe("buildThreadListV2Items", () => {
       now: NOW,
     });
     const input = { ...layout, pendingTasks: [] };
+    const loading = buildThreadListV2ListItems({ ...input, shelfPreferencesLoading: true });
     const expanded = buildThreadListV2ListItems(input);
     const collapsed = buildThreadListV2ListItems({
       ...input,
@@ -85,6 +90,8 @@ describe("buildThreadListV2Items", () => {
     });
     const headings = (rows: typeof expanded) =>
       rows.filter((row) => row.type === "v2-thread-group");
+    expect(headings(loading)).toMatchObject([{ disabled: true }, { disabled: true }]);
+    expect(threadGroupListItemsAreEqual(headings(loading)[0]!, headings(expanded)[0]!)).toBe(false);
     expect(headings(expanded)).toMatchObject([
       { name: group.name, count: 2, collapsed: false },
       { name: group.name, count: 1, collapsed: false },

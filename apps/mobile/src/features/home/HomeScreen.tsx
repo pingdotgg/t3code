@@ -721,7 +721,13 @@ export function HomeScreen(props: HomeScreenProps) {
       });
     }
     if (item.type === "v2-thread-group") {
-      return <ThreadListV2ThreadGroupHeader item={item} onToggle={toggleThreadGroup} />;
+      return (
+        <ThreadListV2ThreadGroupHeader
+          item={item}
+          pane={sidebarSurface ? "sidebar" : undefined}
+          onToggle={toggleThreadGroup}
+        />
+      );
     }
     if (item.type === "v2-working-shelf") {
       return (
