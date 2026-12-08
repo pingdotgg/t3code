@@ -1279,6 +1279,8 @@ const PendingBackgroundTaskFields = {
    * sign-in link. The thread asks for input instead of showing Working; the wake stays automatic.
    */
   needsUserAction: Schema.optional(Schema.Literal(true)),
+  /** When `needsUserAction` was last turned on, stamped by the projection. */
+  needsUserActionAt: Schema.optional(IsoDateTime),
 };
 
 export const OrchestrationV2PendingBackgroundTask = kindUnionWithFallback(

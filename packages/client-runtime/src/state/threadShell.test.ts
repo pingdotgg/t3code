@@ -359,25 +359,31 @@ describe("v2 thread shell lists", () => {
     expect(isThreadWorking(login)).toBe(false);
     expect(resolveThreadListStatus(login)).toBe("input");
 
-    // Snoozing a wait holds through roster updates; a later run that waits again wakes it.
+    // A snoozed wait stays snoozed after an unrelated run ends; only a fresh mark wakes it.
     const now = "2026-12-07T12:00:00.000Z";
-    const snoozed = (latestRunCompletedAt: string) => ({
+    const snoozed = (...marks: ReadonlyArray<string>) => ({
       ...presentThreadShell(environmentId, {
         ...v2ThreadShell,
         status: "completed",
-        latestRunId: RunId.make("login-run"),
-        latestRunCompletedAt: DateTime.makeUnsafe(latestRunCompletedAt),
+        latestRunId: RunId.make("build-run"),
+        latestRunCompletedAt: DateTime.makeUnsafe("2026-12-07T11:30:00.000Z"),
         updatedAt: DateTime.makeUnsafe(now),
-        pendingBackgroundTasks: [
-          { taskId: "login", kind: "command", awaited: true, needsUserAction: true },
-        ],
+        pendingBackgroundTasks: marks.map((needsUserActionAt, index) => ({
+          taskId: `login-${index}`,
+          kind: "command" as const,
+          awaited: true as const,
+          needsUserAction: true as const,
+          needsUserActionAt,
+        })),
       }),
       snoozedAt: "2026-12-07T11:00:00.000Z",
       snoozedUntil: "2026-12-07T13:00:00.000Z",
     });
     expect(canSnooze(snoozed("2026-12-07T10:00:00.000Z"), { now })).toBe(true);
     expect(effectiveSnoozed(snoozed("2026-12-07T10:00:00.000Z"), { now })).toBe(true);
-    expect(effectiveSnoozed(snoozed("2026-12-07T11:30:00.000Z"), { now })).toBe(false);
+    expect(
+      effectiveSnoozed(snoozed("2026-12-07T10:00:00.000Z", "2026-12-07T11:45:00.000Z"), { now }),
+    ).toBe(false);
   });
 
   it("brings a parent back from Working while a hidden child waits on the user to act", () => {
