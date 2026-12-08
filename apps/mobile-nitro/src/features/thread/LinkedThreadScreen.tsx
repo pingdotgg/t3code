@@ -42,7 +42,7 @@ function LinkedThreadEntry(props: { readonly entry: ThreadFeedEntry }) {
             fontSize={12}
             color={activity.status === "failure" ? theme.danger : theme.muted}
             numberOfLines={1}
-            iosRenderer="core-text"
+            iosRenderer="label"
           >
             {activity.summary}
           </Text>
@@ -244,7 +244,7 @@ export function LinkedThreadScreen(props?: { readonly inspector?: LinkedThreadIn
         <Text fontSize={14} fontWeight="bold" color={theme.foreground}>
           {m(msg("Read-only"))}
         </Text>
-        <Text fontSize={12} color={theme.secondary} numberOfLines={1} iosRenderer="core-text">
+        <Text fontSize={12} color={theme.secondary} numberOfLines={1} iosRenderer="label">
           {working
             ? m(msg`On ${{ label: target.label }} via ${{ via }} · Working`)
             : m(msg`On ${{ label: target.label }} via ${{ via }}`)}
