@@ -8989,6 +8989,7 @@
   "90e1f38aa6540186": "This app is hidden.",
   "2f219c3d4e119643": "This row is not available.",
   "24ff6e2760fd26d8": "Sync",
+  "4de15eadddffa5e7": "Loading apps",
   "004b2b37fbbf025e": ["Managed by ", ["organization"], "."],
   "a8b9e81f72db2d5e": "This connection lacks permission to change settings on this environment.",
   "64bbefb21de3ee07": "Manage apps",
@@ -9000,6 +9001,7 @@
       "v": "v"
     }
   ],
+  "8875f4caf9cd538b": "Apps could not be loaded.",
   "36cdd5ed71d319af": [
     {
       "i": 1,
@@ -9013,6 +9015,14 @@
       "v": "v"
     },
     " could not be reached."
+  ],
+  "79443b2fcca39fae": "All apps are hidden.",
+  "8ca6ae8f30017ed2": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " has no pages yet."
   ],
   "4b638696b669c51a": ["Start a thread from ", ["app"], "?"],
   "9de7e13a8be95c82": "Scratch project",
@@ -12960,7 +12970,7 @@
   "4c55f95d7bf70897": "Could not read settings",
   "a88b5d1676f9a308": "Still connecting",
   "a57764994115b134": "Your saved settings could not be loaded.",
-  "ea18b97c64846a15": "T3 Code could not confirm this workspace.",
+  "b7722cd6ffa797d8": [["appName"], " could not confirm this workspace."],
   "cc423ba542c74378": "Reload",
   "148cf2b3cf1dc68a": "Clipboard API is unavailable while copying the sign-in code.",
   "462408c0af7ee994": "Failed to copy the sign-in code to the clipboard.",
@@ -13193,10 +13203,14 @@
   "41c978af6006ea19": "More agents in the ACP Registry",
   "2e2db5059c528f47": "Browse",
   "53d6f3510e1d2505": "Bring in your projects",
-  "01c6bbc1f4d6794d": [
-    "T3 Code can read your ",
+  "9a104df0a71d6dd8": [
     {
       "i": 1,
+      "v": "v"
+    },
+    " can read your ",
+    {
+      "i": 2,
       "v": "v"
     },
     " session history to find the folders you worked in, and their git remotes."

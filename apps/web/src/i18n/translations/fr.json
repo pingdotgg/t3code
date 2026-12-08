@@ -9191,6 +9191,7 @@
   "90e1f38aa6540186": "This app is hidden.",
   "2f219c3d4e119643": "This row is not available.",
   "24ff6e2760fd26d8": "Sync",
+  "4de15eadddffa5e7": "Loading apps",
   "004b2b37fbbf025e": ["Géré par ", ["organization"], "."],
   "a8b9e81f72db2d5e": "This connection lacks permission to change settings on this environment.",
   "64bbefb21de3ee07": "Manage apps",
@@ -9202,6 +9203,7 @@
       "v": "v"
     }
   ],
+  "8875f4caf9cd538b": "Apps could not be loaded.",
   "36cdd5ed71d319af": [
     {
       "i": 1,
@@ -9215,6 +9217,14 @@
       "v": "v"
     },
     " could not be reached."
+  ],
+  "79443b2fcca39fae": "All apps are hidden.",
+  "8ca6ae8f30017ed2": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " has no pages yet."
   ],
   "4b638696b669c51a": ["Start a thread from ", ["app"], "?"],
   "9de7e13a8be95c82": "Scratch project",
@@ -13243,7 +13253,7 @@
   "4c55f95d7bf70897": "Impossible de lire les paramètres",
   "a88b5d1676f9a308": "Connexion en cours",
   "a57764994115b134": "Impossible de charger vos paramètres enregistrés.",
-  "ea18b97c64846a15": "T3 Code n’a pas pu confirmer cet espace de travail.",
+  "b7722cd6ffa797d8": [["appName"], " n’a pas pu confirmer cet espace de travail."],
   "cc423ba542c74378": "Recharger",
   "148cf2b3cf1dc68a": "L’API du presse-papiers est indisponible lors de la copie du code de connexion.",
   "462408c0af7ee994": "Impossible de copier le code de connexion dans le presse-papiers.",
@@ -13480,10 +13490,14 @@
   "41c978af6006ea19": "Plus d’agents dans l’ACP Registry",
   "2e2db5059c528f47": "Parcourir",
   "53d6f3510e1d2505": "Importez vos projets",
-  "01c6bbc1f4d6794d": [
-    "T3 Code peut lire votre historique de sessions ",
+  "9a104df0a71d6dd8": [
     {
       "i": 1,
+      "v": "v"
+    },
+    " peut lire votre historique de sessions ",
+    {
+      "i": 2,
       "v": "v"
     },
     " pour trouver les dossiers dans lesquels vous avez travaillé et leurs remotes git."

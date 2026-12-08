@@ -10,8 +10,9 @@ import { AppWindowIcon, SlidersHorizontalIcon } from "lucide-react";
 import { Fragment, type ReactNode } from "react";
 
 import { ManagedControl } from "../components/ManagedPolicy";
-import { Button } from "../components/ui/button";
+import { Button, InlineButton } from "../components/ui/button";
 import { Popover, PopoverPopup, PopoverTrigger } from "../components/ui/popover";
+import { Skeleton } from "../components/ui/skeleton";
 import {
   SidebarGroup,
   SidebarMenu,
@@ -28,6 +29,44 @@ import { useAtomCommand } from "../state/use-atom-command";
 
 const NO_HIDDEN_APPS: ReadonlyArray<string> = [];
 
+/** Row-shaped placeholders while the pages server answers, which can take half a minute. */
+function AppPagesSkeleton(): ReactNode {
+  const gt = useGT();
+  return (
+    <div
+      role="status"
+      aria-label={gt`Loading apps`}
+      className="mt-0.5 ml-3 space-y-0.5 border-border border-l pl-2"
+    >
+      <div className="flex h-7 items-center px-2">
+        <Skeleton shape="pill" className="h-2.5 w-3/5" />
+      </div>
+      <div className="flex h-7 items-center px-2">
+        <Skeleton shape="pill" className="h-2.5 w-4/5" />
+      </div>
+      <div className="flex h-7 items-center px-2">
+        <Skeleton shape="pill" className="h-2.5 w-1/2" />
+      </div>
+    </div>
+  );
+}
+
+function AppPagesNotice(props: {
+  readonly children: ReactNode;
+  readonly onRetry?: () => void;
+}): ReactNode {
+  return (
+    <p className="flex flex-wrap items-baseline gap-x-1.5 px-2 py-1 text-muted-foreground text-xs">
+      <span>{props.children}</span>
+      {props.onRetry === undefined ? null : (
+        <InlineButton tone="muted" onClick={props.onRetry}>
+          <T>Retry</T>
+        </InlineButton>
+      )}
+    </p>
+  );
+}
+
 function AppPagesGroup(props: {
   readonly environmentId: EnvironmentId;
   readonly onNavigate: () => void;
@@ -36,16 +75,24 @@ function AppPagesGroup(props: {
   const gt = useGT();
   const matchRoute = useMatchRoute();
   const openRow = useSearch({ strict: false }).row ?? null;
-  const state = useEnvironmentQuery(mcpAppEnvironment.pages({ environmentId, input: {} })).data;
+  const query = useEnvironmentQuery(mcpAppEnvironment.pages({ environmentId, input: {} }));
+  const state = query.data;
   const settings = useAtomValue(serverEnvironment.settingsValueAtom(environmentId));
   const hidden = settings?.mcpAppPages.hidden ?? NO_HIDDEN_APPS;
   const canWriteSettings = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
   const policy = useManagedPolicy(environmentId);
   const save = useAtomCommand(serverEnvironment.updateSettings);
-  if (state === null || state._tag === "off") return null;
+  // Settings say whether pages are on before the server answers, so only a pages user sees loading.
+  const configured = (settings?.mcpAppPages.server ?? "") !== "";
+  if (state === null ? !configured : state._tag === "off") return null;
 
-  const apps = state._tag === "ready" ? state.apps : [];
+  const apps = state?._tag === "ready" ? state.apps : [];
   const isShown = (app: (typeof apps)[number]) => !app.hidden && !hidden.includes(app.id);
+  const shownApps = apps.filter(isShown);
+  const shownEntryCount = shownApps.reduce(
+    (count, app) => count + app.pages.filter((page) => page.sidebar).length + app.rows.length,
+    0,
+  );
   const lockedReason = isManagedSettingPath(policy, "mcpAppPages.hidden")
     ? gt`Managed by ${{ organization: policy?.organization ?? "" }}.`
     : !canWriteSettings
@@ -69,7 +116,7 @@ function AppPagesGroup(props: {
         <h2 className="font-medium text-muted-foreground text-xs">
           <T>Apps</T>
         </h2>
-        {apps.length > 0 ? (
+        {state?._tag === "ready" && apps.length > 0 ? (
           <Popover>
             <PopoverTrigger
               render={<Button aria-label={gt`Manage apps`} size="icon-xs" variant="ghost" />}
@@ -111,21 +158,38 @@ function AppPagesGroup(props: {
           </Popover>
         ) : null}
       </div>
-      {state._tag === "ready" ? null : (
-        <p className="px-2 py-1 text-muted-foreground text-xs">
-          {state._tag === "denied" ? (
-            <T>
-              <Var>{state.server}</Var> refused access.
-            </T>
+      {/* A retry keeps the failed answer until the new one lands, so it loads like the first ask. */}
+      {(state === null && query.error === null) || (query.isPending && state?._tag !== "ready") ? (
+        <AppPagesSkeleton />
+      ) : state === null ? (
+        <AppPagesNotice onRetry={query.refresh}>
+          <T>Apps could not be loaded.</T>
+        </AppPagesNotice>
+      ) : state._tag === "denied" ? (
+        <AppPagesNotice onRetry={query.refresh}>
+          <T>
+            <Var>{state.server}</Var> refused access.
+          </T>
+        </AppPagesNotice>
+      ) : state._tag === "unreachable" ? (
+        <AppPagesNotice onRetry={query.refresh}>
+          <T>
+            <Var>{state.server}</Var> could not be reached.
+          </T>
+        </AppPagesNotice>
+      ) : state._tag !== "ready" || shownEntryCount > 0 ? null : (
+        <AppPagesNotice>
+          {apps.length > 0 && shownApps.length === 0 ? (
+            <T>All apps are hidden.</T>
           ) : (
             <T>
-              <Var>{state.server}</Var> could not be reached.
+              <Var>{state.server}</Var> has no pages yet.
             </T>
           )}
-        </p>
+        </AppPagesNotice>
       )}
       <SidebarMenu>
-        {apps.filter(isShown).map((app) => (
+        {shownApps.map((app) => (
           <Fragment key={app.id}>
             {app.pages
               .filter((page) => page.sidebar)

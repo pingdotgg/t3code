@@ -9088,6 +9088,7 @@
   "90e1f38aa6540186": "Den här appen är dold.",
   "2f219c3d4e119643": "Den här raden är inte tillgänglig.",
   "24ff6e2760fd26d8": "Synka",
+  "4de15eadddffa5e7": "Läser in appar",
   "004b2b37fbbf025e": ["Hanteras av ", ["organization"], "."],
   "a8b9e81f72db2d5e": "Den här anslutningen saknar behörighet att ändra inställningar i den här miljön.",
   "64bbefb21de3ee07": "Hantera appar",
@@ -9099,6 +9100,7 @@
       "v": "v"
     }
   ],
+  "8875f4caf9cd538b": "Apparna kunde inte läsas in.",
   "36cdd5ed71d319af": [
     {
       "i": 1,
@@ -9112,6 +9114,14 @@
       "v": "v"
     },
     " gick inte att nå."
+  ],
+  "79443b2fcca39fae": "Alla appar är dolda.",
+  "8ca6ae8f30017ed2": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " har inga sidor än."
   ],
   "4b638696b669c51a": ["Starta en tråd från ", ["app"], "?"],
   "9de7e13a8be95c82": "Scratch project",
@@ -13110,7 +13120,7 @@
   "4c55f95d7bf70897": "Kunde inte läsa inställningarna",
   "a88b5d1676f9a308": "Ansluter fortfarande",
   "a57764994115b134": "Dina sparade inställningar kunde inte läsas in.",
-  "ea18b97c64846a15": "T3 Code kunde inte bekräfta den här arbetsytan.",
+  "b7722cd6ffa797d8": [["appName"], " kunde inte bekräfta den här arbetsytan."],
   "cc423ba542c74378": "Läs in igen",
   "148cf2b3cf1dc68a": "Urklipps-API:t är inte tillgängligt när inloggningskoden kopieras.",
   "462408c0af7ee994": "Det gick inte att kopiera inloggningskoden till urklipp.",
@@ -13343,10 +13353,14 @@
   "41c978af6006ea19": "Fler agenter i ACP Registry",
   "2e2db5059c528f47": "Bläddra",
   "53d6f3510e1d2505": "Ta med dina projekt",
-  "01c6bbc1f4d6794d": [
-    "T3 Code kan läsa din sessionshistorik från ",
+  "9a104df0a71d6dd8": [
     {
       "i": 1,
+      "v": "v"
+    },
+    " kan läsa din sessionshistorik från ",
+    {
+      "i": 2,
       "v": "v"
     },
     " för att hitta mapparna du arbetat i och deras git-remotes."

@@ -8350,6 +8350,7 @@
   "90e1f38aa6540186": "This app is hidden.",
   "2f219c3d4e119643": "This row is not available.",
   "24ff6e2760fd26d8": "Sync",
+  "4de15eadddffa5e7": "Loading apps",
   "004b2b37fbbf025e": ["由 ", ["organization"], " 管理。"],
   "a8b9e81f72db2d5e": "This connection lacks permission to change settings on this environment.",
   "64bbefb21de3ee07": "Manage apps",
@@ -8361,6 +8362,7 @@
       "v": "v"
     }
   ],
+  "8875f4caf9cd538b": "Apps could not be loaded.",
   "36cdd5ed71d319af": [
     {
       "i": 1,
@@ -8374,6 +8376,14 @@
       "v": "v"
     },
     " could not be reached."
+  ],
+  "79443b2fcca39fae": "All apps are hidden.",
+  "8ca6ae8f30017ed2": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " has no pages yet."
   ],
   "4b638696b669c51a": ["Start a thread from ", ["app"], "?"],
   "9de7e13a8be95c82": "Scratch project",
@@ -12183,7 +12193,7 @@
   "4c55f95d7bf70897": "无法读取设置",
   "a88b5d1676f9a308": "仍在连接",
   "a57764994115b134": "无法加载你保存的设置。",
-  "ea18b97c64846a15": "T3 Code 无法确认此工作区。",
+  "b7722cd6ffa797d8": [["appName"], " 无法确认此工作区。"],
   "cc423ba542c74378": "重新加载",
   "148cf2b3cf1dc68a": "复制登录代码时剪贴板 API 不可用。",
   "462408c0af7ee994": "无法将登录代码复制到剪贴板。",
@@ -12402,10 +12412,14 @@
   "41c978af6006ea19": "ACP Registry 中的更多智能体",
   "2e2db5059c528f47": "浏览",
   "53d6f3510e1d2505": "导入你的项目",
-  "01c6bbc1f4d6794d": [
-    "T3 Code 可以读取你的 ",
+  "9a104df0a71d6dd8": [
     {
       "i": 1,
+      "v": "v"
+    },
+    " 可以读取你的 ",
+    {
+      "i": 2,
       "v": "v"
     },
     " 会话历史，以找到你工作过的文件夹及其 git 远程仓库。"
