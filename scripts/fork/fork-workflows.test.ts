@@ -240,9 +240,15 @@ describe("fork-sync-resolve.yml", () => {
     expect(forcedRefspecs).toEqual([]);
   });
 
-  it("removes .trusted before the claude-code-action step", () => {
-    const removal = text.indexOf("rm -rf .trusted");
-    expect(removal).toBeGreaterThan(-1);
-    expect(removal).toBeLessThan(text.indexOf("anthropics/claude-code-action@"));
+  it("hides .trusted from git before the claude-code-action step but keeps its action files", () => {
+    const agent = text.indexOf("anthropics/claude-code-action@");
+    const unlink = text.indexOf("rm -rf .trusted/.git");
+    const exclude = text.indexOf("/.trusted/");
+    expect(unlink).toBeGreaterThan(-1);
+    expect(unlink).toBeLessThan(agent);
+    expect(exclude).toBeGreaterThan(-1);
+    expect(exclude).toBeLessThan(agent);
+    // Post steps of the .trusted actions run after the agent and need their action.yml.
+    expect(text).not.toMatch(/rm -rf \.trusted\s*$/m);
   });
 });

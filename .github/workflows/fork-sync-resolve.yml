@@ -256,8 +256,10 @@ jobs:
             cat "$RUNNER_TEMP/prompt.md"
             echo "$delimiter"
           } >> "$GITHUB_OUTPUT"
-          # The agent must not be able to commit the trusted checkout.
-          rm -rf .trusted
+          # The agent must not be able to commit the trusted checkout. Its action files stay:
+          # their post steps run after the agent, and the publish guard refuses .trusted paths.
+          rm -rf .trusted/.git
+          echo /.trusted/ >> "$(git rev-parse --git-path info/exclude)"
 
       - name: Run Claude
         uses: anthropics/claude-code-action@d305b0f28abc435c6c13fb5a49abec683fbfc74f # v1.0.296
