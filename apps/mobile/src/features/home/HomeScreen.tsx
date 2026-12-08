@@ -615,13 +615,15 @@ export function HomeScreen(props: HomeScreenProps) {
   );
   const listMounted = hasAnyThreads && (Platform.OS !== "android" || threadListV2Items.length > 0);
   // Android unmounts the list for an empty search. A remount measures rows afresh, so a pixel
-  // offset drifts; anchor on the row that was at the top instead.
+  // offset drifts; anchor on the row that was at the top when returning to the unfiltered list.
   const [lastListMounted, setLastListMounted] = useState(listMounted);
   const [remountScrollIndex, setRemountScrollIndex] = useState<ListScrollTarget | undefined>();
   if (lastListMounted !== listMounted) {
     setLastListMounted(listMounted);
     setRemountScrollIndex(
-      listMounted && Platform.OS === "android" ? scrollAnchor.resolve(homeListItems) : undefined,
+      listMounted && Platform.OS === "android" && !hasSearchQuery
+        ? scrollAnchor.resolve(homeListItems)
+        : undefined,
     );
   }
   const shelfAnchor = useThreadListShelfAnchor({
