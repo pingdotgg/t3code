@@ -10,6 +10,7 @@ import { Menu } from "../../../components/ui/Menu";
 import { useAndroidControlSizing } from "../../../components/ui/useAndroidControlSizing";
 import { isSharedSlotTab, type SharedSlotTab } from "./navigation-tab-order";
 import { useSelectWorkspaceTab } from "./useSelectWorkspaceTab";
+import { haloHiddenNavigationTabsPreference } from "./halo-phone-tabs-platform";
 
 const TITLES = {
   pullRequests: msg("Pull requests"),
@@ -24,7 +25,7 @@ export function SharedSlotTitle(props: { readonly tab: SharedSlotTab }) {
   const { scale } = useAndroidControlSizing();
   const preferences = useAtomValue(mobilePreferencesAtom);
   const hidden = AsyncResult.isSuccess(preferences)
-    ? (preferences.value.hiddenNavigationTabs ?? [])
+    ? (haloHiddenNavigationTabsPreference(preferences.value.hiddenNavigationTabs) ?? [])
     : [];
   const title = (
     <Text

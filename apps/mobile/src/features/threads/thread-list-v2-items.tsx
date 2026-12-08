@@ -1154,7 +1154,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   readonly simultaneousSwipeGesture?: ComponentProps<typeof ThreadSwipeable>["simultaneousWith"];
   /** A sample row in the layout editor: no swipe actions, context menu, or live lookups. */
   readonly preview?: boolean;
-  /** One line for the phone drawer: the title, plus a status only when the chat has one. */
+  /** One line for the iPhone chat list: the title, plus a status only when the chat has one. */
   readonly compact?: "indented" | "flush";
   readonly compactContext?: string | null;
   readonly phoneDrawer?: boolean;

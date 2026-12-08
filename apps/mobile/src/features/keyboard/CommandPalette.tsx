@@ -70,6 +70,7 @@ import { pickTriageEnvironment } from "../triage/triageTarget";
 import { useStartTriage } from "../triage/useStartTriage";
 import { useNewTaskFlow } from "../threads/new-task-flow-provider";
 import { openHaloWorkspacePage } from "../workspace-hub/haloWorkspacePages";
+import { workspaceUsesPhoneTabs } from "../layout/workspace/workspace-selection-store";
 import { useActiveNewTask } from "../../state/active-new-task";
 import {
   filterCommandPaletteItems,
@@ -387,8 +388,7 @@ export function CommandPalette(props: {
         title: gt({ context: "command, opens usage settings" })`Usage`,
         searchTerms: ["limits", "accounts", "quota"],
         run: () =>
-          openHaloWorkspacePage(navigation, "SettingsUsage") ||
-          openSettings(navigation, "SettingsUsage"),
+          workspaceUsesPhoneTabs() ? selectTab("usage") : openSettings(navigation, "SettingsUsage"),
       },
       {
         key: "archive",

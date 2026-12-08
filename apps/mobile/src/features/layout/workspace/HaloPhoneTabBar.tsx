@@ -12,7 +12,7 @@ import {
 } from "./halo-phone-tabs";
 import { NAVIGATION_TAB_ICONS, WORKSPACE_TAB_LABELS } from "./navigation-tabs";
 import { useSelectWorkspaceTab } from "./useSelectWorkspaceTab";
-import { useWorkspaceTabs } from "./WorkspaceTabsContext";
+import { useWorkspaceTabControls, useWorkspaceTabsSelector } from "./WorkspaceTabsContext";
 
 // The bar only draws on iPhone; the Android names just satisfy the shared symbol type.
 const SELECTED_ICONS: Partial<Record<string, AppSymbolName>> = {
@@ -24,10 +24,11 @@ const SELECTED_ICONS: Partial<Record<string, AppSymbolName>> = {
 export function HaloPhoneTabBar() {
   const gt = useGT();
   const m = useMessages();
-  const workspace = useWorkspaceTabs()!;
+  const selectedTab = useWorkspaceTabsSelector((state) => state.selectedTab) ?? "threads";
+  const settingsOpen = useWorkspaceTabControls()?.settingsOpen ?? false;
   const selectTab = useSelectWorkspaceTab();
   const insets = useSafeAreaInsets();
-  const selected = haloDockSelection(workspace.state.selectedTab, workspace.settingsOpen);
+  const selected = haloDockSelection(selectedTab, settingsOpen);
   const height = haloTabBarHeight(insets.bottom);
   return (
     <View

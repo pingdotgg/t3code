@@ -13,7 +13,7 @@ import {
   resolveThreadListRowStatus,
 } from "@t3tools/client-runtime/state/thread-status";
 
-/** The phone drawer always searches all environments and projects without changing saved filters. */
+/** The iPhone chat list always searches all environments and projects without changing saved filters. */
 export function drawerListOptions(
   options: ResolvedHomeListOptions,
   isDrawer: boolean,

@@ -132,8 +132,9 @@ export function HaloChatsScreen() {
         </View>
       ) : null}
       <WorkspaceTabsContext
-        // The undo notice and host pill sit above the chat bar as well as the tab bar.
-        value={workspace ? { ...workspace, bottomClearance: barClearance } : null}
+        // The undo notice and host pill sit above the chat bar; on iPhone they drop 32pt below
+        // the clearance they're given.
+        value={workspace ? { ...workspace, bottomClearance: barClearance + 16 } : null}
       >
         <WorkspaceThreadSidebar
           // The phone layout has no list pane width, and the column sizes itself from this.

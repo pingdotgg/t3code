@@ -4,7 +4,7 @@ import * as Linking from "expo-linking";
 import { AppState, Dimensions, Platform } from "react-native";
 
 import { environmentCatalog } from "../../../connection/catalog";
-import { deriveDeviceType } from "../../../lib/device-type";
+import { HALO_PHONE_TABS } from "./halo-phone-tabs-platform";
 import { deriveLayout } from "../../../lib/layout";
 import {
   NATIVE_METRICS_TIMEOUT_MS,
@@ -185,9 +185,7 @@ export function workspaceHasColumns() {
 
 /** Whether the workspace uses Halo's iPhone tab bar rather than columns or Android tabs. */
 export function workspaceUsesPhoneTabs() {
-  if (Platform.OS !== "ios") return false;
-  const metrics = currentNativeLayoutMetrics();
-  return deriveDeviceType({ isPad: Platform.isPad, metrics }) === "phone" && !workspaceHasColumns();
+  return HALO_PHONE_TABS && !workspaceHasColumns();
 }
 
 /** The Settings page a bare `settings` link opens beside the list when there are columns. */

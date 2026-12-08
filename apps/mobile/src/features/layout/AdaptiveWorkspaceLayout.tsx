@@ -122,7 +122,7 @@ import {
   NativeWorkspaceInspectorContext,
 } from "../../native/v5-workspace-context";
 
-import { useDeviceType, useNativeLayoutMetrics } from "../../native/native-layout-metrics";
+import { useNativeLayoutMetrics } from "../../native/native-layout-metrics";
 import { AndroidHingeObserver } from "../../native/AndroidHingeObserver";
 import { WindowHingeContext } from "../../native/window-hinge-context";
 import { useAndroidWorkspaceRoot } from "./workspace/AndroidWorkspaceTabsProvider";
@@ -145,6 +145,7 @@ import {
 import { workspaceRoutesOf } from "./workspace-overlay-routes";
 import { SettingsWorkspaceLayout } from "../settings/SettingsWorkspaceLayout";
 import { WorkspaceThreadSidebar } from "./workspace/WorkspaceThreadSidebar";
+import { HALO_PHONE_TABS } from "./workspace/halo-phone-tabs-platform";
 
 export { useAdaptiveWorkspaceLayout, useWorkspacePaneState };
 
@@ -295,7 +296,6 @@ function AdaptiveWorkspaceLayoutContent(
   const usesPresentationHost = use(WorkspacePresentationHostContext);
   const windowDimensions = useWindowDimensions();
   const nativeMetrics = useNativeLayoutMetrics();
-  const deviceType = useDeviceType();
   const { width: viewportWidth, height } = nativeMetrics ?? windowDimensions;
   const pathname = props.pathname;
   const workspace = useWorkspaceTabControls();
@@ -620,7 +620,7 @@ function AdaptiveWorkspaceLayoutContent(
   const compactAndroidSettings =
     Platform.OS === "android" && androidSettingsOpen && !layout.usesSplitView;
   // The iPhone Chat tab has no list filters, so an old saved filter must not pick the project.
-  const phoneTabs = Platform.OS === "ios" && deviceType === "phone" && !layout.usesSplitView;
+  const phoneTabs = HALO_PHONE_TABS && !layout.usesSplitView;
   // Reads the open page when pressed, so the layout context doesn't change on every navigation.
   const handleStartNewTask = (chosenScope?: HomeProjectScope) => {
     const state = rootStackState(navigation);

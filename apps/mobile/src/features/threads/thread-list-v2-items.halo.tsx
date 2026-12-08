@@ -154,7 +154,7 @@ export function haloPendingRowAccessibility(
   };
 }
 
-/** One line for the phone drawer: the title, plus a status only when the chat has one. */
+/** One line for the iPhone chat list: the title, plus a status only when the chat has one. */
 export function HaloCompactThreadRowContent(props: {
   readonly row: HaloCompactRow & { readonly compact: "indented" | "flush" };
   readonly selected: boolean;
