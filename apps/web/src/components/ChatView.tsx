@@ -2978,11 +2978,11 @@ export default function ChatView(props: ChatViewProps) {
           variant: "info",
           icon: <MonitorIcon />,
           title: gt`Using your computer`,
-          actions: (
+          actions: canInterruptRunningThread ? (
             <Button size="xs" variant="ghost" onClick={() => void onInterrupt()}>
               <T context="verb, stops the agent using the computer">Stop</T>
             </Button>
-          ),
+          ) : null,
         },
       ]
     : [];
