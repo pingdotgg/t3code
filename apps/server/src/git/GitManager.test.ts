@@ -2063,6 +2063,100 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       }),
   );
 
+  it.effect("publishes a split lower MR and repairs the rewritten upper MR", () =>
+    Effect.gen(function* () {
+      const cwd = yield* makeTempDir("t3code-git-split-publish-");
+      yield* initRepo(cwd);
+      const remote = yield* createBareRemote();
+      yield* runGit(cwd, ["remote", "add", "origin", remote]);
+      yield* runGit(cwd, ["push", "-u", "origin", "main"]);
+      yield* runGit(cwd, ["checkout", "-b", "feature/upper"]);
+      NodeFS.writeFileSync(NodePath.join(cwd, "upper.txt"), "upper\n");
+      yield* runGit(cwd, ["add", "."]);
+      yield* runGit(cwd, ["commit", "-m", "Upper change"]);
+      yield* runGit(cwd, ["push", "-u", "origin", "feature/upper"]);
+      const original = (yield* runGit(cwd, ["rev-parse", "HEAD"])).stdout.trim();
+      yield* runGit(cwd, ["reset", "--hard", "main"]);
+      NodeFS.writeFileSync(NodePath.join(cwd, "lower.txt"), "lower\n");
+      yield* runGit(cwd, ["add", "."]);
+      yield* runGit(cwd, ["commit", "-m", "Lower change"]);
+      const split = (yield* runGit(cwd, ["rev-parse", "HEAD"])).stdout.trim();
+      yield* runGit(cwd, ["cherry-pick", original]);
+      const upper = {
+        number: 7,
+        title: "Upper",
+        state: "open" as const,
+        url: "https://gitlab.example/acme/app/-/merge_requests/7",
+        headRefName: "feature/upper",
+        baseRefName: "main",
+      };
+      const lowerReview = {
+        number: 8,
+        title: "Lower",
+        state: "open" as const,
+        url: "https://gitlab.example/acme/app/-/merge_requests/8",
+        headRefName: "feature/implement-stacked-git-actions",
+        baseRefName: "main",
+      };
+      const known: Record<string, ReadonlyArray<FakeChangeRequest>> = { "feature/upper": [upper] };
+      const fake = createFakeSourceControlProvider({
+        kind: "gitlab",
+        prListByHeadSelector: known,
+        onPrCreate: Effect.sync(() => {
+          known[lowerReview.headRefName] = [lowerReview];
+        }),
+      });
+      const dependencies: string[][] = [];
+      const { manager } = yield* makeManager({
+        sourceControlProvider: {
+          ...fake.service,
+          changeRequestDependencies: {
+            list: () => Effect.succeed([]),
+            add: ({ reference, blockingReference }) =>
+              Effect.sync(() => {
+                dependencies.push([reference, blockingReference]);
+                return { id: "1", url: blockingReference };
+              }),
+            remove: () => Effect.void,
+          },
+        },
+      });
+      const stack = yield* manager.manageStack({
+        cwd,
+        action: "adopt",
+        base: "main",
+        branches: ["feature/upper"],
+        expectedBranch: "feature/upper",
+        expectedHeadSha: (yield* runGit(cwd, ["rev-parse", "HEAD"])).stdout.trim(),
+        splitPoints: [split],
+      });
+      const lower = stack.layers[0]!.branch;
+      const before = yield* manager.status({ cwd });
+      expect(before.behindCount).toBeGreaterThan(0);
+      const result = yield* runStackedAction(manager, { cwd, action: "commit_push_pr" });
+      expect(result.push.status).toBe("pushed");
+      expect(result.pr).toMatchObject({ status: "opened_existing", number: 7, baseBranch: lower });
+      expect(created(fake.calls).map((call) => [call.headSelector, call.baseRefName])).toEqual([
+        [lower, "main"],
+      ]);
+      expect(fake.calls.filter((call) => call.operation === "retargetChangeRequest")).toEqual([
+        { operation: "retargetChangeRequest", reference: upper.url, baseBranch: lower },
+      ]);
+      expect(dependencies).toContainEqual([
+        upper.url,
+        "https://gitlab.example/acme/app/-/merge_requests/8",
+      ]);
+      for (const branch of [lower, "feature/upper"]) {
+        expect((yield* runGit(cwd, ["rev-parse", `origin/${branch}`])).stdout).toBe(
+          (yield* runGit(cwd, ["rev-parse", branch])).stdout,
+        );
+      }
+      expect((yield* runGit(cwd, ["branch", "--show-current"])).stdout.trim()).toBe(
+        "feature/upper",
+      );
+    }),
+  );
+
   it.effect.each([
     "create_branch",
     "prepare",
