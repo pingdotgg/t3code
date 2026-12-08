@@ -1490,6 +1490,7 @@ describe("subagent worktree ownership", () => {
     "merged-no-remote",
     "archived",
     "offline-remote",
+    "missing-remote-default",
     "unchanged-only",
     "dirty",
     "unmerged",
@@ -1506,12 +1507,23 @@ describe("subagent worktree ownership", () => {
           worktreeUnchanged: scenario === "unchanged-only",
         });
         const { repo, worktree, command, fs } = fixture;
-        if (scenario === "merged" || scenario === "offline-remote") {
+        if (
+          scenario === "merged" ||
+          scenario === "offline-remote" ||
+          scenario === "missing-remote-default"
+        ) {
           const remote = yield* fs.makeTempDirectoryScoped({ prefix: "cleanup-remote-" });
           yield* command(remote, ["init", "--bare", "-b", "main"]);
           yield* command(repo, ["remote", "add", "origin", remote]);
           yield* command(repo, ["push", "origin", "main"]);
           if (scenario === "offline-remote") {
+            yield* command(repo, [
+              "symbolic-ref",
+              "refs/remotes/origin/HEAD",
+              "refs/remotes/origin/main",
+            ]);
+            yield* fs.remove(remote, { recursive: true });
+          } else if (scenario === "missing-remote-default") {
             yield* fs.remove(remote, { recursive: true });
           }
         }
@@ -1559,7 +1571,8 @@ describe("subagent worktree ownership", () => {
           scenario === "merged" ||
           scenario === "merged-no-remote" ||
           scenario === "archived" ||
-          scenario === "offline-remote";
+          scenario === "offline-remote" ||
+          scenario === "missing-remote-default";
         expect(entry?.outcome).toBe(removed ? "removed" : "kept");
         if (removed) expect(entry?.reason).toBe("Work is on the parent branch");
         if (scenario === "dirty") expect(entry?.reason).toBe("Has uncommitted changes (1 file)");

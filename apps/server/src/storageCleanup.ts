@@ -12,6 +12,7 @@ import * as Base64Url from "effect/encoding/Base64Url";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import type {
+  GitManagerServiceError,
   OrchestrationV2ThreadShell,
   ProjectId,
   ServerSettings,
@@ -1694,6 +1695,7 @@ const make = Effect.gen(function* () {
               return (
                 previous === undefined ||
                 shell.branch !== thread.branch ||
+                !Equal.equals(shell.archivedAt, previous.archivedAt) ||
                 !Equal.equals(shell.settledAt, previous.settledAt) ||
                 (shell.settledAt !== null && !Equal.equals(shell.updatedAt, previous.updatedAt)) ||
                 !storageCleanupThreadIdle(shell, now, serverSettings) ||
@@ -1895,8 +1897,21 @@ const make = Effect.gen(function* () {
             settings.worktreeOnMerge &&
             isSubagent &&
             (settledThread !== undefined || thread.archivedAt !== null);
+          const repositoryCwd = path.resolve(project.workspaceRoot);
           const checkParentBranches = Effect.gen(function* () {
             if (!parentBranchEligible) return false;
+            const [worktreeRepo, projectRepo] = yield* Effect.all([
+              worktreeRepository(worktreePath).pipe(
+                Effect.flatMap(canonical),
+                Effect.orElseSucceed(() => null),
+              ),
+              worktreeRepository(repositoryCwd).pipe(
+                Effect.flatMap(canonical),
+                Effect.orElseSucceed(() => null),
+              ),
+            ]);
+            if (worktreeRepo === null || projectRepo === null || worktreeRepo !== projectRepo)
+              return false;
             const seen = new Set<ThreadId>([thread.id]);
             const checkedBranches = new Set<string>();
             let child = thread;
@@ -1932,7 +1947,6 @@ const make = Effect.gen(function* () {
             }
             return false;
           });
-          const repositoryCwd = path.resolve(project.workspaceRoot);
           const remotes = yield* git.execute({
             operation: "StorageCleanup.listRemotes",
             cwd: repositoryCwd,
@@ -2016,91 +2030,116 @@ const make = Effect.gen(function* () {
               }
             }
             if (!eligible && defaultRef !== undefined && branch != null) {
-              const base = yield* git.resolveCommit({
-                cwd: worktreePath,
-                revision: defaultRef,
-              });
-              const ancestor = yield* git.execute({
-                operation: "StorageCleanup.integratedBranch",
-                cwd: worktreePath,
-                args: ["merge-base", "--is-ancestor", head.commitSha, base.commitSha],
-                allowNonZeroExit: true,
-              });
-              const integrated = ancestor.exitCode === 0;
-              eligible = integrated && unchangedApplies;
-              if (eligible)
-                removalReason =
-                  remote === null
-                    ? "no commits beyond the project branch"
-                    : "no commits beyond the default branch";
-              // A subagent's isolated branch ships through its parent's pull request or a direct
-              // merge, never a pull request of its own, so a finished one counts once on the default.
-              if (!eligible && integrated && remote !== null && subagentFinished) {
-                eligible = true;
-                removalReason = "work is on the default branch";
-              }
-              if (
-                !eligible &&
-                remote !== null &&
-                settings.worktreeOnMerge &&
-                thread.branch !== null
-              ) {
-                const pullRequest = yield* gitManager.branchPullRequest(
-                  { cwd: worktreePath, branch: thread.branch },
-                  {
-                    refresh: true,
-                    retryFailure: trigger === "manual",
-                    includeHeadRepository: true,
-                  },
-                );
-                eligible = storageCleanupPullRequestMerged(pullRequest, {
-                  branch: thread.branch,
-                  defaultBranch: branch,
-                  headSha: head.commitSha,
-                  integrated,
+              const baseExit = yield* Effect.exit(
+                git.resolveCommit({
+                  cwd: worktreePath,
+                  revision: defaultRef,
+                }),
+              );
+              if (Exit.isFailure(baseExit)) {
+                if (!(yield* checkParentBranches)) yield* baseExit;
+              } else {
+                const base = baseExit.value;
+                const ancestor = yield* git.execute({
+                  operation: "StorageCleanup.integratedBranch",
+                  cwd: worktreePath,
+                  args: ["merge-base", "--is-ancestor", head.commitSha, base.commitSha],
+                  allowNonZeroExit: true,
                 });
-                if (eligible) removalReason = "pull request was merged";
-              }
-              // Squash and rebase merges leave a subagent's commits off the default branch, so
-              // its work counts as shipped when a parent's merged pull request head contains it.
-              if (!eligible && subagentFinished && remote !== null) {
-                const seen = new Set<string>([thread.id]);
-                let child: Pick<OrchestrationV2ThreadShell, "lineage"> = thread;
-                while (!eligible && child.lineage.relationshipToParent === "subagent") {
-                  const parent = threadsById.get(child.lineage.parentThreadId!);
-                  if (parent === undefined || seen.has(parent.id)) break;
-                  seen.add(parent.id);
-                  child = parent;
-                  if (parent.branch === null || parent.branch === thread.branch) continue;
-                  const pullRequest = yield* gitManager.branchPullRequest(
-                    { cwd: worktreePath, branch: parent.branch },
-                    {
-                      refresh: true,
-                      retryFailure: trigger === "manual",
-                      includeHeadRepository: true,
-                    },
-                  );
-                  const headSha = pullRequest?.headSha;
-                  if (
-                    pullRequest?.state !== "merged" ||
-                    pullRequest.baseRef !== branch ||
-                    typeof headSha !== "string" ||
-                    !/^[0-9a-f]{40,64}$/i.test(headSha)
-                  )
-                    continue;
-                  const shipped = yield* git.execute({
-                    operation: "StorageCleanup.shippedThroughParent",
-                    cwd: worktreePath,
-                    args: ["merge-base", "--is-ancestor", head.commitSha, headSha],
-                    allowNonZeroExit: true,
-                  });
-                  eligible = shipped.exitCode === 0;
-                  if (eligible) removalReason = "parent's pull request was merged";
+                const integrated = ancestor.exitCode === 0;
+                eligible = integrated && unchangedApplies;
+                if (eligible)
+                  removalReason =
+                    remote === null
+                      ? "no commits beyond the project branch"
+                      : "no commits beyond the default branch";
+                // A subagent's isolated branch ships through its parent's pull request or a direct
+                // merge, never a pull request of its own, so a finished one counts once on the default.
+                if (!eligible && integrated && remote !== null && subagentFinished) {
+                  eligible = true;
+                  removalReason = "work is on the default branch";
                 }
+                let prFailure: Exit.Exit<
+                  GitManager.GitBranchPullRequest | null,
+                  GitManagerServiceError
+                > | null = null;
+                if (
+                  !eligible &&
+                  remote !== null &&
+                  settings.worktreeOnMerge &&
+                  thread.branch !== null
+                ) {
+                  const prExit = yield* Effect.exit(
+                    gitManager.branchPullRequest(
+                      { cwd: worktreePath, branch: thread.branch },
+                      {
+                        refresh: true,
+                        retryFailure: trigger === "manual",
+                        includeHeadRepository: true,
+                      },
+                    ),
+                  );
+                  if (Exit.isFailure(prExit)) {
+                    prFailure ??= prExit;
+                  } else {
+                    eligible = storageCleanupPullRequestMerged(prExit.value, {
+                      branch: thread.branch,
+                      defaultBranch: branch,
+                      headSha: head.commitSha,
+                      integrated,
+                    });
+                    if (eligible) removalReason = "pull request was merged";
+                  }
+                }
+                // Squash and rebase merges leave a subagent's commits off the default branch, so
+                // its work counts as shipped when a parent's merged pull request head contains it.
+                if (!eligible && subagentFinished && remote !== null) {
+                  const seen = new Set<string>([thread.id]);
+                  let child: Pick<OrchestrationV2ThreadShell, "lineage"> = thread;
+                  while (!eligible && child.lineage.relationshipToParent === "subagent") {
+                    const parent = threadsById.get(child.lineage.parentThreadId!);
+                    if (parent === undefined || seen.has(parent.id)) break;
+                    seen.add(parent.id);
+                    child = parent;
+                    if (parent.branch === null || parent.branch === thread.branch) continue;
+                    const prExit = yield* Effect.exit(
+                      gitManager.branchPullRequest(
+                        { cwd: worktreePath, branch: parent.branch },
+                        {
+                          refresh: true,
+                          retryFailure: trigger === "manual",
+                          includeHeadRepository: true,
+                        },
+                      ),
+                    );
+                    if (Exit.isFailure(prExit)) {
+                      prFailure ??= prExit;
+                      continue;
+                    }
+                    const pullRequest = prExit.value;
+                    const headSha = pullRequest?.headSha;
+                    if (
+                      pullRequest?.state !== "merged" ||
+                      pullRequest.baseRef !== branch ||
+                      typeof headSha !== "string" ||
+                      !/^[0-9a-f]{40,64}$/i.test(headSha)
+                    )
+                      continue;
+                    const shipped = yield* git.execute({
+                      operation: "StorageCleanup.shippedThroughParent",
+                      cwd: worktreePath,
+                      args: ["merge-base", "--is-ancestor", head.commitSha, headSha],
+                      allowNonZeroExit: true,
+                    });
+                    eligible = shipped.exitCode === 0;
+                    if (eligible) removalReason = "parent's pull request was merged";
+                  }
+                }
+                if (!eligible) yield* checkParentBranches;
+                if (!eligible && prFailure !== null) yield* prFailure;
+                if (!eligible && remote === null)
+                  return keep(integrated ? notDueReason : "has commits beyond the project branch");
               }
-              if (!eligible) yield* checkParentBranches;
-              if (!eligible && remote === null)
-                return keep(integrated ? notDueReason : "has commits beyond the project branch");
             }
           }
         }
