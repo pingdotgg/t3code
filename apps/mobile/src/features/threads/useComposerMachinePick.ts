@@ -11,14 +11,13 @@ import {
   machinePickAvailable,
   machinePickRows,
   type MoveSendOutcome,
-  moveSendOutcome,
+  sendMoveWithMessage,
   strandedThreadForMove,
   strandedThreadMoveReason,
 } from "@t3tools/client-runtime/machine-pick";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { resolveProviderInstanceDisplayName } from "@t3tools/client-runtime/state/provider-instance-display";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import {
   AuthAccessWriteScope,
   type ComposerContextRecord,
@@ -389,44 +388,48 @@ export function useComposerMachinePick(input: {
       readonly interactionMode: ProviderInteractionMode;
     },
   ): Promise<{ readonly outcome: MoveSendOutcome; readonly reason: string }> => {
-    const couldNotMove = m(msg("The thread could not be moved."));
-    const failed = (failure: unknown) => ({
-      outcome: "failed" as const,
-      reason:
-        (failure instanceof Error && failure.message.trim().length > 0 ? failure.message : null) ??
-        couldNotMove,
-    });
-    if (held === null || thread === null) return { outcome: "failed", reason: couldNotMove };
-    const linkFailure = await linkBeforeSend();
-    if (linkFailure !== null) return { outcome: "failed", reason: linkFailure };
+    if (held === null || thread === null) {
+      return { outcome: "failed", reason: m(msg("The thread could not be moved.")) };
+    }
     const createdAt = new Date().toISOString();
-    // The draft's permission and plan modes ride the move, like its model.
-    if (settings.runtimeMode !== thread.runtimeMode) {
-      const saved = await setRuntimeMode({
-        environmentId: thread.environmentId,
-        input: { threadId: thread.id, runtimeMode: settings.runtimeMode, createdAt },
-      });
-      if (saved._tag === "Failure") return failed(squashAtomCommandFailure(saved));
-    }
-    if (settings.interactionMode !== thread.interactionMode) {
-      const saved = await setInteractionMode({
-        environmentId: thread.environmentId,
-        input: { threadId: thread.id, interactionMode: settings.interactionMode, createdAt },
-      });
-      if (saved._tag === "Failure") return failed(squashAtomCommandFailure(saved));
-    }
-    const started = await startMove({
-      environmentId: thread.environmentId,
-      input: {
-        threadId: thread.id,
-        environmentId: held.environmentId,
-        ...(held.projectId === undefined ? {} : { projectId: held.projectId }),
-        message,
-      },
-    });
-    const { outcome } = await moveSendOutcome({
+    return sendMoveWithMessage({
       messageId: message.messageId,
-      answer: started._tag === "Success" ? started.value : null,
+      linkBeforeSend,
+      // The draft's permission and plan modes ride the move, like its model.
+      saveModes: [
+        ...(settings.runtimeMode === thread.runtimeMode
+          ? []
+          : [
+              () =>
+                setRuntimeMode({
+                  environmentId: thread.environmentId,
+                  input: { threadId: thread.id, runtimeMode: settings.runtimeMode, createdAt },
+                }),
+            ]),
+        ...(settings.interactionMode === thread.interactionMode
+          ? []
+          : [
+              () =>
+                setInteractionMode({
+                  environmentId: thread.environmentId,
+                  input: {
+                    threadId: thread.id,
+                    interactionMode: settings.interactionMode,
+                    createdAt,
+                  },
+                }),
+            ]),
+      ],
+      start: () =>
+        startMove({
+          environmentId: thread.environmentId,
+          input: {
+            threadId: thread.id,
+            environmentId: held.environmentId,
+            ...(held.projectId === undefined ? {} : { projectId: held.projectId }),
+            message,
+          },
+        }),
       read: () =>
         readThreadFamily({
           environmentId: thread.environmentId,
@@ -437,16 +440,8 @@ export function useComposerMachinePick(input: {
               null)
             : undefined,
         ),
+      resolve: m,
     });
-    const startFailure =
-      started._tag === "Failure" ? failed(squashAtomCommandFailure(started)) : null;
-    return {
-      outcome,
-      reason:
-        outcome === "unknown"
-          ? m(msg("Could not tell whether the thread moved. Check it before sending again."))
-          : (startFailure?.reason ?? couldNotMove),
-    };
   };
 
   const offersOtherMachines =

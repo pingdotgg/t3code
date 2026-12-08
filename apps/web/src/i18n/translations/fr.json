@@ -371,6 +371,8 @@
     ["owner"],
     " pour envoyer."
   ],
+  "a43197fc01c3931b": "Le fil n’a pas pu être déplacé.",
+  "0005094d3280c657": "Impossible de savoir si le fil a été déplacé. Vérifiez-le avant de renvoyer.",
   "ecc6d3027eee509d": "Normal",
   "4d4fa2e9cff279f9": [["label"], " activé"],
   "c3ebf54d06929c29": [["label"], " désactivé"],
@@ -6373,6 +6375,7 @@
   ],
   "d4b2f7ee5a355f8b": "Espace de travail",
   "52fe31800606ec22": "Ajouter à une autre machine",
+  "9d8661ea115638b2": ["S’exécute sur ", ["machine"]],
   "182f7913fb8c951c": ["Exécuter sur : ", ["machine"]],
   "e44330dddf9a57a2": [
     "Exécuter sur : ",
@@ -10046,7 +10049,6 @@
   "18d166056c1ab6ff": "Arrêter le partage",
   "7a2d510eac9e4587": "Lien invité expiré",
   "fd895c390f33d87d": "Déplacer ce fil",
-  "a43197fc01c3931b": "Le fil n’a pas pu être déplacé.",
   "f8aff030f772cdeb": "Machine sur laquelle continuer",
   "95aa1ee493ef0d9d": "Interrogation des machines liées…",
   "3142a6397a47397d": "Choisir une machine",
@@ -10504,7 +10506,6 @@
   "8e4f4a8e430c7ff1": "Impossible de retirer le message en file d’attente",
   "a585da1d1169a9cc": "Votre message est de retour dans l'éditeur. Le déplacement est peut-être encore en file d'attente ; si c'est le cas, retirez-le de la file.",
   "6d67eab33f77bd0e": ["Message en file d’attente qui déplace ce fil sur ", ["machine"]],
-  "9d8661ea115638b2": ["S’exécute sur ", ["machine"]],
   "b0f38030dd99aa29": [
     [
       "count",

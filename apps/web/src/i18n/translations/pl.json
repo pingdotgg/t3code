@@ -370,6 +370,8 @@
     ["owner"],
     ", aby wysłać."
   ],
+  "a43197fc01c3931b": "Nie udało się przenieść wątku.",
+  "0005094d3280c657": "Nie udało się ustalić, czy wątek został przeniesiony. Sprawdź go przed ponownym wysłaniem.",
   "ecc6d3027eee509d": "Normalny",
   "4d4fa2e9cff279f9": [["label"], ": włączone"],
   "c3ebf54d06929c29": [["label"], ": wyłączone"],
@@ -7040,6 +7042,7 @@
   ],
   "d4b2f7ee5a355f8b": "Workspace",
   "52fe31800606ec22": "Dodaj na innym komputerze",
+  "9d8661ea115638b2": ["Działa na ", ["machine"]],
   "182f7913fb8c951c": ["Uruchom na: ", ["machine"]],
   "e44330dddf9a57a2": [
     "Uruchom na: ",
@@ -10932,7 +10935,6 @@
   "18d166056c1ab6ff": "Przestań udostępniać",
   "7a2d510eac9e4587": "Link gościa wygasł",
   "fd895c390f33d87d": "Przenieś ten wątek",
-  "a43197fc01c3931b": "Nie udało się przenieść wątku.",
   "f8aff030f772cdeb": "Komputer, na którym kontynuować",
   "95aa1ee493ef0d9d": "Odpytywanie powiązanych komputerów…",
   "3142a6397a47397d": "Wybierz komputer",
@@ -11397,7 +11399,6 @@
   "8e4f4a8e430c7ff1": "Nie udało się usunąć wiadomości z kolejki",
   "a585da1d1169a9cc": "Twoja wiadomość wróciła do edytora. Przeniesienie może nadal czekać w kolejce; jeśli tak, usuń je z kolejki.",
   "6d67eab33f77bd0e": ["Wiadomość w kolejce, która przeniesie ten wątek na ", ["machine"]],
-  "9d8661ea115638b2": ["Działa na ", ["machine"]],
   "b0f38030dd99aa29": [
     [
       "count",

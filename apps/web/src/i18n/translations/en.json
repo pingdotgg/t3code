@@ -337,6 +337,8 @@
     ["owner"],
     " to send."
   ],
+  "a43197fc01c3931b": "The thread could not be moved.",
+  "0005094d3280c657": "Could not tell whether the thread moved. Check it before sending again.",
   "ecc6d3027eee509d": "Normal",
   "4d4fa2e9cff279f9": [["label"], " On"],
   "c3ebf54d06929c29": [["label"], " Off"],
@@ -6196,6 +6198,7 @@
   ],
   "d4b2f7ee5a355f8b": "Workspace",
   "52fe31800606ec22": "Add to another machine",
+  "9d8661ea115638b2": ["Runs on ", ["machine"]],
   "182f7913fb8c951c": ["Run on: ", ["machine"]],
   "e44330dddf9a57a2": ["Run on: ", ["current"], ", moves to ", ["machine"], " on next send"],
   "dbf30432626b9014": ["Moves to ", ["machine"], " on next send"],
@@ -9809,7 +9812,6 @@
   "18d166056c1ab6ff": "Stop sharing",
   "7a2d510eac9e4587": "Guest link expired",
   "fd895c390f33d87d": "Move this thread",
-  "a43197fc01c3931b": "The thread could not be moved.",
   "f8aff030f772cdeb": "Machine to continue on",
   "95aa1ee493ef0d9d": "Asking linked machines…",
   "3142a6397a47397d": "Choose a machine",
@@ -10264,7 +10266,6 @@
   "8e4f4a8e430c7ff1": "Could not remove the queued message",
   "a585da1d1169a9cc": "Your message is back in the composer. The move may still be queued; if it is, remove it from the queue.",
   "6d67eab33f77bd0e": ["Queued message that moves this thread to ", ["machine"]],
-  "9d8661ea115638b2": ["Runs on ", ["machine"]],
   "b0f38030dd99aa29": [
     [
       "count",

@@ -1033,6 +1033,8 @@ export function NewTaskDraftScreen(props: {
       </ThreadScreenFallback>
     );
   }
+  // One machine leaves nothing to choose: the chip is its name alone.
+  const draftMachinePickable = !isComposerInteractionLocked && flow.environments.length > 1;
   const thread = draftThreadShell(
     {
       environmentId: selectedProject.environmentId,
@@ -1066,15 +1068,12 @@ export function NewTaskDraftScreen(props: {
           machine: resolveEnvironmentMachineKind(selectedEnvironmentServerConfig),
           picked: false,
           offline: connectionState !== "connected",
-          accessibilityLabel:
-            connectionState === "connected"
+          accessibilityLabel: draftMachinePickable
+            ? connectionState === "connected"
               ? gt`Choose environment, ${{ label: selectedEnvironmentLabel }}, Connected`
-              : gt`Choose environment, ${{ label: selectedEnvironmentLabel }}, Offline`,
-          // One machine leaves nothing to choose: the chip is its name alone.
-          onPress:
-            isComposerInteractionLocked || flow.environments.length <= 1
-              ? null
-              : () => openContextPicker("NewTaskEnvironment"),
+              : gt`Choose environment, ${{ label: selectedEnvironmentLabel }}, Offline`
+            : gt`Runs on ${{ machine: selectedEnvironmentLabel }}`,
+          onPress: draftMachinePickable ? () => openContextPicker("NewTaskEnvironment") : null,
         }}
         canOperateThread={canOperate}
         selectedThread={thread}

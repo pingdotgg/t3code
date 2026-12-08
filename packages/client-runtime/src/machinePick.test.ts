@@ -13,7 +13,7 @@ import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import { AsyncResult } from "effect/reactivity";
 import * as Result from "effect/Result";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
   heldMachinePickBlockReason,
@@ -25,6 +25,7 @@ import {
   linkPickOnSend,
   type MachinePickRow,
   moveSendOutcome,
+  sendMoveWithMessage,
   strandedThreadForMove,
   strandedThreadMoveReason,
   linkBothWays,
@@ -960,5 +961,56 @@ describe("linking on send", () => {
       }),
     ).toBeNull();
     expect(linkedOnce).toBe(false);
+  });
+});
+
+describe("the steps a message that moves the thread takes", () => {
+  const pending = {
+    state: "pending" as const,
+    handoffId: "h1",
+    environmentId: studio,
+    label: "Studio",
+    message: { messageId: MessageId.make("message-1") },
+  };
+  const send = (overrides: Partial<Omit<Parameters<typeof sendMoveWithMessage>[0], "start">>) => {
+    const start = vi.fn(async () => AsyncResult.success(pending));
+    return {
+      start,
+      result: sendMoveWithMessage({
+        messageId: "message-1",
+        linkBeforeSend: async () => null,
+        saveModes: [],
+        start,
+        read: async () => undefined,
+        ...overrides,
+      }),
+    };
+  };
+
+  it("starts nothing after a link or a mode that did not take", async () => {
+    const linkless = send({ linkBeforeSend: async () => "Could not link these machines." });
+    expect(await linkless.result).toEqual({
+      outcome: "failed",
+      reason: "Could not link these machines.",
+    });
+    expect(linkless.start).not.toHaveBeenCalled();
+
+    const refusedMode = send({
+      saveModes: [
+        async () => AsyncResult.success(undefined),
+        async () => AsyncResult.failure(Cause.fail(new Error("Plan mode is off here."))),
+      ],
+    });
+    expect(await refusedMode.result).toEqual({
+      outcome: "failed",
+      reason: "Plan mode is off here.",
+    });
+    expect(refusedMode.start).not.toHaveBeenCalled();
+  });
+
+  it("starts the move once every step took", async () => {
+    const moved = send({ saveModes: [async () => AsyncResult.success(undefined)] });
+    expect((await moved.result).outcome).toBe("moving");
+    expect(moved.start).toHaveBeenCalledOnce();
   });
 });

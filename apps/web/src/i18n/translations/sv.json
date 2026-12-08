@@ -355,6 +355,8 @@
     ["owner"],
     " för att skicka."
   ],
+  "a43197fc01c3931b": "Tråden kunde inte flyttas.",
+  "0005094d3280c657": "Det gick inte att avgöra om tråden flyttades. Kontrollera den innan du skickar igen.",
   "ecc6d3027eee509d": "Normal",
   "4d4fa2e9cff279f9": [["label"], " på"],
   "c3ebf54d06929c29": [["label"], " av"],
@@ -6269,6 +6271,7 @@
   ],
   "d4b2f7ee5a355f8b": "Arbetsyta",
   "52fe31800606ec22": "Lägg till på en annan dator",
+  "9d8661ea115638b2": ["Körs på ", ["machine"]],
   "182f7913fb8c951c": ["Kör på: ", ["machine"]],
   "e44330dddf9a57a2": [
     "Kör på: ",
@@ -9926,7 +9929,6 @@
   "18d166056c1ab6ff": "Sluta dela",
   "7a2d510eac9e4587": "Gästlänken har gått ut",
   "fd895c390f33d87d": "Flytta den här tråden",
-  "a43197fc01c3931b": "Tråden kunde inte flyttas.",
   "f8aff030f772cdeb": "Dator att fortsätta på",
   "95aa1ee493ef0d9d": "Frågar länkade maskiner…",
   "3142a6397a47397d": "Välj en dator",
@@ -10388,7 +10390,6 @@
   "8e4f4a8e430c7ff1": "Det gick inte att ta bort meddelandet i kön",
   "a585da1d1169a9cc": "Ditt meddelande är tillbaka i redigeraren. Flytten kan fortfarande ligga i kön; ta i så fall bort den från kön.",
   "6d67eab33f77bd0e": ["Meddelande i kön som flyttar tråden till ", ["machine"]],
-  "9d8661ea115638b2": ["Körs på ", ["machine"]],
   "b0f38030dd99aa29": [
     [
       "count",

@@ -742,6 +742,8 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
         prompt={draftMessage}
         surfaceColor={composerPanel}
         iconOnly={!compactEditor.isExpanded}
+        // Locked while a send owns the draft: a model or mode changed now would not ride it.
+        disabled={props.interactionLocked === true}
         onPress={openSettings}
       />
     </View>
@@ -872,6 +874,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
           <Button
             label={gt`Model unavailable. Open model settings.`}
             tone="text"
+            disabled={props.interactionLocked === true}
             onPress={openSettings}
           />
         ) : null}
@@ -1123,12 +1126,8 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                   entering={compactEditor.toolbarControlsEntering}
                 >
                   {compactControl}
-                  {/* The one-row composer gives the chip up first when compaction and files fill it. */}
-                  {!compactEditor.isExpanded &&
-                  compactControl !== null &&
-                  stripAttachments.length > 0
-                    ? null
-                    : machineControl}
+                  {/* Attachment thumbnails in the row take the chip's place; it is back on focus. */}
+                  {!isExpanded && stripAttachments.length > 0 ? null : machineControl}
                   {modelControl}
                 </Animated.View>
                 <ComposerDictationStartAction

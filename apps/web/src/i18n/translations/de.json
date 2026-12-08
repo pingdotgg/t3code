@@ -365,6 +365,8 @@
     ["owner"],
     "."
   ],
+  "a43197fc01c3931b": "Der Thread konnte nicht verschoben werden.",
+  "0005094d3280c657": "Es ließ sich nicht feststellen, ob der Thread verschoben wurde. Prüfe ihn, bevor du erneut sendest.",
   "ecc6d3027eee509d": "Normal",
   "4d4fa2e9cff279f9": [["label"], " an"],
   "c3ebf54d06929c29": [["label"], " aus"],
@@ -6386,6 +6388,7 @@
   ],
   "d4b2f7ee5a355f8b": "Arbeitsbereich",
   "52fe31800606ec22": "Zu einem anderen Rechner hinzufügen",
+  "9d8661ea115638b2": ["Läuft auf ", ["machine"]],
   "182f7913fb8c951c": ["Ausführen auf: ", ["machine"]],
   "e44330dddf9a57a2": [
     "Ausführen auf: ",
@@ -10056,7 +10059,6 @@
   "18d166056c1ab6ff": "Freigabe beenden",
   "7a2d510eac9e4587": "Gastlink abgelaufen",
   "fd895c390f33d87d": "Diesen Thread verschieben",
-  "a43197fc01c3931b": "Der Thread konnte nicht verschoben werden.",
   "f8aff030f772cdeb": "Rechner, auf dem fortgesetzt wird",
   "95aa1ee493ef0d9d": "Verknüpfte Rechner werden abgefragt…",
   "3142a6397a47397d": "Rechner auswählen",
@@ -10520,7 +10522,6 @@
     ["machine"],
     " verschiebt"
   ],
-  "9d8661ea115638b2": ["Läuft auf ", ["machine"]],
   "b0f38030dd99aa29": [
     [
       "count",

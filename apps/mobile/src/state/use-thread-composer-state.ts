@@ -86,6 +86,7 @@ import { pendingThreadCreationMessage } from "./pending-thread-creation";
 import type { SideChatMessage } from "../features/threads/useStartSideChat";
 import type { ComposerMachinePick } from "../features/threads/useComposerMachinePick";
 import type { HeldMachinePick } from "@t3tools/client-runtime/machine-pick";
+import { sameSentComposerDraft } from "./sent-composer-draft";
 import {
   composerAttachmentUploadBlockReason,
   composerAttachmentUploadsAtom,
@@ -101,7 +102,6 @@ import {
   isFreshSessionPending,
   mergeComposerDraftContent,
   removeComposerDraftAttachment,
-  sameComposerDraftState,
   scheduleUnusedComposerAttachmentCleanup,
   setComposerDraftText,
   setFreshSessionPending,
@@ -886,7 +886,7 @@ export function useThreadComposerState(input: {
         return null;
       }
       // Text, context, model and modes are all read from the snapshot taken before the wait.
-      if (!sameComposerDraftState(current, draft)) {
+      if (!sameSentComposerDraft(current, draft)) {
         setThreadComposerError(
           threadKey,
           m(msg("Draft changed while preparing this message. Review it and send again.")),
@@ -953,7 +953,8 @@ export function useThreadComposerState(input: {
       // desktop or web. Either way it never shows in this thread, so nothing anchors to it here.
       // Only the draft this send took is this send's to clear.
       if (result.outcome === "moving" || result.outcome === "kept") {
-        if (sameComposerDraftState(getComposerDraftSnapshot(threadKey), draft)) {
+        // The pick may already be gone: an idle thread can report it moved before the reply.
+        if (sameSentComposerDraft(getComposerDraftSnapshot(threadKey), draft)) {
           clearComposerDraftContent(threadKey);
         }
         return null;
@@ -966,13 +967,16 @@ export function useThreadComposerState(input: {
     // While a queued message waits to move the thread, the thread takes no other message: one
     // sent now would be left behind on a copy that only reads once it moves (D6).
     const queuedMove = thread.handoff;
-    if (queuedMove?.state === "pending" && queuedMove.message !== undefined) {
+    const refuseWhileMoveQueued = () => {
+      if (queuedMove?.state !== "pending" || queuedMove.message === undefined) return false;
       setThreadComposerError(
         threadKey,
         m(msg`Moving to ${{ machine: queuedMove.label }} after this turn`),
       );
-      return null;
-    }
+      return true;
+    };
+    // Feedback that answers an approval is not a new turn, so it goes through below.
+    if (beforeDispatch === undefined && refuseWhileMoveQueued()) return null;
 
     // A held machine pick turns the next message turn into the move; answers, approval
     // redirects, queued edits, `/clear`, `/side` and `/feedback` stay here.
@@ -980,12 +984,18 @@ export function useThreadComposerState(input: {
     if (beforeDispatch === undefined && machinePick?.held != null) {
       // Held from the first wait to the end, across leaving and reopening the thread, so nothing
       // else edits or sends this draft meanwhile.
+      const held = machinePick.held;
       if (!beginMachineMoveSend(threadKey)) return null;
-      try {
-        return await sendWithMachinePick(machinePick, machinePick.held);
-      } finally {
-        endMachineMoveSend(threadKey);
+      const sent = await settlePromise(() => sendWithMachinePick(machinePick, held));
+      endMachineMoveSend(threadKey);
+      if (AsyncResult.isFailure(sent)) {
+        setThreadComposerError(
+          threadKey,
+          errorDisplayMessage(squashAtomCommandFailure(sent), m) ??
+            m(msg("The thread could not be moved.")),
+        );
       }
+      return null;
     }
 
     if (beforeDispatch !== undefined) {
@@ -997,21 +1007,13 @@ export function useThreadComposerState(input: {
       // A context paste still landing, or any draft or settings change while approvals were
       // declined, means this snapshot is no longer what the user sent.
       if (appAtomRegistry.get(composerContextImportsAtom)[threadKey]) return null;
-      const current = getComposerDraftSnapshot(threadKey);
-      if (
-        current.text !== draft.text ||
-        JSON.stringify(current.context) !== JSON.stringify(draft.context) ||
-        JSON.stringify(current.modelSelection) !== JSON.stringify(draft.modelSelection) ||
-        current.runtimeMode !== draft.runtimeMode ||
-        current.interactionMode !== draft.interactionMode ||
-        current.attachments.length !== attachments.length ||
-        current.attachments.some((attachment, index) => attachment.id !== attachments[index]?.id)
-      )
-        return null;
+      if (!sameSentComposerDraft(getComposerDraftSnapshot(threadKey), draft)) return null;
       if (response === "responded") {
         clearComposerDraftContent(threadKey);
         return null;
       }
+      // A redirect is a new message, which the thread takes no more of while a move waits.
+      if (refuseWhileMoveQueued()) return null;
     }
 
     // Resolve at send time because outbox delivery may be delayed.

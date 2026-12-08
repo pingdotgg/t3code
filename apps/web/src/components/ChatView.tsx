@@ -93,6 +93,7 @@ import {
   type ScopedThreadRef,
   type ThreadId,
   ProviderInteractionMode,
+  resolveEnvironmentMachineKind,
   resolveIdleCompaction,
   RuntimeMode,
 } from "@t3tools/contracts";
@@ -368,6 +369,7 @@ import type { ExpandedImagePreview } from "./chat/ExpandedImagePreview";
 import { ThreadDetailsPanel } from "./chat/ThreadDetailsPanel";
 import { NoActiveThreadState } from "./NoActiveThreadState";
 import {
+  type EnvironmentOption,
   offersWorkspaceModes,
   resolveEffectiveEnvMode,
   resolveLocalCheckoutBranchMismatch,
@@ -2149,8 +2151,24 @@ export default function ChatView(props: ChatViewProps) {
     projectGroupingSettings,
     sendInFlightRef,
   });
+  // A draft has no machine to name until it has a project; a started thread names its own even
+  // while its project is not loaded.
+  const machineChipEnvironment =
+    activeThread === undefined ? undefined : environmentById.get(activeThread.environmentId);
+  const machineChipEnvironments: readonly EnvironmentOption[] =
+    activeProject !== null || activeThread === undefined || !isServerThread
+      ? logicalProjectEnvironments
+      : [
+          {
+            environmentId: activeThread.environmentId,
+            projectId: activeThread.projectId,
+            label: machineChipEnvironment?.label ?? activeThread.environmentId,
+            isPrimary: activeThread.environmentId === primaryEnvironment?.environmentId,
+            machine: resolveEnvironmentMachineKind(machineChipEnvironment?.serverConfig ?? null),
+          },
+        ];
   const composerMachineControl =
-    embedded || !activeThread
+    embedded || !activeThread || machineChipEnvironments.length === 0
       ? null
       : (size: ComposerControlSize) => (
           <ComposerMachineControl
@@ -2167,7 +2185,7 @@ export default function ChatView(props: ChatViewProps) {
                 ? onAutoEnvironmentStable
                 : undefined
             }
-            availableEnvironments={logicalProjectEnvironments}
+            availableEnvironments={machineChipEnvironments}
             onEnvironmentChange={canChangeEnvironment ? onEnvironmentChangeStable : undefined}
             machinePick={machinePick.control}
           />

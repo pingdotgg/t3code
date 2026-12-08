@@ -213,7 +213,6 @@ vi.mock("./use-composer-drafts", async () => {
     isFreshSessionPending: () => state.freshPending,
     setFreshSessionPending: state.setFreshPending,
     clearComposerDraftContent: state.clearDraft,
-    sameComposerDraftState: (a: unknown, b: unknown) => a === b,
     clearComposerDraft: state.clearDraft,
     setComposerDraftText: (_key: string, text: string) => {
       state.draft.text = text;
@@ -656,9 +655,12 @@ describe("mobile task permissions", () => {
     // A thread chip the machine cannot read.
     await sendWith({ strandedThreadReason: () => "Studio can't read it." });
     expect(moved).not.toHaveBeenCalled();
-    // Files that could not be prepared.
+    // A picture that could only go inline, which a move cannot carry.
     vi.mocked(prepareTurnAttachments).mockReturnValueOnce(
-      Effect.succeed({ status: "abandoned" }) as never,
+      Effect.succeed({
+        status: "ready",
+        attachments: [{ type: "image", name: "shot.png", mimeType: "image/png", dataUrl: "x" }],
+      }) as never,
     );
     await sendWith({});
     expect(moved).not.toHaveBeenCalled();
@@ -679,6 +681,54 @@ describe("mobile task permissions", () => {
     expect(state.clearDraft).not.toHaveBeenCalled();
     await sendWith({ moveWithMessage: moved });
     expect(state.clearDraft).toHaveBeenCalledOnce();
+    // Its uploads finishing, or an idle thread reporting it moved and dropping the pick, leave
+    // the same message, which the send clears.
+    await sendWith({
+      moveWithMessage: async () => {
+        const { machinePick: _pick, ...rest } = state.draft as typeof state.draft & {
+          machinePick?: unknown;
+        };
+        state.draft = { ...rest, attachments: [...state.draft.attachments] };
+        return { outcome: "moving" as const, reason: "" };
+      },
+    });
+    expect(state.clearDraft).toHaveBeenCalledOnce();
+  });
+
+  it("starts one move per thread, even from a screen reopened while the first is under way", async () => {
+    state.grantedEnvironments.add("secondary");
+    const held = { environmentId: EnvironmentId.make("studio"), label: "Studio" };
+    state.draft = {
+      ...state.draft,
+      text: "Carry on there",
+      machinePick: held,
+    } as typeof state.draft;
+    let finish = (_result: { outcome: "failed"; reason: string }) => {};
+    const moveWithMessage = vi.fn(
+      () =>
+        new Promise<{ outcome: "failed" | "moving"; reason: string }>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    const machinePick = {
+      held,
+      blockReason: null,
+      blockReasonNow: async () => null,
+      strandedThreadReason: () => null,
+      moveWithMessage,
+    };
+    const first = useThreadComposerState({ ...NO_SIDE_CHATS, machinePick }).onSendMessage();
+    await vi.waitFor(() => expect(moveWithMessage).toHaveBeenCalledOnce());
+    // The thread screen was left and opened again: a new composer for the same thread.
+    const reopened = useThreadComposerState({ ...NO_SIDE_CHATS, machinePick });
+    expect(await reopened.onSendMessage()).toBeNull();
+    expect(moveWithMessage).toHaveBeenCalledOnce();
+    finish({ outcome: "failed", reason: "Box stopped answering." });
+    expect(await first).toBeNull();
+    // A failure lets the next send go.
+    moveWithMessage.mockResolvedValueOnce({ outcome: "moving", reason: "" });
+    await reopened.onSendMessage();
+    expect(moveWithMessage).toHaveBeenCalledTimes(2);
   });
 
   it("takes no message while a queued one waits to move the thread", async () => {
@@ -690,8 +740,16 @@ describe("mobile task permissions", () => {
       label: "Studio",
       message: { messageId: "m1" },
     };
-    expect(await useThreadComposerState(NO_SIDE_CHATS).onSendMessage()).toBeNull();
+    const composer = useThreadComposerState(NO_SIDE_CHATS);
+    expect(await composer.onSendMessage()).toBeNull();
+    // A redirect is a new message too.
+    expect(await composer.onSendMessage(undefined, async () => true)).toBeNull();
     expect(state.enqueue).not.toHaveBeenCalled();
+    // Feedback answering the approval the turn waits on goes through, so the move can go.
+    const feedback = vi.fn(async () => "responded" as const);
+    expect(await composer.onSendMessage(undefined, feedback)).toBeNull();
+    expect(feedback).toHaveBeenCalledOnce();
+    expect(state.clearDraft).toHaveBeenCalledOnce();
   });
 
   it("rechecks a retained send callback before clearing or queueing the draft", async () => {

@@ -878,13 +878,15 @@ function ThreadDetailBody(
               : gt`Moves to ${{ machine: machinePickNotice.to }} on next send`),
           // The link disclosure is never cut off on a narrow phone.
           lines: 3,
-          accessibilityLabel: [
-            gt`Moves to another machine on next send`,
-            `${machinePickNotice.from ?? gt`This machine`} → ${machinePickNotice.to}`,
-            machinePickNotice.linksOnSend ? gt`links both machines with full access` : null,
-          ]
-            .filter((part) => part !== null)
-            .join(" · "),
+          accessibilityLabel:
+            machinePickNotice.blocked ??
+            [
+              gt`Moves to another machine on next send`,
+              `${machinePickNotice.from ?? gt`This machine`} → ${machinePickNotice.to}`,
+              machinePickNotice.linksOnSend ? gt`links both machines with full access` : null,
+            ]
+              .filter((part) => part !== null)
+              .join(" · "),
           action: {
             label: gt`Keep it here`,
             accessibilityLabel: gt`Keep it here`,

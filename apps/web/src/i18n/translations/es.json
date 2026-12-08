@@ -357,6 +357,8 @@
     ["owner"],
     " para enviar."
   ],
+  "a43197fc01c3931b": "No se pudo mover el hilo.",
+  "0005094d3280c657": "No se pudo saber si el hilo se movió. Revísalo antes de volver a enviar.",
   "ecc6d3027eee509d": "Normal",
   "4d4fa2e9cff279f9": [["label"], " activado"],
   "c3ebf54d06929c29": [["label"], " desactivado"],
@@ -6321,6 +6323,7 @@
   ],
   "d4b2f7ee5a355f8b": "Espacio de trabajo",
   "52fe31800606ec22": "Añadir a otra máquina",
+  "9d8661ea115638b2": ["Se ejecuta en ", ["machine"]],
   "182f7913fb8c951c": ["Ejecutar en: ", ["machine"]],
   "e44330dddf9a57a2": [
     "Ejecutar en: ",
@@ -9966,7 +9969,6 @@
   "18d166056c1ab6ff": "Dejar de compartir",
   "7a2d510eac9e4587": "El enlace de invitado caducó",
   "fd895c390f33d87d": "Mover este hilo",
-  "a43197fc01c3931b": "No se pudo mover el hilo.",
   "f8aff030f772cdeb": "Máquina en la que continuar",
   "95aa1ee493ef0d9d": "Consultando las máquinas vinculadas…",
   "3142a6397a47397d": "Elige una máquina",
@@ -10423,7 +10425,6 @@
   "8e4f4a8e430c7ff1": "No se pudo quitar el mensaje en cola",
   "a585da1d1169a9cc": "Tu mensaje ha vuelto al editor. Es posible que el traslado siga en la cola; si es así, quítalo de la cola.",
   "6d67eab33f77bd0e": ["Mensaje en cola que mueve este hilo a ", ["machine"]],
-  "9d8661ea115638b2": ["Se ejecuta en ", ["machine"]],
   "b0f38030dd99aa29": [
     [
       "count",

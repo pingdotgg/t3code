@@ -363,6 +363,8 @@
     ["owner"],
     " para enviar."
   ],
+  "a43197fc01c3931b": "Não foi possível mover a conversa.",
+  "0005094d3280c657": "Não foi possível saber se a thread foi movida. Verifique antes de enviar de novo.",
   "ecc6d3027eee509d": "Normal",
   "4d4fa2e9cff279f9": [["label"], " ativado"],
   "c3ebf54d06929c29": [["label"], " desativado"],
@@ -6332,6 +6334,7 @@
   ],
   "d4b2f7ee5a355f8b": "Workspace",
   "52fe31800606ec22": "Adicionar a outra máquina",
+  "9d8661ea115638b2": ["Roda em ", ["machine"]],
   "182f7913fb8c951c": ["Executar em: ", ["machine"]],
   "e44330dddf9a57a2": [
     "Executar em: ",
@@ -10016,7 +10019,6 @@
   "18d166056c1ab6ff": "Parar de compartilhar",
   "7a2d510eac9e4587": "Link de convidado expirado",
   "fd895c390f33d87d": "Mover esta conversa",
-  "a43197fc01c3931b": "Não foi possível mover a conversa.",
   "f8aff030f772cdeb": "Máquina na qual continuar",
   "95aa1ee493ef0d9d": "Consultando as máquinas vinculadas…",
   "3142a6397a47397d": "Escolha uma máquina",
@@ -10474,7 +10476,6 @@
   "8e4f4a8e430c7ff1": "Não foi possível remover a mensagem da fila",
   "a585da1d1169a9cc": "Sua mensagem voltou para o editor. A transferência ainda pode estar na fila; se estiver, remova-a da fila.",
   "6d67eab33f77bd0e": ["Mensagem na fila que move esta conversa para ", ["machine"]],
-  "9d8661ea115638b2": ["Roda em ", ["machine"]],
   "b0f38030dd99aa29": [
     [
       "count",

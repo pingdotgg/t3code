@@ -22,6 +22,7 @@ import {
   type ThreadHandoffOption,
   type ThreadHandoffProjectChoice,
 } from "@t3tools/contracts";
+import type * as Cause from "effect/Cause";
 import * as Result from "effect/Result";
 
 import { linkRequestFailureMessage } from "./linkRequest.ts";
@@ -764,4 +765,50 @@ export async function moveSendOutcome(input: {
   // A departed thread carries no message, so this start may be the one that moved it.
   if (now.state === "departed") return { outcome: "unknown", handoff: now };
   return { outcome: "failed", handoff: now };
+}
+
+/**
+ * The steps a message that moves the thread takes once its draft is ready: link when the pick
+ * needs it, save the draft's modes on the thread, start the move, then see how it stands. A step
+ * that fails stops the rest, so nothing starts after a link or a mode that did not take.
+ */
+export async function sendMoveWithMessage(input: {
+  readonly messageId: string;
+  /** Why linking failed, or null when it linked or needed nothing. */
+  readonly linkBeforeSend: () => Promise<string | null>;
+  /** Each saves one of the draft's modes on the thread when it differs; failures stop the move. */
+  readonly saveModes: ReadonlyArray<() => Promise<AtomCommandResult<unknown, unknown>>>;
+  readonly start: () => Promise<AtomCommandResult<MoveHandoff, unknown>>;
+  readonly read: () => Promise<MoveHandoff | null | undefined>;
+  readonly resolve?: M;
+}): Promise<{ readonly outcome: MoveSendOutcome; readonly reason: string }> {
+  const resolve = input.resolve ?? mFallback;
+  const couldNotMove = resolve(msg("The thread could not be moved."));
+  const failureReason = (result: { readonly cause: Cause.Cause<unknown> }) => {
+    const failure = squashAtomCommandFailure(result);
+    return failure instanceof Error && failure.message.trim().length > 0
+      ? failure.message
+      : couldNotMove;
+  };
+  const linkFailure = await input.linkBeforeSend();
+  if (linkFailure !== null) return { outcome: "failed", reason: linkFailure };
+  for (const save of input.saveModes) {
+    const saved = await save();
+    if (saved._tag === "Failure") return { outcome: "failed", reason: failureReason(saved) };
+  }
+  const started = await input.start();
+  const { outcome } = await moveSendOutcome({
+    messageId: input.messageId,
+    answer: started._tag === "Success" ? started.value : null,
+    read: input.read,
+  });
+  return {
+    outcome,
+    reason:
+      outcome === "unknown"
+        ? resolve(msg("Could not tell whether the thread moved. Check it before sending again."))
+        : started._tag === "Failure"
+          ? failureReason(started)
+          : couldNotMove,
+  };
 }
