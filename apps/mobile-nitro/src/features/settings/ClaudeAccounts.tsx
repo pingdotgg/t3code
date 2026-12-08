@@ -24,6 +24,7 @@ import { useTheme } from "../../ui/theme.ts";
 import { showAlert } from "../../ui/uikit.ts";
 import { EllipsisMenu } from "./EllipsisMenu.tsx";
 import {
+  CLAUDE_DRIVER,
   claudeConfigDir,
   DEFAULT_CLAUDE_INSTANCE_ID,
   planClaudeAccountSave,
@@ -63,6 +64,31 @@ function useProviderInstanceMutation(environment: SettingsTarget) {
   return { run, pending, error, setError };
 }
 
+/** A named Claude instance can be removed, whether or not its server offers in-app sign-in. */
+export function useClaudeAccountRemoval(environment: SettingsTarget, provider: ServerProvider) {
+  const m = useMessages();
+  const name = provider.displayName ?? "Claude";
+  const removable =
+    provider.driver === CLAUDE_DRIVER &&
+    provider.instanceId !== DEFAULT_CLAUDE_INSTANCE_ID &&
+    !isManagedSettingPath(
+      environment.serverConfig.managedPolicy,
+      `providerInstances.${provider.instanceId}`,
+    );
+  const confirmRemove = async () =>
+    (await showAlert(
+      m(msg`Remove ${{ account: name }}?`),
+      m(
+        msg`It leaves the model picker on ${{ environment: environment.label }}. The config folder and its sign-in stay on the server.`,
+      ),
+      [
+        { title: m(msg("Cancel")), style: "cancel" },
+        { title: m(msg("Remove")), style: "destructive" },
+      ],
+    )) === 1;
+  return { removable, confirmRemove };
+}
+
 export function ClaudeAccount(props: {
   readonly environment: SettingsTarget;
   readonly provider: ServerProvider;
@@ -84,24 +110,9 @@ export function ClaudeAccount(props: {
         : !provider.installed
           ? m(msg("Not installed"))
           : null;
-  const removable =
-    provider.instanceId !== DEFAULT_CLAUDE_INSTANCE_ID &&
-    !isManagedSettingPath(
-      environment.serverConfig.managedPolicy,
-      `providerInstances.${provider.instanceId}`,
-    );
+  const { removable, confirmRemove } = useClaudeAccountRemoval(environment, provider);
   const remove = async () => {
-    const choice = await showAlert(
-      m(msg`Remove ${{ account: name }}?`),
-      m(
-        msg`It leaves the model picker on ${{ environment: environment.label }}. The config folder and its sign-in stay on the server.`,
-      ),
-      [
-        { title: m(msg("Cancel")), style: "cancel" },
-        { title: m(msg("Remove")), style: "destructive" },
-      ],
-    );
-    if (choice === 1) void run({ operation: "remove", instanceId: provider.instanceId });
+    if (await confirmRemove()) void run({ operation: "remove", instanceId: provider.instanceId });
   };
   return (
     <View>

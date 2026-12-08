@@ -9,7 +9,6 @@ import {
 import {
   AuthProvidersManageScope,
   isManagedDriverAllowed,
-  type EnvironmentId,
   type ProviderAuthResponse,
   type ServerProvider,
 } from "@t3tools/contracts";
@@ -28,7 +27,7 @@ import { OpenLink } from "../../ui/OpenLink.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { showAlert } from "../../ui/uikit.ts";
-import { AddClaudeAccount, ClaudeAccount } from "./ClaudeAccounts.tsx";
+import { AddClaudeAccount, ClaudeAccount, useClaudeAccountRemoval } from "./ClaudeAccounts.tsx";
 import { CLAUDE_DRIVER } from "./claudeAccounts.ts";
 import { ActionRow, FieldRow, Note, SettingsPage, TextBlock } from "./controls.tsx";
 import { type SettingsTarget, settingsTargetsAtom } from "./EnvironmentPicker.tsx";
@@ -91,12 +90,7 @@ function EnvironmentProviders(props: {
   return (
     <GroupedSection title={props.target.label}>
       {accounts.map((provider) => (
-        <ProviderAccount
-          key={provider.instanceId}
-          environmentId={props.target.environmentId}
-          environmentLabel={props.target.label}
-          provider={provider}
-        />
+        <ProviderAccount key={provider.instanceId} environment={props.target} provider={provider} />
       ))}
       {accounts.length === 0 ? (
         <TextBlock
@@ -112,13 +106,14 @@ function EnvironmentProviders(props: {
 }
 
 function ProviderAccount(props: {
-  readonly environmentId: EnvironmentId;
-  readonly environmentLabel: string;
+  readonly environment: SettingsTarget;
   readonly provider: ServerProvider;
 }) {
-  const { environmentId, provider } = props;
+  const { environment, provider } = props;
+  const environmentId = environment.environmentId;
   const m = useMessages();
   const theme = useTheme();
+  const { removable, confirmRemove } = useClaudeAccountRemoval(environment, provider);
   const instanceId = provider.instanceId;
   const target = { environmentId, input: { instanceId } };
   const authResult = useAtomValue(serverEnvironment.providerAuthState(target));
@@ -225,7 +220,7 @@ function ProviderAccount(props: {
     const choice = await showAlert(
       m(msg("Sign out?")),
       m(
-        msg`Running threads sharing this sign-in on ${{ environment: props.environmentLabel }} will stop. Thread history is kept.`,
+        msg`Running threads sharing this sign-in on ${{ environment: environment.label }} will stop. Thread history is kept.`,
       ),
       [
         { title: m(msg("Cancel")), style: "cancel" },
@@ -234,6 +229,15 @@ function ProviderAccount(props: {
     );
     if (choice !== 1) return;
     void run(() => runAtomCommand(appAtomRegistry, serverEnvironment.logoutProviderAuth, target));
+  };
+  const remove = async () => {
+    if (!(await confirmRemove())) return;
+    void run(() =>
+      runAtomCommand(appAtomRegistry, serverEnvironment.mutateProviderInstance, {
+        environmentId,
+        input: { patch: {}, providerInstanceMutation: { operation: "remove", instanceId } },
+      }),
+    );
   };
 
   return (
@@ -384,6 +388,15 @@ function ProviderAccount(props: {
           tint={theme.danger}
           disabled={disabled}
           onPress={() => void signOut()}
+        />
+      ) : null}
+      {removable && !active ? (
+        <GroupedRow
+          icon="trash"
+          title={m(msg("Remove"))}
+          tint={theme.danger}
+          disabled={pending}
+          onPress={() => void remove()}
         />
       ) : null}
       {error !== null || authError !== null ? (
