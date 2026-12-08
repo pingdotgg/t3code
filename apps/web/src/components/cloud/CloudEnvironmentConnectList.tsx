@@ -11,7 +11,7 @@ import {
   RelayConnectionTarget,
   orchestrationProtocolCompatibilityError,
 } from "@t3tools/client-runtime/connection";
-import { relayOfflineReasonMessage } from "@t3tools/client-runtime/relay";
+import { Discovery, relayOfflineReasonMessage } from "@t3tools/client-runtime/relay";
 import {
   isAtomCommandInterrupted,
   settlePromise,
@@ -217,8 +217,13 @@ export function CloudEnvironmentConnectRows({
     !desktopLocalIds.has(environmentId) &&
     (showSavedEnvironments || !savedById.has(environmentId)) &&
     !(selection && savedWithoutRelay.has(environmentId));
-  const visibleEnvironments = [...discovered.values()].filter(({ environment }) =>
-    isVisibleEnvironment(environment.environmentId),
+  const addable = new Set(
+    Discovery.addableRelayEnvironments(discovered, (environmentId) => savedById.has(environmentId)),
+  );
+  const visibleEnvironments = [...discovered.values()].filter(
+    (row) =>
+      isVisibleEnvironment(row.environment.environmentId) &&
+      (savedById.has(row.environment.environmentId) || addable.has(row)),
   );
   // Discovery clears its list on refresh, so poll only until a machine appears.
   const shouldRefreshWhileEmpty =
@@ -408,7 +413,7 @@ export function CloudEnvironmentConnectRows({
                     ? gt`Available`
                     : availability === "offline"
                       ? gt`Offline`
-                      : availability === "error" || availability === "unchecked"
+                      : availability === "error"
                         ? gt`Unavailable`
                         : gt`Checking…`))}
             </TooltipTrigger>

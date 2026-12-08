@@ -13,6 +13,7 @@ import {
   offersLinkedEnvironments,
 } from "@t3tools/client-runtime/link-request";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { Discovery } from "@t3tools/client-runtime/relay";
 import type { PeerLinkHealth } from "@t3tools/client-runtime/state/peerLinks";
 import { AuthAccessWriteScope, type EnvironmentId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
@@ -337,11 +338,17 @@ function useFleetGraph() {
               : { state: "loading" },
     };
   });
+  // Connect-only machines are saved nowhere here, so only whether the relay can dial them counts.
+  const addable = new Set<string>(
+    Discovery.addableRelayEnvironments(connect, () => false).map(
+      ({ environment }) => environment.environmentId,
+    ),
+  );
   const graph = buildFleetGraph({
     clientLabel: isElectron ? gt`This device` : gt`This browser`,
     environments: inputs,
     connectMachines: machines
-      .filter((machine) => machine.connectOnly)
+      .filter((machine) => machine.connectOnly && addable.has(machine.environmentId))
       .map((machine) => ({
         environmentId: machine.environmentId,
         label: machine.label,

@@ -210,6 +210,37 @@ const makeHarness = Effect.fn("RelayDiscoveryTest.makeHarness")(function* () {
 });
 
 describe("RelayEnvironmentDiscovery", () => {
+  it("offers to add only unsaved rows the relay can dial", () => {
+    const row = (
+      environmentId: string,
+      providerKind: RelayClientEnvironmentRecord["endpoint"]["providerKind"],
+    ): RelayEnvironmentDiscovery.RelayDiscoveredEnvironment => ({
+      environment: {
+        environmentId: EnvironmentId.make(environmentId),
+        label: environmentId,
+        endpoint: {
+          httpBaseUrl: `https://${environmentId}.example.test`,
+          wsBaseUrl: `wss://${environmentId}.example.test`,
+          providerKind,
+        },
+        linkedAt: "2026-06-01T00:00:00.000Z",
+      },
+      availability: "online",
+      status: Option.none(),
+      error: Option.none(),
+    });
+    const rows = (["manual", "t3_relay", "cloudflare_tunnel"] as const).flatMap((providerKind) =>
+      ["saved", "unsaved"].map((saved) => row(`${saved}-${providerKind}`, providerKind)),
+    );
+    const addable = RelayEnvironmentDiscovery.addableRelayEnvironments(
+      new Map(rows.map((entry) => [entry.environment.environmentId, entry])),
+      (environmentId) => environmentId.startsWith("saved-"),
+    );
+    expect(addable.map(({ environment }) => environment.environmentId)).toEqual([
+      "unsaved-cloudflare_tunnel",
+    ]);
+  });
+
   it.effect("fetches a fresh list after removal while an older refresh is checking statuses", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness();

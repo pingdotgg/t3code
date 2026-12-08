@@ -1,5 +1,6 @@
 import { msg } from "gt-i18n";
 import { translatableDetail } from "../errors/translatable.ts";
+import type { EnvironmentId } from "@t3tools/contracts";
 import type {
   RelayClientEnvironmentRecord,
   RelayEnvironmentStatusResponse,
@@ -108,6 +109,20 @@ export function relayEnvironmentRegistration(
  */
 export function isRelayConnectable(environment: RelayClientEnvironmentRecord): boolean {
   return environment.endpoint.providerKind === "cloudflare_tunnel";
+}
+
+/**
+ * The account rows to offer for adding over T3 Connect: rows not saved here with a T3 Connect
+ * route, and only those the relay can dial. Discovery itself keeps every row.
+ */
+export function addableRelayEnvironments(
+  environments: ReadonlyMap<string, RelayDiscoveredEnvironment>,
+  savedWithRelay: (environmentId: EnvironmentId) => boolean,
+): ReadonlyArray<RelayDiscoveredEnvironment> {
+  return [...environments.values()].filter(
+    ({ environment }) =>
+      !savedWithRelay(environment.environmentId) && isRelayConnectable(environment),
+  );
 }
 
 function sameEndpoint(
