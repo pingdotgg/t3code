@@ -4997,10 +4997,14 @@ describe("orchestration v2 provider switching", () => {
     }),
   );
 
-  // regression: #50736 a follow-up in a thread a fresh-session schedule launched went to its first run's session
-  it.live(
-    "continues the latest scheduled run when a fresh-session schedule launched the thread",
-    () =>
+  // regression: #50736 a follow-up in a thread a fresh-session schedule launched went to its first run's session;
+  // a user who chatted in the launch session before the schedule went fresh keeps that session.
+  it.live.each([
+    { name: "only scheduled runs", userChatsInLaunchSession: false },
+    { name: "a user chat in the launch session", userChatsInLaunchSession: true },
+  ])(
+    "continues the conversation in a thread a fresh-session schedule launched, after $name",
+    ({ userChatsInLaunchSession }) =>
       Effect.gen(function* () {
         const cwd = yield* checkpointWorkspace("scheduled-fresh-launched");
         const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
@@ -5036,6 +5040,7 @@ describe("orchestration v2 provider switching", () => {
           // The schedule's first run launches the thread without freshContext, like ThreadLaunchService.
           for (const [name, origin] of [
             ["scheduled-first", "launch"],
+            ...(userChatsInLaunchSession ? ([["user-chat", "user"]] as const) : []),
             ["scheduled-second", "fresh"],
             ["scheduled-third", "fresh"],
             ["user-follow-up", "user"],
@@ -5067,7 +5072,7 @@ describe("orchestration v2 provider switching", () => {
           );
           assert.equal(
             turnFor("user-follow-up").nativeThreadId,
-            turnFor("scheduled-third").nativeThreadId,
+            turnFor(userChatsInLaunchSession ? "user-chat" : "scheduled-third").nativeThreadId,
           );
         }).pipe(
           Effect.provide(
