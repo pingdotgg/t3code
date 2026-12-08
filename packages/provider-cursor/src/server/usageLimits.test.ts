@@ -1,7 +1,9 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
+import * as TestClock from "effect/testing/TestClock";
 import { cursorUsageResponseToLimits, readCursorUsageLimits } from "./usageLimits.ts";
 
 describe("Cursor usage limits", () => {
@@ -121,6 +123,44 @@ describe("Cursor usage limits", () => {
           ),
         ),
       ),
+  );
+
+  it.effect("keeps the legacy budget when key exchange and the unified probe take time", () =>
+    Effect.gen(function* () {
+      const fiber = yield* readCursorUsageLimits(
+        { apiEndpoint: "" },
+        { CURSOR_API_KEY: "api-key" },
+      ).pipe(
+        Effect.provideService(
+          HttpClient.HttpClient,
+          HttpClient.make((request) => {
+            if (request.url.endsWith("/GetSandUsageStatus")) return Effect.never;
+            const isExchange = request.url.endsWith("/exchange_user_api_key");
+            return Effect.sleep(isExchange ? "1 second" : "8 seconds").pipe(
+              Effect.as(
+                HttpClientResponse.fromWeb(
+                  request,
+                  Response.json(
+                    isExchange
+                      ? { accessToken: "access-token" }
+                      : { planUsage: { totalPercentUsed: 42 } },
+                  ),
+                ),
+              ),
+            );
+          }),
+        ),
+        Effect.forkChild,
+      );
+
+      yield* TestClock.adjust("12 seconds");
+      const limits = yield* Fiber.join(fiber);
+
+      expect(limits.unavailable).toBeUndefined();
+      expect(limits.windows).toMatchObject([
+        { id: "totalPercentUsed", kind: "monthly", usedPercent: 42 },
+      ]);
+    }).pipe(Effect.provide(TestClock.layer())),
   );
 
   it.effect("does not send an API key to a custom endpoint", () =>

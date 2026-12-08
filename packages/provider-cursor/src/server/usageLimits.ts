@@ -2,6 +2,7 @@ import type { ServerProviderUsageWindow } from "@t3tools/contracts";
 import type { CursorSettings } from "../settings.ts";
 import { CURSOR_USAGE_WINDOWS, CURSOR_WEEKLY_INCLUDED_WINDOW } from "@t3tools/shared/usageLimits";
 import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -35,6 +36,9 @@ const UnifiedUsageStatus = Schema.Struct({
   currentPeriodStart: Schema.optionalKey(Schema.String),
   nextResetTimestampUtc: Schema.optionalKey(Schema.String),
 });
+
+const LEGACY_USAGE_TIMEOUT = Duration.seconds(10);
+const UNIFIED_PROBE_TIMEOUT = Duration.seconds(3);
 
 function unifiedWeeklyWindow(
   status: typeof UnifiedUsageStatus.Type,
@@ -101,16 +105,18 @@ export const readCursorUsageLimits = Effect.fn("readCursorUsageLimits")(function
   environment: NodeJS.ProcessEnv = process.env,
 ) {
   const checkedAt = DateTime.formatIso(yield* DateTime.now);
+  const endpoint = (
+    settings.apiEndpoint?.trim() ||
+    environment.CURSOR_API_ENDPOINT?.trim() ||
+    DEFAULT_CURSOR_API_ENDPOINT
+  ).replace(/\/$/, "");
+  const useUnifiedProbe = endpoint === DEFAULT_CURSOR_API_ENDPOINT;
+
   return yield* Effect.gen(function* () {
-    const endpoint = (
-      settings.apiEndpoint?.trim() ||
-      environment.CURSOR_API_ENDPOINT?.trim() ||
-      DEFAULT_CURSOR_API_ENDPOINT
-    ).replace(/\/$/, "");
     let token = environment.CURSOR_AUTH_TOKEN?.trim();
     const apiKey = environment.CURSOR_API_KEY?.trim();
     if (!token && apiKey) {
-      if (endpoint !== DEFAULT_CURSOR_API_ENDPOINT) {
+      if (!useUnifiedProbe) {
         return makeUnavailableUsageLimits({
           checkedAt,
           reason: "unsupported",
@@ -122,25 +128,25 @@ export const readCursorUsageLimits = Effect.fn("readCursorUsageLimits")(function
     if (!token) return makeUnavailableUsageLimits({ checkedAt, reason: "unsupported" });
     const client = yield* HttpClient.HttpClient;
     const bearer = token;
-    const dashboardRequest = (method: string) =>
-      client
-        .execute(
-          HttpClientRequest.post(`${endpoint}/aiserver.v1.DashboardService/${method}`).pipe(
-            HttpClientRequest.bearerToken(bearer),
-            HttpClientRequest.setHeaders({
-              "connect-protocol-version": "1",
-              "x-cursor-client-type": "cli",
-            }),
-            HttpClientRequest.bodyJsonUnsafe({}),
-          ),
-        )
-        .pipe(Effect.flatMap(HttpClientResponse.filterStatusOk));
+    const dashboardRequest = Effect.fn("CursorUsage.dashboardRequest")(function* (method: string) {
+      const response = yield* client.execute(
+        HttpClientRequest.post(`${endpoint}/aiserver.v1.DashboardService/${method}`).pipe(
+          HttpClientRequest.bearerToken(bearer),
+          HttpClientRequest.setHeaders({
+            "connect-protocol-version": "1",
+            "x-cursor-client-type": "cli",
+          }),
+          HttpClientRequest.bodyJsonUnsafe({}),
+        ),
+      );
+      return yield* HttpClientResponse.filterStatusOk(response);
+    });
 
-    if (endpoint === DEFAULT_CURSOR_API_ENDPOINT) {
+    if (useUnifiedProbe) {
       // The legacy endpoint also returns percentages for unified accounts, with weekly bounds.
       const unified = yield* dashboardRequest("GetSandUsageStatus").pipe(
         Effect.flatMap(HttpClientResponse.schemaBodyJson(UnifiedUsageStatus)),
-        Effect.timeout("3 seconds"),
+        Effect.timeout(UNIFIED_PROBE_TIMEOUT),
         Effect.option,
       );
       const weekly = Option.flatMap(unified, (status) =>
@@ -153,10 +159,15 @@ export const readCursorUsageLimits = Effect.fn("readCursorUsageLimits")(function
 
     const body = yield* dashboardRequest("GetCurrentPeriodUsage").pipe(
       Effect.flatMap(HttpClientResponse.schemaBodyJson(CursorUsageResponse)),
+      Effect.timeout(LEGACY_USAGE_TIMEOUT),
     );
     return cursorUsageResponseToLimits(body, checkedAt);
   }).pipe(
-    Effect.timeout("10 seconds"),
+    Effect.timeout(
+      useUnifiedProbe
+        ? Duration.sum(LEGACY_USAGE_TIMEOUT, UNIFIED_PROBE_TIMEOUT)
+        : LEGACY_USAGE_TIMEOUT,
+    ),
     Effect.orElseSucceed(() =>
       makeUnavailableUsageLimits({
         checkedAt,
