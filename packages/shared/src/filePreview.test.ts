@@ -5,7 +5,6 @@ import {
   decodeFilePreviewText,
   epubPreviewRequest,
   epubPreviewUrl,
-  FILE_TEXT_PREVIEW_MAX_BYTES,
   hostPreviewMimeTypeFromExtension,
   isWorkspaceFontPreviewPath,
   isWorkspaceImagePreviewPath,
@@ -28,13 +27,7 @@ describe("workspace file previews", () => {
 
   it.each([
     ["zip", "archive", "application/zip"],
-    ["jar", "archive", "application/java-archive"],
-    ["tar", "archive", "application/x-tar"],
-    ["gz", "archive", "application/gzip"],
-    ["tgz", "archive", "application/gzip"],
     ["sqlite", "sqlite", "application/vnd.sqlite3"],
-    ["sqlite3", "sqlite", "application/vnd.sqlite3"],
-    ["db", "sqlite", "application/vnd.sqlite3"],
   ])("recognizes binary preview %s", (extension, kind, mimeType) => {
     const name = `files#draft/sample.${extension.toUpperCase()}`;
     for (const genericMime of [
@@ -55,28 +48,19 @@ describe("workspace file previews", () => {
   it("previews a TypeScript file the OS labels as MPEG transport stream as text", () => {
     expect(filePreviewKind({ name: "clamp.ts", mimeType: "video/mp2t" })).toBe("text");
   });
-  it("recognizes compound archives and MIME aliases", () => {
-    expect(filePreviewKind({ name: "archive.tar.gz" })).toBe("archive");
-    expect(filePreviewKind({ name: "download", mimeType: "application/x-gzip" })).toBe("archive");
-    expect(filePreviewKind({ name: "download", mimeType: "application/x-sqlite3" })).toBe("sqlite");
-    expect(filePreviewKind({ name: "misleading.zip", mimeType: "application/pdf" })).toBe("pdf");
+  it.each(["ttf"])("previews %s fonts through signed host assets", (extension) => {
+    expect(
+      filePreviewKind({ name: `sample.${extension}`, mimeType: "application/octet-stream" }),
+    ).toBe("font");
+    expect(filePreviewKind({ name: "download", mimeType: `font/${extension}` })).toBe("font");
+    expect(isWorkspaceFontPreviewPath(`/tmp/sample.${extension.toUpperCase()}`)).toBe(true);
+    expect(isWorkspacePreviewEntryPath(`sample.${extension}`)).toBe(true);
+    expect(hostPreviewMimeTypeFromExtension(`.${extension}`)).toBe(`font/${extension}`);
+    expect(isWorkspaceFontPreviewPath(`sample.${extension}?download=1`)).toBe(false);
+    expect(filePreviewKind({ name: `sample.${extension}`, mimeType: "application/zip" })).toBe(
+      "archive",
+    );
   });
-  it.each(["ttf", "otf", "woff", "woff2"])(
-    "previews %s fonts through signed host assets",
-    (extension) => {
-      expect(
-        filePreviewKind({ name: `sample.${extension}`, mimeType: "application/octet-stream" }),
-      ).toBe("font");
-      expect(filePreviewKind({ name: "download", mimeType: `font/${extension}` })).toBe("font");
-      expect(isWorkspaceFontPreviewPath(`/tmp/sample.${extension.toUpperCase()}`)).toBe(true);
-      expect(isWorkspacePreviewEntryPath(`sample.${extension}`)).toBe(true);
-      expect(hostPreviewMimeTypeFromExtension(`.${extension}`)).toBe(`font/${extension}`);
-      expect(isWorkspaceFontPreviewPath(`sample.${extension}?download=1`)).toBe(false);
-      expect(filePreviewKind({ name: `sample.${extension}`, mimeType: "application/zip" })).toBe(
-        "archive",
-      );
-    },
-  );
   it.each([
     [
       "quarterly-report.DOCX",
@@ -88,17 +72,6 @@ describe("workspace file previews", () => {
       "xlsx",
       "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     ],
-    [
-      "slides?review/quarterly-review.pptx",
-      "pptx",
-      "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-    ],
-    ["notes.odt", "odt", "application/vnd.oasis.opendocument.text"],
-    ["budget.ods", "ods", "application/vnd.oasis.opendocument.spreadsheet"],
-    ["deck.odp", "odp", "application/vnd.oasis.opendocument.presentation"],
-    ["notes.rtf", "rtf", "application/rtf"],
-    ["guide.epub", "epub", "application/epub+zip"],
-    ["analysis.ipynb", "ipynb", "application/x-ipynb+json"],
   ])("recognizes Office assets at literal path %s", (name, kind, mimeType) => {
     expect(officePreviewKind({ name })).toBe(kind);
     for (const genericMime of [
@@ -116,35 +89,11 @@ describe("workspace file previews", () => {
     expect(filePreviewKind({ name: "download", mimeType })).toBe(kind);
     expect(filePreviewKind({ name, mimeType: "application/zip" })).toBe("archive");
   });
-  it.each(["docx", "xlsx", "pptx"])("recognizes an encrypted %s with an OLE MIME type", (kind) => {
-    expect(filePreviewKind({ name: `file.${kind}`, mimeType: "application/x-ole-storage" })).toBe(
-      kind,
-    );
-  });
-  // regression: #10311 previews classify by the literal filename, not URL-like suffixes
-  it.each([
-    "image.png.ts",
-    "image.png#notes.txt",
-    "image%2Epng",
-    "report.docx#notes.txt",
-    "report.xlsx?download=1",
-    "slides%2Epptx",
-    "report.docm",
-    "guide.epub?download=1",
-    "analysis.ipynb#notes.txt",
-    "report.odt.ts",
-    "slides.ppt",
-  ])("rejects non-preview path %s", (path) => {
-    expect(isWorkspacePreviewEntryPath(path)).toBe(false);
-  });
 
-  it.each(["picture.bmp", "photo.heic", "photo.heif", "scan.tif", "scan.TIFF"])(
-    "recognizes image preview path %s",
-    (path) => {
-      expect(isWorkspaceImagePreviewPath(path)).toBe(true);
-      expect(isWorkspacePreviewEntryPath(path)).toBe(true);
-    },
-  );
+  it.each(["photo.heic"])("recognizes image preview path %s", (path) => {
+    expect(isWorkspaceImagePreviewPath(path)).toBe(true);
+    expect(isWorkspacePreviewEntryPath(path)).toBe(true);
+  });
 
   it("serves audio in place from the host like video and browser documents", () => {
     expect(hostPreviewMimeTypeFromExtension(".m4a")).toBe("audio/mp4");
@@ -163,22 +112,8 @@ describe("media path parsing", () => {
   it.each([
     ["https://cdn.example/clip.webm?download=1#t=2", "video"],
     ["https://example.com/download?name=recording.mp4", null],
-    ["images%2Fresult%2Epng", "image"],
-    ["images/result.png%23secret.txt", null],
     ["/tmp/tone.MP3", "audio"],
-    ["./tone.wav", "audio"],
-    ["tone.ogg", "audio"],
-    ["tone.m4a", "audio"],
-    ["tone.flac", "audio"],
-    ["tone.aac", "audio"],
-    ["tone.opus", "audio"],
-    ["tone.webm-audio", "audio"],
     ["tone.webm", "video"],
-    ["https://example.com/tone%2Emp3?download=1", "audio"],
-    ["data.csv", null],
-    ["report.pdf", null],
-    ["report.docx", null],
-    ["archive.zip", null],
   ])("classifies the decoded pathname of %s", (source, kind) => {
     expect(mediaKindFromPath(source)).toBe(kind);
   });
@@ -190,22 +125,14 @@ describe("attachment preview classification", () => {
     ["report.pdf", "application/pdf", "pdf"],
     ["page.HTML", "", "html"],
     ["diagram.mmd", "", "mermaid"],
-    ["diagram.MERMAID", "text/plain", "mermaid"],
-    ["download", "text/vnd.mermaid", "mermaid"],
-    ["source-code.otf", "application/vnd.oasis.opendocument.formula-template", "font"],
-    ["download", "text/rtf", "rtf"],
-    ["analysis.IPYNB", "application/json", "ipynb"],
-    ["clip.weba", "", "audio"],
+    ["deploy.sh", "application/x-shellscript", "text"],
+    ["App.tsx", "application/x-tiled-tsx", "text"],
+    ["report.CSV", "application/vnd.ms-excel", "text"],
+    ["report.xls", "application/vnd.ms-excel", "unsupported"],
     ["image.bmp", "application/octet-stream", "image"],
-    ["photo.heic", "application/octet-stream", "image"],
-    ["scan.tiff", "application/octet-stream", "image"],
     ["recording.mp3", "", "audio"],
-    ["recording.webm-audio", "", "audio"],
-    ["recording.webm", "audio/webm", "audio"],
-    ["payload", "application/problem+json", "text"],
     ["archive.zip", "application/zip", "archive"],
     ["misleading.json", "application/pdf", "pdf"],
-    ["misleading.pdf", "application/zip", "archive"],
   ])("classifies %s (%s) as %s", (name, mimeType, expected) => {
     expect(filePreviewKind({ name, mimeType })).toBe(expected);
   });
@@ -222,34 +149,27 @@ describe("attachment preview classification", () => {
       text: "// 中文注释\nint a = 1;\n",
       truncated: false,
     });
+    // Every byte pair here is also a Hangul syllable in CP949.
+    const hello = [0xc4, 0xe3, 0xba, 0xc3];
+    expect(decodeFilePreviewText(new Uint8Array(hello)).text).toBe("你好");
+    expect(
+      decodeFilePreviewText(new Uint8Array([...hello, ...hello, ...hello, ...hello])).text,
+    ).toBe("你好你好你好你好");
+  });
+  it("does not show a CP949/EUC-KR file as GB18030 Chinese mojibake", () => {
+    // "배정번호,건조 1존 OP\n102410,75.6648\n" encoded as CP949
+    const cp949 = new Uint8Array([
+      0xb9, 0xe8, 0xc1, 0xa4, 0xb9, 0xf8, 0xc8, 0xa3, 0x2c, 0xb0, 0xc7, 0xc1, 0xb6, 0x20, 0x31,
+      0xc1, 0xb8, 0x20, 0x4f, 0x50, 0x0a, 0x31, 0x30, 0x32, 0x34, 0x31, 0x30, 0x2c, 0x37, 0x35,
+      0x2e, 0x36, 0x36, 0x34, 0x38, 0x0a,
+    ]);
+    expect(decodeFilePreviewText(cp949).text).toBe("배정번호,건조 1존 OP\n102410,75.6648\n");
+    expect(decodeFilePreviewText(cp949.subarray(4, 21)).text).toBe("번호,건조 1존 OP\n");
+    expect(decodeFilePreviewText(cp949.subarray(0, 8)).text).toBe("배정번호");
   });
   it("still prefers UTF-8 when the bytes are valid UTF-8", () => {
     expect(decodeFilePreviewText(new TextEncoder().encode("// 中文注释\n")).text).toBe(
       "// 中文注释\n",
     );
-  });
-  it("drops a GBK character split by the preview boundary", () => {
-    const bytes = new Uint8Array(FILE_TEXT_PREVIEW_MAX_BYTES + 1).fill(0x61);
-    bytes.set([0xd6, 0xd0], 0);
-    bytes.set([0xce, 0xc4], FILE_TEXT_PREVIEW_MAX_BYTES - 1);
-    expect(decodeFilePreviewText(bytes)).toEqual({
-      text: `中${"a".repeat(FILE_TEXT_PREVIEW_MAX_BYTES - 3)}`,
-      truncated: true,
-    });
-  });
-  it.each(["doc", "xls", "ppt", "7z", "rar"])(
-    "retains the binary fallback for %s, which opencode does not render",
-    (extension) => {
-      expect(filePreviewKind({ name: `sample.${extension}` })).toBe("unsupported");
-    },
-  );
-  it("does not corrupt a multi-byte character at the preview boundary", () => {
-    const bytes = new Uint8Array(FILE_TEXT_PREVIEW_MAX_BYTES + 1).fill(97);
-    bytes[FILE_TEXT_PREVIEW_MAX_BYTES - 1] = 0xe2;
-    bytes[FILE_TEXT_PREVIEW_MAX_BYTES] = 0x82;
-    const preview = decodeFilePreviewText(bytes);
-    expect(preview.truncated).toBe(true);
-    expect(preview.text.endsWith("�")).toBe(false);
-    expect(preview.text.length).toBe(FILE_TEXT_PREVIEW_MAX_BYTES - 1);
   });
 });

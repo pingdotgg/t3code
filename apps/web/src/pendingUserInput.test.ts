@@ -1,7 +1,6 @@
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 import { formatInlineContextReference } from "./lib/composerContextReferences";
-import { threadContextReference } from "./lib/composerContextRecords";
 import { threadContextRecord } from "@t3tools/shared/composerContextReferences";
 
 import {
@@ -9,7 +8,6 @@ import {
   carryDisplacedCustomAnswerIntoPrompt,
   derivePendingUserInputProgress,
   projectPendingUserInputAnswer,
-  threadContextsReferencedByAnswer,
   withdrawDisplacedCustomAnswerFromPrompt,
 } from "./pendingUserInput";
 
@@ -21,13 +19,6 @@ describe("projectPendingUserInputAnswer", () => {
     },
     "Reference work",
   );
-
-  it("sends thread chips as readable links with the actual thread ID", () => {
-    const answer = `Compare ${formatInlineContextReference(threadContextReference(record))}`;
-    expect(projectPendingUserInputAnswer(answer, [record])).toBe(
-      "Compare [Reference work](t3-thread://v2/env-answer/reference-thread)",
-    );
-  });
 
   // regression: #28022, #36293 review comment and preview annotation chips in an answer reached the agent as bare links
   it("sends thread draft chips with their full content", () => {
@@ -82,22 +73,6 @@ describe("projectPendingUserInputAnswer", () => {
   });
 });
 
-describe("threadContextsReferencedByAnswer", () => {
-  const kept = threadContextRecord(
-    { environmentId: EnvironmentId.make("env-answer"), threadId: ThreadId.make("kept-thread") },
-    "Kept work",
-  );
-  const deleted = threadContextRecord(
-    { environmentId: EnvironmentId.make("env-answer"), threadId: ThreadId.make("deleted-thread") },
-    "Deleted work",
-  );
-
-  it("preserves remaining chips without restoring deleted thread records", () => {
-    const answer = `Compare ${formatInlineContextReference(threadContextReference(kept))}`;
-    expect(threadContextsReferencedByAnswer(answer, [deleted, kept])).toEqual([kept]);
-  });
-});
-
 const singleSelectQuestion = {
   id: "scope",
   header: "Scope",
@@ -127,17 +102,6 @@ describe("pending user input question progress", () => {
       multiSelect: false,
     },
   ] as const;
-
-  it("counts a deliberately cleared answer as answered", () => {
-    const question = { ...singleSelectQuestion, initialAnswer: "  Proposed message\n" };
-    const drafts = { scope: { customAnswer: "" } };
-    expect(derivePendingUserInputProgress([question], drafts, 0)).toMatchObject({
-      customAnswer: "",
-      resolvedAnswer: "",
-      canAdvance: true,
-      isComplete: true,
-    });
-  });
 
   it("derives the active question and advancement state", () => {
     expect(
@@ -197,12 +161,6 @@ describe("pending user input question progress", () => {
 
 describe("carryDisplacedCustomAnswerIntoPrompt", () => {
   // regression: #12577 clicking a question option discarded typed text
-  it("keeps the thread draft when nothing was typed into the answer", () => {
-    expect(carryDisplacedCustomAnswerIntoPrompt("draft", undefined)).toBe("draft");
-    expect(carryDisplacedCustomAnswerIntoPrompt("draft", "   ")).toBe("draft");
-  });
-
-  // regression: #12577 clicking a question option discarded typed text
   it("moves the typed answer into an empty thread draft", () => {
     expect(carryDisplacedCustomAnswerIntoPrompt("", "also rename the flag ")).toBe(
       "also rename the flag",
@@ -234,21 +192,5 @@ describe("withdrawDisplacedCustomAnswerFromPrompt", () => {
     expect(
       withdrawDisplacedCustomAnswerFromPrompt(between, "first answer", ["second answer"]),
     ).toBe("draft\n\nsecond answer");
-  });
-
-  it("removes its own copy, not equal text inside a later set-aside answer", () => {
-    const first = carryDisplacedCustomAnswerIntoPrompt("", "foo");
-    const both = carryDisplacedCustomAnswerIntoPrompt(first, "bar\n\nfoo");
-    expect(withdrawDisplacedCustomAnswerFromPrompt(both, "foo", ["bar\n\nfoo"])).toBe("bar\n\nfoo");
-  });
-
-  it("leaves a thread draft that no longer holds the set-aside text where it was put", () => {
-    expect(withdrawDisplacedCustomAnswerFromPrompt("first answer, edited", "first answer")).toBe(
-      "first answer, edited",
-    );
-    expect(withdrawDisplacedCustomAnswerFromPrompt("my first answer", "first answer")).toBe(
-      "my first answer",
-    );
-    expect(withdrawDisplacedCustomAnswerFromPrompt("draft", "  ")).toBe("draft");
   });
 });

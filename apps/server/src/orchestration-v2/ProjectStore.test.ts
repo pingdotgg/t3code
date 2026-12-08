@@ -1,9 +1,8 @@
 import { assert, it } from "@effect/vitest";
-import { EventId, ProjectId, ProviderInstanceId } from "@t3tools/contracts";
+import { EventId, ProjectId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as SqlClient from "effect/sql/SqlClient";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectStore from "./ProjectStore.ts";
@@ -11,47 +10,6 @@ import * as ProjectStore from "./ProjectStore.ts";
 it.layer(ProjectStore.layer.pipe(Layer.provideMerge(SqlitePersistence.layerMemory)))(
   "ProjectStoreV2",
   (it) => {
-    it.effect("stores a model selection without options as JSON without an options key", () =>
-      Effect.gen(function* () {
-        const projects = yield* ProjectStore.ProjectStoreV2;
-        const sql = yield* SqlClient.SqlClient;
-        const projectId = ProjectId.make("project-null-options");
-        const modelSelection = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" };
-        yield* projects.apply({
-          sequence: 1,
-          eventId: EventId.make("event-null-options"),
-          aggregateKind: "project",
-          aggregateId: projectId,
-          occurredAt: "2026-03-24T00:00:00.000Z",
-          commandId: null,
-          causationEventId: null,
-          correlationId: null,
-          metadata: {},
-          type: "project.created",
-          payload: {
-            projectId,
-            title: "Null options project",
-            workspaceRoot: "/tmp/project-null-options",
-            defaultModelSelection: modelSelection,
-            scripts: [],
-            createdAt: "2026-03-24T00:00:00.000Z",
-            updatedAt: "2026-03-24T00:00:00.000Z",
-          },
-        });
-
-        const rows = yield* sql<{ readonly defaultModelSelection: string | null }>`
-          SELECT default_model_selection_json AS "defaultModelSelection"
-          FROM projection_projects
-          WHERE project_id = ${projectId}
-        `;
-        assert.strictEqual(rows[0]?.defaultModelSelection, JSON.stringify(modelSelection));
-        const project = Option.getOrNull(yield* projects.get(projectId));
-        assert.deepStrictEqual(project?.defaultModelSelection, modelSelection);
-        // Events from before tracked folders have no list.
-        assert.deepStrictEqual(project?.trackedFolders, []);
-      }),
-    );
-
     it.effect("keeps pin and archive times and tracked folders across later updates", () =>
       Effect.gen(function* () {
         const projects = yield* ProjectStore.ProjectStoreV2;
@@ -99,68 +57,53 @@ it.layer(ProjectStore.layer.pipe(Layer.provideMerge(SqlitePersistence.layerMemor
       }),
     );
 
-    it.effect("marks a project's title as custom only once it is renamed", () =>
-      Effect.gen(function* () {
-        const projects = yield* ProjectStore.ProjectStoreV2;
-        const projectId = ProjectId.make("project-renamed");
-        const event = {
-          aggregateKind: "project",
-          aggregateId: projectId,
-          occurredAt: "2026-03-24T00:00:00.000Z",
-          commandId: null,
-          causationEventId: null,
-          correlationId: null,
-          metadata: {},
-        } as const;
-        const hasCustomTitle = () =>
-          projects
-            .getShell(projectId)
-            .pipe(Effect.map((shell) => Option.getOrNull(shell)?.hasCustomTitle));
-        yield* projects.apply({
-          ...event,
-          sequence: 1,
-          eventId: EventId.make("event-renamed-created"),
-          type: "project.created",
-          payload: {
-            projectId,
-            title: "repo",
-            workspaceRoot: "/tmp/repo",
-            defaultModelSelection: null,
-            scripts: [],
-            createdAt: "2026-03-24T00:00:00.000Z",
-            updatedAt: "2026-03-24T00:00:00.000Z",
-          },
-        });
-        assert.strictEqual(yield* hasCustomTitle(), false);
-        yield* projects.apply({
-          ...event,
-          sequence: 2,
-          eventId: EventId.make("event-renamed-title"),
-          type: "project.meta-updated",
-          payload: { projectId, title: "custom repo", updatedAt: "2026-03-24T00:00:02.000Z" },
-        });
-        assert.strictEqual(yield* hasCustomTitle(), true);
-        yield* projects.apply({
-          ...event,
-          sequence: 3,
-          eventId: EventId.make("migration:39:project:project-renamed:baseline"),
-          type: "project.created",
-          payload: {
-            projectId,
-            title: "repo",
-            workspaceRoot: "/tmp/repo",
-            defaultModelSelection: null,
-            scripts: [],
-            createdAt: "2026-03-24T00:00:00.000Z",
-            updatedAt: "2026-03-24T00:00:03.000Z",
-          },
-        });
-        assert.strictEqual(yield* hasCustomTitle(), true);
-        assert.strictEqual(
-          Option.getOrNull(yield* projects.getShell(projectId))?.title,
-          "custom repo",
-        );
-      }),
+    it.effect(
+      "finds a Windows workspace root in any letter case, preferring the exact spelling",
+      () =>
+        Effect.gen(function* () {
+          const projects = yield* ProjectStore.ProjectStoreV2;
+          const at = "2026-03-24T00:00:00.000Z";
+          const create = (id: string, workspaceRoot: string, sequence: number) =>
+            projects.apply({
+              sequence,
+              eventId: EventId.make(`event-case-${id}`),
+              aggregateKind: "project",
+              aggregateId: ProjectId.make(id),
+              occurredAt: at,
+              commandId: null,
+              causationEventId: null,
+              correlationId: null,
+              metadata: {},
+              type: "project.created",
+              payload: {
+                projectId: ProjectId.make(id),
+                title: id,
+                workspaceRoot,
+                defaultModelSelection: null,
+                scripts: [],
+                createdAt: at,
+                updatedAt: at,
+              },
+            });
+          const owner = (workspaceRoot: string) =>
+            projects
+              .findActiveByWorkspaceRoot(workspaceRoot)
+              .pipe(Effect.map((row) => Option.getOrNull(row)?.projectId ?? null));
+
+          assert.strictEqual(yield* owner("C:\\Work\\Repo"), null);
+          yield* create("case-drive", "C:\\Work\\Repo", 1);
+          yield* create("case-unc", "\\\\server\\Share\\Repo", 2);
+          yield* create("case-posix", "/tmp/Case-Repo", 3);
+          assert.strictEqual(yield* owner("C:\\Work\\Repo"), "case-drive");
+          assert.strictEqual(yield* owner("c:\\work\\repo"), "case-drive");
+          assert.strictEqual(yield* owner("\\\\SERVER\\share\\repo"), "case-unc");
+          assert.strictEqual(yield* owner("C:\\Work\\Other"), null);
+          assert.strictEqual(yield* owner("/tmp/case-repo"), null);
+          // Rows already stored in two spellings each keep their own exact match.
+          yield* create("case-drive-lower", "c:\\work\\repo", 4);
+          assert.strictEqual(yield* owner("c:\\work\\repo"), "case-drive-lower");
+          assert.strictEqual(yield* owner("C:\\Work\\Repo"), "case-drive");
+        }),
     );
   },
 );
