@@ -7,7 +7,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
-import { and, eq, exists, gte, isNotNull, isNull, lt, notExists, or, sql } from "drizzle-orm";
+import { and, eq, gte, isNotNull, isNull, lt, notExists, or, sql } from "drizzle-orm";
 import { QueryBuilder } from "drizzle-orm/pg-core";
 
 import * as RelayDb from "../db.ts";
@@ -302,18 +302,26 @@ const make = Effect.gen(function* () {
         .where(prunable)
         .limit(DEVICE_PRUNE_BATCH_SIZE);
       if (keys.length === 0) return 0;
-      const keyCondition = (table: typeof relayMobileDevices | typeof relayLiveActivities) =>
+      const keyCondition = (
+        table: typeof relayMobileDevices | typeof relayLiveActivities,
+        rows: typeof keys,
+      ) =>
         or(
-          ...keys.map((key) => and(eq(table.userId, key.userId), eq(table.deviceId, key.deviceId))),
+          ...rows.map((key) => and(eq(table.userId, key.userId), eq(table.deviceId, key.deviceId))),
         );
-      // Live Activity rows have no foreign key; drop them first so none outlives its device, and
-      // only while their device is still prunable, so a device re-registered meanwhile keeps its row.
+      const deleted = yield* db
+        .delete(relayMobileDevices)
+        .where(and(keyCondition(relayMobileDevices, keys), prunable))
+        .returning({ userId: relayMobileDevices.userId, deviceId: relayMobileDevices.deviceId });
+      if (deleted.length === 0) return 0;
+      // Live Activity rows have no foreign key. Drop only those whose device is still gone, so a
+      // device registered again meanwhile keeps its card state, and only while still unarmed.
       yield* db.delete(relayLiveActivities).where(
         and(
-          keyCondition(relayLiveActivities),
+          keyCondition(relayLiveActivities, deleted),
           isNull(relayLiveActivities.activityPushToken),
           lt(relayLiveActivities.updatedAt, before),
-          exists(
+          notExists(
             new QueryBuilder()
               .select({ deviceId: relayMobileDevices.deviceId })
               .from(relayMobileDevices)
@@ -321,18 +329,11 @@ const make = Effect.gen(function* () {
                 and(
                   eq(relayMobileDevices.userId, relayLiveActivities.userId),
                   eq(relayMobileDevices.deviceId, relayLiveActivities.deviceId),
-                  isNull(relayMobileDevices.pushToken),
-                  isNull(relayMobileDevices.pushToStartToken),
-                  lt(relayMobileDevices.updatedAt, before),
                 ),
               ),
           ),
         ),
       );
-      const deleted = yield* db
-        .delete(relayMobileDevices)
-        .where(and(keyCondition(relayMobileDevices), prunable))
-        .returning({ deviceId: relayMobileDevices.deviceId });
       yield* Effect.annotateCurrentSpan({ "relay.mobile_devices_prune.deleted": deleted.length });
       return deleted.length;
     }).pipe(
