@@ -116,15 +116,20 @@ const REPLACEABLE_SHARED_RUNTIME_ENTRIES = new Set([
 // config names the original home, so shadow homes must override it through their .tmp link.
 const BUNDLED_MARKETPLACE = "openai-bundled";
 const BUNDLED_MARKETPLACES_DIR = "bundled-marketplaces";
+const MCP_CREDENTIALS_ENTRY = ".credentials.json";
+const MCP_OAUTH_LOCKS_ENTRY = "mcp-oauth-locks";
 const SHARED_CONFIG_COPIES_MANIFEST = ".t3-shared-config-copies.json";
 const LEGACY_ROLLOUT_MIGRATION_MARKER = ".t3-legacy-rollouts-migrated.json";
+const PENDING_LEGACY_ROLLOUT_ROOTS_MANIFEST = ".t3-pending-legacy-rollout-roots.json";
 const INTERNAL_SHADOW_METADATA_FILES = new Set([
   SHARED_CONFIG_COPIES_MANIFEST,
   LEGACY_ROLLOUT_MIGRATION_MARKER,
+  PENDING_LEGACY_ROLLOUT_ROOTS_MANIFEST,
 ]);
 const ATOMIC_TEMP_PREFIX = ".t3-atomic-";
 const ATOMIC_TEMP_SUFFIX = ".tmp";
 const LEGACY_ROLLOUT_SUBDIRECTORIES = ["sessions", "archived_sessions"] as const;
+type LegacyRolloutSubdirectory = (typeof LEGACY_ROLLOUT_SUBDIRECTORIES)[number];
 const COMPRESSED_ROLLOUT_SUFFIX = ".jsonl.zst";
 const MAX_ROLLOUT_HEADER_BYTES = 16 * 1024 * 1024;
 const SAFE_THREAD_ID_PATTERN = /^[A-Za-z0-9_-]+$/;
@@ -157,6 +162,21 @@ const decodeLegacyRolloutMigrationMarker = Schema.decodeUnknownOption(
   LegacyRolloutMigrationMarkerSchema,
 );
 const encodeLegacyRolloutMigrationMarker = Schema.encodeSync(LegacyRolloutMigrationMarkerSchema);
+
+const PendingLegacyRolloutRootSchema = Schema.Struct({
+  subdirectory: Schema.Literals(LEGACY_ROLLOUT_SUBDIRECTORIES),
+  sourceDir: Schema.String,
+});
+type PendingLegacyRolloutRoot = typeof PendingLegacyRolloutRootSchema.Type;
+
+const PendingLegacyRolloutRootsSchema = Schema.fromJsonString(
+  Schema.Struct({
+    version: Schema.Literal(1),
+    roots: Schema.Array(PendingLegacyRolloutRootSchema),
+  }),
+);
+const decodePendingLegacyRolloutRoots = Schema.decodeUnknownOption(PendingLegacyRolloutRootsSchema);
+const encodePendingLegacyRolloutRoots = Schema.encodeSync(PendingLegacyRolloutRootsSchema);
 
 const RolloutSessionMetaLineSchema = Schema.fromJsonString(
   Schema.Struct({
@@ -367,9 +387,11 @@ export class CodexShadowHomeFileSystemError extends Schema.TaggedError<CodexShad
       "readDirectory",
       "remove",
       "symlink",
+      "link",
       "stat",
       "readFile",
       "writeFile",
+      "chmod",
       "rename",
       "copyFile",
     ]),
@@ -511,12 +533,32 @@ const removePrivateSymlink = Effect.fn("CodexHomeLayout.removePrivateSymlink")(f
   }
 });
 
+function restrictFileMode(modes: ReadonlyArray<number | undefined>, fallback: number): number {
+  let result: number | undefined;
+  for (const mode of modes) {
+    if (mode === undefined) continue;
+    const perm = mode & 0o777;
+    result = result === undefined ? perm : result & perm;
+  }
+  return result ?? fallback;
+}
+
+const readFileMode = (
+  fileSystem: FileSystem.FileSystem,
+  filePath: string,
+): Effect.Effect<number | undefined> =>
+  fileSystem.stat(filePath).pipe(
+    Effect.map((info) => info.mode & 0o777),
+    Effect.orElseSucceed(() => undefined),
+  );
+
 const writeFileAtomic = Effect.fn("CodexHomeLayout.writeFileAtomic")(function* (input: {
   readonly fileSystem: FileSystem.FileSystem;
   readonly sharedHomePath: string;
   readonly effectiveHomePath: string;
   readonly destinationPath: string;
   readonly content: string;
+  readonly mode?: number;
   readonly entryName?: string;
   readonly targetPath?: string;
 }): Effect.fn.Return<void, CodexShadowHomeError, Path.Path> {
@@ -525,6 +567,7 @@ const writeFileAtomic = Effect.fn("CodexHomeLayout.writeFileAtomic")(function* (
     path.dirname(input.destinationPath),
     `${ATOMIC_TEMP_PREFIX}${path.basename(input.destinationPath)}-${NodeCrypto.randomUUID()}${ATOMIC_TEMP_SUFFIX}`,
   );
+  const targetMode = (input.mode ?? 0o600) & 0o777;
 
   const fsError = (operation: CodexShadowHomeFileSystemError["operation"], cause: unknown) =>
     new CodexShadowHomeFileSystemError({
@@ -539,10 +582,17 @@ const writeFileAtomic = Effect.fn("CodexHomeLayout.writeFileAtomic")(function* (
 
   const cleanupTemp = input.fileSystem.remove(tempPath).pipe(Effect.ignore);
 
-  yield* input.fileSystem.writeFileString(tempPath, input.content).pipe(
+  yield* input.fileSystem.writeFileString(tempPath, input.content, { mode: 0o600 }).pipe(
     Effect.tapError(() => cleanupTemp),
     Effect.catchTags({
       PlatformError: (cause) => Effect.fail(fsError("writeFile", cause)),
+    }),
+  );
+
+  yield* input.fileSystem.chmod(tempPath, targetMode).pipe(
+    Effect.tapError(() => cleanupTemp),
+    Effect.catchTags({
+      PlatformError: (cause) => Effect.fail(fsError("chmod", cause)),
     }),
   );
 
@@ -552,6 +602,90 @@ const writeFileAtomic = Effect.fn("CodexHomeLayout.writeFileAtomic")(function* (
       PlatformError: (cause) => Effect.fail(fsError("rename", cause)),
     }),
   );
+});
+
+const writeFileExclusive = Effect.fn("CodexHomeLayout.writeFileExclusive")(function* (input: {
+  readonly fileSystem: FileSystem.FileSystem;
+  readonly sharedHomePath: string;
+  readonly effectiveHomePath: string;
+  readonly destinationPath: string;
+  readonly content: string;
+  readonly mode: number;
+  readonly entryName?: string;
+  readonly targetPath?: string;
+}): Effect.fn.Return<"created" | "exists", CodexShadowHomeError, Path.Path> {
+  const path = yield* Path.Path;
+  const tempPath = path.join(
+    path.dirname(input.destinationPath),
+    `${ATOMIC_TEMP_PREFIX}${path.basename(input.destinationPath)}-${NodeCrypto.randomUUID()}${ATOMIC_TEMP_SUFFIX}`,
+  );
+  const targetMode = input.mode & 0o777;
+
+  const fsError = (operation: CodexShadowHomeFileSystemError["operation"], cause: unknown) =>
+    new CodexShadowHomeFileSystemError({
+      sharedHomePath: input.sharedHomePath,
+      effectiveHomePath: input.effectiveHomePath,
+      operation,
+      path: input.destinationPath,
+      ...(input.targetPath !== undefined ? { targetPath: input.targetPath } : {}),
+      ...(input.entryName !== undefined ? { entryName: input.entryName } : {}),
+      cause,
+    });
+
+  const cleanupTemp = input.fileSystem.remove(tempPath).pipe(Effect.ignore);
+
+  const writeExclusiveFallback: Effect.Effect<"created" | "exists", CodexShadowHomeError> =
+    Effect.scoped(
+      Effect.gen(function* () {
+        const file = yield* input.fileSystem.open(input.destinationPath, {
+          flag: "wx",
+          mode: 0o600,
+        });
+        yield* file.writeAll(new TextEncoder().encode(input.content)).pipe(
+          Effect.andThen(file.sync),
+          Effect.tapError(() => input.fileSystem.remove(input.destinationPath).pipe(Effect.ignore)),
+        );
+      }),
+    ).pipe(
+      Effect.andThen(input.fileSystem.chmod(input.destinationPath, targetMode)),
+      Effect.as("created" as const),
+      Effect.catchTags({
+        PlatformError: (fallbackCause) =>
+          isAlreadyExistsError(fallbackCause)
+            ? Effect.succeed("exists" as const)
+            : Effect.fail(fsError("writeFile", fallbackCause)),
+      }),
+    );
+
+  return yield* Effect.gen(function* () {
+    yield* input.fileSystem.writeFileString(tempPath, input.content, { mode: 0o600 }).pipe(
+      Effect.catchTags({
+        PlatformError: (cause) => Effect.fail(fsError("writeFile", cause)),
+      }),
+    );
+
+    yield* input.fileSystem.chmod(tempPath, targetMode).pipe(
+      Effect.catchTags({
+        PlatformError: (cause) => Effect.fail(fsError("chmod", cause)),
+      }),
+    );
+
+    return yield* input.fileSystem.link(tempPath, input.destinationPath).pipe(
+      Effect.as("created" as const),
+      Effect.catchTags({
+        PlatformError: (cause) => {
+          if (isAlreadyExistsError(cause)) {
+            return Effect.succeed("exists" as const);
+          }
+          const code = errorCode(cause);
+          if (code === "EXDEV" || code === "EPERM" || code === "ENOTSUP" || code === "ENOSYS") {
+            return writeExclusiveFallback;
+          }
+          return Effect.fail(fsError("link", cause));
+        },
+      }),
+    );
+  }).pipe(Effect.ensuring(cleanupTemp));
 });
 
 const persistSharedConfigCopies = Effect.fn("CodexHomeLayout.persistSharedConfigCopies")(
@@ -586,9 +720,92 @@ const persistSharedConfigCopies = Effect.fn("CodexHomeLayout.persistSharedConfig
       effectiveHomePath: input.effectiveHomePath,
       destinationPath: input.manifestPath,
       content: encoded,
+      mode: 0o600,
     });
   },
 );
+
+const pendingLegacyRootKey = (
+  platform: NodeJS.Platform,
+  subdirectory: LegacyRolloutSubdirectory,
+  sourceDir: string,
+) => `${subdirectory}\0${platform === "win32" ? sourceDir.toLowerCase() : sourceDir}`;
+
+const loadPendingLegacyRolloutRoots = Effect.fn("CodexHomeLayout.loadPendingLegacyRolloutRoots")(
+  function* (input: {
+    readonly fileSystem: FileSystem.FileSystem;
+    readonly sharedHomePath: string;
+    readonly effectiveHomePath: string;
+    readonly manifestPath: string;
+  }): Effect.fn.Return<ReadonlyArray<PendingLegacyRolloutRoot>, CodexShadowHomeError> {
+    const raw = yield* input.fileSystem.readFileString(input.manifestPath).pipe(
+      Effect.asSome,
+      Effect.catchTags({
+        PlatformError: (cause) =>
+          cause.reason._tag === "NotFound"
+            ? Effect.succeed(Option.none<string>())
+            : Effect.fail(
+                new CodexShadowHomeFileSystemError({
+                  sharedHomePath: input.sharedHomePath,
+                  effectiveHomePath: input.effectiveHomePath,
+                  operation: "readFile",
+                  path: input.manifestPath,
+                  cause,
+                }),
+              ),
+      }),
+    );
+    if (Option.isNone(raw)) return [];
+    const decoded = decodePendingLegacyRolloutRoots(raw.value);
+    if (Option.isSome(decoded)) {
+      return decoded.value.roots;
+    }
+    yield* Effect.logWarning(
+      "Codex shadow home pending legacy rollout roots manifest is damaged; ignoring corrupted entries.",
+      { path: input.manifestPath },
+    );
+    return [];
+  },
+);
+
+const persistPendingLegacyRolloutRoots = Effect.fn(
+  "CodexHomeLayout.persistPendingLegacyRolloutRoots",
+)(function* (input: {
+  readonly fileSystem: FileSystem.FileSystem;
+  readonly sharedHomePath: string;
+  readonly effectiveHomePath: string;
+  readonly manifestPath: string;
+  readonly roots: ReadonlyArray<PendingLegacyRolloutRoot>;
+}): Effect.fn.Return<void, CodexShadowHomeError, Path.Path> {
+  if (input.roots.length === 0) {
+    yield* input.fileSystem.remove(input.manifestPath).pipe(
+      Effect.catchTags({
+        PlatformError: (cause) =>
+          cause.reason._tag === "NotFound"
+            ? Effect.void
+            : new CodexShadowHomeFileSystemError({
+                sharedHomePath: input.sharedHomePath,
+                effectiveHomePath: input.effectiveHomePath,
+                operation: "remove",
+                path: input.manifestPath,
+                cause,
+              }),
+      }),
+    );
+    return;
+  }
+  yield* writeFileAtomic({
+    fileSystem: input.fileSystem,
+    sharedHomePath: input.sharedHomePath,
+    effectiveHomePath: input.effectiveHomePath,
+    destinationPath: input.manifestPath,
+    content: encodePendingLegacyRolloutRoots({
+      version: 1,
+      roots: [...input.roots],
+    }),
+    mode: 0o600,
+  });
+});
 
 const loadSharedConfigCopies = Effect.fn("CodexHomeLayout.loadSharedConfigCopies")(
   function* (input: {
@@ -620,7 +837,19 @@ const loadSharedConfigCopies = Effect.fn("CodexHomeLayout.loadSharedConfigCopies
 
     const decoded = decodeSharedConfigCopies(raw.value);
     if (Option.isSome(decoded)) {
-      return new Map(Object.entries(decoded.value));
+      const entriesMap = new Map(Object.entries(decoded.value));
+      // File-backed MCP OAuth credentials are managed independently on symlink fallback, never via
+      // the static editable-config copy manifest.
+      if (entriesMap.delete(MCP_CREDENTIALS_ENTRY)) {
+        yield* persistSharedConfigCopies({
+          fileSystem: input.fileSystem,
+          sharedHomePath: input.sharedHomePath,
+          effectiveHomePath: input.effectiveHomePath,
+          manifestPath: input.manifestPath,
+          copiedFiles: entriesMap,
+        });
+      }
+      return entriesMap;
     }
 
     // Recover a damaged manifest without overwriting independent local edits: regular shadow files
@@ -631,7 +860,7 @@ const loadSharedConfigCopies = Effect.fn("CodexHomeLayout.loadSharedConfigCopies
     );
     const recovered = new Map<string, SharedConfigCopyEntry>();
     for (const entryName of input.entries) {
-      if (isPrivateEntryName(entryName)) continue;
+      if (isPrivateEntryName(entryName) || entryName === MCP_CREDENTIALS_ENTRY) continue;
       const linkPath = path.join(input.effectiveHomePath, entryName);
       const linkState = yield* readLinkState({
         fileSystem: input.fileSystem,
@@ -682,7 +911,7 @@ const ensureSymlink = Effect.fn("CodexHomeLayout.ensureSymlink")(function* (inpu
   readonly mode: "authOverlay" | "configOverlay";
   readonly copiedFiles?: Map<string, SharedConfigCopyEntry>;
   readonly manifestPath?: string;
-}): Effect.fn.Return<void, CodexShadowHomeError, Path.Path> {
+}): Effect.fn.Return<boolean, CodexShadowHomeError, Path.Path> {
   const path = yield* Path.Path;
   const platform = yield* HostProcess.Platform;
   const target = path.join(input.sharedHomePath, input.entryName);
@@ -714,7 +943,7 @@ const ensureSymlink = Effect.fn("CodexHomeLayout.ensureSymlink")(function* (inpu
         if (concurrentState._tag === "Symlink") {
           const resolvedConcurrent = path.resolve(path.dirname(link), concurrentState.target);
           if (samePath(platform, resolvedConcurrent, path.resolve(target))) {
-            return Effect.void;
+            return Effect.succeed(false);
           }
         }
         return Effect.fail(originalError);
@@ -736,6 +965,11 @@ const ensureSymlink = Effect.fn("CodexHomeLayout.ensureSymlink")(function* (inpu
     const source = yield* input.fileSystem
       .readFileString(target)
       .pipe(Effect.mapError((cause) => fsError("readFile", target, cause)));
+    const [sourceMode, existingMode] = yield* Effect.all([
+      readFileMode(input.fileSystem, target),
+      readFileMode(input.fileSystem, link),
+    ]);
+    const copyMode = restrictFileMode([sourceMode, existingMode, 0o700], 0o600);
     const sourceHash = sha256Hex(source);
     const copiedFiles = input.copiedFiles;
     const previous = copiedFiles?.get(input.entryName);
@@ -756,6 +990,13 @@ const ensureSymlink = Effect.fn("CodexHomeLayout.ensureSymlink")(function* (inpu
         if (!matchesCopiedBaseline(previous, current.value)) return;
         const currentHash = sha256Hex(current.value);
         if (currentHash === sourceHash) {
+          if (existingMode !== undefined && copyMode !== existingMode) {
+            yield* input.fileSystem.chmod(link, copyMode).pipe(
+              Effect.catchTags({
+                PlatformError: (cause) => Effect.fail(fsError("chmod", link, cause)),
+              }),
+            );
+          }
           if (
             copiedFiles !== undefined &&
             (isPendingCopyEntry(previous) || previous.length !== 1 || previous[0] !== sourceHash)
@@ -789,6 +1030,7 @@ const ensureSymlink = Effect.fn("CodexHomeLayout.ensureSymlink")(function* (inpu
       effectiveHomePath: input.effectiveHomePath,
       destinationPath: link,
       content: source,
+      mode: copyMode,
       entryName: input.entryName,
       targetPath: target,
     });
@@ -799,9 +1041,10 @@ const ensureSymlink = Effect.fn("CodexHomeLayout.ensureSymlink")(function* (inpu
     }
   });
 
-  const createLink: Effect.Effect<void, CodexShadowHomeError, Path.Path> = input.fileSystem
+  const createLink: Effect.Effect<boolean, CodexShadowHomeError, Path.Path> = input.fileSystem
     .symlink(target, link)
     .pipe(
+      Effect.as(false),
       Effect.catchTags({
         PlatformError: (cause) => {
           if (isAlreadyExistsError(cause)) {
@@ -816,6 +1059,7 @@ const ensureSymlink = Effect.fn("CodexHomeLayout.ensureSymlink")(function* (inpu
                       try: () => NodeFSP.symlink(target, link, "junction"),
                       catch: (junctionCause) => ({ junctionCause }),
                     }).pipe(
+                      Effect.as(false),
                       Effect.catch(({ junctionCause }) =>
                         isAlreadyExistsError(junctionCause)
                           ? verifyConcurrentLinkOrFail(
@@ -824,7 +1068,7 @@ const ensureSymlink = Effect.fn("CodexHomeLayout.ensureSymlink")(function* (inpu
                           : Effect.fail(fsError("symlink", link, junctionCause, target)),
                       ),
                     )
-                  : syncCopiedFile,
+                  : syncCopiedFile.pipe(Effect.as(true)),
               ),
             );
           }
@@ -835,7 +1079,8 @@ const ensureSymlink = Effect.fn("CodexHomeLayout.ensureSymlink")(function* (inpu
 
   if (state._tag === "NotSymlink") {
     if (input.mode === "configOverlay" && input.copiedFiles?.has(input.entryName)) {
-      return yield* syncCopiedFile;
+      yield* syncCopiedFile;
+      return false;
     }
     if (!REPLACEABLE_SHARED_RUNTIME_ENTRIES.has(input.entryName)) {
       return yield* new CodexShadowHomeEntryConflictError({
@@ -864,10 +1109,11 @@ const ensureSymlink = Effect.fn("CodexHomeLayout.ensureSymlink")(function* (inpu
       // Codex deletes a thread lock on release, so one that is left may still guard a live
       // writer. Keep the local directory until a later setup finds none.
       if (lockNames.some((name) => name.endsWith(".lock") && name !== ".coordination.lock")) {
-        return yield* Effect.logWarning(
+        yield* Effect.logWarning(
           "Codex shadow home still has thread writer locks; it will share them on a later setup.",
           { path: link },
         );
+        return false;
       }
     }
 
@@ -906,8 +1152,272 @@ const ensureSymlink = Effect.fn("CodexHomeLayout.ensureSymlink")(function* (inpu
           }),
       }),
     );
-    yield* createLink;
+    return yield* createLink;
   }
+  return false;
+});
+
+const ensureConfigOverlayMcpCredentials = Effect.fn(
+  "CodexHomeLayout.ensureConfigOverlayMcpCredentials",
+)(function* (input: {
+  readonly fileSystem: FileSystem.FileSystem;
+  readonly sharedHomePath: string;
+  readonly effectiveHomePath: string;
+  readonly sharedHasCredentials: boolean;
+}): Effect.fn.Return<
+  {
+    readonly independent: boolean;
+    readonly sharedBySymlink: boolean;
+    readonly fileSymlinkDenied: boolean;
+  },
+  CodexShadowHomeError,
+  Path.Path
+> {
+  const path = yield* Path.Path;
+  const platform = yield* HostProcess.Platform;
+  const entryName = MCP_CREDENTIALS_ENTRY;
+  const target = path.join(input.sharedHomePath, entryName);
+  const link = path.join(input.effectiveHomePath, entryName);
+  const state = yield* readLinkState({
+    ...input,
+    entryName,
+    linkPath: link,
+  });
+
+  if (!input.sharedHasCredentials) {
+    return {
+      independent: state._tag === "NotSymlink",
+      sharedBySymlink: false,
+      fileSymlinkDenied: false,
+    };
+  }
+
+  // Already a real per-home runtime credential store: never clobber refreshes or re-auths.
+  if (state._tag === "NotSymlink") {
+    return {
+      independent: true,
+      sharedBySymlink: false,
+      fileSymlinkDenied: false,
+    };
+  }
+
+  const fsError = (
+    operation: CodexShadowHomeFileSystemError["operation"],
+    errorPath: string,
+    cause: unknown,
+    targetPath?: string,
+  ) =>
+    new CodexShadowHomeFileSystemError({
+      sharedHomePath: input.sharedHomePath,
+      effectiveHomePath: input.effectiveHomePath,
+      operation,
+      path: errorPath,
+      ...(targetPath !== undefined ? { targetPath } : {}),
+      entryName,
+      cause,
+    });
+
+  if (state._tag === "Symlink") {
+    const resolvedExisting = path.resolve(path.dirname(link), state.target);
+    if (samePath(platform, resolvedExisting, path.resolve(target))) {
+      return {
+        independent: false,
+        sharedBySymlink: true,
+        fileSymlinkDenied: false,
+      };
+    }
+    yield* input.fileSystem.remove(link).pipe(
+      Effect.catchTags({
+        PlatformError: (cause) =>
+          cause.reason._tag === "NotFound"
+            ? Effect.void
+            : Effect.fail(fsError("remove", link, cause)),
+      }),
+    );
+  }
+
+  const seedOnce = Effect.gen(function* () {
+    const source = yield* input.fileSystem.readFileString(target).pipe(
+      Effect.asSome,
+      Effect.catchTags({
+        PlatformError: (cause) =>
+          cause.reason._tag === "NotFound"
+            ? Effect.succeed(Option.none<string>())
+            : Effect.fail(fsError("readFile", target, cause)),
+      }),
+    );
+    if (Option.isNone(source)) {
+      return { independent: true, sharedBySymlink: false, fileSymlinkDenied: true };
+    }
+    const sourceMode = yield* readFileMode(input.fileSystem, target);
+    const seedMode = restrictFileMode([sourceMode, 0o600], 0o600);
+    yield* writeFileExclusive({
+      fileSystem: input.fileSystem,
+      sharedHomePath: input.sharedHomePath,
+      effectiveHomePath: input.effectiveHomePath,
+      destinationPath: link,
+      content: source.value,
+      mode: seedMode,
+      entryName,
+      targetPath: target,
+    });
+    return { independent: true, sharedBySymlink: false, fileSymlinkDenied: true };
+  });
+
+  return yield* input.fileSystem.symlink(target, link).pipe(
+    Effect.as({ independent: false, sharedBySymlink: true, fileSymlinkDenied: false }),
+    Effect.catchTags({
+      PlatformError: (cause) => {
+        if (isAlreadyExistsError(cause)) {
+          return readLinkState({ ...input, entryName, linkPath: link }).pipe(
+            Effect.flatMap((concurrentState) => {
+              if (concurrentState._tag === "Symlink") {
+                const resolvedConcurrent = path.resolve(path.dirname(link), concurrentState.target);
+                if (samePath(platform, resolvedConcurrent, path.resolve(target))) {
+                  return Effect.succeed({
+                    independent: false,
+                    sharedBySymlink: true,
+                    fileSymlinkDenied: false,
+                  });
+                }
+              }
+              if (concurrentState._tag === "NotSymlink") {
+                return Effect.succeed({
+                  independent: true,
+                  sharedBySymlink: false,
+                  fileSymlinkDenied: false,
+                });
+              }
+              return Effect.fail(fsError("symlink", link, cause, target));
+            }),
+          );
+        }
+        if (isPermissionDeniedError(cause)) {
+          return seedOnce;
+        }
+        return Effect.fail(fsError("symlink", link, cause, target));
+      },
+    }),
+  );
+});
+
+const ensureConfigOverlayMcpOauthLocks = Effect.fn(
+  "CodexHomeLayout.ensureConfigOverlayMcpOauthLocks",
+)(function* (input: {
+  readonly fileSystem: FileSystem.FileSystem;
+  readonly sharedHomePath: string;
+  readonly effectiveHomePath: string;
+  readonly keepPrivate: boolean;
+}): Effect.fn.Return<void, CodexShadowHomeError, Path.Path> {
+  const path = yield* Path.Path;
+  const platform = yield* HostProcess.Platform;
+  const entryName = MCP_OAUTH_LOCKS_ENTRY;
+  const target = path.join(input.sharedHomePath, entryName);
+  const link = path.join(input.effectiveHomePath, entryName);
+
+  if (input.keepPrivate) {
+    yield* removeStaleSharedSymlink({
+      fileSystem: input.fileSystem,
+      sharedHomePath: input.sharedHomePath,
+      effectiveHomePath: input.effectiveHomePath,
+      entryName,
+      removePrivate: true,
+    });
+    return;
+  }
+
+  const fsError = (
+    operation: CodexShadowHomeFileSystemError["operation"],
+    errorPath: string,
+    cause: unknown,
+    targetPath?: string,
+  ) =>
+    new CodexShadowHomeFileSystemError({
+      sharedHomePath: input.sharedHomePath,
+      effectiveHomePath: input.effectiveHomePath,
+      operation,
+      path: errorPath,
+      ...(targetPath !== undefined ? { targetPath } : {}),
+      entryName,
+      cause,
+    });
+
+  const createSymlinkOrKeepPrivate = input.fileSystem.symlink(target, link).pipe(
+    Effect.catchTags({
+      PlatformError: (cause) => {
+        if (isAlreadyExistsError(cause)) {
+          return readLinkState({ ...input, entryName, linkPath: link }).pipe(
+            Effect.flatMap((concurrentState) => {
+              if (concurrentState._tag === "Symlink") {
+                const resolvedConcurrent = path.resolve(path.dirname(link), concurrentState.target);
+                if (samePath(platform, resolvedConcurrent, path.resolve(target))) {
+                  return Effect.void;
+                }
+              }
+              return Effect.fail(fsError("symlink", link, cause, target));
+            }),
+          );
+        }
+        // Never fall back to a directory junction for mcp-oauth-locks: if symlinks are denied,
+        // file-backed .credentials.json cannot be symlinked either, so locks must stay private.
+        if (isPermissionDeniedError(cause)) {
+          return Effect.void;
+        }
+        return Effect.fail(fsError("symlink", link, cause, target));
+      },
+    }),
+  );
+
+  const state = yield* readLinkState({
+    ...input,
+    entryName,
+    linkPath: link,
+  });
+
+  if (state._tag === "Missing") {
+    return yield* createSymlinkOrKeepPrivate;
+  }
+
+  if (state._tag === "Symlink") {
+    const resolvedExisting = path.resolve(path.dirname(link), state.target);
+    if (!samePath(platform, resolvedExisting, path.resolve(target))) {
+      yield* input.fileSystem.remove(link).pipe(
+        Effect.catchTags({
+          PlatformError: (cause) =>
+            cause.reason._tag === "NotFound"
+              ? Effect.void
+              : Effect.fail(fsError("remove", link, cause)),
+        }),
+      );
+      yield* createSymlinkOrKeepPrivate;
+    }
+    return;
+  }
+
+  // Probe symlink support before removing a local mcp-oauth-locks directory so a denied-symlink
+  // host never deletes private lock state.
+  const probePath = path.join(
+    input.effectiveHomePath,
+    `${ATOMIC_TEMP_PREFIX}symlink-probe-${NodeCrypto.randomUUID()}${ATOMIC_TEMP_SUFFIX}`,
+  );
+  const canSymlink = yield* input.fileSystem.symlink(target, probePath).pipe(
+    Effect.as(true),
+    Effect.ensuring(input.fileSystem.remove(probePath).pipe(Effect.ignore)),
+    Effect.catchTags({
+      PlatformError: (cause) =>
+        isPermissionDeniedError(cause)
+          ? Effect.succeed(false)
+          : Effect.fail(fsError("symlink", probePath, cause, target)),
+    }),
+  );
+  if (!canSymlink) return;
+
+  yield* input.fileSystem.remove(link, { recursive: true }).pipe(
+    Effect.catchTags({
+      PlatformError: (cause) => Effect.fail(fsError("remove", link, cause)),
+    }),
+  );
+  yield* createSymlinkOrKeepPrivate;
 });
 
 const ensureShadowAuthIsPrivate = Effect.fn("CodexHomeLayout.ensureShadowAuthIsPrivate")(
@@ -1405,21 +1915,55 @@ const migrateLegacyManagedRollouts = Effect.fn("CodexHomeLayout.migrateLegacyMan
     readonly sharedHomePath: string;
     readonly effectiveHomePath: string;
     readonly modelProvider: string;
-    readonly detachedLegacyRoots: ReadonlyArray<LegacyRolloutSourceRoot>;
+    readonly pendingLegacyRoots: ReadonlyArray<PendingLegacyRolloutRoot>;
+    readonly pendingLegacyRootsPath: string;
   }): Effect.fn.Return<void, CodexShadowHomeError, Path.Path> {
     const path = yield* Path.Path;
     const platform = yield* HostProcess.Platform;
 
-    // Migrate rollouts from any detached legacy symlink target (e.g. an older shared home A when
-    // the configured shared home is now B) before discarding knowledge of that source.
-    if (input.detachedLegacyRoots.length > 0) {
-      yield* migrateRolloutTree({
-        fileSystem: input.fileSystem,
-        sharedHomePath: input.sharedHomePath,
-        effectiveHomePath: input.effectiveHomePath,
-        modelProvider: input.modelProvider,
-        roots: input.detachedLegacyRoots,
-      });
+    const otherPendingRoots: Array<PendingLegacyRolloutRoot> = [];
+    const currentHomePendingRoots: Array<PendingLegacyRolloutRoot> = [];
+    for (const root of input.pendingLegacyRoots) {
+      const currentSharedDir = path.resolve(input.sharedHomePath, root.subdirectory);
+      if (samePath(platform, root.sourceDir, currentSharedDir)) {
+        currentHomePendingRoots.push(root);
+      } else {
+        otherPendingRoots.push(root);
+      }
+    }
+
+    const remainingPendingRoots: Array<PendingLegacyRolloutRoot> = [];
+
+    // Migrate rollouts from persisted detached legacy symlink targets (e.g. an older shared home A
+    // when the configured shared home is now B), grouped by parent home so sessions/archived_sessions
+    // history_base references resolve together and are consumed only when complete.
+    if (otherPendingRoots.length > 0) {
+      const groups = new Map<string, Array<PendingLegacyRolloutRoot>>();
+      for (const root of otherPendingRoots) {
+        const parentDir = path.dirname(root.sourceDir);
+        const groupKey = platform === "win32" ? parentDir.toLowerCase() : parentDir;
+        const existing = groups.get(groupKey);
+        if (existing !== undefined) {
+          existing.push(root);
+        } else {
+          groups.set(groupKey, [root]);
+        }
+      }
+      for (const groupRoots of groups.values()) {
+        const groupResult = yield* migrateRolloutTree({
+          fileSystem: input.fileSystem,
+          sharedHomePath: input.sharedHomePath,
+          effectiveHomePath: input.effectiveHomePath,
+          modelProvider: input.modelProvider,
+          roots: groupRoots.map((root) => ({
+            sourceDir: root.sourceDir,
+            destDir: path.join(input.effectiveHomePath, root.subdirectory),
+          })),
+        });
+        if (groupResult.incomplete) {
+          remainingPendingRoots.push(...groupRoots);
+        }
+      }
     }
 
     const markerPath = path.join(input.effectiveHomePath, LEGACY_ROLLOUT_MIGRATION_MARKER);
@@ -1427,38 +1971,53 @@ const migrateLegacyManagedRollouts = Effect.fn("CodexHomeLayout.migrateLegacyMan
       Effect.map((content) => decodeLegacyRolloutMigrationMarker(content)),
       Effect.orElseSucceed(() => Option.none()),
     );
-    if (
+    const markerMatches =
       Option.isSome(existingMarker) &&
       samePath(platform, existingMarker.value.sharedHomePath, input.sharedHomePath) &&
-      existingMarker.value.modelProvider === input.modelProvider
-    ) {
-      return;
+      existingMarker.value.modelProvider === input.modelProvider;
+
+    if (!markerMatches || currentHomePendingRoots.length > 0) {
+      const result = yield* migrateRolloutTree({
+        fileSystem: input.fileSystem,
+        sharedHomePath: input.sharedHomePath,
+        effectiveHomePath: input.effectiveHomePath,
+        modelProvider: input.modelProvider,
+        roots: LEGACY_ROLLOUT_SUBDIRECTORIES.map((subdirectory) => ({
+          sourceDir: path.join(input.sharedHomePath, subdirectory),
+          destDir: path.join(input.effectiveHomePath, subdirectory),
+        })),
+      });
+
+      if (result.incomplete) {
+        remainingPendingRoots.push(...currentHomePendingRoots);
+      } else if (!markerMatches) {
+        yield* writeFileAtomic({
+          fileSystem: input.fileSystem,
+          sharedHomePath: input.sharedHomePath,
+          effectiveHomePath: input.effectiveHomePath,
+          destinationPath: markerPath,
+          content: encodeLegacyRolloutMigrationMarker({
+            version: 1,
+            sharedHomePath: input.sharedHomePath,
+            modelProvider: input.modelProvider,
+          }),
+          mode: 0o600,
+        });
+      }
     }
 
-    const result = yield* migrateRolloutTree({
-      fileSystem: input.fileSystem,
-      sharedHomePath: input.sharedHomePath,
-      effectiveHomePath: input.effectiveHomePath,
-      modelProvider: input.modelProvider,
-      roots: LEGACY_ROLLOUT_SUBDIRECTORIES.map((subdirectory) => ({
-        sourceDir: path.join(input.sharedHomePath, subdirectory),
-        destDir: path.join(input.effectiveHomePath, subdirectory),
-      })),
-    });
-
-    if (result.incomplete) return;
-
-    yield* writeFileAtomic({
-      fileSystem: input.fileSystem,
-      sharedHomePath: input.sharedHomePath,
-      effectiveHomePath: input.effectiveHomePath,
-      destinationPath: markerPath,
-      content: encodeLegacyRolloutMigrationMarker({
-        version: 1,
+    if (
+      input.pendingLegacyRoots.length > 0 &&
+      remainingPendingRoots.length !== input.pendingLegacyRoots.length
+    ) {
+      yield* persistPendingLegacyRolloutRoots({
+        fileSystem: input.fileSystem,
         sharedHomePath: input.sharedHomePath,
-        modelProvider: input.modelProvider,
-      }),
-    });
+        effectiveHomePath: input.effectiveHomePath,
+        manifestPath: input.pendingLegacyRootsPath,
+        roots: remainingPendingRoots,
+      });
+    }
   },
 );
 
@@ -1537,33 +2096,43 @@ export const materializeCodexShadowHome = Effect.fn("materializeCodexShadowHome"
         }
       }
 
-      // Capture legacy sessions/archived_sessions symlink targets pointing at an older shared home
-      // before detaching those symlinks so verified rollouts from that home can still be preserved.
-      const detachedLegacyRoots: Array<LegacyRolloutSourceRoot> = [];
-      if (mode === "configOverlay" && layout.modelProvider !== undefined) {
+      // Durably persist legacy sessions/archived_sessions symlink targets BEFORE detaching those
+      // symlinks so transient migration errors or interruptions never lose the route to an old home.
+      const pendingLegacyRootsPath = path.join(
+        effectiveHomePath,
+        PENDING_LEGACY_ROLLOUT_ROOTS_MANIFEST,
+      );
+      let pendingLegacyRoots: ReadonlyArray<PendingLegacyRolloutRoot> = [];
+      if (mode === "configOverlay") {
+        const persistedPendingRoots = yield* loadPendingLegacyRolloutRoots({
+          fileSystem,
+          sharedHomePath: layout.sharedHomePath,
+          effectiveHomePath,
+          manifestPath: pendingLegacyRootsPath,
+        });
+        const mergedRoots: Array<PendingLegacyRolloutRoot> = [];
         const seenRootKeys = new Set<string>();
         const recordLegacyRoot = (
-          subdirectory: (typeof LEGACY_ROLLOUT_SUBDIRECTORIES)[number],
+          subdirectory: LegacyRolloutSubdirectory,
           sourceDir: string,
-        ) => {
+        ): boolean => {
           const normalizedSource = path.resolve(sourceDir);
-          const currentSharedDir = path.resolve(layout.sharedHomePath, subdirectory);
           const localShadowDir = path.resolve(effectiveHomePath, subdirectory);
-          if (
-            samePath(platform, normalizedSource, currentSharedDir) ||
-            samePath(platform, normalizedSource, localShadowDir)
-          ) {
-            return;
+          if (samePath(platform, normalizedSource, localShadowDir)) {
+            return false;
           }
-          const key = `${subdirectory}\0${platform === "win32" ? normalizedSource.toLowerCase() : normalizedSource}`;
-          if (seenRootKeys.has(key)) return;
+          const key = pendingLegacyRootKey(platform, subdirectory, normalizedSource);
+          if (seenRootKeys.has(key)) return false;
           seenRootKeys.add(key);
-          detachedLegacyRoots.push({
-            sourceDir: normalizedSource,
-            destDir: localShadowDir,
-          });
+          mergedRoots.push({ subdirectory, sourceDir: normalizedSource });
+          return true;
         };
 
+        for (const root of persistedPendingRoots) {
+          recordLegacyRoot(root.subdirectory, root.sourceDir);
+        }
+
+        let addedNewPendingRoot = false;
         for (const subdirectory of LEGACY_ROLLOUT_SUBDIRECTORIES) {
           const linkPath = path.join(effectiveHomePath, subdirectory);
           const state = yield* readLinkState({
@@ -1575,12 +2144,27 @@ export const materializeCodexShadowHome = Effect.fn("materializeCodexShadowHome"
           });
           if (state._tag !== "Symlink") continue;
           const resolvedTarget = path.resolve(path.dirname(linkPath), state.target);
-          recordLegacyRoot(subdirectory, resolvedTarget);
-          if (subdirectory === "sessions") {
-            const siblingArchive = path.join(path.dirname(resolvedTarget), "archived_sessions");
-            recordLegacyRoot("archived_sessions", siblingArchive);
+          if (recordLegacyRoot(subdirectory, resolvedTarget)) {
+            addedNewPendingRoot = true;
+          }
+          const siblingSubdirectory =
+            subdirectory === "sessions" ? "archived_sessions" : "sessions";
+          const siblingDir = path.join(path.dirname(resolvedTarget), siblingSubdirectory);
+          if (recordLegacyRoot(siblingSubdirectory, siblingDir)) {
+            addedNewPendingRoot = true;
           }
         }
+
+        if (addedNewPendingRoot) {
+          yield* persistPendingLegacyRolloutRoots({
+            fileSystem,
+            sharedHomePath: layout.sharedHomePath,
+            effectiveHomePath,
+            manifestPath: pendingLegacyRootsPath,
+            roots: mergedRoots,
+          });
+        }
+        pendingLegacyRoots = mergedRoots;
       }
 
       const copiedFilesManifestPath = path.join(effectiveHomePath, SHARED_CONFIG_COPIES_MANIFEST);
@@ -1699,10 +2283,17 @@ export const materializeCodexShadowHome = Effect.fn("materializeCodexShadowHome"
         }
       }
 
+      let fileSymlinksDenied = false;
       yield* Effect.forEach(
         entries,
         (entryName) => {
           if (isPrivateEntryName(entryName)) {
+            return Effect.void;
+          }
+          if (
+            mode === "configOverlay" &&
+            (entryName === MCP_CREDENTIALS_ENTRY || entryName === MCP_OAUTH_LOCKS_ENTRY)
+          ) {
             return Effect.void;
           }
           return ensureSymlink({
@@ -1714,12 +2305,37 @@ export const materializeCodexShadowHome = Effect.fn("materializeCodexShadowHome"
             ...(mode === "configOverlay"
               ? { copiedFiles, manifestPath: copiedFilesManifestPath }
               : {}),
-          });
+          }).pipe(
+            Effect.tap((fellBackToCopy) =>
+              Effect.sync(() => {
+                if (fellBackToCopy) fileSymlinksDenied = true;
+              }),
+            ),
+            Effect.asVoid,
+          );
         },
         { discard: true },
       );
 
       if (mode === "configOverlay") {
+        const mcpCredsResult = yield* ensureConfigOverlayMcpCredentials({
+          fileSystem,
+          sharedHomePath: layout.sharedHomePath,
+          effectiveHomePath,
+          sharedHasCredentials: entries.has(MCP_CREDENTIALS_ENTRY),
+        });
+        if (mcpCredsResult.fileSymlinkDenied) {
+          fileSymlinksDenied = true;
+        }
+        yield* ensureConfigOverlayMcpOauthLocks({
+          fileSystem,
+          sharedHomePath: layout.sharedHomePath,
+          effectiveHomePath,
+          keepPrivate:
+            !mcpCredsResult.sharedBySymlink &&
+            (mcpCredsResult.independent || fileSymlinksDenied || copiedFiles.size > 0),
+        });
+
         const bundledEntryName = path.join(".tmp", BUNDLED_MARKETPLACES_DIR);
         const bundledLinkPath = path.join(effectiveHomePath, bundledEntryName);
         const sharedBundledExists = yield* fileSystem
@@ -1760,7 +2376,8 @@ export const materializeCodexShadowHome = Effect.fn("materializeCodexShadowHome"
             sharedHomePath: layout.sharedHomePath,
             effectiveHomePath,
             modelProvider: layout.modelProvider,
-            detachedLegacyRoots,
+            pendingLegacyRoots,
+            pendingLegacyRootsPath,
           });
         }
       }
@@ -1798,14 +2415,43 @@ export const migrateLegacyManagedRolloutByThreadId = Effect.fn(
 
   return yield* materializationSemaphore(platform, effectiveHomePath).withPermits(1)(
     Effect.gen(function* () {
+      const pendingLegacyRootsPath = path.join(
+        effectiveHomePath,
+        PENDING_LEGACY_ROLLOUT_ROOTS_MANIFEST,
+      );
+      const persistedPendingRoots = yield* loadPendingLegacyRolloutRoots({
+        fileSystem,
+        sharedHomePath: layout.sharedHomePath,
+        effectiveHomePath,
+        manifestPath: pendingLegacyRootsPath,
+      }).pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<PendingLegacyRolloutRoot>));
+
+      const roots: Array<LegacyRolloutSourceRoot> = [];
+      const seenRootKeys = new Set<string>();
+      const addRoot = (subdirectory: LegacyRolloutSubdirectory, sourceDir: string) => {
+        const normalizedSource = path.resolve(sourceDir);
+        const localShadowDir = path.resolve(effectiveHomePath, subdirectory);
+        if (samePath(platform, normalizedSource, localShadowDir)) return;
+        const key = pendingLegacyRootKey(platform, subdirectory, normalizedSource);
+        if (seenRootKeys.has(key)) return;
+        seenRootKeys.add(key);
+        roots.push({
+          sourceDir: normalizedSource,
+          destDir: localShadowDir,
+        });
+      };
+      for (const subdirectory of LEGACY_ROLLOUT_SUBDIRECTORIES) {
+        addRoot(subdirectory, path.join(layout.sharedHomePath, subdirectory));
+      }
+      for (const root of persistedPendingRoots) {
+        addRoot(root.subdirectory, root.sourceDir);
+      }
+
       const collected = yield* collectLegacyRolloutFiles({
         fileSystem,
         sharedHomePath: layout.sharedHomePath,
         effectiveHomePath,
-        roots: LEGACY_ROLLOUT_SUBDIRECTORIES.map((subdirectory) => ({
-          sourceDir: path.join(layout.sharedHomePath, subdirectory),
-          destDir: path.join(effectiveHomePath, subdirectory),
-        })),
+        roots,
       });
 
       const metaCache = new Map<string, CodexRolloutSessionMetaResult>();

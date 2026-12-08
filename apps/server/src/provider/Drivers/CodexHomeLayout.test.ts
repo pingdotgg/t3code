@@ -359,6 +359,9 @@ it.layer(NodeServices.layer)("CodexHomeLayout", (it) => {
           expect(yield* fileSystem.readLink(path.join(shadowHome, ".credentials.json"))).toBe(
             path.join(sharedHome, ".credentials.json"),
           );
+          expect(yield* fileSystem.readLink(path.join(shadowHome, "mcp-oauth-locks"))).toBe(
+            path.join(sharedHome, "mcp-oauth-locks"),
+          );
           const authLinkResult = yield* fileSystem
             .readLink(path.join(shadowHome, "auth.json"))
             .pipe(Effect.result);
@@ -541,23 +544,44 @@ it.layer(NodeServices.layer)("CodexHomeLayout", (it) => {
     );
 
     it.effect.skipIf(!symlinksSupported)(
-      "detaches legacy sessions symlink pointing to a changed shared home and migrates its verified rollouts",
+      "detaches legacy sessions symlink pointing to a changed shared home, persists pending roots on EACCES, and recovers on demand and retry",
       () =>
         Effect.gen(function* () {
-          const fileSystem = yield* FileSystem.FileSystem;
+          const realFs = yield* FileSystem.FileSystem;
           const path = yield* Path.Path;
+          const hostPlatform = yield* HostProcess.Platform;
           const oldSharedHome = yield* makeTempDir("t3code-codex-old-shared-");
           const newSharedHome = yield* makeTempDir("t3code-codex-new-shared-");
           const shadowRoot = yield* makeTempDir("t3code-codex-shadow-root-");
           const shadowHome = path.join(shadowRoot, "shadow");
 
-          const managedRel = path.join("sessions", "2026", "11", "08", "rollout-old-managed.jsonl");
+          const managedOnDemandRel = path.join(
+            "sessions",
+            "2026",
+            "11",
+            "08",
+            "rollout-old-managed-1.jsonl",
+          );
+          const managedRetryRel = path.join(
+            "sessions",
+            "2026",
+            "11",
+            "08",
+            "rollout-old-managed-2.jsonl",
+          );
           const cliRel = path.join("sessions", "2026", "11", "08", "rollout-old-cli.jsonl");
           yield* writeTextFile(
-            path.join(oldSharedHome, managedRel),
+            path.join(oldSharedHome, managedOnDemandRel),
             `${JSON.stringify({
               type: "session_meta",
-              payload: { id: "old-managed", model_provider: "openai_token_sharing" },
+              payload: { id: "old-managed-1", model_provider: "openai_token_sharing" },
+            })}\n`,
+          );
+          yield* writeTextFile(
+            path.join(oldSharedHome, managedRetryRel),
+            `${JSON.stringify({
+              type: "session_meta",
+              payload: { id: "old-managed-2", model_provider: "openai_token_sharing" },
             })}\n`,
           );
           yield* writeTextFile(
@@ -569,12 +593,12 @@ it.layer(NodeServices.layer)("CodexHomeLayout", (it) => {
           );
           yield* writeTextFile(path.join(oldSharedHome, "state_5.sqlite"), "old-sqlite");
 
-          yield* fileSystem.makeDirectory(shadowHome, { recursive: true });
-          yield* fileSystem.symlink(
+          yield* realFs.makeDirectory(shadowHome, { recursive: true });
+          yield* realFs.symlink(
             path.join(oldSharedHome, "sessions"),
             path.join(shadowHome, "sessions"),
           );
-          yield* fileSystem.symlink(
+          yield* realFs.symlink(
             path.join(oldSharedHome, "state_5.sqlite"),
             path.join(shadowHome, "state_5.sqlite"),
           );
@@ -583,20 +607,61 @@ it.layer(NodeServices.layer)("CodexHomeLayout", (it) => {
             decodeCodexSettings({ homePath: newSharedHome, shadowHomePath: shadowHome }),
             { mode: "configOverlay", modelProvider: "openai_token_sharing" },
           );
-          yield* materializeCodexShadowHome(layout);
 
-          // Symlinks detached without deleting oldSharedHome files.
-          const sessionsLinkResult = yield* fileSystem
+          // Inject EACCES reading oldSharedHome/sessions on first materialization.
+          const oldSessionsDir = path.join(oldSharedHome, "sessions");
+          const eaccesFs = FileSystem.FileSystem.of({
+            ...realFs,
+            readDirectory: (target, options) =>
+              target === oldSessionsDir
+                ? Effect.fail(
+                    PlatformError.systemError({
+                      _tag: "PermissionDenied",
+                      module: "FileSystem",
+                      method: "readDirectory",
+                      pathOrDescriptor: target,
+                      cause: Object.assign(new Error(`EACCES: readDirectory '${target}'`), {
+                        code: "EACCES",
+                      }),
+                    }),
+                  )
+                : realFs.readDirectory(target, options),
+          });
+
+          yield* materializeCodexShadowHome(layout).pipe(
+            Effect.provideService(FileSystem.FileSystem, eaccesFs),
+          );
+
+          // Symlinks detached without deleting oldSharedHome files, and pending roots persisted.
+          const sessionsLinkResult = yield* realFs
             .readLink(path.join(shadowHome, "sessions"))
             .pipe(Effect.result);
           expect(sessionsLinkResult._tag).toBe("Failure");
-          expect(yield* fileSystem.exists(path.join(shadowHome, "state_5.sqlite"))).toBe(false);
-          expect(yield* fileSystem.exists(path.join(oldSharedHome, managedRel))).toBe(true);
-          expect(yield* fileSystem.exists(path.join(oldSharedHome, "state_5.sqlite"))).toBe(true);
+          expect(yield* realFs.exists(path.join(shadowHome, "state_5.sqlite"))).toBe(false);
+          expect(yield* realFs.exists(path.join(oldSharedHome, managedOnDemandRel))).toBe(true);
+          expect(yield* realFs.exists(path.join(oldSharedHome, "state_5.sqlite"))).toBe(true);
+          expect(yield* realFs.exists(path.join(shadowHome, managedOnDemandRel))).toBe(false);
+          expect(yield* realFs.exists(path.join(shadowHome, managedRetryRel))).toBe(false);
 
-          // Verified managed rollout migrated from oldSharedHome into local shadow home; CLI rollout stayed out.
-          expect(yield* fileSystem.exists(path.join(shadowHome, managedRel))).toBe(true);
-          expect(yield* fileSystem.exists(path.join(shadowHome, cliRel))).toBe(false);
+          const pendingRootsPath = path.join(shadowHome, ".t3-pending-legacy-rollout-roots.json");
+          expect(yield* realFs.exists(pendingRootsPath)).toBe(true);
+          if (hostPlatform !== "win32") {
+            expect((yield* realFs.stat(pendingRootsPath)).mode & 0o777).toBe(0o600);
+          }
+
+          // Once the transient fault clears, on-demand migration recovers from the persisted old root
+          // without discarding pending roots for remaining threads.
+          expect(yield* migrateLegacyManagedRolloutByThreadId(layout, "old-managed-1")).toBe(true);
+          expect(yield* realFs.exists(path.join(shadowHome, managedOnDemandRel))).toBe(true);
+          expect(yield* realFs.exists(path.join(shadowHome, managedRetryRel))).toBe(false);
+          expect(yield* realFs.exists(pendingRootsPath)).toBe(true);
+
+          // Subsequent materialization retries the persisted old root, copies remaining managed
+          // rollouts (leaving CLI rollouts out), and consumes the pending roots manifest.
+          yield* materializeCodexShadowHome(layout);
+          expect(yield* realFs.exists(path.join(shadowHome, managedRetryRel))).toBe(true);
+          expect(yield* realFs.exists(path.join(shadowHome, cliRel))).toBe(false);
+          expect(yield* realFs.exists(pendingRootsPath)).toBe(false);
         }),
     );
 
@@ -684,22 +749,37 @@ it.layer(NodeServices.layer)("CodexHomeLayout", (it) => {
     );
 
     it.effect(
-      "falls back to junctions and hash-tracked config copies on symlink EPERM and preserves interrupted pending edits",
+      "falls back to junctions, hash-tracked config copies, and independent restrictive MCP credentials on symlink EPERM",
       () =>
         Effect.gen(function* () {
           const realFs = yield* FileSystem.FileSystem;
           const path = yield* Path.Path;
+          const hostPlatform = yield* HostProcess.Platform;
           const sharedHome = yield* makeTempDir("t3code-codex-eperm-shared-");
           const shadowRoot = yield* makeTempDir("t3code-codex-eperm-shadow-root-");
           const shadowHome = path.join(shadowRoot, "shadow");
 
           yield* writeTextFile(path.join(sharedHome, "config.toml"), 'model = "v1"\n');
+          yield* writeTextFile(path.join(sharedHome, "AGENTS.md"), "# Shared agents\n");
           yield* writeTextFile(
             path.join(sharedHome, ".credentials.json"),
             '{"mcpToken":"super-secret-oauth-token"}\n',
           );
           yield* writeTextFile(path.join(sharedHome, "auth.json"), '{"sharedAuth":true}\n');
           yield* writeTextFile(path.join(shadowHome, "auth.json"), '{"shadowAuth":true}\n');
+          if (hostPlatform !== "win32") {
+            yield* realFs.chmod(path.join(sharedHome, ".credentials.json"), 0o600);
+            yield* realFs.chmod(path.join(sharedHome, "config.toml"), 0o600);
+          }
+          if (symlinksSupported) {
+            yield* realFs.makeDirectory(path.join(sharedHome, "mcp-oauth-locks"), {
+              recursive: true,
+            });
+            yield* realFs.symlink(
+              path.join(sharedHome, "mcp-oauth-locks"),
+              path.join(shadowHome, "mcp-oauth-locks"),
+            );
+          }
 
           const epermFs = FileSystem.FileSystem.of({
             ...realFs,
@@ -728,7 +808,8 @@ it.layer(NodeServices.layer)("CodexHomeLayout", (it) => {
 
           yield* runMaterialize;
 
-          // Shared config and MCP OAuth credentials copied; manifest stores only hashes, not secrets.
+          // Shared config copied with hash tracking; MCP OAuth credentials seeded once independently
+          // (never tracked in the editable-config copy manifest) and mcp-oauth-locks kept private.
           expect(yield* realFs.readFileString(path.join(shadowHome, "config.toml"))).toBe(
             'model = "v1"\n',
           );
@@ -741,19 +822,66 @@ it.layer(NodeServices.layer)("CodexHomeLayout", (it) => {
           const manifestPath = path.join(shadowHome, ".t3-shared-config-copies.json");
           const manifestRaw = yield* realFs.readFileString(manifestPath);
           expect(manifestRaw).not.toContain("super-secret-oauth-token");
+          expect(manifestRaw).not.toContain(".credentials.json");
           expect(yield* realFs.exists(path.join(shadowHome, "skills"))).toBe(true);
+          expect(yield* realFs.exists(path.join(shadowHome, "mcp-oauth-locks"))).toBe(false);
 
-          // Unmodified shadow copy refreshes when shared config updates.
+          if (hostPlatform !== "win32") {
+            expect(
+              (yield* realFs.stat(path.join(shadowHome, ".credentials.json"))).mode & 0o777,
+            ).toBe(0o600);
+            expect((yield* realFs.stat(path.join(shadowHome, "config.toml"))).mode & 0o777).toBe(
+              0o600,
+            );
+            expect((yield* realFs.stat(manifestPath)).mode & 0o777).toBe(0o600);
+            expect(
+              (yield* realFs.stat(path.join(shadowHome, ".t3-legacy-rollouts-migrated.json")))
+                .mode & 0o777,
+            ).toBe(0o600);
+          }
+
+          // Shadow MCP credential refreshes/re-auths stay independent across materializations and
+          // are never clobbered or deleted by shared .credentials.json updates/removal.
+          yield* writeTextFile(
+            path.join(shadowHome, ".credentials.json"),
+            '{"mcpToken":"refreshed-shadow-token"}\n',
+          );
+          yield* writeTextFile(
+            path.join(sharedHome, ".credentials.json"),
+            '{"mcpToken":"updated-shared-token"}\n',
+          );
+          yield* runMaterialize;
+          expect(yield* realFs.readFileString(path.join(shadowHome, ".credentials.json"))).toBe(
+            '{"mcpToken":"refreshed-shadow-token"}\n',
+          );
+          expect(yield* realFs.exists(path.join(shadowHome, "mcp-oauth-locks"))).toBe(false);
+
+          yield* realFs.remove(path.join(sharedHome, ".credentials.json"));
+          yield* runMaterialize;
+          expect(yield* realFs.readFileString(path.join(shadowHome, ".credentials.json"))).toBe(
+            '{"mcpToken":"refreshed-shadow-token"}\n',
+          );
+
+          // Unmodified shadow config copy refreshes when shared config updates and preserves
+          // restrictive permissions even when source becomes looser.
           yield* writeTextFile(path.join(sharedHome, "config.toml"), 'model = "v2"\n');
+          if (hostPlatform !== "win32") {
+            yield* realFs.chmod(path.join(sharedHome, "config.toml"), 0o644);
+          }
           yield* runMaterialize;
           expect(yield* realFs.readFileString(path.join(shadowHome, "config.toml"))).toBe(
             'model = "v2"\n',
           );
+          if (hostPlatform !== "win32") {
+            expect((yield* realFs.stat(path.join(shadowHome, "config.toml"))).mode & 0o777).toBe(
+              0o600,
+            );
+          }
 
-          // Unmodified copied file is removed when its shared source is removed.
-          yield* realFs.remove(path.join(sharedHome, ".credentials.json"));
+          // Unmodified tracked config copy is removed when its shared source is removed.
+          yield* realFs.remove(path.join(sharedHome, "AGENTS.md"));
           yield* runMaterialize;
-          expect(yield* realFs.exists(path.join(shadowHome, ".credentials.json"))).toBe(false);
+          expect(yield* realFs.exists(path.join(shadowHome, "AGENTS.md"))).toBe(false);
 
           // Interrupted `{ pending: true }` manifest entry + local user edit + removed shared source
           // must preserve the local shadow file and never overwrite or fail on conflict if re-added.
