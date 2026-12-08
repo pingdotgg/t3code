@@ -21331,6 +21331,8 @@
   "e2d530b6975f1016": "Descartar aviso de actualización del proveedor",
   "3cef7762c22f5fb1": "Descartar hasta que cambie el estado del proveedor",
   "0d3c18666db35887": ["Acciones del grupo ", ["name"]],
+  "e63f39d2dec63ede": "Desfijar grupo",
+  "9f574222c0dc9b59": "Fijar grupo",
   "d13b02f1d40e3334": "Reabrir grupo",
   "dd34a9899eea60c4": "Finalizar grupo",
   "1a6b9a352e22522d": "Reactivar grupo",

@@ -4079,12 +4079,30 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       if (item.kind === "group") {
                         const outline = groupOutlines.get(item.key);
                         if (!outline) continue;
+                        // A group in Pinned may be kept there by only some of its threads.
+                        const pinTargets =
+                          outline.section === "pinned"
+                            ? outline.members.filter((member) => member.pinnedAt != null)
+                            : outline.members;
                         items.push(
                           <SidebarThreadGroup
                             key={outline.id}
                             outline={outline}
                             canEdit={canOperateThreads(outline.members)}
                             canSettle={canOperateThreads(outline.members, true)}
+                            canPin={
+                              pinTargets.length > 0 &&
+                              pinTargets.every((member) =>
+                                serverConfigs.has(member.environmentId),
+                              ) &&
+                              canOperateThreads(pinTargets)
+                            }
+                            onPin={() => {
+                              if (!checkThreadOperations(pinTargets)) return;
+                              const pin = outline.section === "pinned" ? attemptUnpin : attemptPin;
+                              for (const member of pinTargets)
+                                pin(scopeThreadRef(member.environmentId, member.id));
+                            }}
                             contextDrag={isContextDrag}
                             draggable={
                               (item.section === "pinned" || item.section === "active") &&
