@@ -3520,6 +3520,7 @@
   "7ca97056e5a14fad": "Offline",
   "e5178e2feb17b236": "Łączenie...",
   "fc6c336587b4276a": "Oczekiwanie na zatwierdzenie na hoście",
+  "d0e3cbd0f0d6bbb1": "Wybudzanie obszaru roboczego…",
   "ad23f0f364e5ddc1": ["Nie udało się połączyć. Ponowne łączenie... Powód: ", ["error"]],
   "41fc7348cf720a15": "Ponowne łączenie...",
   "3f7a4f552eb9ee75": "Połączono",
@@ -8106,6 +8107,7 @@
   "1fa714c0c7855545": "Twoi agenci działają na Twoim komputerze.",
   "5ba39b13f1bfe4f5": "Twoi agenci działają na Twoim komputerze. Najpierw uruchom T3 Code tam.",
   "0e2f68b7c6915c72": "Otwórz Środowiska",
+  "85f313cb85aaf771": "Wybudzanie obszaru roboczego…",
   "de254b8a02094601": "Your workspace is being prepared",
   "850bb8474b8512b7": [
     "Dodaj go do swojego konta, aby zakończyć. Kod weryfikacyjny",
@@ -13118,6 +13120,7 @@
   "2851d4a61427a90d": "Skończyły Ci się tunele (kosztują nas pieniądze).",
   "923433741e1c10a2": "Połączono",
   "55deb73d09aefc3a": "Oczekiwanie na zatwierdzenie…",
+  "c456e4e6bc389d59": "Wybudzanie…",
   "54749e4dbf685fcb": "Ponowne łączenie…",
   "98d972592024c01a": "Nie udało się otworzyć linku",
   "66c2203e8ec53f5e": "Nie udało się dodać backendu",

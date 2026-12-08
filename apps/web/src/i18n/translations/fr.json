@@ -2883,6 +2883,7 @@
   "7ca97056e5a14fad": "Hors ligne",
   "e5178e2feb17b236": "Connexion...",
   "fc6c336587b4276a": "En attente d’approbation sur l’hôte",
+  "d0e3cbd0f0d6bbb1": "Réveil de votre espace de travail…",
   "ad23f0f364e5ddc1": ["Échec de la connexion. Reconnexion... Raison : ", ["error"]],
   "41fc7348cf720a15": "Reconnexion...",
   "3f7a4f552eb9ee75": "Connecté",
@@ -7404,6 +7405,7 @@
   "1fa714c0c7855545": "Vos agents tournent sur votre ordinateur.",
   "5ba39b13f1bfe4f5": "Vos agents tournent sur votre ordinateur. Lancez d’abord T3 Code dessus.",
   "0e2f68b7c6915c72": "Ouvrir Environnements",
+  "85f313cb85aaf771": "Réveil de votre espace de travail…",
   "de254b8a02094601": "Your workspace is being prepared",
   "850bb8474b8512b7": [
     "Ajoutez-le à votre compte pour terminer. Code de vérification",
@@ -12145,6 +12147,7 @@
   "2851d4a61427a90d": "Vous n’avez plus de tunnels (ils nous coûtent de l’argent).",
   "923433741e1c10a2": "Connecté",
   "55deb73d09aefc3a": "En attente d’approbation…",
+  "c456e4e6bc389d59": "Réveil…",
   "54749e4dbf685fcb": "Reconnexion…",
   "98d972592024c01a": "Impossible d’ouvrir le lien",
   "66c2203e8ec53f5e": "Impossible d’ajouter le backend",

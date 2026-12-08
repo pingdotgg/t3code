@@ -139,7 +139,11 @@ function SandboxSetupCard() {
   return (
     <div className="w-full rounded-xl border border-border/70 bg-muted/35 p-3 text-left">
       <p className="font-medium">
-        <T>Your workspace is being prepared</T>
+        {approval === null ? (
+          <T>Waking your workspace…</T>
+        ) : (
+          <T>Your workspace is being prepared</T>
+        )}
       </p>
       {approval === null ? null : <SandboxApprovalAction approval={approval} />}
     </div>

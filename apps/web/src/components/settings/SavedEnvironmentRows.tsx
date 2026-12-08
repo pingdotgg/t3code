@@ -113,6 +113,9 @@ export function savedBackendStatus(
       if (connection.awaitingApproval) {
         return { text: error ?? resolve(msg("Waiting for approval")), tone: "muted" };
       }
+      if (connection.wakingSandbox) {
+        return { text: resolve(msg("Waking your workspace…")), tone: "muted" };
+      }
       return {
         text: error ? resolve(msg`Reconnecting: ${{ error }}`) : resolve(msg("Reconnecting")),
         tone: "error",

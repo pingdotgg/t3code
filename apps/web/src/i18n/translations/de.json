@@ -2892,6 +2892,7 @@
   "7ca97056e5a14fad": "Offline",
   "e5178e2feb17b236": "Verbinde...",
   "fc6c336587b4276a": "Wartet auf Genehmigung durch den Host",
+  "d0e3cbd0f0d6bbb1": "Dein Workspace wird geweckt…",
   "ad23f0f364e5ddc1": ["Verbindung fehlgeschlagen. Verbinde neu... Grund: ", ["error"]],
   "41fc7348cf720a15": "Verbinde neu...",
   "3f7a4f552eb9ee75": "Verbunden",
@@ -7426,6 +7427,7 @@
   "1fa714c0c7855545": "Deine Agenten laufen auf deinem Computer.",
   "5ba39b13f1bfe4f5": "Deine Agenten laufen auf deinem Computer. Starte dort zuerst T3 Code.",
   "0e2f68b7c6915c72": "Umgebungen öffnen",
+  "85f313cb85aaf771": "Dein Workspace wird geweckt…",
   "de254b8a02094601": "Your workspace is being prepared",
   "850bb8474b8512b7": [
     "Füge ihn deinem Konto hinzu, um fertig zu werden. Bestätigungscode",
@@ -12193,6 +12195,7 @@
   "2851d4a61427a90d": "Du hast keine Tunnel mehr (sie kosten uns Geld).",
   "923433741e1c10a2": "Verbunden",
   "55deb73d09aefc3a": "Warte auf Genehmigung…",
+  "c456e4e6bc389d59": "Wird geweckt…",
   "54749e4dbf685fcb": "Verbinde neu…",
   "98d972592024c01a": "Der Link konnte nicht geöffnet werden",
   "66c2203e8ec53f5e": "Backend konnte nicht hinzugefügt werden",

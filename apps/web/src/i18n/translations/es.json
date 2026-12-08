@@ -2870,6 +2870,7 @@
   "7ca97056e5a14fad": "Sin conexión",
   "e5178e2feb17b236": "Conectando...",
   "fc6c336587b4276a": "Esperando aprobación en el host",
+  "d0e3cbd0f0d6bbb1": "Activando tu espacio de trabajo…",
   "ad23f0f364e5ddc1": ["No se pudo conectar. Reconectando... Motivo: ", ["error"]],
   "41fc7348cf720a15": "Reconectando...",
   "3f7a4f552eb9ee75": "Conectado",
@@ -7357,6 +7358,7 @@
   "1fa714c0c7855545": "Tus agentes se ejecutan en tu equipo.",
   "5ba39b13f1bfe4f5": "Tus agentes se ejecutan en tu equipo. Inicia T3 Code allí primero.",
   "0e2f68b7c6915c72": "Abrir Entornos",
+  "85f313cb85aaf771": "Activando tu espacio de trabajo…",
   "de254b8a02094601": "Your workspace is being prepared",
   "850bb8474b8512b7": [
     "Añádelo a tu cuenta para terminar. Código de verificación",
@@ -12061,6 +12063,7 @@
   "2851d4a61427a90d": "Te has quedado sin túneles (nos cuestan dinero).",
   "923433741e1c10a2": "Conectado",
   "55deb73d09aefc3a": "Esperando aprobación…",
+  "c456e4e6bc389d59": "Activando…",
   "54749e4dbf685fcb": "Reconectando…",
   "98d972592024c01a": "No se pudo abrir el enlace",
   "66c2203e8ec53f5e": "No se pudo añadir el backend",

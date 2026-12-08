@@ -2875,6 +2875,7 @@
   "7ca97056e5a14fad": "Offline",
   "e5178e2feb17b236": "Ansluter...",
   "fc6c336587b4276a": "Väntar på godkännande på värden",
+  "d0e3cbd0f0d6bbb1": "Väcker din arbetsyta…",
   "ad23f0f364e5ddc1": ["Det gick inte att ansluta. Återansluter... Orsak: ", ["error"]],
   "41fc7348cf720a15": "Återansluter...",
   "3f7a4f552eb9ee75": "Ansluten",
@@ -7296,6 +7297,7 @@
   "1fa714c0c7855545": "Dina agenter körs på din dator.",
   "5ba39b13f1bfe4f5": "Dina agenter körs på din dator. Starta T3 Code där först.",
   "0e2f68b7c6915c72": "Öppna Miljöer",
+  "85f313cb85aaf771": "Väcker din arbetsyta…",
   "de254b8a02094601": "Din arbetsyta förbereds",
   "850bb8474b8512b7": [
     "Lägg till den i ditt konto för att slutföra. Verifieringskod",
@@ -12017,6 +12019,7 @@
   "2851d4a61427a90d": "Du har slut på tunnlar (de kostar oss pengar).",
   "923433741e1c10a2": "Ansluten",
   "55deb73d09aefc3a": "Väntar på godkännande…",
+  "c456e4e6bc389d59": "Väcker…",
   "54749e4dbf685fcb": "Återansluter…",
   "98d972592024c01a": "Kunde inte öppna länken",
   "66c2203e8ec53f5e": "Kunde inte lägga till backend",

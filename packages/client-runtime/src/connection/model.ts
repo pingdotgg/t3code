@@ -67,6 +67,7 @@ export const ConnectionTransientReason = Schema.Literals([
   "remote-unavailable",
   "session-pending",
   "approval-pending",
+  "sandbox-waking",
 ]);
 export type ConnectionTransientReason = typeof ConnectionTransientReason.Type;
 

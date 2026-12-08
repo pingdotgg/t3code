@@ -2824,6 +2824,7 @@
   "7ca97056e5a14fad": "Offline",
   "e5178e2feb17b236": "Connecting...",
   "fc6c336587b4276a": "Waiting for approval on the host",
+  "d0e3cbd0f0d6bbb1": "Waking your workspace…",
   "ad23f0f364e5ddc1": ["Failed to connect. Reconnecting... Reason: ", ["error"]],
   "41fc7348cf720a15": "Reconnecting...",
   "3f7a4f552eb9ee75": "Connected",
@@ -7223,6 +7224,7 @@
   "1fa714c0c7855545": "Your agents run on your computer.",
   "5ba39b13f1bfe4f5": "Your agents run on your computer. Start T3 Code there first.",
   "0e2f68b7c6915c72": "Open Environments",
+  "85f313cb85aaf771": "Waking your workspace…",
   "de254b8a02094601": "Your workspace is being prepared",
   "850bb8474b8512b7": [
     "Add it to your account to finish. Verification code",
@@ -11880,6 +11882,7 @@
   "2851d4a61427a90d": "You're out of tunnels (they cost us money).",
   "923433741e1c10a2": "Connected",
   "55deb73d09aefc3a": "Waiting for approval…",
+  "c456e4e6bc389d59": "Waking…",
   "54749e4dbf685fcb": "Reconnecting…",
   "98d972592024c01a": "Could not open the link",
   "66c2203e8ec53f5e": "Could not add backend",

@@ -106,6 +106,16 @@ directory with `vp test run <file>`.
   probes every 250 ms and remembers a ready sandbox for 10 s, so a client's retry right after a
   wake answers at once. `SandboxWake.test.ts` ("concurrent calls for one account share one
   Daytona wake").
+- **A waking sandbox shows as waking, not as a failure.** While the relay holds a connect to the
+  account's own sandbox and answers with its endpoint timeout or a 504, the client says the
+  workspace is waking, for six failed attempts. After that, or when the wake fails, it shows the
+  relay's error; on success it shows connected. The client derives the sandbox's id from the
+  signed-in account, as the relay does.
+  `packages/client-runtime/src/connection/errors.test.ts` ("calls the account's sandbox waking
+  only while the relay holds its connect"),
+  `packages/client-runtime/src/connection/supervisor.test.ts` ("shows a waking sandbox while the
+  relay holds its connect, then connects", "shows the relay's error once a sandbox stays asleep
+  past the wake budget").
 - **A resumed sandbox reconnects its tunnel at once.** A paused VM's tunnel connections are
   dead when it resumes. The server notices the wall clock jump and restarts the relay client
   with SIGKILL, because SIGTERM waits for connections that will never drain.
