@@ -28,12 +28,12 @@ export const DelegateRoleConfig = Schema.Struct({
 });
 export type DelegateRoleConfig = typeof DelegateRoleConfig.Type;
 
-export const DelegateRolesSettings = Schema.Record(Schema.String, DelegateRoleConfig);
+export const DelegateRolesSettings = Schema.Record(DelegateRoleId, DelegateRoleConfig);
 export type DelegateRolesSettings = typeof DelegateRolesSettings.Type;
 
 /** Patch map for `delegateRoles`: `null` deletes a custom role or resets a built-in role to defaults. */
 export const DelegateRolesSettingsPatch = Schema.Record(
-  Schema.String,
+  DelegateRoleId,
   Schema.NullOr(DelegateRoleConfig),
 );
 export type DelegateRolesSettingsPatch = typeof DelegateRolesSettingsPatch.Type;

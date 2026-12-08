@@ -75,7 +75,7 @@ export function listAllDelegateRoles(
     resolveRoleFromConfig(builtin.id, builtin, ownRoleConfig(settings.delegateRoles, builtin.id)),
   );
   const customIds = Object.keys(settings.delegateRoles)
-    .filter((id) => !BUILTIN_DELEGATE_ROLE_MAP.has(id))
+    .filter((id) => !BUILTIN_DELEGATE_ROLE_MAP.has(id) && isValidDelegateRoleName(id))
     .sort((left, right) => left.localeCompare(right));
   const customs = customIds.map((id) =>
     resolveRoleFromConfig(id, undefined, ownRoleConfig(settings.delegateRoles, id)),

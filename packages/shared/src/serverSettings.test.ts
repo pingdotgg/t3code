@@ -13,6 +13,7 @@ import * as Duration from "effect/Duration";
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 import { resolveServerBackgroundActivitySettings } from "./backgroundActivitySettings.ts";
+import { listAllDelegateRoles } from "./delegateRoles.ts";
 import { createModelSelection } from "./model.ts";
 import { resolveProjectScripts } from "./projectScripts.ts";
 import {
@@ -886,6 +887,37 @@ describe("delegateRoles patches", () => {
     });
     expect(encodeServerSettings(cleared).delegateRoles).toEqual({});
     expect(decodeServerSettings(encodeServerSettings(cleared)).delegateRoles).toEqual({});
+  });
+
+  it("rejects role ids that delegate_task cannot accept and does not advertise them", () => {
+    expect(() =>
+      decodeServerSettingsPatch({
+        delegateRoles: { "security audit": { prompt: "Audit permissions." } },
+      }),
+    ).toThrow(/security audit/);
+    expect(() =>
+      decodeServerSettings({
+        ...DEFAULT_SERVER_SETTINGS,
+        delegateRoles: { "security audit": { prompt: "Audit permissions." } },
+      }),
+    ).toThrow(/security audit/);
+
+    const validPatch = decodeServerSettingsPatch({
+      delegateRoles: { "security-audit": { prompt: "Audit permissions." }, reviewer: null },
+    });
+    expect(validPatch.delegateRoles).toEqual({
+      "security-audit": { prompt: "Audit permissions." },
+      reviewer: null,
+    });
+
+    const advertised = listAllDelegateRoles({
+      delegateRoles: {
+        "security audit": { prompt: "Invalid." },
+        "security-audit": { prompt: "Audit permissions." },
+      },
+    }).map((role) => role.id);
+    expect(advertised).toContain("security-audit");
+    expect(advertised).not.toContain("security audit");
   });
 });
 
