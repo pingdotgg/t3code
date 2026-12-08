@@ -52,7 +52,6 @@ import Animated, {
 import { AsyncResult } from "effect/reactivity";
 
 import {
-  constrainAuxiliaryPaneWidth,
   deriveFileInspectorPaneLayout,
   alignListPaneToHinge,
   deriveLayout,
@@ -398,19 +397,32 @@ function AdaptiveWorkspaceLayoutContent(
   const width = viewportWidth - navigationRailWidth;
   // The sidebar stays mounted under a workspace page, so its list is ready on the way back.
   const shouldRenderPrimarySidebar = layout.usesSplitView;
+  const androidInspectorWindow = useMemo(
+    () =>
+      Platform.OS === "android"
+        ? { width: viewportWidth, leadingWidth: navigationRailWidth, hinge: windowHinge }
+        : undefined,
+    [navigationRailWidth, viewportWidth, windowHinge],
+  );
   const fileInspector = useMemo(
     () =>
       deriveFileInspectorPaneLayout({
         layout,
         viewportWidth: width,
         preferredWidth: fileInspectorPreferredWidth ?? undefined,
+        androidWindow: androidInspectorWindow,
       }),
-    [fileInspectorPreferredWidth, layout, width],
+    [androidInspectorWindow, fileInspectorPreferredWidth, layout, width],
   );
-  const setInspectorWidth = (preferredWidth: number) =>
-    setFileInspectorPreferredWidth(
-      constrainAuxiliaryPaneWidth({ preferredWidth, viewportWidth: width }),
-    );
+  const setInspectorWidth = (preferredWidth: number) => {
+    const next = deriveFileInspectorPaneLayout({
+      layout,
+      viewportWidth: width,
+      preferredWidth,
+      androidWindow: androidInspectorWindow,
+    });
+    if (next.width !== null && next.gap === undefined) setFileInspectorPreferredWidth(next.width);
+  };
   const [workspaceInspector, setWorkspaceInspector] = useState<{
     readonly content: InspectorContent;
     readonly active: boolean;
@@ -439,9 +451,11 @@ function AdaptiveWorkspaceLayoutContent(
         auxiliaryPanePreferredVisible:
           !workspacePage && inspectorActive && fileInspectorPreferredVisible,
         auxiliaryPanePreferredWidth: fileInspectorPreferredWidth ?? undefined,
+        androidInspectorWindow,
         nativeInspectorWidth,
       }),
     [
+      androidInspectorWindow,
       nativeInspectorWidth,
       horizontalSafeArea,
       fileInspectorPreferredVisible,
@@ -478,7 +492,7 @@ function AdaptiveWorkspaceLayoutContent(
           ([key]) => live.has(key) || key === routeKey,
         ),
       );
-      setFileInspectorPreferredVisible(true);
+      revealInspectorColumn();
     }
 
     return () => {
@@ -527,8 +541,14 @@ function AdaptiveWorkspaceLayoutContent(
     setFileInspectorPreferredVisible(false);
     setInspectorSheetRoute(null);
   };
-  const showInspector = () => {
+  const revealInspectorColumn = () => {
     setFileInspectorPreferredVisible(true);
+    if (Platform.OS === "android" && sidebarFloats && fileInspector.supported) {
+      setPrimarySidebarVisible(false);
+    }
+  };
+  const showInspector = () => {
+    revealInspectorColumn();
     if (fileInspector.supported) {
       setInspectorSheetRoute(null);
       return;
@@ -551,8 +571,8 @@ function AdaptiveWorkspaceLayoutContent(
   };
   useHardwareKeyboardCommand("files", handleOpenFilesCommand);
   const toggleAuxiliaryPane = () => {
-    if (fileInspector.supported) {
-      setFileInspectorPreferredVisible((current) => !current);
+    if (fileInspector.supported && fileInspectorPreferredVisible) {
+      setFileInspectorPreferredVisible(false);
       setInspectorSheetRoute(null);
     } else if (inspectorSheetOpen) dismissInspectorSheet();
     else showInspector();
@@ -689,6 +709,7 @@ function AdaptiveWorkspaceLayoutContent(
   const inspectorColumnTargetWidth = panes.auxiliaryPaneVisible
     ? (panes.auxiliaryPaneWidth ?? 0)
     : 0;
+  const inspectorGap = panes.auxiliaryPaneGap ?? 0;
   // Android's split content is a rounded card: keep it off the screen edge like the list card.
   const contentEndGap = Platform.OS === "android" && layout.usesSplitView ? 4 : 0;
   // Android's split is one strip: a sidebar slot of fixed width, then the detail pane. The
@@ -709,7 +730,8 @@ function AdaptiveWorkspaceLayoutContent(
         0,
         (contentSpansSidebar ? width : panes.contentPaneWidth) -
           inspectorColumnTargetWidth -
-          contentEndGap,
+          inspectorGap -
+          (panes.auxiliaryPaneVisible ? 0 : contentEndGap),
       );
   // A workspace page (Usage) lays out at this width even while hidden behind another tab, so
   // opening it widens nothing it measured.
@@ -866,20 +888,29 @@ function AdaptiveWorkspaceLayoutContent(
     scrimOpacity.set(withTiming(floatingSidebarOpen ? 0.32 : 0, WORKSPACE_PANE_TIMING));
   }, [floatingSidebarOpen, scrimOpacity]);
   const scrimAnimatedStyle = useAnimatedStyle(() => ({ opacity: scrimOpacity.value }));
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Back closes a floating sidebar before it leaves the page
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Back closes a floating sidebar or Android inspector before leaving the page
   useEffect(() => {
-    if (!floatingSidebarOpen || nativeWorkspace) return;
+    const inspectorOpen = Platform.OS === "android" && panes.auxiliaryPaneVisible;
+    if (nativeWorkspace || (!floatingSidebarOpen && !inspectorOpen)) return;
     const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
       // A sheet or modal over the workspace takes Back first.
       const state = rootStackState(navigation);
       if (state && workspaceRoutesOf(state.routes.slice(0, state.index + 1)).overlays.length > 0) {
         return false;
       }
-      setPrimarySidebarVisible(false);
+      if (Keyboard.isVisible()) return false;
+      if (floatingSidebarOpen) setPrimarySidebarVisible(false);
+      else setFileInspectorPreferredVisible(false);
       return true;
     });
     return () => subscription.remove();
-  }, [floatingSidebarOpen, nativeWorkspace, navigation, setPrimarySidebarVisible]);
+  }, [
+    floatingSidebarOpen,
+    nativeWorkspace,
+    navigation,
+    panes.auxiliaryPaneVisible,
+    setPrimarySidebarVisible,
+  ]);
   // Showing or hiding the sidebar clips a fixed-width list. A hinge resize instead tracks the
   // animated edge, so the header actions slide with it rather than jumping or being covered.
   const listPaneGap = layout.listPaneGap ?? 0;
@@ -915,7 +946,8 @@ function AdaptiveWorkspaceLayoutContent(
       viewportWidth -
         renderedRailWidth.value -
         (workspacePage || sidebarFloats ? 0 : renderedSidebarWidth.value) -
-        renderedInspectorWidth.value,
+        renderedInspectorWidth.value -
+        inspectorGap,
     ),
   );
   // Android can resize the native row before React removes its split panes on a fold.
@@ -932,7 +964,7 @@ function AdaptiveWorkspaceLayoutContent(
             // back to the row, so a column after it stays put while the strip slides.
             width: Math.max(
               0,
-              viewportWidth - renderedRailWidth.value - renderedInspectorWidth.value,
+              viewportWidth - renderedRailWidth.value - renderedInspectorWidth.value - inspectorGap,
             ),
             marginRight: -sidebarSlotWidth,
             transform: [{ translateX: stripOffset.value }],
@@ -1169,10 +1201,12 @@ function AdaptiveWorkspaceLayoutContent(
           />
         </Animated.View>
       ) : null}
+      {inspectorGap > 0 ? <View style={{ width: inspectorGap }} /> : null}
       <PaneContext value="inspector">
         <WorkspaceInspectorPane
           renderedInspectorWidth={renderedInspectorWidth}
           active={workspaceInspector?.active ?? false}
+          obscured={Platform.OS === "android" && floatingSidebarOpen}
           panes={panes}
           content={workspaceInspector?.content}
           setAuxiliaryPaneWidth={setInspectorWidth}
