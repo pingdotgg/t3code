@@ -32,6 +32,7 @@ const makeKeyedLease = () => {
 
 const workspaceLease = makeKeyedLease();
 const checkoutLease = makeKeyedLease();
+const terminalLease = makeKeyedLease();
 
 /** Exclusive over the folder: for work that removes, recreates or rewrites it. */
 export const withWorkspaceLease = <A, E, R>(
@@ -40,7 +41,7 @@ export const withWorkspaceLease = <A, E, R>(
 ): Effect.Effect<A, E, R> => workspaceLease(cwd, EXCLUSIVE, effect);
 
 /** Waits out exclusive holders of the folder; shared holders never wait on each other. */
-export const withSharedWorkspaceLease = <A, E, R>(
+const withSharedWorkspaceLease = <A, E, R>(
   cwd: string,
   effect: Effect.Effect<A, E, R>,
 ): Effect.Effect<A, E, R> => workspaceLease(cwd, 1, effect);
@@ -51,6 +52,13 @@ export const withGitCheckoutLease = <A, E, R>(
   cwd: string,
   effect: Effect.Effect<A, E, R>,
 ): Effect.Effect<A, E, R> => checkoutLease(cwd, EXCLUSIVE, withSharedWorkspaceLease(cwd, effect));
+
+// Terminal startup can recreate a removed worktree, so opens on one path exclude
+// each other; they hold the folder shared so they do not wait for Git work.
+export const withTerminalLease = <A, E, R>(
+  cwd: string,
+  effect: Effect.Effect<A, E, R>,
+): Effect.Effect<A, E, R> => terminalLease(cwd, EXCLUSIVE, withSharedWorkspaceLease(cwd, effect));
 
 // A restore rewrites files under its directory, so it must exclude provider
 // startup in any overlapping workspace: symlink aliases, parents, and children.

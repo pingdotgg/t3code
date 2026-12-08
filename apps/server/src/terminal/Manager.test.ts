@@ -630,6 +630,74 @@ it.layer(
       }),
   );
 
+  it.effect("serializes concurrent recovery of one removed worktree", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const { manager, ptyAdapter, baseDir } = yield* createManager();
+      const worktreesDir = path.join(baseDir, "worktrees");
+      const worktreePath = path.join(worktreesDir, "project", "feature");
+      const secondCreation = yield* Deferred.make<void>();
+      let creations = 0;
+      const prepareLaunch = yield* makePrepareTerminalLaunch((threadId) =>
+        Effect.succeed({
+          id: threadId,
+          projectId: ProjectId.make("project-1"),
+          worktreePath,
+          branch: "feature",
+        }),
+      ).pipe(
+        Effect.provide(
+          Layer.provide(
+            layerThreadWorktreeRestore,
+            Layer.mergeAll(
+              Layer.mock(ServerConfig.ServerConfig)({
+                worktreesDir,
+                stateDir: path.join(baseDir, "state"),
+              } as ServerConfig.ServerConfig["Service"]),
+              ServerSettings.layerTest(),
+              Layer.mock(ProjectService.ProjectService)({
+                getById: () => Effect.succeedSome({ workspaceRoot: baseDir } as never),
+              }),
+              layerNoTaskFolders,
+              Layer.mock(GitWorkflowService.GitWorkflowService)({
+                pruneWorktrees: () => Effect.void,
+                listLocalBranchNames: () => Effect.succeed(["feature"]),
+                createWorktree: () =>
+                  Effect.gen(function* () {
+                    creations++;
+                    if (creations > 1) {
+                      yield* Deferred.succeed(secondCreation, undefined);
+                    } else {
+                      // Gives an unserialized second open time to reach recovery too.
+                      yield* Deferred.await(secondCreation).pipe(
+                        Effect.timeoutOption("500 millis"),
+                      );
+                    }
+                    yield* fs.makeDirectory(worktreePath, { recursive: true }).pipe(Effect.orDie);
+                    return {} as never;
+                  }),
+              }),
+            ),
+          ),
+        ),
+      );
+      const launch = (threadId: string) =>
+        prepareLaunch(openInput({ threadId, cwd: worktreePath, worktreePath })).pipe(
+          Effect.flatMap(({ input, recover }) =>
+            manager
+              .open(input)
+              .pipe(Effect.provideService(TerminalManager.TerminalCwdRecovery, recover)),
+          ),
+        );
+
+      yield* Effect.all([launch("thread-1"), launch("thread-2")], { concurrency: "unbounded" });
+
+      assert.equal(creations, 1);
+      assert.equal(ptyAdapter.spawnInputs.length, 2);
+    }),
+  );
+
   it.effect("opens while a Git action runs in the same checkout", () =>
     Effect.gen(function* () {
       const { manager } = yield* createManager();
