@@ -9429,7 +9429,6 @@
   "409d88c5c6a1eabc": "Pregunta lo que quieras...",
   "5f51a8d065816bd0": "Buscando la pull request...",
   "c1f54d3646d691c0": "Buscando skills del espacio de trabajo...",
-  "162c2231ff3c1679": "Buscando archivos del espacio de trabajo...",
   "e5dfaa50846e9451": ["Mensaje para ", ["title"]],
   "3cb31c997484d8aa": "Mensaje",
   "84f4cf2931251360": "Envía comentarios para rechazar esta solicitud",
@@ -9553,7 +9552,6 @@
   "8af18b4dc099e213": ["Lenguaje del código: ", ["language"]],
   "62e73a0258ffec13": "Buscar lenguajes",
   "71d8b593668d2106": "No hay lenguajes que coincidan.",
-  "f7801b67d901b54d": "Archivos y carpetas",
   "a1959ad320a84f28": "Comandos",
   "3625049ca3119da9": "Skills",
   "8f8e68974908693e": "App",
@@ -9569,7 +9567,6 @@
   "6f176bfd1cc995af": "Proveedor",
   "a0723eefb9a880c7": "Skill del proveedor",
   "cd358c393d027b01": "No se encontraron skills. Prueba con / para explorar los comandos del proveedor.",
-  "9b58ae686ab3c847": "No hay archivos ni carpetas que coincidan.",
   "c073826b4a985c97": "Ningún comando coincide.",
   "4d6e99a8f2d89906": "Abrir ajustes del proveedor",
   "4a2910e1cc245da8": "No hay ningún proveedor disponible",
@@ -23162,5 +23159,10 @@
     " mediante Chrome DevTools MCP."
   ],
   "b0c12f08535754c6": "Pestañas del navegador para agentes",
-  "bab6277cfa91f76f": "chrome devtools pestañas sesiones sesión iniciada navegador depuración remota edge brave"
+  "bab6277cfa91f76f": "chrome devtools pestañas sesiones sesión iniciada navegador depuración remota edge brave",
+  "0d3a6c6779ad9f76": ["App: ", ["name"]],
+  "7e077c23d36d7ba5": "Buscando archivos, hilos y apps...",
+  "41c50e6eed84af58": "Archivos, hilos y apps",
+  "e17f63a3389f75f3": "No hay archivos, hilos ni apps que coincidan.",
+  "d33f651549e2ca41": "App"
 }

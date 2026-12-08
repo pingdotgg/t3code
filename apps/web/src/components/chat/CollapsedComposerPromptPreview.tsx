@@ -2,6 +2,7 @@ import { isProviderSkillUserInvocable } from "@t3tools/client-runtime/providerSk
 import type { ServerProviderSkill } from "@t3tools/contracts";
 import { assistantCitationLabel } from "@t3tools/shared/assistantCitations";
 import { formatProviderSkillDisplayName } from "@t3tools/shared/inlineSkills";
+import { parseNativeAppMention } from "@t3tools/shared/nativeAppMentions";
 import { fileDisplayName } from "@t3tools/shared/path";
 import {
   CircleDashedIcon,
@@ -23,6 +24,7 @@ import type {
 } from "../composerContextPresentation";
 import { ContextChip, ContextChipLabel } from "../ContextChip";
 import { ContextChipShell } from "../contextChipParts";
+import { NativeAppChip } from "../NativeAppChip";
 import { PierreEntryIcon } from "./PierreEntryIcon";
 import { SkillChipIcon } from "./SkillInlineText";
 
@@ -74,6 +76,10 @@ export function CollapsedComposerPromptPreview(props: {
       // The editor's model chip is a popover trigger, which cannot nest in the row's button.
       case "model":
         return segment.source;
+      case "application": {
+        const mention = parseNativeAppMention(segment.href);
+        return mention ? <NativeAppChip key={key} {...mention} /> : segment.source;
+      }
       case "citation":
         return (
           <ContextChip key={key} kind="citation">
