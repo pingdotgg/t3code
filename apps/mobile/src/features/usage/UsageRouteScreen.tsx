@@ -474,6 +474,8 @@ function UsageWindowPane(props: {
   const { merged, environments, selectedEnvironments, isPending } = useUsage(
     window,
     props.selectedEnvironmentIds,
+    true,
+    use(UsageChartPaneContext)?.shown ?? true,
   );
   const isPast24Hours = window.resolution === "hour";
   const sourceMessages = usageSourceMessages(
