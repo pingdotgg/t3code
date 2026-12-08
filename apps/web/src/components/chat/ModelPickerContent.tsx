@@ -75,6 +75,7 @@ import {
 } from "../../providerInstances";
 import { providerModelKey, sortProviderModelItems } from "../../modelOrdering";
 import { hasRuntimeModelCatalog } from "../../providerModels";
+import { canPickProviderModelsBeforeSignIn } from "./providerSignIn.logic";
 
 type ModelPickerItem = {
   slug: string;
@@ -120,6 +121,9 @@ function shouldIncludeModelPickerOption(input: {
     return false;
   }
   if (isProviderInstancePickerReady(input.entry)) return true;
+  if (canPickProviderModelsBeforeSignIn(input.entry) && input.option.isUnavailable !== true) {
+    return true;
+  }
   return (
     input.entry.enabled &&
     hasRuntimeModelCatalog(input.entry.driverKind) &&
@@ -576,13 +580,13 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     if (activeInstanceHasSelectableUnavailableModel) {
       instanceIds.add(props.activeInstanceId);
     }
-    if (canOpenProviderSetup) {
-      for (const entry of instanceEntries) {
-        if (
-          shouldOfferModelPickerSetup(entry, modelOptionsByInstance.get(entry.instanceId) ?? [])
-        ) {
-          instanceIds.add(entry.instanceId);
-        }
+    for (const entry of instanceEntries) {
+      if (
+        canPickProviderModelsBeforeSignIn(entry) ||
+        (canOpenProviderSetup &&
+          shouldOfferModelPickerSetup(entry, modelOptionsByInstance.get(entry.instanceId) ?? []))
+      ) {
+        instanceIds.add(entry.instanceId);
       }
     }
     return instanceIds.size > 0 ? instanceIds : undefined;

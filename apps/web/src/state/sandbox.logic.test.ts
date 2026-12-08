@@ -20,8 +20,14 @@ import * as Option from "effect/Option";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  hasPeerFallbackModels,
+  providerNeedsSignInBeforeSend,
+  withPeerFallbackModels,
+} from "../components/chat/providerSignIn.logic";
+import {
   collectConnectedChatsForSandbox,
   collectSandboxEnvironmentIds,
+  enrichProviderModelsFromPeers,
   enrichProviderSlashCommandsFromPeers,
   extractSandboxNameFromCatalogEntry,
   findDeletedSandboxEnvironmentIds,
@@ -961,6 +967,104 @@ describe("sandbox image commands parsing and validation", () => {
       providersByEnvironment: new Map([[macEnv, [macAntigravity]]]),
     });
     expect(unchanged).toBe(inputList);
+  });
+
+  it("enriches empty pre-sign-in provider model catalogs from connected peers without losing sign-in state", () => {
+    const macEnv = EnvironmentId.make("env-mac");
+    const remoteEnv = EnvironmentId.make("env-remote");
+    const sandboxEnv = EnvironmentId.make("env-sandbox");
+    const antigravityDriver = ProviderDriverKind.make("antigravity");
+    const makeProvider = (overrides: Partial<ServerProvider> = {}): ServerProvider => ({
+      instanceId: ProviderInstanceId.make("antigravity"),
+      driver: antigravityDriver,
+      displayName: "Antigravity",
+      enabled: true,
+      installed: true,
+      version: "1.0.0",
+      status: "warning",
+      auth: { status: "unknown", type: "oauth-personal" },
+      checkedAt: "2026-12-08T00:00:00.000Z",
+      models: [],
+      slashCommands: [],
+      skills: [],
+      setup: { canAuthenticate: true, canInstall: true },
+      ...overrides,
+    });
+
+    const sandboxAntigravity = makeProvider();
+    const primaryModels: ServerProvider["models"] = [
+      {
+        slug: "gemini-4-neon",
+        name: "Gemini 4 Neon",
+        isCustom: false,
+        isDefault: true,
+        capabilities: null,
+      },
+      { slug: "claude-opus-4-6", name: "Claude Opus 4.6", isCustom: false, capabilities: null },
+    ];
+    const macAntigravity = makeProvider({
+      status: "ready",
+      auth: { status: "authenticated", type: "oauth-personal" },
+      models: primaryModels,
+    });
+    const remoteAntigravity = makeProvider({
+      status: "ready",
+      auth: { status: "authenticated", type: "oauth-personal" },
+      models: [{ slug: "remote-only", name: "Remote Only", isCustom: false, capabilities: null }],
+    });
+
+    // Prefers primary environment models over other peers and marks them as peer fallback.
+    const enriched = enrichProviderModelsFromPeers({
+      providers: [sandboxAntigravity],
+      currentEnvironmentId: sandboxEnv,
+      primaryEnvironmentId: macEnv,
+      providersByEnvironment: new Map([
+        [remoteEnv, [remoteAntigravity]],
+        [macEnv, [macAntigravity]],
+        [sandboxEnv, [sandboxAntigravity]],
+      ]),
+    });
+    expect(enriched[0]?.models.map((m) => m.slug)).toEqual(["gemini-4-neon", "claude-opus-4-6"]);
+    expect(hasPeerFallbackModels(enriched[0])).toBe(true);
+    expect(hasPeerFallbackModels(macAntigravity)).toBe(false);
+    expect(providerNeedsSignInBeforeSend(enriched[0])).toBe(true);
+
+    // Does not borrow from another peer-fallback catalog.
+    const peerOnlyFallback = makeProvider({
+      models: withPeerFallbackModels(primaryModels),
+    });
+    const noRealPeerInput = [sandboxAntigravity];
+    const noRealPeerResult = enrichProviderModelsFromPeers({
+      providers: noRealPeerInput,
+      currentEnvironmentId: sandboxEnv,
+      primaryEnvironmentId: macEnv,
+      providersByEnvironment: new Map([
+        [macEnv, [peerOnlyFallback]],
+        [sandboxEnv, [sandboxAntigravity]],
+      ]),
+    });
+    expect(noRealPeerResult).toBe(noRealPeerInput);
+
+    // Leaves errored, uninstalled, disabled, or already-populated providers untouched.
+    const untouchedCases = [
+      makeProvider({ status: "error" }),
+      makeProvider({ installed: false }),
+      makeProvider({ enabled: false }),
+      makeProvider({
+        status: "ready",
+        auth: { status: "authenticated" },
+        models: [
+          { slug: "sandbox-live", name: "Sandbox Live", isCustom: false, capabilities: null },
+        ],
+      }),
+    ];
+    const untouchedResult = enrichProviderModelsFromPeers({
+      providers: untouchedCases,
+      currentEnvironmentId: sandboxEnv,
+      primaryEnvironmentId: macEnv,
+      providersByEnvironment: new Map([[macEnv, [macAntigravity]]]),
+    });
+    expect(untouchedResult).toBe(untouchedCases);
   });
 
   it("collects connected threads and drafts for a sandbox sorted by status and recency", () => {

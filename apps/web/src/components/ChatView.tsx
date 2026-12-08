@@ -403,6 +403,7 @@ import { sandboxSetupBannerItem } from "./chat/SandboxSetupBanner";
 import { useSandboxDispatch } from "./chat/useSandboxDispatch";
 import { useSandboxEnvironmentIds, useSandboxSleepStates } from "../state/sandbox";
 import {
+  enrichProviderModelsFromPeers,
   enrichProviderSlashCommandsFromPeers,
   formatSandboxDisplayLabel,
 } from "../state/sandbox.logic";
@@ -1532,9 +1533,14 @@ export default function ChatView(props: ChatViewProps) {
       : providersByEnvironment.get(providerEnvironmentId)) ?? EMPTY_PROVIDERS,
     gitCwd,
   );
-  const providerStatuses = enrichProviderSlashCommandsFromPeers({
-    providers: rawProviderStatuses,
-    cwd: gitCwd,
+  const providerStatuses = enrichProviderModelsFromPeers({
+    providers: enrichProviderSlashCommandsFromPeers({
+      providers: rawProviderStatuses,
+      cwd: gitCwd,
+      currentEnvironmentId: providerEnvironmentId,
+      primaryEnvironmentId: primaryEnvironment?.environmentId ?? null,
+      providersByEnvironment,
+    }),
     currentEnvironmentId: providerEnvironmentId,
     primaryEnvironmentId: primaryEnvironment?.environmentId ?? null,
     providersByEnvironment,

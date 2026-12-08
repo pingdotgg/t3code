@@ -9,10 +9,14 @@ import {
 import { createModelSelection } from "@t3tools/shared/model";
 import { describe, expect, it } from "vite-plus/test";
 
+import { deriveProviderInstanceEntries } from "../../providerInstances";
 import {
+  canPickProviderModelsBeforeSignIn,
+  hasPeerFallbackModels,
   isProviderReadyAfterSignIn,
   providerNeedsSignInBeforeSend,
   resolveModelSelectionAfterSignIn,
+  withPeerFallbackModels,
 } from "./providerSignIn.logic";
 
 const antigravityDriver = ProviderDriverKind.make("antigravity");
@@ -122,6 +126,61 @@ describe("providerSignIn.logic", () => {
         }),
       ),
     ).toBe(false);
+
+    const peerModels = [makeModel("gemini-4-neon", "Gemini 4 Neon", true)];
+    const borrowed = withPeerFallbackModels(peerModels);
+    const enrichedUnknown = makeProvider({
+      driver: antigravityDriver,
+      auth: { status: "unknown" },
+      models: borrowed,
+    });
+    expect(hasPeerFallbackModels(enrichedUnknown)).toBe(true);
+    expect(hasPeerFallbackModels({ models: peerModels })).toBe(false);
+    expect(providerNeedsSignInBeforeSend(enrichedUnknown)).toBe(true);
+    expect(isProviderReadyAfterSignIn(enrichedUnknown, makeAuthState("succeeded"))).toBe(false);
+  });
+
+  it("allows picking models before sign-in only for enabled non-error providers needing sign-in", () => {
+    const peerModels = withPeerFallbackModels([
+      makeModel("gemini-4-neon", "Gemini 4 Neon", true),
+      makeModel("claude-opus-4-6", "Claude Opus 4.6"),
+    ]);
+    const [freshSandboxAntigravity, erroredAntigravity, uninstalledAntigravity, readyAntigravity] =
+      deriveProviderInstanceEntries([
+        makeProvider({
+          driver: antigravityDriver,
+          status: "warning",
+          auth: { status: "unknown" },
+          models: peerModels,
+        }),
+        makeProvider({
+          driver: antigravityDriver,
+          instanceId: ProviderInstanceId.make("antigravity-err"),
+          status: "error",
+          auth: { status: "unknown" },
+          models: peerModels,
+        }),
+        makeProvider({
+          driver: antigravityDriver,
+          instanceId: ProviderInstanceId.make("antigravity-uninstalled"),
+          installed: false,
+          status: "warning",
+          auth: { status: "unauthenticated" },
+          models: peerModels,
+        }),
+        makeProvider({
+          driver: antigravityDriver,
+          instanceId: ProviderInstanceId.make("antigravity-ready"),
+          status: "ready",
+          auth: { status: "authenticated" },
+          models: [makeModel("gemini-4-neon", "Gemini 4 Neon", true)],
+        }),
+      ]);
+
+    expect(canPickProviderModelsBeforeSignIn(freshSandboxAntigravity!)).toBe(true);
+    expect(canPickProviderModelsBeforeSignIn(erroredAntigravity!)).toBe(false);
+    expect(canPickProviderModelsBeforeSignIn(uninstalledAntigravity!)).toBe(false);
+    expect(canPickProviderModelsBeforeSignIn(readyAntigravity!)).toBe(false);
   });
 
   it("handles Codex and non-in-app-auth providers accurately", () => {

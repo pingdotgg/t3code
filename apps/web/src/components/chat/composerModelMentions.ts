@@ -4,6 +4,7 @@ import type { ProviderInstanceId } from "@t3tools/contracts";
 import { isProviderInstancePickerReady, type ProviderInstanceEntry } from "../../providerInstances";
 import type { ComposerCommandItem } from "./ComposerCommandMenu";
 import { getDisplayModelName, type ModelEsque } from "./providerIconUtils";
+import { canPickProviderModelsBeforeSignIn } from "./providerSignIn.logic";
 
 type ComposerModelItem = Extract<ComposerCommandItem, { type: "model" }>;
 
@@ -14,7 +15,9 @@ export function matchComposerModelItems(input: {
 }): ComposerModelItem[] {
   const candidates: Array<{ entry: ProviderInstanceEntry; option: ModelEsque }> = [];
   for (const entry of input.instanceEntries) {
-    if (!isProviderInstancePickerReady(entry)) continue;
+    if (!isProviderInstancePickerReady(entry) && !canPickProviderModelsBeforeSignIn(entry)) {
+      continue;
+    }
     for (const option of input.modelOptionsByInstance.get(entry.instanceId) ?? []) {
       // The picker hides legacy models by default; skip them so they don't fill the result cap.
       if (option.isLegacy || option.isUnavailable) continue;

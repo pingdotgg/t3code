@@ -18,6 +18,7 @@ import {
   type SandboxEntry,
   type ScopedProjectRef,
   type ServerProvider,
+  type ServerProviderModel,
   type ServerProviderSlashCommand,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -38,6 +39,11 @@ import {
 import { msg } from "gt-react";
 
 import type { DraftSandboxTarget } from "../composerDraftStore";
+import {
+  hasPeerFallbackModels,
+  providerNeedsSignInBeforeSend,
+  withPeerFallbackModels,
+} from "../components/chat/providerSignIn.logic";
 import { m } from "../i18n/messages";
 
 export {
@@ -425,12 +431,11 @@ function fallbackAntigravitySlashCommands(): ReadonlyArray<ServerProviderSlashCo
   ];
 }
 
-function collectFallbackSlashCommandsForDriver(input: {
-  readonly driver: ServerProvider["driver"];
+function orderedPeerEnvironmentIds(input: {
   readonly currentEnvironmentId: EnvironmentId | undefined;
   readonly primaryEnvironmentId: EnvironmentId | null | undefined;
   readonly providersByEnvironment: ReadonlyMap<EnvironmentId, ReadonlyArray<ServerProvider>>;
-}): ReadonlyArray<ServerProviderSlashCommand> {
+}): ReadonlyArray<EnvironmentId> {
   const orderedEnvironmentIds: EnvironmentId[] = [];
   if (input.primaryEnvironmentId && input.primaryEnvironmentId !== input.currentEnvironmentId) {
     orderedEnvironmentIds.push(input.primaryEnvironmentId);
@@ -440,7 +445,16 @@ function collectFallbackSlashCommandsForDriver(input: {
       orderedEnvironmentIds.push(envId);
     }
   }
-  for (const envId of orderedEnvironmentIds) {
+  return orderedEnvironmentIds;
+}
+
+function collectFallbackSlashCommandsForDriver(input: {
+  readonly driver: ServerProvider["driver"];
+  readonly currentEnvironmentId: EnvironmentId | undefined;
+  readonly primaryEnvironmentId: EnvironmentId | null | undefined;
+  readonly providersByEnvironment: ReadonlyMap<EnvironmentId, ReadonlyArray<ServerProvider>>;
+}): ReadonlyArray<ServerProviderSlashCommand> {
+  for (const envId of orderedPeerEnvironmentIds(input)) {
     const envProviders = input.providersByEnvironment.get(envId);
     if (!envProviders) continue;
     for (const candidate of envProviders) {
@@ -501,6 +515,78 @@ export function enrichProviderSlashCommandsFromPeers<P extends ServerProvider>(i
       ...provider,
       slashCommands: fallbackCommands,
       ...(workspaceSnapshots ? { workspaceSnapshots } : {}),
+    };
+  });
+  return changed ? next : input.providers;
+}
+
+function collectFallbackModelsForProvider(input: {
+  readonly provider: ServerProvider;
+  readonly currentEnvironmentId: EnvironmentId | undefined;
+  readonly primaryEnvironmentId: EnvironmentId | null | undefined;
+  readonly providersByEnvironment: ReadonlyMap<EnvironmentId, ReadonlyArray<ServerProvider>>;
+}): ReadonlyArray<ServerProviderModel> {
+  let fallback: ReadonlyArray<ServerProviderModel> | null = null;
+  for (const envId of orderedPeerEnvironmentIds(input)) {
+    const envProviders = input.providersByEnvironment.get(envId);
+    if (!envProviders) continue;
+    let envFallback: ReadonlyArray<ServerProviderModel> | null = null;
+    for (const candidate of envProviders) {
+      if (candidate.driver !== input.provider.driver) continue;
+      if (candidate.models.length === 0 || hasPeerFallbackModels(candidate)) continue;
+      const sameAuthType =
+        input.provider.auth.type === undefined ||
+        candidate.auth.type === undefined ||
+        candidate.auth.type === input.provider.auth.type;
+      if (candidate.status === "ready" && sameAuthType) {
+        return candidate.models;
+      }
+      if (envFallback === null && sameAuthType) {
+        envFallback = candidate.models;
+      } else if (fallback === null) {
+        fallback = candidate.models;
+      }
+    }
+    if (envFallback !== null) {
+      return envFallback;
+    }
+  }
+  return fallback ?? [];
+}
+
+/**
+ * Fills empty model catalogs on sign-in-gated providers (such as Antigravity on a fresh
+ * sandbox) from connected same-driver peers so any model can be chosen before sign-in.
+ */
+export function enrichProviderModelsFromPeers<P extends ServerProvider>(input: {
+  readonly providers: ReadonlyArray<P>;
+  readonly currentEnvironmentId: EnvironmentId | undefined;
+  readonly primaryEnvironmentId: EnvironmentId | null | undefined;
+  readonly providersByEnvironment: ReadonlyMap<EnvironmentId, ReadonlyArray<ServerProvider>>;
+}): ReadonlyArray<P> {
+  let changed = false;
+  const next = input.providers.map((provider) => {
+    if (
+      provider.models.length > 0 ||
+      provider.status === "error" ||
+      provider.availability === "unavailable" ||
+      !providerNeedsSignInBeforeSend(provider)
+    ) {
+      return provider;
+    }
+    const fallbackModels = collectFallbackModelsForProvider({
+      provider,
+      currentEnvironmentId: input.currentEnvironmentId,
+      primaryEnvironmentId: input.primaryEnvironmentId,
+      providersByEnvironment: input.providersByEnvironment,
+    });
+    if (fallbackModels.length === 0) {
+      return provider;
+    }
+    changed = true;
+    return {
+      ...provider,
+      models: withPeerFallbackModels(fallbackModels),
     };
   });
   return changed ? next : input.providers;

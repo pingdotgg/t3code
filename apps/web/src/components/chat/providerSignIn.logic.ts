@@ -3,10 +3,43 @@ import {
   type ModelSelection,
   type ProviderAuthState,
   type ServerProvider,
+  type ServerProviderModel,
 } from "@t3tools/contracts";
 import { createModelSelection } from "@t3tools/shared/model";
 
+import type { ProviderInstanceEntry } from "../../providerInstances";
 import { formatOutgoingPrompt } from "../ChatView.logic";
+
+const peerFallbackModelCatalogs = new WeakSet<ReadonlyArray<ServerProviderModel>>();
+const peerFallbackModelClones = new WeakMap<
+  ReadonlyArray<ServerProviderModel>,
+  ReadonlyArray<ServerProviderModel>
+>();
+
+/**
+ * Returns a referentially stable clone of `models` marked as temporarily borrowed
+ * from a connected peer environment before sign-in completes.
+ */
+export function withPeerFallbackModels(
+  models: ReadonlyArray<ServerProviderModel>,
+): ReadonlyArray<ServerProviderModel> {
+  const existing = peerFallbackModelClones.get(models);
+  if (existing) return existing;
+  const cloned = [...models];
+  peerFallbackModelCatalogs.add(cloned);
+  peerFallbackModelClones.set(models, cloned);
+  return cloned;
+}
+
+/**
+ * Returns true when `provider.models` was borrowed from a peer environment before
+ * this environment completed sign-in and populated its own catalog.
+ */
+export function hasPeerFallbackModels(
+  provider: Pick<ServerProvider, "models"> | null | undefined,
+): boolean {
+  return provider != null && peerFallbackModelCatalogs.has(provider.models);
+}
 
 /**
  * Returns true when sending with `provider` should first open the in-app sign-in
@@ -30,7 +63,23 @@ export function providerNeedsSignInBeforeSend(
   return (
     provider.driver === "antigravity" &&
     provider.auth.status === "unknown" &&
-    provider.models.length === 0
+    (provider.models.length === 0 || hasPeerFallbackModels(provider))
+  );
+}
+
+/**
+ * Returns true when a provider is installed, has models to pick (including models
+ * borrowed from a connected peer), and will prompt to sign in when sending.
+ */
+export function canPickProviderModelsBeforeSignIn(
+  entry: Pick<ProviderInstanceEntry, "enabled" | "isAvailable" | "status" | "models" | "snapshot">,
+): boolean {
+  return (
+    entry.enabled &&
+    entry.isAvailable &&
+    entry.status !== "error" &&
+    entry.models.length > 0 &&
+    providerNeedsSignInBeforeSend(entry.snapshot)
   );
 }
 
@@ -54,7 +103,7 @@ export function isProviderReadyAfterSignIn(
     return false;
   }
   if (provider.driver === "antigravity") {
-    return provider.models.length > 0;
+    return provider.models.length > 0 && !hasPeerFallbackModels(provider);
   }
   return true;
 }
