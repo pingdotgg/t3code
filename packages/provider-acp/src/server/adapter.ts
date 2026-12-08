@@ -10739,13 +10739,20 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               yield* scheduleDeferredFinalize(context);
               return;
             }
+            let commitPendingReplyBaseline: (() => void) | undefined;
             if (replyOpen && pendingReplyWatch !== undefined) {
-              const commitPendingReplyBaseline = yield* pendingReplyWatch.captureBaseline(
+              commitPendingReplyBaseline = yield* pendingReplyWatch.captureBaseline(
                 context.nativeThreadId,
               );
-              if (!stillCurrent()) return;
-              commitPendingReplyBaseline();
             }
+            const shouldFinalize = yield* runtimeCallbackPermit.withPermit(
+              Effect.sync(() => {
+                if (!stillCurrent()) return false;
+                commitPendingReplyBaseline?.();
+                return true;
+              }),
+            );
+            if (!shouldFinalize) return;
             const status = context.promptSettledStatus ?? "completed";
             yield* finalizeTurn(context, status);
           }).pipe(Effect.forkIn(sessionScope), Effect.asVoid);
