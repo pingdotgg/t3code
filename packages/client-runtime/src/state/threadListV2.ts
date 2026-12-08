@@ -402,6 +402,8 @@ export function buildProjectFolderSections(input: {
 }): {
   readonly folders: ThreadListV2ProjectFolder[];
   readonly visibleThreads: EnvironmentThreadShell[];
+  /** Group rows per folder: a group with threads in two projects has a heading in each. */
+  readonly outlines: Map<EnvironmentThreadShell, ThreadGroupRow>;
 } {
   const { groups, collapsedKeys, showAllKeys } = input.projectFolders;
   const groupIndexByProject = new Map<string, number>();
@@ -417,6 +419,7 @@ export function buildProjectFolderSections(input: {
   }
   const folders: ThreadListV2ProjectFolder[] = [];
   const visibleThreads: EnvironmentThreadShell[] = [];
+  const outlines = new Map<EnvironmentThreadShell, ThreadGroupRow>();
   for (let index = 0; index < groups.length; index += 1) {
     const group = groups[index]!;
     const threads = buckets[index]!;
@@ -443,8 +446,9 @@ export function buildProjectFolderSections(input: {
       canShowLess: showAll && hidden.length > 0,
     });
     visibleThreads.push(...shown);
+    for (const [thread, row] of threadGroupRows(shown)) outlines.set(thread, row);
   }
-  return { folders, visibleThreads };
+  return { folders, visibleThreads, outlines };
 }
 
 export interface ThreadListV2Item {
@@ -962,12 +966,12 @@ export function buildThreadListV2Items(input: {
     threads: ReadonlyArray<EnvironmentThreadShell>,
     shape: Pick<ThreadListV2Item, "variant" | "snoozed" | "pinned">,
     loaded = threads,
+    outlines = threadGroupRows(threads, loaded),
   ) => {
-    const outlines = shape.variant === "folder" ? null : threadGroupRows(threads, loaded);
     for (const thread of threads) {
       items.push({
         thread,
-        outline: outlines?.get(thread),
+        outline: outlines.get(thread),
         ...shape,
         // A pinned group brings its unpinned members into Pinned.
         pinned: shape.pinned && thread.pinnedAt != null,
@@ -986,7 +990,12 @@ export function buildThreadListV2Items(input: {
       selectedThreadKey,
     });
     folders = built.folders;
-    push(built.visibleThreads, { variant: "folder", snoozed: false, pinned: false });
+    push(
+      built.visibleThreads,
+      { variant: "folder", snoozed: false, pinned: false },
+      built.visibleThreads,
+      built.outlines,
+    );
   } else {
     push(orderedActive, { variant: "card", snoozed: false, pinned: false });
   }

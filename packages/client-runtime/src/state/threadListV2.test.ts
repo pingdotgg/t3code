@@ -1,4 +1,4 @@
-import { EnvironmentId, ProviderInstanceId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import { previewThreads } from "../threadRowPreviewThreads.ts";
@@ -61,6 +61,42 @@ describe("buildThreadListV2Items", () => {
       working!.id,
       "v2-settled-shelf",
       settledOpen!.id,
+    ]);
+  });
+
+  // regression: #51232 project folders listed a group's active threads with no group heading
+  it("heads a group in each project folder that lists its active threads", () => {
+    const group = { id: "feature-x", name: "Feature X" };
+    const [web, api] = [ProjectId.make("web"), ProjectId.make("api")];
+    const thread = (id: string, projectId: ProjectId, settled = false) => ({
+      ...active!,
+      id: ThreadId.make(id),
+      projectId,
+      group,
+      ...(settled ? { settledOverride: "settled" as const } : {}),
+    });
+    const layout = buildThreadListV2Items({
+      threads: [thread("a", web), thread("b", web), thread("c", api), thread("d", web, true)],
+      environmentId: null,
+      searchQuery: "",
+      now: NOW,
+      projectFolders: {
+        groups: [web, api].map((projectId) => ({
+          key: projectId,
+          memberProjectRefs: [{ environmentId: active!.environmentId, projectId }],
+        })),
+        collapsedKeys: new Set(),
+        showAllKeys: new Set(),
+      },
+    });
+
+    expect(
+      layout.items.map((item) => [item.thread.id, item.variant, item.outline?.heading ?? null]),
+    ).toEqual([
+      ["a", "folder", "Feature X  ·  2"],
+      ["b", "folder", null],
+      ["c", "folder", "Feature X  ·  1"],
+      ["d", "slim", "Feature X  ·  1"],
     ]);
   });
 });

@@ -857,11 +857,11 @@ export function buildThreadListV2Items(input: {
           startIndex: items.length,
           selectedThreadKey,
         });
-  const orderedActiveGroups = builtFolders ? null : threadGroupRows(orderedActive);
+  const orderedActiveGroups = builtFolders?.outlines ?? threadGroupRows(orderedActive);
   for (const thread of builtFolders ? builtFolders.visibleThreads : orderedActive) {
     items.push({
       thread,
-      outline: orderedActiveGroups?.get(thread),
+      outline: orderedActiveGroups.get(thread),
       variant: builtFolders ? "folder" : "card",
       snoozed: false,
       pinned: thread.pinnedAt != null,

@@ -518,6 +518,45 @@ describe("buildThreadListV2Items settled paging", () => {
     ]);
   });
 
+  // regression: #51232 project folders listed a group's active threads with no group heading
+  it("heads a group in each project folder that lists its active threads", () => {
+    const group = { id: "feature-x", name: "Feature X" };
+    const [web, api] = [ProjectId.make("web"), ProjectId.make("api")];
+    const modelSelection = makeRawThreadShell({}).modelSelection;
+    const thread = (id: string, projectId: ProjectId, settled = false) =>
+      makeThread({
+        id: ThreadId.make(id),
+        title: id,
+        projectId,
+        modelSelection,
+        group,
+        ...(settled ? { settledOverride: "settled" as const } : {}),
+      });
+    const layout = buildThreadListV2Items({
+      threads: [thread("a", web), thread("b", web), thread("c", api), thread("d", web, true)],
+      environmentId: null,
+      searchQuery: "",
+      now: NOW,
+      projectFolders: {
+        groups: [web, api].map((projectId) => ({
+          key: projectId,
+          memberProjectRefs: [{ environmentId, projectId }],
+        })),
+        collapsedKeys: new Set(),
+        showAllKeys: new Set(),
+      },
+    });
+
+    expect(
+      layout.items.map((item) => [item.thread.id, item.variant, item.outline?.heading ?? null]),
+    ).toEqual([
+      ["a", "folder", "Feature X  ·  2"],
+      ["b", "folder", null],
+      ["c", "folder", "Feature X  ·  1"],
+      ["d", "slim", "Feature X  ·  1"],
+    ]);
+  });
+
   it("pages a large group by thread and keeps the rows it showed when older members load", () => {
     const group = { id: "g", name: "Group" };
     const modelSelection = makeRawThreadShell({}).modelSelection;
