@@ -91,19 +91,18 @@ export const updateOutdatedHost = Effect.fn("clientRuntime.connection.updateOutd
     const { entry, prepared, descriptor } = yield* reachOutdatedHost(environmentId);
     // Discovery still holds the old relay descriptor and would re-block the
     // environment from it, so replace that before clearing the block.
-    const switchBackOn = Effect.gen(function* () {
+    const clearBlock = Effect.gen(function* () {
       if (hasRelayRoute(entry)) {
         const discovery = yield* RelayEnvironmentDiscovery.RelayEnvironmentDiscovery;
         yield* discovery.refresh;
       }
       yield* registry.setCompatibility(environmentId, null);
-      yield* registry.setEnabled(environmentId, true);
     });
 
     // A host updated by hand is already compatible, and a bare socket would be
     // rejected with 426, so there is nothing to update.
     if (isCompatibleDescriptor(descriptor)) {
-      yield* switchBackOn;
+      yield* clearBlock;
       return { targetVersion: descriptor.serverVersion };
     }
 
@@ -245,7 +244,7 @@ export const updateOutdatedHost = Effect.fn("clientRuntime.connection.updateOutd
       });
     }
 
-    yield* switchBackOn;
+    yield* clearBlock;
     return { ...result, targetVersion: resumed.value.serverVersion };
   },
 );
