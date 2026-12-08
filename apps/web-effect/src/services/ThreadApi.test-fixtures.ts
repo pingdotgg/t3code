@@ -39,6 +39,8 @@ export const makeMemory = (options?: {
   readonly userMessages?: ReadonlyArray<UserMessageSource & { readonly runId?: string }>;
   /** Asset URLs by attachment id; others are unavailable. */
   readonly assetUrls?: Readonly<Record<string, string>>;
+  /** The proof an attachment's MCP app document carries; without it the server is too old. */
+  readonly mcpAppDocumentProof?: string;
   /** Minted host media by path, with the image size the server read; others are unavailable. */
   readonly mediaFiles?: Readonly<Record<string, MintedAsset>>;
   /** Host media whose successive mints answer in turn, the last one repeating. */
@@ -134,7 +136,7 @@ export const makeMemory = (options?: {
             ? Effect.fail(new Environments.RpcUnavailableError())
             : Effect.succeed(url);
         },
-        mintedAsset: (resource) => {
+        mintedAsset: Effect.fn("ThreadApiMemory.mintedAsset")(function* (resource) {
           const mint = resource._tag === "media-file" ? nextMint(resource.path) : undefined;
           const url =
             mint !== undefined
@@ -148,11 +150,17 @@ export const makeMemory = (options?: {
             resource._tag === "media-file"
               ? options?.mediaFiles?.[resource.path]?.imageDimensions
               : undefined;
-          if (url === undefined) return Effect.fail(new Environments.RpcUnavailableError());
-          return Effect.succeed(
-            mint ?? (imageDimensions === undefined ? { url } : { url, imageDimensions }),
+          const proof = resource._tag === "attachment" ? options?.mcpAppDocumentProof : undefined;
+          if (url === undefined) return yield* new Environments.RpcUnavailableError();
+          return (
+            mint ??
+            (proof !== undefined
+              ? { url, mcpAppDocumentProof: proof }
+              : imageDimensions === undefined
+                ? { url }
+                : { url, imageDimensions })
           );
-        },
+        }),
         absoluteAssetUrl: () => Effect.fail(new Environments.RpcUnavailableError()),
         answerSecret: (input) => record({ _tag: "answerSecret", input }),
         answerFeedback: (input) => record({ _tag: "answerFeedback", input }),
