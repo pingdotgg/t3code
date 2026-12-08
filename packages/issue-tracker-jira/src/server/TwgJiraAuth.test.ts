@@ -6,10 +6,15 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
+import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 import { HttpClient, HttpClientResponse } from "effect/http";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
-import type { IssueTrackerCredential } from "@t3tools/source-control-core/server/IssueTracker";
+import { VcsProcessSpawnError } from "@t3tools/contracts";
+import {
+  IssueTrackerError,
+  type IssueTrackerCredential,
+} from "@t3tools/source-control-core/server/IssueTracker";
 import * as IssueTrackerHost from "@t3tools/source-control-core/server/IssueTrackerHost";
 import * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
 
@@ -53,6 +58,7 @@ function setup(allowLinkedPullRequests = false) {
     profile: "work" as string | null,
     exported: undefined as string | undefined,
     context: "",
+    contextFailure: undefined as VcsProcessSpawnError | undefined,
     exitCode: 0,
     onRefresh: () => {},
     respond: undefined as ((seen: Seen) => unknown) | undefined,
@@ -78,8 +84,11 @@ function setup(allowLinkedPullRequests = false) {
     },
     process: {
       run: (input) =>
-        Effect.sync(() => {
+        Effect.gen(function* () {
           processes.push(input);
+          if (input.args[0] === "context" && state.contextFailure !== undefined) {
+            return yield* state.contextFailure;
+          }
           if (input.args[0] === "auth") state.onRefresh();
           const exported =
             state.exported ??
@@ -158,8 +167,22 @@ function setup(allowLinkedPullRequests = false) {
 }
 
 const resources = (seen: Seen) => (seen.url === RESOURCES ? [{ id: CLOUD, url: SITE }] : null);
+const encodeTrackerError = Schema.encodeSync(IssueTrackerError);
 
 describe("TwgJiraAuth", () => {
+  it.effect("keeps the site-access decoding failure type without leaking its response body", () =>
+    Effect.gen(function* () {
+      const mock = setup();
+      mock.state.respond = () => mock.first;
+      const driver = yield* mock.driver;
+      const failure = yield* driver.getViewer(target).pipe(Effect.flip);
+      expect(failure.detail).toBe("Atlassian returned unreadable site access.");
+      const encoded = encodeTrackerError(failure);
+      expect(encoded.cause).toMatchObject({ kind: "SchemaError" });
+      expect(JSON.stringify(encoded)).not.toContain(mock.first);
+    }),
+  );
+
   it.effect("releases session acquisition when the accessible resources body stalls", () =>
     Effect.gen(function* () {
       const mock = setup();
@@ -622,7 +645,20 @@ describe("TwgJiraAuth", () => {
         .pipe(Effect.flip);
       expect(missing.detail).toBe(refused.detail);
 
+      mock.state.contextFailure = new VcsProcessSpawnError({
+        operation: "TwgJiraAuth.linkedPullRequests",
+        command: "twg",
+        cwd: ".",
+        cause: new Error(mock.first),
+      });
+      const spawn = yield* (yield* operation()).developmentPullRequests("10007").pipe(Effect.flip);
+      expect(spawn.detail).toBe(refused.detail);
+      const encoded = encodeTrackerError(spawn);
+      expect(encoded.cause).toMatchObject({ kind: "VcsProcessSpawnError" });
+      expect(JSON.stringify(encoded)).not.toContain(mock.first);
+
       // A valid empty response can replace the invalid response immediately.
+      mock.state.contextFailure = undefined;
       mock.state.context = '{"data":{"relationshipSummary":[]}}';
       expect(yield* (yield* operation()).developmentPullRequests("10007")).toEqual([]);
     }),

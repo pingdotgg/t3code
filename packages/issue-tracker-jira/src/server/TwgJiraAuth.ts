@@ -121,6 +121,11 @@ type TwgLogin = Omit<JiraApi.JiraSession, "apiOrigin">;
 
 class TwgLoginChanged extends Schema.TaggedError<TwgLoginChanged>()("TwgLoginChanged", {}) {}
 
+// Causes can be serialized to clients. Keep response bodies and subprocess details redacted.
+function redactedDiagnostic(cause: { readonly _tag: string }) {
+  return { kind: cause._tag, error: Redacted.make(cause) };
+}
+
 // A fresh probe can wrap the same token in a different session.
 function sameAuthorization(left: JiraApi.JiraSession, right: JiraApi.JiraSession): boolean {
   return (
@@ -182,11 +187,12 @@ export const make = Effect.gen(function* () {
     session: JiraApi.JiraSession,
     issueId: string,
   ) {
-    const failed = () =>
+    const failed = (cause?: { readonly _tag: string }) =>
       JiraApi.fail(
         "linkedPullRequests",
         "failed",
         "TWG could not read the issue's linked pull requests.",
+        cause === undefined ? {} : { cause: redactedDiagnostic(cause) },
       );
     if (!session.oauth || !/^\d+$/u.test(issueId)) return yield* failed();
     const cloud = new URL(session.apiOrigin).pathname.split("/").at(-1);
@@ -349,7 +355,16 @@ export const make = Effect.gen(function* () {
         return yield* refuse("TWG's session cannot reach Jira. Check its login and permissions.");
       }
       return yield* HttpClientResponse.schemaBodyJson(Resources)(response).pipe(
-        Effect.mapError(() => refuse("Atlassian returned unreadable site access.")),
+        Effect.mapError((cause) =>
+          JiraApi.fail(
+            "authenticate",
+            "unauthenticated",
+            "Atlassian returned unreadable site access.",
+            {
+              cause: redactedDiagnostic(cause),
+            },
+          ),
+        ),
       );
     }).pipe(
       Effect.timeoutOrElse({
