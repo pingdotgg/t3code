@@ -16,6 +16,7 @@ import { relayEnvironmentLinks, relayManagedEndpointAllocations } from "../persi
 export interface ManagedEndpointAllocation {
   readonly userId: string;
   readonly environmentId: string;
+  readonly allocationId: string;
   readonly hostname: string;
   readonly tunnelId: string | null;
   readonly tunnelName: string;
@@ -121,10 +122,12 @@ interface EnableManagedEndpointRecoveryInput extends ManagedEndpointAllocationKe
 }
 
 interface ClaimManagedEndpointDeprovisionInput extends ManagedEndpointAllocationKey {
+  readonly allocationId: string;
   readonly generation: number;
 }
 
 interface RemoveClaimedManagedEndpointAllocationInput extends ManagedEndpointAllocationKey {
+  readonly allocationId: string;
   readonly generation: number;
 }
 
@@ -179,6 +182,7 @@ export class ManagedEndpointAllocations extends Context.Service<
 const allocationSelection = {
   userId: relayManagedEndpointAllocations.userId,
   environmentId: relayManagedEndpointAllocations.environmentId,
+  allocationId: relayManagedEndpointAllocations.allocationId,
   hostname: relayManagedEndpointAllocations.hostname,
   tunnelId: relayManagedEndpointAllocations.tunnelId,
   tunnelName: relayManagedEndpointAllocations.tunnelName,
@@ -592,6 +596,7 @@ const make = Effect.gen(function* () {
           .where(
             and(
               whereAllocation(input),
+              eq(relayManagedEndpointAllocations.allocationId, input.allocationId),
               eq(relayManagedEndpointAllocations.generation, input.generation),
             ),
           )
@@ -620,6 +625,7 @@ const make = Effect.gen(function* () {
         .where(
           and(
             whereAllocation(input),
+            eq(relayManagedEndpointAllocations.allocationId, input.allocationId),
             eq(relayManagedEndpointAllocations.generation, input.generation),
           ),
         )

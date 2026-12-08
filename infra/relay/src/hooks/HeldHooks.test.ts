@@ -32,6 +32,7 @@ const allocationFor = (
   dnsRecordId: "dns-record-id",
   readyAt: ready ? "2026-05-25T00:00:00.000Z" : null,
   tunnelReleasedAt: null,
+  allocationId: "00000000-0000-4000-8000-0000000000b1",
   origin: { localHttpHost: "127.0.0.1", localHttpPort: 3773 },
   updatedAt: "2026-05-25T00:00:00.000Z",
   generation: 1,
@@ -48,6 +49,7 @@ const linkFor = (userId: string, key: string, environmentPublicKey: string) => (
   },
   environmentPublicKey,
   linkedAt: "2026-05-25T00:00:00.000Z",
+  registrationId: "00000000-0000-4000-8000-0000000000a1",
   holdWebhooksWhileOffline: true,
 });
 

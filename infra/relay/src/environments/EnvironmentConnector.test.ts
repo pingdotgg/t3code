@@ -190,6 +190,7 @@ function makeAllocations(
     updatedAt: "2026-05-25T00:00:00.000Z",
     generation: 1,
     tunnelReleasedAt: null,
+    allocationId: "00000000-0000-4000-8000-0000000000b1",
   },
 ): ManagedEndpointAllocations.ManagedEndpointAllocations["Service"] {
   return {
@@ -225,12 +226,14 @@ function makeLinks(
           providerKind: "cloudflare_tunnel",
         },
         linkedAt: "2026-05-25T00:00:00.000Z",
+        registrationId: "00000000-0000-4000-8000-0000000000a1",
         environmentPublicKey: environmentKeyPair.publicKey,
         ...overrides,
       }),
     findActiveManagedForEnvironment: () => Effect.succeed([]),
     updateLiveActivityPreference: () => Effect.die("unexpected Live Activity preference update"),
     setHoldWebhooksWhileOffline: () => Effect.void,
+    getRegistrationState: () => Effect.succeed(null),
     revokeForUser: () => Effect.succeed(false),
     pruneRevoked: Effect.succeed(0),
   };
@@ -403,6 +406,7 @@ describe("EnvironmentConnector", () => {
       updatedAt: "2026-05-25T00:00:00.000Z",
       generation: 2,
       tunnelReleasedAt: "2026-05-26T00:00:00.000Z",
+      allocationId: "00000000-0000-4000-8000-0000000000b1",
     });
 
     return Effect.gen(function* () {

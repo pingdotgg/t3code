@@ -3,6 +3,7 @@ import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as HookInboxStore from "./HookInboxStore.ts";
 
@@ -89,6 +90,21 @@ describe("HookInboxStore", () => {
         const drained = deliverer(() => "delivered");
         expect(yield* HookInboxStore.deliverDue(drained.send)).toBeNull();
         expect(drained.sent.map((entry) => entry.hook.id)).toEqual(["stuck-1", "stuck-2"]);
+      }),
+    ),
+  );
+
+  it.effect("clearing through a time keeps requests received after it", () =>
+    withInbox(
+      Effect.gen(function* () {
+        const removed = yield* hook("removed-registration");
+        yield* HookInboxStore.hold(removed, BASE_URL);
+        yield* TestClock.adjust("1 second");
+        yield* HookInboxStore.hold(yield* hook("later-registration"), BASE_URL);
+        yield* HookInboxStore.clearThrough(removed.receivedAt);
+        const { sent, send } = deliverer(() => "delivered");
+        yield* HookInboxStore.deliverDue(send);
+        expect(sent.map((entry) => entry.hook.id)).toEqual(["later-registration"]);
       }),
     ),
   );

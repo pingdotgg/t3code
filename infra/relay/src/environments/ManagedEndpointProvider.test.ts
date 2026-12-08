@@ -257,6 +257,7 @@ function makeAllocations(calls: AllocationCall[] = []) {
           updatedAt: `generation-${++generation}`,
           generation: 0,
           tunnelReleasedAt: null,
+          allocationId: "00000000-0000-4000-8000-0000000000b1",
         };
         allocations.set(allocationKey(input), allocation);
         return allocation;
@@ -272,6 +273,7 @@ function makeAllocations(calls: AllocationCall[] = []) {
           ...allocation,
           tunnelId: input.tunnelId,
           tunnelReleasedAt: null,
+          allocationId: "00000000-0000-4000-8000-0000000000b1",
           readyAt: allocation.tunnelId === input.tunnelId ? allocation.readyAt : null,
         }));
         return allocations.get(allocationKey(input))?.generation ?? null;

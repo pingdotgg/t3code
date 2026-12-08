@@ -329,8 +329,11 @@ export const layer = Api.make(
           .wake(baseUrl)
           .pipe(inboxCall("wake", endpointKey));
       }),
-      clear: Effect.fn("HookInbox.clear")(function ({ endpointKey }) {
-        return hookInboxes.getByName(endpointKey).clear().pipe(inboxCall("clear", endpointKey));
+      clear: Effect.fn("HookInbox.clear")(function ({ endpointKey, receivedThrough }) {
+        return hookInboxes
+          .getByName(endpointKey)
+          .clear(receivedThrough)
+          .pipe(inboxCall("clear", endpointKey));
       }),
     });
 

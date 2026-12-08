@@ -230,6 +230,13 @@ export const clear = Effect.gen(function* () {
   yield* sql`DELETE FROM held_hooks_target`;
 });
 
+export const clearThrough = Effect.fn("HookInboxStore.clearThrough")(function* (
+  receivedThrough: string,
+) {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`DELETE FROM held_hooks WHERE received_at <= ${receivedThrough}`;
+});
+
 export const deliverDue = Effect.fn("HookInboxStore.deliverDue")(function* <R>(
   send: (baseUrl: string, hook: HeldHook) => Effect.Effect<DeliveryOutcome, never, R>,
 ) {

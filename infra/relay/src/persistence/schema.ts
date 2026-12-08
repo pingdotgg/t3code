@@ -18,6 +18,7 @@ import {
   primaryKey,
   text,
   uniqueIndex,
+  uuid,
   varchar,
 } from "drizzle-orm/pg-core";
 
@@ -81,7 +82,11 @@ export const relayEnvironmentLinks = pgTable(
     managedTunnelsEnabled: boolean("managed_tunnels_enabled").notNull().default(false),
     holdWebhooksWhileOffline: boolean("hold_webhooks_while_offline").notNull().default(false),
     createdByDeviceId: varchar("created_by_device_id", { length: 191 }),
+    // One account enrollment: kept while the link is refreshed, replaced when a revoked link revives.
+    registrationId: uuid("registration_id").notNull().defaultRandom(),
     revokedAt: varchar("revoked_at", { length: 64 }),
+    // The allocation this registration owned when it was revoked; cleanup may only remove that one.
+    cleanupAllocationId: uuid("cleanup_allocation_id"),
     createdAt: varchar("created_at", { length: 64 }).notNull(),
     updatedAt: varchar("updated_at", { length: 64 }).notNull(),
   },
@@ -96,6 +101,8 @@ export const relayManagedEndpointAllocations = pgTable(
   {
     userId: varchar("user_id", { length: 191 }).notNull(),
     environmentId: varchar("environment_id", { length: 191 }).notNull(),
+    // New whenever the row is deleted and reserved again; generation alone can repeat across rows.
+    allocationId: uuid("allocation_id").notNull().defaultRandom(),
     hostname: text("hostname").notNull(),
     tunnelId: varchar("tunnel_id", { length: 191 }),
     tunnelName: text("tunnel_name").notNull(),

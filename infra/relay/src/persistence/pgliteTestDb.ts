@@ -2,6 +2,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
@@ -14,6 +15,10 @@ const asEffects = (value: object): unknown =>
     get(target, key) {
       if (key === Symbol.iterator) {
         return () => Effect.promise(() => target as PromiseLike<unknown>)[Symbol.iterator]();
+      }
+      if (key === "pipe") {
+        return (...fns: Parameters<Effect.Effect<unknown>["pipe"]>) =>
+          Effect.promise(() => target as PromiseLike<unknown>).pipe(...fns);
       }
       const member: unknown = Reflect.get(target, key);
       if (typeof member !== "function") return member;
@@ -42,8 +47,24 @@ export const makePgliteRelayDb = Effect.gen(function* () {
     }
   }).pipe(Effect.provide(NodeServices.layer), Effect.orDie);
   const db = drizzle({ client: pg });
+  // PGlite is a single connection, so only the outermost transaction issues BEGIN and COMMIT.
+  let depth = 0;
+  const withTransaction = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+    Effect.acquireUseRelease(
+      Effect.promise(() => (depth++ === 0 ? pg.exec("BEGIN") : Promise.resolve([]))),
+      () => effect,
+      (_, exit) =>
+        Effect.promise(() =>
+          --depth === 0
+            ? pg.exec(Exit.isSuccess(exit) ? "COMMIT" : "ROLLBACK")
+            : Promise.resolve([]),
+        ),
+    );
+  const relayDb = new Proxy(asEffects(db) as object, {
+    get: (target, key) => (key === "$client" ? { withTransaction } : Reflect.get(target, key)),
+  });
   return {
     db,
-    layer: Layer.succeed(RelayDb.RelayDb, asEffects(db) as RelayDb.RelayDb["Service"]),
+    layer: Layer.succeed(RelayDb.RelayDb, relayDb as RelayDb.RelayDb["Service"]),
   };
 });

@@ -61,10 +61,15 @@ Deployment and Clerk configuration live in the [Connect setup runbook](../operat
   record (so the environment shows offline rather than unauthorized). Client-installed links and
   update handoffs retain the tunnel across shutdown so updates do not pay DNS/routing propagation
   delay.
-- Every allocation mutation bumps its `generation`. Unlink commits authorization revocation before
-  external teardown, and release/reclamation lock on the claimed generation so delayed cleanup never
-  deletes a tunnel reused by a concurrent restart or relink
+- Every allocation mutation bumps its `generation`, and a re-reserved allocation gets a new
+  identity, so release, reclamation, and teardown claims never delete a tunnel reused by a
+  concurrent restart or relink
   ([`ManagedEndpointProvider.ts`](../../infra/relay/src/environments/ManagedEndpointProvider.ts)).
+  Each account enrollment has a registration id that refreshes keep and re-adding replaces. Removal
+  names that id: it revokes only if the registration is still active, commits revocation before
+  external teardown, and records the allocation the registration owned, so a retry or a stale
+  request tears down only that allocation and never a newer registration's. A refresh names the
+  registration it read, so it cannot revive a link removed meanwhile.
 - Idle tunnel reclamation deletes only tunnels whose host has registered recovery (and never
   unallocated orphans) so hosts that cannot self-heal are left alone.
 

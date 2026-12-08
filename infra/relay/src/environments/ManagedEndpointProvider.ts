@@ -913,6 +913,7 @@ const make = Effect.gen(function* () {
         .claimDeprovision({
           userId: input.userId,
           environmentId: input.environmentId,
+          allocationId: allocation.allocationId,
           generation: allocation.generation,
         })
         .pipe(
@@ -984,6 +985,7 @@ const make = Effect.gen(function* () {
           .removeClaimed({
             userId: input.userId,
             environmentId: input.environmentId,
+            allocationId: allocation.allocationId,
             generation: claimedGeneration,
           })
           .pipe(

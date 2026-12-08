@@ -137,6 +137,7 @@ function layerTest(input?: {
           updateLiveActivityPreference: () =>
             Effect.die("unexpected Live Activity preference update"),
           setHoldWebhooksWhileOffline: () => Effect.void,
+          getRegistrationState: () => Effect.succeed(null),
           revokeForUser: () => Effect.succeed(false),
           pruneRevoked: Effect.succeed(0),
         }),
@@ -309,6 +310,7 @@ describe("EnvironmentLinker", () => {
       },
       environmentPublicKey,
       linkedAt: "2026-01-01T00:00:00.000Z",
+      registrationId: "00000000-0000-4000-8000-0000000000a1",
     });
     let linkedKey = "another-environment-key";
     return Effect.gen(function* () {
@@ -324,12 +326,14 @@ describe("EnvironmentLinker", () => {
 
       linkedKey = environmentKeyPair.publicKey.trim();
       yield* linker.link({ userId: "user_123", request: (yield* makeRequest).request });
-      expect(touched).toEqual(["deprovision", "upsert"]);
+      // The refresh names the registration it saw, so a removal committed meanwhile fences it.
+      expect(touched).toEqual(["deprovision", "upsert 00000000-0000-4000-8000-0000000000a1"]);
     }).pipe(
       Effect.provide(
         layerTest({
           getForUser: () => Effect.succeed(activeLink(linkedKey)),
-          upsert: () => Effect.sync(() => void touched.push("upsert")),
+          upsert: (input) =>
+            Effect.sync(() => void touched.push(`upsert ${input.observedRegistrationId}`)),
           deprovision: () => Effect.sync(() => touched.push("deprovision") > 0),
         }),
       ),
@@ -355,7 +359,7 @@ describe("EnvironmentLinker", () => {
 
         tornDown = true;
         yield* link;
-        expect(touched).toEqual(["force-deprovision", "force-deprovision", "upsert"]);
+        expect(touched).toEqual(["force-deprovision", "force-deprovision", "upsert null"]);
       }).pipe(
         Effect.provide(
           layerTest({
@@ -372,6 +376,7 @@ describe("EnvironmentLinker", () => {
                 updatedAt: "2026-01-01T00:00:00.000Z",
                 generation: 1,
                 tunnelReleasedAt: null,
+                allocationId: "00000000-0000-4000-8000-0000000000b1",
               }),
             deprovision: (input) =>
               Effect.sync(
@@ -379,7 +384,8 @@ describe("EnvironmentLinker", () => {
                   touched.push(input.forceDisconnect ? "force-deprovision" : "deprovision") > 0 &&
                   tornDown,
               ),
-            upsert: () => Effect.sync(() => void touched.push("upsert")),
+            upsert: (input) =>
+              Effect.sync(() => void touched.push(`upsert ${input.observedRegistrationId}`)),
           }),
         ),
       );

@@ -47,6 +47,40 @@ Shared request and response schemas live in
 calls live in
 [`packages/client-runtime/src/relay/managedRelay.ts`](../../packages/client-runtime/src/relay/managedRelay.ts).
 
+## Removing an Environment From an Account
+
+Each linked environment in `GET /v1/environments` has a `registrationId`: an opaque id for that
+account enrollment. Refreshing the link keeps it. Removing the environment and adding it again
+gives a new one (and a new `linkedAt`).
+
+To remove an environment from the account on every client, send the id the client last saw:
+
+```http
+DELETE /v1/client/environment-links/:environmentId/registrations/:registrationId
+```
+
+The relay revokes the link only if that registration is still the active one. A successful call is
+always HTTP 200 with `{ "outcome": ... }`:
+
+| Outcome                       | Meaning                                                        | Client action                                                      |
+| ----------------------------- | -------------------------------------------------------------- | ------------------------------------------------------------------ |
+| `revoked`                     | The registration is revoked and nothing more is owed.          | Drop the environment.                                              |
+| `revoked_teardown_incomplete` | Revoked, but the managed tunnel teardown did not finish.       | Drop the environment. Send the same request again later to finish. |
+| `stale`                       | A different registration is active now. It was left untouched. | Keep the environment and refresh the list.                         |
+| `already_absent`              | Nothing is active and the relay has no record of this id.      | Drop the environment.                                              |
+
+Retrying the same request is always safe. After revocation it only finishes the teardown that
+registration owned, and it never touches a newer registration of the same environment. Auth and
+persistence failures use the usual relay error responses.
+
+A link refresh that races a removal fails once (`link_persistence_failed`) instead of re-adding the
+environment. A new link attempt then creates a new registration.
+
+Previous relays send no `registrationId` and answer 404 on this route. Treat either as "account-wide
+removal is not available". Do not fall back to the unconditional
+`DELETE /v1/client/environment-links/:environmentId` for it: that call removes whatever registration
+is active, including one another device added after this client last refreshed.
+
 ## Working Locally
 
 Install dependencies from the repository root, then run relay-focused checks from this directory:

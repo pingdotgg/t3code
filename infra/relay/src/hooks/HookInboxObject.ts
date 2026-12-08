@@ -23,7 +23,7 @@ export class HookInboxObject extends Cloudflare.DurableObject<
     /** Holds a request for `baseUrl`; false when the inbox is full and nothing was stored. */
     readonly hold: (hook: HookInboxStore.HeldHook, baseUrl: string) => Call<boolean>;
     readonly wake: (baseUrl: string) => Call<boolean>;
-    readonly clear: () => Call<void>;
+    readonly clear: (receivedThrough?: string) => Call<void>;
   }
 >()("HookInboxObject") {}
 
@@ -109,7 +109,12 @@ export const layer = HookInboxObject.make(
           withInboxSpan("relay.inbox.wake", inboxId),
         ),
         clear: Effect.fnUntraced(
-          function* () {
+          function* (receivedThrough?: string) {
+            if (receivedThrough !== undefined) {
+              // Later requests keep their alarm; a delivery run with nothing due is harmless.
+              yield* run(HookInboxStore.clearThrough(receivedThrough));
+              return;
+            }
             yield* run(HookInboxStore.clear);
             yield* state.storage.deleteAlarm();
           },

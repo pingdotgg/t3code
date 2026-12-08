@@ -775,6 +775,12 @@ export const RelayClientEnvironmentRecord = Schema.Struct({
   label: TrimmedNonEmptyString,
   endpoint: RelayManagedEndpoint,
   linkedAt: TrimmedNonEmptyString,
+  registrationId: Schema.optionalKey(
+    TrimmedNonEmptyString.annotate({
+      description:
+        "Opaque id of this account enrollment. It stays the same while the link is refreshed and changes when the environment is removed and added again. Relays that predate it omit it.",
+    }),
+  ),
 });
 export type RelayClientEnvironmentRecord = typeof RelayClientEnvironmentRecord.Type;
 
@@ -883,6 +889,27 @@ export const RelayEnvironmentUnlinkParams = Schema.Struct({
   environmentId: EnvironmentId,
 });
 export type RelayEnvironmentUnlinkParams = typeof RelayEnvironmentUnlinkParams.Type;
+
+export const RelayEnvironmentRegistrationRemoveParams = Schema.Struct({
+  environmentId: EnvironmentId,
+  // Any string: an unknown or malformed id is a normal non-match, not a request error.
+  registrationId: Schema.String,
+});
+
+export const RelayEnvironmentRegistrationRemovalOutcome = Schema.Literals([
+  "revoked",
+  "revoked_teardown_incomplete",
+  "stale",
+  "already_absent",
+]);
+export type RelayEnvironmentRegistrationRemovalOutcome =
+  typeof RelayEnvironmentRegistrationRemovalOutcome.Type;
+
+export const RelayEnvironmentRegistrationRemoveResponse = Schema.Struct({
+  outcome: RelayEnvironmentRegistrationRemovalOutcome,
+});
+export type RelayEnvironmentRegistrationRemoveResponse =
+  typeof RelayEnvironmentRegistrationRemoveResponse.Type;
 
 export const RelayEnvironmentConnectResponse = Schema.Struct({
   environmentId: EnvironmentId,
@@ -1178,6 +1205,21 @@ const RelayClientGroup = HttpApiGroup.make("client")
       success: RelayOkResponse,
       error: RelayAuthAndInternalErrors,
     }).annotate(OpenApi.Summary, "Unlink an environment"),
+    HttpApiEndpoint.delete(
+      "removeEnvironmentRegistration",
+      "/v1/client/environment-links/:environmentId/registrations/:registrationId",
+      {
+        headers: RelayBearerRequestHeaders,
+        params: RelayEnvironmentRegistrationRemoveParams,
+        success: RelayEnvironmentRegistrationRemoveResponse,
+        error: RelayAuthAndInternalErrors,
+      },
+    )
+      .annotate(OpenApi.Summary, "Remove one environment registration from the account")
+      .annotate(
+        OpenApi.Description,
+        "Revokes the account's link only while `registrationId` is still its active registration, then tears down the managed endpoint that registration owned. Always 200 with an outcome: `revoked`; `revoked_teardown_incomplete` (revoked, but endpoint teardown did not finish; send the same request again to retry cleanup only); `stale` (a different registration is active now and was left untouched; keep the environment and refresh the list); `already_absent` (nothing active and no record of this registration; nothing changed). Relays that predate this route answer 404.",
+      ),
     HttpApiEndpoint.delete(
       "releaseEnvironmentTunnel",
       "/v1/client/environment-links/:environmentId/tunnel",

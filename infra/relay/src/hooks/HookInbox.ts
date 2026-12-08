@@ -27,8 +27,10 @@ export class HookInbox extends Context.Service<
       readonly endpointKey: string;
       readonly baseUrl: string;
     }) => Effect.Effect<boolean, HookInboxError>;
+    /** With `receivedThrough`, drops only requests received at or before it. */
     readonly clear: (input: {
       readonly endpointKey: string;
+      readonly receivedThrough?: string;
     }) => Effect.Effect<void, HookInboxError>;
   }
 >()("t3code-relay/hooks/HookInbox") {}

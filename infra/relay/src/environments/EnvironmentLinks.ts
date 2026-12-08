@@ -9,15 +9,27 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
-import { and, eq, isNull, lt, ne, notExists, or, sql } from "drizzle-orm";
+import { and, eq, isNotNull, isNull, lt, ne, notExists, or, sql } from "drizzle-orm";
 import { QueryBuilder } from "drizzle-orm/pg-core";
 
 import * as RelayDb from "../db.ts";
 import { relayEnvironmentLinks, relayManagedEndpointAllocations } from "../persistence/schema.ts";
 
 export interface RelayLinkedEnvironmentRecord extends RelayClientEnvironmentRecord {
+  readonly registrationId: string;
   readonly environmentPublicKey: string;
 }
+
+/** The account's row for one environment, active or revoked. */
+export interface EnvironmentRegistrationState {
+  readonly registrationId: string;
+  readonly revokedAt: string | null;
+  readonly cleanupAllocationId: string | null;
+}
+
+// Ids are lowercase uuids as Postgres prints them. Anything else from a client never matches and
+// must not reach a uuid cast.
+const REGISTRATION_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
 
 export interface AgentAwarenessDeliveryUserRecord {
   readonly userId: string;
@@ -118,11 +130,17 @@ const ENVIRONMENT_LINK_PRUNE_BATCH_SIZE = 1_000;
 export class EnvironmentLinks extends Context.Service<
   EnvironmentLinks,
   {
+    /**
+     * `observedRegistrationId` is the active registration the caller read before provisioning, or
+     * null. When it is set and that registration is no longer active, nothing is written and the
+     * upsert fails, so a refresh never revives a link that was removed meanwhile.
+     */
     readonly upsert: (input: {
       readonly userId: string;
       readonly request: RelayEnvironmentLinkRequest;
       readonly proof: RelayEnvironmentLinkProofPayload;
       readonly endpoint: RelayManagedEndpoint;
+      readonly observedRegistrationId: string | null;
     }) => Effect.Effect<void, EnvironmentLinkUpsertPersistenceError>;
     readonly listDeliveryUsersForEnvironment: (input: {
       readonly environmentId: string;
@@ -166,9 +184,15 @@ export class EnvironmentLinks extends Context.Service<
       readonly environmentPublicKey: string;
       readonly liveActivitiesEnabled: boolean;
     }) => Effect.Effect<boolean, EnvironmentLinkEnvironmentLookupPersistenceError>;
+    readonly getRegistrationState: (input: {
+      readonly userId: string;
+      readonly environmentId: string;
+    }) => Effect.Effect<EnvironmentRegistrationState | null, EnvironmentLinkLookupPersistenceError>;
+    /** Records the allocation present at revocation; with `registrationId`, revokes only that one. */
     readonly revokeForUser: (input: {
       readonly userId: string;
       readonly environmentId: string;
+      readonly registrationId?: string;
     }) => Effect.Effect<boolean, EnvironmentLinkRevokePersistenceError>;
     /** Deletes links revoked before the retention period; returns how many were removed. */
     readonly pruneRevoked: Effect.Effect<number, EnvironmentLinkPrunePersistenceError>;
@@ -210,6 +234,7 @@ const make = Effect.gen(function* () {
           AND other.hold_webhooks_while_offline
       )`;
       const { endpoint } = input;
+      const wasRevoked = isNotNull(relayEnvironmentLinks.revokedAt);
       yield* db.$client
         .withTransaction(
           Effect.gen(function* () {
@@ -217,7 +242,7 @@ const make = Effect.gen(function* () {
             yield* db.execute(
               sql`select pg_advisory_xact_lock(hashtext(${environmentId}), hashtext(${proof.environmentPublicKey}))`,
             );
-            yield* db
+            const written = yield* db
               .insert(relayEnvironmentLinks)
               .values({
                 userId: input.userId,
@@ -249,10 +274,23 @@ const make = Effect.gen(function* () {
                   managedTunnelsEnabled: request.managedTunnelsEnabled,
                   createdByDeviceId: request.deviceId ?? null,
                   revokedAt: null,
+                  // A revived link is a new registration; a refreshed one keeps its identity.
+                  registrationId: sql`case when ${wasRevoked} then excluded.registration_id else ${relayEnvironmentLinks.registrationId} end`,
+                  createdAt: sql`case when ${wasRevoked} then excluded.created_at else ${relayEnvironmentLinks.createdAt} end`,
+                  cleanupAllocationId: null,
                   updatedAt: now,
                   holdWebhooksWhileOffline: inheritedHoldWebhooks,
                 },
-              });
+                ...(input.observedRegistrationId === null
+                  ? {}
+                  : {
+                      setWhere: sql`${relayEnvironmentLinks.revokedAt} is null and ${relayEnvironmentLinks.registrationId} = ${input.observedRegistrationId}`,
+                    }),
+              })
+              .returning({ environmentId: relayEnvironmentLinks.environmentId });
+            if (written.length === 0) {
+              return yield* Effect.fail("observed registration is no longer active");
+            }
             yield* db
               .update(relayEnvironmentLinks)
               .set({ revokedAt: now, updatedAt: now })
@@ -317,6 +355,7 @@ const make = Effect.gen(function* () {
           endpointHttpBaseUrl: relayEnvironmentLinks.endpointHttpBaseUrl,
           endpointWsBaseUrl: relayEnvironmentLinks.endpointWsBaseUrl,
           endpointProviderKind: relayEnvironmentLinks.endpointProviderKind,
+          registrationId: relayEnvironmentLinks.registrationId,
           createdAt: relayEnvironmentLinks.createdAt,
         })
         .from(relayEnvironmentLinks)
@@ -338,6 +377,7 @@ const make = Effect.gen(function* () {
                 providerKind:
                   row.endpointProviderKind as RelayClientEnvironmentRecord["endpoint"]["providerKind"],
               },
+              registrationId: row.registrationId,
               linkedAt: row.createdAt,
             })),
           ),
@@ -363,6 +403,7 @@ const make = Effect.gen(function* () {
           endpointHttpBaseUrl: relayEnvironmentLinks.endpointHttpBaseUrl,
           endpointWsBaseUrl: relayEnvironmentLinks.endpointWsBaseUrl,
           endpointProviderKind: relayEnvironmentLinks.endpointProviderKind,
+          registrationId: relayEnvironmentLinks.registrationId,
           createdAt: relayEnvironmentLinks.createdAt,
         })
         .from(relayEnvironmentLinks)
@@ -391,6 +432,7 @@ const make = Effect.gen(function* () {
                       row.endpointProviderKind as RelayClientEnvironmentRecord["endpoint"]["providerKind"],
                   },
                   environmentPublicKey: row.environmentPublicKey,
+                  registrationId: row.registrationId,
                   linkedAt: row.createdAt,
                 }
               : null;
@@ -419,6 +461,7 @@ const make = Effect.gen(function* () {
           endpointHttpBaseUrl: relayEnvironmentLinks.endpointHttpBaseUrl,
           endpointWsBaseUrl: relayEnvironmentLinks.endpointWsBaseUrl,
           endpointProviderKind: relayEnvironmentLinks.endpointProviderKind,
+          registrationId: relayEnvironmentLinks.registrationId,
           createdAt: relayEnvironmentLinks.createdAt,
           holdWebhooksWhileOffline: relayEnvironmentLinks.holdWebhooksWhileOffline,
         })
@@ -449,6 +492,7 @@ const make = Effect.gen(function* () {
                   row.endpointProviderKind as RelayClientEnvironmentRecord["endpoint"]["providerKind"],
               },
               environmentPublicKey: row.environmentPublicKey,
+              registrationId: row.registrationId,
               linkedAt: row.createdAt,
               holdWebhooksWhileOffline: row.holdWebhooksWhileOffline,
             })),
@@ -518,21 +562,63 @@ const make = Effect.gen(function* () {
       return rows.length > 0;
     }),
 
+    getRegistrationState: Effect.fn("relay.environment_links.get_registration_state")(
+      function* (input) {
+        yield* Effect.annotateCurrentSpan({ "relay.environment_id": input.environmentId });
+        const rows = yield* db
+          .select({
+            registrationId: relayEnvironmentLinks.registrationId,
+            revokedAt: relayEnvironmentLinks.revokedAt,
+            cleanupAllocationId: relayEnvironmentLinks.cleanupAllocationId,
+          })
+          .from(relayEnvironmentLinks)
+          .where(
+            and(
+              eq(relayEnvironmentLinks.userId, input.userId),
+              eq(relayEnvironmentLinks.environmentId, input.environmentId),
+            ),
+          )
+          .limit(1)
+          .pipe(
+            Effect.mapError(
+              (cause) => new EnvironmentLinkLookupPersistenceError({ ...input, cause }),
+            ),
+          );
+        return rows[0] ?? null;
+      },
+    ),
+
     revokeForUser: Effect.fn("relay.environment_links.revoke_for_user")(function* (input) {
       yield* Effect.annotateCurrentSpan({
         "relay.environment_id": input.environmentId,
       });
+      const { registrationId } = input;
+      if (registrationId !== undefined && !REGISTRATION_ID_PATTERN.test(registrationId)) {
+        return false;
+      }
       const revokedAt = DateTime.formatIso(yield* DateTime.now);
       const rows = yield* db
         .update(relayEnvironmentLinks)
         .set({
           revokedAt,
           updatedAt: revokedAt,
+          cleanupAllocationId: sql`(${new QueryBuilder()
+            .select({ allocationId: relayManagedEndpointAllocations.allocationId })
+            .from(relayManagedEndpointAllocations)
+            .where(
+              and(
+                eq(relayManagedEndpointAllocations.userId, input.userId),
+                eq(relayManagedEndpointAllocations.environmentId, input.environmentId),
+              ),
+            )})`,
         })
         .where(
           and(
             eq(relayEnvironmentLinks.userId, input.userId),
             eq(relayEnvironmentLinks.environmentId, input.environmentId),
+            registrationId === undefined
+              ? undefined
+              : eq(relayEnvironmentLinks.registrationId, registrationId),
             isNull(relayEnvironmentLinks.revokedAt),
           ),
         )

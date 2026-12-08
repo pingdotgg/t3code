@@ -364,14 +364,21 @@ const make = Effect.gen(function* () {
       }
       const environmentCredential = yield* transactions
         .withTransaction(
-          links.upsert({ ...input, proof: verified, endpoint }).pipe(
-            Effect.andThen(
-              credentials.create({
-                environmentId: verified.environmentId,
-                environmentPublicKey: verified.environmentPublicKey,
-              }),
+          links
+            .upsert({
+              ...input,
+              proof: verified,
+              endpoint,
+              observedRegistrationId: existing?.registrationId ?? null,
+            })
+            .pipe(
+              Effect.andThen(
+                credentials.create({
+                  environmentId: verified.environmentId,
+                  environmentPublicKey: verified.environmentPublicKey,
+                }),
+              ),
             ),
-          ),
         )
         .pipe(
           Effect.mapError((cause) =>

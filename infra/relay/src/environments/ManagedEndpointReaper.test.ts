@@ -55,6 +55,7 @@ function allocation(input: {
     updatedAt: "2026-08-25T11:00:00.000Z",
     generation: 1,
     tunnelReleasedAt: null,
+    allocationId: "00000000-0000-4000-8000-0000000000b1",
     recoveryEnabled: input.recoveryEnabled,
   };
 }

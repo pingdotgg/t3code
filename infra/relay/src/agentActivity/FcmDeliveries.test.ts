@@ -176,6 +176,7 @@ function harness() {
       findActiveManagedForEnvironment: () => Effect.succeed([]),
       updateLiveActivityPreference: () => Effect.die("unexpected Live Activity preference update"),
       setHoldWebhooksWhileOffline: () => Effect.void,
+      getRegistrationState: () => Effect.succeed(null),
       revokeForUser: () => Effect.succeed(false),
       pruneRevoked: Effect.succeed(0),
       getForUser: (input) =>
@@ -186,6 +187,7 @@ function harness() {
                 label: "Desktop",
                 environmentPublicKey: "key",
                 linkedAt: state.updatedAt,
+                registrationId: "00000000-0000-4000-8000-0000000000a1",
                 endpoint: {
                   httpBaseUrl: "https://env.test",
                   wsBaseUrl: "wss://env.test",

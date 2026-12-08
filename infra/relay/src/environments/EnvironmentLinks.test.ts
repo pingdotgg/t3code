@@ -1,4 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
+import { EnvironmentId } from "@t3tools/contracts";
+import type { RelayEnvironmentLinkProofPayload } from "@t3tools/contracts/relay";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -10,7 +12,121 @@ import { makePgliteRelayDb } from "../persistence/pgliteTestDb.ts";
 import { relayEnvironmentLinks, relayManagedEndpointAllocations } from "../persistence/schema.ts";
 import * as EnvironmentLinks from "./EnvironmentLinks.ts";
 
+const environmentId = EnvironmentId.make("env-1");
+const proof = {
+  iss: "t3-env:env-1",
+  aud: "https://relay.example.test",
+  sub: "env-1",
+  jti: "proof",
+  iat: 0,
+  exp: 60,
+  challenge: "challenge",
+  descriptor: {
+    environmentId,
+    label: "Environment 1",
+    platform: { os: "linux", arch: "x64" },
+    serverVersion: "0.0.0-test",
+    capabilities: { repositoryIdentity: true },
+  },
+  environmentId,
+  environmentPublicKey: "key-1",
+  endpoint: {
+    httpBaseUrl: "https://env-1.example.test/",
+    wsBaseUrl: "wss://env-1.example.test/ws",
+    providerKind: "cloudflare_tunnel",
+  },
+  origin: { localHttpHost: "127.0.0.1", localHttpPort: 3773 },
+  scopes: ["managed_tunnels"],
+} satisfies RelayEnvironmentLinkProofPayload;
+const linkInput = (observedRegistrationId: string | null) => ({
+  userId: "user-1",
+  request: {
+    proof: "signed-proof",
+    notificationsEnabled: false,
+    liveActivitiesEnabled: false,
+    managedTunnelsEnabled: true,
+  },
+  proof,
+  endpoint: proof.endpoint,
+  observedRegistrationId,
+});
+
 describe("EnvironmentLinks", () => {
+  it.effect(
+    "keeps a registration across refreshes, replaces it on revival, and never revives on refresh",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.parse("2026-06-01T00:00:00.000Z"));
+        const { db, layer } = yield* makePgliteRelayDb;
+        const links = yield* Effect.service(EnvironmentLinks.EnvironmentLinks).pipe(
+          Effect.provide(EnvironmentLinks.layer.pipe(Layer.provide(layer))),
+        );
+        const key = { userId: "user-1", environmentId };
+
+        yield* links.upsert(linkInput(null));
+        const first = yield* links.getForUser(key);
+        expect(first?.registrationId).toMatch(/^[0-9a-f-]{36}$/u);
+        expect((yield* links.listForUser({ userId: "user-1" }))[0]?.registrationId).toBe(
+          first?.registrationId,
+        );
+
+        yield* TestClock.adjust("1 hour");
+        yield* links.upsert(linkInput(first!.registrationId));
+        const refreshed = yield* links.getForUser(key);
+        expect(refreshed?.registrationId).toBe(first?.registrationId);
+        expect(refreshed?.linkedAt).toBe(first?.linkedAt);
+
+        const [allocation] = yield* Effect.promise(() =>
+          db
+            .insert(relayManagedEndpointAllocations)
+            .values({
+              userId: "user-1",
+              environmentId,
+              hostname: "env-1.example.test",
+              tunnelName: "env-1-tunnel",
+              createdAt: first!.linkedAt,
+              updatedAt: first!.linkedAt,
+            })
+            .returning(),
+        );
+        expect(
+          yield* links.revokeForUser({ ...key, registrationId: "not-a-registration-id" }),
+        ).toBe(false);
+        expect(
+          yield* links.revokeForUser({
+            userId: "user-2",
+            environmentId,
+            registrationId: first!.registrationId,
+          }),
+        ).toBe(false);
+        expect(yield* links.revokeForUser({ ...key, registrationId: first!.registrationId })).toBe(
+          true,
+        );
+        const revoked = yield* links.getRegistrationState(key);
+        expect(revoked).toMatchObject({
+          registrationId: first?.registrationId,
+          cleanupAllocationId: allocation?.allocationId,
+        });
+        expect(revoked?.revokedAt).not.toBeNull();
+
+        // A refresh that read the link before the removal committed must not bring it back.
+        const fenced = yield* links.upsert(linkInput(first!.registrationId)).pipe(Effect.flip);
+        expect(fenced._tag).toBe("EnvironmentLinkUpsertPersistenceError");
+        expect(yield* links.getRegistrationState(key)).toEqual(revoked);
+
+        yield* TestClock.adjust("1 hour");
+        yield* links.upsert(linkInput(null));
+        const revived = yield* links.getForUser(key);
+        expect(revived?.registrationId).not.toBe(first?.registrationId);
+        expect(revived?.linkedAt).not.toBe(first?.linkedAt);
+        expect((yield* links.getRegistrationState(key))?.cleanupAllocationId).toBeNull();
+        expect(yield* links.revokeForUser({ ...key, registrationId: first!.registrationId })).toBe(
+          false,
+        );
+        expect((yield* links.getForUser(key))?.registrationId).toBe(revived?.registrationId);
+      }),
+  );
+
   it.effect("revokes only the active link owned by the requesting user", () => {
     const updateValues: Array<Record<string, unknown>> = [];
     const whereConditions: Array<unknown> = [];

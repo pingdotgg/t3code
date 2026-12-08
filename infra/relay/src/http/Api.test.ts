@@ -17,19 +17,27 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Predicate from "effect/Predicate";
+import * as TestClock from "effect/testing/TestClock";
+import { eq, isNull, sql } from "drizzle-orm";
 import * as Redacted from "effect/Redacted";
+import * as Schema from "effect/Schema";
 import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as HttpApi from "effect/http-api/HttpApi";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 import { EnvironmentId } from "@t3tools/contracts";
-import { RelayEnvironmentAuth, RelayApi } from "@t3tools/contracts/relay";
+import {
+  RelayEnvironmentAuth,
+  RelayApi,
+  RelayListEnvironmentsResponse,
+} from "@t3tools/contracts/relay";
 import { RELAY_MANAGED_TUNNEL_RECOVERY_TYP, signRelayJwt } from "@t3tools/shared/relayJwt";
 
 import {
   recoverEnvironmentTunnelRecord,
   registerEnvironmentTunnelRecovery,
+  removeEnvironmentRegistrationRecord,
   unlinkEnvironmentRecord,
   verifyRelayClientBearerToken,
   verifyEnvironmentTunnelRecoveryProof,
@@ -45,6 +53,12 @@ import * as ManagedEndpointProvider from "../environments/ManagedEndpointProvide
 import * as HostRequests from "../environments/HostRequests.ts";
 import * as ManagedTunnelLimits from "../environments/ManagedTunnelLimits.ts";
 import * as T3ChatAccounts from "../t3chat/T3ChatAccounts.ts";
+import { makePgliteRelayDb } from "../persistence/pgliteTestDb.ts";
+import {
+  relayEnvironmentCredentials,
+  relayEnvironmentLinks,
+  relayManagedEndpointAllocations,
+} from "../persistence/schema.ts";
 
 vi.mock("@clerk/backend", () => ({
   createClerkClient: vi.fn(),
@@ -373,6 +387,7 @@ function layerRelayUnlinkTest(input?: {
   readonly withTransaction?: RelayDb.RelayTransactions["Service"]["withTransaction"];
   readonly getForUser?: EnvironmentLinks.EnvironmentLinks["Service"]["getForUser"];
   readonly revokeForUser?: EnvironmentLinks.EnvironmentLinks["Service"]["revokeForUser"];
+  readonly getRegistrationState?: EnvironmentLinks.EnvironmentLinks["Service"]["getRegistrationState"];
   readonly revokeCredential?: EnvironmentCredentials.EnvironmentCredentials["Service"]["revokeForEnvironmentPublicKey"];
   readonly prepareDeprovision?: ManagedEndpointProvider.ManagedEndpointProvider["Service"]["prepareDeprovision"];
   readonly deprovision?: ManagedEndpointProvider.ManagedEndpointProvider["Service"]["deprovision"];
@@ -402,6 +417,7 @@ function layerRelayUnlinkTest(input?: {
         updateLiveActivityPreference: () =>
           Effect.die("unexpected Live Activity preference update"),
         setHoldWebhooksWhileOffline: () => Effect.die("unused setHoldWebhooksWhileOffline"),
+        getRegistrationState: input?.getRegistrationState ?? (() => Effect.succeed(null)),
         revokeForUser: input?.revokeForUser ?? (() => Effect.succeed(false)),
         pruneRevoked: Effect.die("unused pruneRevoked"),
       }),
@@ -438,6 +454,7 @@ const linkedEnvironmentRecord = {
   },
   environmentPublicKey: "public-key",
   linkedAt: "2026-07-28T00:00:00.000Z",
+  registrationId: "00000000-0000-4000-8000-0000000000a1",
 } as const;
 
 describe("relay managed tunnel recovery", () => {
@@ -782,6 +799,7 @@ describe("relay environment unlink", () => {
                   dnsRecordId: "dns-1",
                   readyAt: "2026-07-28T00:00:00.000Z",
                   tunnelReleasedAt: null,
+                  allocationId: "00000000-0000-4000-8000-0000000000b1",
                   origin: null,
                   updatedAt: "2026-07-28T00:00:00.000Z",
                   generation: 1,
@@ -837,6 +855,7 @@ describe("relay environment unlink", () => {
       updatedAt: "generation-before-unlink",
       generation: 1,
       tunnelReleasedAt: null,
+      allocationId: "00000000-0000-4000-8000-0000000000b1",
     } satisfies ManagedEndpointProvider.ManagedEndpointDeprovisionTarget;
 
     return Effect.gen(function* () {
@@ -890,6 +909,300 @@ describe("relay environment unlink", () => {
         }),
       ),
     );
+  });
+});
+
+describe("relay environment registration removal", () => {
+  const userId = "user-1";
+  const environmentId = "environment-1";
+  const key = { userId, environmentId };
+  const endpointKey = "0123456789abcdef";
+
+  // Real links, credentials and allocations on Postgres; only Cloudflare teardown is faked, using
+  // the same fenced claim the real provider takes.
+  const makeHarness = Effect.gen(function* () {
+    yield* TestClock.setTime(Date.parse("2026-07-28T00:00:00.000Z"));
+    const { db, layer } = yield* makePgliteRelayDb;
+    const teardowns: Array<{ readonly tunnelId: string | null; readonly forced: boolean }> = [];
+    const clears: Array<{ readonly endpointKey: string; readonly receivedThrough?: string }> = [];
+    const state = { teardownFails: false };
+    const layerStores = Layer.mergeAll(
+      EnvironmentLinks.layer,
+      EnvironmentCredentials.layer.pipe(Layer.provide(NodeCryptoLayer.layer)),
+      RelayDb.RelayTransactions.layer,
+      ManagedEndpointAllocations.layer,
+    ).pipe(Layer.provideMerge(layer));
+    const layerProvider = Layer.effect(
+      ManagedEndpointProvider.ManagedEndpointProvider,
+      Effect.gen(function* () {
+        const allocations = yield* ManagedEndpointAllocations.ManagedEndpointAllocations;
+        const failed = (input: { readonly userId: string; readonly environmentId: string }) =>
+          new ManagedEndpointProvider.ManagedEndpointDeprovisioningFailed({
+            ...input,
+            stage: "delete-tunnel",
+            cause: new Error("unavailable"),
+          });
+        return ManagedEndpointProvider.ManagedEndpointProvider.of({
+          provision: () => Effect.die("unused provision"),
+          reconcileOrigin: () => Effect.die("unused reconcileOrigin"),
+          release: () => Effect.die("unused release"),
+          prepareDeprovision: (input) => allocations.get(input).pipe(Effect.orDie),
+          deprovision: Effect.fnUntraced(function* (input) {
+            const target = input.target ?? null;
+            if (target === null) return true;
+            const generation = yield* allocations
+              .claimDeprovision({
+                ...input,
+                allocationId: target.allocationId,
+                generation: target.generation,
+              })
+              .pipe(Effect.orDie);
+            if (generation === null) return false;
+            teardowns.push({ tunnelId: target.tunnelId, forced: input.forceDisconnect === true });
+            if (state.teardownFails) return yield* failed(input);
+            return yield* allocations
+              .removeClaimed({ ...input, allocationId: target.allocationId, generation })
+              .pipe(Effect.orDie);
+          }),
+        });
+      }),
+    ).pipe(Layer.provide(layerStores));
+    const services = yield* Layer.build(
+      Layer.mergeAll(
+        layerStores,
+        layerProvider,
+        Layer.mock(HookInbox.HookInbox, {
+          clear: (input) => Effect.sync(() => void clears.push(input)),
+        }),
+      ),
+    );
+    const remove = (registrationId: string, forUserId = userId) =>
+      removeEnvironmentRegistrationRecord({
+        userId: forUserId,
+        environmentId,
+        registrationId,
+        managedEndpointNamespace: "dev",
+      }).pipe(Effect.provide(services));
+    const credentials = Effect.service(EnvironmentCredentials.EnvironmentCredentials).pipe(
+      Effect.provide(services),
+    );
+    const reserveAllocation = (tunnelId: string) =>
+      Effect.promise(() =>
+        db
+          .insert(relayManagedEndpointAllocations)
+          .values({
+            ...key,
+            hostname: "environment-1.example.test",
+            tunnelId,
+            tunnelName: `t3coderelay-managedendpoint-dev-${endpointKey}`,
+            generation: 3,
+            createdAt: "2026-07-28T00:00:00.000Z",
+            updatedAt: "2026-07-28T00:00:00.000Z",
+          })
+          .returning(),
+      ).pipe(Effect.map(([allocation]) => allocation!));
+    const registration = Effect.promise(() =>
+      db.select().from(relayEnvironmentLinks).where(eq(relayEnvironmentLinks.userId, userId)),
+    ).pipe(Effect.map(([row]) => row!));
+    const otherAccountLink = Effect.promise(() =>
+      db.select().from(relayEnvironmentLinks).where(eq(relayEnvironmentLinks.userId, "user-2")),
+    ).pipe(Effect.map(([row]) => row!));
+    const activeCredentials = Effect.promise(() =>
+      db
+        .select()
+        .from(relayEnvironmentCredentials)
+        .where(isNull(relayEnvironmentCredentials.revokedAt)),
+    ).pipe(Effect.map((rows) => rows.length));
+    const allocations = Effect.service(ManagedEndpointAllocations.ManagedEndpointAllocations).pipe(
+      Effect.provide(services),
+    );
+    const allocationIds = Effect.promise(() =>
+      db.select().from(relayManagedEndpointAllocations),
+    ).pipe(Effect.map((rows) => rows.map((row) => row.allocationId)));
+    return {
+      db,
+      state,
+      teardowns,
+      clears,
+      remove,
+      credentials,
+      allocations,
+      reserveAllocation,
+      registration,
+      otherAccountLink,
+      activeCredentials,
+      allocationIds,
+    };
+  });
+
+  it.effect(
+    "revokes only the confirmed registration and never touches a newer one on a late retry",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* makeHarness;
+        const linkRow = (forUserId: string, environmentPublicKey: string) => ({
+          userId: forUserId,
+          environmentId,
+          environmentPublicKey,
+          endpointHttpBaseUrl: "https://environment-1.example.test/",
+          endpointWsBaseUrl: "wss://environment-1.example.test/ws",
+          endpointProviderKind: "cloudflare_tunnel",
+          createdAt: "2026-07-28T00:00:00.000Z",
+          updatedAt: "2026-07-28T00:00:00.000Z",
+        });
+        yield* Effect.promise(() =>
+          h.db
+            .insert(relayEnvironmentLinks)
+            .values([linkRow(userId, "key-1"), linkRow("user-2", "key-2")]),
+        );
+        const credentials = yield* h.credentials;
+        yield* credentials.create({ environmentId, environmentPublicKey: "key-1" });
+        const first = yield* h.reserveAllocation("tunnel-1");
+        const r1 = (yield* h.registration).registrationId;
+
+        expect(yield* h.remove("00000000-0000-4000-8000-000000000000")).toBe("stale");
+        expect(yield* h.remove("not-a-registration-id")).toBe("stale");
+        expect(yield* h.remove(r1, "user-3")).toBe("already_absent");
+        expect(yield* h.remove(r1, "user-2")).toBe("stale");
+        expect((yield* h.registration).revokedAt).toBeNull();
+        expect(h.teardowns).toEqual([]);
+
+        h.state.teardownFails = true;
+        yield* TestClock.adjust("1 minute");
+        expect(yield* h.remove(r1)).toBe("revoked_teardown_incomplete");
+        const revoked = yield* h.registration;
+        expect(revoked).toMatchObject({ cleanupAllocationId: first.allocationId });
+        expect(yield* h.activeCredentials).toBe(0);
+        expect(h.clears).toEqual([{ endpointKey, receivedThrough: revoked.revokedAt }]);
+
+        h.state.teardownFails = false;
+        expect(yield* h.remove(r1)).toBe("revoked");
+        expect(h.teardowns).toEqual([
+          { tunnelId: "tunnel-1", forced: true },
+          { tunnelId: "tunnel-1", forced: true },
+        ]);
+        expect(yield* h.allocationIds).toEqual([]);
+
+        // Re-added: a fresh allocation is reserved before the new link row is written. Same
+        // generation as the old one, so only the allocation id tells them apart.
+        const second = yield* h.reserveAllocation("tunnel-2");
+        const allocations = yield* h.allocations;
+        expect(
+          yield* allocations.claimDeprovision({
+            ...key,
+            allocationId: first.allocationId,
+            generation: second.generation,
+          }),
+        ).toBeNull();
+        expect(yield* h.remove(r1)).toBe("revoked");
+        yield* Effect.promise(() =>
+          h.db
+            .update(relayEnvironmentLinks)
+            .set({
+              revokedAt: null,
+              registrationId: sql`gen_random_uuid()`,
+              cleanupAllocationId: null,
+            })
+            .where(eq(relayEnvironmentLinks.userId, userId)),
+        );
+        yield* credentials.create({ environmentId, environmentPublicKey: "key-1" });
+        const r2 = (yield* h.registration).registrationId;
+        h.clears.length = 0;
+        h.teardowns.length = 0;
+
+        expect(yield* h.remove(r1)).toBe("stale");
+        expect(
+          yield* credentials.revokeForEnvironmentPublicKey({
+            environmentId,
+            environmentPublicKey: "key-1",
+          }),
+        ).toBe(false);
+        expect(yield* h.activeCredentials).toBe(1);
+        expect((yield* h.registration).registrationId).toBe(r2);
+        expect(yield* h.allocationIds).toEqual([second.allocationId]);
+        expect(h.teardowns).toEqual([]);
+        expect(h.clears).toEqual([]);
+
+        expect(yield* h.remove(r2)).toBe("revoked");
+        expect(h.teardowns).toEqual([{ tunnelId: "tunnel-2", forced: true }]);
+        expect(yield* h.remove(r1)).toBe("already_absent");
+        expect((yield* h.otherAccountLink).revokedAt).toBeNull();
+      }).pipe(Effect.scoped),
+  );
+});
+
+const decodeEnvironmentList = Schema.decodeEffect(RelayListEnvironmentsResponse);
+
+describe("relay environment registration removal route", () => {
+  it.effect("answers an unknown or malformed registration with an outcome, not an error", () => {
+    const layerStores = layerRelayUnlinkTest({
+      getRegistrationState: () =>
+        Effect.succeed({
+          registrationId: "00000000-0000-4000-8000-0000000000a1",
+          revokedAt: "2026-07-28T00:00:00.000Z",
+          cleanupAllocationId: null,
+        }),
+    });
+    const layerHandlers = RelayHttpApi.layerClientApi.pipe(
+      HttpRouter.provideRequest(layerStores),
+      Layer.provide(
+        Layer.mergeAll(
+          Layer.succeed(RelayConfiguration.RelayConfiguration, relaySettings),
+          NodeCryptoLayer.layer,
+          Layer.mock(RelayTokens.RelayTokens, { resolveDpopAccessTokenScopes: () => null }),
+          Layer.mock(EnvironmentLinker.EnvironmentLinker, {}),
+          Layer.mock(Devices.Devices, {}),
+          Layer.mock(T3ChatAccounts.T3ChatAccounts, { available: false }),
+          Layer.mock(ManagedTunnelLimits.ManagedTunnelLimits, {}),
+          Layer.mock(HostRequests.HostRequests, {}),
+          layerStores,
+        ),
+      ),
+      Layer.provideMerge(
+        Layer.succeed(RelayClientAuth, {
+          clientBearer: (effect) =>
+            Effect.provideService(effect, RelayClientPrincipal, {
+              userId: "user-1",
+              token: "test-token",
+            }),
+        }),
+      ),
+    );
+    return Effect.gen(function* () {
+      const app = yield* Effect.acquireRelease(
+        Effect.sync(() =>
+          HttpRouter.toWebHandler(
+            HttpApiBuilder.layer(HttpApi.make("RelayApi").add(RelayApi.groups.client)).pipe(
+              Layer.provide(layerHandlers),
+              Layer.provide(HttpServer.layerServices),
+            ),
+            { disableLogger: true },
+          ),
+        ),
+        (app) => Effect.promise(() => app.dispose()),
+      );
+      for (const [registrationId, outcome] of [
+        ["not-a-registration-id", "already_absent"],
+        ["00000000-0000-4000-8000-0000000000a1", "revoked"],
+      ] as const) {
+        const response = yield* Effect.promise(() =>
+          app.handler(
+            new Request(
+              `https://relay.example.test/v1/client/environment-links/environment-1/registrations/${registrationId}`,
+              { method: "DELETE", headers: { authorization: "Bearer test-token" } },
+            ),
+          ),
+        );
+        expect(response.status).toBe(200);
+        expect(yield* Effect.promise(() => response.json())).toEqual({ outcome });
+      }
+      // A new client still reads a list from a relay that predates registration ids.
+      const { registrationId: _, ...previousRelayRecord } = linkedEnvironmentRecord;
+      const decoded = yield* decodeEnvironmentList({
+        environments: [previousRelayRecord],
+      });
+      expect(decoded.environments[0]?.registrationId).toBeUndefined();
+    }).pipe(Effect.scoped);
   });
 });
 

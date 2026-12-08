@@ -482,6 +482,7 @@ const revokeEnvironmentLinkRecord = Effect.fn("relay.api.client.revokeEnvironmen
     readonly userId: string;
     readonly environmentId: string;
     readonly environmentPublicKey: string;
+    readonly registrationId?: string;
   }) {
     const transactions = yield* RelayDb.RelayTransactions;
     const links = yield* EnvironmentLinks.EnvironmentLinks;
@@ -491,6 +492,7 @@ const revokeEnvironmentLinkRecord = Effect.fn("relay.api.client.revokeEnvironmen
         const revoked = yield* links.revokeForUser({
           userId: input.userId,
           environmentId: input.environmentId,
+          ...(input.registrationId === undefined ? {} : { registrationId: input.registrationId }),
         });
         if (revoked) {
           yield* credentials.revokeForEnvironmentPublicKey({
@@ -570,6 +572,97 @@ export const unlinkEnvironmentRecord = Effect.fn("relay.api.client.unlinkEnviron
     return unlinked;
   },
 );
+
+// Teardown is owed only for the allocation recorded at revocation. Unlike the legacy unlink, never
+// fall back to whatever allocation exists now: it may belong to a newer registration.
+const cleanUpRevokedRegistration = Effect.fn("relay.api.client.cleanUpRevokedRegistration")(
+  function* (input: {
+    readonly userId: string;
+    readonly environmentId: string;
+    readonly revokedAt: string;
+    readonly cleanupAllocationId: string | null;
+    readonly managedEndpointNamespace: string | undefined;
+  }) {
+    const { cleanupAllocationId } = input;
+    if (cleanupAllocationId === null) return "revoked" as const;
+    const provider = yield* ManagedEndpointProvider.ManagedEndpointProvider;
+    const key = { userId: input.userId, environmentId: input.environmentId };
+    const ownedAllocation = provider
+      .prepareDeprovision(key)
+      .pipe(
+        Effect.map((allocation) =>
+          allocation?.allocationId === cleanupAllocationId ? allocation : null,
+        ),
+      );
+    const target = yield* ownedAllocation;
+    if (target === null) return "revoked" as const;
+    const endpointKey = input.managedEndpointNamespace
+      ? HeldHooks.endpointKeyForTunnelName(input.managedEndpointNamespace, target.tunnelName)
+      : null;
+    if (endpointKey !== null) {
+      const inbox = yield* HookInbox.HookInbox;
+      // A later registration shares this inbox, so keep requests received after the revocation.
+      yield* inbox.clear({ endpointKey, receivedThrough: input.revokedAt }).pipe(
+        Effect.catch((error) =>
+          Effect.logWarning("Could not clear held webhook requests", {
+            environmentId: input.environmentId,
+            errorTag: error._tag,
+          }),
+        ),
+      );
+    }
+    // Forced: the removed host may still be connected, and Cloudflare refuses to delete a connected tunnel.
+    if (yield* provider.deprovision({ ...key, target, forceDisconnect: true })) {
+      return "revoked" as const;
+    }
+    if ((yield* ownedAllocation) === null) return "revoked" as const;
+    yield* Effect.logWarning("Removed registration's teardown lost its claim", {
+      environmentId: input.environmentId,
+    });
+    return "revoked_teardown_incomplete" as const;
+  },
+  Effect.catchTags({
+    ManagedEndpointDeprovisioningFailed: (error) =>
+      Effect.logWarning("Removed registration's teardown failed", {
+        environmentId: error.environmentId,
+        stage: error.stage,
+      }).pipe(Effect.as("revoked_teardown_incomplete" as const)),
+  }),
+);
+
+/** Revokes one registration only if it is still the active one, then finishes its owed teardown. */
+export const removeEnvironmentRegistrationRecord = Effect.fn(
+  "relay.api.client.removeEnvironmentRegistrationRecord",
+)(function* (input: {
+  readonly userId: string;
+  readonly environmentId: string;
+  readonly registrationId: string;
+  readonly managedEndpointNamespace: string | undefined;
+}) {
+  const links = yield* EnvironmentLinks.EnvironmentLinks;
+  const key = { userId: input.userId, environmentId: input.environmentId };
+  const active = yield* links.getForUser(key);
+  if (active !== null && active.registrationId !== input.registrationId) return "stale" as const;
+  if (active !== null) {
+    yield* revokeEnvironmentLinkRecord({
+      ...key,
+      environmentPublicKey: active.environmentPublicKey,
+      registrationId: input.registrationId,
+    });
+  }
+  // Classify from the row as it is now: a concurrent removal or link may have won the race.
+  const state = yield* links.getRegistrationState(key);
+  if (state === null) return "already_absent" as const;
+  // Possibly after this call revoked R: a re-add made a newer registration active, left untouched.
+  if (state.revokedAt === null) return "stale" as const;
+  if (state.registrationId !== input.registrationId) return "already_absent" as const;
+  return yield* cleanUpRevokedRegistration({
+    ...key,
+    revokedAt: state.revokedAt,
+    cleanupAllocationId: state.cleanupAllocationId,
+    managedEndpointNamespace: input.managedEndpointNamespace,
+  });
+});
 
 type EnvironmentTunnelRecoveryProofInput = {
   readonly proof: string;
@@ -1195,6 +1288,21 @@ export const layerClientApi = HttpApiBuilder.group(
             }),
           );
           return { ok: unlinked };
+        }, mapRelayCommonApiErrors("not_authorized")),
+      )
+      .handle(
+        "removeEnvironmentRegistration",
+        Effect.fn("relay.api.client.removeEnvironmentRegistration")(function* ({ params }) {
+          const { userId } = yield* RelayClientPrincipal;
+          const outcome = yield* removeEnvironmentRegistrationRecord({
+            userId,
+            environmentId: params.environmentId,
+            registrationId: params.registrationId,
+            managedEndpointNamespace: config.managedEndpointNamespace,
+          }).pipe(
+            Effect.catchTags({ SqlError: () => relayInternalErrorResponse("internal_error") }),
+          );
+          return { outcome };
         }, mapRelayCommonApiErrors("not_authorized")),
       )
       .handle(
