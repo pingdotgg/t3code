@@ -1326,7 +1326,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           },
         )}`;
   const IssueIcon = issueStatus?.Icon ?? IssueGlyph.issue;
+  const compactRow = variant === "folder" || variant === "slim";
   const combineBadges =
+    !compactRow &&
     firstIssue !== undefined &&
     (prBadgeShape?.kind === "stack" || pr != null || currentLinkedPr != null) &&
     !props.layout.hidden.some((token) => token.id === "pullRequest" || token.id === "issues");
@@ -1800,7 +1802,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
 
   if (variant !== "card") {
     const outline = variant === "outline";
-    const multiline = variant === "folder-multiline" || outline;
+    const multiline = !compactRow;
     const inFolder = variant === "folder" || multiline;
     // content-visibility clips a box's contents to that box, and an outline row's connector crosses
     // the 1px gap above the row. So an outline row skips its surface, not the whole item. The hint
