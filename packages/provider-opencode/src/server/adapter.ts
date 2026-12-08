@@ -62,6 +62,7 @@ import { brokenVersionDetail } from "@t3tools/provider-core/server/compatibility
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import { mcpToolPresentation } from "@t3tools/provider-core/server/mcpToolPresentation";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import {
   structuralProtocolMethod,
@@ -1085,6 +1086,19 @@ function unwrapData<A>(operation: string, result: { readonly data?: A }): NonNul
   return result.data as NonNullable<A>;
 }
 
+/** OpenCode reports a server it added but could not start in the response, not as an error. */
+function mcpServerConnected(
+  response: { readonly data: Readonly<Record<string, { readonly status: string }>> | undefined },
+  server: string,
+) {
+  const status = response.data?.[server]?.status;
+  return status === undefined || status === "connected"
+    ? Effect.succeed(true)
+    : Effect.logWarning("OpenCode did not connect an MCP server.", { server, status }).pipe(
+        Effect.as(false),
+      );
+}
+
 export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function* (
   options: OpenCodeAdapterV2Options,
 ) {
@@ -1193,15 +1207,7 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
                     },
             }),
           ).pipe(
-            Effect.flatMap((response) => {
-              const status = response.data?.[server.name]?.status;
-              return status === undefined || status === "connected"
-                ? Effect.void
-                : Effect.logWarning("OpenCode did not connect an MCP server.", {
-                    server: server.name,
-                    status,
-                  });
-            }),
+            Effect.flatMap((response) => mcpServerConnected(response, server.name)),
             Effect.catchCause((cause) =>
               Effect.logWarning("Could not add an MCP server to OpenCode.", {
                 server: server.name,
@@ -1211,6 +1217,28 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
             ),
           );
         }
+        // Computer use is an addition: a server that cannot add it still runs
+        // the session, and the prompt only advertises it once it is attached.
+        const cuaDriver = mcpSession?.cuaDriver;
+        const computerUse =
+          hasT3Mcp && cuaDriver !== undefined
+            ? yield* OpenCodeRuntime.runOpenCodeSdk("mcp.add", () =>
+                client.mcp.add({
+                  name: McpProviderSession.CUA_MCP_SERVER_NAME,
+                  config: McpProviderSession.cuaOpenCodeMcpConfig(cuaDriver),
+                }),
+              ).pipe(
+                Effect.flatMap((response) =>
+                  mcpServerConnected(response, McpProviderSession.CUA_MCP_SERVER_NAME),
+                ),
+                Effect.catchCause((cause) =>
+                  Effect.logWarning("Could not add Cua Driver to OpenCode.", {
+                    errorTag: causeErrorTag(cause),
+                    reasonCount: cause.reasons.length,
+                  }).pipe(Effect.as(false)),
+                ),
+              )
+            : false;
 
         const now = yield* DateTime.now;
         let sessionEntity: OrchestrationV2ProviderSession = {
@@ -3634,6 +3662,7 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
                 model: turn.modelSelection.model,
                 agentFeedback: hasT3Mcp ? turn.agentFeedback : "off",
                 runtimePolicy: turn.runtimePolicy,
+                computerUse,
               }),
             ]
               .filter(Boolean)

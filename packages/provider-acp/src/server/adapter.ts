@@ -492,6 +492,8 @@ export interface AcpAdapterV2Flavor {
     EffectAcpSchema.InitializeRequest["clientCapabilities"]
   >["_meta"];
   readonly mcpOverHttp?: boolean;
+  /** The agent opens the session but never starts a stdio MCP server the client sends. */
+  readonly dropsStdioMcpServers?: boolean;
   /**
    * The agent has no tool search of its own, so T3 lists optional tools on demand.
    * `"proxy"` keeps a fixed core set plus `tool_search` and `tool_call` for agents that freeze tools per turn.
@@ -1304,6 +1306,9 @@ export function acpMcpContext(
     })),
   ];
   // codex-acp 1.2.0 and pi-acp drop injected HTTP servers, so HTTP is opt-in per flavor.
+  // The managed Cua Driver is already stdio, so every form lists it: the runtime sends the
+  // agent only one of them.
+  const cua = McpProviderSession.cuaAcpMcpServers(session);
   return {
     servers: [
       {
@@ -1320,8 +1325,13 @@ export function acpMcpContext(
         ],
       },
       ...bridgedUserServers,
+      ...cua,
     ],
-    acpServers: [{ type: "acp", name: "t3-code", serverId: "t3-code" }, ...bridgedUserServers],
+    acpServers: [
+      { type: "acp", name: "t3-code", serverId: "t3-code" },
+      ...bridgedUserServers,
+      ...cua,
+    ],
     httpServers:
       mcpOverHttp === true
         ? [
@@ -1337,6 +1347,7 @@ export function acpMcpContext(
               ],
             },
             ...userServers,
+            ...cua,
           ]
         : [],
     endpoint: session.endpoint,
@@ -11106,6 +11117,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             harness: flavor.runtimeHarness ?? driver,
             model: turnInput.modelSelection.model,
             runtimePolicy: turnInput.runtimePolicy,
+            computerUse:
+              mcpSession?.cuaDriver !== undefined && flavor.dropsStdioMcpServers !== true,
             pullRequestLinking:
               sessionSetup === null ||
               flavor.sessionCarriesPullRequestLinking?.(sessionSetup.initializeResult) !== true,

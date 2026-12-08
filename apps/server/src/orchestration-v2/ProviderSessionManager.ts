@@ -59,10 +59,13 @@ import * as PortScanner from "../preview/PortScanner.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import {
+  CUA_MCP_SERVER_NAME,
   EMPTY_MCP_PROVIDER_SESSION_TOOLS,
+  type McpProviderSessionConfig,
   type McpProviderSessionTools,
 } from "@t3tools/provider-core/server/mcpSession";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as CuaDriver from "../cua/CuaDriver.ts";
 import * as McpGateway from "../mcp/McpGateway.ts";
 import { agentTools, resolveAgentTools } from "../mcp/resolveAgentTools.ts";
 import {
@@ -532,6 +535,26 @@ export const layerWithOptions = (
         }
         return agentTools(expanded.servers, tools.disabledSkills);
       });
+      /**
+       * The environment's managed computer use. Optional for the same reason
+       * as settings; acquiring it returns nothing while the setting is off.
+       */
+      const cuaDriver = yield* Effect.serviceOption(CuaDriver.CuaDriver);
+      /**
+       * Records the thread's session with the managed Cua Driver, when it is
+       * running. A session prepared while it is off keeps its stale answer
+       * until its next prepare, like the browser and device capabilities.
+       */
+      const setMcpSession = Effect.fn("ProviderSessionManagerV2.setMcpSession")(function* (
+        config: McpProviderSessionConfig,
+      ) {
+        // A `cua-driver` the user added in settings wins, as one in Codex's own config does.
+        const userCua = config.tools?.servers.some((server) => server.name === CUA_MCP_SERVER_NAME);
+        const cua =
+          Option.isSome(cuaDriver) && !userCua ? yield* cuaDriver.value.acquire : Option.none();
+        const { cuaDriver: _previous, ...rest } = config;
+        yield* mcpSessions.set(Option.isSome(cua) ? { ...rest, cuaDriver: cua.value } : rest);
+      });
       const eventSink = yield* EventSink.EventSinkV2;
       const commandOutput = yield* CommandOutputHub.CommandOutputHub;
       const promptSuggestionStore = yield* SubscriptionRef.make<
@@ -815,7 +838,7 @@ export const layerWithOptions = (
                     // secret store, so an interruption before the caller gets the credential
                     // releases the reservation, as during resolution.
                     yield* Effect.gen(function* () {
-                      yield* mcpSessions.set({
+                      yield* setMcpSession({
                         ...existing,
                         ...gatewaySignInRequiredFor(threadId),
                         tools: yield* routeThroughGateway(
@@ -855,7 +878,7 @@ export const layerWithOptions = (
                   capabilities,
                   subagent,
                 });
-                yield* mcpSessions.set({
+                yield* setMcpSession({
                   ...credential.config,
                   ...gatewaySignInRequiredFor(threadId),
                   tools: yield* routeThroughGateway(

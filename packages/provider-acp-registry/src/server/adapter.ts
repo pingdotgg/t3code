@@ -338,6 +338,7 @@ export const makeAcpRegistryAdapterV2 = Effect.fn("makeAcpRegistryAdapterV2")(fu
       : {
           clientCapabilitiesMeta: copilotClientCapabilitiesMeta,
           deferMcpTools: true,
+          dropsStdioMcpServers: true,
           registerExtensions: copilotRouting.registerExtensions,
           normalizeSessionUpdate: copilotRouting.normalizeSessionUpdate,
           extractSubagentUpdate: extractCopilotSubagentUpdate,
