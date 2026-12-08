@@ -19,6 +19,7 @@ import {
   type OrchestratorMcpThreadTimelineItem,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { formatThreadExport } from "@t3tools/shared/threadExport";
 import * as Console from "effect/Console";
 import * as Context from "effect/Context";
@@ -30,6 +31,7 @@ import * as Path from "effect/Path";
 import * as References from "effect/References";
 import * as Runtime from "effect/Runtime";
 import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as Stdio from "effect/Stdio";
 import * as Stream from "effect/Stream";
 import { Argument, Command, Flag, GlobalFlag } from "effect/cli";
@@ -1456,14 +1458,23 @@ const threadExportCommand = Command.make("export", {
         });
       }
 
-      const snapshot = yield* Effect.gen(function* () {
-        if (yield* LegacyV1ThreadImporter.hasPendingLegacyTranscript(threadId)) {
-          return yield* new ThreadExportError({
-            detail: `Thread '${threadId}' has migrated V1 history that has not been imported yet. Open the thread in T3 Code once or let the server finish migration, then retry.`,
-          });
-        }
+      const source = yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
         const projections = yield* ProjectionStore.ProjectionStoreV2;
-        return yield* projections.getThreadSnapshot(threadId);
+        return yield* sql
+          .withTransaction(
+            Effect.gen(function* () {
+              if (yield* LegacyV1ThreadImporter.hasPendingLegacyTranscript(threadId)) {
+                return yield* new ThreadExportError({
+                  detail: `Thread '${threadId}' has migrated V1 history that has not been imported yet. Open the thread in T3 Code once or let the server finish migration, then retry.`,
+                });
+              }
+              return yield* projections.getThreadExportProjection(threadId, {
+                includeTools: flags.includeTools,
+              });
+            }),
+          )
+          .pipe(NodeSqliteClient.readOnly);
       }).pipe(
         Effect.catchTags({
           ProjectionStoreThreadNotFoundError: () =>
@@ -1495,7 +1506,13 @@ const threadExportCommand = Command.make("export", {
         ),
       );
 
-      const exported = formatThreadExport(snapshot.projection, {
+      if (source._tag !== "ready") {
+        return yield* new ThreadExportError({
+          detail: `Failed to export thread '${threadId}'.`,
+        });
+      }
+
+      const exported = formatThreadExport(source, {
         format,
         includeTools: flags.includeTools,
       });
