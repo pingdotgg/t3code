@@ -16,7 +16,6 @@ import {
   wouldTextPasteExceedLimit,
   PASTED_TEXT_ATTACHMENT_THRESHOLD_BYTES,
 } from "@t3tools/client-runtime/text-paste";
-import { resolvePendingVoiceSend } from "@t3tools/client-runtime/voice-input";
 import {
   type AssistantCitation,
   AuthOrchestrationOperateScope,
@@ -637,8 +636,10 @@ export function Composer(props: {
     (config) => config !== null,
   );
 
-  const [pendingVoiceSendKey, setPendingVoiceSendKey] = useState<string | null>(null);
-  const voiceSendCommittedRef = useRef(false);
+  const [pendingVoiceSend, setPendingVoiceSend] = useState<{
+    readonly key: string;
+    readonly committed: boolean;
+  } | null>(null);
   const dictation = useDictation({
     ownerKey: composerKey,
     label: props.run !== undefined ? m(msg("Thread")) : m(msg("New thread")),
@@ -651,7 +652,6 @@ export function Composer(props: {
       };
     },
     commit: (text, nextSelection) => {
-      voiceSendCommittedRef.current = true;
       const loader = draftLoaders.get(composerKey);
       if (loader) {
         replaceDraft(text, nextSelection.end);
@@ -711,7 +711,7 @@ export function Composer(props: {
   const empty = !hasContent;
   const showStop = empty && controls?.interruptibleRunId != null && queuedEdit === null;
   const showsDictationSend = dictating && !showStop;
-  const isSendingDictation = pendingVoiceSendKey === composerKey && dictating;
+  const isSendingDictation = pendingVoiceSend?.key === composerKey && dictating;
   const showResume =
     empty && !showStop && !workspaceBlocked && queuedEdit === null && controls?.canResume === true;
   const compaction = useCompactBeforeSend(props.threadRef, composerKey, {
@@ -921,11 +921,12 @@ export function Composer(props: {
     settle(failure);
   };
 
-  const sendDictation = () => {
+  const sendDictation = async () => {
     if (phase !== "recording" || !canSendWithoutContent) return;
-    voiceSendCommittedRef.current = false;
-    setPendingVoiceSendKey(composerKey);
-    dictation.stop();
+    const key = composerKey;
+    setPendingVoiceSend({ key, committed: false });
+    const committed = await dictation.stop();
+    setPendingVoiceSend(committed ? { key, committed: true } : null);
   };
 
   const sendPendingVoiceDraft = useEffectEvent(() => {
@@ -933,18 +934,11 @@ export function Composer(props: {
   });
 
   useEffect(() => {
-    const action = resolvePendingVoiceSend({
-      pending: pendingVoiceSendKey !== null,
-      committed: voiceSendCommittedRef.current,
-      targetsCurrentDraft: pendingVoiceSendKey === composerKey,
-      phase,
-      canSend,
-    });
-    if (action === "wait") return;
-    voiceSendCommittedRef.current = false;
-    setPendingVoiceSendKey(null);
-    if (action === "send") sendPendingVoiceDraft();
-  }, [canSend, composerKey, pendingVoiceSendKey, phase]);
+    if (!pendingVoiceSend?.committed) return;
+    // oxlint-disable-next-line react/set-state-in-effect -- Consumes the committed voice send so it runs once.
+    setPendingVoiceSend(null);
+    if (pendingVoiceSend.key === composerKey && canSend) sendPendingVoiceDraft();
+  }, [canSend, composerKey, pendingVoiceSend]);
 
   const resume = async () => {
     if (resuming || props.run === undefined) return;

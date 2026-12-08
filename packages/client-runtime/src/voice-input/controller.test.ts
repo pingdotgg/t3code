@@ -2,7 +2,6 @@ import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {
   resetVoiceInputGlobalsForTests,
-  resolvePendingVoiceSend,
   resolveTranscriptCommit,
   VoiceInputController,
   VOICE_RECORDING_LIMIT_SECONDS,
@@ -94,7 +93,7 @@ describe("environment voice input", () => {
       getTranscriber: () => ({ prepare: async () => preparedTranscription(transcribe) }),
     });
     await harness.controller.start();
-    await harness.controller.stop();
+    expect(await harness.controller.stop()).toBe(false);
     expect(harness.controller.currentState.phase).toBe("error");
     expect(harness.deleted).toEqual([]);
 
@@ -294,7 +293,7 @@ describe("VoiceInputController", () => {
       error: null,
       url: "file:///voice.m4a",
     });
-    await stopping;
+    expect(await stopping).toBe(true);
 
     expect(harness.commits).toEqual([
       { text: "hello new text", selection: { start: 14, end: 14 } },
@@ -352,7 +351,7 @@ describe("VoiceInputController", () => {
       expect(prepare).not.toHaveBeenCalled();
       expect(next.recorder.prepareToRecordAsync).not.toHaveBeenCalled();
       audioRelease.resolve(undefined);
-      await stopping;
+      expect(await stopping).toBe(false);
       await nextStart;
 
       expect(harness.commits).toEqual([]);
@@ -468,42 +467,5 @@ describe("VoiceInputController", () => {
     expect(signal.aborted).toBe(true);
     expect(harness.controller.currentState.error).toBe("Audio route changed");
     expect(harness.deleted).toEqual(["file:///voice.m4a", "file:///reset-empty.m4a"]);
-  });
-});
-
-describe("resolvePendingVoiceSend", () => {
-  const ready = {
-    pending: true,
-    committed: true,
-    targetsCurrentDraft: true,
-    phase: "idle",
-    canSend: true,
-  } as const;
-
-  it.each([
-    ["the transcript landed and the draft can be sent", ready, "send"],
-    ["the draft cannot be sent, so the transcript stays", { ...ready, canSend: false }, "clear"],
-    [
-      "dictation was cancelled before the transcript landed",
-      { ...ready, committed: false },
-      "clear",
-    ],
-    ["transcription failed", { ...ready, committed: false, phase: "error" }, "clear"],
-    ["recording is still finishing", { ...ready, committed: false, phase: "recording" }, "wait"],
-    ["transcription is running", { ...ready, committed: false, phase: "transcribing" }, "wait"],
-    [
-      "post-processing is running",
-      { ...ready, committed: false, phase: "post-processing" },
-      "wait",
-    ],
-    ["no voice send was requested", { ...ready, pending: false }, "wait"],
-    ["the composer moved to another draft", { ...ready, targetsCurrentDraft: false }, "clear"],
-    [
-      "the composer moved to another draft mid-recording",
-      { ...ready, committed: false, targetsCurrentDraft: false, phase: "recording" },
-      "clear",
-    ],
-  ] as const)("%s", (_case, input, expected) => {
-    expect(resolvePendingVoiceSend(input)).toBe(expected);
   });
 });

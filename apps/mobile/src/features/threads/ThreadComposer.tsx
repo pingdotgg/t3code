@@ -115,7 +115,6 @@ import { ComposerQueuedEditAttachments } from "./ComposerQueuedEdit";
 import { useComposerCommandMenu } from "./use-composer-command-menu";
 import type { ComposerEnvironmentCandidate } from "@t3tools/client-runtime/composerThreadItems";
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
-import { resolvePendingVoiceSend } from "@t3tools/client-runtime/voice-input";
 import {
   ComposerDictationCancelAction,
   ComposerDictationDraftContent,
@@ -467,18 +466,17 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     offersSideChat: props.offersSideChat === true,
   });
   // Stop-and-send: the transcript lands asynchronously, so the send waits for its commit.
-  const [pendingVoiceSendKey, setPendingVoiceSendKey] = useState<string | null>(null);
-  const voiceSendCommittedRef = useRef(false);
+  const [pendingVoiceSend, setPendingVoiceSend] = useState<{
+    readonly key: string;
+    readonly committed: boolean;
+  } | null>(null);
   const voiceInput = useVoiceInputController({
     ownerKey: composerDraftKey,
     label: props.selectedThread.title || gt`Untitled thread`,
     readDraftMessage: () => getComposerDraftSnapshot(composerDraftKey).text,
     selection: composerMenu.selection,
     hidden: props.hidden,
-    onChangeDraftMessage: (text) => {
-      voiceSendCommittedRef.current = true;
-      setComposerDraftText(composerDraftKey, text);
-    },
+    onChangeDraftMessage: (text) => setComposerDraftText(composerDraftKey, text),
     onChangeSelection: composerMenu.onSelectionChange,
   });
   const isSubmissionLocked =
@@ -493,7 +491,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     voiceInput.state.phase === "transcribing" || voiceInput.state.phase === "post-processing";
   // Stop agent keeps its place, as on web; otherwise active dictation offers a one-tap send.
   const showsDictationSend = isVoiceInputPresented && !showStopAction;
-  const isSendingDictation = pendingVoiceSendKey === composerDraftKey && isVoiceInputPresented;
+  const isSendingDictation = pendingVoiceSend?.key === composerDraftKey && isVoiceInputPresented;
   const isExpanded = isFocused || settingsSheetPresentation.keepsComposerExpanded;
   const { usesLargeControls, paddingVertical: surfacePaddingVertical } = useComposerChrome();
   const [compactRowWidth, setCompactRowWidth] = useState(0);
@@ -642,31 +640,25 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     onSubmit: (followUp) => void handleSend(followUp),
   });
 
-  const sendDictation = () => {
+  const sendDictation = async () => {
     if (voiceInput.state.phase !== "recording" || !canSendWithoutContent) return;
-    voiceSendCommittedRef.current = false;
-    setPendingVoiceSendKey(composerDraftKey);
-    void voiceInput.stop();
+    const key = composerDraftKey;
+    setPendingVoiceSend({ key, committed: false });
+    const committed = await voiceInput.stop();
+    setPendingVoiceSend(committed ? { key, committed: true } : null);
   };
 
   const sendPendingVoiceDraft = useEffectEvent(() => {
     void handleSend();
   });
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a stop-and-send tap sends only after the transcript commits; handleSend reads render state that is stale at tap time
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- handleSend needs the render that has the committed transcript; the tap-time closure still has the submission lock
   useEffect(() => {
-    const action = resolvePendingVoiceSend({
-      pending: pendingVoiceSendKey !== null,
-      committed: voiceSendCommittedRef.current,
-      targetsCurrentDraft: pendingVoiceSendKey === composerDraftKey,
-      phase: voiceInput.state.phase,
-      canSend,
-    });
-    if (action === "wait") return;
-    voiceSendCommittedRef.current = false;
-    setPendingVoiceSendKey(null);
-    if (action === "send") sendPendingVoiceDraft();
-  }, [canSend, composerDraftKey, pendingVoiceSendKey, voiceInput.state.phase]);
+    if (!pendingVoiceSend?.committed) return;
+    // oxlint-disable-next-line react/set-state-in-effect -- Consumes the committed voice send so it runs once.
+    setPendingVoiceSend(null);
+    if (pendingVoiceSend.key === composerDraftKey && canSend) sendPendingVoiceDraft();
+  }, [canSend, composerDraftKey, pendingVoiceSend]);
 
   const lockedProviderInstanceId = props.canSwitchProvider
     ? undefined

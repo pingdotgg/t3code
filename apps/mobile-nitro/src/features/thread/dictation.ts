@@ -16,7 +16,7 @@ export type Dictation = {
   readonly elapsedSeconds: number;
   readonly levels: ReadonlyArray<number>;
   readonly start: () => void;
-  readonly stop: () => void;
+  readonly stop: () => Promise<boolean>;
   readonly cancel: () => void;
 };
 
