@@ -28,6 +28,7 @@ import * as ProviderHostLive from "./ProviderHostLive.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
 import type { ServerProvider } from "@t3tools/contracts";
+import { validateModelOptions } from "../mcp/OrchestratorMcpService.ts";
 import {
   buildAntigravityModelsFromSession,
   makeAntigravityProvider,
@@ -265,8 +266,10 @@ describe("Antigravity model catalog", () => {
 
     expect(thinkingOf("gemini")).toMatchObject({ id: "thinking_level", currentValue: "high" });
     expect(thinkingOf("claude")).toMatchObject({ id: "thinking_level", currentValue: "low" });
-    expect(thinkingOf("plain")).toBeUndefined();
-    expect(thinkingOf("unseen")).toBeUndefined();
+    expect(models.find((model) => model.slug === "plain")?.capabilities).toEqual({
+      optionDescriptors: [],
+    });
+    expect(models.find((model) => model.slug === "unseen")?.capabilities).toBeNull();
   });
 });
 
@@ -469,7 +472,10 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
       );
       yield* harness.provider.onConfigOptionsUpdated(configOptions);
       expect((yield* nextSnapshot)[0]).toMatchObject({
-        models: buildAntigravityModelsFromSession({ configOptions }),
+        models: buildAntigravityModelsFromSession({ configOptions }, new Map(), {
+          defaultModel: "gemini-3.8-flash-high",
+          authoritative: false,
+        }),
         auth: before.auth,
         workspaceSnapshots: before.workspaceSnapshots,
         slashCommands: expectedCommands,
@@ -539,7 +545,7 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
           currentValue: "high",
         });
         expect(carbon?.isDefault).toBeUndefined();
-        expect(carbon?.capabilities?.optionDescriptors).toEqual([]);
+        expect(carbon?.capabilities).toBeNull();
 
         // Updating an observed model's choices keeps its recorded default while still offered,
         // and falls back if the agent removes that default.
@@ -646,6 +652,49 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
           updatedAfterFresh.models.find((model) => model.slug === "carbon")?.aliases,
         ).toContain(ANTIGRAVITY_DEFAULT_MODEL);
       }),
+  );
+
+  it.effect("passes requested thinking options through MCP validation for unobserved models", () =>
+    Effect.gen(function* () {
+      const thinking = {
+        id: "thought_level",
+        name: "Thinking Level",
+        category: "thought_level",
+        type: "select",
+        currentValue: "high",
+        options: ["low", "medium", "high", "xhigh"].map((value) => ({ value, name: value })),
+      } satisfies EffectAcpSchema.SessionConfigOption;
+      const catalog = {
+        ...modelConfig,
+        currentValue: "gemini-4-neon",
+        options: [
+          { value: "gemini-4-neon", name: "Gemini 4 Neon" },
+          { value: "gemini-4-carbon", name: "Gemini 4 Carbon" },
+        ],
+      } satisfies EffectAcpSchema.SessionConfigOption;
+
+      const harness = yield* makeHarness();
+      yield* harness.initialize;
+      yield* harness.provider.onSessionStarted(
+        {
+          ...started,
+          sessionSetupResult: {
+            sessionId: "session-initial",
+            configOptions: [catalog, thinking],
+          },
+        },
+        "/workspace",
+      );
+      const snapshot = yield* harness.provider.snapshot.getSnapshot;
+      expect(
+        snapshot.models.find((model) => model.slug === "gemini-4-carbon")?.capabilities,
+      ).toBeNull();
+      expect(
+        yield* validateModelOptions(snapshot, "gemini-4-carbon", [
+          { id: "thought_level", value: "high" },
+        ]),
+      ).toEqual([{ id: "thought_level", value: "high" }]);
+    }),
   );
 
   it.effect("retains known account metadata when a local health check fails", () =>

@@ -316,7 +316,9 @@ const mergeProviderModels = (
     if (!previousModel) {
       return model;
     }
-    const retainCapabilities = !hasModelCapabilities(model) && hasModelCapabilities(previousModel);
+    const retainCapabilities =
+      (!hasModelCapabilities(model) && hasModelCapabilities(previousModel)) ||
+      (model.capabilities === null && previousModel.capabilities !== null);
     const retainDefault = preserveDefault && previousModel.isDefault === true;
     if (!retainCapabilities && !retainDefault) {
       return model;

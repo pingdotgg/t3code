@@ -74,10 +74,15 @@ type ThinkingConfig = NonNullable<ReturnType<typeof antigravityThinkingConfig>>;
 /** Thinking options each model reported when selected; `null` means it has none. */
 export type AntigravityThinkingLevels = ReadonlyMap<string, ThinkingConfig | null>;
 
-function thinkingCapabilities(config: ThinkingConfig | null | undefined) {
-  const descriptor = config
-    ? acpProviderOptionDescriptors({ configOptions: [config], modeState: undefined })[0]
-    : undefined;
+function thinkingCapabilities(
+  config: ThinkingConfig | null | undefined,
+): ServerProviderModel["capabilities"] {
+  if (config === undefined) return null;
+  if (config === null) return EMPTY_MODEL_CAPABILITIES;
+  const descriptor = acpProviderOptionDescriptors({
+    configOptions: [config],
+    modeState: undefined,
+  })[0];
   if (descriptor?.type !== "select") return EMPTY_MODEL_CAPABILITIES;
   return createModelCapabilities({ optionDescriptors: [descriptor] });
 }
@@ -160,7 +165,7 @@ export function buildAntigravityModelsFromSession(
         ...(entry.value === defaultModel
           ? { isDefault: true, aliases: [ANTIGRAVITY_DEFAULT_MODEL] }
           : {}),
-        // Levels differ per model; an unobserved model reports none so the registry keeps its cached ones.
+        // Unobserved models report null so the registry retains cached levels and MCP passes options through.
         capabilities: thinkingCapabilities(observed),
       },
     ];

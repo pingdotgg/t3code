@@ -1949,6 +1949,28 @@ it.layer(
         ProviderRegistry.mergeProviderSnapshot(previousProvider, refreshedProvider).models,
         [...previousProvider.models],
       );
+
+      const confirmedEmpty = {
+        ...previousProvider,
+        models: [
+          {
+            slug: "plain-model",
+            name: "Plain",
+            isCustom: false,
+            capabilities: createModelCapabilities({ optionDescriptors: [] }),
+          },
+        ],
+      } satisfies ServerProvider;
+      const unobservedUpdate = {
+        ...confirmedEmpty,
+        checkedAt: "2026-04-14T00:01:00.000Z",
+        models: [{ slug: "plain-model", name: "Plain", isCustom: false, capabilities: null }],
+      } satisfies ServerProvider;
+      assert.deepStrictEqual(
+        ProviderRegistry.mergeProviderSnapshot(confirmedEmpty, unobservedUpdate).models[0]
+          ?.capabilities,
+        { optionDescriptors: [] },
+      );
     });
 
     it.effect("invalidates model caches only for an explicit model refresh", () =>
