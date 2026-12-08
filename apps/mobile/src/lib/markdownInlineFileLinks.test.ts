@@ -7,7 +7,8 @@ import { ENRICHED_INLINE_FILE_LINK_REGEX } from "./enrichedLinkPresentation";
 import {
   markdownForNativeRendering,
   markdownWithInlineFileLinks,
-  markdownWithHtml,
+  markdownForNativeParsing,
+  markdownWithTableBreaks,
 } from "./markdownDocument";
 
 const rewrite = (markdown: string) =>
@@ -46,21 +47,24 @@ describe("inline code that names a file", () => {
       "HTML",
       '<details>\n<summary>Files</summary>\n\nSee `src/math.ts:2`\n| `./README.md` |\n|---|\n| ok |\n<img alt="A &amp; B" src="https://example.com/a.png?a=1&amp;b=2">\n</details>',
     ],
-  ])("preserves the two-pass output for every streamed prefix: %s", (_name, fixture) => {
-    for (const ending of ["\n", "\r\n", "\r"]) {
-      const document = fixture.replaceAll("\n", ending);
-      for (let length = 0; length <= document.length; length++) {
-        const prefix = document.slice(0, length);
-        const expected = previousTableBreaks(
-          previousFileLinks(markdownWithHtml(prefix), ENRICHED_INLINE_FILE_LINK_REGEX),
-        );
-        expect(
-          markdownForNativeRendering(prefix, ENRICHED_INLINE_FILE_LINK_REGEX),
-          JSON.stringify(prefix),
-        ).toBe(expected);
+  ])(
+    "matches the separate file-link and table passes for every streamed prefix: %s",
+    (_name, fixture) => {
+      for (const ending of ["\n", "\r\n", "\r"]) {
+        const document = fixture.replaceAll("\n", ending);
+        for (let length = 0; length <= document.length; length++) {
+          const prefix = document.slice(0, length);
+          const expected = markdownWithTableBreaks(
+            previousFileLinks(markdownForNativeParsing(prefix), ENRICHED_INLINE_FILE_LINK_REGEX),
+          );
+          expect(
+            markdownForNativeRendering(prefix, ENRICHED_INLINE_FILE_LINK_REGEX),
+            JSON.stringify(prefix),
+          ).toBe(expected);
+        }
       }
-    }
-  });
+    },
+  );
 
   it("becomes a link to the same path", () => {
     expect(rewrite("See `/tmp/claude-1000/...`.")).toBe("See `/tmp/claude-1000/...`.");
@@ -124,67 +128,5 @@ function previousFileLinks(markdown: string, fileLink: RegExp): string {
   visit(parser.parse(markdown));
   for (const edit of edits.toReversed())
     markdown = markdown.slice(0, edit.start) + edit.content + markdown.slice(edit.end);
-  return markdown;
-}
-
-// A delimiter row such as `|---|:--:|`, possibly inside a blockquote or list item.
-function isTableDelimiterRow(line: string): boolean {
-  if (!line.includes("-")) return false;
-  const row = line.replace(/^[ \t>]+/, "").trim();
-  return row
-    .replace(/^\||\|$/g, "")
-    .split("|")
-    .every((cell) => /^:?-+:?$/.test(cell.trim()));
-}
-
-// Cheap pre-check for a delimiter row two lines below text, so most messages skip the parse.
-function mayHaveTableUnderText(markdown: string): boolean {
-  if (!markdown.includes("|")) return false;
-  const lines = markdown.split(/\r\n|\r|\n/);
-  for (let index = 2; index < lines.length; index += 1) {
-    if (isTableDelimiterRow(lines[index]!) && /[^\s>]/.test(lines[index - 2]!)) return true;
-  }
-  return false;
-}
-
-/**
- * GFM lets a table interrupt a paragraph, but the native parser (md4c) only starts a table
- * on a paragraph's first line, so a table right under a line of text renders as one
- * run-on paragraph. Insert the blank line md4c needs before each such table.
- */
-function previousTableBreaks(markdown: string): string {
-  if (!mayHaveTableUnderText(markdown)) return markdown;
-  const lineStarts: number[] = [];
-  const visit = (node: MarkdownNode) => {
-    if (!("children" in node)) return;
-    node.children.forEach((child, index) => {
-      const previous = node.children[index - 1];
-      const start = child.position?.start;
-      if (
-        child.type === "table" &&
-        previous?.type === "paragraph" &&
-        start?.offset !== undefined &&
-        previous.position?.end.line === start.line - 1
-      )
-        lineStarts.push(
-          Math.max(
-            markdown.lastIndexOf("\n", start.offset - 1),
-            markdown.lastIndexOf("\r", start.offset - 1),
-          ) + 1,
-        );
-      visit(child);
-    });
-  };
-  visit(parser.parse(markdown));
-  for (const lineStart of lineStarts.toReversed()) {
-    // The header row may be a lazy line without its container markers (`>` or list indent),
-    // so copy the delimiter row's markers onto the blank line and the header row.
-    const [, header = "", cells = "", ending = "\n", markers = ""] =
-      /^([ \t>]*)([^\r\n]*)(\r\n|\r|\n)([ \t>]*)/.exec(markdown.slice(lineStart)) ?? [];
-    markdown =
-      markdown.slice(0, lineStart) +
-      `${markers.trimEnd()}${ending}${markers}${cells}` +
-      markdown.slice(lineStart + header.length + cells.length);
-  }
   return markdown;
 }

@@ -308,7 +308,7 @@ export function markdownWithHtml(markdown: string): string {
                 : [],
             ),
           );
-    for (const child of children) {
+    for (const [index, child] of children.entries()) {
       const start = child.position?.start.offset;
       const end = child.position?.end.offset;
       const linkLabel = inLink || (anchors?.open ?? 0) > 0;
@@ -328,6 +328,20 @@ export function markdownWithHtml(markdown: string): string {
       // Text before an outermost link is never edited, so this edit cannot overlap another.
       if (content.startsWith("[") && !linkLabel && bangBefore(source, start))
         edits.push({ start: start - 1, end: start, content: "\\!" });
+      const previous = children[index - 1];
+      if (
+        previous?.type === "table" &&
+        previous.position?.end.line !== undefined &&
+        child.position?.start.line === previous.position.end.line + 1 &&
+        (node.type === "root" || node.type === "blockquote" || node.type === "listItem") &&
+        (end !== source.length || child.value.includes(">"))
+      ) {
+        let lineStart = start;
+        while (lineStart > 0 && !/[\r\n]/.test(source[lineStart - 1]!)) lineStart -= 1;
+        const prefix = source.slice(lineStart, start);
+        const ending = /\r\n|[\r\n]/.exec(source)?.[0] ?? "\n";
+        edits.push({ start: lineStart, end: lineStart, content: `${prefix.trimEnd()}${ending}` });
+      }
       edits.push({ start, end, content });
     }
   };
@@ -529,20 +543,24 @@ function mayNeedTableNormalization(markdown: string): boolean {
   const lines = markdown.split(/\r\n|\r|\n/);
   for (let index = 1; index < lines.length; index += 1) {
     if (PIPELESS_ALIGNED_DELIMITER.test(lines[index]!)) return true;
-    if (index >= 2 && isTableDelimiterRow(lines[index]!) && /[^\s>]/.test(lines[index - 2]!))
-      return true;
+    if (isTableDelimiterRow(lines[index]!)) return true;
   }
   return false;
 }
 
-/** Source line ranges keep image splitting from breaking a table into separate documents. */
+/** Keep tables and their containing list items together when splitting around images. */
 export function markdownTableLineRanges(
   markdown: string,
 ): ReadonlyArray<readonly [number, number]> {
   if (!markdown.includes("-")) return [];
   const ranges: Array<readonly [number, number]> = [];
+  const containsTable = (node: MarkdownNode): boolean =>
+    node.type === "table" || ("children" in node && node.children.some(containsTable));
   const visit = (node: MarkdownNode) => {
-    if (node.type === "table" && node.position) {
+    if (
+      (node.type === "table" || (node.type === "listItem" && containsTable(node))) &&
+      node.position
+    ) {
       ranges.push([node.position.start.line - 1, node.position.end.line - 1]);
     } else if ("children" in node) node.children.forEach(visit);
   };

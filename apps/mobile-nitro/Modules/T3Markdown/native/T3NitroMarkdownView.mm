@@ -1874,12 +1874,13 @@ static void T3UpdateNestedViewports(UIView *view, ENRMVisibleArea *area, BOOL fo
   }
 
   // A just-closed block keeps its view without an update; its pending state still changes.
-  [_segmentViews enumerateObjectsUsingBlock:^(UIView *segment, NSUInteger index, BOOL *stop) {
+  NSArray<UIView *> *descendants = ENRMDescendantSegmentViews(_segmentViews);
+  UIView *pending = _streaming && endsInsideOpenCodeFence ? descendants.lastObject : nil;
+  for (UIView *segment in descendants) {
     if ([segment isKindOfClass:[ENRMCodeBlockContainerView class]]) {
-      ((ENRMCodeBlockContainerView *)segment).pending =
-          self->_pendingCodeBlockSegment != nil && index == self->_segmentViews.count - 1;
+      ((ENRMCodeBlockContainerView *)segment).pending = segment == pending;
     }
-  }];
+  }
   os_signpost_interval_end(log, signpost, "Markdown reconcile views");
   _needsSegmentViewportSync = YES;
   [self setNeedsLayout];

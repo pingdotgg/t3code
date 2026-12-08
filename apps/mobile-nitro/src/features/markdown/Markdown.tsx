@@ -84,8 +84,10 @@ export function prewarmMarkdown(
   if (options?.splitImages) {
     const parts = markdownParts(text);
     for (const part of parts) {
-      if (part.kind !== "markdown" || part.text.trim().length === 0) continue;
-      const prepared = markdownForNativeRendering(part.text);
+      if (part.kind !== "markdown") continue;
+      const source = parts.length === 1 ? text : part.text;
+      if (source.trim().length === 0) continue;
+      const prepared = markdownForNativeRendering(source);
       prewarmHost.prewarm(prepared, styleJson, markdownLinksJson(prepared, fileColor), width);
     }
     return;

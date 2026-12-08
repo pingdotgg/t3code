@@ -184,7 +184,9 @@ export const markdownWithMultilineFileLinks = (markdown: string) =>
 
 /** Both visible and prewarmed documents need paragraph starts for md4c tables. */
 export const markdownForNativeRendering = cached((markdown: string): string =>
-  markdownWithTableBreaks(markdownWithMultilineFileLinks(markdown)),
+  markdownWithTableBreaks(
+    rewriteImageUrls(markdownWithMultilineFileLinks(markdown), new Map(), true),
+  ),
 );
 
 /** Destinations and inline code spans the renderer links, as it will see their URLs. */
@@ -476,32 +478,18 @@ function parseMarkdownImageAt(
   return null;
 }
 
-/** Collects link reference definitions outside fenced code blocks. */
-function collectReferenceDefinitions(lines: ReadonlyArray<string>): Map<string, string> {
+/** Use the renderer's definitions so wrapped destinations and first-definition order agree. */
+const collectReferenceDefinitions = cached((markdown: string) => {
   const definitions = new Map<string, string>();
-  let fence: string | null = null;
-  for (const line of lines) {
-    const marker = fenceMarker(line, fence);
-    if (fence !== null) {
-      if (marker !== undefined && marker[0] === fence[0] && marker.length >= fence.length) {
-        fence = null;
-      }
-      continue;
-    }
-    if (marker !== undefined) {
-      fence = marker;
-      continue;
-    }
+  for (const line of markdownReferenceDefinitions(markdown)) {
     const match = LINK_REF_DEF.exec(line);
     if (match !== null) {
       const label = normalizeRefLabel(match[1]!);
-      if (!definitions.has(label)) {
-        definitions.set(label, (match[2] ?? match[3]!).trim());
-      }
+      if (!definitions.has(label)) definitions.set(label, (match[2] ?? match[3]!).trim());
     }
   }
   return definitions;
-}
+});
 
 interface LineImageToken {
   readonly start: number;
@@ -609,7 +597,7 @@ export const markdownParts = cached((markdown: string): ReadonlyArray<MarkdownPa
   }
   const rawLines = markdown.split(/\r\n|[\r\n]/);
   const definitions = markdown.includes("]:")
-    ? collectReferenceDefinitions(rawLines)
+    ? collectReferenceDefinitions(markdown)
     : new Map<string, string>();
   const rewritten = multilineFileLinks(markdown);
   const tableLines = markdownTableLineRanges(rewritten.markdown);
@@ -684,9 +672,9 @@ export const markdownParts = cached((markdown: string): ReadonlyArray<MarkdownPa
  */
 export function extractInlineMarkdownImageUrls(markdown: string): ReadonlyArray<string> {
   if (!markdown.includes("![") && !/<img\b/i.test(markdown)) return [];
-  const rawLines = markdown.split(/\r?\n/);
+  const rawLines = markdown.split(/\r\n|[\r\n]/);
   const definitions = markdown.includes("]:")
-    ? collectReferenceDefinitions(rawLines)
+    ? collectReferenceDefinitions(markdown)
     : new Map<string, string>();
   const urls: string[] = [];
   const seen = new Set<string>();
@@ -721,12 +709,23 @@ export function rewriteInlineMarkdownImageUrls(
   markdown: string,
   replacements: ReadonlyMap<string, string>,
 ): string {
-  if (replacements.size === 0 || (!markdown.includes("![") && !/<img\b/i.test(markdown))) {
+  return rewriteImageUrls(markdown, replacements, false);
+}
+
+function rewriteImageUrls(
+  markdown: string,
+  replacements: ReadonlyMap<string, string>,
+  normalizeHtml: boolean,
+): string {
+  if (
+    (replacements.size === 0 && !normalizeHtml) ||
+    (!markdown.includes("![") && !/<img\b/i.test(markdown))
+  ) {
     return markdown;
   }
-  const rawLines = markdown.split(/\r?\n/);
+  const rawLines = markdown.split(/\r\n|[\r\n]/);
   const definitions = markdown.includes("]:")
-    ? collectReferenceDefinitions(rawLines)
+    ? collectReferenceDefinitions(markdown)
     : new Map<string, string>();
   let fence: string | null = null;
   let changed = false;
@@ -786,7 +785,9 @@ export function rewriteInlineMarkdownImageUrls(
         const match = HTML_IMG_TAG.exec(line);
         if (match !== null && match.index === pos) {
           const parsed = parseHtmlImgTag(match[0]);
-          const replacement = parsed ? replacements.get(parsed.url) : undefined;
+          const replacement = parsed
+            ? (replacements.get(parsed.url) ?? (normalizeHtml ? parsed.url : undefined))
+            : undefined;
           if (parsed !== null && replacement !== undefined) {
             changed = true;
             const escapedAlt = parsed.alt.replace(/[\\[\]]/g, "\\$&");
