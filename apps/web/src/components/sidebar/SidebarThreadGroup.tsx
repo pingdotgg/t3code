@@ -59,7 +59,7 @@ import {
 } from "../ui/menu";
 
 type Thread = EnvironmentThreadShell;
-interface Outline {
+export interface Outline {
   readonly id: string;
   readonly group: ThreadGroup;
   readonly members: readonly Thread[];
@@ -72,14 +72,12 @@ interface Outline {
   readonly sharedWakeAt: string | null;
 }
 
-/** The group of a heading's row id. Undefined for a thread row. */
-export const outlineGroupId = (rowId: string) => /^group:[a-z]+:(.+)$/.exec(rowId)?.[1];
-/** The section a heading's row id lists in. */
-export const outlineSection = (rowId: string) => /^group:([a-z]+):/.exec(rowId)?.[1];
+type OutlineSection = readonly [SidebarSection, readonly Thread[], folder?: string];
 
-// One outline for each group in each section. `collapsed` holds group ids.
+// One outline for each group in each section, or in each project folder of a section.
+// `collapsed` holds group ids.
 function sidebarOutlines(
-  sections: ReadonlyArray<readonly [SidebarSection, readonly Thread[]]>,
+  sections: ReadonlyArray<OutlineSection>,
   collapsed: ReadonlySet<string>,
   activeKey: string | null,
   projects: ReadonlyMap<string, string>,
@@ -91,10 +89,10 @@ function sidebarOutlines(
     const key = `${t.environmentId}:${t.projectId}`;
     return projects.get(key) ?? key;
   };
-  for (const [section, threads] of sections) {
+  for (const [section, threads, folder] of sections) {
     for (const [groupId, members] of threadGroups(threads)) {
       const keys = members.map((t) => scopedThreadKey(scopeThreadRef(t.environmentId, t.id)));
-      const id = `group:${section}:${groupId}`;
+      const id = `group:${section}:${groupId}${folder === undefined ? "" : `:${folder}`}`;
       const outline = {
         id,
         group: members[0]!.group!,
@@ -127,7 +125,7 @@ const NO_COLLAPSED_GROUPS: ReadonlyArray<string> = [];
  * sides of a hook call stops the compiler from caching the drag callbacks.
  */
 export function useSidebarOutlines(input: {
-  readonly sections: ReadonlyArray<readonly [SidebarSection, readonly Thread[]]>;
+  readonly sections: ReadonlyArray<OutlineSection>;
   readonly routeKey: string | null;
   /** Every thread key the sections list, in order. */
   readonly threadKeys: readonly string[];
@@ -195,6 +193,8 @@ export function SidebarThreadGroup(props: {
   draggable: boolean;
   /** The drag left the list, so the heading stays in place. */
   contextDrag: boolean;
+  /** The tree row of the project folder this heading sits in. */
+  folderRow?: string | undefined;
   onToggle: () => void;
   onSettle: () => void;
   timestampFormat: TimestampFormat;
@@ -258,7 +258,8 @@ export function SidebarThreadGroup(props: {
         type="button"
         data-sidebar-row={id}
         data-sidebar-parent={
-          section === "active" || section === "pinned" ? undefined : `shelf:${section}`
+          props.folderRow ??
+          (section === "active" || section === "pinned" ? undefined : `shelf:${section}`)
         }
         aria-expanded={!collapsed}
         onClick={props.onToggle}
