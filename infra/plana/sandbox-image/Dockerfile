@@ -9,11 +9,6 @@ ARG T3_STATE_ROOT
 RUN apt-get update \
   && apt-get install -y --no-install-recommends ca-certificates curl file git jq less procps \
     python3 ripgrep sudo tmux tzdata unzip wget xz-utils zip \
-  && curl -fsSL https://pkgs.tailscale.com/stable/debian/trixie.noarmor.gpg \
-    -o /usr/share/keyrings/tailscale-archive-keyring.gpg \
-  && curl -fsSL https://pkgs.tailscale.com/stable/debian/trixie.tailscale-keyring.list \
-    -o /etc/apt/sources.list.d/tailscale.list \
-  && apt-get update && apt-get install -y --no-install-recommends tailscale \
   && rm -rf /var/lib/apt/lists/* \
   && curl -fsSL "$CLOUDFLARED_URL" -o "$CLOUDFLARED_PATH" \
   && echo "$CLOUDFLARED_SHA256  $CLOUDFLARED_PATH" | sha256sum -c - \

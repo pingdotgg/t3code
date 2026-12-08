@@ -26,9 +26,8 @@ const SANDBOX_ENV_NAMES = [
   "T3CODE_CLERK_CLI_OAUTH_CLIENT_ID",
   "T3CODE_HOSTED_APP_URL",
   "T3CODE_WORKSPACE_MCP_TOKEN",
-  // Demo defaults: one shared Claude key, and a tailnet key so the sandbox reaches Executor.
+  // Demo default: one shared Claude key.
   "ANTHROPIC_API_KEY",
-  "PLANA_TAILSCALE_AUTHKEY",
   // The sandbox runs as root; Claude Code allows full-access mode there only with this set.
   "IS_SANDBOX",
 ] as const;
