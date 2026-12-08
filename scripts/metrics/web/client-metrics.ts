@@ -938,10 +938,12 @@ const INTERACTIONS: Record<InteractionCase, { readonly thread: ThreadName; reado
         // mid-gesture, or a gesture stopped at the unloaded edge, is not the scroll being scored.
         const loadEarlier = scroller.getByText(/^Load(ing)? earlier turns/);
         const history = yield* browserPromise("load history to scroll through", async () => {
-          for (let page = 0; page < SCROLL_PRELOAD_PAGES; page++) {
+          // Measures once more after the last page, so a last page that reaches the target counts.
+          for (let page = 0; ; page++) {
             const loaded = (await measure()).scrollable;
             if (loaded >= SCROLL_DISTANCE_PX + SCROLL_HEADROOM_PX)
               return { scrollable: loaded, stalled: false };
+            if (page === SCROLL_PRELOAD_PAGES) break;
             await scroller.evaluate((element) => {
               element.scrollTop = 0;
             });
