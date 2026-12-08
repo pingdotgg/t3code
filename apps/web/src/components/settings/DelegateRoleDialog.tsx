@@ -56,7 +56,7 @@ export interface DelegateRoleDialogProps {
   readonly environmentId: EnvironmentId | null;
   readonly modelDisabledReason: (instanceId: ProviderInstanceId, model: string) => string | null;
   readonly onOpenProviderSetup: (instanceId: ProviderInstanceId) => void;
-  readonly onSave: (result: DelegateRoleSaveResult) => void;
+  readonly onSave: (result: DelegateRoleSaveResult) => Promise<boolean> | boolean | void;
 }
 
 type DelegateRoleFormProps = Omit<DelegateRoleDialogProps, "open">;
@@ -78,6 +78,8 @@ function DelegateRoleForm({
   const [descriptionText, setDescriptionText] = useState("");
   const [draftSelection, setDraftSelection] = useState<ModelSelection | null>(null);
   const [promptText, setPromptText] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [saveFailed, setSaveFailed] = useState(false);
 
   const normalizedName = normalizeDelegateRoleName(rawName);
   const nameValid = isValidDelegateRoleName(normalizedName);
@@ -96,9 +98,9 @@ function DelegateRoleForm({
     (entry) => entry.instanceId === effectivePickerSelection?.instanceId,
   );
 
-  const canSave = nameValid && !nameDuplicate;
+  const canSave = nameValid && !nameDuplicate && !saving;
 
-  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
+  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!canSave) return;
     const trimmedDescription = descriptionText.trim();
@@ -107,11 +109,18 @@ function DelegateRoleForm({
       ...(draftSelection !== null ? { modelSelection: draftSelection } : {}),
       ...(promptText.trim() !== "" ? { prompt: promptText } : {}),
     };
-    onSave({
+    setSaving(true);
+    setSaveFailed(false);
+    const saved = await onSave({
       role: normalizedName,
       config,
     });
-    onOpenChange(false);
+    setSaving(false);
+    if (saved !== false) {
+      onOpenChange(false);
+    } else {
+      setSaveFailed(true);
+    }
   };
 
   return (
@@ -276,11 +285,22 @@ function DelegateRoleForm({
               <T>Leave empty to pass the delegated task without extra role instructions.</T>
             </p>
           </div>
+          {saveFailed ? (
+            <p role="alert" className="text-xs text-destructive-foreground">
+              <T>Could not save role. Try again.</T>
+            </p>
+          ) : null}
         </div>
       </DialogPanel>
 
       <DialogFooter>
-        <Button type="button" size="sm" variant="outline" onClick={() => onOpenChange(false)}>
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          disabled={saving}
+          onClick={() => onOpenChange(false)}
+        >
           <T>Cancel</T>
         </Button>
         <Button type="submit" size="sm" disabled={!canSave}>
