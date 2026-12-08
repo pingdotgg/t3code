@@ -13,7 +13,8 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as Result from "effect/Result";
+import * as Queue from "effect/Queue";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
@@ -73,15 +74,20 @@ const admitLink = Effect.gen(function* () {
     params,
     linkExpiresAt: client.value.linkExpiresAt,
     /**
-     * Each recheck's end of the link's session, which verifying renews; it ends once the session
-     * or the beta no longer admits the link.
+     * Completes once the link's session or the beta no longer admits it. Each recheck renews the
+     * session and hands its new end to `renewed`; this runs whether or not the peer is reading.
      */
-    renewals: Stream.tick(ACCESS_RECHECK_INTERVAL).pipe(
-      Stream.drop(1),
-      Stream.mapEffect(() => Effect.all([verify, linksEnabled])),
-      Stream.takeWhile(([current, enabled]) => current._tag === "Some" && enabled),
-      Stream.map(([current]) => Option.getOrUndefined(current)?.linkExpiresAt),
-    ),
+    revoked: (renewed: (expiresAt: DateTime.Utc) => Effect.Effect<void>) =>
+      Effect.all([verify, linksEnabled]).pipe(
+        Effect.tap(([current]) => {
+          const expiresAt = Option.getOrUndefined(current)?.linkExpiresAt;
+          return expiresAt === undefined ? Effect.void : renewed(expiresAt);
+        }),
+        Effect.repeat({
+          schedule: Schedule.spaced(ACCESS_RECHECK_INTERVAL),
+          until: ([current, enabled]) => current._tag === "None" || !enabled,
+        }),
+      ),
   };
 });
 
@@ -112,26 +118,24 @@ const streamRoute = HttpRouter.add(
       ...(admitted.params.get("compactIds") === "1" ? { acceptCompactIds: true } : {}),
     }).pipe(Effect.option);
     if (items._tag === "None") return refusal(500, "thread_read_failed");
-    let sentExpiry = admitted.linkExpiresAt;
     // An open stream keeps renewing the link, so the linking environment hears each new end.
-    const expiries = admitted.renewals.pipe(
-      Stream.filterMap((expiresAt) => {
-        if (
-          expiresAt === undefined ||
-          (sentExpiry && DateTime.Equivalence(expiresAt, sentExpiry))
-        ) {
-          return Result.failVoid;
-        }
-        sentExpiry = expiresAt;
-        return Result.succeed({ linkExpiresAt: expiresAt });
-      }),
+    const renewals = yield* Queue.sliding<DateTime.Utc>(1);
+    let sentExpiry = admitted.linkExpiresAt;
+    const revoked = admitted.revoked((expiresAt) => {
+      if (sentExpiry && DateTime.Equivalence(expiresAt, sentExpiry)) return Effect.void;
+      sentExpiry = expiresAt;
+      return Queue.offer(renewals, expiresAt).pipe(Effect.asVoid);
+    });
+    const expiries = Stream.fromQueue(renewals).pipe(
+      Stream.map((linkExpiresAt) => ({ linkExpiresAt })),
     );
     return withLinkExpiry(
       eventStreamResponse(
         items.value.pipe(
           // A failed read closes the response; the linking environment reports it and reconnects.
           Stream.catchCause(() => Stream.empty),
-          Stream.merge(expiries, { haltStrategy: "either" }),
+          Stream.merge(expiries, { haltStrategy: "left" }),
+          Stream.interruptWhen(revoked),
         ),
         (event) => ("linkExpiresAt" in event ? encodeLinkExpiry(event) : encodeStreamItem(event)),
       ),
