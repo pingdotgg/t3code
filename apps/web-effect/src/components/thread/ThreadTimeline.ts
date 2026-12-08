@@ -1,5 +1,5 @@
 import { EnvironmentId, GuestShareId, ThreadId, TurnItemId } from "@t3tools/contracts";
-import { Mount, UiSchema } from "effect/ui";
+import { Component, Mount, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { TimestampFormat } from "@t3tools/contracts/settings";
@@ -14,6 +14,7 @@ import { PlainButton, Skeleton, VirtualList } from "../../ui/index.ts";
 import { FollowReadAloudTimeline } from "./ReadAloud.ts";
 import { Icons } from "../Icons.ts";
 import { AnchorEndSpace, PrefetchEarlierHistory, TrackTimelineNavigation } from "./mounts.ts";
+import { LoadThreadFindText } from "../../queries/LoadThreadFindText.ts";
 import { findInRows } from "./threadFind.ts";
 import { ThreadRow } from "../../domain/thread/timeline.ts";
 import {
@@ -613,6 +614,14 @@ export const ThreadTimeline = Html.component({
   message: ThreadTimelineMessage,
   events: ThreadTimelineEvents,
   reads: { i18n: I18n },
+  // Highlights draw once find's text extraction has loaded; see `findInRows`.
+  queries: {
+    findText: {
+      query: LoadThreadFindText,
+      args: ({ props }) => (props.findQuery.trim() === "" ? undefined : {}),
+      restore: false,
+    },
+  },
   /**
    * `footer` follows the rows inside the list, so following the end keeps it in view. `status` is
    * a transient line drawn in the end padding after it, taking no height, so it never shifts the rows.
@@ -626,274 +635,283 @@ export const ThreadTimeline = Html.component({
     fullscreenRowId: null,
     readAloudReveal: null,
   }),
-}).make({
-  init: ($) => ({
-    expanded: {},
-    collapsedCitation: null,
-    followHeld: false,
-    opening:
-      $.props.resume === undefined
-        ? null
-        : { nonce: $.props.scrollRequest.nonce, rowId: $.props.resume },
-    placement: $.props.rows.length === 0 ? "placed" : "waiting",
-    reopened: 0,
-    fullscreenRowId: null,
-    released: false,
-    readAloudReveal: null,
-  }),
-  update: {
-    ToggledFold: ($, { foldId, open }) => {
-      const step = $.evolve({ expanded: (map) => ({ ...map, [foldId]: open }), followHeld: true });
-      const header = open
-        ? $.props.rows.find(
-            (row): row is FoldRow =>
-              (row._tag === "TurnFold" || row._tag === "AttemptFold") && row.id === foldId,
-          )
-        : undefined;
-      return header !== undefined && header.deferredWork.length > 0
-        ? step.emit(ThreadTimelineEvents.RequestedFoldWork({ anchorIds: header.deferredWork }))
-        : step;
+})
+  .make({
+    init: ($) => ({
+      expanded: {},
+      collapsedCitation: null,
+      followHeld: false,
+      opening:
+        $.props.resume === undefined
+          ? null
+          : { nonce: $.props.scrollRequest.nonce, rowId: $.props.resume },
+      placement: $.props.rows.length === 0 ? "placed" : "waiting",
+      reopened: 0,
+      fullscreenRowId: null,
+      released: false,
+      readAloudReveal: null,
+    }),
+    update: {
+      ToggledFold: ($, { foldId, open }) => {
+        const step = $.evolve({
+          expanded: (map) => ({ ...map, [foldId]: open }),
+          followHeld: true,
+        });
+        const header = open
+          ? $.props.rows.find(
+              (row): row is FoldRow =>
+                (row._tag === "TurnFold" || row._tag === "AttemptFold") && row.id === foldId,
+            )
+          : undefined;
+        return header !== undefined && header.deferredWork.length > 0
+          ? step.emit(ThreadTimelineEvents.RequestedFoldWork({ anchorIds: header.deferredWork }))
+          : step;
+      },
+      PressedFailedFold: ($, { anchorIds }) =>
+        $.emit(ThreadTimelineEvents.RequestedFoldWork({ anchorIds })),
+      EmittedRow: ($, { event }) =>
+        event._tag === "RequestedCitedPlanOpen"
+          ? $.evolve({
+              collapsedCitation: event.open ? null : ($.props.citation?.nonce ?? null),
+            })
+          : event._tag === "ToggledDisclosure"
+            ? $.evolve({ followHeld: true })
+            : event._tag === "ChangedAppFullscreen"
+              ? $.evolve({
+                  fullscreenRowId: (current) =>
+                    event.fullscreen ? event.rowId : current === event.rowId ? null : current,
+                }).emit(event)
+              : $.emit(event),
+      NavigatedUp: ($) =>
+        $.model.released
+          ? $
+          : $.evolve({ released: true }).emit(ThreadTimelineEvents.NavigatedAway()),
+      PressedLoadEarlier: ($) => $.emit(ThreadTimelineEvents.RequestedLoadEarlier()),
+      PressedLoadGap: ($, { seamItemId }) =>
+        $.emit(ThreadTimelineEvents.RequestedLoadGap({ seamItemId })),
+      RequestedReadAloudReveal: ($, { messageId }) => {
+        const row = $.props.rows.find(
+          (candidate) => candidate._tag === "AssistantMessage" && candidate.messageId === messageId,
+        );
+        return row === undefined
+          ? $
+          : $.evolve({
+              readAloudReveal: {
+                rowId: row.id,
+                nonce: ($.model.readAloudReveal?.nonce ?? 0) + 1,
+                request: $.props.scrollRequest.nonce,
+              },
+            });
+      },
+      NearedUnloadedHistory: ($, { seamItemId }) =>
+        $.emit(
+          seamItemId === null
+            ? ThreadTimelineEvents.RequestedLoadEarlier()
+            : ThreadTimelineEvents.RequestedLoadGap({ seamItemId }),
+        ),
+      ScrolledList: ($, { first, atEnd, scrolling }) => {
+        const layout = timelineLayout($.props.rows);
+        const toRow = scrollTarget($.props, $.model, layout.itemKeyOfRow).key !== undefined;
+        const placement =
+          $.model.placement === "placed" ||
+          atEnd ||
+          toRow ||
+          ($.model.placement === "scrolling" && !scrolling)
+            ? "placed"
+            : scrolling
+              ? "scrolling"
+              : $.model.placement;
+        // Held before the report moves `resume`, which follows the reader from here.
+        const opening = openingOf($.props, $.model);
+        const released = $.model.released && !atEnd;
+        return (
+          $.model.followHeld ||
+          placement !== $.model.placement ||
+          opening !== $.model.opening ||
+          released !== $.model.released
+            ? $.evolve({ followHeld: false, placement, opening, released })
+            : $
+        ).emit(ThreadTimelineEvents.Scrolled({ firstRowId: layout.keys[first] ?? null, atEnd }));
+      },
     },
-    PressedFailedFold: ($, { anchorIds }) =>
-      $.emit(ThreadTimelineEvents.RequestedFoldWork({ anchorIds })),
-    EmittedRow: ($, { event }) =>
-      event._tag === "RequestedCitedPlanOpen"
-        ? $.evolve({
-            collapsedCitation: event.open ? null : ($.props.citation?.nonce ?? null),
+    view: (h, model) => {
+      const props = h.props;
+      const m = messagesFor(h.reads.i18n.locale);
+      const { items, keys, itemKeyOfRow } = timelineLayout(props.rows);
+      const hits = findInRows(props.rows, props.findQuery).rowIds;
+      const target = scrollTarget(props, model, itemKeyOfRow);
+      const fullscreenKey =
+        model.fullscreenRowId === null ? undefined : itemKeyOfRow.get(model.fullscreenRowId);
+      const fullscreenIndex = fullscreenKey === undefined ? -1 : keys.indexOf(fullscreenKey);
+      const anchorKey = props.anchorRowId == null ? undefined : itemKeyOfRow.get(props.anchorRowId);
+      const scrollContainer = props.scrollContainer ?? null;
+      const gapsByKey = new Map<string | null, Array<string>>();
+      for (const gap of props.historyGaps ?? []) {
+        const key = gap.rowId === null ? null : (itemKeyOfRow.get(gap.rowId) ?? null);
+        gapsByKey.set(key, [...(gapsByKey.get(key) ?? []), gap.seamItemId]);
+      }
+      // apps/web TimelineHistoryGap: a dashed rule where a jump skipped turns.
+      const gapControls = (key: string | null) =>
+        (gapsByKey.get(key) ?? []).map((seamItemId) =>
+          historyDivider(h, {
+            key: `gap:${seamItemId}`,
+            dashed: true,
+            disabled: props.loadingEarlier,
+            onPress: ThreadTimelineMessage.PressedLoadGap({ seamItemId }),
+            label: props.loadingEarlier
+              ? m(msg("Loading skipped turns…"))
+              : m(msg("Load skipped turns")),
           })
-        : event._tag === "ToggledDisclosure"
-          ? $.evolve({ followHeld: true })
-          : event._tag === "ChangedAppFullscreen"
-            ? $.evolve({
-                fullscreenRowId: (current) =>
-                  event.fullscreen ? event.rowId : current === event.rowId ? null : current,
-              }).emit(event)
-            : $.emit(event),
-    NavigatedUp: ($) =>
-      $.model.released
-        ? $
-        : $.evolve({ released: true }).emit(ThreadTimelineEvents.NavigatedAway()),
-    PressedLoadEarlier: ($) => $.emit(ThreadTimelineEvents.RequestedLoadEarlier()),
-    PressedLoadGap: ($, { seamItemId }) =>
-      $.emit(ThreadTimelineEvents.RequestedLoadGap({ seamItemId })),
-    RequestedReadAloudReveal: ($, { messageId }) => {
-      const row = $.props.rows.find(
-        (candidate) => candidate._tag === "AssistantMessage" && candidate.messageId === messageId,
-      );
-      return row === undefined
-        ? $
-        : $.evolve({
-            readAloudReveal: {
-              rowId: row.id,
-              nonce: ($.model.readAloudReveal?.nonce ?? 0) + 1,
-              request: $.props.scrollRequest.nonce,
-            },
-          });
-    },
-    NearedUnloadedHistory: ($, { seamItemId }) =>
-      $.emit(
-        seamItemId === null
-          ? ThreadTimelineEvents.RequestedLoadEarlier()
-          : ThreadTimelineEvents.RequestedLoadGap({ seamItemId }),
-      ),
-    ScrolledList: ($, { first, atEnd, scrolling }) => {
-      const layout = timelineLayout($.props.rows);
-      const toRow = scrollTarget($.props, $.model, layout.itemKeyOfRow).key !== undefined;
-      const placement =
-        $.model.placement === "placed" ||
-        atEnd ||
-        toRow ||
-        ($.model.placement === "scrolling" && !scrolling)
-          ? "placed"
-          : scrolling
-            ? "scrolling"
-            : $.model.placement;
-      // Held before the report moves `resume`, which follows the reader from here.
-      const opening = openingOf($.props, $.model);
-      const released = $.model.released && !atEnd;
-      return (
-        $.model.followHeld ||
-        placement !== $.model.placement ||
-        opening !== $.model.opening ||
-        released !== $.model.released
-          ? $.evolve({ followHeld: false, placement, opening, released })
-          : $
-      ).emit(ThreadTimelineEvents.Scrolled({ firstRowId: layout.keys[first] ?? null, atEnd }));
-    },
-  },
-  view: (h, model) => {
-    const props = h.props;
-    const m = messagesFor(h.reads.i18n.locale);
-    const { items, keys, itemKeyOfRow } = timelineLayout(props.rows);
-    const hits = findInRows(props.rows, props.findQuery).rowIds;
-    const target = scrollTarget(props, model, itemKeyOfRow);
-    const fullscreenKey =
-      model.fullscreenRowId === null ? undefined : itemKeyOfRow.get(model.fullscreenRowId);
-    const fullscreenIndex = fullscreenKey === undefined ? -1 : keys.indexOf(fullscreenKey);
-    const anchorKey = props.anchorRowId == null ? undefined : itemKeyOfRow.get(props.anchorRowId);
-    const scrollContainer = props.scrollContainer ?? null;
-    const gapsByKey = new Map<string | null, Array<string>>();
-    for (const gap of props.historyGaps ?? []) {
-      const key = gap.rowId === null ? null : (itemKeyOfRow.get(gap.rowId) ?? null);
-      gapsByKey.set(key, [...(gapsByKey.get(key) ?? []), gap.seamItemId]);
-    }
-    // apps/web TimelineHistoryGap: a dashed rule where a jump skipped turns.
-    const gapControls = (key: string | null) =>
-      (gapsByKey.get(key) ?? []).map((seamItemId) =>
-        historyDivider(h, {
-          key: `gap:${seamItemId}`,
-          dashed: true,
-          disabled: props.loadingEarlier,
-          onPress: ThreadTimelineMessage.PressedLoadGap({ seamItemId }),
-          label: props.loadingEarlier
-            ? m(msg("Loading skipped turns…"))
-            : m(msg("Load skipped turns")),
-        })
-          .attr("data-history-gap", seamItemId)
-          .class("mb-4"),
-      );
-    const placed = model.placement === "placed";
-    const root = h.div
-      .class(placed ? "flex flex-col gap-4" : "invisible flex flex-col gap-4")
-      .onMount(
-        TrackTimelineNavigation({ scrollContainer }).pipe(
-          Mount.map(() => ThreadTimelineMessage.NavigatedUp()),
-        ),
-      );
-    const firstRow = props.rows[0];
-    const leadingRowId =
-      firstRow === undefined
-        ? null
-        : firstRow._tag === "WorkGroup"
-          ? (firstRow.entries[0]?.id ?? firstRow.id)
-          : firstRow.id;
-    return root.children(
-      h.span
-        .key("read-aloud")
-        .attr("hidden", "")
+            .attr("data-history-gap", seamItemId)
+            .class("mb-4"),
+        );
+      const placed = model.placement === "placed";
+      const root = h.div
+        .class(placed ? "flex flex-col gap-4" : "invisible flex flex-col gap-4")
         .onMount(
-          FollowReadAloudTimeline({
-            threadKey: `${props.environmentId ?? ""}:${props.threadId}`,
-          }).pipe(
-            Mount.map((messageId) => ThreadTimelineMessage.RequestedReadAloudReveal({ messageId })),
+          TrackTimelineNavigation({ scrollContainer }).pipe(
+            Mount.map(() => ThreadTimelineMessage.NavigatedUp()),
           ),
-        ),
-      h.div
-        .key("history-prefetch")
-        .attr("aria-hidden", "true")
-        .onMount(
-          PrefetchEarlierHistory({
-            threadId: props.threadId,
-            scrollContainer,
-            edge: {
-              hasEarlier: props.hasEarlier,
-              loading: props.loadingEarlier,
-              error: props.earlierError,
-              leadingRowId,
-              gaps: (props.historyGaps ?? []).map((gap) => ({
-                seamItemId: gap.seamItemId,
-                atEnd: gap.rowId === null,
-              })),
-              suppressed: !placed || anchorKey !== undefined || props.findQuery.trim() !== "",
+        );
+      const firstRow = props.rows[0];
+      const leadingRowId =
+        firstRow === undefined
+          ? null
+          : firstRow._tag === "WorkGroup"
+            ? (firstRow.entries[0]?.id ?? firstRow.id)
+            : firstRow.id;
+      return root.children(
+        h.span
+          .key("read-aloud")
+          .attr("hidden", "")
+          .onMount(
+            FollowReadAloudTimeline({
+              threadKey: `${props.environmentId ?? ""}:${props.threadId}`,
+            }).pipe(
+              Mount.map((messageId) =>
+                ThreadTimelineMessage.RequestedReadAloudReveal({ messageId }),
+              ),
+            ),
+          ),
+        h.div
+          .key("history-prefetch")
+          .attr("aria-hidden", "true")
+          .onMount(
+            PrefetchEarlierHistory({
+              threadId: props.threadId,
+              scrollContainer,
+              edge: {
+                hasEarlier: props.hasEarlier,
+                loading: props.loadingEarlier,
+                error: props.earlierError,
+                leadingRowId,
+                gaps: (props.historyGaps ?? []).map((gap) => ({
+                  seamItemId: gap.seamItemId,
+                  atEnd: gap.rowId === null,
+                })),
+                suppressed: !placed || anchorKey !== undefined || props.findQuery.trim() !== "",
+              },
+            }).pipe(
+              Mount.map((seamItemId) =>
+                ThreadTimelineMessage.NearedUnloadedHistory({ seamItemId }),
+              ),
+            ),
+          ),
+        // apps/web TimelineHistoryControl: a ruled "Load earlier turns" row.
+        (props.hasEarlier || props.earlierError !== null) &&
+          h.div.class("flex flex-col gap-1.5 pb-2").children(
+            props.hasEarlier &&
+              historyDivider(h, {
+                key: "earlier",
+                dashed: false,
+                disabled: props.loadingEarlier,
+                onPress: ThreadTimelineMessage.PressedLoadEarlier(),
+                label: props.loadingEarlier
+                  ? m(msg("Loading earlier turns…"))
+                  : m(msg("Load earlier turns")),
+              }).attr("aria-label", m(msg("Load earlier turns"))),
+            props.earlierError !== null &&
+              h.p
+                .attr("role", "status")
+                .class("text-center text-xs text-muted-foreground")
+                .children(props.earlierError),
+          ),
+        VirtualList.Root(h, {
+          props: {
+            keys,
+            itemSize: 120,
+            initialCount: 12,
+            overscan: 3,
+            dataset: props.threadId,
+            scrollContainer:
+              props.scrollContainer === undefined ? "nearest" : { selector: props.scrollContainer },
+            // An anchored turn stays where it was placed; the reply grows below it.
+            followEnd:
+              model.followHeld || anchorKey !== undefined
+                ? false
+                : { threshold: FOLLOW_THRESHOLD_PX },
+            ...(fullscreenIndex < 0 ? {} : { sticky: [fullscreenIndex] }),
+            scrollTo: {
+              target:
+                target.key === undefined
+                  ? VirtualList.ScrollTarget.End()
+                  : VirtualList.ScrollTarget.Key({ key: target.key }),
+              align: target.align,
+              id: target.id,
             },
-          }).pipe(
-            Mount.map((seamItemId) => ThreadTimelineMessage.NearedUnloadedHistory({ seamItemId })),
-          ),
-        ),
-      // apps/web TimelineHistoryControl: a ruled "Load earlier turns" row.
-      (props.hasEarlier || props.earlierError !== null) &&
-        h.div.class("flex flex-col gap-1.5 pb-2").children(
-          props.hasEarlier &&
-            historyDivider(h, {
-              key: "earlier",
-              dashed: false,
-              disabled: props.loadingEarlier,
-              onPress: ThreadTimelineMessage.PressedLoadEarlier(),
-              label: props.loadingEarlier
-                ? m(msg("Loading earlier turns…"))
-                : m(msg("Load earlier turns")),
-            }).attr("aria-label", m(msg("Load earlier turns"))),
-          props.earlierError !== null &&
-            h.p
-              .attr("role", "status")
-              .class("text-center text-xs text-muted-foreground")
-              .children(props.earlierError),
-        ),
-      VirtualList.Root(h, {
-        props: {
-          keys,
-          itemSize: 120,
-          initialCount: 12,
-          overscan: 3,
-          dataset: props.threadId,
-          scrollContainer:
-            props.scrollContainer === undefined ? "nearest" : { selector: props.scrollContainer },
-          // An anchored turn stays where it was placed; the reply grows below it.
-          followEnd:
-            model.followHeld || anchorKey !== undefined
-              ? false
-              : { threshold: FOLLOW_THRESHOLD_PX },
-          ...(fullscreenIndex < 0 ? {} : { sticky: [fullscreenIndex] }),
-          scrollTo: {
-            target:
-              target.key === undefined
-                ? VirtualList.ScrollTarget.End()
-                : VirtualList.ScrollTarget.Key({ key: target.key }),
-            align: target.align,
-            id: target.id,
           },
-        },
-        onEmit: (event) =>
-          ThreadTimelineMessage.ScrolledList({
-            first: event.first,
-            atEnd: event.atEnd,
-            scrolling: event.scrolling,
-          }),
-        view: (virtualList) =>
-          VirtualList.List(h, virtualList).children(
-            virtualList.items.map((itemIndex) => {
-              const value = items[itemIndex]!;
-              const last = itemIndex === items.length - 1;
-              return VirtualList.Item(h, virtualList, { index: itemIndex, key: keys[itemIndex]! })
-                .class(
-                  value._tag === "Fold" ? "" : rowSpacing(value.row, nextRow(items, itemIndex)),
-                )
-                .children(
-                  gapControls(keys[itemIndex]!),
-                  item(h, m, value, props, model.expanded, hits, model.collapsedCitation),
-                  // What follows the rows rides in the last item, so following the end keeps
-                  // it in view.
-                  last &&
-                    h.div
-                      .key("timeline-footer")
-                      .class("pt-4")
-                      .children(
-                        h.div
-                          .class("flex flex-col gap-4")
-                          .children(
-                            gapControls(null),
-                            h.slots.footer,
-                            anchorKey !== undefined &&
-                              h.div
-                                .key("anchor-end-space")
-                                .attr("aria-hidden", "true")
-                                .onMount(AnchorEndSpace({ anchorKey, scrollContainer })),
-                          ),
-                        h.div
-                          .class("relative h-6 overflow-clip")
-                          .children(
-                            h.div
-                              .class("pointer-events-none absolute inset-x-0 top-0")
-                              .children(h.slots.status),
-                          ),
-                      ),
-                );
+          onEmit: (event) =>
+            ThreadTimelineMessage.ScrolledList({
+              first: event.first,
+              atEnd: event.atEnd,
+              scrolling: event.scrolling,
             }),
-          ),
-      }),
-    );
-  },
-});
+          view: (virtualList) =>
+            VirtualList.List(h, virtualList).children(
+              virtualList.items.map((itemIndex) => {
+                const value = items[itemIndex]!;
+                const last = itemIndex === items.length - 1;
+                return VirtualList.Item(h, virtualList, { index: itemIndex, key: keys[itemIndex]! })
+                  .class(
+                    value._tag === "Fold" ? "" : rowSpacing(value.row, nextRow(items, itemIndex)),
+                  )
+                  .children(
+                    gapControls(keys[itemIndex]!),
+                    item(h, m, value, props, model.expanded, hits, model.collapsedCitation),
+                    // What follows the rows rides in the last item, so following the end keeps
+                    // it in view.
+                    last &&
+                      h.div
+                        .key("timeline-footer")
+                        .class("pt-4")
+                        .children(
+                          h.div
+                            .class("flex flex-col gap-4")
+                            .children(
+                              gapControls(null),
+                              h.slots.footer,
+                              anchorKey !== undefined &&
+                                h.div
+                                  .key("anchor-end-space")
+                                  .attr("aria-hidden", "true")
+                                  .onMount(AnchorEndSpace({ anchorKey, scrollContainer })),
+                            ),
+                          h.div
+                            .class("relative h-6 overflow-clip")
+                            .children(
+                              h.div
+                                .class("pointer-events-none absolute inset-x-0 top-0")
+                                .children(h.slots.status),
+                            ),
+                        ),
+                  );
+              }),
+            ),
+        }),
+      );
+    },
+  })
+  .pipe(Component.provide(LoadThreadFindText.layer));
 
 function historyDivider(
   h: H,

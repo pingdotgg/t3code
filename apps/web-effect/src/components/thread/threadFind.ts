@@ -1,4 +1,3 @@
-import { searchableMessageSegments, searchablePlanSegments } from "@t3tools/shared/threadFindText";
 import { countThreadSearchOccurrences } from "@t3tools/shared/threadSearch";
 import { resolveProviderSkillsForCwd } from "@t3tools/client-runtime/providerSkills";
 import { ProviderInstanceId, RunId, type ServerConfig, ThreadId } from "@t3tools/contracts";
@@ -11,6 +10,7 @@ import { msg, type M } from "gt-i18n";
 import { ChevronDown, ChevronUp, X } from "lucide";
 
 import type { ThreadRow, ThreadSnapshot } from "../../domain/thread/timeline.ts";
+import { threadFindText } from "../../queries/LoadThreadFindText.ts";
 import type * as ThreadApi from "../../services/ThreadApi.ts";
 import { Button, InputGroup, LucideIcon } from "../../ui/index.ts";
 import { ServerFindMatch } from "./messages.ts";
@@ -34,9 +34,13 @@ const EMPTY: ThreadFindResult = { total: 0, hits: [], rowIds: new Set() };
 const searchTextCache = new WeakMap<ThreadRow, ReadonlyArray<string>>();
 
 /** What find searches in a row: the text it shows, as the server's find indexes it for apps/web. */
-function searchText(row: ThreadRow): ReadonlyArray<string> {
+function searchText(
+  row: ThreadRow,
+  text: NonNullable<ReturnType<typeof threadFindText>>,
+): ReadonlyArray<string> {
   const cached = searchTextCache.get(row);
   if (cached !== undefined) return cached;
+  const { searchableMessageSegments, searchablePlanSegments } = text;
   let segments: ReadonlyArray<string> = [];
   switch (row._tag) {
     case "UserMessage":
@@ -66,15 +70,19 @@ let last: {
   readonly result: ThreadFindResult;
 } | null = null;
 
-/** Every match of `query` in the loaded rows. The view and update ask for the same pair. */
+/**
+ * Every match of `query` in the loaded rows. The view and update ask for the same pair. None until
+ * `LoadThreadFindText` has loaded find's text extraction.
+ */
 export function findInRows(rows: ReadonlyArray<ThreadRow>, query: string): ThreadFindResult {
   const needle = query.trim();
-  if (needle.length === 0) return EMPTY;
+  const text = threadFindText();
+  if (needle.length === 0 || text === null) return EMPTY;
   if (last !== null && last.rows === rows && last.query === needle) return last.result;
   const hits: Array<{ rowId: string; count: number }> = [];
   let total = 0;
   for (const row of rows) {
-    const count = searchText(row).reduce(
+    const count = searchText(row, text).reduce(
       (sum, segment) => sum + countThreadSearchOccurrences(segment, needle),
       0,
     );

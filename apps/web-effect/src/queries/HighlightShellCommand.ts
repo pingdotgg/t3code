@@ -1,9 +1,5 @@
 import type { DiffsHighlighter, SupportedLanguages } from "@pierre/diffs";
 import { commandHighlightLanguage } from "@t3tools/client-runtime/work-log/command-label";
-import {
-  embeddedScripts,
-  withEmbeddedScripts,
-} from "@t3tools/client-runtime/work-log/embedded-scripts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -44,11 +40,21 @@ export class HighlightShellCommand extends Query.StreamService<HighlightShellCom
   );
 }
 
+// Its shell parser (unbash) is large and only a command block needs it, so it loads with the
+// highlighter instead of at startup.
+let embeddedScriptsModule:
+  | Promise<typeof import("@t3tools/client-runtime/work-log/embedded-scripts")>
+  | undefined;
+const loadEmbeddedScripts = Effect.promise(
+  () => (embeddedScriptsModule ??= import("@t3tools/client-runtime/work-log/embedded-scripts")),
+);
+
 const colourCommand = Effect.fn("HighlightShellCommand.colourCommand")(function* (
   appearance: "dark" | "light",
   code: string,
 ) {
   const diffs = yield* loadDiffs;
+  const { embeddedScripts, withEmbeddedScripts } = yield* loadEmbeddedScripts;
   const theme = diffThemesFor(diffs, appearance).name;
   // apps/web's getSyntaxHighlighterPromise: a language that can't load falls back to plain text.
   const load = (lang: string) =>

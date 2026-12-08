@@ -11,7 +11,7 @@ import {
 } from "@t3tools/client-runtime/state/thread-execution";
 import { childThreadInputsTitle } from "@t3tools/client-runtime/state/threads";
 import { withVisibleControlCharacters } from "@t3tools/client-runtime/work-log/command-label";
-import { keyedLines, wordsOf } from "@t3tools/client-runtime/work-log/embedded-scripts";
+import { keyedLines, wordsOf } from "@t3tools/client-runtime/work-log/syntax-tokens";
 import { EnvironmentId, ProviderDriverKind, RunId, ThreadId, TurnItemId } from "@t3tools/contracts";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
