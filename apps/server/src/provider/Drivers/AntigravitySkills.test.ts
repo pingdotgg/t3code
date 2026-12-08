@@ -123,6 +123,35 @@ it.layer(NodeServices.layer)("discoverAntigravitySkills", (it) => {
     }),
   );
 
+  it.effect("honors enabled false when another plugin's preference is null", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const workspace = yield* makeWorkspace();
+      const profileDirectory = path.join(workspace.userHome, "t3", "providers", "antigravity", "p");
+      const plugins = path.join(profileDirectory, "config", "plugins");
+      for (const plugin of ["ok", "off"]) {
+        yield* writeSkill(
+          path.join(plugins, plugin, "skills", plugin),
+          `---\nname: ${plugin}\ndescription: From ${plugin}.\n---\n`,
+        );
+        yield* fileSystem.writeFileString(path.join(plugins, plugin, "plugin.json"), "{}");
+      }
+      // agy writes `"enabled": null` and still treats it as unset.
+      yield* fileSystem.writeFileString(
+        path.join(profileDirectory, "config", "config.json"),
+        JSON.stringify({ plugins: { ok: { enabled: null }, off: { enabled: false } } }),
+      );
+
+      assert.deepEqual(
+        (yield* discoverAntigravitySkills({ ...workspace, profileDirectory })).map(
+          ({ displayName }) => displayName,
+        ),
+        ["ok:ok"],
+      );
+    }),
+  );
+
   it.effect.skipIf(!symlinksSupported)(
     "follows directory symlinks used to install shared skills",
     () =>
