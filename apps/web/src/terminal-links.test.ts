@@ -216,6 +216,16 @@ describe("extractTerminalLinks", () => {
   );
 
   it.each([
+    ["GET https://registry.npmjs.org/left-pad: 404", "https://registry.npmjs.org/left-pad"],
+    ["see http://localhost:8080/a:b", "http://localhost:8080/a:b"],
+  ])("drops only a colon that ends the URL in %s", (line, text) => {
+    const start = line.indexOf(text);
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "url", text, start, end: start + text.length },
+    ]);
+  });
+
+  it.each([
     ['grep -n "TODO" src/app.ts | grep -v "done"', ["src/app.ts"]],
     ["don't edit src/app.ts — it's generated", ["src/app.ts"]],
     [String.raw`{"msg":"Failed to load \"src/my app.ts:12:4\" from disk"}`, ["src/my app.ts:12:4"]],
