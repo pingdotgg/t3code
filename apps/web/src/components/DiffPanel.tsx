@@ -485,6 +485,19 @@ export default function DiffPanel({
     );
   }, [storedDiffSelection, orderedTurnDiffSummaries, routeThreadRef]);
 
+  const toolCallRunId = toolCallSelection ? (toolCallItem?.runId ?? null) : null;
+  const toolCallRolledBack =
+    toolCallRunId !== null &&
+    (repositoryStructure?.projection.runs.some(
+      (run) => run.id === toolCallRunId && run.status === "rolled_back",
+    ) ??
+      false);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- rewrites the persisted diff store selection when a rewind discards the selected tool call
+  useEffect(() => {
+    if (!routeThreadRef || !toolCallRolledBack) return;
+    useDiffPanelStore.getState().selectGitScope(routeThreadRef, "branch");
+  }, [toolCallRolledBack, routeThreadRef]);
+
   const selectedRunId = diffSelection.kind === "turn" ? diffSelection.turnId : null;
   const selectedGitScope =
     diffSelection.kind === "unstaged" || diffSelection.kind === "commit"
