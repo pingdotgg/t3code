@@ -119,6 +119,7 @@ describe("AzureDevOpsCli.layer", () => {
           "https://dev.azure.com/acme",
         ],
         cwd: "/repo",
+        env: { AZURE_CORE_COLLECT_TELEMETRY: "false" },
         notFoundDetail: "Pull request not found.",
         timeoutMs: AzureDevOpsCli.AZ_TIMEOUT_MS,
       });

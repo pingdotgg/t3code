@@ -576,7 +576,9 @@ export const make = Effect.gen(function* () {
           command: invocation.command,
           args: [...invocation.args, ...args],
           cwd: input.cwd,
-          ...(invocation.env === undefined ? {} : { env: invocation.env }),
+          // A telemetry-collecting `az` call ends by starting a second Python to upload it. On
+          // Windows those contend with T3's next `az` reads, costing bursts about a quarter.
+          env: { ...invocation.env, AZURE_CORE_COLLECT_TELEMETRY: "false" },
           ...(input.stdin === undefined ? {} : { stdin: input.stdin }),
           classifyFailure: classifyAzFailure,
           notFoundDetail: "Pull request not found.",
