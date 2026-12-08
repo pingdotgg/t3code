@@ -2,10 +2,13 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as AcpErrors from "effect-acp/errors";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
@@ -18,6 +21,7 @@ import {
   type AntigravityProfile,
   buildAntigravityAcpSpawnInput,
   isAntigravitySignInRequiredError,
+  makeAntigravityMcpSignInStartups,
   makeAntigravityStderrHandler,
   makeAntigravityStdoutTransform,
   antigravityLoginResponse,
@@ -527,6 +531,41 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
           .readFileString(path.join(profile.acpDirectory, "mcp_oauth_tokens.json"))
           .pipe(Effect.orElseSucceed(() => undefined)),
       ).toBe('{"synthetic":"mcp-oauth-token-fixture"}');
+    }),
+  );
+
+  it.effect("starts one agy at a time on a profile that shares MCP OAuth sign-ins", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const profileDirectory = yield* fs.makeTempDirectoryScoped();
+      const startup = yield* makeAntigravityMcpSignInStartups();
+      const first = yield* Scope.make();
+      const second = yield* Scope.make();
+      const take = (scope: Scope.Scope) =>
+        startup(profileDirectory).pipe(Effect.provideService(Scope.Scope, scope));
+
+      expect(yield* take(first)).toBe(false);
+      expect(yield* take(second)).toBe(false);
+
+      yield* fs.makeDirectory(path.join(profileDirectory, "antigravity-acp"));
+      yield* fs.writeFileString(
+        path.join(profileDirectory, "antigravity-acp", "mcp_oauth_tokens.json"),
+        "{}",
+      );
+      const order: string[] = [];
+      expect(yield* take(first)).toBe(true);
+      const waiting = yield* take(second).pipe(
+        Effect.tap(() => Effect.sync(() => order.push("second starts"))),
+        Effect.forkChild({ startImmediately: true }),
+      );
+      // Lets an ungated second start get ahead of the first one ending.
+      yield* fs.readDirectory(profileDirectory, { recursive: true });
+      order.push("first settled");
+      yield* Scope.close(first, Exit.void);
+      expect(yield* Fiber.join(waiting)).toBe(true);
+      expect(order).toEqual(["first settled", "second starts"]);
+      yield* Scope.close(second, Exit.void);
     }),
   );
 

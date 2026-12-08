@@ -61,6 +61,7 @@ import {
   antigravityAuthUsesBrowser,
   buildAntigravityAcpSpawnInput,
   isAntigravitySignInRequiredError,
+  makeAntigravityMcpSignInStartups,
   prepareAntigravityProfile,
   resolveAntigravityInstanceDirectories,
   type AntigravityAuthConfig,
@@ -73,6 +74,7 @@ import {
   makeAntigravityAcpRuntime,
   OPEN_MODEL_ACCESS_RELEASE,
   readAntigravityProfileMcpNames,
+  waitForAntigravityProfileMcpServers,
   type AntigravityAcpRuntimeInput,
 } from "../acp/AntigravityAcpSupport.ts";
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
@@ -603,6 +605,7 @@ export const AntigravityDriver: ProviderDriver<
         }),
       );
 
+    const mcpSignInStartup = yield* makeAntigravityMcpSignInStartups();
     const prepareSpawn = Effect.fn("AntigravityDriver.prepareSpawn")(function* (
       cwd: string,
       baseEnv: NodeJS.ProcessEnv,
@@ -610,6 +613,7 @@ export const AntigravityDriver: ProviderDriver<
     ): Effect.fn.Return<
       {
         readonly executable: AntigravityInstallation.AntigravityExecutable;
+        readonly logFile: string | undefined;
         readonly spawn: AcpSessionRuntime.AcpSpawnInput;
       },
       AcpErrors.AcpError | ProviderSetupError,
@@ -671,6 +675,7 @@ export const AntigravityDriver: ProviderDriver<
             );
       return {
         executable,
+        logFile,
         spawn: buildAntigravityAcpSpawnInput({
           installation: executable,
           profile,
@@ -743,19 +748,32 @@ export const AntigravityDriver: ProviderDriver<
       // `buildAntigravityAcpSpawnInput` sets `extendEnv: false`, so thread variables only reach the
       // agent's shell through `baseEnv`.
       const { processEnvironment: threadEnvironment, profileMcpLogFile, ...runtimeInput } = input;
-      const { executable, spawn } = yield* prepareSpawn(
+      const { executable, logFile, spawn } = yield* prepareSpawn(
         runtimeInput.cwd,
         threadEnvironment === undefined
           ? processEnvironment
           : { ...processEnvironment, ...threadEnvironment },
         profileMcpLogFile,
       );
+      // Held from spawn until this process has settled its profile MCP servers.
+      const startup = yield* Scope.fork(yield* Effect.scope);
+      const endStartup = Scope.close(startup, Exit.void);
+      const startsAlone =
+        logFile !== undefined &&
+        (yield* mcpSignInStartup(profileDirectory).pipe(
+          Effect.provideService(FileSystem.FileSystem, fileSystem),
+          Effect.provideService(Path.Path, path),
+          Effect.provideService(Scope.Scope, startup),
+        ));
       const runtime = yield* makeAntigravityAcpRuntime({
         ...runtimeInput,
         authMethod: auth.authMethod,
         childProcessSpawner: spawner,
         spawn,
-      }).pipe(Effect.provideService(SecureRandom.SecureRandom, random));
+      }).pipe(
+        Effect.provideService(SecureRandom.SecureRandom, random),
+        Effect.onError(() => endStartup),
+      );
       const startCompatible = Effect.fn("AntigravityDriver.startCompatible")(function* () {
         // A launcher can select a different runtime based on the thread's environment.
         const observeVersion = executable.version === null && threadEnvironment === undefined;
@@ -785,6 +803,15 @@ export const AntigravityDriver: ProviderDriver<
           ),
         start: () =>
           startCompatible().pipe(
+            Effect.tap(() =>
+              startsAlone && logFile !== undefined
+                ? waitForAntigravityProfileMcpServers(profileDirectory, logFile).pipe(
+                    Effect.provideService(FileSystem.FileSystem, fileSystem),
+                    Effect.provideService(Path.Path, path),
+                  )
+                : Effect.void,
+            ),
+            Effect.ensuring(endStartup),
             Effect.tapError((cause): Effect.Effect<void> =>
               runtimeInput.onAuthorizationUrl === undefined &&
               isAntigravitySignInRequiredError(cause)

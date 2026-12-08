@@ -12,6 +12,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import type * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
@@ -307,6 +308,8 @@ const antigravityUserConfigFiles = [
   ["config", "mcp_config.json"],
 ] as const;
 
+const ANTIGRAVITY_MCP_SIGN_INS_FILE = "mcp_oauth_tokens.json";
+
 /** Private GEMINI_HOME isolates credentials and hooks; link global skills, rules and MCP servers from the real ~/.gemini. */
 const linkAntigravityUserConfig = Effect.fn("linkAntigravityUserConfig")(function* (input: {
   readonly profileDirectory: string;
@@ -325,14 +328,23 @@ const linkAntigravityUserConfig = Effect.fn("linkAntigravityUserConfig")(functio
     // File symlinks need elevation or Developer Mode on Windows, so config files are copied there.
     ...(input.platform === "win32"
       ? []
-      : antigravityUserConfigFiles.map(
-          (segments) =>
-            [
-              path.join(input.profileDirectory, ...segments),
-              path.join(userGemini, ...segments),
-              "file",
-            ] as const,
-        )),
+      : [
+          ...antigravityUserConfigFiles.map(
+            (segments) =>
+              [
+                path.join(input.profileDirectory, ...segments),
+                path.join(userGemini, ...segments),
+                "file",
+              ] as const,
+          ),
+          // The linked MCP servers' sign-ins. agy rewrites this file in place and rotates refresh
+          // tokens, so a copy would sign out whichever side refreshed second.
+          [
+            path.join(input.profileDirectory, "antigravity-acp", ANTIGRAVITY_MCP_SIGN_INS_FILE),
+            path.join(userGemini, "antigravity-cli", ANTIGRAVITY_MCP_SIGN_INS_FILE),
+            "file",
+          ] as const,
+        ]),
   ] as const) {
     yield* Effect.gen(function* () {
       // The harness creates these folders itself, and mkdir fails on a dangling link.
@@ -383,6 +395,27 @@ const linkAntigravityUserConfig = Effect.fn("linkAntigravityUserConfig")(functio
     );
   }
 });
+
+/**
+ * agy refreshes MCP sign-ins as it starts. Two starts at once race for a single-use refresh token,
+ * and the loser clears the store the profile shares with the user's own agy. The returned effect
+ * takes this profile's turn for the scope and reports whether the caller holds it.
+ */
+export const makeAntigravityMcpSignInStartups = Effect.fn("makeAntigravityMcpSignInStartups")(
+  function* () {
+    const turns = yield* Semaphore.make(1);
+    return Effect.fn("antigravityMcpSignInStartup")(function* (profileDirectory: string) {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const shared = yield* fs
+        .exists(path.join(profileDirectory, "antigravity-acp", ANTIGRAVITY_MCP_SIGN_INS_FILE))
+        .pipe(Effect.orElseSucceed(() => false));
+      if (!shared) return false;
+      // A start that hangs must not keep later threads from starting.
+      return Option.isSome(yield* turns.takeScoped(1).pipe(Effect.timeoutOption("30 seconds")));
+    });
+  },
+);
 
 const RuleCopiesJson = Schema.fromJsonString(Schema.Record(Schema.String, Schema.String));
 const decodeRuleCopies = Schema.decodeUnknownOption(RuleCopiesJson);
