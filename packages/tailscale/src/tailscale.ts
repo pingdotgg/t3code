@@ -8,7 +8,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
-import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
+import { HttpClient, HttpClientError, HttpClientRequest, HttpClientResponse } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 export const DEFAULT_TAILSCALE_SERVE_PORT = 443;
@@ -895,7 +895,13 @@ export const manageTailscaleServe = Effect.fn("tailscale.manageTailscaleServe")(
   );
 });
 
-export const probeTailscaleHttpsEndpoint = Effect.fn("tailscale.probeTailscaleHttpsEndpoint")(
+/**
+ * What answers at a Serve URL: this server, something else, or nothing, when this machine cannot
+ * connect to it at all.
+ */
+export type TailscaleHttpsEndpointAnswer = "this-server" | "other" | "unreachable";
+
+export const checkTailscaleHttpsEndpoint = Effect.fn("tailscale.checkTailscaleHttpsEndpoint")(
   function* (input: {
     readonly baseUrl: string;
     readonly environmentId: string;
@@ -911,7 +917,21 @@ export const probeTailscaleHttpsEndpoint = Effect.fn("tailscale.probeTailscaleHt
       return yield* HttpClientResponse.schemaBodyJson(ExecutionEnvironmentDescriptor)(response);
     }).pipe(Effect.timeoutOption(input.timeout ?? TAILSCALE_PROBE_TIMEOUT));
 
-    return Option.isSome(descriptor) && descriptor.value.environmentId === input.environmentId;
+    return Option.isSome(descriptor) && descriptor.value.environmentId === input.environmentId
+      ? ("this-server" as const)
+      : ("other" as const);
   },
-  Effect.orElseSucceed(() => false),
+  Effect.catch((error) =>
+    Effect.succeed<TailscaleHttpsEndpointAnswer>(
+      HttpClientError.isHttpClientError(error) && error.reason._tag === "TransportError"
+        ? "unreachable"
+        : "other",
+    ),
+  ),
 );
+
+export const probeTailscaleHttpsEndpoint = (input: {
+  readonly baseUrl: string;
+  readonly environmentId: string;
+  readonly timeout?: Duration.Input;
+}) => checkTailscaleHttpsEndpoint(input).pipe(Effect.map((answer) => answer === "this-server"));

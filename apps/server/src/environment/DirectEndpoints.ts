@@ -1,7 +1,8 @@
 import type { ServerDirectEndpoint } from "@t3tools/contracts";
 import {
   buildTailscaleHttpsBaseUrl,
-  probeTailscaleHttpsEndpoint,
+  checkTailscaleHttpsEndpoint,
+  readTailscaleServeRoutesTo,
   readTailscaleStatus,
 } from "@t3tools/tailscale";
 import * as Context from "effect/Context";
@@ -221,6 +222,37 @@ export const make = Effect.gen(function* () {
       : endpoints;
   });
 
+  // The loopback address Serve proxies to, as the server publishes it at startup.
+  const serveTarget = {
+    host:
+      config.host === undefined || config.host === "" || isWildcardHost(config.host)
+        ? "127.0.0.1"
+        : config.host.replace(/^\[|\]$/gu, ""),
+    port: config.port,
+  };
+  /**
+   * Whether the Serve URL answers as this server. On macOS, the open-source `tailscaled` drops
+   * connections from its own machine to its Serve listener, so when this machine cannot connect
+   * at all, a root route on the Serve port that proxies to this server answers instead.
+   */
+  const servesThisServer = Effect.fn("DirectEndpoints.servesThisServer")(function* (
+    magicDnsName: string,
+    httpBaseUrl: string,
+  ) {
+    const answer = yield* checkTailscaleHttpsEndpoint({ baseUrl: httpBaseUrl, environmentId });
+    if (answer !== "unreachable") return answer === "this-server";
+    const routes = yield* readTailscaleServeRoutesTo(serveTarget).pipe(
+      Effect.orElseSucceed(() => []),
+    );
+    return routes.some(
+      (route) =>
+        route.servePort === config.tailscaleServePort &&
+        route.mount === "/" &&
+        route.ambiguous === undefined &&
+        route.host?.toLowerCase() === magicDnsName.toLowerCase(),
+    );
+  });
+
   const resolve = Effect.gen(function* () {
     // Serve setup can fail without stopping startup; advertise only after it answers as this server.
     if (config.tailscaleServeEnabled) {
@@ -232,7 +264,7 @@ export const make = Effect.gen(function* () {
             magicDnsName,
             servePort: config.tailscaleServePort,
           });
-          return probeTailscaleHttpsEndpoint({ baseUrl: httpBaseUrl, environmentId }).pipe(
+          return servesThisServer(magicDnsName, httpBaseUrl).pipe(
             Effect.map((reachable) => (reachable ? httpBaseUrl : null)),
           );
         }),
