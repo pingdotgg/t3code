@@ -247,6 +247,10 @@ function blockElement(root: HTMLElement, highlight: ReadAloudHighlight) {
   return best ? best.element : blockElementByText(root, highlight);
 }
 
+/**
+ * Words writes source positions only on list items, so paragraphs, headings and table rows
+ * carry no range. Take the innermost block whose text holds the block's first and last words.
+ */
 function blockElementByText(root: HTMLElement, highlight: ReadAloudHighlight) {
   const { block } = highlight;
   if (
