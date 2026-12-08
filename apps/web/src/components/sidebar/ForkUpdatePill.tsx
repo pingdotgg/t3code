@@ -78,39 +78,38 @@ export function ForkUpdatePill({ state }: { readonly state: ForkUpdaterState }) 
               disabled={isBusy || (isReady && !canRestart)}
               onClick={handleClick}
               className={cn(
-                "relative inline-flex size-7 items-center justify-center rounded-full border border-transparent transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                "relative inline-flex size-7 items-center justify-center rounded-full transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
                 isReady
                   ? "bg-info text-info-foreground shadow-sm hover:bg-info/90"
                   : isRebuilding
-                    ? "bg-info/85 text-info-foreground"
+                    ? "bg-info/60 text-info-foreground"
                     : "text-muted-foreground hover:bg-accent hover:text-foreground",
               )}
             >
               {isRebuilding ? (
                 <svg
-                  className="pointer-events-none absolute -inset-px size-[30px]"
-                  viewBox="0 0 30 30"
+                  className="pointer-events-none absolute inset-0 size-full animate-spin motion-reduce:animate-none"
+                  viewBox="0 0 28 28"
                   aria-hidden="true"
                 >
                   <circle
-                    cx="15"
-                    cy="15"
-                    r="13"
+                    cx="14"
+                    cy="14"
+                    r="12.25"
                     fill="none"
                     stroke="currentColor"
-                    strokeOpacity="0.24"
-                    strokeWidth="2"
+                    strokeOpacity="0.28"
+                    strokeWidth="2.25"
                   />
                   <circle
-                    cx="15"
-                    cy="15"
-                    r="13"
+                    cx="14"
+                    cy="14"
+                    r="12.25"
                     fill="none"
                     stroke="currentColor"
-                    strokeWidth="2"
+                    strokeWidth="2.25"
                     strokeLinecap="round"
-                    strokeDasharray="24 60"
-                    className="origin-center animate-spin motion-reduce:animate-none"
+                    strokeDasharray="24 58"
                   />
                 </svg>
               ) : null}
