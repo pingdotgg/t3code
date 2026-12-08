@@ -357,6 +357,7 @@ function layerTest(input: {
             }),
           openSystemSettings: () => Effect.succeed(true),
           copyText: input.onCopyText ?? (() => Effect.void),
+          showItemInFolder: () => Effect.void,
         } satisfies ElectronShell.ElectronShell["Service"]),
         layerElectronTheme,
         layerElectronWindow,
