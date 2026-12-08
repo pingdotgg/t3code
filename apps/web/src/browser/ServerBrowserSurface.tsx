@@ -26,6 +26,7 @@ import {
   type KeyboardEvent,
   type MouseEvent,
   type PointerEvent,
+  type ReactNode,
   type Ref,
   useEffect,
   useEffectEvent,
@@ -207,6 +208,8 @@ export function ServerBrowserSurface(props: {
   readonly className?: string;
   readonly pdfUrl?: string | null;
   readonly ref?: Ref<ServerBrowserHandle>;
+  /** Drawn over the page area only, so the control bar stays usable beside it. */
+  readonly children?: ReactNode;
 }) {
   const {
     environmentId,
@@ -223,6 +226,7 @@ export function ServerBrowserSurface(props: {
     className,
     pdfUrl = null,
     ref,
+    children,
   } = props;
   const gt = useGT();
   const resolve = useMessages();
@@ -1172,6 +1176,7 @@ export function ServerBrowserSurface(props: {
             )}
           </div>
         ) : null}
+        {children}
       </div>
       {visible && hostSetup ? (
         <div className="visible absolute inset-0 z-20 flex flex-col items-center justify-center gap-3 bg-background p-4 text-center">
