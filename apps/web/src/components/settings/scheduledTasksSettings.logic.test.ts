@@ -13,7 +13,6 @@ import type {
 } from "../../sidebarProjectGrouping";
 import { resolveSettingsScope, type SettingsScopeSearch } from "./settingsScope";
 import {
-  matchesDestinationQuery,
   matchesScheduledTaskScope,
   scheduleFromDraft,
   taskToDraft,
@@ -92,14 +91,6 @@ describe("scheduled task settings scope", () => {
         .filter((task) => matchesScheduledTaskScope(scope, task.environmentId, task.projectId))
         .map((task) => task.id),
     ).toEqual(expected);
-  });
-});
-
-describe("scheduled task destination search", () => {
-  it("finds an accented title typed without its accent", () => {
-    expect(matchesDestinationQuery("Café planning", "cafe")).toBe(true);
-    expect(matchesDestinationQuery("किताब", "कताब")).toBe(false);
-    expect(matchesDestinationQuery("мир", "мйр")).toBe(false);
   });
 });
 

@@ -1,7 +1,10 @@
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { isWebhookDedupeTemplate } from "@t3tools/contracts";
-import { filterSearchableThreads } from "@t3tools/client-runtime/state/thread-search";
+import {
+  filterSearchableThreads,
+  threadTitleMatchesQuery,
+} from "@t3tools/client-runtime/state/thread-search";
 import {
   EnvironmentId,
   MAX_WEBHOOK_DELIVERY_AGE_MINUTES,
@@ -34,7 +37,6 @@ import {
   resolveProjectSettings,
   type LegacyProjectSettingsFields,
 } from "@t3tools/shared/projectSettings";
-import { foldLatinDiacritics } from "@t3tools/shared/path";
 import { getActiveLocale, m, type MessageResolver } from "../../i18n/messages";
 import type { ProviderInstanceEntry } from "../../providerInstances";
 import {
@@ -412,15 +414,6 @@ export function changeDraftProject(draft: DraftState, projectId: string): DraftS
   return { ...unbindDraftFromThread(draft), projectId, baseRef: "", existingWorktreePath: "" };
 }
 
-export function matchesDestinationQuery(title: string, query: string): boolean {
-  const fold = (text: string) =>
-    text
-      .toLocaleLowerCase()
-      .normalize("NFC")
-      .replace(/\p{Script=Latin}\p{M}*/gu, (letter) => foldLatinDiacritics(letter));
-  return fold(title).includes(fold(query.trim()));
-}
-
 /** Threads a task can move to. The current one is left out; the picker always shows it. */
 export function scheduledTaskDestinationThreads(
   threads: ReadonlyArray<EnvironmentThreadShell>,
@@ -437,7 +430,7 @@ export function scheduledTaskDestinationThreads(
         thread.environmentId === target.environmentId &&
         thread.projectId === target.projectId &&
         thread.id !== target.currentThreadId &&
-        matchesDestinationQuery(thread.title, target.query),
+        threadTitleMatchesQuery(thread.title, target.query),
     )
     .toSorted((left, right) => right.updatedAt.localeCompare(left.updatedAt));
 }
