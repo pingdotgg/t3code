@@ -96,6 +96,47 @@ it("keeps the tool while typing a tool key in the comment", () => {
   expect(document.documentElement.getAttribute("data-t3code-annotation-tool")).toBe("select");
 });
 
+it("restores the page's existing inline styles when annotation edits are canceled", () => {
+  const stylesheet = document.head.appendChild(document.createElement("style"));
+  stylesheet.textContent = "#checkout { color: red !important; }";
+  const heading = document.body.appendChild(document.createElement("h1"));
+  heading.id = "checkout";
+  heading.style.setProperty("color", "blue", "important");
+  heading.style.paddingLeft = "32px";
+  heading.textContent = "Checkout";
+  const elementsFromPoint = document.elementsFromPoint;
+  using _removePage = {
+    [Symbol.dispose]: () => {
+      heading.remove();
+      stylesheet.remove();
+      document.elementsFromPoint = elementsFromPoint;
+    },
+  };
+  document.elementsFromPoint = () => [heading];
+  const shadowRoot = startAnnotation();
+  heading.dispatchEvent(new PointerEvent("pointerdown", { button: 0, bubbles: true }));
+  shadowRoot.querySelector<HTMLButtonElement>('[aria-label="Expand annotation editor"]')?.click();
+  const color = shadowRoot.querySelector<HTMLInputElement>('[aria-label="Text color value"]');
+  const padding = Array.from(shadowRoot.querySelectorAll("label"))
+    .find((label) => label.textContent === "Padding")
+    ?.querySelector("input");
+  if (!color || !padding) throw new Error("style fields not found");
+  color.value = "green";
+  color.dispatchEvent(new Event("change", { bubbles: true, composed: true }));
+  padding.value = "16px";
+  padding.dispatchEvent(new Event("change", { bubbles: true, composed: true }));
+  expect(getComputedStyle(heading).color).toBe("rgb(0, 128, 0)");
+  expect(getComputedStyle(heading).paddingLeft).toBe("16px");
+
+  window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+
+  const restored = getComputedStyle(heading);
+  expect({ color: restored.color, paddingLeft: restored.paddingLeft }).toEqual({
+    color: "rgb(0, 0, 255)",
+    paddingLeft: "32px",
+  });
+});
+
 it("keeps only the well-typed fields of what the page reports about an element", async () => {
   pageElementContext.mockResolvedValueOnce({
     selector: { toString: () => "#object" },

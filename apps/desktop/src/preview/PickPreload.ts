@@ -153,9 +153,30 @@ interface InlineDeclaration {
   priority: string;
 }
 
+const expandsTo = (shorthand: string, longhand: string): boolean => {
+  const probe = document.createElement("div").style;
+  probe.setProperty(shorthand, "initial");
+  return Array.from(probe).includes(longhand);
+};
+
+// Chromium lists the longhands of a shorthand written with var() but reads each as "";
+// only the shorthand still holds the value, so it is the one to record and restore.
+const pendingShorthand = (style: CSSStyleDeclaration, longhand: string): string | null => {
+  for (const [, name] of style.cssText.matchAll(/(?:^|;)\s*([\w-]+)\s*:/g)) {
+    if (name && name !== longhand && style.getPropertyValue(name) && expandsTo(name, longhand)) {
+      return name;
+    }
+  }
+  return null;
+};
+
 const readInlineDeclarations = (style: CSSStyleDeclaration): Map<string, InlineDeclaration> => {
   const declarations = new Map<string, InlineDeclaration>();
-  for (const name of Array.from(style)) {
+  for (const longhand of Array.from(style)) {
+    const name = style.getPropertyValue(longhand)
+      ? longhand
+      : (pendingShorthand(style, longhand) ?? longhand);
+    if (declarations.has(name)) continue;
     declarations.set(name, {
       value: style.getPropertyValue(name),
       priority: style.getPropertyPriority(name),
@@ -169,7 +190,7 @@ interface SelectedElement {
   element: Element;
   outline: HTMLDivElement;
   label: HTMLDivElement;
-  // Inline declarations (longhands) as they were before annotation edits first touched them.
+  // Inline declarations as they were before annotation edits first touched them.
   baselineStyles: Map<string, InlineDeclaration>;
   // Last rect measured while connected; a detached node reports 0x0.
   rect: PreviewAnnotationRect;
@@ -1065,9 +1086,13 @@ function startAnnotation(
 
   const restoreBaselineStyle = (target: SelectedElement): void => {
     if (!(target.element instanceof HTMLElement || target.element instanceof SVGElement)) return;
+    const { style } = target.element;
+    // Remove before setting: a restored shorthand resets its longhands.
     for (const [name, baseline] of target.baselineStyles) {
-      if (baseline.value) target.element.style.setProperty(name, baseline.value, baseline.priority);
-      else target.element.style.removeProperty(name);
+      if (!baseline.value) style.removeProperty(name);
+    }
+    for (const [name, baseline] of target.baselineStyles) {
+      if (baseline.value) style.setProperty(name, baseline.value, baseline.priority);
     }
   };
 
