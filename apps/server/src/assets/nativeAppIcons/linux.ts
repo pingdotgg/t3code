@@ -43,7 +43,7 @@ export function parseDesktopEntry(contents: string, fileStem: string): DesktopEn
     if (key === "Name") name = value;
     else if (key === "Icon") icon = value;
     else if (key === "StartupWMClass") wmClass = value;
-    else if ((key === "NoDisplay" || key === "Hidden") && value === "true") hidden = true;
+    else if (key === "Hidden" && value === "true") hidden = true;
   }
   if (hidden || !name || !icon) return undefined;
   return { name, icon, wmClass, fileStem };
@@ -132,7 +132,10 @@ const resolveIconFile = Effect.fn("NativeAppIconResolver.linux.resolveIconFile")
       : null;
   }
   if (icon.includes("/") || icon.includes("\\") || icon.includes("..")) return null;
-  const baseName = path.extname(icon) ? icon.slice(0, -path.extname(icon).length) : icon;
+  const extension = path.extname(icon).toLowerCase();
+  const baseName = (ICON_EXTENSIONS as ReadonlyArray<string>).includes(extension)
+    ? icon.slice(0, -extension.length)
+    : icon;
   for (const directory of iconDirectories) {
     const candidates = directory.endsWith("hicolor")
       ? [

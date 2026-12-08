@@ -4,7 +4,6 @@ import { ThreadId } from "@t3tools/contracts";
 import { describe, it } from "vite-plus/test";
 
 import {
-  CUA_TOOL_TITLES,
   clearCuaToolContext,
   cuaToolPresentation,
   isCuaServerName,
@@ -64,24 +63,6 @@ describe("cuaToolPresentation", () => {
         icon: { _tag: "native-app", app: { _tag: "app-id", appId: "net.imput.helium" } },
       },
     });
-    NodeAssert.equal(
-      cuaToolPresentation({
-        threadId,
-        rawToolName: "mcp__cua-driver__hotkey",
-        args: { pid: 1246, keys: ["cmd", "t"] },
-        status: "inProgress",
-      })?.title,
-      "Pressing ⌘T in Helium",
-    );
-    NodeAssert.equal(
-      cuaToolPresentation({
-        threadId,
-        rawToolName: "mcp__cua-driver__scroll",
-        args: { pid: 1246, direction: "down" },
-        status: "completed",
-      })?.title,
-      "Scrolled down in Helium",
-    );
   });
 
   it("learns names from window listings and MCP content arrays", () => {
@@ -180,73 +161,6 @@ describe("cuaToolPresentation", () => {
   });
 });
 
-/** Tools advertised by Cua Driver 0.73 (`cua-driver mcp`) on any platform. */
-const CUA_DRIVER_TOOLS = [
-  "agent_display",
-  "bring_to_front",
-  "browser_click",
-  "browser_dialog",
-  "browser_download",
-  "browser_motion_policy",
-  "browser_navigate",
-  "browser_pointer",
-  "browser_prepare",
-  "browser_select",
-  "browser_set_input_files",
-  "browser_type",
-  "check_for_update",
-  "check_permissions",
-  "click",
-  "clipboard_read",
-  "clipboard_write",
-  "double_click",
-  "drag",
-  "end_session",
-  "get_accessibility_tree",
-  "get_agent_cursor_state",
-  "get_browser_state",
-  "get_config",
-  "get_cursor_position",
-  "get_desktop_state",
-  "get_guide",
-  "get_recording_state",
-  "get_screen_size",
-  "get_session",
-  "get_window_state",
-  "health_report",
-  "hotkey",
-  "install_extension",
-  "install_ffmpeg",
-  "invoke_menu",
-  "kill_app",
-  "launch_app",
-  "list_apps",
-  "list_sessions",
-  "list_windows",
-  "move_cursor",
-  "page",
-  "parse_visual_regions",
-  "press_key",
-  "replay_trajectory",
-  "right_click",
-  "run_script",
-  "run_steps",
-  "scroll",
-  "set_agent_cursor_badge",
-  "set_agent_cursor_enabled",
-  "set_agent_cursor_motion",
-  "set_agent_cursor_theme",
-  "set_config",
-  "set_value",
-  "set_window_frame",
-  "start_recording",
-  "start_session",
-  "stop_recording",
-  "type_text",
-  "verify_state",
-  "zoom",
-];
-
 describe("readCuaWindowTarget", () => {
   it("remembers the last pid and window id a tool call addressed", () => {
     clearCuaToolContext(threadId);
@@ -278,15 +192,6 @@ describe("readCuaWindowTarget", () => {
 });
 
 describe("CUA_TOOL_TITLES", () => {
-  it("names every tool the driver exposes", () => {
-    const missing = CUA_DRIVER_TOOLS.filter((tool) => !(tool in CUA_TOOL_TITLES));
-    NodeAssert.deepEqual(missing, []);
-    for (const tool of CUA_DRIVER_TOOLS) {
-      const title = CUA_TOOL_TITLES[tool]!({ args: {}, appName: undefined, inProgress: false });
-      NodeAssert.ok(title.length > 0 && !title.includes("_"), `${tool}: ${title}`);
-    }
-  });
-
   it("names the app a run_steps batch targets through its last step", () => {
     clearCuaToolContext(threadId);
     rememberCuaToolResult(

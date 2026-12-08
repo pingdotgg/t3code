@@ -234,7 +234,9 @@ function resolveApp(
   }
   // Element tokens and session labels address a window the agent already
   // resolved, so the app it last touched in this thread is the target.
-  return pid === undefined ? directory?.lastApp : undefined;
+  if (pid === undefined) return directory?.lastApp;
+  if (directory) directory.lastApp = undefined;
+  return undefined;
 }
 
 const TOOLS_WITHOUT_APP = new Set([
@@ -311,8 +313,8 @@ interface TitleInput {
 
 const verb = (inProgress: boolean, doing: string, done: string) => (inProgress ? doing : done);
 
-/** Every tool Cua Driver 0.38 exposes; the test pins this list against the server's catalogue. */
-export const CUA_TOOL_TITLES: Readonly<Record<string, (input: TitleInput) => string>> = (() => {
+/** Titles for Cua Driver's tools; any other tool gets a humanized name. */
+const CUA_TOOL_TITLES: Readonly<Record<string, (input: TitleInput) => string>> = (() => {
   const withApp = (label: string, appName: string | undefined) =>
     appName ? `${label} in ${appName}` : label;
   const inApp = (doing: string, done: string) => (input: TitleInput) =>

@@ -50,7 +50,7 @@ describe("parseDesktopEntry", () => {
       fileStem: "chromium",
     });
     expect(
-      parseDesktopEntry("[Desktop Entry]\nName=Helper\nIcon=helper\nNoDisplay=true\n", "helper"),
+      parseDesktopEntry("[Desktop Entry]\nName=Helper\nIcon=helper\nHidden=true\n", "helper"),
     ).toBeUndefined();
     expect(parseDesktopEntry("[Desktop Entry]\nName=NoIcon\n", "noicon")).toBeUndefined();
   });
