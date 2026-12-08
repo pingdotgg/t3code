@@ -232,10 +232,17 @@ const LINK_REF_DEF = /^ {0,3}\[([^\]]+)\]:[ \t]*(?:<([^>\n]+)>|(\S+))/;
 const HTML_IMG_TAG = /<img\b([^>]*?)\/?>/gi;
 const HTML_ATTR = /([\w:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/g;
 
-/** `indent` is the width of the list markers a fence opened after, which its closing fence may add. */
+/** `indent` is the content column of the list item a fence opened in; its closing fence must reach it. */
 interface OpenFence {
   readonly marker: string;
   readonly indent: number;
+}
+
+/** Tabs advance to the next multiple of four, as CommonMark measures indentation. */
+function columnWidth(text: string): number {
+  let column = 0;
+  for (const char of text) column = char === "\t" ? column + 4 - (column % 4) : column + 1;
+  return column;
 }
 
 /** The fence `line` opens when none is open, or `fence` itself when `line` closes it. */
@@ -244,10 +251,11 @@ function fenceMarker(line: string, fence: OpenFence | null): OpenFence | undefin
     const open = FENCE.exec(line);
     if (open === null) return undefined;
     const marker = open[2] ?? open[3]!;
-    return { marker, indent: open[1] ? open[0].length - marker.length : 0 };
+    return { marker, indent: open[1] ? columnWidth(open[0].slice(0, -marker.length)) : 0 };
   }
   const close = CLOSING_FENCE.exec(line);
   return close !== null &&
+    close[1]!.length >= fence.indent &&
     close[1]!.length <= fence.indent + 3 &&
     close[2]![0] === fence.marker[0] &&
     close[2]!.length >= fence.marker.length

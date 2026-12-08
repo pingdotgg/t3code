@@ -28,10 +28,17 @@ describe("markdownParts", () => {
       },
     ]);
 
-    const listedExample = ["- ```markdown", "  ![Architecture](./architecture.png)", "  ```"].join(
-      "\n",
-    );
-    expect(markdownParts(listedExample).map((part) => part.kind)).toEqual(["markdown"]);
+    const listedExample = [
+      "- ```markdown",
+      "  ![code](./code.png)",
+      "  ```",
+      "![after](./after.png)",
+    ].join("\n");
+    expect(markdownParts(listedExample).map((part) => part.kind)).toEqual(["markdown", "image"]);
+
+    // A fence left of the item's content column ends the item and opens a new code block.
+    const outdentedFence = ["- ```", "  sample", "```", "![code](./code.png)", "```"].join("\n");
+    expect(markdownParts(outdentedFence).map((part) => part.kind)).toEqual(["markdown"]);
   });
 
   it("splits consecutive absolute-path images directly under a heading/caption line", () => {
