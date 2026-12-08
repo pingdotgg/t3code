@@ -6,7 +6,9 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import type { ResolvedMcpServer } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
@@ -35,7 +37,8 @@ const oauthServer = (
       | "standard"
       | "oidc-appended"
       | "challenge"
-      | "challenge-with-root-mismatch";
+      | "challenge-with-root-mismatch"
+      | "root-with-stalled-challenge";
     /** Metadata past the size T3 reads. */
     readonly oversizedMetadata?: boolean;
   } = {},
@@ -48,6 +51,8 @@ const oauthServer = (
           readonly url: string;
           readonly grants: Array<string>;
           readonly tokenRequests: Array<TokenRequest>;
+          /** Settles once a stalled challenge request has arrived. */
+          readonly challengeStalled: Promise<void>;
           /** What the next refresh answers; a normal grant when unset. */
           refresh: { readonly status: number; readonly body: unknown } | undefined;
           readonly close: () => void;
@@ -55,6 +60,9 @@ const oauthServer = (
           const discovery = options.discovery ?? "standard";
           const grants: Array<string> = [];
           const tokenRequests: Array<TokenRequest> = [];
+          let onChallengeStalled = () => {};
+          const challengeStalled = new Promise<void>((done) => (onChallengeStalled = done));
+          const stalled: Array<NodeHttp.ServerResponse> = [];
           const server = NodeHttp.createServer((request, response) => {
             let body = "";
             request.on("data", (chunk) => (body += chunk));
@@ -73,12 +81,25 @@ const oauthServer = (
               };
               if (path.startsWith("/.well-known/oauth-protected-resource")) {
                 if (discovery === "challenge") return json(404, {});
+                if (discovery === "root-with-stalled-challenge") {
+                  return path === "/.well-known/oauth-protected-resource"
+                    ? json(200, resourceDocument)
+                    : json(404, {});
+                }
                 if (discovery === "challenge-with-root-mismatch") {
                   return path === "/.well-known/oauth-protected-resource"
                     ? json(200, { resource: base, authorization_servers: [issuer] })
                     : json(404, {});
                 }
                 return json(200, resourceDocument);
+              }
+              if (
+                discovery === "root-with-stalled-challenge" &&
+                path === "/mcp" &&
+                request.method === "GET"
+              ) {
+                stalled.push(response);
+                return onChallengeStalled();
               }
               const usesChallenge =
                 discovery === "challenge" || discovery === "challenge-with-root-mismatch";
@@ -135,8 +156,12 @@ const oauthServer = (
             url: "",
             grants,
             tokenRequests,
+            challengeStalled,
             refresh: undefined as { readonly status: number; readonly body: unknown } | undefined,
-            close: () => server.close(),
+            close: () => {
+              for (const response of stalled) response.end();
+              server.close();
+            },
           };
           server.listen(0, "127.0.0.1", () => {
             mock.base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
@@ -430,6 +455,22 @@ it.effect("finds metadata under an issuer's path and in a sign-in challenge", ()
       };
       assert.strictEqual(yield* oauth.status(server), "signedOut", discovery);
     }
+  }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
+it.effect("falls back to root metadata when the sign-in challenge never answers", () =>
+  Effect.gen(function* () {
+    const mock = yield* oauthServer({ discovery: "root-with-stalled-challenge" });
+    const oauth = yield* McpClientOAuth.McpClientOAuth;
+    const server: ResolvedMcpServer = {
+      name: "stalled-challenge",
+      transport: { type: "http", url: mock.url, headers: [] },
+    };
+    const status = yield* Effect.forkChild(oauth.status(server));
+    yield* Effect.promise(() => mock.challengeStalled);
+    // Well inside the 10 seconds Settings waits for a status.
+    yield* TestClock.adjust("3 seconds");
+    assert.strictEqual(yield* Fiber.join(status), "signedOut");
   }).pipe(Effect.scoped, Effect.provide(layer)),
 );
 
