@@ -148,10 +148,12 @@ export function PullRequestDiffScreen() {
   const needsTargetPage =
     targetPath !== null && target === undefined && !(hideTests && isTestChangedFile(targetPath));
   const { loadMore } = diff;
-  // The opened file may sit on a later page.
+  // The opened file may sit on a later page. With no file shown (every loaded file is a hidden
+  // test), the empty state has no scroll to load more from.
+  const needsNextPage = needsTargetPage || data.files.length === 0;
   useEffect(() => {
-    if (needsTargetPage) loadMore();
-  }, [loadMore, needsTargetPage]);
+    if (needsNextPage) loadMore();
+  }, [loadMore, needsNextPage]);
   const viewedIds = data.files.filter((file) => viewed.isViewed(file.path)).map((file) => file.id);
   const collapsedIds = data.files
     .filter((file) => folds.get(file.id) ?? (file.id !== target?.id && viewedIds.includes(file.id)))
