@@ -3,16 +3,17 @@ name: Desktop slop3 macOS
 # This fork's own macOS desktop release: builds, signs and notarizes slop3.app with
 # upstream's build script and signing secrets, then publishes it to the generic
 # update feed that installed apps check.
+#
+# Versions are upstream's version plus an S3 release counter: 0.1.14-s3.2 is the
+# second S3 release built on upstream 0.1.14. The base is whatever the repo's
+# package manifests say, so it follows upstream merges; the counter comes from the
+# s3-v* tags, one per release. The tag prefix keeps them from matching upstream's
+# release.yml, which builds on v*.*.* tags.
 on:
   workflow_dispatch:
-    inputs:
-      version:
-        description: Version to publish; must be higher than the live one for installed apps to update
-        required: true
-        type: string
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   release:
@@ -29,16 +30,15 @@ jobs:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
 
-      - name: Check the version is newer than the live one
-        env:
-          VERSION: ${{ inputs.version }}
+      - id: version
+        name: Resolve the next S3 version
         run: |
-          live="$(curl -fsS "$FEED_URL/latest-mac.yml" | awk '/^version:/{print $2}' || true)"
-          echo "Live: ${live:-none}, publishing: $VERSION"
-          if [ -n "$live" ] && [ "$(printf '%s\n%s\n' "$live" "$VERSION" | sort -V | tail -1)" != "$VERSION" -o "$live" = "$VERSION" ]; then
-            echo "::error::$VERSION is not newer than the live $live; installed apps would not update."
-            exit 1
-          fi
+          set -euo pipefail
+          base="$(jq -r .version apps/desktop/package.json)"
+          last="$(git ls-remote --tags origin "refs/tags/s3-v${base}-s3.*" | grep -v '\^{}' | sed -E 's#.*-s3\.([0-9]+)$#\1#' | sort -n | tail -1)"
+          version="${base}-s3.$(( ${last:-0} + 1 ))"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "### Releasing slop3 $version (upstream $base)" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Setup dependencies
         uses: ./.github/actions/setup-ci-deps
@@ -53,9 +53,13 @@ jobs:
       - name: Write client config
         run: cp .env.example .env
 
+      # As in upstream's release: the app, its bundled server and its web client must report one version.
+      - name: Align package versions to release version
+        run: node scripts/update-release-package-versions.ts "${{ steps.version.outputs.version }}"
+
       - name: Build, sign and notarize
         env:
-          VERSION: ${{ inputs.version }}
+          VERSION: ${{ steps.version.outputs.version }}
           CSC_LINK: ${{ secrets.CSC_LINK }}
           CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
           APPLE_API_KEY_CONTENT: ${{ secrets.APPLE_API_KEY }}
@@ -85,8 +89,8 @@ jobs:
       # Binaries first and the manifest last, so installed apps never see a manifest whose files are missing.
       - name: Publish to the update feed
         env:
-          AWS_ACCESS_KEY_ID: ${{ secrets.SLOP3_R2_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.SLOP3_R2_SECRET_ACCESS_KEY }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.S3_DOWNLOADS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.S3_DOWNLOADS_SECRET_ACCESS_KEY }}
           AWS_DEFAULT_REGION: auto
           AWS_RETRY_MODE: adaptive
           AWS_MAX_ATTEMPTS: "10"
@@ -99,4 +103,12 @@ jobs:
           done
           put "$out"/*-arm64.dmg slop3-latest-arm64.dmg
           put "$out/latest-mac.yml" latest-mac.yml --cache-control no-cache --content-type text/yaml
-          echo "### Published slop3 ${{ inputs.version }}: $FEED_URL/slop3-latest-arm64.dmg" >> "$GITHUB_STEP_SUMMARY"
+
+      # The tag is the record of what shipped and what the next counter is.
+      - name: Tag the release
+        env:
+          TAG: s3-v${{ steps.version.outputs.version }}
+        run: |
+          git tag "$TAG" "$GITHUB_SHA"
+          git push origin "$TAG"
+          echo "Published: $FEED_URL/slop3-latest-arm64.dmg" >> "$GITHUB_STEP_SUMMARY"
