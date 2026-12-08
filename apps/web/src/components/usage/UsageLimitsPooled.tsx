@@ -202,7 +202,7 @@ function SegmentPopover({
       </div>
       <div className="flex flex-col gap-1 border-t border-border/60 pt-2.5">
         <Row label={gt({ context: "remaining usage" })`Left`}>{remaining}%</Row>
-        {spent ? <Row label={gt`Spent`}>{spent}</Row> : null}
+        {spent ? <Row label={gt`Left`}>{spent}</Row> : null}
         {window.resetsAt ? (
           <Row label={gt({ context: "when the usage window resets" })`Resets`}>
             {formatUpcomingTimestamp(window.resetsAt, timestampFormat, now, undefined, m)}
@@ -647,7 +647,7 @@ function PoolWindowCard({
       {spent ? (
         <div className="flex min-w-0 flex-col gap-1.5">
           <PoolBar pool={pool} color={color} now={now} />
-          <span className="text-xs text-muted-foreground tabular-nums">{gt`${{ spent }} spent`}</span>
+          <span className="text-xs text-muted-foreground tabular-nums">{gt`${{ spent }} left`}</span>
         </div>
       ) : (
         <PoolBar pool={pool} color={color} now={now} />

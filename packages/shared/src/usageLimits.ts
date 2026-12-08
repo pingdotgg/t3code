@@ -937,7 +937,8 @@ function formatMinor(amount: number, { currency, exponent }: ServerProviderUsage
 export function formatSpend(window: ServerProviderUsageWindow): string | null {
   const { spend } = window;
   if (!spend) return null;
-  return `${formatMinor(spend.usedMinor, spend)} / ${formatMinor(spend.limitMinor, spend)}`;
+  const left = Math.max(0, spend.limitMinor - spend.usedMinor);
+  return `${formatMinor(left, spend)} left of ${formatMinor(spend.limitMinor, spend)}`;
 }
 
 export const USAGE_LIMITS_COMMAND = {

@@ -194,12 +194,12 @@ describe("pace", () => {
 describe("formatSpend", () => {
   const spend = { usedMinor: 34_260, limitMinor: 50_000, currency: "USD", exponent: 2 };
   it("scales provider minor units by the reported exponent", () => {
-    expect(formatSpend({ ...window, spend })).toBe("$342.60 / $500.00");
+    expect(formatSpend({ ...window, spend })).toBe("$157.40 left of $500.00");
     expect(formatSpend({ ...window, spend: { ...spend, currency: "JPY", exponent: 0 } })).toBe(
-      "¥34,260 / ¥50,000",
+      "¥15,740 left of ¥50,000",
     );
     expect(formatSpend({ ...window, spend: { ...spend, currency: "credits" } })).toBe(
-      "342.60 credits / 500.00 credits",
+      "157.40 credits left of 500.00 credits",
     );
     expect(formatSpend(window)).toBeNull();
   });
