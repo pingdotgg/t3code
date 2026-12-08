@@ -589,6 +589,32 @@ describe("useQueuedRunEdit", () => {
     );
   });
 
+  it("puts a queued message's preview annotation back in the composer for editing", async () => {
+    const { hook } = setup();
+    const comment =
+      "This is a test annotation to demonstrate how the text becomes truncated and not editable";
+    const record = {
+      version: 1 as const,
+      kind: "preview-annotation" as const,
+      contextId: ComposerContextId.make("preview-annotation_a1"),
+      label: "This is a test annotation to demonstrate how th…",
+      annotationId: "a1",
+      pageUrl: "http://localhost:5173/",
+      pageTitle: "Demo page",
+      comment,
+      targetSummary: "1 element",
+      styleChanges: [],
+    };
+    const messageId = MessageId.make("message-1");
+    const text = formatInlineContextReference(record);
+    const messages = [{ id: messageId, text, context: { version: 1, records: [record] } }];
+    await using _screen = await render(view(THREAD_A, "queued", hook, messages));
+    await act(() => requireHook(hook).beginEdit({ runId: RUN, messageId, text, attachments: [] }));
+
+    const draft = useComposerDraftStore.getState().getComposerDraft(requireHook(hook).draftTarget);
+    expect(draft?.previewAnnotations.map((annotation) => annotation.comment)).toEqual([comment]);
+  });
+
   it("keeps an open edit when the user leaves the thread and comes back", async () => {
     const { hook } = setup();
     await using screen = await render(view(THREAD_A, "queued", hook));
