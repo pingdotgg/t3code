@@ -3,9 +3,10 @@ import {
   pullRequestReviewKey,
   reviewDraftReplacement,
 } from "@t3tools/client-runtime/pull-request-review-drafts";
+import { isTestChangedFile } from "@t3tools/shared/changedFileKind";
 import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-i18n";
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { View } from "nitro-ui-renderer";
 
@@ -142,9 +143,17 @@ export function PullRequestDiffScreen() {
     }
   };
 
-  const target = params.path ? data.files.find((file) => file.path === params.path) : undefined;
-  // The opened file may sit on a later page.
-  if (params.path && target === undefined && diff.nextCursor !== null) diff.loadMore();
+  const targetPath = params.path || null;
+  const target = targetPath ? data.files.find((file) => file.path === targetPath) : undefined;
+  const needsTargetPage =
+    targetPath !== null && target === undefined && !(hideTests && isTestChangedFile(targetPath));
+  const { loadMore } = diff;
+  // The opened file may sit on a later page. With no file shown (every loaded file is a hidden
+  // test), the empty state has no scroll to load more from.
+  const needsNextPage = needsTargetPage || data.files.length === 0;
+  useEffect(() => {
+    if (needsNextPage) loadMore();
+  }, [loadMore, needsNextPage]);
   const viewedIds = data.files.filter((file) => viewed.isViewed(file.path)).map((file) => file.id);
   const collapsedIds = data.files
     .filter((file) => folds.get(file.id) ?? (file.id !== target?.id && viewedIds.includes(file.id)))
