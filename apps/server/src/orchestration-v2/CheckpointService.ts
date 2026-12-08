@@ -397,6 +397,10 @@ export const layer: Layer.Layer<
       capacity: 128,
       lookup: () => Effect.succeed(0),
     });
+    const countCaptureTimeout = (cwd: string) =>
+      Effect.flatMap(Cache.get(captureTimeouts, cwd), (previous) =>
+        Cache.set(captureTimeouts, cwd, previous + 1),
+      );
     // Unlike the streak, a success never rewinds the count, so a waiter can order outcomes. A
     // baseline running out of its short budget is not a post-turn capture timing out.
     const lastCaptures = new Map<string, { readonly count: number; readonly timedOut: boolean }>();
@@ -424,11 +428,7 @@ export const layer: Layer.Layer<
           ),
           Effect.tapError((error) =>
             error._tag === "VcsProcessTimeoutError"
-              ? Effect.gen(function* () {
-                  const previous = yield* Cache.get(captureTimeouts, input.cwd);
-                  yield* Cache.set(captureTimeouts, input.cwd, previous + 1);
-                  yield* noteCapture(input.cwd, !baseline);
-                })
+              ? Effect.andThen(countCaptureTimeout(input.cwd), noteCapture(input.cwd, !baseline))
               : Effect.andThen(
                   Cache.invalidate(captureTimeouts, input.cwd),
                   noteCapture(input.cwd, false),
@@ -541,12 +541,7 @@ export const layer: Layer.Layer<
       ).pipe(
         Effect.timeout(BASELINE_CAPTURE_BUDGET),
         Effect.tapError((error) =>
-          error._tag === "TimeoutError"
-            ? Effect.gen(function* () {
-                const previous = yield* Cache.get(captureTimeouts, input.scope.cwd);
-                yield* Cache.set(captureTimeouts, input.scope.cwd, previous + 1);
-              })
-            : Effect.void,
+          error._tag === "TimeoutError" ? countCaptureTimeout(input.scope.cwd) : Effect.void,
         ),
         Effect.mapError(
           (cause) =>
