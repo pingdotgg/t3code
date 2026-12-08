@@ -256,7 +256,10 @@ export function shouldOpenProactiveTurnDiff(input: {
 export function resolveProactiveTurnDiffAction(input: {
   checkpoint: Pick<TurnDiffSummary, "status" | "files" | "filesTotal" | "repositories"> | undefined;
   isGitRepo: boolean | undefined;
+  awaitingBackgroundWork: boolean;
 }): "defer" | "ignore" | "open" {
+  // Background work the agent waits on keeps the turn unfinished, as the sidebar shows it.
+  if (input.awaitingBackgroundWork) return "defer";
   // A turn that changed tracked repositories has a diff whatever the thread's own folder is.
   if (input.checkpoint?.repositories === undefined) {
     if (input.checkpoint === undefined || input.checkpoint.status === "missing") return "defer";

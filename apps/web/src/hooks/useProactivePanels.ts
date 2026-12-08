@@ -19,6 +19,9 @@ import {
 
 // Settings and drafts unmount ChatView; remember links until the page reloads.
 const observedThreadPullRequests = new Map<string, ThreadLinkedPullRequest | null>();
+// A diff held by background work keeps its turn's revision across thread switches and
+// remounts, so a panel chosen during that turn still wins when the work ends.
+const heldTurnDiffRevisions = new Map<string, { turnId: RunId; revision: number }>();
 
 /**
  * Opens the right panel on its own when there is something new to look at: a
@@ -37,6 +40,7 @@ export function useProactivePanels(input: {
   readonly latestRunSettled: boolean;
   readonly turnDiffSummaries: ReadonlyArray<TurnDiffSummary>;
   readonly isGitRepo: boolean | undefined;
+  readonly awaitingBackgroundWork: boolean;
   readonly linkedPullRequest: ThreadLinkedPullRequest | null;
   readonly hasLinkedPullRequestDetail: boolean;
   readonly pullRequestsKey: string | null;
@@ -56,6 +60,7 @@ export function useProactivePanels(input: {
     latestRunSettled,
     turnDiffSummaries,
     isGitRepo,
+    awaitingBackgroundWork,
     linkedPullRequest: linkedThreadPullRequest,
     hasLinkedPullRequestDetail,
     pullRequestsKey: proactivePullRequestsKey,
@@ -168,21 +173,28 @@ export function useProactivePanels(input: {
       ? resolveProactiveTurnDiffAction({
           checkpoint: completedCheckpoint,
           isGitRepo,
+          awaitingBackgroundWork,
         })
       : "ignore";
     proactivePanelObservationRef.current = {
       ...proactivePanelObservationRef.current,
-      // Preserve first-entry eligibility while capabilities, checkpoint or repository load.
+      // Preserve eligibility while capabilities, checkpoint or repository load, or awaited work runs.
       runningTurnId:
         diffAction === "defer" || shouldDeferLink ? previousRunningTurnId : activeRunningTurnId,
     };
-    if (diffAction !== "open" || newlyCompletedTurnId === null) return;
+    if (newlyCompletedTurnId === null) return;
+    const heldDiff = heldTurnDiffRevisions.get(threadKey);
+    const diffRevision =
+      heldDiff?.turnId === newlyCompletedTurnId ? heldDiff.revision : userActionRevision;
+    if (diffAction === "defer" && awaitingBackgroundWork) {
+      heldTurnDiffRevisions.set(threadKey, {
+        turnId: newlyCompletedTurnId,
+        revision: diffRevision,
+      });
+    }
+    if (diffAction !== "open") return;
     if (
-      !panels.openProactive(
-        threadRef,
-        { kind: "diff", turnId: newlyCompletedTurnId },
-        userActionRevision,
-      )
+      !panels.openProactive(threadRef, { kind: "diff", turnId: newlyCompletedTurnId }, diffRevision)
     ) {
       return;
     }
@@ -192,6 +204,7 @@ export function useProactivePanels(input: {
     activeLatestRun?.runId,
     activeLatestRun?.status,
     activeRunningTurnId,
+    awaitingBackgroundWork,
     clientSettingsHydrated,
     hasLinkedPullRequestDetail,
     isGitRepo,
