@@ -1232,9 +1232,10 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
                   mcpServerConnected(response, McpProviderSession.CUA_MCP_SERVER_NAME),
                 ),
                 Effect.catchCause((cause) =>
-                  Effect.logWarning("Could not add Cua Driver to OpenCode.", cause).pipe(
-                    Effect.as(false),
-                  ),
+                  Effect.logWarning("Could not add Cua Driver to OpenCode.", {
+                    errorTag: causeErrorTag(cause),
+                    reasonCount: cause.reasons.length,
+                  }).pipe(Effect.as(false)),
                 ),
               )
             : false;

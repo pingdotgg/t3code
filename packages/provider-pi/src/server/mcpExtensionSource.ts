@@ -325,25 +325,12 @@ function createMcpClient(endpoint: string, token: string) {
   };
 }
 
-type ToolContent =
-  | { readonly type: "text"; readonly text: string }
-  | { readonly type: "image"; readonly data: string; readonly mimeType: string };
-
-/** MCP image blocks share Pi's shape, so screenshots reach the model as images. */
-function mcpImages(result: unknown): ToolContent[] {
-  const content = (result as { readonly content?: unknown } | null)?.content;
-  if (!Array.isArray(content)) return [];
-  return content.flatMap((part) =>
-    part?.type === "image" && typeof part.data === "string" && typeof part.mimeType === "string"
-      ? [{ type: "image" as const, data: part.data, mimeType: part.mimeType }]
-      : [],
-  );
-}
-
 /** A newline-delimited JSON-RPC client for a stdio MCP server, started on first use. */
 function createStdioMcpClient(spec: { command: string; args: string[]; env: Record<string, string> }) {
   let nextId = 1;
   let child: ChildProcess | undefined;
+  // Calls that find the driver stopped share one start and handshake.
+  let ready: Promise<void> | undefined;
   const waiting = new Map<number, { resolve: (value: unknown) => void; reject: (error: Error) => void }>();
 
   const failAll = (error: Error) => {
@@ -384,6 +371,7 @@ function createStdioMcpClient(spec: { command: string; args: string[]; env: Reco
     const stopped = () => {
       if (child !== current) return;
       child = undefined;
+      ready = undefined;
       failAll(new Error("Cua Driver stopped. Call the tool again to start a new session."));
     };
     current.on("exit", stopped);
@@ -393,6 +381,8 @@ function createStdioMcpClient(spec: { command: string; args: string[]; env: Reco
   };
   const request = async (method: string, params?: unknown, signal?: AbortSignal) => {
     if (child === undefined) await start();
+    // Starting the driver yields, so a stop can arrive before the abort listener exists.
+    signal?.throwIfAborted();
     return new Promise<unknown>((resolve, reject) => {
       const id = nextId++;
       waiting.set(id, { resolve, reject });
@@ -406,13 +396,19 @@ function createStdioMcpClient(spec: { command: string; args: string[]; env: Reco
     child?.stdin?.write(JSON.stringify({ jsonrpc: "2.0", method, params }) + "\\n");
   };
 
-  const connect = async (signal?: AbortSignal) => {
-    await request(
-      "initialize",
-      { protocolVersion: PROTOCOL, capabilities: {}, clientInfo: { name: "t3-pi-mcp", version: "1.0.0" } },
-      signal,
-    );
-    notify("notifications/initialized", {});
+  const connect = (signal?: AbortSignal) => {
+    const handshake = (ready ??= (async () => {
+      await request(
+        "initialize",
+        { protocolVersion: PROTOCOL, capabilities: {}, clientInfo: { name: "t3-pi-mcp", version: "1.0.0" } },
+        signal,
+      );
+      notify("notifications/initialized", {});
+    })());
+    handshake.catch(() => {
+      if (ready === handshake) ready = undefined;
+    });
+    return handshake;
   };
 
   return {
@@ -423,12 +419,13 @@ function createStdioMcpClient(spec: { command: string; args: string[]; env: Reco
     },
     async callTool(name: string, args: Record<string, unknown>, signal?: AbortSignal) {
       // A driver that exited (the session ended) starts again and needs a handshake.
-      if (child === undefined) await connect(signal);
+      await connect(signal);
       return request("tools/call", { name, arguments: args }, signal);
     },
     close() {
       const current = child;
       child = undefined;
+      ready = undefined;
       current?.kill();
       failAll(new Error("Cua Driver stopped. Call the tool again to start a new session."));
     },
@@ -815,9 +812,8 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
               (params ?? {}) as Record<string, unknown>,
               signal,
             );
-            const text = formatMcpContent(result);
             return {
-              content: [...(text ? [{ type: "text" as const, text }] : []), ...mcpImages(result)],
+              content: mcpModelContent(result),
               details: { server: "cua-driver", tool: name },
               ...(isMcpToolError(result) ? { isError: true } : {}),
             };

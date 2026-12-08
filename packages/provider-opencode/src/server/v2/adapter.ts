@@ -4770,6 +4770,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       }
       let computerUse = false;
       if (cuaDriver !== undefined && wantedCua !== undefined) {
+        const fresh = state.cua === undefined;
         const config = McpProviderSession.cuaOpenCodeMcpConfig(cuaDriver);
         computerUse = yield* client.mcp
           .add({
@@ -4782,15 +4783,33 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             }),
           })
           .pipe(
+            // OpenCode accepts a server that fails to start and keeps it failed through
+            // an identical add, so only a connected one counts and a failed one is removed.
+            Effect.andThen(client.mcp.list({ location: { directory } })),
+            Effect.flatMap(({ data }) => {
+              const status = data.find((server) => server.name === wantedCua.name)?.status.status;
+              return status === "connected"
+                ? Effect.succeed(true)
+                : Effect.logWarning("OpenCode did not connect Cua Driver.", { status }).pipe(
+                    Effect.as(false),
+                  );
+            }),
             Effect.timeout(INVENTORY_TIMEOUT),
-            Effect.as(true),
             Effect.catchCause((cause) =>
               Effect.logWarning("Could not add Cua Driver to OpenCode.", cause).pipe(
                 Effect.as(false),
               ),
             ),
           );
-        if (computerUse) state.cua = wantedCua;
+        if (computerUse) {
+          state.cua = wantedCua;
+          if (fresh && compareSemverVersions(connection.version, "2.2.6") < 0) {
+            yield* Effect.sleep(MCP_TOOL_RELOAD_SETTLE);
+          }
+        } else {
+          yield* removeMcp(wantedCua);
+          state.cua = undefined;
+        }
       }
       const instructions = [
         buildRuntimeInstructions({
