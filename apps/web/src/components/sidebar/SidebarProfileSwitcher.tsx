@@ -11,10 +11,10 @@ import {
 import { part, plural, T, useGT } from "gt-react";
 import { useState } from "react";
 
+import { environmentCatalog } from "~/connection/catalog";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { refreshDesktopProfilesState } from "~/state/desktopProfiles";
-import { primaryEnvironmentIdAtom } from "~/state/primaryEnvironment";
-import { environmentThreadShells } from "~/state/threads";
+import { environmentThreadShells, localKeepAliveEnvironmentIds } from "~/state/threads";
 
 import { CreateProfileDialog } from "../profiles/CreateProfileDialog";
 import { ProfileAvatar } from "../profiles/ProfileAvatar";
@@ -44,12 +44,12 @@ import { SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "../ui/sidebar";
 const isWorking = (status: string) =>
   status === "preparing" || status === "starting" || status === "running";
 
-/** Threads this profile's server is running now; switching quits that server. */
+/** Threads this app's own backends (primary and local WSL) are running; switching quits them. */
 function readWorkingThreadCount(): number {
-  const environmentId = appAtomRegistry.get(primaryEnvironmentIdAtom);
-  if (environmentId === null) return 0;
-  return appAtomRegistry
-    .get(environmentThreadShells.environmentThreadsAtom(environmentId))
+  return localKeepAliveEnvironmentIds(appAtomRegistry.get(environmentCatalog.catalogValueAtom))
+    .flatMap((environmentId) =>
+      appAtomRegistry.get(environmentThreadShells.environmentThreadsAtom(environmentId)),
+    )
     .filter((thread) => isWorking(thread.status)).length;
 }
 

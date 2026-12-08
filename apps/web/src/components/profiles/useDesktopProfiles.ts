@@ -11,7 +11,7 @@ import {
 
 import { stackedThreadToast, toastManager } from "../ui/toast";
 
-/** This app's profiles, or null outside the desktop app. */
+/** This app's profiles, or null outside the desktop app; `error` is set only when loading failed. */
 export function useDesktopProfiles() {
   const bridge = getDesktopProfilesBridge();
   const query = useEnvironmentQuery(bridge ? desktopProfilesStateAtom : null);
@@ -19,6 +19,8 @@ export function useDesktopProfiles() {
   return {
     state,
     current: state?.profiles.find((profile) => profile.isCurrent) ?? null,
+    error: bridge ? query.error : null,
+    refresh: query.refresh,
   };
 }
 

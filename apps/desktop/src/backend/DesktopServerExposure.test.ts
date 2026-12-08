@@ -98,6 +98,7 @@ function layer(input: {
   readonly spawnerLayer?: Layer.Layer<ChildProcessSpawner.ChildProcessSpawner>;
   readonly desktopSettingsLayer?: Layer.Layer<DesktopAppSettings.DesktopAppSettings>;
   readonly managedPolicyLayer?: Layer.Layer<DesktopManagedPolicy.DesktopManagedPolicy>;
+  readonly profilesLayer?: Layer.Layer<DesktopProfiles.DesktopProfiles>;
 }) {
   const env = { T3CODE_HOME: input.baseDir, ...input.env };
   const layerEnvironment = layerEnvironmentFor(input.baseDir, env);
@@ -108,7 +109,7 @@ function layer(input: {
   return DesktopServerExposure.layer.pipe(
     Layer.provideMerge(input.desktopSettingsLayer ?? DesktopAppSettings.layer),
     Layer.provideMerge(input.managedPolicyLayer ?? DesktopManagedPolicy.layerTest()),
-    Layer.provideMerge(DesktopProfiles.layerTest),
+    Layer.provideMerge(input.profilesLayer ?? DesktopProfiles.layerTest),
     Layer.provideMerge(NodeFileSystem.layer),
     Layer.provideMerge(NodeHttpClient.layerUndici),
     Layer.provideMerge(input.spawnerLayer ?? layerMockSpawner()),
@@ -133,6 +134,7 @@ const withHarness = <A, E, R>(
   spawnerLayer?: Layer.Layer<ChildProcessSpawner.ChildProcessSpawner>,
   desktopSettingsLayer?: Layer.Layer<DesktopAppSettings.DesktopAppSettings>,
   managedPolicyLayer?: Layer.Layer<DesktopManagedPolicy.DesktopManagedPolicy>,
+  profilesLayer?: Layer.Layer<DesktopProfiles.DesktopProfiles>,
 ) =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
@@ -148,6 +150,7 @@ const withHarness = <A, E, R>(
           ...(spawnerLayer ? { spawnerLayer } : {}),
           ...(desktopSettingsLayer ? { desktopSettingsLayer } : {}),
           ...(managedPolicyLayer ? { managedPolicyLayer } : {}),
+          ...(profilesLayer ? { profilesLayer } : {}),
         }),
       ),
     );
@@ -175,7 +178,26 @@ describe("DesktopServerExposure", () => {
     ),
   );
 
-  it.effect("starts local-only, Serve off, when a managed policy keeps clients local", () =>
+  const keepsClientsLocal = [
+    {
+      name: "a managed policy keeps clients local",
+      managedPolicyLayer: DesktopManagedPolicy.layerTest({
+        schemaVersion: 1,
+        organization: "Example Corp",
+        limits: { clients: ["desktop"] },
+      }),
+    },
+    {
+      name: "another profile is the T3 Mobile one",
+      profilesLayer: Layer.mock(DesktopProfiles.DesktopProfiles, {
+        isMobileProfile: Effect.succeed(false),
+        startedAsMobile: false,
+        registryChanges: Stream.empty,
+        windowTitleProfileName: Effect.succeedNone,
+      }),
+    },
+  ];
+  it.effect.each(keepsClientsLocal)("starts local-only, Serve off, when $name", (setup) =>
     withHarness(
       lanNetworkInterfaces,
       Effect.gen(function* () {
@@ -189,12 +211,12 @@ describe("DesktopServerExposure", () => {
         const backendConfig = yield* serverExposure.backendConfig;
         assert.equal(backendConfig.bindHost, "127.0.0.1");
         assert.isFalse(backendConfig.tailscaleServeEnabled);
-        // Choosing them again while the policy applies does not widen the backend either.
+        // Choosing them again while remote access is blocked does not widen the backend either.
         yield* serverExposure.setMode("network-accessible");
         yield* serverExposure.setTailscaleServeEnabled({ enabled: true });
         assert.equal((yield* serverExposure.backendConfig).bindHost, "127.0.0.1");
         assert.isFalse((yield* serverExposure.backendConfig).tailscaleServeEnabled);
-        // The saved choice returns once the policy allows it.
+        // The saved choice stays for when remote access is allowed again.
         const saved = yield* settings.get;
         assert.equal(saved.serverExposureMode, "network-accessible");
         assert.isTrue(saved.tailscaleServeEnabled);
@@ -202,11 +224,8 @@ describe("DesktopServerExposure", () => {
       {},
       undefined,
       undefined,
-      DesktopManagedPolicy.layerTest({
-        schemaVersion: 1,
-        organization: "Example Corp",
-        limits: { clients: ["desktop"] },
-      }),
+      setup.managedPolicyLayer,
+      setup.profilesLayer,
     ),
   );
 

@@ -188,12 +188,13 @@ const relaunchOnMobileProfileChange = Effect.gen(function* () {
   const desktopSettings = yield* DesktopAppSettings.DesktopAppSettings;
   const state = yield* DesktopState.DesktopState;
   const lifecycle = yield* DesktopLifecycle.DesktopLifecycle;
-  const startedAsMobile = yield* profiles.isMobileProfile;
-  yield* profiles.registryChanges.pipe(
+  // The leading check, debounced past the watcher's start, catches a role that moved while the
+  // backend was starting.
+  yield* Stream.merge(Stream.make(undefined), profiles.registryChanges).pipe(
     Stream.debounce(Duration.millis(200)),
     Stream.runForEach(
       Effect.fnUntraced(function* () {
-        if ((yield* profiles.isMobileProfile) === startedAsMobile) return;
+        if ((yield* profiles.isMobileProfile) === profiles.startedAsMobile) return;
         if (yield* Ref.get(state.quitting)) return;
         const settings = yield* desktopSettings.get;
         if (settings.serverExposureMode === "local-only" && !settings.tailscaleServeEnabled) return;
@@ -286,7 +287,7 @@ const startLocalBackend = Effect.gen(function* () {
     return false;
   }
 
-  const backendStartPort = (yield* (yield* DesktopProfiles.DesktopProfiles).isMobileProfile)
+  const backendStartPort = (yield* DesktopProfiles.DesktopProfiles).startedAsMobile
     ? DEFAULT_DESKTOP_BACKEND_PORT
     : LOCAL_PROFILE_BACKEND_PORT;
   const backendPortSelection = yield* resolveDesktopBackendPort(

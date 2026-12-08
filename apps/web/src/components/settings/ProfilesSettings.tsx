@@ -40,12 +40,28 @@ import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsL
 
 export function ProfilesSettings() {
   const gt = useGT();
-  const { state } = useDesktopProfiles();
+  const { state, error, refresh } = useDesktopProfiles();
   const [creating, setCreating] = useState<{ readonly copyFromId: string | null } | null>(null);
   const [editing, setEditing] = useState<DesktopProfile | null>(null);
   const [deleting, setDeleting] = useState<DesktopProfile | null>(null);
 
-  if (state === null) return null;
+  if (state === null) {
+    if (error === null) return null;
+    return (
+      <SettingsPageContainer>
+        <SettingsSection id="profiles" title={gt`Profiles`}>
+          <SettingsRow
+            title={error}
+            control={
+              <Button size="xs" variant="outline" onClick={refresh}>
+                <T>Retry</T>
+              </Button>
+            }
+          />
+        </SettingsSection>
+      </SettingsPageContainer>
+    );
+  }
   const mobileProfile = state.profiles.find((profile) => profile.id === state.mobileProfileId);
 
   return (

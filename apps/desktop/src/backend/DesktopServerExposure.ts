@@ -493,7 +493,7 @@ export const make = Effect.gen(function* () {
   );
   // Only the T3 Mobile profile is reachable remotely; the others stay on this machine.
   const remoteAllowed =
-    policyAllowsRemote && (yield* (yield* DesktopProfiles.DesktopProfiles).isMobileProfile);
+    policyAllowsRemote && (yield* DesktopProfiles.DesktopProfiles).startedAsMobile;
   const withinPolicy = (settings: DesktopAppSettings.DesktopSettings) =>
     remoteAllowed
       ? settings

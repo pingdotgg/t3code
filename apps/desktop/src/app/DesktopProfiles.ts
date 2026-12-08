@@ -70,6 +70,18 @@ const NEVER_COPIED_SETTINGS_KEYS = new Set([
   "environmentName",
   "environmentIcon",
 ]);
+// The server names each stored secret after the setting that references it; settings.json keeps
+// only a redacted reference, so a copied setting needs its secrets beside it.
+const SETTINGS_SECRET_PREFIXES: Record<string, ReadonlyArray<string>> = {
+  providerInstances: ["provider-env-", "provider-config-"],
+  textGenerators: ["text-generator-"],
+  usageLimitSources: ["usage-limit-source-"],
+  cloudSpeechCredentials: ["voice-cloud-"],
+  sourceControlHosts: ["source-control-"],
+  mcpServers: ["mcp-env-"],
+  easDeviceHosts: ["device-host-"],
+  simlockDeviceHosts: ["simlock-device-host-"],
+};
 // Carried even from scratch so a new profile skips onboarding and keeps the user's language.
 const CARRIED_CLIENT_SETTINGS_KEYS = ["onboardingCompletedAt", "language"];
 const APPEARANCE_LOCAL_STORAGE_KEYS = [
@@ -117,6 +129,7 @@ export class DesktopProfilesError extends Schema.TaggedError<DesktopProfilesErro
       "current-profile",
       "mobile-profile",
       "running",
+      "has-worktrees",
       "write-failed",
       "launch-failed",
     ]),
@@ -136,6 +149,8 @@ export class DesktopProfilesError extends Schema.TaggedError<DesktopProfilesErro
         return "Choose another profile for T3 Mobile before deleting this one.";
       case "running":
         return "Close this profile's window before deleting it.";
+      case "has-worktrees":
+        return "Open this profile and remove its worktrees before deleting it.";
       case "write-failed":
         return `Could not save profile ${this.profileId}.`;
       case "launch-failed":
@@ -148,8 +163,10 @@ export class DesktopProfiles extends Context.Service<
   DesktopProfiles,
   {
     readonly state: Effect.Effect<DesktopProfilesState>;
-    /** Whether remote clients may reach this process's profile. */
+    /** Whether this process is the T3 Mobile profile now. */
     readonly isMobileProfile: Effect.Effect<boolean>;
+    /** The T3 Mobile role at startup; remote exposure follows it until the app relaunches. */
+    readonly startedAsMobile: boolean;
     /** Fires when any app process changes the profile list or the T3 Mobile profile. */
     readonly registryChanges: Stream.Stream<void>;
     /** The name to show beside this window's title; none while the default profile is the only one. */
@@ -207,6 +224,17 @@ export function selectCopiedServerSettings(
     return !sectionKeys.has(key) && sections.has("rules");
   };
   return Object.fromEntries(Object.entries(source).filter(([key]) => keep(key)));
+}
+
+/** Secret files a new profile needs for the settings it copies, and no others. */
+export function copiedSecretFileNames(
+  fileNames: ReadonlyArray<string>,
+  copiedSettingsKeys: ReadonlyArray<string>,
+): Array<string> {
+  const prefixes = copiedSettingsKeys.flatMap((key) => SETTINGS_SECRET_PREFIXES[key] ?? []);
+  return fileNames.filter(
+    (name) => name.endsWith(".bin") && prefixes.some((prefix) => name.startsWith(prefix)),
+  );
 }
 
 const make = Effect.gen(function* () {
@@ -329,6 +357,21 @@ const make = Effect.gen(function* () {
     return Option.isSome(userData) && (yield* isUserDataLocked(userData.value));
   });
 
+  // The server's default worktree folder is `<home>/worktrees/<project>/<worktree>`, and deleting
+  // the home would take any uncommitted work in them along.
+  const hasWorktrees = Effect.fn("desktop.profiles.hasWorktrees")(function* (id: string) {
+    const root = path.join(homeOf(id), "worktrees");
+    const list = (directory: string) =>
+      fs.readDirectory(directory).pipe(
+        Effect.map((names) => names.filter((name) => !name.startsWith("."))),
+        Effect.orElseSucceed(() => []),
+      );
+    for (const project of yield* list(root)) {
+      if ((yield* list(path.join(root, project))).length > 0) return true;
+    }
+    return false;
+  });
+
   const toProfile = (record: ProfileRecord) =>
     Effect.map(isRunning(record.id), (running): DesktopProfile => ({
       id: record.id,
@@ -415,6 +458,21 @@ const make = Effect.gen(function* () {
       path.join(sourceStateDir, "providers"),
       path.join(targetStateDir, "providers"),
     );
+    const secretNames = copiedSecretFileNames(
+      yield* fs
+        .readDirectory(path.join(sourceStateDir, "secrets"))
+        .pipe(Effect.orElseSucceed(() => [])),
+      Object.keys(serverSettings),
+    );
+    if (secretNames.length > 0) {
+      const targetSecretsDir = path.join(targetStateDir, "secrets");
+      yield* fs.makeDirectory(targetSecretsDir, { recursive: true, mode: 0o700 });
+      for (const name of secretNames) {
+        const target = path.join(targetSecretsDir, name);
+        yield* fs.copyFile(path.join(sourceStateDir, "secrets", name), target);
+        yield* fs.chmod(target, 0o600);
+      }
+    }
 
     const sourceClientSettings = yield* readJsonObject(
       path.join(sourceStateDir, "client-settings.json"),
@@ -455,12 +513,21 @@ const make = Effect.gen(function* () {
         input.name,
         new Set([DESKTOP_DEFAULT_PROFILE_ID, ...registry.profiles.map((profile) => profile.id)]),
       );
-      // A leftover home from a deleted profile must not leak into the new one.
-      yield* fs.remove(homeOf(id), { recursive: true, force: true }).pipe(
+      // Files a deleted profile left behind under this id must not leak into the new one.
+      const userData = yield* userDataPathOf(id).pipe(Effect.option);
+      const clearStorage = Effect.all(
+        [
+          fs.remove(homeOf(id), { recursive: true, force: true }),
+          Option.match(userData, {
+            onNone: () => Effect.void,
+            onSome: (directory) => fs.remove(directory, { recursive: true, force: true }),
+          }),
+        ],
+        { discard: true },
+      );
+      yield* clearStorage.pipe(
         Effect.andThen(seedProfile(id, input)),
-        Effect.tapError(() =>
-          fs.remove(homeOf(id), { recursive: true, force: true }).pipe(Effect.ignore),
-        ),
+        Effect.tapError(() => clearStorage.pipe(Effect.ignore)),
         Effect.mapError(
           (cause) => new DesktopProfilesError({ reason: "write-failed", profileId: id, cause }),
         ),
@@ -471,7 +538,9 @@ const make = Effect.gen(function* () {
         color: input.color,
         createdAt: DateTime.formatIso(yield* DateTime.now),
       };
-      yield* writeRegistry({ ...registry, profiles: [...registry.profiles, record] }, id);
+      // Seeding takes a while; keep changes another window saved meanwhile.
+      const latest = yield* readRegistry;
+      yield* writeRegistry({ ...latest, profiles: [...latest.profiles, record] }, id);
       return yield* toProfile(record);
     },
     (effect) => writePermit.withPermit(effect),
@@ -506,6 +575,7 @@ const make = Effect.gen(function* () {
       if (id === currentProfileId) return yield* refuse("current-profile");
       if (id === registry.mobileProfileId) return yield* refuse("mobile-profile");
       if (yield* isRunning(id)) return yield* refuse("running");
+      if (yield* hasWorktrees(id)) return yield* refuse("has-worktrees");
       yield* writeRegistry(
         { ...registry, profiles: registry.profiles.filter((profile) => profile.id !== id) },
         id,
@@ -607,6 +677,7 @@ const make = Effect.gen(function* () {
   const isMobileProfile = readRegistry.pipe(
     Effect.map((registry) => registry.mobileProfileId === currentProfileId),
   );
+  const startedAsMobile = yield* isMobileProfile;
 
   const registryChanges = Stream.unwrap(
     fs.makeDirectory(environment.profilesHome, { recursive: true }).pipe(
@@ -628,6 +699,7 @@ const make = Effect.gen(function* () {
   return DesktopProfiles.of({
     state,
     isMobileProfile,
+    startedAsMobile,
     registryChanges,
     windowTitleProfileName: readRegistry.pipe(
       Effect.map((registry) =>
@@ -651,6 +723,7 @@ export const layer = Layer.effect(DesktopProfiles, make);
 /** The default profile alone, reachable from T3 Mobile, as every install starts. */
 export const layerTest = Layer.mock(DesktopProfiles, {
   isMobileProfile: Effect.succeed(true),
+  startedAsMobile: true,
   registryChanges: Stream.empty,
   windowTitleProfileName: Effect.succeedNone,
 });

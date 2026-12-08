@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { selectCopiedServerSettings, uniqueProfileId } from "./DesktopProfiles.ts";
+import {
+  copiedSecretFileNames,
+  selectCopiedServerSettings,
+  uniqueProfileId,
+} from "./DesktopProfiles.ts";
 
 const source = {
   providerInstances: { claude: {} },
@@ -28,6 +32,26 @@ describe("selectCopiedServerSettings", () => {
       defaultRuntimeMode: "approval-required",
       mcpServers: { linear: {} },
     });
+  });
+});
+
+describe("copiedSecretFileNames", () => {
+  it("copies the secrets copied settings reference, never this install's identity", () => {
+    const files = [
+      "provider-env-claude-ANTHROPIC_API_KEY.bin",
+      "mcp-env-bGluZWFy-env-VE9LRU4.bin",
+      "simlock-device-host-mac-token.bin",
+      "server-signing-key.bin",
+      "cloud-link-ed25519-key-pair.bin",
+      "provider-env-claude-ANTHROPIC_API_KEY.bin.tmp",
+    ];
+    expect(copiedSecretFileNames(files, ["providerInstances", "easDeviceHosts"])).toEqual([
+      "provider-env-claude-ANTHROPIC_API_KEY.bin",
+    ]);
+    expect(copiedSecretFileNames(files, ["mcpServers", "simlockDeviceHosts"])).toEqual([
+      "mcp-env-bGluZWFy-env-VE9LRU4.bin",
+      "simlock-device-host-mac-token.bin",
+    ]);
   });
 });
 
