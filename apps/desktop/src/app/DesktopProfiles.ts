@@ -9,6 +9,7 @@ import {
   type DesktopProfilesState,
   type DesktopProfileUpdateInput,
 } from "@t3tools/contracts";
+import { fromLenientJson } from "@t3tools/shared/schemaJson";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -16,6 +17,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
@@ -109,9 +111,10 @@ type Registry = typeof Registry.Type;
 
 const decodeRegistry = Schema.decodeUnknownOption(Schema.fromJsonString(Registry));
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
-const decodeJsonObject = Schema.decodeUnknownOption(
-  Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)),
-);
+// The server accepts comments and trailing commas in its settings files, so read them the same way.
+const JsonObject = fromLenientJson(Schema.Record(Schema.String, Schema.Unknown));
+const decodeJsonObject = Schema.decodeUnknownOption(JsonObject);
+const decodeJsonObjectEffect = Schema.decodeUnknownEffect(JsonObject);
 
 export interface DesktopProfileWindowBounds {
   readonly x: number;
@@ -368,12 +371,11 @@ const make = Effect.gen(function* () {
       ),
     );
 
+  const isNotFound = (error: PlatformError.PlatformError) => error.reason._tag === "NotFound";
+
   const subdirectories = (directory: string) =>
     fs.readDirectory(directory).pipe(
-      Effect.catchIf(
-        (error) => error.reason._tag === "NotFound",
-        () => Effect.succeed([]),
-      ),
+      Effect.catchIf(isNotFound, () => Effect.succeed([])),
       Effect.flatMap((names) =>
         Effect.forEach(names, (name) =>
           fs
@@ -386,13 +388,25 @@ const make = Effect.gen(function* () {
       Effect.map((found) => found.flat()),
     );
 
+  const realPathIfPresent = (target: string) =>
+    fs.realPath(target).pipe(
+      Effect.asSome,
+      Effect.catchIf(isNotFound, () => Effect.succeedNone),
+    );
+
   // Worktrees live in `<folder>/<project>/<worktree>`. The default folder is `<home>/worktrees`, and
   // a current or earlier custom one can sit inside the home too; deleting the home would take any
   // uncommitted work in them along.
   const hasWorktrees = Effect.fn("desktop.profiles.hasWorktrees")(
     function* (id: string) {
       const home = homeOf(id);
-      const settings = yield* readJsonObject(path.join(stateDirOf(id), "settings.json"));
+      const realHome = yield* realPathIfPresent(home);
+      if (Option.isNone(realHome)) return false;
+      const raw = yield* fs.readFileString(path.join(stateDirOf(id), "settings.json")).pipe(
+        Effect.asSome,
+        Effect.catchIf(isNotFound, () => Effect.succeedNone),
+      );
+      const settings = Option.isSome(raw) ? yield* decodeJsonObjectEffect(raw.value) : {};
       const previous = Array.isArray(settings.previousWorktreesDirectories)
         ? settings.previousWorktreesDirectories
         : [];
@@ -405,22 +419,21 @@ const make = Effect.gen(function* () {
             : /^~[/\\]/.test(value)
               ? path.join(environment.homeDirectory, value.slice(2))
               : value;
-        return path.isAbsolute(expanded) ? [path.resolve(expanded)] : [];
+        return path.isAbsolute(expanded) ? [expanded] : [];
       });
-      const roots = new Set(
-        [path.join(home, "worktrees"), ...custom].filter((root) => {
-          const relative = path.relative(home, root);
-          return !relative.startsWith("..") && !path.isAbsolute(relative);
-        }),
-      );
-      for (const root of roots) {
-        for (const project of yield* subdirectories(root)) {
+      for (const root of new Set([path.join(home, "worktrees"), ...custom])) {
+        // Compare real paths so a configured link into the home counts as inside it.
+        const realRoot = yield* realPathIfPresent(root);
+        if (Option.isNone(realRoot)) continue;
+        const relative = path.relative(realHome.value, realRoot.value);
+        if (relative.startsWith("..") || path.isAbsolute(relative)) continue;
+        for (const project of yield* subdirectories(realRoot.value)) {
           if ((yield* subdirectories(project)).length > 0) return true;
         }
       }
       return false;
     },
-    // A folder that can't be read may still hold work; keep the profile.
+    // Settings or a folder that can't be read may still point at work; keep the profile.
     Effect.orElseSucceed(() => true),
   );
 
