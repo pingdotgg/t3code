@@ -83,7 +83,6 @@ function frontendOrigin(value: string) {
   const url = URL.parse(value);
   if (!url || url.port === "0" || isWildcardHost(url.hostname)) return;
   if (!isPrivateNetworkHost(url.hostname) && !url.hostname.endsWith(".lan")) return;
-  if (url.hostname === "localhost" && url.protocol === "http:") url.hostname = "127.0.0.1";
   return url;
 }
 
