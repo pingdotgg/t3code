@@ -105,12 +105,13 @@ export function useHostedPromptLinkLanding(enabled: boolean): ReactNode | null {
   const href = useLocation({ select: (location) => location.href });
   const { environments, isReady } = useEnvironments();
   const [opener, setOpener] = useLocalStorage(OPENER_STORAGE_KEY, null, Opener);
-  const [continuedHref, setContinuedHref] = useState<string | null>(null);
+  // Keyed by app path so the /threads/ redirect after Continue here does not ask again.
+  const [continuedAppPath, setContinuedAppPath] = useState<string | null>(null);
   const appPath =
     enabled && isHostedStaticApp()
       ? promptLinkAppPath(new URL(href, window.location.origin).href, window.location.origin)
       : null;
-  if (appPath === null || continuedHref === href) return null;
+  if (appPath === null || continuedAppPath === appPath) return null;
   const canContinue = isReady && environments.length > 0;
   if (opener === "browser") {
     if (canContinue) return null;
@@ -123,7 +124,7 @@ export function useHostedPromptLinkLanding(enabled: boolean): ReactNode | null {
       openInAppRemembered={opener === "app"}
       onChoose={(choice, remember) => {
         if (remember) setOpener(choice);
-        if (choice === "browser") setContinuedHref(href);
+        if (choice === "browser") setContinuedAppPath(appPath);
       }}
     />
   );
