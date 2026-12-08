@@ -20,6 +20,7 @@ import {
   dedupeTurnItemBodies,
 } from "@t3tools/shared/orchestrationV2DedupedBodies";
 import { MCP_APP_OUTPUT_KEY, readMcpAppReference } from "@t3tools/shared/mcpApp";
+import { graphemeCutIndex, trimCutPrefix } from "./String.ts";
 import {
   commandIndicatesFailure,
   commandRunsTests,
@@ -68,18 +69,18 @@ function isSettledTurnItemStatus(status: OrchestrationV2TurnItemStatus): boolean
   );
 }
 
-const previewGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
-
 function cutPreviewGraphemes(text: string, limit: number): string {
-  const boundaries = [0];
-  for (const { index, segment } of previewGraphemes.segment(text)) {
-    if (index + segment.length > limit) break;
-    boundaries.push(index + segment.length);
+  const characters = Array.from(text);
+  let utf16 = 0;
+  let end = 0;
+  while (end < characters.length) {
+    const length = characters[end]!.length;
+    if (utf16 + length > limit) break;
+    utf16 += length;
+    end += 1;
   }
-  // Segmenter splits some dependent vowel signs (Myanmar ါ) off their letter; drop the letter too.
-  let end = boundaries.pop() ?? 0;
-  while (end > 0 && /^\p{M}/u.test(text.slice(end, end + 2))) end = boundaries.pop() ?? 0;
-  return `${text.slice(0, end).trimEnd()}…`;
+  const cut = end < characters.length ? graphemeCutIndex(characters, end) : end;
+  return `${trimCutPrefix(characters.slice(0, cut).join(""), characters[cut] ?? "")}…`;
 }
 
 function compactSingleLinePreview(value: string, maxChars: number): string {
