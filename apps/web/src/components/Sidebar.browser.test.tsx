@@ -52,7 +52,7 @@ import {
   useQuietThreadShells,
   useServerConfigs,
 } from "../state/entities";
-import { useEnvironmentIdentities } from "../state/environments";
+import { useEnvironmentIdentities, usePrimaryEnvironmentId } from "../state/environments";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { useThreadRunningTerminalIds } from "../state/terminalSessions";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
@@ -60,6 +60,7 @@ import { useThreadSelectionStore } from "../threadSelectionStore";
 import type { Project } from "../types";
 import Sidebar from "./Sidebar";
 import { THREAD_JUMP_HINT_SHOW_DELAY_MS } from "./Sidebar.logic";
+import { SidebarRowLayoutRow } from "./settings/SidebarRowLayoutRow";
 import { SortableThreadRow } from "./sidebar/SidebarThreadRow";
 import { SidebarProvider } from "./ui/sidebar";
 
@@ -155,6 +156,33 @@ it("keeps the grouped layout independent from the regular thread layout", async 
   );
   await expect.element(row.getByText("demo-branch")).not.toBeInTheDocument();
   await expect.element(screen.getByRole("button", { name: /^Sidebar improvements/ })).toBeVisible();
+});
+
+it("previews the effective grouped row layout as the display mode changes", async () => {
+  using stack = new DisposableStack();
+  const previousSettings = getClientSettings();
+  stack.defer(() => __setClientSettingsForTests(previousSettings));
+  vi.mocked(usePrimaryEnvironmentId).mockReturnValue(EnvironmentId.make("local"));
+  stack.defer(() => vi.mocked(usePrimaryEnvironmentId).mockRestore());
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    groupedThreadRowLayout: { top: ["title", "branch"] },
+  });
+
+  await using screen = await render(<SidebarRowLayoutRow />);
+  await screen.getByRole("button", { name: "Customize" }).click();
+  const editor = page.getByRole("dialog");
+  await editor.getByRole("button", { name: "Grouped threads" }).click();
+  const previewRow = editor.getByTestId("sidebar-row-outline").first();
+  await expect.element(previewRow).toBeVisible();
+  const branch = previewRow.getByText("t3/mobile-workflows");
+  await expect.element(branch).not.toBeInTheDocument();
+  await act(() => persistClientSettingsPatch({ groupedThreadRowsUseLayout: true }, async () => {}));
+  await expect.element(branch).toBeVisible();
+  await act(() =>
+    persistClientSettingsPatch({ groupedThreadRowsUseLayout: false }, async () => {}),
+  );
+  await expect.element(branch).not.toBeInTheDocument();
 });
 
 describe("sidebar header new thread", () => {

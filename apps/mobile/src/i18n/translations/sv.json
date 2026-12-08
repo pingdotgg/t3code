@@ -885,6 +885,9 @@
   "a98430e73239726f": "Lägg till projekt",
   "534ca1f3a56c84db": "Öppna inställningar",
   "0e3278a840d97202": "Trådrader",
+  "41754936eef427d6": "Vanliga trådar",
+  "564059b4ec46d1d9": "Grupperade trådar",
+  "6eb24a40c935115a": "Visa endast skillnader",
   "03bc8a7318d5c286": "Hantera miljöer",
   "c1d65ff684515b18": "Schemalagda uppgifter",
   "6c6f3fe0e66aed59": "Användning",
@@ -13778,8 +13781,5 @@
   "58e50732a57c3e94": "Tas bort när du loggar ut från T3 Connect eller byter konto.",
   "5a6ecd53c23f1ef1": [["address"], " · parkopplad direkt"],
   "d26940b4c84bc412": "Det gick inte att parkoppla direkt",
-  "cf60d69dc03bf548": "Den här rutten ändrades eller togs bort under parkopplingen.",
-  "41754936eef427d6": "Vanliga trådar",
-  "564059b4ec46d1d9": "Grupperade trådar",
-  "6eb24a40c935115a": "Visa endast skillnader"
+  "cf60d69dc03bf548": "Den här rutten ändrades eller togs bort under parkopplingen."
 }

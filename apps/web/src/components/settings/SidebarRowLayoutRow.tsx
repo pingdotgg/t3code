@@ -54,6 +54,7 @@ import { sidebarProviderEntriesAtom } from "../Sidebar";
 import { SidebarPointerSensor } from "../Sidebar.pointer";
 import { SidebarThreadRow } from "../sidebar/SidebarThreadRow";
 import {
+  previewThreadGroupDifferences,
   previewThreads,
   seededPreviewRandom,
 } from "@t3tools/client-runtime/thread-row-preview-threads";
@@ -213,6 +214,7 @@ export function SidebarRowLayoutRow() {
               <SidebarRowLayoutEditor
                 key={rowType}
                 grouped={grouped}
+                useGroupRowLayout={groupedThreadRowsUseLayout}
                 sensorRef={sensorRef}
                 layout={layout}
                 saveLayout={saveLayout}
@@ -253,11 +255,13 @@ const LINES = ["top", "middle", "bottom", "hidden"] as const;
 function SidebarRowLayoutEditor({
   sensorRef,
   grouped,
+  useGroupRowLayout,
   layout,
   saveLayout,
 }: {
   sensorRef: RefObject<SidebarPointerSensor | null>;
   grouped: boolean;
+  useGroupRowLayout: boolean;
   layout: SidebarRowLayout;
   saveLayout: (next: SidebarRowLayout) => void;
 }) {
@@ -444,7 +448,7 @@ function SidebarRowLayoutEditor({
           {announcement}
         </div>
         <section className="flex flex-col gap-2">
-          <PreviewSidebar layout={layout} grouped={grouped} />
+          <PreviewSidebar layout={layout} grouped={grouped} useGroupRowLayout={useGroupRowLayout} />
         </section>
         <section className="flex flex-col gap-2">
           <div className="flex items-center justify-between gap-2">
@@ -769,7 +773,11 @@ function PreviewWidthHandle(props: {
 }
 
 /** Sample threads drawn by the sidebar's own row, so the preview cannot drift from the sidebar. */
-function PreviewSidebar(props: { layout: SidebarRowLayout; grouped: boolean }) {
+function PreviewSidebar(props: {
+  layout: SidebarRowLayout;
+  grouped: boolean;
+  useGroupRowLayout: boolean;
+}) {
   const gt = useGT();
   const m = useMessages();
   const environmentId = usePrimaryEnvironmentId();
@@ -796,7 +804,11 @@ function PreviewSidebar(props: { layout: SidebarRowLayout; grouped: boolean }) {
   });
   // With several machines, some sample threads run on a second one.
   const showsEnvironments = several ?? spansEnvironments;
-  const { layout } = props;
+  const differences =
+    props.grouped && !props.useGroupRowLayout
+      ? previewThreadGroupDifferences(threads, showsEnvironments)
+      : undefined;
+  const layout = differences?.layout ?? props.layout;
   const localLabel =
     environments.find((environment) => environment.environmentId === environmentId)?.label ?? null;
   return (
@@ -856,13 +868,15 @@ function PreviewSidebar(props: { layout: SidebarRowLayout; grouped: boolean }) {
               event.stopPropagation();
             }}
           >
-            {threads.map((sample) => (
+            {threads.map((sample, index) => (
               <SidebarThreadRow
                 key={sample.thread.id}
                 preview
                 thread={sample.thread}
                 variant={props.grouped ? "outline" : "card"}
-                useGroupRowLayout={props.grouped}
+                useGroupRowLayout={props.grouped && props.useGroupRowLayout}
+                showsModelName={differences?.model}
+                lastInGroup={props.grouped && index === threads.length - 1}
                 layout={layout}
                 variantAction="settle"
                 settlementSupported

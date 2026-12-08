@@ -906,6 +906,9 @@
   "a98430e73239726f": "Projekt hinzufügen",
   "534ca1f3a56c84db": "Einstellungen öffnen",
   "0e3278a840d97202": "Thread-Zeilen",
+  "41754936eef427d6": "Normale Threads",
+  "564059b4ec46d1d9": "Gruppierte Threads",
+  "6eb24a40c935115a": "Nur Unterschiede anzeigen",
   "03bc8a7318d5c286": "Umgebungen verwalten",
   "c1d65ff684515b18": "Geplante Aufgaben",
   "6c6f3fe0e66aed59": "Nutzung",
@@ -13966,8 +13969,5 @@
   "58e50732a57c3e94": "Wird entfernt, wenn du dich von T3 Connect abmeldest oder das Konto wechselst.",
   "5a6ecd53c23f1ef1": [["address"], " · direkt gekoppelt"],
   "d26940b4c84bc412": "Direkte Kopplung fehlgeschlagen",
-  "cf60d69dc03bf548": "Diese Route wurde während der Kopplung geändert oder entfernt.",
-  "41754936eef427d6": "Normale Threads",
-  "564059b4ec46d1d9": "Gruppierte Threads",
-  "6eb24a40c935115a": "Nur Unterschiede anzeigen"
+  "cf60d69dc03bf548": "Diese Route wurde während der Kopplung geändert oder entfernt."
 }

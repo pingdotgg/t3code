@@ -22,6 +22,7 @@ import {
   type SidebarRowToken,
 } from "@t3tools/client-runtime/thread-row-layout";
 import {
+  previewThreadGroupDifferences,
   previewThreads,
   seededPreviewRandom,
 } from "@t3tools/client-runtime/thread-row-preview-threads";
@@ -247,6 +248,12 @@ export function ThreadRowsScreen() {
     now: previewNow,
     random: seed === null ? null : seededPreviewRandom(seed),
   });
+  const differences = grouped
+    ? previewThreadGroupDifferences(samples, showsEnvironments)
+    : undefined;
+  const outline = differences ? { heading: null, differences } : undefined;
+  const groupedThreadRowLayout =
+    grouped && preferences.groupedThreadRowsUseLayout ? rowLayout : null;
   const randomizeLabel = m(msg({ context: "make a new random set of sample threads" })`Randomize`);
 
   const chipMenuItems = (
@@ -417,6 +424,7 @@ export function ThreadRowsScreen() {
                     thread: sample.thread,
                     wokeAt: sample.wokeAt,
                     pinned: sample.pinned,
+                    outline,
                     hasQueuedMessages: false,
                     timeLabel: relativeTime(
                       resolveThreadActivityTimestamp(sample.thread) ?? sample.thread.createdAt,
@@ -440,7 +448,7 @@ export function ThreadRowsScreen() {
                       searchMatch: undefined,
                       searchQuery: "",
                       rowLayout,
-                      groupedThreadRowLayout: null,
+                      groupedThreadRowLayout,
                       selected,
                     },
                   },

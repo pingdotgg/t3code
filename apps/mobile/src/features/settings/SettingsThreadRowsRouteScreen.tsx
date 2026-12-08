@@ -18,6 +18,7 @@ import {
   type SidebarRowToken,
 } from "@t3tools/client-runtime/thread-row-layout";
 import {
+  previewThreadGroupDifferences,
   previewThreads,
   seededPreviewRandom,
 } from "@t3tools/client-runtime/thread-row-preview-threads";
@@ -267,6 +268,11 @@ export function SettingsThreadRowsRouteScreen() {
   };
   const groupedThreadRowsUseLayout =
     AsyncResult.isSuccess(preferences) && preferences.value.groupedThreadRowsUseLayout === true;
+  const differences = grouped
+    ? previewThreadGroupDifferences(samples, showsEnvironments)
+    : undefined;
+  const outline = differences ? { heading: null, differences } : undefined;
+  const groupedThreadRowLayout = grouped && groupedThreadRowsUseLayout ? rowLayout : null;
   const sameHeight = layout.keepLines.length > 0;
   const formItem = formKey ? findSidebarRowToken(layout, formKey) : null;
   const formToken = formItem?.token;
@@ -393,6 +399,8 @@ export function SettingsThreadRowsRouteScreen() {
                   }
                   environmentMachine={showsEnvironments && sample.remote ? "laptop" : localMachine}
                   rowLayout={rowLayout}
+                  outline={outline}
+                  groupedThreadRowLayout={groupedThreadRowLayout}
                   selected={sample.thread.id === selectedId}
                   showTrailingDivider={index < samples.length - 1}
                   onSelectThread={(selectedThread) =>

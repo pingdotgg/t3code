@@ -898,6 +898,9 @@
   "a98430e73239726f": "Ajouter un projet",
   "534ca1f3a56c84db": "Ouvrir les paramètres",
   "0e3278a840d97202": "Lignes des fils",
+  "41754936eef427d6": "Fils ordinaires",
+  "564059b4ec46d1d9": "Fils groupés",
+  "6eb24a40c935115a": "Afficher uniquement les différences",
   "03bc8a7318d5c286": "Gérer les environnements",
   "c1d65ff684515b18": "Tâches planifiées",
   "6c6f3fe0e66aed59": "Utilisation",
@@ -13973,8 +13976,5 @@
   "58e50732a57c3e94": "Supprimé lorsque vous vous déconnectez de T3 Connect ou changez de compte.",
   "5a6ecd53c23f1ef1": [["address"], " · associé directement"],
   "d26940b4c84bc412": "Impossible d’associer directement",
-  "cf60d69dc03bf548": "Cette route a été modifiée ou supprimée pendant l’association.",
-  "41754936eef427d6": "Fils ordinaires",
-  "564059b4ec46d1d9": "Fils groupés",
-  "6eb24a40c935115a": "Afficher uniquement les différences"
+  "cf60d69dc03bf548": "Cette route a été modifiée ou supprimée pendant l’association."
 }

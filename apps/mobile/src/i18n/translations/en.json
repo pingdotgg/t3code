@@ -886,6 +886,9 @@
   "a98430e73239726f": "Add project",
   "534ca1f3a56c84db": "Open settings",
   "0e3278a840d97202": "Thread rows",
+  "41754936eef427d6": "Regular threads",
+  "564059b4ec46d1d9": "Grouped threads",
+  "6eb24a40c935115a": "Show only differences",
   "03bc8a7318d5c286": "Manage environments",
   "c1d65ff684515b18": "Scheduled tasks",
   "6c6f3fe0e66aed59": "Usage",
@@ -13713,8 +13716,5 @@
   "58e50732a57c3e94": "Removed when you sign out of T3 Connect or switch accounts.",
   "5a6ecd53c23f1ef1": [["address"], " · paired directly"],
   "d26940b4c84bc412": "Could not pair directly",
-  "cf60d69dc03bf548": "This route changed or was removed while pairing.",
-  "41754936eef427d6": "Regular threads",
-  "564059b4ec46d1d9": "Grouped threads",
-  "6eb24a40c935115a": "Show only differences"
+  "cf60d69dc03bf548": "This route changed or was removed while pairing."
 }
