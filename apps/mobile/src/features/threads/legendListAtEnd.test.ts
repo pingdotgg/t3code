@@ -43,7 +43,7 @@ function loadPatchedListInternals(): ListInternals {
   return internals;
 }
 
-const { checkAtBottom } = loadPatchedListInternals();
+const { checkAtBottom, settleUserScroll } = loadPatchedListInternals();
 
 // iPhone 17 Pro thread feed: header inset 116, composer inset 142.5, rows 693.29,
 // so the end rests at -38.21 and the start at -116.
@@ -92,5 +92,33 @@ describe("patched LegendList end detection in the thread feed", () => {
       "a feed pulled to its start edge (scroll -116) is 77.8pt from its end",
     ).toBe(false);
     expect(isAtEnd(-114), "a feed just below its start edge is 75.8pt from its end").toBe(false);
+  });
+
+  it("does not follow the end when older rows grow while the reader is away from it", () => {
+    const contentSizeAtRelease = 2_000;
+    const measuredContentSize = 2_200;
+
+    const isFollowingAfterMeasurement = (distanceFromEnd: number) => {
+      const { ctx, values } = createFeedList(
+        measuredContentSize - scrollLength - distanceFromEnd,
+        measuredContentSize - insetBottom,
+      );
+      const state = {
+        ...ctx.state,
+        refScroller: { current: null },
+        pendingMaintainScrollAtEnd: false,
+        userScrollContentSize: contentSizeAtRelease,
+        // Measuring rows above the viewport shifts the offset by the same amount.
+        visibleContentAnchor: { sizeOnly: true },
+      };
+      settleUserScroll({ ...ctx, state });
+      return {
+        following: values.get("isFollowingEnd"),
+        pendingScroll: state.pendingMaintainScrollAtEnd,
+      };
+    };
+
+    expect(isFollowingAfterMeasurement(0)).toEqual({ following: true, pendingScroll: false });
+    expect(isFollowingAfterMeasurement(150)).toEqual({ following: false, pendingScroll: false });
   });
 });

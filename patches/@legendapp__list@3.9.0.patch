@@ -1,5 +1,5 @@
 diff --git a/react-native.js b/react-native.js
-index 785118ab1ac204e831ea6167331a6e8dbc34ed98..74ef4bfba918098ed5bac72b0e94f79f6598f230 100644
+index 785118ab1ac204e831ea6167331a6e8dbc34ed98..854f1d0ebbeae09cba9a9eaffc37a738519e783a 100644
 --- a/react-native.js
 +++ b/react-native.js
 @@ -1344,7 +1344,8 @@ function checkAtBottom(ctx, allowedEdge, allowGateCreatedInCurrentCheck) {
@@ -12,7 +12,17 @@ index 785118ab1ac204e831ea6167331a6e8dbc34ed98..74ef4bfba918098ed5bac72b0e94f79f
      const isAtEnd = isContentLess || distanceFromEnd <= EDGE_POSITION_EPSILON;
      const deferEndExit = !isAtEnd && state.measuringContainersInLayout && (maintainingScrollAtEnd === "pending-instant" || maintainingScrollAtEnd === "pending-animated") && !state.endFollowInterrupted && peek$(ctx, "isAtEnd");
      if (!deferEndExit) set$(ctx, "isAtEnd", isAtEnd);
-@@ -8288,7 +8289,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+@@ -7930,7 +7931,8 @@ function settleUserScroll(ctx) {
+     return;
+   const contentSize = getContentSize(ctx);
+   const distance = Math.max(0, contentSize - state.scroll - state.scrollLength);
+-  const credit = Math.max(0, contentSize - baseline);
++  // With an explicit zero threshold, growth above the viewport cannot bring the reader to the end.
++  const credit = state.props.maintainScrollAtEndThreshold === 0 ? 0 : Math.max(0, contentSize - baseline);
+   set$(
+     ctx,
+     "isWithinMaintainScrollAtEndThreshold",
+@@ -8288,7 +8290,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
        contentLength: getContentSize(ctx),
        data: state.props.data,
        dataKey: state.props.dataKey,
@@ -25,7 +35,7 @@ index 785118ab1ac204e831ea6167331a6e8dbc34ed98..74ef4bfba918098ed5bac72b0e94f79f
          var _a3;
          return (_a3 = ctx.viewRefs.get(findContainerId(ctx, getId(state, index)))) == null ? void 0 : _a3.current;
 diff --git a/react-native.mjs b/react-native.mjs
-index 8aae009e1fcd890150e5f216c488ef8ee1747940..65330874626f55b3acb98e40dff999d6002863e6 100644
+index 8aae009e1fcd890150e5f216c488ef8ee1747940..e10d99eba39cc28b2bfa3b3ccca7eb818d45b407 100644
 --- a/react-native.mjs
 +++ b/react-native.mjs
 @@ -1323,7 +1323,8 @@ function checkAtBottom(ctx, allowedEdge, allowGateCreatedInCurrentCheck) {
@@ -38,7 +48,17 @@ index 8aae009e1fcd890150e5f216c488ef8ee1747940..65330874626f55b3acb98e40dff999d6
      const isAtEnd = isContentLess || distanceFromEnd <= EDGE_POSITION_EPSILON;
      const deferEndExit = !isAtEnd && state.measuringContainersInLayout && (maintainingScrollAtEnd === "pending-instant" || maintainingScrollAtEnd === "pending-animated") && !state.endFollowInterrupted && peek$(ctx, "isAtEnd");
      if (!deferEndExit) set$(ctx, "isAtEnd", isAtEnd);
-@@ -8267,7 +8268,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+@@ -7909,7 +7910,8 @@ function settleUserScroll(ctx) {
+     return;
+   const contentSize = getContentSize(ctx);
+   const distance = Math.max(0, contentSize - state.scroll - state.scrollLength);
+-  const credit = Math.max(0, contentSize - baseline);
++  // With an explicit zero threshold, growth above the viewport cannot bring the reader to the end.
++  const credit = state.props.maintainScrollAtEndThreshold === 0 ? 0 : Math.max(0, contentSize - baseline);
+   set$(
+     ctx,
+     "isWithinMaintainScrollAtEndThreshold",
+@@ -8267,7 +8269,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
        contentLength: getContentSize(ctx),
        data: state.props.data,
        dataKey: state.props.dataKey,
@@ -51,10 +71,20 @@ index 8aae009e1fcd890150e5f216c488ef8ee1747940..65330874626f55b3acb98e40dff999d6
          var _a3;
          return (_a3 = ctx.viewRefs.get(findContainerId(ctx, getId(state, index)))) == null ? void 0 : _a3.current;
 diff --git a/react-native.web.js b/react-native.web.js
-index ca0217afce6086dcd0bb6d50492abd7a624cd2ae..43db6848f3303fe6628e2402ce6d7df6c1b06c53 100644
+index ca0217afce6086dcd0bb6d50492abd7a624cd2ae..a9d3fc035b6be881eff372ff5aeed9a0314decb1 100644
 --- a/react-native.web.js
 +++ b/react-native.web.js
-@@ -9024,7 +9024,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+@@ -8761,7 +8761,8 @@ function settleUserScroll(ctx) {
+     return;
+   const contentSize = getContentSize(ctx);
+   const distance = Math.max(0, contentSize - state.scroll - state.scrollLength);
+-  const credit = Math.max(0, contentSize - baseline);
++  // With an explicit zero threshold, growth above the viewport cannot bring the reader to the end.
++  const credit = state.props.maintainScrollAtEndThreshold === 0 ? 0 : Math.max(0, contentSize - baseline);
+   set$(
+     ctx,
+     "isWithinMaintainScrollAtEndThreshold",
+@@ -9024,7 +9025,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
        contentLength: getContentSize(ctx),
        data: state.props.data,
        dataKey: state.props.dataKey,
@@ -67,10 +97,20 @@ index ca0217afce6086dcd0bb6d50492abd7a624cd2ae..43db6848f3303fe6628e2402ce6d7df6
          var _a3;
          return (_a3 = ctx.viewRefs.get(findContainerId(ctx, getId(state, index)))) == null ? void 0 : _a3.current;
 diff --git a/react-native.web.mjs b/react-native.web.mjs
-index 801cd3d7ab65c0abe63f7ceedac69a524d283fe8..590710611f4ceb3b77d84883d2ac196adb3ba5c0 100644
+index 801cd3d7ab65c0abe63f7ceedac69a524d283fe8..b657ad6aababc7b01a75b1eccee425bc77fed944 100644
 --- a/react-native.web.mjs
 +++ b/react-native.web.mjs
-@@ -9003,7 +9003,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+@@ -8740,7 +8740,8 @@ function settleUserScroll(ctx) {
+     return;
+   const contentSize = getContentSize(ctx);
+   const distance = Math.max(0, contentSize - state.scroll - state.scrollLength);
+-  const credit = Math.max(0, contentSize - baseline);
++  // With an explicit zero threshold, growth above the viewport cannot bring the reader to the end.
++  const credit = state.props.maintainScrollAtEndThreshold === 0 ? 0 : Math.max(0, contentSize - baseline);
+   set$(
+     ctx,
+     "isWithinMaintainScrollAtEndThreshold",
+@@ -9003,7 +9004,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
        contentLength: getContentSize(ctx),
        data: state.props.data,
        dataKey: state.props.dataKey,
