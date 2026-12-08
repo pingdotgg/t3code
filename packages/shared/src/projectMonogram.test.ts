@@ -28,6 +28,11 @@ describe("projectMonogram", () => {
     );
     expect(projectMonogram("a\u{11133}\u{11108}")).toBe("A\u{11133}\u{11108}");
   });
+
+  it("shows a lone Tibetan stack once", () => {
+    expect(projectMonogram("སྒྲ")).toBe("སྒྲ");
+    expect(projectMonogram("སྐ")).toBe("སྐ");
+  });
 });
 
 describe("countProjectMonogramGraphemes", () => {
