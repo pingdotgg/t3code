@@ -475,6 +475,9 @@ importers:
       '@effect/tsgo':
         specifier: 0.67.1
         version: 0.67.1
+      '@graftsync/cli':
+        specifier: 0.3.7
+        version: 0.3.7
       '@shadcn/lint':
         specifier: 0.1.5
         version: 0.1.5
@@ -5182,6 +5185,30 @@ packages:
 
   '@generaltranslation/vue-extractor@1.0.0-samsara.7':
     resolution: {integrity: sha512-oJIsVS/hsNLvv9ii9ZUZ8g8oLMRyKH9XAVDo2D29YWKQsSSRg24NGowOPd4B/cmviM1iK7s/NlU3meEPdEHGSA==}
+
+  '@graftsync/adapter-fork@0.3.7':
+    resolution: {integrity: sha512-6R+b6fF26npeTVD/mSHQSYJLmkpo9JXr6SFpRTcawaGku/jBcI3RpHepy/WrT1tLDCKNPg2CWRVXG/bUp4gqjg==}
+    engines: {bun: '>=1.4.0', node: ^22.22.2 || ^24.15.0 || >=26.0.0}
+
+  '@graftsync/adapter-patch@0.3.7':
+    resolution: {integrity: sha512-HUztm1ZMbvrPII8O7j6mCQX1Cz726UbT38UAZ+8jzShhQOBZ/U/N2vDNwSGSutVcRtByCmwc20B16Vu08Pqo/g==}
+    engines: {bun: '>=1.4.0', node: ^22.22.2 || ^24.15.0 || >=26.0.0}
+
+  '@graftsync/cli@0.3.7':
+    resolution: {integrity: sha512-zBxRCWASIZFeadK6obx5Yw1LGdqlAR0L3TqsluqJ9TL1sERwpINnhmj0ad/aKSeSxVizyCqbfgr1BM5hF/OeTQ==}
+    engines: {bun: '>=1.4.0', node: ^22.22.2 || ^24.15.0 || >=26.0.0}
+    hasBin: true
+
+  '@graftsync/core@0.3.7':
+    resolution: {integrity: sha512-DT0L93oB/tAdfmIcAj7piCoO8m8WTx3lrkMCO5kkOIsnZ+Xnbl9mJkwxi9fgGQQHHZIoxczs+fY5Y8ins1Wo5w==}
+    engines: {bun: '>=1.4.0', node: ^22.22.2 || ^24.15.0 || >=26.0.0}
+
+  '@graftsync/skill@0.3.7':
+    resolution: {integrity: sha512-hgQaVCrB7ypfA+T6eGB/9TzhZ3SuFl5Q16JUxePwmbtTXsd8zTZXyHnT8hI7VVE6wKU0seezaFouHgT452WjJA==}
+
+  '@graftsync/spec@0.3.7':
+    resolution: {integrity: sha512-JmKw0vyuMcSm4rtxtq07tIvXgXkVGJidiTZlLejjq7wLXzC8lWJ6LV7VX9e1xG+FjAIgrRPD+uBsbAIYhXJiYw==}
+    engines: {bun: '>=1.4.0', node: ^22.22.2 || ^24.15.0 || >=26.0.0}
 
   '@handy-computer/models@0.2.3':
     resolution: {integrity: sha512-EcyPojMY8hG5adDZGR/2h/m9jniqAnSND00gmiAErRLB1BQqMD9jrJaqsfoYF/UfPC8ocKZFUNSkTegoYqjF5w==}
@@ -14224,6 +14251,11 @@ packages:
     engines: {node: '>=10'}
     hasBin: true
 
+  semver@7.8.6:
+    resolution: {integrity: sha512-9lpSSU4Mly3mrtruwLs1eLK6+gzbzqeBFwRNjIjE+9LuDpWdYctrQlQ3ej1Ilgi7gknpsTRnPoLP8DpCHqHIJw==}
+    engines: {node: '>=10'}
+    hasBin: true
+
   send@0.19.2:
     resolution: {integrity: sha512-VMbMxbDeehAxpOtWJXlcUS5E8iXh6QmN+BkRX1GARS3wRaXEEgzCcB10gTQazO42tpNIya8xIyNx8fll1OFPrg==}
     engines: {node: '>= 0.8.0'}
@@ -17977,6 +18009,47 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
       - typescript
+
+  '@graftsync/adapter-fork@0.3.7':
+    dependencies:
+      '@graftsync/adapter-patch': 0.3.7
+      '@graftsync/core': 0.3.7
+      '@graftsync/spec': 0.3.7
+      diff: 9.0.0
+      semver: 7.8.6
+
+  '@graftsync/adapter-patch@0.3.7':
+    dependencies:
+      '@graftsync/core': 0.3.7
+      '@graftsync/spec': 0.3.7
+      diff: 9.0.0
+      tar: 7.5.22
+      yaml: 2.9.0
+
+  '@graftsync/cli@0.3.7':
+    dependencies:
+      '@graftsync/adapter-fork': 0.3.7
+      '@graftsync/adapter-patch': 0.3.7
+      '@graftsync/core': 0.3.7
+      '@graftsync/skill': 0.3.7
+      '@graftsync/spec': 0.3.7
+      citty: 0.2.2
+
+  '@graftsync/core@0.3.7':
+    dependencies:
+      '@graftsync/spec': 0.3.7
+      diff: 9.0.0
+      jiti: 2.7.0
+      tar: 7.5.22
+      yaml: 2.9.0
+
+  '@graftsync/skill@0.3.7': {}
+
+  '@graftsync/spec@0.3.7':
+    dependencies:
+      semver: 7.8.6
+      yaml: 2.9.0
+      zod: 4.6.7
 
   '@handy-computer/models@0.2.3': {}
 
@@ -27449,6 +27522,8 @@ snapshots:
   semver@7.7.4: {}
 
   semver@7.8.5: {}
+
+  semver@7.8.6: {}
 
   send@0.19.2(supports-color@8.1.1):
     dependencies:

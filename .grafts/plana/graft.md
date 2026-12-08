@@ -1,0 +1,121 @@
+---
+id: plana
+rootstock:
+  package: t3
+  verified: 0.1.15-nightly.20261206.5825+645ab08c53
+mechanism: fork
+variants:
+  - range: ">=0.0.0-0"
+    module: ./variants/fork.json
+fork:
+  repo: .
+  upstream: https://github.com/pingdotgg/t3code.git
+  install: none
+  track: main
+status: applied
+---
+
+## Why
+
+This repository is Plana's fork of T3 Code. Plana runs T3 as a hosted product for property
+companies: each user gets a Daytona sandbox, the organization sets policy centrally, and
+Executor apps show up as pages in the sidebar. Upstream T3 is a local-first coding tool and
+has no reason to carry hosted, per-organization or Plana-branded behavior.
+
+The rule for the fork is to build on upstream, not around it. Use upstream's own features
+(managed policy, settings locks, the MCP app frame, the relay) wherever they exist. Where Plana
+needs more, change the fork's code directly rather than wrapping it in scripts. Mobile is out of
+scope: only shared code forces changes under `apps/mobile`.
+
+What the fork adds:
+
+- **Plana shell.** A policy setting (`ui.shell: "plana"`) hides upstream surfaces Plana's users
+  don't need (command palette rows, thread actions, shortcuts) and adds Plana's own screens.
+- **Policy from a URL.** The server reads managed policy from `T3CODE_POLICY_URL` and keeps
+  polling it. Locks and per-provider environment pins reach the providers, Claude Code first.
+- **App pages outside threads.** Executor's MCP apps open as pages on upstream's MCP app frame.
+  An app can list sidebar records through its `<slug>.list_items` tool.
+- **Sandboxes.** `packages/sandbox-core`, `infra/plana` (the policy service and the sandbox wake
+  Worker), and the relay's wake path for a user's sandbox.
+- **CI on Depot.** Upstream's CI under `.depot/`, using Plana's own task cache.
+
+## Invariants
+
+Each line names the fork's tests that prove it. Every test listed passed on the fork and failed
+against upstream at `verified` when this graft was created. Run each one from its package
+directory with `vp test run <file>`.
+
+- **Policy from a URL.** With `T3CODE_POLICY_URL` set, the server loads the org's policy and
+  reloads it live. It starts unmanaged while the policy is missing or unreachable, and keeps the
+  last valid policy after an error. `apps/server/src/policy/ManagedPolicy.test.ts`.
+- **Locked settings and pins hold.** Policy-pinned provider fields are applied when settings
+  are read, and edits to locked fields are refused. Antigravity's Vertex project stays pinned
+  under a runtime-mode ceiling. `apps/server/src/serverSettings.test.ts`.
+- **Locked environment variables beat the user's Claude settings.** Only locked variables go
+  into Claude Code's flag settings, ranked above `settings.json` env. A review guide gets the
+  user's settings without their pre-approved tools.
+  `apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts` ("policy-locked
+  environment"), `apps/server/src/textGeneration/ClaudeTextGeneration.test.ts`.
+- **Clients follow managed policy updates.** Updates are applied, deduplicated and cleared, and
+  the policy's default theme is adopted.
+  `packages/client-runtime/src/state/serverConfigProjection.test.ts`,
+  `apps/web/src/hooks/useDefaultTheme.test.ts`, `apps/web/src/hooks/useSettings.test.ts`.
+- **The Plana shell hides what policy hides.** Command palette rows, thread actions and keyboard
+  shortcuts for hidden surfaces are dropped, submenus included.
+  `apps/web/src/components/CommandPalette.logic.test.ts`,
+  `apps/web/src/components/threadActionMenu.logic.test.ts`, `apps/web/src/state/server.test.ts`,
+  `apps/web/src/uiSurfaces.logic.test.ts`.
+- **App pages run on upstream's MCP app frame.** The host sends theme variables and control CSS,
+  forwards `http(s)` and `ui://` links, and hands a running app a replacement call (input
+  first) without reloading it. App page requests resolve only the app's own page tools.
+  `packages/client-runtime/src/mcpApps/host.test.ts`,
+  `apps/server/src/mcpApps/McpAppRequests.test.ts`, `apps/server/src/mcpApps/McpAppPages.test.ts`,
+  `apps/web/src/components/chat/McpAppFrame.browser.test.tsx`,
+  `packages/contracts/src/settings.test.ts` ("app pages settings").
+- **The relay wakes a user's sandbox.** A connect from the sandbox's owner wakes it, and the
+  client waits long enough for that. `infra/relay/src/environments/EnvironmentConnector.test.ts`,
+  `infra/relay/src/environments/EnvironmentWakeClient.test.ts`,
+  `infra/relay/src/http/Api.test.ts`, `packages/client-runtime/src/relay/managedRelay.test.ts`.
+- **Plana's own packages keep passing.** These packages don't exist upstream, so an upstream
+  change can only break them through shared code. Run the tests in `infra/plana` and
+  `packages/sandbox-core`.
+
+After resolving a sync, also run `vp run check:changed` from the repo root.
+
+## Where to look
+
+- **Managed policy.** The server module that loads organization policy from OS/MDM sources and
+  projects it into settings. The fork adds a remote source next to the OS sources and polls it.
+  Locks, pins and the runtime-mode ceiling are applied in the server settings service, where
+  settings are read and patched.
+- **Provider launch.** Where the Claude adapter builds Claude Code's settings and environment
+  for a session, and where text generation (review guides) launches Claude.
+- **Client settings and themes.** The client-runtime projection of server config updates, and
+  the web hooks that read settings and adopt a default theme.
+- **UI surfaces.** The builders for command palette items, the thread action menu and keyboard
+  shortcuts. The fork tags rows with a surface and filters out hidden surfaces.
+- **MCP apps.** The client-runtime MCP app host (the postMessage bridge to an app's iframe),
+  the web component that renders an app frame, and the server's MCP app request handlers.
+- **Relay.** The relay Worker's environment connector (where a client connects to an
+  environment) and its HTTP API. The fork binds a sandbox wake Worker there.
+- **Translations.** Each locale catalog in `apps/web/src/i18n/translations` carries the fork's
+  strings next to upstream's.
+
+## Anchors
+
+The variant is the whole fork: the diff from upstream at `verified` to this checkout
+(`@worktree` against `@verified`). Every hunk of that diff is an anchor. There are about 1,280,
+in about 250 files. Most are in `apps/web`, then `apps/server`, `infra/relay` and
+`packages/client-runtime`. Files that exist only in the fork can't miss.
+
+Expect misses in shared lists that both sides append to. The translation catalogs are the
+usual case, because both sides add keys in the same place. Resolve them by keeping both sides'
+keys; `vp run i18n:check` confirms the catalogs. `pnpm-lock.yaml` misses whenever upstream
+changes dependencies near the fork's. Don't resolve the lockfile by hand: take upstream's
+version and run `vp i`.
+
+## History
+
+- 2026-12-08: Graft created against t3@0.1.15-nightly.20261206.5825+645ab08c53, the upstream
+  commit #28 merged on 2026-12-07. A dry-run `graft sync --version 0.1.15` needs an agent: 69
+  anchors missed in 18 files, mostly translation catalogs and `pnpm-lock.yaml`.

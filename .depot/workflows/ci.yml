@@ -117,6 +117,24 @@ jobs:
         run: vp run i18n:check
       - name: Check
         run: vp check
+  # The fork's graft (.grafts/plana) must still validate against the upstream
+  # commit it was last verified on.
+  graft:
+    permissions:
+      contents: read
+    name: Graft
+    runs-on: depot-ubuntu-24.04-8
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - name: Setup Vite+
+        uses: ./.depot/actions/setup-ci-deps
+        with:
+          task-cache-read-token: ${{ secrets.T3_TASK_CACHE_READ_TOKEN }}
+          task-cache-write-token: ${{ secrets.T3_TASK_CACHE_WRITE_TOKEN }}
+      - name: Check the fork graft
+        run: vp run graft:check
   build:
     permissions:
       contents: read
@@ -633,7 +651,7 @@ jobs:
   check:
     name: Check
     if: ${{ always() }}
-    needs: [changes, lint, build, test, test_web, test_server, rust, release_smoke]
+    needs: [changes, lint, graft, build, test, test_web, test_server, rust, release_smoke]
     runs-on: depot-ubuntu-latest # was: blacksmith-2vcpu-ubuntu-2404
     timeout-minutes: 5
     steps:
