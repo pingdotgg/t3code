@@ -75,6 +75,7 @@ import * as ProjectEnrichmentService from "../project/ProjectEnrichmentService.t
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as ServerRuntimeStartup from "../serverRuntimeStartup.ts";
 import * as McpSessionRegistryTestkit from "../mcp/McpSessionRegistry.testkit.ts";
 import * as ModelManifest from "../provider/ModelManifest.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
@@ -362,7 +363,7 @@ const layerProjectionReplayTest = ProjectionReplay.layer.pipe(
   ),
 );
 
-const layerTest = Layer.mergeAll(
+const layerTestServices = Layer.mergeAll(
   RuntimeLayer.layer,
   layerProjectionReplayTest,
   RuntimeLayer.layerEventSink,
@@ -373,7 +374,6 @@ const layerTest = Layer.mergeAll(
 ).pipe(
   Layer.provide(McpSessionRegistryTestkit.layer),
   Layer.provide(McpProviderSessions.layer),
-  Layer.provide(SqlitePersistence.layerMemory),
   Layer.provide(layerCheckpointStoreTest),
   Layer.provide(layerServerConfig),
   Layer.provide(ServerSettings.layerTest()),
@@ -382,6 +382,8 @@ const layerTest = Layer.mergeAll(
   Layer.provide(layerProjectServiceTest),
   Layer.provide(layerPlatformTest),
 );
+
+const layerTest = layerTestServices.pipe(Layer.provideMerge(SqlitePersistence.layerMemory));
 
 const layerLegacyImportTest = Layer.merge(RuntimeLayer.layer, layerProjectionReplayTest).pipe(
   Layer.provide(McpSessionRegistryTestkit.layer),
@@ -9572,6 +9574,22 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
     { trigger: "startup", started: true, resume: "completed" },
     { trigger: "startup", started: true, resume: "completed", background: true },
     { trigger: "startup", started: true, resume: "completed", wakeBeforeSettlement: true },
+    { trigger: "startup", started: true, resume: "completed", restartAfterCompletion: true },
+    {
+      trigger: "startup",
+      started: true,
+      resume: "completed",
+      restartAfterCompletion: true,
+      pendingCheckpoint: true,
+    },
+    {
+      trigger: "startup",
+      started: true,
+      resume: "completed",
+      restartAfterCompletion: true,
+      pendingCheckpoint: true,
+      captureFails: true,
+    },
     { trigger: "shutdown", started: true, resume: "completed", background: true },
     {
       trigger: "shutdown",
@@ -9589,11 +9607,14 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         const { trigger, started, resume: outcome } = scenario;
         const background = "background" in scenario;
         const wakeBeforeSettlement = "wakeBeforeSettlement" in scenario;
+        const restartAfterCompletion = "restartAfterCompletion" in scenario;
+        const pendingCheckpoint = "pendingCheckpoint" in scenario;
+        const captureFails = "captureFails" in scenario;
         const promoted = "promoted" in scenario ? scenario.promoted : undefined;
         const orchestrator = yield* Orchestrator.OrchestratorV2;
         const recovery = yield* ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService;
         const threadId = ThreadId.make(
-          `queue-hold-${trigger}-${started}-${outcome}-${background}-${wakeBeforeSettlement}-${promoted}`,
+          `queue-hold-${trigger}-${started}-${outcome}-${background}-${wakeBeforeSettlement}-${promoted}-${restartAfterCompletion}-${pendingCheckpoint}-${captureFails}`,
         );
         yield* orchestrator.dispatch({
           type: "thread.create",
@@ -9863,32 +9884,74 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
                 link: { url: "https://github.com/pingdotgg/t3code/pull/7", source: "agent" },
               });
             }
-            const changed = yield* events
-              .stream({
-                threadId,
-                afterSequence: yield* orchestrator.getThreadEventSequence(threadId),
-                eventType: "run.updated",
-              })
-              .pipe(
-                Stream.filter(
-                  (stored) =>
-                    stored.event.type === "run.updated" &&
-                    stored.event.payload.id === first.id &&
-                    stored.event.payload.queueHoldRecoveryOfRunId === undefined,
-                ),
-                Stream.runHead,
-                Effect.forkScoped,
-              );
-            yield* Effect.yieldNow;
+            const changed = restartAfterCompletion
+              ? undefined
+              : yield* events
+                  .stream({
+                    threadId,
+                    afterSequence: yield* orchestrator.getThreadEventSequence(threadId),
+                    eventType: "run.updated",
+                  })
+                  .pipe(
+                    Stream.filter(
+                      (stored) =>
+                        stored.event.type === "run.updated" &&
+                        stored.event.payload.id === first.id &&
+                        (outcome === "completed"
+                          ? stored.event.payload.status === "starting"
+                          : stored.event.payload.queueHoldRecoveryOfRunId === undefined),
+                    ),
+                    Stream.runHead,
+                    Effect.forkScoped,
+                  );
+            if (changed !== undefined) yield* Effect.yieldNow;
             const now = yield* DateTime.now;
-            yield* events.write({
-              ...(wakeBeforeSettlement
+            const checkpointId = CheckpointId.make(`${threadId}:checkpoint`);
+            const scope = before.checkpointScopes[0]!;
+            const captureEvent = {
+              id: EventId.make(`${threadId}:checkpoint`),
+              type: "checkpoint.captured" as const,
+              threadId,
+              occurredAt: now,
+              payload: {
+                id: checkpointId,
+                threadId,
+                scopeId: scope.id,
+                runId: continuation.id,
+                nodeId: scope.nodeId,
+                parentCheckpointId: null,
+                ordinalWithinScope: 1,
+                appRunOrdinal: continuation.ordinal,
+                ref: CheckpointRef.make(`refs/t3/${threadId}`),
+                status: "ready" as const,
+                files: [],
+                capturedAt: now,
+              },
+            } as const;
+            const captureEffectId = `effect:checkpoint.capture:${continuation.id}`;
+            yield* events.writeWithEffects({
+              ...(wakeBeforeSettlement || restartAfterCompletion
                 ? {
                     commandId: CommandId.make(
                       `command:runtime-reconcile:${threadId}:delay-settlement`,
                     ),
                   }
                 : {}),
+              effects: pendingCheckpoint
+                ? [
+                    {
+                      id: captureEffectId,
+                      commandId: CommandId.make(`${threadId}:capture`),
+                      threadId,
+                      request: {
+                        type: "checkpoint.capture",
+                        runId: continuation.id,
+                        scopeId: scope.id,
+                      },
+                      availableAt: DateTime.makeUnsafe(-1),
+                    },
+                  ]
+                : [],
               events: [
                 {
                   id: EventId.make(`${threadId}:continuation-turn`),
@@ -9914,10 +9977,143 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
                   threadId,
                   runId: continuation.id,
                   occurredAt: now,
-                  payload: { ...continuation, status: outcome, startedAt: now, completedAt: now },
+                  payload: {
+                    ...continuation,
+                    status: outcome,
+                    startedAt: now,
+                    completedAt: now,
+                    ...(restartAfterCompletion && !pendingCheckpoint ? { checkpointId } : {}),
+                  },
                 },
+                ...(restartAfterCompletion && !pendingCheckpoint ? [captureEvent] : []),
               ],
             });
+            if (restartAfterCompletion) {
+              yield* Effect.gen(function* () {
+                const restarted = yield* Orchestrator.OrchestratorV2;
+                assert.notStrictEqual(restarted, orchestrator);
+                const historical = yield* restarted.getThreadProjection(threadId);
+                assert.equal(historical.runs.find((run) => run.id === first.id)?.status, "queued");
+                assert.equal(
+                  historical.runs.find((run) => run.id === continuation.id)?.checkpointId,
+                  pendingCheckpoint ? null : checkpointId,
+                );
+                const startup = ServerRuntimeStartup.runOrderedV2StartupPhases({
+                  importLegacyShells: Effect.void,
+                  recover: (yield* ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService)
+                    .recover,
+                  recoverDelegatedTasks: restarted.recoverDelegatedTasks,
+                  resumeQueuedRuns: restarted.resumeQueuedRuns,
+                  startEffectWorker: Effect.void,
+                  autoBootstrap: Effect.void,
+                });
+                yield* startup;
+                if (pendingCheckpoint) {
+                  const outbox = yield* EffectOutbox.EffectOutboxV2;
+                  const restartedEvents = yield* EventSink.EventSinkV2;
+                  const holdState = (runs: ReadonlyArray<OrchestrationV2Run>) =>
+                    runs.filter((run) => queued.some((queuedRun) => queuedRun.id === run.id));
+                  assert.deepEqual(
+                    holdState((yield* restarted.getThreadProjection(threadId)).runs),
+                    holdState(historical.runs),
+                    "startup must preserve every recovery hold and the prior manual hold during capture",
+                  );
+                  assert.equal(
+                    Option.getOrThrow(yield* outbox.get(captureEffectId)).status,
+                    "pending",
+                  );
+                  assert.deepEqual(
+                    yield* outbox.listByCommandId(
+                      CommandId.make(`command:system:start-queued:${first.id}`),
+                    ),
+                    [],
+                  );
+                  yield* restarted.recoverDelegatedTasks;
+                  assert.equal(yield* restarted.resumeQueuedRuns, 0);
+                  assert.deepEqual(
+                    holdState((yield* restarted.getThreadProjection(threadId)).runs),
+                    holdState(historical.runs),
+                  );
+                  const starting = yield* restartedEvents
+                    .stream({
+                      threadId,
+                      afterSequence: yield* restarted.getThreadEventSequence(threadId),
+                      eventType: "run.updated",
+                    })
+                    .pipe(
+                      Stream.filter(
+                        (stored) =>
+                          stored.event.type === "run.updated" &&
+                          stored.event.payload.id === first.id &&
+                          stored.event.payload.status === "starting",
+                      ),
+                      Stream.runHead,
+                      Effect.forkScoped,
+                    );
+                  const workerId = `${threadId}:capture-worker`;
+                  assert.equal(
+                    Option.getOrThrow(yield* outbox.claimNext({ workerId })).id,
+                    captureEffectId,
+                  );
+                  if (captureFails) {
+                    assert.isTrue(
+                      yield* outbox.fail({
+                        effectId: captureEffectId,
+                        workerId,
+                        error: "historical capture failed",
+                      }),
+                    );
+                  } else {
+                    assert.isTrue(yield* outbox.succeed({ effectId: captureEffectId, workerId }));
+                    yield* restartedEvents.write({
+                      events: [
+                        captureEvent,
+                        {
+                          id: EventId.make(`${threadId}:capture-settled`),
+                          type: "run.updated",
+                          threadId,
+                          runId: continuation.id,
+                          occurredAt: now,
+                          payload: {
+                            ...historical.runs.find((run) => run.id === continuation.id)!,
+                            checkpointId,
+                          },
+                        },
+                      ],
+                    });
+                  }
+                  assert.isTrue(Option.isSome(yield* Fiber.join(starting)));
+                  assert.equal(
+                    Option.getOrThrow(yield* outbox.get(captureEffectId)).status,
+                    captureFails ? "failed" : "succeeded",
+                  );
+                }
+                const recovered = yield* restarted.getThreadProjection(threadId);
+                assert.deepEqual(
+                  recovered.runs.find((run) => run.id === queued[1]!.id),
+                  historical.runs.find((run) => run.id === queued[1]!.id),
+                  "the unrelated prior manual hold must survive completed recovery",
+                );
+                assert.equal(recovered.runs.find((run) => run.id === first.id)?.status, "starting");
+                if (!pendingCheckpoint) {
+                  yield* restarted.recoverDelegatedTasks;
+                  yield* restarted.resumeQueuedRuns;
+                }
+                const starts = yield* (yield* EffectOutbox.EffectOutboxV2).listByCommandId(
+                  CommandId.make(`command:system:start-queued:${first.id}`),
+                );
+                assert.lengthOf(
+                  starts.filter((effect) => effect.request.type === "provider-turn.start"),
+                  1,
+                );
+                const proofSql = yield* SqlClient.SqlClient;
+                const [startCount] = yield* proofSql<{ readonly count: number }>`
+                  SELECT COUNT(*) AS count FROM orchestration_v2_effect_outbox
+                  WHERE thread_id = ${threadId} AND effect_type = 'provider-turn.start'
+                    AND json_extract(payload_json, '$.runId') = ${first.id}`;
+                assert.equal(startCount?.count, 1, "one provider start across all command IDs");
+              }).pipe(Effect.provide(Layer.fresh(layerTestServices)));
+            }
             if (wakeBeforeSettlement) {
               const watch = (yield* orchestrator.getThreadShell(threadId))!.pullRequests![0]!
                 .watch!;
@@ -9946,7 +10142,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
                 "queued",
               );
             }
-            yield* Fiber.join(changed);
+            if (changed !== undefined) yield* Fiber.join(changed);
           }
           const after = (yield* orchestrator.getThreadProjection(threadId)).runs;
           assert.equal(
@@ -9954,6 +10150,10 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
             outcome !== "completed",
           );
           assert.isUndefined(after.find((run) => run.id === first.id)?.queueHoldRecoveryOfRunId);
+          assert.equal(
+            after.find((run) => run.id === first.id)?.status,
+            outcome === "completed" ? "starting" : "queued",
+          );
           assert.isTrue(after.find((run) => run.id === queued[1]!.id)?.queueHeld);
           return;
         }
@@ -10024,7 +10224,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           "resume retries must not duplicate messages or runs",
         );
         assert.lengthOf(afterRetries.messages, before.messages.length);
-      }),
+      }).pipe(Effect.provide(Layer.fresh(layerTest))),
   );
 
   it.effect.each(["startup"] as const)(
