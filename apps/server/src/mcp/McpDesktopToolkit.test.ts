@@ -103,6 +103,7 @@ function makeHarness(options?: {
   readonly includeToolSearch?: boolean;
   readonly disableDesktopDuringAuthorize?: boolean;
   readonly forceStopGate?: Effect.Effect<void>;
+  readonly threadRecordsGate?: Effect.Effect<void>;
 }) {
   return Effect.gen(function* () {
     const events = yield* Ref.make<Array<string>>([]);
@@ -268,7 +269,11 @@ function makeHarness(options?: {
             providerInstanceId: PROVIDER_ID,
           })),
         ),
-      getThreadRecords: () => Ref.get(runsRef).pipe(Effect.map((runs) => ({ runs }) as never)),
+      getThreadRecords: () =>
+        (options?.threadRecordsGate ?? Effect.void).pipe(
+          Effect.andThen(Ref.get(runsRef)),
+          Effect.map((runs) => ({ runs }) as never),
+        ),
       interruptThread: (input) =>
         Ref.update(interruptedThreads, (list) => [...list, input]).pipe(
           Effect.as({ type: "interrupt_requested" } as never),
@@ -855,6 +860,46 @@ describe("McpDesktopToolkit", () => {
             .run(invocation(), "Click", { loc: [10, 20] })
             .pipe(Effect.flip);
           expect(blocked.code).toBe("stopped");
+        }),
+      ).pipe(Effect.provide(harness.fullLayer));
+    }),
+  );
+
+  it.effect("a call already under way when stopAll lands fails stopped and runs nothing", () =>
+    Effect.gen(function* () {
+      const recordsEntered = yield* Deferred.make<void>();
+      const releaseRecords = yield* Deferred.make<void>();
+      const gate = yield* Ref.make(true);
+      const harness = yield* makeHarness({
+        threadRecordsGate: Ref.get(gate).pipe(
+          Effect.flatMap((gated) =>
+            gated
+              ? Deferred.succeed(recordsEntered, undefined).pipe(
+                  Effect.andThen(Deferred.await(releaseRecords)),
+                )
+              : Effect.void,
+          ),
+        ),
+      });
+
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const actions = yield* DesktopActions.DesktopActions;
+          const parked = yield* actions
+            .run(invocation(), "Click", { loc: [10, 20] })
+            .pipe(Effect.flip, Effect.forkChild);
+          yield* Deferred.await(recordsEntered);
+          yield* Ref.set(gate, false);
+
+          yield* actions.stopAll();
+          yield* Deferred.succeed(releaseRecords, undefined);
+
+          expect((yield* Fiber.join(parked)).code).toBe("stopped");
+          expect(yield* Ref.get(harness.runtimeCalls)).toEqual([]);
+          const later = yield* actions
+            .run(invocation(), "Click", { loc: [10, 20] })
+            .pipe(Effect.flip);
+          expect(later.code).toBe("stopped");
         }),
       ).pipe(Effect.provide(harness.fullLayer));
     }),

@@ -311,6 +311,7 @@ const make = Effect.gen(function* () {
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const executionLock = yield* Semaphore.make(1);
   let globalStopSignal = Deferred.makeUnsafe<void>();
+  let stopEpoch = 0;
   const threadStopSignals = new Map<ThreadId, Deferred.Deferred<void>>();
   const activeDesktopRuns = new Map<ThreadId, RunId>();
   const stoppedRuns = new Set<string>();
@@ -856,6 +857,8 @@ const make = Effect.gen(function* () {
 
   const run: DesktopActions["Service"]["run"] = Effect.fn("DesktopActions.run")(
     function* (rawScope, tool, rawArgs) {
+      // A call already under way when a global stop lands must not act after it.
+      const entryStopEpoch = yield* Effect.sync(() => stopEpoch);
       // 1. Require desktop capability and an active run owned by the caller's provider instance.
       const scope = yield* requireDesktopCapability(rawScope);
       yield* requireDesktopEnabled;
@@ -884,17 +887,16 @@ const make = Effect.gen(function* () {
 
       const runKey = runKeyOf(threadId, activeRun.id);
       // One synchronous step, so stopAll either sees this run or this run sees the stop.
-      const { globalSignal, threadSignal } = yield* Effect.suspend(() =>
-        stoppedRuns.has(runKey)
-          ? Effect.fail(new DesktopToolError({ code: "stopped", reason: STOPPED_TOOL_REASON }))
-          : Effect.sync(() => {
-              activeDesktopRuns.set(threadId, activeRun.id);
-              return {
-                globalSignal: globalStopSignal,
-                threadSignal: threadStopSignalOf(threadId),
-              };
-            }),
-      );
+      const signals = yield* Effect.sync(() => {
+        if (stopEpoch !== entryStopEpoch) addBoundedSet(stoppedRuns, runKey);
+        if (stoppedRuns.has(runKey)) return undefined;
+        activeDesktopRuns.set(threadId, activeRun.id);
+        return { globalSignal: globalStopSignal, threadSignal: threadStopSignalOf(threadId) };
+      });
+      if (signals === undefined) {
+        return yield* new DesktopToolError({ code: "stopped", reason: STOPPED_TOOL_REASON });
+      }
+      const { globalSignal, threadSignal } = signals;
 
       const isObserve = OBSERVE_TOOLS.has(tool);
       const recordFailure = (error: DesktopToolError) => {
@@ -1065,6 +1067,7 @@ const make = Effect.gen(function* () {
         for (const [threadId, runId] of affected) {
           addBoundedSet(stoppedRuns, runKeyOf(threadId, runId));
         }
+        stopEpoch += 1;
         const prevGlobal = globalStopSignal;
         globalStopSignal = Deferred.makeUnsafe<void>();
         const prevThreadSignals = [...threadStopSignals.values()];
