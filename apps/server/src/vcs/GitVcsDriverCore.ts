@@ -1103,33 +1103,44 @@ const decodeGitText = (bytes: Uint8Array, truncated = false): string => {
   try {
     return decodeStrictUtf8(bytes, truncated);
   } catch {
-    const lines: Array<Uint8Array> = [];
+    // Nearly every CP949 byte pair is valid GB18030 too, and one short line rarely tells them
+    // apart, so the lines of one file (or diff file section) share one guess. A NUL record is
+    // one path and keeps its own guess.
+    const groups: Array<Array<Uint8Array>> = [];
+    let group: Array<Uint8Array> = [];
     let start = 0;
     while (start < bytes.length) {
       let end = start;
       while (end < bytes.length && bytes[end] !== 0x0a && bytes[end] !== 0x00) end += 1;
       end = Math.min(end + 1, bytes.length);
-      lines.push(bytes.subarray(start, end));
+      const line = bytes.subarray(start, end);
+      if (group.length > 0 && startsWithDiffFileHeader(line)) {
+        groups.push(group);
+        group = [];
+      }
+      group.push(line);
+      if (bytes[end - 1] === 0x00) {
+        groups.push(group);
+        group = [];
+      }
       start = end;
     }
-    // Nearly every CP949 byte pair is valid GB18030 too, and one short line rarely tells them
-    // apart, so each file's (or diff file section's) non-UTF-8 lines share one guess.
+    if (group.length > 0) groups.push(group);
     let text = "";
-    for (let first = 0; first < lines.length;) {
-      let next = first + 1;
-      while (next < lines.length && !startsWithDiffFileHeader(lines[next]!)) next += 1;
+    for (const [groupIndex, lines] of groups.entries()) {
+      const isTruncated = (index: number) =>
+        truncated && groupIndex === groups.length - 1 && index === lines.length - 1;
       const detector = createLegacyTextEncodingDetector();
-      for (const line of lines.slice(first, next)) {
+      for (const [index, line] of lines.entries()) {
         try {
-          strictUtf8Decoder.decode(line);
+          decodeStrictUtf8(line, isTruncated(index));
         } catch {
           detector.push(line);
         }
       }
       const legacy = detector.encoding();
-      for (let index = first; index < next; index++)
-        text += decodeUtf8OrLegacy(lines[index]!, truncated && index === lines.length - 1, legacy);
-      first = next;
+      for (const [index, line] of lines.entries())
+        text += decodeUtf8OrLegacy(line, isTruncated(index), legacy);
     }
     return text;
   }

@@ -200,9 +200,13 @@ it.effect("runs background Git in its own lane so user commands never queue behi
 describe("Git output collection", () => {
   // Git writes in arbitrary chunk sizes; one byte per chunk splits every
   // multibyte character across reads.
-  const byteChunks = (text: string) =>
-    Stream.fromIterable(Array.from(new TextEncoder().encode(text), (byte) => Uint8Array.of(byte)));
-  const makeDriver = (output: { stdout?: string; stderr?: string }) =>
+  const byteChunks = (text: string | Uint8Array) =>
+    Stream.fromIterable(
+      Array.from(typeof text === "string" ? new TextEncoder().encode(text) : text, (byte) =>
+        Uint8Array.of(byte),
+      ),
+    );
+  const makeDriver = (output: { stdout?: string | Uint8Array; stderr?: string }) =>
     makeGitVcsDriverCore().pipe(
       Effect.provideService(
         ChildProcessSpawner.ChildProcessSpawner,
@@ -246,6 +250,29 @@ describe("Git output collection", () => {
       assert.deepEqual(withCallbacks, expected);
       assert.deepEqual(stdoutLines, ["a\\b\0雪", "last "]);
       assert.deepEqual(stderrLines, ["Receiving é", "Updating 雪", "done"]);
+    }).pipe(
+      Effect.provide(
+        layerServerConfig.pipe(
+          Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+        ),
+      ),
+    ),
+  );
+
+  it.effect("guesses the legacy encoding of each NUL-separated path on its own", () =>
+    Effect.gen(function* () {
+      // GBK `简体中文说明.txt` and CP949 `한국어 설명.txt`, as `git ... -z` lists them.
+      const stdout = Buffer.from(
+        "bcf2cce5d6d0cec4cbb5c3f72e74787400c7d1b1b9beee20bcb3b8ed2e74787400",
+        "hex",
+      );
+      const driver = yield* makeDriver({ stdout });
+      const result = yield* driver.execute({
+        operation: "test.legacyPaths",
+        cwd: "/repo",
+        args: ["ls-files", "-z"],
+      });
+      assert.equal(result.stdout, "简体中文说明.txt\0한국어 설명.txt\0");
     }).pipe(
       Effect.provide(
         layerServerConfig.pipe(
