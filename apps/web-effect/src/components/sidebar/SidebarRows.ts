@@ -86,7 +86,7 @@ import { LeaseRowNearViewport } from "./sidebarRowLease.ts";
 import { type PullRequestBadgePresentation, pullRequestBadge } from "./sidebarPullRequestBadge.ts";
 
 const BADGE_CLASS =
-  "inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-sm text-xs font-normal tabular-nums outline-none focus-visible:ring-2 focus-visible:ring-ring";
+  "inline-flex shrink-0 cursor-pointer items-center gap-0.5 rounded-sm text-xs font-normal tabular-nums outline-none focus-visible:ring-2 focus-visible:ring-ring";
 
 function issueLabel(
   m: M,
@@ -209,7 +209,7 @@ function PullRequestBadge(h: H, m: M, thread: SidebarThread, badge: PullRequestB
           .attr("aria-label", badge.label)
           .on("pointerenter", () => SidebarMessage.HoveredLinkBadge({ hovered: true }))
           .on("pointerleave", () => SidebarMessage.HoveredLinkBadge({ hovered: false }))
-          .class(BADGE_CLASS, "gap-0.5", badge.tone)
+          .class(BADGE_CLASS, badge.tone)
           .children(...pullRequestFace(h, badge))
       : h.a
           .attr("href", url)
@@ -227,7 +227,7 @@ function PullRequestBadge(h: H, m: M, thread: SidebarThread, badge: PullRequestB
                 : SidebarMessage.PressedPullRequestBadge({ thread: thread.ref, url }),
             { preventDefault: true },
           )
-          .class(BADGE_CLASS, "gap-0.5", badge.tone)
+          .class(BADGE_CLASS, badge.tone)
           .children(...pullRequestFace(h, badge));
   return Tooltip.Trigger(h, {
     ...BADGE_TOOLTIP,
