@@ -129,6 +129,15 @@ describe("readHtmlRenderImageRequest", () => {
         params: { src, name: "Photo", images: [{ src, name: "Photo" }], index: 0 },
       }),
     ).toEqual({ images: [{ src, name: "Photo" }], index: 0 });
+    for (const generic of ["data:binary/octet-stream;base64,AA", "data:;base64,AA"]) {
+      expect(
+        readHtmlRenderImageRequest({
+          jsonrpc: "2.0",
+          method: "t3/notifications/open-image",
+          params: { src: generic },
+        }),
+      ).toEqual({ images: [{ src: generic, name: "Image" }], index: 0 });
+    }
   });
 });
 

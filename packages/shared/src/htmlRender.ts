@@ -4,6 +4,7 @@ import {
   type ThemeAppearance,
   type ThemeColors,
 } from "./themePalettes.ts";
+import { GENERIC_MIME_TYPES } from "./image.ts";
 import { EVENT_CODE_SHORTCUT_KEYS } from "./keybindings.ts";
 
 export const HTML_RENDER_TOOL_NAME = "html_render";
@@ -340,10 +341,18 @@ interface HtmlRenderImage {
   readonly name: string;
 }
 
-const HTML_RENDER_IMAGE_SOURCE = /^(?:https?:\/\/|data:(?:image\/|application\/octet-stream[;,]))/i;
+function isHtmlRenderImageSource(src: string): boolean {
+  if (/^https?:\/\//i.test(src)) return true;
+  if (!/^data:/i.test(src)) return false;
+  const end = src.search(/[;,]/);
+  if (end < 0) return false;
+  // Browsers sniff the bytes of untyped or generic data URLs, so the page renders them.
+  const mimeType = src.slice(5, end).trim().toLowerCase();
+  return mimeType.startsWith("image/") || mimeType === "" || GENERIC_MIME_TYPES.has(mimeType);
+}
 
 function readHtmlRenderImage(src: unknown, name: unknown): HtmlRenderImage | undefined {
-  if (typeof src !== "string" || !HTML_RENDER_IMAGE_SOURCE.test(src)) return undefined;
+  if (typeof src !== "string" || !isHtmlRenderImageSource(src)) return undefined;
   const trimmed = typeof name === "string" ? name.trim() : "";
   // The page sends any alt text; never end the label on half an emoji.
   const last = trimmed.charCodeAt(HTML_RENDER_MAX_TITLE_LENGTH - 1);
@@ -353,10 +362,8 @@ function readHtmlRenderImage(src: unknown, name: unknown): HtmlRenderImage | und
 }
 
 /**
- * Published local images arrive as `data:image/` URLs. Agents also inline images as
- * `data:application/octet-stream`, which the page's `<img>` still renders. `images` and
- * `index` carry the page's other images; a page bootstrapped by an older server sends
- * only `src` and `name`.
+ * Published local images arrive as `data:image/` URLs. `images` and `index` carry the
+ * page's other images; a page bootstrapped by an older server sends only `src` and `name`.
  */
 export function readHtmlRenderImageRequest(
   data: unknown,
