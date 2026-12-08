@@ -1,7 +1,3 @@
-import {
-  T3_CODE_BROWSER_TOOL_INSTRUCTIONS,
-  T3_CODE_ORCHESTRATION_INSTRUCTIONS,
-} from "@t3tools/provider-core/server/orchestrationInstructions";
 import * as NodeURL from "node:url";
 import { toolOutputImages } from "@t3tools/shared/toolOutput";
 import { T3_MCP_TOOL_NAMES } from "@t3tools/shared/t3McpToolPresentation";
@@ -193,7 +189,6 @@ const noOpenRequests: ReadonlyArray<ProviderReplayEntry> = [
 
 const withInstructions = (
   entries: ReadonlyArray<ProviderReplayEntry>,
-  instructions = "<any>",
 ): ReadonlyArray<ProviderReplayEntry> => {
   const first = entries.findIndex(
     (entry) =>
@@ -227,7 +222,7 @@ const withInstructions = (
         out("session.instructions.entry.put", {
           sessionID: SESSION,
           key: "t3-code",
-          value: instructions,
+          value: "<any>",
         }),
         reply("session.instructions.entry.put", null),
         ...entries.slice(at),
@@ -379,7 +374,6 @@ const resumed = (
     readonly resolveExtractedTextPath?: (path: string) => Effect.Effect<string | undefined>;
     readonly fileSystem?: FileSystem.FileSystem;
     readonly onPrompt?: (input: unknown) => void;
-    readonly instructions?: string;
   },
 ) =>
   Effect.gen(function* () {
@@ -400,20 +394,17 @@ const resumed = (
                   ? [out("job.list", { kind: "shell" }), reply("job.list", { data: [] })]
                   : emptyShellInventory),
               ])),
-        ...withInstructions(
-          [
-            ...(options?.supervised === true
-              ? [
-                  out("agent.list", "<any>"),
-                  reply("agent.list", agentList),
-                  out("session.update", { sessionID: SESSION, permissions: supervisedRules }),
-                  reply("session.update", null),
-                ]
-              : []),
-            ...entries,
-          ],
-          options?.instructions,
-        ),
+        ...withInstructions([
+          ...(options?.supervised === true
+            ? [
+                out("agent.list", "<any>"),
+                reply("agent.list", agentList),
+                out("session.update", { sessionID: SESSION, permissions: supervisedRules }),
+                reply("session.update", null),
+              ]
+            : []),
+          ...entries,
+        ]),
       ],
       {
         ...(options?.version === undefined ? {} : { version: options.version }),
@@ -3589,8 +3580,7 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
         providerInstanceId: instanceId,
         endpoint: "http://127.0.0.1:3773/mcp",
         authorizationHeader: "Bearer thread-credential",
-        browserToolsAvailable: true,
-        capabilities: new Set(["preview"]),
+        browserToolsAvailable: false,
       });
       yield* Effect.addFinalizer(() => mcpSessions.clear(threadId));
       const server = "t3-code-c26f2f1fb6fbbcc2";
@@ -3628,14 +3618,7 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
           out("mcp.remove", { server, "location[directory]": WORK }),
           reply("mcp.remove", null),
         ],
-        {
-          onPrompt: (input) => prompts.push(input),
-          instructions: [
-            buildRuntimeInstructions({ harness: "OpenCode", model: bigPickle.model }),
-            `${T3_CODE_ORCHESTRATION_INSTRUCTIONS}\n${T3_CODE_BROWSER_TOOL_INSTRUCTIONS.trim()}\n`,
-            'To wait for a background shell you started (tests, a build), call `t3_background_wait` with `taskIds: ["<shellId>"]` before you end your turn. Do not mark work you leave running, or PRs.',
-          ].join("\n\n"),
-        },
+        { onPrompt: (input) => prompts.push(input) },
       );
       for (let index = 0; index < 2; index++) {
         const terminal = yield* terminalOf(runtime).pipe(Effect.forkScoped);
