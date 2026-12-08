@@ -171,6 +171,8 @@
         "sandboxWake.run.ts!",
         // Run by hand before a deploy, to pack the sandbox image's `t3`.
         "scripts/pack-sandbox-t3.ts",
+        // Run by hand to apply Plana's Clerk settings (docs/operations/06_plana-clerk.md).
+        "scripts/clerk-setup.ts",
         "src/persistence/schema.ts!",
         "src/worker.ts!",
         "src/sandboxWake.ts!",
