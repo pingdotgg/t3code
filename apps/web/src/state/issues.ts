@@ -51,7 +51,10 @@ export function useSidebarLinkedIssueState(
   environmentId: EnvironmentId,
   links: ReadonlyArray<ThreadIssueLink> | undefined,
 ) {
-  const deferStatus = links && links.length > 1 && links.some((link) => link.tracker === "forgejo");
+  // Forgejo has no batched status read, so a multi-issue badge would read every issue's
+  // detail at once and starve other tracker requests; show the count instead.
+  const deferStatus =
+    links !== undefined && links.length > 1 && links.some((link) => link.tracker === "forgejo");
   const issuesSupported = useAtomValue(
     environmentPresentations.serverConfigsAtom,
     (configs) =>
