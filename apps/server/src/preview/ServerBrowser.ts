@@ -148,6 +148,9 @@ const REVEAL_DESKTOP_SHOWN_WAIT_MS = 3000;
 const NOT_VISIBLE_REASON =
   "No client has this tab on screen: the user is not looking at this thread, or its browser panel shows something else. The tab stays in this thread's browser panel. If the user should see it, tell them to open it there; opening it again will not show it.";
 
+const DESKTOP_MISSED_WARNING =
+  "The desktop app did not take this tab, usually because no T3 Code window is open. It runs in T3's separate headless browser, which does not share the desktop app's sign-ins or cookies, and some sites refuse to sign in there. If the page needs the user's accounts, ask them to open the T3 Code window, then open the page again in a new tab (reuseExistingTab false).";
+
 const sleepUntil = (deadline: number) =>
   new Promise<void>((resolve) => setTimeout(resolve, Math.max(0, deadline - Date.now())));
 
@@ -504,6 +507,8 @@ interface ServerTab {
   readonly isolatedContext: boolean;
 
   readonly desktop: { readonly close: () => Promise<void> } | null;
+  /** A desktop app was connected but did not take the tab, so it runs without the user's profile. */
+  readonly desktopMissed: boolean;
   readonly profileId: string | undefined;
   readonly openerTabId: string | undefined;
 
@@ -531,6 +536,7 @@ interface ServerTab {
   desktopViewportStale: boolean;
   /** Counts page resizes, loads and dialog closes, so a caller can tell one landed during a read. */
   desktopViewportChanges: number;
+  desktopViewportMeasuredChanges: number;
   /** Settles at the desktop page's next main-frame resize. */
   desktopResize: PromiseWithResolvers<void>;
   /** The last resize failed undrawn, so the tab's setting is a size the page never took. */
@@ -768,7 +774,10 @@ const make = Effect.gen(function* () {
   >();
 
   const closedPendingTabs = new Set<string>();
-  const adoptedPages = new Map<string, { readonly page: Page; readonly openerTabId: string }>();
+  const adoptedPages = new Map<
+    string,
+    { readonly page: Page; readonly openerTabId: string; readonly desktopMissed: boolean }
+  >();
   const closedSessions = new Set<string>();
   let hostConnectionId: string | null = null;
   let viewerResizeOrder = 0;
@@ -1078,6 +1087,7 @@ const make = Effect.gen(function* () {
   // Desktop pages have no Playwright viewport; an isolated world keeps page script
   // from overriding the CSS size. A failed read answers null and keeps the last usable size.
   const readDesktopViewport = async (tab: ServerTab) => {
+    const changes = tab.desktopViewportChanges;
     const readSize = async () => {
       const { frameTree } = await tab.cdp.send("Page.getFrameTree");
       const { executionContextId } = await tab.cdp.send("Page.createIsolatedWorld", {
@@ -1100,8 +1110,10 @@ const make = Effect.gen(function* () {
     );
     const width = size?.width;
     const height = size?.height;
-    if (typeof width === "number" && width > 0 && typeof height === "number" && height > 0)
+    if (typeof width === "number" && width > 0 && typeof height === "number" && height > 0) {
+      tab.desktopViewportMeasuredChanges = changes;
       return (tab.desktopViewport = { width, height });
+    }
     tab.desktopViewportStale = true;
     return null;
   };
@@ -1421,6 +1433,7 @@ const make = Effect.gen(function* () {
       },
       isolatedContext,
       desktop: desktop === null ? null : { close: desktop.close },
+      desktopMissed: adopted?.desktopMissed ?? (desktopChannel.available && desktop === null),
       profileId: snapshot.profileId,
       openerTabId: adopted?.openerTabId,
       downloads: [],
@@ -1436,6 +1449,7 @@ const make = Effect.gen(function* () {
       desktopViewportNext: null,
       desktopViewportStale: true,
       desktopViewportChanges: 0,
+      desktopViewportMeasuredChanges: -1,
       desktopResize: Promise.withResolvers<void>(),
       desktopResizeUndrawn: false,
       loading: false,
@@ -1483,6 +1497,8 @@ const make = Effect.gen(function* () {
         tab.desktopViewportStale = true;
         tab.desktopViewportChanges += 1;
         if (tab.viewers.size > 0) return broadcastViewport(tab).catch(constVoid);
+        // Recording frames scale the cursor by this width, so keep it current mid-recording.
+        if (tab.recording) return layoutSize(tab).catch(constVoid);
       };
       cdp.on("Page.frameResized", () => {
         const drawn = tab.desktopResize;
@@ -2013,6 +2029,7 @@ const make = Effect.gen(function* () {
         runtime: "server",
         ...(opener.profileId === undefined ? {} : { profileId: opener.profileId }),
         colorScheme: opener.colorScheme,
+        openerTabId: opener.tabId,
         ...(opener.control.agentId === null
           ? {}
           : { automationOwner: opener.control.agentId, reveal: false }),
@@ -2020,6 +2037,7 @@ const make = Effect.gen(function* () {
           adoptedPages.set(tabKey(snapshot.threadId, snapshot.tabId), {
             page: popup,
             openerTabId: opener.tabId,
+            desktopMissed: opener.desktopMissed,
           }),
       }),
     ).then(
@@ -2428,6 +2446,7 @@ const make = Effect.gen(function* () {
       available: true,
       visible,
       ...(visible ? {} : { notVisibleReason: NOT_VISIBLE_REASON }),
+      ...(tab.desktopMissed ? { profileWarning: DESKTOP_MISSED_WARNING } : {}),
       tabId: tab.tabId,
       url: statusUrl,
       title,
@@ -2537,6 +2556,29 @@ const make = Effect.gen(function* () {
     return run;
   };
 
+  // Pointer positions are page CSS pixels, so zoom shrinks the width they scale against.
+  const recordingCssWidth = (tab: ServerTab, fallback: number = UNATTACHED_FILL_VIEWPORT.width) => {
+    if (tab.desktop) {
+      return tab.desktopViewportMeasuredChanges === tab.desktopViewportChanges
+        ? tab.desktopViewport?.width
+        : undefined;
+    }
+    const width = tab.page.viewportSize()?.width;
+    return width === undefined ? fallback : Math.max(1, Math.round(width / tab.zoomFactor));
+  };
+
+  const captureRecordingFrame = async (
+    tab: ServerTab,
+    capture: () => Promise<string | undefined>,
+  ) => {
+    if (tab.desktop) await layoutSize(tab);
+    const width = recordingCssWidth(tab);
+    if (width === undefined) return;
+    const changes = tab.desktopViewportChanges;
+    const data = await capture();
+    if (data !== undefined && changes === tab.desktopViewportChanges) return [data, width] as const;
+  };
+
   const startRecording = (tab: ServerTab): Promise<Recording> => {
     const started = withCaptureLock(tab, async () => {
       if (tab.recording) return tab.recording;
@@ -2545,30 +2587,45 @@ const make = Effect.gen(function* () {
       try {
         await encoder.evaluate(ServerBrowserPage.recordingEncoderScript(recordingFrameRate));
         // Seed idle pages before returning so an immediate stop has a frame to encode.
-        const firstFrame = await ServerBrowserPage.captureViewport(tab.cdp, {
-          format: "jpeg",
-          quality: RECORDING_SCREENCAST.quality,
-        });
-        await encoder.evaluate(
-          ([data, width]) =>
-            (globalThis as unknown as EncoderWindow).__t3Recorder.frame(data, width),
-          [firstFrame, tab.page.viewportSize()?.width ?? UNATTACHED_FILL_VIEWPORT.width] as const,
+        const firstFrame = await captureRecordingFrame(tab, () =>
+          ServerBrowserPage.captureViewport(tab.cdp, {
+            format: "jpeg",
+            quality: RECORDING_SCREENCAST.quality,
+          }),
         );
+        if (firstFrame) {
+          await encoder.evaluate(
+            ([data, width]) =>
+              (globalThis as unknown as EncoderWindow).__t3Recorder.frame(data, width),
+            firstFrame,
+          );
+        }
         const opened = await tab.page.context().newCDPSession(tab.page);
         session = opened;
         const framesInFlight = new Set<Promise<void>>();
         // Chrome withholds frames while acks are outstanding, so ack on arrival and let a
         // slow encoder skip to the newest frame instead of throttling the capture.
-        let pendingFrame: readonly [string, number] | null = null;
+        let pendingFrame: { data: string; width: number | undefined; changes: number } | null =
+          null;
         const deliverPending = async () => {
           while (pendingFrame) {
             const next = pendingFrame;
             pendingFrame = null;
+            let width = next.width;
+            if (next.changes !== tab.desktopViewportChanges) continue;
+            if (width === undefined && !tab.dialog) {
+              await (tab.desktopViewportNext ?? tab.desktopViewportRead);
+              if (next.changes !== tab.desktopViewportChanges) continue;
+              if (tab.desktopViewportStale && !tab.dialog) await measureDesktopViewport(tab);
+              if (next.changes !== tab.desktopViewportChanges) continue;
+              width = recordingCssWidth(tab);
+            }
+            if (width === undefined) continue;
             const accepted = await encoder
               .evaluate(
                 ([data, width]) =>
                   (globalThis as unknown as EncoderWindow).__t3Recorder.frame(data, width),
-                next,
+                [next.data, width] as const,
               )
               .catch(() => true);
             if (!accepted) {
@@ -2581,9 +2638,12 @@ const make = Effect.gen(function* () {
           void opened
             .send("Page.screencastFrameAck", { sessionId: frame.sessionId })
             .catch(constVoid);
-          const cssWidth = tab.page.viewportSize()?.width ?? frame.metadata.deviceWidth;
           const delivering = framesInFlight.size > 0;
-          pendingFrame = [frame.data, cssWidth];
+          pendingFrame = {
+            data: frame.data,
+            width: recordingCssWidth(tab, frame.metadata.deviceWidth),
+            changes: tab.desktopViewportChanges,
+          };
           if (delivering) return;
           const delivered: Promise<void> = deliverPending().finally(() =>
             framesInFlight.delete(delivered),
@@ -2682,19 +2742,15 @@ const make = Effect.gen(function* () {
         await Promise.all(recording.framesInFlight);
         // A screencast can miss the last paint when the page goes idle.
         if (!tab.closing && !tab.dialog) {
-          const finalFrame = await ServerBrowserPage.captureFinalRecordingFrame(
-            tab.cdp,
-            RECORDING_SCREENCAST.quality,
+          const finalFrame = await captureRecordingFrame(tab, () =>
+            ServerBrowserPage.captureFinalRecordingFrame(tab.cdp, RECORDING_SCREENCAST.quality),
           );
-          if (finalFrame !== undefined) {
+          if (finalFrame) {
             await recording.encoder
               .evaluate(
                 ([data, width]) =>
                   (globalThis as unknown as EncoderWindow).__t3Recorder.frame(data, width),
-                [
-                  finalFrame,
-                  tab.page.viewportSize()?.width ?? UNATTACHED_FILL_VIEWPORT.width,
-                ] as const,
+                finalFrame,
               )
               .catch(constVoid);
           }
@@ -3099,11 +3155,7 @@ const make = Effect.gen(function* () {
     }
     const agentSessionId = request.agentSessionId!;
 
-    if (
-      READ_OPERATIONS.has(request.operation) &&
-      tab.control.agentId !== agentSessionId &&
-      !tab.control.agentCanActNow(agentSessionId)
-    ) {
+    if (READ_OPERATIONS.has(request.operation) && !tab.control.agentCanActNow(agentSessionId)) {
       return tab.control.observe(async () => {
         if (tab.dialog)
           throw new BrowserControlInterrupted({

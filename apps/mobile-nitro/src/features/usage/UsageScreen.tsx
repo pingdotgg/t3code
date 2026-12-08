@@ -304,6 +304,7 @@ export function UsageScreen() {
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
       <NavigationBar
         title={{ text: m(msg({ context: "screen title" })`Usage`) }}
+        railCompose
         {...(showEnvironmentFilter ? { filters: environmentFilter } : {})}
       />
       <List
@@ -443,7 +444,7 @@ function ChartCard(props: {
   const axisLabel = (index: number, day: string) =>
     props.isPast24Hours
       ? formatHourShort(props.days[index] ?? "", props.timeZone)
-      : formatDayShort(day);
+      : formatDayShort(day, locale);
 
   const chartDays = buildChartDays(props.days, props.daily, props.metric);
   const scrubbed =
@@ -468,7 +469,7 @@ function ChartCard(props: {
                   ? formatUsd(scrubbed.total, locale)
                   : formatTokens(scrubbed.total, locale)}
               </Text>
-              <Text fontSize={14} color={theme.secondary} numberOfLines={1}>
+              <Text fontSize={14} color={theme.secondary} numberOfLines={1} iosRenderer="label">
                 {scrubbed.values.length > 0
                   ? scrubbed.values
                       .map(
@@ -488,7 +489,13 @@ function ChartCard(props: {
           )}
         </View>
         {props.progressLabel === null ? null : (
-          <Text fontSize={14} color={theme.working} numberOfLines={1} layout={{ maxWidth: 180 }}>
+          <Text
+            fontSize={14}
+            color={theme.working}
+            numberOfLines={1}
+            iosRenderer="label"
+            layout={{ maxWidth: 180 }}
+          >
             {props.progressLabel}
           </Text>
         )}
@@ -852,10 +859,10 @@ function ModelsSection(props: { readonly merged: MergedUsage; readonly metric: U
             <View layout={{ flexDirection: "row", alignItems: "center", gap: 12, padding: 16 }}>
               <Dot color={colors[model.provider]} size={10} />
               <View layout={{ flex: 1, gap: 2 }}>
-                <Text fontSize={16} color={theme.foreground} numberOfLines={1}>
+                <Text fontSize={16} color={theme.foreground} numberOfLines={1} iosRenderer="label">
                   {model.model}
                 </Text>
-                <Text fontSize={14} color={theme.secondary} numberOfLines={1}>
+                <Text fontSize={14} color={theme.secondary} numberOfLines={1} iosRenderer="label">
                   {detail}
                 </Text>
               </View>

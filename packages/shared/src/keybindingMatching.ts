@@ -129,7 +129,9 @@ export function resolveEventKeys(
   const layoutKey = normalizeEventKey(event.key);
   const keys = new Set([layoutKey]);
   if (allowDottedIFallback && layoutKey === "i\u0307") keys.add("i");
-  const letterCode = event.code?.match(/^Key([A-Z])$/)?.[1];
+  // Named keys (a Neo/Bone navigation layer's arrows on letter keys) keep their own name.
+  const typesCharacter = event.key.length === 1 || event.key === "Dead";
+  const letterCode = typesCharacter ? event.code?.match(/^Key([A-Z])$/)?.[1] : undefined;
   const shortcutKey = shortcutKeyFromEvent(event, keyboardLayoutMap);
   if (letterCode && !/^[a-z]$/.test(shortcutKey)) {
     keys.add(letterCode.toLowerCase());
