@@ -306,7 +306,6 @@ import {
   SortableThreadRow,
   type SidebarProviderEntry,
   type SidebarSweepAction,
-  SIDEBAR_GROUP_DRAG_OFFSET,
 } from "./sidebar/SidebarThreadRow";
 import {
   draftTerminalLabel,
@@ -2162,8 +2161,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     if (activeSection === undefined) return;
     listMotionRef.current?.suspend();
     const list = threadListRef.current;
-    // The offset of the last group drag would move this group's rows before its heading reports.
-    list?.style.removeProperty(SIDEBAR_GROUP_DRAG_OFFSET);
     const viewport = list?.closest('[data-slot="scroll-area-viewport"]');
     // The labels are sized in rem, and the interface font size setting changes the root size.
     const labelHeight =

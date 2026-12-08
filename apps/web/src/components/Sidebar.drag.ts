@@ -11,6 +11,17 @@ import {
 
 const stationary = { x: 0, y: 0, scaleX: 1, scaleY: 1 };
 const hidden = { ...stationary, scaleY: 0 };
+// A row re-renders when its transform is a new object. Most rows keep their offset when the drop
+// slot changes, so each offset has one object.
+const offsets = new Map<number, typeof stationary>([[0, stationary]]);
+function offsetBy(y: number) {
+  let offset = offsets.get(y);
+  if (!offset) {
+    if (offsets.size > 2000) offsets.clear();
+    offsets.set(y, (offset = { ...stationary, y }));
+  }
+  return offset;
+}
 type Row = Exclude<SidebarListItem, { kind: "marker" }>;
 type Layout = Parameters<SortingStrategy>[0];
 const isShelfHeader = (item: SidebarListItem | undefined) =>
@@ -321,7 +332,7 @@ export function createSidebarSortingStrategy(input: {
       }
       const index = indices.get(sidebarListItemId(item));
       const rect = index === undefined ? undefined : rects[index];
-      if (index !== undefined && rect) result[index] = { ...stationary, y: top - rect.top };
+      if (index !== undefined && rect) result[index] = offsetBy(top - rect.top);
       top += heights[projectedIndex]! + 1;
     }
     result[activeIndex] = stationary;

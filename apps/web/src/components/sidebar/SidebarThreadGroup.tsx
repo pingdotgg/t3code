@@ -205,11 +205,20 @@ export function SidebarThreadGroup(props: {
   });
   const dragging = isDragging && !props.contextDrag;
   const offset = dragging ? (transform?.y ?? 0) : null;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes the lifted heading's offset to the list, so the member rows move in the same frame
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes the lifted heading's offset to its member rows, so they move in the same frame
   useLayoutEffect(() => {
-    if (offset !== null)
-      node.current?.parentElement?.style.setProperty(SIDEBAR_GROUP_DRAG_OFFSET, `${offset}px`);
-  }, [node, offset]);
+    const keys = new Set(
+      members.map((t) => scopedThreadKey(scopeThreadRef(t.environmentId, t.id))),
+    );
+    for (
+      let row = node.current?.nextElementSibling;
+      row instanceof HTMLElement && keys.has(row.dataset.threadItem ?? "");
+      row = row.nextElementSibling
+    ) {
+      if (offset === null) row.style.removeProperty(SIDEBAR_GROUP_DRAG_OFFSET);
+      else row.style.setProperty(SIDEBAR_GROUP_DRAG_OFFSET, `${offset}px`);
+    }
+  }, [members, node, offset]);
   return (
     <li
       ref={setNodeRef}

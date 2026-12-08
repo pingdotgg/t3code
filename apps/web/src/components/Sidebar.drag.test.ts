@@ -376,7 +376,10 @@ describe("sidebar drag projection", () => {
     });
     const args = layout(pinned, "p1", "p1");
     expect(strategy({ ...args, index: 2 })?.y).toBe(0);
-    expect(strategy({ ...args, index: 2, overIndex: 4 })?.y).toBe(-83);
+    const moved = strategy({ ...args, index: 2, overIndex: 4 });
+    expect(moved?.y).toBe(-83);
+    // A row that keeps its offset keeps its transform object, so the row does not render again.
+    expect(strategy({ ...args, index: 2, overIndex: 2 })).toBe(moved);
     const smaller = layout(pinned, "p1", "a1", 0.75);
     expect(strategy({ ...smaller, index: 2 })?.y).toBe(-62.5);
   });
