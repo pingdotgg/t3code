@@ -13,10 +13,13 @@ import * as Signature from "effect/crypto/Signature";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import type * as RpcGroup from "effect/rpc/RpcGroup";
+import * as RpcClient from "effect/rpc/RpcClient";
+import * as RpcSerialization from "effect/rpc/RpcSerialization";
 import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import * as Etag from "effect/http/Etag";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientError from "effect/http/HttpClientError";
 import * as HttpMiddleware from "effect/http/HttpMiddleware";
 import * as HttpPlatform from "effect/http/HttpPlatform";
 import * as HttpRouter from "effect/http/HttpRouter";
@@ -131,26 +134,48 @@ const ApnsDeliveryJobSigningSecret = Alchemy.makeRandom("ApnsDeliveryJobSigningS
 
 export class Api extends Cloudflare.Worker<Api, {}>()("Api") {}
 
-const RPC_WORKER_SCHEMA = Symbol.for("alchemy.RpcWorker.schema");
-
 /**
- * The `SandboxWake` RPC Worker another stack deploys (see `infra/plana/sandboxWake.run.ts`).
- * `RpcWorker.bind` reads the RPC schema off the declaration, which a cross-stack ref lacks.
+ * The `SandboxWake` RPC Worker another stack deploys (see `infra/plana/sandboxWake.run.ts`), over
+ * a service binding. Shared by the Worker and its `SandboxWakeObject`s, so it is declared once.
  */
-const sandboxWakeWorkerRef = (stack: string) =>
-  Object.assign(Cloudflare.Worker.ref("SandboxWake", { stack }), {
-    [RPC_WORKER_SCHEMA]: EnvironmentWakeRpcs,
-  }) as unknown as Parameters<
-    typeof Cloudflare.RpcWorker.bind<unknown, RpcGroup.Rpcs<typeof EnvironmentWakeRpcs>>
-  >[0];
-
-/** Shared by the Worker and its `SandboxWakeObject`s, so the service binding is declared once. */
 const layerSandboxWakeBinding = Layer.effect(
   EnvironmentWakeClient.SandboxWakeBinding,
   Effect.gen(function* () {
     const stack = yield* Config.option(Config.NonEmptyString("RELAY_SANDBOX_WAKE_STACK"));
     if (Option.isNone(stack)) return Option.none();
-    return Option.some(yield* Cloudflare.RpcWorker.bind(sandboxWakeWorkerRef(stack.value)));
+    const runtimeContext: Alchemy.BaseRuntimeContext = yield* Cloudflare.Worker;
+    const fetchWakeWorker = yield* Cloudflare.Workers.Fetch(
+      yield* Cloudflare.Worker.ref("SandboxWake", { stack: stack.value }),
+    );
+    const protocol = RpcClient.layerProtocolHttp({ url: "http://sandbox-wake/" }).pipe(
+      Layer.provide(RpcSerialization.layerNdjson),
+      Layer.provide(
+        Layer.succeed(
+          HttpClient.HttpClient,
+          HttpClient.make((request) =>
+            fetchWakeWorker(request).pipe(
+              Effect.provideService(Alchemy.RuntimeContext, runtimeContext),
+              Effect.mapError((reason) => new HttpClientError.HttpClientError({ reason })),
+            ),
+          ),
+        ),
+      ),
+    );
+    // A fresh client per call: Cloudflare refuses I/O objects made during another request.
+    const call = <A, E>(
+      use: (client: EnvironmentWakeClient.EnvironmentWakeRpcClient) => Effect.Effect<A, E>,
+    ) =>
+      RpcClient.make(EnvironmentWakeRpcs).pipe(
+        Effect.flatMap(use),
+        Effect.provide(protocol),
+        Effect.scoped,
+      );
+    return Option.some<EnvironmentWakeClient.EnvironmentWakeRpcInvoker>({
+      retainIdleTunnel: (target) => call((client) => client.retainIdleTunnel(target)),
+      ensureSandbox: (request) => call((client) => client.ensureSandbox(request)),
+      restartSandbox: (request) => call((client) => client.restartSandbox(request)),
+      deleteSandbox: (request) => call((client) => client.deleteSandbox(request)),
+    });
   }).pipe(Effect.orDie),
 );
 
@@ -755,6 +780,7 @@ export const layer = Api.make(
         Layer.provideMerge(HookInboxObject.layer),
         Layer.provideMerge(SandboxWakeObject.layer),
         Layer.provideMerge(layerSandboxWakeBinding),
+        Layer.provideMerge(Cloudflare.Workers.FetchBinding),
         // Disable the duplicate runtime span; ours applies route/header/token redaction and rejects sender traceparent.
         Layer.provideMerge(
           Alchemy.Telemetry.layer(Layer.succeed(HttpMiddleware.TracerDisabledWhen)(() => true)),
