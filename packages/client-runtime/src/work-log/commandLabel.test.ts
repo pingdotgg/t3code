@@ -13,6 +13,14 @@ describe("commandProgramName", () => {
     // regression: #9371 a multiline script whose later line re-quotes must still label its first program
     ["/bin/zsh -lc 'git status\nsed -n '\"'1,20p' apps/web/src/components/DiffPanel.tsx\"", "git"],
     ['powershell -NoP -exec bypass -c "git status"', "git"],
+    ['powershell -Command ".venv\\Scripts\\python.exe -m pytest"', "python.exe"],
+    ['cmd /c "node_modules\\.bin\\vitest run"', "vitest"],
+    // cmd strips the outer pair of doubled quotes, leaving the spaced path quoted
+    ['cmd /s /c ""C:\\Program Files\\Git\\cmd\\git.exe" status"', "git.exe"],
+    // one quoted pair cannot be told from an inline script: the first word is the program
+    ['cmd /c "C:\\Python312\\python scripts\\build.bat"', "python"],
+    // POSIX shells read `\` as an escape, not a path separator
+    ["bash -c 'my\\tool --version'", "mytool"],
   ])("unwraps shell scripts without executing them: %s", (command, program) => {
     expect(commandProgramName(command)).toBe(program);
   });
@@ -20,8 +28,18 @@ describe("commandProgramName", () => {
   it.each([
     ["sudo -u root pnpm test", "pnpm"],
     ["zsh script.sh -c 'git status'", "zsh"],
+    ["my\\tool --version", "mytool"],
+    ["a\\b\\c --version", "abc"],
   ])("preserves ordinary programs and actual shell launches: %s", (command, program) => {
     expect(commandProgramName(command)).toBe(program);
+  });
+
+  it.each([
+    [".venv\\Scripts\\python.exe -m pytest", "python.exe"],
+    ["node_modules\\.bin\\vitest run", "vitest"],
+    ["bash -c 'my\\tool --version'", "mytool"],
+  ])("reads bare backslash paths as Windows paths on a Windows host: %s", (command, program) => {
+    expect(commandProgramName(command, true)).toBe(program);
   });
 
   it.each(["pwsh -NoProfile -Command -", "powershell -c -", "powershell.exe -File -"])(
@@ -59,12 +77,13 @@ describe("commandProgramName", () => {
     expect(commandProgramName(command)).toBe(program);
   });
 
-  it.each([["timeout 10s python3 script.py", "python3"]])(
-    "unwraps process-launch wrappers: %s",
-    (command, program) => {
-      expect(commandProgramName(command)).toBe(program);
-    },
-  );
+  it.each([
+    ["timeout 10s python3 script.py", "python3"],
+    ['script -qec "cd /app && pytest -q" /dev/null', "pytest"],
+    ["script -q -a /dev/null git status", "git"],
+  ])("unwraps process-launch wrappers: %s", (command, program) => {
+    expect(commandProgramName(command)).toBe(program);
+  });
 
   it.each(["command -v git"])(
     "does not treat shell lookup and commandless wrapper forms as executions: %s",
