@@ -11,56 +11,27 @@ import * as DaytonaV2SandboxPool from "./DaytonaV2SandboxPool.ts";
 
 const FAKE_RUNTIME_CONTEXT = {} as Alchemy.BaseRuntimeContext;
 const BASE_DIR = "/var/lib/t3/env-acme-1";
-const T3_SERVER = [
-  "t3",
-  "--host",
-  "127.0.0.1",
-  "--port",
-  "3773",
-  "--base-dir",
-  BASE_DIR,
-  "--no-browser",
-];
-
-interface Exec {
-  readonly command: ReadonlyArray<string>;
-  readonly env?: Record<string, string>;
-}
 
 /**
- * A sandbox whose `t3` server runs or not, and whose `t3 connect` CLI keeps one request record
- * the way the real one does: `--for` files a pending request unless the sandbox is linked.
+ * A sandbox whose `t3 connect` CLI keeps one request record the way the real one does: `--for`
+ * files a pending request unless the sandbox is linked. Anything else it is asked to run fails
+ * the test.
  */
 const makeFakeSandbox = () => {
   const state = {
-    serverRunning: false,
     linkedLocally: false,
     request: null as { requestId: string; status: string; code: string } | null,
     requestFails: false,
     requests: 0,
-    execs: [] as Array<Exec>,
-    starts: [] as Array<Exec>,
-    files: new Map<string, string>(),
+    execs: [] as Array<ReadonlyArray<string>>,
   };
   const ok = (stdout = "") => ({ exitCode: 0, stdout, stderr: "", result: stdout });
   const failed = (stderr: string) => ({ exitCode: 1, stdout: "", stderr, result: stderr });
   const sandbox = {
     sandboxId: "sbx_acme_1",
-    files: {
-      makeDir: () => Effect.undefined,
-      readText: (path: string) => {
-        const text = state.files.get(path);
-        return text === undefined ? Effect.fail({ _tag: "FileNotFound" }) : Effect.succeed(text);
-      },
-      write: (path: string, data: string) =>
-        Effect.sync(() => {
-          state.files.set(path, data);
-        }),
-    },
-    exec: (command: ReadonlyArray<string>, options?: { readonly env?: Record<string, string> }) =>
+    exec: (command: ReadonlyArray<string>) =>
       Effect.sync(() => {
-        state.execs.push({ command, ...(options?.env === undefined ? {} : { env: options.env }) });
-        if (command[0] === "bash") return state.serverRunning ? ok() : failed("");
+        state.execs.push(command);
         if (command[2] === "request") {
           return state.request === null
             ? failed("No T3 Connect request on this machine.")
@@ -79,12 +50,6 @@ const makeFakeSandbox = () => {
         }
         throw new Error(`unexpected exec ${command.join(" ")}`);
       }),
-    start: (command: ReadonlyArray<string>, options?: { readonly env?: Record<string, string> }) =>
-      Effect.sync(() => {
-        state.starts.push({ command, ...(options?.env === undefined ? {} : { env: options.env }) });
-        state.serverRunning = true;
-        return { id: `proc-t3-${state.starts.length}` };
-      }),
   } as unknown as DaytonaV2.ScopedDaytonaV2Sandbox;
   const layer = DaytonaV2SandboxBootstrap.layer.pipe(
     Layer.provide(
@@ -100,64 +65,25 @@ const makeFakeSandbox = () => {
   return { state, layer };
 };
 
-const serve = (requestLinkFor?: string) =>
-  DaytonaV2SandboxBootstrap.DaytonaV2SandboxBootstrap.pipe(
-    Effect.flatMap((bootstrapper) =>
-      bootstrapper.bootstrapAndServe({
-        target: { providerInstanceId: "plana-daytona", externalId: "sbx_acme_1" },
-        environmentId: EnvironmentId.make("env-acme-1"),
-        orgId: "plana",
-        relayUrl: "https://relay.planasolutions.ai",
-        extraEnv: { T3CODE_HOSTED_APP_URL: "https://app.example" },
-        ...(requestLinkFor === undefined ? {} : { requestLinkFor }),
-      }),
-    ),
-    Effect.map((result) => result.approval),
-  );
+const requestLink = DaytonaV2SandboxBootstrap.DaytonaV2SandboxBootstrap.pipe(
+  Effect.flatMap((bootstrapper) =>
+    bootstrapper.requestLink({
+      target: { providerInstanceId: "plana-daytona", externalId: "sbx_acme_1" },
+      environmentId: EnvironmentId.make("env-acme-1"),
+      email: "owner@example.com",
+    }),
+  ),
+);
 
 describe("DaytonaV2SandboxBootstrap", () => {
-  it.effect("starts t3 and asks to join the account once, without pre-seeded secrets", () => {
+  it.effect("asks to join the account with t3 connect --for on the sandbox's state dir", () => {
     const { state, layer } = makeFakeSandbox();
     return Effect.gen(function* () {
-      const bootstrapper = yield* DaytonaV2SandboxBootstrap.DaytonaV2SandboxBootstrap;
-      const served = yield* bootstrapper.bootstrapAndServe({
-        target: { providerInstanceId: "plana-prod-acme", externalId: "sbx_acme_1" },
-        environmentId: EnvironmentId.make("env-acme-1"),
-        orgId: "org_acme",
-        relayUrl: "https://relay.planasolutions.ai",
-        requestLinkFor: "owner@example.com",
-      });
-      expect(served).toEqual({
-        environmentId: EnvironmentId.make("env-acme-1"),
-        externalId: "sbx_acme_1",
-        approval: { requestId: "hr_1", code: "CODE-0001" },
-      });
-      expect(state.files).toEqual(
-        new Map([[`${BASE_DIR}/userdata/environment-id`, "env-acme-1\n"]]),
-      );
-      expect(state.execs.map((exec) => exec.command.slice(0, 3))).toEqual([
-        ["bash", "-c", expect.stringContaining(`${BASE_DIR}/userdata/server-runtime.json`)],
-        ["t3", "connect", "request"],
-        ["t3", "connect", "--for"],
+      expect(yield* requestLink).toEqual({ requestId: "hr_1", code: "CODE-0001" });
+      expect(state.execs).toEqual([
+        ["t3", "connect", "request", "status", "--json", "--base-dir", BASE_DIR],
+        ["t3", "connect", "--for", "owner@example.com", "--json", "--base-dir", BASE_DIR],
       ]);
-      expect(state.execs[2]?.command).toEqual([
-        "t3",
-        "connect",
-        "--for",
-        "owner@example.com",
-        "--json",
-        "--base-dir",
-        BASE_DIR,
-      ]);
-      expect(state.execs[2]?.env).toMatchObject({
-        T3CODE_RELAY_URL: "https://relay.planasolutions.ai",
-        T3CODE_HOME: BASE_DIR,
-      });
-      expect(state.starts).toHaveLength(1);
-      expect(state.starts[0]?.command).toEqual(T3_SERVER);
-      for (const exec of [...state.starts, ...state.execs.slice(1)]) {
-        expect(exec.env).not.toHaveProperty("CLOUDFLARED_TUNNEL_TOKEN");
-      }
     }).pipe(Effect.provide(layer));
   });
 
@@ -166,47 +92,30 @@ describe("DaytonaV2SandboxBootstrap", () => {
     () => {
       const { state, layer } = makeFakeSandbox();
       return Effect.gen(function* () {
-        expect(yield* serve("owner@example.com")).toEqual({ requestId: "hr_1", code: "CODE-0001" });
-        // A poll while the request waits: the server runs, nothing is started or filed again.
-        expect(yield* serve("owner@example.com")).toEqual({ requestId: "hr_1", code: "CODE-0001" });
-        expect(state.starts).toHaveLength(1);
+        expect(yield* requestLink).toEqual({ requestId: "hr_1", code: "CODE-0001" });
+        expect(yield* requestLink).toEqual({ requestId: "hr_1", code: "CODE-0001" });
         expect(state.requests).toBe(1);
-
-        // The server stopped with the sandbox: it is started again.
-        state.serverRunning = false;
-        expect(yield* serve("owner@example.com")).toEqual({ requestId: "hr_1", code: "CODE-0001" });
-        expect(state.starts).toHaveLength(2);
 
         // Expired, rejected or cancelled: the sandbox asks again.
         state.request = { ...state.request!, status: "expired" };
-        expect(yield* serve("owner@example.com")).toEqual({ requestId: "hr_2", code: "CODE-0002" });
+        expect(yield* requestLink).toEqual({ requestId: "hr_2", code: "CODE-0002" });
 
         // Approved: the server links by itself, so no approval is shown and nothing is filed.
         state.request = { ...state.request!, status: "approved" };
-        expect(yield* serve("owner@example.com")).toBeNull();
+        expect(yield* requestLink).toBeNull();
         state.request = null;
         state.linkedLocally = true;
-        expect(yield* serve("owner@example.com")).toBeNull();
+        expect(yield* requestLink).toBeNull();
         expect(state.requests).toBe(2);
       }).pipe(Effect.provide(layer));
     },
   );
 
-  it.effect("only makes sure the server runs without an address to ask", () => {
-    const { state, layer } = makeFakeSandbox();
-    return Effect.gen(function* () {
-      expect(yield* serve()).toBeNull();
-      expect(yield* serve()).toBeNull();
-      expect(state.starts).toHaveLength(1);
-      expect(state.execs.some((exec) => exec.command[1] === "connect")).toBe(false);
-    }).pipe(Effect.provide(layer));
-  });
-
   it.effect("fails at connect_request when t3 connect --for fails", () => {
     const { state, layer } = makeFakeSandbox();
     state.requestFails = true;
     return Effect.gen(function* () {
-      const result = yield* Effect.result(serve("owner@example.com"));
+      const result = yield* Effect.result(requestLink);
       expect(Result.isFailure(result)).toBe(true);
       if (Result.isFailure(result)) {
         expect(result.failure).toMatchObject({
@@ -217,50 +126,4 @@ describe("DaytonaV2SandboxBootstrap", () => {
       }
     }).pipe(Effect.provide(layer));
   });
-
-  it.effect(
-    "fails before starting anything when the state dir holds a different environment id",
-    () => {
-      let started = false;
-      const fakeSandbox = {
-        sandboxId: "sbx_acme_1",
-        files: {
-          makeDir: () => Effect.undefined,
-          readText: () => Effect.succeed("env-other\n"),
-          write: () => Effect.die("must not overwrite an existing environment id"),
-        },
-        start: () =>
-          Effect.sync(() => {
-            started = true;
-          }),
-      } as unknown as DaytonaV2.ScopedDaytonaV2Sandbox;
-      const fakeClient = {
-        get: () => Effect.succeed(fakeSandbox),
-      } as unknown as DaytonaV2.CreateSandboxClient;
-
-      const layer = DaytonaV2SandboxBootstrap.layer.pipe(
-        Layer.provide(DaytonaV2SandboxPool.layerCreateSandbox(fakeClient, FAKE_RUNTIME_CONTEXT)),
-      );
-
-      return Effect.gen(function* () {
-        const bootstrapper = yield* DaytonaV2SandboxBootstrap.DaytonaV2SandboxBootstrap;
-        const result = yield* Effect.result(
-          bootstrapper.bootstrapAndServe({
-            target: { providerInstanceId: "plana-prod-acme", externalId: "sbx_acme_1" },
-            environmentId: EnvironmentId.make("env-acme-1"),
-            orgId: "org_acme",
-            relayUrl: "https://relay.planasolutions.ai",
-          }),
-        );
-        expect(Result.isFailure(result)).toBe(true);
-        if (Result.isFailure(result)) {
-          expect(result.failure).toMatchObject({
-            _tag: "DaytonaV2BootstrapError",
-            step: "write_environment_id",
-          });
-        }
-        expect(started).toBe(false);
-      }).pipe(Effect.provide(layer));
-    },
-  );
 });

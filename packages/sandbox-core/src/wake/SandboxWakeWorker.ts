@@ -62,15 +62,14 @@ export class SandboxProvisioner extends Context.Service<
       readonly environmentId: EnvironmentId;
     }) => SandboxProvider.SandboxCreateRequest;
     /**
-     * Starts the sandbox's server unless it runs. With `requestLinkFor`, a verified address of
-     * the account, the sandbox also asks to join it (`t3 connect --for`) unless it is linked or
-     * about to be. Answers the request that waits for approval, if any; repeated calls answer
-     * the same one.
+     * Asks the sandbox to join the account with `email`, a verified address of it
+     * (`t3 connect --for`), unless it is linked or about to be. Answers the request that waits
+     * for approval, if any; repeated calls answer the same one.
      */
-    readonly serve: (input: {
+    readonly requestLink: (input: {
       readonly environmentId: EnvironmentId;
       readonly ref: SandboxProvider.SandboxProviderRef;
-      readonly requestLinkFor?: string;
+      readonly email: string;
     }) => Effect.Effect<{ readonly requestId: string; readonly code: string } | null, Error>;
   }
 >()("@t3tools/sandbox-core/wake/SandboxWakeWorker/SandboxProvisioner") {}
@@ -136,21 +135,17 @@ export const layerEnvironmentWakeRpcHandlers = EnvironmentWakeRpcs.toLayer(
         if (Option.isSome(existing)) {
           yield* provider.wake({ environmentId, ref }).pipe(Effect.mapError(failed("wake_failed")));
         }
-        // Also for a linked sandbox: its server does not survive a stop and start, so it is
-        // started again here before the answer says `ready`.
+        // The sandbox's image starts its server on every boot, so a woken sandbox needs nothing
+        // more to serve.
+        if (request.linked) {
+          return { status: "ready" as const, environmentId };
+        }
         const approval = yield* provisioner.value
-          .serve({
-            environmentId,
-            ref,
-            ...(request.linked ? {} : { requestLinkFor: request.email }),
-          })
+          .requestLink({ environmentId, ref, email: request.email })
           .pipe(Effect.mapError(failed("link_failed")));
         if (approval === null) {
           // Without the relay's link the server is still registering; the caller asks again.
-          return {
-            status: request.linked ? ("ready" as const) : ("starting" as const),
-            environmentId,
-          };
+          return { status: "starting" as const, environmentId };
         }
         return { status: "needs_approval" as const, environmentId, ...approval };
       }),

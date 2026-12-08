@@ -1,4 +1,3 @@
-import type * as DaytonaV2 from "@alchemy.run/daytona-v2";
 import type { EnvironmentId } from "@t3tools/contracts";
 import * as Alchemy from "alchemy";
 import * as Context from "effect/Context";
@@ -10,25 +9,14 @@ import * as Schema from "effect/Schema";
 
 import {
   buildPlanaDaytonaCreateRequest,
-  buildSandboxContainerEnv,
   buildT3ConnectRequestArgv,
   buildT3ConnectRequestStatusArgv,
-  buildT3ServerArgv,
-  buildT3ServerCheckArgv,
   decodeConnectRequestOutput,
-  sandboxStateBaseDir,
-  type SandboxContainerEnvInput,
 } from "../bootstrap/sandboxBlueprint.ts";
 import { SandboxProvisioner } from "../wake/SandboxWakeWorker.ts";
 import * as DaytonaV2SandboxPool from "./DaytonaV2SandboxPool.ts";
 
-export const DaytonaV2BootstrapStep = Schema.Literals([
-  "resolve_sandbox",
-  "create_dirs",
-  "write_environment_id",
-  "start_t3",
-  "connect_request",
-]);
+export const DaytonaV2BootstrapStep = Schema.Literals(["resolve_sandbox", "connect_request"]);
 export type DaytonaV2BootstrapStep = typeof DaytonaV2BootstrapStep.Type;
 
 export class DaytonaV2BootstrapError extends Schema.TaggedError<DaytonaV2BootstrapError>()(
@@ -54,13 +42,12 @@ export interface DaytonaV2SandboxTarget {
   readonly externalId: string;
 }
 
-export interface DaytonaV2SandboxServeRequest extends SandboxContainerEnvInput {
+export interface DaytonaV2SandboxLinkRequest {
   readonly target: DaytonaV2SandboxTarget;
-  /**
-   * A verified address of the sandbox's account. Unless the sandbox is linked or about to be, it
-   * asks to join that account with `t3 connect --for`, once per request.
-   */
-  readonly requestLinkFor?: string;
+  readonly environmentId: EnvironmentId;
+  /** A verified address of the sandbox's account, which the sandbox asks to join. */
+  readonly email: string;
+  readonly localStateRoot?: string;
 }
 
 /** A `t3 connect --for` request that waits for the account to approve it. */
@@ -69,24 +56,18 @@ export interface DaytonaV2SandboxApproval {
   readonly code: string;
 }
 
-export interface DaytonaV2SandboxServeResult {
-  readonly environmentId: EnvironmentId;
-  readonly externalId: string;
-  /** `null` without `requestLinkFor`, or when the sandbox needs no approval. */
-  readonly approval: DaytonaV2SandboxApproval | null;
-}
-
 /**
- * Daytona-native bootstrapper built on Alchemy's `DaytonaV2.CreateSandboxClient`: starts `t3`
- * unless it runs (also after a stop and start, reusing persisted `userdata/secrets`), and files
- * the sandbox's `t3 connect --for` request. The server links once the account approves it.
+ * Asks a Daytona sandbox to join its account with `t3 connect --for`, once per request. The
+ * sandbox's image runs `t3` on every boot with the env set at create, and the server links once
+ * the account approves the request.
  */
 export class DaytonaV2SandboxBootstrap extends Context.Service<
   DaytonaV2SandboxBootstrap,
   {
-    readonly bootstrapAndServe: (
-      input: DaytonaV2SandboxServeRequest,
-    ) => Effect.Effect<DaytonaV2SandboxServeResult, DaytonaV2BootstrapError>;
+    /** `null` when the sandbox is linked or approved and needs no approval. */
+    readonly requestLink: (
+      input: DaytonaV2SandboxLinkRequest,
+    ) => Effect.Effect<DaytonaV2SandboxApproval | null, DaytonaV2BootstrapError>;
   }
 >()("@t3tools/sandbox-core/daytona/DaytonaV2SandboxBootstrap") {}
 
@@ -116,147 +97,48 @@ const approvalFrom = (result: {
 const makeBootstrap = Effect.gen(function* () {
   const pool = yield* DaytonaV2SandboxPool.DaytonaV2SandboxPool;
 
-  const resolveSandboxHandle = Effect.fnUntraced(function* (target: DaytonaV2SandboxTarget) {
-    const { providerInstanceId, externalId } = target;
-    const { client, runtimeContext } = yield* pool.resolve(providerInstanceId).pipe(
-      Effect.mapError(
-        (cause) =>
-          new DaytonaV2BootstrapError({
-            step: "resolve_sandbox",
-            providerInstanceId,
-            externalId,
-            cause,
-          }),
-      ),
-    );
-    const sandbox = yield* client.get(externalId).pipe(
-      Effect.provideService(Alchemy.RuntimeContext, runtimeContext),
-      Effect.mapError(
-        (cause) =>
-          new DaytonaV2BootstrapError({
-            step: "resolve_sandbox",
-            providerInstanceId,
-            externalId,
-            cause,
-          }),
-      ),
-    );
-    if (sandbox === undefined) {
-      return yield* new DaytonaV2BootstrapError({
-        step: "resolve_sandbox",
-        providerInstanceId,
-        externalId,
-        detail: "sandbox not found",
-      });
-    }
-    return { sandbox, runtimeContext };
-  });
-
-  const prepareDirs = Effect.fnUntraced(function* (input: {
-    readonly target: DaytonaV2SandboxTarget;
-    readonly sandbox: DaytonaV2.ScopedDaytonaV2Sandbox;
-    readonly runtimeContext: Alchemy.BaseRuntimeContext;
-    readonly environmentId: EnvironmentId;
-    readonly localStateRoot?: string;
-  }) {
-    const { providerInstanceId, externalId } = input.target;
-    const run = <A, E>(
-      step: DaytonaV2BootstrapStep,
-      eff: Effect.Effect<A, E, Alchemy.RuntimeContext>,
-    ) =>
-      eff.pipe(
-        Effect.provideService(Alchemy.RuntimeContext, input.runtimeContext),
-        Effect.mapError(
-          (cause) =>
-            new DaytonaV2BootstrapError({
-              step,
-              providerInstanceId,
-              externalId,
-              cause,
-            }),
-        ),
-      );
-
-    const stateDir = `${sandboxStateBaseDir(input.environmentId, input.localStateRoot)}/userdata`;
-
-    yield* run("create_dirs", input.sandbox.files.makeDir(stateDir));
-
-    // `t3` adopts this id instead of generating one, so it links under the provisioned id.
-    const environmentIdPath = `${stateDir}/environment-id`;
-    const persistedEnvironmentId = yield* run(
-      "write_environment_id",
-      input.sandbox.files.readText(environmentIdPath).pipe(
-        Effect.map((text) => text.trim()),
-        Effect.catchTags({ FileNotFound: () => Effect.succeed("") }),
-      ),
-    );
-    if (persistedEnvironmentId === "") {
-      yield* run(
-        "write_environment_id",
-        input.sandbox.files.write(environmentIdPath, `${input.environmentId}\n`),
-      );
-    } else if (persistedEnvironmentId !== input.environmentId) {
-      return yield* new DaytonaV2BootstrapError({
-        step: "write_environment_id",
-        providerInstanceId,
-        externalId,
-        detail: `${environmentIdPath} holds environment id '${persistedEnvironmentId}', expected '${input.environmentId}'`,
-      });
-    }
-  });
-
   return DaytonaV2SandboxBootstrap.of({
-    bootstrapAndServe: Effect.fn("DaytonaV2SandboxBootstrap.bootstrapAndServe")(function* (input) {
+    requestLink: Effect.fn("DaytonaV2SandboxBootstrap.requestLink")(function* (input) {
       const { providerInstanceId, externalId } = input.target;
-      const { sandbox, runtimeContext } = yield* resolveSandboxHandle(input.target);
-      yield* prepareDirs({
-        target: input.target,
-        sandbox,
-        runtimeContext,
-        environmentId: input.environmentId,
-        ...(input.localStateRoot === undefined ? {} : { localStateRoot: input.localStateRoot }),
-      });
-      const run = <A, E>(
-        step: DaytonaV2BootstrapStep,
-        eff: Effect.Effect<A, E, Alchemy.RuntimeContext>,
-      ) =>
-        eff.pipe(
+      const failedAt = (step: DaytonaV2BootstrapStep) => (cause: unknown) =>
+        new DaytonaV2BootstrapError({ step, providerInstanceId, externalId, cause });
+      const { client, runtimeContext } = yield* pool
+        .resolve(providerInstanceId)
+        .pipe(Effect.mapError(failedAt("resolve_sandbox")));
+      const sandbox = yield* client
+        .get(externalId)
+        .pipe(
           Effect.provideService(Alchemy.RuntimeContext, runtimeContext),
-          Effect.mapError(
-            (cause) => new DaytonaV2BootstrapError({ step, providerInstanceId, externalId, cause }),
-          ),
+          Effect.mapError(failedAt("resolve_sandbox")),
         );
-      const env = buildSandboxContainerEnv(input);
-      const processInput = {
+      if (sandbox === undefined) {
+        return yield* new DaytonaV2BootstrapError({
+          step: "resolve_sandbox",
+          providerInstanceId,
+          externalId,
+          detail: "sandbox not found",
+        });
+      }
+      // The command inherits the sandbox's env, which names the relay and the state dir.
+      const connect = (argv: readonly [string, ...Array<string>]) =>
+        sandbox
+          .exec(argv, { timeout: CONNECT_REQUEST_TIMEOUT })
+          .pipe(
+            Effect.provideService(Alchemy.RuntimeContext, runtimeContext),
+            Effect.mapError(failedAt("connect_request")),
+          );
+      const stateInput = {
         environmentId: input.environmentId,
-        ...(input.port === undefined ? {} : { port: input.port }),
         ...(input.localStateRoot === undefined ? {} : { localStateRoot: input.localStateRoot }),
       };
 
-      // A second server on the same state dir exits on its own, so a race here starts no
-      // duplicate. Closing the scope detaches from the process, which keeps running.
-      const running = yield* run("start_t3", sandbox.exec(buildT3ServerCheckArgv(processInput)));
-      if (running.exitCode !== 0) {
-        yield* run(
-          "start_t3",
-          Effect.scoped(sandbox.start(buildT3ServerArgv(processInput), { env })),
-        );
-      }
-
-      const base = { environmentId: input.environmentId, externalId };
-      if (input.requestLinkFor === undefined) {
-        return { ...base, approval: null };
-      }
-      const connect = (argv: readonly [string, ...Array<string>]) =>
-        run("connect_request", sandbox.exec(argv, { env, timeout: CONNECT_REQUEST_TIMEOUT }));
-
       // Fails while the sandbox has no request yet.
-      const saved = approvalFrom(yield* connect(buildT3ConnectRequestStatusArgv(processInput)));
+      const saved = approvalFrom(yield* connect(buildT3ConnectRequestStatusArgv(stateInput)));
       if (saved !== "no_request") {
-        return { ...base, approval: saved };
+        return saved;
       }
       const requested = yield* connect(
-        buildT3ConnectRequestArgv({ ...processInput, email: input.requestLinkFor }),
+        buildT3ConnectRequestArgv({ ...stateInput, email: input.email }),
       );
       const approval = approvalFrom(requested);
       if (approval === "no_request") {
@@ -267,7 +149,7 @@ const makeBootstrap = Effect.gen(function* () {
           detail: `t3 connect --for exited with code ${requested.exitCode}: ${requested.stderr.trim()}`,
         });
       }
-      return { ...base, approval };
+      return approval;
     }),
   });
 });
@@ -301,20 +183,12 @@ export const layerProvisioner = (options: {
             ...(options.image === undefined ? {} : { image: options.image }),
             ...(options.env === undefined ? {} : { extraEnv: options.env }),
           }),
-        serve: Effect.fn("SandboxProvisioner.serve")(function* ({
+        requestLink: Effect.fn("SandboxProvisioner.requestLink")(function* ({
           environmentId,
           ref,
-          requestLinkFor,
+          email,
         }) {
-          const served = yield* bootstrap.bootstrapAndServe({
-            target: ref,
-            environmentId,
-            orgId: options.orgId,
-            relayUrl: options.relayUrl,
-            ...(requestLinkFor === undefined ? {} : { requestLinkFor }),
-            ...(options.env === undefined ? {} : { extraEnv: options.env }),
-          });
-          return served.approval;
+          return yield* bootstrap.requestLink({ target: ref, environmentId, email });
         }),
       });
     }),

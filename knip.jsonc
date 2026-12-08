@@ -169,6 +169,8 @@
       "entry": [
         "alchemy.run.ts!",
         "sandboxWake.run.ts!",
+        // Run by hand before a deploy, to pack the sandbox image's `t3`.
+        "scripts/pack-sandbox-t3.ts",
         "src/persistence/schema.ts!",
         "src/worker.ts!",
         "src/sandboxWake.ts!",

@@ -10,14 +10,12 @@ import {
   buildPlanaDaytonaCreateRequest,
   buildSandboxContainerEnv,
   buildT3ConnectRequestArgv,
-  buildT3ServerArgv,
-  buildT3ServerCheckArgv,
   decodeConnectRequestOutput,
   sandboxStateBaseDir,
 } from "./sandboxBlueprint.ts";
 
 describe("sandbox blueprint", () => {
-  it("builds container env, t3 argv, and the t3 connect --for request", () => {
+  it("builds container env and the t3 connect --for request", () => {
     const environmentId = EnvironmentId.make("env-user-sandbox-1");
     const expectedHome = sandboxStateBaseDir(environmentId, SANDBOX_LOCAL_STATE_ROOT);
     expect(expectedHome).toBe("/var/lib/t3/env-user-sandbox-1");
@@ -48,17 +46,6 @@ describe("sandbox blueprint", () => {
       "/var/lib/t3/env-user-sandbox-1",
     ]);
 
-    expect(buildT3ServerArgv({ environmentId })).toEqual([
-      "t3",
-      "--host",
-      "127.0.0.1",
-      "--port",
-      "3773",
-      "--base-dir",
-      "/var/lib/t3/env-user-sandbox-1",
-      "--no-browser",
-    ]);
-
     const createRequest = buildPlanaDaytonaCreateRequest({
       environmentId,
       orgId: "org_123",
@@ -78,17 +65,6 @@ describe("sandbox blueprint", () => {
         "t3.user_id": "user_123",
       },
     });
-  });
-
-  it("checks for the server by the pid it records itself, quoting the state dir", () => {
-    const environmentId = EnvironmentId.make("env-user-sandbox-1");
-    expect(
-      buildT3ServerCheckArgv({ environmentId, localStateRoot: "/tmp/it's; rm -rf $HOME" }),
-    ).toEqual([
-      "bash",
-      "-c",
-      `pid=$(grep -o '"pid":[0-9]*' '/tmp/it'\\''s; rm -rf $HOME/env-user-sandbox-1/userdata/server-runtime.json' 2>/dev/null | cut -d: -f2) && [ -n "$pid" ] && grep -qa -- --base-dir "/proc/$pid/cmdline"`,
-    ]);
   });
 
   it("reads what t3 connect --for --json prints", () => {

@@ -71,42 +71,6 @@ export function buildSandboxContainerEnv(
   };
 }
 
-export function buildT3ServerArgv(input: {
-  readonly environmentId: EnvironmentId;
-  readonly port?: number;
-  readonly localStateRoot?: string;
-}): readonly [string, ...Array<string>] {
-  return [
-    "t3",
-    "--host",
-    SANDBOX_LOOPBACK_HOST,
-    "--port",
-    String(input.port ?? SANDBOX_DEFAULT_PORT),
-    "--base-dir",
-    sandboxStateBaseDir(input.environmentId, input.localStateRoot),
-    "--no-browser",
-  ];
-}
-
-const shellQuote = (value: string): string => `'${value.replaceAll("'", `'\\''`)}'`;
-
-/**
- * Exits 0 while a server runs on this state dir. Reads the pid the server records itself
- * (`apps/server/src/serverRuntimeState.ts`); the command line is checked so a pid reused after a
- * restart is not taken for the server.
- */
-export function buildT3ServerCheckArgv(input: {
-  readonly environmentId: EnvironmentId;
-  readonly localStateRoot?: string;
-}): readonly [string, ...Array<string>] {
-  const statePath = `${sandboxStateBaseDir(input.environmentId, input.localStateRoot)}/userdata/server-runtime.json`;
-  return [
-    "bash",
-    "-c",
-    `pid=$(grep -o '"pid":[0-9]*' ${shellQuote(statePath)} 2>/dev/null | cut -d: -f2) && [ -n "$pid" ] && grep -qa -- --base-dir "/proc/$pid/cmdline"`,
-  ];
-}
-
 /** `t3 connect --for`: asks to add this sandbox to the account with `email`. */
 export function buildT3ConnectRequestArgv(input: {
   readonly environmentId: EnvironmentId;

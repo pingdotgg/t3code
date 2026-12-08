@@ -266,11 +266,9 @@ const makeEnsureHarness = (options: {
                 providerInstanceId: SANDBOX_REF.providerInstanceId,
                 labels: { "t3.user_id": userId },
               }),
-              serve: ({ environmentId, ref, requestLinkFor }) => {
-                calls.push(`serve:${ref.externalId}:${environmentId}:${requestLinkFor ?? "-"}`);
-                return Effect.succeed(
-                  options.approved || requestLinkFor === undefined ? null : APPROVAL,
-                );
+              requestLink: ({ environmentId, ref, email }) => {
+                calls.push(`link:${ref.externalId}:${environmentId}:${email}`);
+                return Effect.succeed(options.approved ? null : APPROVAL);
               },
             }),
           ),
@@ -299,12 +297,12 @@ describe("SandboxWakeWorker.ensureSandbox", () => {
       expect(yield* ensure(unlinked)).toEqual(needsApproval);
       expect(calls).toEqual([
         `create:${USER_ID}:${USER_ENVIRONMENT_ID}`,
-        `serve:sbx-${USER_ID}:${USER_ENVIRONMENT_ID}:${EMAIL}`,
+        `link:sbx-${USER_ID}:${USER_ENVIRONMENT_ID}:${EMAIL}`,
       ]);
     }),
   );
 
-  it.effect("wakes a paused linked sandbox, makes sure its server runs, then answers ready", () =>
+  it.effect("wakes a paused linked sandbox and answers ready", () =>
     Effect.gen(function* () {
       const { calls, ensure } = makeEnsureHarness({
         sandboxes: [{ userId: USER_ID, paused: true }],
@@ -313,10 +311,7 @@ describe("SandboxWakeWorker.ensureSandbox", () => {
         status: "ready",
         environmentId: USER_ENVIRONMENT_ID,
       });
-      expect(calls).toEqual([
-        `wake:sbx-${USER_ID}`,
-        `serve:sbx-${USER_ID}:${USER_ENVIRONMENT_ID}:-`,
-      ]);
+      expect(calls).toEqual([`wake:sbx-${USER_ID}`]);
     }),
   );
 
@@ -336,7 +331,7 @@ describe("SandboxWakeWorker.ensureSandbox", () => {
       expect(yield* ensure(unlinked)).toEqual(needsApproval);
       expect(calls).toEqual([
         `wake:sbx-${USER_ID}`,
-        `serve:sbx-${USER_ID}:${USER_ENVIRONMENT_ID}:${EMAIL}`,
+        `link:sbx-${USER_ID}:${USER_ENVIRONMENT_ID}:${EMAIL}`,
       ]);
     }),
   );
@@ -347,7 +342,7 @@ describe("SandboxWakeWorker.ensureSandbox", () => {
       expect(yield* ensure(unlinked)).toEqual(needsApproval);
       expect(calls).toEqual([
         `create:${USER_ID}:${USER_ENVIRONMENT_ID}`,
-        `serve:sbx-${USER_ID}:${USER_ENVIRONMENT_ID}:${EMAIL}`,
+        `link:sbx-${USER_ID}:${USER_ENVIRONMENT_ID}:${EMAIL}`,
       ]);
     }),
   );
