@@ -25490,7 +25490,6 @@
   "c35be9787c63cf5f": "Pozostaw puste, aby przekazać delegowane zadanie bez dodatkowych instrukcji roli.",
   "f662b51044e2821a": "Nie udało się zapisać roli. Spróbuj ponownie.",
   "dcbc3335a0af62ca": "Dodaj rolę",
-  "fa901749dfd23ce6": ["Zmień nazwę roli ", ["role"]],
   "51e62fe4c9610eed": ["Opis roli ", ["role"]],
   "9ac862793b98977d": "Krótki opis wyświetlany orkiestratorowi przy wyborze roli.",
   "185a87da20764d14": ["Prompt roli ", ["role"]],
@@ -25504,8 +25503,6 @@
   "51d5f60e95646cb4": "Skonfiguruj opis, dostawcę, model, poziom rozumowania lub opcjonalny prompt każdej roli.",
   "350ad06f932b8042": ["Włącz rolę ", ["role"]],
   "65c7c3691beddab9": "Ta rola jest włączona w niektórych celach i wyłączona w innych. Przełącz, aby włączyć ją we wszystkich celach.",
-  "bf3249b7ff53aae2": "Wybierz jeden cel, aby zmienić nazwę tej roli.",
-  "f3e27d0e68ffd342": ["Edytuj instrukcje roli ", ["role"]],
   "a10297055b784e64": ["Zresetuj model roli ", ["role"], " do dziedziczenia z domyślnego"],
   "9b5aaf076dc5f160": ["Model roli ", ["role"]],
   "4787ac087908ba5a": "Dodaj rolę",
@@ -25517,9 +25514,11 @@
   "085ecb66069196e4": "Kiedy używać",
   "4f113bb0bc732b3d": "Wyczyść",
   "6e69a38a27428f21": "Pozostaw prompt pusty, aby przekazać delegowane zadanie bez dodatkowych instrukcji roli.",
-  "3c6e7b02cb4c62de": "Prompt",
   "2a6ae7de6916cfa0": "Mieszane",
   "c33f5468b2171dbe": "Połącz wybrane środowiska, aby zmienić te ustawienia.",
   "aefbf114a9f399ce": "Delegowanie",
-  "b71c91a458973ad2": "podagent delegowanie deleguj rola prompt dostawca model niestandardowy subagent delegate role provider model custom"
+  "b71c91a458973ad2": "podagent delegowanie deleguj rola prompt dostawca model niestandardowy subagent delegate role provider model custom",
+  "91ab6b1e4c443a50": ["Nazwa roli ", ["role"]],
+  "cdbf872460f56f53": ["Edytuj rolę ", ["role"]],
+  "f9df3e966e1ff319": "Wybierz jeden cel, aby zmienić nazwę tej roli."
 }

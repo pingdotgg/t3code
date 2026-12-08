@@ -23905,7 +23905,6 @@
   "c35be9787c63cf5f": "Laissez vide pour transmettre la tâche déléguée sans instructions de rôle supplémentaires.",
   "f662b51044e2821a": "Impossible d’enregistrer le rôle. Veuillez réessayer.",
   "dcbc3335a0af62ca": "Ajouter un rôle",
-  "fa901749dfd23ce6": ["Renommer le rôle ", ["role"]],
   "51e62fe4c9610eed": ["Description de ", ["role"]],
   "9ac862793b98977d": "Brève description affichée à l’orchestrateur lors du choix d’un rôle.",
   "185a87da20764d14": ["Prompt de ", ["role"]],
@@ -23919,8 +23918,6 @@
   "51d5f60e95646cb4": "Configurez la description, le fournisseur, le modèle, le niveau de réflexion ou le prompt facultatif de chaque rôle.",
   "350ad06f932b8042": ["Activer le rôle ", ["role"]],
   "65c7c3691beddab9": "Ce rôle est activé sur certaines cibles et désactivé sur d’autres. Basculez pour l’activer sur toutes les cibles.",
-  "bf3249b7ff53aae2": "Sélectionnez une seule cible pour renommer ce rôle.",
-  "f3e27d0e68ffd342": ["Modifier les instructions de ", ["role"]],
   "a10297055b784e64": ["Réinitialiser le modèle de ", ["role"], " pour hériter par défaut"],
   "9b5aaf076dc5f160": ["Modèle de ", ["role"]],
   "4787ac087908ba5a": "Ajouter un rôle",
@@ -23932,9 +23929,11 @@
   "085ecb66069196e4": "Quand l’utiliser",
   "4f113bb0bc732b3d": "Effacer",
   "6e69a38a27428f21": "Laissez le prompt vide pour transmettre la tâche déléguée sans instructions de rôle supplémentaires.",
-  "3c6e7b02cb4c62de": "Prompt",
   "2a6ae7de6916cfa0": "Mixte",
   "c33f5468b2171dbe": "Connectez les environnements sélectionnés pour modifier ces paramètres.",
   "aefbf114a9f399ce": "Délégation",
-  "b71c91a458973ad2": "sous-agent déléguer délégation rôle prompt fournisseur modèle personnalisé subagent delegate role provider model custom"
+  "b71c91a458973ad2": "sous-agent déléguer délégation rôle prompt fournisseur modèle personnalisé subagent delegate role provider model custom",
+  "91ab6b1e4c443a50": ["Nom du rôle ", ["role"]],
+  "cdbf872460f56f53": ["Modifier le rôle ", ["role"]],
+  "f9df3e966e1ff319": "Sélectionnez une seule cible pour renommer ce rôle."
 }

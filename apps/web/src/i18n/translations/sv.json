@@ -23634,7 +23634,6 @@
   "c35be9787c63cf5f": "Lämna tomt för att skicka den delegerade uppgiften utan extra rollinstruktioner.",
   "f662b51044e2821a": "Det gick inte att spara rollen. Försök igen.",
   "dcbc3335a0af62ca": "Lägg till roll",
-  "fa901749dfd23ce6": ["Byt namn på rollen ", ["role"]],
   "51e62fe4c9610eed": ["Beskrivning för ", ["role"]],
   "9ac862793b98977d": "Kort beskrivning som visas för orkestratorn vid val av roll.",
   "185a87da20764d14": ["Prompt för ", ["role"]],
@@ -23648,8 +23647,6 @@
   "51d5f60e95646cb4": "Konfigurera varje rolls beskrivning, leverantör, modell, resonemangsnivå eller valfri prompt.",
   "350ad06f932b8042": ["Aktivera rollen ", ["role"]],
   "65c7c3691beddab9": "Den här rollen är aktiverad på vissa mål och inaktiverad på andra. Växla för att aktivera den på alla mål.",
-  "bf3249b7ff53aae2": "Välj ett enskilt mål för att byta namn på den här rollen.",
-  "f3e27d0e68ffd342": ["Redigera instruktioner för ", ["role"]],
   "a10297055b784e64": ["Återställ modell för ", ["role"], " till att ärva från standard"],
   "9b5aaf076dc5f160": ["Modell för ", ["role"]],
   "4787ac087908ba5a": "Lägg till roll",
@@ -23661,9 +23658,11 @@
   "085ecb66069196e4": "När den ska användas",
   "4f113bb0bc732b3d": "Rensa",
   "6e69a38a27428f21": "Lämna prompten tom för att skicka den delegerade uppgiften utan extra rollinstruktioner.",
-  "3c6e7b02cb4c62de": "Prompt",
   "2a6ae7de6916cfa0": "Blandat",
   "c33f5468b2171dbe": "Anslut de valda miljöerna för att ändra dessa inställningar.",
   "aefbf114a9f399ce": "Delegering",
-  "b71c91a458973ad2": "underagent delegera delegering roll prompt leverantör modell anpassad subagent delegate role provider model custom"
+  "b71c91a458973ad2": "underagent delegera delegering roll prompt leverantör modell anpassad subagent delegate role provider model custom",
+  "91ab6b1e4c443a50": ["Rollnamn för ", ["role"]],
+  "cdbf872460f56f53": ["Redigera rollen ", ["role"]],
+  "f9df3e966e1ff319": "Välj ett enskilt mål för att byta namn på den här rollen."
 }

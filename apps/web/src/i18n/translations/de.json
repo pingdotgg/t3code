@@ -23860,7 +23860,6 @@
   "c35be9787c63cf5f": "Leer lassen, um die delegierte Aufgabe ohne zusätzliche Rollenanweisungen zu übergeben.",
   "f662b51044e2821a": "Rolle konnte nicht gespeichert werden. Bitte erneut versuchen.",
   "dcbc3335a0af62ca": "Rolle hinzufügen",
-  "fa901749dfd23ce6": ["Rolle ", ["role"], " umbenennen"],
   "51e62fe4c9610eed": ["Beschreibung für ", ["role"]],
   "9ac862793b98977d": "Kurze Beschreibung für den Orchestrator bei der Rollenauswahl.",
   "185a87da20764d14": ["Prompt für ", ["role"]],
@@ -23874,8 +23873,6 @@
   "51d5f60e95646cb4": "Beschreibung, Anbieter, Modell, Denkstufe oder optionalen Prompt für jede Rolle konfigurieren.",
   "350ad06f932b8042": ["Rolle ", ["role"], " aktivieren"],
   "65c7c3691beddab9": "Diese Rolle ist auf einigen Zielen aktiviert und auf anderen deaktiviert. Umschalten, um sie auf allen Zielen zu aktivieren.",
-  "bf3249b7ff53aae2": "Ein einzelnes Ziel auswählen, um diese Rolle umzubenennen.",
-  "f3e27d0e68ffd342": ["Anweisungen für ", ["role"], " bearbeiten"],
   "a10297055b784e64": ["Modell für ", ["role"], " auf Standardvererbung zurücksetzen"],
   "9b5aaf076dc5f160": ["Modell für ", ["role"]],
   "4787ac087908ba5a": "Rolle hinzufügen",
@@ -23887,9 +23884,11 @@
   "085ecb66069196e4": "Wann verwenden",
   "4f113bb0bc732b3d": "Leeren",
   "6e69a38a27428f21": "Prompt leer lassen, um die delegierte Aufgabe ohne zusätzliche Rollenanweisungen zu übergeben.",
-  "3c6e7b02cb4c62de": "Prompt",
   "2a6ae7de6916cfa0": "Gemischt",
   "c33f5468b2171dbe": "Ausgewählte Umgebungen verbinden, um diese Einstellungen zu ändern.",
   "aefbf114a9f399ce": "Delegierung",
-  "b71c91a458973ad2": "subagent delegieren delegierung rolle prompt anbieter modell benutzerdefiniert delegate role provider model custom"
+  "b71c91a458973ad2": "subagent delegieren delegierung rolle prompt anbieter modell benutzerdefiniert delegate role provider model custom",
+  "91ab6b1e4c443a50": ["Rollenname für ", ["role"]],
+  "cdbf872460f56f53": ["Rolle ", ["role"], " bearbeiten"],
+  "f9df3e966e1ff319": "Ein einzelnes Ziel auswählen, um diese Rolle umzubenennen."
 }

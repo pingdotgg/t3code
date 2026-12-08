@@ -23495,7 +23495,6 @@
   "c35be9787c63cf5f": "Leave empty to pass the delegated task without extra role instructions.",
   "f662b51044e2821a": "Could not save role. Try again.",
   "dcbc3335a0af62ca": "Add role",
-  "fa901749dfd23ce6": ["Rename ", ["role"], " role"],
   "51e62fe4c9610eed": [["role"], " description"],
   "9ac862793b98977d": "Short description shown to the orchestrator when picking a role.",
   "185a87da20764d14": [["role"], " prompt"],
@@ -23509,8 +23508,6 @@
   "51d5f60e95646cb4": "Configure each role's description, provider, model, thinking level, or optional prompt.",
   "350ad06f932b8042": ["Enable ", ["role"], " role"],
   "65c7c3691beddab9": "This role is enabled on some targets and disabled on others. Toggle to enable it on all targets.",
-  "bf3249b7ff53aae2": "Select a single target to rename this role.",
-  "f3e27d0e68ffd342": ["Edit ", ["role"], " instructions"],
   "a10297055b784e64": ["Reset ", ["role"], " model to inherit from default"],
   "9b5aaf076dc5f160": [["role"], " model"],
   "4787ac087908ba5a": "Add role",
@@ -23522,9 +23519,11 @@
   "085ecb66069196e4": "When to use",
   "4f113bb0bc732b3d": "Clear",
   "6e69a38a27428f21": "Leave prompt empty to pass the delegated task without extra role instructions.",
-  "3c6e7b02cb4c62de": "Prompt",
   "2a6ae7de6916cfa0": "Mixed",
   "c33f5468b2171dbe": "Connect the selected environments to change these settings.",
   "aefbf114a9f399ce": "Delegation",
-  "b71c91a458973ad2": "subagent delegate role prompt provider model custom"
+  "b71c91a458973ad2": "subagent delegate role prompt provider model custom",
+  "91ab6b1e4c443a50": [["role"], " role name"],
+  "cdbf872460f56f53": ["Edit ", ["role"], " role"],
+  "f9df3e966e1ff319": "Select a single target to rename this role."
 }

@@ -23806,7 +23806,6 @@
   "c35be9787c63cf5f": "Deixe vazio para passar a tarefa delegada sem instruções extras de função.",
   "f662b51044e2821a": "Não foi possível salvar a função. Tente novamente.",
   "dcbc3335a0af62ca": "Adicionar função",
-  "fa901749dfd23ce6": ["Renomear função ", ["role"]],
   "51e62fe4c9610eed": ["Descrição de ", ["role"]],
   "9ac862793b98977d": "Descrição curta exibida ao orquestrador ao escolher uma função.",
   "185a87da20764d14": ["Prompt de ", ["role"]],
@@ -23820,8 +23819,6 @@
   "51d5f60e95646cb4": "Configure a descrição, provedor, modelo, nível de raciocínio ou prompt opcional de cada função.",
   "350ad06f932b8042": ["Ativar função ", ["role"]],
   "65c7c3691beddab9": "Esta função está ativada em alguns destinos e desativada em outros. Alterne para ativá-la em todos os destinos.",
-  "bf3249b7ff53aae2": "Selecione um único destino para renomear esta função.",
-  "f3e27d0e68ffd342": ["Editar instruções de ", ["role"]],
   "a10297055b784e64": ["Redefinir modelo de ", ["role"], " para herdar do padrão"],
   "9b5aaf076dc5f160": ["Modelo de ", ["role"]],
   "4787ac087908ba5a": "Adicionar função",
@@ -23833,9 +23830,11 @@
   "085ecb66069196e4": "Quando usar",
   "4f113bb0bc732b3d": "Limpar",
   "6e69a38a27428f21": "Deixe o prompt vazio para passar a tarefa delegada sem instruções extras de função.",
-  "3c6e7b02cb4c62de": "Prompt",
   "2a6ae7de6916cfa0": "Misto",
   "c33f5468b2171dbe": "Conecte os ambientes selecionados para alterar estas configurações.",
   "aefbf114a9f399ce": "Delegação",
-  "b71c91a458973ad2": "subagente delegar delegação função papel prompt provedor modelo personalizado subagent delegate role provider model custom"
+  "b71c91a458973ad2": "subagente delegar delegação função papel prompt provedor modelo personalizado subagent delegate role provider model custom",
+  "91ab6b1e4c443a50": ["Nome da função ", ["role"]],
+  "cdbf872460f56f53": ["Editar função ", ["role"]],
+  "f9df3e966e1ff319": "Selecione um único destino para renomear esta função."
 }
