@@ -451,6 +451,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --color-update: var(--update);
   --color-success-foreground: var(--success-foreground);
   --color-success: var(--success);
+  --color-thread-group: var(--thread-group);
   --color-diff-addition: var(--diff-addition);
   --color-diff-deletion: var(--diff-deletion);
   --color-diff-addition-foreground: var(--diff-addition-foreground);
@@ -2153,6 +2154,7 @@ html[data-theme-id]:not([data-theme-id=""]):not(.black-chrome) {
   --read-aloud-block: color-mix(in srgb, var(--info) 9%, transparent);
   --read-aloud-word: color-mix(in srgb, var(--info) 32%, transparent);
   --success: #3fb950;
+  --thread-group: var(--color-teal-700);
   --success-foreground: #349842;
   --warning: #d29922;
   --warning-foreground: #b0801c;
@@ -2327,6 +2329,7 @@ html[data-theme-id]:not([data-theme-id=""]):not(.black-chrome) {
   --read-aloud-word: color-mix(in srgb, var(--info) 55%, transparent);
   --guest-foreground: var(--color-fuchsia-300);
   --success-foreground: #3fb950;
+  --thread-group: var(--color-teal-300);
   --warning-foreground: #d29922;
   --merged-foreground: #a371f7;
   --update: #7dd3fc;
