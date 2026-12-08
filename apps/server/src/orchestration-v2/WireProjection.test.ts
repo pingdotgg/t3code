@@ -595,6 +595,7 @@ describe("compactItemBodies wire projection", () => {
       [197, "🇺🇸"],
       [196, "👩‍💻"],
       [198, "e\u0301"],
+      [198, "\u1000\u102b"],
     ] as const) {
       const graphemeCompacted = projectTurnItemForWire(
         makeReasoning(`${"a".repeat(prefixLength)}${cluster}${"b".repeat(80)}`),

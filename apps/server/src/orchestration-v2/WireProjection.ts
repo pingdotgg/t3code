@@ -60,6 +60,7 @@ function cutPreviewGraphemes(text: string, limit: number): string {
     if (index + segment.length > limit) break;
     boundaries.push(index + segment.length);
   }
+  // Segmenter splits some dependent vowel signs (Myanmar ါ) off their letter; drop the letter too.
   let end = boundaries.pop() ?? 0;
   while (end > 0 && /^\p{M}/u.test(text.slice(end, end + 2))) end = boundaries.pop() ?? 0;
   return `${text.slice(0, end).trimEnd()}…`;
@@ -79,10 +80,7 @@ function compactSingleLinePreview(value: string, maxChars: number): string {
       pendingSpace = false;
     }
     out += ch;
-    if (out.length > maxChars) {
-      const last = out.charCodeAt(out.length - 1);
-      if (out.length > maxChars + 1 || last < 0xd800 || last > 0xdbff) break;
-    }
+    if (out.length > maxChars) break;
   }
   return out.length <= maxChars ? out : cutPreviewGraphemes(out, Math.max(0, maxChars - 1));
 }
