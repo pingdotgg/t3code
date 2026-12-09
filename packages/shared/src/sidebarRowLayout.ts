@@ -121,4 +121,5 @@ export const SIDEBAR_ROW_LAYOUT_GUIDE = [
   '`keep: ["middle", "bottom"]` gives every row the same height. Without it, a line with nothing to show for a thread folds away.',
   "`agents` is the provider's logo. `time` shows how long ago a thread was active, or its status such as Working.",
   "Each client applies a set once; a later change in that client's Settings wins. `{}` sets the stock layout.",
+  "A set replaces the rows on every client, including an arrangement the user made in Settings, which no tool can read. If they arranged rows themselves, or want one device only, set nothing: send them to Settings → Appearance (mobile: Settings → Thread rows).",
 ].join("\n");
