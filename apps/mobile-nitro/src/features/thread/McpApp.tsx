@@ -48,6 +48,7 @@ import { useScreenSize, useTimelineEmbedWidth } from "./embedWidth.ts";
 import { useHtmlRenderTheme } from "./htmlRenderTheme.ts";
 import { mcpAppRelayDocument } from "./mcpAppRelayDocument.ts";
 import { openThreadLink } from "./MessageMarkdown.tsx";
+import { openThreadWebLink } from "./openThreadWebLink.ts";
 import { useThreadInspectorPreviewOpener } from "./threadInspectorContext.ts";
 import { useBottomInset } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
@@ -402,7 +403,17 @@ export function McpAppFrame(props: {
           }
           return;
         }
-        if (!(await t3Platform().openURL(url))) {
+        const opened = await openThreadWebLink(
+          latest.current.navigation,
+          { environmentId, threadId: conversationThreadId },
+          url,
+          () =>
+            currentHost.current?.host === documentHost &&
+            latest.current.props.environmentId === environmentId &&
+            latest.current.props.conversationThreadId === conversationThreadId,
+        );
+        if (!opened) {
+          requireCurrentDocument();
           throw new McpAppHostRefusal({ message: "The link could not be opened." });
         }
       },
