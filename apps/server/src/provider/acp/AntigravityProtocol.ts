@@ -711,6 +711,13 @@ const LEAKED_SYSTEM_MESSAGE_START = "\nuser\nThe following is a <SYSTEM_MESSAGE>
 const SYSTEM_MESSAGE_OPEN = "<SYSTEM_MESSAGE>";
 const SYSTEM_MESSAGE_CLOSE = "</SYSTEM_MESSAGE>";
 const LEAKED_SYSTEM_MESSAGE_MAX_LENGTH = 64 * 1024;
+const LEAKED_SYSTEM_MESSAGE_BOUNDARIES = new Set<string>([
+  "usage_update",
+  "state_update",
+  "user_message_chunk",
+  "user_message",
+  "agent_message",
+]);
 
 function leakedSystemMessageNotice(block: string) {
   const open = block.lastIndexOf(SYSTEM_MESSAGE_OPEN);
@@ -781,7 +788,11 @@ export function makeAntigravityLeakedSystemMessages() {
   ): ReadonlyArray<EffectAcpSchema.SessionNotification> => {
     const { sessionId, update } = notification;
     if (update.sessionUpdate !== "agent_message_chunk" || update.content.type !== "text") {
-      return [...flush(sessionId), notification];
+      // Tool and read updates can land inside an open span; only the reply's end closes it.
+      return sessions.get(sessionId)?.inBlock === true &&
+        !LEAKED_SYSTEM_MESSAGE_BOUNDARIES.has(update.sessionUpdate)
+        ? [notification]
+        : [...flush(sessionId), notification];
     }
     const chunk = { ...notification, update };
     const previous = sessions.get(sessionId);
@@ -797,14 +808,18 @@ export function makeAntigravityLeakedSystemMessages() {
     while (text.length > 0) {
       if (state.inBlock) {
         const close = text.indexOf(SYSTEM_MESSAGE_CLOSE);
-        if (close === -1 && text.length < LEAKED_SYSTEM_MESSAGE_MAX_LENGTH) {
-          state.pending = text;
+        if (close === -1) {
+          // Bound the kept span, but keep enough of its end to find a split closing tag.
+          const tail = SYSTEM_MESSAGE_CLOSE.length - 1;
+          state.pending =
+            text.length <= LEAKED_SYSTEM_MESSAGE_MAX_LENGTH
+              ? text
+              : `${text.slice(0, LEAKED_SYSTEM_MESSAGE_MAX_LENGTH - tail - 3)}\n…\n${text.slice(-tail)}`;
           break;
         }
-        const end = close === -1 ? text.length : close;
-        out.push({ sessionId, update: leakedSystemMessageNotice(text.slice(0, end)) });
+        out.push({ sessionId, update: leakedSystemMessageNotice(text.slice(0, close)) });
         state.inBlock = false;
-        text = close === -1 ? "" : text.slice(close + SYSTEM_MESSAGE_CLOSE.length);
+        text = text.slice(close + SYSTEM_MESSAGE_CLOSE.length);
         continue;
       }
       const start = text.indexOf(LEAKED_SYSTEM_MESSAGE_START);

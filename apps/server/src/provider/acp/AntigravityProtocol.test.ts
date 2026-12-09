@@ -1188,4 +1188,41 @@ describe("Antigravity leaked system messages", () => {
       expect(updates.at(-1)?.sessionUpdate).toBe("current_mode_update");
     },
   );
+
+  it("keeps an open span across tool updates and past the length cap", () => {
+    const leaks = makeAntigravityLeakedSystemMessages();
+    const chunk = (text: string) =>
+      leaks({
+        sessionId: "session-1",
+        update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text } },
+      });
+    const updates = [
+      ...chunk("Done.\nuser\nThe following is a <SYSTEM_MESSAGE> note\n<SYSTEM_MESSAGE>\nfirst"),
+      ...leaks({
+        sessionId: "session-1",
+        update: { sessionUpdate: "tool_call_update", toolCallId: "tool-1", status: "completed" },
+      }),
+      ...chunk("x".repeat(70_000)),
+      ...chunk(" tail</SYSTEM_"),
+      ...chunk("MESSAGE>\nAfter."),
+      ...leaks({
+        sessionId: "session-1",
+        update: { sessionUpdate: "usage_update", used: 1, size: 2 },
+      }),
+    ].map((notification) => notification.update);
+    expect(updates.map((update) => update.sessionUpdate)).toEqual([
+      "agent_message_chunk",
+      "tool_call_update",
+      "notice",
+      "agent_message_chunk",
+      "usage_update",
+    ]);
+    expect(
+      updates.flatMap((update) =>
+        update.sessionUpdate === "agent_message_chunk" && update.content.type === "text"
+          ? [update.content.text]
+          : [],
+      ),
+    ).toEqual(["Done.", "\nAfter."]);
+  });
 });
