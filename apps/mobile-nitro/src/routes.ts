@@ -3,6 +3,7 @@ import type { DefaultBranchConfirmableAction } from "@t3tools/client-runtime/sta
 import type {
   AssetResource,
   EnvironmentId,
+  IssueTransition,
   ProjectId,
   PullRequestActor,
   PullRequestListEntry,
@@ -270,6 +271,11 @@ export type DetailRoutes = AddProjectRoutes & {
     readonly title: string;
   };
   IssueEdit: Omit<DetailRoutes["Issue"], "title"> & { readonly field: "title" | "body" };
+  IssueTransition: {
+    readonly issue: Omit<DetailRoutes["Issue"], "title">;
+    readonly transition: IssueTransition;
+    readonly issueUrl: string;
+  };
   IssueLabels: Omit<DetailRoutes["Issue"], "title">;
   IssueAssignees: Omit<DetailRoutes["Issue"], "title">;
   /** Searches the listed scopes' labels or people for the issue list's filter. */

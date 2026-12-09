@@ -13946,5 +13946,23 @@
       "v": "v"
     },
     " % använt vid det här laget"
-  ]
+  ],
+  "560e546c9dd13e52": "This field is required.",
+  "78e06eb845971a06": "Choose a valid value.",
+  "e3e4e4e98806b070": "Enter a value.",
+  "613176dbeeccd6d7": "Enter a valid number.",
+  "d05678d8b247012c": "Use YYYY-MM-DD.",
+  "afc362b8027c521d": "Enter a valid date and time.",
+  "e2308f51e089a1a7": "Optional",
+  "ffea13d32ad53049": "This field needs Jira’s own editor.",
+  "a585cad745fbd26f": "YYYY-MM-DD",
+  "3594eccd0edf4da3": "YYYY-MM-DDTHH:mm±HH:mm",
+  "d9fe6b8a2f660e7b": "A required field needs Jira’s editor. Complete this transition in Jira.",
+  "553b6ca4dea977db": "Applying…",
+  "99b0242c710a400a": "Apply transition",
+  "70c19b23c2161635": "Open in Jira",
+  "77953b9f73d1dbbf": [["label"], " (obligatoriskt)"],
+  "280f5129804c69ed": [["label"], " (valfritt)"],
+  "691b14e185d7e9c7": "This field needs Jira’s own editor.",
+  "870b09abd7c4e827": "A required field needs Jira’s editor. Complete this transition in Jira."
 }

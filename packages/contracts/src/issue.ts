@@ -1,3 +1,4 @@
+import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 import * as HttpServerRespondable from "effect/http/HttpServerRespondable";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
@@ -62,6 +63,52 @@ export const IssueState = Schema.Struct({
   closeReason: Schema.optional(TrimmedNonEmptyString),
 });
 export type IssueState = typeof IssueState.Type;
+
+/** A field a workflow transition asks for. `unsupported` needs the tracker's own editor. */
+export const IssueTransitionField = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  label: TrimmedNonEmptyString,
+  required: Schema.Boolean,
+  type: Schema.Literals([
+    "text",
+    "multiline",
+    "number",
+    "date",
+    "datetime",
+    "select",
+    "multiselect",
+    "unsupported",
+  ]),
+  options: Schema.Array(Schema.Struct({ value: Schema.String, label: Schema.String })),
+});
+export type IssueTransitionField = typeof IssueTransitionField.Type;
+
+/** A named workflow action; several can lead to the same state. */
+export const IssueTransition = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  name: TrimmedNonEmptyString,
+  to: IssueState,
+  fields: Schema.Array(IssueTransitionField),
+});
+export type IssueTransition = typeof IssueTransition.Type;
+
+/** Answers by field id: a string, a number, or an array of option values. */
+export const IssueTransitionFields = Schema.Record(Schema.String, Schema.Json);
+export type IssueTransitionFields = typeof IssueTransitionFields.Type;
+
+export function isIssueTransitionDate(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/u.test(value)) return false;
+  const parsed = DateTime.make(value);
+  return parsed._tag === "Some" && DateTime.formatIsoDateUtc(parsed.value) === value;
+}
+
+export function issueTransitionDateTimeKind(value: string) {
+  const [, date, zone] =
+    /^(\d{4}-\d{2}-\d{2})T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?$/u.exec(value) ??
+    [];
+  if (date === undefined || !isIssueTransitionDate(date)) return "invalid";
+  return zone === undefined ? "local" : "zoned";
+}
 
 /** What a listing asks for: either category, or both. */
 export const IssueListState = Schema.Literals(["all", "open", "closed"]);
@@ -233,6 +280,8 @@ export const IssueCapabilities = Schema.Struct({
   search: Schema.Boolean,
   /** Some issues keep internal notes apart from customer replies; see `commentAudiences`. */
   internalComments: Schema.optional(Schema.Boolean),
+  /** The tracker moves an issue by the named `transitions` on its detail, not by state alone. */
+  transitionForms: Schema.optional(Schema.Boolean),
 });
 export type IssueCapabilities = typeof IssueCapabilities.Type;
 
@@ -263,6 +312,8 @@ export const IssueDetail = Schema.Struct({
    * Empty means its state cannot be changed from here.
    */
   states: Schema.Array(IssueState),
+  /** The workflow actions this account can take from here, when the tracker has `transitionForms`. */
+  transitions: Schema.optional(Schema.Array(IssueTransition)),
   /** The signed-in account, so a comment edit is offered only on the viewer's own remarks. */
   viewer: Schema.NullOr(TrimmedNonEmptyString),
   body: Schema.String,
@@ -425,6 +476,10 @@ export const IssueSetStateInput = Schema.Struct({
   ...IssueRef.fields,
   /** The name of one of the issue's `states`. */
   state: TrimmedNonEmptyString,
+  /** One of the detail's `transitions`, whose `to` is `state`. */
+  transitionId: Schema.optional(TrimmedNonEmptyString),
+  /** Answers to that transition's fields. */
+  fields: Schema.optional(IssueTransitionFields),
 });
 export type IssueSetStateInput = typeof IssueSetStateInput.Type;
 

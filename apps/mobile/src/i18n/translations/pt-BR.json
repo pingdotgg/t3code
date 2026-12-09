@@ -14084,5 +14084,23 @@
       "v": "v"
     },
     "% usado até agora"
-  ]
+  ],
+  "560e546c9dd13e52": "Este campo é obrigatório.",
+  "78e06eb845971a06": "Escolha um valor válido.",
+  "e3e4e4e98806b070": "Insira um valor.",
+  "613176dbeeccd6d7": "Insira um número válido.",
+  "d05678d8b247012c": "Use o formato YYYY-MM-DD.",
+  "afc362b8027c521d": "Insira uma data e hora válidas.",
+  "e2308f51e089a1a7": "Opcional",
+  "ffea13d32ad53049": "Este campo requer o editor do Jira.",
+  "a585cad745fbd26f": "YYYY-MM-DD",
+  "3594eccd0edf4da3": "YYYY-MM-DDTHH:mm±HH:mm",
+  "d9fe6b8a2f660e7b": "Um campo obrigatório requer o editor do Jira. Conclua esta transição no Jira.",
+  "553b6ca4dea977db": "Aplicando…",
+  "99b0242c710a400a": "Aplicar transição",
+  "70c19b23c2161635": "Abrir no Jira",
+  "77953b9f73d1dbbf": [["label"], " (obrigatório)"],
+  "280f5129804c69ed": [["label"], " (opcional)"],
+  "691b14e185d7e9c7": "Este campo requer o editor do Jira.",
+  "870b09abd7c4e827": "Um campo obrigatório requer o editor do Jira. Conclua esta transição no Jira."
 }

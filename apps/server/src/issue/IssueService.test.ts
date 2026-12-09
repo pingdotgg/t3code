@@ -357,6 +357,15 @@ describe("IssueService", () => {
         ],
       });
       const ref = { projectId: "web" as ProjectId, tracker: GITHUB, scope: "acme/web", key: "42" };
+      const unsupportedTransition = yield* service
+        .setState({
+          ...ref,
+          state: "In Review",
+          transitionId: "31",
+          fields: { resolution: "fixed" },
+        })
+        .pipe(Effect.flip);
+      expect(unsupportedTransition._tag).toBe("IssueOperationError");
       // Every client and project polling one issue costs the tracker one read.
       yield* Effect.all(
         [

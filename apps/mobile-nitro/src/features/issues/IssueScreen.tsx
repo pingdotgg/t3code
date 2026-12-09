@@ -10,6 +10,7 @@ import type {
   IssueEventReference,
   IssueReaction,
   IssueState,
+  IssueTransition,
 } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
 import { msg, plural, part } from "gt-i18n";
@@ -85,7 +86,7 @@ type Rows = {
 
 const IssueContext = createContext<{
   readonly params: IssueParams;
-  readonly moveTo: (state: string) => void;
+  readonly moveTo: (state: string, transitionId?: string) => void;
   readonly loadOlder: () => void;
 } | null>(null);
 
@@ -144,6 +145,7 @@ function SmallChip(props: {
 function StateControl(props: {
   readonly state: IssueState;
   readonly states: ReadonlyArray<IssueState>;
+  readonly transitions: ReadonlyArray<IssueTransition> | null;
   readonly busy: boolean;
 }) {
   const m = useMessages();
@@ -151,7 +153,10 @@ function StateControl(props: {
   const { moveTo } = useIssueContext();
   const status = issueStatus(props.state);
   const color = toneColor(theme, status.tone);
-  const moves = props.busy ? [] : props.states;
+  const moves = props.busy
+    ? []
+    : (props.transitions?.map((move) => ({ id: move.id, name: move.name })) ??
+      props.states.map((move) => ({ id: move.name, name: move.name })));
   return (
     <View
       layout={{
@@ -170,14 +175,17 @@ function StateControl(props: {
       {moves.length > 0 ? (
         <MenuOverlay
           accessibilityTitle={m(msg`Issue state, ${{ state: status.label }}`)}
-          // The name is the id: unique within a workflow.
           items={moves.map((move) => ({
-            id: move.name,
+            id: move.id,
             title: move.name,
             group: m(msg("Issue state")),
             on: false,
           }))}
-          onSelect={moveTo}
+          onSelect={(id) => {
+            const transition = props.transitions?.find((move) => move.id === id);
+            if (transition !== undefined) moveTo(transition.to.name, transition.id);
+            else if (props.transitions === null) moveTo(id);
+          }}
         />
       ) : null}
     </View>
@@ -193,7 +201,12 @@ function Identity(props: Rows["identity"]) {
   const { nowMs } = props;
   return (
     <View layout={{ gap: 12, paddingBottom: 20 }}>
-      <StateControl state={detail.state} states={access?.states ?? []} busy={props.busy} />
+      <StateControl
+        state={detail.state}
+        states={access?.states ?? []}
+        transitions={access?.transitions ?? null}
+        busy={props.busy}
+      />
       <Text
         fontSize={20}
         fontWeight="bold"
@@ -709,7 +722,7 @@ function IssueDetailsInspectorPane(props: {
   readonly busy: boolean;
   readonly nowMs: number;
   readonly params: IssueParams;
-  readonly moveTo: (state: string) => void;
+  readonly moveTo: (state: string, transitionId?: string) => void;
   readonly loadOlder: () => void;
 }) {
   const m = useMessages();
@@ -762,14 +775,25 @@ function IssueRoute(props: { readonly params: IssueParams }) {
   const [olderCommentsError, setOlderCommentsError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
 
-  const moveTo = (state: string) => {
+  const moveTo = (state: string, transitionId?: string) => {
     if (busy !== null) return;
+    if (transitionId !== undefined) {
+      const transition = access?.transitions?.find((move) => move.id === transitionId);
+      if (transition === undefined || detail === null) return;
+      if (transition.fields.length > 0) {
+        navigation.push("IssueTransition", { issue: params, transition, issueUrl: detail.url });
+        return;
+      }
+    }
     setBusy("state");
     setMutationError(null);
     void runAtomCommand(
       appAtomRegistry,
       issues.setState,
-      { ...target, input: { ...target.input, state } },
+      {
+        ...target,
+        input: { ...target.input, state, ...(transitionId === undefined ? {} : { transitionId }) },
+      },
       { reportFailure: false },
     ).then((result) => {
       const failure = commandError(result);
