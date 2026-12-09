@@ -99,8 +99,10 @@ export function createCodeViewScrollRestore() {
     pending = null;
     handle.scrollTo({ type: "item", id: anchor.id, align: "start", offset });
   };
-  return {
+  const restore = {
     update(nextScopeKey: string | null, nextSettled: boolean, nextLoadMore: (() => void) | null) {
+      // Each scope remounts the viewer; render runs before the old rows are torn down.
+      if (nextScopeKey !== scopeKey) restore.leave();
       scopeKey = nextScopeKey;
       settled = nextSettled;
       loadMore = nextLoadMore;
@@ -123,7 +125,7 @@ export function createCodeViewScrollRestore() {
       if (scrollTop === 0) positionByScopeKey.delete(scopeKey);
       else positionByScopeKey.set(scopeKey, { scrollTop, line: null });
     },
-    /** Before the viewer unmounts, while the rows the user left are still laid out. */
+    /** Before the viewer unmounts or changes scope, while the rows the user left are laid out. */
     leave() {
       const saved = scopeKey === null ? undefined : positionByScopeKey.get(scopeKey);
       // Development mounts run this cleanup once mid-restore, at another offset.
@@ -140,6 +142,7 @@ export function createCodeViewScrollRestore() {
     },
     flush,
   };
+  return restore;
 }
 
 export function useCodeViewScrollRestore(

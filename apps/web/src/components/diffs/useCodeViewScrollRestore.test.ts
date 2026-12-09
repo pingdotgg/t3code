@@ -97,4 +97,23 @@ describe("createCodeViewScrollRestore", () => {
       { type: "line", id: "notes.txt", lineNumber: 18, side: "additions", align: "start" },
     ]);
   });
+
+  // Switching commits or sections remounts the viewer under the same hook.
+  it("puts the viewer back at the line it left when another scope replaced it", () => {
+    const first = viewer(10_000, 500, 18);
+    const restore = mount("commit-a", first);
+    first.instance.scrollTop = 644;
+    restore.onScroll(644, first.instance);
+
+    restore.update("commit-b", true, null);
+    restore.attach(null);
+    restore.attach(viewer(10_000));
+    restore.update("commit-a", true, null);
+    restore.attach(null);
+    const again = viewer(10_160);
+    restore.attach(again);
+    expect(again.targets).toEqual([
+      { type: "line", id: "notes.txt", lineNumber: 18, side: "additions", align: "start" },
+    ]);
+  });
 });
