@@ -1130,7 +1130,6 @@
 "Save a Copy…" = "Enregistrer une copie…";
 "Save all copies to Files" = "Enregistrer toutes les copies dans Fichiers";
 "Save and Repair can overwrite edits made at the same time. This setting applies to all chats in this folder. Tap Save or Repair separately." = "« Enregistrer » et « Réparer » peuvent écraser des modifications simultanées. Ce réglage vaut pour tous les fils de ce dossier. Touchez ensuite « Enregistrer » ou « Réparer ».";
-"Save Anyway" = "Enregistrer quand même";
 "Save copies only" = "Enregistrer uniquement des copies";
 "Save Copy…" = "Enregistrer la copie…";
 "Save current view" = "Enregistrer la vue actuelle";
@@ -1146,7 +1145,6 @@
 "Save latest repair backup to Files" = "Enregistrer la dernière sauvegarde avant réparation dans Fichiers";
 "Save latest text backup to Files" = "Enregistrer la dernière sauvegarde du texte dans Fichiers";
 "Save not confirmed. Tap Save to check the file and try again." = "L’enregistrement n’a pas été confirmé. Touchez « Enregistrer » pour vérifier le fichier et réessayer.";
-"Save on this older server?" = "Enregistrer malgré l’ancienne version du serveur ?";
 "Save Options" = "Options d’enregistrement";
 "Save or share" = "Enregistrer ou partager";
 "Save original HTML to Files" = "Enregistrer le HTML d’origine dans Fichiers";
@@ -1480,6 +1478,7 @@
 "This save could overwrite changes made after the file check." = "L’enregistrement risque d’écraser les modifications apportées depuis la dernière vérification du fichier.";
 "This server cannot verify the terminal process. Copy the command instead." = "Ce serveur ne peut pas vérifier le processus du terminal. Copiez la commande.";
 "This server can’t open the file as text. Use Save to Files to keep a copy of your draft." = "Ce serveur ne peut pas ouvrir le fichier en mode texte. Utilisez « Enregistrer dans Fichiers » pour conserver une copie de votre brouillon.";
+"This server can’t safely replace this file. Save a copy instead." = "Ce serveur ne peut pas remplacer ce fichier en toute sécurité. Enregistrez une copie.";
 "This server is no longer available to your account. Refresh the list and try again." = "Votre compte n’a plus accès à ce serveur. Actualisez la liste et réessayez.";
 "This server is offline. Start T3 Code on the host and try again." = "Ce serveur est hors ligne. Lancez T3 Code sur l’hôte et réessayez.";
 "This shared item could not be read." = "Impossible de lire cet élément partagé.";

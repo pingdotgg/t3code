@@ -315,6 +315,7 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
           byteLength: 26,
           truncated: false,
           supportsConditionalWrite: true,
+          supportsFileExchange: HostProcess.Platform.defaultValue() === "darwin",
           supportsCreateOnly: true,
         });
 
@@ -381,6 +382,7 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
           byteLength: Buffer.byteLength(contents),
           truncated: false,
           supportsConditionalWrite: true,
+          supportsFileExchange: HostProcess.Platform.defaultValue() === "darwin",
           supportsCreateOnly: true,
         });
       }),
@@ -888,6 +890,7 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
               truncated: false,
               readOnly: true,
               supportsConditionalWrite: true,
+              supportsFileExchange: false,
               supportsCreateOnly: true,
               invalidUtf8Base64: bytes.toString("base64"),
             });
@@ -919,6 +922,7 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
             byteLength: 5,
             truncated: false,
             supportsConditionalWrite: true,
+            supportsFileExchange: false,
             supportsCreateOnly: true,
           });
         }),
@@ -986,7 +990,10 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
           if (editPublished) await NodeFSP.writeFile(target, "newer");
         });
         yield* Effect.addFinalizer(() => Effect.sync(() => swap.mockRestore()));
-        const error = yield* files.writeFile({ cwd, ...conditionalSave }).pipe(Effect.flip);
+        const { relativePath, ...change } = conditionalSave;
+        const error = yield* files
+          .writeFile({ cwd, relativePath, exchange: change })
+          .pipe(Effect.flip);
         return { fs, cwd, target, error };
       });
 
@@ -1140,6 +1147,25 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
           expect(error._tag).toBe("WorkspaceFileChangedError");
           expect(yield* fs.readFileString(`${cwd}/first`)).toBe("original");
           expect(yield* fs.readFileString(`${cwd}/second`)).toBe("original");
+        }),
+    );
+
+    it.effect(
+      "never falls back to an in-place write when a second name appears before exchange",
+      () =>
+        Effect.gen(function* () {
+          const files = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+          const fs = yield* FileSystem.FileSystem;
+          const cwd = yield* makeTempDir;
+          const { relativePath, ...exchange } = conditionalSave;
+          yield* writeTextFile(cwd, relativePath, "original");
+          yield* fs.link(`${cwd}/file`, `${cwd}/alias`);
+          const error = yield* files.writeFile({ cwd, relativePath, exchange }).pipe(Effect.flip);
+          expect(error).toMatchObject({
+            _tag: "WorkspaceFileSystemOperationError",
+            operation: "exchange-file",
+          });
+          expect(yield* fs.readFileString(`${cwd}/alias`)).toBe("original");
         }),
     );
 

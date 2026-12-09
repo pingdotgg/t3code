@@ -1130,7 +1130,6 @@
 "Save a Copy…" = "保存副本…";
 "Save all copies to Files" = "将所有副本保存到“文件”";
 "Save and Repair can overwrite edits made at the same time. This setting applies to all chats in this folder. Tap Save or Repair separately." = "“保存”和“修复”可能会覆盖同时进行的其他修改。此设置适用于此文件夹中的所有会话。设置后仍需轻点“保存”或“修复”。";
-"Save Anyway" = "仍然保存";
 "Save copies only" = "仅保存副本";
 "Save Copy…" = "保存副本…";
 "Save current view" = "保存当前视图";
@@ -1146,7 +1145,6 @@
 "Save latest repair backup to Files" = "将最近一次修复前的备份保存到“文件”";
 "Save latest text backup to Files" = "将最新的文本备份保存到“文件”";
 "Save not confirmed. Tap Save to check the file and try again." = "无法确认是否已保存。请点按“保存”以检查文件并重试。";
-"Save on this older server?" = "要保存到此旧版本服务器吗？";
 "Save Options" = "保存选项";
 "Save or share" = "保存或分享";
 "Save original HTML to Files" = "将原始 HTML 保存到“文件”";
@@ -1480,6 +1478,7 @@
 "This save could overwrite changes made after the file check." = "现在保存可能会覆盖上次检查文件后所做的更改。";
 "This server cannot verify the terminal process. Copy the command instead." = "此服务器无法验证终端进程。请复制命令。";
 "This server can’t open the file as text. Use Save to Files to keep a copy of your draft." = "此服务器无法以文本形式打开该文件。请选择「保存到“文件”」以保留草稿副本。";
+"This server can’t safely replace this file. Save a copy instead." = "此服务器无法安全地替换该文件。请改为保存副本。";
 "This server is no longer available to your account. Refresh the list and try again." = "你的账号已无法访问此服务器。请刷新列表后重试。";
 "This server is offline. Start T3 Code on the host and try again." = "此服务器已离线。请在主机上启动 T3 Code 后重试。";
 "This shared item could not be read." = "无法读取此共享项目。";

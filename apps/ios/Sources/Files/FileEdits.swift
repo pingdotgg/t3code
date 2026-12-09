@@ -46,21 +46,25 @@ actor FileEdits {
         guard let cwd = payload["cwd"].string, let path = payload["relativePath"].string else {
             throw WorkspaceError.unavailable
         }
+        // A host that only knows the older write shapes must reject every replacement.
+        guard payload.object?["contents"] == nil, payload.object?["repair"] == nil,
+              payload.object?["expectedContentSha256"] == nil else { throw OriginalProtected() }
         if payload.object?["create"] != nil {
-            guard payload["create"]["contents"].string != nil, payload.object?["contents"] == nil,
-                  payload.object?["repair"] == nil else { throw OriginalProtected() }
+            guard payload["create"]["contents"].string != nil, payload.object?["exchange"] == nil else { throw OriginalProtected() }
             return
         }
+        let exchange = payload["exchange"]
+        let write = exchange.object?["repair"] == nil && exchange["contents"].string != nil &&
+            exchange["expectedContentSha256"].string != nil
+        let repair = exchange.object?["contents"] == nil && exchange.object?["expectedContentSha256"] == nil &&
+            exchange["repair"]["contents"].string != nil && exchange["repair"]["expectedBytesSha256"].string != nil
         let policy = savePolicy(environment: environment, cwd: cwd, path: path)
         if let savingOnce {
             let target = Key(environment: environment, cwd: cwd, path: path)
             guard policy == .ask || policy == .replace, target.machine == savingOnce.machine,
-                  target.file == savingOnce.file, payload["expectedContentSha256"].string != nil,
-                  payload["contents"].string != nil, payload.object?["repair"] == nil else { throw OriginalProtected() }
+                  target.file == savingOnce.file, write else { throw OriginalProtected() }
         } else {
-            guard policy == .replace,
-                  payload["expectedContentSha256"].string != nil || payload["repair"]["expectedBytesSha256"].string != nil
-            else { throw OriginalProtected() }
+            guard policy == .replace, write || repair else { throw OriginalProtected() }
         }
     }
 

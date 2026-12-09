@@ -1130,7 +1130,6 @@
 "Save a Copy…" = "Kopie speichern…";
 "Save all copies to Files" = "Alle Kopien in „Dateien“ sichern";
 "Save and Repair can overwrite edits made at the same time. This setting applies to all chats in this folder. Tap Save or Repair separately." = "„Speichern“ und „Reparieren“ können gleichzeitige Änderungen überschreiben. Diese Einstellung gilt für alle Threads in diesem Ordner. Tippe danach auf „Speichern“ oder „Reparieren“.";
-"Save Anyway" = "Trotzdem speichern";
 "Save copies only" = "Nur Kopien speichern";
 "Save Copy…" = "Kopie speichern…";
 "Save current view" = "Aktuelle Ansicht speichern";
@@ -1146,7 +1145,6 @@
 "Save latest repair backup to Files" = "Letztes Backup vor der Reparatur in „Dateien“ sichern";
 "Save latest text backup to Files" = "Letztes Text-Backup in „Dateien“ sichern";
 "Save not confirmed. Tap Save to check the file and try again." = "Speichern nicht bestätigt. Tippe auf „Speichern“, um die Datei zu prüfen und es erneut zu versuchen.";
-"Save on this older server?" = "Trotz älterer Serverversion speichern?";
 "Save Options" = "Speicheroptionen";
 "Save or share" = "Speichern oder teilen";
 "Save original HTML to Files" = "Original-HTML in „Dateien“ sichern";
@@ -1480,6 +1478,7 @@
 "This save could overwrite changes made after the file check." = "Beim Speichern können Änderungen seit der letzten Dateiprüfung überschrieben werden.";
 "This server cannot verify the terminal process. Copy the command instead." = "Dieser Server kann den Terminalprozess nicht prüfen. Kopiere den Befehl.";
 "This server can’t open the file as text. Use Save to Files to keep a copy of your draft." = "Dieser Server kann die Datei nicht als Text öffnen. Wähle »In „Dateien“ sichern«, um eine Kopie deines Entwurfs zu behalten.";
+"This server can’t safely replace this file. Save a copy instead." = "Dieser Server kann die Datei nicht sicher ersetzen. Sichere stattdessen eine Kopie.";
 "This server is no longer available to your account. Refresh the list and try again." = "Dein Konto hat keinen Zugriff mehr auf diesen Server. Aktualisiere die Liste und versuche es erneut.";
 "This server is offline. Start T3 Code on the host and try again." = "Dieser Server ist offline. Starte T3 Code auf dem Host und versuche es erneut.";
 "This shared item could not be read." = "Der geteilte Inhalt konnte nicht gelesen werden.";

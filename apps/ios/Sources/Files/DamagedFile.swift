@@ -26,7 +26,7 @@ struct DamagedFile: Error {
         // An older host must reject this request even if it ignores unknown fields.
         return [
             "cwd": .string(cwd), "relativePath": .string(path),
-            "repair": ["contents": .string(draft.text), "expectedBytesSha256": .string(digest)],
+            "exchange": ["repair": ["contents": .string(draft.text), "expectedBytesSha256": .string(digest)]],
         ]
     }
 }

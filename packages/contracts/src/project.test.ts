@@ -84,7 +84,13 @@ describe("project RPC errors", () => {
     const encodedCopy = encodeProjectWriteFileInput(decodeProjectWriteFileInput(copy));
     expect(encodedCopy).toEqual(copy);
     expect(() => Schema.decodeUnknownSync(legacyWrite)(encodedCopy)).toThrow();
+    const exchange = { contents: "draft", expectedContentSha256: "ab".repeat(32) };
+    const checked = { ...path, exchange };
+    expect(encodeProjectWriteFileInput(decodeProjectWriteFileInput(checked))).toEqual(checked);
+    expect(() => Schema.decodeUnknownSync(legacyWrite)(checked)).toThrow();
     for (const mixed of [
+      { ...checked, contents: "unconditional" },
+      { ...copy, exchange },
       { ...copy, contents: "" },
       { ...copy, expectedContentSha256: repair.expectedBytesSha256 },
       { ...copy, repair },

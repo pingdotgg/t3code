@@ -1,4 +1,12 @@
 import * as NodeModule from "node:module";
+import * as NodeOS from "node:os";
+import * as Schema from "effect/Schema";
+
+export class FileExchangeUnsupported extends Schema.TaggedError<FileExchangeUnsupported>()(
+  "FileExchangeUnsupported",
+  { cause: Schema.Defect() },
+) {}
+export const isFileExchangeUnsupported = Schema.is(FileExchangeUnsupported);
 
 // Single-executable servers load native packages from disk through require.
 const requireForFfi = NodeModule.createRequire(import.meta.url);
@@ -26,6 +34,16 @@ async function call(
     runInNewThread: true,
   });
   if (typeof result === "number" || result.value !== 0) {
+    if (
+      typeof result !== "number" &&
+      [
+        NodeOS.constants.errno.ENOTSUP,
+        NodeOS.constants.errno.EOPNOTSUPP,
+        NodeOS.constants.errno.EXDEV,
+      ].includes(result.errnoCode)
+    ) {
+      throw new FileExchangeUnsupported({ cause: result });
+    }
     throw new Error(`${funcName} failed`, { cause: result });
   }
 }

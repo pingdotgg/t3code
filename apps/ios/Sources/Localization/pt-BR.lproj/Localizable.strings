@@ -1130,7 +1130,6 @@
 "Save a Copy…" = "Salvar uma cópia…";
 "Save all copies to Files" = "Salvar todas as cópias em Arquivos";
 "Save and Repair can overwrite edits made at the same time. This setting applies to all chats in this folder. Tap Save or Repair separately." = "“Salvar” e “Reparar” podem sobrescrever alterações feitas ao mesmo tempo. Esta opção vale para todas as threads desta pasta. Depois, toque em “Salvar” ou “Reparar”.";
-"Save Anyway" = "Salvar mesmo assim";
 "Save copies only" = "Salvar apenas cópias";
 "Save Copy…" = "Salvar cópia…";
 "Save current view" = "Salvar visualização atual";
@@ -1146,7 +1145,6 @@
 "Save latest repair backup to Files" = "Salvar a última cópia anterior ao reparo em Arquivos";
 "Save latest text backup to Files" = "Salvar a última cópia do texto em Arquivos";
 "Save not confirmed. Tap Save to check the file and try again." = "Não foi possível confirmar se o arquivo foi salvo. Toque em “Salvar” para verificar o arquivo e tentar de novo.";
-"Save on this older server?" = "Salvar mesmo com a versão antiga do servidor?";
 "Save Options" = "Opções de salvamento";
 "Save or share" = "Salvar ou compartilhar";
 "Save original HTML to Files" = "Salvar HTML original em Arquivos";
@@ -1480,6 +1478,7 @@
 "This save could overwrite changes made after the file check." = "Se você salvar agora, poderá sobrescrever as alterações feitas após a última verificação do arquivo.";
 "This server cannot verify the terminal process. Copy the command instead." = "Este servidor não consegue verificar o processo do terminal. Copie o comando.";
 "This server can’t open the file as text. Use Save to Files to keep a copy of your draft." = "Este servidor não consegue abrir o arquivo como texto. Use “Salvar em Arquivos” para manter uma cópia do seu rascunho.";
+"This server can’t safely replace this file. Save a copy instead." = "Este servidor não pode substituir este arquivo com segurança. Salve uma cópia.";
 "This server is no longer available to your account. Refresh the list and try again." = "Sua conta não tem mais acesso a este servidor. Atualize a lista e tente novamente.";
 "This server is offline. Start T3 Code on the host and try again." = "O servidor está offline. Inicie o T3 Code no host e tente novamente.";
 "This shared item could not be read." = "Não foi possível ler este item compartilhado.";

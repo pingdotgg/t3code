@@ -1130,7 +1130,6 @@
 "Save a Copy…" = "コピーを保存…";
 "Save all copies to Files" = "すべてのコピーを「ファイル」に保存";
 "Save and Repair can overwrite edits made at the same time. This setting applies to all chats in this folder. Tap Save or Repair separately." = "「保存」や「修復」で、同時に行われた変更が上書きされることがあります。この設定は、このフォルダーのすべてのスレッドに適用されます。設定後に「保存」または「修復」をタップしてください。";
-"Save Anyway" = "そのまま保存";
 "Save copies only" = "コピーのみ保存";
 "Save Copy…" = "コピーを保存…";
 "Save current view" = "現在のビューを保存";
@@ -1146,7 +1145,6 @@
 "Save latest repair backup to Files" = "直近の修復前に作成したバックアップを「ファイル」に保存";
 "Save latest text backup to Files" = "テキストの最新バックアップを「ファイル」に保存";
 "Save not confirmed. Tap Save to check the file and try again." = "保存を確認できませんでした。「保存」をタップすると、ファイルを確認してから再度保存を試みます。";
-"Save on this older server?" = "古いバージョンのサーバーに保存しますか？";
 "Save Options" = "保存オプション";
 "Save or share" = "保存または共有";
 "Save original HTML to Files" = "元の HTML を「ファイル」に保存";
@@ -1480,6 +1478,7 @@
 "This save could overwrite changes made after the file check." = "保存すると、ファイルの確認後に加えられた変更を上書きする可能性があります。";
 "This server cannot verify the terminal process. Copy the command instead." = "このサーバーではターミナルのプロセスを確認できません。コマンドをコピーしてください。";
 "This server can’t open the file as text. Use Save to Files to keep a copy of your draft." = "このサーバーではファイルをテキストとして開けません。下書きのコピーを残すには、『「ファイル」に保存』を選んでください。";
+"This server can’t safely replace this file. Save a copy instead." = "このサーバーではこのファイルを安全に置き換えられません。代わりにコピーを保存してください。";
 "This server is no longer available to your account. Refresh the list and try again." = "このアカウントではこのサーバーを利用できません。リストを更新して再試行してください。";
 "This server is offline. Start T3 Code on the host and try again." = "このサーバーはオフラインです。ホストで T3 Code を起動して再試行してください。";
 "This shared item could not be read." = "この共有項目を読み取れませんでした。";

@@ -72,31 +72,26 @@ final class InlineEditorTests: XCTestCase {
 
     func testConditionalWriteUsesExactOriginalBytesAndRefusesStalePreflight() throws {
         let original = try WorkspaceDocument([
-            "contents": "café", "byteLength": 8, "truncated": false, "supportsConditionalWrite": true,
+            "contents": "café", "byteLength": 8, "truncated": false, "supportsFileExchange": true,
         ])
         XCTAssertEqual(original.bytes, Data("\u{feff}café".utf8))
         let draft = FileEdits.Draft(original: original.text, text: "new contents")
         guard case .write(let payload) = original.save(draft, cwd: "/project", path: "main.swift") else {
             return XCTFail("Unchanged original should allow the write")
         }
-        XCTAssertEqual(payload["contents"], "new contents")
-        XCTAssertEqual(payload["expectedContentSha256"],
+        XCTAssertEqual(payload["exchange"]["contents"], "new contents")
+        XCTAssertEqual(payload["exchange"]["expectedContentSha256"],
                        "850f7dc43910ff890f8879c0ed26fe697c93a067ad93a7d50f466a7028a9bf4e")
 
-        guard case .confirm = original.save(draft, cwd: "/project", path: "main.swift", agentWorking: true),
-              case .confirm = original.save(draft, cwd: "/project", path: "main.swift", agentWorking: true,
-                                          confirmation: .overwrite(original.bytes, conditional: true)) else {
-            return XCTFail("An earlier confirmation must not permit a write while an agent is working")
+        guard case .protected = original.save(draft, cwd: "/project", path: "main.swift", agentWorking: true) else {
+            return XCTFail("An earlier approval must not permit a write while an agent is working")
         }
-        let older = try WorkspaceDocument(["contents": "café", "byteLength": 5, "truncated": false])
-        guard case .confirm = older.save(draft, cwd: "/project", path: "main.swift"),
-              case .write = older.save(draft, cwd: "/project", path: "main.swift",
-                                       confirmation: .overwrite(older.bytes, conditional: false)) else {
-            return XCTFail("An older host needs confirmation for each save")
+        let older = try WorkspaceDocument(["contents": "café", "byteLength": 5, "truncated": false, "supportsConditionalWrite": true])
+        guard case .protected = older.save(draft, cwd: "/project", path: "main.swift") else {
+            return XCTFail("A digest check alone cannot protect a simultaneous edit")
         }
         let changed = try WorkspaceDocument(["contents": "cafe\u{301}", "byteLength": 6, "truncated": false])
-        guard case .review = changed.save(draft, cwd: "/project", path: "main.swift",
-                                         confirmation: .overwrite(older.bytes, conditional: false)) else {
+        guard case .review = changed.save(draft, cwd: "/project", path: "main.swift") else {
             return XCTFail("A normalized spelling is still a different file")
         }
         XCTAssertTrue(FileEditConflict.matches(RPCError("changed", detail: [
@@ -110,7 +105,7 @@ final class InlineEditorTests: XCTestCase {
         var draft = FileEdits.Draft(original: "", text: String(repeating: "π", count: limit / 2 - 1))
         XCTAssertNil(draft.saveIssue(retainingBOM: false))
         let original = try WorkspaceDocument([
-            "contents": "", "byteLength": 3, "truncated": false, "supportsConditionalWrite": true,
+            "contents": "", "byteLength": 3, "truncated": false, "supportsFileExchange": true,
             "supportsCreateOnly": true,
         ])
         guard case .invalid = original.save(draft, cwd: "/", path: "a") else {
@@ -131,7 +126,7 @@ final class InlineEditorTests: XCTestCase {
 
     func testTypingDuringSaveSurvivesConfirmationAndUsesTheNewBaseline() throws {
         let saved = try WorkspaceDocument([
-            "contents": "sent", "byteLength": 7, "truncated": false, "supportsConditionalWrite": true,
+            "contents": "sent", "byteLength": 7, "truncated": false, "supportsFileExchange": true,
         ])
         var draft = FileEdits.Draft(original: "before", text: "sent")
         _ = try draft.keepBackup(Data("before".utf8), repairing: false)
@@ -144,7 +139,7 @@ final class InlineEditorTests: XCTestCase {
         guard case .write(let next) = saved.save(draft, cwd: "/project", path: "main.swift") else {
             return XCTFail("The next save should compare against the version the host accepted")
         }
-        XCTAssertEqual(next["contents"], "sent and still typing")
+        XCTAssertEqual(next["exchange"]["contents"], "sent and still typing")
         draft.text = "sent"
         XCTAssertFalse(draft.needsRecovery(against: saved))
     }
@@ -155,16 +150,14 @@ final class InlineEditorTests: XCTestCase {
         let saved = try WorkspaceDocument(["contents": .string(draft.text), "byteLength": 7, "truncated": false])
         let recovered = try JSONDecoder().decode(FileEdits.Draft.self, from: JSONEncoder().encode(draft))
         XCTAssertTrue(saved.contains(recovered))
-        let retry = WorkspaceDocument.Confirmation.overwrite(Data("before".utf8), conditional: false)
-        let cleanup = WorkspaceDocument.Confirmation.deleteCopies(saved.bytes)
-        guard case .copies = saved.save(recovered, cwd: "/", path: "a", confirmation: retry),
-              case .current = saved.save(recovered, cwd: "/", path: "a", confirmation: cleanup) else {
+        guard case .copies = saved.save(recovered, cwd: "/", path: "a"),
+              case .current = saved.save(recovered, cwd: "/", path: "a", deletingCopiesMatching: saved.bytes) else {
             return XCTFail("Only explicit cleanup may remove the copies after a lost reply")
         }
         let original = try WorkspaceDocument([
-            "contents": "before", "byteLength": 6, "truncated": false, "supportsConditionalWrite": true,
+            "contents": "before", "byteLength": 6, "truncated": false, "supportsFileExchange": true,
         ])
-        guard case .review = original.save(recovered, cwd: "/", path: "a", confirmation: cleanup) else {
+        guard case .review = original.save(recovered, cwd: "/", path: "a", deletingCopiesMatching: saved.bytes) else {
             return XCTFail("A cleanup check must never write the draft back")
         }
         for value: JSON in [

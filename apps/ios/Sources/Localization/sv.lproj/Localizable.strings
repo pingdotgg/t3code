@@ -1130,7 +1130,6 @@
 "Save a Copy…" = "Spara en kopia…";
 "Save all copies to Files" = "Spara alla kopior i Filer";
 "Save and Repair can overwrite edits made at the same time. This setting applies to all chats in this folder. Tap Save or Repair separately." = "”Spara” och ”Reparera” kan skriva över ändringar som görs samtidigt. Inställningen gäller alla trådar i den här mappen. Tryck sedan på ”Spara” eller ”Reparera”.";
-"Save Anyway" = "Spara ändå";
 "Save copies only" = "Spara bara kopior";
 "Save Copy…" = "Spara kopia…";
 "Save current view" = "Spara aktuell vy";
@@ -1146,7 +1145,6 @@
 "Save latest repair backup to Files" = "Spara senaste kopian före reparationen i Filer";
 "Save latest text backup to Files" = "Spara senaste textkopian i Filer";
 "Save not confirmed. Tap Save to check the file and try again." = "Det gick inte att bekräfta att filen sparades. Tryck på ”Spara” för att kontrollera filen och försöka igen.";
-"Save on this older server?" = "Spara trots att servern kör en äldre version?";
 "Save Options" = "Sparalternativ";
 "Save or share" = "Spara eller dela";
 "Save original HTML to Files" = "Spara ursprunglig HTML i Filer";
@@ -1480,6 +1478,7 @@
 "This save could overwrite changes made after the file check." = "Om du sparar nu kan ändringar som gjorts sedan filen senast kontrollerades skrivas över.";
 "This server cannot verify the terminal process. Copy the command instead." = "Servern kan inte verifiera terminalprocessen. Kopiera kommandot.";
 "This server can’t open the file as text. Use Save to Files to keep a copy of your draft." = "Den här servern kan inte öppna filen som text. Välj ”Spara i Filer” för att behålla en kopia av ditt utkast.";
+"This server can’t safely replace this file. Save a copy instead." = "Servern kan inte ersätta filen på ett säkert sätt. Spara en kopia i stället.";
 "This server is no longer available to your account. Refresh the list and try again." = "Ditt konto har inte längre åtkomst till servern. Uppdatera listan och försök igen.";
 "This server is offline. Start T3 Code on the host and try again." = "Servern är offline. Starta T3 Code på värddatorn och försök igen.";
 "This shared item could not be read." = "Det gick inte att läsa det delade objektet.";

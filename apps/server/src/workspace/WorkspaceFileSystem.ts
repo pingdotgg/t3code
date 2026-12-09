@@ -30,7 +30,12 @@ import * as KnownWorkspaces from "./KnownWorkspaces.ts";
 import * as WorkspaceEntries from "./WorkspaceEntries.ts";
 import * as WorkspacePaths from "./WorkspacePaths.ts";
 import { fileHeaderMimeType } from "./fileHeaderMimeType.ts";
-import { cloneFile, exchangeFiles } from "./macFileExchange.ts";
+import {
+  cloneFile,
+  exchangeFiles,
+  FileExchangeUnsupported,
+  isFileExchangeUnsupported,
+} from "./macFileExchange.ts";
 import { toHostDrivePath } from "./hostDrivePath.ts";
 import { withWorkspaceLease } from "./workspaceLease.ts";
 
@@ -68,6 +73,7 @@ export class WorkspaceFileSystemOperationError extends Schema.TaggedError<Worksp
       "close",
       "make-directory",
       "write-file",
+      "exchange-file",
     ]),
     cause: Schema.Defect(),
   },
@@ -325,11 +331,12 @@ async function writeExisting(
   handle: NodeFSP.FileHandle,
   filePath: string,
   requestedPath: string,
-  input: Exclude<ProjectWriteFileInput, { create: object }>,
+  request: Exclude<ProjectWriteFileInput, { create: object }>,
   platform: NodeJS.Platform,
 ) {
   // Recheck after taking the lease. The preceding save may have changed the file.
   const stat = await handle.stat({ bigint: true });
+  const input = request.exchange ?? request;
   if (!input.repair && input.expectedContentSha256 === undefined) {
     const keepsBom = !input.contents.startsWith(UTF8_BOM) && (await startsWithUtf8Bom(filePath));
     if (!(await stillNamesFile(requestedPath, filePath, stat))) return false;
@@ -366,7 +373,15 @@ async function writeExisting(
   const next = savedTextBytes(output);
   if (next.equals(bytes)) return stillNamesFile(requestedPath, filePath, stat);
   if (platform === "darwin" && stat.nlink === 1n) {
-    return exchangeCheckedFile(handle, stat, filePath, requestedPath, bytes, next);
+    try {
+      return await exchangeCheckedFile(handle, stat, filePath, requestedPath, bytes, next);
+    } catch (cause) {
+      // A failed rollback is a SaveRecoveryError. Only an unsupported operation
+      // before the first swap may fall back for a legacy conditional write.
+      if (request.exchange || !isFileExchangeUnsupported(cause)) throw cause;
+    }
+  } else if (request.exchange) {
+    throw new FileExchangeUnsupported({ cause: undefined });
   }
   const stillMatches = async (expected: Uint8Array, start = 0, fileSize = expected.length) => {
     const current = await handle.stat({ bigint: true });
@@ -730,6 +745,11 @@ export const make = Effect.gen(function* () {
           }
 
           const byteLength = Number(stat.size);
+          const capabilities = {
+            supportsConditionalWrite: true,
+            supportsCreateOnly: true,
+            supportsFileExchange: platform === "darwin" && stat.nlink === 1n,
+          };
           const fileBytes = yield* Effect.tryPromise({
             try: () => readBytes(handle, Math.min(byteLength, PROJECT_READ_FILE_MAX_BYTES)),
             catch: (cause) =>
@@ -774,8 +794,7 @@ export const make = Effect.gen(function* () {
               byteLength,
               truncated: false,
               readOnly: true,
-              supportsConditionalWrite: true,
-              supportsCreateOnly: true,
+              ...capabilities,
               invalidUtf8Base64: fileBytes.toString("base64"),
             };
           }
@@ -792,7 +811,7 @@ export const make = Effect.gen(function* () {
             byteLength,
             truncated,
             ...(target.outsideRoot ? { readOnly: true } : {}),
-            ...(savePath ? { supportsConditionalWrite: true, supportsCreateOnly: true } : {}),
+            ...(savePath ? capabilities : {}),
           };
         }),
       (handle) =>
@@ -956,7 +975,7 @@ export const make = Effect.gen(function* () {
         relativePath: input.relativePath,
         resolvedPath: realTargetPath,
         operationPath: isSaveRecoveryError(cause) ? cause.recoveryPath : realTargetPath,
-        operation: "write-file",
+        operation: isFileExchangeUnsupported(cause) ? "exchange-file" : "write-file",
         cause,
       });
     const requestedPath = path.resolve(input.cwd, input.relativePath);
@@ -971,7 +990,10 @@ export const make = Effect.gen(function* () {
       yield* workspaceEntries.refresh(input.cwd);
       return;
     }
-    const conditional = input.repair !== undefined || input.expectedContentSha256 !== undefined;
+    const conditional =
+      input.exchange !== undefined ||
+      input.repair !== undefined ||
+      input.expectedContentSha256 !== undefined;
     if (conditional) yield* assertReadable(input, realTargetPath);
     if (
       !conditional &&

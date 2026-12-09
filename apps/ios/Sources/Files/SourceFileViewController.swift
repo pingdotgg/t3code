@@ -2,12 +2,12 @@ import UIKit
 
 // A repair and a normal save both keep the host's byte order mark and write capabilities.
 struct FileWriteOptions: Sendable {
-    let conditional: Bool
+    let exchange: Bool
     let createOnly: Bool
     fileprivate(set) var hasBOM: Bool
 
     init(_ json: JSON, hasBOM: Bool) {
-        conditional = json["supportsConditionalWrite"] == true
+        exchange = json["supportsFileExchange"] == true
         createOnly = json["supportsCreateOnly"] == true
         self.hasBOM = hasBOM
     }
@@ -71,33 +71,24 @@ struct WorkspaceDocument {
         return offset == value.length ? start : value.lineRange(for: start)
     }
 
-    enum Confirmation: Equatable {
-        case overwrite(Data, conditional: Bool)
-        case deleteCopies(Data)
-    }
-
     enum Save {
-        case current, copies, review, confirm, invalid(String), write(JSON)
+        case current, copies, review, protected, invalid(String), write(JSON)
     }
 
     func save(_ draft: FileEdits.Draft, cwd: String, path: String, agentWorking: Bool = false,
-              confirmation: Confirmation? = nil) -> Save {
+              deletingCopiesMatching expected: Data? = nil) -> Save {
         // Permission to remove local copies never authorizes a host write.
-        if case .deleteCopies(let expected) = confirmation {
+        if let expected {
             return contains(draft) && bytes == expected ? .current : .review
         }
         // A previous write may have reached the host even if its reply never arrived.
         if contains(draft) { return draft.backup == nil ? .current : .copies }
-        // Older servers ignore the digest. Keep the preflight check for those hosts.
         guard editable, draft.matches(text) else { return .review }
         if let issue = draft.saveIssue(retainingBOM: writes.hasBOM) { return .invalid(issue) }
-        if agentWorking { return .confirm }
-        if let confirmation {
-            guard confirmation == .overwrite(bytes, conditional: writes.conditional) else { return .review }
-        } else if !writes.conditional { return .confirm }
+        guard !agentWorking, writes.exchange else { return .protected }
         return .write([
-            "cwd": .string(cwd), "relativePath": .string(path), "contents": .string(draft.text),
-            "expectedContentSha256": .string(draft.baseline),
+            "cwd": .string(cwd), "relativePath": .string(path),
+            "exchange": ["contents": .string(draft.text), "expectedContentSha256": .string(draft.baseline)],
         ])
     }
 
@@ -188,6 +179,8 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
     private var offlineNotice = false
     private var policy: FileEdits.SavePolicy = .ask
     private var agentWorking = false
+    private var exchangeUnavailable = false
+    private var copyOnly: Bool { exchangeUnavailable || document?.writes.exchange == false }
     private var writeConflict = false
     private var appeared = false
     private var render: Task<Void, Never>?
@@ -655,6 +648,9 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
     private func saveOptions(on page: SettingsList) -> SettingsList.Section {
         let current = savePolicy
         let heading = String(localized: "Save Options")
+        if copyOnly {
+            return .init(heading, [.init(String(localized: "This server can’t safely replace this file. Save a copy instead."), symbol: "lock")])
+        }
         if current == .unsupported {
             return .init(heading, [.init(String(localized: "The app cannot match this path to a project. Save a separate copy."), symbol: "lock")])
         }
@@ -707,7 +703,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
                                 image: UIImage(systemName: "folder")) { _ in UIPasteboard.general.string = checkout }
         var items = [copy] + actions + [copyRoot]
         if files.environment.permissions.contains("filesystem:write") {
-            let allowed = savePolicy == .replace
+            let allowed = !copyOnly && savePolicy == .replace
             items.insert(UIAction(title: String(localized: "Save Options"), subtitle: checkoutName,
                                   image: UIImage(systemName: allowed ? "lock.open" : "lock")) {
                 [weak self] _ in self?.showSaveOptions()
@@ -1394,7 +1390,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
             } else if showsDone {
                 title = String(localized: "Done")
                 symbol = "checkmark"
-            } else if agentWorking || (policy != .ask && policy != .replace) {
+            } else if agentWorking || copyOnly || (policy != .ask && policy != .replace) {
                 title = String(localized: "Save Copy…")
                 symbol = compact ? "plus.square.on.square" : nil
             } else {
@@ -1532,7 +1528,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
     private func confirmRepair(_ damage: DamagedFile, draft: FileEdits.Draft, from page: FileComparisonViewController) {
         let workspace = (navigationController as? ThreadTools)?.source?.workspace
         let warningReason = writeWarning(workspace)
-        if savePolicy != .replace || warningReason != nil {
+        if !damage.writes.exchange || exchangeUnavailable || savePolicy != .replace || warningReason != nil {
             offerCopies(draft, from: page, damage: damage, reason: warningReason)
             return
         }
@@ -1567,7 +1563,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         let warning = String(localized: "The app checks the server again. If it still has your draft, the app deletes the recovery copies on this device. Export any copies you want to keep first.")
         confirm(draft, from: self, question: String(localized: "The server already has your draft."),
                 warning: warning, action: String(localized: "Delete Recovery Copies"), intent: .deleteCopies) {
-            $0.saveDraft(confirmation: .deleteCopies(document.bytes))
+            $0.saveDraft(deletingCopiesMatching: document.bytes)
         }
     }
 
@@ -1576,27 +1572,6 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
             return String(localized: "Couldn’t check for active agents.")
         }
         return workspace.isWorking(on: path, in: files.cwd) ? String(localized: "An agent is working in this checkout.") : nil
-    }
-
-    private func confirmWrite(_ draft: FileEdits.Draft, latest: WorkspaceDocument, reason: String?, savingOnce: FileEdits.Key?) {
-        document = latest
-        let original = latest.bytes
-        operation = .idle
-        updateControls()
-        if let reason {
-            offerCopies(draft, from: self, reason: reason)
-            return
-        }
-        if draft.needsBackupSpace(for: original, repairing: false) {
-            confirmSpace(draft, from: self)
-            return
-        }
-        let question = String(localized: "Save on this older server?")
-        let warning = String(localized: "This save could overwrite changes made after the file check.")
-        confirm(draft, from: self, question: question, warning: warning, action: String(localized: "Save Anyway"),
-                offerCopy: true) {
-            $0.saveDraft(confirmation: .overwrite(original, conditional: latest.writes.conditional), savingOnce: savingOnce)
-        }
     }
 
     private func confirmSpace(_ draft: FileEdits.Draft, from source: UIViewController, damage: DamagedFile? = nil) {
@@ -1632,7 +1607,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
     private func offerCopies(_ draft: FileEdits.Draft, from page: UIViewController, damage: DamagedFile? = nil,
                              reason: String? = nil) {
         // An unconfirmed write clears the document. Retry still needs fresh consent and a checked read.
-        let canCheck = document?.writes.conditional ?? (draft.backup != nil)
+        let canCheck = !exchangeUnavailable && (document?.writes.exchange ?? (draft.backup != nil))
         if reason == nil, savePolicy == .ask, damage == nil, canCheck {
             confirm(draft, from: page,
                     question: String(localized: "This save could overwrite changes made after the file check."), warning: nil,
@@ -1719,7 +1694,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
                 }
             }, at: deferWrite ? writeIndex : rows.count)
         }
-        if intent == .write {
+        if intent == .write && !copyOnly && damage?.writes.exchange != false {
             let detail = savePolicy == .ask ? String(localized: "Allow Save in Place") : checkoutName
             rows.append(.init(String(localized: "Save Options"), detail: detail, symbol: "gearshape",
                               color: .systemBlue, accessory: .disclosure) { [weak self, weak page] in
@@ -1760,15 +1735,20 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         return await keepLocal(current)
     }
 
-    private func saveDraft(repair: DamagedFile? = nil, confirmation: WorkspaceDocument.Confirmation? = nil,
+    private func saveDraft(repair: DamagedFile? = nil, deletingCopiesMatching expected: Data? = nil,
                            savingOnce: FileEdits.Key? = nil) {
         guard !saving, var draft = edit, needsRecovery else { return }
         let workspace = (navigationController as? ThreadTools)?.source?.workspace
-        if case .deleteCopies = confirmation {
+        if expected != nil {
             guard hasSavedCopies else { return }
             operation = .local
         } else {
             guard canEditDraft else { return }
+            if exchangeUnavailable || (repair?.writes ?? document?.writes)?.exchange == false {
+                if repair == nil, document?.writes.createOnly == true { saveCopy(draft) }
+                else { offerCopies(draft, from: self, damage: repair) }
+                return
+            }
             if let workspace, workspace.isWorking(on: path, in: files.cwd) {
                 offerCopies(draft, from: self, damage: repair, reason: writeWarning(workspace))
                 return
@@ -1789,11 +1769,11 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         updateControls()
         Task {
             guard await protectEdits() else { return }
-            await send(draft, repair: repair, confirmation: confirmation, workspace: workspace, savingOnce: savingOnce)
+            await send(draft, repair: repair, deletingCopiesMatching: expected, workspace: workspace, savingOnce: savingOnce)
         }
     }
 
-    private func send(_ draft: FileEdits.Draft, repair: DamagedFile?, confirmation: WorkspaceDocument.Confirmation?,
+    private func send(_ draft: FileEdits.Draft, repair: DamagedFile?, deletingCopiesMatching expected: Data?,
                       workspace: WorkspaceController?, savingOnce: FileEdits.Key?) async {
         // Catch invalid drafts even offline. A normal save also checks the BOM on the fresh read.
         if let issue = draft.saveIssue(retainingBOM: repair?.writes.hasBOM == true) {
@@ -1811,10 +1791,9 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
                 writes = repair.writes
             } else {
                 let latest = try await files.read(path, forDraft: true)
-                if savingOnce != nil, !latest.writes.conditional { throw FileEdits.OriginalProtected() }
                 let warning = writeWarning(workspace)
                 switch latest.save(draft, cwd: files.cwd, path: path, agentWorking: warning != nil,
-                                   confirmation: confirmation) {
+                                   deletingCopiesMatching: expected) {
                 case .current:
                     saved(latest)
                     return
@@ -1824,11 +1803,14 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
                     return
                 case .review:
                     operation = .idle
-                    if case .deleteCopies = confirmation { cleanupBlocked(latest) }
+                    if expected != nil { cleanupBlocked(latest) }
                     else if let edit { review(edit, against: latest) }
                     return
-                case .confirm:
-                    if let edit { confirmWrite(edit, latest: latest, reason: warning, savingOnce: savingOnce) }
+                case .protected:
+                    document = latest
+                    operation = .idle
+                    updateControls()
+                    if let edit { offerCopies(edit, from: self, reason: warning) }
                     return
                 case .invalid(let issue):
                     showInvalidDraft(issue)
@@ -1863,8 +1845,16 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
             if let edit { confirmSpace(edit, from: self, damage: repair) }
         } catch let damage as DamagedFile {
             operation = .idle
-            if case .deleteCopies = confirmation { cleanupBlocked(nil) }
+            if expected != nil { cleanupBlocked(nil) }
             else if let edit { reviewDamage(damage, draft: edit) }
+        } catch let error as RPCError where error.detail["operation"] == "exchange-file" {
+            exchangeUnavailable = true
+            operation = .idle
+            updateControls()
+            if let edit {
+                offerCopies(edit, from: self, damage: repair,
+                            reason: String(localized: "This server can’t safely replace this file. Save a copy instead."))
+            }
         } catch {
             if attemptedWrite { document = nil }
             operation = .idle

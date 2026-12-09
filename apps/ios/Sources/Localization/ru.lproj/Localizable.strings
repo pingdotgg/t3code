@@ -1130,7 +1130,6 @@
 "Save a Copy…" = "Сохранить копию…";
 "Save all copies to Files" = "Сохранить все копии в «Файлы»";
 "Save and Repair can overwrite edits made at the same time. This setting applies to all chats in this folder. Tap Save or Repair separately." = "Команды «Сохранить» и «Исправить» могут перезаписать одновременные изменения. Настройка действует для всех тредов в этой папке. После выбора настройки нажмите «Сохранить» или «Исправить».";
-"Save Anyway" = "Всё равно сохранить";
 "Save copies only" = "Сохранять только копии";
 "Save Copy…" = "Сохранить копию…";
 "Save current view" = "Сохранить текущее представление";
@@ -1146,7 +1145,6 @@
 "Save latest repair backup to Files" = "Сохранить последнюю копию до исправления в «Файлы»";
 "Save latest text backup to Files" = "Сохранить последнюю копию текста в «Файлы»";
 "Save not confirmed. Tap Save to check the file and try again." = "Не удалось подтвердить сохранение. Нажмите «Сохранить», чтобы проверить файл и повторить попытку.";
-"Save on this older server?" = "Сохранить на сервере со старой версией ПО?";
 "Save Options" = "Параметры сохранения";
 "Save or share" = "Сохранить или поделиться";
 "Save original HTML to Files" = "Сохранить исходный HTML в «Файлы»";
@@ -1480,6 +1478,7 @@
 "This save could overwrite changes made after the file check." = "При сохранении можно перезаписать изменения, внесённые после последней проверки файла.";
 "This server cannot verify the terminal process. Copy the command instead." = "Этот сервер не может проверить процесс терминала. Скопируйте команду.";
 "This server can’t open the file as text. Use Save to Files to keep a copy of your draft." = "Этот сервер не может открыть файл как текст. Чтобы сохранить копию черновика, выберите „Сохранить в «Файлы»“.";
+"This server can’t safely replace this file. Save a copy instead." = "Этот сервер не может безопасно заменить файл. Сохраните копию.";
 "This server is no longer available to your account. Refresh the list and try again." = "Этот сервер больше не доступен для вашей учётной записи. Обновите список и попробуйте ещё раз.";
 "This server is offline. Start T3 Code on the host and try again." = "Сервер не в сети. Запустите T3 Code на хосте и попробуйте ещё раз.";
 "This shared item could not be read." = "Не удалось прочитать переданный объект.";

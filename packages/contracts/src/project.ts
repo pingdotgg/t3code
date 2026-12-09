@@ -501,6 +501,8 @@ export const ProjectReadFileResult = Schema.Struct({
   readOnly: Schema.optional(Schema.Boolean),
   // Older hosts may ignore a write digest. This signals support, independent of write permissions.
   supportsConditionalWrite: Schema.optional(Schema.Boolean),
+  // This file is eligible for a checked exchange. The write rechecks before publishing.
+  supportsFileExchange: Schema.optional(Schema.Boolean),
   supportsCreateOnly: Schema.optional(Schema.Boolean),
   // Opt-in repair only. These are the complete bytes, including any BOM, and contents is empty.
   invalidUtf8Base64: Schema.optional(Schema.NonEmptyString),
@@ -526,6 +528,7 @@ export const ProjectFileOperation = Schema.Literals([
   "close",
   "make-directory",
   "write-file",
+  "exchange-file",
 ]);
 export type ProjectFileOperation = typeof ProjectFileOperation.Type;
 
@@ -566,6 +569,11 @@ export class ProjectReadFileError extends Schema.TaggedError<ProjectReadFileErro
 }
 
 const FileSha256 = Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/));
+const FileRepair = Schema.Struct({
+  contents: Schema.String,
+  // Hash the exact bytes from invalidUtf8Base64, including any BOM.
+  expectedBytesSha256: FileSha256,
+});
 
 export const ProjectWriteFileInput = Schema.Union([
   Schema.Struct({
@@ -575,6 +583,7 @@ export const ProjectWriteFileInput = Schema.Union([
     expectedContentSha256: Schema.optional(FileSha256),
     repair: Schema.optionalKey(Schema.Never),
     create: Schema.optionalKey(Schema.Never),
+    exchange: Schema.optionalKey(Schema.Never),
   }),
   Schema.Struct({
     ...projectFilePath,
@@ -582,11 +591,8 @@ export const ProjectWriteFileInput = Schema.Union([
     contents: Schema.optionalKey(Schema.Never),
     expectedContentSha256: Schema.optionalKey(Schema.Never),
     create: Schema.optionalKey(Schema.Never),
-    repair: Schema.Struct({
-      contents: Schema.String,
-      // Hash the exact bytes from invalidUtf8Base64, including any BOM.
-      expectedBytesSha256: FileSha256,
-    }),
+    repair: FileRepair,
+    exchange: Schema.optionalKey(Schema.Never),
   }),
   Schema.Struct({
     ...projectFilePath,
@@ -596,6 +602,27 @@ export const ProjectWriteFileInput = Schema.Union([
     repair: Schema.optionalKey(Schema.Never),
     // The caller supplies the entire new file, including any BOM.
     create: Schema.Struct({ contents: Schema.String }),
+    exchange: Schema.optionalKey(Schema.Never),
+  }),
+  Schema.Struct({
+    ...projectFilePath,
+    // No older server can mistake this request for an in-place write.
+    contents: Schema.optionalKey(Schema.Never),
+    expectedContentSha256: Schema.optionalKey(Schema.Never),
+    repair: Schema.optionalKey(Schema.Never),
+    create: Schema.optionalKey(Schema.Never),
+    exchange: Schema.Union([
+      Schema.Struct({
+        contents: Schema.String,
+        expectedContentSha256: FileSha256,
+        repair: Schema.optionalKey(Schema.Never),
+      }),
+      Schema.Struct({
+        repair: FileRepair,
+        contents: Schema.optionalKey(Schema.Never),
+        expectedContentSha256: Schema.optionalKey(Schema.Never),
+      }),
+    ]),
   }),
 ]);
 export type ProjectWriteFileInput = typeof ProjectWriteFileInput.Type;

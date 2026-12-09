@@ -1130,7 +1130,6 @@
 "Save a Copy…" = "사본 저장…";
 "Save all copies to Files" = "모든 사본을 파일 앱에 저장";
 "Save and Repair can overwrite edits made at the same time. This setting applies to all chats in this folder. Tap Save or Repair separately." = "‘저장’과 ‘복구’는 동시에 이루어진 다른 변경 사항을 덮어쓸 수 있습니다. 이 설정은 이 폴더의 모든 스레드에 적용됩니다. 설정한 뒤 ‘저장’ 또는 ‘복구’를 누르세요.";
-"Save Anyway" = "그래도 저장";
 "Save copies only" = "사본만 저장";
 "Save Copy…" = "사본 저장…";
 "Save current view" = "현재 보기 저장";
@@ -1146,7 +1145,6 @@
 "Save latest repair backup to Files" = "복구 전 최신 백업을 파일 앱에 저장";
 "Save latest text backup to Files" = "최신 텍스트 백업을 파일 앱에 저장";
 "Save not confirmed. Tap Save to check the file and try again." = "저장 여부를 확인하지 못했습니다. ‘저장’을 탭해 파일을 확인하고 다시 시도하세요.";
-"Save on this older server?" = "이전 버전의 서버에 저장할까요?";
 "Save Options" = "저장 옵션";
 "Save or share" = "저장 또는 공유";
 "Save original HTML to Files" = "원본 HTML을 파일 앱에 저장";
@@ -1480,6 +1478,7 @@
 "This save could overwrite changes made after the file check." = "지금 저장하면 파일을 확인한 후에 변경된 내용을 덮어쓸 수 있습니다.";
 "This server cannot verify the terminal process. Copy the command instead." = "이 서버에서는 터미널 프로세스를 확인할 수 없습니다. 명령을 복사하세요.";
 "This server can’t open the file as text. Use Save to Files to keep a copy of your draft." = "이 서버에서는 파일을 텍스트로 열 수 없습니다. 초안의 사본을 보관하려면 ‘파일 앱에 저장’을 선택하세요.";
+"This server can’t safely replace this file. Save a copy instead." = "이 서버에서는 이 파일을 안전하게 교체할 수 없습니다. 대신 복사본을 저장하세요.";
 "This server is no longer available to your account. Refresh the list and try again." = "이 계정에서 더 이상 이 서버를 사용할 수 없습니다. 목록을 새로 고친 후 다시 시도하세요.";
 "This server is offline. Start T3 Code on the host and try again." = "서버가 오프라인입니다. 호스트에서 T3 Code를 시작한 후 다시 시도하세요.";
 "This shared item could not be read." = "이 공유 항목을 읽을 수 없습니다.";
