@@ -2102,6 +2102,55 @@ describe("Android boot and stream readiness", () => {
     }),
   );
 
+  it.effect("stops a failed boot's emulator only once adb lists it", () =>
+    Effect.gen(function* () {
+      let registered = false;
+      const shutdowns: string[] = [];
+      const firstListing = yield* Deferred.make<void>();
+      const operations = makeOps(
+        HttpClient.make((request) =>
+          Effect.gen(function* () {
+            if (new URL(request.url).pathname === "/api/devices/shutdown") {
+              if (request.body._tag !== "Uint8Array") throw new Error("Missing shutdown body");
+              shutdowns.push(new TextDecoder().decode(request.body.body));
+              return HttpClientResponse.fromWeb(request, Response.json({ ok: true }));
+            }
+            return HttpClientResponse.fromWeb(
+              request,
+              Response.json({
+                ok: false,
+                id: "emulator-5554",
+                serial: "emulator-5554",
+                error: `Failed while waiting for ${avd.id} to come online`,
+              }),
+            );
+          }),
+        ),
+        () =>
+          Effect.gen(function* () {
+            yield* Deferred.succeed(firstListing, undefined);
+            return {
+              code: 0,
+              stdout: `List of devices attached\n${registered ? "emulator-5554\toffline\n" : ""}`,
+              stderr: "",
+            };
+          }),
+      );
+      const booting = yield* Effect.forkChild(operations.boot(avd));
+      yield* Deferred.await(firstListing);
+      yield* TestClock.adjust(Duration.millis(1_500));
+      expect(shutdowns).toEqual([]);
+
+      registered = true;
+      yield* TestClock.adjust(Duration.millis(1_500));
+      const error = yield* Effect.flip(Fiber.join(booting));
+      expect(error._tag).toBe("DeviceBootError");
+      expect(shutdowns.map((body) => decodeJson(body))).toEqual([
+        { platform: "android", id: "emulator-5554" },
+      ]);
+    }),
+  );
+
   it.effect("fails with launch_failed after a confirmed emulator exit", () =>
     Effect.gen(function* () {
       const firstOmission = yield* Deferred.make<void>();
