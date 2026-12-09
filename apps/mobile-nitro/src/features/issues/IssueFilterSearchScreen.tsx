@@ -57,7 +57,7 @@ export function IssueFilterSearchScreen() {
     assigneesByLogin.set(held.login, { ...held, id: held.login, avatarUrl: null });
   }
   const answerIsCurrent = !labels && query.trim() === queryText && queryText !== "";
-  const loadError = people.error ?? known.error;
+  const loadError = (answerIsCurrent ? search.error : null) ?? known.error;
   const candidates = labels
     ? [
         ...unoffered.labels.map((name) => ({ name, description: null, color: null })),
@@ -91,9 +91,7 @@ export function IssueFilterSearchScreen() {
       onQueryChange={setQuery}
       candidates={candidates}
       allowed
-      notice={
-        candidates.length > 0 ? (known.error ?? (answerIsCurrent ? search.error : null)) : null
-      }
+      notice={candidates.length > 0 ? loadError : null}
       pending={(known.isPending && !loaded) || (!labels && people.pending)}
       loadError={loadError}
       onRetry={() => {
