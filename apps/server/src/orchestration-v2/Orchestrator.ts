@@ -626,6 +626,10 @@ export interface OrchestratorV2Shape {
     readonly eventType?: OrchestrationV2DomainEvent["type"];
   }) => Stream.Stream<OrchestrationV2StoredEvent, OrchestratorV2Error>;
   readonly streamDomainEvents: Stream.Stream<OrchestrationV2DomainEvent, OrchestratorV2Error>;
+  /** Unbounded like `streamDomainEvents`, replaying from `afterSequence` first. */
+  readonly streamDomainEventsFrom: (
+    afterSequence: number,
+  ) => Stream.Stream<OrchestrationV2DomainEvent, OrchestratorV2Error>;
 }
 
 export class OrchestratorV2 extends Context.Service<OrchestratorV2, OrchestratorV2Shape>()(
@@ -1635,13 +1639,15 @@ function conversationProviderThread(
       )
       .map((run) => scheduledRunTaskId(run, projection.turnItems)),
   );
-  // A fresh-session schedule that launched the thread sent its first run without freshContext.
+  // A fresh-session schedule that launched the thread sent its first run without freshContext;
+  // once another run continued that session, it is the thread's conversation.
   const startedByScheduledFreshRun = (providerThread: OrchestrationV2ProviderThread) =>
     projection.runs.some(
       (run) =>
         run.ordinal === providerThread.firstRunOrdinal &&
         (isScheduledFreshRun(run, projection.turnItems) ||
           (run.ordinal === 1 &&
+            providerThread.lastRunOrdinal === run.ordinal &&
             freshScheduleIds.has(scheduledRunTaskId(run, projection.turnItems)))),
     );
   const active = projection.providerThreads.find(
@@ -12519,7 +12525,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           threadId: command.threadId,
           messageId: wake.messageId,
           text: wake.text,
-          notification: wake.notification,
+          notification: { ...wake.notification, sourceRunId: run.id },
           attachments: [],
           dispatchMode: { type: "queue_after_active" },
           createdBy: "agent",
@@ -17384,14 +17390,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           deletion: typeof command,
         ) {
           const projection = yield* projectionStore
-            .getThreadRecords(deletion.threadId, [
-              "runs",
-              "attempts",
-              "nodes",
-              "runtimeRequests",
-              "subagents",
-              "providerSessions",
-            ])
+            .getThreadRecords(
+              deletion.threadId,
+              ["runs", "attempts", "nodes", "runtimeRequests", "subagents", "providerSessions"],
+              // The plan cancels only active runs' work, so finished runs' history stays unread.
+              { recentCommandRuns: { keepRunIds: [] }, runtimeRequestStatuses: ["pending"] },
+            )
             .pipe(
               Effect.mapError(
                 (cause) => new OrchestratorProjectionError({ threadId: deletion.threadId, cause }),
@@ -17727,7 +17731,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           });
         }
         const now = yield* DateTime.now;
+        // A turn-end capture can defer the start; the selected message stays next in line.
+        const messageOrder =
+          selectedRun === undefined
+            ? []
+            : [
+                selectedRun,
+                ...queuedRunsInDeliveryOrder(projection).filter(
+                  (run) => run.id !== selectedRun.id && !isAutomaticCompletionRun(projection, run),
+                ),
+              ];
         for (const run of queued) {
+          const position = messageOrder.indexOf(run);
           yield* emit(
             events,
             command,
@@ -17737,7 +17752,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             runId: run.id,
             providerInstanceId: run.providerInstanceId,
             occurredAt: now,
-            payload: { ...run, queueHeld: false },
+            payload: {
+              ...run,
+              queueHeld: false,
+              ...(position === -1 ? {} : { queuePosition: position + 1 }),
+            },
           });
         }
         if (queued.length === 0) {
@@ -18917,6 +18936,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const shellProjectionError = (cause: unknown) =>
     new OrchestratorProjectionError({ threadId: ThreadId.make("thread:shell"), cause });
 
+  const streamDomainEventsFrom: OrchestratorV2Shape["streamDomainEventsFrom"] = (afterSequence) =>
+    eventSink.stream({ afterSequence }).pipe(
+      Stream.map((stored) => stored.event),
+      Stream.mapError((cause) => new OrchestratorDomainEventStreamError({ cause })),
+    );
+
   return OrchestratorV2.of({
     resumeQueuedRuns,
     recoverDelegatedTasks,
@@ -19158,18 +19183,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ),
     // Start at the latest sequence; awareness needs no historical replay.
     streamDomainEvents: Stream.unwrap(
-      eventSink
-        .latestSequence()
-        .pipe(Effect.map((latest) => eventSink.stream({ afterSequence: latest }))),
-    ).pipe(
-      Stream.map((stored) => stored.event),
-      Stream.mapError(
-        (cause) =>
-          new OrchestratorDomainEventStreamError({
-            cause,
-          }),
+      eventSink.latestSequence().pipe(
+        Effect.map(streamDomainEventsFrom),
+        Effect.mapError((cause) => new OrchestratorDomainEventStreamError({ cause })),
       ),
     ),
+    streamDomainEventsFrom,
   });
 });
 
