@@ -352,7 +352,7 @@ export function getThreadListV2OrderedSection(input: {
   return [...adjacentGroupMembers(applyPendingThreadOrder(ordered, input.section, pending))];
 }
 
-export type ThreadListV2Variant = "card" | "slim" | "folder";
+export type ThreadListV2Variant = "card" | "slim" | "folder" | "folder-multiline";
 export type ProjectFolderDot = "attention" | "failed" | "unread" | "working";
 
 export const PROJECT_FOLDER_PREVIEW_COUNT = 6;
@@ -834,6 +834,8 @@ export function buildThreadListV2Items(input: {
   readonly workingShelfEnabled?: boolean;
   readonly workingShelfExpanded?: boolean;
   readonly projectFolders?: ThreadListV2ProjectFolders | null;
+  /** Folder rows show the thread card's line items under the title, as web's two-line folder rows do. */
+  readonly folderRowsMultiline?: boolean;
   readonly isWorking?: (thread: EnvironmentThreadShell) => boolean;
   readonly inboxReturnAt?: (thread: EnvironmentThreadShell) => number | undefined;
   readonly snoozedShelfExpanded?: boolean;
@@ -964,7 +966,10 @@ export function buildThreadListV2Items(input: {
     shape: Pick<ThreadListV2Item, "variant" | "snoozed" | "pinned">,
     loaded = threads,
   ) => {
-    const outlines = shape.variant === "folder" ? null : threadGroupRows(threads, loaded);
+    const outlines =
+      shape.variant === "folder" || shape.variant === "folder-multiline"
+        ? null
+        : threadGroupRows(threads, loaded);
     for (const thread of threads) {
       items.push({
         thread,
@@ -987,7 +992,11 @@ export function buildThreadListV2Items(input: {
       selectedThreadKey,
     });
     folders = built.folders;
-    push(built.visibleThreads, { variant: "folder", snoozed: false, pinned: false });
+    push(built.visibleThreads, {
+      variant: input.folderRowsMultiline === true ? "folder-multiline" : "folder",
+      snoozed: false,
+      pinned: false,
+    });
   } else {
     push(orderedActive, { variant: "card", snoozed: false, pinned: false });
   }

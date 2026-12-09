@@ -124,6 +124,7 @@ import {
   resolveSidebarRowLines,
   type SidebarRowLayout,
   type SidebarRowToken,
+  type SidebarRowVisibleLine,
 } from "@t3tools/client-runtime/thread-row-layout";
 
 interface StatusLabel {
@@ -1171,7 +1172,8 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   const pinnedRow = props.pinned === true;
   const selectionMode = props.selectionMode === true;
   const multiSelected = selectionMode && props.multiSelected === true;
-  const inFolder = variant === "folder";
+  const inFolder = variant === "folder" || variant === "folder-multiline";
+  const folderMultiline = variant === "folder-multiline";
   const dormant = useSwipeRowDormant(props.activationKey);
 
   const selectThread = () => onSelectThread(thread);
@@ -2083,6 +2085,57 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       ? { ...rowAppearance.style, backgroundColor: theme["--color-thread-hover"] }
       : rowAppearance.style;
 
+  const slimTitleClassName = cn(
+    "text-base",
+    inFolder && !recede && "font-t3-medium",
+    selected
+      ? selectedThreadRowColors.foregroundClassName
+      : inFolder
+        ? rowAppearance.foregroundClassName
+        : rowAppearance.mutedForegroundClassName,
+    (isRegeneratingTitle || (inFolder && fadeCard)) && "opacity-55",
+  );
+  const folderLines = folderMultiline
+    ? resolveFolderRowLines(
+        rowLayout,
+        (token) => threadRowItemNode(token, rowItemContent, { alignToTitleLine: false }) !== null,
+      )
+    : null;
+  const folderTitleTokens = folderLines?.middle ?? null;
+  const folderMetaTokens = folderLines?.bottom ?? null;
+  const renderFolderLineItems = (tokens: ReadonlyArray<SidebarRowToken>) =>
+    tokens.map((token) => {
+      const node = threadRowItemNode(token, rowItemContent, { alignToTitleLine: false });
+      if (node === null) return null;
+      return (
+        <View
+          key={token.key}
+          className={cn(
+            "min-w-0",
+            token.id === "spacer" ? "flex-1" : isTextItem(token) ? "shrink" : "shrink-0",
+          )}
+        >
+          {node}
+        </View>
+      );
+    });
+  const folderTitleItems =
+    folderTitleTokens !== null ? <>{renderFolderLineItems(folderTitleTokens)}</> : null;
+  const folderMetaLine =
+    folderMultiline && folderMetaTokens !== null ? (
+      <View
+        className={cn(
+          "flex-row items-center gap-1.5 pb-1.5",
+          sidebarPane
+            ? THREAD_LIST_V2_SIDEBAR_FOLDER_ROW_CONTENT_CLASS_NAME
+            : THREAD_LIST_V2_FOLDER_ROW_CONTENT_CLASS_NAME,
+        )}
+        style={{ minHeight: metrics.metadataLineHeight + 6 }}
+      >
+        {renderFolderLineItems(folderMetaTokens)}
+      </View>
+    ) : null;
+
   const rowContent = (close: () => void) =>
     variant === "card" || props.outline ? (
       <RowPressable
@@ -2191,21 +2244,18 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
             </View>
           ) : null}
           <View className="min-w-0 flex-1">
-            <Text
-              className={cn(
-                "text-base",
-                inFolder && !recede && "font-t3-medium",
-                selected
-                  ? selectedThreadRowColors.foregroundClassName
-                  : inFolder
-                    ? rowAppearance.foregroundClassName
-                    : rowAppearance.mutedForegroundClassName,
-                (isRegeneratingTitle || (inFolder && fadeCard)) && "opacity-55",
-              )}
-              numberOfLines={1}
-            >
-              {thread.title}
-            </Text>
+            {folderMultiline ? (
+              <View className="flex-row items-center gap-2">
+                <Text className={cn(slimTitleClassName, "min-w-0 shrink")} numberOfLines={1}>
+                  {thread.title}
+                </Text>
+                {folderTitleItems}
+              </View>
+            ) : (
+              <Text className={slimTitleClassName} numberOfLines={1}>
+                {thread.title}
+              </Text>
+            )}
             {!inFolder && providerNameLabel ? (
               <Text
                 className={cn(
@@ -2295,6 +2345,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
             </Text>
           )}
         </View>
+        {folderMetaLine}
       </RowPressable>
     );
 
@@ -2662,6 +2713,56 @@ const isTextItem = (token: SidebarRowToken) =>
   ((token.id === "branch" || token.id === "environment") && token.form !== "compact");
 
 const VISIBLE_ROW_LINES = ["top", "middle", "bottom"] as const;
+
+/** Lines joined into one keep a spacer only where it separates two items. */
+function withoutStraySpacers(tokens: ReadonlyArray<SidebarRowToken>) {
+  return tokens.filter(
+    (token, index) =>
+      token.id !== "spacer" ||
+      (index > 0 &&
+        index < tokens.length - 1 &&
+        tokens[index - 1]?.id !== "spacer" &&
+        tokens.slice(index + 1).some((next) => next.id !== "spacer")),
+  );
+}
+
+/**
+ * What a two-line folder row shows from the card layout, folded as web's folder rows fold it:
+ * the title's line keeps its other items beside the title, and every other line joins one line
+ * under it. Project and time items stay out — the folder names the project, and the row shows
+ * the time in its own slot.
+ */
+function resolveFolderRowLines(
+  layout: SidebarRowLayout,
+  hasContent: (token: SidebarRowToken) => boolean,
+): Record<SidebarRowVisibleLine, ReadonlyArray<SidebarRowToken> | null> {
+  const titleLine =
+    VISIBLE_ROW_LINES.find((line) => layout[line].some((token) => token.id === "title")) ??
+    "middle";
+  const withoutFolderItems = (tokens: ReadonlyArray<SidebarRowToken>) =>
+    tokens.filter(
+      (token) =>
+        token.id !== "projectIcon" &&
+        token.id !== "projectName" &&
+        token.id !== "title" &&
+        token.id !== "time",
+    );
+  return resolveSidebarRowLines({
+    lines: {
+      top: [],
+      middle: withoutFolderItems(layout[titleLine]),
+      bottom: withoutStraySpacers(
+        VISIBLE_ROW_LINES.filter((line) => line !== titleLine).flatMap((line) =>
+          withoutFolderItems(layout[line]),
+        ),
+      ),
+    },
+    titleLine: "middle",
+    // The merged line keeps whenever any of the card's lines is kept.
+    keepLines: layout.keepLines.length > 0 ? ["bottom"] : [],
+    hasContent,
+  });
+}
 
 /** The lines of a thread card, laid out as `layout` says. */
 export function ThreadRowLines(props: {
