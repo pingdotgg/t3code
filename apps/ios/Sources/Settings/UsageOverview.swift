@@ -9,6 +9,7 @@ final class UsageOverview: UIStackView {
     let chart = UsageChart()
     var onSelection: ((Int?) -> Void)?
     private let summary = UIStackView()
+    private let status = label(.footnote, .systemOrange)
     private let title = label(.subheadline, .secondaryLabel)
     private let amount = label(.largeTitle, .label)
     private let detail = label(.body, .secondaryLabel)
@@ -76,6 +77,13 @@ final class UsageOverview: UIStackView {
         setCustomSpacing(6, after: metric)
         setCustomSpacing(6, after: range)
         filter.isHidden = true
+        status.isHidden = true
+        addArrangedSubview(status)
+    }
+
+    func partialResults(_ message: String?) {
+        status.text = message
+        status.isHidden = message == nil
     }
 
     required init(coder: NSCoder) { fatalError() }

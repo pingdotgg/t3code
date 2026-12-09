@@ -136,7 +136,7 @@ final class TokenUsageViewController: SettingsList {
 
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
-        if showingLimits {
+        if showingLimits || !failures.isEmpty {
             for task in loads { task.cancel() }
             loads.removeAll()
         }
@@ -150,6 +150,7 @@ final class TokenUsageViewController: SettingsList {
         overview.range.isHidden = showingLimits
         pending = Set(included.map(\.id))
         failures.removeAll()
+        overview.partialResults(nil)
         limits.removeAll()
         summaries.removeAll()
         if !refresh {
@@ -161,7 +162,18 @@ final class TokenUsageViewController: SettingsList {
         for host in included {
             let task = Task { [weak self, showingLimits] in
                 do {
-                    guard await host.rpc.connectedSocketID != nil else { throw URLError(.notConnectedToInternet) }
+                    if await host.rpc.connectedSocketID == nil {
+                        guard !Task.isCancelled else { return }
+                        self?.failures[host.id] = String(localized: "Offline")
+                        self?.update(host, window: window)
+                        // An inactive machine can still be reconnecting when Usage opens.
+                        for await state in await host.rpc.statusUpdates(connect: false) {
+                            if state == .closed || Task.isCancelled { return }
+                            if state == .connected { break }
+                        }
+                        guard !Task.isCancelled, self != nil else { return }
+                        self?.failures[host.id] = nil
+                    }
                     if showingLimits {
                         guard host.canReadProviders else { throw ComposerProblem("No permission to read usage limits.") }
                         let events = try await host.rpc.stream("subscribeServerConfig", [
@@ -312,10 +324,15 @@ final class TokenUsageViewController: SettingsList {
 
     private func renderSections(selected: Int?) {
         guard let report else { return }
-        resizeOverview()
         let data = selected.map { TokenUsage(report.records, provider: provider, period: report.window.periods[$0].key) } ?? usage
         var result: [Section] = []
         let status = statusRows
+        let missing = included.compactMap { host -> String? in
+            if let failure = failures[host.id] { return host.name + " · " + failure }
+            return pending.contains(host.id) ? host.name + " · " + String(localized: "Loading usage…") : nil
+        }
+        overview.partialResults(data.total.active && !missing.isEmpty ? missing.joined(separator: "\n") : nil)
+        resizeOverview()
         if !status.isEmpty { result.append(Section(nil, status)) }
         let requests = report.records.access.compactMap { access -> Row? in
             guard let host = machines.first(where: { $0.id == access.machine }) else { return nil }
