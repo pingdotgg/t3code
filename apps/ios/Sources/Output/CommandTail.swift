@@ -81,27 +81,38 @@ struct CommandTail: Sendable, Equatable {
 
     @concurrent static func follow(_ stream: AsyncThrowingStream<JSON, Error>,
                                    update: @MainActor @Sendable (Self) -> Void) async throws -> Self {
-        guard let screen = CommandScreen() else { throw WorkspaceReadError.invalidSnapshot }
+        var screen: CommandScreen?
         var last: Self?
         var final: Self?
-        for try await frame in stream {
+        var iterator = stream.makeAsyncIterator()
+        while let frame = try await iterator.next() {
             try Task.checkCancellation()
-            guard final == nil, let value = frame["text"].string, let running = frame["running"].bool,
+            guard let value = frame["text"].string, let running = frame["running"].bool,
                   let truncated = frame["truncated"].bool,
                   frame["kind"] == "replace" || (frame["kind"] == "append" && last != nil)
             else { throw WorkspaceReadError.invalidSnapshot }
+            // The host has already applied all cursor operations to a final
+            // replacement. A second pass can drop short lines from VT history.
+            if !running, frame["kind"] == "replace" {
+                final = Self(value, truncated: truncated, running: false)
+                break
+            }
+            if screen == nil { screen = CommandScreen() }
+            guard let screen else { throw WorkspaceReadError.invalidSnapshot }
             screen.append(value, replacing: frame["kind"] == "replace")
             guard let contents = screen.contents() else { throw WorkspaceReadError.invalidSnapshot }
             let tail = Self(contents, truncated: truncated, running: running)
-            // Read through the end of the stream so the RPC client acknowledges
-            // the final chunk instead of interrupting a completed subscription.
-            if !running { final = tail }
-            else if tail != last {
+            if !running { final = tail; break }
+            if tail != last {
                 last = tail
                 await update(tail)
             }
         }
         guard let final else { throw WorkspaceReadError.invalidSnapshot }
+        // Acknowledge the final chunk. A reconnect before Exit can replay it.
+        // Neither that replay nor a late transport error replaces the result.
+        while !Task.isCancelled, (try? await iterator.next()) != nil {}
+        try Task.checkCancellation()
         return final
     }
 }

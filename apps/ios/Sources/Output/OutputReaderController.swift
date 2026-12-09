@@ -225,6 +225,11 @@ final class ToolOutputTextView: AccessibleTextView, FindText {
         return super.accessibilityScroll(direction)
     }
 
+    override func accessibilityElementDidBecomeFocused() {
+        super.accessibilityElementDidBecomeFocused()
+        accessibilityBeginReading?()
+    }
+
     override func adjustedContentInsetDidChange() {
         super.adjustedContentInsetDidChange()
         if target != nil { setNeedsLayout() }

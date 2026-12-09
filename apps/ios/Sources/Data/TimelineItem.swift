@@ -17,6 +17,9 @@ extension TimelineItem {
             return
         }
         let kind: Kind
+        let status = row["status"].string ?? "completed"
+        let streaming = (row["streaming"].bool ?? (status == "running"))
+            || (type == "command_execution" && (status == "pending" || status == "waiting"))
         var title = row["title"].string
         var sender: MessageSender?
         let text: String
@@ -41,7 +44,7 @@ extension TimelineItem {
             }.joined(separator: "\n")
         case "command_execution":
             kind = .tool
-            if (row["streaming"].bool ?? (row["status"] == "running")),
+            if streaming,
                title == nil || title == "Ran command" || title == "Run command" || title == "Command" {
                 title = String(localized: "Running command")
             } else {
@@ -85,9 +88,8 @@ extension TimelineItem {
                 title = type.replacingOccurrences(of: "_", with: " ").capitalized
             }
         }
-        let status = row["status"].string ?? "completed"
         self.init(id: id, kind: kind, title: title, text: text, status: status,
-                  isStreaming: row["streaming"].bool ?? (status == "running"),
+                  isStreaming: streaming,
                   createdAt: row["startedAt"].workspaceDate ?? row["updatedAt"].workspaceDate,
                   attachments: row["attachments"].array ?? [], raw: row, runId: row["runId"].string, sender: sender)
     }

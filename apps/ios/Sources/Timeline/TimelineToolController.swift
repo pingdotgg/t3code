@@ -20,7 +20,13 @@ final class TimelineToolController: OutputReaderController {
     private weak var covered: UIView?
     private enum Mode { case loading, following, paused, ready }
     private var mode = Mode.ready
-    private var settled = false
+    private var finalTail: CommandTail?
+
+    private var canFollow: Bool {
+        guard item.raw["type"] == "command_execution", commandStream != nil else { return false }
+        // An interrupted command can have a final screen but no persisted output.
+        return item.isStreaming || (item.raw["outputOmitted"] != true && item.raw["output"] == .null)
+    }
 
     init(item: TimelineItem, load: ((String) async throws -> JSON)?) {
         self.item = item
@@ -46,7 +52,7 @@ final class TimelineToolController: OutputReaderController {
             if visible { self?.pause() }
         }
         let fetch = item.raw["outputOmitted"].bool == true || item.isStreaming
-        if fetch && load != nil {
+        if (fetch && load != nil) || canFollow {
             refresh = UIBarButtonItem(primaryAction: UIAction { [weak self] _ in
                 guard let self else { return }
                 if mode == .following { pause() }
@@ -179,19 +185,21 @@ final class TimelineToolController: OutputReaderController {
         if text.text.isEmpty { text.text = item.text }
         let item = self.item
         let font = outputFont
-        let stream = !settled && item.isStreaming && item.raw["type"] == "command_execution" && find.isHidden ? commandStream : nil
+        let stream = finalTail == nil && canFollow && find.isHidden ? commandStream : nil
         // Opening Find or selecting text must pause even before the first frame arrives.
         if stream != nil { setMode(.following, String(localized: "Loading output…")) }
         else { setMode(.loading) }
-        task = Task { [weak self, load] in
-            var final: CommandTail?
+        task = Task { [weak self, load, commandStream, finalTail] in
+            var final = finalTail
+            var followed = false
             if let stream {
                 do {
                     if let frames = try await stream(item.id) {
                         guard !Task.isCancelled else { return }
                         final = try await CommandTail.follow(frames) { [weak self] tail in self?.showLive(tail) }
                         guard !Task.isCancelled else { return }
-                        self?.settled = true
+                        self?.finalTail = final
+                        followed = item.isStreaming
                     }
                 } catch {
                     if Task.isCancelled { return }
@@ -200,22 +208,47 @@ final class TimelineToolController: OutputReaderController {
             }
             do {
                 var raw: JSON
-                if fetch, let load { raw = try await load(item.id) } else { raw = item.raw }
+                var loadError: String?
+                if fetch, let load {
+                    do { raw = try await load(item.id) }
+                    catch {
+                        guard let final, !final.text.isEmpty else { throw error }
+                        raw = item.raw
+                        loadError = error.localizedDescription
+                    }
+                } else { raw = item.raw }
+                try Task.checkCancellation()
+                // The host caps the saved detail at 256 KiB. A failed check
+                // can appear only in the last lines, even after the command ends.
+                let capped = item.raw["type"] == "command_execution"
+                    && raw["output"].string?.hasSuffix("\n… output truncated for transport") == true
+                if capped, final == nil, !item.isStreaming, let commandStream,
+                   let frames = try? await commandStream(item.id) {
+                    final = try? await CommandTail.follow(frames) { _ in }
+                    try Task.checkCancellation()
+                    self?.finalTail = final
+                }
                 var message = raw["exitCode"].int.map { String(localized: "Exit code \($0)") }
-                if let final, raw["output"] == .null, !final.text.isEmpty {
+                if capped, let first = raw["output"].string, let final, !final.text.isEmpty {
+                    raw["output"] = .string([first, String(localized: "Recent lines only"), final.text].joined(separator: "\n\n"))
+                } else if let final, raw["output"] == .null, !final.text.isEmpty {
                     raw["output"] = .string(final.text)
                     if final.truncated { message = String(localized: "Recent lines only") }
+                } else if stream != nil, raw["output"] == .null, final == nil, let self, output != nil, !Task.isCancelled {
+                    setMode(.paused, String(localized: "Output paused"))
+                    copyOutput.isEnabled = true
+                    return
                 }
                 let result = await Self.format(raw, fallback: item.text, font: font)
                 guard !Task.isCancelled, let self else { return }
-                setMode(.ready, message)
+                setMode(.ready, loadError ?? message)
                 images = result.images
                 if output != result.text {
                     output = result.text
                     text.replaceOutput(result.text, in: view)
                 }
-                if final != nil { showEnd() }
-                copyOutput.isEnabled = raw["outputOmitted"].bool != true
+                if followed { showEnd() }
+                copyOutput.isEnabled = raw["outputOmitted"].bool != true || raw["output"] != .null
                 if font != outputFont { updateFont() }
             } catch {
                 guard !Task.isCancelled, let self else { return }
@@ -224,6 +257,7 @@ final class TimelineToolController: OutputReaderController {
                     display([item.text, error.localizedDescription].filter { !$0.isEmpty }.joined(separator: "\n\n"))
                 } else {
                     setMode(.ready, error.localizedDescription)
+                    copyOutput.isEnabled = true
                 }
             }
         }
