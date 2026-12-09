@@ -15,6 +15,12 @@ export const ORCHESTRATION_CACHE_SCHEMA_VERSION = 3 as const;
 export const ORCHESTRATION_THREAD_CACHE_SCHEMA_VERSION = 7 as const;
 
 /**
+ * Bump when this client reads shell row fields that older clients dropped on save (1: thread
+ * `guestLink`). Replay cannot bring those fields back, so rows from an older revision reload.
+ */
+export const SHELL_CACHE_ROWS_REVISION = 1;
+
+/**
  * The server snapshot the cached rows descend from. Written only for rows that have one, so a
  * cache from before it existed decodes and never resumes.
  */
@@ -23,6 +29,8 @@ export const ShellCacheOrigin = Schema.Struct({
   databaseMigration: Schema.NullOr(Schema.Int),
   omitIdleSubagents: Schema.Boolean,
   omitOlderSettled: Schema.Boolean,
+  /** Absent on rows a client from before `SHELL_CACHE_ROWS_REVISION` saved. */
+  rowsRevision: Schema.optionalKey(Schema.Int),
   /** Epoch milliseconds of that snapshot; replay does not renew it. */
   snapshotAt: Schema.Number,
 });
