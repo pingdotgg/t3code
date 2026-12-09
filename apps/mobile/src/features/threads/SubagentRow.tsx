@@ -33,7 +33,6 @@ type SubagentRowSubagent = Pick<
   | "childThreadId"
   | "model"
   | "modelSelection"
-  | "driver"
   | "providerInstanceId"
   | "title"
   | "prompt"
@@ -41,7 +40,9 @@ type SubagentRowSubagent = Pick<
   | "progress"
   | "result"
   | "remoteChild"
->;
+> & {
+  readonly driver?: OrchestrationV2Subagent["driver"] | undefined;
+};
 
 export function SubagentRow(props: {
   readonly environmentId: EnvironmentId;

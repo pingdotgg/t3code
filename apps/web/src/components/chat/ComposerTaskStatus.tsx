@@ -16,6 +16,7 @@ export function ComposerTaskStatus({ steps }: { steps: ReadonlyArray<Orchestrati
   const completed = steps.filter((step) => step.status === "completed").length;
   const running = steps.filter((step) => step.status === "running").length;
   const current = steps.find((step) => step.status === "running");
+  const allCompleted = completed === steps.length;
   const completedPercent = (completed / steps.length) * 100;
   const runningPercent = (running / steps.length) * 100;
   return (
@@ -26,12 +27,26 @@ export function ComposerTaskStatus({ steps }: { steps: ReadonlyArray<Orchestrati
     >
       <ComposerRequestCard.Header
         render={<CollapsibleTrigger render={<button type="button" />} />}
-        icon={<ListTodoIcon className="text-muted-foreground" />}
+        icon={
+          allCompleted ? (
+            <CheckCircle2Icon className="text-success-foreground" />
+          ) : (
+            <ListTodoIcon className="text-muted-foreground" />
+          )
+        }
         title={gt({ context: "heading of the agent's task list" })`Tasks`}
-        sub={expanded ? null : current?.text}
+        sub={
+          allCompleted ? (
+            <span className="@max-[460px]/composer-surface:hidden">
+              {gt({ context: "status when every task in the list is done" })`All completed`}
+            </span>
+          ) : expanded ? null : (
+            current?.text
+          )
+        }
         trailing={
           <>
-            {!expanded ? (
+            {!expanded && !allCompleted ? (
               steps.length <= MAX_SEGMENTED_TASK_BARS ? (
                 <span className="me-2 flex max-w-28 items-center gap-1 sm:max-w-44" aria-hidden>
                   {steps.map((step) => (
@@ -42,7 +57,7 @@ export function ComposerTaskStatus({ steps }: { steps: ReadonlyArray<Orchestrati
                         step.status === "completed"
                           ? "bg-muted-foreground/75"
                           : step.status === "running"
-                            ? "bg-muted-foreground/40"
+                            ? "bg-info-foreground/85"
                             : "bg-muted-foreground/15",
                       )}
                     />
@@ -61,7 +76,7 @@ export function ComposerTaskStatus({ steps }: { steps: ReadonlyArray<Orchestrati
                   ) : null}
                   {runningPercent > 0 ? (
                     <span
-                      className="h-full bg-muted-foreground/40"
+                      className="h-full bg-info-foreground/85"
                       style={{ width: `${runningPercent}%` }}
                     />
                   ) : null}
@@ -87,10 +102,19 @@ export function ComposerTaskStatus({ steps }: { steps: ReadonlyArray<Orchestrati
             >
               {step.status === "completed" ? (
                 <CheckCircle2Icon aria-hidden className="size-3 shrink-0 text-success-foreground" />
+              ) : step.status === "running" ? (
+                <CircleIcon aria-hidden className="size-3 shrink-0 text-info-foreground" />
               ) : (
                 <CircleIcon aria-hidden className="size-3 shrink-0" />
               )}
-              <span className="min-w-0 flex-1 truncate">{step.text}</span>
+              <span
+                className={cn(
+                  "min-w-0 flex-1 truncate",
+                  step.status === "running" && "text-foreground/90",
+                )}
+              >
+                {step.text}
+              </span>
               <span className="text-dim-foreground tabular-nums">
                 {step.status === "running"
                   ? gt({ context: "task step that is running" })`now`

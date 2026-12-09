@@ -360,18 +360,22 @@ function launcherSurfaceActions(
   const actions = SURFACE_LAUNCHER_ENTRIES.flatMap<SurfaceLauncherAction>(({ kind, shortcut }) =>
     kind === "pull-requests" || kind === "side-chat"
       ? []
-      : kind === "pull-request"
-        ? pullRequest
-          ? [{ kind, shortcut, available: true, onClick: pullRequest.onClick }]
+      : kind === "subagents"
+        ? openers.available.subagents
+          ? [{ kind, shortcut, available: true, onClick: () => openSurface(kind) }]
           : []
-        : [
-            {
-              kind,
-              shortcut,
-              available: openers.available[kind],
-              onClick: () => openSurface(kind),
-            },
-          ],
+        : kind === "pull-request"
+          ? pullRequest
+            ? [{ kind, shortcut, available: true, onClick: pullRequest.onClick }]
+            : []
+          : [
+              {
+                kind,
+                shortcut,
+                available: openers.available[kind],
+                onClick: () => openSurface(kind),
+              },
+            ],
   );
   return { actions, pullRequest };
 }
