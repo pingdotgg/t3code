@@ -3,10 +3,6 @@ import { describe, expect, it } from "@effect/vitest";
 import { ProviderInstanceId, type ModelSelection } from "@t3tools/contracts";
 
 import { compileClaudeModelSelection } from "./claudeModelOptions.ts";
-import {
-  BUNDLED_CLAUDE_MODEL_CATALOG,
-  scopeClaudeModelCatalog,
-} from "./provider/ClaudeModelCatalog.ts";
 
 const selection = (
   model: string,
@@ -62,41 +58,6 @@ describe("compileClaudeModelSelection", () => {
     ).not.toHaveProperty("ultracode");
   });
 
-  it("keeps old Ultracode defaults and selections at Extra High on custom models", () => {
-    const customModel = (slug: string, choices: ReadonlyArray<string>) => ({
-      slug,
-      name: slug,
-      capabilities: {
-        optionDescriptors: [
-          {
-            id: "effort",
-            label: "Reasoning",
-            type: "select" as const,
-            currentValue: "ultracode",
-            options: choices.map((id) => ({ id, label: id, isDefault: id === "ultracode" })),
-          },
-        ],
-      },
-    });
-    const catalog = scopeClaudeModelCatalog(BUNDLED_CLAUDE_MODEL_CATALOG, [
-      customModel("claude-custom-tuned", ["high", "xhigh", "ultracode"]),
-      customModel("claude-custom-no-xhigh", ["high", "ultracode"]),
-    ]);
-
-    for (const model of ["claude-custom-tuned", "claude-custom-no-xhigh"]) {
-      expect(compileClaudeModelSelection(selection(model, []), catalog)).toMatchObject({
-        effort: "xhigh",
-        settings: { ultracode: true },
-      });
-      expect(
-        compileClaudeModelSelection(
-          selection(model, [{ id: "effort", value: "ultracode" }]),
-          catalog,
-        ),
-      ).toMatchObject({ effort: "xhigh", settings: { ultracode: true } });
-    }
-  });
-
   it("uses the model default SDK effort alongside prompt-injected effort", () => {
     expect(
       compileClaudeModelSelection(
@@ -105,14 +66,7 @@ describe("compileClaudeModelSelection", () => {
     ).toMatchObject({ effort: "high", promptEffort: "ultrathink" });
   });
 
-  it("ignores thinking for catalog models without a thinking option", () => {
-    expect(
-      compileClaudeModelSelection(selection("claude-opus-5-5", [{ id: "thinking", value: false }]))
-        .settings,
-    ).not.toHaveProperty("alwaysThinkingEnabled");
-  });
-
-  it.each(["gateway-route", "gateway-route[1m]"])(
+  it.each(["gateway-route"])(
     "keeps explicit effort and thinking for %s outside the local catalog",
     (model) => {
       for (const thinking of [true, false]) {

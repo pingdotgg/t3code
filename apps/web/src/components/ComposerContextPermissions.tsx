@@ -64,7 +64,7 @@ export function ComposerContextPermissions(props: {
               <ComposerControl
                 size="xs"
                 className="ms-auto min-w-0 shrink-0"
-                aria-label={gt("Permissions: {label}", { label })}
+                aria-label={gt`Permissions: ${{ label }}`}
                 data-composer-context-control
               />
             }

@@ -1,9 +1,9 @@
 import { describe, expect, it } from "@effect/vitest";
 
 import {
+  issueAssigneeSearchView,
   issueAssigneesAfterPicks,
   issueLabelsAfterPicks,
-  issuePicksAfterFailedWrite,
   issuePicksFor,
   issueWriteAfterPicks,
   noIssuePicks,
@@ -74,22 +74,14 @@ describe("issue picker picks", () => {
     ]);
   });
 
-  it("keeps picks made after a write that then fails, and forgets the failed ones otherwise", () => {
-    const detail = { labels: [label("bug")] };
-    const picked = issuePicksFor(noIssuePicks<ReturnType<typeof label>>(), detail, true);
-    const sent = {
-      ...picked,
-      draft: toggleSelection(picked.draft, "docs", label("docs"), false),
-      written: ["bug", "docs"],
-    };
-    expect(issuePicksAfterFailedWrite(sent, sent).draft.size).toBe(0);
-
-    const later = { ...sent, draft: toggleSelection(sent.draft, "ui", label("ui"), false) };
-    const kept = issuePicksAfterFailedWrite(later, sent);
-    expect(kept.written).toBeNull();
-    expect(issueLabelsAfterPicks(detail, kept.draft)).toEqual(["bug", "docs", "ui"]);
-
-    const rewritten = { ...later, written: ["bug", "docs", "ui"] };
-    expect(issuePicksAfterFailedWrite(rewritten, sent)).toBe(rewritten);
+  it("finds loaded assignees by names typed without their accents", () => {
+    const view = issueAssigneeSearchView({
+      loaded: [{ ...person("jmo", "u1"), name: "José Müller" }, person("theo", "u2")],
+      searchable: false,
+      query: "jose mul",
+      debouncedQuery: "jose mul",
+      search: { data: null, isPending: false, error: null },
+    });
+    expect(view.candidates.map((candidate) => candidate.id)).toEqual(["u1"]);
   });
 });

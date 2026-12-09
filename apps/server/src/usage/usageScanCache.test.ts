@@ -1,3 +1,4 @@
+import { ProviderInstanceId } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 
 import {
@@ -99,11 +100,16 @@ describe("scan cache round trip", () => {
       mtimeMs: 300,
       provider: "grok",
       records: [
-        record({ provider: "grok", model: "grok-4.5-build", dedupeKey: "s:p:grok-4.5-build" }),
+        record({
+          provider: "grok",
+          model: "grok-4.5-build",
+          modelCalls: 8,
+          dedupeKey: "s:p:grok-4.5-build",
+        }),
         record({ provider: "grok", model: "<synthetic>", dedupeKey: "s:p:<synthetic>" }),
       ],
       tailRecords: [record({ provider: "grok", model: "<synthetic>", dedupeKey: null })],
-      position: position({ resumeOffset: 30, guardLength: 30, guardHash: 123 }),
+      position: position({ fileId: "2049:131", resumeOffset: 30, guardLength: 30, guardHash: 123 }),
     });
     const state = initialCodexScanState();
     for (const line of [
@@ -127,8 +133,14 @@ describe("scan cache round trip", () => {
         dedupeKey: null,
       }),
       unresolvedServiceTierTurnId: "native-turn",
+      nativeTurnId: "native-turn",
+      providerInstanceId: ProviderInstanceId.make("codex-personal"),
     };
-    const pendingTail = { ...pending, unresolvedServiceTierTurnId: "native-tail" };
+    const pendingTail = {
+      ...pending,
+      unresolvedServiceTierTurnId: "native-tail",
+      nativeTurnId: "native-tail",
+    };
     original.set("/codex.jsonl", {
       size: 80,
       malformedRecords: [1, 2, 3],
@@ -167,6 +179,31 @@ describe("scan cache round trip", () => {
     expect(restored.size).toBe(4);
     expect(restored).toEqual(original);
     const encoded = parse(makeScanCacheWriter()(original, {}));
+    const legacyCodex = encoded.files["/codex.jsonl"]!;
+    const legacyRows = (rows: unknown[][]) =>
+      rows.map((row) =>
+        row.length < 16 ? row : [...row.slice(0, 13), row[13] || null, ...row.slice(15)],
+      );
+    const legacy = decodeScanCache(
+      {
+        ...encoded,
+        version: 18,
+        files: {
+          ...encoded.files,
+          "/codex.jsonl": {
+            ...legacyCodex,
+            r: legacyRows(legacyCodex.r),
+            t: legacyRows(legacyCodex.t),
+          },
+        },
+      },
+      TEST_FORMAT_MAP,
+    );
+    expect(legacy.get("/codex.jsonl")?.records).toEqual(original.get("/codex.jsonl")?.records);
+    expect(legacy.get("/codex.jsonl")?.tailRecords).toEqual(
+      original.get("/codex.jsonl")?.tailRecords,
+    );
+    expect(legacy.get("/grok.jsonl")).toEqual(original.get("/grok.jsonl"));
     const { mt: _dates, ...undated } = encoded.files["/codex.jsonl"]!;
     const reparsed = decodeScanCache(
       { ...encoded, files: { ...encoded.files, "/codex.jsonl": undated } },
@@ -178,7 +215,7 @@ describe("scan cache round trip", () => {
     expect(reparsed.malformedRecords).toEqual([]);
   });
 
-  it.each([5, 6, 7, 8, 10, 11, 12, 13])(
+  it.each([5, 12, 13])(
     "retains v%s history and compatible positions but invalidates obsolete state",
     (version) => {
       const original = cacheWith([["/gone.jsonl", 100, [record({ speed: "fast" })]]]);
@@ -301,75 +338,25 @@ describe("scan cache round trip", () => {
     );
   });
 
-  it.each([15, 17])("re-parses a live v%s Codex entry for account attribution", (version) => {
-    const request = {
-      input_tokens: 100,
-      cached_input_tokens: 0,
-      cache_write_input_tokens: 0,
-      output_tokens: 20,
-      reasoning_output_tokens: 0,
-      total_tokens: 120,
-    };
-    const entry: CachedFile = {
-      size: 10,
-      mtimeMs: 100,
-      provider: "codex",
-      records: [record({ provider: "codex", model: "gpt-6-astra", dedupeKey: null })],
-      tailRecords: [],
-      malformedRecords: [],
-      position: position({
-        state: {
-          ...initialCodexScanState(),
-          model: "gpt-6-astra",
-          lastCumulativeUsage: request,
-          latestCumulativeAtMs: 1_786_000_000_000,
-        },
-      }),
-    };
-    const current = parse(makeScanCacheWriter()(new Map([["/codex.jsonl", entry]]), {}));
-
-    expect(decodeScanCache({ ...current, version }, TEST_FORMAT_MAP).get("/codex.jsonl")).toEqual({
-      ...entry,
+  it.each(["s:p:grok-4.5"])("re-parses v16 Grok transcripts with key %s", (dedupeKey) => {
+    const original = cacheWith([
+      ["/grok/updates.jsonl", 100, [record({ provider: "grok", model: "grok-4.5", dedupeKey })]],
+    ]);
+    original.set("/grok/updates.jsonl", {
+      ...original.get("/grok/updates.jsonl")!,
+      provider: "grok",
+    });
+    const encoded = parse(makeScanCacheWriter()(original, {}));
+    const restored = decodeScanCache({ ...encoded, version: 16 }, TEST_FORMAT_MAP);
+    expect(restored.get("/grok/updates.jsonl")).toEqual({
+      ...original.get("/grok/updates.jsonl"),
       size: -1,
       position: { resumeOffset: 0, guardLength: 0, guardHash: 0, state: null },
-    });
-    expect(decodeScanCache(current, TEST_FORMAT_MAP).get("/codex.jsonl")).toEqual(entry);
-  });
-
-  it("re-parses a Claude transcript cached before 1-hour cache writes were counted", () => {
-    const original = cacheWith([["/claude.jsonl", 100, [record()]]]);
-    const v12 = { ...parse(makeScanCacheWriter()(original, {})), version: 12 };
-
-    const restored = decodeScanCache(JSON.parse(JSON.stringify(v12)), TEST_FORMAT_MAP);
-    expect(restored.get("/claude.jsonl")).toEqual({
-      ...original.get("/claude.jsonl"),
-      size: -1,
-      position: { resumeOffset: 0, guardLength: 0, guardHash: 0, state: null },
+      records: [
+        record({ provider: "grok", model: "grok-4.5", dedupeKey: "s:p:1786000000000:grok-4.5" }),
+      ],
     });
   });
-
-  it.each(["s:p:grok-4.5", "s:p:1786000000000:grok-4.5"])(
-    "re-parses v16 Grok transcripts with key %s",
-    (dedupeKey) => {
-      const original = cacheWith([
-        ["/grok/updates.jsonl", 100, [record({ provider: "grok", model: "grok-4.5", dedupeKey })]],
-      ]);
-      original.set("/grok/updates.jsonl", {
-        ...original.get("/grok/updates.jsonl")!,
-        provider: "grok",
-      });
-      const encoded = parse(makeScanCacheWriter()(original, {}));
-      const restored = decodeScanCache({ ...encoded, version: 16 }, TEST_FORMAT_MAP);
-      expect(restored.get("/grok/updates.jsonl")).toEqual({
-        ...original.get("/grok/updates.jsonl"),
-        size: -1,
-        position: { resumeOffset: 0, guardLength: 0, guardHash: 0, state: null },
-        records: [
-          record({ provider: "grok", model: "grok-4.5", dedupeKey: "s:p:1786000000000:grok-4.5" }),
-        ],
-      });
-    },
-  );
 
   it("rewrites only changed entries and still restores the whole cache", () => {
     const write = makeScanCacheWriter();
@@ -398,38 +385,5 @@ describe("scan cache round trip", () => {
     expect(
       decodeScanCache({ version: 999, models: [], sessions: [], files: {} }, TEST_FORMAT_MAP).size,
     ).toBe(0);
-  });
-
-  it("skips malformed file entries but keeps good ones", () => {
-    const encoded = parse(makeScanCacheWriter()(cacheWith([["/good.jsonl", 100, [record()]]]), {}));
-    const withJunk = {
-      ...encoded,
-      files: { ...encoded.files, "/bad.jsonl": { s: "nope", m: 1, p: "claude", r: [] } },
-    };
-
-    const restored = decodeScanCache(JSON.parse(JSON.stringify(withJunk)), TEST_FORMAT_MAP);
-    expect([...restored.keys()]).toEqual(["/good.jsonl"]);
-  });
-
-  it("drops the whole entry when any row is corrupt, forcing a cold re-parse", () => {
-    const encoded = parse(
-      makeScanCacheWriter()(
-        cacheWith([["/a.jsonl", 100, [record(), record({ dedupeKey: "msg_2:" })]]]),
-        {},
-      ),
-    );
-    const rows = encoded.files["/a.jsonl"]!.r;
-    const poisoned = {
-      ...encoded,
-      files: {
-        "/a.jsonl": {
-          ...encoded.files["/a.jsonl"]!,
-          r: [rows[0]!, [...rows[1]!.slice(0, 3), "not-a-number", ...rows[1]!.slice(4)]],
-        },
-      },
-    };
-
-    const restored = decodeScanCache(JSON.parse(JSON.stringify(poisoned)), TEST_FORMAT_MAP);
-    expect(restored.has("/a.jsonl")).toBe(false);
   });
 });

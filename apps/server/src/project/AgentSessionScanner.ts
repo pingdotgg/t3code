@@ -10,6 +10,7 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   resolveProviderInstanceEnabled,
+  trimAsciiWhitespace,
   type AgentSessionProjectCandidate,
   type AgentSessionProjectGit,
   type AgentSessionScanResult,
@@ -29,7 +30,6 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
-import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import { isBareGitConfig, parseOriginUrlFromGitConfig } from "@t3tools/shared/git";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { normalizeProjectPathForComparison } from "@t3tools/shared/path";
@@ -45,6 +45,7 @@ import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import { piHome, resolvePiSessionsDir } from "@t3tools/provider-pi/server/usage";
 import * as ServerSettings from "../serverSettings.ts";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
+import { parseGitfileTarget } from "./worktreeContainer.ts";
 import {
   createTranscriptJsonReader,
   createTranscriptJsonSelector,
@@ -321,14 +322,16 @@ function isTextContentBlock(block: typeof TranscriptContentBlock.Type): boolean 
   return block.type === "text" || block.type === "input_text" || block.type === "output_text";
 }
 
+const trimBlankLines = (text: string) => text.replace(/^\s*\n/, "").trimEnd();
+
 function extractText(
   content: string | ReadonlyArray<typeof TranscriptContentBlock.Type> | undefined,
 ): string {
-  if (typeof content === "string") return content.trim();
+  if (typeof content === "string") return trimBlankLines(content);
   if (content === undefined) return "";
   return content
     .filter(isTextContentBlock)
-    .map((block) => block.text?.trim() ?? "")
+    .map((block) => trimBlankLines(block.text ?? ""))
     .filter((text) => text.length > 0)
     .join("\n");
 }
@@ -465,8 +468,17 @@ function claudeCommand(text: string): { readonly text: string; readonly titleTex
   return { text: args.length === 0 ? name : `${name} ${args}`, titleText: args };
 }
 
+// Claude Desktop injects this reminder into sessions without a chosen folder.
+const CLAUDE_DESKTOP_SCRATCH_REMINDER =
+  /^<system-reminder>\s*The user started this session without choosing a project folder, so your working directory is a scratch workspace the app created for it:[\s\S]*?<\/system-reminder>(?:\r?\n)?/;
+
 /** What a Claude user turn shows the user typed, and the part of it that may name the thread. */
 function claudeUserText(text: string): { readonly text: string; readonly titleText: string } {
+  const reminder = CLAUDE_DESKTOP_SCRATCH_REMINDER.exec(text);
+  if (reminder !== null) {
+    const request = text.slice(reminder[0].length);
+    return { text: request, titleText: request };
+  }
   const outputEnd = claudeUiOutputEnd(text);
   if (
     outputEnd === text.length ||
@@ -503,13 +515,29 @@ function claudeTitle(title: string | undefined): string | undefined {
 // envelope; title them after the prompt inside it.
 const WAKE_ENVELOPE = /^\s*<wake(?:\s[^>]*)?>([\s\S]*?)(?:<\/wake>|$)/;
 
+// Claude Desktop project context can precede the actual request.
+const CLAUDE_PROJECT_TITLE_PREAMBLE =
+  /^<project id="chan_[^"\s]+" type="project">(?:[\s\S]*?<\/project>\s*|$)/;
+
+const titleGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
 function deriveTitle(source: AgentSessionSource, text: string): string | undefined {
-  const request = (source === "codex" ? text.replace(CODEX_TITLE_PREAMBLE, "") : text).replace(
-    WAKE_ENVELOPE,
-    "$1",
-  );
+  const request = (
+    source === "codex"
+      ? text.replace(CODEX_TITLE_PREAMBLE, "")
+      : source === "claudeAgent"
+        ? text.replace(CLAUDE_PROJECT_TITLE_PREAMBLE, "")
+        : text
+  ).replace(WAKE_ENVELOPE, "$1");
   const line = request.trim().split("\n")[0] ?? "";
-  return line.slice(0, splitsSurrogatePair(line, 100) ? 99 : 100).trim() || undefined;
+  if (line.length <= 100) return line.trim() || undefined;
+  // Cut between grapheme clusters so a flag or joined emoji is never left half drawn.
+  let title = "";
+  for (const { segment } of titleGraphemes.segment(line)) {
+    if (title.length + segment.length > 100) break;
+    title += segment;
+  }
+  return title.trim() || undefined;
 }
 
 // Pi keeps abandoned branches in the file; its active branch runs from the last entry to the root.
@@ -639,7 +667,7 @@ function parseAgentSessionRecords(
         const turnId = codexTurnId(record.payload.internal_chat_message_metadata_passthrough);
         const text = extractText(record.payload.content);
         if (turnId !== null && text.length > 0) {
-          responseUsersInTurn.push({ index: recordIndex, turnId, text });
+          responseUsersInTurn.push({ index: recordIndex, turnId, text: text.trim() });
         }
       }
     }
@@ -1149,8 +1177,8 @@ export const make = Effect.gen(function* () {
     const pointerTexts = yield* readGitFiles(pointers.map(({ gitPath }) => gitPath));
     const linkedWorktrees: Array<{ directory: string; gitDir: string }> = [];
     for (const { directory, gitPath } of pointers) {
-      const target = /^gitdir:\s*(.+)$/m.exec(pointerTexts.get(gitPath) ?? "")?.[1]?.trim();
-      if (target === undefined || target.length === 0) {
+      const target = parseGitfileTarget(pointerTexts.get(gitPath) ?? "");
+      if (target === undefined) {
         identities.set(directory, { _tag: "NotGit" });
         continue;
       }
@@ -1548,14 +1576,14 @@ export const make = Effect.gen(function* () {
       Effect.gen(function* () {
         const file = yield* fileSystem.open(indexPath, { flag: "r" });
         const size = Number((yield* file.stat).size);
-        const start = Math.max(0, size - MAX_CODEX_SESSION_INDEX_BYTES);
+        const start = Math.max(0, size - MAX_CODEX_SESSION_INDEX_BYTES - 1);
         yield* file.seek(BigInt(start), "start");
         const bytes = yield* file.readAlloc(size - start);
         const contents = Option.match(bytes, {
           onNone: () => "",
           onSome: (value) => new TextDecoder().decode(value),
         });
-        // A tail read can start mid-record.
+        // A tail read starts one byte early so a preceding newline keeps the first complete record.
         return parseCodexThreadNames(
           start > 0 ? contents.slice(contents.indexOf("\n") + 1) : contents,
         );
@@ -2221,10 +2249,25 @@ export const make = Effect.gen(function* () {
       if (gitDir !== null) {
         const headPath = path.join(gitDir, "HEAD");
         const head = (yield* readGitFiles([headPath])).get(headPath) ?? "";
-        worktree = {
-          path: resolved,
-          branch: /^ref: refs\/heads\/(.+)$/.exec(head.trim())?.[1] ?? null,
-        };
+        let branch = /^ref: refs\/heads\/(.+)$/.exec(trimAsciiWhitespace(head))?.[1] ?? null;
+        // Reftable repositories keep this placeholder in HEAD, so only Git knows the branch.
+        if (branch === ".invalid") {
+          const result = yield* processRunner
+            .run({
+              command: "git",
+              args: ["-C", resolved, "symbolic-ref", "--quiet", "HEAD"],
+              timeout: GIT_FILE_READ_DEADLINE,
+              timeoutBehavior: "timedOutResult",
+              maxOutputBytes: MAX_GIT_FILE_BYTES,
+              outputMode: "truncate",
+            })
+            .pipe(Effect.option);
+          branch =
+            Option.isSome(result) && result.value.code === 0
+              ? (/^refs\/heads\/(.+)$/.exec(trimAsciiWhitespace(result.value.stdout))?.[1] ?? null)
+              : null;
+        }
+        worktree = { path: resolved, branch };
       }
       worktreesByDirectory.set(resolved, worktree);
       return worktree;
@@ -2272,28 +2315,51 @@ export const make = Effect.gen(function* () {
     const decompressionBudget = { bytesRemaining: MAX_IMPORT_BYTES };
     let transcriptsRemaining = MAX_IMPORT_TRANSCRIPTS;
     const codexRolloutPaths = new Map<ProviderInstanceId, ReadonlyMap<string, string>>();
-    const codexRolloutPath = (providerInstanceId: ProviderInstanceId, rolloutId: string) => {
+    const codexArchivedRolloutPaths = new Map<string, ReadonlyMap<string, string>>();
+    const indexCodexRollouts = (filePaths: ReadonlyArray<string>) =>
+      new Map(
+        filePaths.flatMap((filePath) => {
+          const match = CODEX_ROLLOUT_ID_PATTERN.exec(filePath);
+          const id = match?.[2] ?? match?.[1];
+          return id === undefined ? [] : [[id, filePath] as const];
+        }),
+      );
+    // A history base may have been archived; archived rollouts are only read as bases, never imported.
+    const codexRolloutPath = Effect.fnUntraced(function* (
+      providerInstanceId: ProviderInstanceId,
+      homePath: string,
+      rolloutId: string,
+    ) {
       let paths = codexRolloutPaths.get(providerInstanceId);
       if (paths === undefined) {
-        paths = new Map(
+        paths = indexCodexRollouts(
           candidates.flatMap((candidate) =>
             candidate.source === "codex" && candidate.providerInstanceId === providerInstanceId
-              ? candidate.transcripts.flatMap((transcript) => {
-                  const match = CODEX_ROLLOUT_ID_PATTERN.exec(transcript.filePath);
-                  const id = match?.[2] ?? match?.[1];
-                  return id === undefined ? [] : [[id, transcript.filePath] as const];
-                })
+              ? candidate.transcripts.map((transcript) => transcript.filePath)
               : [],
           ),
         );
         codexRolloutPaths.set(providerInstanceId, paths);
       }
-      return paths.get(rolloutId);
-    };
+      const found = paths.get(rolloutId);
+      if (found !== undefined) return found;
+      let archived = codexArchivedRolloutPaths.get(homePath);
+      if (archived === undefined) {
+        const archiveDir = path.join(homePath, "archived_sessions");
+        archived = indexCodexRollouts(
+          (yield* listDirectory(archiveDir))
+            .filter((entry) => entry.startsWith("rollout-"))
+            .map((entry) => path.join(archiveDir, entry)),
+        );
+        codexArchivedRolloutPaths.set(homePath, archived);
+      }
+      return archived.get(rolloutId);
+    });
     // Reads the prefixes a rewound rollout inherits, oldest first. Without all of
     // them the rollout is imported on its own, as before.
     const readCodexHistoryBase = Effect.fn("AgentSessionScanner.readCodexHistoryBase")(function* (
       providerInstanceId: ProviderInstanceId,
+      homePath: string,
       records: ReadonlyArray<DecodedTranscriptRecord>,
       historyBytes: number,
     ) {
@@ -2302,7 +2368,7 @@ export const make = Effect.gen(function* () {
       for (let base = codexHistoryBase(records); base !== undefined;) {
         const filePath = visited.has(base.thread_id)
           ? undefined
-          : codexRolloutPath(providerInstanceId, base.thread_id);
+          : yield* codexRolloutPath(providerInstanceId, homePath, base.thread_id);
         if (filePath === undefined) return null;
         const compressed = isCompressedTranscript(filePath);
         if (
@@ -2392,6 +2458,7 @@ export const make = Effect.gen(function* () {
             candidate.source === "codex"
               ? yield* readCodexHistoryBase(
                   candidate.providerInstanceId,
+                  candidate.homePath,
                   snapshot.records,
                   snapshot.historyBytes,
                 )

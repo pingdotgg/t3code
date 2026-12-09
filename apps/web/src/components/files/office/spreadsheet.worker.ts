@@ -5,14 +5,20 @@ import {
   toTsv,
   type SheetInfo,
   type WorkbookHandle,
-  type XlsxCellRead,
   type XlsxRangeTarget,
 } from "@betteroffice/xlsx";
 import type { CellRange } from "@betteroffice/xlsx/headless";
-import { anchorRange, attempt, lastCell, parseRange, parseSpans } from "./sheet-cells";
+import {
+  anchorRange,
+  attempt,
+  isSignedNumberDisplay,
+  lastCell,
+  parseRange,
+  parseSpans,
+} from "./sheet-cells";
 import type { WorkbookView } from "../officePreviewProtocol";
-import { chartFonts, drawFrame, paintFrame, withoutGridlines } from "./sheet-frame";
-import { maximumTrackSize, minimumTrackSize } from "./sheet-sizing";
+import { chartFonts, drawFrame, paintFrame } from "./sheet-frame";
+import { maximumColumnWidth, maximumRowHeight, minimumTrackSize } from "./sheet-sizing";
 import { sheetFonts } from "./sheet-fonts";
 import { frozenSize } from "./sheet-paint";
 import type { SheetLayout, SheetMethods, SheetTab } from "./sheet-protocol";
@@ -29,9 +35,7 @@ type Opened = {
   readonly ends: Map<string, { readonly x: number; readonly y: number } | undefined>;
   /** The one canvas every frame paints on and hands over as a bitmap. */
   readonly surface: OffscreenCanvas;
-  /** The sheets whose view hides gridlines, which the engine draws on every sheet. */
-  readonly hiddenGridlines: ReadonlySet<number>;
-  readonly themeFonts: WorkbookView["themeFonts"];
+  readonly view: WorkbookView;
 };
 
 /** The workbook this worker opened, once it has. */
@@ -55,8 +59,7 @@ serveWorker<SheetMethods>({
       info,
       ends: new Map(),
       surface: new OffscreenCanvas(1, 1),
-      hiddenGridlines: new Set(input.view.hiddenGridlines),
-      themeFonts: input.view.themeFonts,
+      view: input.view,
     };
 
     const tabs = visibleTabs(workbook, info);
@@ -93,15 +96,18 @@ serveWorker<SheetMethods>({
       input.axis === "row" ? input.index : 0,
       input.axis === "column" ? input.index : 0,
     );
-    const current = input.axis === "column" ? rect.w : rect.h;
+    const column = input.axis === "column";
+    const digitWidth = opened.view.digitWidth;
+    const current = column ? rect.w : rect.h;
+    const maximum = column ? maximumColumnWidth * digitWidth : maximumRowHeight;
+    const target = current + input.delta;
     const size = Math.max(
       minimumTrackSize,
-      Math.min(maximumTrackSize[input.axis], current + input.delta),
+      Math.min(maximum, column ? Math.round(target) : target),
     );
-    const operation =
-      input.axis === "column"
-        ? { type: "setColWidth", sheet: input.sheet, col: input.index, width: (size - 5) / 7 }
-        : { type: "setRowHeight", sheet: input.sheet, row: input.index, height: size * 0.75 };
+    const operation = column
+      ? { type: "setColWidth", sheet: input.sheet, col: input.index, width: size / digitWidth }
+      : { type: "setRowHeight", sheet: input.sheet, row: input.index, height: size * 0.75 };
     opened.info = opened.workbook.applyOps([operation]).sheetInfo;
     opened.ends.clear();
     const { chartWidth, chartHeight } = layout(opened.workbook, input.sheet);
@@ -115,10 +121,7 @@ serveWorker<SheetMethods>({
 
     if (!frame) return undefined;
 
-    const drawn = chartFonts(
-      opened.hiddenGridlines.has(input.sheet) ? withoutGridlines(frame) : frame,
-      opened.themeFonts,
-    );
+    const drawn = chartFonts(frame, opened.view.themeFonts);
 
     await loadFonts(drawn.tiles.map((tile) => tile.list));
 
@@ -186,7 +189,10 @@ serveWorker<SheetMethods>({
 
     return toTsv(
       cells.map((row) =>
-        row.map((cell) => ({ input: cell.displayText, isFormula: literal(cell) })),
+        row.map((cell) => ({
+          input: cell.displayText,
+          isFormula: cell.value.kind === "number" && isSignedNumberDisplay(cell.displayText),
+        })),
       ),
     );
   },
@@ -346,14 +352,4 @@ function visibleTabs(workbook: WorkbookHandle, info: SheetInfo): SheetTab[] {
   );
 
   return names.flatMap((name, index) => (hidden.has(index) ? [] : [{ index, name }]));
-}
-
-/**
- * Whether a cell's text pastes as it is. `toTsv` quotes text that a spreadsheet would read as a formula; a number shown
- * with a sign, such as "-12.50", is safe, and quoting it would paste text instead of the number.
- */
-function literal(cell: XlsxCellRead) {
-  return (
-    cell.value.kind === "number" && /^[-+][\d\s.,%\p{Sc}]+(?:e[-+]\d+)?$/iu.test(cell.displayText)
-  );
 }

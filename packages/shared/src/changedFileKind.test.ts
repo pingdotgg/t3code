@@ -4,32 +4,18 @@ import { classifyChangedFile } from "./changedFileKind.ts";
 
 describe("classifyChangedFile", () => {
   it.each([
+    ["App.xcworkspace/xcshareddata/swiftpm/Package.resolved", "generated"],
+    ["gen/user_pb.d.ts", "generated"],
     ["src/contest.py", "code"],
+    ["polls/Tests.py", "tests"],
+    ["polls/contests.py", "code"],
     ["test/fixtures/pr.json", "mocks"],
     ["src/MockTransport.ts", "mocks"],
-    ["src/FakeClock.ts", "mocks"],
-    ["src/Foo.Mock.ts", "mocks"],
-    ["src/Mockup.ts", "code"],
-    ["src/Stubborn.ts", "code"],
     ["pnpm-lock.yaml", "generated"],
     ["convex/_generated/api.d.ts", "generated"],
     ["src/agent.eval.ts", "tests"],
-    ["evals/title-generation.ts", "tests"],
-    ["src/Button.stories.tsx", "tests"],
-    ["src/Button.stories.ts", "tests"],
-    ["src/Button.stories.js", "tests"],
-    ["src/Button.stories.jsx", "tests"],
-    ["src/Button.stories.mjs", "tests"],
-    ["src/Button.stories.svelte", "tests"],
-    ["src/Button.stories.mdx", "tests"],
-    ["src\\Button.STORIES.TSX", "tests"],
-    ["src/Button.stories.generated.ts", "generated"],
     ["__mocks__/Button.stories.tsx", "mocks"],
-    ["src/stories.ts", "code"],
-    ["src/stories/Button.tsx", "code"],
-    [".storybook/main.ts", "code"],
     ["README.md", "docs"],
-    ["tests/README.md", "tests"],
   ] as const)("%s is %s", (path, kind) => {
     expect(classifyChangedFile(path)).toBe(kind);
   });

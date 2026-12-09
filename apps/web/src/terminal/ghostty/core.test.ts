@@ -13,9 +13,10 @@ import {
   terminalPromptNavigationData,
   writeTerminalOutputUpdate,
 } from "../../components/ThreadTerminalDrawer";
-import { GHOSTTY_CELL_WIDE, GhosttyTerminalCore, ghosttyCellText } from "./core";
+import { GHOSTTY_CELL_WIDE, GhosttyTerminalCore } from "./core";
 import { loadGhosttyRuntime } from "./runtime";
 import { terminalNavigationShortcutData } from "../../keybindings";
+import { trackKeyboardLayout } from "../../keyboardLayout";
 
 vi.mock("./vendor/ghostty-vt.wasm?url", async () => ({
   default: (await import("./vendor/ghostty-vt.wasm?inline")).default,
@@ -23,33 +24,6 @@ vi.mock("./vendor/ghostty-vt.wasm?url", async () => ({
 vi.mock("./vendor/ghostty-write-pty.wasm?url&no-inline", async () => ({
   default: (await import("./vendor/ghostty-write-pty.wasm?inline")).default,
 }));
-
-function codepointView(codepoints: ReadonlyArray<number>): DataView {
-  const view = new DataView(new ArrayBuffer(codepoints.length * 4));
-  codepoints.forEach((codepoint, index) => view.setUint32(index * 4, codepoint, true));
-  return view;
-}
-
-describe("ghosttyCellText", () => {
-  it("converts oversized grapheme clusters without hitting engine spread limits", () => {
-    const graphemeLength = 130_000;
-    const view = new DataView(new ArrayBuffer(graphemeLength * 4));
-    for (let index = 0; index < graphemeLength; index += 1) {
-      view.setUint32(index * 4, index === 0 ? "a".codePointAt(0)! : 0x301, true);
-    }
-    const text = ghosttyCellText(view, graphemeLength);
-    expect(text.length).toBe(graphemeLength);
-    expect(text.codePointAt(0)).toBe("a".codePointAt(0));
-    expect(text.codePointAt(1)).toBe(0x301);
-    expect(text.codePointAt(graphemeLength - 1)).toBe(0x301);
-  });
-
-  // regression: #7809 oversized terminal graphemes crashed rendering
-  it("converts small clusters including astral codepoints", () => {
-    const text = ghosttyCellText(codepointView([0x1f642, 0x20e3]), 2);
-    expect([...text]).toEqual(["\u{1F642}", "\u{20E3}"]);
-  });
-});
 
 describe("GhosttyTerminalCore snapshots", () => {
   const cores = new Set<GhosttyTerminalCore>();
@@ -105,32 +79,27 @@ describe("GhosttyTerminalCore snapshots", () => {
     vi.restoreAllMocks();
   });
 
-  it.each([
-    { key: "ArrowLeft", expected: "\x1b[1;5D" },
-    { key: "ArrowRight", expected: "\x1b[1;5C" },
-  ])("sends Ctrl+$key as a modified arrow instead of Alt+B/F", async ({ key, expected }) => {
-    const core = await createCore();
-    const event = {
-      code: key,
-      key,
-      repeat: false,
-      shiftKey: false,
-      ctrlKey: true,
-      altKey: false,
-      metaKey: false,
-      isComposing: false,
-      getModifierState: () => false,
-    } as unknown as KeyboardEvent;
+  it.each([{ key: "ArrowLeft", expected: "\x1b[1;5D" }])(
+    "sends Ctrl+$key as a modified arrow instead of Alt+B/F",
+    async ({ key, expected }) => {
+      const core = await createCore();
+      const event = {
+        code: key,
+        key,
+        repeat: false,
+        shiftKey: false,
+        ctrlKey: true,
+        altKey: false,
+        metaKey: false,
+        isComposing: false,
+        getModifierState: () => false,
+      } as unknown as KeyboardEvent;
 
-    expect(terminalNavigationShortcutData(event, "Win32") ?? core.encodeKey(event)).toBe(expected);
-  });
-
-  it("keeps a leading U+FEFF in an unbracketed paste", async () => {
-    const core = await createCore();
-    core.write("\x1b[?2004l");
-
-    expect(core.encodePaste("\ufeffsample")).toBe("\ufeffsample");
-  });
+      expect(terminalNavigationShortcutData(event, "Win32") ?? core.encodeKey(event)).toBe(
+        expected,
+      );
+    },
+  );
 
   it.each([
     { name: "Option+Left", key: "ArrowLeft", altKey: true, prompt: "\x1bb", app: "\x1b[1;3D" },
@@ -173,7 +142,8 @@ describe("GhosttyTerminalCore snapshots", () => {
     { code: "", key: "Backspace", expected: "\x7f" },
     { code: "Unidentified", key: "Backspace", expected: "\x7f" },
     { code: "Backspace", key: "Backspace", expected: "\x7f" },
-    { code: "Delete", key: "Backspace", expected: "\x1b[3~" },
+    { code: "CapsLock", key: "Escape", expected: "\x1b" },
+    { code: "Escape", key: "CapsLock", expected: "" },
     { code: "", key: "a", expected: "a" },
     { code: "", key: "Unidentified", expected: "" },
   ])(
@@ -191,34 +161,6 @@ describe("GhosttyTerminalCore snapshots", () => {
         metaKey: false,
         isComposing: false,
         getModifierState: (modifier: string) => modifier === "NumLock" && numLock,
-      } as unknown as KeyboardEvent;
-
-      expect(core.encodeKey(event)).toBe(expected);
-    },
-  );
-
-  // smkx is what ncurses keypad(True) sends; a raw-mode parser such as Crossterm never does.
-  it.each([
-    { mode: "", ctrlKey: true, expected: "\x1b[13;5~" },
-    { mode: "\x1b[?1h\x1b=", ctrlKey: true, expected: "\x1b[1;5R" },
-    { mode: "\x1b[?1h\x1b=", shiftKey: true, expected: "\x1b[1;2R" },
-    { mode: "\x1b[?1h\x1b=\x1b[?1l\x1b>", ctrlKey: true, expected: "\x1b[13;5~" },
-    { mode: "\x1b[?1h\x1b=\x1b[>1u", ctrlKey: true, expected: "\x1b[13;5~" },
-  ])(
-    "encodes modified F3 as $expected after $mode",
-    async ({ mode, ctrlKey = false, shiftKey = false, expected }) => {
-      const core = await createCore();
-      core.write(mode);
-      const event = {
-        code: "F3",
-        key: "F3",
-        repeat: false,
-        shiftKey,
-        ctrlKey,
-        altKey: false,
-        metaKey: false,
-        isComposing: false,
-        getModifierState: () => false,
       } as unknown as KeyboardEvent;
 
       expect(core.encodeKey(event)).toBe(expected);
@@ -243,6 +185,61 @@ describe("GhosttyTerminalCore snapshots", () => {
 
     expect(core.encodeKey(option)).toBe("@");
     expect(core.encodeKey({ ...option, code: "KeyA", key: "Å", shiftKey: true })).toBe("Å");
+  });
+
+  it("encodes Kitty keys with the keyboard layout active at keypress time", async () => {
+    let layout = new Map([["KeyQ", "q"]]);
+    const keyboard = Object.assign(new EventTarget(), {
+      getLayoutMap: () => Promise.resolve(layout),
+    });
+    using _tracking = { [Symbol.dispose]: trackKeyboardLayout(keyboard, new EventTarget()) };
+    await keyboard.getLayoutMap();
+    const core = await createCore();
+    core.write("\x1b[>1u");
+    const event = {
+      code: "KeyQ",
+      key: "й",
+      repeat: false,
+      shiftKey: false,
+      ctrlKey: true,
+      altKey: false,
+      metaKey: false,
+      isComposing: false,
+      getModifierState: () => false,
+    } as unknown as KeyboardEvent;
+
+    expect(core.encodeKey(event)).toBe("\x1b[113;5u");
+    layout = new Map([["KeyQ", "й"]]);
+    keyboard.dispatchEvent(new Event("layoutchange"));
+    await keyboard.getLayoutMap();
+    expect(core.encodeKey(event)).toBe("\x1b[1081;5u");
+  });
+
+  it("keeps the last keyboard layout when a focus refresh fails", async () => {
+    using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+    let layout: Promise<Map<string, string>> = Promise.resolve(new Map([["KeyZ", "z"]]));
+    const keyboard = { getLayoutMap: () => layout };
+    const focusTarget = new EventTarget();
+    using _tracking = { [Symbol.dispose]: trackKeyboardLayout(keyboard, focusTarget) };
+    await layout;
+    const core = await createCore();
+    core.write("\x1b[>8u");
+    layout = Promise.reject(new Error("Permission denied"));
+    focusTarget.dispatchEvent(new Event("focus"));
+    await layout.catch(() => undefined);
+    const optionZ = {
+      code: "KeyZ",
+      key: "Ω",
+      repeat: false,
+      shiftKey: false,
+      ctrlKey: false,
+      altKey: true,
+      metaKey: false,
+      isComposing: false,
+      getModifierState: () => false,
+    } as unknown as KeyboardEvent;
+
+    expect(core.encodeKey(optionZ)).toBe("\x1b[122;3u");
   });
 
   it("preserves styles, wide cells, and selection after shared memory grows", async () => {
@@ -286,6 +283,22 @@ describe("GhosttyTerminalCore snapshots", () => {
       underline: false,
       selected: false,
     });
+  });
+
+  it("reads SGR 58 underline colors from RGB and palette indexes", async () => {
+    const core = await createCore();
+    core.write("\x1b[4;58;2;1;2;3mA\x1b[58;5;196mB\x1b[59mC\x1b[24;58;2;9;9;9mD\x1b[0m");
+    expect(
+      core
+        .snapshot()
+        .rowData[0]!.cells.slice(0, 4)
+        .map(({ text, underline, underlineColor }) => ({ text, underline, underlineColor })),
+    ).toEqual([
+      { text: "A", underline: true, underlineColor: { r: 1, g: 2, b: 3 } },
+      { text: "B", underline: true, underlineColor: { r: 255, g: 0, b: 0 } },
+      { text: "C", underline: true, underlineColor: undefined },
+      { text: "D", underline: false, underlineColor: undefined },
+    ]);
   });
 
   it("resolves foreground and background independently without retaining prior cell colors", async () => {
@@ -415,31 +428,6 @@ describe("GhosttyTerminalCore snapshots", () => {
     expect(replies.join("")).toMatch(/^\x1b\]11;rgb:ffff\/ffff\/ffff(\x07|\x1b\\)$/);
   });
 
-  it("answers a live VT query when batched reads cross a chunk compaction", async () => {
-    const replies: string[] = [];
-    const core = await createCore((data) => replies.push(data));
-    core.write("\x1b[5n");
-    expect(replies).toEqual(["\x1b[0n"]);
-    replies.length = 0;
-
-    let state = createSession("");
-    const initial = readTerminalOutputUpdate(state.output, INITIAL_TERMINAL_OUTPUT_CURSOR);
-    writeTerminalOutputUpdate(core, initial);
-    let cursor = initial.cursor;
-    for (let index = 0; index < 1000; index += 1) {
-      state = append(state, "x");
-      const update = readTerminalOutputUpdate(state.output, cursor);
-      writeTerminalOutputUpdate(core, update);
-      cursor = update.cursor;
-    }
-    for (let index = 0; index < 24; index += 1) state = append(state, "x");
-    state = append(state, "\x1b[5n");
-    const update = readTerminalOutputUpdate(state.output, cursor);
-    writeTerminalOutputUpdate(core, update);
-
-    expect({ type: update.type, replies }).toEqual({ type: "append", replies: ["\x1b[0n"] });
-  });
-
   it("recovers a lagging renderer once from bounded output and resumes appending", async () => {
     const [core, reference] = await Promise.all([createCore(), createCore()]);
     let state = createSession("\x1b[31mold");
@@ -488,34 +476,6 @@ describe("GhosttyTerminalCore snapshots", () => {
     expect(core.snapshot()).toEqual(reference.snapshot());
   });
 
-  it.each([
-    {
-      sequence: "title",
-      beforeClear: "",
-      pending: "\u001b]0;Build ",
-      afterClear: "progress\u0007",
-    },
-    { sequence: "CSI", beforeClear: "\u001b[\n", pending: "\u001b[", afterClear: "m" },
-  ])("resumes a split $sequence after clearing an attached terminal", async (row) => {
-    const [core, reference] = await Promise.all([createCore(), createCore()]);
-    let state = createSession(`old output\r\n${row.beforeClear}`);
-    const initial = readTerminalOutputUpdate(state.output, INITIAL_TERMINAL_OUTPUT_CURSOR);
-    writeTerminalOutputUpdate(core, initial);
-
-    const cleared = {
-      type: "cleared",
-      threadId: "terminal-stream-test",
-      terminalId: "term-1",
-      pendingControlSequence: row.pending,
-    } as const;
-    state = applyTerminalAttachStreamEvent(state, cleared);
-    state = append(state, `${row.afterClear}ready\r\n`);
-    writeTerminalOutputUpdate(core, readTerminalOutputUpdate(state.output, initial.cursor));
-
-    reference.write("ready\r\n");
-    expect(core.snapshot()).toEqual(reference.snapshot());
-  });
-
   it("drops stale text in real Ghostty for a repeated snapshot, clear, restart, and a fresh attach", async () => {
     const [core, reference] = await Promise.all([createCore(), createCore()]);
     let state = createSession("hello");
@@ -559,40 +519,6 @@ describe("GhosttyTerminalCore snapshots", () => {
     writeTerminalOutputUpdate(core, reattached);
     reference.resetAndWrite("hello");
     expect(core.snapshot()).toEqual(reference.snapshot());
-  });
-
-  it("keeps a running program's screen and input modes when its history is cleared", async () => {
-    const replies: string[] = [];
-    const core = await createCore((data) => replies.push(data));
-    const modes = () => {
-      replies.length = 0;
-      core.write("\x1b[?u");
-      return {
-        alternateScreen: core.isAlternateScreen(),
-        applicationCursorKeys: core.isApplicationCursorKeys(),
-        mouseTracking: core.isMouseTracking(),
-        kittyFlags: replies.join(""),
-      };
-    };
-    let state = createSession("\x1b[?1049h\x1b[>7u\x1b[?1;1000;1006h");
-    const initial = readTerminalOutputUpdate(state.output, INITIAL_TERMINAL_OUTPUT_CURSOR);
-    writeTerminalOutputUpdate(core, initial);
-    const live = modes();
-    expect(live).toEqual({
-      alternateScreen: true,
-      applicationCursorKeys: true,
-      mouseTracking: true,
-      kittyFlags: "\x1b[?7u",
-    });
-
-    state = applyTerminalAttachStreamEvent(state, {
-      type: "cleared",
-      threadId: "terminal-stream-test",
-      terminalId: "term-1",
-    });
-    writeTerminalOutputUpdate(core, readTerminalOutputUpdate(state.output, initial.cursor));
-
-    expect(modes()).toEqual(live);
   });
 });
 

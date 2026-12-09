@@ -7,18 +7,18 @@ export type WizardNavigation =
 const IDENTITY_STEP = 1;
 const ACP_REGISTRY_IDENTITY_STEP = 1;
 
-const PROVIDER_STEP = msg("Provider", { $context: "wizard step" });
-const IDENTITY_STEP_LABEL = msg("Identity", { $context: "wizard step" });
+const PROVIDER_STEP = msg({ context: "wizard step" })`Provider`;
+const IDENTITY_STEP_LABEL = msg({ context: "wizard step" })`Identity`;
 
 export const ADD_PROVIDER_WIZARD_STEPS = [
   PROVIDER_STEP,
   IDENTITY_STEP_LABEL,
-  msg("Config", { $context: "wizard step" }),
+  msg({ context: "wizard step" })`Config`,
 ] as const;
 export const ACP_REGISTRY_WIZARD_STEPS = [
   PROVIDER_STEP,
   IDENTITY_STEP_LABEL,
-  msg("Sign in", { $context: "wizard step" }),
+  msg({ context: "wizard step" })`Sign in`,
 ] as const;
 export const LOCAL_ACP_WIZARD_STEPS = [PROVIDER_STEP, IDENTITY_STEP_LABEL] as const;
 
@@ -34,7 +34,7 @@ const EMPTY_PROVIDER_IDENTITY_DRAFT: ProviderIdentityDraft = {
   instanceIdOverride: null,
 };
 
-export function getProviderIdentityDraft(
+function getProviderIdentityDraft(
   drafts: Readonly<Record<string, ProviderIdentityDraft>>,
   driver: string,
 ): ProviderIdentityDraft {

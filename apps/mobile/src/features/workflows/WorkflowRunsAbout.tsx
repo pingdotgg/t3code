@@ -39,7 +39,7 @@ export function WorkflowRunsAbout(props: {
   const nodes = allWorkflowRunNodes(groupWorkflowRuns([], about.data.runs, about.data.questions));
   return (
     <View className="gap-2">
-      <PullRequestSectionHeading>{gt("Workflow runs")}</PullRequestSectionHeading>
+      <PullRequestSectionHeading>{gt`Workflow runs`}</PullRequestSectionHeading>
       {nodes.map((node) => {
         const state = workflowRunState(node, m);
         const question = node.questions[0];

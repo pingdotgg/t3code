@@ -10,7 +10,15 @@ export const RENDERED_MAX_LINES = 1_200_000;
 // use the worker-backed plain viewer.
 export const FULL_TEXT_MAX_BYTES = 64 * 1024 * 1024;
 export type TextPreviewRequest =
-  | { type: "open"; src?: string; text?: string; sizeBytes?: number; delimiter: "," | "\t" | null }
+  | {
+      type: "open";
+      src?: string;
+      text?: string;
+      truncated?: boolean;
+      sizeBytes?: number;
+      allowLargeFile?: boolean;
+      delimiter: "," | "\t" | null;
+    }
   | { type: "page"; index: number }
   | { type: "copy" };
 export type TextPreviewResult =
