@@ -362,14 +362,69 @@ export function boundCheckLogsWireBytes(
       "utf8",
     );
   const kept = [...projected];
-  const hasLogs = kept.some((entry) => entry.log !== null);
-  const stubReserve = hasLogs ? Math.min(1024, Math.floor(maxWireBytes / 4)) : 0;
-  while (
-    kept.length > 1 &&
-    kept[kept.length - 1]!.log === null &&
-    skeletonBytes(kept) > maxWireBytes - stubReserve
-  ) {
-    kept.pop();
+  let lastLogIndex = -1;
+  for (let i = kept.length - 1; i >= 0; i -= 1) {
+    if (kept[i]!.log !== null) {
+      lastLogIndex = i;
+      break;
+    }
+  }
+  if (lastLogIndex >= 0 && lastLogIndex < kept.length - 1) {
+    // Count a bounded detail footprint per trailing stub so unread stubs cannot starve actual logs
+    // without dropping an annotation-heavy provider entry.
+    const STUB_DETAIL_FOOTPRINT_BYTES = 256;
+    const WRAPPER_BYTES = Buffer.byteLength('{"checks":[]}', "utf8");
+    const entryFootprint = (item: ProviderCheckLog) =>
+      Buffer.byteLength(
+        JSON.stringify(
+          item.log !== null
+            ? {
+                name: item.name,
+                url: item.url,
+                log: "",
+                truncated: item.truncated,
+                detail: item.detail === null ? null : "",
+              }
+            : {
+                name: item.name,
+                url: item.url,
+                log: null,
+                truncated: item.truncated,
+                detail:
+                  item.detail === null
+                    ? null
+                    : sliceHeadByJsonBytes(item.detail, STUB_DETAIL_FOOTPRINT_BYTES).text,
+              },
+        ),
+        "utf8",
+      );
+    const footprints = kept.map(entryFootprint);
+    let prefixFootprint = WRAPPER_BYTES + lastLogIndex;
+    let desiredLogContentBytes = 0;
+    for (let i = 0; i <= lastLogIndex; i += 1) {
+      prefixFootprint += footprints[i]!;
+      const entry = kept[i]!;
+      if (entry.log !== null) {
+        desiredLogContentBytes +=
+          jsonStringContentBytes(entry.log) +
+          (entry.detail === null ? 0 : jsonStringContentBytes(entry.detail));
+      }
+    }
+    let totalFootprint = prefixFootprint;
+    for (let i = lastLogIndex + 1; i < footprints.length; i += 1) {
+      totalFootprint += footprints[i]! + 1;
+    }
+    const availableAfterPrefix = Math.max(0, maxWireBytes - prefixFootprint);
+    const maxTrailingStubBytes = Math.floor(availableAfterPrefix / 8);
+    const reservedForLogs = Math.min(
+      desiredLogContentBytes,
+      availableAfterPrefix - maxTrailingStubBytes,
+    );
+    const maxKeptFootprint = maxWireBytes - reservedForLogs;
+    while (kept.length > lastLogIndex + 1 && totalFootprint > maxKeptFootprint) {
+      kept.pop();
+      totalFootprint -= footprints.pop()! + 1;
+    }
   }
   while (kept.length > 1 && skeletonBytes(kept) > maxWireBytes) {
     kept.pop();
@@ -384,7 +439,10 @@ export function boundCheckLogsWireBytes(
       }),
       "utf8",
     );
-    const name = sliceHeadByJsonBytes(kept[0]!.name, Math.max(1, maxWireBytes - overhead)).text;
+    const name = sliceHeadByJsonBytes(
+      kept[0]!.name.trim(),
+      Math.max(1, maxWireBytes - overhead),
+    ).text.trim();
     return [{ name: name || "check", url: null, log: null, truncated: true, detail: null }];
   }
   const remainingBytes = Math.max(0, maxWireBytes - skeletonBytes(kept));

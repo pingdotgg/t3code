@@ -126,15 +126,11 @@ function ChecksBody({
                   {pullRequestCheckStatusLabel(check, resolve)}
                 </span>
                 {hasActions ? (
-                  <span className="inline-flex items-center justify-end gap-2">
+                  <span className="inline-flex items-center justify-end gap-1">
                     {onViewLogs && check.placeholder !== true ? (
-                      <button
-                        type="button"
-                        className="text-primary hover:underline"
-                        onClick={() => onViewLogs(check)}
-                      >
+                      <Button variant="link" size="xs" onClick={() => onViewLogs(check)}>
                         <T context="noun, CI check logs button">Logs</T>
-                      </button>
+                      </Button>
                     ) : null}
                     {check.url === null ? null : (
                       <button

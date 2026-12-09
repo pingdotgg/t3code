@@ -3,6 +3,7 @@ import {
   isFailingPullRequestCheck,
   resolveLivePullRequestCheck,
   resolvePullRequestDetailChecks,
+  selectPullRequestCheckLogEntry,
 } from "@t3tools/client-runtime/pull-request-checks";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { PULL_REQUEST_CHECK_LOG_DEFAULT_TAIL_LINES } from "@t3tools/contracts";
@@ -98,10 +99,7 @@ export function PullRequestCheckLogsScreen() {
   const queryError = result._tag === "Failure" ? formatQueryError(result.cause, m) : null;
   const loadError = data === null ? queryError : null;
   const refreshError = data !== null ? queryError : null;
-  const entry =
-    data?.checks.find((item) => currentCheck.url !== null && item.url === currentCheck.url) ??
-    data?.checks[0] ??
-    null;
+  const entry = selectPullRequestCheckLogEntry(data?.checks, currentCheck);
   const externalUrl = entry?.url ?? currentCheck.url ?? null;
   const plainLog =
     entry?.log && entry.log.length > 0

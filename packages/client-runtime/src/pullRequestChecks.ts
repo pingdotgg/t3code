@@ -1,6 +1,7 @@
 import type {
   ExecutionEnvironmentCapabilities,
   PullRequestCheck,
+  PullRequestCheckLog,
   PullRequestChecks,
   PullRequestDetail,
 } from "@t3tools/contracts";
@@ -51,9 +52,15 @@ export type ResolvedPullRequestCheck =
   | { readonly kind: "loading"; readonly check: PullRequestCheck }
   | { readonly kind: "superseded"; readonly check: PullRequestCheck };
 
+function normalizePullRequestCheckUrl(url: string | null | undefined): string | null {
+  const trimmed = url?.trim() ?? "";
+  return trimmed.length > 0 ? trimmed : null;
+}
+
 /**
- * Resolves an opened check from live PR checks by exact URL first, then unique check name so
- * re-runs that mint a new job URL still track live status without mis-binding duplicate matrix jobs.
+ * Resolves an opened check from live PR checks by exact name and URL first, then unique check name
+ * so re-runs that mint a new job URL still track live status without mis-binding duplicate matrix
+ * jobs or checks that share a provider URL.
  */
 export function resolveLivePullRequestCheck(
   checks: ReadonlyArray<PullRequestCheck> | null,
@@ -63,14 +70,23 @@ export function resolveLivePullRequestCheck(
   if (checks === null) {
     return { kind: "loading", check: fallback };
   }
-  const targetUrl = identity.url?.trim() ?? null;
-  if (targetUrl !== null && targetUrl.length > 0) {
-    const exactMatch =
-      checks.find(
-        (candidate) => candidate.url?.trim() === targetUrl && candidate.name === identity.name,
-      ) ?? checks.find((candidate) => candidate.url?.trim() === targetUrl);
+  const targetUrl = normalizePullRequestCheckUrl(identity.url);
+  if (targetUrl !== null) {
+    const exactMatch = checks.find(
+      (candidate) =>
+        candidate.name === identity.name &&
+        normalizePullRequestCheckUrl(candidate.url) === targetUrl,
+    );
     if (exactMatch !== undefined) {
       return { kind: "live", check: exactMatch };
+    }
+  } else {
+    const exactUrlLessMatches = checks.filter(
+      (candidate) =>
+        candidate.name === identity.name && normalizePullRequestCheckUrl(candidate.url) === null,
+    );
+    if (exactUrlLessMatches.length === 1) {
+      return { kind: "live", check: exactUrlLessMatches[0]! };
     }
   }
   const nameMatches = checks.filter((candidate) => candidate.name === identity.name);
@@ -78,6 +94,20 @@ export function resolveLivePullRequestCheck(
     return { kind: "live", check: nameMatches[0]! };
   }
   return { kind: "superseded", check: fallback };
+}
+
+/** Matches the log entry for an opened check by exact name and nullable URL. */
+export function selectPullRequestCheckLogEntry(
+  entries: ReadonlyArray<PullRequestCheckLog> | null | undefined,
+  check: PullRequestCheckIdentity | null,
+): PullRequestCheckLog | null {
+  if (entries === null || entries === undefined || check === null) return null;
+  const targetUrl = normalizePullRequestCheckUrl(check.url);
+  return (
+    entries.find(
+      (item) => item.name === check.name && normalizePullRequestCheckUrl(item.url) === targetUrl,
+    ) ?? null
+  );
 }
 
 export function resolvePullRequestDetailChecks(

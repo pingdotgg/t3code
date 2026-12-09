@@ -10,6 +10,7 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import type {
@@ -20,7 +21,11 @@ import type {
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import type { ServerSettings } from "@t3tools/contracts";
 import * as ServerSettingsService from "../serverSettings.ts";
-import { ProjectId, PullRequestOperationError } from "@t3tools/contracts";
+import {
+  ProjectId,
+  PullRequestCheckLogsResult,
+  PullRequestOperationError,
+} from "@t3tools/contracts";
 
 import * as ProjectService from "../project/ProjectService.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -32,6 +37,7 @@ import { isSshRemoteUrl } from "@t3tools/shared/sourceControl";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import { fakePullRequestProvider } from "@t3tools/source-control-testing/fakeSourceControlDriver";
 import {
+  boundCheckLogsWireBytes,
   CHECK_LOGS_MAX_WIRE_BYTES,
   PullRequestProviderError,
   tailLogLines,
@@ -42,6 +48,8 @@ import * as PullRequestProviderRegistry from "./PullRequestProviderRegistry.ts";
 import * as PullRequestService from "./PullRequestService.ts";
 import * as PullRequestReadCache from "./PullRequestReadCache.ts";
 import { resolveTarget } from "./pullRequestTarget.ts";
+
+const decodeCheckLogsResult = Schema.decodeUnknownSync(PullRequestCheckLogsResult);
 
 function project(input: {
   readonly id: string;
@@ -1173,6 +1181,77 @@ it.effect(
       );
       assert.isTrue(matrixResult.slice(0, 5).every((entry) => entry.truncated));
       assert.isTrue(matrixResult.slice(5).every((entry) => entry.log === null));
+
+      // Unfiltered checkLogs with ~200 failing checks must not let unread stubs starve real logs.
+      const crowdedService = yield* makeService({
+        projects: [
+          project({ id: "p1", title: "web", workspaceRoot: "/a", repository: "acme/web" }),
+        ],
+        providers: [
+          fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+            getChangeRequestChecks: () =>
+              Effect.succeed({
+                state: "open" as const,
+                checks: Array.from({ length: 200 }, (_, index) => ({
+                  name: `CI / shard-${index}`,
+                  status: "failure" as const,
+                  description: null,
+                  url: `https://github.com/acme/web/actions/runs/900/job/${1000 + index}`,
+                })),
+              }),
+            getCheckLogs: (input) =>
+              Effect.succeed(
+                input.checks.map((entry) => ({
+                  ...entry,
+                  log: `${entry.name}: ${"x".repeat(8_000)}`,
+                  truncated: false,
+                  detail: null,
+                })),
+              ),
+          }),
+        ],
+      });
+      const crowdedResult = yield* crowdedService.checkLogs({ ...reference, tailLines: 200 });
+      assert.isAtMost(
+        Buffer.byteLength(JSON.stringify({ checks: crowdedResult }), "utf8"),
+        CHECK_LOGS_MAX_WIRE_BYTES,
+      );
+      const readLogs = crowdedResult.filter((entry) => entry.log !== null);
+      assert.strictEqual(readLogs.length, 5);
+      const totalLogBytes = readLogs.reduce(
+        (sum, entry) => sum + Buffer.byteLength(entry.log ?? "", "utf8"),
+        0,
+      );
+      assert.isAbove(totalLogBytes, 24_000);
+      assert.isTrue(readLogs.every((entry) => Buffer.byteLength(entry.log ?? "", "utf8") > 4_000));
+      assert.isBelow(crowdedResult.length, 200);
+
+      // Oversized whitespace-only or whitespace-prefixed check names still satisfy TrimmedNonEmptyString.
+      const whitespaceBounded = boundCheckLogsWireBytes([
+        { name: " ".repeat(40_000), url: null, log: null, truncated: false, detail: null },
+      ]);
+      assert.strictEqual(whitespaceBounded[0]?.name, "check");
+      assert.isAtMost(
+        Buffer.byteLength(JSON.stringify({ checks: whitespaceBounded }), "utf8"),
+        CHECK_LOGS_MAX_WIRE_BYTES,
+      );
+      decodeCheckLogsResult({ checks: whitespaceBounded });
+
+      const paddedBounded = boundCheckLogsWireBytes([
+        {
+          name: `   ${"a".repeat(40_000)}`,
+          url: null,
+          log: null,
+          truncated: false,
+          detail: null,
+        },
+      ]);
+      assert.strictEqual(paddedBounded[0]?.name, paddedBounded[0]?.name.trim());
+      assert.isAtMost(
+        Buffer.byteLength(JSON.stringify({ checks: paddedBounded }), "utf8"),
+        CHECK_LOGS_MAX_WIRE_BYTES,
+      );
+      decodeCheckLogsResult({ checks: paddedBounded });
     }),
 );
 

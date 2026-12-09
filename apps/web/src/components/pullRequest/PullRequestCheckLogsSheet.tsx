@@ -1,4 +1,7 @@
-import { isFailingPullRequestCheck } from "@t3tools/client-runtime/pull-request-checks";
+import {
+  isFailingPullRequestCheck,
+  selectPullRequestCheckLogEntry,
+} from "@t3tools/client-runtime/pull-request-checks";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import {
   PULL_REQUEST_CHECK_LOG_DEFAULT_TAIL_LINES,
@@ -81,12 +84,7 @@ export function PullRequestCheckLogsSheet({
     resolve,
   );
 
-  const entry =
-    check === null
-      ? null
-      : (logsQuery.data?.checks.find((item) => check.url !== null && item.url === check.url) ??
-        logsQuery.data?.checks[0] ??
-        null);
+  const entry = selectPullRequestCheckLogEntry(logsQuery.data?.checks, check);
   const logText = entry?.log ?? "";
   const copyableText = entry?.log ?? entry?.detail ?? "";
   const externalUrl = entry?.url ?? check?.url ?? null;

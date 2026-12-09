@@ -6,6 +6,7 @@ import {
   pullRequestCheckCapabilities,
   resolveLivePullRequestCheck,
   resolvePullRequestDetailChecks,
+  selectPullRequestCheckLogEntry,
 } from "@t3tools/client-runtime/pull-request-checks";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import {
@@ -103,12 +104,7 @@ export function PullRequestCheckLogsScreen({
   const [rerunning, setRerunning] = useState(false);
   const rerunningRef = useRef(false);
 
-  const entry =
-    logsQuery.data?.checks.find(
-      (item) => currentCheck.url !== null && item.url === currentCheck.url,
-    ) ??
-    logsQuery.data?.checks[0] ??
-    null;
+  const entry = selectPullRequestCheckLogEntry(logsQuery.data?.checks, currentCheck);
   const externalUrl = entry?.url ?? currentCheck.url ?? null;
   const logText = entry?.log ?? "";
   const copyableText = entry?.log ?? entry?.detail ?? "";

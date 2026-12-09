@@ -1,4 +1,4 @@
-import type { PullRequestCheck, PullRequestDetail } from "@t3tools/contracts";
+import type { PullRequestCheck, PullRequestCheckLog, PullRequestDetail } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -6,6 +6,7 @@ import {
   pullRequestCheckCapabilities,
   resolveLivePullRequestCheck,
   resolvePullRequestDetailChecks,
+  selectPullRequestCheckLogEntry,
 } from "./pullRequestChecks.ts";
 
 const detail = (overrides: Partial<PullRequestDetail> = {}): PullRequestDetail =>
@@ -156,6 +157,64 @@ describe("resolveLivePullRequestCheck", () => {
         initial,
       ),
     ).toEqual({ kind: "superseded", check: initial });
+
+    // Shared URL on another check must not hijack selection when the opened check moves or disappears.
+    const sharedUrl = "https://ci.example.com/status/shared";
+    const buildInitial = mk("Build", "failure", sharedUrl);
+    const buildRerun = mk("Build", "pending", "https://ci.example.com/status/new");
+    const lintShared = mk("Lint", "success", sharedUrl);
+    expect(
+      resolveLivePullRequestCheck(
+        [lintShared, buildRerun],
+        { name: "Build", url: sharedUrl },
+        buildInitial,
+      ),
+    ).toEqual({ kind: "live", check: buildRerun });
+    expect(
+      resolveLivePullRequestCheck([lintShared], { name: "Build", url: sharedUrl }, buildInitial),
+    ).toEqual({ kind: "superseded", check: buildInitial });
+
+    // URL-less check resolves uniquely even when a URL-bearing check has the same name.
+    const urlLessTest = mk("Test", "failure", null);
+    expect(
+      resolveLivePullRequestCheck(
+        [duplicateA, urlLessTest],
+        { name: "Test", url: null },
+        urlLessTest,
+      ),
+    ).toEqual({ kind: "live", check: urlLessTest });
+  });
+});
+
+describe("selectPullRequestCheckLogEntry", () => {
+  const entry = (name: string, url: string | null, log: string | null): PullRequestCheckLog => ({
+    name,
+    url,
+    log,
+    truncated: false,
+    detail: null,
+  });
+
+  it("matches exact name and nullable url without falling back to an unrelated entry", () => {
+    const actionsLog = entry("Test", "https://github.com/acme/web/runs/1", "actions output");
+    const statusLog = entry("test", null, null);
+    const sharedUrl = "https://ci.example.com/shared";
+    const lintLog = entry("Lint", sharedUrl, "lint output");
+    const buildLog = entry("Build", sharedUrl, "build output");
+
+    // Case-colliding URL-less check matches its exact entry, not the Actions entry.
+    expect(
+      selectPullRequestCheckLogEntry([actionsLog, statusLog], { name: "test", url: null }),
+    ).toBe(statusLog);
+
+    // When no exact match exists for a URL-less check, return null instead of entries[0].
+    expect(selectPullRequestCheckLogEntry([actionsLog], { name: "test", url: null })).toBeNull();
+
+    // Shared URL across distinct check names selects only the matching check name.
+    expect(
+      selectPullRequestCheckLogEntry([lintLog, buildLog], { name: "Build", url: sharedUrl }),
+    ).toBe(buildLog);
+    expect(selectPullRequestCheckLogEntry([lintLog], { name: "Build", url: sharedUrl })).toBeNull();
   });
 });
 
