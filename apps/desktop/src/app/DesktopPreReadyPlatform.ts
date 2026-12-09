@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - pre-ready Electron setup reads settings, prepares the Linux desktop entry, and asks Hyprland for its version synchronously before app services are available.
+// @effect-diagnostics nodeBuiltinImport:off - pre-ready Electron setup reads settings, prepares the Linux desktop entry, asks Hyprland for its version, and raises the zygotes' open-file limit synchronously before app services are available.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
@@ -64,6 +64,41 @@ const LinuxDesktopEntryConfig = Config.all({
   // electron-updater sets this on the AppImage it relaunches after installing an update.
   relaunchedByUpdater: trimmedString("APPIMAGE_SILENT_INSTALL"),
 });
+
+const openFileSoftLimit = (pid: string) =>
+  NodeFS.readFileSync(`/proc/${pid}/limits`, "utf8").match(
+    /^Max open files +(\d+|unlimited) /m,
+  )?.[1];
+
+// Chromium forks its zygotes before this script runs, so they and every renderer keep the
+// launching shell's soft open-file limit (often 1024); Node raises only this process's.
+// A dev frontend's module burst needs more than that in one renderer, which then hangs.
+function raiseZygoteOpenFileLimits() {
+  try {
+    const target = openFileSoftLimit("self");
+    if (target === undefined) return;
+    for (const task of NodeFS.readdirSync("/proc/self/task")) {
+      const children = NodeFS.readFileSync(`/proc/self/task/${task}/children`, "utf8");
+      for (const pid of children.split(" ")) {
+        try {
+          if (
+            /^\d+$/.test(pid) &&
+            // Chromium rewrites its children's cmdline into one space-joined string.
+            NodeFS.readFileSync(`/proc/${pid}/cmdline`, "utf8")
+              .split(/[\0 ]/)
+              .includes("--type=zygote") &&
+            openFileSoftLimit(pid) !== target
+          ) {
+            NodeChildProcess.execFileSync("prlimit", ["--pid", pid, `--nofile=${target}:`], {
+              stdio: "ignore",
+              timeout: 1000,
+            });
+          }
+        } catch {}
+      }
+    }
+  } catch {}
+}
 
 /** @public */
 export const make = Effect.gen(function* () {
@@ -200,6 +235,7 @@ export const make = Effect.gen(function* () {
       if (disableFeatures !== null) {
         Electron.app.commandLine.appendSwitch("disable-features", disableFeatures);
       }
+      raiseZygoteOpenFileLimits();
     }
 
     return { linux, linuxPasswordStoreCommandLine };
