@@ -438,8 +438,11 @@ function SidebarUpdateControl() {
     />
   );
 
+  const canShowIdleDesktopUpdate =
+    isElectron && state !== null && state.enabled && state.status !== "disabled";
+
   let control: ReactNode = null;
-  if (isElectron || runsEverything || isRunningEverything) {
+  if (canShowIdleDesktopUpdate || showUpdateDetails || showCheckIcon) {
     const statusIcon = (
       <DesktopUpdateStatusIcon
         key={showCheckIcon ? checkAnimationKey : iconStatus}

@@ -89,4 +89,26 @@ describe("desktop update button state", () => {
     };
     expect(resolveDesktopUpdateButtonAction(state)).toBe("download");
   });
+
+  it("reports the disabled reason instead of up to date when automatic updates are disabled", () => {
+    const linuxNonAppImage: DesktopUpdateState = {
+      ...baseState,
+      enabled: false,
+      status: "disabled",
+      message: "Automatic updates on Linux require the AppImage or the .deb package.",
+    };
+    expect(getDesktopUpdateButtonTooltip(linuxNonAppImage)).toBe(
+      "Automatic updates on Linux require the AppImage or the .deb package.",
+    );
+
+    const disabledWithoutMessage: DesktopUpdateState = {
+      ...baseState,
+      enabled: false,
+      status: "disabled",
+      message: null,
+    };
+    expect(getDesktopUpdateButtonTooltip(disabledWithoutMessage)).toBe(
+      "Automatic updates are not available in this build.",
+    );
+  });
 });
