@@ -14037,5 +14037,14 @@
   "5a6ecd53c23f1ef1": [["address"], " · direkt gekoppelt"],
   "d26940b4c84bc412": "Direkte Kopplung fehlgeschlagen",
   "cf60d69dc03bf548": "Diese Route wurde während der Kopplung geändert oder entfernt.",
-  "20102b1884591f73": "Noch keine Agenten"
+  "20102b1884591f73": "Noch keine Agenten",
+  "cb6e80b32c4159b4": "Einreihen",
+  "a49146194dd37d55": "Wartet, bis die aktuelle Runde endet, und startet dann eine neue Runde.",
+  "db00c929f2ff47c0": "Umlenken oder starten",
+  "8f978068b714399f": "Lenkt die aktuelle Runde um, wenn sie neue Eingaben annehmen kann. Andernfalls verhält es sich wie „Einreihen“, das eine neue Runde startet, wenn der Thread inaktiv ist.",
+  "59d9c903ef654530": "Nur umlenken",
+  "2749811b5f261fac": "Lenkt die aktuelle Runde um, wie beim Umlenken aus dem Eingabefeld. Gibt es keine Runde zum Umlenken, wird nichts gesendet und die Ausführung schlägt fehl. Die erste Ausführung startet den Thread.",
+  "0b6bdf8ad971a35b": "Neu starten",
+  "4a48d9f96b887c5c": "Stoppt die aktuelle Runde und beginnt mit diesem Prompt neu, wie beim Neustarten aus dem Eingabefeld. Gibt es keine Runde zum Neustarten, wird nichts gesendet und die Ausführung schlägt fehl. Die erste Ausführung startet den Thread.",
+  "bbf04c5214fca9bb": "Zustellung"
 }

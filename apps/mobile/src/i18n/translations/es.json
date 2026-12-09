@@ -14003,5 +14003,14 @@
   "5a6ecd53c23f1ef1": [["address"], " · emparejado directamente"],
   "d26940b4c84bc412": "No se pudo emparejar directamente",
   "cf60d69dc03bf548": "Esta ruta se modificó o se eliminó durante el emparejamiento.",
-  "20102b1884591f73": "Aún no hay agentes"
+  "20102b1884591f73": "Aún no hay agentes",
+  "cb6e80b32c4159b4": "En cola",
+  "a49146194dd37d55": "Espera a que termine el turno actual y luego inicia un turno nuevo.",
+  "db00c929f2ff47c0": "Redirigir o iniciar",
+  "8f978068b714399f": "Redirige el turno actual cuando puede recibir nuevas instrucciones. Si no, funciona como «En cola», que inicia un turno nuevo cuando el hilo está inactivo.",
+  "59d9c903ef654530": "Solo redirigir",
+  "2749811b5f261fac": "Redirige el turno actual, como al redirigir desde el cuadro de mensaje. Si no hay ningún turno que redirigir, no se envía nada y la ejecución falla. La primera ejecución inicia el hilo.",
+  "0b6bdf8ad971a35b": "Reiniciar",
+  "4a48d9f96b887c5c": "Detiene el turno actual y empieza de nuevo con este prompt, como al reiniciar desde el cuadro de mensaje. Si no hay ningún turno que reiniciar, no se envía nada y la ejecución falla. La primera ejecución inicia el hilo.",
+  "bbf04c5214fca9bb": "Entrega"
 }

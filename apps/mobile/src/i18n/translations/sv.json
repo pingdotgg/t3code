@@ -13845,5 +13845,14 @@
   "5a6ecd53c23f1ef1": [["address"], " · parkopplad direkt"],
   "d26940b4c84bc412": "Det gick inte att parkoppla direkt",
   "cf60d69dc03bf548": "Den här rutten ändrades eller togs bort under parkopplingen.",
-  "20102b1884591f73": "Inga agenter än"
+  "20102b1884591f73": "Inga agenter än",
+  "cb6e80b32c4159b4": "Köa",
+  "a49146194dd37d55": "Väntar tills den aktuella omgången är klar och startar sedan en ny omgång.",
+  "db00c929f2ff47c0": "Styr om eller starta",
+  "8f978068b714399f": "Styr om den aktuella omgången när den kan ta emot ny inmatning. Annars fungerar det som ”Köa”, som startar en ny omgång när tråden är inaktiv.",
+  "59d9c903ef654530": "Endast styra om",
+  "2749811b5f261fac": "Styr om den aktuella omgången, som när du styr om från inmatningsfältet. Finns ingen omgång att styra om skickas inget och körningen misslyckas. Den första körningen startar tråden.",
+  "0b6bdf8ad971a35b": "Starta om",
+  "4a48d9f96b887c5c": "Stoppar den aktuella omgången och börjar om med den här prompten, som när du startar om från inmatningsfältet. Finns ingen omgång att starta om skickas inget och körningen misslyckas. Den första körningen startar tråden.",
+  "bbf04c5214fca9bb": "Leverans"
 }

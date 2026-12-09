@@ -15082,5 +15082,14 @@
   "5a6ecd53c23f1ef1": [["address"], " · sparowano bezpośrednio"],
   "d26940b4c84bc412": "Nie udało się sparować bezpośrednio",
   "cf60d69dc03bf548": "Podczas parowania ta trasa została zmieniona lub usunięta.",
-  "20102b1884591f73": "Brak agentów"
+  "20102b1884591f73": "Brak agentów",
+  "cb6e80b32c4159b4": "Kolejkuj",
+  "a49146194dd37d55": "Czeka na zakończenie bieżącej tury, a potem rozpoczyna nową turę.",
+  "db00c929f2ff47c0": "Steruj lub rozpocznij",
+  "8f978068b714399f": "Steruje bieżącą turą, gdy może ona przyjąć nowe dane. W przeciwnym razie działa jak Kolejkuj, czyli rozpoczyna nową turę, gdy wątek jest bezczynny.",
+  "59d9c903ef654530": "Tylko steruj",
+  "2749811b5f261fac": "Steruje bieżącą turą, tak jak sterowanie z kompozytora. Gdy nie ma tury do sterowania, nic nie zostaje wysłane, a uruchomienie kończy się niepowodzeniem. Pierwsze uruchomienie rozpoczyna wątek.",
+  "0b6bdf8ad971a35b": "Uruchom ponownie",
+  "4a48d9f96b887c5c": "Zatrzymuje bieżącą turę i zaczyna od nowa z tym promptem, tak jak ponowne uruchomienie z kompozytora. Gdy nie ma tury do ponownego uruchomienia, nic nie zostaje wysłane, a uruchomienie kończy się niepowodzeniem. Pierwsze uruchomienie rozpoczyna wątek.",
+  "bbf04c5214fca9bb": "Dostarczanie"
 }

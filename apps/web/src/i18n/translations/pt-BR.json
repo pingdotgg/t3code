@@ -23183,5 +23183,14 @@
   "56a3cb02e961194c": "Nenhum subagente ainda",
   "1108860eb12b1a2c": "Abrir os painéis de subagentes, pull requests e alterações proativamente",
   "5343a6d5a58c9fee": "Abre primeiro os subagentes ativos e os pull requests vinculados. Caso contrário, abre Alterações para edições em pelo menos 3 arquivos ou 50 linhas.",
-  "03f05e395eb0ecad": "proativo abrir automaticamente subagentes agentes diff pull request pr painel direito agente conclusão"
+  "03f05e395eb0ecad": "proativo abrir automaticamente subagentes agentes diff pull request pr painel direito agente conclusão",
+  "cb6e80b32c4159b4": "Enfileirar",
+  "a49146194dd37d55": "Espera o turno atual terminar e então inicia um novo turno.",
+  "db00c929f2ff47c0": "Direcionar ou iniciar",
+  "8f978068b714399f": "Direciona o turno atual quando ele pode receber novas instruções. Caso contrário, funciona como “Enfileirar”, que inicia um novo turno quando a thread está ociosa.",
+  "59d9c903ef654530": "Apenas direcionar",
+  "2749811b5f261fac": "Direciona o turno atual, como ao direcionar pelo editor de mensagens. Sem turno para direcionar, nada é enviado e a execução falha. A primeira execução inicia a thread.",
+  "0b6bdf8ad971a35b": "Reiniciar",
+  "4a48d9f96b887c5c": "Para o turno atual e recomeça com este prompt, como ao reiniciar pelo editor de mensagens. Sem turno para reiniciar, nada é enviado e a execução falha. A primeira execução inicia a thread.",
+  "bbf04c5214fca9bb": "Entrega"
 }
