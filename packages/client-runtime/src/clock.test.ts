@@ -27,6 +27,21 @@ describe("deadlineStore", () => {
     unsubscribeFirst();
     unsubscribeSecond();
   });
+
+  it("refresh from a handle taken after the deadline wakes a late timer's subscribers", () => {
+    vi.useFakeTimers({ now: 0 });
+    const store = deadlineStore(2_000);
+    const listener = vi.fn();
+    const unsubscribe = store.subscribe(listener);
+    // Wall clock jumps past the deadline without the timer firing (sleep, throttling).
+    vi.setSystemTime(5_000);
+    expect(deadlineStore(2_000).getSnapshot()).toBe(true);
+    expect(listener).not.toHaveBeenCalled();
+    deadlineStore(2_000).refresh();
+    expect(listener).toHaveBeenCalledTimes(1);
+    expect(vi.getTimerCount()).toBe(0);
+    unsubscribe();
+  });
 });
 
 describe("secondTick", () => {

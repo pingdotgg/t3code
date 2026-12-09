@@ -193,9 +193,10 @@ export function deadlineAfter(delayMs: number): number {
  */
 export function deadlineStore(deadlineMs: number | null): DeadlineStore {
   if (deadlineMs === null || !Number.isFinite(deadlineMs)) return neverPassed;
-  if (deadlineMs <= Date.now()) return alreadyPassed;
+  // A subscribed deadline keeps its store past the deadline so refresh() can wake a late timer.
   const existing = deadlines.get(deadlineMs);
   if (existing !== undefined) return existing.store;
+  if (deadlineMs <= Date.now()) return alreadyPassed;
 
   const store: DeadlineStore = {
     subscribe: (listener) => {
@@ -215,7 +216,8 @@ export function deadlineStore(deadlineMs: number | null): DeadlineStore {
         if (deadlines.get(deadlineMs) === joined) deadlines.delete(deadlineMs);
       };
     },
-    getSnapshot: () => deadlines.get(deadlineMs)?.passed ?? Date.now() >= deadlineMs,
+    // Reads the clock too, so a render after a late timer still sees the deadline passed.
+    getSnapshot: () => deadlines.get(deadlineMs)?.passed || Date.now() >= deadlineMs,
     refresh: () => {
       const entry = deadlines.get(deadlineMs);
       if (entry !== undefined && !entry.passed && Date.now() >= deadlineMs) passDeadline(entry);
