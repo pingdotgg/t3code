@@ -487,11 +487,35 @@ describe("JiraIssueTracker", () => {
           issue("ENG-7", {
             description: { type: "doc", content: [{ type: "mediaSingle", content: [] }] },
           }),
+        "GET /rest/api/3/issue/ENG-7/comment": () => ({ comments: [], total: 0 }),
+        "GET /rest/api/3/issue/ENG-7/transitions": () => ({
+          transitions: [
+            {
+              id: "31",
+              name: "Resolve",
+              to: DONE,
+              fields: { description: { name: "Description", schema: { type: "string" } } },
+            },
+          ],
+        }),
+        "POST /rest/api/3/issue/ENG-7/transitions": () => undefined,
         "PUT /rest/api/3/issue/ENG-7": () => undefined,
       });
       const api = yield* tracker;
       const refused = yield* api.update({ ...target, key: "ENG-7", body: "new" }).pipe(Effect.flip);
       expect(refused.detail).toContain("Edit it in Jira");
+      const detail = yield* api.getIssue({ ...target, key: "ENG-7" });
+      expect(detail.transitions?.[0]?.fields).toMatchObject([
+        { id: "description", type: "unsupported", required: false },
+      ]);
+      const move = { ...target, key: "ENG-7", state: "Done", transitionId: "31" };
+      const transitionRefused = yield* api
+        .setState({ ...move, fields: { description: "new" } })
+        .pipe(Effect.flip);
+      expect(transitionRefused.detail).toContain("Open this issue in Jira");
+      expect(requests.some((request) => request.method === "POST")).toBe(false);
+      yield* api.setState(move);
+      expect(requests.at(-1)?.body).toEqual({ transition: { id: "31" } });
       // The title and an emptied assignee still go through, without reading the issue first.
       yield* api.update({ ...target, key: "ENG-7", title: "Renamed", assignees: [] });
       expect(requests.at(-1)).toMatchObject({

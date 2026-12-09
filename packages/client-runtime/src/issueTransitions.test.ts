@@ -1,5 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 import type { IssueTransition } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 
 import { issueTransitionSubmission } from "./issueTransitions.ts";
 
@@ -55,9 +56,15 @@ describe("issueTransitionSubmission", () => {
       ...transition,
       fields: [{ id: "at", label: "Scheduled", required: true, type: "datetime", options: [] }],
     };
-    expect(issueTransitionSubmission(scheduled, { at: "2026-11-17T13:00" }).fields).toEqual({
-      // @effect-diagnostics-next-line globalDate:off - The expected instant is 13:00 in the runner's zone.
-      at: new Date(2026, 10, 17, 13, 0).toISOString(),
+    const local = new Intl.DateTimeFormat("en-GB", {
+      hour: "2-digit",
+      minute: "2-digit",
+      hourCycle: "h23",
+    });
+    const { at } = issueTransitionSubmission(scheduled, { at: "2026-11-17T13:00" }).fields;
+    expect(local.format(DateTime.makeUnsafe(String(at)).epochMilliseconds)).toBe("13:00");
+    expect(issueTransitionSubmission(scheduled, { at: "2026-11-17T13:00-08:00" }).fields).toEqual({
+      at: "2026-11-17T21:00:00.000Z",
     });
   });
 

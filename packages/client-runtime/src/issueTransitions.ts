@@ -1,4 +1,5 @@
 import type { IssueTransition } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 
 export type IssueTransitionDrafts = Readonly<Record<string, string | ReadonlyArray<string>>>;
 
@@ -50,10 +51,11 @@ export function issueTransitionSubmission(
     } else if (field.type === "date" && !/^\d{4}-\d{2}-\d{2}$/.test(draft)) {
       errors[field.id] = "invalid-date";
     } else if (field.type === "datetime") {
-      // @effect-diagnostics-next-line globalDate:off - A zoneless datetime-local value is local time; DateTime would read UTC.
-      const parsed = new Date(draft);
-      if (Number.isNaN(parsed.getTime())) errors[field.id] = "invalid-datetime";
-      else fields[field.id] = parsed.toISOString();
+      const parsed = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?$/u.test(draft)
+        ? DateTime.makeZoned(draft, { timeZone: DateTime.zoneMakeLocal(), adjustForTimeZone: true })
+        : DateTime.make(draft);
+      if (parsed._tag === "None") errors[field.id] = "invalid-datetime";
+      else fields[field.id] = DateTime.formatIso(parsed.value);
     } else {
       fields[field.id] = draft;
     }

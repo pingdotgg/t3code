@@ -29,7 +29,10 @@ const transition: JiraTransition = {
     assignee: {
       name: "Assignee",
       schema: { type: "user" },
-      allowedValues: [{ accountId: "u1", displayName: "Alice" }],
+      allowedValues: [
+        { accountId: "u1", displayName: "Alice" },
+        { accountId: "u2", displayName: "Alice" },
+      ],
     },
   },
 };
@@ -54,7 +57,14 @@ describe("jiraTransitions", () => {
         { id: "description", type: "multiline" },
         { id: "comment", type: "multiline" },
         { id: "components", type: "multiselect" },
-        { id: "assignee", type: "select" },
+        {
+          id: "assignee",
+          type: "select",
+          options: [
+            { value: "u1", label: "Alice (u1)" },
+            { value: "u2", label: "Alice (u2)" },
+          ],
+        },
       ],
     });
     const values = jiraTransitionValues(transition, {
@@ -97,6 +107,7 @@ describe("jiraTransitions", () => {
       { resolution: "1", at: "2026-11-17T13:00" },
       { resolution: "1", components: ["6"] },
       { resolution: "1", description: { type: "doc" } },
+      { resolution: "1", assignee: "Alice" },
     ])
       expect(jiraTransitionValues(transition, invalid)).toHaveProperty("error");
   });
@@ -114,6 +125,12 @@ describe("jiraTransitions", () => {
         ...transition,
         fields: {
           resolution: { ...transition.fields!.resolution, required: true, operations: ["add"] },
+        },
+      },
+      {
+        ...transition,
+        fields: {
+          assignee: { required: true, schema: { type: "user" }, allowedValues: ["Alice"] },
         },
       },
       {

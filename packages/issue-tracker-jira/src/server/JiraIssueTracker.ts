@@ -418,6 +418,7 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, JiraApi.JiraA
           { concurrency: 5 },
         );
         const summary = toSummary(issue, origin, page.total);
+        const protectDescription = hasUnwritableContent(issue.fields.description);
         return {
           ...summary,
           body: adfToMarkdown(issue.fields.description),
@@ -433,7 +434,9 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, JiraApi.JiraA
                   assignees: allowed["ASSIGN_ISSUES"] === true,
                 },
           states: toStates(issue, transitions),
-          transitions: transitions.map(jiraTransition),
+          transitions: transitions.map((transition) =>
+            jiraTransition(transition, protectDescription),
+          ),
           comments: page.comments.map((comment) => toComment(comment, summary.url)),
           ...(issue.fields.project?.projectTypeKey === "service_desk"
             ? { commentAudiences: true }
@@ -564,7 +567,11 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, JiraApi.JiraA
               : "This workflow transition is no longer available. Refresh the issue and choose again.",
           );
         }
-        const values = jiraTransitionValues(wanted, input.fields);
+        const values = jiraTransitionValues(
+          wanted,
+          input.fields,
+          hasUnwritableContent(issue.fields.description),
+        );
         if ("error" in values) return yield* JiraApi.fail("setState", "failed", values.error);
         yield* jira.transition(key, wanted.id, values);
       }),

@@ -20,13 +20,18 @@ const iso = (value: string) =>
   });
 
 function choice(value: unknown, schema: JiraTransitionField["schema"]) {
-  if (typeof value === "string" || typeof value === "number") {
+  const type = schema?.type === "array" ? schema.items : schema?.type;
+  if (type !== "user" && (typeof value === "string" || typeof value === "number")) {
     return { value: String(value), label: String(value), wire: value };
   }
   if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
   if ("children" in value) return null;
-  const type = schema?.type === "array" ? schema.items : schema?.type;
-  if (type === "user" && "accountId" in value && typeof value.accountId === "string") {
+  if (
+    type === "user" &&
+    "accountId" in value &&
+    typeof value.accountId === "string" &&
+    value.accountId.trim().length > 0
+  ) {
     const label =
       "displayName" in value && typeof value.displayName === "string"
         ? value.displayName
@@ -77,7 +82,10 @@ function fieldType(id: string, field: JiraTransitionField): IssueTransitionField
   return "unsupported";
 }
 
-export function jiraTransition(transition: JiraTransition): IssueTransition {
+export function jiraTransition(
+  transition: JiraTransition,
+  protectDescription = false,
+): IssueTransition {
   const fields = Object.entries(transition.fields ?? {});
   return {
     id: transition.id,
@@ -99,19 +107,30 @@ export function jiraTransition(transition: JiraTransition): IssueTransition {
             },
           ]
         : fields.map(([id, field]) => {
-            const type = fieldType(id, field);
+            const type =
+              id === "description" && protectDescription ? "unsupported" : fieldType(id, field);
+            const options =
+              type === "select" || type === "multiselect"
+                ? (field.allowedValues ?? []).flatMap((value) => {
+                    const option = choice(value, field.schema);
+                    return option === null ? [] : [{ value: option.value, label: option.label }];
+                  })
+                : [];
             return {
               id,
               label: field.name?.trim() || id,
               required: field.required === true,
               type,
               options:
-                type === "select" || type === "multiselect"
-                  ? (field.allowedValues ?? []).flatMap((value) => {
-                      const option = choice(value, field.schema);
-                      return option === null ? [] : [{ value: option.value, label: option.label }];
-                    })
-                  : [],
+                field.schema?.type === "user" || field.schema?.items === "user"
+                  ? options.map((option) =>
+                      options.some(
+                        (other) => other.value !== option.value && other.label === option.label,
+                      )
+                        ? { ...option, label: `${option.label} (${option.value})` }
+                        : option,
+                    )
+                  : options,
             };
           }),
   };
@@ -120,11 +139,12 @@ export function jiraTransition(transition: JiraTransition): IssueTransition {
 export function jiraTransitionValues(
   transition: JiraTransition,
   input = EMPTY_FIELDS,
+  protectDescription = false,
 ):
   | { readonly fields?: Readonly<Record<string, unknown>>; readonly comment?: AdfNode }
   | { readonly error: string } {
   const metadata = transition.fields ?? {};
-  const form = jiraTransition(transition);
+  const form = jiraTransition(transition, protectDescription);
   const fields: Record<string, unknown> = {};
   let comment: AdfNode | undefined;
   for (const key of Object.keys(input)) {
