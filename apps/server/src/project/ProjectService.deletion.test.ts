@@ -3,9 +3,16 @@ import { assert, it } from "@effect/vitest";
 import {
   CommandId,
   EventId,
+  MessageId,
+  NodeId,
   type OrchestrationV2AppThread,
   ProjectId,
+  ProviderDriverKind,
   ProviderInstanceId,
+  ProviderThreadId,
+  RunAttemptId,
+  RunId,
+  RuntimeRequestId,
   ThreadId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
@@ -523,6 +530,281 @@ it.effect.each([
             ? {}
             : { [projectId]: { worktreeCleanup, providerInstances: {} } }),
         });
+      }).pipe(Effect.provide(layerServices));
+    }).pipe(Effect.provide(layerDatabase)),
+);
+
+it.effect(
+  "force-deletes a project without reading finished runs' attempt/node history or resolved runtime requests",
+  () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const projectId = ProjectId.make("project:bounded-force-delete");
+      const threadId = ThreadId.make("thread:bounded-force-delete");
+      const commandId = CommandId.make("command:bounded-force-delete");
+      const providerInstanceId = ProviderInstanceId.make("codex");
+      const driver = ProviderDriverKind.make("codex");
+      const providerThreadId = ProviderThreadId.make("provider-thread:bounded-force-delete");
+      const modelSelection = { instanceId: providerInstanceId, model: "gpt-5" };
+      const oldStartedAt = DateTime.makeUnsafe("2026-01-01T00:01:00.000Z");
+      const oldCompletedAt = DateTime.makeUnsafe("2026-01-01T00:02:00.000Z");
+      const latestStartedAt = DateTime.makeUnsafe("2026-01-01T00:03:00.000Z");
+      const latestCompletedAt = DateTime.makeUnsafe("2026-01-01T00:04:00.000Z");
+      const oldRunId = RunId.make("run:bounded-force-delete:old");
+      const oldRootNodeId = NodeId.make("node:bounded-force-delete:old");
+      const oldSubagentId = NodeId.make("subagent:bounded-force-delete:old");
+      const latestRunId = RunId.make("run:bounded-force-delete:latest");
+      const latestRootNodeId = NodeId.make("node:bounded-force-delete:latest");
+      const latestAttemptId = RunAttemptId.make("attempt:bounded-force-delete:latest");
+      const pendingRequestId = RuntimeRequestId.make("request:bounded-force-delete:pending");
+
+      yield* seedProject(projectId);
+      yield* TestClock.setTime(Date.parse("2026-09-04T12:00:00.000Z"));
+
+      yield* Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        const service = yield* ProjectService.make;
+
+        yield* eventSink.write({
+          events: [
+            nativeThreadCreated(projectId, threadId),
+            {
+              id: EventId.make("event:bounded-force-delete:old-run"),
+              type: "run.created",
+              threadId,
+              runId: oldRunId,
+              providerInstanceId,
+              occurredAt: oldCompletedAt,
+              payload: {
+                id: oldRunId,
+                threadId,
+                ordinal: 1,
+                providerInstanceId,
+                modelSelection,
+                providerThreadId,
+                userMessageId: MessageId.make("message:bounded-force-delete:old"),
+                rootNodeId: oldRootNodeId,
+                activeAttemptId: RunAttemptId.make("attempt:bounded-force-delete:old"),
+                status: "completed",
+                queuePosition: null,
+                requestedAt: oldStartedAt,
+                startedAt: oldStartedAt,
+                completedAt: oldCompletedAt,
+                checkpointId: null,
+                contextHandoffId: null,
+                delegatedCompletion: {
+                  disposition: "open",
+                  nextGeneration: 2,
+                  delivery: null,
+                },
+              },
+            },
+            {
+              id: EventId.make("event:bounded-force-delete:old-subagent"),
+              type: "subagent.updated",
+              threadId,
+              runId: oldRunId,
+              nodeId: oldSubagentId,
+              driver,
+              providerInstanceId,
+              occurredAt: oldCompletedAt,
+              payload: {
+                id: oldSubagentId,
+                threadId,
+                runId: oldRunId,
+                parentNodeId: oldRootNodeId,
+                origin: "app_owned",
+                createdBy: "agent",
+                driver,
+                providerInstanceId,
+                providerThreadId: null,
+                childThreadId: null,
+                nativeTaskRef: null,
+                prompt: "Inspect older work",
+                title: null,
+                model: null,
+                completionDelivery: { state: "claimed", observedByRunId: null },
+                status: "completed",
+                result: "done",
+                startedAt: oldStartedAt,
+                completedAt: oldCompletedAt,
+                updatedAt: oldCompletedAt,
+              },
+            },
+            {
+              id: EventId.make("event:bounded-force-delete:latest-run"),
+              type: "run.created",
+              threadId,
+              runId: latestRunId,
+              providerInstanceId,
+              occurredAt: latestCompletedAt,
+              payload: {
+                id: latestRunId,
+                threadId,
+                ordinal: 2,
+                providerInstanceId,
+                modelSelection,
+                providerThreadId,
+                userMessageId: MessageId.make("message:bounded-force-delete:latest"),
+                rootNodeId: latestRootNodeId,
+                activeAttemptId: latestAttemptId,
+                status: "completed",
+                queuePosition: null,
+                requestedAt: latestStartedAt,
+                startedAt: latestStartedAt,
+                completedAt: latestCompletedAt,
+                checkpointId: null,
+                contextHandoffId: null,
+              },
+            },
+            {
+              id: EventId.make("event:bounded-force-delete:latest-attempt"),
+              type: "run-attempt.created",
+              threadId,
+              runId: latestRunId,
+              nodeId: latestRootNodeId,
+              providerInstanceId,
+              occurredAt: latestCompletedAt,
+              payload: {
+                id: latestAttemptId,
+                runId: latestRunId,
+                attemptOrdinal: 1,
+                rootNodeId: latestRootNodeId,
+                providerInstanceId,
+                providerThreadId,
+                providerTurnId: null,
+                reason: "initial",
+                status: "completed",
+                startedAt: latestStartedAt,
+                completedAt: latestCompletedAt,
+              },
+            },
+            {
+              id: EventId.make("event:bounded-force-delete:latest-node"),
+              type: "node.updated",
+              threadId,
+              runId: latestRunId,
+              nodeId: latestRootNodeId,
+              providerInstanceId,
+              occurredAt: latestCompletedAt,
+              payload: {
+                id: latestRootNodeId,
+                threadId,
+                runId: latestRunId,
+                parentNodeId: null,
+                rootNodeId: latestRootNodeId,
+                kind: "root_turn",
+                status: "completed",
+                countsForRun: true,
+                providerThreadId,
+                providerTurnId: null,
+                nativeItemRef: null,
+                runtimeRequestId: null,
+                checkpointScopeId: null,
+                startedAt: latestStartedAt,
+                completedAt: latestCompletedAt,
+              },
+            },
+            {
+              id: EventId.make("event:bounded-force-delete:pending-request"),
+              type: "runtime-request.updated",
+              threadId,
+              nodeId: oldRootNodeId,
+              occurredAt: oldCompletedAt,
+              payload: {
+                id: pendingRequestId,
+                nodeId: oldRootNodeId,
+                providerTurnId: null,
+                nativeRequestRef: null,
+                kind: "user_input",
+                status: "pending",
+                responseCapability: { type: "message" },
+                createdAt: oldCompletedAt,
+                resolvedAt: null,
+              },
+            },
+          ],
+        });
+
+        // Rows from an older finished run and a resolved request; reading them fails strict decode.
+        yield* sql`
+          INSERT INTO orchestration_v2_projection_run_attempts
+            (attempt_id, thread_id, run_id, attempt_ordinal, root_node_id, provider,
+              provider_thread_id, status, payload_json)
+          VALUES
+            ('obsolete-attempt', ${threadId}, ${oldRunId}, 1, ${oldRootNodeId}, 'codex',
+              ${providerThreadId}, 'completed', '{"obsolete":true}')
+        `;
+        yield* sql`
+          INSERT INTO orchestration_v2_projection_nodes
+            (node_id, thread_id, run_id, root_node_id, kind, status, payload_json)
+          VALUES
+            ('obsolete-tool-call', ${threadId}, ${oldRunId}, ${oldRootNodeId}, 'tool_call',
+              'completed', '{"obsolete":true}')
+        `;
+        yield* sql`
+          INSERT INTO orchestration_v2_projection_runtime_requests
+            (runtime_request_id, thread_id, node_id, kind, status, created_at, resolved_at,
+              payload_json)
+          VALUES
+            ('obsolete-resolved-request', ${threadId}, ${oldRootNodeId}, 'user_input', 'resolved',
+              '2026-01-01T00:01:00.000Z', '2026-01-01T00:02:00.000Z', '{"obsolete":true}')
+        `;
+
+        const deletedProject = yield* service.delete({ commandId, projectId, force: true });
+        assert.isNotNull(deletedProject.deletedAt);
+        assert.isTrue(Option.isNone(yield* service.getById(projectId)));
+        assert.isNotNull((yield* projections.getThread(threadId)).deletedAt);
+
+        const after = yield* projections.getThreadRecords(
+          threadId,
+          ["runs", "subagents", "runtimeRequests"],
+          { runtimeRequestStatuses: ["pending", "cancelled"] },
+        );
+        assert.lengthOf(after.runtimeRequests, 1);
+        const cancelledRequest = after.runtimeRequests[0]!;
+        assert.equal(cancelledRequest.id, pendingRequestId);
+        assert.equal(cancelledRequest.nodeId, oldRootNodeId);
+        assert.equal(cancelledRequest.status, "cancelled");
+        assert.deepEqual(cancelledRequest.responseCapability, {
+          type: "not_resumable",
+          reason: "The thread was deleted.",
+        });
+        assert.isNotNull(cancelledRequest.resolvedAt);
+
+        const disposedRun = after.runs.find((run) => run.id === oldRunId);
+        assert.isDefined(disposedRun);
+        assert.deepEqual(disposedRun!.delegatedCompletion, {
+          disposition: "disposed",
+          nextGeneration: 2,
+          delivery: null,
+        });
+        const latestRun = after.runs.find((run) => run.id === latestRunId);
+        assert.isDefined(latestRun);
+        assert.equal(latestRun!.status, "completed");
+
+        assert.lengthOf(after.subagents, 1);
+        assert.equal(after.subagents[0]!.id, oldSubagentId);
+        assert.deepEqual(after.subagents[0]!.completionDelivery, {
+          state: "disposed",
+          observedByRunId: null,
+        });
+
+        const deletionEvents = yield* sql<{
+          readonly stream_id: string;
+          readonly event_type: string;
+        }>`
+          SELECT stream_id, event_type
+          FROM orchestration_events
+          WHERE event_type IN ('thread.deleted', 'project.deleted')
+            AND stream_id IN (${threadId}, ${projectId})
+          ORDER BY sequence ASC
+        `;
+        assert.deepEqual(deletionEvents, [
+          { stream_id: threadId, event_type: "thread.deleted" },
+          { stream_id: projectId, event_type: "project.deleted" },
+        ]);
       }).pipe(Effect.provide(layerServices));
     }).pipe(Effect.provide(layerDatabase)),
 );
