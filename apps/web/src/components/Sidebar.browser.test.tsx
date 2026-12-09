@@ -1077,3 +1077,144 @@ describe("sidebar thread card layout", () => {
     expect(withoutBadgeRow.querySelector('[role="img"][aria-label*="subagent"]')).toBeNull();
   });
 });
+
+describe("sidebar thread group collapse", () => {
+  // regression: #51884 toggling a group in Snoozed collapsed the same group in Active above it
+  it("keeps Active outline and Snoozed scroll position unchanged when toggling a shared group in Snoozed", async () => {
+    await using _viewport = await useDesktopViewport();
+    using stack = new DisposableStack();
+    const previousSettings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
+    const previousCollapsed = window.localStorage.getItem("t3code:sidebar:collapsed-groups");
+    const previousSnoozed = window.localStorage.getItem("t3code:sidebar:snoozed-expanded");
+    const previousSettled = window.localStorage.getItem("t3code:sidebar:settled-expanded");
+    stack.defer(() => {
+      if (previousCollapsed === null)
+        window.localStorage.removeItem("t3code:sidebar:collapsed-groups");
+      else window.localStorage.setItem("t3code:sidebar:collapsed-groups", previousCollapsed);
+      if (previousSnoozed === null)
+        window.localStorage.removeItem("t3code:sidebar:snoozed-expanded");
+      else window.localStorage.setItem("t3code:sidebar:snoozed-expanded", previousSnoozed);
+      if (previousSettled === null)
+        window.localStorage.removeItem("t3code:sidebar:settled-expanded");
+      else window.localStorage.setItem("t3code:sidebar:settled-expanded", previousSettled);
+    });
+    window.localStorage.removeItem("t3code:sidebar:collapsed-groups");
+    window.localStorage.setItem("t3code:sidebar:snoozed-expanded", "true");
+    window.localStorage.setItem("t3code:sidebar:settled-expanded", "true");
+    const style = document.createElement("style");
+    style.textContent = appCss;
+    document.head.append(style);
+    stack.defer(() => style.remove());
+
+    const proj = project("t3code");
+    const sharedGroup = { id: "shared-group", name: "Shared Group" };
+    const otherGroup = { id: "earlier-group", name: "Earlier Group" };
+    const threads: EnvironmentThreadShell[] = [
+      ...Array.from({ length: 6 }, (_, index) =>
+        makeThreadFixture({
+          environmentId: proj.environmentId,
+          id: ThreadId.make(`active-shared-${index}`),
+          projectId: proj.id,
+          title: `Active shared ${index}`,
+          group: sharedGroup,
+        }),
+      ),
+      ...Array.from({ length: 6 }, (_, index) =>
+        makeThreadFixture({
+          environmentId: proj.environmentId,
+          id: ThreadId.make(`active-solo-${index}`),
+          projectId: proj.id,
+          title: `Active solo ${index}`,
+        }),
+      ),
+      ...Array.from({ length: 3 }, (_, index) =>
+        makeThreadFixture({
+          environmentId: proj.environmentId,
+          id: ThreadId.make(`snoozed-earlier-${index}`),
+          projectId: proj.id,
+          title: `Snoozed earlier ${index}`,
+          snoozedAt: "2026-01-01T00:00:00.000Z",
+          snoozedUntil: "2099-01-01T00:00:00.000Z",
+          group: otherGroup,
+        }),
+      ),
+      ...Array.from({ length: 3 }, (_, index) =>
+        makeThreadFixture({
+          environmentId: proj.environmentId,
+          id: ThreadId.make(`snoozed-shared-${index}`),
+          projectId: proj.id,
+          title: `Snoozed shared ${index}`,
+          snoozedAt: "2026-01-01T00:00:00.000Z",
+          snoozedUntil: "2099-01-02T00:00:00.000Z",
+          group: sharedGroup,
+        }),
+      ),
+      ...Array.from({ length: 8 }, (_, index) =>
+        makeThreadFixture({
+          environmentId: proj.environmentId,
+          id: ThreadId.make(`settled-${index}`),
+          projectId: proj.id,
+          title: `Settled ${index}`,
+          settledOverride: "settled",
+          settledAt: "2026-01-01T00:00:00.000Z",
+        }),
+      ),
+    ];
+
+    vi.mocked(useProjects).mockReturnValue([proj]);
+    vi.mocked(useQuietThreadShells).mockReturnValue(threads);
+    vi.mocked(useServerConfigs).mockReturnValue(
+      new Map([
+        [proj.environmentId, { environment: { environmentId: proj.environmentId } } as never],
+      ]),
+    );
+    vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: null,
+      defaultProjectRef: { environmentId: proj.environmentId, projectId: proj.id },
+      defaultProjectFallbackReady: true,
+      handleNewThread: vi.fn().mockResolvedValue(null),
+      routeDraftId: null,
+      routeThreadRef: null,
+    });
+
+    await using screen = await render(
+      <SidebarProvider>
+        <div className="flex h-[450px] w-64 min-w-0 flex-col overflow-hidden">
+          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+        </div>
+      </SidebarProvider>,
+    );
+
+    const activeGroupBtn = screen.container.querySelector<HTMLButtonElement>(
+      'button[data-sidebar-row="group:active:shared-group"]',
+    )!;
+    const snoozedGroupBtn = screen.container.querySelector<HTMLButtonElement>(
+      'button[data-sidebar-row="group:snoozed:shared-group"]',
+    )!;
+    const viewport = screen.container.querySelector<HTMLElement>(
+      '[data-slot="scroll-area-viewport"]',
+    )!;
+    expect(activeGroupBtn).not.toBeNull();
+    expect(snoozedGroupBtn).not.toBeNull();
+
+    const initialOffsetTop = snoozedGroupBtn.closest("li")!.offsetTop;
+    const targetScrollTop = initialOffsetTop - 150;
+    viewport.scrollTop = targetScrollTop;
+
+    await userEvent.click(snoozedGroupBtn);
+    await expect.element(snoozedGroupBtn).toHaveAttribute("aria-expanded", "false");
+    expect(activeGroupBtn.getAttribute("aria-expanded")).toBe("true");
+    expect(snoozedGroupBtn.closest("li")!.offsetTop).toBe(initialOffsetTop);
+    expect(viewport.scrollTop).toBe(targetScrollTop);
+
+    await userEvent.click(snoozedGroupBtn);
+    await expect.element(snoozedGroupBtn).toHaveAttribute("aria-expanded", "true");
+    expect(activeGroupBtn.getAttribute("aria-expanded")).toBe("true");
+    expect(snoozedGroupBtn.closest("li")!.offsetTop).toBe(initialOffsetTop);
+    expect(viewport.scrollTop).toBe(targetScrollTop);
+  });
+});
