@@ -797,12 +797,12 @@ function lowerInPlace(text: string): string {
  * Where the query's words are written together in `text`, as message search
  * reads them: whole words, ignoring case and accents; null for a single word.
  */
-export function findMessagePhrase(text: string, query: string): SearchRange | null {
+function findMessagePhrase(text: string, query: string): SearchRange | null {
   return messagePhraseFinder(query)(text, lowerInPlace(text), () => foldInPlace(text));
 }
 
 /** Whether `range` of `text` is a whole word, as message search ranks a hit. */
-export function isMessageWordAt(text: string, range: SearchRange): boolean {
+function isMessageWordAt(text: string, range: SearchRange): boolean {
   return startsWordAt(text, range.start) && makeWordEndCheck(text)(range.end);
 }
 
