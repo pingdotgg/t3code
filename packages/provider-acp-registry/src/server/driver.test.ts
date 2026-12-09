@@ -25,6 +25,7 @@ import * as AcpRegistryRuntimeCoordinator from "./AcpRegistryRuntimeCoordinator.
 import * as AcpRegistrySupport from "./AcpRegistrySupport.ts";
 import {
   AcpRegistryDriver,
+  OpenClawDriver,
   applyAcpRegistryLiveConfiguration,
   buildCheckedAcpRegistrySnapshot,
   isAcpRegistryCacheValid,
@@ -47,6 +48,15 @@ const noSessionManagement = {
   canDelete: false,
   canConfigureProviders: false,
 } as const;
+
+it("defines OpenClaw as a local ACP provider", () => {
+  expect(OpenClawDriver.driverKind).toBe("openclaw");
+  expect(OpenClawDriver.defaultConfig()).toMatchObject({
+    source: "local",
+    commandPath: "openclaw",
+    commandArgs: ["acp"],
+  });
+});
 
 function catalogWithInspection(
   inspection: AcpRegistrySupport.AcpRegistryInspection,

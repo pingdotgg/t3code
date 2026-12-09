@@ -18,3 +18,19 @@ export const acpRegistryClient = defineProviderClient({
     ],
   },
 });
+
+export const openClawClient = defineProviderClient({
+  driverKind: ProviderDriverKind.make("openclaw"),
+  label: "OpenClaw",
+  settingsSchema: AcpRegistrySettings,
+  hasDefaultInstance: false,
+  icon: {
+    viewBox: "0 0 24 24",
+    fill: { light: "#111111", dark: "#FFFFFF" },
+    paths: [
+      {
+        d: "M12 2.5c-1.7 0-3.1 1.3-3.1 3 0 .5.1.9.3 1.3C6.1 7.4 4 9.9 4 13c0 4.1 3.5 7.5 8 7.5s8-3.4 8-7.5c0-3.1-2.1-5.6-5.2-6.2.2-.4.3-.8.3-1.3 0-1.7-1.4-3-3.1-3Zm0 2c.6 0 1.1.4 1.1 1s-.5 1-1.1 1-1.1-.4-1.1-1 .5-1 1.1-1ZM8 10.5c.8 0 1.5.7 1.5 1.5S8.8 13.5 8 13.5 6.5 12.8 6.5 12 7.2 10.5 8 10.5Zm8 0c.8 0 1.5.7 1.5 1.5s-.7 1.5-1.5 1.5-1.5-.7-1.5-1.5.7-1.5 1.5-1.5ZM8 16h8c-.7 1.3-2.1 2.2-4 2.2S8.7 17.3 8 16Z",
+      },
+    ],
+  },
+});

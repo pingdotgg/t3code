@@ -1546,7 +1546,8 @@ export function ProviderInstanceCard({
           />
         </div>
       </SettingsSection>
-      {environmentId !== undefined && liveProvider?.driver === "acpRegistry" ? (
+      {environmentId !== undefined &&
+      (liveProvider?.driver === "acpRegistry" || liveProvider?.driver === "openclaw") ? (
         <AcpSessionManagementSection
           environmentId={environmentId}
           instanceId={instanceId}

@@ -497,6 +497,8 @@ export interface AcpAdapterV2Flavor {
   readonly clientCapabilitiesMeta?: NonNullable<
     EffectAcpSchema.InitializeRequest["clientCapabilities"]
   >["_meta"];
+  /** Some ACP bridges reject per-session MCP configuration entirely. */
+  readonly disableMcpServers?: boolean;
   readonly mcpOverHttp?: boolean;
   /**
    * The agent has no tool search of its own, so T3 lists optional tools on demand.
@@ -3777,9 +3779,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             ...(input.runtimePolicy.workspace === undefined
               ? {}
               : { extraRoots: input.runtimePolicy.workspace.extraRoots }),
-            mcpServers: mcpContext.servers,
-            acpMcpServers: mcpContext.acpServers,
-            httpMcpServers: mcpContext.httpServers,
+            mcpServers: flavor.disableMcpServers ? [] : mcpContext.servers,
+            acpMcpServers: flavor.disableMcpServers ? [] : mcpContext.acpServers,
+            httpMcpServers: flavor.disableMcpServers ? [] : mcpContext.httpServers,
             ...(mcpContext.processEnvironment === undefined
               ? {}
               : { processEnvironment: mcpContext.processEnvironment }),

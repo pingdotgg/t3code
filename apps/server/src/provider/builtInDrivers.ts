@@ -1,5 +1,6 @@
 import {
   AcpRegistryDriver,
+  OpenClawDriver,
   type AcpRegistryDriverEnv,
 } from "@t3tools/provider-acp-registry/server";
 import { AntigravityDriver, type AntigravityDriverEnv } from "./Drivers/AntigravityDriver.ts";
@@ -39,6 +40,7 @@ export const BUILT_IN_DRIVERS: ReadonlyArray<AnyProviderDriver<BuiltInDriversEnv
   PiDriver,
   MuseDriver,
   AcpRegistryDriver,
+  OpenClawDriver,
 ];
 
 export type BuiltInUsageReadersEnv =

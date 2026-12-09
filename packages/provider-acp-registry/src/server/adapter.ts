@@ -69,6 +69,7 @@ import {
 } from "@t3tools/provider-acp/server/adapter";
 
 export const ACP_REGISTRY_PROVIDER = ProviderDriverKind.make("acpRegistry");
+export const OPENCLAW_PROVIDER = ProviderDriverKind.make("openclaw");
 export const ACP_REGISTRY_DEFAULT_INSTANCE_ID = defaultInstanceIdForDriver(ACP_REGISTRY_PROVIDER);
 
 const DEFAULT_ACP_REGISTRY_SETTINGS = Schema.decodeSync(AcpRegistrySettings)({});
@@ -76,6 +77,8 @@ const isAcpRequestError = Schema.is(EffectAcpErrors.AcpRequestError);
 
 export interface AcpRegistryAdapterV2Options {
   readonly instanceId: Parameters<typeof makeAcpAdapterV2>[0]["instanceId"];
+  /** Defaults to the historical ACP Registry driver for testkit and downstream compatibility. */
+  readonly driverKind?: ProviderDriverKind;
   readonly settings: AcpRegistrySettings;
   readonly environment: NodeJS.ProcessEnv;
   readonly selfInvocation: SelfInvocation;
@@ -157,7 +160,7 @@ function makeAcpRegistryRuntime(
           Effect.mapError(
             (cause) =>
               new EffectAcpErrors.AcpSpawnError({
-                command: options.settings.agentId || ACP_REGISTRY_PROVIDER,
+                command: options.settings.agentId || options.driverKind || ACP_REGISTRY_PROVIDER,
                 cause,
               }),
           ),
@@ -191,6 +194,7 @@ const isHermes = (
 export const makeAcpRegistryAdapterV2 = Effect.fn("makeAcpRegistryAdapterV2")(function* (
   options: AcpRegistryAdapterV2Options,
 ) {
+  const driverKind = options.driverKind ?? ACP_REGISTRY_PROVIDER;
   const catalog = yield* AcpRegistrySupport.AcpRegistryCatalog;
   const runtimeCoordinator = Option.getOrUndefined(
     yield* Effect.serviceOption(AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator),
@@ -267,7 +271,9 @@ export const makeAcpRegistryAdapterV2 = Effect.fn("makeAcpRegistryAdapterV2")(fu
   const useHttpMcpServers =
     copilotRouting !== undefined || prefersHttpMcpTransport(options.settings);
   const flavor: AcpAdapterV2Flavor = {
-    driver: ACP_REGISTRY_PROVIDER,
+    driver: driverKind,
+    // OpenClaw's Gateway-backed ACP bridge rejects per-session mcpServers.
+    ...(driverKind === OPENCLAW_PROVIDER ? { disableMcpServers: true } : {}),
     // Cancelling a Copilot prompt also kills the background agents it started.
     capabilities: isCopilot
       ? {
@@ -462,14 +468,19 @@ export type AcpRegistryAdapterV2DriverEnv =
   | ProviderEventLoggers.ProviderEventLoggers
   | ProviderHost.ProviderHost;
 
-export const AcpRegistryAdapterV2Driver: ProviderAdapterDriver<
-  AcpRegistrySettings,
-  AcpRegistryAdapterV2DriverEnv
-> = {
-  driverKind: ACP_REGISTRY_PROVIDER,
+export interface AcpRegistryAdapterV2DriverOptions {
+  readonly driverKind: ProviderDriverKind;
+  readonly defaultConfig: () => AcpRegistrySettings;
+  readonly displayName: string;
+}
+
+export const makeAcpRegistryAdapterV2Driver = (
+  options: AcpRegistryAdapterV2DriverOptions,
+): ProviderAdapterDriver<AcpRegistrySettings, AcpRegistryAdapterV2DriverEnv> => ({
+  driverKind: options.driverKind,
   configSchema: AcpRegistrySettings,
-  defaultConfig: (): AcpRegistrySettings => DEFAULT_ACP_REGISTRY_SETTINGS,
-  create: Effect.fn("AcpRegistryAdapterV2Driver.create")(
+  defaultConfig: options.defaultConfig,
+  create: Effect.fn(`${options.displayName}AdapterV2Driver.create`)(
     function* (input: ProviderAdapterDriverCreateInput<AcpRegistrySettings>) {
       const hostEnvironment = yield* HostProcess.Environment;
       const selfInvocation = yield* resolveSelfInvocation();
@@ -477,6 +488,7 @@ export const AcpRegistryAdapterV2Driver: ProviderAdapterDriver<
       const makeNativeLogger = yield* makeAcpNativeLoggerFactory();
       return yield* makeAcpRegistryAdapterV2({
         instanceId: input.instanceId,
+        driverKind: options.driverKind,
         settings: { ...input.config, enabled: input.enabled },
         environment: yield* mergeProviderInstanceEnvironment(input.environment, hostEnvironment),
         selfInvocation,
@@ -484,7 +496,7 @@ export const AcpRegistryAdapterV2Driver: ProviderAdapterDriver<
         nativeLogging: (threadId) =>
           makeNativeLogger({
             nativeEventLogger: providerEventLoggers.native,
-            provider: ACP_REGISTRY_PROVIDER,
+            provider: options.driverKind,
             threadId,
           }),
       });
@@ -494,12 +506,30 @@ export const AcpRegistryAdapterV2Driver: ProviderAdapterDriver<
         Effect.mapError(
           (cause) =>
             new ProviderAdapterDriverCreateError({
-              driver: ACP_REGISTRY_PROVIDER,
+              driver: options.driverKind,
               instanceId: input.instanceId,
-              detail: "Failed to create ACP Registry adapter.",
+              detail: `Failed to create ${options.displayName} adapter.`,
               cause,
             }),
         ),
       ),
   ),
-};
+});
+
+export const AcpRegistryAdapterV2Driver = makeAcpRegistryAdapterV2Driver({
+  driverKind: ACP_REGISTRY_PROVIDER,
+  defaultConfig: (): AcpRegistrySettings => DEFAULT_ACP_REGISTRY_SETTINGS,
+  displayName: "ACP Registry",
+});
+
+const DEFAULT_OPENCLAW_SETTINGS = Schema.decodeSync(AcpRegistrySettings)({
+  source: "local",
+  commandPath: "openclaw",
+  commandArgs: ["acp"],
+});
+
+export const OpenClawAdapterV2Driver = makeAcpRegistryAdapterV2Driver({
+  driverKind: OPENCLAW_PROVIDER,
+  defaultConfig: (): AcpRegistrySettings => DEFAULT_OPENCLAW_SETTINGS,
+  displayName: "OpenClaw",
+});
