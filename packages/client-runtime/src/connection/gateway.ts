@@ -159,17 +159,14 @@ const platformError = () =>
   });
 
 // What a platform throws is its own text, which may quote an address or more. The log names
-// the step and the kind of failure and nothing else; the platform's own log has the rest.
-const platformFailure = (step: "begin" | "present" | "discard" | "list", cause: unknown) =>
-  Effect.logWarning("A gateway sign-in step failed on this platform.", {
-    step,
-    failure: cause instanceof Error ? cause.name : typeof cause,
-  });
+// the step and nothing else; the platform's own log has the rest.
+const platformFailure = (step: "begin" | "present" | "discard" | "list") =>
+  Effect.logWarning("A gateway sign-in step failed on this platform.", { step });
 
 const fromPlatform = <A>(step: "begin" | "present", run: () => Promise<A>) =>
   Effect.promise(run).pipe(
-    Effect.catchDefect((cause) =>
-      platformFailure(step, cause).pipe(Effect.andThen(Effect.fail(platformError()))),
+    Effect.catchDefect(() =>
+      platformFailure(step).pipe(Effect.andThen(Effect.fail(platformError()))),
     ),
   );
 
@@ -197,7 +194,7 @@ export const discardGatewayProfile = (platform: GatewayPlatform, profileId: stri
     unpinGatewayProfile(profileId);
   }).pipe(
     Effect.andThen(Effect.promise(() => platform.discard(profileId))),
-    Effect.catchDefect((cause) => platformFailure("discard", cause)),
+    Effect.catchDefect(() => platformFailure("discard")),
   );
 
 /**
@@ -238,7 +235,7 @@ export const sweepGatewayProfiles = Effect.fn("clientRuntime.connection.gateway.
             { discard: true },
           );
         }),
-        Effect.catchDefect((cause) => platformFailure("list", cause)),
+        Effect.catchDefect(() => platformFailure("list")),
       ),
     ),
   );
