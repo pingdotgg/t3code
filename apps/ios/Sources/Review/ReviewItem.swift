@@ -12,11 +12,12 @@ enum ReviewKind: String, Codable {
         self == .issue ? ["all", "assigned", "authored", "mentioned"] : ["all", "reviewing", "authored"]
     }
 
-    func list(projectID: String, state: String, involvement: String, search: String, cursors: JSON?, refresh: Bool) -> JSON {
+    func list(projectID: String?, state: String, involvement: String, search: String, cursors: JSON?, refresh: Bool) -> JSON {
         var payload: JSON = [
-            "projectId": .string(projectID), "state": .string(state),
+            "state": .string(state),
             "involvement": .string(involvement), "limit": 40,
         ]
+        if let projectID { payload["projectId"] = .string(projectID) }
         let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
         if !query.isEmpty { payload["query"] = .string(String(query.prefix(200))) }
         if let cursors { payload["cursors"] = cursors }

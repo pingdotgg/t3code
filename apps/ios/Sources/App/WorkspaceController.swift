@@ -713,10 +713,9 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
             return
         }
         closeInspector()
-        // Without a conversation, pushing the split from the inbox adds a second
-        // navigation bar above the inspector's own controls.
-        if isCollapsed, chat == nil {
-            placeSheet(nav)
+        // Keep the inbox visible when there is no conversation to put beside the tool.
+        if chat == nil {
+            placeSheet(nav, leading: false)
             present(nav, animated: true)
             return
         }

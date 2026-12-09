@@ -1,17 +1,53 @@
 import UIKit
 
+struct ReviewSource: Sendable {
+    let rpc: RPCClient
+    let environment: SavedEnvironment
+    let projectID: String?
+    let name: String
+    var projects: [String: String] = [:]
+    var id: String { environment.id }
+
+    func label(for reference: JSON) -> String {
+        [name, reference["projectId"].string.flatMap { projects[$0] }].compactMap { $0 }.joined(separator: " · ")
+    }
+
+    @concurrent func load(_ kind: ReviewKind, filters: ReviewListFilters, existing: ReviewList,
+                          append: Bool, refresh: Bool) async -> ReviewList {
+        var list = existing
+        do {
+            guard await rpc.connectedSocketID != nil else { throw URLError(.notConnectedToInternet) }
+            let page = append ? list.next : nil
+            if refresh && kind == .pullRequest { _ = try await rpc.call("pullRequests.invalidate", [:]) }
+            let input = filters.request(kind, projectID: projectID, next: page, refresh: refresh)
+            let result = try await rpc.call(kind.rawValue + ".list", input)
+            try Task.checkCancellation()
+            list.receive(result, kind: kind, projectID: projectID, filters: filters, page: page)
+        } catch {
+            list.notice = error.localizedDescription
+        }
+        return list
+    }
+}
+
 final class ReviewViewController: UITableViewController, UISearchResultsUpdating {
-    private let rpc: RPCClient
-    private let environment: SavedEnvironment
-    private let projectID: String
+    private let sources: [ReviewSource]
     private(set) var kind: ReviewKind
     private var saved = ReviewSavedViews()
     private var storageKey: String {
-        ReviewSavedViews.key(environmentID: environment.id, projectID: projectID, kind: kind)
+        if sources.count == 1, let source = sources.first, let projectID = source.projectID {
+            return ReviewSavedViews.key(environmentID: source.id, projectID: projectID, kind: kind)
+        }
+        return ReviewSavedViews.inboxKey(machines: sources.map(\.id), kind: kind)
     }
-    private var list = ReviewList()
+    private var lists: [String: ReviewList] = [:]
+    private var entries: [ReviewList.Entry] = []
+    private var notice: String?
+    private var hasMore: Bool { lists.values.contains { $0.next != nil } }
+    private var scoped: Bool { sources.count == 1 && sources.first?.projectID != nil }
     private var loading = false
     private var retryPage = false
+    private var pendingRows = false
     private let bar = ReviewListBar()
     private var loadTask: Task<Void, Never>?
     private let search = UISearchController(searchResultsController: nil)
@@ -19,10 +55,13 @@ final class ReviewViewController: UITableViewController, UISearchResultsUpdating
     private let more = UIButton(type: .system)
     private let create = UIBarButtonItem(image: UIImage(systemName: "plus"))
 
-    init(rpc: RPCClient, environment: SavedEnvironment, projectID: String, showIssues: Bool = false) {
-        self.rpc = rpc
-        self.environment = environment
-        self.projectID = projectID
+    convenience init(rpc: RPCClient, environment: SavedEnvironment, projectID: String, showIssues: Bool = false) {
+        self.init(sources: [.init(rpc: rpc, environment: environment, projectID: projectID, name: environment.name)],
+                  showIssues: showIssues)
+    }
+
+    init(sources: [ReviewSource], showIssues: Bool) {
+        self.sources = sources
         kind = showIssues ? .issue : .pullRequest
         super.init(style: .plain)
     }
@@ -159,7 +198,7 @@ final class ReviewViewController: UITableViewController, UISearchResultsUpdating
             selected = Set([author.map { ReviewListQuery.isViewer($0) ? "me" : $0 }].compactMap { $0 })
         case .assignees: selected = Set([saved.current.assignee].compactMap { $0 })
         }
-        let picker = ReviewListPicker(rpc: rpc, projectID: projectID, kind: kind, field: field, list: list, selected: selected)
+        let picker = ReviewListPicker(sources: sources, kind: kind, field: field, lists: lists, selected: selected)
         picker.onPick = { [weak self] values in
             guard let self, values != selected else { return }
             switch field {
@@ -245,70 +284,98 @@ final class ReviewViewController: UITableViewController, UISearchResultsUpdating
     private func reload(appending: Bool = false, refresh: Bool = false, debounce: Bool = false) {
         loadTask?.cancel()
         if !appending && !refresh {
-            list = ReviewList()
+            lists.removeAll()
+            entries.removeAll()
             tableView.setContentOffset(CGPoint(x: 0, y: -tableView.adjustedContentInset.top), animated: false)
             updateFilters()
         }
-        list.notice = nil
+        notice = nil
+        pendingRows = false
         retryPage = false
         render(loading: true)
-        let page = appending ? list.next : nil
-        let filters = saved.current
-        let payload = filters.request(kind, projectID: projectID, next: page, refresh: refresh)
-        loadTask = Task { [weak self, rpc, kind] in
-            do {
-                if debounce { try await Task.sleep(for: .milliseconds(250)) }
-                if refresh && kind == .pullRequest {
-                    _ = try await rpc.call("pullRequests.invalidate", [:])
+        let targets = sources.filter { !appending || lists[$0.id]?.next != nil }
+        loadTask = Task { [weak self, lists, kind, filters = saved.current] in
+            if debounce { try? await Task.sleep(for: .milliseconds(250)) }
+            guard !Task.isCancelled else { return }
+            await withTaskGroup(of: (String, ReviewList).self) { group in
+                for source in targets {
+                    group.addTask {
+                        let list = await source.load(kind, filters: filters, existing: lists[source.id] ?? ReviewList(),
+                                                     append: appending, refresh: refresh)
+                        return (source.id, list)
+                    }
                 }
-                let result = try await rpc.call(kind.rawValue + ".list", payload)
-                guard let self, !Task.isCancelled else { return }
-                list.receive(result, kind: kind, projectID: projectID, filters: filters, page: page)
-                retryPage = appending && result["errors"].array?.isEmpty == false
-                render(loading: false)
-            } catch {
-                guard let self, !Task.isCancelled else { return }
-                list.notice = error.localizedDescription
-                retryPage = appending
-                render(loading: false)
+                var waiting = targets.count
+                for await (id, list) in group {
+                    guard !Task.isCancelled, let self else { return }
+                    waiting -= 1
+                    self.lists[id] = list
+                    let errors = self.sources.compactMap { source -> String? in
+                        guard let error = self.lists[source.id]?.notice else { return nil }
+                        return self.scoped ? error : source.name + " · " + error
+                    }
+                    self.notice = errors.isEmpty ? nil : errors.joined(separator: "\n")
+                    if appending && list.notice != nil { self.retryPage = true }
+                    self.loading = waiting > 0
+                    if self.tableView.isDragging || self.tableView.isDecelerating {
+                        self.pendingRows = true
+                    } else { self.applyRows() }
+                }
             }
         }
     }
 
+    override func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
+        if !decelerate && pendingRows { applyRows() }
+    }
+
+    override func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
+        if pendingRows { applyRows() }
+    }
+
+    private func applyRows() {
+        pendingRows = false
+        entries = ReviewList.combined(lists, oldestFirst: saved.current.sort == "oldest")
+        render(loading: loading)
+    }
+
     private func render(loading: Bool) {
         self.loading = loading
-        let destinations = environment.permissions.contains("source-control:write") ? list.issueScopes(for: "create") : []
-        create.menu = UIMenu(title: String(localized: "New issue"), children: destinations.map { scope in
-            UIAction(title: scope["scope"].string ?? "", subtitle: scope["host"].string) { [weak self] _ in
-                self?.createIssue(in: scope)
-            }
-        })
+        let destinations = sources.flatMap { source -> [UIAction] in
+            guard source.environment.permissions.contains("source-control:write") else { return [] }
+            return lists[source.id]?.issueScopes(for: "create").map { scope in
+                UIAction(title: scope["scope"].string ?? "", subtitle: scoped ? scope["host"].string : source.label(for: scope)) { [weak self] _ in
+                    self?.createIssue(in: scope, source: source)
+                }
+            } ?? []
+        }
+        create.menu = UIMenu(title: String(localized: "New issue"), children: destinations)
         navigationItem.rightBarButtonItems = destinations.isEmpty ? [filter] : [filter, create]
         if !loading { refreshControl?.endRefreshing() }
         more.isEnabled = !loading
         let nextTitle = retryPage ? String(localized: "Try again") : String(localized: "Load more")
         more.setTitle(loading ? String(localized: "Loading…") : nextTitle, for: .normal)
-        tableView.tableFooterView = list.next == nil ? nil : more
+        tableView.tableFooterView = hasMore ? more : nil
         tableView.reloadData()
     }
 
     override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
-        list.items.isEmpty ? nil : list.notice
+        entries.isEmpty ? nil : notice
     }
 
-    override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { max(1, list.items.count) }
+    override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { max(1, entries.count) }
 
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
-        guard !list.items.isEmpty else {
+        guard !entries.isEmpty else {
             // Keep filters reachable when a saved view is empty or a local search hides this page.
             let cell = UITableViewCell()
             cell.backgroundColor = .black
             cell.selectionStyle = .none
             var empty = loading ? UIContentUnavailableConfiguration.loading() : .empty()
-            let title = list.notice == nil ? String(localized: "No results") : String(localized: "Couldn’t load results")
+            let title = notice == nil ? String(localized: "No results") : String(localized: "Couldn’t load results")
             empty.text = loading ? String(localized: "Loading…") : title
-            empty.secondaryText = list.notice
-            if list.notice != nil && list.next == nil {
+            empty.secondaryText = notice
+            if notice != nil && !hasMore {
                 empty.button = .plain()
                 empty.button.title = String(localized: "Try again")
                 empty.buttonProperties.primaryAction = UIAction { [weak self] _ in self?.reload() }
@@ -316,12 +383,14 @@ final class ReviewViewController: UITableViewController, UISearchResultsUpdating
             cell.contentConfiguration = empty
             return cell
         }
-        let item = list.items[indexPath.row]
+        let entry = entries[indexPath.row]
+        let item = entry.item
         let cell = tableView.dequeueReusableCell(withIdentifier: "item", for: indexPath)
         var config = UIListContentConfiguration.subtitleCell()
         config.text = item.title
         config.textProperties.numberOfLines = 3
-        config.secondaryText = item.subtitle
+        let origin = scoped ? nil : sources.first { $0.id == entry.machine }?.label(for: item.reference)
+        config.secondaryText = [origin, item.subtitle].compactMap { $0 }.joined(separator: " · ")
         config.secondaryTextProperties.color = .secondaryLabel
         config.textToSecondaryTextVerticalPadding = 4
         config.directionalLayoutMargins.top = 12
@@ -341,21 +410,24 @@ final class ReviewViewController: UITableViewController, UISearchResultsUpdating
 
     override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         tableView.deselectRow(at: indexPath, animated: true)
-        if !list.items.isEmpty { open(list.items[indexPath.row]) }
+        guard entries.indices.contains(indexPath.row) else { return }
+        let entry = entries[indexPath.row]
+        if let source = sources.first(where: { $0.id == entry.machine }) { open(entry.item, source: source) }
     }
 
-    private func open(_ item: ReviewItem) {
-        let detail = ReviewDetailViewController(rpc: rpc, environment: environment, item: item)
+    private func open(_ item: ReviewItem, source: ReviewSource) {
+        let detail = ReviewDetailViewController(rpc: source.rpc, environment: source.environment, item: item)
+        if #available(iOS 26.0, *), !scoped { detail.navigationItem.subtitle = source.label(for: item.reference) }
         detail.onChange = { [weak self] in self?.reload(refresh: true) }
         navigationController?.pushViewController(detail, animated: true)
     }
 
-    private func createIssue(in scope: JSON) {
-        let destination = [scope["host"].string, scope["scope"].string].compactMap { $0 }.joined(separator: " · ")
+    private func createIssue(in scope: JSON, source: ReviewSource) {
+        let destination = [scoped ? nil : source.name, scope["host"].string, scope["scope"].string].compactMap { $0 }.joined(separator: " · ")
         var created: ReviewItem?
         let editor = ReviewReplyViewController(title: String(localized: "New issue"), context: destination,
                                                action: String(localized: "Create"), subject: "", requiresBody: false) {
-            [rpc] title, body in
+            [rpc = source.rpc] title, body in
             var input = scope
             input["title"] = .string(title)
             input["body"] = .string(body)
@@ -369,7 +441,7 @@ final class ReviewViewController: UITableViewController, UISearchResultsUpdating
         }
         editor.onSaved = { [weak self] in
             self?.reload(refresh: true)
-            if let created { self?.open(created) }
+            if let created { self?.open(created, source: source) }
         }
         presenter.present(UINavigationController(rootViewController: editor), animated: true)
     }

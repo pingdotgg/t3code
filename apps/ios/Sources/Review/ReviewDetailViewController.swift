@@ -513,23 +513,33 @@ final class ReviewDetailViewController: UITableViewController {
 
 private extension ReviewDetailViewController {
     var sourceChat: ChatController? {
-        (navigationController as? ThreadTools)?.source ?? workspace?.chat
+        guard let owner, owner === workspace else { return nil }
+        return (navigationController as? ThreadTools)?.source ?? owner.chat
     }
 
-    // The same review can be in the split, a sheet, or a workflow under Settings.
-    var workspace: WorkspaceController? {
-        var owner: UIViewController? = self
-        while let page = owner {
-            if let tools = page as? ThreadTools {
-                let workspace = tools.source?.workspace
-                return workspace?.environment.id == environment.id ? workspace : nil
-            }
-            if let workspace = page as? WorkspaceController {
-                return workspace.environment.id == environment.id ? workspace : nil
-            }
-            owner = page.parent ?? page.presentingViewController
+    // A combined list can be beside a chat from a different machine.
+    var owner: WorkspaceController? {
+        var current: UIViewController? = self
+        while let page = current {
+            if let tools = page as? ThreadTools { return tools.source?.workspace }
+            if let workspace = page as? WorkspaceController { return workspace }
+            current = page.parent ?? page.presentingViewController
         }
         return nil
+    }
+
+    var workspace: WorkspaceController? {
+        guard let owner else { return nil }
+        let target = owner.environment.id == environment.id ? owner : owner.sessions?.machine(environment.id)
+        return target?.rpc === rpc ? target : nil
+    }
+
+    func leaveReview(for target: WorkspaceController, then action: @escaping () -> Void) {
+        guard let owner, workspace === target else { return }
+        owner.leaveTool(navigationController) {
+            if owner === target { action() }
+            else { owner.sessions?.select(target.environment.id) { if $0 === target { action() } } }
+        }
     }
 
     var checkout: JSON? {
@@ -636,9 +646,10 @@ private extension ReviewDetailViewController {
     func startChat(_ prompt: String) {
         guard canStart, let workspace else { return }
         let projects = workspace.projects.filter { $0.raw["archivedAt"] == .null }
-        let start: (Project) -> Void = { [weak workspace, weak navigationController, item, checkout] project in
-            workspace?.leaveTool(navigationController) {
-                workspace?.openReviewDraft(project: project, prompt: prompt, checkout: checkout, origin: item)
+        let start: (Project) -> Void = { [weak self, weak workspace, item, checkout] project in
+            guard let workspace else { return }
+            self?.leaveReview(for: workspace) {
+                workspace.openReviewDraft(project: project, prompt: prompt, checkout: checkout, origin: item)
             }
         }
         if item.kind == .issue, projects.count > 1 {
@@ -659,7 +670,7 @@ private extension ReviewDetailViewController {
                 guard !Task.isCancelled, let self, let workspace, let page, page.viewIfLoaded?.window != nil,
                       navigationController?.topViewController === page, visibleLinks.contains(where: { $0.id == id }) else { return }
                 guard workspace.project(thread.projectId) != nil else { throw WorkspaceError.unavailable }
-                workspace.leaveTool(navigationController) { [item] in
+                leaveReview(for: workspace) { [item] in
                     guard let chat = workspace.open(thread, linked: true) else { return }
                     chat.reviewOrigin = item
                     guard let prompt else { return }

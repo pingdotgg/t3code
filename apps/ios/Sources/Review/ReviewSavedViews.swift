@@ -62,6 +62,11 @@ struct ReviewSavedViews: Codable, Equatable {
         prefix(environmentID) + kind.rawValue + "." + Data(projectID.utf8).base64EncodedString()
     }
 
+    static func inboxKey(machines: [String], kind: ReviewKind) -> String {
+        let ids = machines.sorted().map { Data($0.utf8).base64EncodedString() }
+        return "reviewInbox." + ids.joined(separator: ".") + "." + kind.rawValue
+    }
+
     static func load(_ key: String, defaults: UserDefaults = .standard) -> Self {
         guard let data = defaults.data(forKey: key), let saved = try? JSONDecoder().decode(Self.self, from: data)
         else { return Self() }
@@ -74,7 +79,9 @@ struct ReviewSavedViews: Codable, Equatable {
 
     static func remove(environmentID: String, defaults: UserDefaults = .standard) {
         let prefix = prefix(environmentID)
-        for key in defaults.dictionaryRepresentation().keys where key.hasPrefix(prefix) {
+        let inboxID = "." + Data(environmentID.utf8).base64EncodedString() + "."
+        for key in defaults.dictionaryRepresentation().keys where key.hasPrefix(prefix) ||
+            (key.hasPrefix("reviewInbox.") && key.contains(inboxID)) {
             defaults.removeObject(forKey: key)
         }
     }

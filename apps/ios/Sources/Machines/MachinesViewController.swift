@@ -354,10 +354,15 @@ final class MachinesViewController: UITableViewController, UITextFieldDelegate {
                         self.active?.showUsage(across: listedMachines.compactMap { self.feeds[$0]?.workspace })
                     }
                 }
+                if action == .pulls || action == .issues {
+                    return UIAction(title: label.title, image: icon) { [weak self] _ in
+                        self?.showReviews(issues: action == .issues)
+                    }
+                }
                 if let project, project.match == nil {
                     return UIAction(title: label.title, image: icon) { [weak self] _ in
                         guard self?.project == project else { return }
-                        self?.run(action, on: project.machine, projectID: project.id)
+                        self?.run(action, on: project.machine)
                     }
                 }
                 return UIMenu(title: label.title, image: icon, children: [UIDeferredMenuElement.uncached { [weak self] done in
@@ -366,7 +371,7 @@ final class MachinesViewController: UITableViewController, UITextFieldDelegate {
                         guard let feed = self.feeds[id], feed.workspace?.availableActions.contains(action) == true else { return nil }
                         return UIAction(title: feed.name, image: UIImage(named: "t3-monitor")) { [weak self, weak feed] _ in
                             guard let self, let feed, feeds[id] === feed, listedMachines.contains(id) else { return }
-                            run(action, on: id, projectID: nil)
+                            run(action, on: id)
                         }
                     })
                 }])
@@ -375,16 +380,24 @@ final class MachinesViewController: UITableViewController, UITextFieldDelegate {
         }
     }
 
-    private func run(_ action: WorkspaceAction, on id: String, projectID: String?) {
+    private func showReviews(issues: Bool) {
+        guard let active else { return }
+        let sources = listedMachines.compactMap { id -> ReviewSource? in
+            guard let feed = feeds[id], let machine = feed.workspace,
+                  machine.environment.permissions.contains("orchestration:read") else { return nil }
+            let projects = machine.projects.filter { $0.raw["archivedAt"] == .null }
+            return ReviewSource(rpc: machine.rpc, environment: machine.environment, projectID: projectIDs[id],
+                                name: feed.name, projects: Dictionary(uniqueKeysWithValues: projects.map { ($0.id, $0.title) }))
+        }
+        guard !sources.isEmpty else { return }
+        active.showInspector(ReviewViewController(sources: sources, showIssues: issues))
+    }
+
+    private func run(_ action: WorkspaceAction, on id: String) {
         guard let target = feeds[id]?.workspace else { return }
         active?.sessions?.select(id) { [weak target] machine in
             guard target === machine, machine.availableActions.contains(action) else { return }
-            if action == .pulls || action == .issues {
-                if let projectID {
-                    guard let project = machine.project(projectID), project.raw["archivedAt"] == .null else { return }
-                    machine.showReview(project: project, issues: action == .issues)
-                } else { machine.chooseReviewProject(issues: action == .issues) }
-            } else { machine.run(action) }
+            machine.run(action)
         }
     }
 

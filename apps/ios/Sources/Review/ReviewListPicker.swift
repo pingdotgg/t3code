@@ -19,31 +19,32 @@ final class ReviewListPicker: UITableViewController, UISearchBarDelegate {
     }
 
     var onPick: ((Set<String>) -> Void)?
-    private let rpc: RPCClient
-    private let projectID: String
+    private let sources: [ReviewSource]
+    private typealias Request = (rpc: RPCClient, input: JSON)
     private let kind: ReviewKind
     private let field: Field
-    private let scopes: [JSON]
+    private let scopes: [Request]
     private var selected: Set<String>
     private let suggestions: [Choice]
     private var candidates: [Choice] = []
     private var hosted: [Choice] = []
     private var visible: [Choice] = []
-    private var searchScopes: [JSON] = []
+    private var searchScopes: [Request] = []
     private var task: Task<Void, Never>?
     private var loading = false
     private var failure: String?
     private let search = UISearchBar()
 
-    init(rpc: RPCClient, projectID: String, kind: ReviewKind, field: Field, list: ReviewList, selected: Set<String>) {
-        self.rpc = rpc
-        self.projectID = projectID
+    init(sources: [ReviewSource], kind: ReviewKind, field: Field, lists: [String: ReviewList], selected: Set<String>) {
+        self.sources = sources
         self.kind = kind
         self.field = field
         self.selected = selected
-        scopes = list.issueScopes(for: field.rawValue)
+        scopes = sources.flatMap { source in
+            (lists[source.id]?.issueScopes(for: field.rawValue) ?? []).map { (source.rpc, $0) }
+        }
         let viewer = field == .authors ? [Choice(value: "me", subtitle: String(localized: "You"))] : []
-        suggestions = viewer + Self.choices(list.suggestions(field.rawValue), field: field)
+        suggestions = viewer + Self.choices(lists.values.flatMap { $0.suggestions(field.rawValue) }, field: field)
         super.init(style: .plain)
         title = field.title
     }
@@ -98,30 +99,48 @@ final class ReviewListPicker: UITableViewController, UISearchBarDelegate {
         failure = nil
         let query = initial && kind == .issue ? "" : reviewListText(self.query, limit: kind == .issue ? 320 : 100)
         let method = kind == .issue ? "issues.candidates" : "pullRequests.filterOptions"
-        let requests: [JSON]
+        let requests: [Request]
         if kind == .issue {
             requests = initial ? scopes : (query.isEmpty ? [] : searchScopes)
             if initial { searchScopes = [] }
         } else {
-            requests = [["projectId": .string(projectID), "kind": .string(field.rawValue)]]
+            requests = sources.map { source in
+                var input: JSON = ["kind": .string(field.rawValue)]
+                if let projectID = source.projectID { input["projectId"] = .string(projectID) }
+                return (source.rpc, input)
+            }
         }
         loading = !requests.isEmpty
         render()
         guard loading else { return }
-        task = Task { [weak self, rpc, field, kind] in
+        task = Task { [weak self, field, kind] in
             if !query.isEmpty { try? await Task.sleep(for: .milliseconds(250)) }
             var choices: [Choice] = []
-            var searchable: [JSON] = []
+            var searchable: [Request] = []
             var errorText: String?
-            for scope in requests {
-                guard !Task.isCancelled else { return }
-                var input = scope
-                if !query.isEmpty { input["query"] = .string(query) }
-                do {
-                    let result = try await rpc.call(method, input)
+            // Search independent machines concurrently. Limit requests for trackers with many scopes.
+            let queryRequests = requests.enumerated()
+            await withTaskGroup(of: (Int, JSON?, String?).self) { group in
+                var iterator = queryRequests.makeIterator()
+                func enqueue() {
+                    guard !Task.isCancelled, let (index, request) = iterator.next() else { return }
+                    group.addTask {
+                        var input = request.input
+                        if !query.isEmpty { input["query"] = .string(query) }
+                        do {
+                            guard await request.rpc.connectedSocketID != nil else { throw URLError(.notConnectedToInternet) }
+                            return (index, try await request.rpc.call(method, input), nil)
+                        } catch { return (index, nil, error.localizedDescription) }
+                    }
+                }
+                for _ in 0..<min(requests.count, 4) { enqueue() }
+                for await (index, result, error) in group {
+                    guard !Task.isCancelled else { return }
+                    enqueue()
+                    guard let result else { errorText = error; continue }
                     choices += Self.choices(result[field.rawValue].array ?? [], field: field)
-                    if field == .assignees && result["assigneeSearch"].bool == true { searchable.append(scope) }
-                } catch { errorText = error.localizedDescription }
+                    if field == .assignees && result["assigneeSearch"].bool == true { searchable.append(requests[index]) }
+                }
             }
             guard let self, !Task.isCancelled else { return }
             failure = errorText

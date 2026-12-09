@@ -20,7 +20,7 @@ struct ReviewListFilters: Codable, Equatable {
         values[field] = value
     }
 
-    func request(_ kind: ReviewKind, projectID: String, next: ReviewList.Page? = nil, refresh: Bool = false) -> JSON {
+    func request(_ kind: ReviewKind, projectID: String?, next: ReviewList.Page? = nil, refresh: Bool = false) -> JSON {
         let parsed = kind == .pullRequest ? ReviewListQuery(query, menu: self) : nil
         var input = kind.list(projectID: projectID, state: state, involvement: involvement,
                               search: parsed?.text ?? reviewListText(query), cursors: next?.cursors, refresh: refresh)
@@ -48,8 +48,33 @@ struct ReviewList {
         let date: Date
     }
 
+    struct Entry {
+        let machine: String
+        let item: ReviewItem
+        let date: Date
+    }
+
+    // References, viewer identities and continuation cursors are local to one server.
+    static func combined(_ lists: [String: Self], oldestFirst: Bool) -> [Entry] {
+        var entries: [Entry] = []
+        for (machine, list) in lists {
+            for row in list.visible {
+                entries.append(Entry(machine: machine, item: row.item, date: row.date))
+            }
+        }
+        if lists.count > 1 {
+            entries.sort {
+                if $0.date != $1.date { return oldestFirst ? $0.date < $1.date : $0.date > $1.date }
+                if $0.machine != $1.machine { return $0.machine < $1.machine }
+                return $0.item.key < $1.item.key
+            }
+        }
+        return entries
+    }
+
     private var rows: [Row] = []
-    private(set) var items: [ReviewItem] = []
+    private var visible: [Row] = []
+    var items: [ReviewItem] { visible.map(\.item) }
     private(set) var next: Page?
     private(set) var scopes: [JSON] = []
     private var hosts: [JSON] = []
@@ -72,9 +97,9 @@ struct ReviewList {
         return rows.flatMap { $0.entry[field].array ?? [] }
     }
 
-    mutating func receive(_ result: JSON, kind: ReviewKind, projectID: String, filters: ReviewListFilters,
+    mutating func receive(_ result: JSON, kind: ReviewKind, projectID: String?, filters: ReviewListFilters,
                           page: Page? = nil) {
-        let entries = (result["entries"].array ?? []).filter { $0["projectId"].string == projectID }
+        let entries = (result["entries"].array ?? []).filter { projectID == nil || $0["projectId"].string == projectID }
         let providers = result[kind == .issue ? "trackers" : "providers"].array ?? []
         let failure = result["errors"].array?.first?["message"].string ??
             providers.first { $0["configured"].bool == false }?["detail"].string
@@ -86,7 +111,7 @@ struct ReviewList {
         for host in providers where !hosts.contains(host) { hosts.append(host) }
         for (host, viewer) in result["viewers"].object ?? [:] { viewers[host] = viewer }
         if kind == .issue {
-            for entry in result["scopes"].array ?? entries where entry["projectId"].string == projectID {
+            for entry in result["scopes"].array ?? entries where projectID == nil || entry["projectId"].string == projectID {
                 let scope: JSON = ["projectId": entry["projectId"], "host": entry["host"],
                                    "tracker": entry["tracker"], "scope": entry["scope"]]
                 if !scopes.contains(scope) { scopes.append(scope) }
@@ -108,18 +133,18 @@ struct ReviewList {
         }
         if kind == .issue {
             let query = reviewListText(filters.query).lowercased()
-            items = rows.compactMap { row in
+            visible = rows.filter { row in
                 let host = hosts.first { $0["tracker"] == row.entry["tracker"] && $0["host"] == row.entry["host"] }
                 return query.isEmpty || host?["capabilities"]["search"].bool == true ||
-                    row.item.title.lowercased().contains(query) || row.item.key.lowercased().contains(query) ? row.item : nil
+                    row.item.title.lowercased().contains(query) || row.item.key.lowercased().contains(query)
             }
         } else {
             let parsed = ReviewListQuery(filters.query, menu: filters)
             let localHosts = Set(hosts.filter { $0["searchesOnHost"].bool != true }.compactMap { $0["host"].string })
-            items = rows.compactMap { row in
+            visible = rows.filter { row in
                 let host = row.entry["host"].string ?? ""
                 return parsed.matches(row.entry, filters: filters, viewer: viewers[host].string,
-                                      localSearch: localHosts.contains(host)) ? row.item : nil
+                                      localSearch: localHosts.contains(host))
             }
         }
 
