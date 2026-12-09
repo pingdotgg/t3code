@@ -3264,6 +3264,123 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
       }).pipe(Effect.provide(layerSession)),
     );
 
+    // Sequences as agy 1.5.27 sent them: one usage_update per model step, just before that
+    // step's tool calls, and nothing when the next step it starts reads the steer.
+    const thought = (text: string) =>
+      ({ sessionUpdate: "agent_thought_chunk", content: { type: "text", text } }) as const;
+    const reply = (text: string) =>
+      ({ sessionUpdate: "agent_message_chunk", content: { type: "text", text } }) as const;
+    const tool = (toolCallId: string, status: "in_progress" | "completed") =>
+      ({
+        sessionUpdate: "tool_call",
+        toolCallId,
+        kind: "execute",
+        title: toolCallId,
+        status,
+      }) as const;
+    const toolDone = (toolCallId: string) =>
+      ({ sessionUpdate: "tool_call_update", toolCallId, status: "completed" }) as const;
+    const stepEnd = { sessionUpdate: "usage_update", used: 9000, size: 1048576 } as const;
+    it.effect.each([
+      {
+        label: "while a tool runs",
+        beforeSteer: [thought("Step 1."), stepEnd, tool("call_1", "in_progress")],
+        afterSteer: [toolDone("call_1"), thought("Step 2."), stepEnd, tool("call_2", "completed")],
+        timeline: [
+          "reasoning:Step 1.",
+          "call_1",
+          "steer:pending",
+          "steer:read",
+          "reasoning:Step 2.",
+        ],
+      },
+      {
+        label: "while the model writes",
+        beforeSteer: [thought("Step 1.")],
+        afterSteer: [
+          reply("Checking."),
+          stepEnd,
+          tool("call_1", "in_progress"),
+          toolDone("call_1"),
+          thought("Step 2."),
+          stepEnd,
+          tool("call_2", "completed"),
+        ],
+        timeline: [
+          "reasoning:Step 1.",
+          "steer:pending",
+          "assistant:Checking.",
+          "call_1",
+          "steer:read",
+          "reasoning:Step 2.",
+        ],
+      },
+      {
+        label: "before the model's first text, when the next step only calls tools",
+        beforeSteer: [thought("Step 1."), stepEnd, tool("call_1", "completed")],
+        afterSteer: [
+          thought("Step 2."),
+          stepEnd,
+          tool("call_2", "in_progress"),
+          stepEnd,
+          tool("call_3", "completed"),
+          toolDone("call_2"),
+        ],
+        timeline: [
+          "reasoning:Step 1.",
+          "call_1",
+          "steer:pending",
+          "reasoning:Step 2.",
+          "call_2",
+          "steer:read",
+          "call_3",
+        ],
+      },
+    ])("marks a steer sent $label read when the next step starts", (row) =>
+      Effect.gen(function* () {
+        const opened = yield* openSessionWithRunningCommand(
+          {},
+          undefined,
+          { agentVersion: "1.5.11", holdsFirstPrompt: true },
+          { initialToolCalls: [], skipInitialReply: true, skipInitialUsage: true },
+        );
+        const { session, providerThread, send, startTurn, until } = opened;
+        const steerId = MessageId.make("message-antigravity-tool-loop-steer");
+        const label = (event: ProviderAdapter.ProviderAdapterV2Event) =>
+          event.type === "steer.updated"
+            ? `steer:${event.atPromptStart === true ? "read" : event.status}`
+            : event.type !== "turn_item.updated"
+              ? undefined
+              : event.turnItem.type === "reasoning" || event.turnItem.type === "assistant_message"
+                ? `${event.turnItem.type === "reasoning" ? "reasoning" : "assistant"}:${event.turnItem.text}`
+                : event.turnItem.nativeItemRef?.nativeId?.split(":").at(-1);
+
+        yield* startTurn(1, false);
+        for (const update of row.beforeSteer) yield* send(update);
+        const lastBefore = row.timeline[row.timeline.indexOf("steer:pending") - 1];
+        const started = yield* until((event) => label(event) === lastBefore);
+        const providerTurnId = started.flatMap((event) =>
+          event.type === "provider_turn.updated" ? [event.providerTurn.id] : [],
+        )[0]!;
+        yield* session.steerTurn({
+          threadId: ThreadId.make("thread-antigravity-wake"),
+          runId: RunId.make("run-antigravity-wake-1"),
+          providerThread,
+          providerTurnId,
+          message: makeSteerMessage(steerId, "Use the other folder"),
+        });
+        for (const update of row.afterSteer) yield* send(update);
+        yield* send(reply("Done."));
+        yield* send(stepEnd);
+        yield* opened.releaseSteer;
+        const run = [...started, ...(yield* until((event) => event.type === "turn.terminal"))];
+
+        const seen = [...new Set(run.flatMap((event) => label(event) ?? []))];
+        assert.deepEqual(seen.slice(0, row.timeline.length), row.timeline);
+        assert.notInclude(finalAssistantTexts(run), "Checking.");
+      }).pipe(Effect.provide(layerSession)),
+    );
+
     it.effect(
       "leaves a deferred steer pending on Stop so orchestration reports delivery unconfirmed",
       () =>
