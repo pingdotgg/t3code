@@ -65,14 +65,41 @@ const CD_MENTION_RE =
   /(?<![A-Za-z0-9_-])(?:cd|chdir|pushd|popd|set-location|push-location|pop-location|sl)(?![A-Za-z0-9_-])/i;
 const RSYNC_DELETE_FLAG_RE = /^--delete(?:-[a-z-]+)?$|^--del$/i;
 const ROBOCOPY_DELETE_SWITCH_RE = /^\/(?:mir|purge)$/i;
-const GIT_TREE_ENV_RE = /^(?:GIT_WORK_TREE|GIT_DIR)=/i;
+const GIT_DANGEROUS_ENV_PATTERN =
+  "(?:GIT_WORK_TREE|GIT_DIR|GIT_INDEX_FILE|GIT_COMMON_DIR|GIT_CONFIG|GIT_CONFIG_PARAMETERS|GIT_CONFIG_COUNT|GIT_CONFIG_KEY_[A-Za-z0-9_]*|GIT_CONFIG_VALUE_[A-Za-z0-9_]*)";
+const GIT_TREE_ENV_RE = new RegExp(`^${GIT_DANGEROUS_ENV_PATTERN}=`, "i");
+const PS_GIT_ENV_VAR_RE = new RegExp(`^\\$env:${GIT_DANGEROUS_ENV_PATTERN}(?:=|$)`, "i");
+const PS_ENV_DRIVE_GIT_RE = new RegExp(
+  `^(?:-(?:pa|pat|path|li|lit|lite|liter|litera|literal|literalp|literalpa|literalpat|literalpath|lp):)?env:\\\\?${GIT_DANGEROUS_ENV_PATTERN}$`,
+  "i",
+);
+const GIT_ENV_ASSIGN_BACKSTOP_RE = new RegExp(`\\b${GIT_DANGEROUS_ENV_PATTERN}\\s*=`, "i");
+const ENV_ASSIGN_BUILTINS = new Set(["export", "declare", "typeset", "set", "local", "readonly"]);
 const GIT_CORE_WORKTREE_CONFIG_RE = /^core\.worktree(?:=|$)/i;
 const PS_LINK_ITEM_TYPE_RE =
   /-(?:i(?:t(?:e(?:m(?:t(?:y(?:p(?:e)?)?)?)?)?)?)?|t(?:y(?:p(?:e)?)?)?)(?:[:\s]+['"]?)(?:symboliclink|junction|hardlink)\b/i;
 const LINK_CREATION_BACKSTOP_RE =
   /(?<![A-Za-z0-9_-])(?:ln|mklink)(?![A-Za-z0-9_-])|\bfsutil\s+hardlink\s+create\b/i;
 const PIPE_TO_IEX_RE = /\|\s*(?:iex|invoke-expression)(?![A-Za-z0-9_-])/i;
+const NESTED_IEX_EXPR_RE = /\b(?:iex|invoke-expression)\s*\(/i;
 const EVAL_PRIMITIVE_RE = /\b(?:exec|eval|iex|invoke-expression)\b/i;
+const START_PROCESS_FILEPATH_FLAG_RE = /^-(?:fi|fil|file|filep|filepa|filepat|filepath|fp)$/i;
+const START_PROCESS_VALUE_FLAGS = new Set([
+  "-argumentlist",
+  "-args",
+  "-workingdirectory",
+  "-wd",
+  "-verb",
+  "-windowstyle",
+  "-credential",
+  "-redirectstandardoutput",
+  "-redirectstandarderror",
+  "-redirectstandardinput",
+  "-environment",
+  "/d",
+  "/node",
+  "/affinity",
+]);
 const BASE64_DECODE_RE = /\b(?:base64|frombase64\w*|buffer\.from|b64decode|atob)\b/i;
 const hasBase64EvalPayload = (text: string): boolean =>
   EVAL_PRIMITIVE_RE.test(text) && BASE64_DECODE_RE.test(text);
@@ -838,6 +865,86 @@ function stepCreatesLink(verb: string, args: ReadonlyArray<Token>, trimmed: stri
   return false;
 }
 
+function stepAssignsGitEnvVar(
+  rawTokens: ReadonlyArray<Token>,
+  unwrapped: ReadonlyArray<Token>,
+): boolean {
+  const leadingTokens = rawTokens.slice(0, rawTokens.length - unwrapped.length);
+  if (leadingTokens.some((tok) => GIT_TREE_ENV_RE.test(tok.value))) {
+    return true;
+  }
+  const head = unwrapped[0];
+  if (head === undefined) return false;
+  if (
+    PS_GIT_ENV_VAR_RE.test(head.value) &&
+    (head.value.includes("=") || unwrapped[1]?.value === "=")
+  ) {
+    return true;
+  }
+  const verb = normalizeVerb(head.value);
+  const args = unwrapped.slice(1);
+  if (ENV_ASSIGN_BUILTINS.has(verb)) {
+    return args.some((tok) => GIT_TREE_ENV_RE.test(tok.value));
+  }
+  if (verb === "set-item" || verb === "si" || verb === "new-item" || verb === "ni") {
+    return args.some((tok) => PS_ENV_DRIVE_GIT_RE.test(tok.value));
+  }
+  return false;
+}
+
+function parseRedirections(args: ReadonlyArray<Token>): {
+  readonly cleanedArgs: ReadonlyArray<Token>;
+  readonly hasStdinRedirect: boolean;
+} {
+  const cleanedArgs: Array<Token> = [];
+  let hasStdinRedirect = false;
+  for (let i = 0; i < args.length; i += 1) {
+    const tok = args[i]!;
+    if (tok.quoted === "none") {
+      if (/^(?:0?<|<<|<<<)/.test(tok.value)) {
+        hasStdinRedirect = true;
+        if (/^(?:0?<|<<|<<<)$/.test(tok.value) && i + 1 < args.length) {
+          i += 1;
+        }
+        continue;
+      }
+      if (/^(?:\d*|&)>>?(?:&\d+)?/.test(tok.value)) {
+        if (/^(?:\d*|&)>>?$/.test(tok.value) && i + 1 < args.length) {
+          i += 1;
+        }
+        continue;
+      }
+    }
+    cleanedArgs.push(tok);
+  }
+  return { cleanedArgs, hasStdinRedirect };
+}
+
+function isPlainStringLiteral(tok: Token): boolean {
+  if (tok.quoted === "single") {
+    return (
+      tok.raw.length >= 2 &&
+      tok.raw.startsWith("'") &&
+      tok.raw.endsWith("'") &&
+      tok.raw.indexOf("'", 1) === tok.raw.length - 1
+    );
+  }
+  if (tok.quoted === "double") {
+    if (tok.raw.length < 2 || !tok.raw.startsWith('"') || !tok.raw.endsWith('"')) {
+      return false;
+    }
+    for (let i = 1; i < tok.raw.length - 1; i += 1) {
+      if (tok.raw[i] === "\\" && i + 1 < tok.raw.length - 1) {
+        i += 1;
+        continue;
+      }
+      if (tok.raw[i] === '"') return false;
+    }
+    return !/[$`%]/.test(tok.value);
+  }
+  return false;
+}
+
 function classifyNestedInterpreter(
   verb: string,
   args: ReadonlyArray<Token>,
@@ -846,7 +953,8 @@ function classifyNestedInterpreter(
   validateScriptPath: (scriptPath: string, stepRaw: string) => DeleteGuardResult | null,
 ): DeleteGuardResult | null {
   if (POWERSHELL_BINARIES.has(verb)) {
-    for (const tok of args) {
+    const { cleanedArgs, hasStdinRedirect } = parseRedirections(args);
+    for (const tok of cleanedArgs) {
       if (tok.quoted === "none" && isPowerShellEncodedCommandFlag(tok.value)) {
         return {
           kind: "deny",
@@ -862,14 +970,16 @@ function classifyNestedInterpreter(
         };
       }
     }
-    const restText = args.map((tok) => tok.value).join(" ");
-    const hasCommandFlag = args.some(
+    const restText = cleanedArgs.map((tok) => tok.value).join(" ");
+    const commandFlagIndex = cleanedArgs.findIndex(
       (tok) => tok.quoted === "none" && PS_COMMAND_FLAG_RE.test(tok.value),
     );
-    if (hasCommandFlag || args.length > 0) {
+    const hasCommandFlag = commandFlagIndex >= 0;
+    if (hasCommandFlag || cleanedArgs.length > 0) {
       if (
         hasDeleteSyntax(restText) ||
         PIPE_TO_IEX_RE.test(restText) ||
+        NESTED_IEX_EXPR_RE.test(restText) ||
         hasBase64EvalPayload(restText) ||
         (hasCommandFlag && /[$`%]/.test(restText))
       ) {
@@ -880,8 +990,26 @@ function classifyNestedInterpreter(
         };
       }
     }
-    if (!hasCommandFlag) {
-      const scriptArg = extractScriptArg(args, POWERSHELL_VALUE_FLAGS, { allowSlashFlags: true });
+    if (hasCommandFlag) {
+      const cmdArg = cleanedArgs[commandFlagIndex + 1]?.value;
+      if ((receivedPipe || hasStdinRedirect) && (cmdArg === undefined || cmdArg === "-")) {
+        return {
+          kind: "deny",
+          reason: `Piped or redirected script into "${verb}" is opaque and blocked by the delete guard`,
+          offender: stepRaw,
+        };
+      }
+    } else {
+      const scriptArg = extractScriptArg(cleanedArgs, POWERSHELL_VALUE_FLAGS, {
+        allowSlashFlags: true,
+      });
+      if ((receivedPipe || hasStdinRedirect) && (scriptArg === undefined || scriptArg === "-")) {
+        return {
+          kind: "deny",
+          reason: `Piped or redirected script into "${verb}" is opaque and blocked by the delete guard`,
+          offender: stepRaw,
+        };
+      }
       if (scriptArg !== undefined && SCRIPT_FILE_EXT_RE.test(scriptArg)) {
         const scriptVerdict = validateScriptPath(scriptArg, stepRaw);
         if (scriptVerdict !== null) return scriptVerdict;
@@ -891,8 +1019,10 @@ function classifyNestedInterpreter(
   }
 
   if (NESTED_POSIX_SHELLS.has(verb)) {
+    const { cleanedArgs, hasStdinRedirect } = parseRedirections(args);
     let hasDashC = false;
-    for (const tok of args) {
+    let hasDashS = false;
+    for (const tok of cleanedArgs) {
       if (
         tok.quoted === "none" &&
         tok.value.startsWith("-") &&
@@ -906,9 +1036,17 @@ function classifyNestedInterpreter(
         hasDashC = true;
         break;
       }
+      if (
+        tok.quoted === "none" &&
+        tok.value.startsWith("-") &&
+        !tok.value.startsWith("--") &&
+        tok.value.includes("s")
+      ) {
+        hasDashS = true;
+      }
     }
     if (hasDashC) {
-      const restText = args.map((tok) => tok.value).join(" ");
+      const restText = cleanedArgs.map((tok) => tok.value).join(" ");
       if (
         hasDeleteSyntax(restText) ||
         PIPE_TO_IEX_RE.test(restText) ||
@@ -922,7 +1060,19 @@ function classifyNestedInterpreter(
         };
       }
     } else {
-      const scriptArg = extractScriptArg(args, POSIX_SHELL_VALUE_FLAGS, { allowPlusFlags: true });
+      const scriptArg = extractScriptArg(cleanedArgs, POSIX_SHELL_VALUE_FLAGS, {
+        allowPlusFlags: true,
+      });
+      if (
+        (receivedPipe || hasStdinRedirect) &&
+        (scriptArg === undefined || scriptArg === "-" || hasDashS)
+      ) {
+        return {
+          kind: "deny",
+          reason: `Piped or redirected script into "${verb}" is opaque and blocked by the delete guard`,
+          offender: stepRaw,
+        };
+      }
       if (scriptArg !== undefined) {
         const scriptVerdict = validateScriptPath(scriptArg, stepRaw);
         if (scriptVerdict !== null) return scriptVerdict;
@@ -932,8 +1082,10 @@ function classifyNestedInterpreter(
   }
 
   if (verb === "cmd") {
-    const hasSlashC = args.some((tok) => tok.quoted === "none" && /^[/-][ck]$/i.test(tok.value));
-    if (hasSlashC) {
+    const slashCIndex = args.findIndex(
+      (tok) => tok.quoted === "none" && /^[/-][ck]$/i.test(tok.value),
+    );
+    if (slashCIndex >= 0) {
       const restText = args.map((tok) => tok.value).join(" ");
       if (
         hasDeleteSyntax(restText) ||
@@ -947,12 +1099,102 @@ function classifyNestedInterpreter(
           offender: stepRaw,
         };
       }
+      let targetArgs = args.slice(slashCIndex + 1);
+      if (targetArgs[0]?.value.toLowerCase() === "call") {
+        targetArgs = targetArgs.slice(1);
+      }
+      const firstTarget = targetArgs[0];
+      if (firstTarget !== undefined) {
+        if (SCRIPT_FILE_EXT_RE.test(firstTarget.value)) {
+          const scriptVerdict = validateScriptPath(firstTarget.value, stepRaw);
+          if (scriptVerdict !== null) return scriptVerdict;
+        } else if (firstTarget.quoted !== "none") {
+          let innerTokens = tokenizeStep(firstTarget.value);
+          if (innerTokens[0]?.value.toLowerCase() === "call") {
+            innerTokens = innerTokens.slice(1);
+          }
+          const innerFirst = innerTokens[0];
+          if (innerFirst !== undefined && SCRIPT_FILE_EXT_RE.test(innerFirst.value)) {
+            const scriptVerdict = validateScriptPath(innerFirst.value, stepRaw);
+            if (scriptVerdict !== null) return scriptVerdict;
+          }
+        }
+      }
+    }
+    return { kind: "none" };
+  }
+
+  if (verb === "call") {
+    const target = args[0]?.value;
+    if (target !== undefined && SCRIPT_FILE_EXT_RE.test(target)) {
+      const scriptVerdict = validateScriptPath(target, stepRaw);
+      if (scriptVerdict !== null) return scriptVerdict;
+    }
+    return { kind: "none" };
+  }
+
+  if (verb === "start-process" || verb === "start" || verb === "saps") {
+    let explicitFilePath: string | undefined;
+    let hasWorkingDirOverride = false;
+    const positional: Array<Token> = [];
+    for (let i = 0; i < args.length; i += 1) {
+      const tok = args[i]!;
+      if (tok.quoted === "none" && (tok.value.startsWith("-") || tok.value.startsWith("/"))) {
+        const lower = tok.value.toLowerCase();
+        const colonIndex = lower.indexOf(":");
+        const flagHead = colonIndex > 0 ? lower.slice(0, colonIndex) : lower;
+        if (START_PROCESS_FILEPATH_FLAG_RE.test(flagHead)) {
+          explicitFilePath = colonIndex > 0 ? tok.value.slice(colonIndex + 1) : args[i + 1]?.value;
+          if (colonIndex < 0 && i + 1 < args.length) i += 1;
+          continue;
+        }
+        if (flagHead === "-workingdirectory" || flagHead === "-wd" || flagHead === "/d") {
+          hasWorkingDirOverride = true;
+          if (colonIndex < 0 && i + 1 < args.length) i += 1;
+          continue;
+        }
+        if (colonIndex < 0 && START_PROCESS_VALUE_FLAGS.has(flagHead) && i + 1 < args.length) {
+          i += 1;
+        }
+        continue;
+      }
+      positional.push(tok);
+    }
+
+    const candidates: Array<string> = [];
+    if (explicitFilePath !== undefined) {
+      candidates.push(explicitFilePath);
+    } else if (positional.length > 0) {
+      candidates.push(positional[0]!.value);
+      if (
+        verb === "start" &&
+        positional.length > 1 &&
+        positional[0]!.quoted !== "none" &&
+        !SCRIPT_FILE_EXT_RE.test(positional[0]!.value)
+      ) {
+        candidates.push(positional[1]!.value);
+      }
+    }
+
+    for (const target of candidates) {
+      if (SCRIPT_FILE_EXT_RE.test(target)) {
+        if (hasWorkingDirOverride) {
+          return {
+            kind: "deny",
+            reason: `Launcher "${verb}" with working directory override and script "${target}" is blocked`,
+            offender: stepRaw,
+          };
+        }
+        const scriptVerdict = validateScriptPath(target, stepRaw);
+        if (scriptVerdict !== null) return scriptVerdict;
+      }
     }
     return { kind: "none" };
   }
 
   if (JS_INTERPRETERS.has(verb)) {
-    const hasEval = args.some(
+    const { cleanedArgs, hasStdinRedirect } = parseRedirections(args);
+    const hasEval = cleanedArgs.some(
       (tok) =>
         tok.quoted === "none" &&
         (tok.value === "-e" ||
@@ -962,7 +1204,7 @@ function classifyNestedInterpreter(
           tok.value === "eval"),
     );
     if (hasEval) {
-      const restText = args.map((tok) => tok.value).join(" ");
+      const restText = cleanedArgs.map((tok) => tok.value).join(" ");
       if (
         JS_DELETE_RE.test(restText) ||
         hasDeleteSyntax(restText) ||
@@ -975,9 +1217,16 @@ function classifyNestedInterpreter(
         };
       }
     } else {
-      const scriptArg = extractScriptArg(args, JS_VALUE_FLAGS, {
+      const scriptArg = extractScriptArg(cleanedArgs, JS_VALUE_FLAGS, {
         skipSubcommandRun: verb === "bun" || verb === "deno",
       });
+      if ((receivedPipe || hasStdinRedirect) && (scriptArg === undefined || scriptArg === "-")) {
+        return {
+          kind: "deny",
+          reason: `Piped or redirected script into "${verb}" is opaque and blocked by the delete guard`,
+          offender: stepRaw,
+        };
+      }
       if (scriptArg !== undefined) {
         const scriptVerdict = validateScriptPath(scriptArg, stepRaw);
         if (scriptVerdict !== null) return scriptVerdict;
@@ -987,9 +1236,10 @@ function classifyNestedInterpreter(
   }
 
   if (PYTHON_BINARIES_RE.test(verb)) {
-    const hasDashC = args.some((tok) => tok.quoted === "none" && tok.value === "-c");
+    const { cleanedArgs, hasStdinRedirect } = parseRedirections(args);
+    const hasDashC = cleanedArgs.some((tok) => tok.quoted === "none" && tok.value === "-c");
     if (hasDashC) {
-      const restText = args.map((tok) => tok.value).join(" ");
+      const restText = cleanedArgs.map((tok) => tok.value).join(" ");
       if (
         PYTHON_DELETE_RE.test(restText) ||
         hasDeleteSyntax(restText) ||
@@ -1002,9 +1252,23 @@ function classifyNestedInterpreter(
         };
       }
     } else {
-      const scriptArg = extractScriptArg(args, PYTHON_VALUE_FLAGS, {
+      const hasDashM = cleanedArgs.some(
+        (tok) => tok.quoted === "none" && (tok.value === "-m" || tok.value.startsWith("-m")),
+      );
+      const scriptArg = extractScriptArg(cleanedArgs, PYTHON_VALUE_FLAGS, {
         abortFlags: PYTHON_ABORT_FLAGS,
       });
+      if (
+        !hasDashM &&
+        (receivedPipe || hasStdinRedirect) &&
+        (scriptArg === undefined || scriptArg === "-")
+      ) {
+        return {
+          kind: "deny",
+          reason: `Piped or redirected script into "${verb}" is opaque and blocked by the delete guard`,
+          offender: stepRaw,
+        };
+      }
       if (scriptArg !== undefined) {
         const scriptVerdict = validateScriptPath(scriptArg, stepRaw);
         if (scriptVerdict !== null) return scriptVerdict;
@@ -1014,12 +1278,13 @@ function classifyNestedInterpreter(
   }
 
   if (verb === "perl" || verb === "ruby" || verb === "php") {
-    const hasInline = args.some(
+    const { cleanedArgs, hasStdinRedirect } = parseRedirections(args);
+    const hasInline = cleanedArgs.some(
       (tok) =>
         tok.quoted === "none" && (tok.value === "-e" || tok.value === "-E" || tok.value === "-r"),
     );
     if (hasInline) {
-      const restText = args.map((tok) => tok.value).join(" ");
+      const restText = cleanedArgs.map((tok) => tok.value).join(" ");
       if (
         SCRIPT_DELETE_RE.test(restText) ||
         hasDeleteSyntax(restText) ||
@@ -1032,7 +1297,14 @@ function classifyNestedInterpreter(
         };
       }
     } else {
-      const scriptArg = extractScriptArg(args, SCRIPT_LANG_VALUE_FLAGS);
+      const scriptArg = extractScriptArg(cleanedArgs, SCRIPT_LANG_VALUE_FLAGS);
+      if ((receivedPipe || hasStdinRedirect) && (scriptArg === undefined || scriptArg === "-")) {
+        return {
+          kind: "deny",
+          reason: `Piped or redirected script into "${verb}" is opaque and blocked by the delete guard`,
+          offender: stepRaw,
+        };
+      }
       if (scriptArg !== undefined) {
         const scriptVerdict = validateScriptPath(scriptArg, stepRaw);
         if (scriptVerdict !== null) return scriptVerdict;
@@ -1050,14 +1322,37 @@ function classifyNestedInterpreter(
     return { kind: "none" };
   }
 
-  if (verb === "eval" || verb === "iex" || verb === "invoke-expression") {
-    if (receivedPipe && (verb === "iex" || verb === "invoke-expression")) {
+  if (verb === "iex" || verb === "invoke-expression") {
+    if (receivedPipe) {
       return {
         kind: "deny",
         reason: `Piping into "${verb}" is opaque and blocked by the delete guard`,
         offender: stepRaw,
       };
     }
+    if (args.length !== 1 || !isPlainStringLiteral(args[0]!)) {
+      return {
+        kind: "deny",
+        reason: `Dynamic ${verb} with non-literal argument is opaque and blocked by the delete guard`,
+        offender: stepRaw,
+      };
+    }
+    const literalText = args[0]!.value;
+    if (
+      hasDeleteSyntax(literalText) ||
+      PIPE_TO_IEX_RE.test(literalText) ||
+      hasBase64EvalPayload(stepRaw)
+    ) {
+      return {
+        kind: "deny",
+        reason: `Dynamic ${verb} carrying a delete, expansion, or base64 eval is blocked`,
+        offender: stepRaw,
+      };
+    }
+    return { kind: "none" };
+  }
+
+  if (verb === "eval") {
     const restText = args.map((tok) => tok.value).join(" ");
     if (hasDeleteSyntax(restText) || hasBase64EvalPayload(stepRaw) || /[$`%]/.test(restText)) {
       return {
@@ -1284,6 +1579,8 @@ export function classifyDeleteCommand(input: DeleteGuardInput): DeleteGuardResul
   let sawAllowedDelete = false;
   let sawVerifiedSafeDelete = false;
   let sawLinkCreation = false;
+  let sawGitEnvOverride = false;
+  let sawDeletingGitCommand = false;
   let hasUnparsedCompoundStep = false;
 
   const validateScriptPath = (scriptPath: string, stepRaw: string): DeleteGuardResult | null => {
@@ -1552,35 +1849,51 @@ export function classifyDeleteCommand(input: DeleteGuardInput): DeleteGuardResul
     const rawTokens = tokenizeStep(trimmed);
     if (rawTokens.length === 0) continue;
 
-    // PowerShell / POSIX call & dot-source operators (`& expr`, `. expr`).
+    // PowerShell / POSIX call & dot-source operators (`& expr`, `. expr`, `&(...)`, `.(...)`).
+    const firstTok = rawTokens[0]!;
+    const attachedCallOp =
+      firstTok.raw.length > 1 &&
+      ((firstTok.raw.startsWith("&") && firstTok.raw[1] !== "&") ||
+        (firstTok.raw.startsWith(".") && /[({$'"]/.test(firstTok.raw[1]!)))
+        ? {
+            op: firstTok.raw[0]!,
+            targetRaw: firstTok.raw.slice(1),
+            targetValue: firstTok.value.slice(1),
+            nextTok: rawTokens[1],
+          }
+        : null;
     if (
-      rawTokens[0]!.quoted === "none" &&
-      (rawTokens[0]!.value === "&" || rawTokens[0]!.value === ".")
+      attachedCallOp !== null ||
+      (firstTok.quoted === "none" && (firstTok.value === "&" || firstTok.value === "."))
     ) {
-      const target = rawTokens[1];
-      if (target === undefined) {
+      const op = attachedCallOp !== null ? attachedCallOp.op : firstTok.value;
+      const targetRaw = attachedCallOp !== null ? attachedCallOp.targetRaw : rawTokens[1]?.raw;
+      const targetValue =
+        attachedCallOp !== null ? attachedCallOp.targetValue : rawTokens[1]?.value;
+      const afterTarget = attachedCallOp !== null ? attachedCallOp.nextTok : rawTokens[2];
+      if (targetRaw === undefined || targetValue === undefined) {
         return {
           kind: "deny",
-          reason: `Call operator "${rawTokens[0]!.value}" has no target`,
+          reason: `Call operator "${op}" has no target`,
           offender: trimmed,
         };
       }
-      if (target.value !== "{") {
+      if (targetValue !== "{") {
         const isDynamicTarget =
-          target.raw.includes("(") ||
-          target.raw.includes(")") ||
-          CALL_CONCAT_RE.test(target.raw) ||
-          CALL_OPAQUE_RE.test(target.raw) ||
-          (rawTokens[2]?.quoted === "none" && rawTokens[2].value === "+");
+          targetRaw.includes("(") ||
+          targetRaw.includes(")") ||
+          CALL_CONCAT_RE.test(targetRaw) ||
+          CALL_OPAQUE_RE.test(targetRaw) ||
+          (afterTarget?.quoted === "none" && afterTarget.value === "+");
         if (isDynamicTarget) {
           return {
             kind: "deny",
-            reason: `Dynamic invocation via "${rawTokens[0]!.value}" is opaque and blocked by the delete guard`,
+            reason: `Dynamic invocation via "${op}" is opaque and blocked by the delete guard`,
             offender: trimmed,
           };
         }
-        if (rawTokens[0]!.value === "." || SCRIPT_FILE_EXT_RE.test(target.value)) {
-          const scriptVerdict = validateScriptPath(target.value, trimmed);
+        if (op === "." || SCRIPT_FILE_EXT_RE.test(targetValue)) {
+          const scriptVerdict = validateScriptPath(targetValue, trimmed);
           if (scriptVerdict !== null) return scriptVerdict;
         }
       }
@@ -1588,6 +1901,9 @@ export function classifyDeleteCommand(input: DeleteGuardInput): DeleteGuardResul
 
     // Disguised or dynamic command names (e.g. `r\m`, `\r\m`, `r$()m`, `${x:-rm}`).
     const unwrappedPreview = stripLeadingWrappers(rawTokens);
+    if (stepAssignsGitEnvVar(rawTokens, unwrappedPreview)) {
+      sawGitEnvOverride = true;
+    }
     const cmdTok = unwrappedPreview[0];
     if (cmdTok !== undefined) {
       const isPowerShellVarAssign =
@@ -1629,10 +1945,26 @@ export function classifyDeleteCommand(input: DeleteGuardInput): DeleteGuardResul
     }
 
     if (stepHasCompoundOrGroupingSyntax(trimmed) || CONTROL_FLOW_KEYWORDS.has(firstLower)) {
+      const compoundVerb = cmdTok !== undefined ? normalizeVerb(cmdTok.value) : "";
+      if (
+        compoundVerb === "iex" ||
+        compoundVerb === "invoke-expression" ||
+        (cmdTok !== undefined && /^(?:iex|invoke-expression)\(/i.test(cmdTok.raw))
+      ) {
+        return {
+          kind: "deny",
+          reason:
+            "Dynamic iex/Invoke-Expression with non-literal argument is opaque and blocked by the delete guard",
+          offender: trimmed,
+        };
+      }
       hasUnparsedCompoundStep = true;
       currentCwd = "tainted";
       if (LINK_CREATION_BACKSTOP_RE.test(trimmed) || PS_LINK_ITEM_TYPE_RE.test(trimmed)) {
         sawLinkCreation = true;
+      }
+      if (GIT_ENV_ASSIGN_BACKSTOP_RE.test(trimmed)) {
+        sawGitEnvOverride = true;
       }
       if (hasDeleteSyntax(trimmed) || hasBase64EvalPayload(trimmed)) {
         return {
@@ -1925,7 +2257,8 @@ export function classifyDeleteCommand(input: DeleteGuardInput): DeleteGuardResul
             positivelyClassified = true;
             sawVerifiedSafeDelete = true;
           } else {
-            if (hasUnsafeGitTreeOverride) {
+            sawDeletingGitCommand = true;
+            if (hasUnsafeGitTreeOverride || sawGitEnvOverride) {
               return {
                 kind: "deny",
                 reason: "git work-tree or git-dir override is blocked on deleting git commands",
@@ -1992,7 +2325,8 @@ export function classifyDeleteCommand(input: DeleteGuardInput): DeleteGuardResul
             positivelyClassified = true;
             sawVerifiedSafeDelete = true;
           } else {
-            if (hasUnsafeGitTreeOverride) {
+            sawDeletingGitCommand = true;
+            if (hasUnsafeGitTreeOverride || sawGitEnvOverride) {
               return {
                 kind: "deny",
                 reason: "git work-tree or git-dir override is blocked on deleting git commands",
@@ -2076,6 +2410,14 @@ export function classifyDeleteCommand(input: DeleteGuardInput): DeleteGuardResul
     return {
       kind: "deny",
       reason: "Command creates a link and deletes in the same command",
+      offender: command,
+    };
+  }
+
+  if (sawGitEnvOverride && sawDeletingGitCommand) {
+    return {
+      kind: "deny",
+      reason: "git environment variable override is blocked on deleting git commands",
       offender: command,
     };
   }
