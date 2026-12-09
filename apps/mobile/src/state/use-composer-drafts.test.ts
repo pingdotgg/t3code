@@ -508,40 +508,35 @@ describe("mobile composer drafts", () => {
     expect(getComposerDraftSnapshot(key)).toEqual({ ...before, modelSelection: undefined });
   });
 
-  it("retains an unavailable provider pick through differing durable model updates", () => {
-    const environmentId = EnvironmentId.make("environment-1");
-    const threadId = ThreadId.make("thread-1");
-    const key = `${environmentId}:${threadId}`;
-    const pick: ModelSelection = {
-      instanceId: ProviderInstanceId.make("codex-secondary"),
-      model: "gpt-5.5",
-      options: [
-        { id: "reasoningEffort", value: "high" },
-        { id: "fastMode", value: true },
-      ],
-    };
-    updateComposerDraftSettings(key, { modelSelection: pick });
-    const before = getComposerDraftSnapshot(key);
-    const h = modelReconciliationHarness(environmentId, threadId);
-    expect(getComposerDraftSnapshot(key)).toEqual(before);
-    for (const modelSelection of [
-      { ...pick, instanceId: ProviderInstanceId.make("codex") },
-      { ...pick, model: "gpt-5.4" },
-      { ...pick, options: [{ id: "reasoningEffort", value: "high" }] },
-      {
-        ...pick,
+  it.each(["reaches it with reordered options", "moves to another model"] as const)(
+    "releases a restored pick once the thread %s",
+    (change) => {
+      const environmentId = EnvironmentId.make("environment-1");
+      const threadId = ThreadId.make("thread-1");
+      const key = `${environmentId}:${threadId}`;
+      const pick: ModelSelection = {
+        instanceId: ProviderInstanceId.make("codex-secondary"),
+        model: "gpt-5.5",
         options: [
-          { id: "reasoningEffort", value: "low" },
+          { id: "reasoningEffort", value: "high" },
           { id: "fastMode", value: true },
         ],
-      },
-    ]) {
-      h.update({ modelSelection });
+      };
+      setComposerDraftText(key, "keep this follow-up");
+      updateComposerDraftSettings(key, { modelSelection: pick });
+      const before = getComposerDraftSnapshot(key);
+      const h = modelReconciliationHarness(environmentId, threadId);
+      h.update({ status: "running" });
       expect(getComposerDraftSnapshot(key)).toEqual(before);
-    }
-    h.update({ modelSelection: { ...pick, options: pick.options!.toReversed() } });
-    expect(appAtomRegistry.get(composerDraftsAtom)[key]).toBeUndefined();
-  });
+      h.update({
+        modelSelection:
+          change === "moves to another model"
+            ? { ...pick, instanceId: ProviderInstanceId.make("codex") }
+            : { ...pick, options: pick.options!.toReversed() },
+      });
+      expect(getComposerDraftSnapshot(key)).toEqual({ ...before, modelSelection: undefined });
+    },
+  );
 
   it("drops chips and records for attachments a replace no longer keeps", () => {
     const key = "new-task:draft-1";

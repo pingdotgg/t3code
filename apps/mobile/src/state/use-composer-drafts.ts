@@ -1770,10 +1770,6 @@ export function subscribeComposerDraftModelReconciliation(input: {
   // The thread model each pick was made over. Once another client, an agent or a seat move
   // changes the thread, the pick is stale and the composer follows the thread again.
   const pickedOver = new Map<string, { readonly pick: ModelSelection; thread: ModelSelection }>();
-  // A pick restored from storage may predate a move made while this app was closed.
-  const restoredPicks = new Set(
-    Object.values(appAtomRegistry.get(composerDraftsAtom)).map((draft) => draft.modelSelection),
-  );
   const unsubscribeMatches = input.registry.subscribe(
     candidatesAtom,
     (candidates) => {
@@ -1782,9 +1778,9 @@ export function subscribeComposerDraftModelReconciliation(input: {
         const seen = pickedOver.get(key);
         if (draftModelPickMatchesThread(pick, thread)) {
           released.push([key, draft]);
-        } else if (seen?.pick !== pick && !restoredPicks.has(pick)) {
+        } else if (seen?.pick !== pick) {
           pickedOver.set(key, { pick, thread });
-        } else if (seen?.pick === pick && !modelSelectionsEqual(seen.thread, thread)) {
+        } else if (!modelSelectionsEqual(seen.thread, thread)) {
           released.push([key, draft]);
         }
       }
