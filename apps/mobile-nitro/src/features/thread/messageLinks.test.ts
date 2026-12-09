@@ -4,6 +4,7 @@ import {
   IssueTrackerKind,
   ProjectId,
   type ScopedThreadRef,
+  SourceControlProviderKind,
   ThreadId,
 } from "@t3tools/contracts";
 import type { StackNavigationProp } from "nitro-ui-navigation";
@@ -14,22 +15,18 @@ import type { DetailRoutes } from "../../routes.ts";
 import { messageLinkTarget, threadLinkRef } from "./messageLinks.ts";
 
 const mocks = vi.hoisted(() => ({
+  executeAtomQuery: vi.fn(),
   get: vi.fn(),
   openURL: vi.fn(),
+  preview: vi.fn(() => "pullRequestPreview"),
 }));
 
 vi.mock("@t3tools/client-runtime/state/runtime", () => ({
-  executeAtomQuery: async () => ({
-    _tag: "Success",
-    value: {
-      trackers: [{ tracker: "jira", account: "demo", workspace: "demo.atlassian.net" }],
-      bindings: {},
-    },
-  }),
+  executeAtomQuery: mocks.executeAtomQuery,
   isAtomCommandInterrupted: () => false,
 }));
 vi.mock("../../platform/native.ts", () => ({ t3Platform: () => ({ openURL: mocks.openURL }) }));
-vi.mock("../../state/forge.ts", () => ({ pullRequests: { preview: () => "pullRequestPreview" } }));
+vi.mock("../../state/forge.ts", () => ({ pullRequests: { preview: mocks.preview } }));
 vi.mock("../../state/registry.ts", () => ({ appAtomRegistry: { get: mocks.get } }));
 vi.mock("../../state/server.ts", () => ({
   serverEnvironment: { configValueAtom: () => "config" },
@@ -129,6 +126,13 @@ describe("threadLinkRef", () => {
 
 describe("openThreadWebLink", () => {
   it("opens connected Jira links through the No project shell and keeps other sites external", async () => {
+    mocks.executeAtomQuery.mockReset().mockResolvedValue({
+      _tag: "Success",
+      value: {
+        trackers: [{ tracker: "jira", account: "demo", workspace: "demo.atlassian.net" }],
+        bindings: {},
+      },
+    });
     const projectId = ProjectId.make("no-project");
     const atoms = {
       config: { environment: { capabilities: { issues: true } } },
@@ -157,5 +161,64 @@ describe("openThreadWebLink", () => {
     expect(await open(otherSite)).toBe(false);
     expect(mocks.openURL).toHaveBeenCalledExactlyOnceWith(otherSite);
     expect(push).toHaveBeenCalledTimes(1);
+  });
+
+  it("checks GitHub Enterprise issue URLs for a pull request before opening an issue", async () => {
+    const projectId = ProjectId.make("enterprise-project");
+    const host = "git.corp.example";
+    const atoms = {
+      config: { environment: { capabilities: { issues: true } } },
+      shell: { projectId },
+      projects: [
+        {
+          id: projectId,
+          environmentId: here,
+          repositoryIdentity: {
+            provider: SourceControlProviderKind.make("github"),
+            canonicalKey: `${host}/acme/app`,
+            displayName: "acme/app",
+          },
+        },
+      ],
+    } as const;
+    mocks.get.mockReset().mockImplementation((atom: keyof typeof atoms) => atoms[atom]);
+    mocks.preview.mockClear();
+    mocks.executeAtomQuery
+      .mockReset()
+      .mockResolvedValueOnce({ _tag: "Success", value: { title: "Example pull request" } })
+      .mockResolvedValueOnce({ _tag: "Failure" });
+    const push = vi.fn();
+    const navigation = { push } as unknown as StackNavigationProp<DetailRoutes>;
+    const open = (number: number) =>
+      openThreadWebLink(
+        navigation,
+        ref(here, "thread-1"),
+        `https://${host}/acme/app/issues/${number}`,
+        () => true,
+      );
+
+    expect(await open(12)).toBe(true);
+    expect(mocks.preview).toHaveBeenNthCalledWith(1, {
+      environmentId: here,
+      input: { projectId, host, repository: "acme/app", number: 12 },
+    });
+    expect(push).toHaveBeenNthCalledWith(1, "PullRequest", {
+      environmentId: here,
+      projectId,
+      host,
+      repository: "acme/app",
+      number: 12,
+      title: "Example pull request",
+    });
+    expect(await open(13)).toBe(true);
+    expect(push).toHaveBeenNthCalledWith(2, "Issue", {
+      environmentId: here,
+      projectId,
+      tracker: IssueTrackerKind.make("github"),
+      host,
+      scope: "acme/app",
+      issueKey: "13",
+      title: "13",
+    });
   });
 });

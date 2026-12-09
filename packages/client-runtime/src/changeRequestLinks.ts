@@ -202,9 +202,9 @@ export function projectCommitUrl(
  */
 export function pullRequestCandidateForIssueLink(
   url: string,
-  ref: Pick<IssueRef, "projectId" | "host" | "scope" | "key">,
+  ref: Pick<IssueRef, "projectId" | "tracker" | "host" | "scope" | "key">,
 ) {
-  const candidateUrl = sourceControlClients.changeRequestUrlFromReferenceAutolink(url);
+  const candidateUrl = sourceControlClients.changeRequestUrlFromReferenceAutolink(url, ref.tracker);
   const number = Number(ref.key);
   if (candidateUrl === null || !Number.isInteger(number) || number <= 0) return null;
   return {

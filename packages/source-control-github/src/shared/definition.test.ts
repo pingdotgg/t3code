@@ -57,7 +57,7 @@ describe("GitHub change request URLs", () => {
 
   it("turns GitHub's shared issue route into a pull request candidate", () => {
     const candidate = (url: string) =>
-      definition.changeRequestUrlFromReferenceAutolink(new URL(url));
+      definition.changeRequestUrlFromReferenceAutolink(new URL(url), false);
     expect(candidate("https://github.com/pingdotgg/t3code/issues/8600#issuecomment-1")).toBe(
       "https://github.com/pingdotgg/t3code/pull/8600#issuecomment-1",
     );
