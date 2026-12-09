@@ -89,7 +89,7 @@ export type AcpRegistrySearchResult = typeof AcpRegistrySearchResult.Type;
 const LOCAL_ACP_COMMAND_MAX_COMMANDS = 64;
 const LocalAcpCommandArgument = Schema.String.check(Schema.isMaxLength(1_024));
 
-export const AcpLocalCommandSource = Schema.Literals(["managed", "registry", "preset"]);
+export const AcpLocalCommandSource = Schema.Literals(["managed", "registry"]);
 export type AcpLocalCommandSource = typeof AcpLocalCommandSource.Type;
 
 export const AcpLocalCommandSuggestion = Schema.Struct({

@@ -13,7 +13,6 @@ import {
   type AcpRegistrySearchResult,
   type AcpRegistryDistribution as AcpRegistryDistributionKind,
 } from "@t3tools/contracts";
-import { acpLocalCommandPresets, type AcpLocalCommandPreset } from "../client.ts";
 import type { AcpRegistryDistributionPreference } from "../settings.ts";
 import type { AcpRegistrySettings } from "../settings.ts";
 import { cliArchiveTarCommand } from "@t3tools/shared/cliRelease";
@@ -753,7 +752,6 @@ export const buildLocalAcpCommandSuggestions = Effect.fn("buildLocalAcpCommandSu
     readonly registryAgents: ReadonlyArray<AcpRegistryAgent>;
     readonly platformTarget: AcpRegistryPlatformTarget | undefined;
     readonly managed: ReadonlyArray<AcpRegistryManagedCommand>;
-    readonly presets: ReadonlyArray<AcpLocalCommandPreset>;
     readonly resolveCommand: (command: string) => Effect.Effect<boolean>;
   }): Effect.fn.Return<ReadonlyArray<AcpLocalCommandSuggestion>> {
     const managedById = new Map<string, AcpLocalCommandSuggestion>();
@@ -803,23 +801,14 @@ export const buildLocalAcpCommandSuggestions = Effect.fn("buildLocalAcpCommandSu
     const candidates = [
       ...Array.from(managedById.values()).toSorted(compareLocalCommandLabels),
       ...registryCommands.toSorted(compareLocalCommandLabels),
-      ...input.presets.map((preset): AcpLocalCommandSuggestion => ({
-        id: preset.id,
-        label: preset.label,
-        command: preset.command,
-        args: preset.args,
-        source: "preset",
-      })),
     ];
     const limits: Record<AcpLocalCommandSuggestion["source"], number> = {
       managed: LOCAL_ACP_MAX_MANAGED_COMMANDS,
       registry: LOCAL_ACP_MAX_REGISTRY_COMMANDS,
-      preset: Number.POSITIVE_INFINITY,
     };
     const counts: Record<AcpLocalCommandSuggestion["source"], number> = {
       managed: 0,
       registry: 0,
-      preset: 0,
     };
     const availability = new Map<string, boolean>();
     const seen = new Set<string>();
@@ -2212,7 +2201,6 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
       registryAgents: registry?.agents ?? [],
       platformTarget,
       managed,
-      presets: acpLocalCommandPresets,
       resolveCommand: (command) =>
         resolveExecutable(command, hostEnvironment).pipe(
           Effect.map((executable) => executable !== undefined),

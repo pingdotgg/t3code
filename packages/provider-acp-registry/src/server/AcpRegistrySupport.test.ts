@@ -1437,7 +1437,6 @@ describe("buildLocalAcpCommandSuggestions", () => {
         registryAgents: [binary, npxOnly, otherPlatform],
         platformTarget: "linux-x86_64",
         managed: [],
-        presets: [],
         resolveCommand: resolve,
       });
 
@@ -1470,7 +1469,6 @@ describe("buildLocalAcpCommandSuggestions", () => {
         registryAgents: [agent],
         platformTarget: "linux-x86_64",
         managed: [{ agent, executablePath: managedPath, distribution: "binary" }],
-        presets: [],
         resolveCommand: resolve,
       });
 
@@ -1500,48 +1498,11 @@ describe("buildLocalAcpCommandSuggestions", () => {
         registryAgents: [agent("beta", "Beta"), agent("alpha", "Alpha")],
         platformTarget: "linux-x86_64",
         managed: [],
-        presets: [],
         resolveCommand: resolve,
       });
 
       expect(suggestions.map((suggestion) => suggestion.id)).toEqual(["alpha", "beta"]);
       expect(lookups).toEqual(["shared"]);
-    });
-  });
-
-  it.effect("includes a preset only when its command resolves", () => {
-    const presets = [
-      { id: "dsh", label: "DSH", command: "dsh", args: ["--profile", "acp"] },
-    ] as const;
-    const missing = resolveAvailable(new Set());
-    const found = resolveAvailable(new Set(["dsh"]));
-
-    return Effect.gen(function* () {
-      const absent = yield* AcpRegistrySupport.buildLocalAcpCommandSuggestions({
-        registryAgents: [],
-        platformTarget: "linux-x86_64",
-        managed: [],
-        presets,
-        resolveCommand: missing.resolve,
-      });
-      const present = yield* AcpRegistrySupport.buildLocalAcpCommandSuggestions({
-        registryAgents: [],
-        platformTarget: "linux-x86_64",
-        managed: [],
-        presets,
-        resolveCommand: found.resolve,
-      });
-
-      expect(absent).toEqual([]);
-      expect(present).toEqual([
-        {
-          id: "dsh",
-          label: "DSH",
-          command: "dsh",
-          args: ["--profile", "acp"],
-          source: "preset",
-        },
-      ]);
     });
   });
 
@@ -1567,7 +1528,6 @@ describe("buildLocalAcpCommandSuggestions", () => {
         registryAgents: [agent],
         platformTarget: "linux-x86_64",
         managed: [{ agent, executablePath: managedPath, distribution: "binary" }],
-        presets: [],
         resolveCommand: resolve,
       });
 
@@ -1595,14 +1555,12 @@ describe("buildLocalAcpCommandSuggestions", () => {
         registryAgents: agents,
         platformTarget: "linux-x86_64",
         managed: [],
-        presets: [],
         resolveCommand: lastOnly.resolve,
       });
       const capped = yield* AcpRegistrySupport.buildLocalAcpCommandSuggestions({
         registryAgents: agents,
         platformTarget: "linux-x86_64",
         managed: [],
-        presets: [],
         resolveCommand: all.resolve,
       });
 
@@ -1615,7 +1573,7 @@ describe("buildLocalAcpCommandSuggestions", () => {
 });
 
 describe("AcpRegistryCatalog.listLocalCommands", () => {
-  it.effect("lists managed, PATH, and preset commands without fetching the registry", () => {
+  it.effect("lists managed and PATH commands without fetching the registry", () => {
     const managedAgent = {
       ...makeAgent({
         binary: { "linux-x86_64": { archive: archiveUrl, cmd: "bin/other", args: ["--acp"] } },
@@ -1669,7 +1627,7 @@ describe("AcpRegistryCatalog.listLocalCommands", () => {
       }).pipe(
         Effect.provideService(SpawnExecutableResolution, (command) => {
           lookups.push(command);
-          return command === "kimi" || command === "dsh" ? `/resolved/${command}` : command;
+          return command === "kimi" ? `/resolved/${command}` : command;
         }),
         Effect.provideService(
           HttpClient.HttpClient,
@@ -1678,17 +1636,10 @@ describe("AcpRegistryCatalog.listLocalCommands", () => {
       );
       const result = yield* catalog.listLocalCommands();
 
-      expect(lookups).toEqual([managedPath, "kimi", "dsh"]);
+      expect(lookups).toEqual([managedPath, "kimi"]);
       expect(result.commands).toEqual([
         { id: "other", label: "Other", command: managedPath, args: ["--acp"], source: "managed" },
         { id: "kimi", label: "Kimi", command: "kimi", args: ["--acp"], source: "registry" },
-        {
-          id: "dsh",
-          label: "DSH",
-          command: "dsh",
-          args: ["--profile", "acp"],
-          source: "preset",
-        },
       ]);
     }).pipe(
       Effect.scoped,

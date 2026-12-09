@@ -12,11 +12,11 @@ describe("filterDetectedLocalAcpCommands", () => {
     source: AcpLocalCommandSuggestion["source"],
   ): AcpLocalCommandSuggestion => ({ id, label: id, command: id, args: [], source });
 
-  it("hides first-class and configured registry agents but keeps presets", () => {
+  it("hides first-class and configured registry agents", () => {
     const commands = [
       suggestion("codex-acp", "registry"),
       suggestion("kimi", "registry"),
-      suggestion("dsh", "preset"),
+      suggestion("goose", "registry"),
     ];
 
     expect(
@@ -25,7 +25,7 @@ describe("filterDetectedLocalAcpCommands", () => {
         { kimi: { driver: "acpRegistry", config: { agentId: "kimi" } } },
         new Set(["codex-acp"]),
       ).map((command) => command.id),
-    ).toEqual(["dsh"]);
+    ).toEqual(["goose"]);
   });
 
   it("keeps an agent configured only as a local command", () => {

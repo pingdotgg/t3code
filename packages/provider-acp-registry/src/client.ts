@@ -3,18 +3,6 @@ import { defineProviderClient } from "@t3tools/provider-core/client";
 
 import { AcpRegistrySettings } from "./settings.ts";
 
-export interface AcpLocalCommandPreset {
-  readonly id: string;
-  readonly label: string;
-  readonly command: string;
-  readonly args: ReadonlyArray<string>;
-}
-
-// ACP agents that are not in the ACP Registry. Suggestions only; nothing here is probed.
-export const acpLocalCommandPresets = [
-  { id: "dsh", label: "DSH", command: "dsh", args: ["--profile", "acp"] },
-] as const satisfies ReadonlyArray<AcpLocalCommandPreset>;
-
 export const acpRegistryClient = defineProviderClient({
   driverKind: ProviderDriverKind.make("acpRegistry"),
   label: "ACP Registry",

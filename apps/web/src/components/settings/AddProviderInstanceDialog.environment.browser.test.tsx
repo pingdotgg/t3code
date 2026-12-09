@@ -34,7 +34,7 @@ const preparedAgent = vi.hoisted((): AcpRegistrySearchAgent => ({
 }));
 
 const detectedLocalCommands = vi.hoisted((): ReadonlyArray<AcpLocalCommandSuggestion> => [
-  { id: "dsh", label: "DSH", command: "dsh", args: ["--profile", "acp"], source: "preset" },
+  { id: "kimi", label: "Kimi", command: "kimi", args: ["--acp"], source: "registry" },
 ]);
 
 vi.mock(import("@t3tools/client-runtime/state/runtime"), async (original) => ({
@@ -91,7 +91,7 @@ vi.mock(import("./DetectedLocalAcpCommands"), async (original) => ({
   }) => (
     <div>
       <button type="button" onClick={() => props.onSelect(detectedLocalCommands[0]!)}>
-        Use detected DSH
+        Use detected Kimi
       </button>
     </div>
   )) as never,
@@ -268,12 +268,11 @@ describe("AddProviderInstanceDialog environment routing", () => {
     await using _screen = await render(dialog());
     await click("Show more");
     await click("Use local command");
-    await click("Use detected DSH");
+    await click("Use detected Kimi");
 
-    expect(input("#add-provider-acpRegistry-manual-commandPath").value).toBe("dsh");
-    expect(input('input[aria-label="Argument 1"]').value).toBe("--profile");
-    expect(input('input[aria-label="Argument 2"]').value).toBe("acp");
-    expect(input("#add-provider-label").value).toBe("DSH");
+    expect(input("#add-provider-acpRegistry-manual-commandPath").value).toBe("kimi");
+    expect(input('input[aria-label="Argument 1"]').value).toBe("--acp");
+    expect(input("#add-provider-label").value).toBe("Kimi");
     expect(settingsHooks.mutate).not.toHaveBeenCalled();
   });
 });

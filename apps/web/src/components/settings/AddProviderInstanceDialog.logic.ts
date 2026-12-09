@@ -77,8 +77,7 @@ export function filterDetectedLocalAcpCommands(
 ): ReadonlyArray<AcpLocalCommandSuggestion> {
   return commands.filter(
     (command) =>
-      command.source === "preset" ||
-      (!firstClassAgentIds.has(command.id) && !isConfiguredAcpRegistryAgent(instances, command.id)),
+      !firstClassAgentIds.has(command.id) && !isConfiguredAcpRegistryAgent(instances, command.id),
   );
 }
 
