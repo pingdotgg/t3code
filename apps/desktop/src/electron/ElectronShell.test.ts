@@ -1,4 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
+import { buildRemoteOpenUrl } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import { beforeEach, vi } from "vite-plus/test";
 
@@ -37,6 +38,24 @@ describe("ElectronShell", () => {
       assert.deepEqual(openExternalMock.mock.calls, [
         ["vscode://vscode-remote/ssh-remote+user%40example.com/home/user/project"],
       ]);
+    }).pipe(Effect.provide(ElectronShell.layer)),
+  );
+
+  it.effect("opens the WSL editor URL built for a server in a local distro", () =>
+    Effect.gen(function* () {
+      openExternalMock.mockResolvedValue(undefined);
+      const url = buildRemoteOpenUrl({
+        editor: "vscode",
+        kind: "wsl",
+        host: "Ubuntu",
+        absolutePath: "/home/me/project",
+      });
+      assert.equal(url, "vscode://vscode-remote/wsl+Ubuntu/home/me/project?windowId=_blank");
+
+      const electronShell = yield* ElectronShell.ElectronShell;
+      assert.equal(yield* electronShell.openExternal(url), true);
+      assert.equal(yield* electronShell.openExternal("vscode://vscode-remote/wsl+"), false);
+      assert.deepEqual(openExternalMock.mock.calls, [[url]]);
     }).pipe(Effect.provide(ElectronShell.layer)),
   );
 
