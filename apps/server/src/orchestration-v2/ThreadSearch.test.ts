@@ -319,6 +319,12 @@ it.layer(layerTest)("ThreadSearch", (it) => {
           message(parent, "parent", "user", "Rename ThreadSearchService before shipping"),
           message(
             parent,
+            "auth",
+            "assistant",
+            "Check the authentication middleware before we touch anything else in the auth flow.",
+          ),
+          message(
+            parent,
             "webhook",
             "assistant",
             "Run it with https://relay.test/v1/hooks/0123456789abcdef/scheduled-task:7f3a9c1e/whk_secretvalue",
@@ -343,6 +349,14 @@ it.layer(layerTest)("ThreadSearch", (it) => {
         ["…89abcdef/scheduled-task:7f3a9c1e/[withheld]"],
       );
       assert.deepEqual((yield* search.search({ query: "whk_secretvalue" })).matches, []);
+      // Find counts "auth" in "authentication" too, so the snippet's whole word is its second hit.
+      assert.deepEqual(
+        (yield* search.search({ query: "auth" })).matches.map((match) => [
+          match.snippet,
+          match.occurrencesBefore,
+        ]),
+        [["…anything else in the auth flow.", 1]],
+      );
       // "ab" alone cannot use the index; with a longer token it narrows the hits.
       assert.deepEqual((yield* search.search({ query: "ab" })).matches, []);
       assert.lengthOf((yield* search.search({ query: "renam be" })).matches, 1);
