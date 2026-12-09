@@ -463,7 +463,7 @@ describe("AntigravityAdapterV2 profile MCP servers", () => {
       const t3 = { name: "t3-code", command: "t3", args: [], env: [] };
       const echoes = { name: "echoes", command: "node", args: ["echoes.mjs"], env: [] };
       const other = { name: "other", command: "node", args: ["other.mjs"], env: [] };
-      const forwarded: Array<ReadonlyArray<string>> = [];
+      const forwarded: Array<ReadonlyArray<unknown>> = [];
       const flavor = makeAntigravityAcpAdapterFlavor({
         instanceId: ProviderInstanceId.make("antigravity-profile-mcp-test"),
         random,

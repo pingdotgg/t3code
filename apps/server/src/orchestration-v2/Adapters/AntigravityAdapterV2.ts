@@ -29,6 +29,7 @@ import {
   applyAntigravityAcpModelSelection,
   buildAntigravityPrompt,
   type AntigravityAcpRuntimeInput,
+  readAntigravityProfileMcpNames,
   waitForAntigravityProfileMcpServers,
 } from "../../provider/acp/AntigravityAcpSupport.ts";
 import {
@@ -181,6 +182,18 @@ export function makeAntigravityAcpAdapterFlavor(
               "log",
               `acp-server-t3-${yield* options.random.uuidV4()}.log`,
             );
+      // agy loads the profile's own servers and keeps a same-named session copy as `<name>_<hash>`.
+      const profileMcpNames = new Set(
+        profileDirectory === undefined
+          ? []
+          : yield* readAntigravityProfileMcpNames(profileDirectory).pipe(
+              Effect.provideService(FileSystem.FileSystem, options.fileSystem),
+              Effect.provideService(Path.Path, options.path),
+              Effect.orElseSucceed((): ReadonlyArray<string> => []),
+            ),
+      );
+      const withoutProfileMcp = (servers: AcpAdapterV2RuntimeInput["mcpServers"]) =>
+        servers.filter((server) => !("name" in server && profileMcpNames.has(String(server.name))));
       let profileMcpChecked = false;
       let stopProfileMcpWait: Deferred.Deferred<void> | undefined;
       const runtime = yield* options
@@ -188,6 +201,13 @@ export function makeAntigravityAcpAdapterFlavor(
           Scope.close(scope, Exit.void),
           options.makeRuntime({
             ...input,
+            mcpServers: withoutProfileMcp(input.mcpServers),
+            ...(input.acpMcpServers === undefined
+              ? {}
+              : { acpMcpServers: withoutProfileMcp(input.acpMcpServers) }),
+            ...(input.httpMcpServers === undefined
+              ? {}
+              : { httpMcpServers: withoutProfileMcp(input.httpMcpServers) }),
             ...(profileMcpLogFile === undefined ? {} : { profileMcpLogFile }),
             clientFileReads: true,
             sessionSystemPromptAppend: PULL_REQUEST_LINKING_INSTRUCTIONS,
