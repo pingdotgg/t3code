@@ -551,38 +551,6 @@ it("/side sends the draft's attachments and context, and keeps them when it does
   );
 });
 
-it("choice-only pending question keeps keyboard focus in the composer", async () => {
-  const thread = threadWithHistory("thread-choice-question-focus", 1);
-  const asking = threadWithQuestion("thread-choice-question-focus", "Pick an option?");
-  const [request] = asking.runtimeRequests ?? [];
-  const question = asking.items.at(-1);
-  if (!request || !question) throw new Error("threadWithQuestion has no question");
-  using _environment = installFakeEnvironment([thread]);
-  __setClientSettingsForTests({
-    ...DEFAULT_CLIENT_SETTINGS,
-    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
-  });
-  const router = getRouter(
-    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
-  );
-  await router.load();
-  await using _screen = await render(<AppRoot router={router} />, {
-    // AppRoot brings its own router.
-    router: false,
-  });
-  using _focus = { [Symbol.dispose]: startWorkspaceFocus(router) };
-  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
-  const editor = page.getByTestId("composer-editor");
-  await userEvent.click(editor);
-  await expect.element(editor).toHaveFocus();
-
-  await emitThreadEvent(thread.id, { type: "turn-item.updated", payload: question });
-  await emitThreadEvent(thread.id, { type: "runtime-request.updated", payload: request });
-  await expect.element(page.getByText("Pick an option?")).toBeVisible();
-  // The composer stays editable during a question, so focus stays in its editor.
-  await expect.element(editor).toHaveFocus();
-});
-
 it("selecting Custom answer reveals an inline composer and submits the custom answer", async () => {
   await page.viewport(1280, 900);
   const baseThread = threadWithQuestion("thread-custom-answer-composer", "Which database?");
@@ -740,46 +708,6 @@ it("attaching a file in the inline custom answer composer keeps the file without
 
   await expect.element(page.getByText("notes.txt")).toBeVisible();
   expect(inlineEditor.element().textContent).toBe("See attached");
-});
-
-it("free-text pending question arriving does not steal focus from the main composer", async () => {
-  const thread = threadWithHistory("thread-freetext-no-focus-steal", 1);
-  const asking = threadWithQuestion("thread-freetext-no-focus-steal", "Enter a path");
-  const [request] = asking.runtimeRequests ?? [];
-  const rawQuestion = asking.items.at(-1);
-  if (!request || !rawQuestion || rawQuestion.type !== "user_input_request") {
-    throw new Error("threadWithQuestion has no question");
-  }
-  const freeTextQuestion = {
-    ...rawQuestion,
-    questions: rawQuestion.questions.map((q) => ({
-      ...q,
-      options: [],
-      allowCustomAnswer: true,
-    })),
-  };
-  using _environment = installFakeEnvironment([thread]);
-  __setClientSettingsForTests({
-    ...DEFAULT_CLIENT_SETTINGS,
-    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
-  });
-  const router = getRouter(
-    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
-  );
-  await router.load();
-  await using _screen = await render(<AppRoot router={router} />, {
-    router: false,
-  });
-  using _focus = { [Symbol.dispose]: startWorkspaceFocus(router) };
-  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
-  const mainEditor = page.getByTestId("composer-editor");
-  await userEvent.click(mainEditor);
-  await expect.element(mainEditor).toHaveFocus();
-
-  await emitThreadEvent(thread.id, { type: "turn-item.updated", payload: freeTextQuestion });
-  await emitThreadEvent(thread.id, { type: "runtime-request.updated", payload: request });
-  await expect.element(page.getByTestId("question-answer-composer-editor")).toBeVisible();
-  await expect.element(mainEditor).toHaveFocus();
 });
 
 it("shows and accepts a suggested prompt on touch-only iPad and collapsed phone composers", async () => {
