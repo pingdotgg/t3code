@@ -17,14 +17,11 @@ import { useAtomValue } from "@effect/atom-react";
 import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
 import {
   ArrowLeftIcon,
-  ChartNoAxesColumnIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
   GitForkIcon,
-  WorkflowIcon,
   PanelRightIcon,
   PlusIcon,
-  SettingsIcon,
   SquareDashedIcon,
   SquarePenIcon,
   SquareTerminal,
@@ -64,8 +61,6 @@ import { cn } from "../lib/utils";
 import { requestSideChatComposerFocus } from "../lib/workspaceFocus";
 import { sideThreadComposer, sideThreadKindOf } from "@t3tools/client-runtime/side-thread";
 import { PANE_GHOST_TAB_TITLE_CLASS, PANE_INACTIVE_TAB_TITLE_CLASS } from "../components/PaneNotch";
-import { IssueGlyph } from "../components/issue/issuePresentation";
-import { PullRequestGlyph } from "../components/pullRequest/pullRequestIcons";
 import { ThreadSurfaceTabIcon } from "../components/SurfaceTabIcon";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../components/ui/tooltip";
 import { useComposerDraftStore } from "../composerDraftStore";
@@ -94,11 +89,11 @@ import {
   isLayoutGhostTabShown,
   isLayoutPageContent,
   THREAD_TERMINAL_SURFACE_ID,
-  type LayoutPageContent,
   type LayoutState,
   type LayoutTab,
   canCloseLayoutTab,
 } from "./layoutModel";
+import { workspacePage } from "./pageRegistry";
 import {
   closeLayoutTabByUser,
   closeLayoutTabOrSelectionByUser,
@@ -1939,31 +1934,6 @@ function LayoutPaneTabButton({
   );
 }
 
-/** A page tab's name and glyph, shared by its tab and its page's own notch. */
-export function layoutPageTabLabel(kind: LayoutPageContent["kind"], gt: ReturnType<typeof useGT>) {
-  const title =
-    kind === "settings"
-      ? gt`Settings`
-      : kind === "usage"
-        ? gt`Usage`
-        : kind === "issues"
-          ? gt({ context: "sidebar link to the list of issues" })`Issues`
-          : kind === "workflows"
-            ? gt`Workflows`
-            : gt`Pull requests`;
-  const Icon =
-    kind === "settings"
-      ? SettingsIcon
-      : kind === "usage"
-        ? ChartNoAxesColumnIcon
-        : kind === "issues"
-          ? IssueGlyph.issue
-          : kind === "workflows"
-            ? WorkflowIcon
-            : PullRequestGlyph.pullRequest;
-  return { title, Icon };
-}
-
 export function useLayoutTabLabel(tab: LayoutTab): {
   icon: React.ReactNode;
   title: string;
@@ -2039,7 +2009,8 @@ export function useLayoutTabLabel(tab: LayoutTab): {
   })();
   const project = useProject(projectRef);
   if (isLayoutPageContent(tab.content)) {
-    const { title, Icon } = layoutPageTabLabel(tab.content.kind, gt);
+    const { label, Icon } = workspacePage(tab.content.kind);
+    const title = messages(label);
     return {
       icon: <Icon aria-hidden className="size-3.5 shrink-0" />,
       title,

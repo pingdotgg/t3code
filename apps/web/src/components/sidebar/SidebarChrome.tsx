@@ -1,6 +1,6 @@
-import { ArrowLeftIcon, ChartNoAxesColumnIcon, SettingsIcon, WorkflowIcon } from "lucide-react";
+import { ArrowLeftIcon } from "lucide-react";
 import type { PointerEvent as ReactPointerEvent, ReactNode } from "react";
-import { T, useGT } from "gt-react";
+import { T, useGT, useMessages } from "gt-react";
 import { memo } from "react";
 import { Link, useLocation, useNavigate } from "@tanstack/react-router";
 
@@ -25,10 +25,10 @@ import {
   SidebarTrigger,
   useSidebarMobile,
 } from "../ui/sidebar";
-import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 import { beginLayoutContentDrag } from "../../layout/layoutDrag";
 import { useOpenLayoutPage } from "../../layout/pageNavigation";
-import { IssueGlyph } from "../issue/issuePresentation";
+import { WORKSPACE_PAGE_REGISTRY } from "../../layout/pageRegistry";
+import { WORKSPACE_TAB_PAGE_KINDS, type WorkspaceTabPageKind } from "../../layout/pageRoutes";
 import { useWorkflowEnvironmentIds } from "../workflows/useWorkflowEnvironmentIds";
 import { isSidebarUtilityPage, useNavigateToMainApp } from "./mainAppLocation";
 import { SidebarHeaderIconButton } from "./SidebarThreadHeader";
@@ -185,31 +185,25 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
   const navigate = useNavigate();
   const navigateToMainApp = useNavigateToMainApp();
   const openLayoutPage = useOpenLayoutPage();
-  const gt = useGT();
+  const messages = useMessages();
   const { isMobile, setOpenMobile } = useSidebarMobile();
   const isOnUtilityPage = useLocation({
     select: (location) => isSidebarUtilityPage(location.pathname),
   });
-  const pullRequestsSupported = usePullRequestsSupported();
-  const issuesSupported = useIssuesSupported();
-  const workflowsReachable = useWorkflowEnvironmentIds().length > 0;
   const [hiddenEntries] = useHiddenNavigationEntries();
+  const pageAvailable: Record<WorkspaceTabPageKind, boolean> = {
+    "pull-requests": usePullRequestsSupported() && !hiddenEntries.includes("pullRequests"),
+    issues: useIssuesSupported() && !hiddenEntries.includes("issues"),
+    workflows: useWorkflowEnvironmentIds().length > 0,
+  };
   const closeMobileSidebar = () => {
     if (isMobile) {
       setOpenMobile(false);
     }
   };
-  const handlePullRequestsClick = () => {
+  const handlePageClick = (kind: WorkspaceTabPageKind) => {
     closeMobileSidebar();
-    void openLayoutPage("pull-requests");
-  };
-  const handleIssuesClick = () => {
-    closeMobileSidebar();
-    void openLayoutPage("issues");
-  };
-  const handleWorkflowsClick = () => {
-    closeMobileSidebar();
-    void openLayoutPage("workflows");
+    void openLayoutPage(kind);
   };
   const handleSettingsClick = () => {
     closeMobileSidebar();
@@ -244,38 +238,26 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
         <SidebarMenuItem className="shrink-0">
           <div className="flex gap-1">
             <SidebarUtilityItem
-              icon={<SettingsIcon className="size-4" />}
-              label={gt`Settings`}
+              icon={<WORKSPACE_PAGE_REGISTRY.settings.Icon className="size-4" />}
+              label={messages(WORKSPACE_PAGE_REGISTRY.settings.label)}
               onClick={handleSettingsClick}
             />
-            {pullRequestsSupported && !hiddenEntries.includes("pullRequests") ? (
-              <SidebarUtilityItem
-                icon={<PullRequestGlyph.pullRequest className="size-4" />}
-                label={gt`Pull requests`}
-                onClick={handlePullRequestsClick}
-                onPointerDown={(event) => beginLayoutContentDrag(event, { kind: "pull-requests" })}
-              />
-            ) : null}
-            {issuesSupported && !hiddenEntries.includes("issues") ? (
-              <SidebarUtilityItem
-                icon={<IssueGlyph.issue className="size-4" />}
-                label={gt({ context: "sidebar link to the list of issues" })`Issues`}
-                onClick={handleIssuesClick}
-                onPointerDown={(event) => beginLayoutContentDrag(event, { kind: "issues" })}
-              />
-            ) : null}
-            {workflowsReachable ? (
-              <SidebarUtilityItem
-                icon={<WorkflowIcon className="size-4" />}
-                label={gt`Workflows`}
-                onClick={handleWorkflowsClick}
-                onPointerDown={(event) => beginLayoutContentDrag(event, { kind: "workflows" })}
-              />
-            ) : null}
+            {WORKSPACE_TAB_PAGE_KINDS.filter((kind) => pageAvailable[kind]).map((kind) => {
+              const { Icon, label } = WORKSPACE_PAGE_REGISTRY[kind];
+              return (
+                <SidebarUtilityItem
+                  key={kind}
+                  icon={<Icon className="size-4" />}
+                  label={messages(label)}
+                  onClick={() => handlePageClick(kind)}
+                  onPointerDown={(event) => beginLayoutContentDrag(event, { kind })}
+                />
+              );
+            })}
             {!hiddenEntries.includes("usage") ? (
               <SidebarUtilityItem
-                icon={<ChartNoAxesColumnIcon className="size-4" />}
-                label={gt`Usage`}
+                icon={<WORKSPACE_PAGE_REGISTRY.usage.Icon className="size-4" />}
+                label={messages(WORKSPACE_PAGE_REGISTRY.usage.label)}
                 onClick={handleUsageClick}
               />
             ) : null}

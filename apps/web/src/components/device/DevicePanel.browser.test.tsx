@@ -101,8 +101,17 @@ vi.mock("~/rightPanelStore", async (importOriginal) => ({
       openDevice: mocks.openDevice,
       closeSurface: mocks.closeSurface,
     }),
+    subscribe: () => () => undefined,
   },
-  selectThreadRightPanelState: () => ({ isOpen: false, activeSurfaceId: null, surfaces: [] }),
+  rightPanelHostRef: (ref: unknown) => ref,
+  selectThreadRightPanelState: () => ({
+    isOpen: true,
+    activeSurfaceId: "device",
+    surfaces: [picker],
+  }),
+}));
+vi.mock("~/components/preview/agentOpenedPreviews", () => ({
+  trackUserDeviceOpen: () => () => undefined,
 }));
 vi.mock("~/components/device/DeviceHostUpdates", () => ({
   DeviceHostUpdates: () => null,

@@ -105,20 +105,27 @@ export function PullRequestThreadDialogHost(props: {
   );
 }
 
-const deviceSetupDialogAtom = makeThreadOverlayAtom<true>("device-setup-dialog");
+type PlaceSurface = <T>(add: () => T) => T;
 
-export function openDeviceSetupDialog(threadKey: string): void {
-  appAtomRegistry.set(deviceSetupDialogAtom, { threadKey, value: true });
+const deviceSetupDialogAtom = makeThreadOverlayAtom<{ readonly place: PlaceSurface }>(
+  "device-setup-dialog",
+);
+
+export function openDeviceSetupDialog(threadKey: string, place: PlaceSurface): void {
+  appAtomRegistry.set(deviceSetupDialogAtom, { threadKey, value: { place } });
 }
 
-function DeviceSetupDialogContent(props: { readonly threadRef: ScopedThreadRef }) {
+function DeviceSetupDialogContent(props: {
+  readonly threadRef: ScopedThreadRef;
+  readonly place: PlaceSurface;
+}) {
   const { state } = useDeviceState(props.threadRef.environmentId);
   return (
     <DeviceSetup
       environmentId={props.threadRef.environmentId}
       state={state}
       onComplete={() => {
-        useRightPanelStore.getState().open(props.threadRef, "device");
+        props.place(() => useRightPanelStore.getState().open(props.threadRef, "device"));
         closeThreadOverlay(deviceSetupDialogAtom);
       }}
     />
@@ -129,7 +136,8 @@ export function DeviceSetupDialogHost(props: {
   readonly threadKey: string | null;
   readonly threadRef: ScopedThreadRef | null;
 }) {
-  const open = useThreadOverlay(deviceSetupDialogAtom, props.threadKey) !== null;
+  const entry = useThreadOverlay(deviceSetupDialogAtom, props.threadKey);
+  const open = entry !== null;
   const [everOpened, setEverOpened] = useState(open);
   if (open && !everOpened) setEverOpened(true);
   if (!everOpened) return null;
@@ -142,7 +150,9 @@ export function DeviceSetupDialogHost(props: {
       }}
     >
       <WizardPopup>
-        {open && threadRef ? <DeviceSetupDialogContent threadRef={threadRef} /> : null}
+        {entry && threadRef ? (
+          <DeviceSetupDialogContent threadRef={threadRef} place={entry.place} />
+        ) : null}
       </WizardPopup>
     </Dialog>
   );

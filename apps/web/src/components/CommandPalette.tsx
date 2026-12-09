@@ -66,7 +66,6 @@ import {
   ArrowLeftIcon,
   BotIcon,
   BugIcon,
-  ChartNoAxesColumnIcon,
   CheckIcon,
   ChevronRightIcon,
   CornerLeftUpIcon,
@@ -90,7 +89,6 @@ import {
   SwatchBookIcon,
   TextSearchIcon,
   UserPlusIcon,
-  WorkflowIcon,
 } from "lucide-react";
 import { openThreadFind } from "./chat/threadFindStore";
 import { preloadThreadPullRequestsPanel } from "./chat/rightPanelSurfacePreload";
@@ -307,6 +305,8 @@ import { suggestAppAccessForRemote } from "./sourceControlAppAccessToast";
 import { ComposerHandleContext, useComposerHandleContext } from "../composerHandleContext";
 import { returnKeyboardToFocusedPane } from "../layout/layoutPaneContext";
 import { useOpenLayoutPage } from "../layout/pageNavigation";
+import type { LayoutPageKind } from "../layout/layoutModel";
+import { WORKSPACE_PAGE_REGISTRY } from "../layout/pageRegistry";
 import type { ChatComposerHandle } from "./chat/ChatComposer";
 import {
   isPickableProjectMember,
@@ -314,7 +314,6 @@ import {
 } from "@t3tools/client-runtime/state/project-grouping";
 import { buildSidebarProjectPickerEntries } from "../sidebarProjectGrouping";
 import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
-import { IssueGlyph } from "~/components/issue/issuePresentation";
 import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 
@@ -2046,6 +2045,17 @@ function OpenCommandPaletteDialog(props: {
 
   actionItems.push(themeEditorItem);
 
+  const pageAction = (kind: LayoutPageKind) => {
+    const { Icon, openLabel } = WORKSPACE_PAGE_REGISTRY[kind];
+    return {
+      title: messages(openLabel),
+      icon: <Icon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        await openLayoutPage(kind);
+      },
+    };
+  };
+
   if (environments.some((environment) => environment.serverConfig !== null)) {
     actionItems.push({
       kind: "action",
@@ -2062,15 +2072,9 @@ function OpenCommandPaletteDialog(props: {
             ].filter(Boolean);
           }),
         ),
-        "review",
-        "merge",
-        "branch",
+        ...WORKSPACE_PAGE_REGISTRY["pull-requests"].searchTerms,
       ],
-      title: gt`Open pull requests`,
-      icon: <PullRequestGlyph.pullRequest className={ITEM_ICON_CLASS} />,
-      run: async () => {
-        await openLayoutPage("pull-requests");
-      },
+      ...pageAction("pull-requests"),
     });
   }
 
@@ -2082,12 +2086,8 @@ function OpenCommandPaletteDialog(props: {
     actionItems.push({
       kind: "action",
       value: "action:issues",
-      searchTerms: ["issues", "issue", "bugs", "tracker", "github", "triage"],
-      title: gt`Open issues`,
-      icon: <IssueGlyph.issue className={ITEM_ICON_CLASS} />,
-      run: async () => {
-        await openLayoutPage("issues");
-      },
+      searchTerms: WORKSPACE_PAGE_REGISTRY.issues.searchTerms,
+      ...pageAction("issues"),
     });
   }
 
@@ -2123,25 +2123,17 @@ function OpenCommandPaletteDialog(props: {
     actionItems.push({
       kind: "action",
       value: "action:workflows",
-      searchTerms: ["workflows", "workflow", "runs", "automation", "definitions", "schedule"],
-      title: gt`Open workflows`,
-      icon: <WorkflowIcon className={ITEM_ICON_CLASS} />,
-      run: async () => {
-        await openLayoutPage("workflows");
-      },
+      searchTerms: WORKSPACE_PAGE_REGISTRY.workflows.searchTerms,
+      ...pageAction("workflows"),
     });
   }
 
   actionItems.push({
     kind: "action",
     value: "action:usage",
-    searchTerms: ["usage", "use", "tokens", "cost", "spend", "limits", "stats", "analytics"],
-    title: gt`Open usage`,
-    icon: <ChartNoAxesColumnIcon className={ITEM_ICON_CLASS} />,
+    searchTerms: WORKSPACE_PAGE_REGISTRY.usage.searchTerms,
+    ...pageAction("usage"),
     shortcutCommand: "usage.open",
-    run: async () => {
-      await navigate({ to: "/usage" });
-    },
   });
 
   for (const direction of [1, -1] as const) {
@@ -2163,9 +2155,8 @@ function OpenCommandPaletteDialog(props: {
   actionItems.push({
     kind: "action",
     value: "action:settings",
-    searchTerms: ["settings", "preferences", "configuration", "keybindings"],
-    title: gt`Open settings`,
-    icon: <SettingsIcon className={ITEM_ICON_CLASS} />,
+    searchTerms: WORKSPACE_PAGE_REGISTRY.settings.searchTerms,
+    ...pageAction("settings"),
     run: async () => {
       await navigate({ to: "/settings", search: { pane: undefined } });
     },
