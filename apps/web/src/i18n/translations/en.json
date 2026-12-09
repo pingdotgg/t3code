@@ -7285,6 +7285,7 @@
   "6958c12e7c5bf16f": "Retry",
   "2722434ea4c58f16": "Failed to retry clone",
   "006696ad3b4cd3fd": "Remove project",
+  "5fbbd814c63abe40": [["label"], " (offline)"],
   "f09f5d0ff34c855e": ["Also on ", ["labels"]],
   "b288326dbc315f0e": ["On ", ["labels"]],
   "e201f553d62bbf4f": ["Unpin ", ["name"]],

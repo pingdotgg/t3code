@@ -8178,6 +8178,7 @@
   "6958c12e7c5bf16f": "Ponów",
   "2722434ea4c58f16": "Nie udało się ponowić klonowania",
   "006696ad3b4cd3fd": "Usuń projekt",
+  "5fbbd814c63abe40": [["label"], " (offline)"],
   "f09f5d0ff34c855e": ["Również na ", ["labels"]],
   "b288326dbc315f0e": ["Na ", ["labels"]],
   "e201f553d62bbf4f": ["Odepnij ", ["name"]],

@@ -7419,6 +7419,7 @@
   "6958c12e7c5bf16f": "Reintentar",
   "2722434ea4c58f16": "No se pudo reintentar la clonación",
   "006696ad3b4cd3fd": "Quitar proyecto",
+  "5fbbd814c63abe40": [["label"], " (sin conexión)"],
   "f09f5d0ff34c855e": ["También en ", ["labels"]],
   "b288326dbc315f0e": ["En ", ["labels"]],
   "e201f553d62bbf4f": ["Desfijar ", ["name"]],

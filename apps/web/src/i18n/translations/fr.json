@@ -7466,6 +7466,7 @@
   "6958c12e7c5bf16f": "Réessayer",
   "2722434ea4c58f16": "Échec de la nouvelle tentative de clonage",
   "006696ad3b4cd3fd": "Retirer le projet",
+  "5fbbd814c63abe40": [["label"], " (hors ligne)"],
   "f09f5d0ff34c855e": ["Aussi sur ", ["labels"]],
   "b288326dbc315f0e": ["Sur ", ["labels"]],
   "e201f553d62bbf4f": ["Désépingler ", ["name"]],

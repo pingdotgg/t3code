@@ -7486,6 +7486,7 @@
   "6958c12e7c5bf16f": "Wiederholen",
   "2722434ea4c58f16": "Klonen konnte nicht wiederholt werden",
   "006696ad3b4cd3fd": "Projekt entfernen",
+  "5fbbd814c63abe40": [["label"], " (offline)"],
   "f09f5d0ff34c855e": ["Auch auf ", ["labels"]],
   "b288326dbc315f0e": ["Auf ", ["labels"]],
   "e201f553d62bbf4f": [["name"], " loslösen"],

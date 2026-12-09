@@ -1,7 +1,9 @@
+import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId, EnvironmentMachineKind } from "@t3tools/contracts";
 import { useGT } from "gt-react";
 
 import type { SidebarProjectSnapshot } from "~/sidebarProjectGrouping";
+import { offlineEnvironmentIdsAtom } from "~/state/projects";
 import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 
@@ -11,12 +13,18 @@ export function ProjectEnvironmentBadge(props: {
   readonly machineByEnvironmentId: ReadonlyMap<EnvironmentId, EnvironmentMachineKind>;
 }) {
   const gt = useGT();
+  const offlineEnvironmentIds = useAtomValue(offlineEnvironmentIdsAtom);
   const remoteMembers = props.group.memberProjects
     .filter((member) => member.environmentId !== props.primaryEnvironmentId)
-    .map((member) => ({
-      ...member,
-      environmentLabel: member.environmentLabel ?? gt({ context: "machine location" })`Remote`,
-    }))
+    .map((member) => {
+      const label = member.environmentLabel ?? gt({ context: "machine location" })`Remote`;
+      return {
+        ...member,
+        environmentLabel: offlineEnvironmentIds.has(member.environmentId)
+          ? gt({ context: "machine location that does not answer" })`${{ label }} (offline)`
+          : label,
+      };
+    })
     .sort((a, b) => a.environmentLabel.localeCompare(b.environmentLabel));
   const first = remoteMembers[0];
   if (!first) return null;
