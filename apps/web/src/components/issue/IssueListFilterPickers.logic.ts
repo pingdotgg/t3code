@@ -1,3 +1,5 @@
+import { foldLatinDiacritics } from "@t3tools/shared/path";
+
 const VISIBLE_CHOICES = 30;
 
 export interface IssueLabelChoice {
@@ -11,11 +13,22 @@ export interface IssueAssigneeChoice {
   readonly name: string | null;
 }
 
+function foldSearchText(text: string) {
+  return text
+    .toLowerCase()
+    .normalize("NFC")
+    .replace(/\p{Script=Latin}\p{M}*/gu, (letter) => foldLatinDiacritics(letter));
+}
+
 export function matchesIssueFilterQuery(
   needle: string,
   ...fields: ReadonlyArray<string | null | undefined>
 ): boolean {
-  return needle.length === 0 || fields.some((field) => field?.toLowerCase().includes(needle));
+  const folded = foldSearchText(needle);
+  return (
+    needle.length === 0 ||
+    fields.some((field) => field != null && foldSearchText(field).includes(folded))
+  );
 }
 
 export function issueFilterLabelChoices(
