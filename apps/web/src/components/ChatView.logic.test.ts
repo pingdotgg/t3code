@@ -1080,6 +1080,51 @@ describe("deriveProactiveSubagentsKey", () => {
       }),
     ).toEqual({ key: "thread:grandchild-active,wf-1", activeKey: "thread:grandchild-active,wf-1" });
   });
+
+  it("keys follow-ups by their child thread so they do not look like new subagents", () => {
+    const childThreadId = ThreadId.make("child-1");
+    const remoteChild = {
+      environmentId: EnvironmentId.make("env-remote"),
+      threadId: ThreadId.make("remote-thread"),
+      label: "Remote",
+    };
+    const spawned = deriveProactiveSubagentsKey({
+      subagents: [
+        { id: NodeId.make("task-1"), childThreadId, status: "completed", workflow: undefined },
+        {
+          id: NodeId.make("remote-1"),
+          childThreadId: null,
+          remoteChild,
+          status: "completed",
+          workflow: undefined,
+        },
+      ],
+      childSubagentShells: [],
+    });
+    const followedUp = deriveProactiveSubagentsKey({
+      subagents: [
+        { id: NodeId.make("task-1"), childThreadId, status: "completed", workflow: undefined },
+        { id: NodeId.make("task-2"), childThreadId, status: "running", workflow: undefined },
+        {
+          id: NodeId.make("remote-1"),
+          childThreadId: null,
+          remoteChild,
+          status: "completed",
+          workflow: undefined,
+        },
+        {
+          id: NodeId.make("remote-2"),
+          childThreadId: null,
+          remoteChild,
+          status: "completed",
+          workflow: undefined,
+        },
+      ],
+      childSubagentShells: [],
+    });
+    expect(spawned.key).toBe("remote:env-remote:remote-thread,thread:child-1");
+    expect(followedUp).toEqual({ key: spawned.key, activeKey: "thread:child-1" });
+  });
 });
 
 describe("reconcileProjectedSubagent", () => {
