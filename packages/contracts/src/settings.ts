@@ -1527,6 +1527,10 @@ export const ServerSettings = Schema.Struct({
   fallbackModelSelections: Schema.Array(ModelSelection).pipe(
     Schema.withDecodingDefault(Effect.succeed([])),
   ),
+  /** The first fallback, mirrored for clients shipped before the list; see `syncFallbackModelSelections`. */
+  fallbackModelSelection: Schema.NullOr(ModelSelection).pipe(
+    Schema.withDecodingDefault(Effect.succeed(null)),
+  ),
   defaultRuntimeMode: RuntimeMode.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_RUNTIME_MODE)),
   ),
@@ -2080,6 +2084,34 @@ export const withIdleCompaction = <S extends IdleCompactionSettings>(
   settings: S,
   mode: IdleCompactionMode,
 ): S => ({ ...settings, idleCompaction: mode, compactIdleThreads: mode === "beforeCacheExpires" });
+
+type FallbackModelSettings = Pick<
+  ServerSettings,
+  "fallbackModelSelection" | "fallbackModelSelections"
+>;
+
+/**
+ * The fallback list, from whichever field the settings carry: a server from before the list
+ * sends only the singular selection, which reads as the one-entry list.
+ */
+export const globalFallbackModelSelections = (
+  settings: FallbackModelSettings,
+): ReadonlyArray<ModelSelection> =>
+  settings.fallbackModelSelections.length > 0
+    ? settings.fallbackModelSelections
+    : settings.fallbackModelSelection !== null
+      ? [settings.fallbackModelSelection]
+      : settings.fallbackModelSelections;
+
+/**
+ * Mirrors the first list entry into the singular field older clients read. The list is
+ * authoritative here: adopting a stale singular over an empty list would undo a clear
+ * (or a managed lock on the list), so adoption lives in `globalFallbackModelSelections`.
+ */
+export const syncFallbackModelSelections = <S extends FallbackModelSettings>(settings: S): S => ({
+  ...settings,
+  fallbackModelSelection: settings.fallbackModelSelections[0] ?? null,
+});
 
 /** Whether a server reads modes, rather than only the boolean switch from before them. */
 export const readsIdleCompactionModes = (settings: IdleCompactionSettings) =>

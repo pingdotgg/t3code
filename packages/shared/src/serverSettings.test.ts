@@ -95,10 +95,16 @@ describe("serverSettings helpers", () => {
       fallbackModelSelections: [fallback, other],
     });
     expect(withFallbacks.fallbackModelSelections).toEqual([fallback, other]);
+    const singularApplied = applyServerSettingsPatch(withFallbacks, {
+      fallbackModelSelection: fallback,
+    });
+    expect(singularApplied.fallbackModelSelections).toEqual([fallback]);
+    // The singular field mirrors the list's first entry for clients shipped before it.
+    expect(singularApplied.fallbackModelSelection).toEqual(fallback);
     expect(
-      applyServerSettingsPatch(withFallbacks, { fallbackModelSelection: fallback })
-        .fallbackModelSelections,
-    ).toEqual([fallback]);
+      applyServerSettingsPatch(withFallbacks, { fallbackModelSelection: null })
+        .fallbackModelSelection,
+    ).toBeNull();
     // A null singular patch is a clear, not a missing update.
     expect(
       applyServerSettingsPatch(withFallbacks, { fallbackModelSelection: null })
@@ -111,9 +117,7 @@ describe("serverSettings helpers", () => {
         fallbackModelSelections: [other],
       }).fallbackModelSelections,
     ).toEqual([other]);
-    expect(
-      applyServerSettingsPatch(withFallbacks, { fallbackModelSelection: fallback }),
-    ).not.toHaveProperty("fallbackModelSelection");
+    expect(withFallbacks.fallbackModelSelection).toEqual(fallback);
   });
 
   it("changes a cleanup rule without replacing the machine's other rules", () => {

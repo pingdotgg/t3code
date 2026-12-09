@@ -110,6 +110,7 @@ import {
   type ScopedThreadRef,
   type ThreadId,
   ProviderInteractionMode,
+  globalFallbackModelSelections,
   resolveIdleCompaction,
   RuntimeMode,
 } from "@t3tools/contracts";
@@ -1005,7 +1006,7 @@ export default function ChatView(props: ChatViewProps) {
             settings,
             draftThread.projectId,
           ),
-        fallbackSelections: settings.fallbackModelSelections ?? [],
+        fallbackSelections: globalFallbackModelSelections(settings),
         providers: providersByEnvironment.get(draftThread.environmentId) ?? [],
         settings,
         projectId: draftThread.projectId,
@@ -1042,7 +1043,7 @@ export default function ChatView(props: ChatViewProps) {
     const nextSelection = resolveAutomaticDraftFallbackSync({
       draft: store.getComposerDraft(composerDraftTarget),
       fallbackSelection: draftFallbackSelection,
-      fallbackSelections: settings.fallbackModelSelections ?? [],
+      fallbackSelections: globalFallbackModelSelections(settings),
       previousResolutionSelection,
     });
     if (nextSelection) {
@@ -1056,7 +1057,7 @@ export default function ChatView(props: ChatViewProps) {
     isServerThread,
     multipleModelSelections,
     previousDraftResolutionSelectionRef,
-    settings.fallbackModelSelections,
+    settings,
   ]);
   const serverThreadProviders = serverThread
     ? (providersByEnvironment.get(serverThread.environmentId) ?? [])

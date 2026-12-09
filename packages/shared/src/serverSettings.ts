@@ -4,6 +4,7 @@ import {
   DEFAULT_TEXT_GENERATION_MODEL,
   DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER,
   defaultInstanceIdForDriver,
+  globalFallbackModelSelections,
   globalIdleCompaction,
   type IdleCompactionMode,
   isProviderAvailable,
@@ -512,7 +513,8 @@ export function applyServerSettingsPatch(
       ? legacyFallbackModelSelectionPatch === null
         ? []
         : [legacyFallbackModelSelectionPatch]
-      : undefined);
+      : globalFallbackModelSelections(current));
+  const syncedFallbackModelSelection = fallbackModelSelectionsPatch[0] ?? null;
   const next = deepMerge(current, patchForMerge);
   const nextWithReplacementsBase = {
     ...next,
@@ -615,9 +617,9 @@ export function applyServerSettingsPatch(
     ...(patch.defaultModelSelection !== undefined
       ? { defaultModelSelection: patch.defaultModelSelection }
       : {}),
-    ...(fallbackModelSelectionsPatch !== undefined
-      ? { fallbackModelSelections: fallbackModelSelectionsPatch }
-      : {}),
+    // The singular mirror is written alongside the list for clients shipped before it.
+    fallbackModelSelections: fallbackModelSelectionsPatch,
+    fallbackModelSelection: syncedFallbackModelSelection,
     ...(patch.speechPostProcessingModelSelection !== undefined
       ? { speechPostProcessingModelSelection: patch.speechPostProcessingModelSelection }
       : {}),

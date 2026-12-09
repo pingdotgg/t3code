@@ -1,4 +1,4 @@
-import type { ScopedProjectRef } from "@t3tools/contracts";
+import { globalFallbackModelSelections, type ScopedProjectRef } from "@t3tools/contracts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 
@@ -26,7 +26,7 @@ export function seedDraftModelSelection(draftId: DraftId, projectRef: ScopedProj
       (useComposerDraftStore.getState().stickyActiveProvider !== null || !settings
         ? null
         : resolveProjectDefaultProviderModelSelection(providers, settings, projectRef.projectId)),
-    fallbackSelections: settings?.fallbackModelSelections ?? [],
+    fallbackSelections: settings ? globalFallbackModelSelections(settings) : [],
     providers,
     ...(settings ? { settings } : {}),
     projectId: projectRef.projectId,

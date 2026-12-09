@@ -23,6 +23,7 @@ import {
   globalIdleCompaction,
   isSecretReference,
   type SecretReference,
+  syncFallbackModelSelections,
   withIdleCompaction,
 } from "@t3tools/contracts";
 import * as Cache from "effect/Cache";
@@ -162,6 +163,7 @@ const normalizeServerSettings = (
     Effect.flatMap(decodeServerSettings),
     Effect.map(normalizeProviderInstances),
     Effect.map((next) => withIdleCompaction(next, globalIdleCompaction(next))),
+    Effect.map((next) => syncFallbackModelSelections(next)),
     Effect.map((next) => ({ ...next, ...deriveLegacyProjectOverrides(next) })),
     Effect.mapError(
       (cause) =>
@@ -605,12 +607,19 @@ function readMcpServerSnippets(file: unknown): unknown {
   });
 }
 
-/** Settings written before fallbacks became a list keep their single fallback as the first. */
+/**
+ * Settings written before fallbacks became a list keep their single fallback as the first.
+ * An explicit legacy `null` becomes an empty list, so a managed default for the list cannot
+ * fill over a fallback the user turned off.
+ */
 function readLegacyFallbackModels(file: unknown): unknown {
   if (!Predicate.isObject(file) || !("fallbackModelSelection" in file)) return file;
   const { fallbackModelSelection, ...rest } = file;
-  if (rest.fallbackModelSelections !== undefined || fallbackModelSelection === null) return rest;
-  return { ...rest, fallbackModelSelections: [fallbackModelSelection] };
+  if (rest.fallbackModelSelections !== undefined) return rest;
+  return {
+    ...rest,
+    fallbackModelSelections: fallbackModelSelection === null ? [] : [fallbackModelSelection],
+  };
 }
 
 /** Drivers read `config.binaryPath` only, so one written beside `driver` moves into `config`. */
@@ -1111,6 +1120,7 @@ const make = Effect.gen(function* () {
     // it to `idleCompaction`, so that switch goes to clients as a boolean. The
     // defaults gain the field too, which tells clients this server reads modes.
     settings = withIdleCompaction(settings, globalIdleCompaction(settings));
+    settings = syncFallbackModelSelections(settings);
 
     // A file that failed to decode must stay on disk for the user to repair.
     const settingsFileTrusted = Option.isNone(parseFailure);

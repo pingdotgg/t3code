@@ -216,9 +216,36 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
 
       yield* service.updateSettings({ defaultRuntimeMode: "full-access" });
       const persisted = yield* fs.readFileString(config.settingsPath);
-      assert.notInclude(persisted, '"fallbackModelSelection":');
       assert.include(persisted, '"fallbackModelSelections"');
+      // The singular field mirrors the first entry for clients shipped before the list.
+      assert.deepEqual(JSON.parse(persisted).fallbackModelSelection, fallback);
     }).pipe(Effect.provide(layerServerSettings())),
+  );
+
+  it.effect("keeps a legacy fallback opt-out against a managed list default", () =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const fs = yield* FileSystem.FileSystem;
+      const service = yield* ServerSettingsModule.ServerSettingsService;
+      yield* fs.writeFileString(config.settingsPath, `{"fallbackModelSelection":null}`);
+
+      const settings = yield* service.getSettings;
+      assert.deepEqual(settings.fallbackModelSelections, []);
+      assert.isNull(settings.fallbackModelSelection);
+    }).pipe(
+      Effect.provide(
+        layerServerSettings({
+          schemaVersion: 1,
+          organization: "Example Corp",
+          settings: {
+            fallbackModelSelections: {
+              value: [{ instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" }],
+              locked: false,
+            },
+          },
+        }),
+      ),
+    ),
   );
 
   it.effect("stores no secret provider of an unloaded kind or with a config its kind rejects", () =>

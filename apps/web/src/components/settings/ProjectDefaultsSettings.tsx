@@ -1,6 +1,7 @@
 import { managedRuntimeModeDenial } from "@t3tools/client-runtime/contract-labels";
 import {
   DEFAULT_SERVER_SETTINGS,
+  globalFallbackModelSelections,
   type ModelSelection,
   type WorktreeSubmodules,
 } from "@t3tools/contracts";
@@ -99,7 +100,7 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
     targets.length > 0 &&
     targets.every((candidate) => candidate.settings.defaultModelSelection === null);
   const mixedFallback = useScopedSettingsMixed(["fallbackModelSelections"]);
-  const fallbackSelections = settings.fallbackModelSelections ?? [];
+  const fallbackSelections = globalFallbackModelSelections(settings);
   const mixedPermissions = useScopedSettingsMixed(["defaultRuntimeMode"]);
   const PermissionIcon = runtimeModeConfig[settings.defaultRuntimeMode].icon;
   const mixedWorkspace = useScopedSettingsMixed(["defaultThreadEnvMode"]);
@@ -262,8 +263,12 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
     />
   );
 
+  // The singular mirror lets a server from before the list apply the first fallback.
   const setFallbackSelections = (next: readonly ModelSelection[]) =>
-    updateSettings({ fallbackModelSelections: next });
+    updateSettings({
+      fallbackModelSelections: next,
+      fallbackModelSelection: next[0] ?? null,
+    });
 
   const fallbackRow = !isProjectScope ? (
     <SettingsRow
