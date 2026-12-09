@@ -663,6 +663,7 @@ function ScaledRows(
     <div
       ref={ref}
       tabIndex={0}
+      aria-keyshortcuts="Space Shift+Space"
       className="min-h-0 flex-1 overflow-auto"
       onKeyDown={(event) => {
         const modifiers =

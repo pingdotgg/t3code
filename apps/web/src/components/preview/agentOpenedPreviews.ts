@@ -24,6 +24,7 @@ import {
   previewNavStatus,
   previewStateAtom,
   previewThreadRefsAtom,
+  setActivePreviewTab,
   type ThreadPreviewState,
 } from "../../previewStateStore";
 import {
@@ -40,7 +41,8 @@ import { environmentServerConfigsAtom } from "../../state/server";
 
 /**
  * Shows browsers an agent or another client revealed for a thread: floating
- * over chat, or focusing an existing panel tab when the reveal is forced.
+ * over chat unless the open panel already has the tab, or focusing an existing
+ * panel tab when the reveal is forced.
  */
 export function revealServerTabs(
   threadRef: ScopedThreadRef,
@@ -51,14 +53,13 @@ export function revealServerTabs(
   for (const session of sessions) {
     const force = session.revealRequest?.force === true;
     if (!options.autoShowFloatingPreview && !force) continue;
-    const surface = useRightPanelStore
-      .getState()
-      .byThreadKey[scopedThreadKey(threadRef)]?.surfaces.find(
-        (surface) => surface.kind === "preview" && surface.resourceId === session.tabId,
-      );
+    const panel = useRightPanelStore.getState().byThreadKey[scopedThreadKey(threadRef)];
+    const surface = panel?.surfaces.find(
+      (surface) => surface.kind === "preview" && surface.resourceId === session.tabId,
+    );
     if (surface && force) {
       useRightPanelStore.getState().revealSurface(threadRef, surface.id);
-    } else if (!surface) {
+    } else if (!surface || !panel?.isOpen) {
       usePreviewMiniPlayerStore.getState().open(threadRef, browserMiniPlayerSource(session.tabId));
     }
   }
@@ -69,21 +70,46 @@ export function revealServerTabs(
  * preview sessions. Server-hosted sessions are only complete once the first
  * list has loaded; before that, a missing session is not a closed one.
  */
-export function followPreviewSessions(threadRef: ScopedThreadRef, state: ThreadPreviewState): void {
+export function followPreviewSessions(
+  threadRef: ScopedThreadRef,
+  state: ThreadPreviewState,
+  previous?: ThreadPreviewState,
+): void {
   if (readEnvironmentSupportsServerBrowser(threadRef.environmentId) && !state.listLoaded) return;
   const sessions = Object.values(state.sessions);
+  // A closed popup returns to the tab that opened it, while that tab is still open.
+  const openerTabIds = new Map<string, string>();
+  for (const closed of Object.values(previous?.sessions ?? {})) {
+    if (closed.openerTabId && !state.sessions[closed.tabId] && state.sessions[closed.openerTabId])
+      openerTabIds.set(closed.tabId, closed.openerTabId);
+  }
+  const panelSurface = selectActiveRightPanelSurface(
+    useRightPanelStore.getState().byThreadKey,
+    threadRef,
+  );
+  const panelTabId = panelSurface?.kind === "preview" ? panelSurface.resourceId : null;
   useRightPanelStore.getState().reconcileBrowserSurfaces(
     threadRef,
     sessions.map((session) => session.tabId),
     new Set(
       sessions
-        .filter((session) => session.runtime === "server" && session.reveal === false)
+        .filter(
+          (session) =>
+            (session.runtime === "server" && session.reveal === false) ||
+            state.closingTabIds.has(session.tabId),
+        )
         .map((session) => session.tabId),
     ),
+    openerTabIds,
   );
+  const panelOpenerTabId = panelTabId ? openerTabIds.get(panelTabId) : undefined;
+  if (panelOpenerTabId) setActivePreviewTab(threadRef, panelOpenerTabId);
   const miniPlayer = usePreviewMiniPlayerStore.getState();
   const source = miniPlayer.byThreadKey[scopedThreadKey(threadRef)]?.source;
-  if (source?.kind === "browser" && !state.sessions[source.tabId]) miniPlayer.close(threadRef);
+  if (source?.kind !== "browser" || state.sessions[source.tabId]) return;
+  const openerTabId = openerTabIds.get(source.tabId);
+  if (openerTabId) miniPlayer.open(threadRef, browserMiniPlayerSource(openerTabId));
+  else miniPlayer.close(threadRef);
 }
 
 /**
@@ -119,8 +145,12 @@ function followThread(threadKey: string, threadRef: ScopedThreadRef): () => void
         autoShowFloatingPreview: getClientSettings().browserAutoShowFloatingPreview,
       });
     }
-    if (before.sessions !== next.sessions || before.listLoaded !== next.listLoaded) {
-      followPreviewSessions(threadRef, next);
+    if (
+      before.sessions !== next.sessions ||
+      before.listLoaded !== next.listLoaded ||
+      before.closingTabIds !== next.closingTabIds
+    ) {
+      followPreviewSessions(threadRef, next, before);
     }
   });
 }

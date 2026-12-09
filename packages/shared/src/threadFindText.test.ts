@@ -36,6 +36,14 @@ it("searches displayed prose and file-chip labels without hidden paths", () => {
   expect(
     assistantSegments("[important description](/tmp/actual.ts). `/tmp/inline-example.ts:42`"),
   ).toEqual(["important description actual.ts. inline-example.ts · L42"]);
+  expect(assistantSegments("[important\ndescription](/tmp/actual.ts)")).toEqual([
+    "important description actual.ts",
+  ]);
+  const text = "See [first\nsecond](/tmp/actual.ts)";
+  expect(searchableMessageSegments({ role: "user", text, streaming: false })).toEqual([
+    "See first",
+    " second actual.ts",
+  ]);
   expect(assistantSegments("See <code>./src/index.ts:42</code>.", "/work")).toEqual([
     "See index.ts · L42.",
   ]);
