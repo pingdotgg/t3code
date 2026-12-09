@@ -98,12 +98,25 @@ it.each([
 });
 
 it.each([
-  ['"pid"=35089\n"ApplicationType"="Foreground"\n', { pid: 35089, foreground: true }],
-  ['"pid"=30619\n"ApplicationType"="UIElement"\n', { pid: 30619, foreground: false }],
-  ['"pid"=29302\n"ApplicationType"="BackgroundOnly"\n', undefined],
-  ["", undefined],
-])("reads a GUI app's pid from lsappinfo info %#", (info, app) => {
-  expect(launchServicesApp(info)).toEqual(app);
+  [
+    "macOS 26",
+    '"Finder" ASN:0x0-0x24024: \n    bundleID="com.apple.finder"\n    pid = 708 type="Foreground" flavor=3 Version="1828.6.1" Arch=ARM64 \n',
+    { pid: 708, foreground: true },
+  ],
+  [
+    "macOS 27",
+    '"Finder" ASN:0x0-0x1001: (in front) \n    bundleID="com.apple.finder"\n    pid = 3880 !cgsConnection !signalled type="Foreground"  flavor=3  Arch=ARM64 \n',
+    { pid: 3880, foreground: true },
+  ],
+  [
+    "menu-bar agent",
+    '    pid = 30619 type="UIElement" flavor=3 \n',
+    { pid: 30619, foreground: false },
+  ],
+  ["background process", '    pid = 29302 type="BackgroundOnly" flavor=3 \n', undefined],
+  ["no record", "", undefined],
+])("reads a GUI app's pid from its lsappinfo record (%s)", (_, record, app) => {
+  expect(launchServicesApp(record)).toEqual(app);
 });
 
 it.each([

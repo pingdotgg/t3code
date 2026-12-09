@@ -347,7 +347,7 @@ export class ComputerUseError extends Schema.TaggedError<ComputerUseError>()("Co
         if (this.detail?.reason === "screen_recording_permission")
           return "The native accessibility library requires macOS Screen & System Audio Recording permission even for text-only snapshots. Ask the user to grant it to the T3 host on that machine. T3's separate screenshot setting remains off unless enabled.";
         if (this.detail?.reason === "accessibility_permission")
-          return "macOS has not granted Accessibility permission to the process running the T3 native helper. Ask the user to grant it to the T3 host on that machine.";
+          return "macOS has not let the process running the T3 native helper control apps. Ask the user to allow the T3 host on that machine in System Settings → Privacy & Security, under Accessibility (macOS 26 and earlier), Device Control and Data Access (macOS 27.0 to 27.2) or System & App Protection Override (macOS 27.3 and later).";
         return "The environment needs operating-system Accessibility or Screen Recording permission. Ask the user to grant it on that machine.";
       case "target_changed":
         return "The app, element or captured window changed. Take a fresh computer_snapshot before acting (with includeImage=true for steps at x, y).";
