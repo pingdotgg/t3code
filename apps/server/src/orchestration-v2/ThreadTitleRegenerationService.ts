@@ -1,4 +1,5 @@
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
+import { resolveGeneratedTextModelSelection } from "@t3tools/shared/serverSettings";
 import { isAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
 import {
   CommandId,
@@ -232,7 +233,11 @@ const make = Effect.gen(function* () {
         ...(input.kind.type === "regenerate" ? { previousTitle: projection.thread.title } : {}),
         ...(inherited === undefined ? {} : { forkSource: inherited }),
         instructions: settings.threadTitleInstructions,
-        modelSelection: settings.textGenerationModelSelection,
+        modelSelection: resolveGeneratedTextModelSelection({
+          settings,
+          projectId: projection.thread.projectId,
+          threadModel: projection.thread.modelSelection,
+        }),
         projectId: projection.thread.projectId,
       });
       const generatedTitle = result.title.trim();

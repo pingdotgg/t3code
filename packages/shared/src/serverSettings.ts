@@ -139,12 +139,13 @@ export function resolveSourceControlWriterModelSelection(
   providers: ReadonlyArray<ServerProvider> | undefined,
   projectId: ProjectId | null,
 ): ModelSelection {
-  const selection = settings.sourceControlWriterModelSelection;
-  return selection &&
-    resolveTextGenerationSelectionEnabled(settings, projectId, selection.instanceId) &&
-    isTextGenerationTargetUsable(settings, providers, selection.instanceId)
-    ? selection
-    : settings.textGenerationModelSelection;
+  // Generated text that may follow a thread shares this precedence; writer text never passes a thread model.
+  return resolveGeneratedTextModelSelection({
+    settings,
+    providers,
+    projectId,
+    dedicated: settings.sourceControlWriterModelSelection,
+  });
 }
 
 export function resolveReviewGuideModelSelection(
@@ -160,6 +161,48 @@ export function resolveReviewGuideModelSelection(
     isTextGenerationTargetUsable(settings, providers, selection.instanceId)
     ? selection
     : resolveSourceControlWriterModelSelection(settings, providers, projectId);
+}
+
+/**
+ * The model for generated text that may follow a thread: thread titles, branch names,
+ * commit messages, and pull request text. The task's dedicated model wins when set and
+ * usable; while the preference is on, the thread's model wins when its instance is
+ * enabled; otherwise the text generation model.
+ */
+export function resolveGeneratedTextModelSelection(input: {
+  readonly settings: ServerSettings;
+  readonly providers?: ReadonlyArray<ServerProvider> | undefined;
+  readonly projectId?: ProjectId | null;
+  /** The task's dedicated model; absent when the task has none. */
+  readonly dedicated?: ModelSelection | null;
+  /** The relevant thread's model; null when there is no thread or its read failed. */
+  readonly threadModel?: ModelSelection | null;
+}): ModelSelection {
+  const dedicated = input.dedicated;
+  if (
+    dedicated !== undefined &&
+    dedicated !== null &&
+    resolveTextGenerationSelectionEnabled(
+      input.settings,
+      input.projectId ?? null,
+      dedicated.instanceId,
+    ) &&
+    isTextGenerationTargetUsable(input.settings, input.providers, dedicated.instanceId)
+  ) {
+    return dedicated;
+  }
+  if (
+    input.settings.preferThreadModelsForGeneratedText &&
+    input.threadModel &&
+    resolveTextGenerationSelectionEnabled(
+      input.settings,
+      input.projectId ?? null,
+      input.threadModel.instanceId,
+    )
+  ) {
+    return input.threadModel;
+  }
+  return input.settings.textGenerationModelSelection;
 }
 
 /** Transcript cleanup follows the text generation model unless its own usable model is set. */
