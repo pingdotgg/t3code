@@ -6,7 +6,6 @@ import {
   formatSubagentDisplayTitle,
   resolveSubagentMetadata,
   subagentCardDetail,
-  subagentCardPreview,
   summarizeSubagentStatuses,
 } from "@t3tools/client-runtime/state/subagent-display";
 import {
@@ -84,6 +83,7 @@ import { EnvironmentSubagentAvatar } from "./V2LifecycleRow";
 import {
   resolvePanelSubagentStopTarget,
   toSubagentElapsedInput,
+  subagentRowPreview,
   type PanelSubagentStopTarget,
 } from "./threadSubagentsPanel.logic";
 
@@ -122,14 +122,6 @@ const PanelCtx = createContext<PanelCtxValue | null>(null);
 function nonEmptyTitle(value: string | null | undefined): string | null {
   const trimmed = value?.trim();
   return trimmed && trimmed.length > 0 ? trimmed : null;
-}
-
-function withoutModelNotice(preview: string | null): string | null {
-  if (!preview) return null;
-  const cleaned = preview
-    .replace(/^Requested model [^;\n]+;\s*the provider reported running [^.\n]+\.\s*/i, "")
-    .trim();
-  return cleaned.length > 0 ? cleaned : preview;
 }
 
 function focusOpenedPanelThread(parentRef: ScopedThreadRef, childThreadId: ThreadId) {
@@ -359,7 +351,7 @@ function RemoteSubagentRow(props: {
   const provider = ctx.providersByEnvironment
     .get(remoteChild.environmentId)
     ?.find((entry) => entry.instanceId === subagent.providerInstanceId);
-  const preview = withoutModelNotice(subagentCardPreview(subagent));
+  const preview = subagentRowPreview(subagent);
 
   return (
     <li className="list-none">
@@ -494,12 +486,11 @@ function SubagentRowItem(props: {
       : attentionKind === "user_input"
         ? gt`Needs input`
         : null;
-  const preview = withoutModelNotice(
-    (subagent ? subagentCardPreview(subagent) : null) ??
-      (childShell?.latestVisibleMessage?.role === "assistant"
-        ? subagentCardDetail(childShell.latestVisibleMessage.text)
-        : null),
-  );
+  const preview =
+    (subagent ? subagentRowPreview(subagent) : null) ??
+    (childShell?.latestVisibleMessage?.role === "assistant"
+      ? subagentCardDetail(childShell.latestVisibleMessage.text)
+      : null);
   const timing = toSubagentElapsedInput(row);
   const hasElapsed = deriveSubagentElapsedMs(timing, 0) !== null;
   const stopTarget = resolvePanelSubagentStopTarget({
