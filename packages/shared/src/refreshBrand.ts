@@ -1,5 +1,8 @@
 export const REFRESH_PRODUCT_NAME = "Refresh";
 export const REFRESH_DESKTOP_APP_ID = "app.refresh-agents.desktop";
+export const REFRESH_DESKTOP_DEV_APP_ID = "app.refresh-agents.desktop.dev";
+export const REFRESH_DESKTOP_USER_DATA_DIR = "refresh-agents";
+export const REFRESH_DESKTOP_DEV_USER_DATA_DIR = "refresh-agents-dev";
 export const REFRESH_DESKTOP_SCHEME = "refresh";
 export const REFRESH_DESKTOP_DEV_SCHEME = "refresh-dev";
 export const REFRESH_CLI_NAME = "refresh";

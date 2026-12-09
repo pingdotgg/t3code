@@ -1,0 +1,7 @@
+{
+  "id": "dd759-shared-provider-auth-return-url",
+  "upstreamPath": "packages/shared/src/providerAuthReturnUrl.ts",
+  "summary": "Accept provider auth return URLs on the refresh and refresh-dev desktop schemes instead of t3code.",
+  "reason": "The Refresh desktop app registers only the refresh schemes, so t3code return URLs never reach it and would open T3 Code instead.",
+  "exitCondition": "Remove when upstream derives the desktop return schemes from distribution branding."
+}

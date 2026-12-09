@@ -1,0 +1,7 @@
+{
+  "id": "dd759-server-http-cors",
+  "upstreamPath": "apps/server/src/httpCors.ts",
+  "summary": "Allow the refresh and refresh-dev desktop renderer origins instead of t3code.",
+  "reason": "The Refresh desktop renderer runs on refresh://app, so the t3code origins never matched it.",
+  "exitCondition": "Remove when upstream derives desktop renderer origins from distribution branding."
+}

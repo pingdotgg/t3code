@@ -1,0 +1,7 @@
+{
+  "id": "dd759-server-ws-test",
+  "upstreamPath": "apps/server/src/ws.test.ts",
+  "summary": "Use the refresh://app desktop origin in the websocket test.",
+  "reason": "Covers dd759-server-http-cors.",
+  "exitCondition": "Remove with dd759-server-http-cors."
+}

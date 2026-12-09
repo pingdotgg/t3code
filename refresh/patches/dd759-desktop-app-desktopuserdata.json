@@ -1,0 +1,7 @@
+{
+  "id": "dd759-desktop-app-desktopuserdata",
+  "upstreamPath": "apps/desktop/src/app/DesktopUserData.ts",
+  "summary": "Give Refresh its own Electron userData directory (refresh-agents, refresh-agents-dev) instead of the T3 Code profile.",
+  "reason": "Sharing t3code-v2 made Refresh lose the single-instance lock to a running T3 Code and quit at launch; Refresh has no T3 profile to migrate.",
+  "exitCondition": "Remove when upstream lets a distribution configure its userData directory name."
+}

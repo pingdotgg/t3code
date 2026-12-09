@@ -1,0 +1,7 @@
+{
+  "id": "dd759-server-environment-auth-test",
+  "upstreamPath": "apps/server/src/auth/EnvironmentAuth.test.ts",
+  "summary": "Use the refresh://app desktop origin in the upgrade test.",
+  "reason": "Covers dd759-server-http-cors.",
+  "exitCondition": "Remove with dd759-server-http-cors."
+}

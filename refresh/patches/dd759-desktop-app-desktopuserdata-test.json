@@ -1,0 +1,7 @@
+{
+  "id": "dd759-desktop-app-desktopuserdata-test",
+  "upstreamPath": "apps/desktop/src/app/DesktopUserData.test.ts",
+  "summary": "Replace the T3 Code Windows profile migration test with a check that Refresh resolves its own userData directory.",
+  "reason": "Refresh no longer reads or migrates T3 Code profiles.",
+  "exitCondition": "Remove with dd759-desktop-app-desktopuserdata."
+}

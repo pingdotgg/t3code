@@ -1,0 +1,7 @@
+{
+  "id": "dd759-shared-provider-auth-return-url-test",
+  "upstreamPath": "packages/shared/src/providerAuthReturnUrl.test.ts",
+  "summary": "Expect refresh and refresh-dev return URLs and reject t3code ones.",
+  "reason": "Covers dd759-shared-provider-auth-return-url.",
+  "exitCondition": "Remove with dd759-shared-provider-auth-return-url."
+}

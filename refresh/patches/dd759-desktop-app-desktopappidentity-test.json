@@ -1,0 +1,7 @@
+{
+  "id": "dd759-desktop-app-desktopappidentity-test",
+  "upstreamPath": "apps/desktop/src/app/DesktopAppIdentity.test.ts",
+  "summary": "Expect the Refresh userData directory (refresh-agents) instead of t3code-v2.",
+  "reason": "Refresh keeps its Electron profile apart from T3 Code so both apps can run at once.",
+  "exitCondition": "Remove with dd759-desktop-app-desktopuserdata."
+}
