@@ -4,7 +4,11 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Socket from "effect/socket/Socket";
 
-import { GatewayAccess, gatewayFetch } from "@t3tools/client-runtime/connection";
+import {
+  GatewayAccess,
+  gatewayFetch,
+  gatewayWebSocketConstructor,
+} from "@t3tools/client-runtime/connection";
 
 import { layerRemoteHttpClient } from "@t3tools/client-runtime/rpc";
 import * as RelayTracing from "@t3tools/shared/relayTracing";
@@ -27,6 +31,10 @@ function configuredRelayUrl(): string {
 
 const gatewayPlatform = desktopGatewayPlatform();
 const layerGatewayAccess = Layer.succeed(GatewayAccess, Option.fromUndefinedOr(gatewayPlatform));
+const layerWebSocketConstructor = Layer.succeed(
+  Socket.WebSocketConstructor,
+  gatewayWebSocketConstructor(gatewayPlatform),
+);
 const layerHttpClient = layerRemoteHttpClient(
   gatewayFetch(gatewayPlatform, (input, init) => globalThis.fetch(input, init)),
 );
@@ -45,7 +53,7 @@ const layerRelayTracing = RelayTracing.layer(
 type RuntimeLayerSource =
   | typeof layerHttpClient
   | typeof Dpop.layer
-  | typeof Socket.layerWebSocketConstructorGlobal
+  | typeof layerWebSocketConstructor
   | typeof layerRelayTracing
   | typeof ClientTracer.layer
   | ReturnType<typeof ManagedRelayLayer.layer>;
@@ -75,7 +83,7 @@ const layerRuntime = Layer.mergeAll(
   layerHttpClient,
   layerGatewayAccess,
   Dpop.layer,
-  Socket.layerWebSocketConstructorGlobal,
+  layerWebSocketConstructor,
   ClientTracer.layer,
   layerRelayTracing,
   ManagedRelayLayer.layer(configuredRelayUrl()).pipe(

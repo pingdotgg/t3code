@@ -2,6 +2,8 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Electron from "electron";
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- Electron's response is a Node Readable.
+import * as NodeStream from "node:stream";
 
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import { GatewayProfileBrowser } from "./GatewayProfiles.ts";
@@ -9,6 +11,55 @@ import { GatewayProfileBrowser } from "./GatewayProfiles.ts";
 const partitionOf = (profileId: string) => `persist:t3-gateway-${profileId}`;
 
 const sameAddress = (a: string, b: string) => URL.parse(a)?.href === URL.parse(b)?.href;
+
+const BODILESS_STATUSES = new Set([101, 204, 205, 304]);
+
+/**
+ * One request on a session's own network stack: its cookies, the system's proxy and the
+ * system's certificates. A redirect is answered with its status and never followed. The
+ * session's `fetch` cannot do that: told not to follow, it fails without saying why.
+ */
+const requestWithoutRedirects = (session: Electron.Session, url: string, init: RequestInit) =>
+  new Promise<Response>((resolve, reject) => {
+    const request = Electron.net.request({
+      url,
+      session,
+      method: init.method ?? "GET",
+      redirect: "manual",
+      credentials: "include",
+    });
+    for (const [name, value] of new Headers(init.headers)) request.setHeader(name, value);
+    const abort = () => {
+      request.abort();
+      reject(init.signal?.reason ?? new Error("The request was cancelled."));
+    };
+    if (init.signal?.aborted === true) return abort();
+    init.signal?.addEventListener("abort", abort, { once: true });
+    request.on("redirect", (status) => {
+      request.abort();
+      resolve(new Response(null, { status }));
+    });
+    request.on("response", (response) => {
+      const headers = new Headers();
+      for (const [name, value] of Object.entries(response.headers)) {
+        for (const each of Array.isArray(value) ? value : [value]) headers.append(name, each);
+      }
+      resolve(
+        new Response(
+          init.method === "HEAD" || BODILESS_STATUSES.has(response.statusCode)
+            ? null
+            : // A reader that stops reading pauses the response, and cancelling it ends the request.
+              (NodeStream.Readable.toWeb(
+                response as unknown as NodeStream.Readable,
+              ) as ReadableStream<Uint8Array>),
+          { status: response.statusCode, statusText: response.statusMessage, headers },
+        ),
+      );
+    });
+    request.on("error", reject);
+    if (init.body instanceof Uint8Array) request.write(Buffer.from(init.body));
+    request.end();
+  });
 
 export const layer = Layer.effect(
   GatewayProfileBrowser,
@@ -29,23 +80,13 @@ export const layer = Layer.effect(
     };
 
     return GatewayProfileBrowser.of({
-      cookies: (profileId, url) => sessionOf(profileId).cookies.get({ url }),
-      setCookie: (profileId, cookie) =>
-        cookie.expired
-          ? sessionOf(profileId).cookies.remove(cookie.url, cookie.name)
-          : sessionOf(profileId).cookies.set({
-              url: cookie.url,
-              name: cookie.name,
-              value: cookie.value,
-              path: cookie.path,
-              secure: cookie.secure,
-              httpOnly: cookie.httpOnly,
-              ...(cookie.domain === undefined ? {} : { domain: cookie.domain }),
-              ...(cookie.sameSite === undefined ? {} : { sameSite: cookie.sameSite }),
-              ...(cookie.expirationDate === undefined
-                ? {}
-                : { expirationDate: cookie.expirationDate }),
-            }),
+      cookieHeader: async (profileId, url) => {
+        const cookies = await sessionOf(profileId).cookies.get({ url });
+        return cookies.length === 0
+          ? undefined
+          : cookies.map((cookie) => `${cookie.name}=${cookie.value}`).join("; ");
+      },
+      fetch: (profileId, url, init) => requestWithoutRedirects(sessionOf(profileId), url, init),
       clear: Effect.fn("desktop.gatewayProfileBrowser.clear")(function* (profileId) {
         windows.get(profileId)?.destroy();
         const session = sessionOf(profileId);

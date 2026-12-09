@@ -30,6 +30,7 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import * as Socket from "effect/socket/Socket";
 
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
+import * as GatewayProfiles from "../environmentSignIn/GatewayProfiles.ts";
 import { PREVIEW_TUNNEL_ACCESS_REQUEST_CHANNEL } from "../ipc/channels.ts";
 
 const ACCESS_TIMEOUT = "15 seconds";
@@ -157,10 +158,25 @@ const dialDestination = Effect.fn("LoopbackTunnel.dialDestination")(function* (
   }
   const url = new URL(tunnelUrl);
   url.searchParams.set("port", String(port));
+  // A tunnel to a machine behind a company gateway upgrades through the gateway, which lets
+  // it in only with that machine's sign-in.
+  const profiles = yield* Effect.serviceOption(GatewayProfiles.GatewayProfiles);
+  const cookie = yield* Effect.promise(async () => {
+    if (Option.isNone(profiles)) return undefined;
+    const profileId = profiles.value.ownerOf(url.href);
+    if (profileId === undefined) return undefined;
+    return profiles.value
+      .use(profileId, url.href)
+      ?.cookieHeader()
+      .catch(() => undefined);
+  });
   const tunnel = yield* Effect.acquireRelease(
     Effect.sync(() => {
       // Closing before the handshake finishes emits an error after Socket's listeners are gone.
-      const tunnel = new NodeWS.WebSocket(url).on("error", () => undefined);
+      const tunnel = new NodeWS.WebSocket(
+        url,
+        cookie === undefined ? {} : { headers: { cookie } },
+      ).on("error", () => undefined);
       if (onPortRefused) {
         tunnel.on("unexpected-response", (_request, response) => {
           if (response.headers[PORT_REFUSED_HEADER] !== undefined) onPortRefused();

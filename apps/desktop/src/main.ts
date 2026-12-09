@@ -174,6 +174,10 @@ const layerDesktopServerExposure = DesktopServerExposure.layer.pipe(
 
 const layerDesktopPreview = PreviewManager.layer.pipe(
   Layer.provideMerge(LoopbackTunnel.layer),
+  // Before the tunnel, which opens its sockets with a gateway route's sign-in.
+  Layer.provideMerge(
+    GatewayProfiles.layer.pipe(Layer.provide(ElectronGatewayProfileBrowser.layer)),
+  ),
   Layer.provideMerge(DesktopBrowserHost.layer),
   // IPC needs both services on the same BrowserSession.
   Layer.provideMerge(BrowserImport.layer.pipe(Layer.provide(LinuxBrowserSecret.layer))),
@@ -183,9 +187,6 @@ const layerDesktopPreview = PreviewManager.layer.pipe(
 );
 
 const layerDesktopWindow = DesktopWindow.layer.pipe(
-  Layer.provideMerge(
-    GatewayProfiles.layer.pipe(Layer.provide(ElectronGatewayProfileBrowser.layer)),
-  ),
   Layer.provideMerge(layerDesktopServerExposure),
   Layer.provideMerge(layerDesktopPreview),
 );

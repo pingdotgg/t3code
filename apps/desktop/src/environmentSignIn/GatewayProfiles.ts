@@ -1,4 +1,3 @@
-import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -10,13 +9,6 @@ import * as Schema from "effect/Schema";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
-import {
-  type GatewayCookie,
-  gatewayCookieHeader,
-  gatewayHttpUrl,
-  type GatewaySetCookie,
-  parseGatewaySetCookie,
-} from "./gatewayRequests.ts";
 
 const SIGN_IN_TIMEOUT = "5 minutes";
 
@@ -35,12 +27,14 @@ export class GatewayProfileError extends Schema.TaggedError<GatewayProfileError>
   }
 }
 
-/** The browser behind a profile: its cookie store and its sign-in window. */
+/** The browser behind a profile: its cookie store, its network stack and its sign-in window. */
 export class GatewayProfileBrowser extends Context.Service<
   GatewayProfileBrowser,
   {
-    readonly cookies: (profileId: string, url: string) => Promise<ReadonlyArray<GatewayCookie>>;
-    readonly setCookie: (profileId: string, cookie: GatewaySetCookie) => Promise<void>;
+    /** The `Cookie` header the profile sends to `url`, for a socket opened outside it. */
+    readonly cookieHeader: (profileId: string, url: string) => Promise<string | undefined>;
+    /** A request on the profile's own network stack, cookies included. Never follows a redirect. */
+    readonly fetch: (profileId: string, url: string, init: RequestInit) => Promise<Response>;
     /** Deletes everything the profile stored. */
     readonly clear: (profileId: string) => Effect.Effect<void>;
     /**
@@ -54,6 +48,16 @@ export class GatewayProfileBrowser extends Context.Service<
   }
 >()("@t3tools/desktop/environmentSignIn/GatewayProfiles/GatewayProfileBrowser") {}
 
+/** What a request or socket through a profile is given, once it is known to be allowed. */
+export interface GatewayProfileUse {
+  /** The address as the profile reaches it: HTTPS, on the profile's own origin. */
+  readonly url: URL;
+  readonly fetch: (init: RequestInit) => Promise<Response>;
+  readonly cookieHeader: () => Promise<string | undefined>;
+  /** Runs `cancel` when the profile is discarded. Returns how to stop waiting for that. */
+  readonly onDiscard: (cancel: () => void) => () => void;
+}
+
 export class GatewayProfiles extends Context.Service<
   GatewayProfiles,
   {
@@ -65,12 +69,13 @@ export class GatewayProfiles extends Context.Service<
     ) => Effect.Effect<"returned" | "cancelled", GatewayProfileError>;
     readonly discard: (profileId: string) => Effect.Effect<void>;
     readonly list: Effect.Effect<ReadonlyArray<string>>;
-    /** Whether a profile carries the app window's requests to this address. */
-    readonly owns: (url: string) => boolean;
-    /** The cookies a request to an owned address takes with it. */
-    readonly cookieHeaderFor: (url: string) => Promise<string | undefined>;
-    /** Keeps what a response from an owned address set, in its profile. */
-    readonly storeCookies: (url: string, setCookies: ReadonlyArray<string>) => Promise<void>;
+    /**
+     * Admits one request or socket to `url` through a live profile. Undefined for a profile that
+     * is gone, or an address off the origin it was opened for.
+     */
+    readonly use: (profileId: string, url: string) => GatewayProfileUse | undefined;
+    /** The newest profile whose origin `url` is on, for main-process sockets that know only a URL. */
+    readonly ownerOf: (url: string) => string | undefined;
   }
 >()("@t3tools/desktop/environmentSignIn/GatewayProfiles") {}
 
@@ -80,6 +85,14 @@ const StoredProfiles = Schema.fromJsonString(
 const decodeStoredProfiles = Schema.decodeUnknownEffect(StoredProfiles);
 const encodeStoredProfiles = Schema.encodeEffect(StoredProfiles);
 
+/** Sockets carry the cookies of the HTTPS address they upgrade from. */
+const httpsAddress = (url: string): URL | null => {
+  const parsed = URL.parse(url);
+  if (parsed === null) return null;
+  if (parsed.protocol === "wss:") parsed.protocol = "https:";
+  return parsed.protocol === "https:" ? parsed : null;
+};
+
 /** @public */
 export const make = Effect.gen(function* () {
   const browser = yield* GatewayProfileBrowser;
@@ -87,11 +100,9 @@ export const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const random = yield* SecureRandom.SecureRandom;
-  const clock = yield* Clock.Clock;
   const storePath = path.join(environment.stateDir, "gateway-profiles.json");
 
-  // In the order they were opened. A host's requests ride the newest profile for its origin:
-  // the one a person is signing in with, or the only one.
+  // In the order they were opened.
   const origins = new Map<string, string>(
     yield* fileSystem.readFileString(storePath).pipe(
       Effect.flatMap(decodeStoredProfiles),
@@ -101,6 +112,7 @@ export const make = Effect.gen(function* () {
     ),
   );
   const presenting = new Map<string, Deferred.Deferred<"returned" | "cancelled">>();
+  const inUse = new Map<string, Set<() => void>>();
 
   const save = Effect.gen(function* () {
     const encoded = yield* encodeStoredProfiles(
@@ -119,16 +131,6 @@ export const make = Effect.gen(function* () {
       Effect.logWarning("Could not save the gateway sign-in profiles.", { cause }),
     ),
   );
-
-  const ownerOf = (url: string) => {
-    const target = gatewayHttpUrl(url);
-    if (target === null) return undefined;
-    let profileId: string | undefined;
-    for (const [candidate, origin] of origins) {
-      if (origin === target.origin) profileId = candidate;
-    }
-    return profileId === undefined ? undefined : { profileId, target };
-  };
 
   return GatewayProfiles.of({
     begin: Effect.fn("desktop.gatewayProfiles.begin")(function* (origin) {
@@ -167,36 +169,42 @@ export const make = Effect.gen(function* () {
     }),
     discard: Effect.fn("desktop.gatewayProfiles.discard")(function* (profileId) {
       if (!origins.delete(profileId)) return;
+      // What is in flight through the profile ends with it.
+      for (const cancel of inUse.get(profileId) ?? []) cancel();
+      inUse.delete(profileId);
       yield* save;
       yield* browser.clear(profileId);
     }),
     list: Effect.sync(() => [...origins.keys()]),
-    owns: (url) => ownerOf(url) !== undefined,
-    cookieHeaderFor: async (url) => {
-      const owner = ownerOf(url);
-      return owner === undefined
-        ? undefined
-        : gatewayCookieHeader(await browser.cookies(owner.profileId, owner.target.href));
+    use: (profileId, url) => {
+      const target = httpsAddress(url);
+      if (target === null || origins.get(profileId) !== target.origin) return undefined;
+      return {
+        url: target,
+        fetch: (init) => browser.fetch(profileId, target.href, init),
+        cookieHeader: () => browser.cookieHeader(profileId, target.href),
+        onDiscard: (cancel) => {
+          const cancels = inUse.get(profileId) ?? new Set();
+          inUse.set(profileId, cancels.add(cancel));
+          return () => void cancels.delete(cancel);
+        },
+      };
     },
-    storeCookies: async (url, setCookies) => {
-      const owner = ownerOf(url);
-      if (owner === undefined) return;
-      const nowMs = clock.currentTimeMillisUnsafe();
-      await Promise.all(
-        setCookies.flatMap((line) => {
-          const cookie = parseGatewaySetCookie(line, owner.target, nowMs);
-          return cookie === null ? [] : [browser.setCookie(owner.profileId, cookie)];
-        }),
-      );
+    ownerOf: (url) => {
+      const target = httpsAddress(url);
+      let owner: string | undefined;
+      for (const [profileId, origin] of origins) {
+        if (origin === target?.origin) owner = profileId;
+      }
+      return owner;
     },
   });
 });
 
 export const layer = Layer.effect(GatewayProfiles, make);
 
-/** No profiles, so no request rides one. */
+/** No profiles, so nothing passes through one. */
 export const layerTest = Layer.mock(GatewayProfiles)({
-  owns: () => false,
-  cookieHeaderFor: () => Promise.resolve(undefined),
-  storeCookies: () => Promise.resolve(),
+  use: () => undefined,
+  ownerOf: () => undefined,
 });

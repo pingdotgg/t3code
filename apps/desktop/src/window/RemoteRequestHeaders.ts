@@ -2,12 +2,6 @@ import * as NetAddress from "effect/net/NetAddress";
 import * as Result from "effect/Result";
 import type * as Electron from "electron";
 
-import {
-  type GatewayPreflight,
-  gatewayPreflightOf,
-  rewriteGatewayResponse,
-} from "../environmentSignIn/gatewayRequests.ts";
-
 // `*://` matches only http and https, so WebSocket schemes are listed separately.
 const REMOTE_REQUEST_URL_PATTERNS = ["http://*/*", "https://*/*", "ws://*/*", "wss://*/*"];
 
@@ -54,7 +48,7 @@ function toHttpOrigin(url: URL): string {
   return url.origin;
 }
 
-function isSubframe(details: Pick<MainWindowRequestHeaderDetails, "frame">): boolean {
+function isSubframe(details: MainWindowRequestHeaderDetails): boolean {
   try {
     return details.frame != null && details.frame.parent !== null;
   } catch {
@@ -118,84 +112,18 @@ export function stripDesktopOriginHeaders(
   return nextHeaders;
 }
 
-/** What the main window's requests to a gateway route's host need from its sign-in profile. */
-export interface MainWindowGatewayRequests {
-  readonly owns: (url: string) => boolean;
-  readonly cookieHeaderFor: (url: string) => Promise<string | undefined>;
-  readonly storeCookies: (url: string, setCookies: ReadonlyArray<string>) => Promise<void>;
-}
-
-const isAppRequest = (
-  policy: MainWindowRequestHeaderPolicy,
-  details: Pick<MainWindowRequestHeaderDetails, "webContentsId" | "frame">,
-) => details.webContentsId === policy.mainWebContentsId && !isSubframe(details);
-
-const withCookie = (requestHeaders: Record<string, string>, cookie: string | undefined) => {
-  const next: Record<string, string> = {};
-  for (const [name, value] of Object.entries(requestHeaders)) {
-    if (name.toLowerCase() !== "cookie") next[name] = value;
-  }
-  return cookie === undefined ? next : { ...next, Cookie: cookie };
-};
-
 export function installMainWindowRemoteRequestHeaderPolicy(
   session: Pick<Electron.Session, "webRequest">,
   policy: MainWindowRequestHeaderPolicy,
-  gateway?: MainWindowGatewayRequests,
 ): () => void {
-  // A preflight's response does not repeat what it asked for, so it is kept by request id.
-  const preflights = new Map<number, GatewayPreflight>();
   session.webRequest.onBeforeSendHeaders(
     { urls: REMOTE_REQUEST_URL_PATTERNS },
     (details, callback) => {
-      const stripped = stripDesktopOriginHeaders(policy, details);
-      const unchanged = () => callback(stripped === undefined ? {} : { requestHeaders: stripped });
-      // Only the app's own frame: a preview tab or a subframe never rides a sign-in profile.
-      if (gateway === undefined || !isAppRequest(policy, details) || !gateway.owns(details.url)) {
-        return unchanged();
-      }
-      const preflight = gatewayPreflightOf(details.method, details.requestHeaders);
-      if (preflight !== undefined) preflights.set(details.id, preflight);
-      gateway
-        .cookieHeaderFor(details.url)
-        .then(
-          (cookie) =>
-            callback({ requestHeaders: withCookie(stripped ?? details.requestHeaders, cookie) }),
-          unchanged,
-        );
+      const requestHeaders = stripDesktopOriginHeaders(policy, details);
+      callback(requestHeaders === undefined ? {} : { requestHeaders });
     },
   );
-  if (gateway === undefined) {
-    return () => {
-      session.webRequest.onBeforeSendHeaders(null);
-    };
-  }
-  session.webRequest.onHeadersReceived(
-    { urls: REMOTE_REQUEST_URL_PATTERNS },
-    (details, callback) => {
-      const preflight = preflights.get(details.id);
-      preflights.delete(details.id);
-      if (!isAppRequest(policy, details) || !gateway.owns(details.url)) return callback({});
-      const rewritten = rewriteGatewayResponse({
-        statusCode: details.statusCode,
-        responseHeaders: details.responseHeaders ?? {},
-        preflight,
-      });
-      const respond = () =>
-        callback({
-          responseHeaders: rewritten.responseHeaders,
-          ...(rewritten.statusLine === undefined ? {} : { statusLine: rewritten.statusLine }),
-        });
-      // Stored before the response is released, so the next request already carries them.
-      gateway.storeCookies(details.url, rewritten.setCookies).then(respond, respond);
-    },
-  );
-  session.webRequest.onErrorOccurred({ urls: REMOTE_REQUEST_URL_PATTERNS }, (details) => {
-    preflights.delete(details.id);
-  });
   return () => {
     session.webRequest.onBeforeSendHeaders(null);
-    session.webRequest.onHeadersReceived(null);
-    session.webRequest.onErrorOccurred(null);
   };
 }

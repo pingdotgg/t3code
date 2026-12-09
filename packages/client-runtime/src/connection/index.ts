@@ -4,7 +4,12 @@ export * as Connectivity from "./connectivity.ts";
 export * as CredentialStore from "./credentialStore.ts";
 export { type ConnectionDriverProgress, type EnvironmentConnectionLease } from "./driver.ts";
 export * from "./errors.ts";
-export { GatewayAccess, gatewayFetch, type GatewayPlatform } from "./gateway.ts";
+export {
+  GatewayAccess,
+  gatewayFetch,
+  type GatewayPlatform,
+  gatewayWebSocketConstructor,
+} from "./gateway.ts";
 export * from "./pullRequestRoutingPermissions.ts";
 export * from "./hostFreeze.ts";
 export * as Connection from "./layer.ts";

@@ -1123,16 +1123,77 @@ export const DesktopAppleSpeechTranscribeInputSchema = Schema.Struct({
 export const SystemSettingsPaneSchema = Schema.Literals(["full-disk-access"]);
 export type SystemSettingsPane = typeof SystemSettingsPaneSchema.Type;
 
+/** A request the desktop host makes through a gateway sign-in profile, on the window's behalf. */
+export const DesktopGatewayHttpRequest = Schema.Struct({
+  profileId: Schema.String,
+  url: Schema.String,
+  method: Schema.String,
+  headers: Schema.Array(Schema.Tuple([Schema.String, Schema.String])),
+  body: Schema.optionalKey(Schema.Uint8Array),
+});
+export type DesktopGatewayHttpRequest = typeof DesktopGatewayHttpRequest.Type;
+
+export interface DesktopGatewayHttpHead {
+  readonly status: number;
+  readonly statusText: string;
+  readonly headers: ReadonlyArray<readonly [string, string]>;
+}
+
+export type DesktopGatewayHttpEvent =
+  | ({ readonly t: "head" } & DesktopGatewayHttpHead)
+  | { readonly t: "chunk"; readonly data: Uint8Array }
+  | { readonly t: "end" }
+  | { readonly t: "error" };
+
+export const DesktopGatewaySocketRequest = Schema.Struct({
+  profileId: Schema.String,
+  url: Schema.String,
+  protocols: Schema.Array(Schema.String),
+});
+export type DesktopGatewaySocketRequest = typeof DesktopGatewaySocketRequest.Type;
+
+export type DesktopGatewaySocketEvent =
+  | { readonly t: "open"; readonly protocol: string }
+  | { readonly t: "message"; readonly data: string | Uint8Array }
+  | { readonly t: "close"; readonly code: number; readonly reason: string };
+
 export interface DesktopBridge {
   /**
-   * Sign-in profiles for machines behind a company gateway. The host adds a profile's sign-in to
-   * the app window's requests to that machine itself; nothing here returns a cookie.
+   * Machines behind a company gateway. A sign-in profile is an isolated browser session on the
+   * desktop host; requests and sockets through it run there and stream back. Nothing here
+   * returns a cookie or accepts one.
    */
   readonly gateway?: {
     readonly begin: (origin: string) => Promise<string>;
     readonly present: (profileId: string, returnUrl: string) => Promise<"returned" | "cancelled">;
     readonly discard: (profileId: string) => Promise<void>;
     readonly list: () => Promise<ReadonlyArray<string>>;
+    /**
+     * Makes one request. `ack` once for every chunk taken, or the host stops reading the body.
+     * A failure, a cancel and a dropped profile all end with `onError`.
+     */
+    readonly fetch: (
+      request: DesktopGatewayHttpRequest,
+      handlers: {
+        readonly onHead: (head: DesktopGatewayHttpHead) => void;
+        readonly onChunk: (chunk: Uint8Array) => void;
+        readonly onEnd: () => void;
+        readonly onError: () => void;
+      },
+    ) => { readonly ack: () => void; readonly cancel: () => void };
+    /** Opens one socket. `ack` once for every message taken, or the host pauses the socket. */
+    readonly openSocket: (
+      request: DesktopGatewaySocketRequest,
+      handlers: {
+        readonly onOpen: (protocol: string) => void;
+        readonly onMessage: (data: string | Uint8Array) => void;
+        readonly onClose: (code: number, reason: string) => void;
+      },
+    ) => {
+      readonly send: (data: string | Uint8Array) => void;
+      readonly close: (code?: number, reason?: string) => void;
+      readonly ack: () => void;
+    };
   };
   isCustomFrontend?: () => boolean;
   restoreBundledFrontend?: () => Promise<void>;

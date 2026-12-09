@@ -6,6 +6,7 @@ import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { FetchHttpClient } from "effect/http";
+import * as Socket from "effect/socket/Socket";
 
 import { fetchRemoteEnvironmentDescriptor } from "../environment/descriptor.ts";
 import { translatableDetail } from "../errors/translatable.ts";
@@ -43,7 +44,7 @@ export interface GatewayPlatform {
     profileId: string,
     url: string,
     protocols?: string | Array<string>,
-  ) => globalThis.WebSocket;
+  ) => Socket.WebSocketLike;
 }
 
 /** None where the platform cannot pass a gateway, such as a browser tab. */
@@ -91,6 +92,22 @@ export const gatewayFetch =
     return profileId === undefined || platform === undefined
       ? direct(input, init)
       : platform.fetch(profileId, input, init);
+  };
+
+/**
+ * The socket constructor for a client runtime: a socket to a gateway route's host is opened
+ * through that route's profile. Other sockets take only protocols, as a browser's do.
+ */
+export const gatewayWebSocketConstructor =
+  (platform: GatewayPlatform | undefined): Socket.WebSocketConstructor["Service"] =>
+  (url, options) => {
+    if (options !== undefined && typeof options !== "string" && !Array.isArray(options)) {
+      throw new TypeError("WebSocket client options are not supported here.");
+    }
+    const profileId = platform === undefined ? undefined : gatewayProfileIdFor(url);
+    return profileId === undefined || platform === undefined
+      ? new globalThis.WebSocket(url, options)
+      : platform.openWebSocket(profileId, url, options);
   };
 
 /**

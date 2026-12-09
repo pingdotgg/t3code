@@ -1,41 +1,49 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
+import type { DesktopGatewayHttpEvent, DesktopGatewaySocketEvent } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as TestClock from "effect/testing/TestClock";
+import * as NodeEvents from "node:events";
 
 import * as DesktopConfig from "../app/DesktopConfig.ts";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as GatewayProfiles from "./GatewayProfiles.ts";
 import {
-  gatewayPreflightOf,
-  type GatewaySetCookie,
-  parseGatewaySetCookie,
-  rewriteGatewayResponse,
-} from "./gatewayRequests.ts";
+  type GatewayPort,
+  type GatewayUpstreamSocket,
+  serveGatewayHttp,
+  serveGatewaySocket,
+} from "./GatewayTransport.ts";
 
 const ORIGIN = "https://box.corp.example";
 
-/** A browser that remembers what each profile was given, and signs in when told to. */
+/** A browser that answers for each profile, and signs in when told to. */
 function makeBrowser() {
-  const stored = new Map<string, Array<GatewaySetCookie>>();
+  const requests: Array<{
+    readonly profileId: string;
+    readonly url: string;
+    readonly init: RequestInit;
+  }> = [];
   const windows: Array<{
     readonly profileId: string;
     readonly finish: (outcome: "returned" | "cancelled") => void;
   }> = [];
   const closed: Array<string> = [];
+  const cleared: Array<string> = [];
+  let respond: (init: RequestInit) => Promise<Response> = async () => Response.json({ ok: true });
   const layer = Layer.succeed(
     GatewayProfiles.GatewayProfileBrowser,
     GatewayProfiles.GatewayProfileBrowser.of({
-      cookies: async (profileId) => stored.get(profileId) ?? [],
-      setCookie: async (profileId, cookie) => {
-        const kept = (stored.get(profileId) ?? []).filter((held) => held.name !== cookie.name);
-        stored.set(profileId, cookie.expired ? kept : [...kept, cookie]);
+      cookieHeader: async (profileId) => `session=${profileId}`,
+      fetch: (profileId, url, init) => {
+        requests.push({ profileId, url, init });
+        return respond(init);
       },
-      clear: (profileId) => Effect.sync(() => void stored.delete(profileId)),
+      clear: (profileId) => Effect.sync(() => void cleared.push(profileId)),
       signIn: ({ profileId }) =>
         Effect.callback<"returned" | "cancelled">((resume) => {
           windows.push({ profileId, finish: (outcome) => resume(Effect.succeed(outcome)) });
@@ -43,7 +51,14 @@ function makeBrowser() {
         }),
     }),
   );
-  return { layer, stored, windows, closed };
+  return {
+    layer,
+    requests,
+    windows,
+    closed,
+    cleared,
+    answerWith: (next: typeof respond) => void (respond = next),
+  };
 }
 
 const layerProfiles = (baseDir: string, browser: ReturnType<typeof makeBrowser>) => {
@@ -82,82 +97,108 @@ const withBaseDir = <A, E>(run: (baseDir: string) => Effect.Effect<A, E>) =>
     return yield* run(yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-gateway-" }));
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer));
 
+/** The window's end of a port: what it was sent, and how it answers. */
+function makePort<Event>() {
+  const events: Array<Event> = [];
+  let deliver: (message: unknown) => void = () => undefined;
+  let closed = false;
+  let onClosed = () => {};
+  const done = new Promise<void>((resolve) => (onClosed = resolve));
+  const waiters: Array<{ readonly count: number; readonly resolve: () => void }> = [];
+  const port: GatewayPort<Event> = {
+    post: (event) => {
+      events.push(event);
+      for (const waiter of waiters.splice(0)) {
+        if (events.length >= waiter.count) waiter.resolve();
+        else waiters.push(waiter);
+      }
+    },
+    onMessage: (listener) => void (deliver = listener),
+    onClose: () => undefined,
+    close: () => {
+      closed = true;
+      onClosed();
+    },
+  };
+  return {
+    port,
+    events,
+    send: (message: unknown) => deliver(message),
+    /** Resolves once the window has been sent this many events. */
+    sent: (count: number) =>
+      events.length >= count
+        ? Promise.resolve()
+        : new Promise<void>((resolve) => waiters.push({ count, resolve })),
+    done,
+    isClosed: () => closed,
+  };
+}
+
 describe("gateway sign-in profiles", () => {
-  it.effect("carry the app window's requests to their own origin and nowhere else", () =>
-    withBaseDir((baseDir) => {
-      const browser = makeBrowser();
-      return Effect.gen(function* () {
-        const profileId = yield* launch(
-          baseDir,
-          browser,
-          Effect.gen(function* () {
-            const profiles = yield* GatewayProfiles.GatewayProfiles;
-            for (const refused of [
-              "http://box.corp.example",
-              `${ORIGIN}/path`,
-              "box.corp.example",
-            ]) {
-              assert.strictEqual(
-                (yield* profiles.begin(refused).pipe(Effect.flip)).reason,
-                "not-an-https-origin",
+  it.effect(
+    "reach only the origin they were opened for, and end what is in flight when dropped",
+    () =>
+      withBaseDir((baseDir) => {
+        const browser = makeBrowser();
+        return Effect.gen(function* () {
+          const profileId = yield* launch(
+            baseDir,
+            browser,
+            Effect.gen(function* () {
+              const profiles = yield* GatewayProfiles.GatewayProfiles;
+              for (const refused of [
+                "http://box.corp.example",
+                `${ORIGIN}/path`,
+                "box.corp.example",
+              ]) {
+                assert.strictEqual(
+                  (yield* profiles.begin(refused).pipe(Effect.flip)).reason,
+                  "not-an-https-origin",
+                );
+              }
+              const profileId = yield* profiles.begin(ORIGIN);
+              assert.deepStrictEqual(
+                [
+                  `${ORIGIN}/api/projects`,
+                  "wss://box.corp.example/ws",
+                  "http://box.corp.example/",
+                  "https://box.corp.example:8443/",
+                  "https://login.corp.example/authorize",
+                ].map((url) => profiles.use(profileId, url)?.url.href),
+                [`${ORIGIN}/api/projects`, `${ORIGIN}/ws`, undefined, undefined, undefined],
               );
-            }
-            const profileId = yield* profiles.begin(ORIGIN);
-            assert.deepStrictEqual(
-              [
-                `${ORIGIN}/api/projects`,
-                "wss://box.corp.example/ws",
-                "http://box.corp.example/",
-                "https://box.corp.example:8443/",
-                "https://login.corp.example/authorize",
-              ].map(profiles.owns),
-              [true, true, false, false, false],
-            );
+              assert.isUndefined(profiles.use("missing", `${ORIGIN}/`));
+              assert.strictEqual(
+                profiles.ownerOf("wss://box.corp.example/api/preview/tunnel"),
+                profileId,
+              );
+              return profileId;
+            }),
+          );
 
-            // What the gateway sets goes into the profile, and rides the next request.
-            yield* Effect.promise(() =>
-              profiles.storeCookies(`${ORIGIN}/oauth2/idpresponse`, [
-                "AWSELBAuthSessionCookie-0=abc; Path=/; Secure; HttpOnly; Max-Age=3600",
-                "stray=1; Domain=evil.example",
-              ]),
-            );
-            assert.strictEqual(
-              yield* Effect.promise(() => profiles.cookieHeaderFor("wss://box.corp.example/ws")),
-              "AWSELBAuthSessionCookie-0=abc",
-            );
-            yield* Effect.promise(() =>
-              profiles.storeCookies(`${ORIGIN}/`, ["AWSELBAuthSessionCookie-0=; Max-Age=0"]),
-            );
-            assert.strictEqual(
-              yield* Effect.promise(() => profiles.cookieHeaderFor(`${ORIGIN}/`)),
-              undefined,
-            );
-            return profileId;
-          }),
-        );
+          // The next launch still knows the profile and its origin.
+          yield* launch(
+            baseDir,
+            browser,
+            Effect.gen(function* () {
+              const profiles = yield* GatewayProfiles.GatewayProfiles;
+              assert.deepStrictEqual(yield* profiles.list, [profileId]);
+              const use = profiles.use(profileId, `${ORIGIN}/api/projects`)!;
+              let cancelled = 0;
+              use.onDiscard(() => void (cancelled += 1));
+              const stop = use.onDiscard(() => void (cancelled += 10));
+              stop();
 
-        // The next launch still knows the profile and its origin.
-        yield* launch(
-          baseDir,
-          browser,
-          Effect.gen(function* () {
-            const profiles = yield* GatewayProfiles.GatewayProfiles;
-            assert.deepStrictEqual(yield* profiles.list, [profileId]);
-            assert.isTrue(profiles.owns(`${ORIGIN}/`));
-
-            // A second sign-in for the same machine takes its requests until it is dropped.
-            const staged = yield* profiles.begin(ORIGIN);
-            yield* Effect.promise(() => profiles.storeCookies(`${ORIGIN}/`, ["who=staged"]));
-            assert.deepStrictEqual([...browser.stored.keys()], [profileId, staged]);
-            yield* profiles.discard(staged);
-            assert.isTrue(profiles.owns(`${ORIGIN}/`));
-            yield* profiles.discard(profileId);
-            assert.isFalse(profiles.owns(`${ORIGIN}/`));
-            assert.deepStrictEqual([yield* profiles.list, [...browser.stored.keys()]], [[], []]);
-          }),
-        );
-      });
-    }),
+              yield* profiles.discard(profileId);
+              assert.strictEqual(cancelled, 1);
+              assert.deepStrictEqual(browser.cleared, [profileId]);
+              assert.isUndefined(profiles.use(profileId, `${ORIGIN}/`));
+              assert.isUndefined(profiles.ownerOf(`${ORIGIN}/`));
+              assert.deepStrictEqual(yield* profiles.list, []);
+            }),
+          );
+        });
+      }),
   );
 
   it.effect("show one sign-in per profile, for its own origin, for five minutes", () =>
@@ -207,96 +248,217 @@ describe("gateway sign-in profiles", () => {
   );
 });
 
-describe("gateway requests", () => {
-  const at = new URL(`${ORIGIN}/oauth2/idpresponse`);
-  const parse = (line: string) => parseGatewaySetCookie(line, at, 1_000_000);
-
-  it("reads a gateway's cookies as its profile stores them", () => {
-    assert.deepStrictEqual(
-      parse("AWSELBAuthSessionCookie-0=a=b; Path=/; Secure; HttpOnly; SameSite=None; Max-Age=60"),
-      {
-        url: `${ORIGIN}/`,
-        name: "AWSELBAuthSessionCookie-0",
-        value: "a=b",
-        path: "/",
-        secure: true,
-        httpOnly: true,
-        sameSite: "no_restriction",
-        expirationDate: 1_060,
-        expired: false,
-      },
-    );
-    // Without a path or a lifetime: the request's directory, for this run of the app only.
-    assert.deepStrictEqual(parse("CF_Authorization=jwt; Domain=.corp.example"), {
-      url: "https://corp.example/oauth2",
-      name: "CF_Authorization",
-      value: "jwt",
-      domain: "corp.example",
-      path: "/oauth2",
-      secure: false,
-      httpOnly: false,
-      expired: false,
+describe("gateway transport", () => {
+  const withProfile = <A, E>(
+    run: (input: {
+      readonly profiles: GatewayProfiles.GatewayProfiles["Service"];
+      readonly profileId: string;
+      readonly browser: ReturnType<typeof makeBrowser>;
+    }) => Effect.Effect<A, E>,
+  ) =>
+    withBaseDir((baseDir) => {
+      const browser = makeBrowser();
+      return launch(
+        baseDir,
+        browser,
+        Effect.gen(function* () {
+          const profiles = yield* GatewayProfiles.GatewayProfiles;
+          return yield* run({ profiles, profileId: yield* profiles.begin(ORIGIN), browser });
+        }),
+      );
     });
-    assert.isTrue(parse("gone=; Expires=Thu, 01 Jan 1970 00:00:00 GMT")?.expired);
-    // Max-Age wins over an Expires in the past.
-    assert.isFalse(parse("kept=1; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Max-Age=60")?.expired);
-    for (const refused of [
-      "=nameless",
-      "other=1; Domain=example.org",
-      "other=1; Domain=xcorp.example",
-    ]) {
-      assert.isNull(parse(refused), refused);
-    }
-  });
 
-  it("keeps cookies from the app and lets it see a gateway's redirect and refusal", () => {
-    // The gateway answered a preflight with its login redirect: let the request itself out.
-    const preflight = gatewayPreflightOf("OPTIONS", {
-      "Access-Control-Request-Method": "POST",
-      "Access-Control-Request-Headers": "authorization,dpop",
-    });
-    assert.deepStrictEqual(
-      rewriteGatewayResponse({
-        statusCode: 302,
-        responseHeaders: {
-          Location: ["https://login.corp.example/authorize"],
-          "Set-Cookie": ["nonce=1; Path=/"],
-        },
-        preflight,
+  it.effect("answers a request through the profile, with no cookie in either direction", () =>
+    withProfile(({ profiles, profileId, browser }) =>
+      Effect.promise(async () => {
+        browser.answerWith(
+          async () =>
+            new Response("hello", {
+              status: 200,
+              headers: { "content-type": "text/plain", "set-cookie": "session=rotated" },
+            }),
+        );
+        const window = makePort<DesktopGatewayHttpEvent>();
+        await serveGatewayHttp(
+          window.port,
+          {
+            profileId,
+            url: `${ORIGIN}/api/projects`,
+            method: "POST",
+            headers: [
+              ["authorization", "DPoP token"],
+              ["Cookie", "from=page"],
+            ],
+            body: new TextEncoder().encode("{}"),
+          },
+          profiles,
+        );
+        const [sent] = browser.requests;
+        assert.deepStrictEqual(
+          [sent?.profileId, sent?.url, sent?.init.method, sent?.init.redirect, sent?.init.headers],
+          [
+            profileId,
+            `${ORIGIN}/api/projects`,
+            "POST",
+            "manual",
+            [["authorization", "DPoP token"]],
+          ],
+        );
+        assert.deepStrictEqual(
+          window.events.map((event) =>
+            event.t === "chunk" ? new TextDecoder().decode(event.data) : event,
+          ),
+          [
+            { t: "head", status: 200, statusText: "", headers: [["content-type", "text/plain"]] },
+            "hello",
+            { t: "end" },
+          ],
+        );
+        assert.isTrue(window.isClosed());
+
+        // Off the profile's origin, or through a profile that is gone, nothing is sent at all.
+        for (const refused of [
+          { profileId, url: "https://login.corp.example/", method: "GET", headers: [] },
+          { profileId: "missing", url: `${ORIGIN}/`, method: "GET", headers: [] },
+          { profileId, url: `${ORIGIN}/`, method: "TRACE", headers: [] },
+          "not a request",
+        ]) {
+          const refusedWindow = makePort<DesktopGatewayHttpEvent>();
+          await serveGatewayHttp(refusedWindow.port, refused, profiles);
+          assert.deepStrictEqual(refusedWindow.events, [{ t: "error" }]);
+        }
+        assert.lengthOf(browser.requests, 1);
       }),
-      {
-        setCookies: ["nonce=1; Path=/"],
-        statusLine: "HTTP/1.1 204 No Content",
-        responseHeaders: {
-          "access-control-allow-origin": ["*"],
-          "access-control-allow-methods": ["POST"],
-          "access-control-allow-headers": ["authorization,dpop"],
-          "access-control-max-age": ["0"],
-        },
-      },
-    );
-    // A preflight the host answered itself is its own to answer.
-    assert.deepStrictEqual(
-      rewriteGatewayResponse({
-        statusCode: 204,
-        responseHeaders: { "Access-Control-Allow-Origin": ["*"] },
-        preflight,
+    ),
+  );
+
+  it.effect("reads a response no faster than the window takes it, and stops when asked", () =>
+    withProfile(({ profiles, profileId, browser }) =>
+      Effect.promise(async () => {
+        let pulled = 0;
+        let cancelled = false;
+        browser.answerWith(
+          async () =>
+            new Response(
+              new ReadableStream<Uint8Array>(
+                {
+                  pull: (controller) => {
+                    pulled += 1;
+                    controller.enqueue(Uint8Array.of(pulled));
+                  },
+                  cancel: () => void (cancelled = true),
+                },
+                { highWaterMark: 0 },
+              ),
+            ),
+        );
+        const window = makePort<DesktopGatewayHttpEvent>();
+        const served = serveGatewayHttp(
+          window.port,
+          { profileId, url: `${ORIGIN}/api/assets/clip.mp4`, method: "GET", headers: [] },
+          profiles,
+        );
+        // The body is endless. After the head, only a window's worth is read until the window
+        // takes some: the body is not even asked for a seventeenth chunk.
+        await window.sent(17);
+        assert.strictEqual(pulled, 16);
+        window.send({ t: "ack" });
+        await window.sent(18);
+        assert.strictEqual(pulled, 17);
+
+        window.send({ t: "cancel" });
+        await served;
+        assert.isTrue(cancelled);
+        assert.deepStrictEqual(window.events.at(-1), { t: "error" });
       }),
-      { setCookies: [], responseHeaders: { "Access-Control-Allow-Origin": ["*"] } },
-    );
-    // A refusal with no CORS header would reach the app as a network failure.
-    assert.deepStrictEqual(
-      rewriteGatewayResponse({
-        statusCode: 403,
-        responseHeaders: { "set-cookie": ["a=1", "b=2"], "Content-Type": ["text/html"] },
-        preflight: undefined,
+    ),
+  );
+
+  it.effect("relays a socket with the profile's cookie, and holds the sender back", () =>
+    withProfile(({ profiles, profileId }) =>
+      Effect.gen(function* () {
+        const upstream = Object.assign(new NodeEvents.EventEmitter(), {
+          protocol: "v1",
+          sent: [] as Array<string | Uint8Array>,
+          paused: false,
+          terminated: false,
+          send(data: string | Uint8Array) {
+            upstream.sent.push(data);
+          },
+          close(code = 1000, reason = "") {
+            upstream.emit("close", code, Buffer.from(reason));
+          },
+          terminate() {
+            upstream.terminated = true;
+          },
+          pause() {
+            upstream.paused = true;
+          },
+          resume() {
+            upstream.paused = false;
+          },
+        });
+        const connected: Array<unknown> = [];
+        const window = makePort<DesktopGatewaySocketEvent>();
+        yield* Effect.promise(() =>
+          serveGatewaySocket(
+            window.port,
+            { profileId, url: "wss://box.corp.example/ws?wsTicket=t", protocols: ["v1"] },
+            profiles,
+            (url, protocols, headers) => {
+              connected.push([url, protocols, headers]);
+              return upstream as unknown as GatewayUpstreamSocket;
+            },
+          ),
+        );
+        assert.deepStrictEqual(connected, [
+          ["wss://box.corp.example/ws?wsTicket=t", ["v1"], { cookie: `session=${profileId}` }],
+        ]);
+
+        upstream.emit("open");
+        upstream.emit("message", Buffer.from("hi"), false);
+        upstream.emit("message", Buffer.from([1, 2]), true);
+        assert.deepStrictEqual(window.events, [
+          { t: "open", protocol: "v1" },
+          { t: "message", data: "hi" },
+          { t: "message", data: Uint8Array.of(1, 2) },
+        ]);
+        window.send({ t: "send", data: "ping" });
+        assert.deepStrictEqual(upstream.sent, ["ping"]);
+
+        // Sixty-four messages the window has not taken pause the socket; taking one resumes it.
+        for (let sent = 2; sent < 64; sent += 1) upstream.emit("message", Buffer.from("m"), false);
+        assert.isTrue(upstream.paused);
+        window.send({ t: "ack" });
+        assert.isFalse(upstream.paused);
+
+        window.send({ t: "close", code: 1000, reason: "done" });
+        assert.deepStrictEqual(window.events.at(-1), { t: "close", code: 1000, reason: "done" });
+        assert.isTrue(window.isClosed());
+
+        // A dropped profile ends its sockets; a profile that is gone opens none.
+        const second = makePort<DesktopGatewaySocketEvent>();
+        yield* Effect.promise(() =>
+          serveGatewaySocket(
+            second.port,
+            { profileId, url: "wss://box.corp.example/ws", protocols: [] },
+            profiles,
+            () => upstream as unknown as GatewayUpstreamSocket,
+          ),
+        );
+        yield* profiles.discard(profileId);
+        assert.isTrue(upstream.terminated);
+        const refused = makePort<DesktopGatewaySocketEvent>();
+        yield* Effect.promise(() =>
+          serveGatewaySocket(
+            refused.port,
+            { profileId, url: "wss://box.corp.example/ws", protocols: [] },
+            profiles,
+            () => assert.fail("opened a socket through a profile that is gone"),
+          ),
+        );
+        assert.deepStrictEqual(refused.events, [{ t: "close", code: 1006, reason: "" }]);
       }),
-      {
-        setCookies: ["a=1", "b=2"],
-        responseHeaders: { "Content-Type": ["text/html"], "access-control-allow-origin": ["*"] },
-      },
-    );
-    assert.isUndefined(gatewayPreflightOf("OPTIONS", { accept: "*/*" }));
-    assert.isUndefined(gatewayPreflightOf("POST", { "access-control-request-method": "POST" }));
-  });
+    ),
+  );
 });

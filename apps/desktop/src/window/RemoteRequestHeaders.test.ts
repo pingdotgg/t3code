@@ -1,7 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
 
 import {
-  installMainWindowRemoteRequestHeaderPolicy,
   stripDesktopOriginHeaders,
   type MainWindowRequestHeaderPolicy,
 } from "./RemoteRequestHeaders.ts";
@@ -130,79 +129,5 @@ describe("RemoteRequestHeaders", () => {
         },
       }),
     );
-  });
-
-  it("adds a gateway route's sign-in to the app window's own requests and keeps its cookies out of the window", async () => {
-    type Reply = Record<string, unknown>;
-    type Listener = (details: Record<string, unknown>, callback: (reply: Reply) => void) => void;
-    const listeners = new Map<string, Listener | null>();
-    const register = (name: string) => (first: unknown, second?: Listener) =>
-      void listeners.set(
-        name,
-        typeof first === "function" ? (first as Listener) : (second ?? null),
-      );
-    const events: Array<string> = [];
-    const detach = installMainWindowRemoteRequestHeaderPolicy(
-      {
-        webRequest: {
-          onBeforeSendHeaders: register("send"),
-          onHeadersReceived: register("receive"),
-          onErrorOccurred: register("error"),
-        },
-      } as never,
-      packagedPolicy,
-      {
-        owns: (url) => URL.parse(url)?.hostname === "box.corp.example",
-        cookieHeaderFor: async () => "session=abc",
-        storeCookies: async (_url, setCookies) => void events.push(`stored ${setCookies.join()}`),
-      },
-    );
-    const ask = (name: "send" | "receive", details: Record<string, unknown>) =>
-      new Promise<Reply>((resolve) =>
-        listeners.get(name)!({ id: 1, method: "GET", ...details }, resolve),
-      );
-    const fromApp = { webContentsId: 42, frame: null };
-    const requestHeaders = { Origin: "t3code://app", cookie: "from=page", DPoP: "proof" };
-
-    // A socket upgrade from the app's frame rides the profile, and nothing the page set does.
-    assert.deepStrictEqual(
-      await ask("send", { ...fromApp, url: "wss://box.corp.example/ws", requestHeaders }),
-      { requestHeaders: { DPoP: "proof", Cookie: "session=abc" } },
-    );
-    // Another host, a subframe and a preview tab get no sign-in.
-    for (const other of [
-      { ...fromApp, url: "https://remote.example.com/api" },
-      { webContentsId: 42, frame: { parent: {} }, url: "https://box.corp.example/api" },
-      { webContentsId: 7, frame: null, url: "https://box.corp.example/api" },
-    ]) {
-      const reply = await ask("send", { ...other, requestHeaders });
-      assert.notProperty((reply.requestHeaders as object | undefined) ?? {}, "Cookie");
-    }
-
-    // What the gateway sets is stored before the response is released, and never reaches the page.
-    const reply = await ask("receive", {
-      ...fromApp,
-      url: "https://box.corp.example/api",
-      statusCode: 200,
-      responseHeaders: { "Set-Cookie": ["session=def"], "Access-Control-Allow-Origin": ["*"] },
-    });
-    events.push("released");
-    assert.deepStrictEqual(reply, {
-      responseHeaders: { "Access-Control-Allow-Origin": ["*"] },
-    });
-    assert.deepStrictEqual(events, ["stored session=def", "released"]);
-    assert.deepStrictEqual(
-      await ask("receive", {
-        webContentsId: 7,
-        frame: null,
-        url: "https://box.corp.example/api",
-        statusCode: 200,
-        responseHeaders: { "Set-Cookie": ["session=def"] },
-      }),
-      {},
-    );
-
-    detach();
-    assert.deepStrictEqual([...listeners.values()], [null, null, null]);
   });
 });
