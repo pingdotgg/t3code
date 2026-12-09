@@ -23880,5 +23880,6 @@
   "db7510b9fd01d062": "Remplacements",
   "4b0d04596075e4c8": "Chaque dépôt utilise le compte par défaut. Ajoutez un remplacement pour utiliser un autre identifiant pour un propriétaire ou un dépôt.",
   "1c62629150f90c20": "Tous les dépôts de ce propriétaire",
-  "d474542c17ada902": "Ajouter un remplacement"
+  "d474542c17ada902": "Ajouter un remplacement",
+  "d8100bea0fea8b37": "Ce code d’appairage a expiré, a déjà été utilisé ou n’est pas valide. Créez un nouveau code d’appairage et réessayez."
 }

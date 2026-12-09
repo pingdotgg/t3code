@@ -23464,5 +23464,6 @@
   "db7510b9fd01d062": "Overrides",
   "4b0d04596075e4c8": "Every repository uses the default account. Add an override to use another login for one owner or repository.",
   "1c62629150f90c20": "All of this owner's repositories",
-  "d474542c17ada902": "Add override"
+  "d474542c17ada902": "Add override",
+  "d8100bea0fea8b37": "This pairing code has expired, was already used, or is not valid. Create a new pairing code and try again."
 }

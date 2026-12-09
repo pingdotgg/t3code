@@ -14546,5 +14546,6 @@
   "1200e62a6d540c14": [["hop"], " · Sin comprobar"],
   "35191466396e93e0": ["+", ["percent"], " % ahora"],
   "eb1790e015a8b351": ["+", ["percent"], " % Se restablece en un momento"],
-  "8e371011c030c973": ["+", ["percent"], " % en ", ["duration"]]
+  "8e371011c030c973": ["+", ["percent"], " % en ", ["duration"]],
+  "d8100bea0fea8b37": "Este código de emparejamiento caducó, ya se usó o no es válido. Crea un nuevo código de emparejamiento e inténtalo de nuevo."
 }
