@@ -10,6 +10,7 @@ final class OutputPage: NSObject, WKNavigationDelegate, WKUIDelegate {
     private var document: String?
     private var initial = true
     private var frameStarted = false
+    private var rendered = false
     private var suspended = false
     var onLoad: (() -> Void)?
     var onError: ((String) -> Void)?
@@ -106,6 +107,8 @@ final class OutputPage: NSObject, WKNavigationDelegate, WKUIDelegate {
         web.uiDelegate = self
         web.allowsLinkPreview = false
         web.isFindInteractionEnabled = true
+        web.isUserInteractionEnabled = false
+        web.accessibilityElementsHidden = true
         web.isOpaque = false
         web.backgroundColor = .black
         web.scrollView.backgroundColor = .black
@@ -143,7 +146,7 @@ final class OutputPage: NSObject, WKNavigationDelegate, WKUIDelegate {
     // Only retain local documents with no request in flight. Detaching lets WebKit
     // suspend scripts and layout. Block the bridge immediately, before WebKit idles.
     func suspendForText() -> Bool {
-        guard interactive, !initial, !web.isLoading, host?.canSuspend != false else { return false }
+        guard interactive, rendered, !web.isLoading, host?.canSuspend != false else { return false }
         suspended = true
         web.findInteraction?.dismissFindNavigator()
         web.setAllMediaPlaybackSuspended(true)
@@ -170,14 +173,25 @@ final class OutputPage: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        onLoad?()
+        if host == nil { reveal(); return }
         guard let document else { return }
         self.document = nil
         resize()
         web.callAsyncJavaScript(Self.relay, arguments: ["html": document], in: nil, in: .defaultClient) {
             [weak self] result in
-            if case .failure = result { self?.unavailable() }
+            switch result {
+            case .success: self?.reveal()
+            case .failure: self?.unavailable()
+            }
         }
+    }
+
+    private func reveal() {
+        guard web.navigationDelegate === self, !rendered else { return }
+        rendered = true
+        web.isUserInteractionEnabled = true
+        web.accessibilityElementsHidden = false
+        onLoad?()
     }
 
     private func post(_ message: JSON) {
@@ -283,7 +297,14 @@ final class OutputPage: NSObject, WKNavigationDelegate, WKUIDelegate {
           pending.clear();
           send("unavailable");
         }
-        frame.onload = () => { if (loaded) stop(); loaded = true; };
+        // Keep the text result in place until the sandbox has had a chance to paint.
+        const rendered = new Promise(resolve => {
+          frame.onload = () => {
+            if (loaded) return stop();
+            loaded = true;
+            requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+          };
+        });
         window.addEventListener("message", event => {
           if (stopped || event.source !== frame.contentWindow) return;
           if (!port) {
@@ -306,6 +327,7 @@ final class OutputPage: NSObject, WKNavigationDelegate, WKUIDelegate {
         window.sendToApp = message => { if (!stopped) port?.postMessage({message, origin: location.origin}); };
         frame.srcdoc = html;
         document.body.append(frame);
+        await rendered;
         """#
 
     // Keep image inspection inside the sandbox, including blob URLs that have no native equivalent.

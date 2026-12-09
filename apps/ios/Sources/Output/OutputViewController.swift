@@ -39,6 +39,7 @@ final class InlineOutput {
     private(set) var height: CGFloat = 148
     private var documentHeight: CGFloat
     private var loading = true
+    var loadingHeight: CGFloat? { loading && !fullscreen ? documentHeight : nil }
     var revealWhenReady = true
     static let maximum: CGFloat = 420
 
@@ -279,6 +280,7 @@ private final class OutputViewController: UIViewController {
         bar.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(bar)
         addChild(body)
+        body.view.clipsToBounds = true
         body.view.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(body.view)
         body.didMove(toParent: self)
@@ -310,7 +312,18 @@ private final class OutputViewController: UIViewController {
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        page?.resize()
+        layoutPage()
+    }
+
+    private func layoutPage() {
+        guard let page else { return }
+        var frame = body.view.bounds
+        // Render the whole document behind the short summary before revealing it.
+        if let height = inlineOutput?.loadingHeight {
+            frame.size.height = max(0, height - body.view.frame.minY)
+        }
+        if page.web.frame != frame { page.web.frame = frame }
+        page.resize()
     }
 
     private func display(_ content: UIView) {
@@ -365,6 +378,7 @@ private final class OutputViewController: UIViewController {
 
     private func showLoading(result: String? = nil) {
         var loading = UIContentUnavailableConfiguration.empty()
+        loading.background.backgroundColor = .black
         loading.text = String(localized: "Loading output…")
         loading.textProperties.font = .preferredFont(forTextStyle: .subheadline)
         loading.textProperties.color = .secondaryLabel
@@ -458,7 +472,7 @@ private final class OutputViewController: UIViewController {
         }
         self.page = page
         display(page.web)
-        page.resize()
+        layoutPage()
         host?.loadToolInfo()
     }
 
