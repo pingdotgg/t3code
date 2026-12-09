@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 
-import { primaryPostgresCpu } from "./DatabaseHealth.ts";
+import { primaryPostgresCpu } from "./databaseHealth.ts";
 
 const series = (container: string, role: string, value: number) =>
   `planetscale_pods_cpu_util_percentages{cluster="us-west-2",planetscale_container="${container}",planetscale_database_branch_id="b",planetscale_role="${role}"} ${value} 1796803080000`;
