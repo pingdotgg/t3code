@@ -340,6 +340,7 @@ function makeMockRuntime(input: {
     | Readonly<Record<string, string>>
     | ((runtimeOrdinal: number) => Readonly<Record<string, string>>);
   readonly protocolEvents?: Queue.Queue<EffectAcpProtocol.AcpProtocolLogEvent>;
+  readonly acceptsUnadvertisedHttpMcp?: boolean;
   readonly cancelBehavior?: AcpSessionRuntime.AcpSessionRuntimeOptions["cancelBehavior"];
   // Also opts into replay-idle readiness, which runtimes leave off by default.
   readonly sessionLoadReplayIdleGap?: Duration.Input;
@@ -382,6 +383,9 @@ function makeMockRuntime(input: {
       const context = yield* Layer.build(
         AcpSessionRuntime.layer({
           ...runtimeInput,
+          ...(input.acceptsUnadvertisedHttpMcp === undefined
+            ? {}
+            : { acceptsUnadvertisedHttpMcp: input.acceptsUnadvertisedHttpMcp }),
           ...(input.cancelBehavior === undefined ? {} : { cancelBehavior: input.cancelBehavior }),
           ...(input.sessionLoadReplayIdleGap === undefined
             ? {}
@@ -667,6 +671,7 @@ const makeInstructionCompactionHarness = Effect.fnUntraced(function* (
     endpoint: "http://127.0.0.1:43123/mcp",
     authorizationHeader: "Bearer instruction-compaction-token",
     browserToolsAvailable: true,
+    capabilities: new Set(["preview"]),
   });
   type Runtime = AcpSessionRuntime.AcpSessionRuntime["Service"];
   let sessionUpdate: Parameters<Runtime["handleSessionUpdate"]>[0] | undefined;
@@ -2418,7 +2423,7 @@ describe("AcpAdapterV2", () => {
         const firstDefault = yield* runTurn(2, defaultPolicy, "First default request.");
         assert.equal(firstDefault.textBlockCount, 2);
         assert.include(firstDefault.prompt, "T3 Code interaction mode: Default");
-        assert.include(firstDefault.prompt, "## T3 Code browser");
+        assert.notInclude(firstDefault.prompt, "## T3 Code browser");
         assert.include(firstDefault.prompt, "T3 Code orchestration");
         assert.include(firstDefault.prompt, "<runtime_info>");
         assert.notInclude(
@@ -4332,6 +4337,177 @@ describe("AcpAdapterV2", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect.each([
+    {
+      name: "warns once per native session for unbridged HTTP servers while keeping gateway-bridged ones",
+      environment: {},
+      acceptsUnadvertisedHttpMcp: undefined,
+      includeUnbridgedHttp: true,
+      sent: ["t3-code", "local", "notes"],
+      noticed: 2,
+    },
+    {
+      name: "stays quiet when every HTTP server is bridged through the Labs MCP gateway",
+      environment: {},
+      acceptsUnadvertisedHttpMcp: undefined,
+      includeUnbridgedHttp: false,
+      sent: ["t3-code", "local", "notes"],
+      noticed: 0,
+    },
+    {
+      name: "stays quiet when the agent advertises http",
+      environment: { T3_ACP_MCP_HTTP: "1" },
+      acceptsUnadvertisedHttpMcp: undefined,
+      includeUnbridgedHttp: true,
+      sent: ["t3-code", "linear", "local", "sentry", "notes"],
+      noticed: 0,
+    },
+    {
+      name: "stays quiet when the flavor accepts unadvertised HTTP MCP servers",
+      environment: {},
+      acceptsUnadvertisedHttpMcp: true,
+      includeUnbridgedHttp: true,
+      sent: ["t3-code", "linear", "local", "sentry", "notes"],
+      noticed: 0,
+    },
+  ] as const)(
+    "skipped HTTP MCP notice $name",
+    ({ environment, acceptsUnadvertisedHttpMcp, includeUnbridgedHttp, sent, noticed }) =>
+      Effect.gen(function* () {
+        const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const selfInvocation = yield* resolveSelfInvocation();
+        const mockAgentPath = yield* bundledMockAgentPath;
+        const protocolEvents = yield* Queue.unbounded<EffectAcpProtocol.AcpProtocolLogEvent>();
+        const instanceId = ProviderInstanceId.make("acp-test-skipped-mcp");
+        const adapter = yield* makeAcpAdapterV2({
+          instanceId,
+          flavor: {
+            driver: ACP_TEST_DRIVER,
+            capabilities: AcpProviderCapabilitiesV2,
+            makeRuntime: makeMockRuntime({
+              childProcessSpawner,
+              mockAgentPath,
+              protocolEvents,
+              environment,
+              ...(acceptsUnadvertisedHttpMcp === undefined ? {} : { acceptsUnadvertisedHttpMcp }),
+              // The mock agent names every session the same; real agents do not.
+              wrapRuntime: (runtime, ordinal) => ({
+                ...runtime,
+                start: () =>
+                  runtime.start().pipe(
+                    Effect.map((started) => ({
+                      ...started,
+                      sessionId: `mock-skipped-mcp-session-${ordinal}`,
+                    })),
+                  ),
+              }),
+            }),
+          },
+          selfInvocation,
+        });
+        const threadId = ThreadId.make("thread-acp-skipped-mcp");
+        const endpoint = "http://127.0.0.1:43123/mcp";
+        const http = (name: string, url = `https://${name}.example/mcp`) => ({
+          name,
+          transport: { type: "http" as const, url, headers: [] },
+        });
+        yield* (yield* McpProviderSessions.McpProviderSessions).set({
+          environmentId: EnvironmentId.make("environment-acp-skipped-mcp"),
+          threadId,
+          providerSessionId: "mcp-session-acp-skipped-mcp",
+          providerInstanceId: instanceId,
+          endpoint,
+          authorizationHeader: "Bearer skipped-mcp-token",
+          browserToolsAvailable: true,
+          tools: {
+            servers: [
+              ...(includeUnbridgedHttp ? [http("linear")] : []),
+              {
+                name: "local",
+                transport: { type: "stdio" as const, command: "/bin/true", args: [], env: [] },
+              },
+              http("notes", `${endpoint}/up/notes`),
+              ...(includeUnbridgedHttp ? [http("sentry")] : []),
+            ],
+            disabledSkills: [],
+            fingerprint: "skipped-mcp",
+          },
+        });
+        const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          cwd: process.cwd(),
+        });
+        const modelSelection = { instanceId, model: "default" } as const;
+        const runtime = yield* adapter.openSession({
+          threadId,
+          providerSessionId: ProviderSessionId.make("provider-session-acp-skipped-mcp"),
+          modelSelection,
+          runtimePolicy,
+        });
+        const providerThread = yield* runtime.ensureThread({
+          threadId,
+          modelSelection,
+          runtimePolicy,
+        });
+        const notices: Array<{ readonly message: string; readonly level: string | undefined }> = [];
+        for (const ordinal of [1, 2, 3]) {
+          const now = yield* DateTime.now;
+          // The third turn runs in a new native session, which was set up without them too.
+          const turnThread =
+            ordinal < 3
+              ? providerThread
+              : yield* runtime.ensureThread({
+                  threadId,
+                  modelSelection,
+                  runtimePolicy,
+                  existingProviderThread: { ...providerThread, nativeThreadRef: null },
+                  forceNewNativeThread: true,
+                });
+          yield* runtime.startTurn(
+            makeTurnInput({
+              threadId,
+              providerThread: turnThread,
+              instanceId,
+              runtimePolicy,
+              now,
+              ordinal,
+            }),
+          );
+          const events = yield* runtime.events.pipe(
+            Stream.takeUntil((event) => event.type === "turn.terminal"),
+            Stream.runCollect,
+          );
+          for (const event of events) {
+            if (event.type === "turn_item.updated" && event.turnItem.type === "system_notice") {
+              notices.push({ message: event.turnItem.message, level: event.turnItem.level });
+            }
+          }
+        }
+
+        const created = Array.from(yield* Queue.takeAll(protocolEvents)).find(
+          (event) => event.direction === "outgoing" && rawProtocolMethod(event) === "session/new",
+        );
+        const mcpServers =
+          created === undefined ? undefined : rawProtocolRequestParam(created, "mcpServers");
+        assert.deepEqual(
+          Array.isArray(mcpServers) ? mcpServers.map((server) => Reflect.get(server, "name")) : [],
+          [...sent],
+        );
+        assert.deepEqual(
+          notices,
+          Array.from({ length: noticed }, () => ({
+            message:
+              "MCP servers skipped: linear, sentry\n\n" +
+              "This agent does not accept MCP servers that connect over HTTP, so T3 Code left them out of this session. " +
+              "Local command servers and signed-in servers routed through the Labs MCP gateway still work.",
+            level: "warning",
+          })),
+          "one notice per native session, not one per turn",
+        );
+      }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("projects ACP v2 fidelity updates into first-class orchestration items", () =>
     Effect.gen(function* () {
       const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -4514,6 +4690,13 @@ describe("AcpAdapterV2", () => {
         results: [
           { fileName: "src/a.ts", line: 3, preview: "const needle = 1;" },
           { fileName: "src/b.ts", line: 9, preview: "needle();" },
+        ],
+      });
+      assert.deepEqual(fileSearch("structured-search-single-file"), {
+        pattern: "name",
+        results: [
+          { fileName: "package.json", line: 2, preview: '  "name": "t3",' },
+          { fileName: "package.json", line: 3, preview: '  "version": "0.0.0",' },
         ],
       });
       assert.deepEqual(fileSearch("structured-search-query-no-output"), {
@@ -6850,6 +7033,70 @@ describe("AcpAdapterV2", () => {
       assert.lengthOf(prompts, 2);
       // The mock agent reuses its session id, so only the rollback reset resends these notes.
       assert.include(prompts[1]?.at(-1)?.text ?? "", "<runtime_info>");
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("keeps the running agent process on a conversation rollback in the same thread", () =>
+    Effect.gen(function* () {
+      const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const selfInvocation = yield* resolveSelfInvocation();
+      const mockAgentPath = yield* bundledMockAgentPath;
+      const instanceId = ProviderInstanceId.make("acp-test-rollback-keeps-process");
+      const makeRuntime = makeMockRuntime({ childProcessSpawner, mockAgentPath });
+      let closedRuntimes = 0;
+      const adapter = yield* makeAcpAdapterV2({
+        instanceId,
+        flavor: {
+          driver: ACP_TEST_DRIVER,
+          capabilities: AcpProviderCapabilitiesV2,
+          makeRuntime: (runtimeInput) =>
+            Effect.addFinalizer(() =>
+              Effect.sync(() => {
+                closedRuntimes += 1;
+              }),
+            ).pipe(Effect.andThen(makeRuntime(runtimeInput))),
+        },
+        selfInvocation,
+      });
+      const threadId = ThreadId.make("thread-acp-rollback-keeps-process");
+      const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        cwd: process.cwd(),
+      });
+      const modelSelection = { instanceId, model: "default" } as const;
+      const runtime = yield* adapter.openSession({
+        threadId,
+        providerSessionId: ProviderSessionId.make("provider-session-acp-rollback-keeps-process"),
+        modelSelection,
+        runtimePolicy,
+      });
+      const providerThread = yield* runtime.ensureThread({
+        threadId,
+        modelSelection,
+        runtimePolicy,
+      });
+
+      const rolledBack = yield* runtime.rollbackThread({
+        providerThread,
+        providerThreadTurns: [],
+        target: {
+          type: "thread_start",
+          checkpointId: CheckpointId.make("checkpoint-acp-rollback-keeps-process"),
+          appRunOrdinal: 0,
+        },
+      });
+      // The next turn recovers the kept conversation in a fresh session.
+      yield* runtime.ensureThread({
+        threadId,
+        modelSelection,
+        runtimePolicy,
+        existingProviderThread: { ...rolledBack.providerThread, nativeThreadRef: null },
+        forceNewNativeThread: true,
+      });
+
+      // Closing the agent's process closes the PTYs of the dev servers it started.
+      assert.equal(closedRuntimes, 0);
     }).pipe(Effect.provide(layerTest)),
   );
 

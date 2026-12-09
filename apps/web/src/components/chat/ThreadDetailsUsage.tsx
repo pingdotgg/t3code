@@ -425,7 +425,7 @@ export function UsageRow({
         <span
           className={cn(
             // Text-only rows span the bar column so they never widen the shared value column.
-            "text-end font-medium tabular-nums",
+            "text-end font-medium whitespace-nowrap tabular-nums",
             fill === null && "col-span-2",
             tone === "error"
               ? "text-error-foreground"

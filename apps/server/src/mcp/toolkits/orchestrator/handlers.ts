@@ -16,6 +16,13 @@ import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as OrchestratorMcpService from "../../OrchestratorMcpService.ts";
 import * as ThreadMetadataMcpService from "../../ThreadMetadataMcpService.ts";
 
+// A linked machine with Thread groups on answers with groups; this machine's setting still decides.
+const groupsHidden = Effect.map(
+  McpInvocationContext.McpInvocationContext,
+  (scope) => scope.threadGroups !== true,
+);
+const withoutGroup = <T extends { readonly group?: unknown }>({ group: _, ...thread }: T) => thread;
+
 const handlers = {
   orchestrator_capabilities: viaFleet(
     McpToolAccess.reads((input) =>
@@ -85,6 +92,7 @@ const handlers = {
           threadId: caller.thread.threadId,
           taskIds: input.taskIds,
           awaited: input.waiting ?? true,
+          needsUserAction: input.needsUserAction === true,
         })
         .pipe(
           Effect.map((result) => {
@@ -108,7 +116,9 @@ const handlers = {
                 code:
                   cause.reason === "unmatched"
                     ? "task_not_found"
-                    : cause.reason === "unsupported" || cause.reason === "delegated"
+                    : cause.reason === "unsupported" ||
+                        cause.reason === "delegated" ||
+                        cause.reason === "user_action_unsupported"
                       ? "invalid_request"
                       : "orchestration_error",
                 message: cause.message,
@@ -188,27 +198,39 @@ const handlers = {
       return yield* service.createThreads(scope, input);
     }),
   ),
-  t3_thread_list: viaFleet(
-    McpToolAccess.readsHistory((input) =>
-      Effect.gen(function* () {
-        const routed = yield* routeHome(input.environmentId, "threads.list", input);
-        if (Option.isSome(routed)) return routed.value;
-        const scope = yield* McpInvocationContext.McpInvocationContext;
-        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
-        return yield* service.listThreads(scope, input);
-      }),
+  t3_thread_list: McpToolAccess.afterForwarding(
+    viaFleet(
+      McpToolAccess.readsHistory((input) =>
+        Effect.gen(function* () {
+          const routed = yield* routeHome(input.environmentId, "threads.list", input);
+          if (Option.isSome(routed)) return routed.value;
+          const scope = yield* McpInvocationContext.McpInvocationContext;
+          const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+          return yield* service.listThreads(scope, input);
+        }),
+      ),
     ),
+    (_input, _environmentId, listed) =>
+      Effect.map(groupsHidden, (hidden) =>
+        hidden ? { ...listed, threads: listed.threads.map(withoutGroup) } : listed,
+      ),
   ),
-  t3_thread_read: viaFleet(
-    McpToolAccess.readsHistory((input) =>
-      Effect.gen(function* () {
-        const routed = yield* routeHome(input.environmentId, "threads.read", input);
-        if (Option.isSome(routed)) return routed.value;
-        const scope = yield* McpInvocationContext.McpInvocationContext;
-        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
-        return yield* service.readThread(scope, input);
-      }),
+  t3_thread_read: McpToolAccess.afterForwarding(
+    viaFleet(
+      McpToolAccess.readsHistory((input) =>
+        Effect.gen(function* () {
+          const routed = yield* routeHome(input.environmentId, "threads.read", input);
+          if (Option.isSome(routed)) return routed.value;
+          const scope = yield* McpInvocationContext.McpInvocationContext;
+          const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+          return yield* service.readThread(scope, input);
+        }),
+      ),
     ),
+    (_input, _environmentId, read) =>
+      Effect.map(groupsHidden, (hidden) =>
+        hidden ? { ...read, thread: withoutGroup(read.thread) } : read,
+      ),
   ),
   t3_thread_update: viaFleet(
     McpToolAccess.writesThreads(
@@ -348,6 +370,15 @@ const handlers = {
           return yield* service.interruptThread(scope, input);
         }),
     ),
+  ),
+  t3_thread_force_stop: McpToolAccess.writesThreads(
+    (input) => [input.threadId],
+    (input) =>
+      Effect.gen(function* () {
+        const scope = yield* McpInvocationContext.McpInvocationContext;
+        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        return yield* service.forceStopThread(scope, input);
+      }),
   ),
 } satisfies McpToolAccess.Handlers<typeof OrchestratorToolkit.tools>;
 

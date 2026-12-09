@@ -16,7 +16,7 @@ import { useAtomCommand } from "../state/use-atom-command";
 const ADD_PREFIX = "add-to-group:";
 const REMOVE_PREFIX = "remove-from-group:";
 
-/** "Add to group" and "Remove from group" on a thread's menu, run on the Home environment. */
+/** "Hand to Home group" and "Remove from Home group" on a thread's menu, run on the Home environment. */
 export function useThreadGroupActions() {
   const watch = useAtomCommand(homeEnvironment.watch, { reportFailure: false });
   const unwatch = useAtomCommand(homeEnvironment.unwatch, { reportFailure: false });
