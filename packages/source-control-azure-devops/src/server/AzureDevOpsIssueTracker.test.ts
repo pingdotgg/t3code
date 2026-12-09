@@ -282,7 +282,7 @@ describe("AzureDevOpsIssueTracker", () => {
         Effect.provide(
           Layer.mergeAll(
             NodeFileSystem.layer,
-            Layer.mock(AzureDevOpsCli.AzureDevOpsCli)({
+            cli({
               execute: ({ args }) => {
                 const resource = args[args.indexOf("--resource") + 1] ?? "";
                 return broken.has(resource)

@@ -7,7 +7,6 @@ import { resolveSpawnCommand } from "@t2code/shared/shell";
 import { sortUsageWindows } from "@t2code/shared/usageLimits";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import * as Hex from "effect/encoding/Hex";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
@@ -26,6 +25,7 @@ import type { AntigravityInstallationError } from "./AntigravityInstallation.ts"
 const ANTIGRAVITY_USAGE_MIN_VERSION = "1.5.22";
 
 const PROBE_TIMEOUT_MS = 30_000;
+const STATUS_TIMEOUT_MS = 5_000;
 
 const UPDATE_MESSAGE = `Update Antigravity to ${ANTIGRAVITY_USAGE_MIN_VERSION} or newer to see limits.`;
 const SIGN_IN_MESSAGE = "Sign in with Google to see Antigravity limits.";
@@ -133,7 +133,6 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
   >;
 }) {
   const fs = yield* FileSystem.FileSystem;
-  const digest = yield* Digest.Digest;
   const path = yield* Path.Path;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const platform = yield* HostProcess.Platform;
@@ -145,20 +144,31 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
   const allowUnified = ["", "1", "true", "on"].includes(
     (input.environment.AGY_UNIFIED_LOGIN ?? "").trim().toLowerCase(),
   );
-  // agy 1.5.30 can keep both accounts. Only the session marker selects the unified one.
-  const activeToken = Effect.gen(function* () {
-    if (allowUnified && (yield* fs.exists(path.join(profile, marker)))) return unified;
-    return (yield* fs.exists(path.join(profile, legacy))) ? legacy : undefined;
-  });
-  const tokenIdentity = Effect.fn("AntigravityUsage.tokenIdentity")(function* (file: string) {
-    const text = yield* fs.readFileString(file);
-    // The CLI can report an address absent from the file. Keep it only for these exact contents.
-    const fingerprint = Hex.encode(
-      yield* digest.digest(Digest.sha256, new TextEncoder().encode(text)),
+
+  let cliEmail: string | undefined;
+  const run = Effect.fn("AntigravityUsage.run")(function* (
+    executablePath: string,
+    env: NodeJS.ProcessEnv,
+    args: readonly string[],
+  ) {
+    const resolved = yield* resolveSpawnCommand(executablePath, args, { env });
+    const child = yield* spawner.spawn(
+      ChildProcess.make(resolved.command, resolved.args, {
+        cwd: usageHome,
+        env,
+        extendEnv: false,
+        shell: resolved.shell,
+        stdin: "ignore",
+      }),
     );
-    const email =
-      Option.getOrUndefined(decodeTokenEmail(text))?.id_token_email?.trim() || undefined;
-    return { email, fingerprint };
+    return yield* Effect.all(
+      [
+        collectUint8StreamText({ stream: child.stdout, maxBytes: 256 * 1024 }),
+        collectUint8StreamText({ stream: child.stderr, maxBytes: 16 * 1024 }),
+        child.exitCode,
+      ],
+      { concurrency: "unbounded" },
+    );
   });
   let lastRead:
     | {
@@ -176,7 +186,8 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
     .pipe(Effect.ignore);
 
   const read = Effect.gen(function* () {
-    const checkedAt = DateTime.formatIso(yield* DateTime.now);
+    const started = yield* DateTime.now;
+    const checkedAt = DateTime.formatIso(started);
     // API-key and Agent Platform sign-ins have no account quota.
     if (input.authMethod !== "oauth-personal" && input.authMethod !== "oauth-business") {
       return makeUnavailableUsageLimits({ checkedAt, reason: "unsupported" });
@@ -245,7 +256,7 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
     }
     if (Number(exitCode) === 0) {
       const limits = antigravityUsageOutputToLimits(stdout.text, checkedAt);
-      if (!limits.windows.length) return limits;
+      if (hasToken || !limits.windows.length) return limits;
 
       // The JSON omits identity; prefer this invocation's auth log over a token file without an email.
       const log = yield* collectUint8StreamText({
@@ -259,7 +270,7 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
       return { ...limits, cliEmail: email };
     }
     if (/please sign in/i.test(stderr.text)) {
-      lastRead = undefined;
+      cliEmail = undefined;
       return makeUnavailableUsageLimits({
         checkedAt,
         reason: "unsupported",
@@ -286,7 +297,6 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
   return {
     probe: read.pipe(
       Effect.scoped,
-      Effect.retry({ times: 1, while: (error) => error === "credentialChanged" }),
       Effect.timeout(PROBE_TIMEOUT_MS),
       Effect.catch(() =>
         Effect.map(DateTime.now, (now) =>
@@ -298,19 +308,23 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
         ),
       ),
     ),
-    // A health check can detect a profile switch before the next quota read.
-    accountEmail: Effect.gen(function* () {
-      if (input.authMethod !== "oauth-personal" && input.authMethod !== "oauth-business")
-        return undefined;
-      const token = yield* activeToken;
-      const stored = token ? yield* tokenIdentity(path.join(profile, token)) : undefined;
-      return lastRead && lastRead.token === token && lastRead.fingerprint === stored?.fingerprint
-        ? lastRead.email
-        : stored?.email;
-    }).pipe(Effect.orElseSucceed(() => undefined)),
+    // Only the address is decoded, so the same account merges across machines and instances.
+    accountEmail:
+      input.authMethod === "oauth-personal" || input.authMethod === "oauth-business"
+        ? fs.readFileString(tokenPath).pipe(
+            Effect.map(
+              (text) =>
+                Option.getOrUndefined(decodeTokenEmail(text))?.id_token_email?.trim() || undefined,
+            ),
+            Effect.orElseSucceed((error) =>
+              error.reason._tag === "NotFound" ? cliEmail : undefined,
+            ),
+          )
+        : Effect.undefined,
+    // Sign-out removes the copied credential with the instance's own.
     clear: Effect.gen(function* () {
-      lastRead = undefined;
-      yield* removeOldCopy;
+      cliEmail = undefined;
+      yield* fs.remove(usageTokenPath, { force: true }).pipe(Effect.ignore);
     }),
   };
 });

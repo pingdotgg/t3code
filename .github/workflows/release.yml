@@ -320,7 +320,7 @@ jobs:
         run: node apps/web/node_modules/playwright/cli.js install --with-deps --only-shell chromium
 
       - name: Test
-        run: vp run --parallel --concurrency-limit 4 --filter '!@t2code/cli' --filter '!@t2code/monorepo' --filter '!@t2code/web' test
+        run: vp run --parallel --concurrency-limit 4 --filter '!t2' --filter '!@t2code/monorepo' --filter '!@t2code/web' test
 
   # Web browser tests time out when they share a runner with the other package
   # suites: Chromium gets too little CPU and diff workers miss their 10s start budget.
@@ -408,7 +408,7 @@ jobs:
         with:
           task-cache-read-token: ${{ secrets.T2_TASK_CACHE_READ_TOKEN }}
 
-      # No Electron setup here: `@t2code/cli` (apps/server) has no Electron dependency
+      # No Electron setup here: `t2` (apps/server) has no Electron dependency
       # and none of its tests touch the runtime. Only the non-server `test`
       # job, which covers @t2code/desktop, needs the download.
       # Cache the pinned browser and skip apt unless shared libraries are missing.
@@ -439,7 +439,7 @@ jobs:
         env:
           T2CODE_TRANSFER_BUDGET_REPORT_PATH: ${{ runner.temp }}/t2code-transfer-budget.md
           T2CODE_TRANSFER_BUDGET_RESULT_PATH: ${{ runner.temp }}/thread-transfer-result.json
-        run: vp run --filter @t2code/cli test --shard ${{ matrix.shard }}/${{ strategy.job-total }}
+        run: vp run --filter t2 test --shard ${{ matrix.shard }}/${{ strategy.job-total }}
 
   relay_public_config:
     name: Resolve T2 Connect public config
@@ -597,7 +597,7 @@ jobs:
       - name: Setup dependencies
         uses: ./.github/actions/setup-ci-deps
         with:
-          install-args: --filter=@t2code/cli... --filter=@t2code/web... --filter=@t2code/desktop... --filter=@t2code/scripts...
+          install-args: --filter=t2... --filter=@t2code/web... --filter=@t2code/desktop... --filter=@t2code/scripts...
         env:
           pnpm_config_cache_dir: ${{ runner.temp }}/pnpm-metadata
 
@@ -633,7 +633,7 @@ jobs:
         if: steps.bundle_build.outputs.script == 'build:desktop'
         run: sudo apt-get update && sudo apt-get install -y libsecret-1-dev pkg-config
 
-      # Runs @t2code/cli#build (which depends on @t2code/web#build) and the desktop
+      # Runs t2#build (which depends on @t2code/web#build) and the desktop
       # bundle, so apps/server/dist holds the server bundle plus the web client
       # and apps/desktop/dist-electron the Electron main. build:desktop:bundle
       # skips the Linux browser secret helper, which this artifact does not

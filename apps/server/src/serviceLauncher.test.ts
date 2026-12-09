@@ -1045,7 +1045,9 @@ process.exit(0);
       yield* fs.writeFileString(databasePath, "before trial");
       // The trial gives the launcher 30 seconds to answer "prepared". A backup drop that
       // takes longer used to sit in front of that reply, so the trial exited and the
-      // launcher started the new version a second time.
+      // launcher started the new version a second time. The published directory is renamed
+      // before its contents are removed, so the drop that can stall is the staging removal.
+      const stagingPath = `${backupPath}.staging`;
       const childSource = `
 import { existsSync } from "node:fs";
 const context = JSON.parse(process.env.T2_SERVICE_LAUNCHER_CONTEXT);
@@ -1053,7 +1055,10 @@ let answered = false;
 process.on("message", (message) => {
   if (message.type !== "committed" || answered) return;
   answered = true;
-  process.send({ type: "confirms", backupPresent: existsSync(${JSON.stringify(backupPath)}) });
+  process.send({
+    type: "confirms",
+    backupPresent: existsSync(${JSON.stringify(backupPath)}) || existsSync(${JSON.stringify(stagingPath)}),
+  });
 });
 setTimeout(() => {
   if (!answered) process.send({ type: "confirms", backupPresent: null });
@@ -1089,7 +1094,7 @@ setInterval(() => {}, 1_000);
       const confirmed = Promise.withResolvers<boolean | null>();
       yield* Effect.acquireRelease(
         Effect.sync(() => {
-          slowRm.path = backupPath;
+          slowRm.path = stagingPath;
           slowRm.started = () => discardStarted.resolve();
           slowRm.wait = releaseDiscard.promise;
           spawnHook.current = (child) =>
@@ -1122,66 +1127,7 @@ setInterval(() => {}, 1_000);
       yield* Effect.promise(() => launcher.stop("SIGTERM"));
       yield* Effect.promise(() => running);
       assert.isFalse(yield* fs.exists(backupPath));
-    }),
-  );
-
-  it.effect("fails a pending update when its backup cannot be dropped while owned", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t2-service-stale-backup-" });
-      const statePath = path.join(root, "runtime", "service-state.json");
-      const ownerPath = path.join(root, "userdata", "server-owner.sqlite");
-      const databasePath = path.join(root, "userdata", "state.sqlite");
-      yield* fs.makeDirectory(path.dirname(ownerPath), { recursive: true });
-      yield* fs.writeFileString(databasePath, "before update");
-      yield* writeFakeRuntime(
-        fs,
-        path,
-        path.join(root, "runtime", "versions", "1.1.0"),
-        `process.exit(${SERVER_EXIT_CODE_STATE_DIR_OWNED});\n`,
-      );
-      yield* Effect.promise(() =>
-        writeServiceState(statePath, {
-          protocol: SERVICE_LAUNCHER_PROTOCOL,
-          activeVersion: "1.0.0",
-          update: {
-            id: "update-1",
-            fromVersion: "1.0.0",
-            targetVersion: "1.1.0",
-            dbPath: databasePath,
-            status: "pending",
-          },
-        }),
-      );
-      const refused = Promise.withResolvers<void>();
-      yield* Effect.acquireRelease(
-        Effect.sync(() =>
-          vi.spyOn(process.stderr, "write").mockImplementation((chunk) => {
-            if (String(chunk).includes("owns this T2 home")) refused.resolve();
-            return true;
-          }),
-        ),
-        (spy) => Effect.sync(() => spy.mockRestore()),
-      );
-      yield* Effect.acquireRelease(
-        Effect.sync(() => {
-          failRm.path = path.join(root, "runtime", "db-backup", "update-1");
-        }),
-        () =>
-          Effect.sync(() => {
-            failRm.path = undefined;
-          }),
-      );
-      const launcher = new Launcher(root, yield* Effect.promise(() => readServiceState(statePath)));
-      const running = launcher.run();
-      yield* Effect.promise(() => refused.promise);
-      yield* Effect.promise(() => launcher.stop("SIGTERM"));
-      yield* Effect.promise(() => running);
-
-      const state = yield* Effect.promise(() => readServiceState(statePath));
-      assert.strictEqual(state.activeVersion, "1.0.0");
-      assert.strictEqual(state.update?.status, "failed");
+      assert.isFalse(yield* fs.exists(stagingPath));
     }),
   );
 

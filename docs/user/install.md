@@ -72,16 +72,22 @@ node apps/server/dist/bin.mjs
 
 ## Desktop app
 
-Download from [GitHub Releases](https://github.com/ashutoshpw/t2code/releases) or install via a package manager:
+Choose your installer on the [download page](https://t2.codes/download) or install via a package manager:
 
-| Platform        | Command                                                          |
-| --------------- | ---------------------------------------------------------------- |
-| macOS           | `brew install --cask t2-code`                                    |
-| Windows         | `winget install T2Tools.T2Code` or `scoop install extras/t2code` |
-| Debian / Ubuntu | `sudo apt install ./T2-Code-*.deb`                               |
-| Arch Linux      | `yay -S t2code-bin` (or `yay -S t2code-nightly-bin`)             |
+| Platform                | Command                                                          |
+| ----------------------- | ---------------------------------------------------------------- |
+| macOS                   | `brew install --cask t2-code`                                    |
+| Windows                 | `winget install T2Tools.T2Code` or `scoop install extras/t2code` |
+| Debian / Ubuntu         | `sudo apt install ./T2-Code-*.deb`                               |
+| Arch Linux              | `yay -S t2code-bin` (or `yay -S t2code-nightly-bin`)             |
+| Nix (flakes, Nix 2.30+) | `nix profile add github:NixOS/nixpkgs/nixos-unstable#t2code`     |
 
-- **Linux AppImage**: `chmod +x ./T2-Code-*.AppImage && ./T2-Code-*.AppImage` (x86_64 and ARM64). `.deb` self-updates with a password prompt; update AUR packages via your AUR helper (`yay -Syu`).
+If you haven't added the Extras bucket, run `scoop bucket add extras` before installing with Scoop.
+
+- **Ubuntu and Debian**: Install the `.deb` package. T2 Code asks for your password when it installs an update.
+- **Linux AppImage**: Make the file executable and run it directly (`chmod +x ./T2-Code-*.AppImage && ./T2-Code-*.AppImage`). Extracted copies cannot update themselves. If you already extracted the app, point your shortcut to the original AppImage. On Ubuntu or Debian, you can also install the `.deb` and use its launcher.
+- **Arch Linux**: Update AUR packages with your AUR helper (`yay -Syu`).
+- **NixOS / Home Manager**: Add `pkgs.t2code` to `environment.systemPackages` or `home.packages` (`t2code-desktop` launches the app; `t2` is included). Update via Nix rather than the in-app updater.
 
 ### The `t2code` command
 

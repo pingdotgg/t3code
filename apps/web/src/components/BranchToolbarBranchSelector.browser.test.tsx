@@ -13,17 +13,44 @@ import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import { DraftId, useComposerDraftStore } from "~/composerDraftStore";
-import { AppAtomRegistryProvider, appAtomRegistry } from "~/rpc/atomRegistry";
+import { AppAtomRegistryProvider } from "~/rpc/atomRegistry";
 import { environmentProjects } from "~/state/projects";
 import { environmentSession } from "~/state/session";
 import { vcsEnvironment } from "~/state/vcs";
-import { act, render } from "../../test/render";
+import { render } from "../../test/render";
 import {
   BranchToolbarBranchSelector,
   type BranchToolbarBranchSelectorHandle,
 } from "./BranchToolbarBranchSelector";
 import { useChatShortcuts } from "./chat/useChatShortcuts";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "./ui/menu";
+
+// The picker lists refs through this hook; the branch picker below reads its names.
+vi.mock(import("../state/queries"), async (original) => {
+  const refs = [
+    { name: "main", current: true, isDefault: true, worktreePath: null },
+    { name: "feature/demo", current: false, isDefault: false, worktreePath: null },
+  ];
+  return {
+    ...(await original()),
+    usePaginatedBranches: () => ({
+      data: {
+        refs,
+        isRepo: true,
+        hasPrimaryRemote: true,
+        nextCursor: null,
+        totalCount: refs.length,
+      },
+      refs,
+      error: null,
+      isPending: false,
+      isLoadingFirstPage: false,
+      isFetchingNextPage: false,
+      refresh: () => {},
+      loadNext: () => {},
+    }),
+  };
+});
 
 const shortcutContext = {
   terminalFocus: false,
@@ -97,19 +124,6 @@ it("closes an open menu when the branch picker shortcut opens and keeps an open 
       pr: null,
     }),
   );
-  const loadedRefs = AsyncResult.success({
-    refs: [
-      { name: "main", current: true, isDefault: true, worktreePath: null },
-      { name: "feature/demo", current: false, isDefault: false, worktreePath: null },
-    ],
-    isRepo: true,
-    hasPrimaryRemote: true,
-    nextCursor: null,
-    totalCount: 2,
-  });
-  const refsAtom = Atom.make<typeof loadedRefs | AsyncResult.Initial<never, never>>(
-    AsyncResult.initial(true),
-  );
 
   using _session = vi
     .spyOn(environmentSession, "sessionStateAtom")
@@ -118,7 +132,6 @@ it("closes an open menu when the branch picker shortcut opens and keeps an open 
     .spyOn(environmentProjects, "projectAtom")
     .mockReturnValue(projectAtom as never);
   using _status = vi.spyOn(vcsEnvironment, "status").mockReturnValue(statusAtom as never);
-  using _listRefs = vi.spyOn(vcsEnvironment, "listRefs").mockReturnValue(refsAtom as never);
   using _refresh = vi
     .spyOn(vcsEnvironment.refreshLocalStatusForPicker, "run")
     .mockReturnValue(Effect.void as never);
@@ -166,25 +179,19 @@ it("closes an open menu when the branch picker shortcut opens and keeps an open 
   }
 
   await using screen = await render(<MenuAndBranchPicker />);
+  await expect.element(page.getByRole("combobox", { name: /Branch:/ })).toBeEnabled();
   await userEvent.click(screen.getByRole("button", { name: "Actions" }));
   const item = page.getByRole("menuitem", { name: "Rename" });
   const searchInput = page.getByPlaceholder("Search refs...");
   await expect.element(item).toBeVisible();
-
-  await userEvent.keyboard("{Control>}{Shift>}G{/Shift}{/Control}");
-  await expect.element(item).toBeVisible();
   await expect.element(searchInput).not.toBeInTheDocument();
-
-  await act(() => {
-    appAtomRegistry.set(refsAtom, loadedRefs);
-  });
-  await expect.element(page.getByRole("combobox", { name: /Branch:/ })).toBeEnabled();
 
   await userEvent.keyboard("{Control>}{Shift>}G{/Shift}{/Control}");
   await expect.element(item).not.toBeInTheDocument();
   await expect.element(searchInput).toHaveFocus();
 
   await userEvent.type(searchInput, "feat");
+  await expect.element(searchInput).toHaveValue("feat");
   await userEvent.keyboard("{Control>}{Shift>}G{/Shift}{/Control}");
   await expect.element(searchInput).toHaveFocus();
   await expect.element(searchInput).toHaveValue("feat");

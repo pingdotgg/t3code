@@ -258,7 +258,7 @@ export function AnnotatableCodeView({
       setSelectedLines({ id: draft.fileKey, range: moved.selection });
     }
   }
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- queued comments live in the composer draft store; a refreshed diff moves the lines they quote, so their label and excerpt follow
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- queued comments live in the composer draft store; a refreshed diff moves the lines they quote, so their label and excerpt follow
   useEffect(() => {
     if (reviewComments.length === 0) return;
     let hasSectionDiffComment = false;

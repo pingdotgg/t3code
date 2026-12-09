@@ -1379,4 +1379,3 @@ describe("compactItemBodies wire projection", () => {
     expect(clientItem.resultOmitted).toBe(true);
   });
 });
-

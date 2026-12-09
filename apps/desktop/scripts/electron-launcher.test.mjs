@@ -1,9 +1,6 @@
 import * as NodeChildProcess from "node:child_process";
 import * as NodeEvents from "node:events";
-import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
-import * as NodePath from "node:path";
-import * as NodeVM from "node:vm";
 
 import { assert, describe, it } from "vite-plus/test";
 
@@ -17,7 +14,7 @@ it
     "/tmp/t2-feature.one/apps/desktop",
     "/tmp/t2-feature.one [two](three)+?^${four}|back\\slash*/apps/desktop",
   ])("dev cleanup matches only the literal root argument: %s", async (desktopDir) => {
-  const pattern = await startupCleanupPattern(desktopDir);
+  const pattern = devAppPattern(desktopDir);
   const flag = `--t2code-dev-root=${desktopDir}`;
   const argvCases = [
     [flag],

@@ -23,9 +23,9 @@ import { uuidv4 } from "../../lib/uuid";
 import { type ComposerDraftInsertion, getComposerDraftSnapshot, composerContextImportsAtom, setComposerContextImporting, setComposerDraftContext, useComposerDraftSelection, insertComposerDraftContext } from "../../state/use-composer-drafts";
 import { foldSearchText } from "@t2code/shared/path";
 import { USAGE_LIMITS_COMMAND } from "@t2code/shared/usageLimits";
-import { detectComposerTrigger, replaceTextRange, serializeComposerFileLink, type ComposerTrigger } from "@t2code/shared/composerTrigger";
+import { detectComposerTrigger, isTriggerAtPromptStart, replaceTextRange, serializeComposerFileLink, type ComposerTrigger } from "@t2code/shared/composerTrigger";
 import { insertRankedSearchResult, normalizeSearchQuery, scoreQueryMatch } from "@t2code/shared/searchRanking";
-import { providerSkillHasFile, providerSkillInstructions, dedupeProviderSkillsByName, getProviderSkillsForSlashMenu, getProviderSlashCommandsForSlashMenu, isProviderSkillUserInvocable, providerSkillSearchText, resolveProviderSkillsForCwd, resolveProviderSlashCommandsForCwd } from "@t2code/client-runtime/providerSkills";
+import { providerSkillHasFile, providerSkillInstructions, dedupeProviderSkillsByName, getProviderSkillsForSlashMenu, getProviderSlashCommandsForSlashMenu, isProviderSkillUserInvocable, providerSkillSearchText, resolveProviderSkillsForCwd, resolveProviderSlashCommandsForCwd, dedupeSlashMenuItems } from "@t2code/client-runtime/providerSkills";
 import { formatComposerModelMention } from "@t2code/client-runtime/composer-model-mentions";
 import { useAtomRefresh } from "@effect/atom-react";
 import * as Atom from "effect/reactivity/Atom";
@@ -440,7 +440,7 @@ export function useComposerCommandMenu({
       const commandItems = buildComposerSlashCommandItems(
         {
           query: q,
-          atMessageStart: trigger.rangeStart === 0,
+          atMessageStart: isTriggerAtPromptStart(draftMessage, trigger),
           hasThread,
           hasCompactableConversation,
           offersUsageLimits,
@@ -455,7 +455,6 @@ export function useComposerCommandMenu({
                   resolveProviderSlashCommandsForCwd(selectedProviderStatus, projectCwd),
                   visibleSkills,
                   selectedProviderStatus.driver,
-                  true,
                 ),
               }
             : null,
@@ -477,7 +476,7 @@ export function useComposerCommandMenu({
           description: skill.shortDescription ?? skill.description ?? "",
         }));
 
-      return [...commandItems, ...skillItems];
+      return dedupeSlashMenuItems([...commandItems, ...skillItems]);
     }
 
     if (trigger.kind === "skill") {

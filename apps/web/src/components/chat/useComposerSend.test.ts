@@ -16,6 +16,7 @@ import {
   ThreadId,
 } from "@t2code/contracts";
 import { SpacePageId, SpaceId } from "@t2code/contracts/spaces";
+import { DEFAULT_CLIENT_SETTINGS } from "@t2code/contracts/settings";
 import {
   scopeThreadRef,
   scopedThreadKey,
@@ -70,6 +71,8 @@ vi.mock("../../state/peerLinks", () => ({ useLinkedEnvironments: () => new Map()
 vi.mock("../../hooks/useSettings", () => ({
   useClientSettingsHydrated: () => true,
   useEnvironmentSettings: () => state.planMode,
+  // The star prompt reads client settings; a dismissal keeps its bookkeeping out of these tests.
+  getClientSettings: () => ({ ...DEFAULT_CLIENT_SETTINGS, githubStarPromptDismissed: true }),
 }));
 vi.mock("../../state/use-atom-command", () => ({
   useAtomCommand: () => async () => ({ _tag: "Success", value: undefined }),

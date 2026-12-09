@@ -8,44 +8,12 @@
   "744985ab3a0d1e4e": "Anuluj",
   "e65bbe9fcd576a10": "OK",
   "5c9546c1890c92e4": "Ustawienia",
-  "1c044052eb832c83": [
-    "Zaloguj się do ",
-    [
-      "product"
-    ],
-    ", aby połączyć to środowisko."
-  ],
-  "7869c8cfc8bfe524": [
-    "Sesja ",
-    [
-      "product"
-    ],
-    " jest niedostępna."
-  ],
-  "037a4916bf2b0460": [
-    "Nie udało się zdekodować lokalnego katalogu połączeń: ",
-    [
-      "cause"
-    ]
-  ],
-  "10120b5d944f12a4": [
-    "Nie udało się zakodować lokalnego katalogu połączeń: ",
-    [
-      "cause"
-    ]
-  ],
-  "cca73d77b4caa2c8": [
-    "Nie udało się wczytać lokalnego katalogu połączeń: ",
-    [
-      "cause"
-    ]
-  ],
-  "170a1b2663000416": [
-    "Nie udało się zapisać lokalnego katalogu połączeń: ",
-    [
-      "cause"
-    ]
-  ],
+  "1c044052eb832c83": ["Zaloguj się do ", ["product"], ", aby połączyć to środowisko."],
+  "7869c8cfc8bfe524": ["Sesja ", ["product"], " jest niedostępna."],
+  "037a4916bf2b0460": ["Nie udało się zdekodować lokalnego katalogu połączeń: ", ["cause"]],
+  "10120b5d944f12a4": ["Nie udało się zakodować lokalnego katalogu połączeń: ", ["cause"]],
+  "cca73d77b4caa2c8": ["Nie udało się wczytać lokalnego katalogu połączeń: ", ["cause"]],
+  "170a1b2663000416": ["Nie udało się zapisać lokalnego katalogu połączeń: ", ["cause"]],
   "3d57efc5e941cd4b": "Wątki",
   "0d58d7191072afa1": "Wybierz wątek",
   "79dc52c991659484": "Wybierz wątek z paska bocznego albo zacznij nowy wątek.",
@@ -64,19 +32,8 @@
   "727ca118d2b4c130": "Wybierz projekt",
   "276c164b589875ce": "Środowisko",
   "0b03bc2c5d351a8e": "Files changed",
-  "a979130bd6707a45": [
-    "#",
-    [
-      "number"
-    ],
-    " changes"
-  ],
-  "6ed5a11175fd54c4": [
-    "Stop ",
-    [
-      "position"
-    ]
-  ],
+  "a979130bd6707a45": ["#", ["number"], " changes"],
+  "6ed5a11175fd54c4": ["Stop ", ["position"]],
   "ebabfd5ade14ab44": "Komentarz przeglądu",
   "befbccd4c77e201f": "Wyślij przegląd",
   "07a774f89818bc8f": "Dodaj komentarz",
@@ -109,12 +66,7 @@
   "84b2622c626d0b01": "Praca subagenta",
   "8e13d7c081a05ceb": "Edytuj grupę",
   "b66171431b1948db": "Uporządkuj wątki",
-  "39727ba5f67a4a40": [
-    "Wątek na ",
-    [
-      "label"
-    ]
-  ],
+  "39727ba5f67a4a40": ["Wątek na ", ["label"]],
   "92e0c20d16914811": "Etykiety",
   "d37430d49c7b81e2": "Przydzieleni",
   "2ed828f101ee52bf": "Filtruj według etykiety",
@@ -123,55 +75,25 @@
   "d203713c8ff65b1e": "PR-y",
   "307416b42698c471": "Zgłoszenia",
   "9549028c19657d3b": "Workflow",
-  "f080d6e3b4b5fd44": [
-    "Usuń załączniki, aż będzie ich co najwyżej ",
-    [
-      "max"
-    ],
-    "."
-  ],
+  "f080d6e3b4b5fd44": ["Usuń załączniki, aż będzie ich co najwyżej ", ["max"], "."],
   "35325225704f953e": "Ponów albo usuń załącznik, którego wysyłka się nie powiodła",
   "3b7e9f240a52a34f": "This server does not support image uploads.",
   "e2255e49d1938b75": "Ten serwer nie obsługuje załączników plików.",
-  "a8f24103897e078c": [
-    "Możesz załączyć do ",
-    [
-      "max"
-    ],
-    " załączników na wiadomość."
-  ],
+  "a8f24103897e078c": ["Możesz załączyć do ", ["max"], " załączników na wiadomość."],
   "646d46d0975c2a7b": "Nie udało się wkleić obrazów",
   "988da29897defaed": "Spróbuj ponownie.",
   "29a31520331dd309": "Some images could not be read.",
   "97275f1e88685cc7": "Nie udało się załączyć wklejonego tekstu",
-  "6c268814a463830b": "Nie udało się załączyć zdjęcia lub wideo",
   "150c59747cd2f473": "Nie udało się załączyć pliku",
+  "6c268814a463830b": "Nie udało się załączyć zdjęcia lub wideo",
   "669bcd01847bdf30": "Nie udało się otworzyć biblioteki zdjęć.",
   "b3e9819921187846": "Nie udało się otworzyć aparatu.",
   "4e711a1f314ce9de": "Nie udało się otworzyć selektora plików.",
-  "dc7e5a6180d4c3c2": [
-    "Nie udało się odczytać '",
-    [
-      "name"
-    ],
-    "'."
-  ],
+  "dc7e5a6180d4c3c2": ["Nie udało się odczytać '", ["name"], "'."],
   "ae8491fba28c9fc7": "Załączniki wideo są tutaj niedostępne.",
   "ccebb91c05069165": "Nie udało się zaimportować udostępnionej treści.",
-  "d4e09351930b6f94": [
-    "'",
-    [
-      "name"
-    ],
-    "' jest pusty lub nie udało się go odczytać."
-  ],
-  "6a83bbe00d8ace94": [
-    "Pominięto '",
-    [
-      "name"
-    ],
-    "', ponieważ ten serwer nie obsługuje plików."
-  ],
+  "d4e09351930b6f94": ["'", ["name"], "' jest pusty lub nie udało się go odczytać."],
+  "6a83bbe00d8ace94": ["Pominięto '", ["name"], "', ponieważ ten serwer nie obsługuje plików."],
   "24d9cbd49d4a3685": "Połączenie zerwało się, zanim to się zakończyło.",
   "78d84dfb70888176": "Żądanie środowiska nie powiodło się.",
   "f5367df81d216e89": "The request failed. Try again.",
@@ -187,42 +109,13 @@
   "49413c094f376c9d": "To środowisko nie mogło zgłosić użycia.",
   "048e5d07e2ae001e": "Twój wybór transkrypcji się zmienił.",
   "a10ccb794f8ad2a5": "Zainstaluj model transkrypcji dla tego środowiska w Ustawienia → Głos, a następnie spróbuj ponownie.",
-  "f7fcbb96d5bf5a7b": "Update T2 Code to transcribe on an environment.",
-  "8d43a9845a4ebde2": [
-    "Czekanie, aż ",
-    [
-      "environment"
-    ],
-    " zatwierdzi to urządzenie"
-  ],
+  "8d43a9845a4ebde2": ["Czekanie, aż ", ["environment"], " zatwierdzi to urządzenie"],
   "710b4429b8e77959": "Jesteś offline",
-  "cb9df5ba8a245f8d": [
-    "Łączenie z ",
-    [
-      "environment"
-    ],
-    "..."
-  ],
-  "47f91f5f7d17acdf": [
-    "Ponowne łączenie z ",
-    [
-      "environment"
-    ],
-    "..."
-  ],
+  "cb9df5ba8a245f8d": ["Łączenie z ", ["environment"], "..."],
+  "47f91f5f7d17acdf": ["Ponowne łączenie z ", ["environment"], "..."],
   "3cfa4620b84de811": "Klient nieobsługiwany",
-  "7c2744ae210a8655": [
-    [
-      "environment"
-    ],
-    " jest niedostępne"
-  ],
-  "4179bcfa8fe1618f": [
-    [
-      "environment"
-    ],
-    " jest rozłączone"
-  ],
+  "7c2744ae210a8655": [["environment"], " jest niedostępne"],
+  "4179bcfa8fe1618f": [["environment"], " jest rozłączone"],
   "2578105ff78ad9ec": "Zapisane w pamięci podręcznej dane pozostają dostępne. Podgląd wczyta się, gdy połączenie wróci.",
   "ee5f6b8da41888ad": "Zapisane w pamięci podręcznej dane pozostają dostępne. Przegląd wczyta się, gdy połączenie wróci.",
   "a793f341a24b2f28": "Zapisane w pamięci podręcznej dane pozostają dostępne. Terminal wczyta się, gdy połączenie wróci.",
@@ -232,23 +125,19 @@
   "6e3f9193be85bbba": "Połącz środowisko ponownie, aby wczytać podgląd.",
   "58eb132e69179c66": "Połącz środowisko ponownie, aby wczytać przegląd.",
   "07c684feedd0abad": "Połącz środowisko ponownie, aby wczytać terminal.",
-  "b93991e0f6be998a": [
-    "Aplikacja będzie automatycznie ponawiać próby. ",
-    [
-      "error"
-    ]
-  ],
+  "b93991e0f6be998a": ["Aplikacja będzie automatycznie ponawiać próby. ", ["error"]],
   "54dc64ded641cab5": "Użyj zgodnych wersji aplikacji i serwera, aby się połączyć.",
   "1ae1c265cf9f96a7": "Identyfikator trace'a:",
   "231ebd12f91c2ba1": "Ponów teraz",
   "10da7d087cc8511f": "Zamknij",
-  "90affb45e8855742": [
-    "Otwórz na ",
-    [
-      "host"
-    ]
-  ],
+  "90affb45e8855742": ["Otwórz na ", ["host"]],
   "ee904ce2d9eb12e8": "Nie udało się wczytać tego obrazu.",
+  "0b069aa27d11360d": "Spróbuj ponownie",
+  "e5d6452f7cc33d19": "Zapisz obraz",
+  "206e7ded56e57bd0": "Zapisano w Zdjęciach",
+  "5d9ec13a4496fad2": "Nie udało się zapisać obrazu",
+  "36ee1471ef22fd23": "Allow T2 Code to add photos in Settings.",
+  "2d73953823ca7484": [["position"], " z ", ["total"]],
   "222febaf80bd2401": "Nieaktualne",
   "8f29268b15b0a3c9": "Nieudane",
   "23690dc2752c51ab": "Dokończone",
@@ -266,41 +155,15 @@
   "48e19f09d546191b": ["Nie udało się połączyć z ", ["product"]],
   "46031a631d8ffd36": "Ładowanie agentów…",
   "715f10c75e69c6df": "Konto",
-  "018f9e5edf0f7b0a": [
-    "Otwórz ",
-    [
-      "app"
-    ],
-    ", aby odświeżyć"
-  ],
+  "018f9e5edf0f7b0a": ["Otwórz ", ["app"], ", aby odświeżyć"],
   "b41df0905d0e909e": "Brak zgłoszonego limitu sesji",
   "8860c743bf0b5088": "Brak zgłoszonego limitu tygodniowego",
   "ade298c5abfaf274": "Pozostało w subskrypcji",
-  "b7d2b3e87fd73e81": [
-    "pozostało ",
-    [
-      "remaining"
-    ],
-    "%"
-  ],
-  "a26f876cc8f667d8": [
-    [
-      "window"
-    ],
-    " · pozostało ",
-    [
-      "remaining"
-    ],
-    "%"
-  ],
+  "b7d2b3e87fd73e81": ["pozostało ", ["remaining"], "%"],
+  "a26f876cc8f667d8": [["window"], " · pozostało ", ["remaining"], "%"],
   "5e206ced69aaa900": "pozostało",
   "8ad66136ad90dd4a": "N/D",
-  "f3eaa973466fdb02": [
-    "Otwórz ",
-    [
-      "app"
-    ]
-  ],
+  "f3eaa973466fdb02": ["Otwórz ", ["app"]],
   "f26da703ea1d3843": "Brak dostępnych limitów subskrypcji.",
   "37666f923f5c0a7b": ["Według stanu na ", ["time"]],
   "49cdbde045bf626b": ["Dotknij, aby połączyć w ", ["app"]],
@@ -323,37 +186,13 @@
   "18a4c64a0e82dd64": "Jasny",
   "9a8b3449e0fcf103": "Ciemny",
   "a603eec21fd47433": "Dopasuj do ekranu",
-  "fd7eb789f771b34b": [
-    "Telefon (",
-    [
-      "device"
-    ],
-    ")"
-  ],
-  "f6c5e2ca220012a7": [
-    "Tablet (",
-    [
-      "device"
-    ],
-    ")"
-  ],
-  "1ca703499cf01b7f": [
-    "Desktop (",
-    [
-      "device"
-    ],
-    ")"
-  ],
+  "fd7eb789f771b34b": ["Telefon (", ["device"], ")"],
+  "f6c5e2ca220012a7": ["Tablet (", ["device"], ")"],
+  "1ca703499cf01b7f": ["Desktop (", ["device"], ")"],
   "fde4e843d123ffe2": "Zamknij kartę",
   "8c3395dd66ff7d44": "Otwórz na tym urządzeniu",
   "6e5333e2ae0c75fd": "Wygląd",
-  "c445252646fde1d5": [
-    "Powiększenie (",
-    [
-      "percent"
-    ],
-    "%)"
-  ],
+  "c445252646fde1d5": ["Powiększenie (", ["percent"], "%)"],
   "ff9b619c19ecf1ff": "Viewport",
   "c35491a5a08e8fa5": "Dane stron",
   "1a6b35db7df4873b": "Wklej",
@@ -369,60 +208,27 @@
   "bb53479ab88146fa": "Nie udało się zmienić viewportu",
   "3b7695a8c8d2065b": "Opcje karty przeglądarki",
   "3551bb2834c95a71": "środowisko",
-  "b55a46e7bc8068f6": [
-    [
-      "environment"
-    ],
-    " nie udostępnia swojego localhostu"
-  ],
+  "b55a46e7bc8068f6": [["environment"], " nie udostępnia swojego localhostu"],
   "82bcca755b3375da": "Tunel podglądu jest tam wyłączony, więc jego lokalne serwery otwierają się tylko w przesyłanej przeglądarce.",
   "02149a5e94cf92b9": "To urządzenie nie może otwierać stron localhost",
-  "01e9eeba94f16e47": [
-    [
-      "reason"
-    ],
-    " Nadal możesz używać przesyłanej przeglądarki dla tej karty."
-  ],
-  "f2c1b0a122d51e7e": [
-    "Update T2 Code on ",
-    [
-      "environment"
-    ]
-  ],
-  "75468727bc97f171": [
-    "Brak połączenia z ",
-    [
-      "environment"
-    ]
-  ],
-  "ef0966762e0bc8a2": [
-    "Nie można połączyć się z ",
-    [
-      "host"
-    ]
-  ],
+  "01e9eeba94f16e47": [["reason"], " Nadal możesz używać przesyłanej przeglądarki dla tej karty."],
+  "f2c1b0a122d51e7e": ["Update T2 Code on ", ["environment"]],
+  "75468727bc97f171": ["Brak połączenia z ", ["environment"]],
+  "ef0966762e0bc8a2": ["Nie można połączyć się z ", ["host"]],
   "04951b2b6c214428": [
-    [
-      "environment"
-    ],
+    ["environment"],
     " runs a version of T2 Code that can't open its localhost pages on this device. Update it there, then try again."
   ],
   "e0024a2eaf9b5531": [
     "Strony na localhoście ",
-    [
-      "environment"
-    ],
+    ["environment"],
     " ładują się przez jego połączenie. Spróbuj ponownie, gdy połączenie wróci."
   ],
   "07627d52520f91af": [
     "Nic nie nasłuchuje na porcie ",
-    [
-      "port"
-    ],
+    ["port"],
     " na ",
-    [
-      "environment"
-    ],
+    ["environment"],
     ". Uruchom tam serwer, a następnie spróbuj ponownie."
   ],
   "54aa046892677e0e": "Spróbuj ponownie",
@@ -430,12 +236,7 @@
   "30591f7cc1362b53": "Strona prosi o plik.",
   "91eb878d25ed1496": "Choosing files for a page is not available in this app yet.",
   "06862a1f626f2db3": "Nie udało się wysłać plików do strony",
-  "58b82eb1b1c08051": [
-    "Pobrano ",
-    [
-      "fileName"
-    ]
-  ],
+  "58b82eb1b1c08051": ["Pobrano ", ["fileName"]],
   "9145a516edab8a43": "Nie teraz",
   "cb565eccaa34e3e7": "Zapisz lub udostępnij",
   "72c1b10a02a4137e": "Łączenie z przeglądarką...",
@@ -510,12 +311,7 @@
   "0fa184e38ea1281b": "Strumień urządzenia nie powiódł się.",
   "d07e2b7e8fb4477a": "Nie udało się wczytać pliku. Połącz się ponownie i spróbuj ponownie.",
   "083d5ea0ddfdc86c": "Nie udało się odczytać tego pliku.",
-  "bcc89d4ec2759476": [
-    "Załącznik · ",
-    [
-      "size"
-    ]
-  ],
+  "bcc89d4ec2759476": ["Załącznik · ", ["size"]],
   "516b62bc2668a2d5": "Załącznik",
   "5c8bb123352e3c35": "Wczytywanie pliku...",
   "291a1b5125111d07": "Akcje pliku",
@@ -591,166 +387,9 @@
   "3ddbe29369a0f958": "Wideo jest za duże, aby udostępnić je jako plik",
   "83eb023509d8d7e6": "Nie można bezpośrednio udostępniać filmów większych niż 50 MB. Zapisz je w Zdjęciach lub udostępnij tymczasowy link (odbiorcy muszą mieć dostęp do tego serwera).",
   "9c628cb3fde9da73": "Nie można bezpośrednio udostępniać filmów większych niż 50 MB. Zapisz je na urządzeniu lub udostępnij tymczasowy link (odbiorcy muszą mieć dostęp do tego serwera).",
-  "cbc62cf046a1cfa3": "Shared. Anyone with the link can read this page and its sub-pages.",
-  "65629275f660e5be": "Recovery failed; existing data is retained",
-  "4fdc4b0dc181fe2a": [
-    "Permanently delete “",
-    [
-      "name"
-    ],
-    "”?"
-  ],
-  "038e291bdf043af0": "Move these pages to Trash?",
-  "cc10e3ea0bcf958e": "Restore these pages?",
-  "cf49a6dd2aa5f734": [
-    [
-      "pageId"
-    ],
-    ": ",
-    [
-      "length"
-    ],
-    " selected page(s). ",
-    [
-      "placement"
-    ],
-    [
-      "value4"
-    ]
-  ],
-  "33a9a26e67e3123c": "Permanently delete",
-  "f57ea5fc5cc3c944": "Move to Trash",
-  "38cff4f1fa314e4a": "Restore",
-  "a5d30254fef44ed9": "Trash and restore",
-  "eb4c86c40b1b466b": "Move page to Trash",
-  "3b58c9f885e88dd0": "Recovery unavailable",
-  "63419dc01799af4a": "First trash pages",
-  "561a39fa490c1634": "Next trash pages",
-  "8bdf75b4c6ef26b8": "No trash roots in this window. Next continues the list.",
-  "7aa2fbcb72fa7473": "No trash roots in this window; this list has ended.",
-  "2c7858be84537cc3": "Inspect restore",
-  "ac9a3b8a2eb7f68c": "Inspect permanent deletion…",
-  "a452cbd786e4163a": "Inspect restore starting here",
-  "86095d3c8df99b75": "Type DELETE to confirm permanent deletion",
-  "3c00839447cbcfb8": "Confirm permanent deletion…",
-  "2d331d76c7e313d3": "Confirm Trash…",
-  "d9be581b5ddda0cc": "Confirm restore…",
-  "bebf593f0c52b5d5": [
-    [
-      "value1"
-    ],
-    " last visibility action"
-  ],
-  "d2fd7eea7edaba40": "Trash and restore",
-  "5218cb0777806d5b": "Inspect the current batch and ownership before confirming. Resolve affected drafts first. Undo changes visibility only when its inverse is proven.",
-  "05c11ae3533340e3": "Close this form and recover the exact retained operation before another action.",
-  "4cda4d3647b61954": [
-    " ",
-    "· Revision ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "455a59c489b10b1d": [
-    "Permanently delete these ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " inspected pages, including independent batches in the current subtree. No Undo. Type DELETE to continue."
-  ],
-  "c2ca88fea50f31ba": "Visibility Undo is unavailable without a proven current inverse.",
-  "45df2d0ea42033ca": "Search failed. Retry First results.",
-  "86bf0b0672a45bb1": "Resolving current source…",
-  "45279a96f257756c": "Open current source",
-  "ecd9139461d39050": "Retry source connection",
-  "4f19752e9f61de3e": "Search Spaces",
-  "549d90d83f682c39": "First results",
-  "5e03fb9e4f41cea4": "Next results",
-  "34b9e29867486cdd": "Retry search connection",
-  "b2ae0348851a01a8": "No results in this window. Next results continues the bounded search.",
-  "a553efd9a7213f2d": "No results in this window; search has ended.",
-  "a72a526f49d22921": "Block",
-  "b5472d20073b3e38": "Page",
-  "3138739b6a8b14a8": "Select source",
-  "3f08a773169db0ae": [
-    "Selected reference · ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " ·",
-    {
-      "i": 2,
-      "v": "v"
-    }
-  ],
-  "0df4dd7099a34d01": "Current-source navigation requires this destination environment’s read access, compatible connection and reference-resolution support.",
-  "3f7b7ce52323cc18": [
-    "Last resolved title: ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "e5df9effd3315f2a": "Search this environment",
-  "13f36dafdb715c45": "Search requires a live compatible connection and read access.",
-  "87cdf1594c1d940e": "Searching…",
-  "55c45c90e1943dc5": "Results changed. Request First results again.",
-  "c64b8bc0f5bd41de": "Titles and snippets belong to this search window. Open current source resolves the latest identity and title.",
-  "9f7549e6accbe22f": "This Spaces link is invalid.",
-  "eef24cb79de55217": "Choose an environment to browse its Spaces.",
-  "dd2931c5acb75ed9": "Add an environment in Settings to use Spaces.",
-  "a59b0377be57a5a6": "Loading environments…",
-  "658e75ac6d0c2c6a": "Browse Spaces",
-  "c4955b010c0c6a0a": "Disconnected",
-  "c719c0af0a477cb6": "Loading spaces…",
-  "4b9ab51a5332114d": "This spaces window exceeds the read limit.",
-  "e5b7844bb2294309": "No spaces in this window. Continue to the next window.",
-  "82e3cef08dc00bd1": "No spaces in this environment.",
-  "9311dc0dbd977be0": "Default space",
-  "f7d74b2dd9128dde": "Child pages",
-  "c26192106fa425ed": " · child pages",
-  "5a0d7bc8594bbe40": "Loading pages…",
-  "2e0966cd4cbcdae6": "No pages in this window. Continue to the next window.",
-  "e61fd73217de3281": "No pages here yet. Create pages on desktop.",
-  "2074854f13c0e488": "First pages",
-  "83be54d0f721d40e": "Next pages",
-  "4b6953b75d249064": [
-    "Synced from ",
-    [
-      "title"
-    ]
-  ],
-  "234186e8cb62f55f": "Synced block",
-  "5fd82520ca692519": "Could not load the original.",
-  "43eeacc7f47ba9dd": "Loading the original…",
-  "8b604ea28030a4dd": "The original is longer than this preview. Open it on its page to read the rest.",
-  "2d57431fcd618869": "The original synced block was deleted.",
-  "51ba106966f01aea": "The original is unavailable (it may be in Trash).",
-  "cdb991183d0b6df8": "Core block actions are unavailable",
-  "e45c6af5f891717f": "Could not retain the draft",
-  "46c017c0edcbbe8d": "Finish the active native input before saved content Undo/Redo",
-  "d4882a51761b21c4": "This saved change includes content or attributes that are read-only on mobile",
-  "acc1647ec911a877": "Wait for the current page operation",
-  "92ed170e41d873df": "Saved content Undo/Redo is unavailable",
-  "a5979db3df7a5e9b": "Could not update the page",
-  "cc460f4f43a693d1": "Image could not load. Refresh its signed URL or save the original.",
-  "d5d5f338b7b29b48": "Native editor rejected this change",
-  "60ceb6a60f87204a": "Could not update the page share. Try again.",
-  "517a6092960a5472": "Page links are off. Turn on Page links in Settings > Labs on the machine running T2 Code.",
-  "fec0bd32ba1fc8bf": "Page links need T2 Connect running on that machine. Link it there, then try again.",
-  "a8b68b4347b440eb": "Could not refresh this page",
-  "e0717016cbe67f6b": "The page changed. Open the first window to continue.",
-  "12f0de3e739e069a": "Could not load this page.",
-  "9d7cb65aeb0185c0": "Current-source opening requires live read access and reference resolution.",
-  "d54c0c749cfbe87d": "Current source is stale, deleted, in trash or unavailable. The reference is retained.",
-  "3265a1edfdb06532": "Environment settings",
-  "e5d6452f7cc33d19": "Zapisz obraz",
-  "206e7ded56e57bd0": "Zapisano w Zdjęciach",
-  "5d9ec13a4496fad2": "Nie udało się zapisać obrazu",
-  "36ee1471ef22fd23": "Allow T2 Code to add photos in Settings.",
+  "fac006738a9bb6b1": "Udostępnij link",
+  "155b5572ac312150": "Nie udało się udostępnić pliku",
+  "aaa8d2ef5b9ce1ab": "Zapisz film",
   "02a856cd05be1a3a": "Udostępnij",
   "a2abf7c762846f68": "Obraz",
   "0b303b3ba7026e1f": "Pliki",
@@ -772,21 +411,16 @@
   "421f8e0c86477b36": "Showing the first matches. Refine the search to narrow them.",
   "3e7ac644de5ef747": "Szukaj plików",
   "54b1dcb4f1e09e57": "Ładowanie PDF...",
-  "415e676c3e0dd740": "PDF exceeds the supported 2,000-page bound or its source changed.",
-  "553b9d9cfd326cd6": "PDF page or source is unavailable.",
-  "dc4da462c0d5e228": "The PDF could not be rendered. It may be damaged or password protected.",
   "78f92f77b25e0470": "Nie udało się wczytać PDF",
   "64419c6b039ed4f0": "Nie udało się wczytać pliku PDF.",
+  "3d7f0127e2fee356": "Zapisywanie…",
+  "c8e72948aaef7156": "Zapisano",
+  "d7607321ec3bd1a8": "Zapisz",
+  "4a9289e77a1b2b26": "Otwieranie arkusza udostępniania…",
   "0510d67033913b3f": "Nie udało się przeglądać tego ZIP-a",
-  "af8f2a96e9672196": [
-    [
-      "error"
-    ],
-    " Zapisz ZIP, aby otworzyć go w innej aplikacji."
-  ],
+  "af8f2a96e9672196": [["error"], " Zapisz ZIP, aby otworzyć go w innej aplikacji."],
   "7fcd2323ff2d0db8": "Może być niekompletny lub uszkodzony. Zapisz ZIP, aby otworzyć go w innej aplikacji.",
   "ff043b6f11a3c75e": "Ten plik jest za duży, aby wyświetlić podgląd.",
-  "c93f1b3dfbe58a92": "Za duży, aby przeglądać tutaj",
   "b401dc3c2f7e61bb": "Nie udało się pobrać tego ZIP-a",
   "8c18fd07bd45995d": "Sprawdź połączenie z tym środowiskiem i spróbuj ponownie.",
   "da7046455e7d4ecb": "Otwieranie ZIP-a...",
@@ -799,54 +433,23 @@
       "count",
       "plural",
       {
-        "few": [
-          "Filtruj ",
-          [
-            "count"
-          ],
-          " pliki"
-        ],
-        "many": [
-          "Filtruj ",
-          [
-            "count"
-          ],
-          " plików"
-        ],
-        "one": [
-          "Filtruj ",
-          [
-            "count"
-          ],
-          " plik"
-        ],
-        "other": [
-          "Filtruj ",
-          [
-            "count"
-          ],
-          " plików"
-        ]
+        "few": ["Filtruj ", ["count"], " pliki"],
+        "many": ["Filtruj ", ["count"], " plików"],
+        "one": ["Filtruj ", ["count"], " plik"],
+        "other": ["Filtruj ", ["count"], " plików"]
       }
     ]
   ],
-  "33d20d9ca15c2e17": [
-    "Żaden plik nie pasuje do “",
-    [
-      "query"
-    ],
-    "”"
-  ],
+  "33d20d9ca15c2e17": ["Żaden plik nie pasuje do “", ["query"], "”"],
   "3972e1cb9bc856a8": "Ten ZIP jest pusty",
   "c3ecfc7040383c5e": "Filtr sprawdza nazwy plików i ścieżki folderów.",
   "a56ad1edaf7b6799": "Nie ma plików.",
   "79ffc779b271fe0b": [["count", "plural", { "few": [["count"], " pliki"], "many": [["count"], " plików"], "one": [["count"], " plik"], "other": [["count"], " plików"] }]],
   "dacf5e91681c0bf1": "Wstecz",
+  "c93f1b3dfbe58a92": "Za duży, aby przeglądać tutaj",
   "e484739922d1e141": [
     "Podglądy kończą się na ",
-    [
-      "size"
-    ],
+    ["size"],
     ". Zapisz plik, aby otworzyć go w innej aplikacji."
   ],
   "e37a0d0f47315ac9": [
@@ -854,34 +457,10 @@
       "seconds",
       "plural",
       {
-        "few": [
-          "Pozostało około ",
-          [
-            "seconds"
-          ],
-          " sekundy"
-        ],
-        "many": [
-          "Pozostało około ",
-          [
-            "seconds"
-          ],
-          " sekund"
-        ],
-        "one": [
-          "Pozostało około ",
-          [
-            "seconds"
-          ],
-          " sekundy"
-        ],
-        "other": [
-          "Pozostało około ",
-          [
-            "seconds"
-          ],
-          " sekund"
-        ]
+        "few": ["Pozostało około ", ["seconds"], " sekundy"],
+        "many": ["Pozostało około ", ["seconds"], " sekund"],
+        "one": ["Pozostało około ", ["seconds"], " sekundy"],
+        "other": ["Pozostało około ", ["seconds"], " sekund"]
       }
     ]
   ],
@@ -891,34 +470,10 @@
       "minutes",
       "plural",
       {
-        "few": [
-          "Pozostały około ",
-          [
-            "minutes"
-          ],
-          " minuty"
-        ],
-        "many": [
-          "Pozostało około ",
-          [
-            "minutes"
-          ],
-          " minut"
-        ],
-        "one": [
-          "Pozostała około ",
-          [
-            "minutes"
-          ],
-          " minuta"
-        ],
-        "other": [
-          "Pozostało około ",
-          [
-            "minutes"
-          ],
-          " minut"
-        ]
+        "few": ["Pozostały około ", ["minutes"], " minuty"],
+        "many": ["Pozostało około ", ["minutes"], " minut"],
+        "one": ["Pozostała około ", ["minutes"], " minuta"],
+        "other": ["Pozostało około ", ["minutes"], " minut"]
       }
     ]
   ],
@@ -933,9 +488,7 @@
   "cc68f10e6c5a1150": "Agenci ciągle czekają, aż system zwolni pamięć, więc mogą przestać odpowiadać. Zatrzymanie największego agenta pomoże pozostałym.",
   "86bfd4007360f1b2": "Gdy dysk się zapełni, agenci przestaną działać. Usuń niepotrzebne worktree.",
   "01b4c3288408c6ce": [
-    [
-      "free"
-    ],
+    ["free"],
     " left where T2 Code keeps its data and worktrees. Agents fail once it is full. Remove worktrees you no longer need."
   ],
   "a2ef71d438eccb33": "Niektóre zadania czekają na wolny procesor.",
@@ -943,13 +496,7 @@
   "8331636ba4228be0": [["agent"], " (współdzielony)"],
   "c1063e828b48acfd": "Nie udało się wymusić zatrzymania agenta",
   "64fc680292b5ee66": "Wymusić zatrzymanie agenta?",
-  "55ea72d3bd6f2b84": [
-    "Wymuszone zatrzymanie kończy procesy ",
-    [
-      "name"
-    ],
-    " i jego turę."
-  ],
+  "55ea72d3bd6f2b84": ["Wymuszone zatrzymanie kończy procesy ", ["name"], " i jego turę."],
   "59e5d2811cc6d5c8": "Wymuś zatrzymanie",
   "88f29e56d5447e8d": "Zatrzymywanie...",
   "40bad16ca15b4cb8": "Usunąć oczekujące zadanie?",
@@ -959,24 +506,13 @@
   "83a3930d77ed6c30": "The task is being sent.",
   "170a65c89426fe11": "Nie udało się uruchomić wątku",
   "ee0820e62d23424b": "Sends when its environment reconnects.",
-  "0664e8245ff87941": [
-    "Sends when ",
-    [
-      "environment"
-    ],
-    " reconnects."
-  ],
+  "0664e8245ff87941": ["Sends when ", ["environment"], " reconnects."],
   "70989c70aca57392": "Niewysłane",
   "52bae2226f9ab016": "Usuń",
   "f2c2d92538d121a6": "Niepowodzenie",
   "0f5b427987aa98b9": "Szkic",
   "886e14ffa9ebceea": "Wyśle po ponownym połączeniu",
-  "a71dbfe78544267d": [
-    "Usuń ",
-    [
-      "title"
-    ]
-  ],
+  "a71dbfe78544267d": ["Usuń ", ["title"]],
   "f633934087f0e639": "Przypięte",
   "ea787f86d6102a07": "Aktywne",
   "0cf13c0cce4c25bc": "Uśpione",
@@ -989,7 +525,19 @@
   "1f2a2df3d9d79339": [["section"], " (", ["count"], ")"],
   "d5b0e09ba936e07b": "Działające",
   "7a5fe3b80532692e": "Odłóż grupę",
-  "9d9449dceadb1b2c": [["count", "plural", { "few": ["Pokaż ", ["count"], " więcej"], "many": ["Pokaż ", ["count"], " więcej"], "one": ["Pokaż ", ["count"], " więcej"], "other": ["Pokaż ", ["count"], " więcej"] }]],
+  "9d9449dceadb1b2c": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Pokaż ", ["count"], " więcej"],
+        "many": ["Pokaż ", ["count"], " więcej"],
+        "one": ["Pokaż ", ["count"], " więcej"],
+        "other": ["Pokaż ", ["count"], " więcej"]
+      }
+    ]
+  ],
+  "a23adc330fb9a3a3": "Pokaż mniej",
   "9b51a3499fc09585": "Niestandardowe…",
   "41a56c46e2dd681d": "Odepnij grupę",
   "4da8560a17b4d404": "Przypnij grupę",
@@ -1013,54 +561,18 @@
   "1afc6188772d29dd": "Nie udało się uśpić wątku",
   "feb74aaaa671c005": "Ten czas uśpienia już minął. Wybierz inny czas.",
   "ac0e7f48d9a9bd7e": "Uśpij",
-  "b457763e63509c34": [
-    "Wybierz, kiedy uśpić ",
-    [
-      "title"
-    ]
-  ],
+  "b457763e63509c34": ["Wybierz, kiedy uśpić ", ["title"]],
   "ec4f6e28432c3506": "Uśpij do",
-  "e881e0167d419c25": [
-    [
-      "title"
-    ],
-    " (zaznaczony)"
-  ],
-  "d94129ffe0e9924e": [
-    [
-      "title"
-    ],
-    " (niezaznaczony)"
-  ],
+  "e881e0167d419c25": [["title"], " (zaznaczony)"],
+  "d94129ffe0e9924e": [["title"], " (niezaznaczony)"],
   "d49a2e7210b8429e": "Zarchiwizuj",
-  "b824dc7196e552ef": [
-    "Zarchiwizuj ",
-    [
-      "title"
-    ]
-  ],
+  "b824dc7196e552ef": ["Zarchiwizuj ", ["title"]],
   "9a51a5f0242574c1": "Obudź",
-  "15261d0bfcaedaa1": [
-    "Obudź ",
-    [
-      "title"
-    ],
-    " teraz"
-  ],
+  "15261d0bfcaedaa1": ["Obudź ", ["title"], " teraz"],
   "a3f19ba5f71bb931": "Cofnij dokończenie",
-  "a7795d3f8e482c38": [
-    "Cofnij dokończenie ",
-    [
-      "title"
-    ]
-  ],
+  "a7795d3f8e482c38": ["Cofnij dokończenie ", ["title"]],
   "768276567a03861e": "Dokończ",
-  "aad5a5d9845ece1b": [
-    "Dokończ ",
-    [
-      "title"
-    ]
-  ],
+  "aad5a5d9845ece1b": ["Dokończ ", ["title"]],
   "ab1555e69ea98628": "Nowy wątek na gałęzi",
   "646a8bc95b317f8c": "Kopiuj wątek",
   "90b4f7b247511d54": "Kopiuj ID wątku",
@@ -1076,138 +588,41 @@
   "9d28d58651b90271": "Oznacz jako nieprzeczytane",
   "be9c6f9e4e9bd781": "Zamień w projekt",
   "b4ed06cfd051c3f4": "Obudź wątek",
-  "4155b76a259950e4": [
-    "Dokończ (",
-    [
-      "count"
-    ],
-    ")"
-  ],
-  "6b3182e820b112bf": [
-    "Cofnij dokończenie (",
-    [
-      "count"
-    ],
-    ")"
-  ],
-  "9880288bddc83b5a": [
-    "Zarchiwizuj (",
-    [
-      "count"
-    ],
-    ")"
-  ],
-  "09c559484f1464e3": [
-    "Uśpij (",
-    [
-      "count"
-    ],
-    ")"
-  ],
-  "28fac855eaafbc19": [
-    "Obudź (",
-    [
-      "count"
-    ],
-    ")"
-  ],
-  "cf2eb95127c7b368": [
-    "Przypnij (",
-    [
-      "count"
-    ],
-    ")"
-  ],
-  "b94750dcbef2bb4d": [
-    "Odepnij (",
-    [
-      "count"
-    ],
-    ")"
-  ],
-  "d5c00487eb087c4c": [
-    "Wygeneruj tytuły ponownie (",
-    [
-      "count"
-    ],
-    ")"
-  ],
+  "4155b76a259950e4": ["Dokończ (", ["count"], ")"],
+  "6b3182e820b112bf": ["Cofnij dokończenie (", ["count"], ")"],
+  "9880288bddc83b5a": ["Zarchiwizuj (", ["count"], ")"],
+  "09c559484f1464e3": ["Uśpij (", ["count"], ")"],
+  "28fac855eaafbc19": ["Obudź (", ["count"], ")"],
+  "cf2eb95127c7b368": ["Przypnij (", ["count"], ")"],
+  "b94750dcbef2bb4d": ["Odepnij (", ["count"], ")"],
+  "d5c00487eb087c4c": ["Wygeneruj tytuły ponownie (", ["count"], ")"],
   "d16419640330f989": "Wygeneruj tytuły ponownie",
-  "0dd9c50df357f591": [
-    "Oznacz jako nieprzeczytane (",
-    [
-      "count"
-    ],
-    ")"
-  ],
-  "fc5b2a4b55f5fcc0": [
-    "Usuń (",
-    [
-      "count"
-    ],
-    ")"
-  ],
+  "0dd9c50df357f591": ["Oznacz jako nieprzeczytane (", ["count"], ")"],
+  "fc5b2a4b55f5fcc0": ["Usuń (", ["count"], ")"],
   "8738fbeb3a1cf5db": [
     [
       "count",
       "plural",
       {
-        "one": [
-          "Zaznaczono ",
-          [
-            "count"
-          ]
-        ],
-        "few": [
-          "Zaznaczono ",
-          [
-            "count"
-          ]
-        ],
-        "many": [
-          "Zaznaczono ",
-          [
-            "count"
-          ]
-        ],
-        "other": [
-          "Zaznaczono ",
-          [
-            "count"
-          ]
-        ]
+        "one": ["Zaznaczono ", ["count"]],
+        "few": ["Zaznaczono ", ["count"]],
+        "many": ["Zaznaczono ", ["count"]],
+        "other": ["Zaznaczono ", ["count"]]
       }
     ]
   ],
+  "6f083128b9828423": "Odznacz wszystko",
+  "9dd213c5175c8eca": "Wybierz wszystkie",
+  "80573729671bc914": "Anuluj zaznaczenie",
   "3bcac46e6636e88c": [
     [
       "count",
       "plural",
       {
-        "few": [
-          [
-            "count"
-          ],
-          " rdzenie"
-        ],
-        "many": [
-          [
-            "count"
-          ],
-          " rdzeni"
-        ],
-        "one": [
-          [
-            "count"
-          ],
-          " rdzeń"
-        ],
-        "other": [
-          [
-            "count"
-          ],
-          " rdzenia"
-        ]
+        "few": [["count"], " rdzenie"],
+        "many": [["count"], " rdzeni"],
+        "one": [["count"], " rdzeń"],
+        "other": [["count"], " rdzenia"]
       }
     ]
   ],
@@ -1222,9 +637,9 @@
   "e45dcf348dd8213e": "To połączenie nie może zmieniać wątków.",
   "00fd39155f15d018": "Serwer tego środowiska nie obsługuje jeszcze dokańczania. Zaktualizuj serwer, aby używać funkcji Dokończ.",
   "1bc98082547bea7b": "Ten wątek pracuje. Najpierw go przerwij, a potem spróbuj ponownie.",
+  "d1d4186f433d5161": "Nie udało się przywrócić uśpienia",
   "62665fcc9d0035d5": "Nie udało się cofnąć odpięcia",
   "462b43405ff77a6b": "Nie udało się cofnąć dokończenia",
-  "d1d4186f433d5161": "Nie udało się przywrócić uśpienia",
   "94a3b12ed12fc440": "Nie udało się uśpić wątku.",
   "094a9abda77d1989": "Nie udało się cofnąć akcji wątku",
   "c81f48a1488d2e78": "Usunąć wątek?",
@@ -1265,10 +680,6 @@
   "b96257e741d2d341": "Tytuł wątku nie może być pusty.",
   "b6131c15e4f95d82": "Nie udało się zmienić nazwy wątku.",
   "34a59f5a86403a52": "Nie udało się zamienić wątku w projekt",
-  "eac26b9319c627b8": "Page…",
-  "ad65081d4e899f9e": "Search Spaces pages",
-  "670f073ffbe65748": "Block…",
-  "d9c16dcff850c1c4": "Search Spaces blocks",
   "97be0bc26acbaf9b": "Nie udało się przenieść wątku",
   "81e765a9d8205e0d": "Serwer tego środowiska nie obsługuje jeszcze zmieniania kolejności tych wątków. Zaktualizuj serwer, aby je ułożyć.",
   "a43197fc01c3931b": "Nie udało się przenieść wątku.",
@@ -1323,34 +734,10 @@
       "count",
       "plural",
       {
-        "one": [
-          "Nie udało się dokończyć ",
-          [
-            "count"
-          ],
-          " wątku"
-        ],
-        "few": [
-          "Nie udało się dokończyć ",
-          [
-            "count"
-          ],
-          " wątków"
-        ],
-        "many": [
-          "Nie udało się dokończyć ",
-          [
-            "count"
-          ],
-          " wątków"
-        ],
-        "other": [
-          "Nie udało się dokończyć ",
-          [
-            "count"
-          ],
-          " wątków"
-        ]
+        "one": ["Nie udało się dokończyć ", ["count"], " wątku"],
+        "few": ["Nie udało się dokończyć ", ["count"], " wątków"],
+        "many": ["Nie udało się dokończyć ", ["count"], " wątków"],
+        "other": ["Nie udało się dokończyć ", ["count"], " wątków"]
       }
     ]
   ],
@@ -1838,34 +1225,10 @@
       "count",
       "plural",
       {
-        "one": [
-          "Nie udało się oznaczyć ",
-          [
-            "count"
-          ],
-          " wątku jako nieprzeczytanego"
-        ],
-        "few": [
-          "Nie udało się oznaczyć ",
-          [
-            "count"
-          ],
-          " wątków jako nieprzeczytanych"
-        ],
-        "many": [
-          "Nie udało się oznaczyć ",
-          [
-            "count"
-          ],
-          " wątków jako nieprzeczytanych"
-        ],
-        "other": [
-          "Nie udało się oznaczyć ",
-          [
-            "count"
-          ],
-          " wątków jako nieprzeczytanych"
-        ]
+        "one": ["Nie udało się oznaczyć ", ["count"], " wątku jako nieprzeczytanego"],
+        "few": ["Nie udało się oznaczyć ", ["count"], " wątków jako nieprzeczytanych"],
+        "many": ["Nie udało się oznaczyć ", ["count"], " wątków jako nieprzeczytanych"],
+        "other": ["Nie udało się oznaczyć ", ["count"], " wątków jako nieprzeczytanych"]
       }
     ]
   ],
@@ -1879,34 +1242,10 @@
       "count",
       "plural",
       {
-        "one": [
-          "Nie udało się zarchiwizować ",
-          [
-            "count"
-          ],
-          " wątku"
-        ],
-        "few": [
-          "Nie udało się zarchiwizować ",
-          [
-            "count"
-          ],
-          " wątków"
-        ],
-        "many": [
-          "Nie udało się zarchiwizować ",
-          [
-            "count"
-          ],
-          " wątków"
-        ],
-        "other": [
-          "Nie udało się zarchiwizować ",
-          [
-            "count"
-          ],
-          " wątków"
-        ]
+        "one": ["Nie udało się zarchiwizować ", ["count"], " wątku"],
+        "few": ["Nie udało się zarchiwizować ", ["count"], " wątków"],
+        "many": ["Nie udało się zarchiwizować ", ["count"], " wątków"],
+        "other": ["Nie udało się zarchiwizować ", ["count"], " wątków"]
       }
     ]
   ],
@@ -1915,34 +1254,10 @@
       "count",
       "plural",
       {
-        "one": [
-          "Usunąć ",
-          [
-            "count"
-          ],
-          " wątek?"
-        ],
-        "few": [
-          "Usunąć ",
-          [
-            "count"
-          ],
-          " wątki?"
-        ],
-        "many": [
-          "Usunąć ",
-          [
-            "count"
-          ],
-          " wątków?"
-        ],
-        "other": [
-          "Usunąć ",
-          [
-            "count"
-          ],
-          " wątków?"
-        ]
+        "one": ["Usunąć ", ["count"], " wątek?"],
+        "few": ["Usunąć ", ["count"], " wątki?"],
+        "many": ["Usunąć ", ["count"], " wątków?"],
+        "other": ["Usunąć ", ["count"], " wątków?"]
       }
     ]
   ],
@@ -1951,32 +1266,16 @@
       "count",
       "plural",
       {
-        "one": [
-          "Ten ",
-          [
-            "count"
-          ],
-          " wątek zostanie trwale usunięty wraz z historią terminala."
-        ],
-        "few": [
-          "Te ",
-          [
-            "count"
-          ],
-          " wątki zostaną trwale usunięte wraz z historią terminala."
-        ],
+        "one": ["Ten ", ["count"], " wątek zostanie trwale usunięty wraz z historią terminala."],
+        "few": ["Te ", ["count"], " wątki zostaną trwale usunięte wraz z historią terminala."],
         "many": [
           "Tych ",
-          [
-            "count"
-          ],
+          ["count"],
           " wątków zostanie trwale usuniętych wraz z historią terminala."
         ],
         "other": [
           "Tych ",
-          [
-            "count"
-          ],
+          ["count"],
           " wątków zostanie trwale usuniętych wraz z historią terminala."
         ]
       }
@@ -1987,62 +1286,18 @@
       "count",
       "plural",
       {
-        "one": [
-          "Nie udało się usunąć ",
-          [
-            "count"
-          ],
-          " wątku"
-        ],
-        "few": [
-          "Nie udało się usunąć ",
-          [
-            "count"
-          ],
-          " wątków"
-        ],
-        "many": [
-          "Nie udało się usunąć ",
-          [
-            "count"
-          ],
-          " wątków"
-        ],
-        "other": [
-          "Nie udało się usunąć ",
-          [
-            "count"
-          ],
-          " wątków"
-        ]
+        "one": ["Nie udało się usunąć ", ["count"], " wątku"],
+        "few": ["Nie udało się usunąć ", ["count"], " wątków"],
+        "many": ["Nie udało się usunąć ", ["count"], " wątków"],
+        "other": ["Nie udało się usunąć ", ["count"], " wątków"]
       }
     ]
   ],
   "2c48d0c6ee3cc9ec": "teraz",
-  "be0b1613de92e6ea": [
-    [
-      "count"
-    ],
-    " min"
-  ],
-  "2623428ac6566efa": [
-    [
-      "count"
-    ],
-    " godz."
-  ],
-  "0494da6b334ce1dc": [
-    [
-      "count"
-    ],
-    " dni"
-  ],
-  "740d0e527a516259": [
-    [
-      "count"
-    ],
-    "w"
-  ],
+  "be0b1613de92e6ea": [["count"], " min"],
+  "2623428ac6566efa": [["count"], " godz."],
+  "0494da6b334ce1dc": [["count"], " dni"],
+  "740d0e527a516259": [["count"], "w"],
   "b4ccae094c938f64": "Wątek dokończony",
   "a8fc51f0b2663813": "Wątek uśpiony",
   "01d4c303ea0528cd": "Wątek odpięty",
@@ -2051,34 +1306,10 @@
       "count",
       "plural",
       {
-        "one": [
-          "Dokończono ",
-          [
-            "count"
-          ],
-          " wątek"
-        ],
-        "few": [
-          "Dokończono ",
-          [
-            "count"
-          ],
-          " wątki"
-        ],
-        "many": [
-          "Dokończono ",
-          [
-            "count"
-          ],
-          " wątków"
-        ],
-        "other": [
-          "Dokończono ",
-          [
-            "count"
-          ],
-          " wątków"
-        ]
+        "one": ["Dokończono ", ["count"], " wątek"],
+        "few": ["Dokończono ", ["count"], " wątki"],
+        "many": ["Dokończono ", ["count"], " wątków"],
+        "other": ["Dokończono ", ["count"], " wątków"]
       }
     ]
   ],
@@ -2087,34 +1318,10 @@
       "count",
       "plural",
       {
-        "one": [
-          "Uśpiono ",
-          [
-            "count"
-          ],
-          " wątek"
-        ],
-        "few": [
-          "Uśpiono ",
-          [
-            "count"
-          ],
-          " wątki"
-        ],
-        "many": [
-          "Uśpiono ",
-          [
-            "count"
-          ],
-          " wątków"
-        ],
-        "other": [
-          "Uśpiono ",
-          [
-            "count"
-          ],
-          " wątków"
-        ]
+        "one": ["Uśpiono ", ["count"], " wątek"],
+        "few": ["Uśpiono ", ["count"], " wątki"],
+        "many": ["Uśpiono ", ["count"], " wątków"],
+        "other": ["Uśpiono ", ["count"], " wątków"]
       }
     ]
   ],
@@ -2123,34 +1330,10 @@
       "count",
       "plural",
       {
-        "one": [
-          "Odpięto ",
-          [
-            "count"
-          ],
-          " wątek"
-        ],
-        "few": [
-          "Odpięto ",
-          [
-            "count"
-          ],
-          " wątki"
-        ],
-        "many": [
-          "Odpięto ",
-          [
-            "count"
-          ],
-          " wątków"
-        ],
-        "other": [
-          "Odpięto ",
-          [
-            "count"
-          ],
-          " wątków"
-        ]
+        "one": ["Odpięto ", ["count"], " wątek"],
+        "few": ["Odpięto ", ["count"], " wątki"],
+        "many": ["Odpięto ", ["count"], " wątków"],
+        "other": ["Odpięto ", ["count"], " wątków"]
       }
     ]
   ],
@@ -2170,35 +1353,15 @@
   "a08dc15d5a75f0af": "Tytuł",
   "9c14882e16c9eef8": "Pisz w Markdown…",
   "08e6731c7e71f01a": "Nie możesz edytować tego zgłoszenia.",
-  "3d7f0127e2fee356": "Zapisywanie…",
-  "c8e72948aaef7156": "Zapisano",
-  "d7607321ec3bd1a8": "Zapisz",
   "f014b8c4f111a8d0": "Nie udało się zmienić etykiet",
   "ceb04aa7bec4922a": "Zmiana etykiet wymaga dostępu do triage na tym trackerze.",
   "bc34dd4771eb7472": "Nie udało się zmienić przydzielonych",
   "6c153c606975ca7d": "Zmiana przydzielonych wymaga dostępu do triage na tym trackerze.",
-  "49e9fd60a80f16b4": [
-    "Stan zgłoszenia, ",
-    [
-      "state"
-    ]
-  ],
+  "49e9fd60a80f16b4": ["Stan zgłoszenia, ", ["state"]],
   "10970e64555d9978": "Stan zgłoszenia",
   "dba9c00ab2c89e1a": "Nieznany autor",
-  "1f2a1a01291a134d": [
-    "Closed ",
-    [
-      "time"
-    ],
-    " ago"
-  ],
-  "e6b4b5bdcd6e1fdd": [
-    "Opened ",
-    [
-      "time"
-    ],
-    " ago"
-  ],
+  "1f2a1a01291a134d": ["Closed ", ["time"], " ago"],
+  "e6b4b5bdcd6e1fdd": ["Opened ", ["time"], " ago"],
   "da726a0e478a93bd": "Edytuj",
   "c250e7baa84197cf": "Dodaj etykiety",
   "f44329dc97a47c84": "brak",
@@ -2223,34 +1386,10 @@
       "count",
       "plural",
       {
-        "few": [
-          "Aktywność · ",
-          [
-            "count"
-          ],
-          " komentarze"
-        ],
-        "many": [
-          "Aktywność · ",
-          [
-            "count"
-          ],
-          " komentarzy"
-        ],
-        "one": [
-          "Aktywność · ",
-          [
-            "count"
-          ],
-          " komentarz"
-        ],
-        "other": [
-          "Aktywność · ",
-          [
-            "count"
-          ],
-          " komentarzy"
-        ]
+        "few": ["Aktywność · ", ["count"], " komentarze"],
+        "many": ["Aktywność · ", ["count"], " komentarzy"],
+        "one": ["Aktywność · ", ["count"], " komentarz"],
+        "other": ["Aktywność · ", ["count"], " komentarzy"]
       }
     ]
   ],
@@ -2258,12 +1397,7 @@
   "c3df902b7fb471d4": "Otwórz na trackerze",
   "3e8600bbd366d3b6": "Skopiuj link",
   "ca8e4f30a27fbf0a": "Udostępnij…",
-  "6be8c19493f7e7de": [
-    [
-      "scope"
-    ],
-    " · Offline"
-  ],
+  "6be8c19493f7e7de": [["scope"], " · Offline"],
   "643abdf3e75bfc11": "Akcje zgłoszenia",
   "c28af7f82321f337": "Zostaw komentarz",
   "0b5fd614f5e2d41c": "Otwarte",
@@ -2281,8 +1415,8 @@
   "ae0851d12d2bdf5d": "Zgłoszenia z projektów Twoich środowisk pojawiają się tutaj.",
   "06f372b474ad4cc7": "Środowisko offline",
   "d499607681259951": "Połącz ponownie, aby wczytać zgłoszenia.",
-  "a336002f298c4dfa": "Update the environment's T2 Code server to browse issues.",
   "9d4dd7d1d3c2c1bf": "Zgłoszenia niedostępne",
+  "a336002f298c4dfa": "Update the environment's T2 Code server to browse issues.",
   "a20baba0c6f9c47f": "Połącz środowisko",
   "6302509a41c43566": "Dodaj środowisko w Ustawieniach, aby przeglądać jego zgłoszenia.",
   "ee07a37a7d4fa36f": "Pobranie następnej strony nie powiodło się.",
@@ -2292,12 +1426,7 @@
   "5e187b57c02408b8": "Zgłoszenia przydzielone do mnie",
   "4414a8cc89aee2a4": "Filtruj według stanu",
   "f2fd6e03515d9abc": "Filtruj według udziału",
-  "7a821793d52b4864": [
-    "Etykiety ",
-    [
-      "count"
-    ]
-  ],
+  "7a821793d52b4864": ["Etykiety ", ["count"]],
   "4ca6604763ab9ec4": "Przydzielony",
   "259ecde6f0782070": "Sortuj zgłoszenia",
   "e680f3baa388d993": "Szukaj zgłoszeń",
@@ -2314,12 +1443,7 @@
   "2ea232f9a98b7594": "Przełącz inspektor",
   "674a06a6b0479a5a": "Przełącz pasek boczny",
   "9a9813c9ac981d18": "Triage zgłoszenia",
-  "6c4164f24180e0ec": [
-    "Na ",
-    [
-      "environment"
-    ]
-  ],
+  "6c4164f24180e0ec": ["Na ", ["environment"]],
   "c994fd04f92ed6ed": "Na tej maszynie",
   "abd95723403df0ca": [
     "Nowy wątek w ",
@@ -3989,26 +3113,13 @@
   "bb9c3e90a29d5145": "This device caches each environment's thread list, opened threads and server config in the app cache directory so threads paint before they load. Clearing it keeps your environments, sign-ins and settings; the cache refills as you use the app. Android may also clear it when storage runs low.",
   "fc4c03fcf791c13d": [
     "This device caches each environment's thread list, opened threads and server config under ",
-    [
-      "path"
-    ],
+    ["path"],
     " so threads paint before they load. Clearing it keeps your environments, sign-ins and settings; the cache refills as you use the app. iOS may also clear it when storage runs low."
   ],
   "d08ab04f7b784240": "Cached environments",
   "544ce45e6b104f54": "No environments are cached.",
-  "1ad69e8ba2851141": [
-    "Clear ",
-    [
-      "environment"
-    ]
-  ],
-  "1f49d2286f0424fb": [
-    "Tap again to clear ",
-    [
-      "environment"
-    ],
-    "'s cache"
-  ],
+  "1ad69e8ba2851141": ["Clear ", ["environment"]],
+  "1f49d2286f0424fb": ["Tap again to clear ", ["environment"], "'s cache"],
   "4b2bd36b3e5f58d9": "Clear all cached data",
   "811c1bfb99017709": "Tap again to clear every environment's cache",
   "e6a12b29a5c2e085": "Szukaj pakietów",
@@ -4016,30 +3127,14 @@
   "79c64e09a4ca4087": "No licenses match that search.",
   "d9eefb80ec6ca9b2": "This license notice is unavailable.",
   "4fa0e35cea153c02": "Project source",
-  "e2b627ac127b8f23": [
-    "Serwer zwrócił status ",
-    [
-      "status"
-    ],
-    "."
-  ],
+  "e2b627ac127b8f23": ["Serwer zwrócił status ", ["status"], "."],
   "f1717c61ed32a017": "Nie udało się wczytać strony.",
   "c6b699978e3dfc11": "Couldn't load the legal documents",
-  "0b069aa27d11360d": "Spróbuj ponownie",
   "ca49803f0ea85df9": "Diagnostyka połączeń",
   "529a904149d3529b": [
     "When the app connects to a computer through ",
-    [
-      "product"
-    ],
+    ["product"],
     ", it records how long each step took, any error type, an ID for this app session, and the app version. Traces never include your threads, prompts, or code."
-  ],
-  "cfae27073d1b512c": [
-    "When the app connects to a computer through ",
-    [
-      "product"
-    ],
-    ", it sends the T2 Code team how long each step took, any error type, an ID for this app session, and the app version. Traces never include your threads, prompts, or code."
   ],
   "ae81653f020635c8": "Wysyłaj ślady połączeń",
   "16f7045d6e848fd9": "Awarie przy uruchamianiu",
@@ -4048,7 +3143,6 @@
   "551565c1486bab13": "W ciągu ostatnich 7 dni nic nie spowodowało awarii aplikacji podczas uruchamiania.",
   "21909c9df33e218b": "Akcje",
   "45ec6d84fb794278": "Paste or share the report into a GitHub issue. It contains the app version, the JavaScript error message, and the component stack. Error messages can quote values from the app, so read it over before sharing.",
-  "f0f10661820bdfea": "Skopiowano",
   "b2f86b4d505ef0ab": "Skopiuj raport awarii",
   "6aadf8f63ee2f29a": "Share crash report",
   "99f461386ef60b26": "Preparing report…",
@@ -4067,24 +3161,11 @@
   "01b45ad6a6f25940": "Nieprawidłowy kod QR",
   "67fd501fd7aa6a46": "Zeskanowany kod QR nie został rozpoznany.",
   "43f4881f5172b3f8": "Dotknij, aby zeskanować",
-  "fe7ed9a799b19956": [
-    "Zeskanuj kod z ",
-    [
-      "command"
-    ],
-    " lub z ustawień Połączeń na komputerze"
-  ],
+  "fe7ed9a799b19956": ["Zeskanuj kod z ", ["command"], " lub z ustawień Połączeń na komputerze"],
   "aa07e5e83f9b1045": "Albo wpisz go",
   "85a52700c61c0ced": "Adres",
   "0c883e0c85fa0dc2": "Kod",
   "1beaf4a85c14844b": "Kod parowania",
-  "a6f077327d36a290": [
-    "Create a pairing code on ",
-    [
-      "environment"
-    ],
-    ", in its Settings → Sharing & access or with `t2 auth pairing create`, and enter it here."
-  ],
   "db241d2806290873": "Dla maszyn w Twojej sieci lokalnej lub tailnecie. Maszyna zachowuje własne dane uwierzytelniające dostawcy.",
   "28bf693bf7f84961": "Albo skorzystaj z zarządzanego Relay",
   "09133bc7b1948c35": "Dodaj dostawcę",
@@ -4125,12 +3206,7 @@
   "f81a46ae2bdf1781": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Zen shows only final answers. Approvals, questions, and errors always show.",
   "55aec29d7cfee3b8": "Tekst",
   "f4ae9e9654a0e0dc": "Rozmiar tekstu",
-  "0fd6203341cdd1b0": [
-    [
-      "size"
-    ],
-    " pt"
-  ],
+  "0fd6203341cdd1b0": [["size"], " pt"],
   "32021d835fb856bd": "Czcionka",
   "a7d79ed035f9a50a": "Czcionka o stałej szerokości",
   "5ca31f8a5e4fdd78": "Kod i diffy",
@@ -4138,16 +3214,12 @@
   "ba5546045af86fc2": "Rozmiar czcionki",
   "65ff4c2423e824b4": "Łamanie słów",
   "47918b4364fd4f57": "Terminal",
+  "c3a48b9bbe9004ae": "Pokaż wykorzystane limity",
+  "9fb5b0ab2b41bf4d": "Wypełniaj paski limitów od 0% do 100% wykorzystania zamiast zmniejszać pozostały limit.",
   "7ce1b1a6af4ca98c": "Nie udało się odarchiwizować wątku.",
   "042e6c3043feea7e": "Nie udało się odarchiwizować wątku",
   "10cef7320fb0d0e9": "Przywróć z archiwum",
-  "da15b6249d6f5e8c": [
-    "Przywróć ",
-    [
-      "title"
-    ],
-    " z archiwum"
-  ],
+  "da15b6249d6f5e8c": ["Przywróć ", ["title"], " z archiwum"],
   "3f60320bf9dc8087": "Usuń",
   "bf9237df788d3b3c": "Sortuj po dacie archiwizacji",
   "d17f0d32825215a6": "Najpierw najnowsze",
@@ -4211,6 +3283,10 @@
   "f162c234def3ab67": "Tried in this order. Add a route by pairing this environment again with a link from another network.",
   "d6d44db75e57322b": "W użyciu",
   "40f2237f3d34185f": "Logowanie odmówione",
+  "e0714695efb14842": "znaleziono automatycznie",
+  "7277ba8fdbec9bf4": "sparowano bezpośrednio",
+  "ef47854ab3206640": "Parowanie…",
+  "38d7dab5d4d934bd": "Sparuj bezpośrednio",
   "56a8ce1ec65b9995": ["Zaktualizowano do ", ["version"], "."],
   "33568e1ec527ca9b": "Ponowne uruchamianie i łączenie…",
   "b87311431b699e09": "Instalowanie aktualizacji…",
@@ -4319,7 +3395,6 @@
   "7b645ac406ceafe3": ["Ustawienie urządzenia nie zostało zapisane. Nowe ustawienie zastosowano do: ", ["environments"], "."],
   "63b1d0d5fac389c6": "Live Activities niedostępne",
   "afe11ecd36dac56f": "Nie udało się włączyć aktualizacji aktywności agenta.",
-  "d54834c9ff78cc32": "Nie udało się wyłączyć aktualizacji aktywności agenta.",
   "8550992440d452e9": "Aktualizacje na żywo agenta",
   "6d63f6013a39f986": "Bieżąca aktywność agenta",
   "776b65760a83bf16": "Aktualizacje Live Activity",
@@ -4653,6 +3728,14 @@
   "fd51645cde0e6cce": "sekcja robocza",
   "92d59673ade785d3": "use last project",
   "f5de81fe9637381f": "nowe wątki",
+  "1eeeba74738311e6": "pokaż wykorzystane limity",
+  "c574c9ec59fa6145": "limity użycia",
+  "772245fdd12318ab": "paski użycia",
+  "71c594e13438765f": "kierunek paska",
+  "24c14f913d529100": "wykorzystano",
+  "5850f79d2878dffd": "pozostało",
+  "60c30249e2f08911": "limit",
+  "d3763974939986f2": "procent",
   "188778c40233720d": "motyw",
   "43d902dbe42420e5": "tryb ciemny",
   "5f26aef235acd5f7": "tryb jasny",
@@ -13383,7 +12466,13 @@
   "45ec8af7ad5160ba": "Nie udało się wczytać modeli transkrypcji",
   "7ee572efc5170f66": [
     [
-      "environment"
+      "term",
+      "select",
+      {
+        "cr": "zgłoszenia zmiany",
+        "mr": "merge requesta",
+        "other": "pull requesta"
+      }
     ],
     " nie zwróciło listy modeli."
   ],
@@ -13611,7 +12700,14 @@
   "8ecb601325fea12b": [
     "Otwórz ",
     [
-      "title"
+      "count",
+      "plural",
+      {
+        "few": ["Pokaż wszystkie ", ["count"], " głosy"],
+        "many": ["Pokaż wszystkie ", ["count"], " głosów"],
+        "one": ["Pokaż ", ["count"], " głos"],
+        "other": ["Pokaż wszystkie ", ["count"], " głosu"]
+      }
     ]
   ],
   "d9209e3f3cade31a": [
@@ -14304,7 +13400,14 @@
   "33b3a991b631fde5": [
     "Otwórz czat boczny ",
     [
-      "title"
+      "count",
+      "plural",
+      {
+        "few": [["count"], " uśpione wątki"],
+        "many": [["count"], " uśpionych wątków"],
+        "one": [["count"], " uśpiony wątek"],
+        "other": [["count"], " uśpionych wątków"]
+      }
     ]
   ],
   "fb66d39aaa1fec32": [

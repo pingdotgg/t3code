@@ -67,6 +67,7 @@ export class PlatformEnvironmentRemovalError extends Schema.TaggedError<Platform
 
 interface RegistrationOptions {
   readonly knownAddressOnly?: boolean;
+  readonly useRegistrationLabel?: boolean;
   readonly sshTunnelClaim?: string;
   readonly adopt?: number;
   readonly directPairing?: { readonly generation: number; readonly routeId: string };
@@ -702,8 +703,6 @@ export const make = Effect.gen(function* () {
         const pinned = (yield* Ref.get(pinnedEnvironmentIds)).has(environmentId);
         let entry: ConnectionCatalogEntry = pinned ? { ...registered, pinned: true } : registered;
         if (previous !== undefined) {
-          const existing = connectionRoutes(previous);
-          const sameAddress = findRouteToSameAddress(existing, incoming);
           const routes = existing.filter(
             (existing) =>
               existing !== sameAddress ||

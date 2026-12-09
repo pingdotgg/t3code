@@ -5,7 +5,6 @@ import { EnvironmentHttpApi } from "@t2code/contracts/environmentHttp";
 import { managedCapabilityDenial } from "@t2code/contracts/managedPolicy";
 import { type PeerLink, type PeerLinkCreateInput, type PeerLinkName, type PeerLinkSummary, PeerLinkError } from "@t2code/contracts/peerLink";
 import * as NodeSqliteClient from "@t2code/shared/nodeSqliteClient";
-import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";

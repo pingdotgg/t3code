@@ -49,7 +49,7 @@ Deployment and Clerk configuration live in the [Connect setup runbook](../operat
      inbox are not stranded: the inbox signs each one again when it sends it
      ([`deliveryProof.ts`](../../infra/relay/src/hooks/deliveryProof.ts)).
 
-  Older builds never fetch manifests: from step 3 they reject every relay token, so T3 Connect
+  Older builds never fetch manifests: from step 3 they reject every relay token, so T2 Connect
   stops working for them. Updating fixes that on its own, because the updated server follows the
   manifests from the key it pinned. Otherwise the user must relink (`t3 connect link`), which pins
   the relay's current key. Relinking does not help once the relay signs only with a post-quantum
@@ -90,15 +90,15 @@ Deployment and Clerk configuration live in the [Connect setup runbook](../operat
   Connect session it asks for a pairing code bound to that session's DPoP key (`bindToSessionKey`),
   so a code read off a plain-HTTP LAN is useless to anyone else, and redeems it on the found
   address. The result is an ordinary renewable pairing the host lists and revokes, and the client
-  marks the route `pairedOver: "t3-connect"` so a Connect sign-out or account switch removes it.
+  marks the route `pairedOver: "t2-connect"` so a Connect sign-out or account switch removes it.
 - **Linked hosts also listen on private networks.** The tunnel already publishes the host's whole
-  HTTP surface, so while T3 Connect is on,
+  HTTP surface, so while T2 Connect is on,
   [`PrivateNetworkListener`](../../apps/server/src/environment/PrivateNetworkListener.ts) serves the
   same port on this machine's LAN and tailnet addresses and nowhere else. On a Linux VM it serves
   only the tailnet: a provider can put other customers on the VM's private network, and not every
   provider answers the metadata check that recognizes a cloud. The server's own host
   stays loopback: session cookies, pairing URLs, and the auth policy follow that value, so widening
-  it instead would sign browsers out. An explicit `T3CODE_HOST` turns this off; `T3CODE_LAN=false`
+  it instead would sign browsers out. An explicit `T2CODE_HOST` turns this off; `T2CODE_LAN=false`
   does not, because every new service is installed with it.
 - **Anti-hijack and anti-SSRF rules.** Managed tunnels expose only the server's own loopback HTTP
   origin (ignoring caller-supplied origins). The relay refuses to relink an active environment ID

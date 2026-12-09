@@ -501,7 +501,7 @@ it.effect("a definition without a payload is reported and keeps the other files'
     const { fileSystem, at, runtime } = yield* setup();
     yield* fileSystem.writeFileString(
       at("nopayload.ts"),
-      'T3.workflow("nopayload", { version: 1 }, () => Effect.succeed("hi"));\n',
+      'T2.workflow("nopayload", { version: 1 }, () => Effect.succeed("hi"));\n',
     );
     yield* Effect.gen(function* () {
       const workflows = yield* Workflows.Workflows;

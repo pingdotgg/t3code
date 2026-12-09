@@ -1,10 +1,11 @@
 import { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
 import { DEFAULT_READ_ALOUD_SETTINGS } from "@t2code/contracts/readAloud";
+import { splitMarkdown } from "@t2code/shared/markdownChunks";
 import { readAloudText } from "@t2code/shared/read-aloud";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { type ReactElement } from "react";
 import { createPortal } from "react-dom";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, vi, onTestFinished } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
 import { act, render } from "../../test/render";
@@ -418,7 +419,7 @@ it.each([
   expect(spoken).toBe("Open app.ts line 12 then L, the next line of app.ts in src.");
   const painted = async (at: number, word: string) => {
     await act(() => readAloudWords.emit({ start: at, end: at + word.length }));
-    return [...(CSS.highlights.get("t3-read-aloud-word") ?? [])].map(
+    return [...(CSS.highlights.get("t2-read-aloud-word") ?? [])].map(
       (range) =>
         `${range.startContainer.parentElement?.closest("code, .chat-markdown-file-link") ? "path" : "prose"}: ${String(range)}`,
     );
@@ -485,7 +486,7 @@ it("finds a paragraph whose last word is a rendered formula, not an earlier head
   const spoken = readAloudText(markdown, true, { math: readAloudMath.words });
   const at = spoken.indexOf("The aligner");
   await act(() => readAloudWords.emit({ start: at, end: at + 3 }));
-  const word = [...(CSS.highlights.get("t3-read-aloud-word") ?? [])][0];
+  const word = [...(CSS.highlights.get("t2-read-aloud-word") ?? [])][0];
   expect(String(word)).toBe("The");
   expect(word?.startContainer.parentElement?.tagName).toBe("P");
 
@@ -498,9 +499,9 @@ it("finds a paragraph whose last word is a rendered formula, not an earlier head
     );
   expect(tinted("word")).toEqual(["\\hat{y}_i"]);
   expect(tinted("block")).toHaveLength(3);
-  expect([...(CSS.highlights.get("t3-read-aloud-word") ?? [])]).toEqual([]);
+  expect([...(CSS.highlights.get("t2-read-aloud-word") ?? [])]).toEqual([]);
   const svgs = [...document.querySelectorAll("svg")];
-  for (const painted of CSS.highlights.get("t3-read-aloud-block") ?? [])
+  for (const painted of CSS.highlights.get("t2-read-aloud-block") ?? [])
     expect(svgs.some((svg) => (painted as Range).intersectsNode(svg))).toBe(false);
   readAloudController.stop();
   await reading;
@@ -532,7 +533,7 @@ it("tints a block formula while its words are spoken", async () => {
   const after = spoken.indexOf("that.");
   await act(() => readAloudWords.emit({ start: after, end: after + 4 }));
   expect(document.querySelector('[data-read-aloud="word"]')).toBeNull();
-  expect([...(CSS.highlights.get("t3-read-aloud-word") ?? [])].map(String)).toEqual(["that"]);
+  expect([...(CSS.highlights.get("t2-read-aloud-word") ?? [])].map(String)).toEqual(["that"]);
   readAloudController.stop();
   await reading;
   readAloudMath.words = undefined;

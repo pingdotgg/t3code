@@ -47,7 +47,7 @@ function Rows() {
   );
 }
 
-it("reads the panel's detail and activity once intent rests on a row for 150 ms", async () => {
+it("reads the panel's detail once intent rests on a row for 150 ms", async () => {
   state.reads = [];
   await using screen = await render(<Rows />, {
     // A bare hook probe; nothing here navigates.
@@ -75,11 +75,10 @@ it("reads the panel's detail and activity once intent rests on a row for 150 ms"
     number: 7,
     host: "github.com",
   };
-  expect(state.reads.slice(-2).map((read) => JSON.stringify(read))).toEqual([
+  expect(state.reads.slice(-1).map((read) => JSON.stringify(read))).toEqual([
     JSON.stringify({ environmentId, input: { ...reference, allowStale: false } }),
-    JSON.stringify({ activity: { environmentId, input: reference } }),
   ]);
 
   await act(() => leave.click());
-  expect(state.reads.slice(-2)).toEqual([null, null]);
+  expect(state.reads.at(-1)).toBeNull();
 });

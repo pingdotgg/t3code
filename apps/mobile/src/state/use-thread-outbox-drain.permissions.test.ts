@@ -2,6 +2,8 @@ import { AuthOrchestrationOperateScope } from "@t2code/contracts/auth";
 import { CommandId, EnvironmentId, MessageId, ProjectId, ThreadId } from "@t2code/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import { attachmentUploadError } from "@t2code/client-runtime/state/attachment-uploads";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import * as Effect from "effect/Effect";
 import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -22,6 +24,7 @@ const state = vi.hoisted(() => ({
   interaction: vi.fn(),
   prepare: vi.fn(),
   checkout: vi.fn(),
+  pendingTaskConfirm: vi.fn<(request: { onConfirm: () => void }) => void>(),
   // Delivery runs commands as Effects; tests steer them with the settled results the mocks return.
   command: (Effect: typeof import("effect/Effect"), settle: (input: unknown) => unknown) => ({
     label: "command",
@@ -91,6 +94,10 @@ vi.mock("./server", async () => {
     environmentServerConfigsAtom: Atom.make(new Map([["secondary", state.config]])),
   };
 });
+
+// Cuts the orchestration -> connection runtime -> expo import chain out of the test graph.
+vi.mock("./orchestration", () => ({ orchestrationEnvironment: {} }));
+
 vi.mock("./threads", async () => {
   const { Atom, AsyncResult } = await import("effect/reactivity");
   const Effect = await import("effect/Effect");
@@ -148,10 +155,25 @@ vi.mock("./thread-outbox-removal", () => ({
   removeThreadOutboxMessage: (message: QueuedThreadMessage, revision?: number) =>
     state.manager.remove(message, revision),
 }));
+vi.mock("../components/ui/Dialog", () => ({ alert: vi.fn(), confirm: state.pendingTaskConfirm }));
 vi.mock("./use-thread-outbox", async () => {
   const { Atom } = await import("effect/reactivity");
+  const { appAtomRegistry } = await import("./atom-registry");
+  const editingQueuedMessageIdsAtom = Atom.make<Readonly<Record<string, true>>>({}).pipe(
+    Atom.keepAlive,
+  );
   return {
-    editingQueuedMessageIdsAtom: Atom.make({}).pipe(Atom.keepAlive),
+    editingQueuedMessageIdsAtom,
+    releaseEditingQueuedMessage: (messageId: string) => {
+      const { [messageId]: _released, ...rest } = appAtomRegistry.get(editingQueuedMessageIdsAtom);
+      appAtomRegistry.set(editingQueuedMessageIdsAtom, rest);
+    },
+    holdEditingQueuedMessage: (messageId: string) => {
+      const current = appAtomRegistry.get(editingQueuedMessageIdsAtom);
+      if (!current[messageId]) {
+        appAtomRegistry.set(editingQueuedMessageIdsAtom, { ...current, [messageId]: true });
+      }
+    },
     dispatchingQueuedMessageIdsAtom: Atom.make<Readonly<Record<MessageId, true>>>({}).pipe(
       Atom.keepAlive,
     ),
@@ -178,7 +200,10 @@ vi.mock("./use-composer-drafts", async () => {
   };
 });
 
+import { usePendingTaskListActions } from "../features/home/usePendingTaskListActions";
 import { appAtomRegistry } from "./atom-registry";
+import { buildPendingNewTasks } from "./pending-new-tasks-model";
+import { pendingThreadCreationOutcomesAtom } from "./pending-thread-creation";
 import { environmentSession } from "./session";
 import { dispatchingQueuedMessageIdsAtom, editingQueuedMessageIdsAtom } from "./use-thread-outbox";
 
@@ -266,6 +291,7 @@ beforeEach(() => {
   appAtomRegistry.set(state.manager.queuedMessagesByThreadKeyAtom, {});
   appAtomRegistry.set(dispatchingQueuedMessageIdsAtom, {});
   appAtomRegistry.set(editingQueuedMessageIdsAtom, {});
+  appAtomRegistry.set(pendingThreadCreationOutcomesAtom, {});
   for (const command of [
     state.start,
     state.metadata,

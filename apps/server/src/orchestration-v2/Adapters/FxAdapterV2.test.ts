@@ -2,31 +2,21 @@ import { describe, it, assert } from "@effect/vitest";
 import { ThreadId } from "@t2code/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import type { RuntimeMode } from "@t2code/contracts/providerPolicy";
-import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
-import * as NodeServices from "@effect/platform-node/NodeServices";
-import { MessageId, NodeId, ProjectId, ProviderSessionId, RunAttemptId, RunId } from "@t2code/contracts";
-import { ACP_PROTOCOL } from "@t2code/provider-acp/server/adapter";
+import { AcpScript, makeAcpContractDriver } from "@t2code/provider-acp/testing";
 import { FxSettings } from "@t2code/provider-fx/settings";
-import { FX_ACP_CANCEL_BEHAVIOR, FX_DRIVER_KIND, makeFxAdapter } from "@t2code/provider-fx/testing";
+import { FX_ACP_CANCEL_BEHAVIOR, FX_DRIVER_KIND, makeFxAdapterV2 } from "@t2code/provider-fx/testing";
 import * as AdapterContract from "@t2code/provider-testing/adapterContract";
 import * as AdapterHarness from "@t2code/provider-testing/adapterHarness";
 import { resolveSelfInvocation } from "@t2code/shared/nodeRuntime";
-import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
-import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
-import * as Stream from "effect/Stream";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
-import { decodeAcpReplayTranscript, makeAcpReplayCompletenessAssertion, makeAcpReplayRuntime } from "./AcpAdapter.testkit.ts";
+import { decodeAcpReplayTranscript, makeAcpReplayCompletenessAssertion, makeAcpReplayRuntime } from "./AcpAdapterV2.testkit.ts";
 
-const testLayer = Layer.mergeAll(
-  IdAllocator.layer,
-  McpProviderSessions.layer,
-  TestProviderHost.layer(),
-).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
+const testLayer = AdapterHarness.testLayer();
 
 const SESSION_ID = "fx-session-01";
 const ENABLED_FX_SETTINGS = Schema.decodeSync(FxSettings)({ enabled: true });
@@ -38,32 +28,6 @@ const CODEX_MODEL = "gpt-6.1-sol";
 const FX_0_0_13_MODES = ["code", "ask"];
 /** fx 0.0.14+, after vercel-labs/fx#1189. */
 const FX_MAIN_MODES = ["auto", "ask", "full-access"];
-
-type Frame = Record<string, unknown>;
-const outbound = (method: string, params: unknown = "<any>"): Frame => ({
-  type: "expect_outbound",
-  label: method,
-  frame: { kind: "request", method, params },
-});
-const answer = (method: string, result: unknown): Frame => ({
-  type: "emit_inbound",
-  label: `${method}.result`,
-  frame: { kind: "response", method, result },
-});
-
-const select = (
-  id: string,
-  category: string,
-  currentValue: string,
-  values: ReadonlyArray<string>,
-) => ({
-  id,
-  name: id,
-  category,
-  type: "select",
-  currentValue,
-  options: values.map((value) => ({ value, name: value })),
-});
 
 /**
  * fx's session config as recorded from 0.0.13 (fixtures/simple), models
@@ -78,15 +42,26 @@ const fxConfig = (input: {
   /** The session's own model list, on a backend other than the gateway. */
   readonly models?: ReadonlyArray<string>;
 }) => [
-  select("provider", "model", input.backend ?? "gateway", ["gateway", "codex", "grok"]),
-  select(
+  AcpScript.selectOption("provider", "model", input.backend ?? "gateway", [
+    "gateway",
+    "codex",
+    "grok",
+  ]),
+  AcpScript.selectOption(
     "model",
     "model",
     input.model,
     input.models ?? [NAMED_MODEL, FX_DEFAULT_MODEL, "openai/gpt-5.6-sol"],
   ),
-  select("mode", "mode", input.mode ?? "ask", input.modes),
-  select("effort", "thought_level", "xhigh", ["auto", "low", "medium", "high", "xhigh", "max"]),
+  AcpScript.selectOption("mode", "mode", input.mode ?? "ask", input.modes),
+  AcpScript.selectOption("effort", "thought_level", "xhigh", [
+    "auto",
+    "low",
+    "medium",
+    "high",
+    "xhigh",
+    "max",
+  ]),
 ];
 
 /**
@@ -104,9 +79,9 @@ const fxSession = (input: {
   modes: { currentModeId: "ask", availableModes: input.modes.map((id) => ({ id, name: id })) },
 });
 
-const initialize: ReadonlyArray<Frame> = [
-  outbound("initialize"),
-  answer("initialize", {
+const initialize = [
+  AcpScript.outbound("initialize"),
+  AcpScript.answer("initialize", {
     protocolVersion: 1,
     agentCapabilities: {
       loadSession: true,
@@ -115,17 +90,10 @@ const initialize: ReadonlyArray<Frame> = [
     agentInfo: { name: "fx", title: "fx", version: "0.0.13" },
     authMethods: [],
   }),
-];
+] as const;
 
-/** A config write and fx's reply, which lists the session's config after it. */
-const setConfig = (
-  configId: string,
-  value: string,
-  configAfter: ReadonlyArray<unknown>,
-): ReadonlyArray<Frame> => [
-  outbound("session/set_config_option", { sessionId: SESSION_ID, configId, value }),
-  answer("session/set_config_option", { configOptions: configAfter }),
-];
+const setConfig = (configId: string, value: string, configAfter: ReadonlyArray<unknown>) =>
+  AcpScript.setConfig(SESSION_ID, configId, value, configAfter);
 
 /**
  * Opens an fx session against a scripted ACP agent, which fails on any
@@ -133,7 +101,7 @@ const setConfig = (
  */
 const openFxSession = Effect.fn("openFxSession")(function* (input: {
   readonly scenario: string;
-  readonly frames: ReadonlyArray<Frame>;
+  readonly frames: ReadonlyArray<ReturnType<typeof AcpScript.outbound>>;
   readonly runtimeMode: RuntimeMode;
   readonly model?: string;
   readonly defaultBackend?: string;
@@ -151,17 +119,15 @@ const openFxSession = Effect.fn("openFxSession")(function* (input: {
   });
   const statusPath = path.join(replayDir, "status.json");
   const transcript = yield* decodeAcpReplayTranscript(
-    {
+    AcpScript.transcript({
       provider: FX_DRIVER_KIND,
-      protocol: ACP_PROTOCOL,
-      version: "1",
       scenario: input.scenario,
-      entries: input.frames as never,
-    },
+      entries: input.frames,
+    }),
     FX_DRIVER_KIND,
   );
   const instanceId = ProviderInstanceId.make(`fx-${input.scenario}`);
-  const adapter = yield* makeFxAdapter({
+  const adapter = yield* makeFxAdapterV2({
     instanceId,
     settings: ENABLED_FX_SETTINGS,
     environment: {},
@@ -190,77 +156,26 @@ const openFxSession = Effect.fn("openFxSession")(function* (input: {
     model,
     options: [{ id: "effort", value: "xhigh" }, ...(input.modeOptions ?? [])],
   });
-  const modelSelection = selectionOn(input.model ?? "default");
-  const runtimePolicy = ProviderAdapterV2RuntimePolicy.make({
-    runtimeMode: input.runtimeMode,
-    interactionMode: "default",
-    cwd: replayDir,
-  });
   const capabilities = yield* Effect.gen(function* () {
-    const session = yield* adapter.openSession({
+    const harness = yield* AdapterHarness.open(adapter, {
       threadId,
-      providerSessionId: ProviderSessionId.make(`provider-session-fx-${input.scenario}`),
-      modelSelection,
-      runtimePolicy,
+      cwd: replayDir,
+      runtimeMode: input.runtimeMode,
+      modelSelection: selectionOn(input.model ?? "default"),
       ...(input.loadSessionId === undefined ? {} : { initialNativeThreadId: input.loadSessionId }),
     });
-    if (input.turnModel === undefined) return session.providerSession.capabilities;
-    const providerThread = yield* session.ensureThread({ threadId, modelSelection, runtimePolicy });
-    const now = yield* DateTime.now;
-    const turnSelection = selectionOn(input.turnModel);
-    yield* session.startTurn({
-      appThread: {
-        createdBy: "user",
-        creationSource: "web",
-        id: threadId,
-        projectId: ProjectId.make(`project:${threadId}`),
-        title: "fx adapter test",
-        providerInstanceId: instanceId,
-        modelSelection: turnSelection,
-        runtimeMode: runtimePolicy.runtimeMode,
-        interactionMode: "default",
-        branch: null,
-        worktreePath: null,
-        activeProviderThreadId: providerThread.id,
-        lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
-        forkedFrom: null,
-        createdAt: now,
-        updatedAt: now,
-        archivedAt: null,
-        settledOverride: null,
-        settledAt: null,
-        lastVisitedAt: null,
-        deletedAt: null,
-      },
-      threadId,
-      runId: RunId.make(`run:${threadId}:1`),
-      runOrdinal: 1,
-      providerTurnOrdinal: 1,
-      attemptId: RunAttemptId.make(`attempt:${threadId}:1`),
-      rootNodeId: NodeId.make(`node:${threadId}:1`),
-      providerThread,
-      message: {
-        createdBy: "user",
-        creationSource: "web",
-        messageId: MessageId.make(`message:${threadId}:1`),
-        text: "Say hello",
-        attachments: [],
-      },
-      modelSelection: turnSelection,
-      runtimePolicy,
-    });
-    yield* session.events.pipe(
-      Stream.takeUntil((event) => event.type === "turn.terminal"),
-      Stream.runDrain,
-    );
-    return session.providerSession.capabilities;
+    if (input.turnModel === undefined) return harness.capabilities;
+    const thread = yield* harness.ensureThread();
+    yield* thread.turn("Say hello", { modelSelection: selectionOn(input.turnModel) });
+    yield* harness.assertCanonicalInvariants();
+    return harness.capabilities;
   }).pipe(Effect.scoped);
   yield* makeAcpReplayCompletenessAssertion(fileSystem, statusPath, transcript);
   return capabilities;
 });
 
 AdapterContract.suite(
-  "FxAdapter",
+  "FxAdapterV2",
   makeAcpContractDriver({
     driver: FX_DRIVER_KIND,
     defaultModel: FX_DEFAULT_MODEL,
@@ -274,7 +189,7 @@ AdapterContract.suite(
     makeAdapter: ({ attach }) =>
       Effect.gen(function* () {
         const selfInvocation = yield* resolveSelfInvocation();
-        return yield* makeFxAdapter({
+        return yield* makeFxAdapterV2({
           instanceId: ProviderInstanceId.make("fx-contract"),
           settings: ENABLED_FX_SETTINGS,
           environment: {},
@@ -286,7 +201,7 @@ AdapterContract.suite(
   }),
 );
 
-describe("FxAdapter", () => {
+describe("FxAdapterV2", () => {
   it.effect("runs Auto as `code` on 0.0.13, and Auto and Full access as fx names them later", () =>
     Effect.forEach(
       [
@@ -305,12 +220,12 @@ describe("FxAdapter", () => {
           runtimeMode,
           frames: [
             ...initialize,
-            outbound("session/new", {
+            AcpScript.outbound("session/new", {
               cwd: "<workspace>",
               mcpServers: "<any>",
               _meta: { fx: { profileMcpServers: true } },
             }),
-            answer("session/new", fxSession({ model: FX_DEFAULT_MODEL, modes })),
+            AcpScript.answer("session/new", fxSession({ model: FX_DEFAULT_MODEL, modes })),
             ...setConfig(
               "mode",
               written,
@@ -455,12 +370,15 @@ describe("FxAdapter", () => {
       ],
       frames: [
         ...initialize,
-        outbound("session/new", {
+        AcpScript.outbound("session/new", {
           cwd: "<workspace>",
           mcpServers: "<any>",
           _meta: { fx: { profileMcpServers: true } },
         }),
-        answer("session/new", fxSession({ model: FX_DEFAULT_MODEL, modes: FX_MAIN_MODES })),
+        AcpScript.answer(
+          "session/new",
+          fxSession({ model: FX_DEFAULT_MODEL, modes: FX_MAIN_MODES }),
+        ),
         ...setConfig("mode", "ask", fxConfig({ model: FX_DEFAULT_MODEL, modes: FX_MAIN_MODES })),
       ],
     }).pipe(Effect.provide(testLayer)),
@@ -474,8 +392,11 @@ describe("FxAdapter", () => {
       turnModel: "gateway:openai/gpt-5.6-sol",
       frames: [
         ...initialize,
-        outbound("session/new"),
-        answer("session/new", fxSession({ model: FX_DEFAULT_MODEL, modes: FX_0_0_13_MODES })),
+        AcpScript.outbound("session/new"),
+        AcpScript.answer(
+          "session/new",
+          fxSession({ model: FX_DEFAULT_MODEL, modes: FX_0_0_13_MODES }),
+        ),
         // fx already picks the thread's model on Codex, so only the backend is written.
         ...setConfig(
           "provider",
@@ -509,8 +430,8 @@ describe("FxAdapter", () => {
           "openai/gpt-5.6-sol",
           fxConfig({ model: "openai/gpt-5.6-sol", modes: FX_0_0_13_MODES }),
         ),
-        outbound("session/prompt"),
-        answer("session/prompt", { stopReason: "end_turn" }),
+        AcpScript.outbound("session/prompt"),
+        AcpScript.answer("session/prompt", { stopReason: "end_turn" }),
       ],
     }).pipe(Effect.provide(testLayer)),
   );
@@ -527,8 +448,11 @@ describe("FxAdapter", () => {
       turnModel: "default",
       frames: [
         ...initialize,
-        outbound("session/new"),
-        answer("session/new", fxSession({ model: FX_DEFAULT_MODEL, modes: FX_0_0_13_MODES })),
+        AcpScript.outbound("session/new"),
+        AcpScript.answer(
+          "session/new",
+          fxSession({ model: FX_DEFAULT_MODEL, modes: FX_0_0_13_MODES }),
+        ),
         ...setConfig(
           "model",
           CUSTOM_MODEL,
@@ -542,8 +466,8 @@ describe("FxAdapter", () => {
           FX_DEFAULT_MODEL,
           fxConfig({ model: FX_DEFAULT_MODEL, modes: FX_0_0_13_MODES }),
         ),
-        outbound("session/prompt"),
-        answer("session/prompt", { stopReason: "end_turn" }),
+        AcpScript.outbound("session/prompt"),
+        AcpScript.answer("session/prompt", { stopReason: "end_turn" }),
       ],
     }).pipe(Effect.provide(testLayer)),
   );

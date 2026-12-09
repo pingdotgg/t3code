@@ -1,7 +1,7 @@
 import * as NodeModule from "node:module";
 
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import { windowsPowerShellPath } from "@t3tools/shared/windowsSystem";
+import * as HostProcess from "@t2code/shared/HostProcess";
+import { windowsPowerShellPath } from "@t2code/shared/windowsSystem";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -10,8 +10,8 @@ import type * as ProcessRunner from "../processRunner.ts";
 
 const QUERY_TIMEOUT = Duration.seconds(10);
 const QUERY_MAX_OUTPUT_BYTES = 8 * 1024 * 1024;
-const KERNEL32 = "t3-peb-kernel32";
-const NTDLL = "t3-peb-ntdll";
+const KERNEL32 = "t2-peb-kernel32";
+const NTDLL = "t2-peb-ntdll";
 const PROCESS_QUERY_INFORMATION_VM_READ = 0x0410;
 const PROCESS_BASIC_INFORMATION_BYTES = 48;
 const PROCESS_PARAMETERS_BYTES = 0x3f8;
@@ -29,7 +29,7 @@ export interface WindowsProcessEnvironment {
 
 /** Lazily loads `ffi-rs` and opens kernel32/ntdll on first use; returns null if unavailable. */
 export const NativeBinding = Context.Reference<typeof import("ffi-rs") | null>(
-  "t3/process/windowsProcessEnvironment/NativeBinding",
+  "t2/process/windowsProcessEnvironment/NativeBinding",
   {
     defaultValue: () => {
       try {

@@ -413,6 +413,12 @@ const publishSnapshots = () => {
 const configSubscribers = new Set<Queue.Queue<ReturnType<typeof configSnapshot>>>();
 /** Set by `holdConfig`; the initial config snapshot waits for `releaseConfig`. */
 let configHeld = false;
+// A held config also keeps the session from coming up: nothing can be said about the
+// environment until its config answers.
+let configGate: Deferred.Deferred<void> | null = null;
+const awaitConfig = Effect.suspend(() =>
+  configGate === null ? Effect.void : Deferred.await(configGate),
+);
 const subscribeConfig = () =>
   subscribe(configHeld ? [] : [configSnapshot()], (queue) => {
     configSubscribers.add(queue);
@@ -531,9 +537,9 @@ const client = new Proxy(handlers, {
 
 const session: EnvironmentConnectionLease["session"] = {
   client: client as unknown as WsRpcProtocolClient,
-  initialConfig: Effect.sync(serverConfig),
+  initialConfig: awaitConfig.pipe(Effect.map(serverConfig)),
   subscribeServerConfig: subscribeConfig,
-  ready: Effect.void,
+  ready: awaitConfig,
   probe: Effect.void,
   inboundFrames: Effect.succeed(0),
   awaitingReply: Effect.succeed(false),
@@ -597,6 +603,7 @@ export function installFakeEnvironment(
 ): Disposable {
   threads = fixtures;
   configHeld = options?.holdConfig === true;
+  configGate = options?.holdConfig === true ? Deferred.makeUnsafe<void>() : null;
   baseServerConfig = {
     ...makeServerConfig(
       options?.providers ?? [CODEX_PROVIDER],
@@ -646,17 +653,11 @@ export function installFakeEnvironment(
       projects = [project];
       holdCommand = () => false;
       configHeld = false;
+      configGate = null;
       pendingDispatches = [];
       publishSnapshots();
     },
   };
-}
-
-/** Releases a config snapshot held back by `holdConfig`. */
-export async function releaseConfig(): Promise<void> {
-  if (!configHeld) throw new Error("No held config");
-  configHeld = false;
-  publishSnapshots();
 }
 
 /** Answers the oldest unanswered command with the server's rejection. */

@@ -1,25 +1,11 @@
-import { EnvironmentScopeRequiredError } from "@t3tools/contracts/environmentConnectHttp";
-import {
-  EnvironmentAuthInvalidError,
-  EnvironmentInternalError,
-} from "@t3tools/contracts/environmentHttp";
-import {
-  RelayEnvironmentEndpointUnavailableError,
-  type RelayProtectedError,
-} from "@t2code/contracts/relay";
+import { EnvironmentScopeRequiredError } from "@t2code/contracts/environmentConnectHttp";
+import { EnvironmentAuthInvalidError, EnvironmentInternalError } from "@t2code/contracts/environmentHttp";
+import { RelayEnvironmentEndpointUnavailableError, type RelayProtectedError } from "@t2code/contracts/relay";
 import { describe, expect, it } from "@effect/vitest";
 
 import { presentConnectionDiagnosis } from "./diagnosis.ts";
-import {
-  mapManagedRelayError,
-  mapRemoteDpopEnvironmentError,
-  mapRemoteEnvironmentError,
-} from "./errors.ts";
-import {
-  AVAILABLE_CONNECTION_STATE,
-  type ConnectionAttemptError,
-  type SupervisorConnectionState,
-} from "./model.ts";
+import { mapManagedRelayError, mapRemoteDpopEnvironmentError, mapRemoteEnvironmentError } from "./errors.ts";
+import { AVAILABLE_CONNECTION_STATE, type ConnectionAttemptError, type SupervisorConnectionState } from "./model.ts";
 import { ManagedRelayRequestFailedError } from "../relay/managedRelay.ts";
 
 const backoff = (lastFailure: ConnectionAttemptError): SupervisorConnectionState => ({
@@ -59,9 +45,9 @@ const results = (state: SupervisorConnectionState, via?: "relay" | "direct") =>
   diagnose(state, via)?.hops.map((hop) => `${hop.hop}:${hop.result}`);
 
 describe("presentConnectionDiagnosis", () => {
-  it("tells a working tunnel apart from T3 Code not answering", () => {
+  it("tells a working tunnel apart from T2 Code not answering", () => {
     expect(diagnose(backoff(unavailable("origin_unreachable")))?.headline).toBe(
-      "Tunnel works, but T3 Code on Mac mini did not answer",
+      "Tunnel works, but T2 Code on Mac mini did not answer",
     );
     expect(results(backoff(unavailable("origin_unreachable")), "direct")).toEqual([
       "device:ok",
@@ -81,11 +67,11 @@ describe("presentConnectionDiagnosis", () => {
       "direct",
     );
     const diagnosis = diagnose(backoff(failure), "direct");
-    expect(diagnosis?.headline).toBe("T3 Code on Mac mini returned an error");
+    expect(diagnosis?.headline).toBe("T2 Code on Mac mini returned an error");
     expect(diagnosis?.facts).toContainEqual(["HTTP status", "500"]);
   });
 
-  it("stops at T3 Connect when this device cannot reach the relay", () => {
+  it("stops at T2 Connect when this device cannot reach the relay", () => {
     const failure = mapManagedRelayError(
       new ManagedRelayRequestFailedError({
         action: "connect relay environment",
@@ -94,7 +80,7 @@ describe("presentConnectionDiagnosis", () => {
       }),
     );
     const state = backoff(failure);
-    expect(diagnose(state)?.headline).toBe("This device can't reach T3 Connect");
+    expect(diagnose(state)?.headline).toBe("This device can't reach T2 Connect");
     expect(diagnose(state)?.retryAttempt).toBe(3);
     expect(
       diagnose({ ...state, phase: "connecting", attempt: 4, retryAt: null })?.retryAttempt,
@@ -182,7 +168,7 @@ describe("presentConnectionDiagnosis", () => {
       ),
       "direct",
     );
-    expect(missing?.headline).toBe("T3 Code on Mac mini did not receive this device's sign-in");
+    expect(missing?.headline).toBe("T2 Code on Mac mini did not receive this device's sign-in");
     expect(missing?.steps.join(" ")).toContain("Authorization header");
     expect(missing?.steps.join(" ")).toContain("pair this device again");
 
@@ -200,9 +186,9 @@ describe("presentConnectionDiagnosis", () => {
       "relay",
     );
     expect(missingViaRelay?.headline).toBe(
-      "T3 Code on Mac mini did not receive this device's sign-in",
+      "T2 Code on Mac mini did not receive this device's sign-in",
     );
-    expect(missingViaRelay?.steps.join(" ")).toContain("sign out of T3 Connect and sign in again");
+    expect(missingViaRelay?.steps.join(" ")).toContain("sign out of T2 Connect and sign in again");
     expect(missingViaRelay?.steps.join(" ")).not.toContain("pair");
 
     const proofRejected = diagnose(
@@ -220,7 +206,7 @@ describe("presentConnectionDiagnosis", () => {
       "direct",
     );
     expect(proofRejected?.headline).toBe(
-      "T3 Code on Mac mini rejected this device's sign-in proof",
+      "T2 Code on Mac mini rejected this device's sign-in proof",
     );
     expect(proofRejected?.steps.join(" ")).not.toContain("expired or was revoked");
     expect(proofRejected?.steps.join(" ")).toContain("pair this device again");
@@ -240,10 +226,10 @@ describe("presentConnectionDiagnosis", () => {
       "relay",
     );
     expect(proofRejectedViaRelay?.headline).toBe(
-      "T3 Code on Mac mini rejected this device's sign-in proof",
+      "T2 Code on Mac mini rejected this device's sign-in proof",
     );
     expect(proofRejectedViaRelay?.steps.join(" ")).toContain(
-      "sign out of T3 Connect and sign in again",
+      "sign out of T2 Connect and sign in again",
     );
     expect(proofRejectedViaRelay?.steps.join(" ")).not.toContain("pair");
 
@@ -261,7 +247,7 @@ describe("presentConnectionDiagnosis", () => {
       "direct",
     );
     expect(forbidden?.headline).toBe("This device does not have permission to access Mac mini");
-    expect(forbidden?.steps.join(" ")).not.toContain("Make sure T3 Code is running");
+    expect(forbidden?.steps.join(" ")).not.toContain("Make sure T2 Code is running");
     expect(forbidden?.steps.join(" ")).toContain("permissions");
 
     const legacy = diagnose(
@@ -277,7 +263,7 @@ describe("presentConnectionDiagnosis", () => {
       ),
       "direct",
     );
-    expect(legacy?.headline).toBe("T3 Code on Mac mini did not accept this device");
+    expect(legacy?.headline).toBe("T2 Code on Mac mini did not accept this device");
     expect(legacy?.steps.join(" ")).toContain("expired or was revoked");
   });
 });

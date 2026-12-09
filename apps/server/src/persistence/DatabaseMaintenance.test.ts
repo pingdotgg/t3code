@@ -19,6 +19,21 @@ import * as Sqlite from "./Sqlite.ts";
 it.layer(DatabaseMaintenance.layer.pipe(Layer.provideMerge(NodeServices.layer)))(
   "DatabaseMaintenance",
   (it) => {
+    it.effect("reports an unreadable database as an inspection failure", () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const maintenance = yield* DatabaseMaintenance.DatabaseMaintenance;
+        const dbPath = path.join(
+          yield* fs.makeTempDirectoryScoped({ prefix: "t2-inspect-" }),
+          "statev2.sqlite",
+        );
+        yield* fs.writeFileString(dbPath, "not a database");
+        const failure = yield* Effect.flip(maintenance.inspect(dbPath));
+        assert.equal(failure._tag, "DatabaseInspectError");
+      }),
+    );
+
     it.effect("reports and deletes only the database from before 0.1.0", () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;

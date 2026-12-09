@@ -1,9 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
-import { refreshUsage, usageSummaryInput } from "@t2code/client-runtime/state/usage";
+import { refreshUsage, usageSummaryInput, withoutUsageProviders } from "@t2code/client-runtime/state/usage";
 import { mayAskForUsageAccess, resolveUsageAccess, unansweredUsageAccessRequests } from "@t2code/client-runtime/state/usage-access";
 import { AuthDiagnosticsReadScope, AuthProvidersManageScope } from "@t2code/contracts/auth";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import { USAGE_CONTRACT_VERSION, type UsageAccessRequest, type UsageProviderKind, type UsageSummary, type UsageSummaryInput } from "@t2code/contracts/usage";
+import { type UsageProviderKind } from "@t2code/contracts";
 import { mergeUsage, type EnvironmentUsage, type MergedUsage } from "@t2code/shared/usageMerge";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
@@ -134,6 +135,7 @@ const EMPTY_MERGED_USAGE = mergeUsage([], USAGE_CONTRACT_VERSION);
 export function useUsage(
   input: UsageSummaryInput,
   selectedEnvironmentIds: ReadonlySet<EnvironmentId> | null,
+  hiddenProviders: ReadonlySet<UsageProviderKind>,
 ): UsageView {
   const windowKey = JSON.stringify({
     sinceDay: input.sinceDay,
@@ -156,10 +158,13 @@ export function useUsage(
   );
   const selectedEnvironments = useMemo(
     () =>
-      selectedEnvironmentIds === null
-        ? environments
-        : environments.filter(({ environmentId }) => selectedEnvironmentIds.has(environmentId)),
-    [environments, selectedEnvironmentIds],
+      withoutUsageProviders(
+        selectedEnvironmentIds === null
+          ? environments
+          : environments.filter(({ environmentId }) => selectedEnvironmentIds.has(environmentId)),
+        hiddenProviders,
+      ),
+    [environments, selectedEnvironmentIds, hiddenProviders],
   );
   const merged = useMemo(() => {
     const answered: EnvironmentUsage[] = selectedEnvironments.flatMap((environment) =>

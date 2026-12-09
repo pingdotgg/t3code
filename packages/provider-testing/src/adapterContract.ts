@@ -185,7 +185,7 @@ export function suite<R = never, E = never, LE = never>(
       "advertises consistent capabilities, session metadata, and honest unsupported ops",
       () =>
         provide(
-          withTempWorkspace(`t3-contract-idle-${driver.driver}-`, (cwd) =>
+          withTempWorkspace(`t2-contract-idle-${driver.driver}-`, (cwd) =>
             Effect.gen(function* () {
               const fixture = yield* driver.idle({ cwd, model: driver.defaultModel });
               assert.equal(fixture.adapter.driver, driver.driver);
@@ -280,7 +280,7 @@ export function suite<R = never, E = never, LE = never>(
 
     runCase("completes a basic turn with canonical events and reusable disposition", () =>
       provide(
-        withTempWorkspace(`t3-contract-basic-${driver.driver}-`, (cwd) =>
+        withTempWorkspace(`t2-contract-basic-${driver.driver}-`, (cwd) =>
           Effect.gen(function* () {
             const fixture = yield* driver.basicTurn({ cwd, model: driver.defaultModel });
             const harness = yield* AdapterHarness.open(fixture.adapter, {
@@ -352,7 +352,7 @@ export function suite<R = never, E = never, LE = never>(
 
     runCase("runs multiple sequential turns on one thread with distinct turn identities", () =>
       provide(
-        withTempWorkspace(`t3-contract-multi-${driver.driver}-`, (cwd) =>
+        withTempWorkspace(`t2-contract-multi-${driver.driver}-`, (cwd) =>
           Effect.gen(function* () {
             const fixture = yield* driver.multiTurn({ cwd, model: driver.defaultModel });
             const harness = yield* AdapterHarness.open(fixture.adapter, {
@@ -379,7 +379,7 @@ export function suite<R = never, E = never, LE = never>(
     if (driver.symlinkedWorkspace !== false) {
       runCase("runs a turn in a symlinked workspace cwd without path mismatch", () =>
         provide(
-          withSymlinkedWorkspace(`t3-contract-symlink-${driver.driver}-`, (symlinkCwd) =>
+          withSymlinkedWorkspace(`t2-contract-symlink-${driver.driver}-`, (symlinkCwd) =>
             Effect.gen(function* () {
               const fixture = yield* driver.basicTurn({
                 cwd: symlinkCwd,
@@ -407,7 +407,7 @@ export function suite<R = never, E = never, LE = never>(
 
       runCase("settles an active turn cleanly when interrupted", () =>
         provide(
-          withTempWorkspace(`t3-contract-interrupt-${driver.driver}-`, (cwd) =>
+          withTempWorkspace(`t2-contract-interrupt-${driver.driver}-`, (cwd) =>
             Effect.gen(function* () {
               const fixture = yield* makeInterruptible({ cwd, model: driver.defaultModel });
               const harness = yield* AdapterHarness.open(fixture.adapter, {
@@ -433,7 +433,7 @@ export function suite<R = never, E = never, LE = never>(
 
       runCase("closes the session scope cleanly while a turn is active", () =>
         provide(
-          withTempWorkspace(`t3-contract-close-active-${driver.driver}-`, (cwd) =>
+          withTempWorkspace(`t2-contract-close-active-${driver.driver}-`, (cwd) =>
             Effect.gen(function* () {
               const parentScope = yield* Effect.scope;
               const sessionScope = yield* Scope.fork(parentScope);
@@ -460,7 +460,7 @@ export function suite<R = never, E = never, LE = never>(
 
       runCase("round-trips a runtime approval/input request and settles the turn", () =>
         provide(
-          withTempWorkspace(`t3-contract-request-${driver.driver}-`, (cwd) =>
+          withTempWorkspace(`t2-contract-request-${driver.driver}-`, (cwd) =>
             Effect.gen(function* () {
               const fixture = yield* makeRuntimeRequest({ cwd, model: driver.defaultModel });
               const harness = yield* AdapterHarness.open(fixture.adapter, {
@@ -508,7 +508,7 @@ export function suite<R = never, E = never, LE = never>(
         "emits a failed turn.terminal with structured failure details on provider error",
         () =>
           provide(
-            withTempWorkspace(`t3-contract-failure-${driver.driver}-`, (cwd) =>
+            withTempWorkspace(`t2-contract-failure-${driver.driver}-`, (cwd) =>
               Effect.gen(function* () {
                 const fixture = yield* makeFailure({ cwd, model: driver.defaultModel });
                 const harness = yield* AdapterHarness.open(fixture.adapter, {
@@ -537,7 +537,7 @@ export function suite<R = never, E = never, LE = never>(
 
       runCase("classifies quota / rate-limit errors as failure.class = usage_limit", () =>
         provide(
-          withTempWorkspace(`t3-contract-usage-limit-${driver.driver}-`, (cwd) =>
+          withTempWorkspace(`t2-contract-usage-limit-${driver.driver}-`, (cwd) =>
             Effect.gen(function* () {
               const fixture = yield* makeUsageLimit({ cwd, model: driver.defaultModel });
               const harness = yield* AdapterHarness.open(fixture.adapter, {
@@ -571,7 +571,7 @@ export function suite<R = never, E = never, LE = never>(
         "settles or fails the event stream without hanging when transport dies mid-turn",
         () =>
           provide(
-            withTempWorkspace(`t3-contract-crash-${driver.driver}-`, (cwd) =>
+            withTempWorkspace(`t2-contract-crash-${driver.driver}-`, (cwd) =>
               Effect.gen(function* () {
                 const fixture = yield* makeCrash({ cwd, model: driver.defaultModel });
                 const harness = yield* AdapterHarness.open(fixture.adapter, {
@@ -637,7 +637,7 @@ export function suite<R = never, E = never, LE = never>(
 
       it.effect("fails handshake on timeout instead of hanging forever", () =>
         provide(
-          withTempWorkspace(`t3-contract-hung-open-${driver.driver}-`, (cwd) =>
+          withTempWorkspace(`t2-contract-hung-open-${driver.driver}-`, (cwd) =>
             Effect.gen(function* () {
               const fixture = yield* makeHungOpen({ cwd, model: driver.defaultModel });
               const phase = fixture.phase ?? "openSession";
@@ -686,7 +686,7 @@ export function suite<R = never, E = never, LE = never>(
 
       runCase("delivers a live steer into an active turn", () =>
         provide(
-          withTempWorkspace(`t3-contract-steer-${driver.driver}-`, (cwd) =>
+          withTempWorkspace(`t2-contract-steer-${driver.driver}-`, (cwd) =>
             Effect.gen(function* () {
               const fixture = yield* makeSteer({ cwd, model: driver.defaultModel });
               const harness = yield* AdapterHarness.open(fixture.adapter, {
@@ -718,7 +718,7 @@ export function suite<R = never, E = never, LE = never>(
         "forks an existing thread into a distinct provider thread that runs turns cleanly",
         () =>
           provide(
-            withTempWorkspace(`t3-contract-fork-${driver.driver}-`, (cwd) =>
+            withTempWorkspace(`t2-contract-fork-${driver.driver}-`, (cwd) =>
               Effect.gen(function* () {
                 const fixture = yield* makeFork({ cwd, model: driver.defaultModel });
                 const harness = yield* AdapterHarness.open(fixture.adapter, {
@@ -762,7 +762,7 @@ export function suite<R = never, E = never, LE = never>(
 
       runCase("rolls back a thread and runs a follow-up turn cleanly", () =>
         provide(
-          withTempWorkspace(`t3-contract-rollback-${driver.driver}-`, (cwd) =>
+          withTempWorkspace(`t2-contract-rollback-${driver.driver}-`, (cwd) =>
             Effect.gen(function* () {
               const fixture = yield* makeRollback({ cwd, model: driver.defaultModel });
               const harness = yield* AdapterHarness.open(fixture.adapter, {

@@ -11,12 +11,6 @@ const github = (path: string) => ({
   url: `https://github.com/${path}`,
 });
 
-const identity = (canonicalKey: string, origin?: string): RepositoryIdentity => ({
-  canonicalKey,
-  locator: { source: "git-remote", remoteName: "origin", remoteUrl: `https://${canonicalKey}` },
-  ...(origin ? { origin: { canonicalKey: origin } } : {}),
-});
-
 const forgejoMounted = {
   host: "forgejo.example.com",
   path: "a/b/src/branch/owner/repo",
@@ -208,14 +202,19 @@ const identity = (canonicalKey: string, origin?: string): RepositoryIdentity => 
 });
 
 describe("findPromptLinkProjects", () => {
-  it("keeps exact matches in order and never a fork of the repository", () => {
+  it("keeps exact matches in order, never a fork of the repository or an archived project", () => {
     const projects = [
       {
         id: "fork",
         repositoryIdentity: identity("github.com/ashutoshpw/t2code", "github.com/me/t2code"),
       },
       { id: "none", repositoryIdentity: null },
-      { id: "recent", repositoryIdentity: identity("github.com/ashutoshpw/t2code") },
+      {
+        id: "archived",
+        archivedAt: "2026-12-01T00:00:00.000Z",
+        repositoryIdentity: identity("github.com/pingdotgg/t3code"),
+      },
+      { id: "recent", repositoryIdentity: identity("github.com/Ashutoshpw/T2Code") },
       { id: "older", repositoryIdentity: identity("github.com/ashutoshpw/t2code") },
     ];
     const ids = (path: string) =>
@@ -223,6 +222,19 @@ describe("findPromptLinkProjects", () => {
     expect(ids("ashutoshpw/t2code")).toEqual(["recent", "older"]);
     expect(ids("me/t2code")).toEqual(["fork"]);
     expect(ids("gitlab/x")).toEqual([]);
+
+    expect(
+      findPromptLinkProjects(
+        [
+          {
+            id: "archived-only",
+            archivedAt: "2026-12-01T00:00:00.000Z",
+            repositoryIdentity: identity("github.com/pingdotgg/t3code"),
+          },
+        ],
+        github("pingdotgg/t3code"),
+      ),
+    ).toEqual([]);
   });
 
   it("matches a Bitbucket checkout cloned over its SSH host", () => {

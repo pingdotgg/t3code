@@ -1,3 +1,5 @@
+// oxlint-disable effecttsgo/node-builtin-import -- a directory junction needs no privilege on Windows.
+import * as NodeFSP from "node:fs/promises";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -26,7 +28,7 @@ import {
   type ServiceLauncherChildMessage,
   type ServiceLauncherParentMessage,
 } from "./serviceProtocol.ts";
-import { posixLauncherScript } from "./pinnedRuntime.ts";
+import { generatedWindowsShimTarget, posixLauncherScript } from "./pinnedRuntime.ts";
 import * as ServiceLauncherClient from "./serviceLauncherClient.ts";
 
 class FakeLauncherProcess {
@@ -91,12 +93,12 @@ it.effect.each([
       yield* fs.makeDirectory(path.dirname(installed), { recursive: true });
       yield* fs.symlink(exe("1.0.0"), installed);
       yield* fs.makeDirectory(path.dirname(recordedLauncher), { recursive: true });
-      const alias = path.join(root, "t3-home");
+      const alias = path.join(root, "t2-home");
       yield* fs.symlink(baseDir, alias);
       const launcherTarget =
         launcherHome === "service spelling"
           ? exe("1.0.0")
-          : path.join(alias, "runtime/versions/1.0.0/t3");
+          : path.join(alias, "runtime/versions/1.0.0/t2");
       yield* fs.writeFileString(recordedLauncher, posixLauncherScript(launcherTarget), {
         mode: 0o755,
       });
@@ -337,6 +339,35 @@ it.layer(NodeServices.layer)("self-update launchers", (it) => {
       }).pipe(Effect.provideService(HostProcess.Platform, "linux")),
   );
 
+  it.effect("moves a recorded Windows shim when the service home is a junction", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
+      const home = path.join(root, "home");
+      const alias = path.join(root, "alias");
+      const exe = (dir: string, version: string) =>
+        path.join(dir, "runtime", "versions", version, "t2.exe");
+      for (const version of ["1.0.0", "2.0.0"]) {
+        const file = exe(home, version);
+        yield* fs.makeDirectory(path.dirname(file), { recursive: true });
+        yield* fs.writeFileString(file, "");
+      }
+      yield* Effect.promise(() => NodeFSP.symlink(home, alias, "junction"));
+      const shim = path.join(root, "t2.cmd");
+      yield* fs.writeFileString(path.join(home, "runtime", "launchers"), `${shim}\r\n`);
+      for (const baseDir of [home, alias]) {
+        yield* fs.writeFileString(shim, `@echo off\r\n"${exe(home, "1.0.0")}" %*`);
+        yield* ServiceLauncherClient.repointLaunchers({ baseDir, targetVersion: "2.0.0" }).pipe(
+          Effect.provideService(HostProcess.Environment, {}),
+        );
+        const target = generatedWindowsShimTarget(yield* fs.readFileString(shim));
+        assert.isDefined(target);
+        assert.equal(path.basename(path.dirname(target)), "2.0.0");
+      }
+    }).pipe(Effect.scoped, Effect.provideService(HostProcess.Platform, "win32")),
+  );
+
   // regression: #45698 an update from the app left the Windows t2.cmd shim on the old runtime
   it.effect("moves the Windows t2.cmd shim the installer wrote to the new runtime", () =>
     Effect.gen(function* () {
@@ -528,7 +559,7 @@ it.layer(NodeServices.layer)("legacy launcher log", (it) => {
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-legacy-log-" });
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t2-legacy-log-" });
       const log = path.join(root, "logs/boot-service.log");
       const plist = path.join(root, "Library/LaunchAgents", BOOT_SERVICE_PLIST_FILE);
       yield* fs.makeDirectory(path.dirname(log), { recursive: true });

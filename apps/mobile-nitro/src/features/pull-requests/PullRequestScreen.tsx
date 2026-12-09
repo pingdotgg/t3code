@@ -3,6 +3,7 @@ import { DEFAULT_ACTIVITY_FILTER, filterPullRequestActivity, type ActivityFilter
 import { pullRequestChecksRefreshIntervalMs, resolvePullRequestDetailChecks } from "@t2code/client-runtime/pull-request-checks";
 import { maintainerEditsChoiceInForce, type MaintainerEditsChoice } from "@t2code/client-runtime/pull-request-editing";
 import { reviewGuideState, stopFilePaths } from "@t2code/client-runtime/review-guide-tour";
+import { pullRequestReferenceHostTarget } from "@t2code/client-runtime/change-request-links";
 import { sourceControlClients } from "@t2code/client-runtime/source-control-clients";
 import { pullRequestArtifactPage, type PullRequestArtifactPage, type PullRequestArtifactSelection } from "@t2code/client-runtime/state/pull-requests";
 import { executeAtomQuery, runAtomCommand } from "@t2code/client-runtime/state/runtime";
@@ -28,6 +29,7 @@ import type { DetailRoutes } from "../../routes.ts";
 import { commandError, findCachedPullRequestSummary, forgeEnvironmentsAtom, formatQueryError, pullRequests } from "../../state/forge.ts";
 import { preferencesAtom, savePreferences } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
+import { projectAtomOrNone } from "../../state/threads.ts";
 import { fileIconName, Icon } from "../../ui/Icon.tsx";
 import { type MenuItem, NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
@@ -710,6 +712,14 @@ export function PullRequestScreen() {
     ],
   );
   const identity: PullRequestHeaderIdentity | null = pr ?? summary;
+  const project = useAtomValue(projectAtomOrNone(params.environmentId, params.projectId));
+  // A PR opened from a link may have no summary, so a failed load would leave nothing to link to.
+  const routeLink = pullRequestReferenceHostTarget(params, project?.repositoryIdentity);
+  const link =
+    identity ??
+    (routeLink.provider && routeLink.url
+      ? { provider: routeLink.provider, url: routeLink.url }
+      : null);
   const activity = AsyncResult.getOrElse(activityResult, () => null);
   const permissions = usePullRequestPermissions(params.environmentId, pr);
   const connected = permissions.connected;
@@ -1056,7 +1066,7 @@ export function PullRequestScreen() {
       ? ("reopen" as const)
       : null;
   const showsDeleteBranch = pr !== null && canPerformPullRequestAction(pr, "delete-branch");
-  const definition = sourceControlClients.get(identity?.provider);
+  const definition = sourceControlClients.get(link?.provider);
   const menuItems: MenuItem[] = [
     ...(permissions.verdicts.length > 0
       ? [
@@ -1112,25 +1122,25 @@ export function PullRequestScreen() {
           },
         ]
       : []),
-    ...(identity
+    ...(link
       ? [
           {
             id: "open-on-provider",
             title: m(msg`Open on ${{ provider: definition.label }}`),
             icon: "arrow.up.right",
-            onPress: () => openUrl(identity.url),
+            onPress: () => openUrl(link.url),
           },
           {
             id: "copy-link",
             title: m(msg("Copy link")),
             icon: "link",
-            onPress: () => copyText(identity.url),
+            onPress: () => copyText(link.url),
           },
           {
             id: "share",
             title: m(msg("Share…")),
             icon: "square.and.arrow.up",
-            onPress: () => shareUrl(identity.url),
+            onPress: () => shareUrl(link.url),
           },
         ]
       : []),

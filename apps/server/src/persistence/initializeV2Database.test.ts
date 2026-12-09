@@ -162,7 +162,7 @@ it.effect("includes committed WAL data and does not publish a failed snapshot", 
 });
 
 it.effect("snapshots a V1 database that already uses incremental auto_vacuum", () => {
-  const directory = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-v2-incremental-"));
+  const directory = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t2-v2-incremental-"));
   const sourcePath = NodePath.join(directory, "state.sqlite");
   const destinationPath = NodePath.join(directory, "statev2.sqlite");
   const source = new NodeSqlite.DatabaseSync(sourcePath);

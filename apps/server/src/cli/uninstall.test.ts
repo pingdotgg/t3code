@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off - The test observes a real cleanup-shell spawn failure.
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import * as ConfigProvider from "effect/ConfigProvider";
@@ -108,16 +107,16 @@ it.layer(layerTest)("t3 uninstall command", (it) => {
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-uninstall-cli-test-" });
-        const baseDir = path.join(home, ".t3");
-        const entry = (version: string) => path.join(baseDir, "runtime/versions", version, "t3");
+        const home = yield* fs.makeTempDirectoryScoped({ prefix: "t2-uninstall-cli-test-" });
+        const baseDir = path.join(home, ".t2");
+        const entry = (version: string) => path.join(baseDir, "runtime/versions", version, "t2");
         const installed = entry("0.1.0");
         for (const executable of [installed, entry(packageJson.version)]) {
           yield* fs.makeDirectory(path.dirname(executable), { recursive: true });
           yield* fs.writeFileString(executable, "", { mode: 0o755 });
         }
         const binDir = path.join(home, ".local/bin");
-        const launcher = path.join(binDir, "t3");
+        const launcher = path.join(binDir, "t2");
         yield* fs.makeDirectory(binDir, { recursive: true });
         yield* fs.symlink(installed, launcher);
         vi.spyOn(BootService, "layer").mockReturnValue(
@@ -267,8 +266,8 @@ it.layer(NodeServices.layer)("t2 uninstall launcher", (it) => {
       const cmd = path.join(root, "bin/t2.cmd");
       const edited = path.join(root, "bin/edited.cmd");
       // A shim written through a junctioned home names the junction, not the real path.
-      const cmdThroughAlias = path.join(root, "bin/t3-alias.cmd");
-      const aliasExe = path.join(root, "alias/runtime/versions/1.0.0/t3");
+      const cmdThroughAlias = path.join(root, "bin/t2-alias.cmd");
+      const aliasExe = path.join(root, "alias/runtime/versions/1.0.0/t2");
       yield* fs.writeFileString(cmd, `@echo off\r\n"${exe}" %*`);
       yield* fs.writeFileString(edited, `@echo off\r\nset "T2CODE_HOME=D:\\other"\r\n"${exe}" %*`);
       yield* fs.writeFileString(cmdThroughAlias, `@echo off\r\n"${aliasExe}" %*`);

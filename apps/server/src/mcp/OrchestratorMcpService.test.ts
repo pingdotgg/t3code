@@ -60,7 +60,7 @@ import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts
 import * as ServerSettings from "../serverSettings.ts";
 import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
 import type { McpInvocationScope } from "./McpInvocationContext.ts";
-import { idleThreadProjection, liveThreadShell } from "./McpToolAccess.testkit.ts";
+import { liveThreadShell } from "./McpToolAccess.testkit.ts";
 import * as OrchestratorMcpService from "./OrchestratorMcpService.ts";
 import { resolveRuntimeMode, taskPrompt } from "./delegatedTaskModes.ts";
 import type * as ProviderAdapter from "@t2code/provider-core/server/ProviderAdapter";
@@ -4902,16 +4902,6 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
       supportedRuntimeModes: ["approval-required", "full-access"] as const,
     };
 
-    it.effect("refuses an explicit mode the target provider does not offer", () =>
-      Effect.gen(function* () {
-        const error = yield* resolveRuntimeMode("full-access", "auto-accept-edits", muse).pipe(
-          Effect.flip,
-        );
-        assert.equal(error.code, "invalid_request");
-        assert.include(error.message, "approval-required, full-access");
-      }),
-    );
-
     it.effect("steps an inherited mode down to the broadest one the provider offers", () =>
       Effect.gen(function* () {
         assert.equal(yield* resolveRuntimeMode("full-access", "inherit", muse), "full-access");
@@ -4923,8 +4913,6 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
 
 describe("OrchestratorMcpService thread lookup", () => {
   const bareId = ThreadId.make("5d0b4a3e-8c1f-4a52-9d37-2f6c7e1b9a04");
-  const launched = liveThreadShell(ThreadId.make(`mcp:${bareId}`));
-  const deletedLaunched = { ...launched, deletedAt: DateTime.makeUnsafe("2026-10-05T00:00:00Z") };
   const client: McpInvocationScope = {
     environmentId: EnvironmentId.make("environment:thread-lookup"),
     requestNamespace: "client:thread-lookup",

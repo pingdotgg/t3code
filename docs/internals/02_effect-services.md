@@ -55,7 +55,7 @@ export class FooWriteError extends Schema.TaggedError<FooWriteError>()("FooWrite
 export class Foo extends Context.Service<
   Foo,
   { readonly write: (input: { readonly path: string }) => Effect.Effect<void, FooWriteError> }
->()("@t2code/cli/area/Foo") {}
+>("t2/area/Foo") {}
 
 const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;

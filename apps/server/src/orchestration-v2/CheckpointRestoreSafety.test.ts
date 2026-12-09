@@ -604,7 +604,7 @@ it.effect(
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const parent = yield* fs.realPath(
-        yield* fs.makeTempDirectoryScoped({ prefix: "t3-v2-restore-leftover-" }),
+        yield* fs.makeTempDirectoryScoped({ prefix: "t2-v2-restore-leftover-" }),
       );
       const worktreesDir = path.join(parent, "worktrees");
       const worktreePath = path.join(worktreesDir, "repo", "feature");

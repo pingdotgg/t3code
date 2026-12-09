@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off - Stands in for an Electron debugger.
 import { expect } from "@effect/vitest";
 import { DesktopBrowserEvent } from "@t2code/contracts";
 import * as Effect from "effect/Effect";
@@ -9,17 +8,9 @@ import * as NodeEvents from "node:events";
 
 import * as DesktopBrowserHost from "./DesktopBrowserHost.ts";
 
-export const decodeEvent = Schema.decodeUnknownSync(Schema.fromJsonString(DesktopBrowserEvent));
+const decodeEvent = Schema.decodeUnknownSync(Schema.fromJsonString(DesktopBrowserEvent));
 export const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
-export const decodeCdpReply = Schema.decodeUnknownSync(
-  Schema.fromJsonString(Schema.Struct({ id: Schema.Number })),
-);
-export const decodeCdpError = Schema.decodeUnknownSync(
-  Schema.fromJsonString(
-    Schema.Struct({ error: Schema.optional(Schema.Struct({ message: Schema.String })) }),
-  ),
-);
-export const decodeCdpMessage = Schema.decodeUnknownSync(
+const decodeCdpMessage = Schema.decodeUnknownSync(
   Schema.fromJsonString(
     Schema.Struct({
       id: Schema.optional(Schema.Number),
@@ -34,20 +25,6 @@ export const key = { threadId: "thread-1", tabId: "tab-1" };
 export const makeDrawnHost = Effect.tap(DesktopBrowserHost.make, (host) =>
   Effect.sync(() => host.setCaptureDrawn(key, true)),
 );
-/** Sends a page command whose id the fake debugger records as it receives it. */
-export const command = (
-  host: DesktopBrowserHost.DesktopBrowserHost["Service"],
-  id: number,
-  method: string,
-) =>
-  host.handleCommandLine(
-    encodeJson({
-      type: "cdp",
-      ...key,
-      message: encodeJson({ id, method, params: { id }, sessionId: "t2-preview-page" }),
-    }),
-  );
-
 export const makeDebuggee = (
   options: {
     readonly deferFocus?: boolean;
@@ -153,13 +130,6 @@ export const makeDebuggee = (
 /** Commands wait behind a focus emulation change; it settles within a macrotask. */
 export const settle = Effect.promise(() => new Promise<void>((resolve) => setImmediate(resolve)));
 
-export const takeEvents = (host: DesktopBrowserHost.DesktopBrowserHost["Service"], count: number) =>
-  host.events.pipe(
-    Stream.take(count),
-    Stream.runCollect,
-    Effect.map((lines) => lines.map((line) => decodeEvent(new TextDecoder().decode(line)))),
-  );
-
 /**
  * Ids of the replies the host sends, in order. A screenshot's reply leaves after its turn
  * has passed on, so by then the next waiting screenshot, if any, has been sent. Subscribe
@@ -207,30 +177,4 @@ export const enableDownloadEvents = (
       );
       expect(yield* Queue.take(replies)).toBe(id);
     }
-  });
-
-/** Whether the client should paint the guest, each time that changes. */
-export const watchPainting = (host: DesktopBrowserHost.DesktopBrowserHost["Service"]) =>
-  Effect.gen(function* () {
-    const painting: Array<boolean> = [];
-    yield* host.painting.pipe(
-      Stream.runForEach(({ active }) => Effect.sync(() => painting.push(active))),
-      Effect.forkScoped,
-    );
-    yield* Effect.yieldNow;
-    return painting;
-  });
-
-/** The viewer sizes the host hands the renderer, each time one changes. */
-export const watchViewerSizes = (host: DesktopBrowserHost.DesktopBrowserHost["Service"]) =>
-  Effect.gen(function* () {
-    const sizes: Array<string | null> = [];
-    yield* host.viewerSizes.pipe(
-      Stream.runForEach(({ size }) =>
-        Effect.sync(() => sizes.push(size && `${size.width}x${size.height}`)),
-      ),
-      Effect.forkScoped,
-    );
-    yield* Effect.yieldNow;
-    return sizes;
   });

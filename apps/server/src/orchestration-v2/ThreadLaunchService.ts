@@ -795,9 +795,9 @@ const make = Effect.gen(function* () {
           () => uuid.replaceAll("-", ""),
           settings?.worktreeBranchPrefix,
         );
-        if (settings?.branchNamingMode === "static") {
+        if (settings?.branchNamingMode === "static" || settings?.branchNamingMode === "custom") {
           branch = formatGeneratedBranchName(branch.slice(-8), {
-            mode: "static",
+            mode: settings.branchNamingMode,
             prefix:
               settings.branchNamePrefix === WORKTREE_BRANCH_PREFIX
                 ? settings.worktreeBranchPrefix

@@ -84,7 +84,7 @@ const ownsLauncher = Effect.fn("cli.uninstall.owns_launcher")(function* (
         )
       : yield* readPosixLauncherTarget(launcher);
   // The link or script text keeps a pruned (dangling) target; the real path sees through a
-  // symlinked or junctioned T3 home.
+  // symlinked or junctioned T2 home.
   const targets = [
     ...(platform === "win32"
       ? []
@@ -129,7 +129,7 @@ export const findRecordedLaunchers = Effect.fn("cli.uninstall.find_recorded_laun
 });
 
 /**
- * The `t3` launchers in the install bin dir and on PATH that point into this home's
+ * The `t2` launchers in the install bin dir and on PATH that point into this home's
  * runtime/versions. Installs from before launchers were recorded left them unrecorded.
  */
 const findUnrecordedLaunchers = Effect.fn("cli.uninstall.find_unrecorded_launchers")(function* (
@@ -140,14 +140,14 @@ const findUnrecordedLaunchers = Effect.fn("cli.uninstall.find_unrecorded_launche
   const environment = yield* HostProcess.Environment;
   const home = yield* HostProcess.HomeDirectory;
   const candidates = [
-    // Resolved as `t3 install` resolves it.
-    path.resolve(environment["T3CODE_INSTALL_BIN_DIR"]?.trim() || path.join(home, ".local", "bin")),
+    // Resolved as `t2 install` resolves it.
+    path.resolve(environment["T2CODE_INSTALL_BIN_DIR"]?.trim() || path.join(home, ".local", "bin")),
     // A relative PATH entry names a different folder in every working directory.
     ...(environment["PATH"] ?? environment["Path"] ?? "")
       .split(platform === "win32" ? ";" : ":")
       .filter((directory) => path.isAbsolute(directory)),
   ]
-    .map((directory) => path.join(directory, platform === "win32" ? "t3.cmd" : "t3"))
+    .map((directory) => path.join(directory, platform === "win32" ? "t2.cmd" : "t2"))
     // A version's own entry on PATH goes with the runtime directory.
     .filter((candidate) => !launcherOwnsVersionsDir(path, versionsDir, candidate));
   const owned: Array<string> = [];

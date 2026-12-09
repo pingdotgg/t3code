@@ -74,7 +74,7 @@ export class ProviderRegistry extends Context.Service<
       value: string,
     ) => Effect.Effect<ReadonlyArray<ServerProvider>>;
 
-    /** Runs each instance's `beforeUpdate` so nothing T3 keeps idle holds the binary being replaced. */
+    /** Runs each instance's `beforeUpdate` so nothing T2 keeps idle holds the binary being replaced. */
     readonly prepareUpdate: (instanceIds: ReadonlyArray<ProviderInstanceId>) => Effect.Effect<void>;
 
     /** Only refreshed instances can verify an update; the published list still includes every row. */

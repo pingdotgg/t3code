@@ -268,7 +268,7 @@ describe("upgradeLegacyContextMessage", () => {
     for (const mention of ["<review_comment>", "<review_comment", longPath]) {
       const upgraded = upgradeLegacyContextMessage(`Handle ${mention} tags:\n\n${review}`);
       expect(upgraded.text).toBe(
-        `Handle ${mention} tags:\n\n[f.ts line](t3-context://v1/review-comment/legacy_review-comment_1)`,
+        `Handle ${mention} tags:\n\n[f.ts line](t2-context://v1/review-comment/legacy_review-comment_1)`,
       );
       expect(upgraded.records).toMatchObject([{ filePath: "f.ts", text: "note" }]);
     }

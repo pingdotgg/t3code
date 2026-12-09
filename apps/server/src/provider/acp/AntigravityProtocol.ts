@@ -809,7 +809,7 @@ export function normalizeAntigravitySessionUpdate(
               update.rawInput,
               withSentRawInputPaths(
                 update.rawInput,
-                sanitizeAntigravityToolPayload(withoutT3McpToolSummary(update)),
+                sanitizeAntigravityToolPayload(withoutT2McpToolSummary(update)),
               ),
               update.status,
             ),

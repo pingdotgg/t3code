@@ -589,6 +589,69 @@ describe("RelayEnvironmentDiscovery", () => {
     }),
   );
 
+  it.effect(
+    "sees a host updated in the background when its T2 Connect registration is unchanged",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness();
+        const host = environments[0]!;
+        yield* Ref.set(harness.listedEnvironments, [host]);
+        const onlineWithProtocol = (
+          protocol: number,
+          version: string,
+        ): RelayEnvironmentStatusResponse => ({
+          ...status(host, "online"),
+          descriptor: {
+            environmentId: host.environmentId,
+            label: host.label,
+            platform: { os: "linux", arch: "x64" },
+            serverVersion: version,
+            orchestrationProtocolVersion: protocol,
+            capabilities: { repositoryIdentity: true },
+          },
+        });
+        yield* Effect.gen(function* () {
+          const discovery = yield* RelayEnvironmentDiscovery.RelayEnvironmentDiscovery;
+          yield* TestClock.adjust(0);
+          const requests = yield* Ref.get(harness.statusRequests);
+          yield* Deferred.succeed(
+            requests.get(host.environmentId)!,
+            onlineWithProtocol(ORCHESTRATION_PROTOCOL_VERSION - 1, "1.0.0"),
+          );
+          yield* discovery.refresh;
+          const descriptor = Effect.map(
+            SubscriptionRef.get(discovery.state),
+            (state) =>
+              Option.getOrThrow(state.environments.get(host.environmentId)!.status).descriptor!,
+          );
+          expect(orchestrationProtocolCompatibilityError(yield* descriptor)?.reason).toBe(
+            "unsupported",
+          );
+
+          const upgraded = yield* Deferred.make<
+            RelayEnvironmentStatusResponse,
+            ManagedRelay.ManagedRelayClientError
+          >();
+          yield* Deferred.succeed(
+            upgraded,
+            onlineWithProtocol(ORCHESTRATION_PROTOCOL_VERSION, "2.0.0"),
+          );
+          yield* Ref.set(harness.statusRequests, new Map([[host.environmentId, upgraded]]));
+          yield* harness.wake("application-active-long");
+          yield* SubscriptionRef.changes(discovery.state).pipe(
+            Stream.filter(
+              (state) =>
+                Option.getOrUndefined(state.environments.get(host.environmentId)!.status)
+                  ?.descriptor?.serverVersion === "2.0.0",
+            ),
+            Stream.runHead,
+          );
+
+          expect(orchestrationProtocolCompatibilityError(yield* descriptor)).toBeNull();
+        }).pipe(Effect.provide(harness.layer), Effect.scoped);
+      }),
+  );
+
   it.effect("settles to a clean empty state when refreshed while signed out", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness();

@@ -1,51 +1,22 @@
 import { useAtomValue } from "@effect/atom-react";
-import { textDirection } from "~/textDirection";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import {
-  sideThreadComposer,
-  sideThreadKindOf,
-  type SideThreadOpenIntent,
-} from "@t3tools/client-runtime/side-thread";
-import { threadKey } from "@t3tools/client-runtime/state/entities";
-import {
-  formatSubagentDisplayTitle,
-  resolveSubagentMetadata,
-  subagentCardDetail,
-  subagentDetailPreview,
-  summarizeSubagentStatuses,
-} from "@t3tools/client-runtime/state/subagent-display";
-import {
-  isTerminalSubagentStatus,
-  promptTitle,
-  workflowMemberModelSelection,
-  type RuntimeSubagent,
-} from "@t3tools/client-runtime/state/subagentRuntime";
-import {
-  deriveThreadSubagentsOverview,
-  type ThreadSubagentOverviewRow,
-} from "@t3tools/client-runtime/state/thread-subagents";
-import { subagentRequest, threadFamilyRead } from "@t3tools/client-runtime/state/threads";
-import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
-import type { ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import type {
-  OrchestrationV2Subagent,
-  OrchestrationV2ThreadShell,
-} from "@t3tools/contracts/orchestrationV2";
-import type { ServerProvider } from "@t3tools/contracts/server";
-import { deriveSubagentElapsedMs } from "@t3tools/shared/orchestrationTiming";
+import { scopeThreadRef } from "@t2code/client-runtime/environment";
+import { sideThreadComposer, sideThreadKindOf, type SideThreadOpenIntent } from "@t2code/client-runtime/side-thread";
+import { threadKey } from "@t2code/client-runtime/state/entities";
+import { formatSubagentDisplayTitle, resolveSubagentMetadata, subagentCardDetail, subagentDetailPreview, summarizeSubagentStatuses } from "@t2code/client-runtime/state/subagent-display";
+import { isTerminalSubagentStatus, promptTitle, workflowMemberModelSelection, type RuntimeSubagent } from "@t2code/client-runtime/state/subagentRuntime";
+import { deriveThreadSubagentsOverview, type ThreadSubagentOverviewRow } from "@t2code/client-runtime/state/thread-subagents";
+import { subagentRequest, threadFamilyRead } from "@t2code/client-runtime/state/threads";
+import { AuthOrchestrationOperateScope } from "@t2code/contracts/auth";
+import type { ThreadId } from "@t2code/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t2code/contracts/environment";
+import type { OrchestrationV2Subagent, OrchestrationV2ThreadShell } from "@t2code/contracts/orchestrationV2";
+import type { ServerProvider } from "@t2code/contracts/server";
+import { deriveSubagentElapsedMs } from "@t2code/shared/orchestrationTiming";
 import { LegendList } from "@legendapp/list/react";
 import { useNavigate } from "@tanstack/react-router";
 import * as DateTime from "effect/DateTime";
 import { part, plural, T, useGT, useMessages, Var } from "gt-react";
-import {
-  ArrowUpRightIcon,
-  BotIcon,
-  ChevronDownIcon,
-  GitBranchIcon,
-  GitForkIcon,
-  SquareIcon,
-} from "lucide-react";
+import { ArrowUpRightIcon, BotIcon, ChevronDownIcon, GitBranchIcon, GitForkIcon, SquareIcon } from "lucide-react";
 import { createContext, Fragment, use, useState, type ReactNode } from "react";
 
 import { RelativeTime } from "~/components/RelativeTime";
@@ -55,20 +26,8 @@ import { cn } from "~/lib/utils";
 import { requestWorkspaceFocus } from "~/lib/workspaceFocus";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { selectThreadRightPanelState, useRightPanelStore } from "~/rightPanelStore";
-import {
-  readThreadShell,
-  useDescendantSubagentShells,
-  useHiddenThreadKeys,
-  useProjects,
-  useQuietThreadProjection,
-  useQuietThreadShell,
-  useReopenedRemoteTasks,
-  useServerConfigs,
-} from "~/state/entities";
-import {
-  useEnvironmentConnected,
-  useEnvironmentProvidersIgnoringCheckedAt,
-} from "~/state/environments";
+import { readThreadShell, useDescendantSubagentShells, useHiddenThreadKeys, useProjects, useQuietThreadProjection, useQuietThreadShell, useReopenedRemoteTasks, useServerConfigs } from "~/state/entities";
+import { useEnvironmentConnected, useEnvironmentProvidersIgnoringCheckedAt } from "~/state/environments";
 import { useLinkedThreadOpener } from "~/state/linkedThreadView";
 import { orchestrationEnvironment } from "~/state/orchestration";
 import { useEnvironmentQuery } from "~/state/query";
@@ -86,16 +45,12 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipProvider, TooltipTrigger } from "../ui/tooltip";
-import { AgentElapsed, WorkflowMemberElapsed } from "./AgentElapsed";
+import { AgentElapsed } from "./AgentElapsed";
 import { SubagentTooltipContent } from "./SubagentTooltipContent";
 import { phaseElapsed } from "./ThreadLineageWorkflowRow";
 import { ThreadRelationshipIcon, threadRelationshipStatusLabel } from "./ThreadRelationshipIcon";
 import { EnvironmentSubagentAvatar } from "./V2LifecycleRow";
-import {
-  resolvePanelSubagentStopTarget,
-  toSubagentElapsedInput,
-  type PanelSubagentStopTarget,
-} from "./threadSubagentsPanel.logic";
+import { resolvePanelSubagentStopTarget, toSubagentElapsedInput, type PanelSubagentStopTarget } from "./threadSubagentsPanel.logic";
 
 const ROW_CLASS =
   "group/subagent-row relative flex w-full items-center gap-2.5 rounded-md py-1.5 pr-1.5 text-left transition-colors hover:bg-accent/60";
@@ -111,9 +66,8 @@ interface PanelCtxValue {
     "projectId" | "worktreePath" | "branch"
   > | null;
   readonly currentProject: ReturnType<typeof useProjects>[number] | undefined;
-  readonly projectsById: ReadonlyMap<string, ReturnType<typeof useProjects>[number]>;
+  readonly projects: ReadonlyArray<ReturnType<typeof useProjects>[number]>;
   readonly providers: ReadonlyArray<ServerProvider> | undefined;
-  readonly providersByInstanceId: ReadonlyMap<string, ServerProvider>;
   readonly providersByEnvironment: ReadonlyMap<string, ReadonlyArray<ServerProvider>>;
   readonly openSurfaceIds: ReadonlySet<string>;
   readonly workflowMemberDescendants: ReadonlyMap<
@@ -207,8 +161,7 @@ function SubagentRowTrailing(props: {
   const m = useMessages();
   const failed = props.status === "failed";
   const hasElapsed = deriveSubagentElapsedMs(props.timing, 0) !== null;
-  const showLabel =
-    props.active || failed || props.status === "waiting" || Boolean(props.attention) || !hasElapsed;
+  const showLabel = props.active || failed || Boolean(props.attention) || !hasElapsed;
   return (
     <span
       className={cn(
@@ -259,10 +212,7 @@ function SubagentRowLayout(props: {
       {props.avatar}
       <span className="min-w-0 flex-1">
         <span className="flex min-w-0 items-center gap-1.5">
-          <span
-            className="min-w-0 truncate text-sm font-medium text-foreground"
-            dir={textDirection(props.title)}
-          >
+          <span className="min-w-0 truncate text-sm font-medium text-foreground">
             {props.title}
           </span>
           {props.titleBadge}
@@ -483,8 +433,7 @@ function SubagentRowItem(props: {
       ? ctx.providersByInstanceId.get(providerInstanceId)
       : undefined;
   const driver = provider?.driver ?? subagent?.driver;
-  const childProject =
-    childShell?.projectId !== undefined ? ctx.projectsById.get(childShell.projectId) : undefined;
+  const childProject = ctx.projects.find((project) => project.id === childShell?.projectId);
   const metadata = resolveSubagentMetadata(
     {
       model: subagent?.model ?? null,
@@ -518,8 +467,6 @@ function SubagentRowItem(props: {
   );
   const timing = toSubagentElapsedInput(row);
   const hasElapsed = deriveSubagentElapsedMs(timing, 0) !== null;
-  // A parked agent is idle but alive; only its label and hover read as waiting.
-  const shownStatus = status === "idle" && rawSubagent?.parked === true ? "waiting" : status;
   const stopTarget = resolvePanelSubagentStopTarget({
     subagent: rawSubagent ?? subagent,
     childThreadId,
@@ -571,13 +518,8 @@ function SubagentRowItem(props: {
                 titleBadge={openDot(memberThreadId)}
                 trailing={
                   <span className={memberFailed ? "text-destructive" : "text-muted-foreground"}>
-                    {member.cached ? (
-                      <span className="sr-only">
-                        {threadRelationshipStatusLabel(member.status, m)}
-                      </span>
-                    ) : null}
-                    {member.cached || member.startedAt ? (
-                      <WorkflowMemberElapsed member={member} compact />
+                    {member.startedAt ? (
+                      <AgentElapsed agent={member} compact />
                     ) : (
                       threadRelationshipStatusLabel(member.status, m)
                     )}
@@ -609,7 +551,7 @@ function SubagentRowItem(props: {
                         provider={provider}
                         providers={ctx.providers}
                         driver={driver}
-                        elapsed={<WorkflowMemberElapsed member={member} />}
+                        elapsed={<AgentElapsed agent={member} />}
                         status={member.status}
                         result={member.result ?? member.error}
                         progress={member.progress}
@@ -672,7 +614,7 @@ function SubagentRowItem(props: {
         }
         trailing={
           <SubagentRowTrailing
-            status={shownStatus}
+            status={status}
             active={active}
             attention={attention}
             timing={timing}
@@ -716,7 +658,7 @@ function SubagentRowItem(props: {
                 providers={ctx.providers}
                 driver={driver}
                 elapsed={hasElapsed ? <AgentElapsed agent={timing} /> : null}
-                status={shownStatus}
+                status={status}
                 result={subagent.result}
                 progress={subagent.progress}
                 parentThread={ctx.currentThread ?? undefined}
@@ -729,7 +671,7 @@ function SubagentRowItem(props: {
             <TooltipPopup side="left">
               <span className="block font-medium">{title}</span>
               <span className="block text-muted-foreground">
-                {attention ?? threadRelationshipStatusLabel(shownStatus, m)}
+                {attention ?? threadRelationshipStatusLabel(status, m)}
               </span>
             </TooltipPopup>
           )
@@ -839,12 +781,7 @@ function SubagentRowItem(props: {
 export function ThreadSubagentsPanel({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
   const configs = useServerConfigs();
   if (configs.get(threadRef.environmentId) === undefined) return null;
-  return (
-    <EnabledThreadSubagentsPanel
-      key={`${threadRef.environmentId}:${threadRef.threadId}`}
-      threadRef={threadRef}
-    />
-  );
+  return <EnabledThreadSubagentsPanel threadRef={threadRef} />;
 }
 
 function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
@@ -985,13 +922,9 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
         value={{
           threadRef,
           currentThread,
-          currentProject:
-            currentThread?.projectId !== undefined
-              ? projectsById.get(currentThread.projectId)
-              : undefined,
-          projectsById,
-          providers,
-          providersByInstanceId,
+          currentProject: projects.find((project) => project.id === currentThread?.projectId),
+          projects,
+          providers: providersByEnvironment.get(environmentId),
           providersByEnvironment,
           openSurfaceIds: new Set(openSurfaces.map((surface) => surface.id)),
           workflowMemberDescendants: overview.workflowMemberDescendants,

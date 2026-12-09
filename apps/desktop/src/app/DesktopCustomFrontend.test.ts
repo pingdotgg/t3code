@@ -22,7 +22,7 @@ describe("DesktopCustomFrontend", () => {
     Effect.gen(function* () {
       const realFs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const root = yield* realFs.makeTempDirectoryScoped({ prefix: "t3-custom-frontend-" });
+      const root = yield* realFs.makeTempDirectoryScoped({ prefix: "t2-custom-frontend-" });
       const dist = path.join(root, "dist");
       yield* realFs.makeDirectory(path.join(dist, "assets"), { recursive: true });
       yield* realFs.writeFileString(path.join(dist, "index.html"), "<script src=/assets/a.js>");

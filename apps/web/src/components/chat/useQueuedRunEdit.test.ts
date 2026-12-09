@@ -75,6 +75,9 @@ vi.mock("react", async () => {
   };
   return { ...actual, ...hooks, default: { ...actual, ...hooks } };
 });
+vi.mock("../../lib/ownerWindow", () => ({
+  useOwnerWindow: () => ({ document: globalThis.document }),
+}));
 vi.mock("../../shortcuts/dispatcher", () => ({
   registerCommands: (commands: Record<string, (event: KeyboardEvent) => void>) => {
     state.stashHandlers.push(commands["composer.stash"]!);
@@ -888,6 +891,7 @@ async function bindStash(f: Awaited<ReturnType<typeof setup>>, target = f.editTa
   const promptRef = { current: f.store.getComposerDraft(target)?.prompt ?? "" };
   const hook = stash.useComposerStash({
     environmentId: f.environmentId,
+    linkedEnvironments: new Map(),
     composerDraftTarget: target,
     promptRef,
     readAttachmentDraft: () => ({

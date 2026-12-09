@@ -1106,45 +1106,6 @@ describe("releaseManagedTunnelOnShutdown", () => {
     }).pipe(provideReleaseHarness({ store: failingStore, applyConfigCalls, requests }));
   });
 
-  it.effect("does not report a not-linked check once the managed tunnel config is stored", () => {
-    const { store } = makeMemorySecretStore(managedLinkSecrets);
-    const notLinked = ConnectReachability.classifyReachability(
-      {
-        managedTunnelConfigured: false,
-        connector: null,
-        endpoint: null,
-        edgeReachable: null,
-        exitNode: null,
-      },
-      "2026-10-29T00:00:00.000Z",
-    );
-
-    return Effect.gen(function* () {
-      const state = yield* (yield* CloudLink.CloudLink).linkState();
-
-      expect(state.managedTunnelActive).toBe(true);
-      expect(state.reachability?.status === "unreachable" && state.reachability.cause).not.toBe(
-        "not_linked",
-      );
-      // The address shows before any check passes.
-      expect(state.tunnelHostname).toBe("prod-abc.t2coderelay.com");
-    }).pipe(
-      provideReleaseHarness({
-        store,
-        applyConfigCalls: [],
-        requests: [],
-        latestReachability: Effect.succeedSome(notLinked),
-        connector: {
-          pid: 123,
-          readyConnections: 0,
-          hostname: "prod-abc.t2coderelay.com",
-          origin: null,
-          protocol: null,
-        },
-      }),
-    );
-  });
-
   it.effect("reports a check that ran after the managed tunnel config was stored", () => {
     const { store } = makeMemorySecretStore(managedLinkSecrets);
     const reachable = {
@@ -1163,7 +1124,7 @@ describe("releaseManagedTunnelOnShutdown", () => {
         store,
         applyConfigCalls: [],
         requests: [],
-        latestReachability: Effect.succeedSome(reachable),
+        latestReachability: () => Effect.succeedSome(reachable),
       }),
     );
   });

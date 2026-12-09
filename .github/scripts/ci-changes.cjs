@@ -61,12 +61,12 @@ const TEST_ONLY_DEPS = {
     "@t2code/desktop",
     "@t2code/mobile",
     "@t2code/web",
-    "@t2code/cli",
+    "t2",
     "@t2code/provider-cursor",
   ],
 };
 // The server bundles the web build without importing it.
-const BUILD_ONLY_DEPS = { "@t2code/cli": ["@t2code/web"] };
+const BUILD_ONLY_DEPS = { t2: ["@t2code/web"] };
 
 const MOBILE_NATIVE =
   /^apps\/mobile\/.*\.(swift|kt|kts)$|^apps\/mobile\/(\.swiftlint\.yml|detekt\.yml|\.editorconfig|Brewfile)$|^scripts\/mobile-native-static-check\.ts$|^package\.json$|^\.github\/workflows\/ci\.yml$|^\.github\/scripts\/ci-changes\.cjs$|^\.github\/actions\/ci-changes\//s;
@@ -221,7 +221,7 @@ function decide(files, packages, full) {
       // Empty means every package the Test job covers.
       test_packages: everything ? "" : tested.map((pkg) => pkg.name).join(" "),
       test_web: has("@t2code/web"),
-      test_server: has("@t2code/cli"),
+      test_server: has("t2"),
       rust: everything || rust,
       release_smoke: scriptsChanged,
       mobile_native: files === null || files.some((file) => MOBILE_NATIVE.test(file)),

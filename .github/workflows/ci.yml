@@ -331,7 +331,7 @@ jobs:
           path: ${{ runner.temp }}/desktop-launch-check
           if-no-files-found: ignore
 
-# Everything except `t2` (apps/server) and the web app, which has its own job
+  # Everything except `t2` (apps/server) and the web app, which has its own job
   # below. `--parallel` drops the package dependency ordering that `vp run`
   # applies by default: these `test` tasks declare no `dependsOn` and resolve
   # workspace deps from source, so ordering only bought us idle runners between
@@ -628,7 +628,7 @@ jobs:
           install-args: --filter=t3... --filter=@t2code/monorepo --filter=@t2code/scripts --filter=!@t2code/web
           save-pnpm-store: ${{ matrix.shard == 1 }}
 
-      # No Electron setup here: `@t2code/cli` (apps/server) has no Electron dependency
+      # No Electron setup here: `t2` (apps/server) has no Electron dependency
       # and none of its tests touch the runtime. Only the non-server `test`
       # job, which covers @t2code/desktop, needs the download.
       # Cache the pinned browser and skip apt unless shared libraries are missing.

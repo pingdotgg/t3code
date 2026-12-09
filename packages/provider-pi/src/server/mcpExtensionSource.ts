@@ -7,6 +7,8 @@ import { SCRIPT_PUNCTUATION } from "@t2code/shared/markdownLinks";
 
 export const PI_T2_MCP_EXTENSION_FILENAME = "pi-t2-mcp-extension.ts";
 
+export const T2_MCP_BROWSER_TOOLS_ENV = "T2_MCP_BROWSER_TOOLS";
+
 export const T2_MCP_URL_ENV = "T2_MCP_URL";
 export const T2_MCP_BEARER_ENV = "T2_MCP_BEARER_TOKEN";
 export const T2_PI_RUNTIME_MODE_ENV = "T2_PI_RUNTIME_MODE";

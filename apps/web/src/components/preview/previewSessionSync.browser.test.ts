@@ -64,7 +64,10 @@ vi.mock("~/state/preview", async () => {
 import { readThreadPreviewState, resetPreviewStateForTests } from "~/previewStateStore";
 import { AppAtomRegistryProvider, appAtomRegistry } from "~/rpc/atomRegistry";
 import { previewEnvironment } from "~/state/preview";
-import { useDesktopHostedPreviewSessions } from "./usePreviewSession";
+import {
+  PREVIEW_SESSION_SYNC_IDLE_TTL_MS,
+  useDesktopHostedPreviewSessions,
+} from "./usePreviewSession";
 
 describe("desktop-hosted preview session sync", () => {
   it("stops syncing a thread once its last tab closes and resumes when a tab opens again", async () => {
@@ -140,6 +143,7 @@ describe("desktop-hosted preview session sync", () => {
     await emit("closed", "second");
     await act(async () => vi.advanceTimersByTime(5_000));
     expect(readThreadPreviewState(ref).sessions).toEqual({});
+    await act(async () => vi.advanceTimersByTime(PREVIEW_SESSION_SYNC_IDLE_TTL_MS));
     expect(isListMounted()).toBe(false);
 
     await emit("opened", "third");

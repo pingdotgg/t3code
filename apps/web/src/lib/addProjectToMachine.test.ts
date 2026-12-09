@@ -1,5 +1,5 @@
-import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
-import type { ProjectCloneSnapshot } from "@t3tools/contracts/projectClone";
+import { EnvironmentId, ProjectId } from "@t2code/contracts/baseSchemas";
+import type { ProjectCloneSnapshot } from "@t2code/contracts/projectClone";
 import type * as Atom from "effect/reactivity/Atom";
 import { describe, expect, it, vi } from "vite-plus/test";
 
@@ -12,7 +12,7 @@ const { clonesAtom, startReply, startHandled } = vi.hoisted(() => ({
   startHandled: { resolve: () => {} },
 }));
 
-vi.mock("@t3tools/client-runtime/state/runtime", async () => {
+vi.mock("@t2code/client-runtime/state/runtime", async () => {
   const { AsyncResult } = await import("effect/reactivity");
   return {
     executeAtomQuery: vi.fn(),

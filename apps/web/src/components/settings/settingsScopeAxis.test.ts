@@ -1,10 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import {
-  selectEnvironmentAxis,
-  selectProjectAxis,
-  settingsScopeEnvironmentLabels,
-} from "./settingsScopeAxis";
+import { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import { selectEnvironmentAxis, selectProjectAxis, settingsScopeEnvironmentLabels } from "./settingsScopeAxis";
 
 describe("settings scope axes", () => {
   it("drops a checkout narrowing from older links when either axis changes", () => {
@@ -20,7 +16,7 @@ describe("settings scope axes", () => {
     const devbox = (environmentId: string) => ({
       environmentId: EnvironmentId.make(environmentId),
       label: "devbox",
-      displayUrl: "http://devbox:3773",
+      displayUrl: "http://devbox:3772",
     });
     const environments = [devbox("old"), devbox("new")];
     expect(environments.map((env) => settingsScopeEnvironmentLabels(env, environments))).toEqual([

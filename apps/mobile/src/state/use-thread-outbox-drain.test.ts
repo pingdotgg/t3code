@@ -92,6 +92,9 @@ vi.mock("../lib/attachmentUpload", () => ({
 }));
 vi.mock("./composer-attachment-uploads", () => ({ uploadComposerAttachmentShared: vi.fn() }));
 
+// Cuts the orchestration -> connection runtime -> expo import chain out of the test graph.
+vi.mock("./orchestration", () => ({ orchestrationEnvironment: {} }));
+
 vi.mock("./projects", () => ({ environmentProjects: {} }));
 
 vi.mock("./workspace", () => ({ workspaceConnections: {} }));

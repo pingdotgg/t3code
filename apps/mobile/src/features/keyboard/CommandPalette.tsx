@@ -1,5 +1,6 @@
 import { LegendList, type LegendListRef } from "@legendapp/list/react-native";
 import { useAtomValue } from "@effect/atom-react";
+import { AsyncResult } from "effect/reactivity";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import { uuidv4 } from "../../lib/uuid";
 import { useNavigation } from "@react-navigation/native";
@@ -23,6 +24,7 @@ import { T2KeyboardCommands } from "../../native/T2KeyboardCommands";
 import { readThreadShell, usePaletteThreadShells, useProjects, useQuietThreadShell } from "../../state/entities";
 import { readNewThreadProject } from "../../state/new-thread-project";
 import { environmentPresentations } from "../../state/presentation";
+import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import { useThreadSearch } from "../../state/queries";
 import { requestThreadMessageJump } from "@t2code/client-runtime/thread-message-jump";
 import { useCanShareWithGuest } from "../threads/useCanShareWithGuest";
@@ -56,146 +58,6 @@ const PALETTE_COMMANDS: ReadonlyArray<HardwareKeyboardCommand> = [
   "palettePrevious",
   ...THREAD_JUMP_KEYBINDING_COMMANDS,
 ];
-const ROW_MIN_HEIGHT = 50;
-
-const ACTION_ICONS: Record<string, AppSymbolName> = {
-  newTask: "square.and.pencil",
-  newThread: "square.and.pencil",
-  addProject: "folder.badge.plus",
-  settings: "gearshape",
-  spaces: "doc.text",
-  appearance: "paintbrush",
-  environments: "desktopcomputer",
-  usage: "chart.bar.xaxis",
-  archive: "archivebox",
-  files: "doc.text",
-  agents: "person.2",
-  terminal: "terminal",
-  review: PullRequestGlyph.pullRequest,
-  copyThreadReference: "link",
-};
-
-function itemIcon(item: CommandPaletteItem): AppSymbolName {
-  if (item.kind === "thread") return "text.bubble";
-  return ACTION_ICONS[item.key] ?? "ellipsis";
-}
-
-function PaletteRow(props: {
-  readonly item: CommandPaletteResult;
-  readonly index: number;
-  readonly selected: boolean;
-  readonly searchMatch?: EnvironmentThreadSearchMatch;
-  readonly searchQuery: string;
-  readonly onSelect: () => void;
-}) {
-  const foregroundClassName = props.selected
-    ? "text-thread-selected-foreground"
-    : "text-foreground";
-  const mutedForegroundClassName = props.selected
-    ? "text-thread-selected-foreground-muted"
-    : "text-foreground-muted";
-  const m = useMessages();
-  const detail = props.searchMatch ? (
-    <ThreadSearchMatchExcerpt
-      match={props.searchMatch}
-      query={props.searchQuery}
-      selected={props.selected}
-      compact
-    />
-  ) : props.item.matchHint ? (
-    <Text numberOfLines={1} className={cn("text-sm", mutedForegroundClassName)}>
-      {searchMatchHintLabel(props.item.matchHint.field, m)}:{" "}
-      {splitSearchText(props.item.matchHint.text, props.item.matchHint.ranges).map((part) => (
-        <Text key={part.start} className={cn("text-sm", part.highlighted && "font-t2-bold")}>
-          {part.text}
-        </Text>
-      ))}
-    </Text>
-  ) : props.item.detail ? (
-    <Text numberOfLines={1} className={cn("text-sm", mutedForegroundClassName)}>
-      {props.item.detail}
-    </Text>
-  ) : null;
-
-  return (
-    <RowPressable
-      accessibilityRole="button"
-      interactionOpacity={props.selected ? 0 : 1}
-      accessibilityState={{ selected: props.selected }}
-      onPress={props.onSelect}
-      className={cn(
-        "mx-2 flex-row items-center gap-3 rounded-xl px-3 py-1",
-        props.selected && "bg-thread-selected",
-      )}
-      style={{ minHeight: ROW_MIN_HEIGHT }}
-    >
-      <View className="min-w-0 flex-1">
-        <View className="flex-row items-center">
-          <View className="w-10 shrink-0 items-center pe-3">
-            {props.item.project ? (
-              <ProjectFavicon
-                environmentId={props.item.project.environmentId}
-                faviconPath={props.item.project.faviconPath}
-                projectIcon={props.item.project.projectIcon}
-                projectTitle={props.item.project.title}
-                size={20}
-                workspaceRoot={props.item.project.workspaceRoot}
-              />
-            ) : (
-              <SymbolView
-                name={itemIcon(props.item)}
-                size={20}
-                tintColorClassName={
-                  props.selected ? "accent-thread-selected-foreground" : "accent-icon"
-                }
-              />
-            )}
-          </View>
-          <View className="min-w-0 flex-1 flex-row items-baseline gap-2">
-            <Text numberOfLines={1} className={cn("shrink text-base", foregroundClassName)}>
-              {props.item.titleRanges?.length
-                ? splitSearchText(props.item.title, props.item.titleRanges).map((part) => (
-                    <Text
-                      key={part.start}
-                      className={cn("text-base", part.highlighted && "font-t2-bold")}
-                    >
-                      {part.text}
-                    </Text>
-                  ))
-                : props.item.title}
-            </Text>
-            {/* The second line shows the snippet or hint, so keep where the thread
-              lives, unless the hint already names it. */}
-            {(props.searchMatch ||
-              (props.item.matchHint &&
-                props.item.matchHint.field !== "project" &&
-                props.item.matchHint.field !== "environment")) &&
-            props.item.detail ? (
-              <Text
-                numberOfLines={1}
-                className={cn("max-w-[45%] shrink-0 text-sm", mutedForegroundClassName)}
-              >
-                {props.item.detail}
-              </Text>
-            ) : null}
-          </View>
-        </View>
-        {detail ? <View className="ps-10">{detail}</View> : null}
-      </View>
-      {props.index < 9 ? (
-        <NativeText
-          numberOfLines={1}
-          className={cn(
-            "min-w-8 shrink-0 text-right text-sm tabular-nums",
-            mutedForegroundClassName,
-          )}
-        >
-          ⌘{props.index + 1}
-        </NativeText>
-      ) : null}
-    </RowPressable>
-  );
-}
 
 /** Mounted only while open, so the app root does not subscribe to the full thread catalog. */
 export function CommandPalette(props: {
@@ -377,6 +239,20 @@ export function CommandPalette(props: {
         run: () => openSettings(navigation, "SettingsArchive"),
       },
     ];
+    if (boringSidebarEnabled !== null) {
+      actions.push({
+        key: "toggleBoringSidebar",
+        kind: "action",
+        title: boringSidebarEnabled ? gt`Turn off boring sidebar` : gt`Turn on boring sidebar`,
+        searchTerms: [
+          "toggle boring sidebar",
+          "group by project",
+          "project folders",
+          gt`Boring sidebar (group by project)`,
+        ],
+        run: () => void savePreferences({ boringSidebarEnabled: !boringSidebarEnabled }),
+      });
+    }
     if (canTriage) {
       const triageEnvironmentLabel = savedConnectionsById[triageEnvironmentId]?.environmentLabel;
       actions.push({
@@ -509,7 +385,11 @@ export function CommandPalette(props: {
         key: scopedThreadKey(thread.environmentId, thread.id),
         kind: "thread",
         title: thread.title || gt`Untitled thread`,
-        detail: [project?.title, environment].filter(Boolean).join(" · "),
+        // First-strong isolates keep right-to-left names from reordering across the dot.
+        detail: [project?.title, environment]
+          .filter(Boolean)
+          .map((label) => `\u2068${label}\u2069`)
+          .join(" · "),
         searchTerms: [],
         threadSearch: threadOpens.subject(
           thread,
@@ -538,6 +418,8 @@ export function CommandPalette(props: {
     selectTab,
     activeThread,
     activeThreadRef,
+    boringSidebarEnabled,
+    savePreferences,
     environments.length,
     canTriage,
     canShareWithGuest,

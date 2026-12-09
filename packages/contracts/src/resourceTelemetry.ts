@@ -49,7 +49,7 @@ export const HostPressure = Schema.Struct({
   diskFreeBytes: Schema.NullOr(NonNegativeInt),
   /** The largest agents by the resource under pressure; empty while memory and CPU are calm. */
   heaviestAgents: Schema.Array(HostPressureAgent),
-  /** Null when macOS reports pressure but T3 is below the alert threshold or cannot be measured. */
+  /** Null when macOS reports pressure but T2 is below the alert threshold or cannot be measured. */
   macOSMemory: Schema.optionalKey(
     Schema.NullOr(
       Schema.Struct({

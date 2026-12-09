@@ -24,6 +24,9 @@ vi.mock("@react-navigation/native", () => ({
   useNavigation: () => ({ canGoBack: () => true, goBack: () => {}, dispatch: () => {} }),
   usePreventRemove: () => {},
 }));
+vi.mock("react-native-safe-area-context", () => ({
+  useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
+}));
 vi.mock("@effect/atom-react", () => ({ useAtomValue: () => ({ _tag: "Initial" }) }));
 vi.mock("@t2code/client-runtime/state/filesystem", () => ({
   resolveFilesystemReadAccess: () => ({ canReadFiles: true, isPending: false, error: null }),
@@ -92,9 +95,23 @@ vi.mock("../../components/ui/AppBar", () => ({
     return null;
   },
 }));
-vi.mock("../../components/ui/useBarInset", () => ({ useContentTopInset: () => 0 }));
+vi.mock("../../components/ui/useBarInset", () => ({
+  useContentTopInset: () => 0,
+  useUnadjustedBottomInset: () => 0,
+}));
+vi.mock("../review/ReviewSheet", () => ({ ReviewSelectionActionBar: stub }));
+vi.mock("../review/useReviewCommentSelectionController", () => ({
+  useReviewCommentSelectionController: () => ({
+    selectedRowIds: new Set(),
+    selectionAction: undefined,
+    pressLine: () => {},
+    onPressLine: () => {},
+    clearSelection: () => {},
+  }),
+}));
 vi.mock("../../components/ui/EmptyState", () => ({ EmptyState: stub }));
 vi.mock("../../components/ui/FilePreviewModal", () => ({ FilePreviewModal: stub }));
+vi.mock("../../components/ui/Toast", () => ({ Toast: stub }));
 vi.mock("../../components/LoadingScreen", () => ({ LoadingScreen: stub }));
 vi.mock("../../lib/attachmentDocument", () => ({
   attachmentTextAtom: () => null,

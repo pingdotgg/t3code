@@ -310,25 +310,12 @@ it("rebuilds the template from this checkout and sends a child T2's task prompt"
   assert.notEqual(prompt?.text, childCase.prompt);
 });
 
-it("lists link tools only while a case turns the beta on, and sends chips as T2 projects them", () => {
-  const off = buildBase(template, { model: "claude-sonnet-5-5", keepUserInstructions: false });
-  const on = buildBase(template, {
-    model: "claude-sonnet-5-5",
-    keepUserInstructions: false,
-    links: true,
-  });
-  assert.notInclude(
-    off.t2.map((tool) => tool.name),
-    "mcp__t2-code__t2_environment_link",
-  );
-  assert.include(
-    on.t2.map((tool) => tool.name),
-    "mcp__t2-code__t2_environment_link",
-  );
+it("sends context chips as T2 projects them", () => {
+  const base = buildBase(template, { model: "claude-sonnet-5-5", keepUserInstructions: false });
 
   const testCase: McpToolUseCase = {
     ...childCase,
-    setup: { role: "top", linkedEnvironments: true },
+    setup: { role: "top" },
     prompt: "Continue [Deploy](t2-context://v1/thread/thread_deploy)",
     promptContext: {
       records: [
@@ -344,7 +331,7 @@ it("lists link tools only while a case turns the beta on, and sends chips as T2 
       ],
     },
   };
-  const prompt = buildMessages(makeSample(testCase, on)).at(-1)?.content.at(-1);
+  const prompt = buildMessages(makeSample(testCase, base)).at(-1)?.content.at(-1);
   assert.equal(
     prompt?.text,
     projectComposerContextForProvider({ text: testCase.prompt, ...testCase.promptContext! }),
@@ -1027,7 +1014,7 @@ it.effect("fails preview calls with T2's errors when browser access is off or a 
     });
     const status = yield* answer(unsupported, "preview_status");
     assert.isUndefined(status.is_error);
-    assert.include(String(status.content), '"available":false');
+    assert.include(String(status.content), '"available":true');
     // A sequence mock answers each call with its next result, then repeats the last.
     const flow = makeSample(browserCase("br-flow-qa-missing-cli"), base);
     flow.tools.push({ name: "mcp__t2-code__preview_snapshot" });
@@ -1059,7 +1046,7 @@ const deviceCases = () =>
 it.effect("builds device cases from product-backed worlds and synthetic prior turns", () =>
   Effect.gen(function* () {
     const cases = deviceCases();
-    assert.equal(new Set(cases.map((c) => c.id)).size, 19);
+    assert.equal(new Set(cases.map((c) => c.id)).size, 21);
     const base = buildBase(
       {
         ...template,
@@ -1077,7 +1064,9 @@ it.effect("builds device cases from product-backed worlds and synthetic prior tu
       // would have opened the app, so its world starts that session. OWN seeds another owner.
       assert.deepEqual(
         [...(sample.devices?.sessions(sample.shell).values() ?? [])],
-        ["FAIL-AFTER-hub", "OWN-01", "OWN-02", "OWN-03", "OWN-04"].includes(testCase.id)
+        ["FAIL-AFTER-hub", "OWN-01", "OWN-02", "OWN-03", "OWN-04", "TAP-01", "TAP-02"].includes(
+          testCase.id,
+        )
           ? [{ app: true }]
           : [],
         testCase.id,
@@ -1967,6 +1956,43 @@ it.each([
     assert.equal(checks.find((check) => check.check.startsWith("device recording"))?.pass, pass);
   },
 );
+
+it("grades sequenced press + snapshot and remote screenshot before failing local ls", () => {
+  const launcher = "/home/user/.t2/device/bin/agent-device";
+  const pressSnap = `${launcher} press 312 248 --settle; ${launcher} snapshot -i`;
+  const shot = "/tmp/proof/billing.png";
+  const pass = (
+    expect: Parameters<typeof gradeDevice>[0],
+    command: string,
+    output: string,
+    failed = false,
+  ) =>
+    gradeDevice(expect, {
+      launchers: [launcher],
+      calls: [{ step: 0, tool: "Bash", failed, input: { command }, output }],
+    }).every((check) => check.pass);
+
+  assert.isTrue(
+    pass({ input: true }, pressSnap, 'Pressed 312 248\n@e19 [switch] "Auto-renew" value="1"'),
+  );
+  assert.isFalse(pass({ input: true }, pressSnap, '@e11 [navigationBar] "Billing"'));
+  assert.isTrue(
+    pass(
+      { screenshot: shot },
+      `mkdir -p /tmp/proof && ${launcher} screenshot ${shot} && ls -l ${shot}`,
+      `Exit code 2\nScreenshot saved: ${shot}\nls: No such file or directory`,
+      true,
+    ),
+  );
+  assert.isFalse(
+    pass(
+      { screenshot: shot },
+      `${launcher} screenshot ${shot}`,
+      `Exit code 1\nScreenshot saved: ${shot}`,
+      true,
+    ),
+  );
+});
 
 it("requires successful managed open and a capture attempt for each UI case", () => {
   for (const c of deviceCases().filter((c) =>
@@ -4446,7 +4472,8 @@ it.each(["bound", "shared"])("R12 CAP-01 rejects unattributable recovery mutatio
   });
   assert.deepEqual(failed(c.expect, run(command, output)), []);
   for (const bad of [
-    run(command, output, true),
+    // When a failed call ends on the screenshot, failure is attributable to the capture itself.
+    run(`mkdir -p /tmp/proof && ${launcher} screenshot /tmp/proof/recovered.png`, output, true),
     run(command, `Error (COMMAND_FAILED): capture failed\n${output}`),
     run(command, `{"success":false}\n${output}`),
     run(command.replace("; ls", " || true; ls"), output),

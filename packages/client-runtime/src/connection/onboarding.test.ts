@@ -835,12 +835,12 @@ describe("connection onboarding", () => {
   );
 });
 
-describe("pairing directly over T3 Connect", () => {
+describe("pairing directly over T2 Connect", () => {
   const RELAY = new RelayConnectionTarget({
     environmentId: PAIRED_ENVIRONMENT_ID,
     label: "Paired environment",
   });
-  const LEARNED_ID = "learned:environment-paired:http://192.168.1.10:3773";
+  const LEARNED_ID = "learned:environment-paired:http://192.168.1.10:3772";
   const LEARNED = {
     target: new BearerConnectionTarget({
       environmentId: PAIRED_ENVIRONMENT_ID,
@@ -852,14 +852,14 @@ describe("pairing directly over T3 Connect", () => {
         connectionId: LEARNED_ID,
         environmentId: PAIRED_ENVIRONMENT_ID,
         label: "Paired environment",
-        httpBaseUrl: "http://192.168.1.10:3773/",
-        wsBaseUrl: "ws://192.168.1.10:3773/",
+        httpBaseUrl: "http://192.168.1.10:3772/",
+        wsBaseUrl: "ws://192.168.1.10:3772/",
         learned: true,
         authorization: "t2-connect",
       }),
     ),
   };
-  // Paired by hand, so its session is not T3 Connect's to hand out.
+  // Paired by hand, so its session is not T2 Connect's to hand out.
   const MANUAL = {
     target: new BearerConnectionTarget({
       environmentId: PAIRED_ENVIRONMENT_ID,
@@ -895,7 +895,7 @@ describe("pairing directly over T3 Connect", () => {
     /** The environment the found address answers as. */
     readonly answersAs?: string;
     readonly sessionKeyPairing?: boolean;
-    /** The route the live session uses; T3 Connect unless set. */
+    /** The route the live session uses; T2 Connect unless set. */
     readonly activeTarget?: ConnectionTarget;
   }) =>
     Effect.gen(function* () {
@@ -940,7 +940,7 @@ describe("pairing directly over T3 Connect", () => {
         const body =
           typeof text === "string" && text.startsWith("{") ? JSON.parse(text) : undefined;
         options.calls.push({ url, body });
-        if (url.endsWith("/.well-known/t3/environment")) {
+        if (url.endsWith("/.well-known/t2/environment")) {
           return Promise.resolve(
             Response.json(descriptor(options.answersAs ?? "environment-paired", true)),
           );
@@ -1023,14 +1023,14 @@ describe("pairing directly over T3 Connect", () => {
 
       expect(calls.map((call) => call.url)).toEqual([
         "https://tunnel.example.test/api/auth/pairing-token",
-        "http://192.168.1.10:3773/.well-known/t3/environment",
-        "http://192.168.1.10:3773/oauth/token",
+        "http://192.168.1.10:3772/.well-known/t2/environment",
+        "http://192.168.1.10:3772/oauth/token",
       ]);
       expect(calls[0]?.body).toEqual({ bindToSessionKey: true });
       expect(registered).toHaveLength(1);
       expect(registered[0]).toMatchObject({
         credential: { _tag: "DpopConnectionCredential", accessToken: "direct-token" },
-        profile: { httpBaseUrl: "http://192.168.1.10:3773/", pairedOver: "t2-connect" },
+        profile: { httpBaseUrl: "http://192.168.1.10:3772/", pairedOver: "t2-connect" },
       });
       const saved = registered[0];
       assert(saved?._tag === "BearerConnectionRegistration");
@@ -1048,7 +1048,7 @@ describe("pairing directly over T3 Connect", () => {
       expect(error.message).toContain("different machine");
       expect(calls.map((call) => call.url)).toEqual([
         "https://tunnel.example.test/api/auth/pairing-token",
-        "http://192.168.1.10:3773/.well-known/t3/environment",
+        "http://192.168.1.10:3772/.well-known/t2/environment",
         "https://tunnel.example.test/api/auth/pairing-links/revoke",
       ]);
       expect(calls[2]?.body).toEqual({ id: "link-1" });
@@ -1056,7 +1056,7 @@ describe("pairing directly over T3 Connect", () => {
     }),
   );
 
-  it.effect("mints nothing over a session T3 Connect did not issue", () =>
+  it.effect("mints nothing over a session T2 Connect did not issue", () =>
     Effect.gen(function* () {
       const calls: Array<{ readonly url: string; readonly body: unknown }> = [];
       const registered: Array<ConnectionRegistration> = [];
@@ -1064,7 +1064,7 @@ describe("pairing directly over T3 Connect", () => {
         Effect.flip,
       );
 
-      expect(error.message).toContain("through T3 Connect");
+      expect(error.message).toContain("through T2 Connect");
       expect(calls).toEqual([]);
       expect(registered).toEqual([]);
     }),
@@ -1076,7 +1076,7 @@ describe("pairing directly over T3 Connect", () => {
       const registered: Array<ConnectionRegistration> = [];
       const error = yield* run({ calls, registered, sessionKeyPairing: false }).pipe(Effect.flip);
 
-      expect(error.message).toContain("Update T3 Code");
+      expect(error.message).toContain("Update T2 Code");
       expect(calls).toEqual([]);
       expect(registered).toEqual([]);
     }),

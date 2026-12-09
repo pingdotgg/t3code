@@ -1,11 +1,26 @@
 {
   "6aa8e3e5681b545e": "T2 Code failed to start",
   "eb8f596e12221972": "This T2 home is unavailable",
-  "64e0499bb84f2dbc": "Enter the root URL of a running T2 Code development server on this device, your LAN or your tailnet.",
+  "a296e790f9a214aa": ["Switch to ", ["requestedApp"], "?"],
+  "0ce4afa127b42905": [
+    "Switching will close ",
+    ["runningApp"],
+    ". Commands in local terminals will stop, and running agents may be interrupted."
+  ],
+  "ca6445ddae9080f7": ["Switch to ", ["requestedApp"]],
+  "744985ab3a0d1e4e": "Cancel",
+  "a1f25b9eb19f653d": ["Can't switch to ", ["requestedApp"]],
+  "e596d72661bcd5cc": "Check that the app is still installed and you have permission to open it.",
+  "bc6141a0927f0417": [
+    ["runningApp"],
+    " will close after this message. Open ",
+    ["requestedApp"],
+    " yourself to continue."
+  ],
+  "7e5a7707a0a224fa": "Enter the root URL of a running T2 Code development server on this device, your LAN or your tailnet.",
   "be9c862bf6362cf6": "Enter the full path to a build folder containing index.html.",
   "2fcf62b16083c240": "Could not save the frontend preference",
   "e65bbe9fcd576a10": "OK",
-  "4fe3e91712ec8ec0": "Allow T2 Code in System Settings › Privacy & Security, then restart T2 Code.",
   "0d4569fb5cff90e0": "Checking for a newer version…",
   "be924a534cb8ecc5": ["Version ", ["version"], " is available. It can contain a fix."],
   "72dea87608e4858d": ["Update to ", ["version"]],
@@ -53,52 +68,31 @@
   ],
   "5040dcfa19ed4344": [
     "Downloading ",
-    [
-      "version"
-    ],
+    ["version"],
     ". T2 Code restarts when the download is done."
   ],
   "e505ab413ec43edd": [
     "Downloading ",
-    [
-      "version"
-    ],
+    ["version"],
     " (",
-    [
-      "percent"
-    ],
+    ["percent"],
     "%). T2 Code restarts when the download is done."
   ],
-  "bf2b26aeee1552f1": [
-    "Version ",
-    [
-      "version"
-    ],
-    " started correctly on this computer. Download it and install it to go back."
-  ],
-  "518893f91e445430": [
-    "Download ",
-    [
-      "version"
-    ]
-  ],
-  "60372d4553a730fd": "Get a different version from the releases page.",
+  "542df728e6d87def": "Check the releases page for updates.",
   "c53bda742e62e95f": "Open releases",
   "9208b541cdbcf2c1": "Your organization's managed policy stopped T2 Code from starting. Send the details below to your IT administrator.",
+  "4b99117c06a10209": ["Version ", ["version"], ". Logs: ", ["logDir"]],
+  "0514aaba6e84b0db": [
+    "Version ",
+    ["version"],
+    ". T2 Code tries again in the background. Logs: ",
+    ["logDir"]
+  ],
   "cc934a938aa31e60": "T2 Code could not start",
   "2a1bb6d6e945a5e9": "Copy details",
   "36376190a4b2e0fa": "Quit",
   "8ac85f6f6b935f15": "The server wrote no output.",
-  "0514aaba6e84b0db": [
-    "Version ",
-    [
-      "version"
-    ],
-    ". T2 Code tries again in the background. Logs: ",
-    [
-      "logDir"
-    ]
-  ],
+  "89f370804b1b4049": "This version of T2 Code does not support the database’s migration history. Use the build that last wrote to the database or install a compatible update.",
   "4f12f349194f1c68": "WSL backend is still unavailable",
   "d632cb7228287039": "T2 Code will use the Windows backend for this launch and retry WSL the next time the app starts.",
   "1d2cdba7f33a334f": "WSL backend couldn't start",
@@ -106,61 +100,36 @@
   "110767743d9d5d08": "Another T2 Code server, such as the background service, is using this data directory, or an older background service is set up for it. Stop that server or try `t2 update`. If the older launcher cannot update, run `t2 service uninstall` and optionally reinstall with `t2 service install` from a current CLI. Use `npx @t2code/cli@latest` if `t2` is missing or outdated, and pass `--base-dir` with the service's T2 home to each command. Then reopen T2 Code. You can also set a separate T2CODE_HOME and pair with the running server.",
   "39267869f7b66ed5": [
     "The T2 Code background service is using this T2 home (PID ",
-    [
-      "pid"
-    ],
+    ["pid"],
     ", port ",
-    [
-      "port"
-    ],
+    ["port"],
     ", version ",
-    [
-      "version"
-    ],
+    ["version"],
     "). Stop it with `t2 service uninstall`, passing `--base-dir` with this T2 home, and reopen T2 Code. You can also set a separate T2CODE_HOME and pair with the running server."
   ],
   "f78a2362aa2cd976": [
     "The T2 Code background service is using this T2 home (PID ",
-    [
-      "pid"
-    ],
+    ["pid"],
     ", port ",
-    [
-      "port"
-    ],
+    ["port"],
     "). Stop it with `t2 service uninstall`, passing `--base-dir` with this T2 home, and reopen T2 Code. You can also set a separate T2CODE_HOME and pair with the running server."
   ],
   "b19c9514f1ce38f9": [
     "Another T2 Code server (for example `t2 serve`, or one started over SSH) is using this T2 home (PID ",
-    [
-      "pid"
-    ],
+    ["pid"],
     ", port ",
-    [
-      "port"
-    ],
+    ["port"],
     ", version ",
-    [
-      "version"
-    ],
+    ["version"],
     "). If a T2 Code app on another machine started it over SSH, that app restarts it: remove or disconnect that SSH environment there, or quit that app. Then stop the server, and reopen T2 Code. You can also set a separate T2CODE_HOME and pair with the running server."
   ],
   "8db4f9aaed922e98": [
     "Another T2 Code server (for example `t2 serve`, or one started over SSH) is using this T2 home (PID ",
-    [
-      "pid"
-    ],
+    ["pid"],
     ", port ",
-    [
-      "port"
-    ],
+    ["port"],
     "). If a T2 Code app on another machine started it over SSH, that app restarts it: remove or disconnect that SSH environment there, or quit that app. Then stop the server, and reopen T2 Code. You can also set a separate T2CODE_HOME and pair with the running server."
   ],
-  "8d0e24a49eef1cd1": "Check the dev server, then try again.",
-  "84da4a267b180590": "Build the web app into this folder. The window reloads when index.html appears.",
-  "248cca9d2ff58753": "Custom frontend unavailable",
-  "54aa046892677e0e": "Try again",
-  "986a47a9a75b3176": "Use bundled frontend",
   "90ccaf218f2b1927": "Set up Screen Recording",
   "bec9cd92b8557fb9": "Set up Accessibility",
   "b4083a48aa3b4572": "Set up Full Disk Access",
@@ -170,207 +139,80 @@
   "8930286b4c6e67d8": "No trusted authority issued this certificate.",
   "fafa28a9a0c86ad8": "This certificate is not for this address.",
   "534feb3050ddeb82": "This certificate has expired or is not valid yet.",
-  "b5c3a0e2519a5be0": [
-    [
-      "origin"
-    ],
-    " wants to use your camera and microphone"
-  ],
-  "b1ae3d5ae4066f18": [
-    [
-      "origin"
-    ],
-    " wants to use your microphone"
-  ],
-  "fae6dfa023d0a4a4": [
-    [
-      "origin"
-    ],
-    " wants to use your camera"
-  ],
+  "b5c3a0e2519a5be0": [["origin"], " wants to use your camera and microphone"],
+  "b1ae3d5ae4066f18": [["origin"], " wants to use your microphone"],
+  "fae6dfa023d0a4a4": [["origin"], " wants to use your camera"],
   "9a064d80608892d6": "macOS blocked T2 Code from using your camera and microphone",
   "c1a1848586f81cdf": "macOS blocked T2 Code from using your microphone",
   "9935949855b6ca64": "macOS blocked T2 Code from using your camera",
   "c345d00924a92be1": "Open",
-  "744985ab3a0d1e4e": "Cancel",
-  "7fbe6d61df6b59b8": [
-    "Open this ",
-    [
-      "protocol"
-    ],
-    " link?"
-  ],
-  "e2bde7802b0fb8b2": [
-    "A page in the browser wants to open another application:\n\n",
-    [
-      "url"
-    ]
-  ],
+  "7fbe6d61df6b59b8": ["Open this ", ["protocol"], " link?"],
+  "e2bde7802b0fb8b2": ["A page in the browser wants to open another application:\n\n", ["url"]],
   "c4e4ae0b8fe1b147": "Trust and Remember",
-  "1c99bdb4ea717497": [
-    [
-      "host"
-    ],
-    " has an untrusted certificate"
-  ],
-  "cf80c5ce72c27154": [
-    "Issued to: ",
-    [
-      "name"
-    ]
-  ],
-  "b6276c40af82225c": [
-    "Issued by: ",
-    [
-      "name"
-    ]
-  ],
-  "d6aea91e5a2a33c0": [
-    "Valid: ",
-    [
-      "start"
-    ],
-    " – ",
-    [
-      "end"
-    ]
-  ],
-  "b6885e2f5a4dda1a": [
-    "Fingerprint: ",
-    [
-      "fingerprint"
-    ]
-  ],
+  "1c99bdb4ea717497": [["host"], " has an untrusted certificate"],
+  "cf80c5ce72c27154": ["Issued to: ", ["name"]],
+  "b6276c40af82225c": ["Issued by: ", ["name"]],
+  "d6aea91e5a2a33c0": ["Valid: ", ["start"], " – ", ["end"]],
+  "b6885e2f5a4dda1a": ["Fingerprint: ", ["fingerprint"]],
   "adb80c5e0028772a": "Trust it only if you know this certificate belongs to the site. Clearing this browser profile's cookies forgets it.",
-  "08b5d738539b7463": [
-    "Could not trust the certificate for ",
-    [
-      "host"
-    ]
-  ],
+  "08b5d738539b7463": ["Could not trust the certificate for ", ["host"]],
   "7062dce8f62589e2": "T2 Code could not save this approval, so the page stays blocked. Check that the disk is not full and its data folder is writable, then try again.",
   "68efd8afc5acda41": "Allow",
   "b99b41c2bbd45a69": "Block",
-  "50f30c68d9047924": [
-    [
-      "origin"
-    ],
-    " wants to know your location"
-  ],
-  "d2531b5fc19c58b3": [
-    [
-      "origin"
-    ],
-    " wants to see text and images copied to the clipboard"
-  ],
+  "50f30c68d9047924": [["origin"], " wants to know your location"],
+  "d2531b5fc19c58b3": [["origin"], " wants to see text and images copied to the clipboard"],
+  "4fe3e91712ec8ec0": "Allow T2 Code in System Settings › Privacy & Security, then restart T2 Code.",
   "3dc72d36f773ee32": "Leave",
   "21da1557b49dac2b": "Stay",
   "91e43e48467582a4": "Leave this page?",
   "024cc23f99870bbd": "Changes you made may not be saved.",
-  "2605288cfd106cc8": [
-    "Preview · ",
-    [
-      "title"
-    ]
-  ],
+  "2605288cfd106cc8": ["Preview · ", ["title"]],
   "5fc83e63e028cfed": "Browser preview",
   "9a977b37cce7d9ea": "Unnamed passkey",
   "8cfcc2b2943aae3e": "Choose a passkey",
+  "1cf3eda3c00343a1": "If you extracted an AppImage, point your shortcut to the original AppImage or install the .deb on Ubuntu or Debian. If you used a package manager, update through it.",
   "936b24e87270b744": "Nightly",
   "e0b83984bb26f730": "Stable",
   "401d077e95c45668": "You're up to date!",
-  "a082aba601cc44fa": [
-    "T2 Code ",
-    [
-      "version"
-    ],
-    " is currently the newest version available."
-  ],
+  "a082aba601cc44fa": ["T2 Code ", ["version"], " is currently the newest version available."],
   "bc180ba81f137d59": "Update available",
   "3ed9bc3e4817c249": "A new version of T2 Code is available.",
-  "2a5d56e5ae648065": [
-    "T2 Code ",
-    [
-      "version"
-    ],
-    " is available."
-  ],
-  "4fcbbbbb63252b38": [
-    "You're running T2 Code ",
-    [
-      "version"
-    ],
-    "."
-  ],
+  "2a5d56e5ae648065": ["T2 Code ", ["version"], " is available."],
+  "4fcbbbbb63252b38": ["You're running T2 Code ", ["version"], "."],
   "716c7a6c7bba40ad": "Download",
   "e821adbeb7085e2f": "Later",
   "6b1b0f96f8c91702": "Update downloading",
   "e67f76aa6af929dc": "A new version of T2 Code is already downloading.",
-  "cdeaf7c2f9229c3a": [
-    "T2 Code ",
-    [
-      "version"
-    ],
-    " is already downloading."
-  ],
+  "cdeaf7c2f9229c3a": ["T2 Code ", ["version"], " is already downloading."],
   "e53efea34895f488": "Update ready",
   "6436ecc3e5d29aa9": "A new version of T2 Code is ready to install.",
-  "ab98fc25ebffec16": [
-    "T2 Code ",
-    [
-      "version"
-    ],
-    " is ready to install."
-  ],
+  "ab98fc25ebffec16": ["T2 Code ", ["version"], " is ready to install."],
   "f05f8ba7a7560886": "T2 Code will restart to install it. Any running tasks will be interrupted.",
   "2a756fa33474e953": "Restart",
   "ff98238d55935e08": "Update check failed",
   "fd5639b545281ae6": "Could not check for updates.",
   "e370358afa225f8f": [
     "This ",
-    [
-      "build"
-    ],
+    ["build"],
     " build can't update from the ",
-    [
-      "saved"
-    ],
+    ["saved"],
     " track on its own. Switch the update track back to ",
-    [
-      "build"
-    ],
+    ["build"],
     ", or use Review beside Update track to retry the switch to ",
-    [
-      "saved"
-    ],
+    ["saved"],
     "."
   ],
   "1f5f812f6dfbddce": "An unknown error occurred. Please try again later.",
   "21f3082feec7a4a3": "Updates unavailable",
   "f50c240922fc42a6": "Automatic updates are not available right now.",
-  "461d2709ee66419a": [
-    "About ",
-    [
-      "appName"
-    ]
-  ],
+  "461d2709ee66419a": ["About ", ["appName"]],
   "7899be6b2ab267c9": "Check for Updates...",
   "87111169e6f002e4": "Settings...",
   "4a68edd86ac8138e": "Services",
-  "ea5807311cde5ccb": [
-    "Hide ",
-    [
-      "appName"
-    ]
-  ],
+  "ea5807311cde5ccb": ["Hide ", ["appName"]],
   "ed6261c81e85b1be": "Hide Others",
   "683ee862a8f20cb3": "Show All",
-  "3b81d07d6c446645": [
-    "Quit ",
-    [
-      "appName"
-    ]
-  ],
+  "3b81d07d6c446645": ["Quit ", ["appName"]],
   "0d91c5bf1f88e860": "File",
   "3d4f5cfdfbc1ee83": "Close Developer Tools",
   "2fc9e196cf9b50a6": "Close Window",
@@ -406,23 +248,31 @@
   "212f81a832f97856": "Bring All to Front",
   "b6cdad5a66a21f36": "Help",
   "cfbdf75fdb0c8102": "Custom frontend",
-  "a2177e063575e325": "T2 Code will load this frontend at startup. Switch back anytime from View.",
+  "7034bbe70dd3d447": "T2 Code will load this frontend at startup. Switch back anytime from View.",
   "8186594f19285dea": "Development server URL or build folder",
   "d0e24bc088b596e9": "Browse…",
   "823f1de841139edb": "Only use code you trust.",
   "bcc8af7701664bbc": "This frontend and future edits can access your connected environments and run commands with your permissions.",
-  "913be9aaf7c9ef7c": "Use at your own risk. T2 Tools’ liability is limited.",
+  "1a730038a3ccae8c": "Use at your own risk. T2 Code’s liability is limited.",
   "5b9857a9cd0e7a6f": "Terms of Service",
   "da5fddb339325f89": "Custom frontend guide",
   "cb27bf7770f47446": "Trust and Use",
-  "0b5b18ce5695dd0c": "The frontend server identity has changed",
-  "15966797423d9820": "Trust this frontend server?",
+  "248cca9d2ff58753": "Custom frontend unavailable",
+  "8d0e24a49eef1cd1": "Check the dev server, then try again.",
+  "84da4a267b180590": "Build the web app into this folder. The window reloads when index.html appears.",
+  "54aa046892677e0e": "Try again",
+  "986a47a9a75b3176": "Use bundled frontend",
   "b98a6454af6f04d4": "Plain HTTP can expose your code and hot reload traffic. Use HTTPS or Tailscale on shared networks.",
   "4a406815f8830c75": "Compare this fingerprint with the one printed in the server terminal. Only continue if they match and you trust the network.",
+  "0b5b18ce5695dd0c": "The frontend server identity has changed",
+  "15966797423d9820": "Trust this frontend server?",
   "45e4a6de6b15817b": "No suggestions",
   "65f3b974446a77d7": "Copy Link",
   "699e785bd8e7ccee": "Copy Email Address",
   "7b82ecc522028dbb": "Copy Image",
   "a99041bf11de0677": "Desktop config",
-  "4188ef53a7b02ef1": "Images"
+  "4188ef53a7b02ef1": "Images",
+  "c38ec1ad5100c82e": "Manual update required",
+  "50423d47fe8e463f": "This copy can’t install updates. Run the AppImage directly or install the .deb on Ubuntu or Debian.",
+  "9836bb67559ddebc": "Open downloads"
 }

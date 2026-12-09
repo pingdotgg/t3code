@@ -1,7 +1,7 @@
 import "vite-plus/test/config";
 import * as NodeOS from "node:os";
 
-import type { DesktopBridge } from "@t3tools/contracts/ipc";
+import type { DesktopBridge } from "@t2code/contracts/ipc";
 import { defaultInclude, defineConfig } from "vite-plus";
 import { Rolldown } from "vite-plus/pack";
 
@@ -73,19 +73,19 @@ export default defineConfig({
       build: {
         command:
           "node scripts/build-browser-secret.mjs && node scripts/build-apple-speech.mjs && node scripts/build-preview-annotation-css.mjs && vp pack",
-        dependsOn: ["@t2code/cli#build"],
+        dependsOn: ["t2#build"],
         cache: false,
       },
       // CI bundle jobs skip the Linux browser secret helper; packaging stages one per arch.
       "build:bundle": {
         command: "node scripts/build-preview-annotation-css.mjs && vp pack",
-        dependsOn: ["@t2code/cli#build"],
+        dependsOn: ["t2#build"],
         cache: false,
       },
       dev: {
         command:
           "node scripts/build-browser-secret.mjs && node scripts/build-apple-speech.mjs && node scripts/build-preview-annotation-css.mjs && cross-env T2CODE_DESKTOP_DEV=1 vp pack --watch",
-        dependsOn: ["@t2code/cli#build"],
+        dependsOn: ["t2#build"],
         cache: false,
       },
       "dev:bundle": {
@@ -95,7 +95,7 @@ export default defineConfig({
       },
       "dev:electron": {
         command: "node scripts/dev-electron.mjs",
-        dependsOn: ["@t2code/cli#build"],
+        dependsOn: ["t2#build"],
         cache: false,
       },
       test: {

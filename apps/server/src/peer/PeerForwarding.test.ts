@@ -614,7 +614,7 @@ it.effect("keeps a forwarded wait short and its retries scoped to the caller", (
       yield* linkTo(a.links, b, "auto");
       yield* Ref.set(linkSession, (yield* b.linkedSessions)[0]!.sessionId);
 
-      const overCap = yield* a.call("thread:laptop-full", "t3_thread_wait", {
+      const overCap = yield* a.call("thread:laptop-full", "t2_thread_wait", {
         environmentId: box.environmentId,
         threadId: boxThread,
         timeoutMs: 600_000,
@@ -623,7 +623,7 @@ it.effect("keeps a forwarded wait short and its retries scoped to the caller", (
       expect(failureOf(overCap)?.message).toContain("45000");
       expect((yield* Ref.get(seen)).waits).toEqual([]);
 
-      const waited = yield* a.call("thread:laptop-full", "t3_thread_wait", {
+      const waited = yield* a.call("thread:laptop-full", "t2_thread_wait", {
         environmentId: box.environmentId,
         threadId: boxThread,
         timeoutMs: 45_000,

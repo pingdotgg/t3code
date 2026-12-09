@@ -7,6 +7,8 @@ import { expect, it } from "@effect/vitest";
 import { CommandId, EventId, GuestMessageId, GuestShareId, MessageId, RunId, RuntimeRequestId, ThreadId } from "@t2code/contracts/baseSchemas";
 import { ChatAttachmentId } from "@t2code/contracts/chatAttachment";
 import type { OrchestrationV2Command, OrchestrationV2ServerCommand } from "@t2code/contracts/orchestrationV2";
+import { type OrchestrationV2ThreadProjection } from "@t2code/contracts";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { createAttachmentId, createPendingAttachmentId, resolveAttachmentPath } from "../attachmentStore.ts";
@@ -141,25 +143,20 @@ it.effect("sends a guest message with the guest's files, never ones the client n
     );
     const guestMessageId = GuestMessageId.make("guest-message:files");
     const captured: OrchestrationV2ServerCommand[] = [];
+    let deletedAt: DateTime.Utc | null = null;
     const layerGuestShare = Layer.mock(ThreadManagementService.ThreadManagementService)({
       dispatch: layerFailingDispatchHandler(captured),
-      // Only the share is read.
-      getThreadSnapshotWindow: () =>
+      getThreadRecords: () =>
         Effect.succeed({
-          projection: {
-            thread: {
-              guestShare: {
-                messages: [{ id: guestMessageId, status: "pending", attachments: [guestFile] }],
-              },
+          thread: {
+            deletedAt,
+            guestShare: {
+              messages: [{ id: guestMessageId, status: "pending", attachments: [guestFile] }],
             },
           },
-        } as unknown as Effect.Success<
-          ReturnType<
-            ThreadManagementService.ThreadManagementServiceShape["getThreadSnapshotWindow"]
-          >
-        >),
+        } as unknown as OrchestrationV2ThreadProjection),
     });
-    yield* dispatchCommand({
+    const send = dispatchCommand({
       type: "message.dispatch",
       commandId: CommandId.make("send-guest-message"),
       threadId: ThreadId.make("thread-guest"),
@@ -170,12 +167,13 @@ it.effect("sends a guest message with the guest's files, never ones the client n
       dispatchMode: { type: "queue_after_active" },
       createdBy: "user",
       creationSource: "web",
-    }).pipe(Effect.provide(layerGuestShare), Effect.result);
-    const command = captured[0];
-    if (command?.type !== "message.dispatch") throw new Error("Expected a message dispatch.");
-    expect(command.attachments).toHaveLength(1);
-    // The guest's file, which is already the thread's.
-    expect(command.attachments).toEqual([guestFile]);
+    }).pipe(Effect.provide(layerGuestShare), Effect.flip);
+    yield* send;
+    expect(captured).toMatchObject([{ type: "message.dispatch", attachments: [guestFile] }]);
+
+    deletedAt = yield* DateTime.now;
+    expect((yield* send)._tag).toBe("AttachmentClaimError");
+    expect(captured).toHaveLength(1);
   }).pipe(Effect.provide(layerIntakeTest)),
 );
 

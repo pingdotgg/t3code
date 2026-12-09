@@ -2,6 +2,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, expect, it } from "@effect/vitest";
 import { hostPressureWarningKinds } from "@t2code/contracts/resourceTelemetry";
 import type * as NodeOS from "node:os";
+import { hostPressureWarningKinds } from "@t2code/contracts";
 import * as AgentScope from "@t2code/shared/AgentScope";
 import * as HostProcess from "@t2code/shared/HostProcess";
 import * as Deferred from "effect/Deferred";
@@ -1475,11 +1476,11 @@ const answersOnce = (level: number) => {
   });
 };
 
-const layerDarwin = (memoryPressureLevel: Effect.Effect<number | null>) =>
+const layerDarwin = (monitor: Partial<NativeTelemetryClient.NativeTelemetryClient["Service"]>) =>
   HostResources.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
-        NativeTelemetryClient.layerTest({ memoryPressureLevel }),
+        NativeTelemetryClient.layerTest(monitor),
         Layer.succeed(HostProcess.Platform, "darwin"),
         FileSystem.layerNoop({}),
         layerConfig,
@@ -1493,6 +1494,32 @@ const layerDarwin = (memoryPressureLevel: Effect.Effect<number | null>) =>
   );
 
 describe("HostResources pressure on macOS", () => {
+  it.effect("keeps critical pressure visible but only warns above 8 GiB across the app", () => {
+    let bytes = 2 * GiB;
+    return Effect.gen(function* () {
+      setup();
+      const hostResources = yield* HostResources.HostResources;
+      const samples = yield* Stream.take(hostResources.pressure, 2).pipe(
+        Stream.runCollect,
+        Effect.forkScoped,
+      );
+      yield* TestClock.adjust("5 seconds");
+      const pressures = yield* Fiber.join(samples);
+      expect(pressures.map((p) => p.memory)).toEqual(["severe", "severe"]);
+      expect(pressures.map(hostPressureWarningKinds)).toEqual([[], ["memory"]]);
+    }).pipe(
+      Effect.provide(
+        layerDarwin({
+          memoryPressureLevel: Effect.succeed(4),
+          processFootprints: Effect.sync(() => [
+            { pid: 1, ppid: 0, name: "desktop", footprintBytes: bytes++ },
+            { pid: 2, ppid: 1, name: "agent", footprintBytes: 6 * GiB },
+          ]),
+        }),
+      ),
+    );
+  });
+
   it.effect("reads the level from the running sidecar instead of spawning sysctl", () =>
     Effect.gen(function* () {
       setup();
@@ -1509,6 +1536,6 @@ describe("HostResources pressure on macOS", () => {
         "severe",
         "none",
       ]);
-    }).pipe(Effect.provide(layerDarwin(answersOnce(4)))),
+    }).pipe(Effect.provide(layerDarwin({ memoryPressureLevel: answersOnce(4) }))),
   );
 });

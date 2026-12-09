@@ -23,7 +23,7 @@ vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (i
 
 const first = threadWithHistory("search-first", 1);
 const second = threadWithHistory("search-second", 1);
-const storageKey = "t3code:thread-search-history:v1";
+const storageKey = "t2code:thread-search-history:v1";
 
 // Mounts the whole app on the second thread with `history` as the saved recent searches.
 // Each test mounts its own app: one long flow overran the per-test timeout on slow CI runners.

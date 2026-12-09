@@ -1,15 +1,15 @@
-import { mcpServerTransportSummary, suggestMcpServerName, type AgentMcpServer, type AgentMcpServerSource, type McpServerConfig } from "@t3tools/contracts/agentTools";
-import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
-import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
-import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
-import type { McpGatewayServer } from "@t3tools/contracts/provider";
-import { codexMcpToolApprovalKey, type ServerSettings } from "@t3tools/contracts/settings";
+import { mcpServerTransportSummary, suggestMcpServerName, type AgentMcpServer, type AgentMcpServerSource, type McpServerConfig } from "@t2code/contracts/agentTools";
+import { AuthSettingsWriteScope } from "@t2code/contracts/auth";
+import type { EnvironmentId, ProjectId } from "@t2code/contracts/baseSchemas";
+import { isManagedSettingPath } from "@t2code/contracts/managedPolicy";
+import type { McpGatewayServer } from "@t2code/contracts/provider";
+import { codexMcpToolApprovalKey, type ServerSettings } from "@t2code/contracts/settings";
 import { useAtomValue } from "@effect/atom-react";
-import { T2_TOOLS_TITLE, alwaysAllowedCount } from "@t3tools/client-runtime/state/shared-settings";
+import { T2_TOOLS_TITLE, alwaysAllowedCount } from "@t2code/client-runtime/state/shared-settings";
 import { FoldedSettingsSection } from "./FoldedSettingsSection";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { writeAgentMcpServerOff } from "@t3tools/client-runtime/state/server";
-import { isAgentMcpServerOff } from "@t3tools/shared/agentTools";
+import { scopeThreadRef } from "@t2code/client-runtime/environment";
+import { writeAgentMcpServerOff } from "@t2code/client-runtime/state/server";
+import { isAgentMcpServerOff } from "@t2code/shared/agentTools";
 import { useNavigate } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
 import { BuildingIcon, CheckIcon, PencilIcon, PlusIcon, Trash2Icon } from "lucide-react";
@@ -39,7 +39,7 @@ import { toastManager } from "../ui/toast";
 import { useMcpServerDialog } from "./McpServerDialog";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 import { useSettingsScope } from "./SettingsScopeContext";
-import { agentMcpServerList, ALL_AGENTS, classifyMcpServerGroup, configOf, formatAgentSourcesCompact, formatAgentSourcesDetail, GATEWAY_OFF_MESSAGES, gatewayOffImpact, groupMcpServers, isAgentMcpServerInT3, MCP_SERVER_GROUP_LABELS, mcpFailureKey, mcpFailureSettingPath, mcpFailureSource, mcpFailuresInScope, mcpServerNote, mcpServerNoteCopy, offersMcpSignIn, projectCheckouts, projectMcpServerConfigs, removeMcpServer, removeMcpServerCopy, saveMcpServerPatch, type McpServerNote, type McpServerNoteTone, type McpServerSource } from "@t3tools/client-runtime/tools-settings";
+import { agentMcpServerList, ALL_AGENTS, classifyMcpServerGroup, configOf, formatAgentSourcesCompact, formatAgentSourcesDetail, GATEWAY_OFF_MESSAGES, gatewayOffImpact, groupMcpServers, isAgentMcpServerInT3, MCP_SERVER_GROUP_LABELS, mcpFailureKey, mcpFailureSettingPath, mcpFailureSource, mcpFailuresInScope, mcpServerNote, mcpServerNoteCopy, offersMcpSignIn, projectCheckouts, projectMcpServerConfigs, removeMcpServer, removeMcpServerCopy, saveMcpServerPatch, type McpServerNote, type McpServerNoteTone, type McpServerSource } from "@t2code/client-runtime/tools-settings";
 
 const TOOLS_GRID_ACTIONS =
   "@min-[42rem]/tools-table:grid @min-[42rem]/tools-table:grid-cols-[13rem_minmax(0,1fr)_max-content_max-content]";
@@ -573,7 +573,7 @@ function RemoveMcpServer({
         variant={compact ? "ghost" : "outline"}
         size={compact ? "icon-sm" : "sm"}
         disabled={disabled}
-        aria-label={gt`Remove ${{ server: name }} from T3 Code`}
+        aria-label={gt`Remove ${{ server: name }} from T2 Code`}
         onClick={() => setRemoving("confirm")}
       >
         <Trash2Icon aria-hidden />
@@ -593,6 +593,123 @@ function RemoveMcpServer({
                 <span className="block break-all">{projectLabel}</span>
               )}
               {m(removeMcpServerCopy(source))}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogClose
+              disabled={removing === "busy"}
+              render={<Button variant="outline" disabled={removing === "busy"} />}
+            >
+              <T>Cancel</T>
+            </AlertDialogClose>
+            <Button
+              variant="destructive"
+              disabled={removing === "busy"}
+              onClick={() => void remove()}
+            >
+              {removing === "busy" && <Spinner size="sm" />}
+              <T>Remove</T>
+            </Button>
+          </AlertDialogFooter>
+        </AlertDialogPopup>
+      </AlertDialog>
+    </>
+  );
+}
+
+function RemoveMcpServer({
+  environmentId,
+  name,
+  source,
+  disabled,
+  compact,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly name: string;
+  readonly source:
+    | "agent"
+    | {
+        readonly transport: McpServerConfig["transport"];
+        readonly projectId?: ProjectId;
+        readonly projectLabel?: string;
+      };
+  readonly disabled: boolean;
+  readonly compact?: boolean;
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  const signOut = useAtomCommand(serverEnvironment.mcpGatewaySignOut, { reportFailure: false });
+  const save = useAtomCommand(serverEnvironment.updateSettings, { reportFailure: false });
+  const [removing, setRemoving] = useState<"confirm" | "busy" | null>(null);
+  const removeServer = async () => {
+    if (source === "agent") {
+      return save({
+        environmentId,
+        input: { patch: { setAgentMcpServerOff: { name, off: true } } },
+      });
+    }
+    if (source.transport.type === "http") {
+      const result = await signOut({
+        environmentId,
+        input: { server: name, removingFrom: source.projectId ?? null },
+      });
+      if (result._tag === "Failure") return result;
+    }
+    const patch = source.projectId
+      ? { removeProjectMcpServer: { projectId: source.projectId, name } }
+      : { mcpServers: { [name]: null } };
+    return save({ environmentId, input: { patch } });
+  };
+  const remove = async () => {
+    setRemoving("busy");
+    const result = await removeServer();
+    setRemoving(null);
+    toastManager.add(
+      result._tag === "Failure"
+        ? {
+            type: "error",
+            title: gt`Couldn't remove ${{ server: name }}`,
+            description: formatEnvironmentQueryError(result.cause, m),
+          }
+        : { type: "success", title: gt`Removed ${{ server: name }}` },
+    );
+  };
+
+  return (
+    <>
+      <Button
+        variant={compact ? "ghost" : "outline"}
+        size={compact ? "icon-sm" : "sm"}
+        disabled={disabled}
+        aria-label={gt`Remove ${{ server: name }} from T2 Code`}
+        onClick={() => setRemoving("confirm")}
+      >
+        <Trash2Icon aria-hidden />
+        {compact ? null : <T>Remove</T>}
+      </Button>
+      <AlertDialog
+        open={removing !== null}
+        onOpenChange={(open) => {
+          if (!open && removing !== "busy") setRemoving(null);
+        }}
+      >
+        <AlertDialogPopup>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{gt`Remove ${{ server: name }}?`}</AlertDialogTitle>
+            <AlertDialogDescription>
+              {source !== "agent" && source.projectLabel ? (
+                <span className="block break-all">{source.projectLabel}</span>
+              ) : null}
+              {source === "agent" ? (
+                <T>
+                  Agents in T2 Code will stop loading this server. The original config stays in
+                  place. You can turn it back on under Found in your agents.
+                </T>
+              ) : source.transport.type === "http" ? (
+                <T>T2 Code signs out unless another configuration uses this sign-in.</T>
+              ) : (
+                <T>Agents stop getting it from T2 Code.</T>
+              )}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -754,7 +871,7 @@ function McpGatewayServerRow({
               size="sm"
               variant="outline"
               disabled={!canEdit}
-              aria-label={gt`Turn ${{ server: server.name }} back on for agents in T3 Code`}
+              aria-label={gt`Turn ${{ server: server.name }} back on for agents in T2 Code`}
               onClick={() =>
                 void save({
                   environmentId,
@@ -988,7 +1105,7 @@ function AgentMcpServerRows({
       <Button
         size="sm"
         variant="outline"
-        aria-label={gt`Turn ${{ server: name }} back on for agents in T3 Code`}
+        aria-label={gt`Turn ${{ server: name }} back on for agents in T2 Code`}
         disabled={!canSwitch || switchLockedReason !== undefined}
         onClick={() => {
           if (perServerUpdates) {
@@ -1017,7 +1134,7 @@ function AgentMcpServerRows({
       title={gt`Found in your agents`}
       description={
         <T>
-          Servers from your agents' own configs. Adding one copies it to T3 Code without changing
+          Servers from your agents' own configs. Adding one copies it to T2 Code without changing
           their files.
         </T>
       }
@@ -1186,10 +1303,10 @@ function AgentMcpServerRows({
                     render={
                       <span className="inline-flex cursor-default items-center gap-1 text-xs leading-5 text-muted-foreground" />
                     }
-                    label={gt`Already in T3 Code.`}
+                    label={gt`Already in T2 Code.`}
                   >
                     <CheckIcon aria-hidden className="size-3.5 shrink-0" />
-                    <T context="agent MCP server already added to T3 Code">Added</T>
+                    <T context="agent MCP server already added to T2 Code">Added</T>
                   </SharedTooltipTrigger>
                 ) : unsupported ? (
                   <SharedTooltipTrigger
@@ -1199,7 +1316,7 @@ function AgentMcpServerRows({
                         className="inline-flex cursor-default items-center gap-1.5 rounded-xs text-xs leading-5 text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                       />
                     }
-                    label={gt`Uses SSE, which T3 Code doesn't support.`}
+                    label={gt`Uses SSE, which T2 Code doesn't support.`}
                   >
                     <span aria-hidden className="size-2 shrink-0 rounded-full bg-warning" />
                     <T context="agent MCP server uses unsupported transport">Unsupported</T>
@@ -1209,11 +1326,11 @@ function AgentMcpServerRows({
                     <Button
                       size="sm"
                       variant="outline"
-                      aria-label={gt`Add ${{ server: server.name }} to T3 Code`}
+                      aria-label={gt`Add ${{ server: server.name }} to T2 Code`}
                       disabled={!canAdd}
                       onClick={() => onImport(server, suggestMcpServerName(server.name, names))}
                     >
-                      <T context="verb, adds an agent's MCP server to T3 Code">Add</T>
+                      <T context="verb, adds an agent's MCP server to T2 Code">Add</T>
                     </Button>
                   </EditControl>
                 )}

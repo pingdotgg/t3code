@@ -1082,7 +1082,7 @@ function ResourceTelemetryDiagnosticsBody({
             <IconStat
               icon={<CpuIcon className="size-3.5" />}
               label={gt`Current CPU`}
-              value={allT3 ? `${formatCpuPercent(allT3.currentCpuPercent)}%` : "..."}
+              value={allT2 ? `${formatCpuPercent(allT2.currentCpuPercent)}%` : "..."}
               detail={
                 allT2
                   ? gt`${{ time: formatCpuTime(allT2.cpuTimeMs / 1_000, messages) }} observed CPU time`

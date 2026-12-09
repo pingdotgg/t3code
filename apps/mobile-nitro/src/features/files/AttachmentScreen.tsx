@@ -2,6 +2,7 @@ import { threadErrorText } from "@t2code/client-runtime/state/threads";
 import { useAtomValue } from "@effect/atom-react";
 import { downloadError, downloadWithRetry, filePreviewResponseSize } from "@t2code/client-runtime/file-preview";
 import { formatAttachmentSize } from "@t2code/client-runtime/state/attachments";
+import { voiceMessageDuration } from "@t2code/shared/speech";
 import { filePreviewDelimiter, parseDelimitedPreview } from "@t2code/shared/delimitedPreview";
 import { decodeFilePreviewText, FILE_TEXT_PREVIEW_MAX_BYTES, isFilePreviewDecodeError } from "@t2code/shared/filePreview";
 import * as Effect from "effect/Effect";
@@ -30,6 +31,7 @@ import { AudioFilePreview } from "./AudioFilePreview.tsx";
 import { DelimitedFilePreview } from "./DelimitedFilePreview.tsx";
 import { EpubFilePreview } from "./EpubFilePreview.tsx";
 import { ExternalFilePreview, FittedImage, SystemFilePreview, urlMenuItems } from "./FilePreviews.tsx";
+import { HtmlFilePreview } from "./HtmlFilePreview.tsx";
 import { PdfFilePreview } from "./PdfFilePreview.tsx";
 import { SourceView } from "./SourceView.tsx";
 import { SvgFilePreview } from "./SvgFilePreview.tsx";
@@ -79,7 +81,7 @@ const attachmentTextAtom = Atom.family((key: { readonly url: string; readonly ra
 
 /**
  * apps/mobile's AttachmentFileScreen: full rich in-app previews for attachments
- * (text/source, Markdown, CSV/TSV, SVG, pinch-zoomable images, PDF, Video, Audio, EPUB, ZIP).
+ * (text/source, Markdown, CSV/TSV, SVG, pinch-zoomable images, PDF, Video, Audio, EPUB, HTML, ZIP).
  */
 export function ThreadAttachmentScreen() {
   const params = useRoute().params as DetailRoutes["ThreadAttachment"];
@@ -229,7 +231,10 @@ function AttachmentContent(props: {
       ) : (
         <>
           <NavigationBar
-            title={{ text: attachment.name, subtitle }}
+            title={{
+              text: voiceMessageDuration(attachment) === null ? attachment.name : m(msg("Audio")),
+              subtitle,
+            }}
             menu={{
               title: m(msg("File actions")),
               items: urlMenuItems(url, m, {

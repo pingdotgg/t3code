@@ -90,6 +90,7 @@ describe("pi T2 MCP injection", () => {
       "--extension",
       "/tmp/cache/pi-t2-mcp-extension.ts",
     ]);
+    assert.isFalse(permissionOnly.hasT2Mcp);
     assert.isUndefined(permissionOnly.env[T2_MCP_URL_ENV]);
     assert.isUndefined(permissionOnly.env[T2_MCP_BEARER_ENV]);
     assert.isUndefined(permissionOnly.env[T2_MCP_BROWSER_TOOLS_ENV]);

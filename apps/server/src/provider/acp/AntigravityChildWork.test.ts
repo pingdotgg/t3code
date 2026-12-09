@@ -1,9 +1,11 @@
 import * as NodeURL from "node:url";
+
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+
 import {
   antigravitySubagentLaunches,
   describeAntigravitySubagentLaunches,
@@ -22,7 +24,6 @@ import {
   invokeStep,
   LAUNCH,
   makeProfile,
-  plannerStep,
   ROOT,
   transcriptLines,
 } from "./AntigravityChildWork.testkit.ts";
@@ -142,7 +143,7 @@ const detachedChildProfile = (input: {
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const profile = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-stopped-" });
+    const profile = yield* fs.makeTempDirectoryScoped({ prefix: "t2-agy-stopped-" });
     const write = (segments: ReadonlyArray<string>, body: string) => {
       const file = path.join(profile, "antigravity-acp", "brain", ...segments);
       return fs
@@ -293,12 +294,12 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
       const opaque = "35bea692fa95447fbdae6333fec5515f";
       const matched = yield* read(profile, opaque, describeAntigravitySubagentLaunches([LAUNCH]));
       expect(matched.map((child) => child.role)).toEqual([LAUNCH.role]);
-      // T3 knows a second batch with this text that the agent has not recorded yet.
+      // T2 knows a second batch with this text that the agent has not recorded yet.
       const twin = { nativeTaskId: "f00d", ...describeAntigravitySubagentLaunches([LAUNCH]) };
       expect(
         yield* read(profile, opaque, describeAntigravitySubagentLaunches([LAUNCH]), [twin]),
       ).toEqual([]);
-      // T3 stores the launch from the bounded tool payload, which keeps only a long prompt's tail.
+      // T2 stores the launch from the bounded tool payload, which keeps only a long prompt's tail.
       const stored = antigravitySubagentLaunches(
         sanitizeAntigravityToolPayload({ Subagents: [{ Role: long.role, Prompt: long.prompt }] }),
       );
@@ -641,7 +642,7 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const profile = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-long-session-" });
+        const profile = yield* fs.makeTempDirectoryScoped({ prefix: "t2-agy-long-session-" });
         const writeJson = (segments: ReadonlyArray<string>, value: unknown) => {
           const file = path.join(profile, "antigravity-acp", "brain", ...segments);
           return fs
@@ -1664,7 +1665,7 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const profile = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-swarm-activity-" });
+        const profile = yield* fs.makeTempDirectoryScoped({ prefix: "t2-agy-swarm-activity-" });
         const workerOne = "11111111-1111-4000-8000-111111111111";
         const workerTwo = "22222222-2222-4000-8000-222222222222";
         const brainFile = (segments: ReadonlyArray<string>) =>

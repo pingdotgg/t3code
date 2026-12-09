@@ -20,10 +20,10 @@ See [Install T2 Code](./install.md#command-line) for installation (`curl -fsSL h
 
 | Command               | Description                                                                                                                                         |
 | --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `t3 service`          | Manage the background service (`install`, `status`, `restart`, `uninstall`, `protect [--undo]`). See [Background service](./background-service.md). |
-| `t3 update [version]` | Update `t3` and the service (`--channel nightly`, `--allow-downgrade`, `--yes`).                                                                    |
-| `t3 install`          | Install this version as the `t3` command. To install the background service, run `t3 service install`.                                              |
-| `t3 uninstall`        | Remove the launcher, background service, and downloaded versions (keeps `~/.t3/userdata` and `service.env`).                                        |
+| `t2 service`          | Manage the background service (`install`, `status`, `restart`, `uninstall`, `protect [--undo]`). See [Background service](./background-service.md). |
+| `t2 update [version]` | Update `t2` and the service (`--channel nightly`, `--allow-downgrade`, `--yes`).                                                                    |
+| `t2 install`          | Install this version as the `t2` command. To install the background service, run `t2 service install`.                                              |
+| `t2 uninstall`        | Remove the launcher, background service, and downloaded versions (keeps `~/.t2/userdata` and `service.env`).                                        |
 
 ## Threads, projects, and workflows
 
@@ -46,9 +46,8 @@ See [Install T2 Code](./install.md#command-line) for installation (`curl -fsSL h
 
 | Command            | Description                                                                                                |
 | ------------------ | ---------------------------------------------------------------------------------------------------------- |
-| `t3 doctor`        | Inspect database size and reclaim disk space (`--dry-run`, `--fix`); names a settings file it cannot read. |
-| `t3 browser setup` | One-time Linux host setup (AppArmor sandbox profile, libraries, fonts) for the headless preview browser.   |
-| `t3 browser open`  | Open a URL in the thread's built-in browser or the default browser; Linux terminals use it as `BROWSER`.   |
-| `t3 trace summary` | Summarize local server trace latency and errors (`--since 30m`, `--limit 50`).                             |
-| `t3 triage`        | Launch Claude Code, Codex, or Antigravity in your terminal with the T3 triage playbook.                    |
-| `t3 feedback`      | Send or inspect agent feedback reports (`list [--json]`, `--kind`, `--subject`, `--expected`, `--actual`). |
+| `t2 doctor`        | Inspect database size and reclaim disk space (`--dry-run`, `--fix`); names a settings file it cannot read. |
+| `t2 browser setup` | One-time Linux host setup (AppArmor sandbox profile, libraries, fonts) for the headless preview browser.   |
+| `t2 trace summary` | Summarize local server trace latency and errors (`--since 30m`, `--limit 50`).                             |
+| `t2 triage`        | Launch Claude Code, Codex, or Antigravity in your terminal with the T2 triage playbook.                    |
+| `t2 feedback`      | Send or inspect agent feedback reports (`list [--json]`, `--kind`, `--subject`, `--expected`, `--actual`). |

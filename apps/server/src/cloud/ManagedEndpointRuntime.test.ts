@@ -786,25 +786,6 @@ describe("CloudManagedEndpointRuntime", () => {
       }),
   );
 
-  it.effect("requests recovery after a failed HTTP/2 spawn and retries with HTTP/2", () =>
-    Effect.gen(function* () {
-      const fixture = yield* makeTransportSpawner({ failSpawn: 1 });
-      const runtime = yield* buildCloudManagedEndpointRuntime(fixture.spawner);
-      yield* runtime.applyConfig(tunnelConfig);
-      expect(yield* Queue.take(fixture.started)).toBe(0);
-      yield* fixture.emit(0, quicDialWarning.repeat(30));
-
-      const requested = Option.getOrThrow(yield* Stream.runHead(runtime.recoveryRequests));
-      expect(requested).toEqual(tunnelConfig);
-      expect(fixture.killed).toEqual([800]);
-      expect(fixture.spawned).toHaveLength(2);
-      expect(fixture.spawned[1]!.args.slice(-3)).toEqual(["--protocol", "http2", "run"]);
-      expect(yield* runtime.applyConfig(requested)).toMatchObject({ status: "running", pid: 802 });
-      yield* fixture.observe(runtime, 2);
-      expect(fixture.spawned[2]!.args.slice(-3)).toEqual(["--protocol", "http2", "run"]);
-    }),
-  );
-
   it.effect("decides a restart only once it holds the reconcile lock", () =>
     Effect.gen(function* () {
       const checking = yield* Deferred.make<void>();

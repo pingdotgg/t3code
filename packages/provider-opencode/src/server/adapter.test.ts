@@ -14,6 +14,7 @@ import * as ProviderAdapter from "@t2code/provider-core/server/ProviderAdapter";
 import * as ProviderContinuationRequests from "@t2code/provider-core/server/ProviderContinuationRequests";
 import * as ProviderHost from "@t2code/provider-core/server/ProviderHost";
 import * as AdapterHarness from "@t2code/provider-testing/adapterHarness";
+import { CheckpointId, EnvironmentId, MessageId, NodeId, ProviderInstanceId, ProviderSessionId, ProviderThreadId, ProviderTurnId, RunAttemptId, RunId, ThreadId, type OrchestrationV2ProviderThread, type OrchestrationV2ProviderTurn, type ProviderOptionSelection } from "@t2code/contracts";
 import { toolOutputImages } from "@t2code/shared/toolOutput";
 import * as Digest from "effect/crypto/Digest";
 import * as DateTime from "effect/DateTime";
@@ -32,7 +33,7 @@ import * as Scope from "effect/Scope";
 import * as TestClock from "effect/testing/TestClock";
 
 import { OpenCodeSettings } from "../settings.ts";
-import { advanceOpenCodePromptAdmission, makeOpenCodeAdapter, makeOpenCodeProtocolLogger, openCodeBoundaryAfterProviderTurn, openCodeChildPermissionRules, openCodePermissionRules, OPENCODE_PROVIDER } from "./adapter.ts";
+import { advanceOpenCodePromptAdmission, makeOpenCodeAdapter, makeOpenCodeProtocolLogger, openCodeBoundaryAfterProviderTurn, openCodeChildPermissionRules, openCodePermissionRules, OPENCODE_PROVIDER, makeOpenCodeAdapterV2 } from "./adapter.ts";
 import * as OpenCodeRuntime from "./OpenCodeRuntime.ts";
 import * as OpenCodeServerLedger from "./OpenCodeServerLedger.ts";
 

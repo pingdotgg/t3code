@@ -7,7 +7,7 @@ import { afterAll, assert, it } from "@effect/vitest";
 
 import { makeWindowsFolderOpener } from "./windowsShellOpen.ts";
 
-const directory = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-shell-open-"));
+const directory = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t2-shell-open-"));
 afterAll(() => NodeFS.rmSync(directory, { recursive: true, force: true }));
 
 // Stands in for the `__shell-open` worker: "stall" blocks it like a hung shell handler,

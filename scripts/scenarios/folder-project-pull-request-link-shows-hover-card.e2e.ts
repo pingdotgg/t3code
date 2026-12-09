@@ -1,18 +1,18 @@
 /// <reference lib="dom" />
-import type { PullRequestPreview } from "@t3tools/contracts/pullRequest";
+import type { PullRequestPreview } from "@t2code/contracts/pullRequest";
 import { expect } from "e2e";
 import * as Effect from "effect/Effect";
 
 import { run } from "./shell.ts";
-import { runPromise, test, WEB } from "./t3.ts";
+import { runPromise, test, WEB } from "./t2.ts";
 
 const URL = "https://github.com/octocat/Hello-World/pull/1";
 
 test(
   "A pull request link in a folder of several repositories shows its hover card",
   WEB,
-  async ({ t3, app, browser, screen }) => {
-    const workspace = await t3.project("shop", { "api/README.md": "", "web/README.md": "" });
+  async ({ t2, app, browser, screen }) => {
+    const workspace = await t2.project("shop", { "api/README.md": "", "web/README.md": "" });
     // The folder has no remote of its own; its repositories each have theirs.
     await runPromise(
       Effect.gen(function* () {
@@ -65,12 +65,12 @@ test(
         );
       };
     }, URL);
-    const thread = await t3.thread({
+    const thread = await t2.thread({
       project: workspace,
       title: "Hello World review",
       messages: [`Please look at ${URL}`],
     });
-    await t3.open(thread);
+    await t2.open(thread);
     await screen.getByRole("button", /^Agent Please/).tap();
     await browser.locator(`a[href="${URL}"]`).last().hover();
     const card = screen.getByText("Edited README via GitHub", { exact: true });

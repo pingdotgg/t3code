@@ -234,7 +234,7 @@ export const FEEDBACK_SUBJECT_MESSAGE =
 
 // The shared resolver knows the presented tools; the prefix covers the rest, such as these.
 // Codex also registers `t2-code-direct` for T2 tools it keeps out of Code Mode.
-const T2_PREFIX = /^(?:mcp__t2[-_]?code(?:[-_]direct)?__|t2[-_]?code(?:[-_]direct)?[.:/])/iu;
+const T2_PREFIX = /^(?:mcp[-_]{1,2})?t2[-_]?code(?:[-_]direct)?(?:_{1,2}|[.:/])/iu;
 
 /** The bare name of a registered T2 tool however a provider prefixed it, else undefined. */
 export const resolveT2ToolName = (name: string, toolNames: ReadonlyArray<string>) => {

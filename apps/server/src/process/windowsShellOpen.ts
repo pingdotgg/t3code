@@ -15,7 +15,7 @@ export type WindowsFolderOpener = (path: string) => Promise<WindowsFolderOpenRes
 
 /** Replaces the worker process. Tests set it to answer opens without Windows. */
 export const Opener = Context.Reference<WindowsFolderOpener | undefined>(
-  "t3/process/windowsShellOpen/Opener",
+  "t2/process/windowsShellOpen/Opener",
   { defaultValue: () => undefined },
 );
 

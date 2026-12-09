@@ -40,8 +40,7 @@ function setup() {
 }
 async function renderRecorder(props: Parameters<typeof Recorder>[0] = {}) {
   const screen = await render(<Recorder {...props} />);
-  const button = () =>
-    screen.container.querySelector<HTMLButtonElement>("[data-keybinding-capture]")!;
+  const button = () => screen.container.querySelector<HTMLButtonElement>("button")!;
   // aria-pressed mirrors the hook's recording state, which flips once suppression resolves.
   const expectRecording = (recording: boolean) =>
     expect.element(screen.getByRole("button")).toHaveAttribute("aria-pressed", String(recording));

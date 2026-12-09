@@ -16,7 +16,7 @@ describe("hasCloudPublicConfig", () => {
     };
     vi.stubEnv("VITE_CLERK_PUBLISHABLE_KEY", "");
     vi.stubEnv("VITE_CLERK_JWT_TEMPLATE", "");
-    vi.stubEnv("VITE_T3CODE_RELAY_URL", "");
+    vi.stubEnv("VITE_T2CODE_RELAY_URL", "");
     vi.stubGlobal("window", { desktopBridge: {} });
     expect(hasCloudPublicConfig()).toBe(false);
 
@@ -24,7 +24,7 @@ describe("hasCloudPublicConfig", () => {
     expect(resolveCloudPublicConfig()).toMatchObject(connectConfig);
     expect(hasCloudPublicConfig()).toBe(true);
 
-    vi.stubEnv("VITE_T3CODE_RELAY_URL", "https://self-hosted.example.test");
+    vi.stubEnv("VITE_T2CODE_RELAY_URL", "https://self-hosted.example.test");
     expect(hasCloudPublicConfig()).toBe(false);
     expect(resolveCloudPublicConfig().clerkPublishableKey).toBeNull();
 

@@ -3,7 +3,7 @@ import { thrownErrorMessage } from "@t2code/client-runtime/errors";
 import { enabledEnvironmentIds } from "@t2code/client-runtime/state/connections";
 import type { EnvironmentThreadShell } from "@t2code/client-runtime/state/models";
 import { squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
-import { searchableThreadGroups, threadGroupName, threadGroupSearch, threadGroups } from "@t2code/client-runtime/state/thread-groups";
+import { searchableThreadGroups, threadGroupName, threadGroupSearch, listedThreadGroups } from "@t2code/client-runtime/state/thread-groups";
 import { filterVisibleThreadListThreads } from "@t2code/client-runtime/state/thread-list";
 import type { ThreadGroup } from "@t2code/contracts/orchestrationV2";
 import * as Option from "effect/Option";
@@ -18,7 +18,9 @@ import { appAtomRegistry } from "../rpc/atomRegistry";
 import { readEnvironmentThreadGroupsEnabled, readThreadShells, useThreadShells, useDelegatedUnderParent } from "../state/entities";
 import { threadEnvironment, threadFamilies } from "../state/threads";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
+import { textDirection } from "../textDirection";
 import { Button } from "./ui/button";
+import { DialogWindow } from "./DialogWindow";
 import { Dialog, DialogPopup, DialogHeader, DialogTitle, DialogDescription, DialogPanel, DialogFooter } from "./ui/dialog";
 import { Input } from "./ui/input";
 import { toastManager } from "./ui/toast";
@@ -28,18 +30,24 @@ type Request =
   | { kind: "add"; threads: readonly Thread[] }
   | { kind: "rename" | "dissolve"; threads: readonly Thread[]; group: ThreadGroup };
 
-const useRequest = create<{ request: Request | null }>(() => ({ request: null }));
+const useRequest = create<{ request: (Request & { key: string }) | null }>(() => ({
+  request: null,
+}));
 export function openThreadGroupDialog(request: Request) {
-  useRequest.setState({ request });
-}
-
-function close() {
-  useRequest.setState({ request: null });
+  useRequest.setState({ request: { ...request, key: randomUUID() } });
 }
 
 export function ThreadGroupDialogHost() {
   const request = useRequest((s) => s.request);
-  return request ? <ThreadGroupDialog request={request} /> : null;
+  if (!request) return null;
+  const close = () => {
+    if (useRequest.getState().request === request) useRequest.setState({ request: null });
+  };
+  return (
+    <DialogWindow key={request.key} onWindowClosed={close}>
+      <ThreadGroupDialog request={request} close={close} />
+    </DialogWindow>
+  );
 }
 
 type GroupChange = { readonly thread: Thread; readonly group: ThreadGroup | null };
@@ -50,7 +58,8 @@ export function ungrouped(threads: readonly Thread[]): GroupChange[] {
 }
 
 /**
- * The groups a menu offers for `threads`, by name: each group that does not hold all of them.
+ * The groups a menu offers for `threads`, by name: each unsettled group that does not hold all
+ * of them.
  * Null when a thread's machine has Thread groups off, so the menu has no group items.
  */
 export function joinableGroups(threads: readonly Thread[]): ThreadGroup[] | null {
@@ -291,6 +300,7 @@ function ThreadGroupDialog({ request, close }: { request: Request; close: () => 
             {removing ? null : (
               <Input
                 aria-label={gt`Group name`}
+                dir="auto"
                 autoFocus
                 placeholder={gt`Group name`}
                 value={name}
@@ -314,7 +324,9 @@ function ThreadGroupDialog({ request, close }: { request: Request; close: () => 
                       className="flex h-9 cursor-pointer items-center gap-2 rounded-md px-2 text-left text-sm hover:bg-accent"
                     >
                       <ListTreeIcon className="size-4 shrink-0 text-muted-foreground" />
-                      <span className="truncate">{g.name}</span>
+                      <span className="truncate" dir={textDirection(g.name)}>
+                        {g.name}
+                      </span>
                     </button>
                   ))}
               </div>

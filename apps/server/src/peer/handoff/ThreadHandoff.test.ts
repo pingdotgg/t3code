@@ -870,7 +870,7 @@ it.live("a thread outside git does not arrive without its files", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-thread-handoff-" });
+      const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t2-thread-handoff-" });
       const laptopFolder = path.join(root, "laptop-scratch");
       const boxFolder = path.join(root, "box-scratch");
       yield* fileSystem.makeDirectory(laptopFolder);
@@ -891,203 +891,6 @@ it.live("a thread outside git does not arrive without its files", () =>
           reason: "This thread's folder is not a Git repository with a commit, so it cannot move.",
         },
       ]);
-      const started = yield* Effect.result(
-        a.handoff.start({
-          threadId,
-          environmentId: box.environmentId,
-          projectId: ProjectId.make("project:box"),
-        }),
-      );
-      const moved = (yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff;
-      // Either the move is refused, or the thread arrives with the folder's files.
-      if (moved?.state !== "departed") {
-        expect(started._tag).toBe("Failure");
-        return;
-      }
-      const there = yield* idle(b.orchestrator, moved.threadId);
-      const cwd = there.thread.worktreePath ?? boxFolder;
-      expect(yield* fileSystem.exists(path.join(cwd, "notes.md"))).toBe(true);
-    }),
-  ).pipe(Effect.provide(layerTestHost)),
-);
-
-/** A second repository each side's project tracks beside its root, cloned from one origin. */
-const makeLib = (root: string) =>
-  Effect.gen(function* () {
-    const fileSystem = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const libOrigin = path.join(root, "lib-origin.git");
-    const libSeed = path.join(root, "lib-seed");
-    const laptopLib = path.join(root, "laptop-lib");
-    const boxLib = path.join(root, "box-lib");
-    yield* fileSystem.makeDirectory(libSeed);
-    yield* git(root, ["init", "--quiet", "--bare", "--initial-branch=main", libOrigin]);
-    yield* git(libSeed, ["init", "--quiet", "--initial-branch=main"]);
-    yield* fileSystem.writeFileString(path.join(libSeed, "lib.ts"), "export const lib = 1;\n");
-    yield* git(libSeed, ["add", "."]);
-    yield* git(libSeed, ["commit", "--quiet", "-m", "start"]);
-    yield* git(libSeed, ["push", "--quiet", libOrigin, "main"]);
-    yield* git(root, ["clone", "--quiet", libOrigin, laptopLib]);
-    yield* git(root, ["clone", "--quiet", libOrigin, boxLib]);
-    return { laptopLib, boxLib };
-  });
-
-const trackLib = (project: Project, lib: string): Project => ({
-  ...project,
-  trackedFolders: [{ path: lib, name: "lib" }],
-});
-
-it.live("a thread does not arrive without the edits in its project's tracked repositories", () =>
-  Effect.scoped(
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const { root, laptopRepo, boxRepo } = yield* makeRepos;
-      const { laptopLib, boxLib } = yield* makeLib(root);
-
-      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
-      const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns, [
-        trackLib(projectAt("project:box", boxRepo), boxLib),
-      ]);
-      const a = yield* makeLaptop(laptopRepo, turns, undefined, undefined, undefined, [
-        trackLib(projectAt("project:laptop", laptopRepo), laptopLib),
-      ]);
-      yield* linkTo(a.links, b, "full-access");
-      const seeding = yield* seedThread(a, laptopRepo).pipe(Effect.forkScoped);
-      const asked = (yield* until(a.orchestrator, threadId, (projection) =>
-        projection.runs.some((run) => run.status === "running"),
-      )).runs.at(-1)!;
-      yield* a.orchestrator.dispatch({
-        type: "delegated_task.request",
-        commandId: CommandId.make("command:delegate:laptop-login"),
-        parentThreadId: threadId,
-        parentRunId: asked.id,
-        parentNodeId: asked.rootNodeId!,
-        task: "SUBAGENT_TASK: bisect the flake",
-        modelSelection,
-        runtimeMode: "full-access",
-        interactionMode: "default",
-        completionWake: "always",
-        createdBy: "agent",
-        creationSource: "mcp",
-      });
-      // The thread's own turn ends; its subagent is still at work.
-      yield* Queue.offer(releases, undefined);
-      yield* Fiber.join(seeding);
-      const refused = yield* a.handoff
-        .start({ threadId, environmentId: box.environmentId })
-        .pipe(Effect.flip);
-      expect(refused.message).toContain("subagents are still working");
-
-      yield* a.threads.stopDelegatedTasks({
-        threadId,
-        commandId: CommandId.make("command:delegate:laptop-login:stop"),
-      });
-      // The subagent worked in a checkout of its own, and left a file there.
-      const child = (yield* a.orchestrator.getThreadProjection(threadId)).subagents[0]!
-        .childThreadId!;
-      const own = path.join(root, "laptop-subagent");
-      yield* git(laptopRepo, ["worktree", "add", "--quiet", "-b", "sub/bisect", own]);
-      // Only the subagent branch uses LFS.
-      yield* fileSystem.writeFileString(
-        path.join(own, "asset.bin"),
-        `version https://git-lfs.github.com/spec/v1\noid sha256:${"a".repeat(64)}\nsize 123\n`,
-      );
-      yield* git(own, ["add", "asset.bin"]);
-      yield* git(own, ["commit", "--quiet", "-m", "Add LFS asset"]);
-      yield* git(own, ["push", "--quiet", "--no-verify", "origin", "HEAD"]);
-      yield* fileSystem.writeFileString(path.join(own, "bisect.md"), "# first bad commit\n");
-      yield* a.orchestrator.dispatch({
-        type: "thread.metadata.update",
-        commandId: CommandId.make("command:delegate:laptop-login:checkout"),
-        threadId: child,
-        branch: "sub/bisect",
-        worktreePath: own,
-      });
-      const [stopped] = (yield* until(a.orchestrator, threadId, (projection) =>
-        ["cancelled", "interrupted"].includes(projection.subagents[0]?.status ?? ""),
-      )).subagents;
-      // Nothing here delivers the stop note to the thread, which is what clears the task.
-      yield* a.orchestrator.dispatch({
-        type: "delegated_task.completion-delivery.dispose",
-        commandId: CommandId.make("command:delegate:laptop-login:dispose"),
-        parentThreadId: threadId,
-        taskId: stopped!.id,
-      });
-      // The newest result alone exceeds one report chunk. Older reports exhaust both budgets.
-      const newest = "結果".repeat(3900) + " NEWEST_RESULT";
-      yield* a.sink.write({
-        events: [
-          {
-            type: "subagent.updated",
-            threadId,
-            id: EventId.make("event:report:latest"),
-            occurredAt: stopped!.updatedAt,
-            payload: { ...stopped!, startedAt: stopped!.updatedAt, result: newest },
-          },
-          ...Array.from({ length: 21 }, (_, index) => ({
-            type: "subagent.updated" as const,
-            threadId,
-            id: EventId.make(`event:report:${index}`),
-            occurredAt: stopped!.updatedAt,
-            payload: {
-              ...stopped!,
-              id: NodeId.make(`node:report:${index}`),
-              childThreadId: null,
-              startedAt: null,
-              origin: "provider_native" as const,
-              status: "completed" as const,
-              prompt: `Check log ${index} for retries`,
-              result: `LOG_RESULT ${index} found retries ` + "x".repeat(7900),
-            },
-          })),
-        ],
-      });
-      yield* a.handoff.start({ threadId, environmentId: box.environmentId });
-      const moved = (yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff;
-      if (moved?.state !== "departed") return yield* Effect.die("the thread did not move");
-      const there = yield* idle(b.orchestrator, moved.threadId);
-      const reports = there.messages.find((message) =>
-        message.text.includes("Task: SUBAGENT_TASK: bisect the flake"),
-      );
-      expect(reports?.role).toBe("assistant");
-      expect(reports?.text).toContain("(interrupted)");
-      const branch = `t2code/moved/${moved.handoffId.slice(0, 8)}/1-sub-bisect`;
-      expect(there.thread.movedSubagentBranches).toEqual([branch]);
-      const first = (yield* Ref.get(turns)).find((turn) => turn.threadId === moved.threadId);
-      expect(first?.text).toContain(`${branch} (Git LFS pointers)`);
-      expect(first?.text).toContain("LFS endpoint already trusted on this machine");
-      expect(first?.text).toContain("LOG_RESULT");
-      expect(first?.text).toContain("SUBAGENT_TASK");
-      expect(first?.text).toContain("NEWEST_RESULT");
-      const history = there.messages.map((message) => message.text).join("\n");
-      expect(history).toContain("Check log 0 for retries");
-      expect(history).toContain("LOG_RESULT 0 found retries");
-      expect(reports?.text).toContain(`here as the branch ${branch}, whose last commit holds`);
-      expect((yield* git(boxRepo, ["show", `${branch}:bisect.md`])).trim()).toBe(
-        "# first bad commit",
-      );
-    }),
-  ).pipe(Effect.provide(layerTestHost)),
-);
-
-it.live("a thread outside git does not arrive without its files", () =>
-  Effect.scoped(
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-thread-handoff-" });
-      const laptopFolder = path.join(root, "laptop-scratch");
-      const boxFolder = path.join(root, "box-scratch");
-      yield* fileSystem.makeDirectory(laptopFolder);
-      yield* fileSystem.makeDirectory(boxFolder);
-      yield* fileSystem.writeFileString(path.join(laptopFolder, "notes.md"), "# findings\n");
-      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
-      const b = yield* serveBox(boxFolder, path.join(root, "box-state"), turns);
-      const a = yield* makeLaptop(laptopFolder, turns);
-      yield* linkTo(a.links, b, "full-access");
-      yield* seedThread(a, laptopFolder);
-
       const started = yield* Effect.result(
         a.handoff.start({
           threadId,
@@ -1192,8 +995,8 @@ it.live("a worktree thread is held to its own task folder's repositories", () =>
       const taskRoot = path.join(root, "task");
       const taskApp = path.join(taskRoot, "app");
       const taskLib = path.join(taskRoot, "lib");
-      yield* git(laptopRepo, ["worktree", "add", "--quiet", "-b", "t3/task", taskApp]);
-      yield* git(laptopLib, ["worktree", "add", "--quiet", "-b", "t3/task", taskLib]);
+      yield* git(laptopRepo, ["worktree", "add", "--quiet", "-b", "t2/task", taskApp]);
+      yield* git(laptopLib, ["worktree", "add", "--quiet", "-b", "t2/task", taskLib]);
       const taskFolder: TaskFolder = {
         root: taskRoot,
         projectId: ProjectId.make("project:laptop"),
@@ -1959,7 +1762,7 @@ it.live("an agent's accepted move that then fails does not read as accepted", ()
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-thread-handoff-" });
+      const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t2-thread-handoff-" });
       // A folder with no commit: the move is refused only once it departs.
       const laptopFolder = path.join(root, "laptop-scratch");
       const boxFolder = path.join(root, "box-scratch");

@@ -1534,7 +1534,7 @@ it.effect.skipIf(windowsHost)(
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-idea-sh-" });
+      const home = yield* fs.makeTempDirectoryScoped({ prefix: "t2-idea-sh-" });
       const bin = path.join(home, "IntelliJ IDEA 2023.3/bin");
       yield* fs.makeDirectory(bin, { recursive: true });
       yield* fs.writeFileString(path.join(bin, "idea.sh"), "#!/bin/sh\n");

@@ -1,7 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
 import { FORK_UNAVAILABLE } from "@t2code/client-runtime/state/composer-dispatch";
 import { threadRuntimeIsActive } from "@t2code/client-runtime/state/models";
-import { isAtomCommandInterrupted, isAtomCommandOutcomeUnknown, runAtomCommand } from "@t2code/client-runtime/state/runtime";
+import { isAtomCommandInterrupted, isAtomCommandOutcomeUnknown, runAtomCommand, type AtomCommandResult, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
+import { errorDisplayMessage } from "@t2code/client-runtime/errors";
 import { deriveThreadTitleSeed } from "@t2code/client-runtime/operations";
 import { type CodexFeedbackSubmission, resolveLatestForkTarget, submitCodexFeedback } from "@t2code/client-runtime/state/threads";
 import { FORGET_SIDE_CHAT_ATTEMPT, FORGET_SIDE_CHAT_WARNING, SIDE_CHAT_UNCONFIRMED, makeUnconfirmedSideChatForks, sideChatHasStarted, sideChatTurnKey } from "@t2code/client-runtime/unconfirmed-side-chat-fork";
@@ -151,6 +152,15 @@ const unconfirmedForks = makeUnconfirmedSideChatForks(() => ({
   removeItem: (key) => t2Platform().removeSecureItem(key),
 }));
 
+// An interrupted command squashes to Effect's own wording, so it keeps the fallback.
+function failureMessage(
+  failure: Extract<AtomCommandResult<unknown, unknown>, { readonly _tag: "Failure" }>,
+  fallback: string,
+): string {
+  if (isAtomCommandInterrupted(failure)) return fallback;
+  return errorDisplayMessage(squashAtomCommandFailure(failure), mNow) ?? fallback;
+}
+
 /**
  * apps/mobile's useStartSideChat: forks `source` into a side chat and sends `prompt` there with the
  * composer's model and permissions. Resolves the new thread, or why it did not start.
@@ -234,7 +244,9 @@ export async function startSideChat(
     if (!isAtomCommandOutcomeUnknown(fork)) unconfirmedForks.clear(input.source, commandId);
     return {
       _tag: "Failed",
-      message: isAtomCommandInterrupted(fork) ? null : mNow(msg("Could not start a side chat.")),
+      message: isAtomCommandInterrupted(fork)
+        ? null
+        : failureMessage(fork, mNow(msg("Could not start a side chat."))),
     };
   }
   if (!(await waitForThreadShell(targetRef))) {
@@ -282,7 +294,7 @@ export async function startSideChat(
       discard();
       return {
         _tag: "Failed",
-        message: mNow(msg("Could not set the side chat's permission mode.")),
+        message: failureMessage(mode, mNow(msg("Could not set the side chat's permission mode."))),
       };
     }
   }

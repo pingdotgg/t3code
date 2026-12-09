@@ -1,11 +1,7 @@
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { SshDeviceHostConfig } from "@t3tools/contracts/device";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import type { SshDeviceHostConfig } from "@t2code/contracts/device";
 import { describe, expect, it } from "vite-plus/test";
-import {
-  deviceHostRemoved,
-  groupDeviceHosts,
-  updateDeviceHosts,
-} from "./deviceHostsSettings.logic";
+import { deviceHostRemoved, groupDeviceHosts, updateDeviceHosts } from "./deviceHostsSettings.logic";
 
 describe("device host changes across environments", () => {
   const shared = {

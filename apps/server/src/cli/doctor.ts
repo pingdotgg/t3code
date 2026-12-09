@@ -80,12 +80,12 @@ const reportSettingsFile = Effect.fn("runDoctor.reportSettingsFile")(function* (
   if (Option.isNone(report)) return;
   if (report.value._tag === "Rejected") {
     yield* Console.log(
-      `Settings file rejected: ${report.value.settingsPath}\n  T3 Code is using default settings and cannot save changes until this file is fixed:\n  ${report.value.reason.replaceAll("\n", "\n  ")}`,
+      `Settings file rejected: ${report.value.settingsPath}\n  T2 Code is using default settings and cannot save changes until this file is fixed:\n  ${report.value.reason.replaceAll("\n", "\n  ")}`,
     );
     return;
   }
   yield* Console.log(
-    `Settings file skipped invalid provider instance keys: ${report.value.settingsPath}\n  T3 Code loaded the other settings and skipped:\n  ${report.value.skippedProviderInstanceIds.join("\n  ")}`,
+    `Settings file skipped invalid provider instance keys: ${report.value.settingsPath}\n  T2 Code loaded the other settings and skipped:\n  ${report.value.skippedProviderInstanceIds.join("\n  ")}`,
   );
 });
 

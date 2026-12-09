@@ -1123,7 +1123,7 @@ it.effect("a linked worktree reuses its index scan across clean-head probes", ()
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const driver = yield* GitVcsDriver.makeVcsDriverShape();
-    const sandbox = yield* fs.makeTempDirectoryScoped({ prefix: "t3-clean-head-worktree-" });
+    const sandbox = yield* fs.makeTempDirectoryScoped({ prefix: "t2-clean-head-worktree-" });
     const cwd = path.join(sandbox, "repo");
     yield* fs.makeDirectory(cwd);
     const { git } = yield* makeCheckpointFixture(driver, cwd);
@@ -2869,7 +2869,7 @@ it.effect("restores files renamed afterwards to a lowercase spelling", () =>
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const driver = yield* GitVcsDriver.makeVcsDriverShape();
-    const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-case-rename-restore-" });
+    const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t2-case-rename-restore-" });
     yield* runGit(cwd, ["init"]);
     yield* runGit(cwd, ["config", "user.email", "test@test.com"]);
     yield* runGit(cwd, ["config", "user.name", "Test"]);
@@ -2880,7 +2880,7 @@ it.effect("restores files renamed afterwards to a lowercase spelling", () =>
     yield* runGit(cwd, ["add", "-A"]);
     yield* runGit(cwd, ["commit", "-m", "initial"]);
     yield* fileSystem.writeFileString(path.join(cwd, "Components", "Button.tsx"), "edited\n");
-    const checkpointRef = CheckpointRef.make("refs/t3/checkpoints/case-rename");
+    const checkpointRef = CheckpointRef.make("refs/t2/checkpoints/case-rename");
     yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
     // A one-step case-only `git mv` of a folder fails on a case-insensitive volume.
     yield* runGit(cwd, ["mv", "Components", "renaming"]);

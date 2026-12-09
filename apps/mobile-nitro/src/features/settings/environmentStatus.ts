@@ -3,7 +3,7 @@ import type { SupervisorConnectionState } from "@t2code/client-runtime/connectio
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 
 import type { MessageResolver } from "../../i18n/messages.ts";
-import { t3Platform } from "../../platform/native.ts";
+import { t2Platform } from "../../platform/native.ts";
 
 import type { Theme } from "../../ui/theme.ts";
 
@@ -59,7 +59,7 @@ export function connectionDiagnosis(
       hostLabel: presentation.entry.target.label,
       state,
       via: relayOnly ? "relay" : "direct",
-      clientVersion: t3Platform().appVersion(),
+      clientVersion: t2Platform().appVersion(),
       serverVersion: presentation.serverConfig?.environment.serverVersion,
     },
     resolve,

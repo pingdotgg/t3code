@@ -1,4 +1,5 @@
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
+import { createTerminalPasteSession, hostPlatformFromOs, resolveModifiedTerminalInput, type HostPlatform, type PendingModifier } from "@t2code/client-runtime/mobile-terminal-input";
 import { runAtomCommand } from "@t2code/client-runtime/state/runtime";
 import type { KnownTerminalSession } from "@t2code/client-runtime/state/terminal";
 import { AuthTerminalOperateScope, AuthTerminalReadScope, sessionGrantsScope } from "@t2code/contracts/auth";
@@ -27,10 +28,8 @@ import { useSafeArea } from "../../ui/safeArea.ts";
 import { alert, confirm } from "../../ui/uikit.ts";
 import { useAppearanceTypography } from "../../ui/fonts.ts";
 import { useTheme } from "../../ui/theme.ts";
-import { hostPlatformFromOs, type HostPlatform, type PendingModifier, resolveModifiedTerminalInput } from "./terminalInput.ts";
 import { type PendingTerminalLaunch, takePendingTerminalLaunch, useInitialTerminalLaunchLocation } from "./terminalLaunchContext.ts";
 import { basename, buildTerminalMenuSessions, getTerminalStatusLabel, nextOpenTerminalId, previousLiveTerminalId, resolveTerminalSessionLabel, type TerminalMenuSession } from "./terminalMenu.ts";
-import { createTerminalPasteSession } from "./terminalPaste.ts";
 import { getMobileTerminalTheme } from "./terminalTheme.ts";
 import { cacheTerminalGridSize, getCachedTerminalGridSize } from "./terminalUiState.ts";
 import { type TerminalAccessoryItem, TerminalSurface, type TerminalSurfaceHandle } from "./TerminalSurface.tsx";

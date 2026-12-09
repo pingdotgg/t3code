@@ -3,7 +3,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { OrchestrationProjectShell } from "./orchestrationProject.ts";
 
-import { ProjectFaviconPath, ReceivedProjectIcon } from "./project.ts";
+import { ProjectFaviconPath, ReceivedProjectIcon, StoredProjectIcon } from "./project.ts";
 
 const decodeFaviconPath = Schema.decodeUnknownEffect(ProjectFaviconPath);
 
@@ -35,8 +35,23 @@ effectIt.effect("project favicon paths keep edge whitespace in file names", () =
     assert.strictEqual(shell.faviconPath, " logo.png");
   }),
 );
+const decodeStoredIcon = Schema.decodeUnknownEffect(StoredProjectIcon);
 const decodeReceivedIcon = Schema.decodeUnknownEffect(ReceivedProjectIcon);
 const decodeProjectShell = Schema.decodeUnknownEffect(OrchestrationProjectShell);
+
+effectIt.effect("reads monograms stored in the pre-v2 fallback shape", () =>
+  Effect.gen(function* () {
+    const monogram = { kind: "monogram", text: "T2", color: "violet" } as const;
+    const fallback = { kind: "lucide", name: "folder-code", color: "violet" } as const;
+    for (const legacy of [
+      { ...fallback, monogramText: "T2" },
+      { ...fallback, monogram: "T2" },
+    ]) {
+      assert.deepEqual(yield* decodeStoredIcon(legacy), monogram);
+      assert.deepEqual(yield* decodeReceivedIcon(legacy), monogram);
+    }
+  }),
+);
 
 effectIt.effect("an icon kind from a newer server shows the default icon", () =>
   Effect.gen(function* () {

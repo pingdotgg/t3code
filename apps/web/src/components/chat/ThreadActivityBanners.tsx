@@ -1,9 +1,9 @@
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { OrchestrationV2PendingBackgroundTask, OrchestrationV2ProviderGoal, OrchestrationV2ProviderSession } from "@t3tools/contracts/orchestrationV2";
-import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import type { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
+import type { OrchestrationV2PendingBackgroundTask, OrchestrationV2ProviderGoal, OrchestrationV2ProviderSession } from "@t2code/contracts/orchestrationV2";
+import type { ProviderDriverKind } from "@t2code/contracts/providerInstance";
 import type { EnvironmentId, OrchestrationV2PendingBackgroundTask, OrchestrationV2ProviderGoal, OrchestrationV2ProviderSession, ProviderDriverKind, ThreadId } from "@t2code/contracts";
 import type { EnvironmentThreadShell, ThreadStructure } from "@t2code/client-runtime/state/shell";
-import { sideThreadOpenIntentOf, type SideThreadOpenIntent } from "@t3tools/client-runtime/side-thread";
+import { sideThreadOpenIntentOf, type SideThreadOpenIntent } from "@t2code/client-runtime/side-thread";
 import { compactBackgroundWorkLabels, presentPendingBackgroundWork, presentProviderGoal, providerGoalControls, type RunStopPresentation } from "@t2code/client-runtime/state/thread-execution";
 import { childThreadInputsTitle } from "@t2code/client-runtime/state/threads";
 import { commandDisplayText } from "@t2code/client-runtime/work-log/command-label";

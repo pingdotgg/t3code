@@ -107,7 +107,7 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
           "run",
           "--filter=@t2code/contracts",
           "--filter=@t2code/web",
-          "--filter=@t2code/cli",
+          "--filter=t2",
           "--parallel",
           "dev",
         ]);
@@ -1060,7 +1060,7 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
             );
             assert.deepStrictEqual(spawned.at(-1), [
               "run",
-              "--filter=@t2code/cli",
+              "--filter=t2",
               "dev",
               ...devServerInput.runArgs,
             ]);

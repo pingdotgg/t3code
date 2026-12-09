@@ -58,7 +58,7 @@ it("hands top-frame links to other sites to the system browser", async () => {
     act(() => root.unmount());
     vi.unstubAllGlobals();
   });
-  const documentUri = "http://192.168.1.20:3773/api/assets/abc/report.html?token=t";
+  const documentUri = "http://192.168.1.20:3772/api/assets/abc/report.html?token=t";
   act(() => root.render(<WorkspaceFileWebPreview uri={documentUri} />));
   const shouldStartLoad = webView.shouldStartLoad!;
 
@@ -67,7 +67,7 @@ it("hands top-frame links to other sites to the system browser", async () => {
   expect(openURL).toHaveBeenCalledWith("https://example.com/");
 
   openURL.mockClear();
-  const sameServer = "http://192.168.1.20:3773/api/assets/abc/other.html?token=t";
+  const sameServer = "http://192.168.1.20:3772/api/assets/abc/other.html?token=t";
   expect(shouldStartLoad({ url: sameServer, isTopFrame: true })).toBe(true);
   expect(shouldStartLoad({ url: `${documentUri}#bottom`, isTopFrame: true })).toBe(true);
   expect(openURL).not.toHaveBeenCalled();

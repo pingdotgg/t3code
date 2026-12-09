@@ -1,21 +1,9 @@
-import type { ThreadStructure } from "@t3tools/client-runtime/state/models";
-import type { RuntimeSubagent } from "@t3tools/client-runtime/state/subagentRuntime";
-import {
-  isSubagentShellActive,
-  resolveOverviewSubagentStopTarget,
-  resolveShellReconciledSubagentTiming,
-  type OverviewSubagentStopTarget,
-  type SubagentShellTimingSource,
-} from "@t3tools/client-runtime/state/thread-subagents";
-import { resolveActiveThreadRun } from "@t3tools/client-runtime/state/thread-workflows";
-import type { NodeId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import {
-  isOrchestrationV2WorkActive,
-  type OrchestrationV2Run,
-  type OrchestrationV2Subagent,
-  type OrchestrationV2ThreadShell,
-  type OrchestrationV2TurnItemStatus,
-} from "@t3tools/contracts/orchestrationV2";
+import type { ThreadStructure } from "@t2code/client-runtime/state/models";
+import type { RuntimeSubagent } from "@t2code/client-runtime/state/subagentRuntime";
+import { isSubagentShellActive, resolveOverviewSubagentStopTarget, resolveShellReconciledSubagentTiming, type OverviewSubagentStopTarget, type SubagentShellTimingSource } from "@t2code/client-runtime/state/thread-subagents";
+import { resolveActiveThreadRun } from "@t2code/client-runtime/state/thread-workflows";
+import type { NodeId, ThreadId } from "@t2code/contracts/baseSchemas";
+import { isOrchestrationV2WorkActive, type OrchestrationV2Run, type OrchestrationV2Subagent, type OrchestrationV2ThreadShell, type OrchestrationV2TurnItemStatus } from "@t2code/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
 
 export type PanelSubagentStopTarget = OverviewSubagentStopTarget;

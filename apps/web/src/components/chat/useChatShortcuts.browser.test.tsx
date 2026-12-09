@@ -1,17 +1,23 @@
 import { EnvironmentId, MessageId, ThreadId } from "@t2code/contracts/baseSchemas";
 import type { KeybindingCommand, ResolvedKeybindingsConfig } from "@t2code/contracts/keybindings";
-import { useEffect, useState } from "react";
-import type { KeybindingCommand, ResolvedKeybindingsConfig } from "@t2code/contracts";
+import { useEffect, useState, useRef } from "react";
+import { EnvironmentId, MessageId, ThreadId, type KeybindingCommand, type ResolvedKeybindingsConfig } from "@t2code/contracts";
 import { createPortal } from "react-dom";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
-import { compileResolvedKeybindingsConfig } from "@t2code/shared/keybindings";
+import { compileResolvedKeybindingsConfig, DEFAULT_RESOLVED_KEYBINDINGS } from "@t2code/shared/keybindings";
+import { isEditableFocused } from "~/lib/editableFocus";
+import { isElementOfAnyWindow, OwnerWindowContext } from "~/lib/ownerWindow";
 import { isPreviewFocused } from "~/lib/previewFocus";
 import { surfaceShortcutKey } from "~/lib/surfaceShortcutKey";
 import { render } from "../../../test/render";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
+import type { BranchToolbarHandle } from "../BranchToolbar";
 import type { ChatComposerHandle } from "./ChatComposer";
+import { ComposerStashMenu } from "./ComposerStashMenu";
+import { ThreadFindBar } from "./ThreadFindBar";
+import { useAssistantCitationTarget } from "./useAssistantCitationTarget";
 import { useChatShortcuts } from "./useChatShortcuts";
 
 const shortcutContext = {
@@ -56,9 +62,14 @@ function Launcher(props: { keys: string; received: string[] }) {
   );
 }
 
+const stopBindings = DEFAULT_RESOLVED_KEYBINDINGS.filter(
+  (binding) => binding.command === "thread.stop",
+);
+
 // The chat's shortcut listener registers when the chat mounts, so a launcher that opens
 // later registers after it. Tests mount the chat first and add the launcher by rerendering.
 function Chat(props: {
+  disabled?: boolean;
   composerKeys: string[];
   launcher?: { keys: string; received: string[] };
   finds?: string[];
@@ -73,8 +84,9 @@ function Chat(props: {
   previewFocus?: boolean;
 }) {
   useChatShortcuts({
-    enabled: true,
+    enabled: !props.disabled,
     keybindings: [
+      ...stopBindings,
       ctrl("f", "chat.find"),
       ctrl("m", "modelPicker.toggle", true),
       ctrl("x", "thread.stop", true),
@@ -87,7 +99,7 @@ function Chat(props: {
       ]),
     ],
     scriptKeybindings: props.scriptKeybindings ?? [],
-    getShortcutContext: () => {
+    getShortcutContext: (target) => {
       props.contextReads?.push("read");
       const composer =
         isElementOfAnyWindow(target) &&
@@ -182,6 +194,7 @@ it("reads no context for a key bound only to commands it does not run", async ()
 });
 
 const sideChatKeybindings: ResolvedKeybindingsConfig = [
+  ...stopBindings,
   ctrl("m", "modelPicker.toggle", true),
   ctrl("x", "thread.stop", true),
   ctrl("c", "thread.copyReference", true),
@@ -210,10 +223,14 @@ function SideChat(props: {
     composerElement,
     keybindings: sideChatKeybindings,
     scriptKeybindings: [],
-    getShortcutContext: () => ({
+    getShortcutContext: (target) => ({
       ...shortcutContext,
       previewFocus: isPreviewFocused(),
-      composerFocus: document.activeElement?.getAttribute("aria-label") === "Side chat composer",
+      editableFocus: isEditableFocused(target),
+      composerEmpty: true,
+      composerFocus:
+        composerElement?.ownerDocument.activeElement?.getAttribute("aria-label") ===
+        "Side chat composer",
     }),
     threadFindActive: props.findCloses !== undefined,
     composerRef: {
@@ -272,24 +289,62 @@ it("runs a side chat's composer chords only from its composer, and never thread.
 });
 
 it("stops its own thread from a thread pop-out window", async () => {
-  const stops: string[] = [];
+  const popoutStops: string[] = [];
+  const mainStops: string[] = [];
   function PopOut() {
     const [frame, setFrame] = useState<HTMLIFrameElement | null>(null);
-    const body = frame?.contentDocument?.body;
+    const view = frame?.contentWindow;
+    const [open, setOpen] = useState(true);
+    const composerFormRef = useRef<HTMLFormElement>(null);
     return (
       <>
+        <Chat composerKeys={[]} stops={mainStops} />
         <iframe title="Pop-out" sandbox="allow-same-origin" ref={setFrame} />
-        {body && createPortal(<SideChat toggles={[]} stops={stops} />, body)}
+        {view &&
+          createPortal(
+            <OwnerWindowContext value={view}>
+              <form ref={composerFormRef}>
+                <Chat composerKeys={[]} stops={popoutStops} />
+                <textarea aria-label="Pop-out composer" />
+                <input aria-label="Pop-out find" />
+              </form>
+              {open && (
+                <ComposerStashMenu
+                  composerFormRef={composerFormRef}
+                  entries={[]}
+                  stashShortcutLabel={null}
+                  onClose={() => setOpen(false)}
+                  onRestore={() => {}}
+                  onDelete={() => {}}
+                />
+              )}
+            </OwnerWindowContext>,
+            view.document.body,
+          )}
       </>
     );
   }
   await using screen = await render(<PopOut />, options);
 
   const frame = screen.getByTitle("Pop-out").element() as HTMLIFrameElement;
-  frame.contentDocument?.querySelector<HTMLElement>("[aria-label='Side chat composer']")?.focus();
+  const popout = frame.contentDocument!;
+  const composer = popout.querySelector<HTMLElement>("[aria-label='Pop-out composer']")!;
+  composer.focus();
   await userEvent.keyboard("{Control>}{Shift>}X{/Shift}{/Control}");
 
-  expect(stops).toEqual(["stop"]);
+  expect(popoutStops).toEqual(["main"]);
+
+  expect(popout.querySelector("[data-composer-stash-drawer]")).not.toBeNull();
+  await userEvent.keyboard("{Escape}");
+  expect(popout.querySelector("[data-composer-stash-drawer]")).toBeNull();
+  expect(popoutStops).toEqual(["main"]);
+  popout.querySelector<HTMLElement>("[aria-label='Pop-out find']")!.focus();
+  await userEvent.keyboard("{Escape}");
+  expect(popoutStops).toEqual(["main"]);
+  composer.focus();
+  await userEvent.keyboard("{Escape}");
+  expect(popoutStops).toEqual(["main", "main"]);
+  expect(mainStops).toEqual([]);
 });
 
 it("steers and edits the side chat's own queue from its pane, not the main chat's", async () => {

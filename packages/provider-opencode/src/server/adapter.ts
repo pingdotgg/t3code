@@ -888,7 +888,7 @@ function permissionRuleEquals(
 }
 
 /**
- * Separates the parent rules T3 writes into a child from the child's own rules, so a restarted
+ * Separates the parent rules T2 writes into a child from the child's own rules, so a restarted
  * server can drop stale parent rules. OpenCode names tools with `[A-Za-z0-9_-]` only, so no tool
  * has this permission, and an `ask` is neither forwarded to grandchildren nor an allow config adds.
  */
@@ -898,7 +898,7 @@ const OPENCODE_CHILD_RULES_MARKER = {
   action: "ask",
 } as const;
 
-/** The denies T3 writes for any policy below full access; in a child they came from its parent. */
+/** The denies T2 writes for any policy below full access; in a child they came from its parent. */
 const OPENCODE_POLICY_DENIES: PermissionRuleset = [
   { permission: "*", pattern: "*", action: "deny" },
   ...OPENCODE_RESTRICTED_PERMISSIONS.map((permission) => ({
@@ -912,7 +912,7 @@ const OPENCODE_POLICY_DENIES: PermissionRuleset = [
 
 /**
  * Children inherit only deny/external-directory rules; restore parent policy while retaining agent restrictions.
- * `previousParentRules` are the parent rules already written into `childRules` by a T3 that wrote no marker.
+ * `previousParentRules` are the parent rules already written into `childRules` by a T2 that wrote no marker.
  * The last matching rule wins, so a child keeps only its own denies: anything else could widen the parent policy.
  */
 export function openCodeChildPermissionRules(
@@ -1380,7 +1380,7 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
         const variantCache: OpenCodeRuntime.OpenCodeVariantCache = new Map();
         // OpenCode reads its config once per server; undefined until read.
         let compactionConfig: { readonly value: OpenCodeCompactionConfig | undefined } | undefined;
-        // A server T3 did not start may run with another output cap; OpenCode does not report it.
+        // A server T2 did not start may run with another output cap; OpenCode does not report it.
         const outputTokenMax =
           (connection.external
             ? undefined
@@ -1987,7 +1987,7 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
             const resumedChild = knownChild?.parentSubagent == null ? undefined : knownChild;
             const resumingUnknownChild =
               resumedChild === undefined && recordString(input, "task_id") === childSessionId;
-            // A child T3 wrote before the marker existed holds parent rules T3 no longer knows.
+            // A child T2 wrote before the marker existed holds parent rules T3 no longer knows.
             const childPermission = openCodeChildPermissionRules(
               parentRules,
               nativeChildSession.permission ?? [],

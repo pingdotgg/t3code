@@ -2,6 +2,7 @@ import { EnvironmentId } from "@t2code/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as TestClock from "effect/testing/TestClock";
@@ -17,6 +18,7 @@ import {
   SshConnectionTarget,
   type PreparedConnection,
 } from "./model.ts";
+import * as ConnectionResolver from "./resolver.ts";
 
 const sshTarget = (connectionId: string) =>
   new SshConnectionTarget({

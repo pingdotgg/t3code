@@ -41,6 +41,9 @@ vi.mock("./preferences.ts", () => ({
 }));
 
 vi.mock("app-t2uikit", () => ({ T2UIKit: vi.fn() }));
+vi.mock("./preferences.ts", () => ({
+  readPreferences: () => ({ resizeImageAttachments: true }),
+}));
 vi.mock("../platform/native.ts", () => ({
   randomUUID: () => "id",
   t2Platform: () => ({

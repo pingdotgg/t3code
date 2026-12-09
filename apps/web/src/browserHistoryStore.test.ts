@@ -42,7 +42,7 @@ vi.mock("~/state/environments", () => ({
 }));
 
 import { useComposerDraftStore } from "./composerDraftStore";
-import { normalizeHistoryUrl, recordVisitForThread, resetBrowserHistoryForTests, startPreviewTitleRecording, useBrowserHistoryStore } from "./browserHistoryStore";
+import { normalizeHistoryUrl, recordVisitForThread, resetBrowserHistoryForTests, startPreviewTitleRecording, upsertHistoryEntry, useBrowserHistoryStore } from "./browserHistoryStore";
 import { applyPreviewServerSnapshot, resetPreviewStateForTests } from "./previewStateStore";
 
 beforeEach(() => {

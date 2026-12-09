@@ -382,6 +382,27 @@ describe("AgentDevice startup", () => {
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
+  // regression: #51442 a registration without a start time left the client waiting forever
+  it.effect("reports an unproven daemon registration when startup times out on it", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const result = processOutput(1, "", "", true);
+      const { host, daemonHealthy } = yield* agentFixture((stateDir) =>
+        fs
+          .writeFileString(
+            `${stateDir}/daemon.json`,
+            JSON.stringify({ httpPort: 12345, token: "test-token", pid: 4321 }),
+          )
+          .pipe(Effect.orDie, Effect.as(result)),
+      );
+      yield* Ref.set(daemonHealthy, false);
+      expect(yield* host.ensureAgentReady(() => Effect.void).pipe(Effect.flip)).toMatchObject({
+        _tag: "AgentDeviceStartError",
+        reason: "daemon_registration_unproven",
+      });
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
   it.effect("starts the hub requiring a session token and keeps the one it prints", () =>
     Effect.gen(function* () {
       const path = yield* Path.Path;

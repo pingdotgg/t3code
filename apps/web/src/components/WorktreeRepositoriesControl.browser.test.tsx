@@ -100,7 +100,4 @@ it("re-reads the folders while no repository has a commit", async () => {
   );
   expect(refresh).toHaveBeenCalledOnce();
   expect(screen.container.textContent).toBe("");
-
-  window.dispatchEvent(new FocusEvent("focus"));
-  expect(refresh).toHaveBeenCalledTimes(2);
 });

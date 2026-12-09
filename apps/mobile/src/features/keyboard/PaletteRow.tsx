@@ -1,6 +1,7 @@
 import type { EnvironmentThreadSearchMatch } from "@t2code/client-runtime/state/thread-search";
 import { splitSearchText } from "@t2code/shared/paletteSearch";
 import { searchMatchHintLabel } from "@t2code/shared/paletteSearchCopy";
+import { POP_DIRECTIONAL_ISOLATE, textDirectionIsolate } from "@t2code/shared/textDirection";
 import { useMessages } from "gt-react-native";
 import { Text as NativeText, View } from "react-native";
 
@@ -22,10 +23,12 @@ const ACTION_ICONS: Record<string, AppSymbolName> = {
   settings: "gearshape",
   spaces: "doc.text",
   appearance: "paintbrush",
+  toggleBoringSidebar: "folder",
   environments: "desktopcomputer",
   usage: "chart.bar.xaxis",
   archive: "archivebox",
   files: "doc.text",
+  agents: "person.2",
   terminal: "terminal",
   review: PullRequestGlyph.pullRequest,
   copyThreadReference: "link",
@@ -61,11 +64,13 @@ export function PaletteRow(props: {
   ) : props.item.matchHint ? (
     <Text numberOfLines={1} className={cn("text-sm", mutedForegroundClassName)}>
       {searchMatchHintLabel(props.item.matchHint.field, m)}:{" "}
+      {textDirectionIsolate(props.item.matchHint.text)}
       {splitSearchText(props.item.matchHint.text, props.item.matchHint.ranges).map((part) => (
         <Text key={part.start} className={cn("text-sm", part.highlighted && "font-t2-bold")}>
           {part.text}
         </Text>
       ))}
+      {POP_DIRECTIONAL_ISOLATE}
     </Text>
   ) : props.item.detail ? (
     <Text numberOfLines={1} className={cn("text-sm", mutedForegroundClassName)}>

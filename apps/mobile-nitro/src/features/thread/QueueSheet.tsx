@@ -1,10 +1,11 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { collectComposerModelMentions, composerModelMentionsToPlainText } from "@t2code/client-runtime/composer-model-mentions";
 import { queuedRunEditBlockedReason } from "@t2code/client-runtime/queued-run-edit";
-import { resolveUserMessagePresentation } from "@t2code/client-runtime/user-message";
+import { resolveUserMessagePresentation, withoutVoiceReferences } from "@t2code/client-runtime/user-message";
 import { AuthOrchestrationOperateScope } from "@t2code/contracts/auth";
 import type { EnvironmentId, RunId, ScheduledTaskId, ThreadId } from "@t2code/contracts/baseSchemas";
-import type { EnvironmentId, RunId, ThreadId } from "@t2code/contracts";
+import { queuedRunMoves } from "@t2code/client-runtime/state/thread-workflows";
+import { AuthOrchestrationOperateScope, type EnvironmentId, type RunId, type ScheduledTaskId, type ThreadId } from "@t2code/contracts";
 import { assistantCitationsToPlainText } from "@t2code/shared/assistantCitations";
 import { isAttachmentOnlyBootstrapPrompt, replaceComposerContextReferences, stripAttachmentOnlyBootstrapPrompt } from "@t2code/shared/composerContextReferences";
 import { collectComposerInlineTokens, composerFileLinksToPlainText, restoreTrailingTokenSpace } from "@t2code/shared/composerInlineTokens";
@@ -18,7 +19,8 @@ import { renderRoot, Text, View, ViewController } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { beginQueuedRunEdit, isQueuedRunEditSaving, removeQueuedRun, resumeQueue, sendQueuedRunNow, useQueuedRunEdit, useQueuedRunEditSaving } from "../../state/threadRun.ts";
+import { beginQueuedRunEdit, isQueuedRunEditSaving, removeQueuedRun, resumeQueue, sendQueuedRunNow, useQueuedRunEdit, useQueuedRunEditSaving, reorderQueuedRun } from "../../state/threadRun.ts";
+import { useEnvironmentScope, useScheduledTaskTitle } from "../../state/server.ts";
 import { environmentThreadDetails, environmentThreadShells } from "../../state/threads.ts";
 import { Button } from "../../ui/Button.tsx";
 import { GlassSurface } from "../../ui/GlassSurface.tsx";
@@ -32,7 +34,33 @@ import { useMissingWorkspace } from "./useThreadWorkspace.ts";
 
 type QueueTarget = { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
 
+type QueueAction = "steer" | "edit" | "moveUp" | "moveDown" | "remove";
+
 const targetAtom = Atom.make<QueueTarget | null>(null).pipe(Atom.keepAlive);
+
+function QueuedAutomationSender(props: {
+  readonly environmentId: EnvironmentId;
+  readonly scheduledTaskId: ScheduledTaskId | undefined;
+}) {
+  const theme = useTheme();
+  const m = useMessages();
+  const taskTitle = useScheduledTaskTitle(props.environmentId, props.scheduledTaskId);
+  return (
+    <View layout={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+      <Icon name="calendar.badge.clock" size={11} color={theme.muted} />
+      <Text
+        fontSize={11}
+        fontWeight="medium"
+        color={theme.muted}
+        numberOfLines={1}
+        iosRenderer="label"
+        layout={{ flexShrink: 1 }}
+      >
+        {taskTitle ?? m(msg("Automation"))}
+      </Text>
+    </View>
+  );
+}
 
 /** apps/mobile's queue row text: references and citations as plain text, bootstrap prompts blank. */
 function queuedDisplayText(text: string): string {
@@ -63,7 +91,7 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
   const savingEdit = useQueuedRunEditSaving(target);
   const [busyRunId, setBusyRunId] = useState<RunId | null>(null);
   const [resuming, setResuming] = useState(false);
-  const [failure, setFailure] = useState<string | null>(null);
+  const [failure, setFailure] = useState<{ reason: string; move?: boolean } | null>(null);
   const queuedRuns = workflow?.queuedRuns ?? [];
   const mentionedModels = useMentionedModels(
     target.environmentId,
@@ -84,16 +112,21 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
     else if (hadQueuedRuns.current) uikit().dismissSheet();
   }, [queuedRuns.length]);
 
-  const act = async (runId: RunId, action: "steer" | "edit" | "remove") => {
-    if (busyRunId !== null) return;
-    const entry = queuedRuns.find(({ run }) => run.id === runId);
+  const act = async (runId: RunId, action: QueueAction) => {
+    if (resuming || busyRunId !== null) return;
+    const index = queuedRuns.findIndex(({ run }) => run.id === runId);
+    const entry = queuedRuns[index];
     if (entry === undefined) return;
     if (action === "edit") {
       if (editBlockedReason !== null || savingEdit || isQueuedRunEditSaving(target)) return;
       const thread = appAtomRegistry.get(environmentThreadDetails.quietThreadAtom(target));
       const followsThreadSelection = entry.message?.followsThreadSelection === true;
       const originalText = restoreTrailingTokenSpace(
-        stripAttachmentOnlyBootstrapPrompt(entry.text),
+        withoutVoiceReferences(
+          stripAttachmentOnlyBootstrapPrompt(entry.text),
+          entry.context,
+          entry.attachments,
+        ),
         (text) => [
           ...collectComposerInlineTokens(text, { findMath: markdownMathRanges }),
           ...collectComposerModelMentions(text).filter((mention) =>
@@ -106,6 +139,7 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
         messageId: entry.messageId,
         originalText,
         existingAttachments: entry.attachments,
+        context: entry.context,
         followsThreadSelection,
         modelSelection: followsThreadSelection
           ? (thread?.projection.thread.modelSelection ?? entry.run.modelSelection)
@@ -114,16 +148,21 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
       uikit().dismissSheet();
       return;
     }
+    const beforeRunId = movesFor(index).find(({ id }) => id === action)?.beforeRunId;
+    if (action !== "steer" && action !== "remove" && beforeRunId === undefined) return;
     if (action === "steer" && workspaceMissing) return;
     setBusyRunId(runId);
     setFailure(null);
     const result =
-      action === "remove"
-        ? await removeQueuedRun(target, runId)
-        : await sendQueuedRunNow(target, runId);
+      beforeRunId !== undefined
+        ? await reorderQueuedRun(target, runId, beforeRunId)
+        : action === "remove"
+          ? await removeQueuedRun(target, runId)
+          : await sendQueuedRunNow(target, runId);
     setBusyRunId(null);
-    if (action === "steer" && result?._tag === "Failure") {
-      setFailure(Cause.pretty(result.cause).split("\n")[0] ?? mNow(msg("Try again.")));
+    if (action !== "remove" && result?._tag === "Failure") {
+      const reason = Cause.pretty(result.cause).split("\n")[0] ?? mNow(msg("Try again."));
+      setFailure({ reason, move: beforeRunId !== undefined });
     }
   };
 
@@ -142,8 +181,11 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
               setResuming(true);
               void resumeQueue(target).then((result) => {
                 setResuming(false);
-                if (result._tag === "Failure")
-                  setFailure(Cause.pretty(result.cause).split("\n")[0] ?? mNow(msg("Try again.")));
+                if (result._tag === "Failure") {
+                  const reason =
+                    Cause.pretty(result.cause).split("\n")[0] ?? mNow(msg("Try again."));
+                  setFailure({ reason });
+                }
               });
             }}
           />
@@ -151,7 +193,9 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
       ) : null}
       {failure === null ? null : (
         <Text key="failure" fontSize={14} color={theme.danger} layout={{ paddingTop: 12 }}>
-          {m(msg`Could not send queued message. ${{ reason: failure }}`)}
+          {failure.move
+            ? failure.reason
+            : m(msg`Could not send queued message. ${{ reason: failure.reason }}`)}
         </Text>
       )}
       {editBlockedReason !== null && queuedRuns.length > 0 ? (
@@ -177,7 +221,7 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
       ) : null}
       {queuedRuns.map(({ run, text, attachments, context, message, startsOwnTurn }, index) => {
         const isEditing = editing?.runId === run.id;
-        const busy = busyRunId !== null;
+        const busy = resuming || busyRunId !== null;
         const canSteer =
           !workspaceMissing &&
           (workflow?.canPromoteToSteer ?? false) &&
@@ -201,7 +245,6 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
         const title =
           displayText ||
           (attachments.length > 0 ? m(msg("Attachments")) : m(msg("Queued message")));
-        const attribution = message ? resolveUserMessagePresentation(message).attribution : null;
         return (
           <View key={run.id}>
             <View layout={{ flexDirection: "row", alignItems: "center" }}>
@@ -218,7 +261,12 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
                 }}
               >
                 <View layout={{ flex: 1, gap: 2 }}>
-                  {attribution === "t2code" ? (
+                  {attribution === "automation" ? (
+                    <QueuedAutomationSender
+                      environmentId={target.environmentId}
+                      scheduledTaskId={presentation?.scheduledTaskId}
+                    />
+                  ) : attribution === "t2code" ? (
                     <Text fontSize={11} fontWeight="medium" color={theme.muted}>
                       {m(msg("Sent by T2 Code"))}
                     </Text>
@@ -254,6 +302,14 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
                           },
                         ]
                       : []),
+                    ...movesFor(index).map(({ id, title, beforeRunId }) => ({
+                      id,
+                      title,
+                      systemImage: id === "moveUp" ? "chevron.up" : "chevron.down",
+                      disabled: busy || beforeRunId === undefined,
+                      group: "",
+                      on: false,
+                    })),
                     {
                       id: "edit",
                       title: m(msg({ context: "verb, menu action" })`Edit`),
@@ -271,7 +327,7 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
                       on: false,
                     },
                   ]}
-                  onSelect={(id) => void act(run.id, id as "steer" | "edit" | "remove")}
+                  onSelect={(id) => void act(run.id, id as QueueAction)}
                   onPress={() => void act(run.id, "edit")}
                 />
               </Pressable>

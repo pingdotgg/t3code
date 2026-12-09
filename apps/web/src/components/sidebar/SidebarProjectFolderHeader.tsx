@@ -17,7 +17,7 @@ import { ProjectFavicon } from "../ProjectFavicon";
 import { Button } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
-const PROJECT_DRAG_TYPE = "application/x-t3-project-folder";
+const PROJECT_DRAG_TYPE = "application/x-t2-project-folder";
 
 const FOLDER_DOT_CLASS_NAME = {
   attention: "bg-warning",

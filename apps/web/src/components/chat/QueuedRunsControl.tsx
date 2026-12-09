@@ -3,12 +3,11 @@ import type { EnvironmentId, MessageId, RunId, ThreadId } from "@t2code/contract
 import type { ChatAttachment as ContractChatAttachment } from "@t2code/contracts/chatAttachment";
 import type { KeybindingShortcut } from "@t2code/contracts/keybindings";
 import { parseGoalCommand } from "@t2code/contracts/orchestrationV2";
-import { ComposerBanner } from "./ComposerBanner";
 import { scopeThreadRef } from "@t2code/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t2code/client-runtime/state/models";
 import { isAtomCommandInterrupted, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
 import { deriveThreadQueueWorkflowState, queuedRunMoves } from "@t2code/client-runtime/state/thread-workflows";
-import { assistantCitationsToPlainText, collectAssistantCitations } from "@t2code/shared/assistantCitations";
+import { assistantCitationsToPlainText } from "@t2code/shared/assistantCitations";
 import { isSlashCommand } from "@t2code/shared/composerTrigger";
 import { isAttachmentOnlyBootstrapPrompt, replaceComposerContextReferences } from "@t2code/shared/composerContextReferences";
 import { composerFileLinksToPlainText } from "@t2code/shared/composerInlineTokens";
@@ -29,7 +28,6 @@ import { messageSenderReference, threadReferenceRef } from "@t2code/client-runti
 import { useAtomCommand } from "../../state/use-atom-command";
 import { isImageAttachment, type ChatImageAttachment, type ChatMessage } from "../../types";
 import { cn } from "~/lib/utils";
-import { markdownProseDirection } from "~/textDirection";
 import { trimMessageText } from "@t2code/shared/model";
 import { formatShortcutKeyParts, formatShortcutLabel } from "../../keybindings";
 import { Button, InlineButton } from "../ui/button";
@@ -38,7 +36,7 @@ import { toastManager } from "../ui/toast";
 
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import type { TimestampFormat } from "@t2code/contracts/settings";
-import { AssistantCitationChip } from "./AssistantCitationChip";
+import { QueuedMessageText } from "./QueuedMessageText";
 import { GuestMessageName } from "./guestMessageStyle";
 import { ModelMentionChip } from "./ModelMentionChip";
 import { TimelineRowTimestamp } from "./TimelineRowParts";
@@ -131,13 +129,12 @@ export function QueuedRunsControl({
   const queued = workflow?.queuedRuns ?? [];
   const activeRun = workflow?.activeRun ?? null;
   const canReorder = workflow?.canReorder === true;
-  // A fresh message starts its own turn: it may skip compaction, but not steer into a turn.
-  const canSendRun = (freshContext: boolean, stopBlocksPromotion = false) =>
+  const canSendRun = (startsOwnTurn: boolean, stopBlocksPromotion = false) =>
     !props.workspaceMissing &&
     (workflow?.canSendNow === true ||
       (workflow?.canPromoteToSteer === true &&
         !stopBlocksPromotion &&
-        (!freshContext || workflow.promoteSkipsCompaction === true)));
+        (!startsOwnTurn || workflow.promoteSkipsCompaction === true)));
   const queuedImageUrlById = new Map(
     queuedImageAttachmentUrls.flatMap((url, index) => {
       const resource = queuedImageAttachmentResources[index];
@@ -153,7 +150,7 @@ export function QueuedRunsControl({
       message,
       runId: run.id,
       messageId: run.userMessageId,
-      freshContext: run.freshContext === true,
+      startsOwnTurn: queued[serverIndex]!.startsOwnTurn,
       stopBlocksPromotion: queued[serverIndex]!.stopBlocksPromotion,
       serverIndex,
       text,
@@ -175,7 +172,7 @@ export function QueuedRunsControl({
       message: undefined,
       runId: null,
       messageId: null,
-      freshContext: false,
+      startsOwnTurn: false,
       stopBlocksPromotion: false,
       serverIndex: null,
       text: message.text,
@@ -186,15 +183,6 @@ export function QueuedRunsControl({
     })),
   ];
 
-  const move = async (runId: RunId, beforeRunId: RunId | null) => {
-    setBusyRunId(runId);
-    await reorder({
-      environmentId: props.environmentId,
-      input: { threadId: props.threadId, runId, beforeRunId },
-    });
-    setBusyRunId(null);
-  };
-
   const completeDrag = (runId: RunId, insertIndex: number | null) => {
     setDragState(null);
     dragArmedRunIdRef.current = null;
@@ -202,14 +190,14 @@ export function QueuedRunsControl({
     const draggedIndex = queued.findIndex(({ run }) => run.id === runId);
     if (draggedIndex === -1) return;
     if (insertIndex === draggedIndex || insertIndex === draggedIndex + 1) return;
-    void move(runId, queued[insertIndex]?.run.id ?? null);
+    void move(runId, queued[insertIndex]?.run.id ?? null, false);
   };
 
   const sendQueuedMessage = async (queuedRunId: RunId) => {
-    const freshContext = queued.some(
-      ({ run }) => run.id === queuedRunId && run.freshContext === true,
+    const startsOwnTurn = queued.some(
+      (entry) => entry.run.id === queuedRunId && entry.startsOwnTurn,
     );
-    if (!canSendRun(freshContext) || steerInFlightRef.current) return;
+    if (!canSendRun(startsOwnTurn) || steerInFlightRef.current) return;
     steerInFlightRef.current = true;
     setBusyRunId(queuedRunId);
     const result = workflow?.canSendNow
@@ -246,7 +234,7 @@ export function QueuedRunsControl({
       // so it cannot fall through to submit the composer draft or insert a line break.
       if (
         next.run.id === props.editingRunId ||
-        !canSendRun(next.run.freshContext === true, next.stopBlocksPromotion)
+        !canSendRun(next.startsOwnTurn, next.stopBlocksPromotion)
       ) {
         return true;
       }
@@ -342,11 +330,9 @@ export function QueuedRunsControl({
                   replaceComposerContextReferences(item.text, (reference) => reference.label),
                 ),
               );
-          const lastCollapsedRow = collapsible && !showAll && position === visibleItems.length - 1;
-          const isEditing = item.runId !== null && item.runId === props.editingRunId;
-
           const rowRunId = item.runId;
           const rowServerIndex = item.serverIndex;
+          const lastCollapsedRow = collapsible && !showAll && position === visibleItems.length - 1;
           const isEditing = rowRunId !== null && rowRunId === props.editingRunId;
           const rowDraggable =
             rowRunId !== null && rowServerIndex !== null && canReorder && busyRunId === null;
@@ -453,7 +439,7 @@ export function QueuedRunsControl({
                     )}
                   </span>
                 ) : null}
-                {canSendRun(item.freshContext, item.stopBlocksPromotion) && !isEditing ? (
+                {canSendRun(item.startsOwnTurn, item.stopBlocksPromotion) && !isEditing ? (
                   <>
                     <SharedTooltipTrigger
                       render={<span className="flex shrink-0" />}
@@ -816,29 +802,5 @@ function QueuedMessage(props: {
         {props.children}
       </div>
     </>
-  );
-}
-
-export function QueuedEditRecoveryBanner(props: {
-  busy: boolean;
-  onRecover: () => void;
-  onDiscard: () => void;
-}) {
-  return (
-    <ComposerBanner.Root role="status">
-      <ComposerBanner.Row>
-        <ComposerBanner.Content>
-          <T>This run left the queue. Your unsaved edit stays open until recovery is saved.</T>
-        </ComposerBanner.Content>
-        <ComposerBanner.Actions>
-          <Button size="xs" variant="ghost" disabled={props.busy} onClick={props.onRecover}>
-            <T>Save recovery</T>
-          </Button>
-          <Button size="xs" variant="ghost" disabled={props.busy} onClick={props.onDiscard}>
-            <T>Discard edit</T>
-          </Button>
-        </ComposerBanner.Actions>
-      </ComposerBanner.Row>
-    </ComposerBanner.Root>
   );
 }

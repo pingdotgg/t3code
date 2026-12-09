@@ -1935,15 +1935,15 @@ describe("document preview contents", () => {
       { css: "@layer grid, base;", media: "" },
       { css: "@layer base{p{color:navy}}", media: "" },
       {
-        css: "@supports (display: grid){@layer --t3-epub-anonymous-0{@layer/* ; { */cell;}}",
+        css: "@supports (display: grid){@layer --t2-epub-anonymous-0{@layer/* ; { */cell;}}",
         media: "screen",
       },
       {
-        css: "@supports (display: grid){@layer --t3-epub-anonymous-0{@media print{p{margin:0}}}}",
+        css: "@supports (display: grid){@layer --t2-epub-anonymous-0{@media print{p{margin:0}}}}",
         media: "screen",
       },
       {
-        css: "@supports (display: grid){@layer --t3-epub-anonymous-0{p{display:grid}}}",
+        css: "@supports (display: grid){@layer --t2-epub-anonymous-0{p{display:grid}}}",
         media: "screen",
       },
       { css: "@layer base{p{color:navy}}", media: "screen" },
