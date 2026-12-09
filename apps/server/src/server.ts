@@ -507,7 +507,11 @@ const layerGitManager = GitManager.layer.pipe(
   Layer.provideMerge(WorktreeSetupTracker.layer),
   Layer.provideMerge(GitVcsDriver.layer),
   Layer.provideMerge(layerSourceControlProviderRegistry),
-  Layer.provideMerge(TextGeneration.layer.pipe(Layer.provide(layerSourceControlProviderRegistry))),
+  Layer.provideMerge(
+    TextGeneration.layer.pipe(
+      Layer.provide(Layer.merge(layerSourceControlProviderRegistry, UsageLimitSources.layerHubs)),
+    ),
+  ),
 );
 
 const layerGit = Layer.empty.pipe(
@@ -685,7 +689,7 @@ const layerOrchestrationV2Runtime = RuntimeLayer.layerProduction.pipe(
       Layer.provide(RuntimeLayer.layerProjectService),
     ),
   ),
-  Layer.provide(UsageLimitSources.layerResetFallback),
+  Layer.provide(Layer.merge(UsageLimitSources.layerResetFallback, UsageLimitSources.layerHubs)),
   Layer.provide(layerTaskFolders),
   Layer.provide(layerScheduledTaskWebhookOrigin),
   Layer.provide(ProviderUsageAnalytics.layer),

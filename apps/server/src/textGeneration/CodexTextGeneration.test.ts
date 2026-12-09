@@ -2,6 +2,7 @@ import {
   DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER,
   ProjectId,
   ProviderDriverKind,
+  UsageLimitSourceId,
   type ModelSelection,
   type ServerProvider,
 } from "@t3tools/contracts";
@@ -10,6 +11,7 @@ import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
+import * as UsageLimitSources from "../usage/UsageLimitSources.ts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it } from "@effect/vitest";
 import * as Cause from "effect/Cause";
@@ -460,6 +462,11 @@ const PREFLIGHT_PRIMARY_STATES = [
   "ready",
   "pending",
   "exhausted",
+  "exhausted, hub pool has room",
+  "exhausted, hub pool stale",
+  "exhausted, hub unreadable",
+  "exhausted, fallback hub pool spent",
+  "ready, hub pool spent",
   "not installed",
   "not installed, fallback disabled for project",
   "not installed, fallback model cannot generate text",
@@ -486,6 +493,43 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
       instanceId: fallback,
       model: "z-ai/glm-5.3-flash",
       options: [{ id: "thinking", value: false }],
+    };
+    const hub = "http://127.0.0.1:8317";
+    const behindHub = primaryState.includes("fallback hub") ? fallback : primary;
+    let hubRefreshed = false;
+    const hubSources = () => {
+      if (!primaryState.includes("hub")) return [];
+      const stale = primaryState.endsWith("stale") && !hubRefreshed;
+      const otherUsed =
+        primaryState.endsWith("spent") || (primaryState.endsWith("stale") && !stale) ? 100 : 40;
+      const account = (id: string, usedPercent: number) => ({
+        id,
+        driver: ProviderDriverKind.make(behindHub === primary ? "codex" : "claudeAgent"),
+        usageLimits: {
+          checkedAt: "1970-01-01T00:00:00Z",
+          windows: [
+            {
+              id: "session",
+              kind: "session" as const,
+              label: "Session",
+              usedPercent,
+              resetsAt: "1970-01-02T00:00:00Z",
+            },
+          ],
+        },
+      });
+      return [
+        {
+          id: UsageLimitSourceId.make("hub"),
+          kind: "cliproxy" as const,
+          label: "Hub",
+          origin: hub,
+          checkedAt: stale ? "1969-12-31T23:59:00Z" : "1970-01-01T00:00:00Z",
+          ...(primaryState.endsWith("unreadable")
+            ? { accounts: [], error: "Management key rejected." }
+            : { accounts: [account("spent", 100), account("other", otherUsed)] }),
+        },
+      ];
     };
     const calls: ModelSelection[] = [];
     const instances: ProviderInstance[] = [primary, fallback].map((instanceId) => {
@@ -548,13 +592,16 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
         ...(primaryState.startsWith("disabled") && instanceId === primary
           ? { enabled: false, status: "disabled" }
           : {}),
-        ...(primaryState === "exhausted" && instanceId === primary
+        ...(primaryState.startsWith("exhausted") && instanceId === primary
           ? {
               usageLimits: {
                 checkedAt: "1970-01-01T00:00:00Z",
                 windows: [{ id: "session", kind: "session", label: "Session", usedPercent: 100 }],
               },
             }
+          : {}),
+        ...(primaryState.includes("hub") && instanceId === behindHub
+          ? { auth: { status: "authenticated", endpoint: hub } }
           : {}),
       };
       return {
@@ -607,6 +654,12 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
           Layer.mock(SourceControlProviderRegistry.SourceControlProviderRegistry)({
             resolveLink: () => Effect.die("unused"),
           }),
+          Layer.succeed(UsageLimitSources.UsageLimitHubs, {
+            current: Effect.sync(hubSources),
+            refresh: Effect.sync(() => {
+              hubRefreshed = true;
+            }),
+          }),
           ProviderInstallationGate.layer,
         ),
       ),
@@ -632,6 +685,8 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
     expect(calls).toEqual([
       primaryState === "ready" ||
       primaryState === "pending" ||
+      primaryState === "exhausted, hub pool has room" ||
+      primaryState === "exhausted, fallback hub pool spent" ||
       primaryState === "not installed, fallback disabled for project" ||
       primaryState === "signed out, fallback failed"
         ? selection
