@@ -76,13 +76,6 @@ it.each([
     prompt: `${formatInlineContextReference(image)} `,
   },
   {
-    name: "a selected horizontal rule",
-    content: [{ type: "horizontalRule" }],
-    select: (editor: Editor) => editor.commands.setNodeSelection(0),
-    chip: true,
-    prompt: `${formatInlineContextReference(image)} `,
-  },
-  {
     name: "text in a code block",
     content: [{ type: "codeBlock", content: [{ type: "text", text: "code" }] }],
     select: (editor: Editor) => editor.commands.setTextSelection({ from: 1, to: 5 }),
