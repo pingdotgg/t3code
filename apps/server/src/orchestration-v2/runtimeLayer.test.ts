@@ -7272,6 +7272,71 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
     }),
   );
 
+  it.effect("deletes a thread its own agent deleted once the turn completes", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const threadManagement = yield* ThreadManagementService.ThreadManagementService;
+      const projectId = ProjectId.make("runtime-layer-delete-after-run-project");
+      const threadId = ThreadId.make("runtime-layer-delete-after-run-thread");
+
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("runtime-layer-delete-after-run-create"),
+        threadId,
+        projectId,
+        title: "Delete after run",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: "/tmp/runtime-layer-delete-after-run",
+      });
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("runtime-layer-delete-after-run-message"),
+        threadId,
+        messageId: MessageId.make("runtime-layer-delete-after-run-message"),
+        text: "Delete this thread.",
+        attachments: [],
+        modelSelection,
+        dispatchMode: { type: "start_immediately" },
+      });
+      const run = (yield* orchestrator.getThreadProjection(threadId)).runs[0];
+      if (run === undefined) return yield* Effect.die(new Error("Run missing."));
+
+      const deleted = yield* orchestrator
+        .streamStoredEventsFrom({ threadId, afterSequence: 0, eventType: "thread.deleted" })
+        .pipe(Stream.runHead, Effect.forkChild);
+      const result = yield* threadManagement.deleteThread({
+        threadId,
+        commandId: CommandId.make("runtime-layer-delete-after-run-delete"),
+        byOwnAgent: true,
+      });
+      assert.deepEqual(result, { deletesWhenTurnEnds: true });
+      assert.isNull((yield* orchestrator.getThreadProjection(threadId)).thread.deletedAt);
+      const now = yield* DateTime.now;
+      yield* eventSink.write({
+        commandId: CommandId.make("runtime-layer-delete-after-run-completed"),
+        events: [
+          {
+            id: EventId.make("runtime-layer-delete-after-run-completed"),
+            type: "run.updated",
+            threadId,
+            runId: run.id,
+            occurredAt: now,
+            payload: { ...run, status: "completed", startedAt: now, completedAt: now },
+          },
+        ],
+      });
+      assert.isTrue(Option.isSome(yield* Fiber.join(deleted)));
+    }),
+  );
+
   // An unsettle on an already active thread keeps its unsettledAt, so only its event shows it.
   it.effect.each([
     {

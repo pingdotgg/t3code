@@ -543,6 +543,16 @@ export interface ThreadManagementServiceShape {
     { readonly sequence: number } | { readonly settlesWhenTurnEnds: true },
     Orchestrator.OrchestratorV2Error | ThreadManagementProviderInstanceDisabledError
   >;
+  /** Deletes the thread. The agent's own thread is deleted once its turn completes, unless the
+   * user sent a new message or the turn did not complete. */
+  readonly deleteThread: (input: {
+    readonly threadId: ThreadId;
+    readonly commandId: CommandId;
+    readonly byOwnAgent: boolean;
+  }) => Effect.Effect<
+    { readonly sequence: number } | { readonly deletesWhenTurnEnds: true },
+    Orchestrator.OrchestratorV2Error | ThreadManagementProviderInstanceDisabledError
+  >;
   readonly interruptThread: (
     input: ThreadManagementInterruptInput,
   ) => Effect.Effect<ThreadManagementInterruptResult, ThreadManagementFailure>;
@@ -1365,28 +1375,36 @@ const make = Effect.gen(function* () {
     return settledResult(yield* readRuns.pipe(Effect.flatMap(evaluate)));
   });
 
+  /** The run once it completes, unless it failed or a message steered into it after `requestedAt`. */
+  const completedRunWithoutSteer = Effect.fn(
+    "orchestrationV2.threadManagement.completedRunWithoutSteer",
+  )(function* (
+    input: { readonly projectId: ProjectId; readonly threadId: ThreadId; readonly runId: RunId },
+    requestedAt: DateTime.Utc,
+  ) {
+    const { run } = yield* waitForThread({ ...input, timeoutMs: SETTLE_AFTER_RUN_WAIT_MS });
+    if (run?.status !== "completed") return undefined;
+    const { turnItems } = yield* getProjectThreadRecords(input, ["turnItems"], {
+      turnItemRunIds: [run.id],
+      turnItemTypes: ["user_message"],
+    });
+    const steered = turnItems.some(
+      (item) =>
+        item.type === "user_message" &&
+        (item.inputIntent === "steer" || item.inputIntent === "promoted_queued_to_steer") &&
+        item.completedAt !== null &&
+        !DateTime.isLessThan(DateTime.makeUnsafe(item.completedAt), requestedAt),
+    );
+    return steered ? undefined : run;
+  });
+
   const settleAfterRun: ThreadManagementServiceShape["settleAfterRun"] = Effect.fn(
     "orchestrationV2.threadManagement.settleAfterRun",
   )(function* (input) {
     const requestedAt = yield* DateTime.now;
     const requestedSequence = yield* orchestrator.getThreadEventSequence(input.threadId);
-    const { run } = yield* waitForThread({ ...input, timeoutMs: SETTLE_AFTER_RUN_WAIT_MS });
-    if (run?.status !== "completed") return;
-    // A message steered into this run and read after the request supersedes it.
-    const { turnItems } = yield* getProjectThreadRecords(input, ["turnItems"], {
-      turnItemRunIds: [run.id],
-      turnItemTypes: ["user_message"],
-    });
-    if (
-      turnItems.some(
-        (item) =>
-          item.type === "user_message" &&
-          (item.inputIntent === "steer" || item.inputIntent === "promoted_queued_to_steer") &&
-          item.completedAt !== null &&
-          !DateTime.isLessThan(DateTime.makeUnsafe(item.completedAt), requestedAt),
-      )
-    )
-      return;
+    const run = yield* completedRunWithoutSteer(input, requestedAt);
+    if (run === undefined) return;
     const afterSequence = yield* orchestrator.getThreadEventSequence(input.threadId);
     const trySettle = Effect.gen(function* () {
       const sequence = yield* orchestrator.getThreadEventSequence(input.threadId);
@@ -1520,6 +1538,49 @@ const make = Effect.gen(function* () {
     }
     const result = yield* dispatch({
       type: "thread.settle",
+      commandId: input.commandId,
+      threadId: input.threadId,
+    });
+    return { sequence: result.sequence };
+  });
+
+  const deleteAfterRun = Effect.fn("orchestrationV2.threadManagement.deleteAfterRun")(
+    function* (input: {
+      readonly projectId: ProjectId;
+      readonly threadId: ThreadId;
+      readonly runId: RunId;
+    }) {
+      const run = yield* completedRunWithoutSteer(input, yield* DateTime.now);
+      if (run === undefined) return;
+      const { runs } = yield* getProjectThreadRecords(input, ["runs"]);
+      if (
+        runs.some(
+          (candidate) => candidate.ordinal > run.ordinal && candidate.status !== "cancelled",
+        )
+      )
+        return;
+      yield* dispatch({
+        type: "thread.delete",
+        commandId: CommandId.make(`server:delete-after-run:${run.id}`),
+        threadId: input.threadId,
+      });
+    },
+  );
+
+  const deleteThread: ThreadManagementServiceShape["deleteThread"] = Effect.fn(
+    "orchestrationV2.threadManagement.deleteThread",
+  )(function* (input) {
+    const shell = input.byOwnAgent ? yield* orchestrator.getThreadShell(input.threadId) : null;
+    if (shell != null && shell.activeRunId !== null) {
+      yield* deleteAfterRun({
+        projectId: shell.projectId,
+        threadId: shell.id,
+        runId: shell.activeRunId,
+      }).pipe(Effect.ignoreCause({ log: true }), Effect.forkIn(layerScope));
+      return { deletesWhenTurnEnds: true } as const;
+    }
+    const result = yield* dispatch({
+      type: "thread.delete",
       commandId: input.commandId,
       threadId: input.threadId,
     });
@@ -2207,6 +2268,7 @@ const make = Effect.gen(function* () {
     waitForThread,
     settleAfterRun,
     settleThread,
+    deleteThread,
     interruptThread,
     stopDelegatedTasks,
     stopWorkflow,
