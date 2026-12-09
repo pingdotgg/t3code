@@ -44,7 +44,7 @@ export const layer = HttpApiBuilder.group(
       .handle(
         "snapshot",
         Effect.fn("environment.projects.snapshot")(function* (args) {
-          yield* annotateEnvironmentRequest(args.endpoint.name);
+          yield* annotateEnvironmentRequest(args.endpoint.identifier);
           yield* requireEnvironmentScope(AuthOrchestrationReadScope);
           return yield* projects.snapshot.pipe(
             traceLocalHandlerWork,
@@ -55,7 +55,7 @@ export const layer = HttpApiBuilder.group(
       .handle(
         "mutate",
         Effect.fn("environment.projects.mutate")(function* (args) {
-          yield* annotateEnvironmentRequest(args.endpoint.name);
+          yield* annotateEnvironmentRequest(args.endpoint.identifier);
           for (const scope of requiredScopesForProjectMutation(args.payload)) {
             yield* requireEnvironmentScope(scope);
           }
