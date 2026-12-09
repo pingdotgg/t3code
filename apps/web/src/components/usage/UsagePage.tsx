@@ -39,6 +39,7 @@ import {
 } from "../../hooks/useEnvironmentPin";
 import { useOrderWhileOpen } from "../../hooks/useOrderWhileOpen";
 import { usePrimarySettings } from "../../hooks/useSettings";
+import { useStableCallback } from "../../hooks/useStableCallback";
 import { resolveHour12 } from "../../timestampFormat";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { environmentPresentations } from "../../state/presentation";
@@ -298,6 +299,7 @@ export function UsagePage() {
       preset: presetWindow,
     });
   };
+  const saveCustomWindow = useStableCallback(selectCustomWindow);
   const selectMetric = (nextMetric: UsageMetric) => {
     if (nextMetric === "limits") setLimitsNow(Date.now());
     updatePreferences({ metric: nextMetric });
@@ -512,7 +514,7 @@ export function UsagePage() {
                 </Toggle>
               ))}
             </ToggleGroup>
-            <UsageCustomWindow bounds={customBounds} onSave={selectCustomWindow} />
+            <UsageCustomWindow bounds={customBounds} onSave={saveCustomWindow} />
           </>
         )}
         <ToggleGroup
@@ -572,7 +574,7 @@ export function UsagePage() {
                 ))}
               </SelectPopup>
             </Select>
-            <UsageCustomWindow bounds={customBounds} onSave={selectCustomWindow} />
+            <UsageCustomWindow bounds={customBounds} onSave={saveCustomWindow} />
           </>
         )}
         <Select
