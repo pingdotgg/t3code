@@ -25,15 +25,22 @@ export function useLocalDispatchState(input: {
   activePendingUserInput: RuntimeRequestId | null;
   threadError: string | null | undefined;
 }) {
-  const [localDispatch, setLocalDispatch] = useState<LocalDispatchSnapshot | null>(null);
-  const [localDispatchThreadKey, setLocalDispatchThreadKey] = useState(input.threadKey);
-  if (localDispatchThreadKey !== input.threadKey) {
-    setLocalDispatchThreadKey(input.threadKey);
-    setLocalDispatch(null);
+  const [localDispatchEntry, setLocalDispatchEntry] = useState<{
+    readonly threadKey: string;
+    readonly snapshot: LocalDispatchSnapshot;
+  } | null>(null);
+  if (localDispatchEntry !== null && localDispatchEntry.threadKey !== input.threadKey) {
+    setLocalDispatchEntry(null);
   }
+  const localDispatch =
+    localDispatchEntry !== null && localDispatchEntry.threadKey === input.threadKey
+      ? localDispatchEntry.snapshot
+      : null;
 
   const resetLocalDispatch = () => {
-    setLocalDispatch(null);
+    setLocalDispatchEntry((current) =>
+      current !== null && current.threadKey === input.threadKey ? null : current,
+    );
   };
 
   const serverAcknowledgedLocalDispatch = hasServerAcknowledgedLocalDispatch({
@@ -53,22 +60,33 @@ export function useLocalDispatchState(input: {
     providerInstanceId?: ProviderInstanceId;
   }) => {
     const preparingWorktree = Boolean(options?.preparingWorktree);
-    setLocalDispatch((current) => {
-      const active = serverAcknowledgedLocalDispatch ? null : current;
+    setLocalDispatchEntry((current) => {
+      const currentSnapshot =
+        current !== null && current.threadKey === input.threadKey ? current.snapshot : null;
+      const active = serverAcknowledgedLocalDispatch ? null : currentSnapshot;
       if (active) {
         const submissionIntent = options?.submissionIntent ?? active.submissionIntent;
         const providerInstanceId = options?.providerInstanceId ?? active.providerInstanceId;
-        return active.preparingWorktree === preparingWorktree &&
+        if (
+          active.preparingWorktree === preparingWorktree &&
           active.submissionIntent === submissionIntent &&
           active.providerInstanceId === providerInstanceId
-          ? active
-          : { ...active, preparingWorktree, submissionIntent, providerInstanceId };
+        ) {
+          return current;
+        }
+        return {
+          threadKey: input.threadKey,
+          snapshot: { ...active, preparingWorktree, submissionIntent, providerInstanceId },
+        };
       }
-      return createLocalDispatchSnapshot(input.activeThread, {
-        ...options,
-        environmentId: input.environmentId,
-        latestUserMessageId: input.latestUserMessageId,
-      });
+      return {
+        threadKey: input.threadKey,
+        snapshot: createLocalDispatchSnapshot(input.activeThread, {
+          ...options,
+          environmentId: input.environmentId,
+          latestUserMessageId: input.latestUserMessageId,
+        }),
+      };
     });
   };
 

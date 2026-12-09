@@ -13,9 +13,7 @@ import type {
 } from "@t3tools/contracts";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { lazy, Suspense } from "react";
-import { LinkedThreadPane } from "./LinkedThreadPane";
 import SideThreadPane from "./SideThreadPane";
-import { ThreadSubagentsPanel } from "./ThreadSubagentsPanel";
 import type { ComposerImageAttachment, DraftId } from "../../composerDraftStore";
 import type { ShortcutMatchContext } from "../../keybindings";
 import { trackRequiredChunkLoad } from "../../lib/chunkReloadGuard";
@@ -25,19 +23,9 @@ import {
   type RightPanelSurface,
   useRightPanelStore,
 } from "../../rightPanelStore";
-import {
-  PersistentThreadTerminalPanel,
-  type PersistentThreadTerminalPanelProps,
-} from "../PersistentThreadTerminals";
+import type { PersistentThreadTerminalPanelProps } from "../PersistentThreadTerminals";
 import { getConfiguredPreviewUrls } from "../preview/previewEmptyStateLogic";
-import { pullRequestPanelContext } from "../pullRequest/pullRequestDetail.logic";
-import { PullRequestDetailGhost } from "../pullRequest/PullRequestGhosts";
-import { PullRequestsUnavailableState } from "../pullRequest/PullRequestsUnavailableState";
-import {
-  loadIssueDetailPanel,
-  loadPullRequestDetailPanel,
-  loadThreadPullRequestsPanel,
-} from "./rightPanelSurfacePreload";
+import { loadIssueDetailPanel, loadThreadPullRequestsPanel } from "./rightPanelSurfacePreload";
 
 const PreviewPanel = lazy(() =>
   import("../preview/PreviewPanel").then((module) => ({ default: module.PreviewPanel })),
@@ -47,9 +35,32 @@ const DevicePanel = lazy(() =>
   import("../device/DevicePanel").then((module) => ({ default: module.DevicePanel })),
 );
 const FilePreviewPanel = lazy(() => import("../files/FilePreviewPanel"));
-const PullRequestDetailPanel = lazy(() => trackRequiredChunkLoad(loadPullRequestDetailPanel));
+const PersistentThreadTerminalPanel = lazy(() =>
+  import("../PersistentThreadTerminals").then((module) => ({
+    default: module.PersistentThreadTerminalPanel,
+  })),
+);
+const RightPanelPullRequestSurface = lazy(() =>
+  trackRequiredChunkLoad(() => import("./RightPanelPullRequestSurface")),
+);
 const IssueDetailPanel = lazy(() => trackRequiredChunkLoad(loadIssueDetailPanel));
+const PullRequestDetailGhost = lazy(() =>
+  import("../pullRequest/PullRequestGhosts").then((module) => ({
+    default: module.PullRequestDetailGhost,
+  })),
+);
+const PullRequestsUnavailableState = lazy(() =>
+  import("../pullRequest/PullRequestsUnavailableState").then((module) => ({
+    default: module.PullRequestsUnavailableState,
+  })),
+);
 const ThreadPullRequestsPanel = lazy(() => trackRequiredChunkLoad(loadThreadPullRequestsPanel));
+const ThreadSubagentsPanel = lazy(() =>
+  import("./ThreadSubagentsPanel").then((module) => ({ default: module.ThreadSubagentsPanel })),
+);
+const LinkedThreadPane = lazy(() =>
+  import("./LinkedThreadPane").then((module) => ({ default: module.LinkedThreadPane })),
+);
 
 type RightPanelTerminalProps = Omit<
   PersistentThreadTerminalPanelProps,
@@ -124,12 +135,14 @@ export function RightPanelSurfaceContent(props: {
       );
     case "terminal":
       return (
-        <PersistentThreadTerminalPanel
-          {...props.terminal}
-          visible={visible}
-          threadRef={threadRef}
-          surface={surface}
-        />
+        <Suspense fallback={null}>
+          <PersistentThreadTerminalPanel
+            {...props.terminal}
+            visible={visible}
+            threadRef={threadRef}
+            surface={surface}
+          />
+        </Suspense>
       );
     case "diff":
       return (
@@ -145,75 +158,43 @@ export function RightPanelSurfaceContent(props: {
       );
     case "pull-request": {
       const pullRequest = props.pullRequest;
-      if (!pullRequest.capabilityKnown) return <PullRequestDetailGhost />;
-      if (!pullRequest.supported) {
-        return (
-          <PullRequestsUnavailableState
-            title={gt`Pull requests unavailable`}
-            error={gt`Update this environment's T3 Code server to browse pull requests.`}
-          />
-        );
-      }
       return (
         <Suspense fallback={null}>
-          <PullRequestDetailPanel
-            getShortcutContext={props.getShortcutContext}
-            shortcutsEnabled={visible && props.activeSurfaceId === surface.id}
-            key={`${scopedThreadKey(threadRef)}:${surface.id}`}
-            environmentId={
-              (surface.environmentId as EnvironmentId | undefined) ?? props.environmentId
-            }
-            onSelectPullRequest={(reference) => {
-              useRightPanelStore.getState().openPullRequest(threadRef, {
-                ...(surface.environmentId === undefined
-                  ? {}
-                  : { environmentId: surface.environmentId }),
-                projectId: reference.projectId,
-                repository: reference.repository,
-                number: reference.number,
-                ...(reference.host ? { host: reference.host } : {}),
-              });
-            }}
+          <RightPanelPullRequestSurface
+            surface={surface}
+            activeSurfaceId={props.activeSurfaceId}
             threadRef={threadRef}
-            reference={{
-              projectId: surface.projectId as ProjectId,
-              ...(surface.host ? { host: surface.host } : {}),
-              repository: surface.repository,
-              number: surface.number,
-            }}
-            initialTab={surface.detailTab ?? "summary"}
-            revealUrl={surface.revealUrl}
-            onRevealSettled={(revealUrl) => {
-              useRightPanelStore
-                .getState()
-                .settlePullRequestReveal(threadRef, surface.id, revealUrl);
-            }}
-            onTabChange={(tab) => {
-              useRightPanelStore.getState().setPullRequestDetailTab(threadRef, surface.id, tab);
-            }}
-            context={pullRequestPanelContext(
-              {
-                projectId: pullRequest.projectId,
-                pullRequests: pullRequest.pullRequests,
-                linkedPullRequest: pullRequest.linkedPullRequest,
-                branchPullRequest: pullRequest.branchPullRequest,
-              },
-              surface,
-            )}
+            environmentId={props.environmentId}
+            visible={visible}
             composerDraftTarget={props.composerDraftTarget}
+            getShortcutContext={props.getShortcutContext}
+            capabilityKnown={pullRequest.capabilityKnown}
+            supported={pullRequest.supported}
+            projectId={pullRequest.projectId}
+            pullRequests={pullRequest.pullRequests}
+            linkedPullRequest={pullRequest.linkedPullRequest}
+            branchPullRequest={pullRequest.branchPullRequest}
             onBack={pullRequest.onBack}
           />
         </Suspense>
       );
     }
     case "issue":
-      if (!props.pullRequest.capabilityKnown) return <PullRequestDetailGhost />;
+      if (!props.pullRequest.capabilityKnown) {
+        return (
+          <Suspense fallback={null}>
+            <PullRequestDetailGhost />
+          </Suspense>
+        );
+      }
       if (!props.issuesSupported) {
         return (
-          <PullRequestsUnavailableState
-            title={gt`Issues unavailable`}
-            error={gt`Update this environment's T3 Code server to browse issues.`}
-          />
+          <Suspense fallback={null}>
+            <PullRequestsUnavailableState
+              title={gt`Issues unavailable`}
+              error={gt`Update this environment's T3 Code server to browse issues.`}
+            />
+          </Suspense>
         );
       }
       return (
@@ -261,7 +242,11 @@ export function RightPanelSurfaceContent(props: {
         </Suspense>
       );
     case "subagents":
-      return <ThreadSubagentsPanel key={scopedThreadKey(threadRef)} threadRef={threadRef} />;
+      return (
+        <Suspense fallback={null}>
+          <ThreadSubagentsPanel key={scopedThreadKey(threadRef)} threadRef={threadRef} />
+        </Suspense>
+      );
     case "thread":
       // Not lazy: revealing a suspended tiptap editor tears down its view and crashes the composer.
       return (
@@ -279,17 +264,19 @@ export function RightPanelSurfaceContent(props: {
       );
     case "linked-thread":
       return (
-        <LinkedThreadPane
-          key={surface.id}
-          panelRef={threadRef}
-          surface={surface}
-          visible={visible && props.activeSurfaceId === surface.id}
-          onBackToSubagents={props.onBackToSubagents}
-          onOpenInMainView={
-            props.onOpenInMainView ? () => props.onOpenInMainView?.(surface) : undefined
-          }
-          onClose={() => onCloseSurface(surface)}
-        />
+        <Suspense fallback={null}>
+          <LinkedThreadPane
+            key={surface.id}
+            panelRef={threadRef}
+            surface={surface}
+            visible={visible && props.activeSurfaceId === surface.id}
+            onBackToSubagents={props.onBackToSubagents}
+            onOpenInMainView={
+              props.onOpenInMainView ? () => props.onOpenInMainView?.(surface) : undefined
+            }
+            onClose={() => onCloseSurface(surface)}
+          />
+        </Suspense>
       );
     case "device":
       return (

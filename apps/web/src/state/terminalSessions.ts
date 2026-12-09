@@ -217,7 +217,7 @@ const knownTerminalSessionsFamily = Atom.family((key: string) => {
     return metadata._tag === "Success"
       ? selectKnownTerminalSessions(metadata.value, environmentId, threadId)
       : null;
-  }).pipe(Atom.withLabel(`web-known-terminal-sessions:${key}`));
+  }).pipe(Atom.setIdleTTL(0), Atom.withLabel(`web-known-terminal-sessions:${key}`));
 });
 
 export function knownTerminalSessionsAtom(
@@ -260,6 +260,7 @@ const terminalDrawerSessionsFamily = Atom.family((key: string) => {
     Atom.withEquality<TerminalDrawerSessions | null>(
       (left, right) => left?.sessions === right?.sessions && left?.snapshotId === right?.snapshotId,
     ),
+    Atom.setIdleTTL(0),
     Atom.withLabel(`web-terminal-drawer-sessions:${key}`),
   );
 });

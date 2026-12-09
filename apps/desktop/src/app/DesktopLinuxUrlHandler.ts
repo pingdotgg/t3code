@@ -181,6 +181,48 @@ function linuxThemeIconNames(desktopEntryName: string): readonly string[] {
 const sameBytes = (left: Uint8Array, right: Uint8Array): boolean =>
   left.length === right.length && left.every((byte, index) => byte === right[index]);
 
+function readIniSectionEntry(content: string, sectionName: string, key: string): string | null {
+  let inSection = false;
+  for (const rawLine of content.split(/\r?\n/u)) {
+    const line = rawLine.trim();
+    if (line.length === 0 || line.startsWith("#") || line.startsWith(";")) continue;
+    if (line.startsWith("[") && line.endsWith("]")) {
+      inSection = line.slice(1, -1).trim() === sectionName;
+      continue;
+    }
+    if (!inSection) continue;
+    const separator = line.indexOf("=");
+    if (separator === -1) continue;
+    if (line.slice(0, separator).trim() === key) {
+      return line.slice(separator + 1).trim();
+    }
+  }
+  return null;
+}
+
+function mimeCacheListsHandler(content: string, scheme: string, desktopEntryName: string): boolean {
+  const value = readIniSectionEntry(content, "MIME Cache", `x-scheme-handler/${scheme}`);
+  if (value === null) return false;
+  return value
+    .split(";")
+    .map((entry) => entry.trim())
+    .includes(desktopEntryName);
+}
+
+function mimeAppsSetsDefaultHandler(
+  content: string,
+  scheme: string,
+  desktopEntryName: string,
+): boolean {
+  const value = readIniSectionEntry(content, "Default Applications", `x-scheme-handler/${scheme}`);
+  if (value === null) return false;
+  const primary = value
+    .split(";")
+    .map((entry) => entry.trim())
+    .find((entry) => entry.length > 0);
+  return primary === desktopEntryName;
+}
+
 export class DesktopLinuxUrlHandler extends Context.Service<
   DesktopLinuxUrlHandler,
   {
@@ -248,9 +290,10 @@ export const make = Effect.gen(function* () {
     const existing = yield* fileSystem
       .readFileString(desktopEntryPath)
       .pipe(Effect.orElseSucceed(() => null));
-    if (existing === content) return;
+    if (existing === content) return false;
     yield* fileSystem.makeDirectory(environment.linuxApplicationsDir, { recursive: true });
     yield* fileSystem.writeFileString(desktopEntryPath, content);
+    return true;
   }).pipe(
     Effect.mapError(
       (cause) =>
@@ -388,16 +431,19 @@ export const make = Effect.gen(function* () {
     if (environment.platform !== "linux") {
       return;
     }
-    yield* writeDesktopEntry;
+    const desktopEntryChanged = yield* writeDesktopEntry;
     if (!environment.isPackaged) return;
 
     yield* Effect.gen(function* () {
       const { png } = yield* assets.iconPaths;
       if (Option.isNone(png)) return;
+      const icon = yield* fileSystem.readFile(png.value);
+      const current = yield* fileSystem.readFile(iconPath).pipe(Effect.option);
+      if (Option.isSome(current) && sameBytes(current.value, icon)) return;
       // The AppImage mount is temporary; the chooser needs the icon after exit.
       yield* fileSystem.makeDirectory(iconsDir, { recursive: true });
       // Electron's copyFile from app.asar extracts to a temp file it never deletes.
-      yield* fileSystem.writeFile(iconPath, yield* fileSystem.readFile(png.value));
+      yield* fileSystem.writeFile(iconPath, icon);
     }).pipe(
       Effect.catch((error) =>
         logWarning("URL handler icon install failed", { iconPath, category: error.reason._tag }),
@@ -406,19 +452,41 @@ export const make = Effect.gen(function* () {
 
     yield* installThemeIcons;
 
-    yield* updateDesktopDatabase.pipe(
-      // GIO verifies scheme associations through mimeinfo.cache. A missing cache updater must not block xdg-mime.
-      Effect.catch((error) =>
-        logWarning("desktop MIME cache refresh failed", {
-          applicationsDir: environment.linuxApplicationsDir,
-          message: error.message,
-          ...(error.exitCode === undefined ? {} : { exitCode: error.exitCode }),
-        }),
-      ),
-    );
+    const mimeCachePath = environment.path.join(environment.linuxApplicationsDir, "mimeinfo.cache");
+    const mimeCache = desktopEntryChanged
+      ? Option.none<string>()
+      : yield* fileSystem.readFileString(mimeCachePath).pipe(Effect.option);
+    const mimeCacheUpToDate =
+      Option.isSome(mimeCache) &&
+      mimeCacheListsHandler(mimeCache.value, scheme, environment.linuxDesktopEntryName);
+    if (!mimeCacheUpToDate) {
+      yield* updateDesktopDatabase.pipe(
+        // GIO verifies scheme associations through mimeinfo.cache. A missing cache updater must not block xdg-mime.
+        Effect.catch((error) =>
+          logWarning("desktop MIME cache refresh failed", {
+            applicationsDir: environment.linuxApplicationsDir,
+            message: error.message,
+            ...(error.exitCode === undefined ? {} : { exitCode: error.exitCode }),
+          }),
+        ),
+      );
+    }
 
-    yield* setDefaultHandler;
-    yield* logInfo("registered URL scheme handler", { scheme });
+    const mimeAppsListPath =
+      typeof environment.appDataDirectory === "string" && environment.appDataDirectory.length > 0
+        ? environment.path.join(environment.appDataDirectory, "mimeapps.list")
+        : null;
+    const mimeAppsList =
+      desktopEntryChanged || mimeAppsListPath === null
+        ? Option.none<string>()
+        : yield* fileSystem.readFileString(mimeAppsListPath).pipe(Effect.option);
+    const defaultHandlerUpToDate =
+      Option.isSome(mimeAppsList) &&
+      mimeAppsSetsDefaultHandler(mimeAppsList.value, scheme, environment.linuxDesktopEntryName);
+    if (!defaultHandlerUpToDate) {
+      yield* setDefaultHandler;
+      yield* logInfo("registered URL scheme handler", { scheme });
+    }
   }).pipe(
     Effect.catch((error) =>
       logWarning("URL scheme handler registration failed", {

@@ -5,7 +5,8 @@ import React, { use, useEffect, useState, type ReactNode } from "react";
 
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { useClientSettings } from "../../hooks/useSettings";
-import type { DiffThemeName } from "../../lib/diffRendering";
+import type { DiffThemeName } from "../../lib/diffThemeName";
+import { registerRendererPreCompactCleanupListener } from "../../lib/rendererIdleHeapCompaction";
 import {
   createIncrementalHighlightedDocument,
   highlightCodeToHast,
@@ -30,8 +31,10 @@ import {
 import { reportMarkdownActionFailure } from "./markdownActionFailure";
 import { PierreEntryIcon } from "./PierreEntryIcon";
 
-const MAX_HIGHLIGHT_CACHE_ENTRIES = 240;
-const MAX_HIGHLIGHT_CACHE_MEMORY_BYTES = 16 * 1024 * 1024;
+const MAX_HIGHLIGHT_CACHE_ENTRIES = 120;
+const MAX_HIGHLIGHT_CACHE_MEMORY_BYTES = 8 * 1024 * 1024;
+const IDLE_HIGHLIGHT_CACHE_ENTRIES = 16;
+const IDLE_HIGHLIGHT_CACHE_MEMORY_BYTES = 1024 * 1024;
 
 interface HighlightedCodeCacheEntry {
   readonly value: string;
@@ -122,6 +125,11 @@ function hasActiveTextSelection(): boolean {
   const selection = window.getSelection();
   return selection !== null && !selection.isCollapsed;
 }
+
+registerRendererPreCompactCleanupListener(() => {
+  // Trim oldest cached blocks while preserving recently viewed blocks and active mounted slots.
+  trimHighlightedCodeCache(IDLE_HIGHLIGHT_CACHE_ENTRIES, IDLE_HIGHLIGHT_CACHE_MEMORY_BYTES);
+});
 
 const THREAD_FIND_IGNORE_PROPS = {
   "data-thread-find-ignore": "",

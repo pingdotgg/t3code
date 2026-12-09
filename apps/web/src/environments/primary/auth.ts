@@ -270,10 +270,12 @@ async function waitForAuthenticatedSessionAfterBootstrap(): Promise<AuthSessionS
 
 const TRANSIENT_BOOTSTRAP_STATUS_CODES = new Set([502, 503, 504]);
 const BOOTSTRAP_RETRY_TIMEOUT_MS = 15_000;
-const BOOTSTRAP_RETRY_STEP_MS = 500;
+const BOOTSTRAP_RETRY_INITIAL_STEP_MS = 50;
+const BOOTSTRAP_RETRY_MAX_STEP_MS = 500;
 
 async function retryTransientBootstrap<T>(operation: () => Promise<T>): Promise<T> {
   const startedAt = Date.now();
+  let delayMs = BOOTSTRAP_RETRY_INITIAL_STEP_MS;
   while (true) {
     try {
       return await operation();
@@ -286,7 +288,8 @@ async function retryTransientBootstrap<T>(operation: () => Promise<T>): Promise<
         throw error;
       }
 
-      await waitForBootstrapRetry(BOOTSTRAP_RETRY_STEP_MS);
+      await waitForBootstrapRetry(delayMs);
+      delayMs = Math.min(delayMs * 2, BOOTSTRAP_RETRY_MAX_STEP_MS);
     }
   }
 }
@@ -391,19 +394,20 @@ export async function resolveInitialServerAuthGateState(): Promise<ServerAuthGat
           return bootstrapServerAuth(urlCredential);
         })
     : bootstrapServerAuth(urlCredential);
-  bootstrapPromise = nextPromise;
-  return nextPromise
+  const settledPromise: Promise<ServerAuthGateState> = nextPromise
     .then((result) => {
-      if (bootstrapPromise === nextPromise && result.status === "authenticated") {
+      if (bootstrapPromise === settledPromise && result.status === "authenticated") {
         resolvedAuthenticatedGateState = result;
       }
       return result;
     })
     .finally(() => {
-      if (bootstrapPromise === nextPromise) {
+      if (bootstrapPromise === settledPromise) {
         bootstrapPromise = null;
       }
     });
+  bootstrapPromise = settledPromise;
+  return settledPromise;
 }
 
 export function __resetServerAuthBootstrapForTests() {

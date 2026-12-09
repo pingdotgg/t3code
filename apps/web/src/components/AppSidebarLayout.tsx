@@ -2,6 +2,8 @@ import { useAtomValue } from "@effect/atom-react";
 import { useGT } from "gt-react";
 import * as Schema from "effect/Schema";
 import {
+  lazy,
+  Suspense,
   useEffect,
   useState,
   useSyncExternalStore,
@@ -25,7 +27,7 @@ import {
   resolveShortcutCommand,
   shortcutLabelForCommand,
 } from "../keybindings";
-import { isEditableFocused } from "../lib/editableFocus";
+import { isEditableFocused, isPlainEditableKeyDown } from "../lib/editableFocus";
 import { isPreviewFocused } from "../lib/previewFocus";
 import { isTerminalFocused } from "../lib/terminalFocus";
 import { isModelPickerOpen } from "../modelPickerVisibility";
@@ -39,9 +41,14 @@ import {
   usePanelAnimationSettings,
   usePanelNavigationSuppression,
 } from "../panelAnimations";
-import { BackgroundThreadAnnouncer } from "./BackgroundThreadAnnouncer";
 import { HistorySwipeNavigation } from "./HistorySwipeNavigation";
 import ThreadSidebar from "./Sidebar";
+
+const LazyBackgroundThreadAnnouncer = lazy(() =>
+  import("./BackgroundThreadAnnouncer").then((module) => ({
+    default: module.BackgroundThreadAnnouncer,
+  })),
+);
 import { SidebarBrandWidthProbe } from "./sidebar/SidebarChrome";
 import { isAppModalPage } from "./sidebar/mainAppLocation";
 import type { SidebarRouteReveal } from "./sidebar/routeReveal";
@@ -244,6 +251,7 @@ function registerThreadUndoCommands(
       capture: true,
       when: threadSidebarShown,
       onKeyDown: (event) => {
+        if (isPlainEditableKeyDown(event)) return false;
         // Cancel a held key's repeats so they cannot fall through to the
         // editor's own undo, even after the last notice is gone.
         if (event.repeat) {
@@ -336,6 +344,7 @@ function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
     // A hidden sidebar would still save the toggle, so the shortcut does nothing without one.
     if (!showSidebar) return;
     const onKeyDown = (event: KeyboardEvent) => {
+      if (isPlainEditableKeyDown(event)) return;
       if (event.defaultPrevented) return;
       if (
         event.target instanceof HTMLElement &&
@@ -509,7 +518,9 @@ export function AppSidebarLayout({
           </>
         ) : null}
         {children}
-        <BackgroundThreadAnnouncer />
+        <Suspense fallback={null}>
+          <LazyBackgroundThreadAnnouncer />
+        </Suspense>
         <SidebarControl showSidebar={showSidebar} />
         {isElectron ? <HistorySwipeNavigation /> : null}
       </SidebarProvider>

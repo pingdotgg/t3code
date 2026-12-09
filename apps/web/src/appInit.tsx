@@ -3,6 +3,10 @@ import {
   scopeProjectRef,
   scopeThreadRef,
 } from "@t3tools/client-runtime/environment";
+import {
+  type EnvironmentThreadShell,
+  threadRuntimeIsActive,
+} from "@t3tools/client-runtime/state/models";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import type { ClientSettings } from "@t3tools/contracts/settings";
 import { createBrowserHistory, createHashHistory } from "@tanstack/react-router";
@@ -11,28 +15,22 @@ import { msg, onCurrentMessagesChange } from "gt-react";
 
 import { applyAppearanceContrast } from "./appearanceContrast";
 import { applyAppearanceFontVariables, TYPOGRAPHY_ADVANCED_STORAGE_KEY } from "./appearanceFonts";
-import { startElectronBrowserHost } from "./browser/ElectronBrowserHost";
-import { startBrowserProfileReporting } from "./browser/BrowserProfileReporter";
-import { startPreviewTitleRecording } from "./browserHistoryStore";
+import {
+  captureBootComposerHandoff,
+  schedulePendingBootFilePasteReplay,
+  schedulePendingBootShortcutReplayFallback,
+  setBootComposerCommitter,
+} from "./bootComposerHandoff";
 import { setServerRelayTelemetry } from "./cloud/publicConfig";
 import { retainThreadOverlaysForThread } from "./components/chat/threadOverlayRetention";
+import { startSshPasswordPromptQueue } from "./components/desktop/sshPasswordPromptStore";
 import { resolveWindowTitleThreadStatus } from "./components/Sidebar.logic";
-import { startBackgroundThreadAnnouncements } from "./components/BackgroundThreadAnnouncer";
-import { startSshPasswordPromptQueue } from "./components/desktop/SshPasswordPromptDialog";
-import { startHostFreezeToasts } from "./components/HostFreezeToastCoordinator";
-import { startKeybindingsUpdateToasts } from "./components/KeybindingsUpdateToast";
-import { startLegacyThreadMigrationToast } from "./components/LegacyThreadMigrationToast";
-import { startGitHubStarPromptSync } from "./components/GitHubStarPrompt";
-import { startPermissionUpdateNotices } from "./components/PermissionUpdateNotice";
-import { startAgentOpenedPreviews } from "./components/preview/agentOpenedPreviews";
 import { startMainAppLocationTracking } from "./components/sidebar/mainAppLocation";
-import { startDesktopUpdateLaunchNotice } from "./components/sidebar/updateEverythingRun";
-import { startSlowRpcRequestToasts } from "./components/SlowRpcRequestToastCoordinator";
-import { startThreadNotifications } from "./components/ThreadNotificationCoordinator";
-import { startGuideRunNotifications } from "./components/pullRequest/guide/PullRequestGuideRunCoordinator";
 import { APP_BASE_NAME, APP_DISPLAY_NAME, APP_STAGE_LABEL } from "./branding";
 import { resolveServerBackedAppDisplayName, resolveWindowTitle } from "./branding.logic";
 import { isElectron } from "./env";
+import { readDesktopPrimaryBearerToken } from "./environments/primary/desktopAuth";
+import { isLocalEnvironmentDisabled } from "./localEnvironment";
 import {
   subscribeComposerDraftModelReconciliation,
   subscribeDraftThreadPromotion,
@@ -42,15 +40,20 @@ import { startDefaultThemeAdoption } from "./hooks/useDefaultTheme";
 import { startEnvironmentThemeRepaint } from "./hooks/useEnvironmentTheme";
 import { startThemeBackground } from "./themeBackground";
 import { readLocalStorageValue, subscribeLocalStorageKey } from "./hooks/useLocalStorage";
-import { startHostEnvironmentLookup } from "./state/primaryEnvironment";
 import {
   getClientSettings,
   startModelPreferencesMigration,
   subscribeClientSettings,
 } from "./hooks/useSettings";
 import { syncBrowserChromeTheme } from "./hooks/useTheme";
-import { startThreadVisitedMigration } from "./hooks/useThreadVisitedMigration";
+import { tryPrepareBootDraftHashBeforeRouter } from "./lib/bootDraftRedirect";
 import { installDesktopPasteAsText } from "./lib/desktopPasteAsText";
+import {
+  cancelRendererIdleHeapCompaction,
+  noteRendererBurstActivity,
+  scheduleRendererIdleHeapCompaction,
+  setRendererStreamingTurnsActive,
+} from "./lib/rendererIdleHeapCompaction";
 import {
   syncDocumentElectronPlatformClasses,
   syncDocumentWindowControlsOverlayClass,
@@ -60,14 +63,13 @@ import { getRouter, type AppRouter } from "./router";
 import { appAtomRegistry } from "./rpc/atomRegistry";
 import { environmentProjects } from "./state/projects";
 import { primaryRelayTracingAllowedAtom, primaryServerConfigAtom } from "./state/server";
-import { environmentShell } from "./state/shell";
-import { installChatRouteCommands } from "./shortcuts/chatRouteCommands";
+import { environmentShell, releaseBootShellHydration } from "./state/shell";
 import { startWorkspaceFocus } from "./lib/workspaceFocus";
 import { m } from "./i18n/messages";
 import { startI18n } from "./i18n/runtime";
 import { guardDomAgainstPageTranslation } from "./lib/pageTranslationGuard";
+import { installChatRouteCommands } from "./shortcuts/chatRouteCommands";
 import { installCommandPaletteCommands } from "./shortcuts/commandPaletteCommands";
-import { registerOpenFavoriteEditorCommand } from "./components/chat/OpenInPickerShortcut";
 import { environmentThreadShells, threadEnvironment } from "./state/threads";
 import { resolveActiveThreadRouteRef, resolveThreadRouteTarget } from "./threadRoutes";
 
@@ -257,13 +259,99 @@ function startThreadOverlayRetention(router: AppRouter): void {
   });
 }
 
+const DEEP_IDLE_RENDERER_COMPACT_DELAY_MS = 15_000;
+const POST_BOOT_BURST_GRACE_MS = 6_000;
+
+/** Runs one-shot idle V8 heap compaction after startup, settled turns, and thread bursts. */
+function startRendererIdleHeapCompaction(router: AppRouter): void {
+  const startedAtMs = performance.now();
+  scheduleRendererIdleHeapCompaction(DEEP_IDLE_RENDERER_COMPACT_DELAY_MS);
+
+  let initialized = false;
+  let hadActiveTurns = false;
+  let lastThreadCount = -1;
+  let lastOpenThreadKey: string | null = null;
+
+  const observeThreads = (threads: ReadonlyArray<EnvironmentThreadShell>) => {
+    const hasActiveTurns = threads.some((thread) => threadRuntimeIsActive(thread.runtime));
+    const threadCount = threads.length;
+    setRendererStreamingTurnsActive(hasActiveTurns);
+    if (!initialized) {
+      initialized = true;
+      hadActiveTurns = hasActiveTurns;
+      lastThreadCount = threadCount;
+      if (hasActiveTurns) {
+        cancelRendererIdleHeapCompaction();
+      }
+      return;
+    }
+    if (hasActiveTurns) {
+      hadActiveTurns = true;
+      lastThreadCount = threadCount;
+      return;
+    }
+    const threadCountChanged = threadCount !== lastThreadCount;
+    const settledFromActive = hadActiveTurns;
+    hadActiveTurns = false;
+    lastThreadCount = threadCount;
+    if (
+      settledFromActive ||
+      (threadCountChanged && performance.now() - startedAtMs >= POST_BOOT_BURST_GRACE_MS)
+    ) {
+      // Wait for the 15s deep-idle quiet window before trimming renderer caches and running async GC.
+      noteRendererBurstActivity(DEEP_IDLE_RENDERER_COMPACT_DELAY_MS);
+    }
+  };
+
+  appAtomRegistry.subscribe(environmentThreadShells.quietThreadShellsAtom, observeThreads, {
+    immediate: true,
+  });
+
+  router.subscribe("onResolved", () => {
+    const openRef = readOpenThreadRef(router);
+    const nextKey = openRef === null ? null : scopedThreadKey(openRef);
+    if (nextKey === lastOpenThreadKey) return;
+    const hadPrevious = lastOpenThreadKey !== null;
+    lastOpenThreadKey = nextKey;
+    if (hadPrevious && performance.now() - startedAtMs >= POST_BOOT_BURST_GRACE_MS) {
+      noteRendererBurstActivity(DEEP_IDLE_RENDERER_COMPACT_DELAY_MS);
+    }
+  });
+}
+
 /**
  * Starts every app-lifetime service once, before the first render, and returns the router.
  * They run for the life of the page, so their disposers are dropped here.
  */
 export function startAppServices(): AppRouter {
+  // Start desktop bearer token IPC immediately so it overlaps with router and appearance init.
+  if (isElectron && !isLocalEnvironmentDisabled()) {
+    void readDesktopPrimaryBearerToken().catch(() => {});
+  }
+
   // Ahead of the history: the provider auth code must leave the address before anything reads it.
   startProviderAuthDelivery();
+  const bootDraftId = tryPrepareBootDraftHashBeforeRouter();
+  setBootComposerCommitter(() => {
+    const bootHandoff = captureBootComposerHandoff(bootDraftId);
+    if (bootHandoff === null) return;
+    if (bootDraftId !== null && bootHandoff.text.length > 0) {
+      useComposerDraftStore.getState().setPrompt(bootDraftId, bootHandoff.text);
+    }
+    if (
+      bootHandoff.pendingSubmit ||
+      bootHandoff.pendingShortcuts.length > 0 ||
+      bootHandoff.pendingFiles.length > 0
+    ) {
+      releaseBootShellHydration();
+    }
+    if (bootHandoff.pendingShortcuts.length > 0) {
+      schedulePendingBootShortcutReplayFallback();
+    }
+    if (bootHandoff.pendingFiles.length > 0) {
+      schedulePendingBootFilePasteReplay();
+    }
+  });
 
   // Electron loads the app from a file-backed shell, so hash history avoids path resolution issues.
   const router = getRouter(isElectron ? createHashHistory() : createBrowserHistory());
@@ -278,52 +366,134 @@ export function startAppServices(): AppRouter {
 
   startClientAppearance();
   startI18n();
-  startDocumentTitle(router);
-  startHostEnvironmentLookup();
-  appAtomRegistry.subscribe(primaryRelayTracingAllowedAtom, setServerRelayTelemetry, {
-    immediate: true,
-  });
-  startEnvironmentThemeRepaint();
-  startThemeBackground();
   startBrowserChromeThemeSync(router);
-  startDefaultThemeAdoption();
-  startModelPreferencesMigration();
-  startGitHubStarPromptSync();
-  startAgentOpenedPreviews();
-  if (isElectron) startElectronBrowserHost();
-  startPreviewTitleRecording();
-  startBrowserProfileReporting();
-  installChatRouteCommands(router);
-  installCommandPaletteCommands(router);
-  registerOpenFavoriteEditorCommand();
   startThreadOverlayRetention(router);
-  // Drafts promote as their server threads arrive, wherever the user is.
-  subscribeDraftThreadPromotion({
-    registry: appAtomRegistry,
-    threadShellAtom: environmentThreadShells.quietThreadShellAtom,
-    threadRefsAtom: environmentThreadShells.threadRefsAtom,
-  });
-  subscribeComposerDraftModelReconciliation({
-    registry: appAtomRegistry,
-    threadShellAtom: environmentThreadShells.threadShellAtom,
-    threadRefsAtom: environmentThreadShells.threadRefsAtom,
-    shellStateAtom: environmentShell.stateAtom,
-    pendingThreadIdsAtom: threadEnvironment.pendingThreadIdsAtom,
-  });
   startMainAppLocationTracking(router);
   startWorkspaceFocus(router);
-  startBackgroundThreadAnnouncements(appAtomRegistry, router);
-  startThreadVisitedMigration(appAtomRegistry);
+  // Register global keydown shortcut listeners and the desktop SSH password prompt queue
+  // synchronously before first paint so boot-time Cmd/Ctrl+K/P/N presses and SSH prompts are
+  // never dropped; their heavy dialog UIs remain lazy-loaded on demand in __root.tsx.
+  installChatRouteCommands(router);
+  installCommandPaletteCommands(router);
   startSshPasswordPromptQueue();
+  router.subscribe("onBeforeLoad", ({ toLocation }) => {
+    if (toLocation.pathname !== "/" && !toLocation.pathname.startsWith("/draft/")) {
+      releaseBootShellHydration();
+    }
+  });
 
-  startKeybindingsUpdateToasts();
-  startSlowRpcRequestToasts();
-  startHostFreezeToasts();
-  startLegacyThreadMigrationToast();
-  startPermissionUpdateNotices(router);
-  startThreadNotifications(appAtomRegistry, router);
-  startGuideRunNotifications(appAtomRegistry, router);
-  if (isElectron) startDesktopUpdateLaunchNotice();
+  const startRuntimeSubscriptions = () => {
+    startDocumentTitle(router);
+    startRendererIdleHeapCompaction(router);
+    appAtomRegistry.subscribe(primaryRelayTracingAllowedAtom, setServerRelayTelemetry, {
+      immediate: true,
+    });
+    startEnvironmentThemeRepaint();
+    startThemeBackground();
+    startDefaultThemeAdoption();
+    startModelPreferencesMigration();
+    // Drafts promote as their server threads arrive, wherever the user is.
+    subscribeDraftThreadPromotion({
+      registry: appAtomRegistry,
+      threadShellAtom: environmentThreadShells.quietThreadShellAtom,
+      threadRefsAtom: environmentThreadShells.threadRefsAtom,
+    });
+    subscribeComposerDraftModelReconciliation({
+      registry: appAtomRegistry,
+      threadShellAtom: environmentThreadShells.threadShellAtom,
+      threadRefsAtom: environmentThreadShells.threadRefsAtom,
+      shellStateAtom: environmentShell.stateAtom,
+      pendingThreadIdsAtom: threadEnvironment.pendingThreadIdsAtom,
+    });
+  };
+  if (!isElectron) {
+    startRuntimeSubscriptions();
+  }
+
+  // Dynamically load non-render background coordinators and toast listeners past initial paint
+  // and stagger them into tiers so module evaluation never stalls the first keystroke.
+  const startInteractiveDeferredServices = () => {
+    void Promise.allSettled([
+      import("./components/chat/OpenInPickerShortcut").then((module) =>
+        module.registerOpenFavoriteEditorCommand(),
+      ),
+    ]);
+  };
+  const startIdleDeferredServices = () => {
+    void Promise.allSettled([
+      import("./state/primaryEnvironment").then((module) => module.startHostEnvironmentLookup()),
+      ...(isElectron
+        ? [
+            import("./browser/ElectronBrowserHost").then((module) =>
+              module.startElectronBrowserHost(),
+            ),
+          ]
+        : []),
+      import("./components/GitHubStarPrompt").then((module) => module.startGitHubStarPromptSync()),
+      import("./components/preview/agentOpenedPreviews").then((module) =>
+        module.startAgentOpenedPreviews(),
+      ),
+      ...(isElectron
+        ? [
+            import("./components/sidebar/updateEverythingRun").then((module) =>
+              module.startDesktopUpdateLaunchNotice(),
+            ),
+          ]
+        : []),
+      import("./browserHistoryStore").then((module) => module.startPreviewTitleRecording()),
+      import("./browser/BrowserProfileReporter").then((module) =>
+        module.startBrowserProfileReporting(),
+      ),
+      import("./components/BackgroundThreadAnnouncer").then((module) =>
+        module.startBackgroundThreadAnnouncements(appAtomRegistry, router),
+      ),
+      import("./hooks/useThreadVisitedMigration").then((module) =>
+        module.startThreadVisitedMigration(appAtomRegistry),
+      ),
+      import("./components/KeybindingsUpdateToast").then((module) =>
+        module.startKeybindingsUpdateToasts(),
+      ),
+      import("./components/SlowRpcRequestToastCoordinator").then((module) =>
+        module.startSlowRpcRequestToasts(),
+      ),
+      import("./components/HostFreezeToastCoordinator").then((module) =>
+        module.startHostFreezeToasts(),
+      ),
+      import("./components/LegacyThreadMigrationToast").then((module) =>
+        module.startLegacyThreadMigrationToast(),
+      ),
+      import("./components/PermissionUpdateNotice").then((module) =>
+        module.startPermissionUpdateNotices(router),
+      ),
+      import("./components/ThreadNotificationCoordinator").then((module) =>
+        module.startThreadNotifications(appAtomRegistry, router),
+      ),
+      import("./components/pullRequest/guide/PullRequestGuideRunCoordinator").then((module) =>
+        module.startGuideRunNotifications(appAtomRegistry, router),
+      ),
+    ]);
+  };
+  const scheduleWhenIdle = (task: () => void, delayMs: number, idleTimeoutMs: number) => {
+    window.setTimeout(() => {
+      if (typeof window.requestIdleCallback === "function") {
+        window.requestIdleCallback(task, { timeout: idleTimeoutMs });
+      } else {
+        task();
+      }
+    }, delayMs);
+  };
+  const scheduleDeferredServices = () => {
+    if (isElectron) {
+      window.setTimeout(startRuntimeSubscriptions, 350);
+    }
+    scheduleWhenIdle(startInteractiveDeferredServices, 1_200, 1_500);
+    scheduleWhenIdle(startIdleDeferredServices, 1_800, 2_500);
+  };
+  if (typeof window.requestAnimationFrame === "function") {
+    window.requestAnimationFrame(scheduleDeferredServices);
+  } else {
+    scheduleDeferredServices();
+  }
 
   return router;
 }

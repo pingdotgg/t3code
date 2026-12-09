@@ -1,7 +1,7 @@
 import { Children, isValidElement, type ReactNode } from "react";
 import type { Element } from "hast";
 
-import type { DiffThemeName } from "../../lib/diffRendering";
+import type { DiffThemeName } from "../../lib/diffThemeName";
 
 const CODE_FENCE_LANGUAGE_REGEX = /(?:^|\s)language-([^\s]+)/;
 

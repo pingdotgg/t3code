@@ -16,6 +16,7 @@ import { AsyncResult, Atom } from "effect/reactivity";
 
 import {
   applyPreviewServerEvent,
+  markPreviewThreadObserved,
   previewStateAtom,
   readThreadPreviewState,
   reconcilePreviewServerSessions,
@@ -87,8 +88,10 @@ export function createPreviewSessionSyncAtom<EList = unknown, EEvents = unknown>
         applyPreviewServerEvent(threadRef, result.value);
       };
 
+      const releaseObserved = markPreviewThreadObserved(threadKey);
       get.addFinalizer(() => {
         disposed = true;
+        releaseObserved();
       });
       const initialEvent = get.once(eventsAtom);
       get.subscribe(sessionsAtom, (result) => {

@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useState } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useState } from "react";
 import { type PanelAnimationDurationMs } from "@t3tools/contracts/settings";
 
 import { useMediaQuery } from "./hooks/useMediaQuery";
@@ -42,6 +42,38 @@ export function usePanelAnimationSettings(): {
   return { active: durationMs > 0 && !prefersReducedMotion && !suppressed, durationMs };
 }
 
+interface PanelPresenceSnapshot<T> {
+  readonly scopeKey: string | null;
+  readonly value: T | null;
+}
+
+const committedOpenPanelPresence = new WeakMap<object, PanelPresenceSnapshot<unknown>>();
+
+function readCommittedOpenPanelPresence<T>(
+  slot: object,
+  scopeKey: string | null,
+  animated: boolean,
+  exitCompleteFor: object | null,
+): PanelPresenceSnapshot<T> | null {
+  if (!animated) return null;
+  const existing = committedOpenPanelPresence.get(slot) as PanelPresenceSnapshot<T> | undefined;
+  if (existing === undefined || existing.scopeKey !== scopeKey || existing === exitCompleteFor) {
+    return null;
+  }
+  return existing;
+}
+
+function writeCommittedOpenPanelPresence<T>(
+  slot: object,
+  snapshot: PanelPresenceSnapshot<T> | null,
+): void {
+  if (snapshot === null) {
+    committedOpenPanelPresence.delete(slot);
+  } else {
+    committedOpenPanelPresence.set(slot, snapshot);
+  }
+}
+
 export function usePanelPresence<T>(
   open: boolean,
   value: T | null,
@@ -49,25 +81,42 @@ export function usePanelPresence<T>(
   scopeKey: string | null,
   durationMs: PanelAnimationDurationMs,
 ): { present: boolean; value: T | null } {
-  const [present, setPresent] = useState(open);
-  const [retained, setRetained] = useState<{ scopeKey: string | null; value: T | null } | null>(
-    open ? { scopeKey, value } : null,
-  );
-  if (open && (retained?.scopeKey !== scopeKey || retained.value !== value)) {
-    setRetained({ scopeKey, value });
-  }
+  const [slot] = useState(() => ({}));
+  const [exitCompleteFor, setExitCompleteFor] = useState<object | null>(null);
+  const exitingSnapshot = open
+    ? null
+    : readCommittedOpenPanelPresence<T>(slot, scopeKey, animated, exitCompleteFor);
+  const exiting = exitingSnapshot !== null;
 
-  if (open && !present) setPresent(true);
-  if (!open && !animated && present) setPresent(false);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Records the last committed open panel snapshot on commit (never during render) and clears it when animation is off or scope changes.
+  useLayoutEffect(() => {
+    if (open) {
+      const existing = committedOpenPanelPresence.get(slot);
+      if (existing === undefined || existing.scopeKey !== scopeKey || existing.value !== value) {
+        writeCommittedOpenPanelPresence(slot, { scopeKey, value });
+      }
+      return;
+    }
+    const existing = committedOpenPanelPresence.get(slot);
+    if (existing !== undefined && (!animated || existing.scopeKey !== scopeKey)) {
+      writeCommittedOpenPanelPresence(slot, null);
+    }
+  }, [animated, open, scopeKey, slot, value]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Keep the closing panel mounted for its CSS exit transition, then unmount it; the timer is cleared on reopen or unmount.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Keep the closing panel mounted for its CSS exit transition, then clear its committed snapshot and unmount; cancelled on reopen or unmount.
   useEffect(() => {
-    if (open || !animated) return;
-    const timeout = window.setTimeout(() => setPresent(false), durationMs);
+    if (exitingSnapshot === null) return;
+    const timeout = window.setTimeout(() => {
+      if (committedOpenPanelPresence.get(slot) === exitingSnapshot) {
+        writeCommittedOpenPanelPresence(slot, null);
+      }
+      setExitCompleteFor(exitingSnapshot);
+    }, durationMs);
     return () => window.clearTimeout(timeout);
-  }, [animated, durationMs, open]);
+  }, [durationMs, exitingSnapshot, slot]);
 
-  const retainedValue = retained?.scopeKey === scopeKey ? retained.value : null;
-  const visible = open || (animated && present && retained?.scopeKey === scopeKey);
-  return { present: visible, value: open ? value : visible ? retainedValue : null };
+  return {
+    present: open || exiting,
+    value: open ? value : exiting ? exitingSnapshot.value : null,
+  };
 }

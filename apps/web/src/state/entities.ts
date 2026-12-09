@@ -498,6 +498,9 @@ const relationshipShellsAtomFamily = Atom.family((key: string) => {
   const ref = parseThreadKey(key);
   let previous: ReadonlyArray<OrchestrationV2ThreadShell> = [];
   return Atom.make((get) => {
+    get.addFinalizer(() => {
+      previous = [];
+    });
     const next = selectThreadRelationshipShells(
       ref.threadId,
       get(environmentThreadDetails.quietThreadAtom(ref))?.projection ?? null,
@@ -514,7 +517,7 @@ const relationshipShellsAtomFamily = Atom.family((key: string) => {
     if (arrayElementsEqual(previous, next)) return previous;
     previous = next;
     return next;
-  }).pipe(Atom.withLabel(`web-thread-relationship-shells:${key}`));
+  }).pipe(Atom.setIdleTTL(0), Atom.withLabel(`web-thread-relationship-shells:${key}`));
 });
 
 export function useThreadRelationshipShells(
@@ -560,7 +563,7 @@ const reopenedRemoteTasksAtomFamily = Atom.family((key: string) => {
       }
     }
     return reopened.size === 0 ? EMPTY_NODE_ID_SET : reopened;
-  }).pipe(Atom.withLabel(`web-reopened-remote-tasks:${key}`));
+  }).pipe(Atom.setIdleTTL(0), Atom.withLabel(`web-reopened-remote-tasks:${key}`));
 });
 
 /** Remote tasks that finished but whose thread on a connected environment is at work again. */

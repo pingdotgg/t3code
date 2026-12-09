@@ -1,4 +1,5 @@
-import type { MessageId, RunId } from "@t3tools/contracts";
+import type { MessageId, RunAttemptId, RunId } from "@t3tools/contracts";
+import { registerRendererPreCompactCleanupListener } from "../../lib/rendererIdleHeapCompaction";
 
 export interface TimelineRunObservation {
   readonly threadKey: string | null;
@@ -32,7 +33,6 @@ export function observeTimelineRun(
   }
   return { observation, anchorMessageId: input.messageId };
 }
-import type { RunAttemptId } from "@t3tools/contracts";
 
 // Match the titlebar fade inset so draft promotion preserves the first row's position.
 export const CHAT_TIMELINE_ANCHOR_OFFSET = 24;
@@ -109,6 +109,40 @@ export interface RememberedTimelinePosition {
 
 const rememberedTimelinePositions = new Map<string, RememberedTimelinePosition>();
 
+function hasNonEmptyDisclosures(position: RememberedTimelinePosition): boolean {
+  const { disclosures } = position;
+  if (disclosures === undefined) return false;
+  return (
+    disclosures.runs.size > 0 ||
+    disclosures.workGroups.size > 0 ||
+    disclosures.attempts.size > 0 ||
+    disclosures.workGroupState.scrollPositions.size > 0 ||
+    disclosures.workGroupState.expandedEntries.size > 0
+  );
+}
+
+const IDLE_REMEMBERED_TIMELINE_POSITIONS_MAX = 8;
+
+registerRendererPreCompactCleanupListener(() => {
+  if (rememberedTimelinePositions.size <= IDLE_REMEMBERED_TIMELINE_POSITIONS_MAX) return;
+  let lastKey: string | undefined;
+  for (const key of rememberedTimelinePositions.keys()) {
+    lastKey = key;
+  }
+  for (const [key, position] of rememberedTimelinePositions) {
+    if (rememberedTimelinePositions.size <= IDLE_REMEMBERED_TIMELINE_POSITIONS_MAX) break;
+    if (key === lastKey) continue;
+    if (position.atEnd && !hasNonEmptyDisclosures(position)) {
+      rememberedTimelinePositions.delete(key);
+    }
+  }
+  while (rememberedTimelinePositions.size > IDLE_REMEMBERED_TIMELINE_POSITIONS_MAX) {
+    const oldest = rememberedTimelinePositions.keys().next().value;
+    if (oldest === undefined) break;
+    rememberedTimelinePositions.delete(oldest);
+  }
+});
+
 export function readTimelinePosition(threadKey: string) {
   return rememberedTimelinePositions.get(threadKey);
 }
@@ -123,7 +157,7 @@ export function rememberTimelinePosition(
     ...position,
     atEnd: liveFollowEnabled || position.atEnd,
   });
-  if (rememberedTimelinePositions.size > 100) {
+  if (rememberedTimelinePositions.size > 24) {
     const oldest = rememberedTimelinePositions.keys().next().value;
     if (oldest !== undefined) rememberedTimelinePositions.delete(oldest);
   }

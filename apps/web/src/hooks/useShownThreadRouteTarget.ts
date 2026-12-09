@@ -1,4 +1,3 @@
-import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { useMatches } from "@tanstack/react-router";
 import { useState } from "react";
 
@@ -9,9 +8,20 @@ import {
 import type { ThreadRouteTarget } from "../threadRoutes";
 import { useThreadRouteTarget } from "./useThreadRouteTarget";
 
-function threadRouteTargetKey(target: ThreadRouteTarget | null) {
-  if (!target) return null;
-  return target.kind === "server" ? scopedThreadKey(target.threadRef) : target.draftId;
+const backgroundTargetByInstance = new WeakMap<object, ThreadRouteTarget | null>();
+
+function resolveBackgroundTarget(
+  slot: object,
+  modalOpen: boolean,
+  routeTarget: ThreadRouteTarget | null,
+): ThreadRouteTarget | null {
+  if (!modalOpen) {
+    backgroundTargetByInstance.set(slot, routeTarget);
+    return routeTarget;
+  }
+  return backgroundTargetByInstance.has(slot)
+    ? (backgroundTargetByInstance.get(slot) ?? null)
+    : getAppModalReturnThreadTarget();
 }
 
 /** Settings and Usage render over the thread that opened them; that thread stays the shown one. */
@@ -21,11 +31,7 @@ export function useShownThreadRouteTarget() {
   const modalOpen = useMatches({
     select: (matches) => matches.some((match) => isAppModalPage(match.pathname)),
   });
-  const [backgroundTarget, setBackgroundTarget] = useState(() =>
-    modalOpen ? getAppModalReturnThreadTarget() : routeTarget,
-  );
-  if (!modalOpen && threadRouteTargetKey(backgroundTarget) !== threadRouteTargetKey(routeTarget)) {
-    setBackgroundTarget(routeTarget);
-  }
-  return { shownTarget: modalOpen ? backgroundTarget : routeTarget, modalOpen };
+  const [slot] = useState(() => ({}));
+  const shownTarget = resolveBackgroundTarget(slot, modalOpen, routeTarget);
+  return { shownTarget, modalOpen };
 }

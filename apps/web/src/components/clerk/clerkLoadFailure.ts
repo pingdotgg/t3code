@@ -1,7 +1,7 @@
-import { useClerk } from "@clerk/react";
+import { useClerkInstance } from "./clerkBridge";
 
 export function useClerkLoadFailed() {
-  return useClerk().status === "error";
+  return useClerkInstance()?.status === "error";
 }
 
 export function retryClerkLoad() {

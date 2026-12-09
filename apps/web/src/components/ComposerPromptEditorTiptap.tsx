@@ -66,6 +66,7 @@ import {
 } from "react";
 import { EditorContent, useEditor } from "@tiptap/react";
 
+import { consumeBootComposerSelectionHandoff } from "~/bootComposerHandoff";
 import {
   clampCollapsedComposerCursor,
   collapseExpandedComposerCursor,
@@ -127,7 +128,7 @@ import {
   markAsCompositionReplace,
 } from "~/composer-undo-grouping";
 import { collectInlineContextIds } from "~/lib/composerContextReferences";
-import { resolveDiffThemeName } from "~/lib/diffRendering";
+import { resolveDiffThemeName } from "~/lib/diffThemeName";
 import { isRichTextFormattingShortcut } from "~/keybindings";
 import { cn, isMacPlatform } from "~/lib/utils";
 import { isThreadNavigationShortcut } from "~/keybindings";
@@ -1240,6 +1241,10 @@ function ComposerPromptEditorTiptapInner(
       : value.length === 0;
   const appliedDraftKeyRef = useRef(draftKey);
   const draftSetAsideRef = useRef<{ key: string; state: EditorState } | null>(null);
+  const bootHandoffFocusGuardRef = useRef<{ readonly hadFocus: boolean } | null>(null);
+  const consumedBootSelectionRef = useRef<
+    ReturnType<typeof consumeBootComposerSelectionHandoff> | undefined
+  >(undefined);
 
   const citationCommentActions = {
     openComment: openCitation,
@@ -2069,6 +2074,65 @@ function ComposerPromptEditorTiptapInner(
     }
     const initialSelection = !hasAppliedControlledSelectionRef.current || draftChanged;
     hasAppliedControlledSelectionRef.current = true;
+    if (draftChanged) {
+      consumedBootSelectionRef.current = null;
+    } else if (initialSelection && consumedBootSelectionRef.current === undefined) {
+      consumedBootSelectionRef.current = consumeBootComposerSelectionHandoff(draftKey);
+    }
+    const bootSelection =
+      initialSelection && !draftChanged ? (consumedBootSelectionRef.current ?? null) : null;
+    if (bootSelection !== null && bootSelection.text === value) {
+      const bootStart = Math.max(0, Math.min(value.length, bootSelection.cursorStart));
+      const bootEnd = Math.max(bootStart, Math.min(value.length, bootSelection.cursorEnd));
+      const bootCollapsedCursor = clampCollapsedComposerCursor(
+        value,
+        collapseExpandedComposerCursor(value, bootEnd, literalText),
+        literalText,
+      );
+      bootHandoffFocusGuardRef.current = { hadFocus: bootSelection.hadFocus };
+      queueMicrotask(() => {
+        bootHandoffFocusGuardRef.current = null;
+      });
+      pendingLocalValuesRef.current.clear();
+      snapshotRef.current = {
+        value,
+        cursor: bootCollapsedCursor,
+        expandedCursor: bootEnd,
+        contextIds: value.length === 0 ? [] : collectInlineContextIds(value),
+      };
+      selectionRef.current = {
+        value,
+        cursor: bootCollapsedCursor,
+        expandedCursor: bootEnd,
+        literalText,
+      };
+      selectionRangeRef.current = {
+        start: bootStart,
+        end: bootEnd,
+      };
+      if (placeholderRef.current !== null) {
+        const shouldHide = value.length > 0;
+        if (placeholderRef.current.hidden !== shouldHide) {
+          placeholderRef.current.hidden = shouldHide;
+        }
+      }
+      isApplyingControlledUpdateRef.current = true;
+      if (value.length > 0) {
+        if (serializeEditorDoc(editor.state.doc).value !== value) {
+          editor.commands.setContent(
+            buildDocJson(value, skillLabelFor, { styling: richText, literalText, isKnownModel }),
+            { emitUpdate: false },
+          );
+        }
+        selectMarkdownRange(editor, value, bootStart, bootEnd);
+      }
+      if (bootSelection.hadFocus) {
+        editor.view.focus();
+        if (value.length > 0) scrollTiptapCaretIntoView(editor);
+      }
+      isApplyingControlledUpdateRef.current = false;
+      return;
+    }
     const previousSnapshot = snapshotRef.current;
     if (
       !initialSelection &&
@@ -2467,6 +2531,14 @@ function ComposerPromptEditorTiptapInner(
       },
       focusAt: (cursor) => focusAt(cursor),
       focusAtEnd: () => {
+        const bootGuard = bootHandoffFocusGuardRef.current;
+        if (bootGuard !== null) {
+          bootHandoffFocusGuardRef.current = null;
+          if (bootGuard.hadFocus && editor && !editor.view.hasFocus()) {
+            editor.view.focus();
+          }
+          return;
+        }
         focusAt(
           literalText
             ? snapshotRef.current.value.length
@@ -2697,6 +2769,29 @@ function selectMarkdownOffset(editor: TiptapEditor, source: string, offset: numb
     const { selection } = editor.state;
     if (pass > 0 && selection.empty && selection.from === pos) return;
     editor.commands.setTextSelection(pos);
+  }
+}
+
+function selectMarkdownRange(
+  editor: TiptapEditor,
+  source: string,
+  start: number,
+  end: number,
+): void {
+  if (start === end) {
+    selectMarkdownOffset(editor, source, end);
+    return;
+  }
+  for (let pass = 0; pass < 2; pass += 1) {
+    const map = serializeEditorDoc(editor.state.doc);
+    const from = flatToPm(
+      map,
+      markdownToFlat(map, serializedMarkdownOffset(source, map.value, start)),
+    );
+    const to = flatToPm(map, markdownToFlat(map, serializedMarkdownOffset(source, map.value, end)));
+    const { selection } = editor.state;
+    if (pass > 0 && selection.from === from && selection.to === to) return;
+    editor.commands.setTextSelection({ from, to });
   }
 }
 

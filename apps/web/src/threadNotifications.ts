@@ -82,9 +82,17 @@ export function setNotificationBadge(count: number) {
 }
 
 let audioContext: AudioContext | undefined;
+let audioUnlocked = false;
+let activeSources = 0;
 const buffers = new Map<string, Promise<AudioBuffer>>();
 /** When each sound's current playback ends, on the audio context's clock. */
 const playingUntil = new Map<string, number>();
+
+function suspendIfIdle(context: AudioContext): void {
+  if (activeSources === 0 && audioContext === context && context.state === "running") {
+    void context.suspend?.().catch(() => undefined);
+  }
+}
 
 function loadNotificationBuffer(context: AudioContext, url: string): Promise<AudioBuffer> {
   let buffer = buffers.get(url);
@@ -106,12 +114,24 @@ export function unlockNotificationAudio() {
   // Firefox's dom.webaudio.enabled=false removes AudioContext.
   if (typeof AudioContext === "undefined") return;
   const firstUnlock = audioContext === undefined;
-  audioContext ??= new AudioContext();
-  void audioContext.resume().catch(() => undefined);
+  const context = (audioContext ??= new AudioContext());
+  if (context.state === "running") {
+    audioUnlocked = true;
+    // Immediately suspend after unlock so the audio thread does not pump silence while idle.
+    suspendIfIdle(context);
+  } else if (!audioUnlocked) {
+    void context
+      .resume()
+      .then(() => {
+        audioUnlocked = true;
+        suspendIfIdle(context);
+      })
+      .catch(() => undefined);
+  }
   if (!firstUnlock) return;
   // Fetch and decode during interaction so the first alert is ready when the thread finishes.
   for (const url of [completionUrl, inputUrl]) {
-    void loadNotificationBuffer(audioContext, url).catch(() => undefined);
+    void loadNotificationBuffer(context, url).catch(() => undefined);
   }
 }
 
@@ -119,20 +139,47 @@ export async function playNotificationSound(
   kind: "completion" | "input",
   shouldPlay: () => boolean,
 ) {
-  if (!audioContext || audioContext.state !== "running") return;
+  if (!audioContext || (!audioUnlocked && audioContext.state !== "running")) return;
   const context = audioContext;
   const url = kind === "completion" ? completionUrl : inputUrl;
+  let resumedHere = false;
   try {
     const decoded = await loadNotificationBuffer(context, url);
-    if (!shouldPlay() || context.state !== "running") return;
-    // Coalesce same-sound bursts after decode to avoid clipping; input and completion alerts keep separate slots.
-    if (context.currentTime < (playingUntil.get(url) ?? 0)) return;
+    if (!shouldPlay()) return;
+    if (context.state === "suspended") {
+      await context.resume();
+      resumedHere = true;
+    }
+    if (
+      !shouldPlay() ||
+      context.state !== "running" ||
+      // Coalesce same-sound bursts after decode to avoid clipping; input and completion alerts keep separate slots.
+      context.currentTime < (playingUntil.get(url) ?? 0)
+    ) {
+      if (resumedHere) suspendIfIdle(context);
+      return;
+    }
     const source = context.createBufferSource();
     source.buffer = decoded;
     source.connect(context.destination);
-    source.start();
+    let ended = false;
+    const onEnded = () => {
+      if (ended) return;
+      ended = true;
+      activeSources = Math.max(0, activeSources - 1);
+      suspendIfIdle(context);
+    };
+    source.onended = onEnded;
+    activeSources += 1;
+    try {
+      source.start();
+    } catch (error) {
+      onEnded();
+      throw error;
+    }
     playingUntil.set(url, context.currentTime + decoded.duration);
   } catch {
+    if (resumedHere) suspendIfIdle(context);
     // A failed load is retried on the next alert.
   }
 }

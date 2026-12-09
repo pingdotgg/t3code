@@ -27,7 +27,7 @@ function ThreadFindProvider({
 }: Parameters<typeof useThreadFind>[0] & { children: ReactNode }) {
   const find = useThreadFind(options);
   return (
-    <ThreadFindBarContext value={find.barProps}>
+    <ThreadFindBarContext value={find.barProps.open ? find.barProps : null}>
       <ThreadFindTimelineContext value={find.timelineProps}>{children}</ThreadFindTimelineContext>
     </ThreadFindBarContext>
   );
