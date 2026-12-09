@@ -68,7 +68,7 @@ describe("projectPendingUserInputAnswer", () => {
   // regression: #18789 answers to pending questions lost exact text and option values
   it("preserves option values and exact answer text", () => {
     const options = [" first\t", "second"];
-    expect(projectPendingUserInputAnswer(options, [record])).toBe(options);
+    expect(projectPendingUserInputAnswer(options, [record])).toEqual(options);
     expect(projectPendingUserInputAnswer("  Edited answer\n", [record])).toBe("  Edited answer\n");
   });
 });

@@ -42,7 +42,11 @@ const prompt = {
   })),
 };
 
-function questionProjection(threadId: ThreadId, requestIds = ["first", "second"]) {
+function questionProjection(
+  threadId: ThreadId,
+  requestIds = ["first", "second"],
+  questions: ReadonlyArray<(typeof prompt.questions)[number]> = prompt.questions,
+) {
   const projection = makeThreadProjectionFixture();
   return {
     ...projection,
@@ -75,7 +79,7 @@ function questionProjection(threadId: ThreadId, requestIds = ["first", "second"]
       updatedAt: projection.updatedAt,
       type: "user_input_request" as const,
       requestId: RuntimeRequestId.make(id),
-      questions: prompt.questions,
+      questions,
     })),
   } satisfies OrchestrationV2ThreadProjection;
 }
@@ -352,5 +356,37 @@ it("gives the image back to a custom answer restored with undo, which keeps its 
   expect(store.getComposerDraft(questionDraft)).toMatchObject({
     images: [expect.objectContaining({ id: "shade", previewUrl: "blob:shade" })],
     threadContexts: [reference],
+  });
+});
+
+// regression: #52025 typing a note on a multi-select question dropped the checked options
+it("keeps a multi-select question's typed text in the answer when an option is checked", async () => {
+  using _timers = fakeTimers();
+  const environmentId = EnvironmentId.make("multi-select-environment");
+  const questions = [
+    {
+      ...prompt.questions[0]!,
+      options: [
+        { label: "Incremental", description: "One module at a time" },
+        { label: "Big bang", description: "Everything at once" },
+      ],
+      multiSelect: true,
+    },
+  ];
+  await using _screen = await render(
+    <PendingRequestsProbe
+      environmentId={environmentId}
+      projection={questionProjection(threadRef.threadId, ["first"], questions)}
+    />,
+  );
+
+  await act(() => requests.onSelectActivePendingUserInputOption("question-0", "Incremental"));
+  await act(() => requests.onChangeActivePendingUserInputCustomAnswer("question-0", "Docs too"));
+  await act(() => requests.onSelectActivePendingUserInputOption("question-0", "Big bang"));
+
+  const threadDraft = { environmentId, threadId: threadRef.threadId };
+  expect(useComposerDraftStore.getState().getComposerDraft(threadDraft)?.prompt ?? "").toBe("");
+  expect(requests.activePendingResolvedAnswers).toEqual({
+    "question-0": ["Incremental", "Big bang", "Docs too"],
   });
 });

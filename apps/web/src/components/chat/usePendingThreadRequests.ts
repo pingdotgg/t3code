@@ -544,7 +544,26 @@ export function usePendingThreadRequests(input: {
     if (!activePendingUserInput) {
       return false;
     }
-    // The option replaces the custom answer. Anything typed there is the user's text, so it
+    const question = activePendingUserInput.questions.find((entry) => entry.id === questionId);
+    if (question?.multiSelect) {
+      // Checked options and typed text are sent together, so the text and attachments stay.
+      setPendingUserInputAnswersByRequestId((existing) => {
+        const drafts = existing[activePendingRequestKey] ?? {};
+        return {
+          ...existing,
+          [activePendingRequestKey]: {
+            ...drafts,
+            [questionId]: togglePendingUserInputOptionSelection(
+              question,
+              seedUserInputDraftAnswers([question], drafts)[questionId],
+              optionValue,
+            ),
+          },
+        };
+      });
+      return true;
+    }
+    // A single choice replaces the custom answer. Anything typed there is the user's text, so it
     // goes back to the thread draft instead of vanishing, with what was attached to it.
     const displacedAnswer =
       readPendingUserInputDraft(draftScope).activePendingDraftAnswers[questionId]?.customAnswer;
