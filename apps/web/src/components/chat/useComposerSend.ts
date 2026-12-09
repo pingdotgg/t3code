@@ -1576,6 +1576,10 @@ export function useComposerSend(input: ComposerSendInput) {
         ? (planAdvanceToNextThread(scopeThreadRef(environmentId, threadIdForSend)) ??
           handleNewThreadInActiveProject)
         : null;
+    // A pick older than another client's, an agent's or a seat move's change must not undo it.
+    const seenThreadModelSelection = isServerThread
+      ? { seenThreadModelSelection: activeThread.modelSelection }
+      : {};
     if (failure === null && compactBeforeSend) {
       const compactResult = await startThreadTurn({
         environmentId,
@@ -1589,6 +1593,7 @@ export function useComposerSend(input: ComposerSendInput) {
             idleCompaction: "onReturn",
           },
           modelSelection: ctxSelectedModelSelection,
+          ...seenThreadModelSelection,
           runtimeMode,
           interactionMode: DEFAULT_INTERACTION_MODE,
         },
@@ -1666,6 +1671,7 @@ export function useComposerSend(input: ComposerSendInput) {
             }),
           },
           modelSelection: ctxSelectedModelSelection,
+          ...seenThreadModelSelection,
           titleSeed: title,
           runtimeMode,
           interactionMode: DEFAULT_INTERACTION_MODE,

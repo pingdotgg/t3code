@@ -566,6 +566,54 @@ it.effect("marks a never-visited thread's first completion unread", () =>
   }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect.each([
+  ["moved since the sender saw it", "gpt-moved"],
+  ["unchanged since the sender saw it", modelSelection.model],
+] as const)("a message's model pick over a thread %s", ([, threadModel]) =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const threadId = ThreadId.make(`thread:stale-pick-${threadModel}`);
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make(`create-stale-pick-${threadModel}`),
+      threadId,
+      projectId: ProjectId.make("project:stale-pick"),
+      title: "Stale pick",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+    });
+    yield* orchestrator.dispatch({
+      type: "thread.model-selection.set",
+      commandId: CommandId.make(`move-stale-pick-${threadModel}`),
+      threadId,
+      modelSelection: { ...modelSelection, model: threadModel },
+    });
+    yield* orchestrator.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make(`send-stale-pick-${threadModel}`),
+      threadId,
+      messageId: MessageId.make(`send-stale-pick-${threadModel}`),
+      text: "Reply with just OK.",
+      attachments: [],
+      modelSelection: { ...modelSelection, model: "gpt-picked" },
+      seenThreadModelSelection: modelSelection,
+      dispatchMode: { type: "defer_start" },
+      createdBy: "user",
+      creationSource: "web",
+    });
+    const projection = yield* projections.getThreadProjection(threadId);
+    const expected = threadModel === modelSelection.model ? "gpt-picked" : threadModel;
+    assert.equal(projection.thread.modelSelection.model, expected);
+    assert.equal(projection.runs.at(-1)?.modelSelection.model, expected);
+  }).pipe(Effect.provide(layerTest)),
+);
+
 const completeAndSnoozeThread = Effect.fn("test.completeAndSnoozeThread")(function* (
   name: string,
   snoozeMinutes: number,

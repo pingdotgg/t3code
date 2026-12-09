@@ -1250,6 +1250,29 @@ describe("composerDraftStore modelSelection", () => {
     expect(draftFor(threadId, TEST_ENVIRONMENT_ID)).toBeUndefined();
   });
 
+  it("drops a held pick once another client moves the thread to a third model", () => {
+    const h = modelReconciliationHarness(TEST_ENVIRONMENT_ID, threadId);
+    const store = useComposerDraftStore.getState();
+    store.setPrompt(threadRef, "keep this follow-up");
+    store.setModelSelection(
+      threadRef,
+      modelSelection(CLAUDE_AGENT_DRIVER, DEFAULT_MODEL_BY_PROVIDER[CLAUDE_AGENT_DRIVER]!),
+      { explicit: true },
+    );
+    h.flush();
+    const before = draftFor(threadId, TEST_ENVIRONMENT_ID)!;
+
+    h.update({ status: "running" });
+    expect(draftFor(threadId, TEST_ENVIRONMENT_ID)).toEqual(before);
+    h.update({ modelSelection: { ...h.model(), model: "moved-by-another-client" } });
+    expect(draftFor(threadId, TEST_ENVIRONMENT_ID)).toEqual({
+      ...before,
+      activeProvider: null,
+      modelSelectionByProvider: {},
+      modelSelectionExplicit: undefined,
+    });
+  });
+
   it.each(["consecutive model", "consecutive options", "returning model"] as const)(
     "releases only the latest accepted pick after %s picks",
     (kind) => {

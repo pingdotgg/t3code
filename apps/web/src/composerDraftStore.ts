@@ -47,6 +47,7 @@ import { DeepMutable } from "effect/Types";
 import {
   createModelSelection,
   draftModelPickMatchesThread,
+  modelSelectionsEqual,
   normalizeCustomModelSlug,
   normalizeModelSlug,
 } from "@t3tools/shared/model";
@@ -4742,10 +4743,15 @@ export function subscribeComposerDraftModelReconciliation(input: {
     input.threadRefsAtom,
     (refs) => new Set(refs.map(scopedThreadKey)),
   );
-  const matchesAtom = Atom.make((get) => {
+  const candidatesAtom = Atom.make((get) => {
     const state = get(draftsAtom);
     const threadKeys = get(threadKeysAtom);
-    const matches: Array<readonly [string, ComposerThreadDraftState]> = [];
+    const candidates: Array<{
+      readonly key: string;
+      readonly draft: ComposerThreadDraftState;
+      readonly pick: ModelSelection;
+      readonly thread: ModelSelection;
+    }> = [];
     for (const [key, draft] of Object.entries(state.draftsByThreadKey)) {
       // Local drafts can materialize a shell before their first turn is submitted.
       if (state.draftThreadsByThreadKey[key] || draft.activeProvider === null) continue;
@@ -4753,7 +4759,12 @@ export function subscribeComposerDraftModelReconciliation(input: {
       const pick = draft.modelSelectionByProvider[draft.activeProvider];
       if (!ref || !pick || !threadKeys.has(key)) continue;
       const thread = get(input.threadShellAtom(ref));
-      if (!thread || !draftModelPickMatchesThread(pick, thread.modelSelection)) continue;
+      if (
+        !thread ||
+        (!draft.modelSelectionExplicit && !draftModelPickMatchesThread(pick, thread.modelSelection))
+      ) {
+        continue;
+      }
       // The pick can match an old model while an earlier pick in flight still replaces it.
       if (get(input.pendingThreadIdsAtom(ref.environmentId)).has(ref.threadId)) continue;
       // Status and selection must come from the same emission; derived atoms can update apart.
@@ -4762,23 +4773,42 @@ export function subscribeComposerDraftModelReconciliation(input: {
       const authoritativeThread = Option.getOrNull(shell.snapshot)?.threads.find(
         (candidate) => candidate.id === ref.threadId,
       );
-      if (
-        authoritativeThread &&
-        draftModelPickMatchesThread(pick, authoritativeThread.modelSelection)
-      ) {
-        matches.push([key, draft]);
+      if (authoritativeThread) {
+        candidates.push({ key, draft, pick, thread: authoritativeThread.modelSelection });
       }
     }
-    return matches;
+    return candidates;
   });
+  // The thread model each explicit pick was made over. Once another client, an agent or a seat
+  // move changes the thread, the pick is stale and the composer follows the thread again.
+  const pickedOver = new Map<string, { readonly pick: ModelSelection; thread: ModelSelection }>();
   const unsubscribeMatches = input.registry.subscribe(
-    matchesAtom,
-    (matches) => {
-      if (matches.length === 0) return;
+    candidatesAtom,
+    (candidates) => {
+      const released: Array<readonly [string, ComposerThreadDraftState]> = [];
+      for (const { key, draft, pick, thread } of candidates) {
+        const seen = pickedOver.get(key);
+        if (draftModelPickMatchesThread(pick, thread)) {
+          released.push([key, draft]);
+        } else if (seen?.pick !== pick) {
+          pickedOver.set(key, { pick, thread });
+        } else if (!modelSelectionsEqual(seen.thread, thread)) {
+          released.push([key, draft]);
+        }
+      }
+      for (const [key, seen] of pickedOver) {
+        const draft = composerDraftStore.getState().draftsByThreadKey[key];
+        const pick = draft?.activeProvider
+          ? draft.modelSelectionByProvider[draft.activeProvider]
+          : undefined;
+        if (pick !== seen.pick) pickedOver.delete(key);
+      }
+      if (released.length === 0) return;
       composerDraftStore.setState((state) => {
         const drafts = { ...state.draftsByThreadKey };
-        for (const [key, matchedDraft] of matches) {
+        for (const [key, matchedDraft] of released) {
           if (drafts[key] !== matchedDraft) continue;
+          pickedOver.delete(key);
           const { modelSelectionExplicit: _explicit, ...retained } = matchedDraft;
           const draft = { ...retained, activeProvider: null, modelSelectionByProvider: {} };
           if (shouldRemoveDraft(draft)) delete drafts[key];

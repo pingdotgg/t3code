@@ -915,6 +915,23 @@ function metadataUpdateContinuation(
       };
 }
 
+// Another client, an agent or a seat move changed the thread after the sender chose its
+// model, so that older choice must not switch the thread back.
+function withoutStaleModelSelection(
+  command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
+  threadModelSelection: ModelSelection,
+): Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }> {
+  const { seenThreadModelSelection, ...current } = command;
+  if (
+    seenThreadModelSelection === undefined ||
+    modelSelectionsEqual(seenThreadModelSelection, threadModelSelection)
+  ) {
+    return current;
+  }
+  const { modelSelection: _stale, ...followsThread } = current;
+  return followsThread;
+}
+
 // A later command for the first message would leave the new thread committed with no run,
 // and every client would show it idle until that command landed.
 function threadCreateInitialMessage(
@@ -17556,11 +17573,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           command.guestMessageId === undefined
             ? undefined
             : yield* emitGuestMessageSent(command, command.guestMessageId, thread, events);
+        const current = withoutStaleModelSelection(command, thread.modelSelection);
         const dispatched =
           guestSend === undefined
-            ? withoutGuestAttribution(command)
+            ? withoutGuestAttribution(current)
             : {
-                ...command,
+                ...current,
                 text: guestSend.text,
                 context: { version: 1 as const, records: [], guest: guestSend.guest },
               };
