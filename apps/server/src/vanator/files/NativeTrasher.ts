@@ -8,12 +8,12 @@ import * as NodeModule from "node:module";
 import type * as Koffi from "koffi";
 
 /** Shell32 `SHFileOperationW` operation and flag constants (`<shellapi.h>`). */
-export const FO_DELETE = 0x0003;
-export const FOF_SILENT = 0x0004;
-export const FOF_NOCONFIRMATION = 0x0010;
-export const FOF_ALLOWUNDO = 0x0040;
-export const FOF_NOERRORUI = 0x0400;
-export const RECYCLE_BIN_FLAGS = FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI;
+const FO_DELETE = 0x0003;
+const FOF_SILENT = 0x0004;
+const FOF_NOCONFIRMATION = 0x0010;
+const FOF_ALLOWUNDO = 0x0040;
+const FOF_NOERRORUI = 0x0400;
+const RECYCLE_BIN_FLAGS = FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI;
 
 export const NativeTrasherErrorCode = Schema.Literals([
   "unsupported_platform",
@@ -79,10 +79,7 @@ type ShFileOperationFn = (op: ShFileOpStruct) => number;
  * Binds `shell32.dll!SHFileOperationW` through koffi.
  * `<shellapi.h>` uses 1-byte packing on 32-bit x86 (`!_WIN64`) and natural alignment on 64-bit.
  */
-export function bindShFileOperationW(
-  koffi: typeof Koffi,
-  arch: NodeJS.Architecture,
-): ShFileOperationFn {
+function bindShFileOperationW(koffi: typeof Koffi, arch: NodeJS.Architecture): ShFileOperationFn {
   const fields = {
     hwnd: "void *",
     wFunc: "uint32_t",
