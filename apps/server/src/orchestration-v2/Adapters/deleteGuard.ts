@@ -13,6 +13,10 @@ export interface DeleteGuardInput {
   readonly platform: NodeJS.Platform;
   readonly homeDir?: string;
   readonly realPath?: (candidate: string) => string | undefined;
+  /** Which shell runs the command. Claude's Bash tool is Git Bash even on Windows. Defaults by platform. */
+  readonly shell?: "posix" | "powershell";
+  /** The work tree git really uses from `cwd` (honors core.worktree and GIT_* env), or undefined. */
+  readonly gitWorkTree?: (cwd: string) => string | undefined;
 }
 
 export type DeleteGuardResult =
@@ -64,7 +68,11 @@ const ENV_ASSIGNMENT_RE = /^[A-Za-z_][A-Za-z0-9_]*=/;
 const CD_MENTION_RE =
   /(?<![A-Za-z0-9_-])(?:cd|chdir|pushd|popd|set-location|push-location|pop-location|sl)(?![A-Za-z0-9_-])/i;
 const RSYNC_DELETE_FLAG_RE = /^--delete(?:-[a-z-]+)?$|^--del$/i;
-const ROBOCOPY_DELETE_SWITCH_RE = /^\/(?:mir|purge)$/i;
+const ROBOCOPY_DELETE_SWITCH_RE = /^\/(?:mir|purge|mov|move)$/i;
+// Text that can point git at another work tree through persisted config.
+const GIT_WORKTREE_CONFIG_TEXT_RE = /core\.worktree|\.git[\\/]+config\b/i;
+const SCRIPT_HOST_VERBS = new Set(["wscript", "cscript", "mshta"]);
+const PROCESS_SUBSTITUTION_RE = /[<>]\(/;
 const GIT_DANGEROUS_ENV_PATTERN =
   "(?:GIT_WORK_TREE|GIT_DIR|GIT_INDEX_FILE|GIT_COMMON_DIR|GIT_CONFIG|GIT_CONFIG_PARAMETERS|GIT_CONFIG_COUNT|GIT_CONFIG_KEY_[A-Za-z0-9_]*|GIT_CONFIG_VALUE_[A-Za-z0-9_]*)";
 const GIT_TREE_ENV_RE = new RegExp(`^${GIT_DANGEROUS_ENV_PATTERN}=`, "i");
@@ -215,7 +223,12 @@ const DELETE_SYNTAX_BACKSTOP_RE = new RegExp(
     String.raw`(?<![A-Za-z0-9_-])(?:--delete(?:-[a-z-]+)?|--del|-delete|--remove-files|[-/]sdel)(?![A-Za-z0-9_-])`,
     String.raw`\bzip\s+(?:[^\s;|&]+\s+)*(?:--move|-[A-Za-z0-9]*m[A-Za-z0-9]*)(?![A-Za-z0-9_-])`,
     String.raw`\|\s*(?:iex|invoke-expression)(?![A-Za-z0-9_-])`,
-    String.raw`(?:^|[\s'"(])\/(?:mir|purge)(?=$|[\s;'")])`,
+    String.raw`(?:^|[\s'"(])\/(?:mir|purge|mov|move)(?=$|[\s;'")])`,
+    String.raw`\bremove_(?:tree|dir|entry)(?:_secure)?\b`,
+    String.raw`\bFileUtils\.(?:remove\w*|rmdir|rm_\w+)\b`,
+    String.raw`\bwmic\b[^|;&\n]*\bdelete\b`,
+    String.raw`-methodname\s*[:\s]\s*['"]?delete\b`,
+    String.raw`\bremove-(?:ciminstance|wmiobject)\b`,
     String.raw`\bgit\s+(?:(?:-[Cc]\s+\S+|--(?:git-dir|work-tree|namespace)\s+\S+|-\S+)\s+)*(?:rm|clean)\b`,
     String.raw`\bworktree\s+remove\b`,
     String.raw`\bfs\.(?:rm|rmSync|unlink|unlinkSync|rmdir|rmdirSync)\b`,
@@ -243,7 +256,7 @@ const PYTHON_DELETE_RE =
   /\b(?:os\.(?:remove|unlink|rmdir|removedirs|system|popen)|shutil\.rmtree|rmtree|subprocess)\b|\.(?:unlink|rmdir)\s*\(/i;
 
 const SCRIPT_DELETE_RE =
-  /\b(?:unlink|rmdir|rmtree|rm_rf|FileUtils\.rm(?:_r|_rf)?|File\.delete)\b|\.delete\s*\(/i;
+  /\b(?:unlink|rmdir|rmtree|rm_rf|remove_(?:tree|dir|entry)(?:_secure)?|FileUtils\.(?:rm\w*|remove\w*)|File\.delete)\b|\.delete\s*\(/i;
 
 const normalizeVerb = (token: string): string => {
   const withoutPsModule = token.includes("\\") ? token.slice(token.lastIndexOf("\\") + 1) : token;
@@ -945,6 +958,21 @@ function isPlainStringLiteral(tok: Token): boolean {
   return false;
 }
 
+/** Validates every script-file token inside an inline payload (`-c`, `-Command`, `iex '...'`). */
+function validateScriptsInPayload(
+  text: string,
+  stepRaw: string,
+  validateScriptPath: (scriptPath: string, stepRaw: string) => DeleteGuardResult | null,
+): DeleteGuardResult | null {
+  for (const tok of tokenizeStep(text)) {
+    const candidate = tok.value.replace(/^[&.]+(?=[^.\\/])/, "");
+    if (!SCRIPT_FILE_EXT_RE.test(candidate)) continue;
+    const verdict = validateScriptPath(candidate, stepRaw);
+    if (verdict !== null) return verdict;
+  }
+  return null;
+}
+
 function classifyNestedInterpreter(
   verb: string,
   args: ReadonlyArray<Token>,
@@ -999,6 +1027,15 @@ function classifyNestedInterpreter(
           offender: stepRaw,
         };
       }
+      const payloadVerdict = validateScriptsInPayload(
+        cleanedArgs
+          .slice(commandFlagIndex + 1)
+          .map((tok) => tok.value)
+          .join(" "),
+        stepRaw,
+        validateScriptPath,
+      );
+      if (payloadVerdict !== null) return payloadVerdict;
     } else {
       const scriptArg = extractScriptArg(cleanedArgs, POWERSHELL_VALUE_FLAGS, {
         allowSlashFlags: true,
@@ -1059,6 +1096,8 @@ function classifyNestedInterpreter(
           offender: stepRaw,
         };
       }
+      const payloadVerdict = validateScriptsInPayload(restText, stepRaw, validateScriptPath);
+      if (payloadVerdict !== null) return payloadVerdict;
     } else {
       const scriptArg = extractScriptArg(cleanedArgs, POSIX_SHELL_VALUE_FLAGS, {
         allowPlusFlags: true,
@@ -1085,7 +1124,23 @@ function classifyNestedInterpreter(
     const slashCIndex = args.findIndex(
       (tok) => tok.quoted === "none" && /^[/-][ck]$/i.test(tok.value),
     );
+    if (slashCIndex < 0 && (receivedPipe || parseRedirections(args).hasStdinRedirect)) {
+      return {
+        kind: "deny",
+        reason: 'Piped or redirected script into "cmd" is opaque and blocked by the delete guard',
+        offender: stepRaw,
+      };
+    }
     if (slashCIndex >= 0) {
+      const payloadVerdict = validateScriptsInPayload(
+        args
+          .slice(slashCIndex + 1)
+          .map((tok) => tok.value)
+          .join(" "),
+        stepRaw,
+        validateScriptPath,
+      );
+      if (payloadVerdict !== null) return payloadVerdict;
       const restText = args.map((tok) => tok.value).join(" ");
       if (
         hasDeleteSyntax(restText) ||
@@ -1349,7 +1404,7 @@ function classifyNestedInterpreter(
         offender: stepRaw,
       };
     }
-    return { kind: "none" };
+    return validateScriptsInPayload(literalText, stepRaw, validateScriptPath) ?? { kind: "none" };
   }
 
   if (verb === "eval") {
@@ -1360,6 +1415,50 @@ function classifyNestedInterpreter(
         reason: `Dynamic ${verb} carrying a delete, expansion, or base64 eval is blocked`,
         offender: stepRaw,
       };
+    }
+    return validateScriptsInPayload(restText, stepRaw, validateScriptPath) ?? { kind: "none" };
+  }
+
+  if (SCRIPT_HOST_VERBS.has(verb)) {
+    // Windows Script Host and mshta run any script or URL they are given, whatever its extension.
+    const target = args.find((tok) => !(tok.quoted === "none" && /^[/-]/.test(tok.value)));
+    if (target !== undefined) {
+      const scriptVerdict = validateScriptPath(target.value, stepRaw);
+      if (scriptVerdict !== null) return scriptVerdict;
+    }
+    return { kind: "none" };
+  }
+
+  if (verb === "invoke-command" || verb === "icm") {
+    for (let i = 0; i < args.length; i += 1) {
+      const tok = args[i]!;
+      if (tok.quoted !== "none" || !tok.value.startsWith("-")) continue;
+      const lower = tok.value.toLowerCase();
+      const colonIndex = lower.indexOf(":");
+      const flagHead = colonIndex > 0 ? lower.slice(0, colonIndex) : lower;
+      if (flagHead.length >= 2 && "-filepath".startsWith(flagHead)) {
+        const target = colonIndex > 0 ? tok.value.slice(colonIndex + 1) : args[i + 1]?.value;
+        if (target === undefined) {
+          return {
+            kind: "deny",
+            reason: `${verb} -FilePath has no literal target`,
+            offender: stepRaw,
+          };
+        }
+        const scriptVerdict = validateScriptPath(target, stepRaw);
+        if (scriptVerdict !== null) return scriptVerdict;
+      }
+    }
+    return { kind: "none" };
+  }
+
+  if (verb === "import-module" || verb === "ipmo") {
+    for (const tok of args) {
+      if (tok.quoted === "none" && tok.value.startsWith("-")) continue;
+      if (/[\\/]/.test(tok.value) || /\.(?:psm1|psd1|ps1|dll)$/i.test(tok.value)) {
+        const scriptVerdict = validateScriptPath(tok.value, stepRaw);
+        if (scriptVerdict !== null) return scriptVerdict;
+      }
     }
     return { kind: "none" };
   }
@@ -1384,6 +1483,10 @@ function classifyNestedInterpreter(
         continue;
       }
       const targetVerb = normalizeVerb(tok.value);
+      if (/[\\/]/.test(tok.value) || SCRIPT_FILE_EXT_RE.test(tok.value)) {
+        const scriptVerdict = validateScriptPath(tok.value, stepRaw);
+        if (scriptVerdict !== null) return scriptVerdict;
+      }
       if (
         DIRECT_DELETE_VERBS.has(targetVerb) ||
         NESTED_POSIX_SHELLS.has(targetVerb) ||
@@ -1422,7 +1525,12 @@ function classifyNestedInterpreter(
         (lower === "-exec" || lower === "-execdir" || lower === "-ok" || lower === "-okdir") &&
         i + 1 < args.length
       ) {
-        const execVerb = normalizeVerb(args[i + 1]!.value);
+        const execTarget = args[i + 1]!.value;
+        if (/[\\/]/.test(execTarget) || SCRIPT_FILE_EXT_RE.test(execTarget)) {
+          const scriptVerdict = validateScriptPath(execTarget, stepRaw);
+          if (scriptVerdict !== null) return scriptVerdict;
+        }
+        const execVerb = normalizeVerb(execTarget);
         if (
           DIRECT_DELETE_VERBS.has(execVerb) ||
           NESTED_POSIX_SHELLS.has(execVerb) ||
@@ -1444,10 +1552,24 @@ function classifyNestedInterpreter(
 }
 
 export function classifyDeleteCommand(input: DeleteGuardInput): DeleteGuardResult {
+  try {
+    return classifyDeleteCommandUnguarded(input);
+  } catch {
+    // A parser failure (e.g. stack overflow on deep nesting) must never let a command through.
+    return {
+      kind: "deny",
+      reason: "the delete guard could not parse this command",
+      offender: input.command,
+    };
+  }
+}
+
+function classifyDeleteCommandUnguarded(input: DeleteGuardInput): DeleteGuardResult {
   const command = input.command.trim();
   if (command.length === 0) return { kind: "none" };
 
   const isWin32 = input.platform === "win32";
+  const powerShellSyntax = input.shell === undefined ? isWin32 : input.shell === "powershell";
   const pathImpl = isWin32 ? NodePath.win32 : NodePath.posix;
   const effectPath = isWin32 ? WIN32_PATH : POSIX_PATH;
 
@@ -1906,14 +2028,16 @@ export function classifyDeleteCommand(input: DeleteGuardInput): DeleteGuardResul
     }
     const cmdTok = unwrappedPreview[0];
     if (cmdTok !== undefined) {
+      // `$x = 1`, `$x=1`, `$env:CI="1"`: a delete on the right-hand side still hits the backstop.
       const isPowerShellVarAssign =
-        isWin32 &&
-        unwrappedPreview.length >= 2 &&
-        unwrappedPreview[1]!.quoted === "none" &&
-        unwrappedPreview[1]!.value === "=" &&
-        /^\$[A-Za-z_][A-Za-z0-9_:]*$/.test(cmdTok.value);
+        powerShellSyntax &&
+        ((unwrappedPreview.length >= 2 &&
+          unwrappedPreview[1]!.quoted === "none" &&
+          unwrappedPreview[1]!.value === "=" &&
+          /^\$[A-Za-z_][A-Za-z0-9_:]*$/.test(cmdTok.value)) ||
+          /^\$[A-Za-z_][A-Za-z0-9_:]*=/.test(cmdTok.value));
       if (!isPowerShellVarAssign) {
-        if (!isWin32 && (cmdTok.value.includes("\\", 1) || cmdTok.raw.includes("\\", 1))) {
+        if (!powerShellSyntax && (cmdTok.value.includes("\\", 1) || cmdTok.raw.includes("\\", 1))) {
           return {
             kind: "deny",
             reason: `Disguised command name "${cmdTok.raw}" containing backslash escape is opaque and blocked`,
@@ -1957,6 +2081,37 @@ export function classifyDeleteCommand(input: DeleteGuardInput): DeleteGuardResul
             "Dynamic iex/Invoke-Expression with non-literal argument is opaque and blocked by the delete guard",
           offender: trimmed,
         };
+      }
+      if (
+        PROCESS_SUBSTITUTION_RE.test(trimmed) &&
+        cmdTok !== undefined &&
+        (cmdTok.value === "." ||
+          compoundVerb === "source" ||
+          compoundVerb === "cmd" ||
+          NESTED_POSIX_SHELLS.has(compoundVerb) ||
+          POWERSHELL_BINARIES.has(compoundVerb) ||
+          JS_INTERPRETERS.has(compoundVerb) ||
+          PYTHON_BINARIES_RE.test(compoundVerb) ||
+          compoundVerb === "perl" ||
+          compoundVerb === "ruby" ||
+          compoundVerb === "php")
+      ) {
+        return {
+          kind: "deny",
+          reason: `Process substitution fed to "${cmdTok.value}" is opaque and blocked by the delete guard`,
+          offender: trimmed,
+        };
+      }
+      if (compoundVerb === "find" || compoundVerb === "xargs") {
+        // `{}` placeholders read as grouping syntax; the -exec / xargs target still needs a check.
+        const launcherVerdict = classifyNestedInterpreter(
+          compoundVerb,
+          unwrappedPreview.slice(1),
+          trimmed,
+          step.receivedPipe,
+          validateScriptPath,
+        );
+        if (launcherVerdict?.kind === "deny") return launcherVerdict;
       }
       hasUnparsedCompoundStep = true;
       currentCwd = "tainted";
@@ -2208,8 +2363,27 @@ export function classifyDeleteCommand(input: DeleteGuardInput): DeleteGuardResul
           }
           return { kind: "ok", base: resolvedBase };
         };
+        // core.worktree persisted in the repo config can point git at any folder, so ask git.
+        const verifyGitWorkTree = (base: string | undefined): DeleteGuardResult | null => {
+          if (input.gitWorkTree === undefined) return null;
+          const cwd =
+            base ?? (currentCwd === "tainted" ? undefined : currentCwd) ?? normalizedHookCwd;
+          const workTree = cwd === null || cwd === undefined ? undefined : input.gitWorkTree(cwd);
+          if (workTree === undefined || workTree.trim().length === 0) {
+            return {
+              kind: "deny",
+              reason: "could not verify which work tree git would delete from",
+              offender: trimmed,
+            };
+          }
+          return validateDeleteOperand(workTree.trim(), trimmed, true);
+        };
 
-        if (subcommand === "worktree") {
+        if (subcommand === "config") {
+          if (args.slice(subIndex + 1).some((tok) => /worktree/i.test(tok.value))) {
+            sawGitEnvOverride = true;
+          }
+        } else if (subcommand === "worktree") {
           const wtSub = args
             .slice(subIndex + 1)
             .find((tok) => !tok.value.startsWith("-"))
@@ -2226,7 +2400,8 @@ export function classifyDeleteCommand(input: DeleteGuardInput): DeleteGuardResul
           let dryRun = false;
           let endOfFlags = false;
           const pathspecs: Array<string> = [];
-          for (const tok of cleanArgs) {
+          for (let i = 0; i < cleanArgs.length; i += 1) {
+            const tok = cleanArgs[i]!;
             if (endOfFlags) {
               pathspecs.push(tok.value);
               continue;
@@ -2237,10 +2412,27 @@ export function classifyDeleteCommand(input: DeleteGuardInput): DeleteGuardResul
             }
             if (tok.quoted === "none" && tok.value.startsWith("--")) {
               if (tok.value === "--dry-run") dryRun = true;
+              if (
+                tok.value === "--pathspec-from-file" ||
+                tok.value.startsWith("--pathspec-from-file=")
+              ) {
+                return {
+                  kind: "deny",
+                  reason: "git clean --pathspec-from-file is opaque and blocked",
+                  offender: trimmed,
+                };
+              }
+              // `--exclude <pattern>` takes a value; `--exclude=<pattern>` does not.
+              if (tok.value === "--exclude") i += 1;
               continue;
             }
             if (tok.quoted === "none" && tok.value.startsWith("-") && tok.value.length > 1) {
-              if (tok.value.includes("n")) dryRun = true;
+              const cluster = tok.value.slice(1);
+              const excludeAt = cluster.indexOf("e");
+              const flags = excludeAt >= 0 ? cluster.slice(0, excludeAt) : cluster;
+              if (flags.includes("n")) dryRun = true;
+              // `-e <pattern>` (or `-xde <pattern>`) consumes the next token; `-e<pattern>` does not.
+              if (excludeAt === cluster.length - 1) i += 1;
               continue;
             }
             pathspecs.push(tok.value);
@@ -2273,6 +2465,8 @@ export function classifyDeleteCommand(input: DeleteGuardInput): DeleteGuardResul
               const specCheck = validateDeleteOperand(spec, trimmed, true, gitBase.base);
               if (specCheck !== null) return specCheck;
             }
+            const workTreeCheck = verifyGitWorkTree(gitBase.base);
+            if (workTreeCheck !== null) return workTreeCheck;
             sawAllowedDelete = true;
             positivelyClassified = true;
           }
@@ -2286,7 +2480,8 @@ export function classifyDeleteCommand(input: DeleteGuardInput): DeleteGuardResul
             };
           }
           const rmArgs = args.slice(subIndex + 1);
-          let dryRun = false;
+          // `--cached` only drops paths from the index; it never touches files on disk.
+          let dryRun = rmArgs.some((tok) => tok.quoted === "none" && tok.value === "--cached");
           let endOfFlags = false;
           const operands: Array<string> = [];
           for (const tok of rmArgs) {
@@ -2346,6 +2541,8 @@ export function classifyDeleteCommand(input: DeleteGuardInput): DeleteGuardResul
               const verdict = validateDeleteOperand(operand, trimmed, false, gitBase.base);
               if (verdict !== null) return verdict;
             }
+            const workTreeCheck = verifyGitWorkTree(gitBase.base);
+            if (workTreeCheck !== null) return workTreeCheck;
             sawAllowedDelete = true;
             positivelyClassified = true;
           }
@@ -2414,7 +2611,7 @@ export function classifyDeleteCommand(input: DeleteGuardInput): DeleteGuardResul
     };
   }
 
-  if (sawGitEnvOverride && sawDeletingGitCommand) {
+  if (sawDeletingGitCommand && (sawGitEnvOverride || GIT_WORKTREE_CONFIG_TEXT_RE.test(command))) {
     return {
       kind: "deny",
       reason: "git environment variable override is blocked on deleting git commands",
