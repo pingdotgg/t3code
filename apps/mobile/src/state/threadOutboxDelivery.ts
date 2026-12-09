@@ -988,6 +988,10 @@ export function createThreadOutboxDelivery(): {
       settings,
       currentConfig.providers,
     );
+    const seenThreadModelSelection =
+      queuedMessage.seenThreadModelSelection === undefined
+        ? {}
+        : { seenThreadModelSelection: queuedMessage.seenThreadModelSelection };
     if (queuedMessage.compactBeforeSend === true) {
       if (!hasAccess()) return;
       // Queued, since steering a running turn with a compaction is rejected.
@@ -1005,6 +1009,7 @@ export function createThreadOutboxDelivery(): {
             idleCompaction: "onReturn",
           },
           modelSelection: sendSettings.modelSelection,
+          ...seenThreadModelSelection,
           runtimeMode: sendSettings.runtimeMode,
           interactionMode: sendSettings.interactionMode,
           createdAt: queuedMessage.createdAt,
@@ -1041,6 +1046,7 @@ export function createThreadOutboxDelivery(): {
           attachments: prepared.attachments,
         },
         modelSelection: sendSettings.modelSelection,
+        ...seenThreadModelSelection,
         titleSeed: deriveThreadTitleSeed(
           { text: queuedMessage.text, attachments: queuedMessage.attachments },
           m,

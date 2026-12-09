@@ -923,6 +923,7 @@ export function useThreadComposerState(input: {
       attachments,
       context: draft.context,
       modelSelection,
+      seenThreadModelSelection: thread.modelSelection,
       runtimeMode: draft.runtimeMode ?? thread.runtimeMode,
       interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
       ...(compactBeforeSend
@@ -1026,6 +1027,7 @@ export function useThreadComposerState(input: {
       restoreToDraft: false,
       attachments: [],
       modelSelection,
+      seenThreadModelSelection: thread.modelSelection,
       runtimeMode: thread.runtimeMode,
       interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
       createdAt: metadata.createdAt,

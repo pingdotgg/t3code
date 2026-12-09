@@ -580,6 +580,28 @@ describe("compaction before a queued send", () => {
     ]);
     expect(remaining()).toEqual([]);
   });
+
+  it("sends the thread model a pick was queued over, also after a restart", async () => {
+    setOperateGrant("secondary", true);
+    const seenThreadModelSelection = { instanceId: ProviderInstanceId.make("codex"), model: "old" };
+    const queued = message({
+      compactBeforeSend: true,
+      dispatchMode: "queue",
+      modelSelection: { instanceId: ProviderInstanceId.make("claudeAgent"), model: "haiku" },
+      seenThreadModelSelection,
+    });
+    await state.manager.enqueue(queued);
+    state.start
+      .mockResolvedValueOnce(AsyncResult.success({}))
+      .mockResolvedValueOnce(AsyncResult.failure(Cause.fail(new Error("Socket is not connected"))));
+    await runDrain();
+    state.cleanups.splice(0).forEach((cleanup) => cleanup());
+    await runDrain();
+    expect(state.start.mock.calls.map(([call]) => call.input)).toEqual(
+      Array.from({ length: 4 }, () => expect.objectContaining({ seenThreadModelSelection })),
+    );
+    expect(remaining()).toEqual([]);
+  });
 });
 
 describe("queued delivery timing", () => {

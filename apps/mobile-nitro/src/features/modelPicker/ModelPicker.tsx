@@ -53,8 +53,8 @@ import {
   newChatDraftAtom,
 } from "../../state/newChat.ts";
 import { serverEnvironment } from "../../state/server.ts";
+import { type ComposerSettings, livePick } from "../../state/composerPick.ts";
 import {
-  type ComposerSettings,
   composerSettingsAtom,
   environmentProjects,
   environmentThreadShells,
@@ -144,7 +144,7 @@ export function useThreadPicks(ref: ThreadRef | null) {
       : NO_PROJECT,
   );
   const selection: ModelSelection | null =
-    settings.modelSelection ??
+    livePick(settings, shell?.modelSelection) ??
     (shell
       ? resolveUnstartedThreadModelSelection(shell, config?.providers ?? [], () =>
           defaultNewThreadModel(config, project),

@@ -490,6 +490,24 @@ describe("mobile composer drafts", () => {
     expect(getComposerDraftSnapshot(key)).toEqual({ ...before, modelSelection: undefined });
   });
 
+  it("drops a held pick once another client moves the thread to a third model", () => {
+    const environmentId = EnvironmentId.make("environment-1");
+    const threadId = ThreadId.make("thread-1");
+    const key = `${environmentId}:${threadId}`;
+    const h = modelReconciliationHarness(environmentId, threadId);
+    setComposerDraftText(key, "keep this follow-up");
+    updateComposerDraftSettings(key, {
+      modelSelection: { instanceId: ProviderInstanceId.make("claudeAgent"), model: "haiku" },
+    });
+    h.flush();
+    const before = getComposerDraftSnapshot(key);
+
+    h.update({ status: "running" });
+    expect(getComposerDraftSnapshot(key)).toEqual(before);
+    h.update({ modelSelection: { ...h.model(), model: "moved-by-another-client" } });
+    expect(getComposerDraftSnapshot(key)).toEqual({ ...before, modelSelection: undefined });
+  });
+
   it("retains an unavailable provider pick through differing durable model updates", () => {
     const environmentId = EnvironmentId.make("environment-1");
     const threadId = ThreadId.make("thread-1");

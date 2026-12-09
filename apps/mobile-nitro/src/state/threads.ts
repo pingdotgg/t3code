@@ -29,6 +29,7 @@ import {
 } from "@t3tools/contracts";
 import { restoreAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
+import { type ComposerSettings, livePick } from "./composerPick.ts";
 import { Atom } from "effect/reactivity";
 
 import { createForegroundReturnTracker } from "../connection/appStateWakeups.ts";
@@ -179,10 +180,14 @@ export function projectAtomOrNone(
 type ThreadRef = { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
 
 /** The composer's pending picks for a thread, as apps/mobile keeps them in its draft settings. */
-export type ComposerSettings = {
-  readonly modelSelection?: ModelSelection;
-  readonly runtimeMode?: RuntimeMode;
-};
+function withoutPick(
+  settings: ComposerSettings,
+  pick: ModelSelection | undefined,
+): ComposerSettings {
+  if (settings.modelSelection !== pick) return settings;
+  const { modelSelection: _pick, pickedOver: _pickedOver, ...rest } = settings;
+  return rest;
+}
 
 const composerSettingsFamily = Atom.family((_key: string) =>
   Atom.make<ComposerSettings>({}).pipe(Atom.keepAlive),
@@ -206,8 +211,12 @@ function updateComposerSettings(
  */
 export function selectThreadModel(ref: ThreadRef, modelSelection: ModelSelection) {
   const pick = { ...modelSelection };
-  updateComposerSettings(ref, (current) => ({ ...current, modelSelection: pick }));
   const thread = appAtomRegistry.get(environmentThreadShells.threadShellAtom(ref));
+  updateComposerSettings(ref, (current) => ({
+    ...current,
+    modelSelection: pick,
+    ...(thread ? { pickedOver: thread.modelSelection } : {}),
+  }));
   if (thread?.modelSelection.instanceId !== pick.instanceId) return;
   void runAtomCommand(appAtomRegistry, threadEnvironment.setModelSelection, {
     environmentId: ref.environmentId,
@@ -215,9 +224,7 @@ export function selectThreadModel(ref: ThreadRef, modelSelection: ModelSelection
   }).then((result) => {
     // Released on the reply, so a later pick from another client shows.
     if (result._tag !== "Success") return;
-    updateComposerSettings(ref, ({ modelSelection: current, ...rest }) =>
-      current === pick ? rest : { ...rest, ...(current ? { modelSelection: current } : {}) },
-    );
+    updateComposerSettings(ref, (current) => withoutPick(current, pick));
   });
 }
 
@@ -259,9 +266,17 @@ export function sendMessage(
   const thread = appAtomRegistry.get(environmentThreadDetails.threadAtom(input));
   if (thread === null) return Promise.resolve(null);
   const settings = appAtomRegistry.get(composerSettingsAtom(input));
-  const pick = input.modelSelection ?? settings.modelSelection;
+  const threadModelSelection = thread.projection.thread.modelSelection;
+  const storedPick = livePick(settings, threadModelSelection);
+  if (settings.modelSelection && !storedPick) {
+    updateComposerSettings(input, (current) => withoutPick(current, settings.modelSelection));
+  }
+  const pick = input.modelSelection ?? storedPick;
   const modelSelection =
-    pick && !modelSelectionsEqual(pick, thread.projection.thread.modelSelection) ? pick : undefined;
+    pick && !modelSelectionsEqual(pick, threadModelSelection) ? pick : undefined;
+  // A pick older than another client's, an agent's or a seat move's change must not undo it.
+  const seenThreadModelSelection =
+    (pick === settings.modelSelection ? settings.pickedOver : undefined) ?? threadModelSelection;
   const running = thread.projection.runs.some((run) => BUSY_THREAD_STATUSES.has(run.status));
   // Queued, since steering a running turn with a compaction is rejected.
   const dispatchMode = input.compactFirst
@@ -288,7 +303,7 @@ export function sendMessage(
             attachments: [],
             idleCompaction: "onReturn",
           },
-          ...(modelSelection ? { modelSelection } : {}),
+          ...(modelSelection ? { modelSelection, seenThreadModelSelection } : {}),
           runtimeMode,
           interactionMode,
           dispatchMode: "queue",
@@ -310,7 +325,7 @@ export function sendMessage(
           attachments: input.attachments ?? [],
           ...(input.context === undefined ? {} : { context: input.context }),
         },
-        ...(modelSelection ? { modelSelection } : {}),
+        ...(modelSelection ? { modelSelection, seenThreadModelSelection } : {}),
         runtimeMode,
         interactionMode,
         dispatchMode,
@@ -323,9 +338,7 @@ export function sendMessage(
       : compaction.then((result) => (result._tag === "Success" ? send() : result))
   ).then((result) => {
     if (result._tag === "Success" && pick !== undefined) {
-      updateComposerSettings(input, ({ modelSelection: current, ...rest }) =>
-        current === pick ? rest : { ...rest, ...(current ? { modelSelection: current } : {}) },
-      );
+      updateComposerSettings(input, (current) => withoutPick(current, pick));
     }
     return result;
   });

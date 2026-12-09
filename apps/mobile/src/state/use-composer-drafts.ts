@@ -32,7 +32,7 @@ import type {
   EnvironmentShellState,
   EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
-import { draftModelPickMatchesThread } from "@t3tools/shared/model";
+import { draftModelPickMatchesThread, modelSelectionsEqual } from "@t3tools/shared/model";
 
 import { writeFileAtomically } from "../lib/atomic-file";
 import { createComposerContextHistory, referencedComposerContext } from "../lib/composerContext";
@@ -1740,16 +1740,19 @@ export function subscribeComposerDraftModelReconciliation(input: {
     input.threadRefsAtom,
     (refs) => new Set(refs.map(scopedThreadKey)),
   );
-  const matchesAtom = Atom.make((get) => {
+  const candidatesAtom = Atom.make((get) => {
     const threadKeys = get(threadKeysAtom);
-    const matches: Array<readonly [string, ComposerDraft]> = [];
+    const candidates: Array<{
+      readonly key: string;
+      readonly draft: ComposerDraft;
+      readonly pick: ModelSelection;
+      readonly thread: ModelSelection;
+    }> = [];
     for (const [key, draft] of Object.entries(get(draftsAtom))) {
-      if (!draft.modelSelection || isNewTaskDraftKey(key) || isQueuedEditDraftKey(key)) continue;
+      const pick = draft.modelSelection;
+      if (!pick || isNewTaskDraftKey(key) || isQueuedEditDraftKey(key)) continue;
       const ref = parseScopedThreadKey(key);
-      if (!ref || !threadKeys.has(key)) continue;
-      const thread = get(input.threadShellAtom(ref));
-      if (!thread || !draftModelPickMatchesThread(draft.modelSelection, thread.modelSelection))
-        continue;
+      if (!ref || !threadKeys.has(key) || !get(input.threadShellAtom(ref))) continue;
       // The pick can match an old model while an earlier pick in flight still replaces it.
       if (get(input.pendingThreadIdsAtom(ref.environmentId)).has(ref.threadId)) continue;
       // Status and selection must come from the same emission; derived atoms can update apart.
@@ -1758,23 +1761,43 @@ export function subscribeComposerDraftModelReconciliation(input: {
       const authoritativeThread = Option.getOrNull(shell.snapshot)?.threads.find(
         (candidate) => candidate.id === ref.threadId,
       );
-      if (
-        authoritativeThread &&
-        draftModelPickMatchesThread(draft.modelSelection, authoritativeThread.modelSelection)
-      ) {
-        matches.push([key, draft]);
+      if (authoritativeThread) {
+        candidates.push({ key, draft, pick, thread: authoritativeThread.modelSelection });
       }
     }
-    return matches;
+    return candidates;
   });
+  // The thread model each pick was made over. Once another client, an agent or a seat move
+  // changes the thread, the pick is stale and the composer follows the thread again.
+  const pickedOver = new Map<string, { readonly pick: ModelSelection; thread: ModelSelection }>();
+  // A pick restored from storage may predate a move made while this app was closed.
+  const restoredPicks = new Set(
+    Object.values(appAtomRegistry.get(composerDraftsAtom)).map((draft) => draft.modelSelection),
+  );
   const unsubscribeMatches = input.registry.subscribe(
-    matchesAtom,
-    (matches) => {
-      if (matches.length === 0) return;
+    candidatesAtom,
+    (candidates) => {
+      const released: Array<readonly [string, ComposerDraft]> = [];
+      for (const { key, draft, pick, thread } of candidates) {
+        const seen = pickedOver.get(key);
+        if (draftModelPickMatchesThread(pick, thread)) {
+          released.push([key, draft]);
+        } else if (seen?.pick !== pick && !restoredPicks.has(pick)) {
+          pickedOver.set(key, { pick, thread });
+        } else if (seen?.pick === pick && !modelSelectionsEqual(seen.thread, thread)) {
+          released.push([key, draft]);
+        }
+      }
+      const drafts = appAtomRegistry.get(composerDraftsAtom);
+      for (const [key, seen] of pickedOver) {
+        if (drafts[key]?.modelSelection !== seen.pick) pickedOver.delete(key);
+      }
+      if (released.length === 0) return;
       updateComposerDrafts((current) => {
         let next = current;
-        for (const [key, matchedDraft] of matches) {
+        for (const [key, matchedDraft] of released) {
           if (next[key] !== matchedDraft) continue;
+          pickedOver.delete(key);
           const { modelSelection: _modelSelection, ...draft } = matchedDraft;
           next = withComposerDraft(next, key, draft);
         }
