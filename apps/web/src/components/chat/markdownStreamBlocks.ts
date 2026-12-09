@@ -7,6 +7,10 @@ const REFERENCE_DEFINITION_PATTERN =
   /^[ \t]*(?:(?:>|[-*+](?=[ \t])|\d{1,9}[.)](?=[ \t]))[ \t]*)*\[(?:\\[\s\S]|[^[\]\\])+\]:/m;
 // A backtick fence's info string cannot contain a backtick, so "```a``` is inline" is a code span.
 const FENCE_PATTERN = /^ {0,3}(`{3,}(?![^`\n]*`)|~{3,})/;
+// Raw HTML that closes or scopes a paragraph in wordsHast can stay open past the next blank line.
+const UNCLOSED_HTML_PATTERN =
+  /<(?:address|applet|article|aside|blockquote|button|caption|center|d[dlt]|details|dialog|dir|div|fieldset|fig(?:caption|ure)|footer|form|h[1-6]|header|hgroup|hr|li|listing|main|marquee|menu|nav|object|ol|p|plaintext|pre|search|section|summary|t[dh]|table|template|ul|xmp)(?![\w:-])/i;
+const CODE_SPAN_PATTERN = /(?<![`\\])(`+)(?!`).*?(?<!`)\1(?!`)/g;
 const BLANK_LINE_PATTERN = /^[ \t]*$/;
 // After a blank line these still continue the previous block: a list item or indented content.
 const CONTINUATION_PATTERN = /^(?:[ \t]|(?:[-*+]|\d{1,9}[.)])(?:[ \t]|$))/;
@@ -85,6 +89,11 @@ export function splitMarkdownBlocks(text: string): string[] | null {
       afterBlankLine = true;
     } else {
       if (headingNeedsWholeDocument(line, mayUnderline)) return null;
+      if (
+        UNCLOSED_HTML_PATTERN.test(line) &&
+        UNCLOSED_HTML_PATTERN.test(line.replace(CODE_SPAN_PATTERN, ""))
+      )
+        return null;
       afterContentLine = opener === undefined;
       if (
         afterBlankLine &&
