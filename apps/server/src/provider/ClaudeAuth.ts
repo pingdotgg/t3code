@@ -23,7 +23,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 /**
  * Sign-in runs the unmodified `claude auth login` and only passes the one-time code from claude.ai
- * to its stdin. T3 Code never reads, stores, or sends Claude's credentials: success is the CLI's
+ * to its stdin. K3 Code never reads, stores, or sends Claude's credentials: success is the CLI's
  * exit code plus `claude auth status`.
  */
 const CLAUDE_AUTH_METHODS: ReadonlyArray<ProviderAuthMethod> = [

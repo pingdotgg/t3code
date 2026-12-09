@@ -34,7 +34,7 @@ describe("crashLog.logic", () => {
 
   it("formats empty and populated crash reports", () => {
     expect(formatStartupCrashReport([], { version: "1.0 (34)" })).toBe(
-      "T3 Code 1.0 (34)\nNo startup crashes recorded.",
+      "K3 Code 1.0 (34)\nNo startup crashes recorded.",
     );
     const record = createStartupCrashRecord(
       new TypeError("cannot read x"),
@@ -43,7 +43,7 @@ describe("crashLog.logic", () => {
     );
     expect(record.frames).toContain("Screen (Screen.tsx:10:2)");
     const report = formatStartupCrashReport([record], { version: "1.0 (34)" });
-    expect(report).toContain("T3 Code 1.0 (34)");
+    expect(report).toContain("K3 Code 1.0 (34)");
     expect(report).toContain("2026-12-01T12:00:00.000Z");
     expect(report).toContain("TypeError: cannot read x");
   });

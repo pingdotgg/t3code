@@ -110,7 +110,16 @@ it("shows each Codex account's own quota before choosing a model", async () => {
       skills: [],
       usageLimits: {
         checkedAt,
-        windows: [{ id: "primary", kind: "session" as const, label: "Session", usedPercent }],
+        windows: [
+          {
+            id: "primary",
+            kind: "session" as const,
+            label: "Session",
+            windowDurationMins: 300,
+            usedPercent,
+          },
+          { id: "secondary", kind: "weekly" as const, label: "Weekly", usedPercent: 84 },
+        ],
       },
     })),
   );
@@ -128,13 +137,18 @@ it("shows each Codex account's own quota before choosing a model", async () => {
     />,
   );
   await screen.getByRole("button", { name: "Choose account" }).click();
-  await page.getByRole("button", { name: "Account 0 · Session: 79% left" }).click();
-  await expect
-    .element(page.getByText("Account 0 · Session: 79% left", { exact: true }).first())
-    .toBeVisible();
-  await page.getByRole("button", { name: "Account 1 · Session: 0% left" }).click();
-  await expect
-    .element(page.getByText("Account 1 · Session: 0% left", { exact: true }).first())
-    .toBeVisible();
+  const firstAccount = page.getByRole("button", {
+    name: "Account 0 · 5h: 79% left · Weekly: 16% left",
+  });
+  await expect.element(firstAccount.getByText("5h", { exact: true })).toBeVisible();
+  await expect.element(firstAccount.getByText("Weekly", { exact: true })).toBeVisible();
+  await expect.element(firstAccount.getByText("79%", { exact: true })).toBeVisible();
+  const usage = page.getByRole("group", { name: "Usage limits" });
+  await expect.element(usage.getByText("Account 0", { exact: true })).toBeVisible();
+  await expect.element(usage.getByText("79% left", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Account 1 · 5h: 0% left · Weekly: 16% left" }).click();
+  await expect.element(usage.getByText("Account 1", { exact: true })).toBeVisible();
+  await expect.element(usage.getByText("0% left", { exact: true })).toBeVisible();
+  await expect.element(page.getByRole("option", { name: /Shared model/ })).toBeVisible();
   expect(onChange).not.toHaveBeenCalled();
 });

@@ -135,7 +135,7 @@ export function buildAgentActivityWidgetPayload(
     return {
       props: {
         text: agentActivityText(0, resolve),
-        title: "T3 Code",
+        title: "K3 Code",
         subtitle:
           source.kind === "signed-out"
             ? resolve(msg`Sign in to ${{ product: "T3 Connect" }} to see agents`)

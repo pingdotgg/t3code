@@ -308,7 +308,7 @@ function kindExplanation(
       return pressure === null || pressure.diskFreeBytes === null
         ? resolve(msg("Agents fail once the disk is full. Remove worktrees you no longer need."))
         : resolve(
-            msg`${{ free: formatBytes(pressure.diskFreeBytes) }} left where T3 Code keeps its data and worktrees. Agents fail once it is full. Remove worktrees you no longer need.`,
+            msg`${{ free: formatBytes(pressure.diskFreeBytes) }} left where K3 Code keeps its data and worktrees. Agents fail once it is full. Remove worktrees you no longer need.`,
           );
     case "cpu":
       return resolve(

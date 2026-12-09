@@ -159,7 +159,7 @@ export const makeAcpMcpOverAcpBridge = Effect.fn("AcpMcpOverAcpBridge.make")(fun
             () => response.body?.cancel().catch(() => undefined) ?? Promise.resolve(),
           );
           return yield* new AcpMcpOverAcpError({
-            message: `T3 Code MCP endpoint responded with HTTP ${response.status}.`,
+            message: `K3 Code MCP endpoint responded with HTTP ${response.status}.`,
           });
         }
         const payloads = [...(yield* Stream.runCollect(responsePayloads(response, bridgeError)))];
@@ -211,7 +211,7 @@ export const makeAcpMcpOverAcpBridge = Effect.fn("AcpMcpOverAcpBridge.make")(fun
       });
       if (!response.ok && response.status !== 404) {
         return yield* new AcpMcpOverAcpError({
-          message: `T3 Code MCP endpoint rejected disconnect with HTTP ${response.status}.`,
+          message: `K3 Code MCP endpoint rejected disconnect with HTTP ${response.status}.`,
         });
       }
       yield* Effect.promise(
@@ -224,7 +224,7 @@ export const makeAcpMcpOverAcpBridge = Effect.fn("AcpMcpOverAcpBridge.make")(fun
         orElse: () =>
           Effect.fail(
             new AcpMcpOverAcpError({
-              message: "T3 Code MCP endpoint did not answer disconnect.",
+              message: "K3 Code MCP endpoint did not answer disconnect.",
             }),
           ),
       }),

@@ -961,7 +961,7 @@ export function ReadAloudSettingsSection() {
                     ? readAloudController.stop()
                     : void readAloudController.start(
                         "read-aloud-preview",
-                        gt`This is T3 Code. Your agent’s response is ready to read aloud.`,
+                        gt`This is K3 Code. Your agent’s response is ready to read aloud.`,
                         settings,
                       )
                 }

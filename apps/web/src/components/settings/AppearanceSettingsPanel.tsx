@@ -49,7 +49,7 @@ const ENVIRONMENT_IDENTIFICATION_LABELS: Record<EnvironmentIdentificationMode, s
 };
 
 // The default "artwork" follows the running channel, so it is labeled as that channel's art,
-// or as "None" on Latest. The other channel's art is offered as a fixed choice.
+// or as mist on Latest. The other channel's art is offered as a fixed choice.
 function environmentIdentificationOptions(
   stageVariant: SidebarStageBackdropVariant | null,
 ): ReadonlyArray<readonly [EnvironmentIdentificationMode, string]> {
@@ -70,9 +70,10 @@ function environmentIdentificationOptions(
     ];
   }
   return [
-    ["artwork", msg("None")],
+    ["artwork", msg("Mist")],
     ["nightly-artwork", msg("Nightly artwork")],
     ["dev-artwork", msg("Dev artwork")],
+    ["none", msg("None")],
   ];
 }
 
@@ -128,12 +129,12 @@ export function AppearanceSettingsPanel() {
       settings.environmentIdentificationMode,
     ) !== null;
   const environmentIdentificationDescription = themeHidesEnvironmentArtwork
-    ? environmentStageVariant
+    ? environmentStageVariant !== "mist"
       ? gt`Only built-in themes show artwork, so this theme shows the version pill.`
       : gt`Only built-in themes show artwork.`
-    : environmentStageVariant
+    : environmentStageVariant !== "mist"
       ? gt`Choose how Dev and Nightly environments are identified.`
-      : gt`Show Dev or Nightly artwork in the sidebar header.`;
+      : gt`Choose the artwork in the sidebar header.`;
   const glassOpacityRatio =
     (settings.glassOpacity - MIN_GLASS_OPACITY) / (MAX_GLASS_OPACITY - MIN_GLASS_OPACITY);
   const glassOpacitySliderStyle = {

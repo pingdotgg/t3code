@@ -8,6 +8,7 @@ import { mFallback, msg, plural, part, type Msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 import {
+  accountUsageWindows,
   collectExternalUsageLinks as collectExternalUsageLinksWith,
   cursorUsageWindowDetails as cursorUsageWindowDetailsBase,
   type LimitPool,
@@ -41,21 +42,43 @@ const CURSOR_USAGE_WINDOW_COPY: Readonly<
 };
 
 /** @public */
+export function pickerQuotaDetails(
+  limits: ServerProviderUsageLimits | undefined,
+  resolve: M = mFallback,
+  model?: string,
+) {
+  const windows = accountUsageWindows(limits, model).map((window) => {
+    const label =
+      window.label === "Session" && window.windowDurationMins === 300
+        ? resolve(msg({ context: "five-hour usage window" })`5h`)
+        : window.label === "Weekly"
+          ? resolve(msg("Weekly"))
+          : window.label;
+    const remaining = remainingPercent(window);
+    return {
+      window,
+      label,
+      remaining,
+      description: resolve(msg`${{ label }}: ${{ remaining }}% left`),
+    };
+  });
+  const limiting = windows.reduce<(typeof windows)[number] | undefined>(
+    (lowest, window) =>
+      lowest === undefined || window.remaining < lowest.remaining ? window : lowest,
+    undefined,
+  );
+  return {
+    windows,
+    limiting,
+    summary: windows.map((window) => window.description).join(" · ") || undefined,
+  };
+}
+
 export function pickerQuotaSummary(
   limits: ServerProviderUsageLimits | undefined,
   resolve: M = mFallback,
-): string | undefined {
-  if (!limits || limits.unavailable) return undefined;
-  const windows = limits.windows.filter(
-    (window) => !window.modelIds?.length && !window.providerIds?.length,
-  );
-  return (
-    windows
-      .map((window) =>
-        resolve(msg`${{ label: window.label }}: ${{ remaining: remainingPercent(window) }}% left`),
-      )
-      .join(" · ") || undefined
-  );
+) {
+  return pickerQuotaDetails(limits, resolve).summary;
 }
 
 /** @public */

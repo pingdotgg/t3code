@@ -1,5 +1,4 @@
-import { accountHeadroom } from "@t3tools/shared/usageLimits";
-import { pickerQuotaSummary } from "@t3tools/shared/usageLimitsCopy";
+import { pickerQuotaDetails } from "@t3tools/shared/usageLimitsCopy";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import type { ChatComposerProps } from "./ChatComposer";
 import type { PromptUltrathink } from "./TraitsPicker";
@@ -154,13 +153,9 @@ export function ComposerControlsBar(props: {
   const gt = useGT();
   const m = useMessages();
   const account = providerInstanceEntries.find((entry) => entry.instanceId === selectedInstanceId);
-  const remaining = multipleModelSelections?.length
-    ? undefined
-    : accountHeadroom(account?.snapshot.usageLimits, selectedModel);
-  const quotaLabel = remaining === undefined ? "" : gt`${{ remaining }}% left`;
-  const quotaDetail = [account?.displayName, pickerQuotaSummary(account?.snapshot.usageLimits, m)]
-    .filter(Boolean)
-    .join(" · ");
+  const quotas = pickerQuotaDetails(account?.snapshot.usageLimits, m, selectedModel);
+  const limitingQuota = multipleModelSelections?.length ? undefined : quotas.limiting;
+  const quotaDetail = [account?.displayName, quotas.summary].filter(Boolean).join(" · ");
   const applyThreadModelPick = useApplyThreadModelPick();
   const applyRouteThreadModelPick = useStableCallback(() => applyThreadModelPick(routeThreadRef));
   const traitsInput = resolveComposerTraitsInput({
@@ -279,7 +274,7 @@ export function ComposerControlsBar(props: {
     </ComposerControl>
   ) : (
     <>
-      {remaining !== undefined ? (
+      {limitingQuota ? (
         <div className="flex shrink-0 items-center gap-0.5">
           <SharedTooltipTrigger
             label={quotaDetail}
@@ -288,10 +283,15 @@ export function ComposerControlsBar(props: {
                 size={controlSize}
                 aria-label={quotaDetail}
                 onClick={() => onModelPickerOpenChange(true)}
-                className={cn("gap-1 tabular-nums", remaining <= 15 && "text-warning")}
+                className={cn(
+                  "gap-1 tabular-nums",
+                  limitingQuota.remaining === 0
+                    ? "font-semibold text-destructive"
+                    : limitingQuota.remaining <= 15 && "font-semibold text-warning-foreground",
+                )}
               >
                 <GaugeIcon className="size-3.5" />
-                <span>{quotaLabel}</span>
+                <span className="max-w-36 truncate">{limitingQuota.description}</span>
               </ComposerControl>
             }
           />

@@ -162,7 +162,7 @@ const newDeviceNotices = createApprovalPromptQueue<NewDeviceNotice>((_notice, an
       notice.hosts.length === 1
         ? notice.devices.length === 1
           ? m(
-              msg`${{ device: firstDevice }} connected through ${{ product: "T3 Connect" }}. If this was not you, remove it in Settings → Access in T3 Code on that computer.`,
+              msg`${{ device: firstDevice }} connected through ${{ product: "T3 Connect" }}. If this was not you, remove it in Settings → Access in K3 Code on that computer.`,
             )
           : m(
               msg`${plural(
@@ -171,11 +171,11 @@ const newDeviceNotices = createApprovalPromptQueue<NewDeviceNotice>((_notice, an
                   one: part`${{ count: notice.devices.length }} device`,
                   other: part`${{ count: notice.devices.length }} devices`,
                 },
-              )} connected through ${{ product: "T3 Connect" }}. If this was not you, remove them in Settings → Access in T3 Code on that computer.`,
+              )} connected through ${{ product: "T3 Connect" }}. If this was not you, remove them in Settings → Access in K3 Code on that computer.`,
             )
         : notice.devices.length === 1
           ? m(
-              msg`${{ device: firstDevice }} connected through ${{ product: "T3 Connect" }}. If this was not you, remove it in Settings → Access in T3 Code on each computer.`,
+              msg`${{ device: firstDevice }} connected through ${{ product: "T3 Connect" }}. If this was not you, remove it in Settings → Access in K3 Code on each computer.`,
             )
           : m(
               msg`${plural(
@@ -184,7 +184,7 @@ const newDeviceNotices = createApprovalPromptQueue<NewDeviceNotice>((_notice, an
                   one: part`${{ count: notice.devices.length }} device`,
                   other: part`${{ count: notice.devices.length }} devices`,
                 },
-              )} connected through ${{ product: "T3 Connect" }}. If this was not you, remove them in Settings → Access in T3 Code on each computer.`,
+              )} connected through ${{ product: "T3 Connect" }}. If this was not you, remove them in Settings → Access in K3 Code on each computer.`,
             ),
       [{ title: m(msg("OK")), style: "default" }],
     );

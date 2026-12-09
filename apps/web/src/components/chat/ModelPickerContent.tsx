@@ -1,4 +1,5 @@
-import { pickerQuotaSummary } from "@t3tools/shared/usageLimitsCopy";
+import { accountUsageWindows } from "@t3tools/shared/usageLimits";
+import { pickerQuotaDetails } from "@t3tools/shared/usageLimitsCopy";
 import { T, useGT, useLocale, useMessages, plural, part } from "gt-react";
 import { useLegendListRef } from "~/hooks/useLegendListRef";
 import {
@@ -30,6 +31,7 @@ import {
 } from "react";
 import { ChevronRightIcon } from "lucide-react";
 import { ModelListRow } from "./ModelListRow";
+import { ModelPickerAccountUsage } from "./ModelPickerQuota";
 import { ModelPickerSidebar } from "./ModelPickerSidebar";
 import { useProviderWorkspaceSnapshotRefresh } from "./useProviderWorkspaceSnapshotRefresh";
 import { getProviderStatusMessage, hasProviderSetup } from "./ProviderStatusBanner";
@@ -179,6 +181,7 @@ const MODEL_LIST_ESTIMATED_ITEM_SIZE = 32;
 const ROW_UNITS = 8;
 const ROW_SEPARATOR_UNITS = 0.5;
 const LIST_CHROME_UNITS = 15.5;
+const QUOTA_CHROME_UNITS = 18;
 
 function ModelListSeparator() {
   return <div className="h-0.5" />;
@@ -699,6 +702,9 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     return [...available, ...disabled];
   })();
   const showSidebar = !isSearching && sidebarInstanceEntries.length > 0;
+  const hasAccountQuotas = sidebarInstanceEntries.some(
+    ({ snapshot }) => accountUsageWindows(snapshot.usageLimits).length > 0,
+  );
   const instanceOrder = instanceEntries.map((entry) => entry.instanceId);
 
   const filteredModels = (() => {
@@ -811,7 +817,11 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
 
   const selectedEntry =
     selectedInstanceId === "favorites" ? undefined : entryByInstanceId.get(selectedInstanceId);
-  const quota = pickerQuotaSummary(selectedEntry?.snapshot.usageLimits, messages);
+  const { windows: accountQuotas } = pickerQuotaDetails(
+    selectedEntry?.snapshot.usageLimits,
+    messages,
+  );
+  const chromeUnits = LIST_CHROME_UNITS + (hasAccountQuotas ? QUOTA_CHROME_UNITS : 0);
   const providerSetupEntries =
     !isSearching && canOpenProviderSetup
       ? instanceEntries.filter(
@@ -965,8 +975,10 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
       <div
         ref={pickerContentRef}
         className={cn(
-          "relative flex w-screen max-w-104 flex-row overflow-hidden",
-          props.docked ? "max-sm:h-56 max-sm:w-full max-sm:max-w-none" : "max-h-86.5",
+          "relative flex min-w-0 overflow-hidden",
+          props.docked
+            ? "flex-1 max-sm:flex-[1.6_1_0%]"
+            : "w-108 max-w-(--available-width) max-h-[min(var(--available-height),21.625rem)]",
         )}
         // Docked, the popup sets the height; a minimum here would overflow short windows.
         style={
@@ -975,7 +987,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
             : isSearching
               ? { height: searchHeight }
               : {
-                  minHeight: `min(calc(var(--spacing) * ${tallestTabUnits + LIST_CHROME_UNITS} + 1px), calc(var(--spacing) * 86.5))`,
+                  minHeight: `min(calc(var(--spacing) * ${tallestTabUnits + chromeUnits} + 1px), var(--available-height), calc(var(--spacing) * 86.5))`,
                 }
         }
         data-model-picker-content="true"
@@ -1047,7 +1059,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
         >
           <div
             className={cn(
-              "flex min-h-0 flex-1 flex-col overflow-hidden bg-muted/40",
+              "flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-muted/40",
               showSidebar && "border-l border-border/70",
             )}
           >
@@ -1143,10 +1155,8 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
               onTouchStart={(e) => e.stopPropagation()}
             />
 
-            {quota && !isSearching ? (
-              <div className="shrink-0 px-3 py-1 text-xs text-muted-foreground">
-                {selectedEntry?.displayName} · {quota}
-              </div>
+            {selectedEntry && accountQuotas.length > 0 && !isSearching ? (
+              <ModelPickerAccountUsage account={selectedEntry.displayName} quotas={accountQuotas} />
             ) : null}
             <ModelPickerList
               listRef={modelListRef}

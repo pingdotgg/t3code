@@ -92,7 +92,7 @@ export function agentActivityWidgetTimeline(
   if (source.kind !== "snapshot" || !source.aggregate) {
     const props: AgentActivityProps = {
       text: agentActivityText(0, resolve),
-      title: "T3 Code",
+      title: "K3 Code",
       subtitle:
         source.kind === "signed-out"
           ? resolve(msg`Sign in to ${{ product: "T3 Connect" }} to see agents`)

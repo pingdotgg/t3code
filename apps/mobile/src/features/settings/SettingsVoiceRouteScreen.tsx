@@ -355,7 +355,7 @@ export function SettingsVoiceRouteScreen() {
             <Text className="px-2 text-sm text-foreground-muted">
               {permission === "ask"
                 ? gt`Allow microphone access to record and to see your microphones.`
-                : gt`Turn on microphone access for ${{ product: "T3 Code" }} in Settings to use voice input.`}
+                : gt`Turn on microphone access for ${{ product: "K3 Code" }} in Settings to use voice input.`}
             </Text>
           </>
         ) : null}

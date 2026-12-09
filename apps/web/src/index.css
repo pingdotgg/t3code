@@ -612,6 +612,12 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
     var(--app-scrollbar-width) 100%;
 }
 
+@utility sidebar-stage-mist {
+  background-image:
+    radial-gradient(ellipse at 20% 0%, #7777, transparent 66%),
+    radial-gradient(ellipse at 78% 25%, #8883, transparent 55%);
+}
+
 /* Stage-channel art needs a mask and pseudo-element gradient, so keep the
    behavior composable without tying it to the global components layer. */
 @utility sidebar-stage-backdrop {

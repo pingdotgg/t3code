@@ -1,5 +1,5 @@
 import { useStableCallback } from "../../lib/useStableCallback";
-import { pickerQuotaSummary } from "@t3tools/shared/usageLimitsCopy";
+import { pickerQuotaDetails } from "@t3tools/shared/usageLimitsCopy";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
 import type { ComposerTextPaste } from "../../native/T3ComposerEditor.types";
@@ -24,7 +24,6 @@ import {
   type UsageLimitsReport,
 } from "@t3tools/contracts";
 import {
-  accountHeadroom,
   collectProviderUsageLimits,
   hasProviderUsageLimits,
   isUsageLimitsCommand,
@@ -619,7 +618,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     armAgentAwarenessLiveActivityForLocalWork({
       environmentId: props.environmentId,
       threadTitle: props.selectedThread.title,
-      projectTitle: props.environmentLabel ?? "T3 Code",
+      projectTitle: props.environmentLabel ?? "K3 Code",
     });
   };
 
@@ -717,8 +716,9 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     </>
   ) : null;
 
-  const remaining = accountHeadroom(
+  const { limiting: limitingQuota, summary: quotaSummary } = pickerQuotaDetails(
     selectedProviderStatus?.usageLimits,
+    messages,
     currentModelSelection.model,
   );
   const modelControl = (
@@ -1077,13 +1077,10 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                   entering={compactEditor.toolbarControlsEntering}
                 >
                   {compactControl}
-                  {remaining !== undefined ? (
+                  {limitingQuota ? (
                     <ComposerInlineControl
-                      label={gt`${{ remaining }}% left`}
-                      accessibilityLabel={
-                        pickerQuotaSummary(selectedProviderStatus?.usageLimits, messages) ??
-                        gt`${{ remaining }}% left`
-                      }
+                      label={limitingQuota.description}
+                      accessibilityLabel={quotaSummary ?? limitingQuota.description}
                       showChevron={false}
                       onPress={openUsageLimits}
                     />

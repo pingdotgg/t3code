@@ -35,7 +35,7 @@ export interface AppShortcutItem {
   readonly icon: string;
 }
 
-/** An item shared into T3 Code from another app via iOS Share Extension or Android Share Intent. */
+/** An item shared into K3 Code from another app via iOS Share Extension or Android Share Intent. */
 export interface IncomingSharePayload {
   /** `text`, `url`, `image`, `video`, `audio`, or `file`. */
   readonly shareType: string;

@@ -6,7 +6,7 @@ import { APP_STAGE_LABEL } from "../branding";
 import { resolveServerBackedAppStageLabel } from "../branding.logic";
 import { primaryServerConfigAtom } from "../state/server";
 
-export type SidebarStageBackdropVariant = "nightly" | "dev";
+export type SidebarStageBackdropVariant = "nightly" | "dev" | "mist";
 export type EnvironmentIdentificationPillLabel = "Dev" | "Nightly";
 
 const STAGE_BACKDROP_VIEW_BOX = "0 0 8192 96";
@@ -21,7 +21,7 @@ export function resolveSidebarStageBackdropVariant(
   const normalized = stageLabel.trim().toLowerCase();
   if (normalized === "nightly") return "nightly";
   if (normalized === "dev") return "dev";
-  return null;
+  return "mist";
 }
 
 export function resolveEnvironmentIdentificationPillLabel(
@@ -57,17 +57,29 @@ export function SidebarStageBackdrop({ variant }: { variant: SidebarStageBackdro
       aria-hidden
       className="sidebar-stage-backdrop pointer-events-none absolute inset-x-0 top-0 z-0 h-20 select-none overflow-hidden"
     >
-      <StageBackdropArt variant={variant} />
+      <div className="absolute inset-0 bg-black">
+        {variant !== "mist" ? (
+          <div className="absolute inset-0 opacity-15 grayscale">
+            {variant === "nightly" ? <NightlySkyArt /> : <DevBlueprintArt />}
+          </div>
+        ) : null}
+        <div className="sidebar-stage-mist absolute inset-0" />
+      </div>
     </div>
   );
 }
 
-function StageBackdropArt({ variant }: { variant: SidebarStageBackdropVariant }) {
-  return variant === "nightly" ? <NightlySkyArt /> : <DevBlueprintArt />;
-}
-
 export function StageBackdropButtonArt({ variant }: { variant: SidebarStageBackdropVariant }) {
-  return variant === "nightly" ? <NightlySkyArt compact /> : <DevBlueprintArt compact />;
+  if (variant === "mist") {
+    return (
+      <span className="absolute inset-0 bg-black before:absolute before:inset-0 before:bg-white/15" />
+    );
+  }
+  return (
+    <span className="absolute inset-0 grayscale">
+      {variant === "nightly" ? <NightlySkyArt compact /> : <DevBlueprintArt compact />}
+    </span>
+  );
 }
 
 const NIGHTLY_STARS: ReadonlyArray<{

@@ -42,7 +42,7 @@ it.effect("saves the key OpenRouter returns for a started sign-in, once", () => 
     const signIn = yield* OpenRouterSignIn.OpenRouterSignIn;
     const { authorizationUrl, state } = yield* signIn.start({
       callbackUrl: "http://localhost:7243/api/voice/cloud/openrouter/callback",
-      label: "T3 Code (Laptop)",
+      label: "K3 Code (Laptop)",
     });
     const url = new URL(authorizationUrl);
     expect(url.origin + url.pathname).toBe("https://openrouter.ai/auth");
@@ -50,7 +50,7 @@ it.effect("saves the key OpenRouter returns for a started sign-in, once", () => 
       "http://localhost:7243/api/voice/cloud/openrouter/callback",
     );
     expect(url.searchParams.get("state")).toBe(state);
-    expect(url.searchParams.get("key_label")).toBe("T3 Code (Laptop)");
+    expect(url.searchParams.get("key_label")).toBe("K3 Code (Laptop)");
     expect(url.searchParams.get("code_challenge_method")).toBe("S256");
     expect(yield* signIn.status(state)).toBe("pending");
 

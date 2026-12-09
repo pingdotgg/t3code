@@ -145,7 +145,7 @@ class T3NativeControlsModule : Module() {
   }
 }
 
-private const val EXTRA_LAUNCH_INTENT_CONSUMED = "com.t3tools.t3code.LAUNCH_INTENT_CONSUMED"
+private const val EXTRA_LAUNCH_INTENT_CONSUMED = "io.github.solitudum.k3code.LAUNCH_INTENT_CONSUMED"
 
 internal fun isConsumableLaunchIntent(
   action: String?,
@@ -181,7 +181,7 @@ private fun saveToMediaLibrary(context: Context, source: Uri, mimeType: String, 
     put(MediaStore.MediaColumns.MIME_TYPE, mimeType)
     put(
       MediaStore.MediaColumns.RELATIVE_PATH,
-      "${if (video) Environment.DIRECTORY_MOVIES else Environment.DIRECTORY_PICTURES}/T3 Code"
+      "${if (video) Environment.DIRECTORY_MOVIES else Environment.DIRECTORY_PICTURES}/K3 Code"
     )
     put(MediaStore.MediaColumns.IS_PENDING, 1)
   }

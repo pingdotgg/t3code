@@ -323,7 +323,7 @@ export function ReadAloudSection() {
                   ? readAloudController.stop()
                   : void readAloudController.start(
                       "preview",
-                      gt`This is T3 Code. Your agent’s response is ready to read aloud.`,
+                      gt`This is K3 Code. Your agent’s response is ready to read aloud.`,
                       settings,
                     )
               }

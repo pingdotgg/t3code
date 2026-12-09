@@ -124,7 +124,7 @@ export const CHATGPT_WORKSPACE_USAGE_LIMIT_CODE =
   "subscription_sharing_workplace_individual_usage_limit_exceeded";
 /** OpenAI's partner guidelines fix this wording; the user sends it to their admin themselves. */
 export const CHATGPT_WORKSPACE_ADMIN_REQUEST =
-  "I've reached the limit for using my ChatGPT plan in T3 Code. Could you increase our workspace's usage limits so I can continue?\n\nGo to admin.openai.com → Workspace → Usage limits. Thank you!";
+  "I've reached the limit for using my ChatGPT plan in K3 Code. Could you increase our workspace's usage limits so I can continue?\n\nGo to admin.openai.com → Workspace → Usage limits. Thank you!";
 
 export function usesChatGptSharing(provider: ServerProvider | null | undefined): boolean {
   return provider?.auth.status === "authenticated" && provider.auth.subscriptionSharing === true;
@@ -851,13 +851,17 @@ function limitsNotice(limits: ServerProviderUsageLimits): string | null {
   return limits.windows.length === 0 ? "No limits reported." : null;
 }
 
-export function accountHeadroom(limits: ServerProvider["usageLimits"], model?: string) {
-  if (!limits || limits.unavailable) return undefined;
-  const windows = limits.windows.filter(
+export function accountUsageWindows(limits: ServerProvider["usageLimits"], model?: string) {
+  if (!limits || limits.unavailable) return [];
+  return limits.windows.filter(
     (window) =>
       !window.providerIds?.length &&
       (!window.modelIds?.length || (model !== undefined && window.modelIds.includes(model))),
   );
+}
+
+export function accountHeadroom(limits: ServerProvider["usageLimits"], model?: string) {
+  const windows = accountUsageWindows(limits, model);
   return windows.length ? Math.min(...windows.map(remainingPercent)) : undefined;
 }
 
