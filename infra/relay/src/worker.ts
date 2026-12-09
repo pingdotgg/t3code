@@ -77,7 +77,6 @@ import * as T3ChatAccounts from "./t3chat/T3ChatAccounts.ts";
 import * as MobileRegistrations from "./agentActivity/MobileRegistrations.ts";
 import * as HookForwarder from "./hooks/HookForwarder.ts";
 import * as ManagedTunnelBinding from "./environments/ManagedTunnelBinding.ts";
-import * as AnalyticsTokenBinding from "./databaseHealth/AnalyticsTokenBinding.ts";
 import * as DatabaseHealth from "./databaseHealth/DatabaseHealth.ts";
 import * as AccountDeletion from "./accounts/AccountDeletion.ts";
 import * as AccountEmails from "./accounts/AccountEmails.ts";
@@ -202,7 +201,8 @@ export const layer = Api.make(
     });
 
     const managedEndpointTunnelBinding = yield* ManagedTunnelBinding.ManagedTunnel();
-    const analyticsToken = yield* AnalyticsTokenBinding.AnalyticsToken();
+    const analyticsAccountId = yield* observability.analyticsToken.accountId;
+    const analyticsTokenValue = yield* observability.analyticsToken.value;
     const hyperdriveId = yield* relayHyperdrive.hyperdriveId;
     const { database: planetscaleDatabase, branch: planetscaleBranch } =
       yield* RelayDb.PlanetscaleDatabase;
@@ -650,8 +650,8 @@ export const layer = Api.make(
             yield* DatabaseHealth.sample({
               planetscale,
               hyperdrive: Effect.all({
-                accountId: analyticsToken.accountId,
-                apiToken: analyticsToken.value,
+                accountId: analyticsAccountId,
+                apiToken: analyticsTokenValue,
                 configId: hyperdriveId,
               }),
             });
@@ -704,7 +704,6 @@ export const layer = Api.make(
         Layer.provideMerge(Cloudflare.Queues.WriteQueueBinding),
         Layer.provideMerge(Cloudflare.Queues.EventSourceLive),
         Layer.provideMerge(ManagedTunnelBinding.ManagedTunnelBinding),
-        Layer.provideMerge(AnalyticsTokenBinding.AnalyticsTokenBinding),
         Layer.provideMerge(Cloudflare.DNS.ReadWriteDnsHttp),
         Layer.provideMerge(Cloudflare.Workers.RateLimitBinding),
         Layer.provideMerge(Cloudflare.R2.ReadBucketBinding),
