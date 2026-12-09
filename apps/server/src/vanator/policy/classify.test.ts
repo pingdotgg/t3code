@@ -598,6 +598,18 @@ describe("vanator/policy/classify", () => {
         expect(result.floorRule).toBe("shell_or_interpreter");
       },
     );
+    it("files_trash outside workspace always asks even at full", () => {
+      const result = decide(
+        base({
+          tool: "files_trash",
+          args: { paths: ["C:\\temp\\outside.txt"] },
+          level: "full",
+        }),
+      );
+      expect(result.kind).toBe("ask");
+      expect(result.class).toBe("floor-only");
+      expect(result.floorRule).toBe("files_trash_outside_workspace");
+    });
   });
 
   describe("normalization helpers", () => {
