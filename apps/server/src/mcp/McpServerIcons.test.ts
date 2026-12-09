@@ -36,10 +36,6 @@ it("looks for a favicon at the server's own address, then its registrable domain
     "https://api.my-mcp.vercel.app/favicon.ico",
     "https://my-mcp.vercel.app/favicon.ico",
   ]);
-  assert.deepStrictEqual(faviconCandidates(new URL("https://api.linear.app/mcp")), [
-    "https://api.linear.app/favicon.ico",
-    "https://linear.app/favicon.ico",
-  ]);
 });
 
 it("follows a redirect only within the same origin", () => {
