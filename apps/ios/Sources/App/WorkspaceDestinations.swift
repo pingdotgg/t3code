@@ -445,13 +445,13 @@ extension WorkspaceController {
             if let inbox { inbox.focusSearch() } else { sidebar.focusSearch() }
         case .find, .messages:
             guard let chat else { return }
-            if chat.viewIfLoaded?.window == nil { revealConversation() }
+            if !chat.isChatVisible { revealConversation() }
             if action == .find { chat.timeline.findInThread() }
             else { chat.timeline.showMessageIndex() }
         case .files, .changes, .terminal, .browser, .devices:
             if let chat { runTool(action, from: chat) }
         case .agents:
-            if let chat, chat.viewIfLoaded?.window == nil { revealConversation() }
+            if let chat, !chat.isChatVisible { revealConversation() }
             chat?.agents.present()
         case .copyLink: copyLink(chat)
         case .pulls, .issues:
@@ -661,7 +661,7 @@ extension WorkspaceController {
 
     private func prefill(_ text: String, in target: ChatController? = nil, selection: ChatSelection? = nil) {
         guard let chat = target ?? chat, chat.canCompose else { reportFailure(WorkspaceError.readOnly); return }
-        if chat.viewIfLoaded?.window == nil { revealConversation() }
+        if !chat.isChatVisible { revealConversation() }
         chat.loadViewIfNeeded()
         do {
             try chat.composer.prefill(text, selection: selection)

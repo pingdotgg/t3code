@@ -1,6 +1,6 @@
 import UIKit
 
-final class ChatController: UIViewController {
+final class ChatController: UIViewController, UIGestureRecognizerDelegate {
     weak var workspace: WorkspaceController?
     private(set) var project: Project
     let environment: SavedEnvironment
@@ -89,6 +89,12 @@ final class ChatController: UIViewController {
     private var loadingHistory: TimelineRequest?
     private var streamError: String?
     private var hasAppeared = false
+    private var coveredByTool: Bool {
+        navigationController?.parent is ChatColumns && navigationController?.viewIfLoaded?.isHidden == true
+    }
+    var isChatVisible: Bool { !coveredByTool && viewIfLoaded?.window != nil }
+    private var pendingVisit = false
+    private var pendingTimeline = false
     private(set) var connectionMessage: String?
     var focusOnAppear: Bool
     private lazy var showList = UIBarButtonItem(primaryAction: UIAction(
@@ -152,6 +158,9 @@ final class ChatController: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .black
+        let leadingTouch = UITapGestureRecognizer()
+        leadingTouch.delegate = self
+        view.addGestureRecognizer(leadingTouch)
         if #unavailable(iOS 26) {
             heading.addAction(UIAction { [weak self] _ in self?.timeline.showMessageIndex() }, for: .touchUpInside)
             registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (self: Self, _) in self.updateHeading() }
@@ -271,13 +280,24 @@ final class ChatController: UIViewController {
         setConnectionMessage(workspace?.connectionMessage)
     }
 
+    // A coasting collection view claims the next drag before UIKit can start Back.
+    // Stop only at the leading edge and leave the touch to the system recognizers.
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        guard timeline.scrollView.isDecelerating, let nav = navigationController, nav.topViewController === self,
+              workspace?.isCollapsed == true || nav.viewControllers.first !== self else { return false }
+        let x = touch.location(in: view).x
+        let leading = view.effectiveUserInterfaceLayoutDirection == .rightToLeft ? view.bounds.width - x : x
+        if leading <= 16 { timeline.scrollView.stopScrollingAndZooming() }
+        return false
+    }
+
     override func viewWillLayoutSubviews() {
         super.viewWillLayoutSubviews()
         updateBarButtons()
     }
 
     func focusComposerIfVisible() {
-        if canCompose, !finding, composer.viewIfLoaded?.window != nil { composer.focus() }
+        if isChatVisible, canCompose, !finding, composer.viewIfLoaded?.window != nil { composer.focus() }
     }
 
     func rememberFocus() {
@@ -291,6 +311,7 @@ final class ChatController: UIViewController {
     }
 
     private func updateBarButtons() {
+        guard !coveredByTool else { return }
         // The cover's clock shares this bar. Two trailing buttons displace
         // both the thread title and the machine name.
         let cover = workspace?.hasHinge == true && (view.window?.bounds.width ?? view.bounds.width) < 600
@@ -311,7 +332,6 @@ final class ChatController: UIViewController {
             }
             trailing.append(resumeButton)
         } else if showsFilesButton || threadTools?.activeTool != nil { trailing.append(filesButton) }
-        trailing.append(timeline.jumpButton)
         if navigationItem.rightBarButtonItems != trailing { navigationItem.rightBarButtonItems = trailing }
         let active = threadTools?.activeTool
         let tool = active ?? .files
@@ -333,7 +353,7 @@ final class ChatController: UIViewController {
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        guard view.window != nil else { return }
+        guard isChatVisible else { return }
         workspace?.updateListInset()
         #if canImport(UIKit, _version: 9127.0.85)
         guard #available(iOS 27.1, *) else { return }
@@ -374,11 +394,19 @@ final class ChatController: UIViewController {
         super.viewDidAppear(animated)
         hasAppeared = true
         workspace?.showing(self)
-        if focusOnAppear {
+        if pendingTimeline { displayTimeline() }
+        if focusOnAppear && !coveredByTool {
             focusOnAppear = false
             if !composer.queuedForDelivery { composer.focus() }
         }
         markVisited()
+        revealSearchIfReady()
+    }
+
+    func toolUncoveredChat() {
+        guard isChatVisible else { return }
+        if pendingTimeline { displayTimeline() }
+        if pendingVisit { markVisited() }
         revealSearchIfReady()
     }
 
@@ -388,7 +416,7 @@ final class ChatController: UIViewController {
     }
 
     private func revealSearchIfReady() {
-        guard let pendingSearch, detail != nil, viewIfLoaded?.window != nil else { return }
+        guard isChatVisible, let pendingSearch, detail != nil else { return }
         self.pendingSearch = nil
         timeline.findInThread(pendingSearch.query, messageID: pendingSearch.messageID)
     }
@@ -402,8 +430,13 @@ final class ChatController: UIViewController {
         super.viewDidDisappear(animated)
         hasAppeared = false
         if view.window == nil && presentedViewController == nil && workspace?.presentedViewController == nil {
-            stop()
-            workspace?.returnedToList(from: self)
+            // Opening or closing a tool moves this chat between navigation stacks.
+            // Let UIKit reattach it before ending the stream and the inline document.
+            DispatchQueue.main.async { [self] in
+                guard !hasAppeared, viewIfLoaded?.window == nil else { return }
+                stop()
+                workspace?.returnedToList(from: self)
+            }
         }
     }
 
@@ -603,6 +636,8 @@ final class ChatController: UIViewController {
     }
 
     func markVisited() {
+        pendingVisit = coveredByTool
+        guard !coveredByTool else { return }
         // Either the first live snapshot or the push can finish first. Visit once both are ready.
         guard hasAppeared, canOperate, let threadID, viewIfLoaded?.window != nil else { return }
         Task { [commands] in try? await commands.visit(threadID: threadID) }
@@ -709,12 +744,18 @@ final class ChatController: UIViewController {
         goal.update()
         prompts.display(next)
         if old?.items.isEmpty != next.items.isEmpty { updateEmptyState() }
-        timeline.display(next, loading: loadingHistory)
+        displayTimeline()
         revealSearchIfReady()
     }
 
+    private func displayTimeline() {
+        pendingTimeline = coveredByTool
+        guard !coveredByTool, let detail else { return }
+        timeline.display(detail, loading: loadingHistory)
+    }
+
     private func loadEarlier(_ request: TimelineRequest) {
-        guard history == nil, let id = threadID, let detail, !showingCache else { return }
+        guard history == nil, let id = threadID, detail != nil, !showingCache else { return }
         loadingHistory = request
         history = Task { [weak self, data] in
             do {
@@ -730,9 +771,9 @@ final class ChatController: UIViewController {
             guard !Task.isCancelled, let self else { return }
             history = nil
             loadingHistory = nil
-            if let latest = self.detail { timeline.display(latest) }
+            displayTimeline()
         }
-        timeline.display(detail, loading: request)
+        displayTimeline()
     }
 
     func updatePressure() {

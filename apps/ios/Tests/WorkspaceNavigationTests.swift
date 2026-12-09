@@ -504,7 +504,7 @@ final class WorkspaceNavigationTests: XCTestCase, UINavigationControllerDelegate
             XCTAssertFalse(workspace.isShowing(.primary))
 
             await resize(workspace, .regular, viewport: portrait)
-            XCTAssertNil(chat.viewIfLoaded?.window)
+            XCTAssertFalse(chat.isChatVisible)
             file.onDisappear = nil
             XCTAssertEqual(nav.viewControllers, [files, file])
             XCTAssertNotNil(file.viewIfLoaded?.window)
@@ -528,8 +528,6 @@ final class WorkspaceNavigationTests: XCTestCase, UINavigationControllerDelegate
         try await withDraft { workspace, _, first in
             let second = ChatController(workspace: workspace, project: first.project,
                                         thread: ThreadSummary(id: "second", projectId: first.project.id, title: "Second"))
-            let observer = AppearanceObserver()
-            observer.attach(to: second)
             workspace.showChat(second, linked: true)
             await layout(workspace)
             let file = UIViewController()
@@ -542,14 +540,11 @@ final class WorkspaceNavigationTests: XCTestCase, UINavigationControllerDelegate
                 file.present(editor, animated: false) { done.resume() }
             }
             await fold(workspace)
-            let restored = expectation(description: "The chat returns beside the open editor")
-            observer.onAppear = { restored.fulfill() }
+            XCTAssertFalse(second.isChatVisible)
             await resize(workspace, .regular)
-            await fulfillment(of: [restored], timeout: 3)
-            observer.onAppear = nil
             XCTAssertTrue(workspace.chat === second)
             XCTAssertNotNil(editor.viewIfLoaded?.window)
-            XCTAssertNotNil(second.viewIfLoaded?.window)
+            XCTAssertTrue(second.isChatVisible)
             await withCheckedContinuation { done in
                 editor.dismiss(animated: false) { done.resume() }
             }

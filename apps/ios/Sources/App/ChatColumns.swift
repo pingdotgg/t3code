@@ -10,7 +10,7 @@ final class ChatColumns: UIViewController, UIGestureRecognizerDelegate {
     private var width: CGFloat?
     private var prefersChat = false
     var hiddenTool: WorkspaceAction? {
-        guard width == nil, main.parent === self else { return nil }
+        guard width == nil, main.parent === self, main.viewIfLoaded?.isHidden == false else { return nil }
         return (inspector as? ThreadTools)?.selected
     }
 
@@ -76,7 +76,16 @@ final class ChatColumns: UIViewController, UIGestureRecognizerDelegate {
         }
         width = trailingWidth
         let chatOnly = width == nil && prefersChat && inspector.presentedViewController == nil
-        if width != nil || chatOnly { attach(main) } else { remove(main) }
+        let covered = width == nil && !chatOnly
+        if !covered { attach(main) }
+        if covered && (splitViewController as? WorkspaceController)?.hasHinge != true {
+            remove(main)
+        } else if main.parent === self, main.view.isHidden != covered {
+            // Keep the chat's navigation bar and live subscription through a fold.
+            if covered { main.view.endEditing(true) }
+            main.view.isHidden = covered
+            if !covered { (main.topViewController as? ChatController)?.toolUncoveredChat() }
+        }
         if chatOnly { remove(pane) } else { attach(pane) }
         (pane as? ToolPane)?.showsThread = width == nil
         main.topViewController?.viewIfLoaded?.setNeedsLayout()
@@ -114,7 +123,7 @@ final class ChatColumns: UIViewController, UIGestureRecognizerDelegate {
         }
         #endif
         guard let width else {
-            if main.parent === self { main.view.frame = bounds }
+            if main.parent === self, !main.view.isHidden { main.view.frame = bounds }
             if pane.parent === self { pane.view.frame = bounds }
             return
         }

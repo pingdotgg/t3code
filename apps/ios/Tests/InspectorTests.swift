@@ -56,10 +56,14 @@ final class InspectorTests: XCTestCase {
         host.view.addSubview(workspace.view)
         workspace.didMove(toParent: host)
         await host.waitForAppearance(in: self) { window.isHidden = false }
-        func resize(_ width: CGFloat, _ size: UIUserInterfaceSizeClass) {
+        func resize(_ width: CGFloat, _ size: UIUserInterfaceSizeClass) async {
             workspace.traitOverrides.horizontalSizeClass = size
             workspace.view.frame = CGRect(x: 0, y: 0, width: width, height: 700)
             workspace.view.setNeedsLayout()
+            workspace.view.layoutIfNeeded()
+            await withCheckedContinuation { continuation in
+                DispatchQueue.main.async { continuation.resume() }
+            }
             workspace.view.layoutIfNeeded()
         }
         let chat = ChatController(workspace: workspace, project: Project(id: "project", title: "Layout"), thread: nil)
@@ -81,22 +85,18 @@ final class InspectorTests: XCTestCase {
         XCTAssertTrue(nav.topViewController === file)
         XCTAssertNotNil(file.viewIfLoaded?.window)
         XCTAssertFalse(workspace.isShowing(.primary))
-        let hidden = expectation(description: "The compact split leaves only the file visible")
-        conversation.onDisappear = { hidden.fulfill() }
-        resize(390, .compact)
-        await fulfillment(of: [hidden], timeout: 3)
-        conversation.onDisappear = nil
+        await resize(390, .compact)
         XCTAssertTrue(workspace.isCollapsed)
         XCTAssertNil(workspace.presentedViewController)
         XCTAssertTrue(nav.topViewController === file)
         XCTAssertNotNil(file.viewIfLoaded?.window)
         XCTAssertTrue(workspace.chat === chat)
-        XCTAssertNil(chat.viewIfLoaded?.window)
-        await conversation.waitForAppearance(in: self) { resize(960, .regular) }
+        XCTAssertFalse(chat.isChatVisible)
+        await resize(960, .regular)
         XCTAssertFalse(workspace.isCollapsed)
         XCTAssertTrue(file.navigationController === nav)
         XCTAssertNotNil(file.viewIfLoaded?.window)
-        XCTAssertNotNil(workspace.chat?.viewIfLoaded?.window)
+        XCTAssertTrue(chat.isChatVisible)
         await sidebar.waitForAppearance(in: self) { workspace.closeInspector() }
         XCTAssertTrue(workspace.isShowing(.primary))
         XCTAssertFalse(workspace.hasInspector)

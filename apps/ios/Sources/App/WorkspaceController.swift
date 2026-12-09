@@ -315,7 +315,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
     func updateListInset() {
         let list: UIViewController = inbox ?? sidebar
         var overlap: CGFloat = 0
-        if !isCollapsed, let chatView = chat?.viewIfLoaded, chatView.window != nil {
+        if !isCollapsed, let chat, chat.isChatVisible, let chatView = chat.viewIfLoaded {
             let keyboard = chatView.keyboardLayoutGuide.layoutFrame
             if !keyboard.isEmpty {
                 let top = chatView.convert(keyboard, to: view).minY
@@ -568,7 +568,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
             rememberTools(page, detached: removing)
         }
         closeInspector()
-        let visible = chat?.viewIfLoaded?.window != nil
+        let visible = chat?.isChatVisible == true
         if linked, chat != nil {
             if detailNavigation.viewControllers.contains(controller) {
                 detailNavigation.popToViewController(controller, animated: UIView.areAnimationsEnabled)
@@ -688,16 +688,11 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
     }
 
     func returnedToList(from controller: ChatController) {
-        // A collapse temporarily detaches the detail while UIKit reparents it.
-        // Check the settled hierarchy before treating disappearance as Back.
-        DispatchQueue.main.async { [weak self, weak controller] in
-            guard let self, let controller, chat === controller, columns == nil, isCollapsed,
-                  controller.viewIfLoaded?.window == nil, primaryNavigation.viewIfLoaded?.window != nil else { return }
-            saveReadingPosition()
-            rememberTools(controller)
-            showPlaceholder()
-            recordSelection(nil)
-        }
+        guard chat === controller, columns == nil, isCollapsed, primaryNavigation.viewIfLoaded?.window != nil else { return }
+        saveReadingPosition()
+        rememberTools(controller)
+        showPlaceholder()
+        recordSelection(nil)
     }
 
     func revealChat() {
