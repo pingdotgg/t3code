@@ -27,6 +27,7 @@ export type DesktopActionOutcome = "approved" | "declined" | "timed_out" | "refu
 export interface DesktopPolicy {
   readonly allowlist: ReadonlyArray<string>;
   readonly sensitiveApps: ReadonlyArray<string>;
+  readonly sensitiveOrigins: ReadonlyArray<string>;
 }
 
 export interface AppendDesktopActionInput {
@@ -118,6 +119,9 @@ export class VanatorStore extends Context.Service<
     ) => Effect.Effect<void, VanatorStoreError>;
     readonly setSensitiveApps: (
       sensitiveApps: ReadonlyArray<string>,
+    ) => Effect.Effect<void, VanatorStoreError>;
+    readonly setSensitiveOrigins: (
+      sensitiveOrigins: ReadonlyArray<string>,
     ) => Effect.Effect<void, VanatorStoreError>;
     readonly grantConsent: (
       threadId: ThreadId,
@@ -230,16 +234,21 @@ export const make = Effect.gen(function* () {
   );
 
   const getPolicy: VanatorStore["Service"]["getPolicy"] = Effect.gen(function* () {
-    const rows = yield* sql<{ readonly allowlist: string; readonly sensitive_apps: string }>`
-      SELECT allowlist, sensitive_apps FROM desktop_policy WHERE scope = ${GLOBAL_POLICY_SCOPE} LIMIT 1
+    const rows = yield* sql<{
+      readonly allowlist: string;
+      readonly sensitive_apps: string;
+      readonly sensitive_origins: string;
+    }>`
+      SELECT allowlist, sensitive_apps, sensitive_origins FROM desktop_policy WHERE scope = ${GLOBAL_POLICY_SCOPE} LIMIT 1
     `.pipe(Effect.mapError(storeError("getPolicy")));
     const row = rows[0];
     if (row === undefined) {
-      return { allowlist: [], sensitiveApps: [] };
+      return { allowlist: [], sensitiveApps: [], sensitiveOrigins: [] };
     }
     return {
       allowlist: Option.getOrElse(decodeStringArray(row.allowlist), () => []),
       sensitiveApps: Option.getOrElse(decodeStringArray(row.sensitive_apps), () => []),
+      sensitiveOrigins: Option.getOrElse(decodeStringArray(row.sensitive_origins), () => []),
     };
   }).pipe(Effect.withSpan("VanatorStore.getPolicy"));
 
@@ -269,6 +278,20 @@ export const make = Effect.gen(function* () {
         sensitive_apps = excluded.sensitive_apps,
         updated_at = excluded.updated_at
     `.pipe(Effect.mapError(storeError("setSensitiveApps")));
+  });
+
+  const setSensitiveOrigins: VanatorStore["Service"]["setSensitiveOrigins"] = Effect.fn(
+    "VanatorStore.setSensitiveOrigins",
+  )(function* (sensitiveOrigins) {
+    const now = DateTime.formatIso(yield* DateTime.now);
+    const encoded = yield* encodeStringArray(sensitiveOrigins).pipe(Effect.orDie);
+    yield* sql`
+      INSERT INTO desktop_policy (scope, level, allowlist, sensitive_apps, sensitive_origins, updated_at)
+      VALUES (${GLOBAL_POLICY_SCOPE}, 'read', '[]', '[]', ${encoded}, ${now})
+      ON CONFLICT(scope) DO UPDATE SET
+        sensitive_origins = excluded.sensitive_origins,
+        updated_at = excluded.updated_at
+    `.pipe(Effect.mapError(storeError("setSensitiveOrigins")));
   });
 
   const grantConsent: VanatorStore["Service"]["grantConsent"] = Effect.fn(
@@ -463,6 +486,7 @@ export const make = Effect.gen(function* () {
     getPolicy,
     setAllowlist,
     setSensitiveApps,
+    setSensitiveOrigins,
     grantConsent,
     revokeConsent,
     hasConsent,
