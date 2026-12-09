@@ -329,10 +329,12 @@ final class GitViewController: UITableViewController {
     private func openReview(_ page: GitReviewViewController.Page, _ title: String, path: String? = nil) {
         let list = GitReviewViewController(call: { [rpc] in try await rpc.call($0, $1) },
                                            cwd: cwd, page: page, title: title, quote: onQuote)
-        list.initialPath = path
         list.workspace = WorkspaceFiles(
             rpc: rpc, environment: environment, cwd: local["workingTree"]["rootPath"].string ?? cwd)
-        navigationController?.pushViewController(list, animated: !pendingWorkingTree && UIView.areAnimationsEnabled)
+        let files = local["workingTree"]["files"].array
+        let onlyPath = page == .workingTree && files?.count == 1 ? files?.first?["path"].string : nil
+        let destination: UIViewController = (path ?? onlyPath).map { list.workingTreeFile($0) } ?? list
+        navigationController?.pushViewController(destination, animated: !pendingWorkingTree && UIView.areAnimationsEnabled)
     }
 
     func openWorkingTree() {

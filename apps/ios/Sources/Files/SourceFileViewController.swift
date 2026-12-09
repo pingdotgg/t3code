@@ -236,6 +236,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
     private lazy var copiesButton = UIBarButtonItem(title: String(localized: "Copies"), primaryAction: reviewCopies)
     private lazy var copyButton = UIBarButtonItem(primaryAction: copyAll)
     var editingFilePath: String? { edit == nil ? nil : path }
+    var isTyping: Bool { text.isEditable && text.isFirstResponder }
     var recentFilePath: String { displayPath }
     var hasFileDraft: Bool { needsRecovery }
     var draftFileKey: FileEdits.Key? { needsRecovery ? editKey : nil }

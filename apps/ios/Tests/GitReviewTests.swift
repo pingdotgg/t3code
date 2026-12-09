@@ -84,9 +84,8 @@ final class GitReviewTests: XCTestCase, UINavigationControllerDelegate {
     func testNamedFileOpensDirectlyButNeverSubstitutesTheLastRemainingFile() async throws {
         let repo = Repository(["Rules.swift", "Tests.swift"])
         try await withReview(repo) { nav, list in
-            list.initialPath = "Tests.swift"
             let diff = try await show(GitDiffViewController.self, in: nav) {
-                nav.pushViewController(list, animated: false)
+                nav.pushViewController(list.workingTreeFile("Tests.swift"), animated: false)
             }
             XCTAssertEqual(diff.title, "Tests.swift")
             XCTAssertEqual(nav.viewControllers.count, 2)
@@ -94,11 +93,13 @@ final class GitReviewTests: XCTestCase, UINavigationControllerDelegate {
         }
         await repo.removeLastFile()
         try await withReview(repo) { nav, list in
-            list.initialPath = "Tests.swift"
-            _ = try await show(GitReviewViewController.self, in: nav) { nav.pushViewController(list, animated: false) }
-            await list.task?.value
-            XCTAssertTrue(nav.topViewController === list)
-            XCTAssertEqual(list.tableView.numberOfRows(inSection: 0), 1)
+            let diff = try await show(GitDiffViewController.self, in: nav) {
+                nav.pushViewController(list.workingTreeFile("Tests.swift"), animated: false)
+            }
+            await diff.task?.value
+            XCTAssertEqual(diff.title, "Tests.swift")
+            XCTAssertEqual(diff.tableView.numberOfSections, 0)
+            XCTAssertNotNil(diff.contentUnavailableConfiguration)
         }
     }
 

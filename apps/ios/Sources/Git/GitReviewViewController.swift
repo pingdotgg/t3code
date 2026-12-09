@@ -29,7 +29,6 @@ final class GitReviewViewController: UITableViewController, UISearchResultsUpdat
     private let page: Page
     private let quote: ((String) -> Void)?
     var workspace: WorkspaceFiles?
-    var initialPath: String?
     private var allRows: [Row] = []
     private var rows: [Row] = []
     private(set) var task: Task<Void, Never>?
@@ -68,7 +67,7 @@ final class GitReviewViewController: UITableViewController, UISearchResultsUpdat
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         visible = true
-        if task == nil, !allRows.isEmpty { openRequestedFile() }
+        if task == nil, !allRows.isEmpty { openOnlyFile() }
     }
 
     override func viewWillDisappear(_ animated: Bool) {
@@ -86,7 +85,7 @@ final class GitReviewViewController: UITableViewController, UISearchResultsUpdat
                 task = nil
                 refreshControl?.endRefreshing()
                 allRows = entries
-                if openRequestedFile() { return }
+                if openOnlyFile() { return }
                 if entries.count > 1, navigationItem.searchController == nil {
                     let search = UISearchController()
                     search.obscuresBackgroundDuringPresentation = false
@@ -112,21 +111,10 @@ final class GitReviewViewController: UITableViewController, UISearchResultsUpdat
         }
     }
 
-    // Keep the loading state through the push. If the named file disappeared,
-    // show the current list instead of silently opening a different file.
     @discardableResult
-    private func openRequestedFile() -> Bool {
+    private func openOnlyFile() -> Bool {
         guard isWorkingTree, firstOpen else { return false }
-        let selection: Row?
-        if let initialPath {
-            selection = allRows.first { row in
-                guard case .file(let file) = row else { return false }
-                return file.path == initialPath
-            }
-        } else {
-            selection = allRows.count == 1 ? allRows.first : nil
-        }
-        guard case .file(let file) = selection else {
+        guard allRows.count == 1, case .file(let file) = allRows.first else {
             firstOpen = false
             return false
         }
@@ -220,8 +208,23 @@ final class GitReviewViewController: UITableViewController, UISearchResultsUpdat
         }
     }
 
+    // Push the named diff immediately. Resolve renames while it slides into view.
+    func workingTreeFile(_ path: String) -> GitDiffViewController {
+        diff(path: path) { [call, cwd] in
+            let entries = try await Self.entries(call: call, cwd: cwd, page: .workingTree)
+            for case .file(let file) in entries where file.path == path { return file }
+            return nil
+        }
+    }
+
     private func diff(for file: GitReviewFile) -> GitDiffViewController {
-        let diff = GitDiffViewController(title: (file.path as NSString).lastPathComponent) { [call] ignoreWhitespace in
+        diff(path: file.path) { file }
+    }
+
+    private func diff(path: String, resolve: @escaping @Sendable () async throws -> GitReviewFile?) -> GitDiffViewController {
+        let diff = GitDiffViewController(title: (path as NSString).lastPathComponent) { [call] ignoreWhitespace in
+            guard let file = try await resolve() else { return [] }
+            try Task.checkCancellation()
             var request = file.request
             request["ignoreWhitespace"] = .bool(ignoreWhitespace)
             let result = try await call("review.getDiffPreview", request)
