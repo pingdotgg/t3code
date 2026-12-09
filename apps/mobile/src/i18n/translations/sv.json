@@ -12538,7 +12538,6 @@
   "7ad36fe589384935": "Behåller hela historiken",
   "7761fa9716fb211b": "Den inklistrade texten är för stor för det här meddelandet",
   "9b670a4e1fb62e4a": "Ta bort lite text eller en bilaga och klistra sedan in igen.",
-  "3731005840e1f431": "Stoppa agenten",
   "80391d61ed9e0839": "Återuppta tråd",
   "c19358bac32e58e8": "Den här anslutningen kan inte styra uppgiften. Du kan fortfarande redigera ditt utkast.",
   "9c285087ff3b7120": "Redigera uppgift",
@@ -13845,5 +13844,8 @@
   "5a6ecd53c23f1ef1": [["address"], " · parkopplad direkt"],
   "d26940b4c84bc412": "Det gick inte att parkoppla direkt",
   "cf60d69dc03bf548": "Den här rutten ändrades eller togs bort under parkopplingen.",
-  "20102b1884591f73": "Inga agenter än"
+  "20102b1884591f73": "Inga agenter än",
+  "d7d74ac6a9f96f6a": "Stoppa",
+  "e7bc4bcbd3a22324": "Stoppa generering",
+  "5c3e070738a54520": "Det gick inte att fortsätta tråden"
 }

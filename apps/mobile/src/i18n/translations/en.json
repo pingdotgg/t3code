@@ -12439,7 +12439,6 @@
   "7ad36fe589384935": "Keeps the full history",
   "7761fa9716fb211b": "Pasted text is too large for this message",
   "9b670a4e1fb62e4a": "Remove some text or an attachment, then paste again.",
-  "3731005840e1f431": "Stop agent",
   "80391d61ed9e0839": "Resume thread",
   "c19358bac32e58e8": "This connection cannot control this task. You can still edit your draft.",
   "9c285087ff3b7120": "Edit task",
@@ -13780,5 +13779,8 @@
   "5a6ecd53c23f1ef1": [["address"], " · paired directly"],
   "d26940b4c84bc412": "Could not pair directly",
   "cf60d69dc03bf548": "This route changed or was removed while pairing.",
-  "20102b1884591f73": "No agents yet"
+  "20102b1884591f73": "No agents yet",
+  "d7d74ac6a9f96f6a": "Stop",
+  "e7bc4bcbd3a22324": "Stop generation",
+  "5c3e070738a54520": "Could not continue thread"
 }

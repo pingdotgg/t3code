@@ -12624,7 +12624,6 @@
   "7ad36fe589384935": "Mantém o histórico completo",
   "7761fa9716fb211b": "O texto colado é grande demais para esta mensagem",
   "9b670a4e1fb62e4a": "Remova parte do texto ou um anexo e cole novamente.",
-  "3731005840e1f431": "Parar agente",
   "80391d61ed9e0839": "Retomar thread",
   "c19358bac32e58e8": "Esta conexão não pode controlar esta tarefa. Você ainda pode editar seu rascunho.",
   "9c285087ff3b7120": "Editar tarefa",
@@ -13983,5 +13982,8 @@
   "5a6ecd53c23f1ef1": [["address"], " · pareado diretamente"],
   "d26940b4c84bc412": "Não foi possível parear diretamente",
   "cf60d69dc03bf548": "Esta rota foi alterada ou removida durante o pareamento.",
-  "20102b1884591f73": "Nenhum agente ainda"
+  "20102b1884591f73": "Nenhum agente ainda",
+  "d7d74ac6a9f96f6a": "Parar",
+  "e7bc4bcbd3a22324": "Parar a geração",
+  "5c3e070738a54520": "Não foi possível continuar a conversa"
 }

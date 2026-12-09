@@ -12674,7 +12674,6 @@
   "7ad36fe589384935": "Behält den vollständigen Verlauf",
   "7761fa9716fb211b": "Der eingefügte Text ist zu groß für diese Nachricht",
   "9b670a4e1fb62e4a": "Entferne etwas Text oder einen Anhang und füge dann erneut ein.",
-  "3731005840e1f431": "Agent stoppen",
   "80391d61ed9e0839": "Thread fortsetzen",
   "c19358bac32e58e8": "Diese Verbindung kann diese Aufgabe nicht steuern. Du kannst deinen Entwurf weiterhin bearbeiten.",
   "9c285087ff3b7120": "Aufgabe bearbeiten",
@@ -14037,5 +14036,8 @@
   "5a6ecd53c23f1ef1": [["address"], " · direkt gekoppelt"],
   "d26940b4c84bc412": "Direkte Kopplung fehlgeschlagen",
   "cf60d69dc03bf548": "Diese Route wurde während der Kopplung geändert oder entfernt.",
-  "20102b1884591f73": "Noch keine Agenten"
+  "20102b1884591f73": "Noch keine Agenten",
+  "d7d74ac6a9f96f6a": "Stoppen",
+  "e7bc4bcbd3a22324": "Generierung stoppen",
+  "5c3e070738a54520": "Thread konnte nicht fortgesetzt werden"
 }

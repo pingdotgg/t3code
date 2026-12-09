@@ -13646,7 +13646,6 @@
   "7ad36fe589384935": "Zachowuje pełną historię",
   "7761fa9716fb211b": "Wklejony tekst jest za duży dla tej wiadomości",
   "9b670a4e1fb62e4a": "Usuń trochę tekstu lub załącznik, a następnie wklej ponownie.",
-  "3731005840e1f431": "Zatrzymaj agenta",
   "80391d61ed9e0839": "Wznów wątek",
   "c19358bac32e58e8": "To połączenie nie może kontrolować tego zadania. Nadal możesz edytować szkic.",
   "9c285087ff3b7120": "Edytuj zadanie",
@@ -15082,5 +15081,8 @@
   "5a6ecd53c23f1ef1": [["address"], " · sparowano bezpośrednio"],
   "d26940b4c84bc412": "Nie udało się sparować bezpośrednio",
   "cf60d69dc03bf548": "Podczas parowania ta trasa została zmieniona lub usunięta.",
-  "20102b1884591f73": "Brak agentów"
+  "20102b1884591f73": "Brak agentów",
+  "d7d74ac6a9f96f6a": "Zatrzymaj",
+  "e7bc4bcbd3a22324": "Zatrzymaj generowanie",
+  "5c3e070738a54520": "Nie udało się kontynuować wątku"
 }

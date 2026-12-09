@@ -12688,7 +12688,6 @@
   "7ad36fe589384935": "Conserve tout l’historique",
   "7761fa9716fb211b": "Le texte collé est trop long pour ce message",
   "9b670a4e1fb62e4a": "Retirez du texte ou une pièce jointe, puis collez à nouveau.",
-  "3731005840e1f431": "Arrêter l’agent",
   "80391d61ed9e0839": "Reprendre le fil",
   "c19358bac32e58e8": "Cette connexion ne peut pas contrôler cette tâche. Vous pouvez toujours modifier votre brouillon.",
   "9c285087ff3b7120": "Modifier la tâche",
@@ -14044,5 +14043,8 @@
   "5a6ecd53c23f1ef1": [["address"], " · associé directement"],
   "d26940b4c84bc412": "Impossible d’associer directement",
   "cf60d69dc03bf548": "Cette route a été modifiée ou supprimée pendant l’association.",
-  "20102b1884591f73": "Pas encore d’agent"
+  "20102b1884591f73": "Pas encore d’agent",
+  "d7d74ac6a9f96f6a": "Arrêter",
+  "e7bc4bcbd3a22324": "Arrêter la génération",
+  "5c3e070738a54520": "Impossible de continuer le fil"
 }

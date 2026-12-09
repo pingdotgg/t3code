@@ -20,7 +20,7 @@ import { workEntryDisplayIndicatesToolFailure } from "../../session-logic";
 import ChatMarkdown from "../ChatMarkdown";
 import { escapeAsterisksOutsideMath } from "~/markdown/wordsHast";
 import { assetMediaActionsSource } from "./ChatMarkdownMedia";
-import { Minimize2Icon, XIcon } from "lucide-react";
+import { Minimize2Icon, PlayIcon, XIcon } from "lucide-react";
 import { Button } from "../ui/button";
 import { getVirtualizedScrollFadeClassName } from "../ui/scroll-area";
 import {
@@ -431,6 +431,74 @@ function CompactingLabel({ createdAt }: { createdAt: string | null }) {
   );
 }
 
+export function TimelineStopGenerationButton({
+  disabled = false,
+  pending = false,
+  onInterrupt,
+}: {
+  disabled?: boolean;
+  pending?: boolean;
+  onInterrupt: () => void;
+}) {
+  const gt = useGT();
+  const inactive = disabled || pending;
+  return (
+    <Button
+      variant="destructive"
+      size="sm-pill"
+      disabled={inactive}
+      onClick={() => {
+        if (!inactive) onInterrupt();
+      }}
+      aria-label={pending ? gt`Stopping` : gt`Stop generation`}
+    >
+      <svg
+        className="size-3"
+        width="12"
+        height="12"
+        viewBox="0 0 12 12"
+        fill="currentColor"
+        aria-hidden="true"
+      >
+        <rect x="2" y="2" width="8" height="8" rx="1.5" />
+      </svg>
+      <span>{pending ? gt`Stopping` : gt`Stop`}</span>
+    </Button>
+  );
+}
+
+export function TimelineResumeThreadButton({
+  action = "resume",
+  disabled = false,
+  onResume,
+}: {
+  action?: "resume" | "continue";
+  disabled?: boolean;
+  onResume: () => void;
+}) {
+  const gt = useGT();
+  const isContinue = action === "continue";
+  return (
+    <Button
+      variant="info"
+      size="sm-pill"
+      disabled={disabled}
+      onClick={() => {
+        if (!disabled) onResume();
+      }}
+      aria-label={isContinue ? gt`Continue thread` : gt`Resume thread`}
+    >
+      <PlayIcon className="size-3.5 fill-current" aria-hidden="true" />
+      <span>{isContinue ? gt`Continue` : gt`Resume`}</span>
+    </Button>
+  );
+}
+
+/** Where the timeline footer shows Stop or Resume when no row holds it inline. */
+export function TimelineThreadActionSlot() {
+  return use(TimelineRowActivityCtx).footerThreadAction;
+}
+
 export function ThinkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "thinking" }> }) {
   const ctx = use(TimelineRowCtx);
   const gt = useGT();
@@ -441,6 +509,9 @@ export function ThinkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind:
     liveAnswerPreview,
     providerStartingLabel,
     providerStarting,
+    inlineStopRowId,
+    onInterrupt,
+    stopPending,
   } = use(TimelineRowActivityCtx);
   if (isPreparingWorktree || isCompacting) return <WorkLogRow label="" />;
   // A failed group keeps this disclosure while an approval waits, but nothing is thinking then.
@@ -468,16 +539,30 @@ export function ThinkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind:
     />
   );
   const { groupId } = row;
-  if (groupId === undefined) return activity;
+  const content =
+    groupId === undefined ? (
+      activity
+    ) : (
+      <button
+        type="button"
+        className="group/live-work flex min-h-6 min-w-0 flex-1 max-w-full cursor-pointer items-center rounded-md text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
+        aria-expanded={row.expanded === true}
+        onClick={() => ctx.onToggleWorkGroup(groupId, row.id)}
+      >
+        {activity}
+      </button>
+    );
+  const showInlineStop = inlineStopRowId === row.id && onInterrupt !== null;
+  if (!showInlineStop) return content;
   return (
-    <button
-      type="button"
-      className="group/live-work flex min-h-6 w-full max-w-full cursor-pointer items-center rounded-md text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
-      aria-expanded={row.expanded === true}
-      onClick={() => ctx.onToggleWorkGroup(groupId, row.id)}
-    >
-      {activity}
-    </button>
+    <div className="flex min-w-0 items-center justify-between gap-2">
+      <div className="min-w-0 flex-1">{content}</div>
+      <TimelineStopGenerationButton
+        disabled={!ctx.canOperateThread}
+        pending={stopPending}
+        onInterrupt={onInterrupt}
+      />
+    </div>
   );
 }
 
@@ -611,6 +696,7 @@ export function LiveWorkEntryTimelineRow({
   const serverIcon = useMcpServerIcon(row.entry.toolSource?.key);
   const gt = useGT();
   const m = useMessages();
+  const { inlineStopRowId, onInterrupt, stopPending } = use(TimelineRowActivityCtx);
   const threadTarget = useThreadReadTarget(
     row.entry,
     ctx.activeThreadEnvironmentId,
@@ -630,8 +716,9 @@ export function LiveWorkEntryTimelineRow({
       ? liveThoughtLine(sliceThoughtPreviewSource(row.thought.detail ?? ""))
       : "";
   const thoughtIsStatus = thoughtLine !== "" && row.entry === row.thought;
+  const showInlineStop = inlineStopRowId === row.id && onInterrupt !== null;
 
-  return (
+  const button = (
     <button
       type="button"
       className={cn(
@@ -704,6 +791,18 @@ export function LiveWorkEntryTimelineRow({
         active={row.active}
       />
     </button>
+  );
+
+  if (!showInlineStop) return button;
+  return (
+    <div className="flex min-w-0 items-center justify-between gap-2">
+      <div className="min-w-0 flex-1">{button}</div>
+      <TimelineStopGenerationButton
+        disabled={!ctx.canOperateThread}
+        pending={stopPending}
+        onInterrupt={onInterrupt}
+      />
+    </div>
   );
 }
 

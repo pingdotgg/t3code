@@ -12641,7 +12641,6 @@
   "7ad36fe589384935": "Conserva el historial completo",
   "7761fa9716fb211b": "El texto pegado es demasiado grande para este mensaje",
   "9b670a4e1fb62e4a": "Quita algo de texto o un adjunto y vuelve a pegar.",
-  "3731005840e1f431": "Detener agente",
   "80391d61ed9e0839": "Reanudar hilo",
   "c19358bac32e58e8": "Esta conexión no puede controlar esta tarea. Aún puedes editar tu borrador.",
   "9c285087ff3b7120": "Editar tarea",
@@ -14003,5 +14002,8 @@
   "5a6ecd53c23f1ef1": [["address"], " · emparejado directamente"],
   "d26940b4c84bc412": "No se pudo emparejar directamente",
   "cf60d69dc03bf548": "Esta ruta se modificó o se eliminó durante el emparejamiento.",
-  "20102b1884591f73": "Aún no hay agentes"
+  "20102b1884591f73": "Aún no hay agentes",
+  "d7d74ac6a9f96f6a": "Detener",
+  "e7bc4bcbd3a22324": "Detener la generación",
+  "5c3e070738a54520": "No se pudo continuar el hilo"
 }

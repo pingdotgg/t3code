@@ -1098,9 +1098,11 @@ function ThreadRouteContent(
 
   const handleResumeQueue = async () => {
     if (!selectedThread || missingWorkspace) return;
+    const isContinue = !composer.canResume && composer.canContinue;
     const result = await resumeThread({
       thread: selectedThread,
       resumableRunId: composer.resumableRunId,
+      continueInterrupted: isContinue,
       queueHeld: composer.queueHeld,
       runtimeMode: composer.runtimeMode ?? selectedThread.runtimeMode,
       interactionMode: composer.interactionMode ?? selectedThread.interactionMode,
@@ -1114,7 +1116,10 @@ function ThreadRouteContent(
     });
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
       const error = squashAtomCommandFailure(result);
-      Dialog.alert(gt`Could not resume thread`, errorDisplayMessage(error, m) ?? gt`Try again.`);
+      Dialog.alert(
+        isContinue ? gt`Could not continue thread` : gt`Could not resume thread`,
+        errorDisplayMessage(error, m) ?? gt`Try again.`,
+      );
     }
   };
 
@@ -1601,7 +1606,13 @@ function ThreadRouteContent(
         serverConfig={serverConfig}
         onStopThread={handleRequestStopThread}
         missingWorkspace={missingWorkspace}
-        onResumeQueue={composer.canResume && missingWorkspace === null ? handleResumeQueue : null}
+        canResumeThread={composer.canResume && missingWorkspace === null}
+        canContinueThread={!composer.canResume && composer.canContinue && missingWorkspace === null}
+        onResumeQueue={
+          (composer.canResume || composer.canContinue) && missingWorkspace === null
+            ? handleResumeQueue
+            : null
+        }
         onSendMessage={composer.onSendMessage}
         offersSideChat={composer.sideChatUnavailableReason === null}
         onSendCommand={composer.onSendCommand}

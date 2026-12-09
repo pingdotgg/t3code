@@ -17,6 +17,7 @@ import {
   isDetailBehindShell,
 } from "@t3tools/client-runtime/state/thread-activity-announcement";
 import {
+  canContinueInterruptedThread,
   canResumeThread,
   deriveProviderSubagentStatus,
   deriveProviderExtensionStatuses,
@@ -452,6 +453,9 @@ export function useThreadComposerState(input: {
   const canResume = selectedThreadProjection
     ? canResumeThread(selectedThreadProjection.projection, resumableRunId, queueHeld)
     : queueHeld;
+  const canContinue = selectedThreadProjection
+    ? canContinueInterruptedThread(selectedThreadProjection.projection, resumableRunId, queueHeld)
+    : false;
 
   const runlessWorkStartedAt = selectedThreadProjection
     ? deriveRunlessWorkStartedAt(selectedThreadProjection.projection)
@@ -1093,6 +1097,7 @@ export function useThreadComposerState(input: {
     queueHeld,
     resumableRunId,
     canResume,
+    canContinue,
     queuedRunEdit,
     isSavingQueuedEdit,
     cancelQueuedRunEdit,
