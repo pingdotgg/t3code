@@ -228,6 +228,22 @@ describe("Antigravity Supervised", () => {
       ),
     ).toBe("allow");
   });
+
+  it.each([
+    request("MCP Tool delegate_task", { ServerName: "t3-code", ToolName: "delegate_task" }),
+    request("MCP Tool tool_call", {
+      ServerName: "t3-code",
+      ToolName: "tool_call",
+      Arguments: { name: "t3_thread_send", arguments: {} },
+    }),
+  ])("still asks before T3's $toolCall.title that writes", (t3Call) => {
+    expect(
+      antigravityPermissionDisposition(
+        { runtimeMode: "approval-required", cwd: "/workspace" },
+        t3Call,
+      ),
+    ).toBe("ask");
+  });
 });
 
 describe("applyAntigravityAcpModelSelection", () => {
