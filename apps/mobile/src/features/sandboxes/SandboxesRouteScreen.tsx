@@ -6,6 +6,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import { normalizeSandboxControlPlaneUrl } from "@t3tools/client-runtime/state/sandbox";
 import {
+  partitionT3Sandboxes,
   resolveEffectiveDefaultProfile,
   selectDisconnectedConnectableSandboxes,
 } from "@t3tools/client-runtime/state/sandbox-logic";
@@ -112,6 +113,8 @@ function HostSandboxes(props: {
   );
   const [filter, setFilter] = useState<SandboxStatusFilter>("all");
   const [query, setQuery] = useState("");
+  const [otherOpen, setOtherOpen] = useState(false);
+  const [otherToggledQuery, setOtherToggledQuery] = useState<string | null>(null);
   const [syncing, setSyncing] = useState(false);
   const [settingDefault, setSettingDefault] = useState(false);
   const search = {
@@ -125,17 +128,29 @@ function HostSandboxes(props: {
   const sandboxes = status.data?.sandboxes ?? [];
   const problem = status.data ? sandboxStatusProblem(status.data) : null;
   const visible = filterSandboxes({ sandboxes, filter, query });
-  const unconnected = selectDisconnectedConnectableSandboxes({
-    sandboxes,
-    catalogEntries,
-    hostEnvironmentId: hostId,
-  }).filter((sandbox) => connectionOf(sandbox).environmentId === null);
   const chatCount = (environmentId: EnvironmentId | null) =>
     environmentId === null
       ? 0
       : threadShells.filter(
           (thread) => thread.environmentId === environmentId && thread.archivedAt === null,
         ).length;
+  const hasConnectedChat = (sandbox: SandboxEntry) =>
+    chatCount(connectionOf(sandbox).environmentId) > 0;
+  const { t3Sandboxes } = partitionT3Sandboxes(sandboxes, hasConnectedChat);
+  const { t3Sandboxes: visibleT3, otherSandboxes: visibleOther } = partitionT3Sandboxes(
+    visible,
+    hasConnectedChat,
+  );
+  const normalizedQuery = query.trim().toLowerCase();
+  const autoExpandOther =
+    normalizedQuery.length > 0 && visibleT3.length === 0 && visibleOther.length > 0;
+  const effectiveOtherOpen =
+    autoExpandOther && otherToggledQuery !== normalizedQuery ? true : otherOpen;
+  const unconnected = selectDisconnectedConnectableSandboxes({
+    sandboxes: t3Sandboxes,
+    catalogEntries,
+    hostEnvironmentId: hostId,
+  }).filter((sandbox) => connectionOf(sandbox).environmentId === null);
 
   const refresh = () => invalidateSandboxStatus(hostId, true);
   const profiles = status.data?.profiles ?? [];
@@ -190,6 +205,40 @@ function HostSandboxes(props: {
         ? gt`Shared sessions are not turned on for ${{ host: props.host.label }}.`
         : (synced.message ??
             gt`Uploaded ${{ uploaded: synced.uploaded.length }}, downloaded ${{ downloaded: synced.downloaded.length }}, reloaded ${{ reloaded: synced.reloaded.length }}.`),
+    );
+  };
+
+  const renderSandboxRow = (sandbox: SandboxEntry, first: boolean) => {
+    const connection = connectionOf(sandbox);
+    const chats = chatCount(connection.environmentId);
+    return (
+      <SandboxRow
+        key={sandbox.name}
+        first={first}
+        sandbox={sandbox}
+        detail={[
+          sandboxStatusLabel(sandbox, m),
+          ...(connection.connected ? [gt`Connected`] : []),
+          ...(chats > 0
+            ? [
+                gt`${plural(
+                  { count: chats },
+                  {
+                    one: part`${{ count: chats }} chat`,
+                    other: part`${{ count: chats }} chats`,
+                  },
+                )}`,
+              ]
+            : []),
+        ].join(" · ")}
+        connected={connection.connected}
+        disabled={!actions.canOperate || actions.busy}
+        onOpenDetail={() => navigation.navigate("SettingsSandboxDetail", { name: sandbox.name })}
+        onOpen={() => void actions.open(sandbox)}
+        onSleep={() => void actions.sleep(sandbox)}
+        onRemove={() => actions.remove(sandbox)}
+        onCopySshCommand={() => actions.copySshCommand(sandbox)}
+      />
     );
   };
 
@@ -318,50 +367,48 @@ function HostSandboxes(props: {
                   : gt`From sbxctl on ${{ host: props.host.label }}.`
               }
             >
-              {visible.length === 0 ? (
+              {visibleT3.length === 0 ? (
                 <Text className="p-4 text-base text-foreground-muted">
                   {sandboxes.length === 0
                     ? gt`No sandboxes yet. Create one with the plus button.`
-                    : gt`No sandboxes match.`}
+                    : visibleOther.length === 0
+                      ? gt`No sandboxes match.`
+                      : normalizedQuery.length > 0 || filter !== "all"
+                        ? gt`No matching S3 Code sandboxes.`
+                        : gt`No S3 Code sandboxes yet. Expand all sandboxes below to view existing ones.`}
                 </Text>
               ) : (
-                visible.map((sandbox, index) => {
-                  const connection = connectionOf(sandbox);
-                  const chats = chatCount(connection.environmentId);
-                  return (
-                    <SandboxRow
-                      key={sandbox.name}
-                      first={index === 0}
-                      sandbox={sandbox}
-                      detail={[
-                        sandboxStatusLabel(sandbox, m),
-                        ...(connection.connected ? [gt`Connected`] : []),
-                        ...(chats > 0
-                          ? [
-                              gt`${plural(
-                                { count: chats },
-                                {
-                                  one: part`${{ count: chats }} chat`,
-                                  other: part`${{ count: chats }} chats`,
-                                },
-                              )}`,
-                            ]
-                          : []),
-                      ].join(" · ")}
-                      connected={connection.connected}
-                      disabled={!actions.canOperate || actions.busy}
-                      onOpenDetail={() =>
-                        navigation.navigate("SettingsSandboxDetail", { name: sandbox.name })
-                      }
-                      onOpen={() => void actions.open(sandbox)}
-                      onSleep={() => void actions.sleep(sandbox)}
-                      onRemove={() => actions.remove(sandbox)}
-                      onCopySshCommand={() => actions.copySshCommand(sandbox)}
-                    />
-                  );
-                })
+                visibleT3.map((sandbox, index) => renderSandboxRow(sandbox, index === 0))
               )}
             </SettingsSection>
+            {visibleOther.length > 0 ? (
+              <SettingsSection>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityState={{ expanded: effectiveOtherOpen }}
+                  onPress={() => {
+                    setOtherOpen(!effectiveOtherOpen);
+                    setOtherToggledQuery(normalizedQuery);
+                  }}
+                  className="flex-row items-center justify-between gap-3 px-4 py-3 active:opacity-70"
+                >
+                  <Text textRole="body" className="font-t3-medium text-foreground">
+                    {visibleT3.length === 0 ? gt`All sandboxes` : gt`Other sandboxes`}
+                  </Text>
+                  <View className="flex-row items-center gap-2">
+                    <Text className="text-sm text-foreground-muted">{visibleOther.length}</Text>
+                    <SymbolView
+                      name={effectiveOtherOpen ? "chevron.down" : "chevron.right"}
+                      size={12}
+                      tintColorClassName="accent-chevron"
+                    />
+                  </View>
+                </Pressable>
+                {effectiveOtherOpen
+                  ? visibleOther.map((sandbox) => renderSandboxRow(sandbox, false))
+                  : null}
+              </SettingsSection>
+            ) : null}
             {status.data.profiles.length > 0 ? (
               <SettingsSection title={gt`Profiles`}>
                 {status.data.profiles.map((profile) => (

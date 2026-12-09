@@ -7411,6 +7411,7 @@
   "dd0d376a9100cb49": ["Ações do Git para ", ["name"]],
   "2baafdd458681dbe": "Ações do Git",
   "ef55448144914e38": "Opções de ações do Git",
+  "afdcf9a76edcdcff": [["additions"], " adições, ", ["deletions"], " remoções"],
   "8f4547d7366e4b98": "(HEAD desanexado)",
   "3e3cc42a6d8bb601": "Incluir todos os arquivos",
   "0e45d94d1401d20c": ["(", ["selected"], " de ", ["total"], ")"],
@@ -9089,11 +9090,6 @@
   "9ade536105186bfc": "O servidor deste ambiente ainda não permite fixar threads. Atualize o servidor para usar Fixar.",
   "9f6d295cdaf7958b": "O servidor deste ambiente ainda não permite reordenar threads fixadas. Atualize o servidor para reordená-las.",
   "3b890173a6021412": "Atualize o servidor deste ambiente para reordenar as threads ativas.",
-  "54604e3f4e62f601": ["Desafixar o grupo \"", ["name"], "\"?"],
-  "a7c968e6e1d16e87": "As threads do grupo sairão da seção de fixadas.",
-  "d1b05dce314d9c1e": "Desafixar a thread \"esta thread\"?",
-  "d76787f796274a3c": ["Desafixar a thread \"", ["title"], "\"?"],
-  "6695b76e97426e7a": "A thread sairá da seção de fixadas.",
   "705d2c620bd5c963": "Thread excluída, mas a navegação falhou",
   "e7948a6f2bea1555": "Falha ao desfazer o arquivamento",
   "99a1e8b0fadf39c2": "Esta é a única thread vinculada a este worktree:",
@@ -9106,6 +9102,11 @@
   "397b79de870fa784": "1 thread fixada",
   "f61766fb193b1c87": "Falha ao desfazer a desafixação",
   "94a54b6af4ff09a7": "Falha ao desfazer a conclusão",
+  "54604e3f4e62f601": ["Desafixar o grupo \"", ["name"], "\"?"],
+  "a7c968e6e1d16e87": "As threads do grupo sairão da seção de fixadas.",
+  "d1b05dce314d9c1e": "Desafixar a thread \"esta thread\"?",
+  "d76787f796274a3c": ["Desafixar a thread \"", ["title"], "\"?"],
+  "6695b76e97426e7a": "A thread sairá da seção de fixadas.",
   "d87195520fdeccd9": "Excluir a thread \"esta thread\"?",
   "73ea724d46b688d0": "Barra lateral exibida",
   "1ed74c01ee24f8c4": "Barra lateral oculta",
@@ -9995,7 +9996,6 @@
   "5c40f1cc9782862d": "Clique para revelar a conta",
   "e8077c880effb48e": "Clique para ocultar a conta",
   "6df4c22a9ae17336": "Gerenciar uso",
-  "afdcf9a76edcdcff": [["additions"], " adições, ", ["deletions"], " remoções"],
   "4c363d865e9f082e": "Escolha um projeto",
   "348af08b0abfeedd": "Adicione um projeto",
   "3054a3b9fe618eeb": ["No grupo ", ["name"]],
@@ -15884,6 +15884,16 @@
     ["sandbox"],
     "\"? Any unpushed workspace changes inside the sandbox may be lost."
   ],
+  "994985765c9d39a5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " chat"],
+        "other": [["count"], " chats"]
+      }
+    ]
+  ],
   "e29d14c037427951": ["Starting and connecting to ", ["sandbox"], "…"],
   "d45b12ad46830416": "Operation failed",
   "8cef6779ef13db07": ["Despertando e conectando ", ["count"], " sandboxes"],
@@ -15924,17 +15934,13 @@
   "dedb66b5b364b6f6": "Install sbxctl and ensure the sbx executable is on your PATH on the host machine.",
   "e08ada22db96e51a": "All profiles",
   "b0e0f67d06da93f3": "Filter sandboxes by name, repo, branch, or host…",
-  "994985765c9d39a5": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " chat"],
-        "other": [["count"], " chats"]
-      }
-    ]
-  ],
   "bfb6b05cbfb38d0b": "Sandboxes breadcrumb",
+  "3fffa1a791fa8dc6": "No chats",
+  "2e85ccb3a2b6a62b": "Connected chats",
+  "a94f4f487f873c7c": "Draft",
+  "946196e49bad6204": "Settled",
+  "115c69de3202f664": "Abrir",
+  "43de9f0b791ff4ad": "Wake & open",
   "6b0d119273a66742": [
     {
       "i": 1,
@@ -15970,12 +15976,11 @@
   "5ca89562063ddc34": "Create a sandbox to clone a repo, boot S3 Code inside an isolated VM, and run prompts remotely.",
   "c31d4f0101e88841": "Adjust your status, profile, or search filters to view sandboxes.",
   "a9f38d7f8cf44336": "Create sandbox",
-  "3fffa1a791fa8dc6": "No chats",
-  "2e85ccb3a2b6a62b": "Connected chats",
-  "a94f4f487f873c7c": "Draft",
-  "946196e49bad6204": "Settled",
-  "115c69de3202f664": "Abrir",
-  "43de9f0b791ff4ad": "Wake & open",
+  "ea179ff1e04ed6ec": "Nenhum sandbox do S3 Code correspondente",
+  "97cbae43346cb767": "Ainda não há sandboxes do S3 Code",
+  "f18c284be48f4d78": "Ajuste os filtros de status, perfil ou busca, ou expanda todos os sandboxes abaixo.",
+  "e55e20a8faa776a2": "Sandboxes criados no S3 Code aparecem aqui. Expanda todos os sandboxes abaixo para ver os existentes.",
+  "46ba1456cee8b681": "Outros sandboxes",
   "3b1b3fa4b0e42003": "Configured profiles",
   "80a8868985038907": [
     {
@@ -22116,9 +22121,9 @@
   "e2d530b6975f1016": "Dispensar aviso de atualização do provedor",
   "3cef7762c22f5fb1": "Dispensar até o status do provedor mudar",
   "0d3c18666db35887": ["Ações do grupo ", ["name"]],
+  "fff4e0dabbb7668d": "Nova thread no grupo",
   "e63f39d2dec63ede": "Desafixar grupo",
   "9f574222c0dc9b59": "Fixar grupo",
-  "fff4e0dabbb7668d": "Nova thread no grupo",
   "d13b02f1d40e3334": "Reabrir grupo",
   "dd34a9899eea60c4": "Concluir grupo",
   "1a6b9a352e22522d": "Reativar grupo",

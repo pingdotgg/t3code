@@ -121,7 +121,13 @@ export function useSandboxActions(hostEnvironmentId: EnvironmentId | null) {
       if (hostEnvironmentId === null) return;
       succeeded(
         gt`Could not put ${{ sandbox: sandbox.name }} to sleep`,
-        await sleepSandbox({ environmentId: hostEnvironmentId, input: { name: sandbox.name } }),
+        await sleepSandbox({
+          environmentId: hostEnvironmentId,
+          input: {
+            name: sandbox.name,
+            ...(sandbox.profile ? { profile: sandbox.profile } : {}),
+          },
+        }),
       );
     },
     /** Asks first, then removes the sandbox and its saved connection. */
@@ -141,7 +147,11 @@ export function useSandboxActions(hostEnvironmentId: EnvironmentId | null) {
                   gt`Could not remove ${{ sandbox: sandbox.name }}`,
                   await removeSandbox({
                     environmentId: hostEnvironmentId,
-                    input: { name: sandbox.name, force: true },
+                    input: {
+                      name: sandbox.name,
+                      ...(sandbox.profile ? { profile: sandbox.profile } : {}),
+                      force: true,
+                    },
                   }),
                 );
                 if (!removed) return;

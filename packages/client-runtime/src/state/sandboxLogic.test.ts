@@ -6,7 +6,9 @@ import { BearerConnectionProfile, type ConnectionCatalogEntry } from "../connect
 import { BearerConnectionTarget, RelayConnectionTarget } from "../connection/model.ts";
 import {
   findCatalogEnvironmentForSandboxConnection,
+  isSandboxCreatedByT3,
   matchSandboxConnectedEnvironment,
+  partitionT3Sandboxes,
   resolveEffectiveDefaultProfile,
   sandboxNameProblem,
 } from "./sandboxLogic.ts";
@@ -189,5 +191,23 @@ describe("resolveEffectiveDefaultProfile", () => {
   it("returns null when profiles list is empty or none match and none are marked isDefault", () => {
     expect(resolveEffectiveDefaultProfile([], "alpha", "gamma")).toBeNull();
     expect(resolveEffectiveDefaultProfile([profileInfo("alpha")], null, null)).toBeNull();
+  });
+});
+
+describe("isSandboxCreatedByT3 and partitionT3Sandboxes", () => {
+  it("recognizes T3-created sandboxes by created-by tag and falls back to connected chats", () => {
+    expect(isSandboxCreatedByT3({ tags: { "created-by": "t3" } })).toBe(true);
+    expect(isSandboxCreatedByT3({ tags: { "created-by": " S3Code " } })).toBe(true);
+    expect(isSandboxCreatedByT3({ tags: { "created-by": "cli" } })).toBe(false);
+    expect(isSandboxCreatedByT3({})).toBe(false);
+
+    const sandboxes = [
+      { name: "t3-box", tags: { "created-by": "t3" } },
+      { name: "chat-box" },
+      { name: "teammate-box", tags: { owner: "alex" } },
+    ];
+    const partitioned = partitionT3Sandboxes(sandboxes, (sandbox) => sandbox.name === "chat-box");
+    expect(partitioned.t3Sandboxes.map((sandbox) => sandbox.name)).toEqual(["t3-box", "chat-box"]);
+    expect(partitioned.otherSandboxes.map((sandbox) => sandbox.name)).toEqual(["teammate-box"]);
   });
 });

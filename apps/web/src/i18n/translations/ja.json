@@ -7055,6 +7055,7 @@
   "dd0d376a9100cb49": [["name"], " の Git 操作"],
   "2baafdd458681dbe": "Git 操作",
   "ef55448144914e38": "Git 操作のオプション",
+  "afdcf9a76edcdcff": [["additions"], " 行追加、", ["deletions"], " 行削除"],
   "8f4547d7366e4b98": "(デタッチされた HEAD)",
   "3e3cc42a6d8bb601": "すべてのファイルを含める",
   "0e45d94d1401d20c": ["(", ["selected"], " / ", ["total"], ")"],
@@ -8574,11 +8575,6 @@
   "9ade536105186bfc": "この環境のサーバーはまだピン留めをサポートしていません。ピン留めを使うにはサーバーを更新してください。",
   "9f6d295cdaf7958b": "この環境のサーバーはまだピン留めしたスレッドの並べ替えをサポートしていません。並べ替えるにはサーバーを更新してください。",
   "3b890173a6021412": "アクティブなスレッドを並べ替えるには、この環境のサーバーを更新してください。",
-  "54604e3f4e62f601": ["グループ「", ["name"], "」のピン留めを解除しますか？"],
-  "a7c968e6e1d16e87": "グループのスレッドがピン留めセクションから移動します。",
-  "d1b05dce314d9c1e": "スレッド「このスレッド」のピン留めを解除しますか？",
-  "d76787f796274a3c": ["スレッド「", ["title"], "」のピン留めを解除しますか？"],
-  "6695b76e97426e7a": "スレッドがピン留めセクションから移動します。",
   "705d2c620bd5c963": "スレッドは削除されましたが、移動に失敗しました",
   "e7948a6f2bea1555": "アーカイブを元に戻せませんでした",
   "99a1e8b0fadf39c2": "このワークツリーにリンクされているのは、このスレッドだけです:",
@@ -8591,6 +8587,11 @@
   "397b79de870fa784": "1 件のスレッドをピン留めしました",
   "f61766fb193b1c87": "ピン留め解除を元に戻せませんでした",
   "94a54b6af4ff09a7": "対応済みを元に戻せませんでした",
+  "54604e3f4e62f601": ["グループ「", ["name"], "」のピン留めを解除しますか？"],
+  "a7c968e6e1d16e87": "グループのスレッドがピン留めセクションから移動します。",
+  "d1b05dce314d9c1e": "スレッド「このスレッド」のピン留めを解除しますか？",
+  "d76787f796274a3c": ["スレッド「", ["title"], "」のピン留めを解除しますか？"],
+  "6695b76e97426e7a": "スレッドがピン留めセクションから移動します。",
   "d87195520fdeccd9": "スレッド「このスレッド」を削除しますか？",
   "73ea724d46b688d0": "サイドバーを表示しました",
   "1ed74c01ee24f8c4": "サイドバーを非表示にしました",
@@ -9462,7 +9463,6 @@
   "5c40f1cc9782862d": "クリックしてアカウントを表示",
   "e8077c880effb48e": "クリックしてアカウントを非表示",
   "6df4c22a9ae17336": "使用量を管理",
-  "afdcf9a76edcdcff": [["additions"], " 行追加、", ["deletions"], " 行削除"],
   "4c363d865e9f082e": "プロジェクトを選択",
   "348af08b0abfeedd": "プロジェクトを追加",
   "3054a3b9fe618eeb": ["グループ「", ["name"], "」内"],
@@ -15066,6 +15066,16 @@
     ["sandbox"],
     "\"? Any unpushed workspace changes inside the sandbox may be lost."
   ],
+  "994985765c9d39a5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " chat"],
+        "other": [["count"], " chats"]
+      }
+    ]
+  ],
   "e29d14c037427951": ["Starting and connecting to ", ["sandbox"], "…"],
   "d45b12ad46830416": "Operation failed",
   "8cef6779ef13db07": [["count"], " 個のサンドボックスをスリープ解除して接続中"],
@@ -15106,17 +15116,13 @@
   "dedb66b5b364b6f6": "Install sbxctl and ensure the sbx executable is on your PATH on the host machine.",
   "e08ada22db96e51a": "All profiles",
   "b0e0f67d06da93f3": "Filter sandboxes by name, repo, branch, or host…",
-  "994985765c9d39a5": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " chat"],
-        "other": [["count"], " chats"]
-      }
-    ]
-  ],
   "bfb6b05cbfb38d0b": "Sandboxes breadcrumb",
+  "3fffa1a791fa8dc6": "No chats",
+  "2e85ccb3a2b6a62b": "Connected chats",
+  "a94f4f487f873c7c": "Draft",
+  "946196e49bad6204": "Settled",
+  "115c69de3202f664": "開く",
+  "43de9f0b791ff4ad": "Wake & open",
   "6b0d119273a66742": [
     {
       "i": 1,
@@ -15152,12 +15158,11 @@
   "5ca89562063ddc34": "Create a sandbox to clone a repo, boot S3 Code inside an isolated VM, and run prompts remotely.",
   "c31d4f0101e88841": "Adjust your status, profile, or search filters to view sandboxes.",
   "a9f38d7f8cf44336": "Create sandbox",
-  "3fffa1a791fa8dc6": "No chats",
-  "2e85ccb3a2b6a62b": "Connected chats",
-  "a94f4f487f873c7c": "Draft",
-  "946196e49bad6204": "Settled",
-  "115c69de3202f664": "開く",
-  "43de9f0b791ff4ad": "Wake & open",
+  "ea179ff1e04ed6ec": "一致する S3 Code サンドボックスがありません",
+  "97cbae43346cb767": "S3 Code のサンドボックスはまだありません",
+  "f18c284be48f4d78": "ステータス・プロファイル・検索フィルターを調整するか、下のすべてのサンドボックスを展開してください。",
+  "e55e20a8faa776a2": "S3 Code で作成されたサンドボックスはここに表示されます。既存のものを確認するには下のすべてのサンドボックスを展開してください。",
+  "46ba1456cee8b681": "その他のサンドボックス",
   "3b1b3fa4b0e42003": "Configured profiles",
   "80a8868985038907": [
     {
@@ -21178,9 +21183,9 @@
   "e2d530b6975f1016": "プロバイダーの更新通知を閉じる",
   "3cef7762c22f5fb1": "プロバイダーのステータスが変わるまで非表示",
   "0d3c18666db35887": [["name"], " のグループ操作"],
+  "fff4e0dabbb7668d": "グループに新しいスレッド",
   "e63f39d2dec63ede": "グループのピン留めを解除",
   "9f574222c0dc9b59": "グループをピン留め",
-  "fff4e0dabbb7668d": "グループに新しいスレッド",
   "d13b02f1d40e3334": "グループを再開",
   "dd34a9899eea60c4": "グループを完了",
   "1a6b9a352e22522d": "グループのスヌーズを解除",

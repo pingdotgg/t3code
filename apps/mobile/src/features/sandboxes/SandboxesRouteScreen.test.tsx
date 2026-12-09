@@ -218,6 +218,7 @@ function sandbox(overrides: Partial<SandboxEntry> & Pick<SandboxEntry, "name">):
     sshHost: null,
     hasT3Plugin: true,
     hasSshPlugin: false,
+    tags: { "created-by": "t3" },
     ...overrides,
   };
 }
@@ -352,7 +353,10 @@ describe("SandboxesRouteScreen", () => {
       [...container.querySelectorAll("button")].filter((b) => b.textContent === "Sleep"),
     ).toHaveLength(1);
     await press("Sleep");
-    expect(mocks.sleep).toHaveBeenCalledWith({ environmentId: hostId, input: { name: "api-fix" } });
+    expect(mocks.sleep).toHaveBeenCalledWith({
+      environmentId: hostId,
+      input: { name: "api-fix", profile: "team" },
+    });
   });
 
   it("removes a sandbox only after it is confirmed", async () => {
@@ -364,7 +368,7 @@ describe("SandboxesRouteScreen", () => {
     await act(async () => buttons[1]!.onPress?.());
     expect(mocks.remove).toHaveBeenCalledWith({
       environmentId: hostId,
-      input: { name: "api-fix", force: true },
+      input: { name: "api-fix", profile: "team", force: true },
     });
     expect(mocks.forget).toHaveBeenCalledWith(expect.objectContaining({ name: "api-fix" }));
   });
@@ -418,7 +422,7 @@ describe("SandboxesRouteScreen", () => {
     await press("Sleep");
     expect(mocks.sleep).toHaveBeenCalledWith({
       environmentId: CONTROL_PLANE_SANDBOX_HOST,
-      input: { name: "api-fix" },
+      input: { name: "api-fix", profile: "team" },
     });
     await press("Wake & open");
     expect(mocks.openSandbox).toHaveBeenCalledWith({
@@ -517,5 +521,34 @@ describe("SandboxesRouteScreen", () => {
     await render();
     await press("Control plane default");
     expect(mocks.savePreferences).toHaveBeenCalledWith({ sandboxDefaultProfile: "" });
+  });
+
+  it("hides non-T3 sandboxes under a collapsed section and excludes them from Connect all", async () => {
+    mocks.status = {
+      data: status({
+        sandboxes: [
+          sandbox({ name: "t3-box", since: "2h" }),
+          sandbox({ name: "teammate-box", tags: { owner: "alex" } }),
+        ],
+      }),
+      error: null,
+      isPending: false,
+    };
+    await render();
+    expect(container.textContent).toContain("t3-box");
+    expect(container.textContent).not.toContain("teammate-box");
+    expect(container.textContent).toContain("Other sandboxes");
+
+    await press("Connect all (1)");
+    expect(mocks.connectAll).toHaveBeenCalledWith({
+      hostEnvironmentId: hostId,
+      sandboxes: [expect.objectContaining({ name: "t3-box" })],
+    });
+
+    const toggleButton = [...container.querySelectorAll("button")].find((button) =>
+      button.textContent?.includes("Other sandboxes"),
+    );
+    await act(async () => toggleButton!.click());
+    expect(container.textContent).toContain("teammate-box");
   });
 });

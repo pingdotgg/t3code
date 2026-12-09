@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
   fetch: vi.fn(),
   session: null as null | { token: string; accessToken?: string },
   hostSleep: vi.fn(),
+  hostRemove: vi.fn(),
   hostStatusAtom: { host: "status" },
   registry: null as unknown,
 }));
@@ -60,7 +61,7 @@ vi.mock("@t3tools/client-runtime/state/sandbox", async (importOriginal) => {
       profileSettings: () => mocks.hostStatusAtom,
       team: () => mocks.hostStatusAtom,
       sleep: hostCommand(mocks.hostSleep),
-      remove: hostCommand(vi.fn()),
+      remove: hostCommand(mocks.hostRemove),
       setProfileSetting: hostCommand(vi.fn()),
       createProfile: hostCommand(vi.fn()),
       removeProfile: hostCommand(vi.fn()),
@@ -122,6 +123,7 @@ describe("sandboxes in direct mode", () => {
   beforeEach(() => {
     mocks.fetch.mockReset();
     mocks.hostSleep.mockReset();
+    mocks.hostRemove.mockReset();
     mocks.session = { token: "id-token", accessToken: "access-token" };
   });
 
@@ -147,23 +149,59 @@ describe("sandboxes in direct mode", () => {
   it("sends a command to the control plane in direct mode, and to the host otherwise", async () => {
     mocks.fetch.mockResolvedValue(streamed([{ err: "sbx: api is asleep\n" }, { exit: 0 }]));
     mocks.hostSleep.mockResolvedValue({ ok: true, message: "host" });
+    mocks.hostRemove.mockResolvedValue({ ok: true, message: "removed" });
     const direct = await runAtomCommand(registry(), sandboxHostCommands.sleep, {
       environmentId: CONTROL_PLANE_SANDBOX_HOST,
-      input: { name: "api" },
+      input: { name: "api", profile: "team" },
     });
     expect(direct).toMatchObject({
       _tag: "Success",
       value: { ok: true, message: "api is asleep" },
     });
     expect(asked()).toEqual([["/v1/run", "Bearer id-token", ["sleep", "api", "--json"]]]);
+    expect(
+      JSON.parse(String((mocks.fetch.mock.calls[0] as [string, RequestInit])[1].body)),
+    ).toEqual({
+      profile: "team",
+      argv: ["sleep", "api", "--json"],
+    });
+
+    mocks.fetch.mockResolvedValueOnce(streamed([{ err: "sbx: removed api\n" }, { exit: 0 }]));
+    const directRemove = await runAtomCommand(registry(), sandboxHostCommands.remove, {
+      environmentId: CONTROL_PLANE_SANDBOX_HOST,
+      input: { name: "api", profile: "team", force: true },
+    });
+    expect(directRemove).toMatchObject({
+      _tag: "Success",
+      value: { ok: true, message: "removed api" },
+    });
+    expect(
+      JSON.parse(String((mocks.fetch.mock.calls[1] as [string, RequestInit])[1].body)),
+    ).toEqual({
+      profile: "team",
+      argv: ["rm", "api", "--force", "--json"],
+    });
 
     const viaHost = await runAtomCommand(registry(), sandboxHostCommands.sleep, {
       environmentId: hostId,
-      input: { name: "api" },
+      input: { name: "api", profile: "team" },
     });
     expect(viaHost).toMatchObject({ _tag: "Success", value: { message: "host" } });
-    expect(mocks.hostSleep).toHaveBeenCalledWith({ environmentId: hostId, input: { name: "api" } });
-    expect(mocks.fetch).toHaveBeenCalledOnce();
+    expect(mocks.hostSleep).toHaveBeenCalledWith({
+      environmentId: hostId,
+      input: { name: "api", profile: "team" },
+    });
+
+    const viaHostRemove = await runAtomCommand(registry(), sandboxHostCommands.remove, {
+      environmentId: hostId,
+      input: { name: "api", profile: "team", force: true },
+    });
+    expect(viaHostRemove).toMatchObject({ _tag: "Success", value: { message: "removed" } });
+    expect(mocks.hostRemove).toHaveBeenCalledWith({
+      environmentId: hostId,
+      input: { name: "api", profile: "team", force: true },
+    });
+    expect(mocks.fetch).toHaveBeenCalledTimes(2);
   });
 
   it("lets a signed-in person run commands in direct mode", async () => {

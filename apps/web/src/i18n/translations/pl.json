@@ -8160,6 +8160,7 @@
   "dd0d376a9100cb49": ["Działania git dla ", ["name"]],
   "2baafdd458681dbe": "Działania git",
   "ef55448144914e38": "Opcje działań git",
+  "afdcf9a76edcdcff": [["additions"], " dodanych, ", ["deletions"], " usuniętych"],
   "8f4547d7366e4b98": "(odłączony HEAD)",
   "3e3cc42a6d8bb601": "Uwzględnij wszystkie pliki",
   "0e45d94d1401d20c": ["(", ["selected"], " z ", ["total"], ")"],
@@ -9994,11 +9995,6 @@
   "9ade536105186bfc": "Serwer tego środowiska nie obsługuje jeszcze przypinania. Zaktualizuj serwer, aby użyć Przypnij.",
   "9f6d295cdaf7958b": "Serwer tego środowiska nie obsługuje jeszcze zmieniania kolejności przypiętych wątków. Zaktualizuj serwer, aby zmieniać kolejność przypięć.",
   "3b890173a6021412": "Zaktualizuj serwer tego środowiska, aby zmieniać kolejność aktywnych wątków.",
-  "54604e3f4e62f601": ["Odpiąć grupę \"", ["name"], "\"?"],
-  "a7c968e6e1d16e87": "To przeniesie wątki grupy poza sekcję przypiętych.",
-  "d1b05dce314d9c1e": "Odepnąć wątek \\\"ten wątek\\\"?",
-  "d76787f796274a3c": ["Odepnąć wątek \\\"", ["title"], "\\\"?"],
-  "6695b76e97426e7a": "To przeniesie wątek poza sekcję przypiętych.",
   "705d2c620bd5c963": "Wątek usunięty, ale nawigacja nie powiodła się",
   "e7948a6f2bea1555": "Nie udało się cofnąć archiwizacji",
   "99a1e8b0fadf39c2": "Ten wątek jest jedynym powiązanym z tym worktree:",
@@ -10011,6 +10007,11 @@
   "397b79de870fa784": "Przypięto 1 wątek",
   "f61766fb193b1c87": "Nie udało się cofnąć odpięcia",
   "94a54b6af4ff09a7": "Nie udało się cofnąć dokończenia",
+  "54604e3f4e62f601": ["Odpiąć grupę \"", ["name"], "\"?"],
+  "a7c968e6e1d16e87": "To przeniesie wątki grupy poza sekcję przypiętych.",
+  "d1b05dce314d9c1e": "Odepnąć wątek \\\"ten wątek\\\"?",
+  "d76787f796274a3c": ["Odepnąć wątek \\\"", ["title"], "\\\"?"],
+  "6695b76e97426e7a": "To przeniesie wątek poza sekcję przypiętych.",
   "d87195520fdeccd9": "Usunąć wątek \\\"ten wątek\\\"?",
   "73ea724d46b688d0": "Pasek boczny pokazany",
   "1ed74c01ee24f8c4": "Pasek boczny ukryty",
@@ -10932,7 +10933,6 @@
   "5c40f1cc9782862d": "Kliknij, aby pokazać konto",
   "e8077c880effb48e": "Kliknij, aby ukryć konto",
   "6df4c22a9ae17336": "Zarządzaj użyciem",
-  "afdcf9a76edcdcff": [["additions"], " dodanych, ", ["deletions"], " usuniętych"],
   "4c363d865e9f082e": "Wybierz projekt",
   "348af08b0abfeedd": "Dodaj projekt",
   "3054a3b9fe618eeb": ["W grupie ", ["name"]],
@@ -17182,6 +17182,16 @@
     ["sandbox"],
     "\"? Any unpushed workspace changes inside the sandbox may be lost."
   ],
+  "994985765c9d39a5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " chat"],
+        "other": [["count"], " chats"]
+      }
+    ]
+  ],
   "e29d14c037427951": ["Starting and connecting to ", ["sandbox"], "…"],
   "d45b12ad46830416": "Operation failed",
   "8cef6779ef13db07": ["Budzenie i łączenie sandboxów: ", ["count"]],
@@ -17222,17 +17232,13 @@
   "dedb66b5b364b6f6": "Install sbxctl and ensure the sbx executable is on your PATH on the host machine.",
   "e08ada22db96e51a": "All profiles",
   "b0e0f67d06da93f3": "Filter sandboxes by name, repo, branch, or host…",
-  "994985765c9d39a5": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " chat"],
-        "other": [["count"], " chats"]
-      }
-    ]
-  ],
   "bfb6b05cbfb38d0b": "Sandboxes breadcrumb",
+  "3fffa1a791fa8dc6": "No chats",
+  "2e85ccb3a2b6a62b": "Connected chats",
+  "a94f4f487f873c7c": "Draft",
+  "946196e49bad6204": "Settled",
+  "115c69de3202f664": "Otwórz",
+  "43de9f0b791ff4ad": "Wake & open",
   "6b0d119273a66742": [
     {
       "i": 1,
@@ -17268,12 +17274,11 @@
   "5ca89562063ddc34": "Create a sandbox to clone a repo, boot S3 Code inside an isolated VM, and run prompts remotely.",
   "c31d4f0101e88841": "Adjust your status, profile, or search filters to view sandboxes.",
   "a9f38d7f8cf44336": "Create sandbox",
-  "3fffa1a791fa8dc6": "No chats",
-  "2e85ccb3a2b6a62b": "Connected chats",
-  "a94f4f487f873c7c": "Draft",
-  "946196e49bad6204": "Settled",
-  "115c69de3202f664": "Otwórz",
-  "43de9f0b791ff4ad": "Wake & open",
+  "ea179ff1e04ed6ec": "Brak pasujących piaskownic S3 Code",
+  "97cbae43346cb767": "Brak piaskownic S3 Code",
+  "f18c284be48f4d78": "Dostosuj filtry statusu, profilu lub wyszukiwania albo rozwiń wszystkie piaskownice poniżej.",
+  "e55e20a8faa776a2": "Piaskownice utworzone w S3 Code pojawiają się tutaj. Rozwiń wszystkie piaskownice poniżej, aby zobaczyć istniejące.",
+  "46ba1456cee8b681": "Inne piaskownice",
   "3b1b3fa4b0e42003": "Configured profiles",
   "80a8868985038907": [
     {
@@ -23662,9 +23667,9 @@
   "e2d530b6975f1016": "Ukryj powiadomienie o aktualizacji dostawcy",
   "3cef7762c22f5fb1": "Ukryj do zmiany stanu dostawcy",
   "0d3c18666db35887": ["Działania dla grupy ", ["name"]],
+  "fff4e0dabbb7668d": "Nowy wątek w grupie",
   "e63f39d2dec63ede": "Odepnij grupę",
   "9f574222c0dc9b59": "Przypnij grupę",
-  "fff4e0dabbb7668d": "Nowy wątek w grupie",
   "d13b02f1d40e3334": "Otwórz grupę ponownie",
   "dd34a9899eea60c4": "Zakończ grupę",
   "1a6b9a352e22522d": "Wybudź grupę",

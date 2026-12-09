@@ -17,6 +17,7 @@ import {
   BoxIcon,
   CheckIcon,
   ChevronDownIcon,
+  ChevronRightIcon,
   ChevronUpIcon,
   CopyIcon,
   GitBranchIcon,
@@ -59,6 +60,7 @@ import {
 } from "~/state/sandbox";
 import {
   collectConnectedChatsForSandbox,
+  partitionT3Sandboxes,
   selectDisconnectedConnectableSandboxes,
   type SandboxConnectedChat,
   type SandboxConnectedChatDraftLike,
@@ -80,6 +82,7 @@ import { WorkspacePageHeader } from "../WorkspacePageHeader";
 import { ControlPlaneSignInButton } from "../settings/SandboxControlPlaneSettings";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
+import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import {
   Empty,
   EmptyContent,
@@ -121,6 +124,282 @@ function appendLogLine(existing: ReadonlyArray<string>, line: string | undefined
   if (!trimmed) return existing;
   const next = [...existing, trimmed];
   return next.length > MAX_LOG_LINES ? next.slice(-MAX_LOG_LINES) : next;
+}
+
+function SandboxCard({
+  sandbox,
+  isConnectedLive,
+  isRecentlyCreated,
+  isMutating,
+  isBusyOpening,
+  copiedKey,
+  connectedChats,
+  isExpandedChats,
+  onToggleExpandedChats,
+  onOpenConnectedChat,
+  onCopySshCommand,
+  onSleep,
+  onRemove,
+  onOpenExisting,
+}: {
+  readonly sandbox: SandboxEntry;
+  readonly isConnectedLive: boolean;
+  readonly isRecentlyCreated: boolean;
+  readonly isMutating: boolean;
+  readonly isBusyOpening: boolean;
+  readonly copiedKey: string | null;
+  readonly connectedChats: ReadonlyArray<SandboxConnectedChat>;
+  readonly isExpandedChats: boolean;
+  readonly onToggleExpandedChats: (sandboxName: string) => void;
+  readonly onOpenConnectedChat: (chat: SandboxConnectedChat) => void;
+  readonly onCopySshCommand: (command: string, sandboxName: string) => void;
+  readonly onSleep: (sandbox: SandboxEntry) => void;
+  readonly onRemove: (sandbox: SandboxEntry) => void;
+  readonly onOpenExisting: (sandbox: SandboxEntry) => void;
+}) {
+  const gt = useGT();
+  const sshCommand = sandbox.sshHost ? `ssh ${sandbox.sshHost}` : null;
+  const visibleChats = isExpandedChats
+    ? connectedChats
+    : connectedChats.slice(0, DEFAULT_VISIBLE_CONNECTED_CHATS);
+  const extraChatCount = connectedChats.length - DEFAULT_VISIBLE_CONNECTED_CHATS;
+
+  return (
+    <div
+      data-sandbox-highlighted={isRecentlyCreated ? "true" : undefined}
+      className={cn(
+        "flex flex-col justify-between gap-3 rounded-xl border p-4 transition-colors",
+        isRecentlyCreated
+          ? "border-primary/60 bg-primary/[0.07] ring-1 ring-primary/35 shadow-xs hover:border-primary/80 dark:bg-primary/[0.12]"
+          : "border-border bg-card/55 hover:border-border/90",
+      )}
+    >
+      <div className="flex flex-col gap-2">
+        <div className="flex items-start justify-between gap-2">
+          <div className="flex min-w-0 items-center gap-2">
+            <span
+              aria-hidden="true"
+              className={cn(
+                "size-2 shrink-0 rounded-full",
+                sandbox.status === "awake" ? "bg-success" : "bg-warning",
+              )}
+            />
+            <span className="truncate font-medium text-foreground text-sm">{sandbox.name}</span>
+          </div>
+          <div className="flex shrink-0 items-center gap-1">
+            {isRecentlyCreated ? (
+              <Badge size="sm" variant="info">
+                <T>New</T>
+              </Badge>
+            ) : null}
+            <Badge size="sm" variant="outline">
+              {sandbox.profile}
+            </Badge>
+            {sandbox.provider ? (
+              <Badge size="sm" variant="secondary">
+                {sandbox.provider}
+              </Badge>
+            ) : null}
+            {isConnectedLive ? (
+              <Badge size="sm" variant="success">
+                <T>Connected</T>
+              </Badge>
+            ) : null}
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+          <span>
+            {sandbox.status === "awake" ? gt`Awake` : gt`Asleep`}
+            {sandbox.since ? ` · ${sandbox.since}` : ""}
+            {sandbox.owner ? ` · ${sandbox.owner}` : ""}
+          </span>
+          {connectedChats.length > 0 ? (
+            <Badge size="sm" variant="secondary">
+              <MessageSquareIcon className="size-3" aria-hidden="true" />
+              {gt`${plural(
+                { count: connectedChats.length },
+                {
+                  one: part`${{ count: connectedChats.length }} chat`,
+                  other: part`${{ count: connectedChats.length }} chats`,
+                },
+              )}`}
+            </Badge>
+          ) : (
+            <span className="text-muted-foreground/70">
+              · <T>No chats</T>
+            </span>
+          )}
+          {sandbox.hasT3Plugin ? (
+            <Badge size="sm" variant="info">
+              t3
+            </Badge>
+          ) : null}
+          {sandbox.hasSshPlugin ? (
+            <Badge size="sm" variant="secondary">
+              ssh
+            </Badge>
+          ) : null}
+        </div>
+
+        {sandbox.repo || sandbox.branch ? (
+          <div className="flex flex-col gap-1 rounded-lg border border-border/50 bg-background/45 px-2.5 py-2 text-xs">
+            {sandbox.repo ? (
+              <div className="truncate font-mono text-2xs text-foreground/85">{sandbox.repo}</div>
+            ) : null}
+            {sandbox.branch ? (
+              <div className="flex items-center gap-1 font-mono text-2xs text-muted-foreground">
+                <GitBranchIcon className="size-3 shrink-0" aria-hidden="true" />
+                <span className="truncate">{sandbox.branch}</span>
+              </div>
+            ) : null}
+          </div>
+        ) : null}
+
+        {connectedChats.length > 0 ? (
+          <div
+            data-testid="sandbox-connected-chats"
+            className="flex flex-col gap-1 rounded-lg border border-border/50 bg-background/45 p-2 text-xs"
+          >
+            <div className="flex items-center justify-between gap-2 px-1">
+              <span className="font-medium text-2xs text-muted-foreground">
+                <T>Connected chats</T>
+              </span>
+              {extraChatCount > 0 ? (
+                <Button
+                  size="xs"
+                  variant="ghost-muted"
+                  onClick={() => onToggleExpandedChats(sandbox.name)}
+                >
+                  {isExpandedChats ? (
+                    <>
+                      <ChevronUpIcon className="size-3" aria-hidden="true" />
+                      <T>Show less</T>
+                    </>
+                  ) : (
+                    <>
+                      <ChevronDownIcon className="size-3" aria-hidden="true" />
+                      {gt`Show ${{ count: extraChatCount }} more`}
+                    </>
+                  )}
+                </Button>
+              ) : null}
+            </div>
+            <div className="flex flex-col gap-0.5">
+              {visibleChats.map((chat) => (
+                <button
+                  key={chat.key}
+                  type="button"
+                  onClick={() => onOpenConnectedChat(chat)}
+                  className="group flex w-full cursor-pointer items-center justify-between gap-2 rounded-md px-1.5 py-1 text-left text-xs transition-colors outline-none hover:bg-accent/60 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                >
+                  <span className="flex min-w-0 flex-1 items-center gap-1.5">
+                    {chat.status === "running" ? (
+                      <span
+                        aria-hidden="true"
+                        className="size-1.75 shrink-0 rounded-full bg-primary motion-safe:animate-status-pulse"
+                      />
+                    ) : chat.status === "active" ? (
+                      <span
+                        aria-hidden="true"
+                        className="size-1.75 shrink-0 rounded-full bg-success"
+                      />
+                    ) : chat.status === "draft" ? (
+                      <SquarePenIcon
+                        className="size-3 shrink-0 text-muted-foreground"
+                        aria-hidden="true"
+                      />
+                    ) : (
+                      <span
+                        aria-hidden="true"
+                        className="size-1.75 shrink-0 rounded-full bg-muted-foreground/45"
+                      />
+                    )}
+                    <span className="truncate font-medium text-foreground">{chat.title}</span>
+                    {chat.status === "draft" ? (
+                      <Badge size="sm" variant="outline">
+                        <T>Draft</T>
+                      </Badge>
+                    ) : chat.status === "settled" ? (
+                      <Badge size="sm" variant="outline">
+                        <T>Settled</T>
+                      </Badge>
+                    ) : null}
+                  </span>
+                  <ArrowUpRightIcon
+                    className="size-3 shrink-0 text-muted-foreground/70 transition-colors group-hover:text-foreground"
+                    aria-hidden="true"
+                  />
+                </button>
+              ))}
+            </div>
+          </div>
+        ) : null}
+      </div>
+
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/50 pt-2.5">
+        <div className="flex items-center gap-1">
+          {sshCommand ? (
+            <Button
+              size="xs"
+              variant="ghost-muted"
+              onClick={() => onCopySshCommand(sshCommand, sandbox.name)}
+            >
+              {copiedKey === sandbox.name ? (
+                <CheckIcon className="size-3 text-success-foreground" aria-hidden="true" />
+              ) : (
+                <CopyIcon className="size-3" aria-hidden="true" />
+              )}
+              <span className="font-mono text-2xs">{sshCommand}</span>
+            </Button>
+          ) : null}
+        </div>
+
+        <div className="flex items-center gap-1">
+          {sandbox.status === "awake" ? (
+            <Button
+              size="icon-xs"
+              variant="ghost-muted"
+              disabled={isMutating || isBusyOpening}
+              aria-label={gt`Sleep ${{ sandbox: sandbox.name }}`}
+              title={gt`Sleep sandbox`}
+              onClick={() => onSleep(sandbox)}
+            >
+              <MoonIcon className="size-3.5" aria-hidden="true" />
+            </Button>
+          ) : null}
+          <Button
+            size="icon-xs"
+            variant="ghost-destructive"
+            disabled={isMutating || isBusyOpening}
+            aria-label={gt`Remove ${{ sandbox: sandbox.name }}`}
+            title={gt`Remove sandbox`}
+            onClick={() => onRemove(sandbox)}
+          >
+            <Trash2Icon className="size-3.5" aria-hidden="true" />
+          </Button>
+          <Button
+            size="xs"
+            variant={isConnectedLive ? "outline" : "default"}
+            disabled={isMutating || isBusyOpening}
+            onClick={() => onOpenExisting(sandbox)}
+          >
+            {isConnectedLive ? (
+              <>
+                <T>Open</T>
+                <ArrowUpRightIcon className="size-3" aria-hidden="true" />
+              </>
+            ) : (
+              <>
+                <PlayIcon className="size-3" aria-hidden="true" />
+                <T>Wake & open</T>
+              </>
+            )}
+          </Button>
+        </div>
+      </div>
+    </div>
+  );
 }
 
 async function executeOpenSandboxFlow(input: {
@@ -423,6 +702,8 @@ export function SandboxesPage({
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [profileFilter, setProfileFilter] = useState<string>("__all__");
   const [searchQuery, setSearchQuery] = useState("");
+  const [otherSandboxesOpen, setOtherSandboxesOpen] = useState(false);
+  const [otherSandboxesToggledQuery, setOtherSandboxesToggledQuery] = useState<string | null>(null);
   const [createPanelOpen, setCreatePanelOpen] = useState(false);
 
   const [createProfile, setCreateProfile] = useState<string | undefined>(undefined);
@@ -531,6 +812,7 @@ export function SandboxesPage({
     return (
       sandbox.name.toLowerCase().includes(normalizedQuery) ||
       sandbox.profile.toLowerCase().includes(normalizedQuery) ||
+      (sandbox.owner?.toLowerCase().includes(normalizedQuery) ?? false) ||
       (sandbox.repo?.toLowerCase().includes(normalizedQuery) ?? false) ||
       (sandbox.branch?.toLowerCase().includes(normalizedQuery) ?? false) ||
       (sandbox.sshHost?.toLowerCase().includes(normalizedQuery) ?? false) ||
@@ -538,9 +820,26 @@ export function SandboxesPage({
     );
   });
 
+  const { t3Sandboxes: filteredT3Sandboxes, otherSandboxes: filteredOtherSandboxes } =
+    partitionT3Sandboxes(
+      filteredSandboxes,
+      (sandbox) => (connectedChatsBySandboxName.get(sandbox.name)?.length ?? 0) > 0,
+    );
+  const hasActiveFilters =
+    statusFilter !== "all" || profileFilter !== "__all__" || normalizedQuery.length > 0;
+  const autoExpandOther =
+    normalizedQuery.length > 0 &&
+    filteredT3Sandboxes.length === 0 &&
+    filteredOtherSandboxes.length > 0;
+  const effectiveOtherSandboxesOpen =
+    autoExpandOther && otherSandboxesToggledQuery !== normalizedQuery ? true : otherSandboxesOpen;
+
   const awakeCount = sandboxes.filter((sandbox) => sandbox.status === "awake").length;
+  const otherAwakeCount = filteredOtherSandboxes.filter(
+    (sandbox) => sandbox.status === "awake",
+  ).length;
   const disconnectedSandboxes = selectDisconnectedConnectableSandboxes({
-    sandboxes: filteredSandboxes,
+    sandboxes: filteredT3Sandboxes,
     catalogEntries,
     hostEnvironmentId,
   });
@@ -658,7 +957,10 @@ export function SandboxesPage({
     setMutatingSandbox(sandbox.name);
     const result = await sleepSandbox({
       environmentId: hostEnvironmentId,
-      input: { name: sandbox.name },
+      input: {
+        name: sandbox.name,
+        ...(sandbox.profile ? { profile: sandbox.profile } : {}),
+      },
     });
     setMutatingSandbox(null);
     if (result._tag === "Failure") {
@@ -685,7 +987,11 @@ export function SandboxesPage({
     setMutatingSandbox(sandbox.name);
     const result = await removeSandbox({
       environmentId: hostEnvironmentId,
-      input: { name: sandbox.name, force: true },
+      input: {
+        name: sandbox.name,
+        ...(sandbox.profile ? { profile: sandbox.profile } : {}),
+        force: true,
+      },
     });
     setMutatingSandbox(null);
     if (result._tag === "Failure") {
@@ -1190,7 +1496,7 @@ export function SandboxesPage({
             </div>
           </div>
 
-          {filteredSandboxes.length === 0 ? (
+          {filteredT3Sandboxes.length === 0 && filteredOtherSandboxes.length === 0 ? (
             <Empty>
               <EmptyHeader>
                 <EmptyMedia variant="icon">
@@ -1220,276 +1526,163 @@ export function SandboxesPage({
               ) : null}
             </Empty>
           ) : (
-            <div
-              className={
-                mode === "panel"
-                  ? "flex flex-col gap-3"
-                  : "grid gap-3 md:grid-cols-2 xl:grid-cols-3"
-              }
-            >
-              {filteredSandboxes.map((sandbox) => {
-                const connectedEnvId = matchSandboxConnectedEnvironment(sandbox, catalogEntries);
-                const isConnectedLive =
-                  connectedEnvId !== null &&
-                  sandbox.status === "awake" &&
-                  appAtomRegistry.get(environmentShell.statusAtom(connectedEnvId)) === "live";
-                const isRecentlyCreated =
-                  lastCreatedSandboxName !== null && sandbox.name === lastCreatedSandboxName;
-                const isMutating = mutatingSandbox === sandbox.name;
-                const sshCommand = sandbox.sshHost ? `ssh ${sandbox.sshHost}` : null;
-                const connectedChats = connectedChatsBySandboxName.get(sandbox.name) ?? [];
-                const isExpandedChats = expandedChatSandboxes.has(sandbox.name);
-                const visibleChats = isExpandedChats
-                  ? connectedChats
-                  : connectedChats.slice(0, DEFAULT_VISIBLE_CONNECTED_CHATS);
-                const extraChatCount = connectedChats.length - DEFAULT_VISIBLE_CONNECTED_CHATS;
-
-                return (
-                  <div
-                    key={sandbox.name}
-                    data-sandbox-highlighted={isRecentlyCreated ? "true" : undefined}
-                    className={cn(
-                      "flex flex-col justify-between gap-3 rounded-xl border p-4 transition-colors",
-                      isRecentlyCreated
-                        ? "border-primary/60 bg-primary/[0.07] ring-1 ring-primary/35 shadow-xs hover:border-primary/80 dark:bg-primary/[0.12]"
-                        : "border-border bg-card/55 hover:border-border/90",
-                    )}
-                  >
-                    <div className="flex flex-col gap-2">
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="flex min-w-0 items-center gap-2">
-                          <span
-                            aria-hidden="true"
-                            className={cn(
-                              "size-2 shrink-0 rounded-full",
-                              sandbox.status === "awake" ? "bg-success" : "bg-warning",
-                            )}
-                          />
-                          <span className="truncate font-medium text-foreground text-sm">
-                            {sandbox.name}
-                          </span>
-                        </div>
-                        <div className="flex shrink-0 items-center gap-1">
-                          {isRecentlyCreated ? (
-                            <Badge size="sm" variant="info">
-                              <T>New</T>
-                            </Badge>
-                          ) : null}
-                          <Badge size="sm" variant="outline">
-                            {sandbox.profile}
-                          </Badge>
-                          {sandbox.provider ? (
-                            <Badge size="sm" variant="secondary">
-                              {sandbox.provider}
-                            </Badge>
-                          ) : null}
-                          {isConnectedLive ? (
-                            <Badge size="sm" variant="success">
-                              <T>Connected</T>
-                            </Badge>
-                          ) : null}
-                        </div>
-                      </div>
-
-                      <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
-                        <span>
-                          {sandbox.status === "awake" ? gt`Awake` : gt`Asleep`}
-                          {sandbox.since ? ` · ${sandbox.since}` : ""}
-                        </span>
-                        {connectedChats.length > 0 ? (
-                          <Badge size="sm" variant="secondary">
-                            <MessageSquareIcon className="size-3" aria-hidden="true" />
-                            {gt`${plural(
-                              { count: connectedChats.length },
-                              {
-                                one: part`${{ count: connectedChats.length }} chat`,
-                                other: part`${{ count: connectedChats.length }} chats`,
-                              },
-                            )}`}
-                          </Badge>
-                        ) : (
-                          <span className="text-muted-foreground/70">
-                            · <T>No chats</T>
-                          </span>
-                        )}
-                        {sandbox.hasT3Plugin ? (
-                          <Badge size="sm" variant="info">
-                            t3
-                          </Badge>
-                        ) : null}
-                        {sandbox.hasSshPlugin ? (
-                          <Badge size="sm" variant="secondary">
-                            ssh
-                          </Badge>
-                        ) : null}
-                      </div>
-
-                      {sandbox.repo || sandbox.branch ? (
-                        <div className="flex flex-col gap-1 rounded-lg border border-border/50 bg-background/45 px-2.5 py-2 text-xs">
-                          {sandbox.repo ? (
-                            <div className="truncate font-mono text-2xs text-foreground/85">
-                              {sandbox.repo}
-                            </div>
-                          ) : null}
-                          {sandbox.branch ? (
-                            <div className="flex items-center gap-1 font-mono text-2xs text-muted-foreground">
-                              <GitBranchIcon className="size-3 shrink-0" aria-hidden="true" />
-                              <span className="truncate">{sandbox.branch}</span>
-                            </div>
-                          ) : null}
-                        </div>
-                      ) : null}
-
-                      {connectedChats.length > 0 ? (
-                        <div
-                          data-testid="sandbox-connected-chats"
-                          className="flex flex-col gap-1 rounded-lg border border-border/50 bg-background/45 p-2 text-xs"
-                        >
-                          <div className="flex items-center justify-between gap-2 px-1">
-                            <span className="font-medium text-2xs text-muted-foreground">
-                              <T>Connected chats</T>
-                            </span>
-                            {extraChatCount > 0 ? (
-                              <Button
-                                size="xs"
-                                variant="ghost-muted"
-                                onClick={() => toggleExpandedChats(sandbox.name)}
-                              >
-                                {isExpandedChats ? (
-                                  <>
-                                    <ChevronUpIcon className="size-3" aria-hidden="true" />
-                                    <T>Show less</T>
-                                  </>
-                                ) : (
-                                  <>
-                                    <ChevronDownIcon className="size-3" aria-hidden="true" />
-                                    {gt`Show ${{ count: extraChatCount }} more`}
-                                  </>
-                                )}
-                              </Button>
-                            ) : null}
-                          </div>
-                          <div className="flex flex-col gap-0.5">
-                            {visibleChats.map((chat) => (
-                              <button
-                                key={chat.key}
-                                type="button"
-                                onClick={() => openConnectedChat(chat)}
-                                className="group flex w-full cursor-pointer items-center justify-between gap-2 rounded-md px-1.5 py-1 text-left text-xs transition-colors outline-none hover:bg-accent/60 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-                              >
-                                <span className="flex min-w-0 flex-1 items-center gap-1.5">
-                                  {chat.status === "running" ? (
-                                    <span
-                                      aria-hidden="true"
-                                      className="size-1.75 shrink-0 rounded-full bg-primary motion-safe:animate-status-pulse"
-                                    />
-                                  ) : chat.status === "active" ? (
-                                    <span
-                                      aria-hidden="true"
-                                      className="size-1.75 shrink-0 rounded-full bg-success"
-                                    />
-                                  ) : chat.status === "draft" ? (
-                                    <SquarePenIcon
-                                      className="size-3 shrink-0 text-muted-foreground"
-                                      aria-hidden="true"
-                                    />
-                                  ) : (
-                                    <span
-                                      aria-hidden="true"
-                                      className="size-1.75 shrink-0 rounded-full bg-muted-foreground/45"
-                                    />
-                                  )}
-                                  <span className="truncate font-medium text-foreground">
-                                    {chat.title}
-                                  </span>
-                                  {chat.status === "draft" ? (
-                                    <Badge size="sm" variant="outline">
-                                      <T>Draft</T>
-                                    </Badge>
-                                  ) : chat.status === "settled" ? (
-                                    <Badge size="sm" variant="outline">
-                                      <T>Settled</T>
-                                    </Badge>
-                                  ) : null}
-                                </span>
-                                <ArrowUpRightIcon
-                                  className="size-3 shrink-0 text-muted-foreground/70 transition-colors group-hover:text-foreground"
-                                  aria-hidden="true"
-                                />
-                              </button>
-                            ))}
-                          </div>
-                        </div>
-                      ) : null}
+            <div className="flex flex-col gap-3">
+              {filteredT3Sandboxes.length > 0 ? (
+                <div
+                  className={
+                    mode === "panel"
+                      ? "flex flex-col gap-3"
+                      : "grid gap-3 md:grid-cols-2 xl:grid-cols-3"
+                  }
+                >
+                  {filteredT3Sandboxes.map((sandbox) => {
+                    const connectedEnvId = matchSandboxConnectedEnvironment(
+                      sandbox,
+                      catalogEntries,
+                    );
+                    const isConnectedLive =
+                      connectedEnvId !== null &&
+                      sandbox.status === "awake" &&
+                      appAtomRegistry.get(environmentShell.statusAtom(connectedEnvId)) === "live";
+                    return (
+                      <SandboxCard
+                        key={sandbox.name}
+                        sandbox={sandbox}
+                        isConnectedLive={isConnectedLive}
+                        isRecentlyCreated={
+                          lastCreatedSandboxName !== null && sandbox.name === lastCreatedSandboxName
+                        }
+                        isMutating={mutatingSandbox === sandbox.name}
+                        isBusyOpening={isBusyOpening}
+                        copiedKey={copiedKey}
+                        connectedChats={connectedChatsBySandboxName.get(sandbox.name) ?? []}
+                        isExpandedChats={expandedChatSandboxes.has(sandbox.name)}
+                        onToggleExpandedChats={toggleExpandedChats}
+                        onOpenConnectedChat={openConnectedChat}
+                        onCopySshCommand={(command, name) => copyToClipboard(command, name)}
+                        onSleep={(entry) => void handleSleep(entry)}
+                        onRemove={(entry) => void handleRemove(entry)}
+                        onOpenExisting={(entry) => void handleOpenExisting(entry)}
+                      />
+                    );
+                  })}
+                </div>
+              ) : (
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-dashed border-border/80 bg-card/30 px-4 py-4">
+                  <div className="flex min-w-0 flex-1 flex-col gap-1">
+                    <div className="font-medium text-foreground text-sm">
+                      {hasActiveFilters ? (
+                        <T>No matching S3 Code sandboxes</T>
+                      ) : (
+                        <T>No S3 Code sandboxes yet</T>
+                      )}
                     </div>
-
-                    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/50 pt-2.5">
-                      <div className="flex items-center gap-1">
-                        {sshCommand ? (
-                          <Button
-                            size="xs"
-                            variant="ghost-muted"
-                            onClick={() => copyToClipboard(sshCommand, sandbox.name)}
-                          >
-                            {copiedKey === sandbox.name ? (
-                              <CheckIcon
-                                className="size-3 text-success-foreground"
-                                aria-hidden="true"
-                              />
-                            ) : (
-                              <CopyIcon className="size-3" aria-hidden="true" />
-                            )}
-                            <span className="font-mono text-2xs">{sshCommand}</span>
-                          </Button>
-                        ) : null}
-                      </div>
-
-                      <div className="flex items-center gap-1">
-                        {sandbox.status === "awake" ? (
-                          <Button
-                            size="icon-xs"
-                            variant="ghost-muted"
-                            disabled={isMutating || isBusyOpening}
-                            aria-label={gt`Sleep ${{ sandbox: sandbox.name }}`}
-                            title={gt`Sleep sandbox`}
-                            onClick={() => void handleSleep(sandbox)}
-                          >
-                            <MoonIcon className="size-3.5" aria-hidden="true" />
-                          </Button>
-                        ) : null}
-                        <Button
-                          size="icon-xs"
-                          variant="ghost-destructive"
-                          disabled={isMutating || isBusyOpening}
-                          aria-label={gt`Remove ${{ sandbox: sandbox.name }}`}
-                          title={gt`Remove sandbox`}
-                          onClick={() => void handleRemove(sandbox)}
-                        >
-                          <Trash2Icon className="size-3.5" aria-hidden="true" />
-                        </Button>
-                        <Button
-                          size="xs"
-                          variant={isConnectedLive ? "outline" : "default"}
-                          disabled={isMutating || isBusyOpening}
-                          onClick={() => void handleOpenExisting(sandbox)}
-                        >
-                          {isConnectedLive ? (
-                            <>
-                              <T>Open</T>
-                              <ArrowUpRightIcon className="size-3" aria-hidden="true" />
-                            </>
-                          ) : (
-                            <>
-                              <PlayIcon className="size-3" aria-hidden="true" />
-                              <T>Wake & open</T>
-                            </>
-                          )}
-                        </Button>
-                      </div>
-                    </div>
+                    <p className="text-xs text-muted-foreground">
+                      {hasActiveFilters ? (
+                        <T>
+                          Adjust your status, profile, or search filters, or expand all sandboxes
+                          below.
+                        </T>
+                      ) : (
+                        <T>
+                          Sandboxes created in S3 Code appear here. Expand all sandboxes below to
+                          inspect existing ones.
+                        </T>
+                      )}
+                    </p>
                   </div>
-                );
-              })}
+                  {!hasActiveFilters && profiles.length > 0 ? (
+                    <Button size="xs" variant="outline" onClick={() => setCreatePanelOpen(true)}>
+                      <PlusIcon className="size-3.5" aria-hidden="true" />
+                      <T>New sandbox</T>
+                    </Button>
+                  ) : null}
+                </div>
+              )}
+
+              {filteredOtherSandboxes.length > 0 ? (
+                <Collapsible
+                  open={effectiveOtherSandboxesOpen}
+                  onOpenChange={(nextOpen) => {
+                    setOtherSandboxesOpen(nextOpen);
+                    setOtherSandboxesToggledQuery(normalizedQuery);
+                  }}
+                >
+                  <CollapsibleTrigger className="flex w-full items-center justify-between gap-2 rounded-lg border border-border/70 bg-card/40 px-3 py-2 text-left text-xs font-medium text-muted-foreground transition-colors hover:border-border hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
+                    <span className="flex min-w-0 items-center gap-2">
+                      <ChevronRightIcon
+                        aria-hidden="true"
+                        className={cn(
+                          "size-3.5 shrink-0 transition-transform duration-150 motion-reduce:transition-none",
+                          effectiveOtherSandboxesOpen && "rotate-90",
+                        )}
+                      />
+                      <span className="truncate">
+                        {filteredT3Sandboxes.length === 0 ? (
+                          <T>All sandboxes</T>
+                        ) : (
+                          <T>Other sandboxes</T>
+                        )}
+                      </span>
+                    </span>
+                    <span className="flex shrink-0 items-center gap-1.5">
+                      {otherAwakeCount > 0 ? (
+                        <Badge size="sm" variant="success">
+                          <T>
+                            <Var>{otherAwakeCount}</Var> awake
+                          </T>
+                        </Badge>
+                      ) : null}
+                      <Badge size="sm" variant="outline">
+                        {filteredOtherSandboxes.length}
+                      </Badge>
+                    </span>
+                  </CollapsibleTrigger>
+                  <CollapsiblePanel>
+                    <div
+                      className={
+                        mode === "panel"
+                          ? "flex flex-col gap-3 pt-3"
+                          : "grid gap-3 pt-3 md:grid-cols-2 xl:grid-cols-3"
+                      }
+                    >
+                      {filteredOtherSandboxes.map((sandbox) => {
+                        const connectedEnvId = matchSandboxConnectedEnvironment(
+                          sandbox,
+                          catalogEntries,
+                        );
+                        const isConnectedLive =
+                          connectedEnvId !== null &&
+                          sandbox.status === "awake" &&
+                          appAtomRegistry.get(environmentShell.statusAtom(connectedEnvId)) ===
+                            "live";
+                        return (
+                          <SandboxCard
+                            key={sandbox.name}
+                            sandbox={sandbox}
+                            isConnectedLive={isConnectedLive}
+                            isRecentlyCreated={
+                              lastCreatedSandboxName !== null &&
+                              sandbox.name === lastCreatedSandboxName
+                            }
+                            isMutating={mutatingSandbox === sandbox.name}
+                            isBusyOpening={isBusyOpening}
+                            copiedKey={copiedKey}
+                            connectedChats={connectedChatsBySandboxName.get(sandbox.name) ?? []}
+                            isExpandedChats={expandedChatSandboxes.has(sandbox.name)}
+                            onToggleExpandedChats={toggleExpandedChats}
+                            onOpenConnectedChat={openConnectedChat}
+                            onCopySshCommand={(command, name) => copyToClipboard(command, name)}
+                            onSleep={(entry) => void handleSleep(entry)}
+                            onRemove={(entry) => void handleRemove(entry)}
+                            onOpenExisting={(entry) => void handleOpenExisting(entry)}
+                          />
+                        );
+                      })}
+                    </div>
+                  </CollapsiblePanel>
+                </Collapsible>
+              ) : null}
             </div>
           )}
 

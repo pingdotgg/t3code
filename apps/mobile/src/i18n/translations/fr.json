@@ -12423,6 +12423,16 @@
     ["reloaded"],
     "."
   ],
+  "994985765c9d39a5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " discussion"],
+        "other": [["count"], " discussions"]
+      }
+    ]
+  ],
   "7e4dc57e17823738": "Cet appareil communique directement avec le plan de contrôle",
   "4d7ddf1e4c229851": ["Gérés via ", ["host"]],
   "074cf02d0b62da66": ["Tout réveiller et connecter (", ["count"], ")"],
@@ -12464,16 +12474,10 @@
   "0e43a6852405d1c6": ["Depuis sbxctl sur ", ["host"], "."],
   "dd638e9b16d7b036": "Aucun bac à sable pour l’instant. Créez-en un avec le bouton plus.",
   "4abe0d7d7b26c7cb": "Aucun bac à sable ne correspond.",
-  "994985765c9d39a5": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " discussion"],
-        "other": [["count"], " discussions"]
-      }
-    ]
-  ],
+  "dc5365059eab8cc0": "Aucun sandbox S3 Code correspondant.",
+  "73444e9c399b24df": "Aucun sandbox S3 Code pour l’instant. Dépliez tous les sandboxes ci-dessous pour voir ceux qui existent.",
+  "a1eba088d4f3ef15": "Tous les sandboxes",
+  "83d621e31d8dfac2": "Autres sandboxes",
   "2f738945c3fef0a8": "Profil par défaut",
   "a1d2775efd66601b": ["Plan de contrôle (", ["profile"], ")"],
   "d29f134184d3b261": "Par défaut du plan de contrôle",

@@ -4,6 +4,8 @@
  * has no S3 Code server to ask. Failures are `SandboxOperationError`s.
  */
 import {
+  SANDBOX_CREATED_BY_TAG_KEY,
+  SANDBOX_CREATED_BY_TAG_VALUE,
   type SandboxActionResult,
   type SandboxAddTeamMemberInput,
   type SandboxConnectionInfo,
@@ -53,6 +55,15 @@ export function lastMeaningfulLines(output: string, maxLines = 6): string {
     .map((line) => line.trim())
     .filter((line) => line.length > 0);
   return lines.slice(-maxLines).join("\n");
+}
+
+export function optionalSandboxProfile(profile: string | undefined): string | undefined {
+  const trimmed = profile?.trim() ?? "";
+  if (!trimmed) return undefined;
+  if (trimmed.startsWith("-") || /\s/.test(trimmed)) {
+    throw failure(`Invalid sandbox profile "${profile}".`);
+  }
+  return trimmed;
 }
 
 /** The provider asked for a new sandbox, if any, as `sbx up --provider` takes it. */
@@ -199,6 +210,7 @@ export async function ensure(
     if (branch) argv.push("--branch", branch);
     const provider = requestedSandboxProvider(input);
     if (provider) argv.push("--provider", provider);
+    argv.push("--tag", `${SANDBOX_CREATED_BY_TAG_KEY}=${SANDBOX_CREATED_BY_TAG_VALUE}`);
   }
   argv.push("--no-open", "--json");
 
@@ -250,13 +262,20 @@ export async function ensure(
 /** sleep and rm: long enough that only the streamed request outlasts the proxies in front. */
 async function act(
   controlPlane: SandboxControlPlane,
+  profile: string | undefined,
   argv: ReadonlyArray<string>,
   done: string,
   failed: string,
   options: ControlPlaneSandboxOptions | undefined,
   signal: AbortSignal | undefined,
 ): Promise<SandboxActionResult> {
-  const result = await runControlPlane(controlPlane, { argv }, () => {}, fetchOf(options), signal);
+  const result = await runControlPlane(
+    controlPlane,
+    { ...(profile ? { profile } : {}), argv },
+    () => {},
+    fetchOf(options),
+    signal,
+  );
   if (result.exit !== 0) throw failure(controlPlaneError(result, failed));
   return {
     ok: true,
@@ -274,11 +293,16 @@ const sandboxNameOrFail = (name: string): string => {
 export async function sleep(
   controlPlane: SandboxControlPlane,
   name: string,
-  options?: ControlPlaneSandboxOptions & { readonly signal?: AbortSignal | undefined },
+  options?: ControlPlaneSandboxOptions & {
+    readonly profile?: string | undefined;
+    readonly signal?: AbortSignal | undefined;
+  },
 ): Promise<SandboxActionResult> {
   const validated = sandboxNameOrFail(name);
+  const profile = optionalSandboxProfile(options?.profile);
   return act(
     controlPlane,
+    profile,
     ["sleep", validated, "--json"],
     `Put "${validated}" to sleep.`,
     `Failed to sleep sandbox "${validated}".`,
@@ -295,11 +319,16 @@ export async function remove(
   controlPlane: SandboxControlPlane,
   name: string,
   force: boolean,
-  options?: ControlPlaneSandboxOptions & { readonly signal?: AbortSignal | undefined },
+  options?: ControlPlaneSandboxOptions & {
+    readonly profile?: string | undefined;
+    readonly signal?: AbortSignal | undefined;
+  },
 ): Promise<SandboxActionResult> {
   const validated = sandboxNameOrFail(name);
+  const profile = optionalSandboxProfile(options?.profile);
   return act(
     controlPlane,
+    profile,
     ["rm", validated, ...(force ? ["--force"] : []), "--json"],
     `Removed sandbox "${validated}".`,
     `Failed to remove sandbox "${validated}".`,

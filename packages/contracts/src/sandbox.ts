@@ -1,5 +1,8 @@
 import * as Schema from "effect/Schema";
 
+export const SANDBOX_CREATED_BY_TAG_KEY = "created-by";
+export const SANDBOX_CREATED_BY_TAG_VALUE = "t3";
+
 export const SandboxState = Schema.Literals(["awake", "asleep"]);
 export type SandboxState = typeof SandboxState.Type;
 
@@ -160,6 +163,7 @@ export type SandboxEnsureEvent = typeof SandboxEnsureEvent.Type;
 
 export const SandboxSleepInput = Schema.Struct({
   name: Schema.String,
+  profile: Schema.optional(Schema.String),
   projectCwd: Schema.optional(Schema.String),
   controlPlane: Schema.optional(SandboxControlPlane),
 });
@@ -167,6 +171,7 @@ export type SandboxSleepInput = typeof SandboxSleepInput.Type;
 
 export const SandboxRemoveInput = Schema.Struct({
   name: Schema.String,
+  profile: Schema.optional(Schema.String),
   force: Schema.optional(Schema.Boolean),
   projectCwd: Schema.optional(Schema.String),
   controlPlane: Schema.optional(SandboxControlPlane),

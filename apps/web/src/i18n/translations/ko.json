@@ -6949,6 +6949,7 @@
   "dd0d376a9100cb49": [["name"], "의 Git 작업"],
   "2baafdd458681dbe": "Git 작업",
   "ef55448144914e38": "Git 작업 옵션",
+  "afdcf9a76edcdcff": ["추가 ", ["additions"], "개, 삭제 ", ["deletions"], "개"],
   "8f4547d7366e4b98": "(분리된 HEAD)",
   "3e3cc42a6d8bb601": "모든 파일 포함",
   "0e45d94d1401d20c": ["(", ["total"], "개 중 ", ["selected"], "개)"],
@@ -8474,11 +8475,6 @@
   "9ade536105186bfc": "이 환경의 서버는 아직 고정을 지원하지 않습니다. 고정을 사용하려면 서버를 업데이트하세요.",
   "9f6d295cdaf7958b": "이 환경의 서버는 아직 고정된 스레드 순서 변경을 지원하지 않습니다. 고정 순서를 바꾸려면 서버를 업데이트하세요.",
   "3b890173a6021412": "활성 스레드 순서를 바꾸려면 이 환경의 서버를 업데이트하세요.",
-  "54604e3f4e62f601": ["\"", ["name"], "\" 그룹의 고정을 해제할까요?"],
-  "a7c968e6e1d16e87": "그룹의 스레드가 고정 섹션에서 빠집니다.",
-  "d1b05dce314d9c1e": "\"이 스레드\"의 고정을 해제할까요?",
-  "d76787f796274a3c": ["스레드 \"", ["title"], "\"의 고정을 해제할까요?"],
-  "6695b76e97426e7a": "스레드가 고정 섹션에서 빠집니다.",
   "705d2c620bd5c963": "스레드를 삭제했지만 이동하지 못했습니다",
   "e7948a6f2bea1555": "보관을 실행 취소하지 못했습니다",
   "99a1e8b0fadf39c2": "이 워크트리에 연결된 스레드는 이것뿐입니다:",
@@ -8491,6 +8487,11 @@
   "397b79de870fa784": "스레드 1개 고정함",
   "f61766fb193b1c87": "고정 해제를 실행 취소하지 못했습니다",
   "94a54b6af4ff09a7": "정리를 실행 취소하지 못했습니다",
+  "54604e3f4e62f601": ["\"", ["name"], "\" 그룹의 고정을 해제할까요?"],
+  "a7c968e6e1d16e87": "그룹의 스레드가 고정 섹션에서 빠집니다.",
+  "d1b05dce314d9c1e": "\"이 스레드\"의 고정을 해제할까요?",
+  "d76787f796274a3c": ["스레드 \"", ["title"], "\"의 고정을 해제할까요?"],
+  "6695b76e97426e7a": "스레드가 고정 섹션에서 빠집니다.",
   "d87195520fdeccd9": "\"이 스레드\"를 삭제할까요?",
   "73ea724d46b688d0": "사이드바 표시됨",
   "1ed74c01ee24f8c4": "사이드바 숨겨짐",
@@ -9356,7 +9357,6 @@
   "5c40f1cc9782862d": "클릭하여 계정 표시",
   "e8077c880effb48e": "클릭하여 계정 숨기기",
   "6df4c22a9ae17336": "사용량 관리",
-  "afdcf9a76edcdcff": ["추가 ", ["additions"], "개, 삭제 ", ["deletions"], "개"],
   "4c363d865e9f082e": "프로젝트 선택",
   "348af08b0abfeedd": "프로젝트 추가",
   "3054a3b9fe618eeb": ["그룹 ", ["name"]],
@@ -14988,6 +14988,16 @@
     ["sandbox"],
     "\"? Any unpushed workspace changes inside the sandbox may be lost."
   ],
+  "994985765c9d39a5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " chat"],
+        "other": [["count"], " chats"]
+      }
+    ]
+  ],
   "e29d14c037427951": ["Starting and connecting to ", ["sandbox"], "…"],
   "d45b12ad46830416": "Operation failed",
   "8cef6779ef13db07": ["샌드박스 ", ["count"], "개 깨우고 연결하는 중"],
@@ -15028,17 +15038,13 @@
   "dedb66b5b364b6f6": "Install sbxctl and ensure the sbx executable is on your PATH on the host machine.",
   "e08ada22db96e51a": "All profiles",
   "b0e0f67d06da93f3": "Filter sandboxes by name, repo, branch, or host…",
-  "994985765c9d39a5": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " chat"],
-        "other": [["count"], " chats"]
-      }
-    ]
-  ],
   "bfb6b05cbfb38d0b": "Sandboxes breadcrumb",
+  "3fffa1a791fa8dc6": "No chats",
+  "2e85ccb3a2b6a62b": "Connected chats",
+  "a94f4f487f873c7c": "Draft",
+  "946196e49bad6204": "Settled",
+  "115c69de3202f664": "열기",
+  "43de9f0b791ff4ad": "Wake & open",
   "6b0d119273a66742": [
     {
       "i": 1,
@@ -15074,12 +15080,11 @@
   "5ca89562063ddc34": "Create a sandbox to clone a repo, boot S3 Code inside an isolated VM, and run prompts remotely.",
   "c31d4f0101e88841": "Adjust your status, profile, or search filters to view sandboxes.",
   "a9f38d7f8cf44336": "Create sandbox",
-  "3fffa1a791fa8dc6": "No chats",
-  "2e85ccb3a2b6a62b": "Connected chats",
-  "a94f4f487f873c7c": "Draft",
-  "946196e49bad6204": "Settled",
-  "115c69de3202f664": "열기",
-  "43de9f0b791ff4ad": "Wake & open",
+  "ea179ff1e04ed6ec": "일치하는 S3 Code 샌드박스 없음",
+  "97cbae43346cb767": "아직 S3 Code 샌드박스가 없습니다",
+  "f18c284be48f4d78": "상태, 프로필 또는 검색 필터를 조정하거나 아래의 모든 샌드박스를 펼쳐 보세요.",
+  "e55e20a8faa776a2": "S3 Code에서 만든 샌드박스가 여기에 표시됩니다. 기존 샌드박스를 보려면 아래의 모든 샌드박스를 펼치세요.",
+  "46ba1456cee8b681": "기타 샌드박스",
   "3b1b3fa4b0e42003": "Configured profiles",
   "80a8868985038907": [
     {
@@ -21017,9 +21022,9 @@
   "e2d530b6975f1016": "제공자 업데이트 알림 닫기",
   "3cef7762c22f5fb1": "제공자 상태가 바뀔 때까지 닫기",
   "0d3c18666db35887": [["name"], " 그룹 작업"],
+  "fff4e0dabbb7668d": "그룹에 새 스레드",
   "e63f39d2dec63ede": "그룹 고정 해제",
   "9f574222c0dc9b59": "그룹 고정",
-  "fff4e0dabbb7668d": "그룹에 새 스레드",
   "d13b02f1d40e3334": "그룹 다시 열기",
   "dd34a9899eea60c4": "그룹 완료",
   "1a6b9a352e22522d": "그룹 다시 표시",

@@ -7277,6 +7277,7 @@
   "dd0d376a9100cb49": ["Git actions for ", ["name"]],
   "2baafdd458681dbe": "Git actions",
   "ef55448144914e38": "Git action options",
+  "afdcf9a76edcdcff": [["additions"], " additions, ", ["deletions"], " deletions"],
   "8f4547d7366e4b98": "(detached HEAD)",
   "3e3cc42a6d8bb601": "Include all files",
   "0e45d94d1401d20c": ["(", ["selected"], " of ", ["total"], ")"],
@@ -8906,11 +8907,6 @@
   "9ade536105186bfc": "This environment's server does not support pinning yet. Update the server to use Pin.",
   "9f6d295cdaf7958b": "This environment's server does not support reordering pinned threads yet. Update the server to reorder pins.",
   "3b890173a6021412": "Update this environment's server to reorder active threads.",
-  "54604e3f4e62f601": ["Unpin group \"", ["name"], "\"?"],
-  "a7c968e6e1d16e87": "This will move the group's threads out of your pinned section.",
-  "d1b05dce314d9c1e": "Unpin thread \"this thread\"?",
-  "d76787f796274a3c": ["Unpin thread \"", ["title"], "\"?"],
-  "6695b76e97426e7a": "This will move the thread out of your pinned section.",
   "705d2c620bd5c963": "Thread deleted, but navigation failed",
   "e7948a6f2bea1555": "Failed to undo archive",
   "99a1e8b0fadf39c2": "This thread is the only one linked to this worktree:",
@@ -8923,6 +8919,11 @@
   "397b79de870fa784": "Pinned 1 thread",
   "f61766fb193b1c87": "Failed to undo unpin",
   "94a54b6af4ff09a7": "Failed to undo settle",
+  "54604e3f4e62f601": ["Unpin group \"", ["name"], "\"?"],
+  "a7c968e6e1d16e87": "This will move the group's threads out of your pinned section.",
+  "d1b05dce314d9c1e": "Unpin thread \"this thread\"?",
+  "d76787f796274a3c": ["Unpin thread \"", ["title"], "\"?"],
+  "6695b76e97426e7a": "This will move the thread out of your pinned section.",
   "d87195520fdeccd9": "Delete thread \"this thread\"?",
   "73ea724d46b688d0": "Sidebar shown",
   "1ed74c01ee24f8c4": "Sidebar hidden",
@@ -9800,7 +9801,6 @@
   "5c40f1cc9782862d": "Click to reveal account",
   "e8077c880effb48e": "Click to hide account",
   "6df4c22a9ae17336": "Manage usage",
-  "afdcf9a76edcdcff": [["additions"], " additions, ", ["deletions"], " deletions"],
   "4c363d865e9f082e": "Choose a project",
   "348af08b0abfeedd": "Add a project",
   "3054a3b9fe618eeb": ["In group ", ["name"]],
@@ -15658,6 +15658,16 @@
     ["sandbox"],
     "\"? Any unpushed workspace changes inside the sandbox may be lost."
   ],
+  "994985765c9d39a5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " chat"],
+        "other": [["count"], " chats"]
+      }
+    ]
+  ],
   "e29d14c037427951": ["Starting and connecting to ", ["sandbox"], "…"],
   "d45b12ad46830416": "Operation failed",
   "8cef6779ef13db07": ["Waking & connecting ", ["count"], " sandboxes"],
@@ -15698,17 +15708,13 @@
   "dedb66b5b364b6f6": "Install sbxctl and ensure the sbx executable is on your PATH on the host machine.",
   "e08ada22db96e51a": "All profiles",
   "b0e0f67d06da93f3": "Filter sandboxes by name, repo, branch, or host…",
-  "994985765c9d39a5": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " chat"],
-        "other": [["count"], " chats"]
-      }
-    ]
-  ],
   "bfb6b05cbfb38d0b": "Sandboxes breadcrumb",
+  "3fffa1a791fa8dc6": "No chats",
+  "2e85ccb3a2b6a62b": "Connected chats",
+  "a94f4f487f873c7c": "Draft",
+  "946196e49bad6204": "Settled",
+  "115c69de3202f664": "Open",
+  "43de9f0b791ff4ad": "Wake & open",
   "6b0d119273a66742": [
     {
       "i": 1,
@@ -15744,12 +15750,11 @@
   "5ca89562063ddc34": "Create a sandbox to clone a repo, boot S3 Code inside an isolated VM, and run prompts remotely.",
   "c31d4f0101e88841": "Adjust your status, profile, or search filters to view sandboxes.",
   "a9f38d7f8cf44336": "Create sandbox",
-  "3fffa1a791fa8dc6": "No chats",
-  "2e85ccb3a2b6a62b": "Connected chats",
-  "a94f4f487f873c7c": "Draft",
-  "946196e49bad6204": "Settled",
-  "115c69de3202f664": "Open",
-  "43de9f0b791ff4ad": "Wake & open",
+  "ea179ff1e04ed6ec": "No matching S3 Code sandboxes",
+  "97cbae43346cb767": "No S3 Code sandboxes yet",
+  "f18c284be48f4d78": "Adjust your status, profile, or search filters, or expand all sandboxes below.",
+  "e55e20a8faa776a2": "Sandboxes created in S3 Code appear here. Expand all sandboxes below to inspect existing ones.",
+  "46ba1456cee8b681": "Other sandboxes",
   "3b1b3fa4b0e42003": "Configured profiles",
   "80a8868985038907": [
     {
@@ -21833,9 +21838,9 @@
   "e2d530b6975f1016": "Dismiss provider update notice",
   "3cef7762c22f5fb1": "Dismiss until provider status changes",
   "0d3c18666db35887": ["Group actions for ", ["name"]],
+  "fff4e0dabbb7668d": "New thread in group",
   "e63f39d2dec63ede": "Unpin group",
   "9f574222c0dc9b59": "Pin group",
-  "fff4e0dabbb7668d": "New thread in group",
   "d13b02f1d40e3334": "Reopen group",
   "dd34a9899eea60c4": "Settle group",
   "1a6b9a352e22522d": "Wake group",

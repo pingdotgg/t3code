@@ -12174,6 +12174,16 @@
     ["reloaded"],
     "."
   ],
+  "994985765c9d39a5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " chat"],
+        "other": [["count"], " chats"]
+      }
+    ]
+  ],
   "7e4dc57e17823738": "This device talks to the control plane directly",
   "4d7ddf1e4c229851": ["Managed through ", ["host"]],
   "074cf02d0b62da66": ["Wake & connect all (", ["count"], ")"],
@@ -12206,16 +12216,10 @@
   "0e43a6852405d1c6": ["From sbxctl on ", ["host"], "."],
   "dd638e9b16d7b036": "No sandboxes yet. Create one with the plus button.",
   "4abe0d7d7b26c7cb": "No sandboxes match.",
-  "994985765c9d39a5": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " chat"],
-        "other": [["count"], " chats"]
-      }
-    ]
-  ],
+  "dc5365059eab8cc0": "No matching S3 Code sandboxes.",
+  "73444e9c399b24df": "No S3 Code sandboxes yet. Expand all sandboxes below to view existing ones.",
+  "a1eba088d4f3ef15": "All sandboxes",
+  "83d621e31d8dfac2": "Other sandboxes",
   "2f738945c3fef0a8": "Default profile",
   "a1d2775efd66601b": ["Control plane (", ["profile"], ")"],
   "d29f134184d3b261": "Control plane default",

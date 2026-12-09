@@ -1,4 +1,6 @@
 import {
+  SANDBOX_CREATED_BY_TAG_KEY,
+  SANDBOX_CREATED_BY_TAG_VALUE,
   type SandboxActionResult,
   type SandboxAddTeamMemberInput,
   type SandboxBuildBaseImageEvent,
@@ -49,6 +51,7 @@ import serverPackageJson from "../../package.json" with { type: "json" };
 import * as ControlPlaneSandboxes from "@t3tools/shared/sandbox/controlPlaneSandboxes";
 import {
   lastMeaningfulLines,
+  optionalSandboxProfile,
   profileSettingNameProblem,
   requestedSandboxProvider,
 } from "@t3tools/shared/sandbox/controlPlaneSandboxes";
@@ -304,6 +307,13 @@ const make = Effect.gen(function* () {
     Effect.try({
       try: () => requestedSandboxProvider(input),
       catch: (cause) => toOperationError("Invalid provider.", cause),
+    });
+
+  /** The profile asked for a sandbox command, if any, validated before building CLI args. */
+  const resolveOptionalProfile = (profile: string | undefined) =>
+    Effect.try({
+      try: () => optionalSandboxProfile(profile),
+      catch: (cause) => toOperationError("Invalid sandbox profile.", cause),
     });
 
   // With a control plane, each operation is the shared one (`@t3tools/shared/sandbox`), which
@@ -659,9 +669,14 @@ const make = Effect.gen(function* () {
             ...(targetProfile ? { profile: targetProfile } : {}),
           });
 
+          const upProfile = yield* resolveOptionalProfile(
+            input.mode === "new"
+              ? targetProfile
+              : (existingEntry?.profile ?? (input.profile?.trim() || undefined)),
+          );
           const upArgs: string[] = [];
-          if (input.mode === "new" && targetProfile) {
-            upArgs.push("-p", targetProfile);
+          if (upProfile) {
+            upArgs.push("-p", upProfile);
           }
           upArgs.push("up", sandboxName);
           if (input.mode === "new") {
@@ -676,6 +691,7 @@ const make = Effect.gen(function* () {
             if (branch) {
               upArgs.push("--branch", branch);
             }
+            upArgs.push("--tag", `${SANDBOX_CREATED_BY_TAG_KEY}=${SANDBOX_CREATED_BY_TAG_VALUE}`);
           }
           if (initialProfileInfo?.hasT3Plugin) {
             upArgs.push("--pair");
@@ -1058,15 +1074,23 @@ const make = Effect.gen(function* () {
     if (!name) {
       return yield* new SandboxOperationError({ message: `Invalid sandbox name "${input.name}".` });
     }
+    const profile = yield* resolveOptionalProfile(input.profile);
     const controlPlane = input.controlPlane;
     if (controlPlane) {
       return yield* fromControlPlanePromise((signal) =>
-        ControlPlaneSandboxes.sleep(controlPlane, name, { signal }),
+        ControlPlaneSandboxes.sleep(controlPlane, name, {
+          ...(profile ? { profile } : {}),
+          signal,
+        }),
       );
     }
     const binary = yield* requireBinary;
     const cwd = yield* resolveExistingCwd(input.projectCwd);
-    const res = yield* runBuffered(binary, ["sleep", name], cwd);
+    const res = yield* runBuffered(
+      binary,
+      [...(profile ? ["-p", profile] : []), "sleep", name],
+      cwd,
+    );
     const output = lastMeaningfulLines(`${res.stdout}\n${res.stderr}`);
     if (res.exitCode !== 0) {
       return yield* new SandboxOperationError({
@@ -1088,16 +1112,25 @@ const make = Effect.gen(function* () {
     if (!name) {
       return yield* new SandboxOperationError({ message: `Invalid sandbox name "${input.name}".` });
     }
+    const profile = yield* resolveOptionalProfile(input.profile);
     const controlPlane = input.controlPlane;
     if (controlPlane) {
       // Always forced: the control plane cannot ask, and the person already did.
       return yield* fromControlPlanePromise((signal) =>
-        ControlPlaneSandboxes.remove(controlPlane, name, true, { signal }),
+        ControlPlaneSandboxes.remove(controlPlane, name, true, {
+          ...(profile ? { profile } : {}),
+          signal,
+        }),
       );
     }
     const binary = yield* requireBinary;
     const cwd = yield* resolveExistingCwd(input.projectCwd);
-    const args = ["rm", name, ...(input.force ? ["--force"] : [])];
+    const args = [
+      ...(profile ? ["-p", profile] : []),
+      "rm",
+      name,
+      ...(input.force ? ["--force"] : []),
+    ];
     const res = yield* runBuffered(binary, args, cwd);
     const output = lastMeaningfulLines(`${res.stdout}\n${res.stderr}`);
     if (res.exitCode !== 0) {

@@ -12404,6 +12404,16 @@
     ["reloaded"],
     " neu geladen."
   ],
+  "994985765c9d39a5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Chat"],
+        "other": [["count"], " Chats"]
+      }
+    ]
+  ],
   "7e4dc57e17823738": "Dieses Gerät spricht direkt mit der Steuerungsebene",
   "4d7ddf1e4c229851": ["Verwaltet über ", ["host"]],
   "074cf02d0b62da66": ["Alle aufwecken & verbinden (", ["count"], ")"],
@@ -12445,16 +12455,10 @@
   "0e43a6852405d1c6": ["Von sbxctl auf ", ["host"], "."],
   "dd638e9b16d7b036": "Noch keine Sandboxes. Erstelle eine mit der Plus-Schaltfläche.",
   "4abe0d7d7b26c7cb": "Keine passenden Sandboxes.",
-  "994985765c9d39a5": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " Chat"],
-        "other": [["count"], " Chats"]
-      }
-    ]
-  ],
+  "dc5365059eab8cc0": "Keine passenden S3 Code-Sandboxes.",
+  "73444e9c399b24df": "Noch keine S3 Code-Sandboxes. Klappe unten alle Sandboxes aus, um vorhandene anzuzeigen.",
+  "a1eba088d4f3ef15": "Alle Sandboxes",
+  "83d621e31d8dfac2": "Weitere Sandboxes",
   "2f738945c3fef0a8": "Standardprofil",
   "a1d2775efd66601b": ["Steuerungsebene (", ["profile"], ")"],
   "d29f134184d3b261": "Standard der Steuerungsebene",

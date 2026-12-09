@@ -1016,9 +1016,9 @@ export async function maybeSleepSandboxAfterSettlingThread(
       }),
     ),
   );
+  const matchedSandbox = statusData?.sandboxes.find((candidate) => candidate.name === sandboxName);
   if (statusData?.available === true && statusData.error === null) {
-    const matched = statusData.sandboxes.find((candidate) => candidate.name === sandboxName);
-    if (!matched || matched.status === "asleep") {
+    if (!matchedSandbox || matchedSandbox.status === "asleep") {
       return false;
     }
   }
@@ -1043,7 +1043,10 @@ export async function maybeSleepSandboxAfterSettlingThread(
       sandboxEnvironment.sleep,
       {
         environmentId: hostEnvironmentId,
-        input: { name: sandboxName },
+        input: {
+          name: sandboxName,
+          ...(matchedSandbox?.profile ? { profile: matchedSandbox.profile } : {}),
+        },
       },
       {
         label: "sandbox:auto-sleep-on-settle",

@@ -12256,6 +12256,16 @@
     ["reloaded"],
     "."
   ],
+  "994985765c9d39a5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " chatt"],
+        "other": [["count"], " chattar"]
+      }
+    ]
+  ],
   "7e4dc57e17823738": "Den här enheten pratar direkt med kontrollplanet",
   "4d7ddf1e4c229851": ["Hanteras via ", ["host"]],
   "074cf02d0b62da66": ["Väck och anslut alla (", ["count"], ")"],
@@ -12288,16 +12298,10 @@
   "0e43a6852405d1c6": ["Från sbxctl på ", ["host"], "."],
   "dd638e9b16d7b036": "Inga sandlådor än. Skapa en med plusknappen.",
   "4abe0d7d7b26c7cb": "Inga sandlådor matchar.",
-  "994985765c9d39a5": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " chatt"],
-        "other": [["count"], " chattar"]
-      }
-    ]
-  ],
+  "dc5365059eab8cc0": "Inga matchande S3 Code-sandlådor.",
+  "73444e9c399b24df": "Inga S3 Code-sandlådor ännu. Fäll ut alla sandlådor nedan för att visa befintliga.",
+  "a1eba088d4f3ef15": "Alla sandlådor",
+  "83d621e31d8dfac2": "Andra sandlådor",
   "2f738945c3fef0a8": "Standardprofil",
   "a1d2775efd66601b": ["Kontrollplan (", ["profile"], ")"],
   "d29f134184d3b261": "Kontrollplanets standard",

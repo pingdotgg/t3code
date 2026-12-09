@@ -158,6 +158,8 @@ describe("control plane sandboxes", () => {
         "https://github.com/acme/api.git",
         "--provider",
         "aws",
+        "--tag",
+        "created-by=t3",
         "--no-open",
         "--json",
       ],
@@ -232,18 +234,30 @@ describe("control plane sandboxes", () => {
   it("puts a sandbox to sleep and removes one, through the streamed request", async () => {
     const plane = controlPlane(() => streamed([{ err: "sbx: done with api-fix\n" }, { exit: 0 }]));
     expect(
-      await ControlPlaneSandboxes.sleep(CONTROL_PLANE, "api-fix", { fetch: plane.fetch }),
+      await ControlPlaneSandboxes.sleep(CONTROL_PLANE, "api-fix", {
+        profile: "busy",
+        fetch: plane.fetch,
+      }),
     ).toEqual({ ok: true, message: "done with api-fix" });
     expect(
-      await ControlPlaneSandboxes.remove(CONTROL_PLANE, "api-fix", true, { fetch: plane.fetch }),
+      await ControlPlaneSandboxes.remove(CONTROL_PLANE, "api-fix", true, {
+        profile: "busy",
+        fetch: plane.fetch,
+      }),
     ).toEqual({ ok: true, message: "done with api-fix" });
-    expect(plane.asked.map((one) => [one.path, one.body.argv])).toEqual([
-      ["/v1/run", ["sleep", "api-fix", "--json"]],
-      ["/v1/run", ["rm", "api-fix", "--force", "--json"]],
+    expect(plane.asked.map((one) => [one.path, one.body.profile, one.body.argv])).toEqual([
+      ["/v1/run", "busy", ["sleep", "api-fix", "--json"]],
+      ["/v1/run", "busy", ["rm", "api-fix", "--force", "--json"]],
     ]);
     await expect(
       ControlPlaneSandboxes.sleep(CONTROL_PLANE, "../etc", { fetch: plane.fetch }),
     ).rejects.toMatchObject({ message: 'Invalid sandbox name "../etc".' });
+    await expect(
+      ControlPlaneSandboxes.remove(CONTROL_PLANE, "api-fix", true, {
+        profile: "--bad",
+        fetch: plane.fetch,
+      }),
+    ).rejects.toMatchObject({ message: 'Invalid sandbox profile "--bad".' });
   });
 
   it("says why a sandbox could not be removed", async () => {

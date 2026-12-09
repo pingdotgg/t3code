@@ -31,6 +31,7 @@ import {
   isSandboxDeletedErrorMessage,
   normalizeRepoIdentifier,
   parseSandboxImageCommandsText,
+  partitionT3Sandboxes,
   resolveSandboxSleepState,
   selectDisconnectedConnectableSandboxes,
   validateSandboxImageCommands,
@@ -54,6 +55,7 @@ export {
   isSandboxCatalogEntry,
   isSandboxDeletedErrorMessage,
   parseSandboxImageCommandsText,
+  partitionT3Sandboxes,
   resolveSandboxSleepState,
   selectDisconnectedConnectableSandboxes,
   validateSandboxImageCommands,
@@ -684,7 +686,7 @@ function summarizeDraftChatTitle(
 
 /** Collects live threads and drafts targeting a sandbox, ordered by activity and recency. */
 export function collectConnectedChatsForSandbox(input: {
-  readonly sandbox: Pick<SandboxEntry, "name" | "sshHost">;
+  readonly sandbox: Pick<SandboxEntry, "name" | "sshHost" | "s3EnvironmentId">;
   readonly catalogEntries: ReadonlyMap<EnvironmentId, ConnectionCatalogEntry>;
   readonly hostEnvironmentId?: EnvironmentId | null;
   readonly threads: ReadonlyArray<SandboxConnectedChatThreadLike>;
@@ -695,6 +697,7 @@ export function collectConnectedChatsForSandbox(input: {
     findMatchingSandboxEnvironmentIds({
       sandboxName: input.sandbox.name,
       sshHost: input.sandbox.sshHost ?? null,
+      s3EnvironmentId: input.sandbox.s3EnvironmentId ?? null,
       catalogEntries: input.catalogEntries,
       hostEnvironmentId: input.hostEnvironmentId ?? null,
     }),

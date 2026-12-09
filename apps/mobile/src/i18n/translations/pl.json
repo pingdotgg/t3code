@@ -13401,6 +13401,16 @@
     ["reloaded"],
     "."
   ],
+  "994985765c9d39a5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Czaty: ", ["count"]],
+        "other": ["Czaty: ", ["count"]]
+      }
+    ]
+  ],
   "7e4dc57e17823738": "To urządzenie komunikuje się bezpośrednio z warstwą sterowania",
   "4d7ddf1e4c229851": ["Zarządzane przez ", ["host"]],
   "074cf02d0b62da66": ["Obudź i połącz wszystkie (", ["count"], ")"],
@@ -13442,16 +13452,10 @@
   "0e43a6852405d1c6": ["Z sbxctl na ", ["host"], "."],
   "dd638e9b16d7b036": "Nie ma jeszcze sandboxów. Utwórz pierwszy przyciskiem plusa.",
   "4abe0d7d7b26c7cb": "Żaden sandbox nie pasuje.",
-  "994985765c9d39a5": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Czaty: ", ["count"]],
-        "other": ["Czaty: ", ["count"]]
-      }
-    ]
-  ],
+  "dc5365059eab8cc0": "Brak pasujących piaskownic S3 Code.",
+  "73444e9c399b24df": "Brak piaskownic S3 Code. Rozwiń wszystkie piaskownice poniżej, aby zobaczyć istniejące.",
+  "a1eba088d4f3ef15": "Wszystkie piaskownice",
+  "83d621e31d8dfac2": "Inne piaskownice",
   "2f738945c3fef0a8": "Domyślny profil",
   "a1d2775efd66601b": ["Płaszczyzna sterowania (", ["profile"], ")"],
   "d29f134184d3b261": "Domyślny profil płaszczyzny sterowania",

@@ -465,6 +465,7 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
       environmentId: sandboxHostEnvironmentId,
       input: {
         name: sandbox.name,
+        ...(sandbox.profile ? { profile: sandbox.profile } : {}),
         ...(projectCwd ? { projectCwd } : {}),
       },
     });
@@ -500,6 +501,7 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
       environmentId: sandboxHostEnvironmentId,
       input: {
         name: sandbox.name,
+        ...(sandbox.profile ? { profile: sandbox.profile } : {}),
         force: true,
         ...(projectCwd ? { projectCwd } : {}),
       },

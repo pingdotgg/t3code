@@ -333,13 +333,18 @@ export const sandboxHostCommands = {
   sleep: sandboxHostCommand<SandboxSleepInput, SandboxActionResult, unknown>(
     sandboxEnvironment.sleep,
     (controlPlane, input, signal) =>
-      ControlPlaneSandboxes.sleep(controlPlane, input.name, { fetch: controlPlaneFetch, signal }),
+      ControlPlaneSandboxes.sleep(controlPlane, input.name, {
+        ...(input.profile ? { profile: input.profile } : {}),
+        fetch: controlPlaneFetch,
+        signal,
+      }),
   ),
   remove: sandboxHostCommand<SandboxRemoveInput, SandboxActionResult, unknown>(
     sandboxEnvironment.remove,
     (controlPlane, input, signal) =>
       // Only after the person said yes: the control plane cannot ask.
       ControlPlaneSandboxes.remove(controlPlane, input.name, input.force ?? true, {
+        ...(input.profile ? { profile: input.profile } : {}),
         fetch: controlPlaneFetch,
         signal,
       }),

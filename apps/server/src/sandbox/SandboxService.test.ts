@@ -199,10 +199,12 @@ it.layer(Layer.mergeAll(NodeServices.layer, TestLayer))("SandboxService CLI inte
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const tempDir = yield* fs.makeTempDirectoryScoped();
+      const argsLog = path.join(tempDir, "lifecycle-args.log");
       const fakeSbx = path.join(tempDir, "sbx");
       yield* fs.writeFileString(
         fakeSbx,
         `#!/bin/sh
+echo "$*" >> "${argsLog}"
 if [ "$1" = "profile" ] && [ "$2" = "ls" ] && [ "$3" = "--json" ]; then
   printf '{"defaultProfile":"dev","repoConfig":null,"untrusted":null,"profiles":[{"name":"dev","provider":"Modal dev","sandboxCount":1,"plugins":["ssh","t3"],"isDefault":true,"source":"~/.config/sbx/config.toml","shared":false}]}\n'
   exit 0
@@ -266,14 +268,20 @@ exit 1
       });
 
       const slept = yield* service
-        .sleep({ name: "demo-1234" })
+        .sleep({ name: "demo-1234", profile: "dev" })
         .pipe(Effect.provideService(HostProcess.Environment, env));
       assert.equal(slept.ok, true);
 
       const removed = yield* service
-        .remove({ name: "demo-1234", force: true })
+        .remove({ name: "demo-1234", profile: "dev", force: true })
         .pipe(Effect.provideService(HostProcess.Environment, env));
       assert.equal(removed.ok, true);
+
+      const logged = yield* fs.readFileString(argsLog);
+      assert.include(logged, "-p dev up demo-1234");
+      assert.include(logged, "--tag created-by=t3");
+      assert.include(logged, "-p dev sleep demo-1234");
+      assert.include(logged, "-p dev rm demo-1234 --force");
     }),
   );
 
@@ -470,6 +478,7 @@ exit 1
 
         const logged = yield* fs.readFileString(argsLog);
         assert.include(logged, "<--provider>\n<nitro>");
+        assert.include(logged, "<--tag>\n<created-by=t3>");
         assert.include(logged, "<--no-open>\n<--json>");
         assert.isFalse(logged.includes("<--base-image>"));
         assert.isFalse(logged.includes("<--prebuilt-image>"));

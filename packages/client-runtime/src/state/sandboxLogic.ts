@@ -1,8 +1,9 @@
-import type {
-  EnvironmentId,
-  SandboxConnectionInfo,
-  SandboxEntry,
-  SandboxProfileInfo,
+import {
+  SANDBOX_CREATED_BY_TAG_KEY,
+  type EnvironmentId,
+  type SandboxConnectionInfo,
+  type SandboxEntry,
+  type SandboxProfileInfo,
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 
@@ -130,6 +131,34 @@ export function rankSandboxesForProject(input: {
 
     return left.name.localeCompare(right.name);
   });
+}
+
+const T3_CREATED_BY_TAG_VALUES = new Set(["t3", "s3", "t3code", "s3code"]);
+
+/** Whether a sandbox was created by T3 / S3 Code (tagged `created-by=t3`). */
+export function isSandboxCreatedByT3(sandbox: Pick<SandboxEntry, "tags">): boolean {
+  const value = sandbox.tags?.[SANDBOX_CREATED_BY_TAG_KEY]?.trim().toLowerCase();
+  return value !== undefined && T3_CREATED_BY_TAG_VALUES.has(value);
+}
+
+/** Splits sandboxes into T3-managed ones and all others, keeping input order. */
+export function partitionT3Sandboxes<T extends Pick<SandboxEntry, "name" | "tags">>(
+  sandboxes: ReadonlyArray<T>,
+  hasConnectedChats?: (sandbox: T) => boolean,
+): {
+  readonly t3Sandboxes: ReadonlyArray<T>;
+  readonly otherSandboxes: ReadonlyArray<T>;
+} {
+  const t3Sandboxes: T[] = [];
+  const otherSandboxes: T[] = [];
+  for (const sandbox of sandboxes) {
+    if (isSandboxCreatedByT3(sandbox) || hasConnectedChats?.(sandbox) === true) {
+      t3Sandboxes.push(sandbox);
+    } else {
+      otherSandboxes.push(sandbox);
+    }
+  }
+  return { t3Sandboxes, otherSandboxes };
 }
 
 function catalogEntryProfiles(entry: ConnectionCatalogEntry) {

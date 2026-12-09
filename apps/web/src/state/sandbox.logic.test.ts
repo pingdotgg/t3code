@@ -1,6 +1,7 @@
 import {
   BearerConnectionTarget,
   PrimaryConnectionTarget,
+  RelayConnectionTarget,
   SshConnectionProfile,
   SshConnectionTarget,
   type ConnectionCatalogEntry,
@@ -1069,6 +1070,7 @@ describe("sandbox image commands parsing and validation", () => {
 
   it("collects connected threads and drafts for a sandbox sorted by status and recency", () => {
     const devBoxEnv = EnvironmentId.make("env-dev-box");
+    const relayBoxEnv = EnvironmentId.make("env-relay-box");
     const otherSandboxEnv = EnvironmentId.make("env-other-box");
     const catalogEntries = new Map<EnvironmentId, ConnectionCatalogEntry>([
       [
@@ -1078,6 +1080,17 @@ describe("sandbox image commands parsing and validation", () => {
           label: "sbx dev-box",
           alias: "sbx-dev-box",
         }),
+      ],
+      [
+        relayBoxEnv,
+        {
+          target: new RelayConnectionTarget({
+            environmentId: relayBoxEnv,
+            label: "custom-relay-label",
+          }),
+          profile: Option.none(),
+          enabled: true,
+        },
       ],
       [
         otherSandboxEnv,
@@ -1195,5 +1208,13 @@ describe("sandbox image commands parsing and validation", () => {
       { key: "draft:draft-targeted", status: "draft", title: "Draft targeting dev-box" },
       { key: `${devBoxEnv}:settled-new`, status: "settled", title: "Thread settled-new" },
     ]);
+
+    const relayChats = collectConnectedChatsForSandbox({
+      sandbox: { name: "relay-box", sshHost: null, s3EnvironmentId: relayBoxEnv },
+      catalogEntries,
+      hostEnvironmentId: macEnv,
+      threads: [makeThread("relay-thread", relayBoxEnv)],
+    });
+    expect(relayChats.map((chat) => chat.key)).toEqual([`${relayBoxEnv}:relay-thread`]);
   });
 });

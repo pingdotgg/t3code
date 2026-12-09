@@ -12372,6 +12372,16 @@
     ["reloaded"],
     "."
   ],
+  "994985765c9d39a5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " chat"],
+        "other": [["count"], " chats"]
+      }
+    ]
+  ],
   "7e4dc57e17823738": "Este dispositivo habla directamente con el plano de control",
   "4d7ddf1e4c229851": ["Gestionados a través de ", ["host"]],
   "074cf02d0b62da66": ["Reactivar y conectar todos (", ["count"], ")"],
@@ -12413,16 +12423,10 @@
   "0e43a6852405d1c6": ["Desde sbxctl en ", ["host"], "."],
   "dd638e9b16d7b036": "Aún no hay sandboxes. Crea uno con el botón de más.",
   "4abe0d7d7b26c7cb": "Ningún sandbox coincide.",
-  "994985765c9d39a5": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " chat"],
-        "other": [["count"], " chats"]
-      }
-    ]
-  ],
+  "dc5365059eab8cc0": "No hay sandboxes de S3 Code que coincidan.",
+  "73444e9c399b24df": "Aún no hay sandboxes de S3 Code. Expande todos los sandboxes abajo para ver los existentes.",
+  "a1eba088d4f3ef15": "Todos los sandboxes",
+  "83d621e31d8dfac2": "Otros sandboxes",
   "2f738945c3fef0a8": "Perfil predeterminado",
   "a1d2775efd66601b": ["Plano de control (", ["profile"], ")"],
   "d29f134184d3b261": "Predeterminado del plano de control",
