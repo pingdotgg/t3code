@@ -22,7 +22,7 @@ const variantColors: Record<ComposerBannerVariant, string> = {
 
 /** A row's title: the row's tint tells it apart from the detail, never size or weight. */
 export const composerBannerTitleClassName =
-  "min-w-0 truncate text-(--composer-banner-tint) [&_:is([data-slot=inline-button],[data-slot=popover-trigger])]:inline-block [&_:is([data-slot=inline-button],[data-slot=popover-trigger])]:max-w-full [&_:is([data-slot=inline-button],[data-slot=popover-trigger])]:truncate [&_:is([data-slot=inline-button],[data-slot=popover-trigger])]:align-bottom";
+  "min-w-0 truncate text-(--composer-banner-tint) [&_:is([data-slot=inline-button],[data-slot=popover-trigger]:not([data-badge-trigger]))]:inline-block [&_:is([data-slot=inline-button],[data-slot=popover-trigger]:not([data-badge-trigger]))]:max-w-full [&_:is([data-slot=inline-button],[data-slot=popover-trigger]:not([data-badge-trigger]))]:truncate [&_:is([data-slot=inline-button],[data-slot=popover-trigger]:not([data-badge-trigger]))]:align-bottom";
 export const composerBannerDetailClassName =
   "w-0 min-w-0 grow truncate text-(--composer-banner-detail,var(--contrast-dim-foreground)) [&_:is([data-slot=inline-button],[data-slot=popover-trigger])]:inline-block [&_:is([data-slot=inline-button],[data-slot=popover-trigger])]:max-w-full [&_:is([data-slot=inline-button],[data-slot=popover-trigger])]:truncate [&_:is([data-slot=inline-button],[data-slot=popover-trigger])]:align-bottom [&_:is([data-slot=inline-button],[data-slot=popover-trigger]):not(:hover)]:text-inherit";
 
@@ -86,9 +86,8 @@ function Row({ className, render, ...props }: useRender.ComponentProps<"div">) {
     render,
     props: mergeProps<"div">(
       {
-        // Narrow rows wrap their actions under the text, right-aligned.
         className: cn(
-          "flex min-h-7 w-full min-w-0 flex-wrap items-center gap-x-1.5 text-start",
+          "flex min-h-7 w-full min-w-0 flex-nowrap items-center gap-x-1.5 text-start",
           className,
         ),
       },
@@ -115,11 +114,7 @@ function Content({ className, ...props }: ComponentProps<"span">) {
   return (
     <span
       data-slot="composer-banner-content"
-      className={cn(
-        // Keep enough minimum width for the title so narrow rows wrap Actions onto a second line instead of crushing the text to 0px.
-        "-me-1 flex min-w-[min(calc(100%-var(--spacing)*6),11rem)] max-w-[calc(100%-var(--spacing)*5)] flex-1 items-center gap-1.5",
-        className,
-      )}
+      className={cn("flex min-w-[min(30%,7.5rem)] flex-1 items-center gap-1.5", className)}
       {...props}
     />
   );
@@ -130,7 +125,7 @@ function Actions({ className, ...props }: ComponentProps<"span">) {
     <span
       data-slot="composer-banner-actions"
       className={cn(
-        "ms-auto flex max-w-full flex-none flex-wrap items-center justify-end gap-0.5",
+        "ms-auto flex min-w-0 shrink flex-nowrap items-center justify-end gap-0.5",
         className,
       )}
       {...props}

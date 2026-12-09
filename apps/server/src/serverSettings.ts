@@ -1802,3 +1802,15 @@ const make = Effect.gen(function* () {
 });
 
 export const layer = Layer.effect(ServerSettingsService, make);
+
+/** Whether the user turned off `server`'s MCP sign-in notice on this environment. */
+export const mcpSignInNoticeDismissed = (
+  settings: Option.Option<ServerSettingsService["Service"]>,
+  server: string,
+) =>
+  Option.isNone(settings)
+    ? Effect.succeed(false)
+    : settings.value.getSettings.pipe(
+        Effect.map((current) => current.dismissedMcpSignIns.includes(server)),
+        Effect.orElseSucceed(() => false),
+      );

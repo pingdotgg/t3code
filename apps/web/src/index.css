@@ -870,7 +870,6 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --color-update: var(--update);
   --color-success-foreground: var(--success-foreground);
   --color-success: var(--success);
-  --color-thread-group: var(--thread-group);
   --color-diff-addition: var(--diff-addition);
   --color-diff-deletion: var(--diff-deletion);
   --color-diff-addition-foreground: var(--diff-addition-foreground);
@@ -1570,15 +1569,35 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
     background: var(--composer-banner-fill, transparent);
   }
 }
-/* Sections above the composer read as one list: a section after another starts where the rows
-   above it end, so every row keeps the same 28px pitch wherever its section begins. */
-:is([data-composer-stack-section], [data-chat-composer-request-host]:not(:empty))
-  ~ [data-composer-stack-section],
-:is([data-composer-stack-section], [data-chat-composer-request-host]:not(:empty))
-  ~ *
-  [data-composer-stack-section] {
+/* Sibling sections inside the same stack role (e.g. ThreadNow + Tasks) share one 28px pitch. */
+[data-composer-stack-section] ~ [data-composer-stack-section] {
   margin-top: calc(var(--spacing) * -1);
   padding-top: 0;
+}
+/* Distinct stack roles (ambient notices, active turn status, queued prompts) stay separated by an
+   inset hairline only when both roles have visible content. */
+[data-composer-stack-role]:has(
+    [data-composer-banner-surface="attached"],
+    [data-slot="composer-request-card"],
+    [data-chat-composer-tasks],
+    [data-thread-queue]
+  )
+  ~ [data-composer-stack-role]:has(
+    [data-composer-banner-surface="attached"],
+    [data-slot="composer-request-card"],
+    [data-chat-composer-tasks],
+    [data-thread-queue]
+  ) {
+  position: relative;
+  &::after {
+    content: "";
+    position: absolute;
+    z-index: 1;
+    inset-block-start: 0;
+    inset-inline: calc(var(--spacing) * 3);
+    border-top: 1px solid var(--color-divider);
+    pointer-events: none;
+  }
 }
 @utility surface-app-panel {
   border: 1px solid
@@ -2866,7 +2885,6 @@ html[data-theme-id]:not([data-theme-id=""]):not(.black-chrome) {
   --read-aloud-block: color-mix(in srgb, var(--info) 9%, transparent);
   --read-aloud-word: color-mix(in srgb, var(--info) 32%, transparent);
   --success: #3fb950;
-  --thread-group: var(--sidebar-foreground);
   --success-foreground: #349842;
   --warning: #d29922;
   --warning-foreground: #b0801c;
@@ -3038,7 +3056,6 @@ html[data-theme-id]:not([data-theme-id=""]):not(.black-chrome) {
   --read-aloud-word: color-mix(in srgb, var(--info) 55%, transparent);
   --guest-foreground: var(--color-fuchsia-300);
   --success-foreground: #3fb950;
-  --thread-group: var(--sidebar-foreground);
   --warning-foreground: #d29922;
   --merged-foreground: #a371f7;
   --update: #7dd3fc;
