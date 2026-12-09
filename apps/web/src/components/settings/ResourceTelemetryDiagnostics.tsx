@@ -56,6 +56,7 @@ import { StatusDot, type StatusDotTone } from "../ui/status-dot";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { toastManager } from "../ui/toast";
 import {
+  formatCpuPercent,
   formatCpuTime,
   formatHistoryWindowLabel,
   formatSamplingStatus,
@@ -291,7 +292,7 @@ function AggregateCard({
         </div>
       </div>
       <div className="mt-3.5 grid grid-cols-2 gap-x-4 gap-y-2.5">
-        <MetricPair label={gt`CPU`} value={`${aggregate.currentCpuPercent.toFixed(1)}%`} />
+        <MetricPair label={gt`CPU`} value={`${formatCpuPercent(aggregate.currentCpuPercent)}%`} />
         <MetricPair label={gt`Memory`} value={formatBytes(aggregate.currentRssBytes)} />
         <MetricPair label={gt`Read`} value={formatRate(aggregate.ioReadBytesPerSecond)} />
         <MetricPair label={gt`Write`} value={formatRate(aggregate.ioWriteBytesPerSecond)} />
@@ -471,8 +472,8 @@ function ResourceHistoryChart({
               label={
                 <>
                   <div className="space-y-0.5">
-                    <div>{gt`CPU avg ${{ percent: bucket.avgCpuPercent.toFixed(1) }}%`}</div>
-                    <div>{gt`CPU peak ${{ percent: bucket.maxCpuPercent.toFixed(1) }}%`}</div>
+                    <div>{gt`CPU avg ${{ percent: formatCpuPercent(bucket.avgCpuPercent) }}%`}</div>
+                    <div>{gt`CPU peak ${{ percent: formatCpuPercent(bucket.maxCpuPercent) }}%`}</div>
                     <div>{gt`Read ${{ bytes: formatBytes(bucket.ioReadBytes) }}`}</div>
                     <div>{gt`Write ${{ bytes: formatBytes(bucket.ioWriteBytes) }}`}</div>
                   </div>
@@ -698,7 +699,7 @@ function ProcessTable({
                   />
                 </td>
                 <td className="px-3 py-2 text-right font-mono tabular-nums">
-                  {process.cpuPercent.toFixed(1)}%
+                  {formatCpuPercent(process.cpuPercent)}%
                 </td>
                 <td className="px-3 py-2 text-right font-mono tabular-nums">
                   {formatCpuTime(process.cpuTimeMs / 1_000, messages)}
@@ -824,7 +825,7 @@ function HistoryProcessTable({
                   {formatCpuTime(process.cpuTimeMs / 1_000, messages)}
                 </td>
                 <td className="px-3 py-2 text-right font-mono tabular-nums">
-                  {process.maxCpuPercent.toFixed(1)}%
+                  {formatCpuPercent(process.maxCpuPercent)}%
                 </td>
                 <td className="px-3 py-2 text-right font-mono tabular-nums">
                   {formatBytes(process.peakRssBytes)}
@@ -1164,7 +1165,7 @@ function ResourceTelemetryDiagnosticsBody({
             <IconStat
               icon={<CpuIcon className="size-3.5" />}
               label={gt`Current CPU`}
-              value={measured ? `${measured.currentCpuPercent.toFixed(1)}%` : pendingValue}
+              value={measured ? `${formatCpuPercent(measured.currentCpuPercent)}%` : pendingValue}
               detail={
                 measured
                   ? gt`${{ time: formatCpuTime(measured.cpuTimeMs / 1_000, messages) }} observed CPU time`

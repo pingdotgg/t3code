@@ -29,7 +29,7 @@ import { ContextChip, ContextChipAction, ContextChipLabel } from "../ContextChip
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import {
   AssistantCitationCommentEditor,
-  type AssistantCitationCommentDictation,
+  type AssistantCitationCommentEditorHandle,
 } from "./AssistantCitationCommentEditor";
 import { resolveAssistantCitationCommentDismissal } from "./assistantCitationCommentDismissal";
 import { observeAssistantCitationCommentSource } from "./AssistantCitationSource";
@@ -208,7 +208,7 @@ export function AssistantCitationChip({
   const commentPopupRef = useRef<HTMLDivElement>(null);
   const chipRef = useRef<HTMLSpanElement>(null);
   const draftCommentRef = useRef<string | null>(null);
-  const dictationRef = useRef<AssistantCitationCommentDictation>(null);
+  const editorRef = useRef<AssistantCitationCommentEditorHandle>(null);
   const [voiceSetupOpen, setVoiceSetupOpen] = useState(false);
   const [unavailableSourceAnchor, setUnavailableSourceAnchor] =
     useState<AssistantCitationSourceAnchor | null>(null);
@@ -229,9 +229,10 @@ export function AssistantCitationChip({
   };
   // Closing unmounts the editor, which would discard its dictation, so it stays open until that lands.
   const settleDraftOnClose = (reason: string): boolean => {
+    if (reason === "escape-key" && editorRef.current?.confirmDiscard()) return false;
     const finishing =
       reason !== "escape-key" &&
-      dictationRef.current?.finish((comment) => {
+      editorRef.current?.finish((comment) => {
         draftCommentRef.current = comment;
         if (settleDraft(reason)) commentEditor?.onOpenChange(false);
       });
@@ -339,7 +340,7 @@ export function AssistantCitationChip({
                 key={serializeAssistantCitation(citation)}
                 citation={citation}
                 inputRef={commentInputRef}
-                dictationRef={dictationRef}
+                editorRef={editorRef}
                 onVoiceSetupOpenChange={setVoiceSetupOpen}
                 onViewSource={() => {
                   void navigate(assistantCitationNavigation(citation, sourceThread));

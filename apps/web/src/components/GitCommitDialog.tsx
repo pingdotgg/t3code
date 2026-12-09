@@ -268,6 +268,11 @@ export function GitCommitDialog({
                         type="button"
                         className="flex min-w-0 flex-1 text-left enabled:cursor-pointer"
                         aria-label={gt`Open ${{ path: file.path }}`}
+                        aria-description={
+                          isExcluded
+                            ? undefined
+                            : gt`${{ additions: file.insertions }} additions, ${{ deletions: file.deletions }} deletions`
+                        }
                         disabled={!canOpenFiles}
                         onClick={() => onOpenFile(file.path)}
                       >
