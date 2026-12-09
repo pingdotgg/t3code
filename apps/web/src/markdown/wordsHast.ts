@@ -68,6 +68,7 @@ export interface WordsHastOptions {
 
 const CODEX_DIRECTIVES = ["codex-file-citation", "codex-followup", "artifact-template"];
 
+const RAW_HEADING = /<h[12][\s/>]/i;
 const VOID = new Set("area base br col embed hr img input link meta source track wbr".split(" "));
 
 const TAG =
@@ -175,7 +176,7 @@ function tokenize(html: string, offsetOf: (byte: number) => number): Tokenized {
     if (links.at(-1) === anchors.length) links.pop();
     return anchor;
   };
-  // Bare anchors closed by a later attributed one: each opening tag stays as text.
+  // Bare anchors never closed, or closed by a later attributed one: each opening tag stays as text.
   const unclosed = new Map<Element, { tag: string; parent: Root | Element }>();
   // The attributed anchor opened last, which the next attributed `<a>` closes.
   let link: Element | undefined;
@@ -279,8 +280,15 @@ function tokenize(html: string, offsetOf: (byte: number) => number): Tokenized {
       stack.push(element);
       if (tagName === "svg") svgDepth++;
     }
+    // An HTML parser drops the line ending right after `<pre>` and `<listing>`.
+    if (!inSvg && (tagName === "pre" || tagName === "listing")) {
+      last += /^(?:\r\n?|\n)/.exec(html.slice(last, last + 2))?.[0].length ?? 0;
+    }
   }
   text(html.length);
+  for (const anchor of anchors) {
+    if (anchor) unclosed.set(anchor.element, anchor);
+  }
   // One pass per outermost placeholder, so a long chain of them moves each child once.
   for (const [element, { tag, parent }] of unclosed) {
     if (parent.type === "element" && unclosed.has(parent)) continue;
@@ -304,16 +312,6 @@ function tokenize(html: string, offsetOf: (byte: number) => number): Tokenized {
     // Not `splice(...flat)`: a long chain passes more arguments than a call allows.
     if (at >= 0) parent.children = siblings.slice(0, at).concat(flat, siblings.slice(at + 1));
   }
-  for (const anchor of anchors) {
-    if (!anchor) continue;
-    const siblings = anchor.parent.children as ElementContent[];
-    const at = siblings.indexOf(anchor.element);
-    if (at < 0) continue;
-    const flat: ElementContent[] = [{ type: "text", value: anchor.tag }];
-    anchor.parent.children = siblings
-      .slice(0, at)
-      .concat(flat, anchor.element.children, siblings.slice(at + 1));
-  }
   normalizeRawTables(root);
   // Words ends each block with a newline; hast from remark has none after the last.
   const end = root.children.at(-1);
@@ -326,6 +324,24 @@ function tokenize(html: string, offsetOf: (byte: number) => number): Tokenized {
 
 const positionKey = (node: Element) =>
   `${node.tagName.toLowerCase()}:${node.position!.start.offset}-${node.position!.end.offset}`;
+
+/**
+ * Words marks neither an underlined heading nor a raw HTML one, so a raw one shows as a heading
+ * that escaping the source's HTML takes away or changes.
+ */
+function hasRawHeading(source: string, options: RenderOptions): boolean {
+  if (options.escapeHtml || options.skipHtml || !RAW_HEADING.test(source)) return false;
+  const headings = (node: Root | Element): string[] =>
+    node.children.flatMap((child) =>
+      child.type !== "element"
+        ? []
+        : child.tagName === "h1" || child.tagName === "h2"
+          ? [child.tagName]
+          : headings(child),
+    );
+  const raw = headings(parse(source, options)).join();
+  return raw !== headings(parse(source, { ...options, escapeHtml: true })).join();
+}
 
 /**
  * Words' HTML for `markdown` as hast. A position marks what Words generated, so raw HTML that
@@ -483,11 +499,14 @@ interface Walk {
   readonly definitions: (markdown: string) => string;
   readonly source: string;
   readonly options: WordsHastOptions;
+  readonly mathEnabled: boolean;
   readonly math: Map<string, Element>;
   /** A per-render id prefix for math placeholders, which authored ids cannot share. */
   readonly mathKey: string;
   /** What insightSource opened each insight block with, when it opened any. */
   readonly insightMarker: RegExp | null;
+  /** Soft breaks apply to headings: breaks are on and every heading is Markdown, not raw HTML. */
+  readonly breakHeadings: boolean;
 }
 
 /** UTF-16 offsets for the UTF-8 byte offsets in Words' `data-sourcepos`. */
@@ -742,7 +761,7 @@ function transform(node: Root | Element, walk: Walk, inLink: boolean, inCode: bo
     const { tagName, properties: props } = child;
     if (tagName === "svg") {
       // Sanitizing drops SVG, so math waits under a placeholder until after it.
-      const clean = walk.options.math && child.position ? sanitizeMath(child) : null;
+      const clean = walk.mathEnabled && child.position ? sanitizeMath(child) : null;
       if (clean) {
         const key = `${walk.mathKey}-${walk.math.size}`;
         walk.math.set(key, clean);
@@ -819,6 +838,9 @@ function transform(node: Root | Element, walk: Walk, inLink: boolean, inCode: bo
       // Words writes a Markdown paragraph bare; one with attributes is raw HTML, which keeps its
       // lines as written, as remark-breaks never touched raw HTML.
       breakLines(child, walk.options.breaks);
+    } else if ((tagName === "h1" || tagName === "h2") && walk.breakHeadings) {
+      // An underlined heading can span lines; a raw HTML one keeps its lines as written.
+      breakLines(child, true);
     } else if (tagName === "blockquote") {
       // remarkGithubAlerts
       const paragraph = child.children.find((item) => item.type === "element");
@@ -934,7 +956,7 @@ function breakLines(paragraph: Element, breaks: boolean) {
     lines.forEach((line, index) => {
       // A hard break's own line ending follows its <br>, and adds no second one;
       // structural line endings around a list item's block children stay breaks between blocks.
-      const afterHardBreak = index === 1 && isElement(items[at - 1], "br");
+      const afterHardBreak = index === 1 && lines[0] === "" && isElement(items[at - 1], "br");
       const blockBoundary =
         (index === 1 && lines[0] === "" && afterBlock) ||
         (index === lines.length - 1 && line === "" && beforeBlock);
@@ -1346,10 +1368,11 @@ function applyFootnoteMode(hast: Root, mode: NonNullable<MarkdownExtensions["foo
 /** ChatMarkdown's sanitized hast for `text`, rendered by Words. */
 export function wordsHast(text: string, options: WordsHastOptions): Root {
   const { extensions } = options;
+  const mathEnabled = options.math && !extensions.userMessage;
   const renderOptions: RenderOptions = {
-    math: options.math,
+    math: mathEnabled,
     // llm-math's `\(…\)` and `\[…\]`, which agents write as often as `$`.
-    texDelimiters: options.math,
+    texDelimiters: mathEnabled,
     autolinkBoundaries: true,
     // CommonMark's flanking rules leave `**文本。**后续` unclosed; this lets CJK emphasis close.
     cjk: true,
@@ -1382,16 +1405,22 @@ export function wordsHast(text: string, options: WordsHastOptions): Root {
       }),
     source,
     options,
+    mathEnabled,
     math: new Map(),
     mathKey: `t3-math-${Math.random().toString(36).slice(2)}`,
     insightMarker: insights?.marker ?? null,
+    breakHeadings: options.breaks && !hasRawHeading(source, renderOptions),
   };
   transform(tree, walk, false, false);
   preserveImageSourceMeta(tree as never);
   normalizeLocalFileLinks(tree as never);
   const hast = sanitizeChatHast(tree);
+  if (insights) {
+    restorePositions(hast, insights.toOriginal);
+    // Stashed math sits outside the tree, and its wrapper copies the offsets when restored.
+    restorePositions({ type: "root", children: [...walk.math.values()] }, insights.toOriginal);
+  }
   if (walk.math.size > 0) restoreMath(hast, walk.math);
-  if (insights) restorePositions(hast, insights.toOriginal);
   if (extensions.footnotes) applyFootnoteMode(hast, extensions.footnotes);
   if (extensions.inert) makeInert(hast);
   if (extensions.preview) return flattenPreview(hast, extensions.preview);
@@ -1516,16 +1545,20 @@ export function markdownMathRanges(text: string): Array<{ start: number; end: nu
   return ranges;
 }
 
+// Backslashes before a `*` are doubled too, or `\\*` would leave the `*` unescaped.
+// The lookbehind starts each match at a run's first backslash, keeping long runs linear.
+const escapeAsterisks = (text: string) => text.replace(/(?<!\\)(\\*)\*/g, "$1$1\\*");
+
 /** Text whose emphasis is already resolved, for a Markdown preview: `*` stays literal, formulas stay math. */
 export function escapeAsterisksOutsideMath(text: string): string {
   if (!text.includes("*")) return text;
   let escaped = "";
   let from = 0;
   for (const { start, end } of markdownMathRanges(text)) {
-    escaped += text.slice(from, start).replaceAll("*", "\\*") + text.slice(start, end);
+    escaped += escapeAsterisks(text.slice(from, start)) + text.slice(start, end);
     from = end;
   }
-  return escaped + text.slice(from).replaceAll("*", "\\*");
+  return escaped + escapeAsterisks(text.slice(from));
 }
 
 /** The HTML comments Words reads as raw HTML in `markdown`, not as code or text, as source offsets. */

@@ -370,6 +370,50 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
       }).pipe(Effect.provide(layerEnvironmentAuth({ mode: "web", host: "192.168.1.50" }))),
     );
 
+    it.effect("a pairing code bound to a device key pairs only that device, renewably", () =>
+      Effect.gen(function* () {
+        const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
+        const sessions = yield* SessionStore.SessionStore;
+        const admin = yield* serverAuth.issueSession({ label: "Owner" });
+        const key = makeDpopKey();
+        const other = makeDpopKey();
+        const pairing = yield* serverAuth.issuePairingCredential({}, key.thumbprint);
+        const redeem = (thumbprint?: string) =>
+          serverAuth.exchangeBootstrapCredentialForAccessToken(
+            pairing.credential,
+            undefined,
+            requestMetadata,
+            thumbprint ? { proofKeyThumbprint: thumbprint } : undefined,
+          );
+
+        // A code read off the network is useless without the device's key.
+        expect((yield* Effect.flip(redeem(other.thumbprint)))._tag).toBe(
+          "ServerAuthInvalidCredentialError",
+        );
+        expect((yield* Effect.flip(redeem()))._tag).toBe("ServerAuthInvalidCredentialError");
+        const paired = yield* redeem(key.thumbprint);
+        const { sessionId } = yield* sessions.verify(paired.access_token);
+        expect(
+          (yield* serverAuth.listClientSessions(admin.sessionId)).some(
+            (session) => session.sessionId === sessionId,
+          ),
+        ).toBe(true);
+        yield* TestClock.adjust("2 hours");
+        const renewed = yield* serverAuth.renewAccessToken(
+          paired.access_token,
+          key.thumbprint,
+          Effect.void,
+        );
+        expect((yield* sessions.verify(renewed.access_token)).sessionId).toBe(sessionId);
+
+        expect(yield* serverAuth.revokeClientSession(admin.sessionId, sessionId)).toBe(true);
+        const refused = yield* serverAuth
+          .renewAccessToken(renewed.access_token, key.thumbprint, Effect.void)
+          .pipe(Effect.flip);
+        expect(refused._tag).toBe("ServerAuthInvalidCredentialError");
+      }).pipe(Effect.provide(layerEnvironmentAuth({ mode: "web", host: "192.168.1.50" }))),
+    );
+
     it.effect("renews a peer link's session while it is used, and no other MCP client's", () =>
       Effect.gen(function* () {
         const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;

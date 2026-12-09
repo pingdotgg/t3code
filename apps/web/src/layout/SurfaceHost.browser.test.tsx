@@ -10,6 +10,7 @@ import { __setClientSettingsForTests, getClientSettings } from "../hooks/useSett
 import {
   fileSurface,
   hostRightPanel,
+  isPreviewFileSurface,
   pullRequestSurface,
   useRightPanelStore,
 } from "../rightPanelStore";
@@ -42,7 +43,7 @@ import {
 } from "./layoutStore";
 import { LayoutDropZones } from "./DropZones";
 import { toggleThreadSidePane } from "./openRules";
-import { buildLayoutTabMenuItems, runLayoutTabMenuAction } from "./PaneTabs";
+import { buildLayoutTabMenuItems, runLayoutTabMenuAction, showLayoutTabMenu } from "./PaneTabs";
 import { useLayoutKeyboardCommands } from "./layoutCommands";
 import { clearPaneTabSelection, hasPaneTabSelection } from "./paneTabSelection";
 import { readLocalApi } from "../localApi";
@@ -2201,4 +2202,92 @@ it("handles real right-click context menus on non-launcher tabs and multi-tab dr
     expect(remaining).not.toContain(issuesTab!.id);
     expect(useRightPanelStore.getState().byThreadKey[scopedThreadKey(threadRef)]).toBeUndefined();
   });
+});
+
+it("reuses preview file tabs in place, styles them italic, and promotes via Keep open or double-click", async () => {
+  using fixture = setupPullRequestDrop();
+  const { chatPaneId } = fixture;
+  const tabFor = (surfaceId: string) =>
+    findLayoutSurfaceTabs(useLayoutStore.getState().layout, pullRequestThreadRef).find(
+      ({ tab }) => tab.content.kind === "surface" && tab.content.surfaceId === surfaceId,
+    );
+  const surfaceFor = (surfaceId: string) =>
+    useRightPanelStore
+      .getState()
+      .byThreadKey[scopedThreadKey(pullRequestThreadRef)]?.surfaces.find(
+        (surface) => surface.id === surfaceId,
+      );
+  await using _screen = await renderHost();
+  await act(() => {
+    useLayoutStore
+      .getState()
+      .openTab(createLayoutLauncherContent(null), { placement: "active-pane" });
+  });
+  const launcherTabId = selectFocusedTab(useLayoutStore.getState().layout)!.id;
+
+  // Open first preview file in the chat pane, then replace it with a second preview file:
+  // the exact same layout tab slot and id must be reused in place.
+  await act(() => {
+    requestLayoutSurfacePlacement(pullRequestThreadRef, { kind: "pane", paneId: chatPaneId });
+    useRightPanelStore
+      .getState()
+      .openFile(pullRequestThreadRef, "src/first.ts", undefined, "preview");
+  });
+  const firstTab = tabFor("file:src/first.ts")!;
+  expect(isPreviewFileSurface(surfaceFor("file:src/first.ts")!)).toBe(true);
+
+  await act(() => {
+    useRightPanelStore
+      .getState()
+      .openFile(pullRequestThreadRef, "src/second.ts", undefined, "preview");
+  });
+  expect(tabFor("file:src/first.ts")).toBeUndefined();
+  const secondTab = tabFor("file:src/second.ts")!;
+  expect(secondTab.tab.id).toBe(firstTab.tab.id);
+  expect(secondTab.pane.id).toBe(chatPaneId);
+  expect(selectFocusedTab(useLayoutStore.getState().layout)?.id).toBe(firstTab.tab.id);
+
+  // Switch to the launcher tab so the preview file tab renders via LayoutPaneTabButton:
+  // italic title, Keep open in menu, and choosing Keep open clears italic.
+  await act(() => useLayoutStore.getState().focusTab(launcherTabId));
+  const tabButton = (id: string) =>
+    document.querySelector<HTMLElement>(`button[data-layout-pane-tab="${id}"]`);
+  await vi.waitFor(() => expect(tabButton(secondTab.tab.id)).not.toBeNull());
+  expect(tabButton(secondTab.tab.id)!.querySelector<HTMLElement>("span.italic")?.textContent).toBe(
+    "second.ts",
+  );
+
+  const showMenuSpy = vi
+    .spyOn(readLocalApi()!.contextMenu, "show")
+    .mockResolvedValueOnce("keep-open");
+  using _restoreMenu = { [Symbol.dispose]: () => showMenuSpy.mockRestore() };
+  await act(() => showLayoutTabMenu(secondTab.tab.id, { x: 10, y: 10 }, []));
+  const items = showMenuSpy.mock.calls[0]?.[0] as Array<{
+    id: string;
+    label: string;
+    icon?: string;
+  }>;
+  expect(items[0]).toMatchObject({ id: "keep-open", label: "Keep open", icon: "pin" });
+  expect(isPreviewFileSurface(surfaceFor("file:src/second.ts")!)).toBe(false);
+  expect(tabButton(secondTab.tab.id)!.querySelector("span.italic")).toBeNull();
+
+  // Opening another preview file now creates a new tab beside the kept one,
+  // and double-clicking the inactive preview tab promotes it too.
+  await act(() => {
+    useRightPanelStore
+      .getState()
+      .openFile(pullRequestThreadRef, "src/third.ts", undefined, "preview");
+  });
+  const thirdTab = tabFor("file:src/third.ts")!;
+  expect(thirdTab.tab.id).not.toBe(secondTab.tab.id);
+  await act(() => useLayoutStore.getState().focusTab(launcherTabId));
+  await vi.waitFor(() => expect(tabButton(thirdTab.tab.id)).not.toBeNull());
+  expect(tabButton(thirdTab.tab.id)!.querySelector("span.italic")?.textContent).toBe("third.ts");
+  await act(() => {
+    tabButton(thirdTab.tab.id)!.dispatchEvent(
+      new MouseEvent("dblclick", { bubbles: true, cancelable: true }),
+    );
+  });
+  expect(isPreviewFileSurface(surfaceFor("file:src/third.ts")!)).toBe(false);
+  expect(tabButton(thirdTab.tab.id)!.querySelector("span.italic")).toBeNull();
 });

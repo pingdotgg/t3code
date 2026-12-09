@@ -259,6 +259,7 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
   const gt = useGT();
   const { themeAppearance, mathRenderingEnabled, fontFamilies, surfaceTokens, themeVariables } =
     useAppearancePreferences();
+  const mathEnabled = mathRenderingEnabled && !props.userMessage;
   const { table } = surfaceTokens;
   const mediumFontFamily = fontFamilies?.medium ?? props.textStyle.fontFamily;
   // The library fills in {n}, {content} and {speech} itself when VoiceOver or TalkBack speaks.
@@ -481,7 +482,7 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
           block,
           props.textStyle,
           baseMarkdownStyle,
-          mathRenderingEnabled,
+          mathEnabled,
           themeAppearance,
           accessibilityLabels,
           selectionMenuConfig,
@@ -491,7 +492,7 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
       renderImage,
       props.textStyle,
       baseMarkdownStyle,
-      mathRenderingEnabled,
+      mathEnabled,
       themeAppearance,
       accessibilityLabels,
       selectionMenuConfig,
@@ -573,7 +574,7 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
         selectionColor={props.textStyle.selectionColor}
         selectionHandleColor={props.textStyle.selectionHandleColor}
         md4cFlags={{
-          latexMath: mathRenderingEnabled,
+          latexMath: mathEnabled,
           hardSoftBreaks: props.preserveSoftBreaks ?? false,
           admonitions: true,
           preserveWindowsPaths: true,

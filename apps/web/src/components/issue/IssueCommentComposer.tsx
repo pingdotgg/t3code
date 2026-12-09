@@ -13,7 +13,7 @@ import { useContext, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 
 import { m } from "~/i18n/messages";
-import { issueEnvironment } from "~/state/issues";
+import { issueEnvironment, refreshIssueLists } from "~/state/issues";
 import { useAtomCommand } from "~/state/use-atom-command";
 
 import { readableFailure } from "../pullRequest/pullRequestDetail.logic";
@@ -70,6 +70,7 @@ export function IssueCommentComposer({
     flushSync(() =>
       finishIssueCommentPost(registry, draftAtom, pending, result._tag === "Success"),
     );
+    if (result._tag === "Success") refreshIssueLists(environmentId);
     if (result._tag === "Failure") {
       if (document.activeElement === popup) textareaRef.current?.focus({ preventScroll: true });
       toastManager.add({

@@ -54,10 +54,16 @@ function ProjectChoiceRow(props: {
       style={{ opacity: props.disabled ? 0.5 : 1 }}
     >
       <View layout={{ flex: 1, gap: 2 }}>
-        <Text fontSize={15} fontWeight="medium" color={theme.foreground} numberOfLines={1}>
+        <Text
+          fontSize={15}
+          fontWeight="medium"
+          color={theme.foreground}
+          numberOfLines={1}
+          iosRenderer="label"
+        >
           {props.label}
         </Text>
-        <Text fontSize={12} color={theme.muted} numberOfLines={1}>
+        <Text fontSize={12} color={theme.muted} numberOfLines={1} iosRenderer="label">
           {props.description}
         </Text>
       </View>
