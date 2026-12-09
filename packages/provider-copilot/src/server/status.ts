@@ -185,6 +185,7 @@ export function gitHubCopilotModels(
               options: contextTiers.map((tier) => ({
                 value: tier.id,
                 label: tier.label,
+                description: tier.description,
                 isDefault: tier.id === "default",
               })),
             }),

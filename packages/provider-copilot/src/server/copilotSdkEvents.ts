@@ -1,6 +1,7 @@
 import type {
   MCPServerConfig,
   Model,
+  ModelBillingTokenPrices,
   PermissionRequest,
   PermissionRequestResult,
   SessionEvent,
@@ -91,10 +92,30 @@ const formatTokens = (tokens: number) =>
     ? `${Number((tokens / 1_000_000).toFixed(1))}M`
     : `${Math.round(tokens / 1_000)}K`;
 
+const priceRatio = (long: number | undefined, base: number | undefined) =>
+  long === undefined || base === undefined || base <= 0
+    ? undefined
+    : Number((long / base).toFixed(1));
+
+// Copilot publishes the long tier's rates but not when they apply, hence "up to".
+const longContextCost = (prices: ModelBillingTokenPrices | undefined): string | undefined => {
+  const input = priceRatio(prices?.longContext?.inputPrice, prices?.inputPrice);
+  const output = priceRatio(prices?.longContext?.outputPrice, prices?.outputPrice);
+  if (input === undefined || output === undefined) return undefined;
+  if (input === 1 && output === 1) return "Same price as Default.";
+  return input === output
+    ? `Up to ${input}× the price of Default.`
+    : `Up to ${input}× the input and ${output}× the output price of Default.`;
+};
+
 /** The context windows a model can be pinned to; empty when Copilot offers only one. */
 export const copilotContextTiers = (
   model: Pick<Model, "billing" | "supportedContextTiers"> | undefined,
-): ReadonlyArray<{ readonly id: "default" | "long_context"; readonly label: string }> => {
+): ReadonlyArray<{
+  readonly id: "default" | "long_context";
+  readonly label: string;
+  readonly description?: string;
+}> => {
   const prices = model?.billing?.tokenPrices;
   if (
     prices?.longContext === undefined &&
@@ -104,9 +125,14 @@ export const copilotContextTiers = (
   }
   const label = (name: string, tokens: number | undefined) =>
     tokens === undefined ? name : `${name} (${formatTokens(tokens)})`;
+  const cost = longContextCost(prices);
   return [
     { id: "default", label: label("Default", prices?.maxPromptTokens) },
-    { id: "long_context", label: label("Long", prices?.longContext?.maxPromptTokens) },
+    {
+      id: "long_context",
+      label: label("Long", prices?.longContext?.maxPromptTokens),
+      ...(cost === undefined ? {} : { description: cost }),
+    },
   ];
 };
 
@@ -570,7 +596,11 @@ export function copilotSdkConfigOptions(input: {
             description:
               "The context window to use. Long context accepts larger inputs and is billed at its own rate.",
             currentValue: input.contextTier ?? "default",
-            options: contextTiers.map((tier) => ({ value: tier.id, name: tier.label })),
+            options: contextTiers.map((tier) => ({
+              value: tier.id,
+              name: tier.label,
+              ...(tier.description === undefined ? {} : { description: tier.description }),
+            })),
           },
         ]),
     {
