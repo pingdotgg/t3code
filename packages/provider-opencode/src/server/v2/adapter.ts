@@ -371,6 +371,8 @@ interface ThreadState {
   /** Execution starts seen; lets a check that awaited OpenCode notice a run that began meanwhile. */
   starts: number;
   directory: string;
+  /** False when a reconnect may have missed a session.moved; the next turn re-reads it once. */
+  directoryFresh: boolean;
   agent: string;
   title: string | undefined;
   rules: ReadonlyArray<Rule> | undefined;
@@ -985,6 +987,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       unsettledStarted: false,
       starts: 0,
       directory,
+      directoryFresh: true,
       agent: "build",
       title: undefined,
       rules: undefined,
@@ -4023,6 +4026,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       // The gap may have started a pending prompt unseen, so none may set a later wake's boundary.
       for (const state of threads.values()) {
         state.mcp = undefined;
+        // The gap may have carried a session.moved, so read the native location again.
+        state.directoryFresh = false;
         state.goalFresh = false;
         state.goalRefreshing = false;
         state.goalRevision += 1;
@@ -4693,6 +4698,23 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       state: ThreadState,
       turnInput: ProviderAdapter.ProviderAdapterV2TurnInput,
     ) {
+      // The stream may have missed a session.moved while it was down, so a reconnect
+      // re-reads the native location once instead of trusting the last observed directory.
+      if (!state.directoryFresh) {
+        const native = yield* client.session.get({ sessionID: Session.ID.make(sessionId) }).pipe(
+          Effect.timeout(REQUEST_REPLY_TIMEOUT),
+          Effect.catchCause((cause) =>
+            Effect.logWarning(
+              "Could not read the OpenCode session's directory after a reconnect.",
+              cause,
+            ).pipe(Effect.as(undefined)),
+          ),
+        );
+        if (native !== undefined) {
+          state.directory = native.location.directory;
+          state.directoryFresh = true;
+        }
+      }
       const mcpSession = yield* mcpSessions.read(turnInput.threadId);
       // Register where the session actually is: a native move follows session.moved, and a
       // resume reconciles the directory with the thread's policy before the turn starts.
