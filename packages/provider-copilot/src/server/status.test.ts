@@ -57,7 +57,7 @@ it("offers a context choice only for models with a long context window", () => {
   assert.deepEqual(plain?.capabilities?.optionDescriptors ?? [], []);
 });
 
-it("says what the long context window costs next to Default", () => {
+it("says what the long context window costs only when it costs more than Default", () => {
   const longOption = (tokenPrices: NonNullable<Model["billing"]>["tokenPrices"]) => {
     const [descriptor] =
       gitHubCopilotModels({ models: [model({ id: "tiered", billing: { tokenPrices } })] })[0]
@@ -82,13 +82,12 @@ it("says what the long context window costs next to Default", () => {
     }),
     "Up to 2× the input and 1.5× the output price of Default.",
   );
-  assert.strictEqual(
+  assert.isUndefined(
     longOption({
       inputPrice: 2,
       outputPrice: 10,
       longContext: { inputPrice: 2, outputPrice: 10 },
     }),
-    "Same token prices as Default.",
   );
   assert.isUndefined(longOption({ inputPrice: 2, longContext: { inputPrice: 4 } }));
   assert.isUndefined(longOption({ longContext: { maxPromptTokens: 1_000_000 } }));
