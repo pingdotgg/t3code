@@ -3810,14 +3810,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         (item.inputIntent === "steer" || item.inputIntent === "promoted_queued_to_steer"),
     );
     if (unread.length === 0) return;
-    const projection = yield* projectionStore.getThreadRecords(
-      threadId,
-      ["runs", "messages", "contextHandoffs"],
-      {
-        messageIds: unread.flatMap((item) =>
-          item.type === "user_message" ? [item.messageId] : [],
-        ),
-      },
+    const projection = yield* projectionStore.getThreadRecords(threadId, ["runs", "messages"], {
+      messageIds: unread.flatMap((item) => (item.type === "user_message" ? [item.messageId] : [])),
+    });
+    // Handoff payloads carry their history, so read them only once an ended run needs them.
+    const contextHandoffs = yield* Effect.cached(
+      projectionStore
+        .getThreadRecords(threadId, ["contextHandoffs"])
+        .pipe(Effect.map((records) => records.contextHandoffs)),
     );
     const placed = [];
     for (const item of unread) {
@@ -3836,9 +3836,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ) {
         continue;
       }
-      // A provider switch mid-run hands the steers it still held to the new provider.
+      // A provider switch mid-run hands the steers it still held to the new provider. Handoffs
+      // carry text only, so a steer with attachments still requeues.
       if (
-        projection.contextHandoffs.some(
+        message.attachments.length === 0 &&
+        (yield* contextHandoffs).some(
           (handoff) =>
             handoff.targetRunId === run.id &&
             handoff.delivery !== undefined &&
