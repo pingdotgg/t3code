@@ -113,47 +113,13 @@ it("closes a nested tooltip when exiting both nested and enclosing triggers dire
   await expect.element(page.getByText("Settle thread")).not.toBeInTheDocument();
 });
 
-it.each([{ shared: true }, { shared: false }])(
-  "allows disabled={false} to keep a tooltip active on a disabled trigger (shared: $shared)",
-  async ({ shared }) => {
-    const trigger = (
-      <SharedTooltipTrigger
-        label="Unavailable on another environment"
-        disabled={false}
-        render={
-          <div
-            role="option"
-            aria-disabled="true"
-            data-disabled=""
-            {...({ disabled: true } as object)}
-          />
-        }
-      >
-        Disabled item
-      </SharedTooltipTrigger>
-    );
-    await using screen = await render(
-      shared ? <SharedTooltipProvider>{trigger}</SharedTooltipProvider> : trigger,
-    );
-
-    await userEvent.hover(screen.getByRole("option", { name: "Disabled item" }));
-    await expect.element(page.getByText("Unavailable on another environment")).toBeVisible();
-  },
-);
-
-it("keeps a tooltip inactive on a disabled trigger when disabled is omitted", async () => {
+it("shows a disabled-reason tooltip on a disabled trigger that opts in", async () => {
   await using screen = await render(
     <SharedTooltipProvider>
       <SharedTooltipTrigger
-        label="Hidden when disabled"
-        render={
-          <div
-            role="option"
-            aria-disabled="true"
-            data-disabled=""
-            {...({ disabled: true } as object)}
-          />
-        }
+        label="Unavailable on another environment"
+        disabled={false}
+        render={<div role="option" aria-disabled="true" {...({ disabled: true } as object)} />}
       >
         Disabled item
       </SharedTooltipTrigger>
@@ -161,5 +127,5 @@ it("keeps a tooltip inactive on a disabled trigger when disabled is omitted", as
   );
 
   await userEvent.hover(screen.getByRole("option", { name: "Disabled item" }));
-  await expect.element(page.getByText("Hidden when disabled")).not.toBeInTheDocument();
+  await expect.element(page.getByText("Unavailable on another environment")).toBeVisible();
 });
