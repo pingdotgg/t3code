@@ -179,6 +179,30 @@ function diskBusyBetween(before: DiskReading | null, after: DiskReading | null):
   return busiest === null ? null : Math.min(1, busiest);
 }
 
+// Mounts whose IO never shows up in /proc/diskstats, so an idle local disk says nothing about them.
+const UNBLOCKED_FS_TYPES = new Set([
+  "nfs",
+  "nfs4",
+  "cifs",
+  "smb3",
+  "ceph",
+  "glusterfs",
+  "lustre",
+  "afs",
+  "9p",
+  "virtiofs",
+  "fuse.sshfs",
+  "fuse.rclone",
+]);
+
+function hasUnblockedMount(mountinfo: string): boolean {
+  return mountinfo.split("\n").some((line) => {
+    const fields = line.split(" ");
+    const separator = fields.indexOf("-", 6);
+    return separator !== -1 && UNBLOCKED_FS_TYPES.has(fields[separator + 1] ?? "");
+  });
+}
+
 export interface PressureSample {
   /** Linux PSI avg10 percentages for memory: the host's, or the server cgroup's without the slice. */
   readonly memorySome: number | null;
@@ -1061,6 +1085,16 @@ const make = Effect.fn("makeHostResources")(function* () {
       diskBusy = diskBusyBetween(earlier, disks);
     }
     yield* Ref.set(lastDisks, disks);
+    if (
+      diskBusy !== null &&
+      diskBusy < BUSY_DISK &&
+      ioFull !== null &&
+      ioPsiLevel(previous.io, ioFull) !== "none" &&
+      hasUnblockedMount(yield* readFile("/proc/self/mountinfo"))
+    ) {
+      // A stalled network filesystem leaves local disks idle: grade on PSI alone.
+      diskBusy = null;
+    }
     const disk = yield* diskSpace;
     const sample: PressureSample = {
       memorySome: psiAverage(memoryPsi, "some", "avg10"),

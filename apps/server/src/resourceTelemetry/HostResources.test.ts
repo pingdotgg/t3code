@@ -722,10 +722,13 @@ describe("HostResources pressure on Linux", () => {
   const diskstats = (busyMs: number) =>
     `   1       0 ram0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0\n` +
     ` 259       0 nvme0n1 81726 2 4612038 9201 70127 48 3015592 38291 0 ${busyMs} 47492 0 0 0 0 1288 0\n`;
+  const nfsMount =
+    "36 25 0:52 / /mnt/projects rw,relatime shared:30 - nfs4 server:/export rw,vers=4.2\n";
   it.effect.each([
-    { name: "an idle disk", busyMs: 1, expected: "none" },
-    { name: "a busy disk", busyMs: 150, expected: "severe" },
-  ] as const)("grades stalled IO against $name", ({ busyMs, expected }) =>
+    { name: "an idle disk", busyMs: 1, mountinfo: "", expected: "none" },
+    { name: "a busy disk", busyMs: 150, mountinfo: "", expected: "severe" },
+    { name: "idle disks beside an NFS mount", busyMs: 1, mountinfo: nfsMount, expected: "severe" },
+  ] as const)("grades stalled IO against $name", ({ busyMs, mountinfo, expected }) =>
     Effect.gen(function* () {
       setup();
       const pressure = yield* readPressure;
@@ -736,6 +739,7 @@ describe("HostResources pressure on Linux", () => {
           "/proc/pressure/cpu": ["some avg10=0.00 avg60=0.00\nfull avg10=0.00 avg60=0.00\n"],
           "/proc/pressure/io": ["some avg10=78.00 avg60=80.00\nfull avg10=76.00 avg60=77.00\n"],
           "/proc/diskstats": [diskstats(20_000), diskstats(20_000 + busyMs)],
+          "/proc/self/mountinfo": [mountinfo],
         }),
       ),
     ),
