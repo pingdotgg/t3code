@@ -2914,21 +2914,3 @@ code {
   text-decoration: underline;
   text-underline-offset: 2px;
 }
-
-.codeshape-indent-guide {
-  position: absolute;
-  top: 0.42em;
-  bottom: 0.42em;
-  width: 1px;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--border) 68%, transparent);
-  opacity: 0.72;
-  transition:
-    opacity 120ms ease,
-    background-color 120ms ease;
-}
-
-.codeshape-row:hover .codeshape-indent-guide {
-  background: color-mix(in srgb, var(--muted-foreground) 48%, transparent);
-  opacity: 1;
-}

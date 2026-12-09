@@ -99,19 +99,9 @@ export const CodeshapeProse = memo(function CodeshapeProse({
         <span
           // oxlint-disable-next-line react/no-array-index-key -- deterministic reshaped prose rows
           key={rowIndex}
-          className="codeshape-row relative block whitespace-pre-wrap"
+          className="block whitespace-pre-wrap"
           style={row.indent > 0 ? { paddingLeft: `${row.indent * 1.25}rem` } : undefined}
         >
-          {row.indent > 0
-            ? Array.from({ length: row.indent }, (_, indentIndex) => (
-                <span
-                  aria-hidden="true"
-                  key={indentIndex}
-                  className="codeshape-indent-guide"
-                  style={{ left: `${indentIndex * 1.25 + 0.35}rem` }}
-                />
-              ))
-            : null}
           {row.spans.map((span, spanIndex) => renderStyledSpan(span, spanIndex))}
         </span>
       ))}
