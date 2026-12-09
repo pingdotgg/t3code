@@ -38,7 +38,6 @@ import * as PullRequestWatchService from "../../../pullRequest/PullRequestWatchS
 import {
   PullRequestUrlInvalidError,
   PullRequestTargetIncompleteError,
-  PullRequestHostRequiredError,
   PullRequestUrlUnavailableError,
   PullRequestRepositoryInvalidError,
 } from "../../../pullRequest/pullRequestTarget.ts";
@@ -77,7 +76,7 @@ export const PullRequestTargetInput = Schema.Struct({
   number: Schema.optional(PositiveInt),
   host: Schema.optional(
     TrimmedNonEmptyString.annotate({
-      description: "Default: this project's host.",
+      description: "Default: this project's host, or github.com when it has no remote.",
     }),
   ),
 });
@@ -170,7 +169,7 @@ export class PullRequestBranchHasNoneError extends Schema.TaggedError<PullReques
   {},
 ) {
   override get message(): string {
-    return "This thread's branch has no known PR. Pass number, or open one with pull_request_create.";
+    return "This thread has no known branch PR. Pass url, or pass repository and number.";
   }
 }
 
@@ -197,7 +196,6 @@ export const PullRequestToolError = Schema.Union([
   McpCapabilityUnavailableError,
   PullRequestUrlInvalidError,
   PullRequestTargetIncompleteError,
-  PullRequestHostRequiredError,
   PullRequestUrlUnavailableError,
   PullRequestRepositoryInvalidError,
   PullRequestThreadRequiredError,
@@ -328,8 +326,7 @@ export const ListThreadPullRequestsResult = Schema.Struct({
 export type ListThreadPullRequestsResult = typeof ListThreadPullRequestsResult.Type;
 
 const LinkPullRequestTool = Tool.make("link_pull_request", {
-  description:
-    "Link a PR to this thread. T3 shows its status. For several PRs, use `link_pull_requests`.",
+  description: "Link a PR to a thread. Use link_pull_requests for several.",
   parameters: PullRequestTargetInput,
   success: LinkPullRequestResult,
   failure: PullRequestToolError,
@@ -360,8 +357,7 @@ const LinkPullRequestsTool = Tool.make("link_pull_requests", {
   .annotate(Tool.OpenWorld, false);
 
 const UnlinkPullRequestTool = Tool.make("unlink_pull_request", {
-  description:
-    "Remove a PR link from this thread. Succeeds with `wasLinked=false` when it was not linked.",
+  description: "Remove a PR link. wasLinked tells whether it existed.",
   parameters: PullRequestTargetInput,
   success: UnlinkPullRequestResult,
   failure: PullRequestToolError,
@@ -436,7 +432,7 @@ const WatchPullRequestTool = Tool.make("watch_pull_request", {
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromSubagents);
 
 const UnwatchPullRequestTool = Tool.make("unwatch_pull_request", {
-  description: "Stop watching a PR for this thread. It stays linked.",
+  description: "Stop watching a linked PR.",
   parameters: PullRequestTargetInput,
   success: WatchPullRequestResult,
   failure: PullRequestToolError,
@@ -482,7 +478,7 @@ export type ReadPullRequestGuideResult = typeof ReadPullRequestGuideResult.Type;
 
 const WritePullRequestGuidesTool = Tool.make("write_pull_request_guides", {
   description:
-    "Write review guides for up to 20 PRs (the tour in the PR Guide tab). Returns once runs start. Each run takes minutes in a temporary checkout. A run for the same head is joined. Read with `read_pull_request_guide`. Fails while guides are off.",
+    "Start review guides for up to 20 PRs. Joins runs on the same head. Use read_pull_request_guide for results.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     pullRequests: Schema.Array(GuideTarget).check(Schema.isMinLength(1), Schema.isMaxLength(20)),
@@ -498,8 +494,7 @@ const WritePullRequestGuidesTool = Tool.make("write_pull_request_guides", {
   .annotate(Tool.OpenWorld, true);
 
 const ReadPullRequestGuideTool = Tool.make("read_pull_request_guide", {
-  description:
-    "Read a PR's stored review guide and run state. `guide` is null when none exists. Never starts a run.",
+  description: "Read a PR's stored guide and run state.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     ...GuideTarget.fields,
@@ -516,8 +511,9 @@ const ReadPullRequestGuideTool = Tool.make("read_pull_request_guide", {
 
 export const ThreadPullRequestInput = Schema.Struct({
   environmentId: OrchestratorMcpEnvironmentTarget,
+  url: PullRequestTargetInput.fields.url,
   number: Schema.optional(PositiveInt.annotate({ description: "Default: the branch's PR." })),
-  repository: Schema.optional(TrimmedNonEmptyString),
+  repository: PullRequestTargetInput.fields.repository,
 });
 export type ThreadPullRequestInput = typeof ThreadPullRequestInput.Type;
 
@@ -655,7 +651,8 @@ export const MergePullRequestResult = Schema.Struct({
 export type MergePullRequestResult = typeof MergePullRequestResult.Type;
 
 const ReadPullRequestTool = Tool.make("pull_request_read", {
-  description: "Read a PR's state and check counts. `include` adds detail.",
+  description:
+    "Read a PR's state and check counts. `include` adds detail. Name a PR by url, or by repository and number on the project's host or github.com.",
   parameters: Schema.Struct({
     ...ThreadPullRequestInput.fields,
     include: Schema.optional(
@@ -674,13 +671,14 @@ const ReadPullRequestTool = Tool.make("pull_request_read", {
   .annotate(Tool.Readonly, true)
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, true)
-  .annotate(Tool.OpenWorld, true)
-  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWithoutForge);
+  .annotate(Tool.OpenWorld, true);
 
 const ListPullRequestsTool = Tool.make("pull_request_list", {
-  description: "List PRs in this thread's repository, recently updated first.",
+  description: "List recent PRs in repository or the thread's repository.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
+    repository: PullRequestTargetInput.fields.repository,
+    host: PullRequestTargetInput.fields.host,
     state: Schema.optional(PullRequestListState.annotate({ description: "Default: open." })),
     involvement: Schema.optional(PullRequestInvolvement),
     query: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(200))),
@@ -695,8 +693,7 @@ const ListPullRequestsTool = Tool.make("pull_request_list", {
   .annotate(Tool.Readonly, true)
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, true)
-  .annotate(Tool.OpenWorld, true)
-  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWithoutForge);
+  .annotate(Tool.OpenWorld, true);
 
 const UpdateNames = Schema.Array(TrimmedNonEmptyString).check(
   Schema.isMinLength(1),
@@ -731,8 +728,7 @@ const CreatePullRequestTool = Tool.make("pull_request_create", {
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWithoutForge);
 
 const UpdatePullRequestTool = Tool.make("pull_request_update", {
-  description:
-    "Edit a PR's title, body, labels, or reviewers, close or reopen it, or set ready (false: back to draft).",
+  description: "Edit title, body, labels, or reviewers. Close, reopen, or toggle draft.",
   parameters: Schema.Struct({
     ...ThreadPullRequestInput.fields,
     title: Schema.optional(TrimmedNonEmptyString),
@@ -753,12 +749,10 @@ const UpdatePullRequestTool = Tool.make("pull_request_update", {
   .annotate(Tool.Readonly, false)
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, true)
-  .annotate(Tool.OpenWorld, true)
-  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWithoutForge);
+  .annotate(Tool.OpenWorld, true);
 
 const RespondToPullRequestTool = Tool.make("pull_request_respond", {
-  description:
-    "Reply to, resolve, or reopen a review thread. Without reviewThreadId, comment on the PR.",
+  description: "Reply to or toggle a review thread. Omit reviewThreadId to comment on the PR.",
   parameters: Schema.Struct({
     ...ThreadPullRequestInput.fields,
     reviewThreadId: Schema.optional(TrimmedNonEmptyString),
@@ -773,8 +767,7 @@ const RespondToPullRequestTool = Tool.make("pull_request_respond", {
   .annotate(Tool.Readonly, false)
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, false)
-  .annotate(Tool.OpenWorld, true)
-  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWithoutForge);
+  .annotate(Tool.OpenWorld, true);
 
 export const ReviewLineComment = Schema.Struct({
   path: TrimmedNonEmptyString,
@@ -791,7 +784,7 @@ export type ReviewLineComment = typeof ReviewLineComment.Type;
 
 const ReviewPullRequestTool = Tool.make("pull_request_review", {
   description:
-    "Submit a review: approve, request changes, or comment, with optional line comments. Approving needs expectedHeadSha (headSha in pull_request_read). Refuses if the head moved from it.",
+    "Review a PR with optional line comments. Approvals require expectedHeadSha from pull_request_read. Refuses a moved head.",
   parameters: Schema.Struct({
     ...ThreadPullRequestInput.fields,
     verdict: PullRequestReviewVerdict,
@@ -807,12 +800,10 @@ const ReviewPullRequestTool = Tool.make("pull_request_review", {
   .annotate(Tool.Readonly, false)
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, false)
-  .annotate(Tool.OpenWorld, true)
-  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWithoutForge);
+  .annotate(Tool.OpenWorld, true);
 
 const MergePullRequestTool = Tool.make("pull_request_merge", {
-  description:
-    "Merge a PR. Refuses if the head moved from expectedHeadSha (headSha in pull_request_read).",
+  description: "Merge a PR at expectedHeadSha from pull_request_read.",
   parameters: Schema.Struct({
     ...ThreadPullRequestInput.fields,
     expectedHeadSha: TrimmedNonEmptyString,
@@ -836,8 +827,7 @@ const MergePullRequestTool = Tool.make("pull_request_merge", {
   .annotate(Tool.Readonly, false)
   .annotate(Tool.Destructive, true)
   .annotate(Tool.Idempotent, false)
-  .annotate(Tool.OpenWorld, true)
-  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWithoutForge);
+  .annotate(Tool.OpenWorld, true);
 
 export const CheckLogsResult = Schema.Struct({
   ...PullRequestIdentity,
@@ -866,7 +856,7 @@ export const RerunChecksResult = Schema.Struct({
 export type RerunChecksResult = typeof RerunChecksResult.Type;
 
 const CheckLogsTool = Tool.make("ci_logs", {
-  description: "Read the tail of a PR's failing check logs, or one named check's.",
+  description: "Tail one check's logs or all failing checks.",
   parameters: Schema.Struct({
     ...ThreadPullRequestInput.fields,
     check: Schema.optional(TrimmedNonEmptyString),
@@ -884,11 +874,10 @@ const CheckLogsTool = Tool.make("ci_logs", {
   .annotate(Tool.Readonly, true)
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, true)
-  .annotate(Tool.OpenWorld, true)
-  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWithoutForge);
+  .annotate(Tool.OpenWorld, true);
 
 const RerunChecksTool = Tool.make("ci_rerun", {
-  description: "Re-run a PR's failing checks, or one named check.",
+  description: "Rerun one check or all failing checks.",
   parameters: Schema.Struct({
     ...ThreadPullRequestInput.fields,
     check: Schema.optional(TrimmedNonEmptyString),
@@ -901,8 +890,7 @@ const RerunChecksTool = Tool.make("ci_rerun", {
   .annotate(Tool.Readonly, false)
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, false)
-  .annotate(Tool.OpenWorld, true)
-  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWithoutForge);
+  .annotate(Tool.OpenWorld, true);
 
 export const PullRequestsToolkit = Toolkit.make(
   LinkPullRequestTool,

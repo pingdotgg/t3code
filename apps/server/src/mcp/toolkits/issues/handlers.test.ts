@@ -196,6 +196,7 @@ const makeHarness = Effect.fn("makeIssuesToolkitHarness")(function* (
     name: Name,
     params: Parameters<typeof toolkit.handle<Name>>[1],
     capabilities: ReadonlyArray<McpInvocationContext.McpCapability> = ["issues"],
+    scope = invocation(capabilities),
   ) =>
     toolkit.handle(name, params).pipe(
       Stream.unwrap,
@@ -203,13 +204,58 @@ const makeHarness = Effect.fn("makeIssuesToolkitHarness")(function* (
       Effect.map(
         (chunk) => chunk.at(-1)!.result as Tool.Success<(typeof IssuesToolkit.tools)[Name]>,
       ),
-      Effect.provideService(McpInvocationContext.McpInvocationContext, invocation(capabilities)),
+      Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
       Effect.provide(layerDependencies),
     );
   return { links, call };
 });
 
 describe("issue toolkit handlers", () => {
+  it.effect("reads a named issue for a caller with no thread or project", () =>
+    Effect.gen(function* () {
+      const url = "https://github.com/acme/api/issues/5";
+      const toolkit = yield* makeHarness(
+        [],
+        IssueService.layer.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              Layer.mock(ProjectService.ProjectService)({
+                listShells: () => Effect.succeed([]),
+                getShell: () => Effect.succeedNone,
+              }),
+              Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({}),
+              Layer.mock(IssueTrackerBindings.IssueTrackerBindingsRepository)({}),
+              Layer.succeed(
+                IssueTrackerRegistry.IssueTrackerRegistry,
+                IssueTrackerRegistry.fromTrackers([
+                  {
+                    kind: GITHUB,
+                    capabilities: detail.capabilities,
+                    getViewer: () => Effect.succeed("user"),
+                    listIssues: () => Effect.succeed({ items: [], nextCursor: null }),
+                    getComments: () => Effect.succeed({ comments: [], nextCursor: null }),
+                    getIssue: ({ host, scope, key }) =>
+                      Effect.succeed({
+                        ...detail,
+                        reactions: [],
+                        url: `https://${host}/${scope}/issues/${key}`,
+                      }),
+                  },
+                ]),
+              ),
+            ),
+          ),
+        ),
+      );
+      const outside = { ...invocation(["issues"]), thread: undefined };
+      for (const input of [{ url }, { scope: "acme/api", key: "5" }]) {
+        const result = yield* toolkit.call("read_issue", input, ["issues"], outside);
+        expect(result).toMatchObject({ url, host: "github.com", scope: "acme/api", key: "5" });
+        expect(result).not.toHaveProperty("projectId");
+      }
+    }),
+  );
+
   it.effect("returns a Linear issue by URL with one issue read left before the rate limit", () =>
     Effect.gen(function* () {
       const tracker = IssueTrackerKind.make("linear");

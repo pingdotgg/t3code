@@ -1565,7 +1565,7 @@ it.effect("offers agent feedback tools only while the setting is on, to every cl
 );
 
 it.effect(
-  "lists watch tools only to threads that are not delegated children, and forge tools only where the project has a forge",
+  "keeps named PR tools available without a forge and hides tools that need a branch or eligible thread",
   () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -1680,9 +1680,10 @@ it.effect(
         expect(noForgeTools).toEqual(
           expect.arrayContaining(["link_pull_request", "watch_pull_request"]),
         );
-        expect(
-          noForgeTools.filter((name) => name.startsWith("pull_request_") || name.startsWith("ci_")),
-        ).toEqual([]);
+        expect(noForgeTools).toEqual(
+          expect.arrayContaining(["pull_request_read", "pull_request_list", "ci_logs"]),
+        );
+        expect(noForgeTools).not.toContain("pull_request_create");
       }),
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

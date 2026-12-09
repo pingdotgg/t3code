@@ -84,6 +84,7 @@ import {
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { foldPullRequestCompletionSearch } from "@t3tools/shared/pullRequestComposerTrigger";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
+import { environmentForgeProject } from "../sourceControl/environmentForgeProject.ts";
 
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -188,6 +189,7 @@ export class PullRequestService extends Context.Service<
   {
     readonly list: (
       input: PullRequestListInput,
+      repository?: Omit<PullRequestRef, "number">,
     ) => Effect.Effect<PullRequestListResult, PullRequestError>;
     readonly listStats: (
       input: PullRequestListStatsInput,
@@ -1101,7 +1103,9 @@ export const make = Effect.gen(function* () {
         ? projects.listShells(
             filter.projectIds === undefined ? undefined : { projectIds: filter.projectIds },
           )
-        : projects.getShell(filter.projectId).pipe(Effect.map(Option.toArray))
+        : filter.projectId === environmentForgeProject.id
+          ? Effect.succeed([])
+          : projects.getShell(filter.projectId).pipe(Effect.map(Option.toArray))
     ).pipe(
       Effect.mapError(
         (error) =>
@@ -1289,7 +1293,9 @@ export const make = Effect.gen(function* () {
   });
 
   // Azure derives organization from the checkout; require the matching repository.
-  const requireProject = (ref: PullRequestRef): Effect.Effect<SupportedProject, PullRequestError> =>
+  const requireProject = (
+    ref: Pick<PullRequestRef, "projectId" | "host" | "repository">,
+  ): Effect.Effect<SupportedProject, PullRequestError> =>
     listWorkspaceProjects({ projectId: ref.projectId }).pipe(
       Effect.flatMap(({ supported }): Effect.Effect<SupportedProject, PullRequestError> => {
         const own = supported[0];
@@ -1338,7 +1344,11 @@ export const make = Effect.gen(function* () {
                 const publicHost = sourceControlDefinitions.findByPublicHost(host);
                 const api = publicHost === undefined ? null : yield* registry.get(publicHost.kind);
                 if (publicHost !== undefined && api?.readsPublicHostWithoutCheckout) {
-                  const selected = yield* projects.getShell(ref.projectId).pipe(
+                  const selected = yield* (
+                    ref.projectId === environmentForgeProject.id
+                      ? Effect.succeedSome(environmentForgeProject)
+                      : projects.getShell(ref.projectId)
+                  ).pipe(
                     Effect.mapError(
                       (cause) =>
                         new PullRequestOperationError({
@@ -1659,7 +1669,7 @@ export const make = Effect.gen(function* () {
 
   const listUncached: PullRequestService["Service"]["list"] = Effect.fn(
     "PullRequestService.listUncached",
-  )(function* (input) {
+  )(function* (input, repository) {
     const involvement = input.involvement ?? "all";
     const epochAtStart = epochCounter;
     const continuation = yield* decodeCursors(input.cursors);
@@ -1668,7 +1678,16 @@ export const make = Effect.gen(function* () {
       unimplemented,
       viewerRoots,
       refinedProjectIdsByHost,
-    } = yield* listWorkspaceProjects(input);
+    } = yield* repository === undefined
+      ? listWorkspaceProjects(input)
+      : requireProject(repository).pipe(
+          Effect.map((project) => ({
+            supported: [project],
+            unimplemented: new Map(),
+            viewerRoots: new Map(),
+            refinedProjectIdsByHost: new Map(),
+          })),
+        );
     const projectCounts = new Map<string, number>();
     for (const { host } of projects) {
       projectCounts.set(host, (projectCounts.get(host) ?? 0) + 1);
@@ -3715,7 +3734,8 @@ export const make = Effect.gen(function* () {
           : Duration.zero,
     },
   );
-  const list: PullRequestService["Service"]["list"] = (input) => {
+  const list: PullRequestService["Service"]["list"] = (input, repository) => {
+    if (repository !== undefined) return listUncached(input, repository);
     const key = JSON.stringify([
       listingsEpoch,
       input.state,
@@ -4434,6 +4454,10 @@ export const make = Effect.gen(function* () {
       listingsEpoch = ++epochCounter;
     }
     if (options?.emit !== false) {
+      if (ref.projectId === environmentForgeProject.id) {
+        yield* emitRefresh(repositories.length === 0 ? undefined : { repositories }, reason);
+        return;
+      }
       // Azure reduces `org/project/_git/web` to `web` for provider calls; emit the full key so
       // URL-based panels match while `repositories` keeps selector-addressed panels covered.
       const notificationRef =
@@ -4803,9 +4827,9 @@ export const make = Effect.gen(function* () {
                 ),
               ),
             );
-      if (confirmed?.state === "merged") {
+      if (confirmed?.state === "merged" && ref.projectId !== environmentForgeProject.id) {
         yield* PubSub.publish(mergedPullRequests, {
-          projectId: input.projectId,
+          projectId: ref.projectId,
           repository,
           number: input.number,
           mergedAt: confirmed.mergedAt ?? DateTime.formatIso(yield* DateTime.now),

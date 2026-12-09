@@ -334,12 +334,50 @@ describe("IssueService", () => {
       });
       const resolved = yield* service.resolveUrl(
         "https://github.com/acme/api/issues/5",
-        "group" as ProjectId,
+        "web" as ProjectId,
       );
-      // `web` only lends its tracker; the MCP link tool refuses to store the link under it.
       expect(resolved).toMatchObject({ projectId: "web", scope: "acme/api", writable: false });
       expect(yield* service.detail(resolved)).toMatchObject({ key: "5", writable: false });
     }),
+  );
+
+  it.effect(
+    "resolves explicit GitHub issues without a checkout and uses the tracker's permissions",
+    () =>
+      Effect.gen(function* () {
+        const calls: string[] = [];
+        const scratch = project({ id: "scratch" });
+        const service = yield* makeService({
+          projects: [scratch],
+          trackers: [
+            fakeTracker({
+              getIssue: ({ host, scope, key }) =>
+                Effect.sync(() => {
+                  calls.push(`read ${host}/${scope}#${key}`);
+                  return issue(key);
+                }),
+              comment: ({ host, scope, key }) =>
+                Effect.sync(() => {
+                  calls.push(`comment ${host}/${scope}#${key}`);
+                }),
+            }),
+          ],
+        });
+        const ref = yield* service.resolveUrl("https://github.com/acme/api/issues/5", scratch.id);
+        expect(ref).toMatchObject({
+          projectId: scratch.id,
+          scope: "acme/api",
+          key: "5",
+          writable: true,
+        });
+        expect(yield* service.detail(ref)).toMatchObject({ key: "5", writable: true });
+        const explicit = yield* service.projectScope(scratch.id, { scope: "acme/api" });
+        yield* service.comment({ ...explicit, key: "5", body: "Follow-up" });
+        expect(calls).toEqual(["read github.com/acme/api#5", "comment github.com/acme/api#5"]);
+        expect(yield* Effect.flip(service.projectScope(scratch.id, { key: "5" }))).toMatchObject({
+          reason: "tracker-unsupported",
+        });
+      }),
   );
 
   it.effect("shares one tracker read of an issue until a write or an explicit refresh", () =>

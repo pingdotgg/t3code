@@ -33,12 +33,24 @@ const dependencies = [
   ThreadIssueService.ThreadIssueService,
 ];
 
-/**
- * Either the issue's URL, or its key within a project's tracker. A key alone is read through the
- * project named, or the caller's own thread's project; a URL is read through whichever project
- * here is a checkout of that repository, read-only when none is.
- */
+const IssueScopeInput = {
+  projectId: Schema.optional(
+    ProjectId.annotate({ description: "Defaults to this thread's project." }),
+  ),
+  scope: Schema.optional(
+    TrimmedNonEmptyString.annotate({
+      description: "Tracker scope, such as OPS or owner/repo. Defaults to the project's scope.",
+    }),
+  ),
+  host: Schema.optional(
+    TrimmedNonEmptyString.annotate({
+      description: "Forge host for scope. Defaults to the project's host or github.com.",
+    }),
+  ),
+};
+
 export const IssueTargetInput = Schema.Struct({
+  ...IssueScopeInput,
   url: Schema.optional(
     TrimmedNonEmptyString.annotate({
       description: "The issue's web URL. Preferred when you have it.",
@@ -47,11 +59,6 @@ export const IssueTargetInput = Schema.Struct({
   key: Schema.optional(
     TrimmedNonEmptyString.annotate({
       description: "The issue's key in the project's tracker, such as its number.",
-    }),
-  ),
-  projectId: Schema.optional(
-    ProjectId.annotate({
-      description: "Project whose tracker holds key. Defaults to this thread's project.",
     }),
   ),
 });
@@ -68,7 +75,7 @@ export class IssueTargetIncompleteError extends Schema.TaggedError<IssueTargetIn
   {},
 ) {
   override get message(): string {
-    return "Pass either url, or key (with projectId when not running inside a T3 thread).";
+    return "Pass url, or pass key and the tracker scope if the project has no default.";
   }
 }
 
@@ -77,7 +84,7 @@ export class IssueProjectRequiredError extends Schema.TaggedError<IssueProjectRe
   {},
 ) {
   override get message(): string {
-    return "Pass projectId: this MCP client is not running inside a T3 thread.";
+    return "Pass projectId or an explicit repository scope, such as owner/repo.";
   }
 }
 
@@ -133,7 +140,7 @@ export type IssueToolError = typeof IssueToolError.Type;
 
 /** How a tool names an issue back: enough to pass to any other issue tool. */
 const IssueKeyIdentity = {
-  projectId: ProjectId,
+  projectId: Schema.optional(ProjectId),
   tracker: IssueTrackerKind,
   host: Schema.String,
   scope: Schema.String,
@@ -160,7 +167,9 @@ export const ListIssuesResult = Schema.Struct({
   issues: Schema.Array(IssueEntry),
   /** Pass back as `cursors` to read the next slice of each scope that has one. */
   nextCursors: Schema.Record(Schema.String, Schema.String),
-  errors: Schema.Array(Schema.Struct({ projectId: ProjectId, message: Schema.String })),
+  errors: Schema.Array(
+    Schema.Struct({ projectId: Schema.optional(ProjectId), message: Schema.String }),
+  ),
 });
 export type ListIssuesResult = typeof ListIssuesResult.Type;
 
@@ -242,12 +251,9 @@ export const ListThreadIssuesResult = Schema.Struct({
 export type ListThreadIssuesResult = typeof ListThreadIssuesResult.Type;
 
 const ListIssuesTool = Tool.make("list_issues", {
-  description:
-    "List issues in a project's tracker, newest updated first. Pass the returned nextCursors as cursors for the next page.",
+  description: "List recent issues in scope. Send nextCursors as cursors.",
   parameters: Schema.Struct({
-    projectId: Schema.optional(
-      ProjectId.annotate({ description: "Defaults to this thread's project." }),
-    ),
+    ...IssueScopeInput,
     state: Schema.optional(IssueListState.annotate({ description: "Defaults to open." })),
     query: Schema.optional(
       TrimmedNonEmptyString.check(Schema.isMaxLength(200)).annotate({
@@ -268,8 +274,7 @@ const ListIssuesTool = Tool.make("list_issues", {
   .annotate(Tool.OpenWorld, true);
 
 const ReadIssueTool = Tool.make("read_issue", {
-  description:
-    "Read an issue: body, state, labels, assignees, recent comments and linked pull requests. Pass its url, or its key.",
+  description: "Read an issue by url or by key and scope.",
   parameters: IssueTargetInput,
   success: ReadIssueResult,
   failure: IssueToolError,
@@ -282,16 +287,9 @@ const ReadIssueTool = Tool.make("read_issue", {
   .annotate(Tool.OpenWorld, true);
 
 const CreateIssueTool = Tool.make("create_issue", {
-  description: "File an issue in a project's tracker.",
+  description: "File an issue in scope or the project's tracker.",
   parameters: Schema.Struct({
-    projectId: Schema.optional(
-      ProjectId.annotate({ description: "Defaults to this thread's project." }),
-    ),
-    scope: Schema.optional(
-      TrimmedNonEmptyString.annotate({
-        description: "A bound team or repository, such as OPS. Defaults to the project's first.",
-      }),
-    ),
+    ...IssueScopeInput,
     title: TrimmedNonEmptyString.check(Schema.isMaxLength(1024)),
     body: Schema.optional(Schema.String.check(Schema.isMaxLength(65_536))),
     labels: Schema.optional(Schema.Array(TrimmedNonEmptyString).check(Schema.isMaxLength(50))),
@@ -331,7 +329,7 @@ const CommentOnIssueTool = Tool.make("comment_on_issue", {
   .annotate(Tool.OpenWorld, true);
 
 const SetIssueStateTool = Tool.make("set_issue_state", {
-  description: "Move an issue to one of its states. read_issue lists them under states.",
+  description: "Move an issue to a state from read_issue.",
   parameters: Schema.Struct({
     ...IssueTargetInput.fields,
     state: TrimmedNonEmptyString.annotate({
@@ -349,8 +347,7 @@ const SetIssueStateTool = Tool.make("set_issue_state", {
   .annotate(Tool.OpenWorld, true);
 
 const LinkIssueTool = Tool.make("link_issue", {
-  description:
-    "Link an issue to a thread so T3 Code shows it beside the thread. Link every issue you work on or file.",
+  description: "Link an issue to a thread. Link every issue you work on or file.",
   parameters: Schema.Struct({ ...IssueTargetInput.fields, ...ThreadTargetInput.fields }),
   success: LinkIssueResult,
   failure: IssueToolError,
@@ -363,7 +360,7 @@ const LinkIssueTool = Tool.make("link_issue", {
   .annotate(Tool.OpenWorld, false);
 
 const UnlinkIssueTool = Tool.make("unlink_issue", {
-  description: "Remove an issue link from a thread. The issue itself is not changed.",
+  description: "Remove an issue link from a thread.",
   parameters: Schema.Struct({ ...IssueTargetInput.fields, ...ThreadTargetInput.fields }),
   success: UnlinkIssueResult,
   failure: IssueToolError,
@@ -376,7 +373,7 @@ const UnlinkIssueTool = Tool.make("unlink_issue", {
   .annotate(Tool.OpenWorld, false);
 
 const ListThreadIssuesTool = Tool.make("list_thread_issues", {
-  description: "List the issues linked to a thread.",
+  description: "List a thread's issue links.",
   parameters: ThreadTargetInput,
   success: ListThreadIssuesResult,
   failure: IssueToolError,
