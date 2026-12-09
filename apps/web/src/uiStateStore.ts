@@ -331,32 +331,42 @@ export function reorderProjects(
     return state;
   }
 
-  const originalTargetIndex = currentProjectOrder.findIndex((id) => targetSet.has(id));
-  if (originalTargetIndex < 0) {
+  const sourceIndex = currentProjectOrder.findIndex((id) => draggedSet.has(id));
+  const targetIndex = currentProjectOrder.findIndex((id) => targetSet.has(id));
+  if (sourceIndex < 0 || targetIndex < 0) {
     return state;
   }
 
-  const projectOrder = [...currentProjectOrder];
-
-  const removed: string[] = [];
-  let draggedBeforeTarget = 0;
-  for (let i = projectOrder.length - 1; i >= 0; i--) {
-    if (draggedSet.has(projectOrder[i]!)) {
-      removed.unshift(projectOrder.splice(i, 1)[0]!);
-      if (i < originalTargetIndex) {
-        draggedBeforeTarget++;
-      }
+  // Dragging down lands below the target and dragging up lands above it, as the preview shows.
+  const dragged = currentProjectOrder.filter((id) => draggedSet.has(id));
+  const projectOrder = currentProjectOrder.filter((id) => !draggedSet.has(id));
+  const insertIndex =
+    sourceIndex < targetIndex
+      ? projectOrder.findLastIndex((id) => targetSet.has(id)) + 1
+      : projectOrder.findIndex((id) => targetSet.has(id));
+  projectOrder.splice(insertIndex, 0, ...dragged);
+  // Keep unloaded projects in their saved positions by refilling only the loaded slots.
+  const loaded = new Set(currentProjectOrder);
+  const mergedOrder: string[] = [];
+  let nextLoadedIndex = 0;
+  for (const id of state.projectOrder) {
+    if (!loaded.has(id)) {
+      mergedOrder.push(id);
+      continue;
+    }
+    const nextLoadedId = projectOrder[nextLoadedIndex];
+    if (nextLoadedId !== undefined) {
+      mergedOrder.push(nextLoadedId);
+      nextLoadedIndex += 1;
     }
   }
-  if (removed.length === 0) {
-    return state;
+  while (nextLoadedIndex < projectOrder.length) {
+    mergedOrder.push(projectOrder[nextLoadedIndex]!);
+    nextLoadedIndex += 1;
   }
-
-  const insertIndex = originalTargetIndex - Math.max(0, draggedBeforeTarget - 1);
-  projectOrder.splice(insertIndex, 0, ...removed);
   return {
     ...state,
-    projectOrder,
+    projectOrder: mergedOrder,
   };
 }
 
