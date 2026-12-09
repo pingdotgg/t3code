@@ -76,9 +76,10 @@ export function AndroidHomeFabLayout(props: ComponentProps<typeof SharedAndroidH
   const suppressionContext = props.disabled ? parentAcquireSuppression : acquireSuppression;
 
   const active = !props.disabled;
+  // One UI keeps overlays above the floating tab row, so only the Material FAB shares that slot.
   const fabActive =
     active &&
-    suppressedCount === 0 &&
+    (floatingTabsEnabled || suppressedCount === 0) &&
     (!props.sidebar || floatingTabsEnabled) &&
     state.hasConnections;
   const showFab = fabActive && !keyboardVisible && floatingWidth !== null;
