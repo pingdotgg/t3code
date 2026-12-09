@@ -635,33 +635,43 @@ private constructor(
     private val OL_RE = Regex("^(\\s*)(\\d+)[.)]\\s+(.*)$")
     private val TASK_RE = Regex("^\\[([ xX])]\\s+(.*)$")
     private val TABLE_SEP_RE = Regex("^\\|?(\\s*:?-+:?\\s*\\|)+(\\s*:?-+:?\\s*)?\\|?$")
+    private val TABLE_CELL_SEP_RE = Regex(":?-+:?")
     private val TABLE_MARKER_RE = Regex("([ \t]*)(?:([-*+])|(\\d+)[.)])([ \t]+)")
-    private fun tableHeader(line: String): Pair<String, Int>? {
+    private data class TableMarker(val column: Int, val content: Int, val number: String?)
+    private data class TableHeader(val text: String, val markers: List<TableMarker>, val checked: Boolean?) {
+      val content: Int get() = markers.lastOrNull()?.content ?: 0
+    }
+    private fun tableHeader(line: String): TableHeader? {
       var offset = 0
       var column = 0
-      var unordered = false
+      val markers = ArrayList<TableMarker>()
       while (true) {
         val marker = TABLE_MARKER_RE.find(line, offset)?.takeIf { it.range.first == offset } ?: break
         val padding = marker.groups[4]!!
-        for (at in offset until padding.range.first) column += if (line[at] == '\t') 4 - column % 4 else 1
+        for (at in marker.groups[1]!!.range) column += if (line[at] == '\t') 4 - column % 4 else 1
+        val markerColumn = column
+        for (at in marker.groups[1]!!.range.last + 1 until padding.range.first) column++
         val beforePadding = column
         for (at in padding.range) column += if (line[at] == '\t') 4 - column % 4 else 1
         if (column - beforePadding > 4) return null
         offset = marker.range.last + 1
-        unordered = marker.groups[2] != null
+        markers.add(TableMarker(markerColumn, column, marker.groups[3]?.value))
       }
       val body = line.substring(offset).trim()
-      return Pair(if (unordered) TASK_RE.matchEntire(body)?.groupValues?.get(2) ?: body else body, column)
+      val task = if (markers.lastOrNull()?.number == null && markers.isNotEmpty()) TASK_RE.matchEntire(body) else null
+      return TableHeader(task?.groupValues?.get(2) ?: body, markers, task?.groupValues?.get(1)?.equals("x", true))
     }
 
     private fun startsTable(lines: List<String>, index: Int, minIndent: Int = 0): Boolean {
       val line = lines[index]
       val next = lines.getOrNull(index + 1) ?: return false
       val header = tableHeader(line) ?: return false
-      if (indentation(next) - maxOf(minIndent, header.second) !in 0..3) return false
+      if (indentation(next) - maxOf(minIndent, header.content) !in 0..3) return false
       val delimiter = next.trim()
+      val separators = splitTableRow(delimiter)
       return line.contains("|") && TABLE_SEP_RE.matches(delimiter) &&
-        splitTableRow(header.first).size == splitTableRow(delimiter).size
+        separators.all { TABLE_CELL_SEP_RE.matches(it) } &&
+        splitTableRow(header.text).size == separators.size
     }
 
     private val ESCAPE_RE = Regex("\\\\([!-/:-@\\[-`{-~])")
@@ -1218,46 +1228,44 @@ private constructor(
         // Markdown table
         if (startsTable(lines, i, continuationOwner?.content ?: 0) && (UL_RE.matches(line) || OL_RE.matches(line) ||
           continuationIndent < (continuationOwner?.content ?: 0) + 4)) {
-          val tableUnordered = UL_RE.matchEntire(line)
-          val tableOrdered = if (tableUnordered == null) OL_RE.matchEntire(line) else null
-          val tableBody = tableUnordered?.groupValues?.get(2) ?: tableOrdered?.groupValues?.get(3) ?: trimmed
-          val tableTask = if (tableUnordered != null) TASK_RE.matchEntire(tableBody) else null
-          val tableChecked = tableTask?.groupValues?.get(1)?.equals("x", true) == true
-          val tableHeader = tableTask?.groupValues?.get(2) ?: tableBody
-          val continuationIndent = indentation(line)
-          val owner = if (afterList) listIndents.lastOrNull { continuationIndent >= it.content } else null
-          val tableInList = tableUnordered != null || tableOrdered != null || owner != null
-          val tableListDepth = if (tableUnordered != null || tableOrdered != null) {
-            (columns(tableUnordered?.groupValues?.get(1) ?: tableOrdered!!.groupValues[1]) / 2).coerceAtMost(4)
-          } else if (owner != null) (owner.marker / 2).coerceAtMost(4) else 0
+          val parsedHeader = tableHeader(line)!!
+          val owner = continuationOwner
+          val tableInList = parsedHeader.markers.isNotEmpty() || owner != null
+          val tableContent = parsedHeader.markers.lastOrNull()?.content ?: owner?.content ?: 0
+          val tableListDepth = ((parsedHeader.markers.lastOrNull()?.column ?: owner?.marker ?: 0) / 2).coerceAtMost(4)
           val tableStart = i
-          if (tableUnordered != null || tableOrdered != null) {
+          if (parsedHeader.markers.isNotEmpty()) {
             if (!afterList) listIndents.clear()
             beginText()
-            val markerStart = sb.length
-            sb.append(when {
-              tableTask != null -> if (tableChecked) "☑ " else "☐ "
-              tableUnordered != null -> if (tableListDepth > 0) "◦ " else "• "
-              else -> "${tableOrdered!!.groupValues[2]}. "
-            })
-            sb.setSpan(
-              if (tableTask != null) TaskCheckboxSpan(
-                context.taskIndex(sourceLineBase + i), tableHeader.trim(), tableChecked, style.taskCheckedColor,
-                style.taskBorderColor, style.taskCheckmarkColor, density,
-              ) else ForegroundColorSpan(style.bulletColor),
-              markerStart, sb.length, EXCLUSIVE,
-            )
-            val indent = context.dp((tableListDepth * 14).toFloat())
-            listContentMargin = indent + context.dp(if (tableTask != null) TASK_MARKER_DP else 16f)
-            rememberListIndent(continuationIndent, columns(line, line.length - tableBody.length), listContentMargin)
-            sb.setSpan(LeadingMarginSpan.Standard(indent, listContentMargin), markerStart, sb.length, EXCLUSIVE)
+            for ((markerIndex, marker) in parsedHeader.markers.withIndex()) {
+              if (markerIndex > 0) sb.append('\n')
+              val markerStart = sb.length
+              val task = markerIndex == parsedHeader.markers.lastIndex && parsedHeader.checked != null
+              val depth = (marker.column / 2).coerceAtMost(4)
+              sb.append(when {
+                task -> if (parsedHeader.checked == true) "☑ " else "☐ "
+                marker.number == null -> if (depth > 0) "◦ " else "• "
+                else -> "${marker.number}. "
+              })
+              sb.setSpan(
+                if (task) TaskCheckboxSpan(
+                  context.taskIndex(sourceLineBase + i), parsedHeader.text.trim(), parsedHeader.checked == true,
+                  style.taskCheckedColor, style.taskBorderColor, style.taskCheckmarkColor, density,
+                ) else ForegroundColorSpan(style.bulletColor),
+                markerStart, sb.length, EXCLUSIVE,
+              )
+              val indent = context.dp((depth * 14).toFloat())
+              listContentMargin = indent + context.dp(if (task) TASK_MARKER_DP else 16f)
+              rememberListIndent(marker.column, marker.content, listContentMargin)
+              sb.setSpan(LeadingMarginSpan.Standard(indent, listContentMargin), markerStart, sb.length, EXCLUSIVE)
+            }
           } else if (owner != null) {
             listContentMargin = owner.margin
             while (listIndents.lastOrNull()?.let { it.marker > owner.marker } == true) {
               listIndents.removeAt(listIndents.size - 1)
             }
           }
-          val header = splitTableRow(tableHeader(line)?.first ?: tableHeader)
+          val header = splitTableRow(parsedHeader.text)
           val alignments = splitTableRow(lines[i + 1].trim()).map { cell ->
             when {
               cell.startsWith(":") && cell.endsWith(":") -> Layout.Alignment.ALIGN_CENTER
@@ -1279,7 +1287,8 @@ private constructor(
           )
           i += 2
           while (i < lines.size && lines[i].isNotBlank() && lines[i].contains("|") &&
-            !UL_RE.matches(lines[i]) && !OL_RE.matches(lines[i])) {
+            !UL_RE.matches(lines[i]) && !OL_RE.matches(lines[i]) &&
+            (!tableInList || indentation(lines[i]) >= tableContent)) {
             rows.add(
               splitTableRow(lines[i].trim()).map { cell ->
                 val text = SpannableStringBuilder()
@@ -1494,7 +1503,7 @@ private constructor(
     private fun isTableRow(markdown: String, start: Int, end: Int): Boolean {
       var first = start
       while (first < end && (markdown[first] == ' ' || markdown[first] == '>')) first++
-      return first < end && markdown[first] == '|'
+      return first < end && tableHeader(markdown.substring(first, end))?.text?.startsWith("|") == true
     }
 
     /**

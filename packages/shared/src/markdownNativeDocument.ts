@@ -442,7 +442,8 @@ function htmlCodeRanges(content: string, tags: RegExpExecArray[]) {
   let lineOffset = 0;
   for (const line of content.split(/\r\n|[\r\n]/)) {
     if (
-      /^[ \t]*(?:$|#{1,6}(?:[ \t]|$)|(?:[-+*]|\d{1,9}[.)])[ \t]|(?:[-*_][ \t]*){3,}$|[-=]+[ \t]*$)/.test(
+      /^[ \t]*$/.test(line) ||
+      /^ {0,3}(?:#{1,6}(?:[ \t]|$)|(?:[-+*]|1[.)])[ \t]+(?=\S)|(?:[-*_][ \t]*){3,}$|[-=]+[ \t]*$)/.test(
         line,
       )
     ) {

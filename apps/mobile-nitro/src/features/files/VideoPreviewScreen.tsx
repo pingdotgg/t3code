@@ -68,6 +68,15 @@ function AssetVideoPreview(
               msg("This connection cannot read host files. Pair again with a new link to view it."),
             )}
           </Text>
+        ) : isBlocked ? (
+          <View layout={{ gap: 12 }}>
+            <Text fontSize={14} color={theme.muted} textAlign="center" numberOfLines={0}>
+              {access.error ?? ""}
+            </Text>
+            <Text fontSize={14} color={theme.muted} textAlign="center" numberOfLines={0}>
+              {m(msg("Reconnect the environment to load the preview."))}
+            </Text>
+          </View>
         ) : (
           <Button label={m(msg("Try again"))} tone="secondary" onPress={() => void retry()} />
         )}

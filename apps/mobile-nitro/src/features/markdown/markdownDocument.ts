@@ -411,14 +411,20 @@ interface ParsedImageToken {
   readonly image: MarkdownImage;
 }
 
-function imageLabelEnds(text: string): ReadonlyMap<number, number> {
-  const ends = new Map<number, number>();
-  const stack: number[] = [];
+function imageLabelEnds(text: string) {
+  const ends = new Map<number, { end: number; nested: boolean }>();
+  const stack: Array<{ start: number; nested: boolean }> = [];
   for (let index = 0; index < text.length; index++) {
     const char = text[index];
     if (char === "\\") index++;
-    else if (char === "[") stack.push(index);
-    else if (char === "]" && stack.length > 0) ends.set(stack.pop()!, index);
+    else if (char === "[") {
+      const parent = stack[stack.length - 1];
+      if (parent) parent.nested = true;
+      stack.push({ start: index, nested: false });
+    } else if (char === "]" && stack.length > 0) {
+      const label = stack.pop()!;
+      ends.set(label.start, { end: index, nested: label.nested });
+    }
   }
   return ends;
 }
@@ -428,13 +434,14 @@ function parseMarkdownImageAt(
   text: string,
   start: number,
   definitions: ReadonlyMap<string, string>,
-  labelEnds: ReadonlyMap<number, number>,
+  labelEnds: ReturnType<typeof imageLabelEnds>,
 ): ParsedImageToken | null {
   if (text[start] !== "!" || text[start + 1] !== "[") return null;
   if (isEscapedAt(text, start)) return null;
 
-  const altEnd = labelEnds.get(start + 1);
-  if (altEnd === undefined) return null;
+  const label = labelEnds.get(start + 1);
+  if (label === undefined) return null;
+  const altEnd = label.end;
   let pos = altEnd + 1;
 
   // Inline destination: ![alt](...)
@@ -527,6 +534,7 @@ function parseMarkdownImageAt(
     }
     if (text[refClose] === "]") {
       const refRaw = text.slice(refStart, refClose);
+      if (refRaw.length === 0 && label.nested) return null;
       const key = normalizeRefLabel(refRaw.length > 0 ? refRaw : text.slice(start + 2, altEnd));
       const resolved = definitions.get(key);
       if (resolved !== undefined) {
@@ -544,7 +552,7 @@ function parseMarkdownImageAt(
   }
 
   // Shortcut reference image: ![label]
-  if (definitions.size > 0) {
+  if (definitions.size > 0 && !label.nested) {
     const resolved = definitions.get(normalizeRefLabel(text.slice(start + 2, altEnd)));
     if (resolved !== undefined) {
       return {
