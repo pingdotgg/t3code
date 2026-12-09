@@ -330,17 +330,15 @@ export const updateCloudPreferences: (input: {
   );
 });
 
+/**
+ * Disconnects the host only. The account entry is removed separately by the conditional
+ * relay route, never by the unconditional unlink that could remove a newer registration.
+ */
 export const unlinkEnvironmentFromCloud: (input: {
   readonly target: CloudLinkTarget;
-  readonly clerkToken: string | null;
-}) => Effect.Effect<
-  void,
-  CloudEnvironmentLinkError,
-  CloudLinkServices | ManagedRelay.ManagedRelayClient
-> = Effect.fn("linkEnvironment.unlinkEnvironmentFromCloud")(function* (input: {
-  readonly target: CloudLinkTarget;
-  readonly clerkToken: string | null;
-}) {
+}) => Effect.Effect<void, CloudEnvironmentLinkError, CloudLinkServices> = Effect.fn(
+  "linkEnvironment.unlinkEnvironmentFromCloud",
+)(function* (input: { readonly target: CloudLinkTarget }) {
   yield* connectRequest(
     input.target,
     {
@@ -354,27 +352,6 @@ export const unlinkEnvironmentFromCloud: (input: {
         msg`Could not unlink the environment from cloud: ${{ detail }}`,
     },
   );
-
-  const configuredRelayUrl = relayUrl();
-  if (configuredRelayUrl && input.clerkToken) {
-    const relayClient = yield* ManagedRelay.ManagedRelayClient;
-    yield* relayClient
-      .unlinkEnvironment({
-        clerkToken: input.clerkToken,
-        environmentId: input.target.environmentId,
-      })
-      .pipe(
-        Effect.mapError(
-          decodedRelayClientError(
-            m(
-              msg(
-                "Disconnected locally, but T3 Connect did not confirm it removed this environment",
-              ),
-            ),
-          ),
-        ),
-      );
-  }
 });
 
 export type CloudLinkMode = "managed" | "publish_only";

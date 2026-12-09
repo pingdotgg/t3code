@@ -11,6 +11,7 @@ import {
   readManagedRelaySnapshotState,
   setManagedRelaySession,
 } from "@t3tools/client-runtime/relay";
+import type { ManagedRelayDeregisterInput } from "@t3tools/client-runtime/relay";
 import { createRelayEnvironmentDiscoveryAtoms } from "@t3tools/client-runtime/state/relay";
 import {
   createRuntimeCommand,
@@ -79,8 +80,7 @@ export const deregisterRelayEnvironment = createRuntimeCommand(connectionAtomRun
   label: "nitro:cloud:deregister-environment",
   concurrency: {
     mode: "serial",
-    key: (input: { readonly accountId: string; readonly environmentId: EnvironmentId }) =>
-      input.accountId,
+    key: (input: ManagedRelayDeregisterInput) => input.accountId,
   },
   execute: (input, registry) => deregisterManagedRelayEnvironment(registry, input),
 });

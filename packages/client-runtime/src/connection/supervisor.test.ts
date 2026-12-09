@@ -1459,6 +1459,7 @@ describe("EnvironmentSupervisor", () => {
         createEnvironmentLinkChallenge: unused,
         linkEnvironment: unused,
         unlinkEnvironment: unused,
+        removeEnvironmentRegistration: unused,
         getT3ChatLink: unused,
         createT3ChatLinkRequest: unused,
         unlinkT3Chat: unused,

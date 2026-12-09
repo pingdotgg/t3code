@@ -2,7 +2,12 @@ import { useAtomValue } from "@effect/atom-react";
 import { useAuth } from "@clerk/react";
 import { findErrorTraceId, thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { AuthRelayReadScope, AuthRelayWriteScope, type EnvironmentId } from "@t3tools/contracts";
-import { ManagedRelay } from "@t3tools/client-runtime/relay";
+import {
+  deregisterCleanupOwed,
+  deregisterResultText,
+  ManagedRelay,
+  managedRelaySessionAtom,
+} from "@t3tools/client-runtime/relay";
 import {
   isAtomCommandInterrupted,
   settlePromise,
@@ -24,7 +29,11 @@ import {
 } from "../state/session";
 import { useAtomCommand } from "../state/use-atom-command";
 import { isCloudEnvironmentLinkError } from "./linkEnvironment";
-import { refreshManagedTunnelUsage } from "./managedRelayState";
+import {
+  deregisterManagedRelayEnvironmentCommand,
+  refreshManagedTunnelUsage,
+} from "./managedRelayState";
+import { appAtomRegistry } from "../rpc/atomRegistry";
 import {
   linkEnvironment as linkEnvironmentAtom,
   unlinkEnvironment as unlinkEnvironmentAtom,
@@ -41,7 +50,6 @@ export interface CloudLinkDesiredState {
 }
 
 const isManagedRelayRequestFailedError = Schema.is(ManagedRelay.ManagedRelayRequestFailedError);
-const isManagedRelayClientError = Schema.is(ManagedRelay.ManagedRelayClientError);
 
 /** The account's tunnel cap when the relay refused a new tunnel for being at it. */
 function tunnelLimitFromLinkFailure(cause: unknown): number | null {
@@ -62,6 +70,9 @@ export function useCloudLinkController(environmentId: EnvironmentId | null) {
     reportFailure: false,
   });
   const unlinkEnvironment = useAtomCommand(unlinkEnvironmentAtom, {
+    reportFailure: false,
+  });
+  const deregisterEnvironment = useAtomCommand(deregisterManagedRelayEnvironmentCommand, {
     reportFailure: false,
   });
   const updateEnvironmentPreferences = useAtomCommand(updateEnvironmentPreferencesAtom, {
@@ -94,6 +105,87 @@ export function useCloudLinkController(environmentId: EnvironmentId | null) {
               actionVariant: "outline",
             }
           : {}),
+        data: { hideCopyButton: true },
+      }),
+    );
+  };
+
+  /** The signed-in account and the registration it lists for this host, or null if unknown. */
+  const bindAccountRemoval = (target: { readonly environmentId: EnvironmentId }) => {
+    const accountId = appAtomRegistry.get(managedRelaySessionAtom)?.accountId;
+    const environment = relayEnvironments.get(target.environmentId)?.environment;
+    const hostAccountId = readCachedCloudLinkState(target)?.cloudUserId;
+    if (accountId === undefined || environment?.registrationId === undefined) return null;
+    if (hostAccountId !== undefined && hostAccountId !== accountId) return null;
+    return { accountId, environment };
+  };
+
+  const reportLocalOnly = () => {
+    toastManager.add({
+      type: "info",
+      title: m(msg("Disconnected here only")),
+      description: m(
+        msg("Your T3 Connect account entry was not changed. To remove it, use Account."),
+      ),
+    });
+  };
+
+  // Shares the account page's conditional removal, so it never removes a newer registration.
+  const removeFromAccount = async (bound: ReturnType<typeof bindAccountRemoval>) => {
+    if (bound === null) {
+      reportLocalOnly();
+      return;
+    }
+    const result = await deregisterEnvironment(bound);
+    // Drop a reply for an account that signed out or switched while it was in flight.
+    if (appAtomRegistry.get(managedRelaySessionAtom)?.accountId !== bound.accountId) return;
+    if (isAtomCommandInterrupted(result)) return;
+    if (result._tag === "Failure" || result.value.outcome === "unsupported") {
+      if (result._tag === "Failure") {
+        console.warn("[t3-connect] Account removal was not sent or was refused", {
+          cause: squashAtomCommandFailure(result),
+        });
+      }
+      reportLocalOnly();
+      return;
+    }
+    const outcome = result.value;
+    const text = deregisterResultText(outcome, bound.environment);
+    const traceId = "cause" in outcome ? findErrorTraceId(outcome.cause) : null;
+    const cleanupOwed = deregisterCleanupOwed(outcome);
+    const toastId = toastManager.add(
+      stackedThreadToast({
+        type:
+          outcome.outcome === "removed"
+            ? "success"
+            : outcome.outcome === "still_listed" || outcome.outcome === "unconfirmed"
+              ? "error"
+              : "info",
+        title: m(text.title),
+        description: m(text.description),
+        ...(cleanupOwed
+          ? {
+              timeout: 0,
+              actionProps: {
+                children: m(msg("Retry cleanup")),
+                onClick: () => {
+                  toastManager.close(toastId);
+                  void removeFromAccount(bound).then(() => {
+                    refreshManagedTunnelUsage();
+                    void refreshRelayEnvironments();
+                  });
+                },
+              },
+            }
+          : traceId
+            ? {
+                actionProps: {
+                  children: m(msg("Copy trace ID")),
+                  onClick: () => void navigator.clipboard?.writeText(traceId),
+                },
+                actionVariant: "outline",
+              }
+            : {}),
         data: { hideCopyButton: true },
       }),
     );
@@ -148,35 +240,27 @@ export function useCloudLinkController(environmentId: EnvironmentId | null) {
     if (!canManageLink()) return false;
     const wantsLink = desired.managedTunnel || desired.publish;
     if (wantsLink && readLinkState() === null) return false;
-    const tokenResult = await settlePromise(() => getToken(resolveRelayClerkTokenOptions()));
-    if (!canManageLink()) return false;
 
     // A failed mutation may have partially applied, so refresh server state on every exit.
     if (!wantsLink) {
-      // Unlink needs no relay token; failed token reads must still allow it.
-      const unlinkResult = await unlinkEnvironment({
-        target,
-        clerkToken: tokenResult._tag === "Success" ? (tokenResult.value ?? null) : null,
-      });
-      refreshManagedTunnelUsage();
+      // Bound before the local unlink, so a later list refresh cannot change what is removed.
+      const accountTarget = bindAccountRemoval(target);
+      // The local disconnect needs no account, token or relay, and always runs first.
+      const unlinkResult = await unlinkEnvironment({ target });
       if (unlinkResult._tag === "Failure") {
         if (!isAtomCommandInterrupted(unlinkResult)) {
-          const cause = squashAtomCommandFailure(unlinkResult);
-          // Only the relay delete fails with a relay error, and it runs after the local unlink.
-          const relayKeptLink =
-            isCloudEnvironmentLinkError(cause) && isManagedRelayClientError(cause.cause);
-          reportUpdateFailure(
-            cause,
-            relayKeptLink
-              ? m(msg("Disconnected here, but T3 Connect still lists it. Remove it in Account."))
-              : undefined,
-          );
+          reportUpdateFailure(squashAtomCommandFailure(unlinkResult));
         }
+        refreshManagedTunnelUsage();
         cloudLinkState.refresh();
         await refreshRelayEnvironments();
         return false;
       }
+      await removeFromAccount(accountTarget);
+      refreshManagedTunnelUsage();
     } else {
+      const tokenResult = await settlePromise(() => getToken(resolveRelayClerkTokenOptions()));
+      if (!canManageLink()) return false;
       const currentLinkState = readLinkState();
       if (currentLinkState === null) return false;
       if (tokenResult._tag === "Failure") {

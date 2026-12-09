@@ -227,15 +227,241 @@ function requireSessionClerkToken(
   return readSessionClerkToken(session);
 }
 
+type ManagedRelayEnvironmentRow = Effect.Success<
+  ReturnType<ManagedRelay.ManagedRelayClient["Service"]["listEnvironments"]>
+>[number];
+type RegistrationRemovalOutcome = Effect.Success<
+  ReturnType<ManagedRelay.ManagedRelayClient["Service"]["removeEnvironmentRegistration"]>
+>;
+
+export interface ManagedRelayDeregisterInput {
+  readonly accountId: string;
+  /** The record as shown when the user opened the confirmation. Never re-read at submit. */
+  readonly environment: Pick<ManagedRelayEnvironmentRow, "environmentId" | "registrationId">;
+}
+
+/**
+ * What a deregistration did. Only `removed` frees the host slot. The `cause` is the removal
+ * error whose reply never arrived, so its trace id stays available.
+ */
+export type ManagedRelayDeregisterResult =
+  | {
+      readonly outcome:
+        | "removed"
+        | "removed_cleanup_incomplete"
+        | "already_absent"
+        | "stale"
+        | "unsupported";
+    }
+  | {
+      readonly outcome: "absent_cleanup_unknown" | "still_listed" | "unconfirmed";
+      readonly cause: ManagedRelay.ManagedRelayClientError;
+    };
+
+/** Results that mean the bound registration is off the account. Retry cleanup may follow. */
+export function isDeregisteredResult(result: ManagedRelayDeregisterResult): boolean {
+  return (
+    result.outcome === "removed" ||
+    result.outcome === "removed_cleanup_incomplete" ||
+    result.outcome === "already_absent" ||
+    result.outcome === "absent_cleanup_unknown"
+  );
+}
+
+/** Offer "Retry cleanup", which sends the same conditional request again. */
+export function deregisterCleanupOwed(result: ManagedRelayDeregisterResult): boolean {
+  return (
+    result.outcome === "removed_cleanup_incomplete" || result.outcome === "absent_cleanup_unknown"
+  );
+}
+
+const DEREGISTER_RESULT_TEXT = {
+  removed: {
+    title: msg("Server deregistered"),
+    description: msg("T3 Connect access was revoked and a host space is now available."),
+  },
+  removed_cleanup_incomplete: {
+    title: msg("Server deregistered, cleanup pending"),
+    description: msg(
+      "The server was removed from your account, but T3 Connect did not finish cleanup. Retry cleanup to finish.",
+    ),
+  },
+  absent_cleanup_unknown: {
+    title: msg("Server deregistered, cleanup unknown"),
+    description: msg(
+      "The server is no longer on your account, but we could not confirm that T3 Connect finished cleanup. Retry cleanup to make sure.",
+    ),
+  },
+  already_absent: {
+    title: msg("Server already removed"),
+    description: msg("This server was not on your account anymore. Nothing was changed."),
+  },
+  stale: {
+    title: msg("Server was added again"),
+    description: msg("This server was added to your account again. Nothing was removed."),
+  },
+  still_listed: {
+    title: msg("Could not deregister server"),
+    description: msg("The server is still on your account. Try again."),
+  },
+  unconfirmed: {
+    title: msg("Could not confirm deregistration"),
+    description: msg("We could not check if the server was removed. Refresh to see your servers."),
+  },
+  unsupported: {
+    title: msg("Deregister is not available"),
+    description: msg(
+      "Removing a server from your account needs a newer T3 Connect service. Nothing was changed.",
+    ),
+  },
+} satisfies Record<
+  ManagedRelayDeregisterResult["outcome"],
+  { readonly title: string; readonly description: string }
+>;
+
+const REMOVED_WITHOUT_TUNNEL_TEXT = {
+  title: DEREGISTER_RESULT_TEXT.removed.title,
+  description: msg("The server was removed from your account."),
+};
+
+/**
+ * Title and body for a result, shared by every client. `target` is the record bound at
+ * confirmation: only a removed managed tunnel frees a host space.
+ */
+export function deregisterResultText(
+  result: Pick<ManagedRelayDeregisterResult, "outcome">,
+  target: Pick<ManagedRelayEnvironmentRow, "endpoint">,
+) {
+  return result.outcome === "removed" && target.endpoint.providerKind !== "cloudflare_tunnel"
+    ? REMOVED_WITHOUT_TUNNEL_TEXT
+    : DEREGISTER_RESULT_TEXT[result.outcome];
+}
+
+const REMOVAL_OUTCOMES = {
+  revoked: "removed",
+  revoked_teardown_incomplete: "removed_cleanup_incomplete",
+  stale: "stale",
+  already_absent: "already_absent",
+} as const satisfies Record<RegistrationRemovalOutcome, ManagedRelayDeregisterResult["outcome"]>;
+
+/**
+ * `unsupported`: the relay predates the route (undeclared 404), so nothing changed.
+ * `rejected`: the relay refused or nothing was sent. `ambiguous`: the revoke may have committed.
+ */
+function classifyRemovalFailure(
+  error: ManagedRelay.ManagedRelayClientError,
+): "unsupported" | "rejected" | "ambiguous" {
+  switch (error._tag) {
+    case "ManagedRelayRequestTimeoutError":
+      return "ambiguous";
+    case "ManagedRelayRequestFailedError": {
+      if (error.transportFailed) return "ambiguous";
+      if (error.relayError) {
+        return error.relayError._tag === "RelayAuthInvalidError" ? "rejected" : "ambiguous";
+      }
+      const status = error.status;
+      if (status === 404) return "unsupported";
+      // 408 means the relay gave up on the request, which may have run.
+      if (status !== undefined && status >= 400 && status < 500 && status !== 408) {
+        return "rejected";
+      }
+      // 5xx, and replies that did not decode (including a 2xx body).
+      return "ambiguous";
+    }
+    default:
+      // URL, DPoP and token errors fail before the request is sent.
+      return "rejected";
+  }
+}
+
+function deregisterAccountChangedError() {
+  return new ManagedRelaySessionError(
+    translatableMessage(msg("The T3 Connect account changed before the server was deregistered.")),
+  );
+}
+
+/**
+ * The revoke may have committed. Reads the same account's list once as evidence. It never sends
+ * the removal again and never starts cleanup.
+ */
+const confirmAmbiguousDeregistration = Effect.fn(
+  "clientRuntime.managedRelaySession.confirmAmbiguousDeregistration",
+)(function* (
+  registry: AtomRegistry.AtomRegistry,
+  input: ManagedRelayDeregisterInput & { readonly registrationId: string },
+  cause: ManagedRelay.ManagedRelayClientError,
+) {
+  const unconfirmed = { outcome: "unconfirmed", cause } as const;
+  const session = registry.get(managedRelaySessionAtom);
+  if (session?.accountId !== input.accountId) return unconfirmed;
+  const relay = yield* ManagedRelay.ManagedRelayClient;
+  const listed = yield* readSessionClerkToken(session).pipe(
+    Effect.flatMap((clerkToken) =>
+      registry.get(managedRelaySessionAtom)?.accountId === input.accountId
+        ? relay.listEnvironments({ clerkToken }).pipe(Effect.asSome)
+        : Effect.succeedNone,
+    ),
+    Effect.orElseSucceed(() => Option.none()),
+  );
+  if (
+    Option.isNone(listed) ||
+    registry.get(managedRelaySessionAtom)?.accountId !== input.accountId
+  ) {
+    return unconfirmed;
+  }
+  const current = listed.value.find(
+    (environment) => environment.environmentId === input.environment.environmentId,
+  );
+  if (current === undefined) return { outcome: "absent_cleanup_unknown", cause } as const;
+  if (current.registrationId === input.registrationId) {
+    return { outcome: "still_listed", cause } as const;
+  }
+  return { outcome: "stale" } as const;
+});
+
+/**
+ * Removes the bound registration from the account. Missing or changed sessions fail. Relays
+ * without the conditional route give `unsupported`; it never falls back to the unconditional
+ * unlink, which would remove a registration another device added since.
+ */
 export const deregisterManagedRelayEnvironment = Effect.fn(
   "clientRuntime.managedRelaySession.deregisterEnvironment",
 )(function* (
   registry: AtomRegistry.AtomRegistry,
-  input: { readonly accountId: string; readonly environmentId: EnvironmentId },
-) {
+  input: ManagedRelayDeregisterInput,
+): Effect.fn.Return<
+  ManagedRelayDeregisterResult,
+  ManagedRelaySessionError | ManagedRelay.ManagedRelayClientError,
+  ManagedRelay.ManagedRelayClient
+> {
   const clerkToken = yield* requireSessionClerkToken(registry, input.accountId, "deregister");
+  const { environmentId, registrationId } = input.environment;
+  if (registrationId === undefined) return { outcome: "unsupported" };
+  if (registry.get(managedRelaySessionAtom)?.accountId !== input.accountId) {
+    return yield* deregisterAccountChangedError();
+  }
   const relay = yield* ManagedRelay.ManagedRelayClient;
-  yield* relay.unlinkEnvironment({ clerkToken, environmentId: input.environmentId });
+  const removal = yield* Effect.result(
+    relay.removeEnvironmentRegistration({ clerkToken, environmentId, registrationId }),
+  );
+  if (removal._tag === "Success") {
+    if (registry.get(managedRelaySessionAtom)?.accountId !== input.accountId) {
+      return yield* deregisterAccountChangedError();
+    }
+    return { outcome: REMOVAL_OUTCOMES[removal.success] };
+  }
+  switch (classifyRemovalFailure(removal.failure)) {
+    case "unsupported":
+      return { outcome: "unsupported" };
+    case "rejected":
+      return yield* removal.failure;
+    case "ambiguous":
+      return yield* confirmAmbiguousDeregistration(
+        registry,
+        { ...input, registrationId },
+        removal.failure,
+      );
+  }
 });
 
 /** Returns the T3 Chat page URL where the signed-in user confirms the link. */

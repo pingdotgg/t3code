@@ -60,6 +60,52 @@ describe("ManagedRelayClient", () => {
     }).pipe(Effect.provide(layerManagedRelayTest(fetchFn, "http://relay.example.test")));
   });
 
+  it.effect("removes a registration by id and reports a relay without the route as 404", () => {
+    const requests: Array<{ method: string; url: string; authorization: string | null }> = [];
+    let routeExists = true;
+    const fetchFn = ((input, init) => {
+      const request = new Request(input, init);
+      requests.push({
+        method: request.method,
+        url: request.url,
+        authorization: request.headers.get("authorization"),
+      });
+      return Promise.resolve(
+        routeExists
+          ? Response.json({ outcome: "revoked_teardown_incomplete" })
+          : Response.json({ message: "Not Found" }, { status: 404 }),
+      );
+    }) satisfies typeof globalThis.fetch;
+
+    return Effect.gen(function* () {
+      const relayClient = yield* ManagedRelay.ManagedRelayClient;
+      const removal = {
+        clerkToken: "clerk-token",
+        environmentId: EnvironmentId.make("env 1"),
+        registrationId: "registration/1",
+      };
+      expect(yield* relayClient.removeEnvironmentRegistration(removal)).toBe(
+        "revoked_teardown_incomplete",
+      );
+      expect(requests).toEqual([
+        {
+          method: "DELETE",
+          url: "https://relay.example.test/v1/client/environment-links/env%201/registrations/registration%2F1",
+          authorization: "Bearer clerk-token",
+        },
+      ]);
+
+      routeExists = false;
+      const error = yield* relayClient.removeEnvironmentRegistration(removal).pipe(Effect.flip);
+      expect(error).toMatchObject({
+        _tag: "ManagedRelayRequestFailedError",
+        status: 404,
+        transportFailed: false,
+      });
+      expect(error).not.toHaveProperty("relayError");
+    }).pipe(Effect.provide(layerManagedRelayTest(fetchFn)));
+  });
+
   it.effect("uses a cached token while another scope waits for an exchange", () => {
     const exchangeStarted = Promise.withResolvers<void>();
     const releaseExchange = Promise.withResolvers<void>();

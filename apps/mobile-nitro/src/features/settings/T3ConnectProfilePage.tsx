@@ -8,6 +8,12 @@ import {
   type HostRequestDecision,
 } from "@t3tools/client-runtime/relay";
 import {
+  deregisterCleanupOwed,
+  deregisterResultText,
+  isDeregisteredResult,
+  type ManagedRelayDeregisterResult,
+} from "@t3tools/client-runtime/relay";
+import {
   isAtomCommandInterrupted,
   runAtomCommand,
   squashAtomCommandFailure,
@@ -234,35 +240,76 @@ function T3ConnectProfilePage() {
   const sheetOpen = useAtomValue(accountSheetOpenAtom);
   const [deregisteringId, setDeregisteringId] = useState<EnvironmentId | null>(null);
   const pending = useRef(false);
-  // Hide cached rows by linkedAt until refresh; re-linking changes linkedAt and restores them.
-  const [removed, setRemoved] = useState<{
+  // Hides a removed registration until the list refresh lands. A re-add has a new id and shows.
+  const [hidden, setHidden] = useState<{
     readonly accountId: string | null;
-    readonly linkedAtById: ReadonlyMap<EnvironmentId, string>;
-  }>({ accountId: null, linkedAtById: new Map() });
+    readonly ids: ReadonlySet<string>;
+  }>({ accountId: null, ids: new Set() });
 
-  const deregister = async (environment: RelayClientEnvironmentRecord) => {
+  const showDeregisterResult = async (
+    target: RelayClientEnvironmentRecord,
+    result: ManagedRelayDeregisterResult,
+  ) => {
+    if (result.outcome === "removed") return;
+    const text = deregisterResultText(result, target);
+    const message = mNow(text.description);
+    const traceId = "cause" in result ? findErrorTraceId(result.cause) : null;
+    if ("cause" in result) {
+      console.warn("[t3-connect] Deregistration reply did not arrive", {
+        environmentId: target.environmentId,
+        outcome: result.outcome,
+        traceId,
+        cause: result.cause,
+      });
+    }
+    const ok = { title: mNow(msg("OK")), style: "cancel" as const };
+    const cleanupOwed = deregisterCleanupOwed(result);
+    const choice = await showAlert(
+      mNow(text.title),
+      traceId
+        ? mNow(msg`${{ message }}
+
+Trace ID: ${{ traceId }}`)
+        : message,
+      cleanupOwed
+        ? [{ title: mNow(msg("Retry cleanup")) }, ok]
+        : traceId
+          ? [{ title: mNow(msg("Copy trace ID")) }, ok]
+          : [ok],
+    );
+    if (choice !== 0) return;
+    if (cleanupOwed) void deregister(target);
+    else if (traceId) copyText(traceId);
+  };
+
+  const deregister = async (target: RelayClientEnvironmentRecord) => {
     const accountId = environmentsState.accountId;
     if (accountId === null || pending.current) return;
     pending.current = true;
-    setDeregisteringId(environment.environmentId);
+    setDeregisteringId(target.environmentId);
     const result = await runAtomCommand(appAtomRegistry, deregisterRelayEnvironment, {
       accountId,
-      environmentId: environment.environmentId,
+      environment: target,
     });
     pending.current = false;
     setDeregisteringId(null);
+    // Drop a reply for an account that signed out or switched while it was in flight.
+    if (appAtomRegistry.get(managedRelaySessionAtom)?.accountId !== accountId) return;
     if (result._tag === "Success") {
-      setRemoved((current) => {
-        const linkedAtById = new Map(current.accountId === accountId ? current.linkedAtById : []);
-        linkedAtById.set(environment.environmentId, environment.linkedAt);
-        return { accountId, linkedAtById };
-      });
+      const { registrationId } = target;
+      if (registrationId !== undefined && isDeregisteredResult(result.value)) {
+        setHidden((current) => ({
+          accountId,
+          ids: new Set(current.accountId === accountId ? current.ids : []).add(registrationId),
+        }));
+      }
       environmentsState.refresh();
       void runAtomCommand(
         appAtomRegistry,
         relayEnvironmentDiscovery.refreshAfterMutation,
         undefined,
       );
+      void showDeregisterResult(target, result.value);
       return;
     }
     if (isAtomCommandInterrupted(result)) return;
@@ -291,6 +338,13 @@ Trace ID: ${{ traceId }}`)
       { title: mNow(msg("Deregister")), selected: false },
     ]);
     if (index !== 0) return;
+    if (environment.registrationId === undefined) {
+      const text = deregisterResultText({ outcome: "unsupported" }, environment);
+      await showAlert(mNow(text.title), mNow(text.description), [
+        { title: mNow(msg("OK")), style: "cancel" },
+      ]);
+      return;
+    }
     const confirmed = await confirmAlert({
       title: mNow(msg("Deregister server?")),
       message: mNow(
@@ -302,12 +356,11 @@ Trace ID: ${{ traceId }}`)
     if (confirmed) void deregister(environment);
   };
 
-  const removedLinkedAt =
-    removed.accountId === environmentsState.accountId
-      ? removed.linkedAtById
-      : new Map<EnvironmentId, string>();
+  const hiddenIds =
+    hidden.accountId === environmentsState.accountId ? hidden.ids : new Set<string>();
   const environments = (environmentsState.data ?? []).filter(
-    (environment) => removedLinkedAt.get(environment.environmentId) !== environment.linkedAt,
+    (environment) =>
+      environment.registrationId === undefined || !hiddenIds.has(environment.registrationId),
   );
   const initialLoad =
     environmentsState.accountId === null ||

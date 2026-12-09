@@ -787,6 +787,7 @@ describe("makeRelayDeviceRegistrationRequest", () => {
           createEnvironmentLinkChallenge: unexpected,
           linkEnvironment: unexpected,
           unlinkEnvironment: unexpected,
+          removeEnvironmentRegistration: unexpected,
           getEnvironmentStatus: unexpected,
           connectEnvironment: unexpected,
           registerDevice: unexpected,

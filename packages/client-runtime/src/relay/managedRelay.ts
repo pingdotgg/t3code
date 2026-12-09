@@ -13,6 +13,7 @@ import {
   type RelayEnvironmentLinkChallengeResponse,
   type RelayEnvironmentLinkRequest,
   type RelayEnvironmentLinkResponse,
+  type RelayEnvironmentRegistrationRemovalOutcome,
   type RelayEnvironmentStatusResponse,
   RelayExchangeDpopAccessTokenEndpoint,
   RelayGetEnvironmentStatusEndpoint,
@@ -422,6 +423,15 @@ export class ManagedRelayClient extends Context.Service<
       readonly clerkToken: string;
       readonly environmentId: RelayClientEnvironmentRecord["environmentId"];
     }) => Effect.Effect<RelayOkResponse, ManagedRelayClientError>;
+    /**
+     * Removes the environment from the account only while `registrationId` is its active
+     * registration. Relays that predate the route fail with status 404.
+     */
+    readonly removeEnvironmentRegistration: (input: {
+      readonly clerkToken: string;
+      readonly environmentId: RelayClientEnvironmentRecord["environmentId"];
+      readonly registrationId: string;
+    }) => Effect.Effect<RelayEnvironmentRegistrationRemovalOutcome, ManagedRelayClientError>;
     readonly getT3ChatLink: (input: {
       readonly clerkToken: string;
     }) => Effect.Effect<RelayT3ChatLinkResponse, ManagedRelayClientError>;
@@ -603,6 +613,9 @@ function disabledManagedRelayClient(relayUrl: string): ManagedRelayClient["Servi
     ),
     linkEnvironment: unavailable("clientRuntime.managedRelay.linkEnvironment"),
     unlinkEnvironment: unavailable("clientRuntime.managedRelay.unlinkEnvironment"),
+    removeEnvironmentRegistration: unavailable(
+      "clientRuntime.managedRelay.removeEnvironmentRegistration",
+    ),
     getT3ChatLink: unavailable("clientRuntime.managedRelay.getT3ChatLink"),
     listHostRequests: unavailable("clientRuntime.managedRelay.listHostRequests"),
     approveHostRequest: unavailable("clientRuntime.managedRelay.approveHostRequest"),
@@ -972,6 +985,23 @@ export const make = Effect.fn("ManagedRelayClient.make")(function* (
           );
       },
       Effect.withSpan("clientRuntime.managedRelay.unlinkEnvironment"),
+      withRelayClientTracing,
+    ),
+    removeEnvironmentRegistration: Effect.fnUntraced(
+      function* (input) {
+        yield* Effect.annotateCurrentSpan({ "environment.id": input.environmentId });
+        return yield* client.client
+          .removeEnvironmentRegistration({
+            headers: bearerHeaders(input.clerkToken),
+            params: { environmentId: input.environmentId, registrationId: input.registrationId },
+          })
+          .pipe(
+            Effect.map((response) => response.outcome),
+            Effect.mapError(relayRequestError("unlink relay environment")),
+            timeoutRelayRequest("Relay environment unlinking"),
+          );
+      },
+      Effect.withSpan("clientRuntime.managedRelay.removeEnvironmentRegistration"),
       withRelayClientTracing,
     ),
     listHostRequests: Effect.fnUntraced(

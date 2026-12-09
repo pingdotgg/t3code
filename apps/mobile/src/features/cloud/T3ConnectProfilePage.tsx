@@ -2,6 +2,13 @@ import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { msg, T, useGT, useMessages } from "gt-react-native";
 import { findErrorTraceId } from "@t3tools/client-runtime/errors";
 import {
+  deregisterCleanupOwed,
+  deregisterResultText,
+  isDeregisteredResult,
+  type ManagedRelayDeregisterResult,
+  managedRelaySessionAtom,
+} from "@t3tools/client-runtime/relay";
+import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
@@ -19,6 +26,7 @@ import { Menu } from "../../components/ui/Menu";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { m, type MessageResolver } from "../../i18n/messages";
 import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
+import { appAtomRegistry } from "../../state/atom-registry";
 import { relayEnvironmentDiscovery } from "../../state/relay";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { HostRequestsSection } from "./HostRequestsSection";
@@ -47,6 +55,11 @@ function endpointLabel(
 }
 
 function confirmDeregister(environment: RelayClientEnvironmentRecord, onConfirm: () => void) {
+  if (environment.registrationId === undefined) {
+    const text = deregisterResultText({ outcome: "unsupported" }, environment);
+    Dialog.alert(m(text.title), m(text.description));
+    return;
+  }
   const title = m(msg("Deregister server?"));
   const message = m(
     msg`“${{ environment: environment.label }}” will be removed from this account. ${{ product: "T3 Connect" }} access will be revoked, any managed tunnel will be removed, and a host space will become available. Local connections on your devices are not changed.`,
@@ -75,33 +88,73 @@ export function T3ConnectProfilePage() {
   const [deregisteringEnvironmentId, setDeregisteringEnvironmentId] =
     useState<EnvironmentId | null>(null);
   const mutationPendingRef = useRef(false);
-  // Hide cached rows by linkedAt until refresh; re-linking changes linkedAt and restores visibility.
-  const [removedEnvironments, setRemovedEnvironments] = useState<{
+  // Hides a removed registration until the list refresh lands. A re-add has a new id and shows.
+  const [hiddenRegistrations, setHiddenRegistrations] = useState<{
     readonly accountId: string | null;
-    readonly linkedAtById: ReadonlyMap<EnvironmentId, string>;
-  }>({ accountId: null, linkedAtById: new Map() });
+    readonly ids: ReadonlySet<string>;
+  }>({ accountId: null, ids: new Set() });
 
-  const handleDeregister = async (environment: RelayClientEnvironmentRecord) => {
+  const showDeregisterResult = (
+    target: RelayClientEnvironmentRecord,
+    result: ManagedRelayDeregisterResult,
+  ) => {
+    if (result.outcome === "removed") return;
+    const text = deregisterResultText(result, target);
+    const message = m(text.description);
+    const traceId = "cause" in result ? findErrorTraceId(result.cause) : null;
+    if ("cause" in result) {
+      console.warn("[t3-connect] Deregistration reply did not arrive", {
+        environmentId: target.environmentId,
+        outcome: result.outcome,
+        traceId,
+        cause: result.cause,
+      });
+    }
+    const ok = { text: gt`OK`, style: "cancel" as const };
+    Dialog.alert(
+      m(text.title),
+      traceId
+        ? gt`${{ message }}
+
+Trace ID: ${{ traceId }}`
+        : message,
+      deregisterCleanupOwed(result)
+        ? [{ text: gt`Retry cleanup`, onPress: () => void handleDeregister(target) }, ok]
+        : traceId
+          ? [
+              {
+                text: gt`Copy trace ID`,
+                onPress: () => copyTextWithHaptic(traceId, { target: "connection-trace-id" }),
+              },
+              ok,
+            ]
+          : undefined,
+    );
+  };
+
+  const handleDeregister = async (target: RelayClientEnvironmentRecord) => {
     const accountId = environmentsState.accountId;
     if (!accountId || mutationPendingRef.current) return;
 
     mutationPendingRef.current = true;
-    setDeregisteringEnvironmentId(environment.environmentId);
-    const result = await deregisterEnvironment({
-      accountId,
-      environmentId: environment.environmentId,
-    });
+    setDeregisteringEnvironmentId(target.environmentId);
+    const result = await deregisterEnvironment({ accountId, environment: target });
     mutationPendingRef.current = false;
     setDeregisteringEnvironmentId(null);
 
+    // Drop a reply for an account that signed out or switched while it was in flight.
+    if (appAtomRegistry.get(managedRelaySessionAtom)?.accountId !== accountId) return;
     if (result._tag === "Success") {
-      setRemovedEnvironments((current) => {
-        const linkedAtById = new Map(current.accountId === accountId ? current.linkedAtById : []);
-        linkedAtById.set(environment.environmentId, environment.linkedAt);
-        return { accountId, linkedAtById };
-      });
+      const { registrationId } = target;
+      if (registrationId !== undefined && isDeregisteredResult(result.value)) {
+        setHiddenRegistrations((current) => ({
+          accountId,
+          ids: new Set(current.accountId === accountId ? current.ids : []).add(registrationId),
+        }));
+      }
       environmentsState.refresh();
       void refreshRelayEnvironments();
+      showDeregisterResult(target, result.value);
       return;
     }
     if (isAtomCommandInterrupted(result)) return;
@@ -113,7 +166,7 @@ export function T3ConnectProfilePage() {
         : gt`Could not deregister the server.`;
     const traceId = findErrorTraceId(cause);
     console.error("[t3-connect] Could not deregister environment", {
-      environmentId: environment.environmentId,
+      environmentId: target.environmentId,
       message,
       traceId,
       cause,
@@ -137,13 +190,14 @@ Trace ID: ${{ traceId }}`
     );
   };
 
-  const removedEnvironmentLinkedAt =
-    removedEnvironments.accountId === environmentsState.accountId
-      ? removedEnvironments.linkedAtById
-      : new Map<EnvironmentId, string>();
+  const hiddenRegistrationIds =
+    hiddenRegistrations.accountId === environmentsState.accountId
+      ? hiddenRegistrations.ids
+      : new Set<string>();
   const environments = (environmentsState.data ?? []).filter(
     (environment) =>
-      removedEnvironmentLinkedAt.get(environment.environmentId) !== environment.linkedAt,
+      environment.registrationId === undefined ||
+      !hiddenRegistrationIds.has(environment.registrationId),
   );
   const isInitialLoad =
     !environmentsState.accountId || (environmentsState.data === null && !environmentsState.error);

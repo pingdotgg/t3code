@@ -1,5 +1,12 @@
 import { findErrorTraceId, thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import {
+  deregisterCleanupOwed,
+  deregisterResultText,
+  isDeregisteredResult,
+  type ManagedRelayDeregisterResult,
+  managedRelaySessionAtom,
+} from "@t3tools/client-runtime/relay";
+import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
@@ -16,6 +23,7 @@ import {
   useManagedTunnelUsage,
 } from "../../cloud/managedRelayState";
 import { relayFailureReason } from "../../cloud/relayFailureReason";
+import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { relayEnvironmentDiscovery } from "../../state/relay";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { T3ConnectHostRequests } from "../cloud/HostRequests";
@@ -47,6 +55,17 @@ function linkedAtLabel(
       );
 }
 
+const DEREGISTER_TOAST_TYPE = {
+  removed: "success",
+  removed_cleanup_incomplete: "warning",
+  absent_cleanup_unknown: "warning",
+  already_absent: "info",
+  stale: "info",
+  unsupported: "warning",
+  still_listed: "error",
+  unconfirmed: "error",
+} as const satisfies Record<ManagedRelayDeregisterResult["outcome"], string>;
+
 function endpointLabel(
   environment: RelayClientEnvironmentRecord,
   resolve: MessageResolver,
@@ -58,18 +77,20 @@ function endpointLabel(
 
 function T3ConnectEnvironmentRow(props: {
   readonly environment: RelayClientEnvironmentRecord;
-  readonly confirmationOpen: boolean;
+  /** The record as it was when the confirmation opened, or null while closed. */
+  readonly confirming: RelayClientEnvironmentRecord | null;
   readonly mutationPending: boolean;
   readonly onConfirmationChange: (open: boolean) => void;
   readonly onDeregister: (environment: RelayClientEnvironmentRecord) => void;
 }) {
-  const { environment } = props;
+  const { environment, confirming } = props;
   const gt = useGT();
   const m = useMessages();
   const locale = useFormattingLocale();
+  const unsupported = deregisterResultText({ outcome: "unsupported" }, environment);
   return (
     <ClerkUserProfileRow icon={<ServerIcon className="size-4" />}>
-      <Collapsible open={props.confirmationOpen} onOpenChange={props.onConfirmationChange}>
+      <Collapsible open={confirming !== null} onOpenChange={props.onConfirmationChange}>
         <div className="flex items-start gap-4">
           <div className="min-w-0 flex-1">
             <h3 className="truncate text-sm leading-4.5 font-medium text-foreground">
@@ -95,20 +116,34 @@ function T3ConnectEnvironmentRow(props: {
               role="group"
               aria-label={gt`Confirm deregistration of ${{ environment: environment.label }}`}
             >
-              <h4 className="text-sm leading-4.5 font-semibold text-foreground">
-                <T>Deregister server</T>
-              </h4>
-              <p className="mt-1 text-xs leading-4.5 text-muted-foreground">
-                <T>
-                  “<Var>{environment.label}</Var>” will be removed from this account.
-                </T>
-              </p>
-              <p className="mt-4 max-w-xl text-xs leading-4.5 text-muted-foreground">
-                <T>
-                  T3 Connect access will be revoked, any managed tunnel will be removed, and a host
-                  space will become available. Local connections on your devices are not changed.
-                </T>
-              </p>
+              {confirming?.registrationId === undefined ? (
+                <>
+                  <h4 className="text-sm leading-4.5 font-semibold text-foreground">
+                    {m(unsupported.title)}
+                  </h4>
+                  <p className="mt-1 max-w-xl text-xs leading-4.5 text-muted-foreground">
+                    {m(unsupported.description)}
+                  </p>
+                </>
+              ) : (
+                <>
+                  <h4 className="text-sm leading-4.5 font-semibold text-foreground">
+                    <T>Deregister server</T>
+                  </h4>
+                  <p className="mt-1 text-xs leading-4.5 text-muted-foreground">
+                    <T>
+                      “<Var>{confirming.label}</Var>” will be removed from this account.
+                    </T>
+                  </p>
+                  <p className="mt-4 max-w-xl text-xs leading-4.5 text-muted-foreground">
+                    <T>
+                      T3 Connect access will be revoked, any managed tunnel will be removed, and a
+                      host space will become available. Local connections on your devices are not
+                      changed.
+                    </T>
+                  </p>
+                </>
+              )}
               <div className="mt-4 flex justify-end gap-2">
                 <Button
                   size="sm"
@@ -118,14 +153,16 @@ function T3ConnectEnvironmentRow(props: {
                 >
                   <T>Cancel</T>
                 </Button>
-                <Button
-                  size="sm"
-                  variant="destructive"
-                  disabled={props.mutationPending}
-                  onClick={() => props.onDeregister(environment)}
-                >
-                  {props.mutationPending ? gt`Deregistering…` : gt`Deregister`}
-                </Button>
+                {confirming?.registrationId === undefined ? null : (
+                  <Button
+                    size="sm"
+                    variant="destructive"
+                    disabled={props.mutationPending}
+                    onClick={() => props.onDeregister(confirming)}
+                  >
+                    {props.mutationPending ? gt`Deregistering…` : gt`Deregister`}
+                  </Button>
+                )}
               </div>
             </div>
           </div>
@@ -195,53 +232,93 @@ export function T3ConnectUserProfilePage() {
   });
   const [deregisteringEnvironmentId, setDeregisteringEnvironmentId] =
     useState<EnvironmentId | null>(null);
-  const [confirmingEnvironmentId, setConfirmingEnvironmentId] = useState<EnvironmentId | null>(
-    null,
-  );
+  const [confirming, setConfirming] = useState<RelayClientEnvironmentRecord | null>(null);
   const mutationPendingRef = useRef(false);
-  const [removedEnvironments, setRemovedEnvironments] = useState<{
+  // Hides a removed registration until the list refresh lands. A re-add has a new id and shows.
+  const [hiddenRegistrations, setHiddenRegistrations] = useState<{
     readonly accountId: string | null;
-    readonly linkedAtById: ReadonlyMap<EnvironmentId, string>;
-  }>({ accountId: null, linkedAtById: new Map() });
+    readonly ids: ReadonlySet<string>;
+  }>({ accountId: null, ids: new Set() });
 
-  const handleDeregister = async (environment: RelayClientEnvironmentRecord) => {
+  const showDeregisterResult = (
+    target: RelayClientEnvironmentRecord,
+    result: ManagedRelayDeregisterResult,
+  ) => {
+    const text = deregisterResultText(result, target);
+    const traceId = "cause" in result ? findErrorTraceId(result.cause) : null;
+    if ("cause" in result) {
+      console.warn("[t3-connect] Deregistration reply did not arrive", {
+        environmentId: target.environmentId,
+        outcome: result.outcome,
+        traceId,
+        cause: result.cause,
+      });
+    }
+    const cleanupOwed = deregisterCleanupOwed(result);
+    const toastId = toastManager.add(
+      stackedThreadToast({
+        type: DEREGISTER_TOAST_TYPE[result.outcome],
+        title: m(text.title),
+        description: m(text.description),
+        ...(cleanupOwed ? { timeout: 0 } : {}),
+        ...(cleanupOwed
+          ? {
+              actionProps: {
+                children: gt`Retry cleanup`,
+                onClick: () => {
+                  if (mutationPendingRef.current) return;
+                  toastManager.close(toastId);
+                  void handleDeregister(target);
+                },
+              },
+            }
+          : traceId
+            ? {
+                actionProps: {
+                  children: gt`Copy trace ID`,
+                  onClick: () => void navigator.clipboard?.writeText(traceId),
+                },
+                actionVariant: "outline",
+              }
+            : {}),
+        data: { hideCopyButton: true },
+      }),
+    );
+  };
+
+  const handleDeregister = async (target: RelayClientEnvironmentRecord) => {
     const accountId = environmentsState.accountId;
     if (!accountId || mutationPendingRef.current) return;
 
     mutationPendingRef.current = true;
-    setDeregisteringEnvironmentId(environment.environmentId);
-    const result = await deregisterEnvironment({
-      accountId,
-      environmentId: environment.environmentId,
-    });
+    setDeregisteringEnvironmentId(target.environmentId);
+    const result = await deregisterEnvironment({ accountId, environment: target });
     mutationPendingRef.current = false;
     setDeregisteringEnvironmentId(null);
-    setConfirmingEnvironmentId(null);
+    setConfirming(null);
 
+    // Drop a reply for an account that signed out or switched while it was in flight.
+    if (appAtomRegistry.get(managedRelaySessionAtom)?.accountId !== accountId) return;
     if (result._tag === "Success") {
-      setRemovedEnvironments((current) => {
-        const linkedAtById = new Map(current.accountId === accountId ? current.linkedAtById : []);
-        linkedAtById.set(environment.environmentId, environment.linkedAt);
-        return { accountId, linkedAtById };
-      });
+      const { registrationId } = target;
+      if (registrationId !== undefined && isDeregisteredResult(result.value)) {
+        setHiddenRegistrations((current) => ({
+          accountId,
+          ids: new Set(current.accountId === accountId ? current.ids : []).add(registrationId),
+        }));
+      }
       environmentsState.refresh();
       void refreshRelayEnvironments();
-      toastManager.add({
-        type: "success",
-        title: gt`Server deregistered`,
-        description: gt`T3 Connect access was revoked and a host space is now available.`,
-      });
+      showDeregisterResult(target, result.value);
       return;
     }
     if (isAtomCommandInterrupted(result)) return;
 
-    // The relay may have removed it before failing.
-    environmentsState.refresh();
     const cause = squashAtomCommandFailure(result);
     const message = thrownErrorMessage(cause, m) ?? gt`Could not deregister the server.`;
     const traceId = findErrorTraceId(cause);
     console.error("[t3-connect] Could not deregister environment", {
-      environmentId: environment.environmentId,
+      environmentId: target.environmentId,
       message,
       traceId,
       cause,
@@ -265,13 +342,14 @@ export function T3ConnectUserProfilePage() {
     );
   };
 
-  const removedEnvironmentLinkedAt =
-    removedEnvironments.accountId === environmentsState.accountId
-      ? removedEnvironments.linkedAtById
-      : new Map<EnvironmentId, string>();
+  const hiddenRegistrationIds =
+    hiddenRegistrations.accountId === environmentsState.accountId
+      ? hiddenRegistrations.ids
+      : new Set<string>();
   const environments = (environmentsState.data ?? []).filter(
     (environment) =>
-      removedEnvironmentLinkedAt.get(environment.environmentId) !== environment.linkedAt,
+      environment.registrationId === undefined ||
+      !hiddenRegistrationIds.has(environment.registrationId),
   );
   const usage = useManagedTunnelUsage();
   const hostRequests = useManagedRelayHostRequests();
@@ -316,11 +394,11 @@ export function T3ConnectUserProfilePage() {
               <T3ConnectEnvironmentRow
                 key={environment.environmentId}
                 environment={environment}
-                confirmationOpen={confirmingEnvironmentId === environment.environmentId}
-                mutationPending={deregisteringEnvironmentId !== null}
-                onConfirmationChange={(open) =>
-                  setConfirmingEnvironmentId(open ? environment.environmentId : null)
+                confirming={
+                  confirming?.environmentId === environment.environmentId ? confirming : null
                 }
+                mutationPending={deregisteringEnvironmentId !== null}
+                onConfirmationChange={(open) => setConfirming(open ? environment : null)}
                 onDeregister={(selected) => void handleDeregister(selected)}
               />
             ))}

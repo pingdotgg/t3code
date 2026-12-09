@@ -8,6 +8,7 @@ import {
   readManagedRelaySnapshotState,
   unlinkManagedRelayT3Chat,
 } from "@t3tools/client-runtime/relay";
+import type { ManagedRelayDeregisterInput } from "@t3tools/client-runtime/relay";
 import {
   createAtomCommandScheduler,
   createRuntimeCommand,
@@ -21,7 +22,6 @@ import {
   type RelayHostRequest,
   type RelayT3ChatLinkResponse,
 } from "@t3tools/contracts/relay";
-import type { EnvironmentId } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -54,8 +54,7 @@ export const deregisterManagedRelayEnvironmentCommand = createRuntimeCommand(
     scheduler: managedRelayMutationScheduler,
     concurrency: {
       mode: "serial",
-      key: (input: { readonly accountId: string; readonly environmentId: EnvironmentId }) =>
-        input.accountId,
+      key: (input: ManagedRelayDeregisterInput) => input.accountId,
     },
     execute: (input, registry) => deregisterManagedRelayEnvironment(registry, input),
   },

@@ -12,6 +12,7 @@ import {
   type RelayManagedEndpointProviderKind,
 } from "@t3tools/contracts/relay";
 import * as Cause from "effect/Cause";
+import * as Effect from "effect/Effect";
 import { AsyncResult } from "effect/reactivity";
 import { useLayoutEffect } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -23,6 +24,8 @@ const testState = vi.hoisted(() => ({
   snapshot: null as EnvironmentCloudLinkStateResult | null,
   renderedSnapshot: null as EnvironmentCloudLinkStateResult | null,
   relayProviderKind: null as RelayManagedEndpointProviderKind | null,
+  registrationId: null as string | null,
+  deregister: vi.fn(),
   getToken: vi.fn<() => Promise<string | null>>(),
   link: vi.fn(),
   unlink: vi.fn(),
@@ -41,7 +44,15 @@ vi.mock(import("@effect/atom-react"), async (original) => ({
         : [
             [
               "service",
-              { environment: { endpoint: { providerKind: testState.relayProviderKind } } },
+              {
+                environment: {
+                  environmentId: "service",
+                  endpoint: { providerKind: testState.relayProviderKind },
+                  ...(testState.registrationId === null
+                    ? {}
+                    : { registrationId: testState.registrationId }),
+                },
+              },
             ],
           ],
     ),
@@ -91,11 +102,18 @@ vi.mock(import("./cloudLinkState"), async (original) => ({
     refresh: testState.refreshLink,
   })) as never,
 }));
+vi.mock(import("./managedRelayState"), async (original) => ({
+  ...(await original()),
+  deregisterManagedRelayEnvironmentCommand: testState.deregister as never,
+  refreshManagedTunnelUsage: () => undefined,
+}));
 vi.mock(import("./publicConfig"), async (original) => ({
   ...(await original()),
   resolveRelayClerkTokenOptions: () => ({}) as never,
 }));
 
+import { managedRelaySessionAtom } from "@t3tools/client-runtime/relay";
+import { appAtomRegistry } from "../rpc/atomRegistry";
 import { CloudEnvironmentLinkError } from "./linkEnvironment";
 import { useCloudLinkController, type CloudLinkDesiredState } from "./useCloudLinkController";
 
@@ -148,17 +166,29 @@ function expectNoMutations() {
   expect(testState.preferences).not.toHaveBeenCalled();
 }
 
+function signIn(accountId = "account-1") {
+  appAtomRegistry.set(managedRelaySessionAtom, {
+    accountId,
+    readClerkToken: () => Effect.succeed("clerk-token"),
+  });
+}
+
+const toastTitles = () => testState.toast.mock.calls.map(([toast]) => toast.title);
+
 function setup() {
   testState.scopes = new Set(AuthAdministrativeClientScopes);
   testState.snapshot = linkedState;
   testState.renderedSnapshot = linkedState;
   testState.relayProviderKind = null;
+  testState.registrationId = null;
+  appAtomRegistry.set(managedRelaySessionAtom, null);
   testState.getToken.mockReset().mockResolvedValue("clerk-token");
   for (const command of [
     testState.link,
     testState.unlink,
     testState.preferences,
     testState.refreshDiscovery,
+    testState.deregister,
   ]) {
     command.mockReset().mockResolvedValue(AsyncResult.success({}));
   }
@@ -197,9 +227,78 @@ describe("useCloudLinkController", () => {
     testState.getToken.mockRejectedValueOnce(new Error("Cloud sign-in unavailable"));
 
     expect(await screen.reconcile({ managedTunnel: false, publish: false })).toBe(true);
-    expect(testState.unlink).toHaveBeenCalledExactlyOnceWith({ target, clerkToken: null });
+    expect(testState.unlink).toHaveBeenCalledExactlyOnceWith({ target });
+    expect(testState.deregister).not.toHaveBeenCalled();
+    expect(toastTitles()).toEqual(["Disconnected here only"]);
     expect(testState.link).not.toHaveBeenCalled();
     expect(testState.preferences).not.toHaveBeenCalled();
+  });
+
+  it("removes the account entry by the listed registration after the local unlink", async () => {
+    using _setup = setup();
+    signIn();
+    testState.relayProviderKind = "cloudflare_tunnel";
+    testState.registrationId = "registration-1";
+    testState.deregister.mockResolvedValueOnce(AsyncResult.success({ outcome: "removed" }));
+    await using screen = await mountController();
+
+    expect(await screen.reconcile({ managedTunnel: false, publish: false })).toBe(true);
+    expect(testState.unlink).toHaveBeenCalledExactlyOnceWith({ target });
+    expect(testState.deregister).toHaveBeenCalledExactlyOnceWith({
+      accountId: "account-1",
+      environment: expect.objectContaining({ registrationId: "registration-1" }),
+    });
+    expect(toastTitles()).toEqual(["Server deregistered"]);
+  });
+
+  it.each([
+    { name: "no registration id", registrationId: null, accountId: "account-1" },
+    { name: "a different account", registrationId: "registration-1", accountId: "account-2" },
+  ])("only disconnects locally with $name", async ({ registrationId, accountId }) => {
+    using _setup = setup();
+    signIn(accountId);
+    testState.relayProviderKind = "cloudflare_tunnel";
+    testState.registrationId = registrationId;
+    await using screen = await mountController();
+
+    expect(await screen.reconcile({ managedTunnel: false, publish: false })).toBe(true);
+    expect(testState.unlink).toHaveBeenCalledOnce();
+    expect(testState.deregister).not.toHaveBeenCalled();
+    expect(toastTitles()).toEqual(["Disconnected here only"]);
+  });
+
+  it.each([
+    {
+      name: "a stale registration",
+      result: AsyncResult.success({ outcome: "stale" }),
+      title: "Server was added again",
+    },
+    {
+      name: "a refused removal",
+      result: AsyncResult.failure(
+        Cause.fail(
+          new ManagedRelay.ManagedRelayRequestFailedError({
+            action: "unlink relay environment",
+            cause: null,
+            status: 403,
+          }),
+        ),
+      ),
+      title: "Disconnected here only",
+    },
+  ])("keeps the local disconnect done after $name", async ({ result, title }) => {
+    using _setup = setup();
+    signIn();
+    testState.relayProviderKind = "cloudflare_tunnel";
+    testState.registrationId = "registration-1";
+    testState.deregister.mockResolvedValueOnce(result);
+    await using screen = await mountController();
+
+    expect(await screen.reconcile({ managedTunnel: false, publish: false })).toBe(true);
+    expect(testState.unlink).toHaveBeenCalledOnce();
+    expect(testState.deregister).toHaveBeenCalledOnce();
+    expect(toastTitles()).toEqual([title]);
+    expect(screen.controller()?.operationError).toBeNull();
   });
 
   it("reports a relay tunnel cap refusal as tunnelLimit instead of an error", async () => {
