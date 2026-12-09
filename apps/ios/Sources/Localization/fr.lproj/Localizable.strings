@@ -24,7 +24,6 @@
 "%@ · %@\nThis review includes %lld inline comments." = "%@ · %@\nCette revue comprend %lld commentaires en ligne.";
 "%@ · %@ for reasoning" = "%@ · dont %@ pour le raisonnement";
 "%@ · %@ of observed input" = "%@ · %@ des entrées enregistrées";
-"%@ · %@ used" = "%@ · %@ utilisés";
 "%lld ahead in queue" = "%lld avant dans la file";
 "%lld ahead, %lld behind" = "%lld d’avance, %lld de retard";
 "%lld attempts" = "%lld tentatives";
@@ -64,6 +63,7 @@
 "Actions (%lld)" = "Actions (%lld)";
 "Activity" = "Activité";
 "Activity included in the report" = "Activité incluse dans le rapport";
+"Add route" = "Ajouter une route";
 "Add" = "Ajouter";
 "Add %@ to favorites" = "Ajouter %@ aux favoris";
 "Add a matching project on that machine first." = "Ajoutez d’abord un projet correspondant sur cette machine.";
@@ -109,6 +109,7 @@
 "All reviews" = "Toutes les revues";
 "All states" = "Tous les états";
 "All threads" = "Tous les fils";
+"Allow retries and repair" = "Autoriser les nouvelles tentatives et la réparation";
 "Allow" = "Autoriser";
 "Allow %@ to run %@?" = "Autoriser %@ à exécuter %@ ?";
 "Allow %@ to share app data with these sites?" = "Autoriser %@ à partager les données de l’app avec ces sites ?";
@@ -118,7 +119,6 @@
 "Allow guest links" = "Autoriser les liens invités";
 "Allow maintainer edits" = "Autoriser les modifications des mainteneurs";
 "Allow once" = "Autoriser une fois";
-"Allow Save in Place" = "Autoriser la modification de l’original";
 "Allow usage access for %@?" = "Autoriser l’accès aux données d’utilisation de %@ ?";
 "Allowed for this session" = "Autorisé pour cette session";
 "Allowed once" = "Autorisé une fois";
@@ -134,6 +134,7 @@
 "Append" = "Ajouter à la fin";
 "Append to draft" = "Ajouter à la fin du brouillon";
 "Append to the existing draft?" = "Ajouter à la fin du brouillon actuel ?";
+"Applies to all chats in this checkout. Save checks the original first. Use copies if others may edit the file. Repair always asks before replacing a damaged file." = "Ce réglage s’applique à toutes les discussions de cette copie de travail. L’original est vérifié avant l’enregistrement. Utilisez des copies si d’autres personnes peuvent modifier le fichier. La réparation demande toujours confirmation avant de remplacer un fichier endommagé.";
 "Approval closed" = "Approbation close";
 "Approval from %@" = "Approbation de %@";
 "Approval request" = "Demande d’approbation";
@@ -180,6 +181,7 @@
 "Branches" = "Branches";
 "Branches and worktrees" = "Branches et worktrees";
 "Branches and worktrees…" = "Branches et worktrees…";
+"Bring this thread's latest turn into its source" = "Ramener le dernier tour de ce fil dans sa source";
 "Browser" = "Navigateur";
 "Browser address" = "Adresse du navigateur";
 "Browser page" = "Page du navigateur";
@@ -329,6 +331,7 @@
 "Copy All" = "Tout copier";
 "Copy as Markdown" = "Copier en Markdown";
 "Delete thread…" = "Supprimer le fil…";
+"Discard all messages in this draft?" = "Supprimer tous les messages de ce brouillon ?";
 "Drag code" = "Faire glisser le code";
 "Copy checkout path" = "Copier le chemin du checkout";
 "Copy code" = "Copier le code";
@@ -605,6 +608,7 @@
 "Free disk space" = "Espace disque libre";
 "Full access" = "Accès complet";
 "Future messages will use %@. Uncommitted files stay in their current folder." = "Les prochains messages utiliseront %@. Les fichiers non validés resteront dans leur dossier.";
+"Full screen" = "Plein écran";
 "Git action failed" = "L’action git a échoué";
 "Git actions" = "Actions Git";
 "Git URL or owner/repository" = "URL Git ou propriétaire/dépôt";
@@ -763,6 +767,7 @@
 "Maximum age in minutes" = "Âge maximal en minutes";
 "MCP servers" = "Serveurs MCP";
 "Mentioning you" = "Qui vous mentionnent";
+"Merge back to source" = "Fusionner dans la source";
 "Merge" = "Fusionner";
 "Merge %@ into %@." = "Fusionner %@ dans %@.";
 "Merge method" = "Méthode de fusion";
@@ -1120,6 +1125,7 @@
 "Resume queue" = "Reprendre la file d’attente";
 "Resume when limits reset" = "Reprendre à la réinitialisation des limites";
 "Resumes %@." = "Reprise le %@.";
+"Retry setup" = "Relancer la configuration";
 "Retry" = "Réessayer";
 "Retry %@" = "Réessayer %@";
 "Retry clone" = "Relancer le clonage";
@@ -1168,6 +1174,7 @@
 "Right" = "Droite";
 "Risk" = "Risque";
 "Rotate device" = "Faire pivoter l’appareil";
+"Routes" = "Routes";
 "Row details" = "Détails des lignes";
 "Run tests" = "Lancer les tests";
 "Run" = "Exécution";
@@ -1181,12 +1188,12 @@
 "Runs use the destination thread’s model and permissions. Deleting the thread also deletes this task." = "Les exécutions utilisent le modèle et les autorisations du fil de destination. Supprimer le fil supprime aussi cette tâche.";
 "Same repository" = "Même dépôt";
 "Same repository path" = "Même chemin de dépôt";
+"Save checked edits" = "Enregistrer les modifications vérifiées";
 "Save the current text before restoring this message." = "Enregistrez le texte actuel avant de restaurer ce message.";
 "Save" = "Enregistrer";
 "Save a Copy" = "Enregistrer une copie";
 "Save a Copy…" = "Enregistrer une copie…";
 "Save all copies to Files" = "Enregistrer toutes les copies dans Fichiers";
-"Save and Repair can overwrite edits made at the same time. This setting applies to all chats in this folder. Tap Save or Repair separately." = "« Enregistrer » et « Réparer » peuvent écraser des modifications simultanées. Ce réglage vaut pour tous les fils de ce dossier. Touchez ensuite « Enregistrer » ou « Réparer ».";
 "Save copies only" = "Enregistrer uniquement des copies";
 "Save Copy…" = "Enregistrer la copie…";
 "Save current view" = "Enregistrer la vue actuelle";
@@ -1247,6 +1254,7 @@
 "Select threads" = "Sélectionner des fils";
 "Select Tokens to see activity." = "Sélectionnez « Tokens » pour voir l’activité.";
 "Select up to 128 additional folders." = "Sélectionnez jusqu’à 128 dossiers supplémentaires.";
+"Send now" = "Envoyer maintenant";
 "Send unconfirmed · Check send" = "Envoi non confirmé · Vérifier";
 "Send when connected" = "Envoyer à la reconnexion";
 "Send" = "Envoyer";
@@ -1537,6 +1545,7 @@
 "This link has no prompt." = "Ce lien ne contient aucun prompt.";
 "This link will stop working." = "Ce lien cessera de fonctionner.";
 "This machine cannot accept one of the files. Deselect it or choose another machine." = "Cette machine ne peut pas accepter l’un des fichiers. Désélectionnez-le ou choisissez une autre machine.";
+"This machine is already saved. In Settings, hold its name and choose Add route." = "Cette machine est déjà enregistrée. Dans Réglages, maintenez son nom appuyé et choisissez Ajouter une route.";
 "This permanently deletes the thread, its side chats, scheduled tasks and terminal history." = "Le fil, ses discussions annexes, ses tâches planifiées et son historique du terminal seront supprimés définitivement.";
 "This project cannot create a worktree. Choose a workspace before sending." = "Impossible de créer un worktree pour ce projet. Choisissez un espace de travail avant l’envoi.";
 "This project only" = "Ce projet uniquement";
@@ -1609,6 +1618,7 @@
 "Try Again" = "Réessayer";
 "Try again" = "Réessayer";
 "Turn %lld" = "Tour %lld";
+"Turn into project" = "Transformer en projet";
 "Turn off" = "Désactiver";
 "Turn on" = "Activer";
 "Turn on T3 Connect in Sharing & access on your computer." = "Sur votre ordinateur, activez T3 Connect dans « Partage et accès ».";
@@ -1648,6 +1658,7 @@
 "Update Draft" = "Mettre à jour le brouillon";
 "Update queued message" = "Mettre à jour le message en file d’attente";
 "Update saved view" = "Mettre à jour la vue enregistrée";
+"Update the host to send queued messages." = "Mettez l’hôte à jour pour envoyer les messages en attente.";
 "Updated from the server." = "Fichier mis à jour depuis le serveur.";
 "URL or localhost:port" = "URL ou localhost:port";
 "Usage" = "Utilisation";

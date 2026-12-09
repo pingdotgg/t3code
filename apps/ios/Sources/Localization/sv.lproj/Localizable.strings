@@ -24,7 +24,6 @@
 "%@ · %@\nThis review includes %lld inline comments." = "%@ · %@\nGranskningen innehåller %lld radkommentarer.";
 "%@ · %@ for reasoning" = "%@ · varav %@ för resonemang";
 "%@ · %@ of observed input" = "%@ · %@ av registrerade indata";
-"%@ · %@ used" = "%@ · %@ använt";
 "%lld ahead in queue" = "%lld före i kön";
 "%lld ahead, %lld behind" = "%lld före, %lld efter";
 "%lld attempts" = "%lld försök";
@@ -64,6 +63,7 @@
 "Actions (%lld)" = "Åtgärder (%lld)";
 "Activity" = "Aktivitet";
 "Activity included in the report" = "Aktivitet i rapporten";
+"Add route" = "Lägg till rutt";
 "Add" = "Lägg till";
 "Add %@ to favorites" = "Lägg till %@ i favoriter";
 "Add a matching project on that machine first." = "Lägg först till ett matchande projekt på den datorn.";
@@ -109,6 +109,7 @@
 "All reviews" = "Alla granskningar";
 "All states" = "Alla tillstånd";
 "All threads" = "Alla trådar";
+"Allow retries and repair" = "Tillåt nya försök och reparation";
 "Allow" = "Tillåt";
 "Allow %@ to run %@?" = "Vill du tillåta att %@ kör %@?";
 "Allow %@ to share app data with these sites?" = "Vill du tillåta att %@ delar appdata med de här webbplatserna?";
@@ -118,7 +119,6 @@
 "Allow guest links" = "Tillåt gästlänkar";
 "Allow maintainer edits" = "Tillåt ändringar från projektansvariga";
 "Allow once" = "Tillåt en gång";
-"Allow Save in Place" = "Tillåt att originalet skrivs över";
 "Allow usage access for %@?" = "Tillåta åtkomst till användningsdata för %@?";
 "Allowed for this session" = "Tillåtet för den här sessionen";
 "Allowed once" = "Tillåtet en gång";
@@ -134,6 +134,7 @@
 "Append" = "Lägg till sist";
 "Append to draft" = "Lägg till sist i utkastet";
 "Append to the existing draft?" = "Lägg till sist i det befintliga utkastet?";
+"Applies to all chats in this checkout. Save checks the original first. Use copies if others may edit the file. Repair always asks before replacing a damaged file." = "Gäller alla chattar i den här arbetskopian. Originalet kontrolleras innan filen sparas. Använd kopior om andra kan redigera filen. Du får alltid bekräfta innan en skadad fil ersätts vid reparation.";
 "Approval closed" = "Godkännande avslutat";
 "Approval from %@" = "Godkännande från %@";
 "Approval request" = "Begäran om godkännande";
@@ -180,6 +181,7 @@
 "Branches" = "Grenar";
 "Branches and worktrees" = "Grenar och worktrees";
 "Branches and worktrees…" = "Grenar och worktrees…";
+"Bring this thread's latest turn into its source" = "För in trådens senaste omgång i dess källa";
 "Browser" = "Webbläsare";
 "Browser address" = "Webbadress";
 "Browser page" = "Webbsida";
@@ -329,6 +331,7 @@
 "Copy All" = "Kopiera allt";
 "Copy as Markdown" = "Kopiera som Markdown";
 "Delete thread…" = "Radera tråd…";
+"Discard all messages in this draft?" = "Vill du kasta alla meddelanden i det här utkastet?";
 "Drag code" = "Dra kod";
 "Copy checkout path" = "Kopiera sökvägen till utcheckningen";
 "Copy code" = "Kopiera kod";
@@ -605,6 +608,7 @@
 "Free disk space" = "Ledigt diskutrymme";
 "Full access" = "Full åtkomst";
 "Future messages will use %@. Uncommitted files stay in their current folder." = "Kommande meddelanden använder %@. Filer som inte checkats in ligger kvar i sin mapp.";
+"Full screen" = "Helskärm";
 "Git action failed" = "Git-åtgärden misslyckades";
 "Git actions" = "Git-åtgärder";
 "Git URL or owner/repository" = "Git-URL eller ägare/arkiv";
@@ -763,6 +767,7 @@
 "Maximum age in minutes" = "Högsta ålder i minuter";
 "MCP servers" = "MCP-servrar";
 "Mentioning you" = "Där du nämns";
+"Merge back to source" = "Merga tillbaka till källan";
 "Merge" = "Merga";
 "Merge %@ into %@." = "Slå ihop %@ med målgrenen %@.";
 "Merge method" = "Metod för sammanslagning";
@@ -1120,6 +1125,7 @@
 "Resume queue" = "Återuppta kön";
 "Resume when limits reset" = "Återuppta när gränserna återställs";
 "Resumes %@." = "Återupptas %@.";
+"Retry setup" = "Försök konfigurera igen";
 "Retry" = "Försök igen";
 "Retry %@" = "Försök igen med %@";
 "Retry clone" = "Försök klona igen";
@@ -1168,6 +1174,7 @@
 "Right" = "Höger";
 "Risk" = "Risk";
 "Rotate device" = "Rotera enhet";
+"Routes" = "Rutter";
 "Row details" = "Radinformation";
 "Run tests" = "Kör tester";
 "Run" = "Körning";
@@ -1181,12 +1188,12 @@
 "Runs use the destination thread’s model and permissions. Deleting the thread also deletes this task." = "Körningar använder måltrådens modell och behörigheter. Om du tar bort tråden tas även uppgiften bort.";
 "Same repository" = "Samma repo";
 "Same repository path" = "Samma sökväg till repo";
+"Save checked edits" = "Spara kontrollerade ändringar";
 "Save the current text before restoring this message." = "Spara den nuvarande texten innan du återställer meddelandet.";
 "Save" = "Spara";
 "Save a Copy" = "Spara en kopia";
 "Save a Copy…" = "Spara en kopia…";
 "Save all copies to Files" = "Spara alla kopior i Filer";
-"Save and Repair can overwrite edits made at the same time. This setting applies to all chats in this folder. Tap Save or Repair separately." = "”Spara” och ”Reparera” kan skriva över ändringar som görs samtidigt. Inställningen gäller alla trådar i den här mappen. Tryck sedan på ”Spara” eller ”Reparera”.";
 "Save copies only" = "Spara bara kopior";
 "Save Copy…" = "Spara kopia…";
 "Save current view" = "Spara aktuell vy";
@@ -1247,6 +1254,7 @@
 "Select threads" = "Välj trådar";
 "Select Tokens to see activity." = "Välj Token för att se aktiviteten.";
 "Select up to 128 additional folders." = "Välj högst 128 ytterligare mappar.";
+"Send now" = "Skicka nu";
 "Send unconfirmed · Check send" = "Ej bekräftat · Kontrollera sändning";
 "Send when connected" = "Skicka vid anslutning";
 "Send" = "Skicka";
@@ -1537,6 +1545,7 @@
 "This link has no prompt." = "Den här länken har ingen prompt.";
 "This link will stop working." = "Länken slutar fungera.";
 "This machine cannot accept one of the files. Deselect it or choose another machine." = "Den här datorn kan inte ta emot en av filerna. Avmarkera filen eller välj en annan dator.";
+"This machine is already saved. In Settings, hold its name and choose Add route." = "Den här datorn är redan sparad. Håll ned namnet i Inställningar och välj Lägg till rutt.";
 "This permanently deletes the thread, its side chats, scheduled tasks and terminal history." = "Tråden, dess sidokonversationer, schemalagda uppgifter och terminalhistorik raderas permanent.";
 "This project cannot create a worktree. Choose a workspace before sending." = "Det går inte att skapa en worktree för det här projektet. Välj en arbetsyta innan du skickar.";
 "This project only" = "Endast det här projektet";
@@ -1609,6 +1618,7 @@
 "Try Again" = "Försök igen";
 "Try again" = "Försök igen";
 "Turn %lld" = "Omgång %lld";
+"Turn into project" = "Gör om till projekt";
 "Turn off" = "Stäng av";
 "Turn on" = "Slå på";
 "Turn on T3 Connect in Sharing & access on your computer." = "Aktivera T3 Connect under Delning och åtkomst på datorn.";
@@ -1648,6 +1658,7 @@
 "Update Draft" = "Uppdatera utkast";
 "Update queued message" = "Uppdatera köat meddelande";
 "Update saved view" = "Uppdatera sparad vy";
+"Update the host to send queued messages." = "Uppdatera värden för att skicka köade meddelanden.";
 "Updated from the server." = "Filen har uppdaterats från servern.";
 "URL or localhost:port" = "URL eller localhost:port";
 "Usage" = "Användning";

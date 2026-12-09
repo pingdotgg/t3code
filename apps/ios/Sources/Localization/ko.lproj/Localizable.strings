@@ -24,7 +24,6 @@
 "%@ · %@\nThis review includes %lld inline comments." = "%@ · %@\n이 리뷰에는 인라인 댓글이 %lld개 있습니다.";
 "%@ · %@ for reasoning" = "%@ · 이 중 추론에 %@ 사용";
 "%@ · %@ of observed input" = "%@ · 기록된 입력의 %@";
-"%@ · %@ used" = "%@ · %@ 사용";
 "%lld ahead in queue" = "앞에 %lld개 대기 중";
 "%lld ahead, %lld behind" = "%lld개 앞섬, %lld개 뒤처짐";
 "%lld attempts" = "시도 %lld회";
@@ -64,6 +63,7 @@
 "Actions (%lld)" = "작업(%lld개)";
 "Activity" = "활동";
 "Activity included in the report" = "보고서에 포함된 활동";
+"Add route" = "경로 추가";
 "Add" = "추가";
 "Add %@ to favorites" = "즐겨찾기에 %@ 추가";
 "Add a matching project on that machine first." = "먼저 해당 기기에 일치하는 프로젝트를 추가하세요.";
@@ -109,6 +109,7 @@
 "All reviews" = "모든 검토";
 "All states" = "모든 상태";
 "All threads" = "모든 스레드";
+"Allow retries and repair" = "재시도 및 복구 허용";
 "Allow" = "허용";
 "Allow %@ to run %@?" = "%@ 서버가 ‘%@’ 도구를 실행하도록 허용할까요?";
 "Allow %@ to share app data with these sites?" = "%@에서 이 사이트들과 앱 데이터를 공유하도록 허용할까요?";
@@ -118,7 +119,6 @@
 "Allow guest links" = "게스트 링크 허용";
 "Allow maintainer edits" = "관리자의 편집 허용";
 "Allow once" = "한 번 허용";
-"Allow Save in Place" = "덮어쓰기 허용";
 "Allow usage access for %@?" = "%@의 사용량 정보에 접근하도록 허용할까요?";
 "Allowed for this session" = "이번 세션에 허용됨";
 "Allowed once" = "한 번 허용됨";
@@ -134,6 +134,7 @@
 "Append" = "끝에 추가";
 "Append to draft" = "초안 끝에 추가";
 "Append to the existing draft?" = "기존 초안 끝에 추가할까요?";
+"Applies to all chats in this checkout. Save checks the original first. Use copies if others may edit the file. Repair always asks before replacing a damaged file." = "이 체크아웃의 모든 채팅에 적용됩니다. 저장하기 전에 원본을 확인합니다. 다른 사람도 파일을 편집할 수 있다면 사본을 사용하세요. 복구 시 손상된 파일을 교체하기 전에 항상 확인을 요청합니다.";
 "Approval closed" = "승인 종료";
 "Approval from %@" = "%@의 승인 요청";
 "Approval request" = "승인 요청";
@@ -180,6 +181,7 @@
 "Branches" = "브랜치";
 "Branches and worktrees" = "브랜치 및 워크트리";
 "Branches and worktrees…" = "브랜치 및 워크트리…";
+"Bring this thread's latest turn into its source" = "이 스레드의 최신 턴을 원본으로 가져오기";
 "Browser" = "브라우저";
 "Browser address" = "브라우저 주소";
 "Browser page" = "브라우저 페이지";
@@ -329,6 +331,7 @@
 "Copy All" = "모두 복사";
 "Copy as Markdown" = "Markdown으로 복사";
 "Delete thread…" = "스레드 삭제…";
+"Discard all messages in this draft?" = "이 초안의 모든 메시지를 버릴까요?";
 "Drag code" = "코드 드래그";
 "Copy checkout path" = "체크아웃 경로 복사";
 "Copy code" = "코드 복사";
@@ -605,6 +608,7 @@
 "Free disk space" = "디스크 여유 공간";
 "Full access" = "전체 액세스";
 "Future messages will use %@. Uncommitted files stay in their current folder." = "이후 메시지는 %@을(를) 사용합니다. 커밋하지 않은 파일은 현재 폴더에 남습니다.";
+"Full screen" = "전체 화면";
 "Git action failed" = "Git 작업 실패";
 "Git actions" = "Git 작업";
 "Git URL or owner/repository" = "Git URL 또는 소유자/저장소";
@@ -763,6 +767,7 @@
 "Maximum age in minutes" = "최대 경과 시간(분)";
 "MCP servers" = "MCP 서버";
 "Mentioning you" = "나를 멘션함";
+"Merge back to source" = "원본으로 다시 병합";
 "Merge" = "병합";
 "Merge %@ into %@." = "%@을(를) %@에 병합합니다.";
 "Merge method" = "병합 방식";
@@ -1120,6 +1125,7 @@
 "Resume queue" = "대기열 재개";
 "Resume when limits reset" = "한도 초기화 시 재개";
 "Resumes %@." = "%@에 재개됩니다.";
+"Retry setup" = "설정 다시 시도";
 "Retry" = "다시 시도";
 "Retry %@" = "%@ 다시 시도";
 "Retry clone" = "복제 다시 시도";
@@ -1168,6 +1174,7 @@
 "Right" = "오른쪽";
 "Risk" = "위험";
 "Rotate device" = "기기 회전";
+"Routes" = "경로";
 "Row details" = "행 세부 정보";
 "Run tests" = "테스트 실행";
 "Run" = "실행";
@@ -1181,12 +1188,12 @@
 "Runs use the destination thread’s model and permissions. Deleting the thread also deletes this task." = "실행 시 대상 스레드의 모델과 권한을 사용합니다. 스레드를 삭제하면 이 작업도 삭제됩니다.";
 "Same repository" = "같은 저장소";
 "Same repository path" = "저장소 경로가 같은 프로젝트";
+"Save checked edits" = "확인한 변경 사항 저장";
 "Save the current text before restoring this message." = "메시지를 복원하기 전에 현재 텍스트를 저장하세요.";
 "Save" = "저장";
 "Save a Copy" = "사본 저장";
 "Save a Copy…" = "사본 저장…";
 "Save all copies to Files" = "모든 사본을 파일 앱에 저장";
-"Save and Repair can overwrite edits made at the same time. This setting applies to all chats in this folder. Tap Save or Repair separately." = "‘저장’과 ‘복구’는 동시에 이루어진 다른 변경 사항을 덮어쓸 수 있습니다. 이 설정은 이 폴더의 모든 스레드에 적용됩니다. 설정한 뒤 ‘저장’ 또는 ‘복구’를 누르세요.";
 "Save copies only" = "사본만 저장";
 "Save Copy…" = "사본 저장…";
 "Save current view" = "현재 보기 저장";
@@ -1247,6 +1254,7 @@
 "Select threads" = "스레드 선택";
 "Select Tokens to see activity." = "활동을 보려면 ‘토큰’을 선택하세요.";
 "Select up to 128 additional folders." = "폴더를 최대 128개까지 추가로 선택할 수 있습니다.";
+"Send now" = "지금 보내기";
 "Send unconfirmed · Check send" = "전송 미확인 · 전송 확인";
 "Send when connected" = "다시 연결되면 보내기";
 "Send" = "보내기";
@@ -1537,6 +1545,7 @@
 "This link has no prompt." = "이 링크에는 프롬프트가 없습니다.";
 "This link will stop working." = "이 링크는 더 이상 작동하지 않습니다.";
 "This machine cannot accept one of the files. Deselect it or choose another machine." = "이 기기에서 받을 수 없는 파일이 있습니다. 해당 파일의 선택을 해제하거나 다른 기기를 선택하세요.";
+"This machine is already saved. In Settings, hold its name and choose Add route." = "이미 저장된 머신입니다. 설정에서 머신 이름을 길게 누르고 경로 추가를 선택하세요.";
 "This permanently deletes the thread, its side chats, scheduled tasks and terminal history." = "스레드와 관련 보조 채팅, 예약된 작업 및 터미널 기록을 영구적으로 삭제합니다.";
 "This project cannot create a worktree. Choose a workspace before sending." = "이 프로젝트에서는 워크트리를 만들 수 없습니다. 보내기 전에 작업 영역을 선택하세요.";
 "This project only" = "이 프로젝트만";
@@ -1609,6 +1618,7 @@
 "Try Again" = "다시 시도";
 "Try again" = "다시 시도";
 "Turn %lld" = "턴 %lld";
+"Turn into project" = "프로젝트로 전환";
 "Turn off" = "끄기";
 "Turn on" = "켜기";
 "Turn on T3 Connect in Sharing & access on your computer." = "컴퓨터의 ‘공유 및 액세스’에서 T3 Connect를 켜세요.";
@@ -1648,6 +1658,7 @@
 "Update Draft" = "초안 업데이트";
 "Update queued message" = "대기열 메시지 업데이트";
 "Update saved view" = "저장된 보기 업데이트";
+"Update the host to send queued messages." = "대기 중인 메시지를 보내려면 호스트를 업데이트하세요.";
 "Updated from the server." = "서버의 내용으로 업데이트했습니다.";
 "URL or localhost:port" = "URL 또는 localhost:포트";
 "Usage" = "사용량";

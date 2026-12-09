@@ -24,7 +24,6 @@
 "%@ · %@\nThis review includes %lld inline comments." = "%@ · %@\nКомментариев к строкам в этом ревью: %lld.";
 "%@ · %@ for reasoning" = "%@ · из них %@ на рассуждение";
 "%@ · %@ of observed input" = "%@ · %@ учтённого ввода";
-"%@ · %@ used" = "%@ · использовано %@";
 "%lld ahead in queue" = "В очереди впереди: %lld";
 "%lld ahead, %lld behind" = "Впереди на %lld, позади на %lld";
 "%lld attempts" = "Попыток: %lld";
@@ -64,6 +63,7 @@
 "Actions (%lld)" = "Действия (%lld)";
 "Activity" = "Активность";
 "Activity included in the report" = "Действия в отчёте";
+"Add route" = "Добавить маршрут";
 "Add" = "Добавить";
 "Add %@ to favorites" = "Добавить %@ в избранное";
 "Add a matching project on that machine first." = "Сначала добавьте соответствующий проект на том компьютере.";
@@ -109,6 +109,7 @@
 "All reviews" = "Все ревью";
 "All states" = "Все состояния";
 "All threads" = "Все треды";
+"Allow retries and repair" = "Разрешить повторные попытки и восстановление";
 "Allow" = "Разрешить";
 "Allow %@ to run %@?" = "Разрешить серверу %@ запустить инструмент %@?";
 "Allow %@ to share app data with these sites?" = "Разрешить %@ делиться данными приложения с этими сайтами?";
@@ -118,7 +119,6 @@
 "Allow guest links" = "Разрешить гостевые ссылки";
 "Allow maintainer edits" = "Разрешить правки мейнтейнерам";
 "Allow once" = "Разрешить один раз";
-"Allow Save in Place" = "Разрешить перезапись оригинала";
 "Allow usage access for %@?" = "Разрешить доступ к данным об использовании %@?";
 "Allowed for this session" = "Разрешено на этот сеанс";
 "Allowed once" = "Разрешено один раз";
@@ -134,6 +134,7 @@
 "Append" = "Добавить в конец";
 "Append to draft" = "Дополнить черновик";
 "Append to the existing draft?" = "Добавить в конец текущего черновика?";
+"Applies to all chats in this checkout. Save checks the original first. Use copies if others may edit the file. Repair always asks before replacing a damaged file." = "Применяется ко всем чатам в этой рабочей копии. Перед сохранением приложение проверяет оригинал. Если файл могут редактировать другие, используйте копии. При восстановлении всегда требуется подтверждение замены повреждённого файла.";
 "Approval closed" = "Запрос на одобрение закрыт";
 "Approval from %@" = "Подтверждение от %@";
 "Approval request" = "Запрос на одобрение";
@@ -180,6 +181,7 @@
 "Branches" = "Ветки";
 "Branches and worktrees" = "Ветки и рабочие деревья";
 "Branches and worktrees…" = "Ветки и рабочие деревья…";
+"Bring this thread's latest turn into its source" = "Перенести последний ход этого треда в его источник";
 "Browser" = "Браузер";
 "Browser address" = "Адрес в браузере";
 "Browser page" = "Страница браузера";
@@ -329,6 +331,7 @@
 "Copy All" = "Копировать всё";
 "Copy as Markdown" = "Копировать как Markdown";
 "Delete thread…" = "Удалить ветку…";
+"Discard all messages in this draft?" = "Удалить все сообщения из этого черновика?";
 "Drag code" = "Перетащить код";
 "Copy checkout path" = "Копировать путь к рабочей копии";
 "Copy code" = "Копировать код";
@@ -605,6 +608,7 @@
 "Free disk space" = "Свободное место на диске";
 "Full access" = "Полный доступ";
 "Future messages will use %@. Uncommitted files stay in their current folder." = "Новые сообщения будут использовать %@. Файлы без коммита останутся в текущей папке.";
+"Full screen" = "На весь экран";
 "Git action failed" = "Действие git не удалось";
 "Git actions" = "Действия Git";
 "Git URL or owner/repository" = "URL Git или владелец/репозиторий";
@@ -763,6 +767,7 @@
 "Maximum age in minutes" = "Максимальный возраст в минутах";
 "MCP servers" = "Серверы MCP";
 "Mentioning you" = "С упоминанием вас";
+"Merge back to source" = "Слить обратно в источник";
 "Merge" = "Слить";
 "Merge %@ into %@." = "Влить %@ в %@.";
 "Merge method" = "Способ слияния";
@@ -1120,6 +1125,7 @@
 "Resume queue" = "Возобновить очередь";
 "Resume when limits reset" = "Продолжить после сброса лимитов";
 "Resumes %@." = "Возобновится %@.";
+"Retry setup" = "Повторить настройку";
 "Retry" = "Повторить";
 "Retry %@" = "Повторить для %@";
 "Retry clone" = "Повторить клонирование";
@@ -1168,6 +1174,7 @@
 "Right" = "Вправо";
 "Risk" = "Риск";
 "Rotate device" = "Повернуть устройство";
+"Routes" = "Маршруты";
 "Row details" = "Сведения в строке";
 "Run tests" = "Запустить тесты";
 "Run" = "Запуск";
@@ -1181,12 +1188,12 @@
 "Runs use the destination thread’s model and permissions. Deleting the thread also deletes this task." = "При запуске используются модель и права целевого треда. При удалении треда удалится и задача.";
 "Same repository" = "Тот же репозиторий";
 "Same repository path" = "Тот же путь к репозиторию";
+"Save checked edits" = "Сохранять проверенные изменения";
 "Save the current text before restoring this message." = "Сохраните текущий текст перед восстановлением сообщения.";
 "Save" = "Сохранить";
 "Save a Copy" = "Сохранить копию";
 "Save a Copy…" = "Сохранить копию…";
 "Save all copies to Files" = "Сохранить все копии в «Файлы»";
-"Save and Repair can overwrite edits made at the same time. This setting applies to all chats in this folder. Tap Save or Repair separately." = "Команды «Сохранить» и «Исправить» могут перезаписать одновременные изменения. Настройка действует для всех тредов в этой папке. После выбора настройки нажмите «Сохранить» или «Исправить».";
 "Save copies only" = "Сохранять только копии";
 "Save Copy…" = "Сохранить копию…";
 "Save current view" = "Сохранить текущее представление";
@@ -1247,6 +1254,7 @@
 "Select threads" = "Выбрать треды";
 "Select Tokens to see activity." = "Выберите «Токены», чтобы увидеть активность.";
 "Select up to 128 additional folders." = "Выберите не более 128 дополнительных папок.";
+"Send now" = "Отправить сейчас";
 "Send unconfirmed · Check send" = "Нет подтверждения · Проверить отправку";
 "Send when connected" = "Отправить при подключении";
 "Send" = "Отправить";
@@ -1537,6 +1545,7 @@
 "This link has no prompt." = "В этой ссылке нет промпта.";
 "This link will stop working." = "Эта ссылка перестанет работать.";
 "This machine cannot accept one of the files. Deselect it or choose another machine." = "Этот компьютер не может принять один из файлов. Снимите с него отметку или выберите другой компьютер.";
+"This machine is already saved. In Settings, hold its name and choose Add route." = "Эта машина уже сохранена. В настройках нажмите и удерживайте её название, затем выберите «Добавить маршрут».";
 "This permanently deletes the thread, its side chats, scheduled tasks and terminal history." = "Ветка, её боковые чаты, запланированные задачи и история терминала будут удалены навсегда.";
 "This project cannot create a worktree. Choose a workspace before sending." = "В этом проекте нельзя создать рабочее дерево. Перед отправкой выберите рабочую область.";
 "This project only" = "Только этот проект";
@@ -1609,6 +1618,7 @@
 "Try Again" = "Попробовать снова";
 "Try again" = "Повторить";
 "Turn %lld" = "Ход %lld";
+"Turn into project" = "Превратить в проект";
 "Turn off" = "Выключить";
 "Turn on" = "Включить";
 "Turn on T3 Connect in Sharing & access on your computer." = "Включите T3 Connect в разделе «Общий доступ» на компьютере.";
@@ -1648,6 +1658,7 @@
 "Update Draft" = "Обновить черновик";
 "Update queued message" = "Обновить сообщение в очереди";
 "Update saved view" = "Обновить сохранённое представление";
+"Update the host to send queued messages." = "Обновите сервер, чтобы отправить сообщения из очереди.";
 "Updated from the server." = "Файл обновлён с сервера.";
 "URL or localhost:port" = "URL или localhost:порт";
 "Usage" = "Использование";

@@ -24,7 +24,6 @@
 "%@ · %@\nThis review includes %lld inline comments." = "%@ · %@\nこのレビューには行コメントが %lld 件あります。";
 "%@ · %@ for reasoning" = "%@ · うち推論に%@";
 "%@ · %@ of observed input" = "%@ · 記録された入力の%@";
-"%@ · %@ used" = "%@ · %@ 使用済み";
 "%lld ahead in queue" = "順番待ちの前に %lld 件";
 "%lld ahead, %lld behind" = "%lld 先行、%lld 遅れ";
 "%lld attempts" = "%lld 回試行";
@@ -64,6 +63,7 @@
 "Actions (%lld)" = "操作（%lld 件）";
 "Activity" = "アクティビティ";
 "Activity included in the report" = "レポートに含まれるアクティビティ";
+"Add route" = "ルートを追加";
 "Add" = "追加";
 "Add %@ to favorites" = "%@ をお気に入りに追加";
 "Add a matching project on that machine first." = "先にそのマシンに対応するプロジェクトを追加してください。";
@@ -109,6 +109,7 @@
 "All reviews" = "すべてのレビュー";
 "All states" = "すべての状態";
 "All threads" = "すべてのスレッド";
+"Allow retries and repair" = "再試行と修復を許可";
 "Allow" = "許可";
 "Allow %@ to run %@?" = "%1$@ が %2$@ を実行することを許可しますか？";
 "Allow %@ to share app data with these sites?" = "%@ がこれらのサイトとアプリのデータを共有することを許可しますか？";
@@ -118,7 +119,6 @@
 "Allow guest links" = "ゲストリンクを許可";
 "Allow maintainer edits" = "メンテナーによる編集を許可";
 "Allow once" = "1 回だけ許可";
-"Allow Save in Place" = "上書き保存を許可";
 "Allow usage access for %@?" = "%@ の使用状況へのアクセスを許可しますか？";
 "Allowed for this session" = "このセッションで許可済み";
 "Allowed once" = "今回のみ許可済み";
@@ -134,6 +134,7 @@
 "Append" = "末尾に追加";
 "Append to draft" = "下書きに追記";
 "Append to the existing draft?" = "既存の下書きの末尾に追加しますか？";
+"Applies to all chats in this checkout. Save checks the original first. Use copies if others may edit the file. Repair always asks before replacing a damaged file." = "この作業ディレクトリのすべてのチャットに適用されます。保存前に元のファイルを確認します。他の人も編集する場合はコピーを使用してください。修復時は、破損したファイルを置き換える前に必ず確認を求めます。";
 "Approval closed" = "承認受付終了";
 "Approval from %@" = "%@ からの承認";
 "Approval request" = "承認リクエスト";
@@ -180,6 +181,7 @@
 "Branches" = "ブランチ";
 "Branches and worktrees" = "ブランチとワークツリー";
 "Branches and worktrees…" = "ブランチとワークツリー…";
+"Bring this thread's latest turn into its source" = "このスレッドの最新のターンをソースに取り込みます";
 "Browser" = "ブラウザー";
 "Browser address" = "ブラウザのアドレス";
 "Browser page" = "ブラウザーのページ";
@@ -329,6 +331,7 @@
 "Copy All" = "すべてコピー";
 "Copy as Markdown" = "Markdown としてコピー";
 "Delete thread…" = "スレッドを削除…";
+"Discard all messages in this draft?" = "この下書きのすべてのメッセージを破棄しますか？";
 "Drag code" = "コードをドラッグ";
 "Copy checkout path" = "チェックアウトのパスをコピー";
 "Copy code" = "コードをコピー";
@@ -605,6 +608,7 @@
 "Free disk space" = "ディスクの空き容量";
 "Full access" = "フルアクセス";
 "Future messages will use %@. Uncommitted files stay in their current folder." = "今後のメッセージでは %@ を使用します。未コミットのファイルは現在のフォルダに残ります。";
+"Full screen" = "フルスクリーン";
 "Git action failed" = "Git の操作に失敗しました";
 "Git actions" = "Git 操作";
 "Git URL or owner/repository" = "Git URL または所有者/リポジトリ";
@@ -763,6 +767,7 @@
 "Maximum age in minutes" = "最大経過時間（分）";
 "MCP servers" = "MCP サーバー";
 "Mentioning you" = "自分へのメンションあり";
+"Merge back to source" = "ソースにマージして戻す";
 "Merge" = "マージ";
 "Merge %@ into %@." = "%1$@ を %2$@ にマージします。";
 "Merge method" = "マージ方法";
@@ -1120,6 +1125,7 @@
 "Resume queue" = "キューを再開";
 "Resume when limits reset" = "上限がリセットされたら再開";
 "Resumes %@." = "%@ に再開します。";
+"Retry setup" = "セットアップを再試行";
 "Retry" = "再試行";
 "Retry %@" = "%@ を再試行";
 "Retry clone" = "クローンを再試行";
@@ -1168,6 +1174,7 @@
 "Right" = "右";
 "Risk" = "リスク";
 "Rotate device" = "デバイスを回転";
+"Routes" = "ルート";
 "Row details" = "行の詳細";
 "Run tests" = "テストを実行";
 "Run" = "実行";
@@ -1181,12 +1188,12 @@
 "Runs use the destination thread’s model and permissions. Deleting the thread also deletes this task." = "実行には移動先のスレッドのモデルと権限を使います。スレッドを削除するとこのタスクも削除されます。";
 "Same repository" = "同じリポジトリ";
 "Same repository path" = "同じリポジトリパス";
+"Save checked edits" = "確認済みの編集を保存";
 "Save the current text before restoring this message." = "このメッセージを復元する前に、現在のテキストを保存してください。";
 "Save" = "保存";
 "Save a Copy" = "コピーを保存";
 "Save a Copy…" = "コピーを保存…";
 "Save all copies to Files" = "すべてのコピーを「ファイル」に保存";
-"Save and Repair can overwrite edits made at the same time. This setting applies to all chats in this folder. Tap Save or Repair separately." = "「保存」や「修復」で、同時に行われた変更が上書きされることがあります。この設定は、このフォルダーのすべてのスレッドに適用されます。設定後に「保存」または「修復」をタップしてください。";
 "Save copies only" = "コピーのみ保存";
 "Save Copy…" = "コピーを保存…";
 "Save current view" = "現在のビューを保存";
@@ -1247,6 +1254,7 @@
 "Select threads" = "スレッドを選択";
 "Select Tokens to see activity." = "利用状況を表示するには「トークン」を選択してください。";
 "Select up to 128 additional folders." = "追加で選択できるフォルダは 128 個までです。";
+"Send now" = "今すぐ送信";
 "Send unconfirmed · Check send" = "送信未確認 · 送信を確認";
 "Send when connected" = "再接続時に送信";
 "Send" = "送信";
@@ -1537,6 +1545,7 @@
 "This link has no prompt." = "このリンクにはプロンプトがありません。";
 "This link will stop working." = "このリンクは使えなくなります。";
 "This machine cannot accept one of the files. Deselect it or choose another machine." = "このマシンで受け取れないファイルがあります。そのファイルの選択を解除するか、別のマシンを選んでください。";
+"This machine is already saved. In Settings, hold its name and choose Add route." = "このマシンはすでに保存されています。設定でマシン名を長押しし、「ルートを追加」を選んでください。";
 "This permanently deletes the thread, its side chats, scheduled tasks and terminal history." = "スレッド、サイドチャット、スケジュール済みのタスク、ターミナル履歴を完全に削除します。";
 "This project cannot create a worktree. Choose a workspace before sending." = "このプロジェクトではワークツリーを作成できません。送信前にワークスペースを選択してください。";
 "This project only" = "このプロジェクトのみ";
@@ -1609,6 +1618,7 @@
 "Try Again" = "再試行";
 "Try again" = "再試行";
 "Turn %lld" = "ターン %lld";
+"Turn into project" = "プロジェクトに変換";
 "Turn off" = "オフにする";
 "Turn on" = "オンにする";
 "Turn on T3 Connect in Sharing & access on your computer." = "コンピュータの「共有とアクセス」で T3 Connect をオンにしてください。";
@@ -1648,6 +1658,7 @@
 "Update Draft" = "下書きを更新";
 "Update queued message" = "キュー内のメッセージを更新";
 "Update saved view" = "保存済みビューを更新";
+"Update the host to send queued messages." = "送信待ちのメッセージを送るにはホストを更新してください。";
 "Updated from the server." = "サーバーの内容に更新しました。";
 "URL or localhost:port" = "URL または localhost:ポート";
 "Usage" = "使用量";

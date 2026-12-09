@@ -24,7 +24,6 @@
 "%@ · %@\nThis review includes %lld inline comments." = "%@ · %@\n本次审核包含 %lld 条行内评论。";
 "%@ · %@ for reasoning" = "%@ · 其中 %@ 用于推理";
 "%@ · %@ of observed input" = "%@ · 占已记录输入的 %@";
-"%@ · %@ used" = "%@ · 已用 %@";
 "%lld ahead in queue" = "队列前方还有 %lld 项";
 "%lld ahead, %lld behind" = "领先 %lld，落后 %lld";
 "%lld attempts" = "尝试 %lld 次";
@@ -64,6 +63,7 @@
 "Actions (%lld)" = "操作（%lld）";
 "Activity" = "活动";
 "Activity included in the report" = "报告中包含的活动";
+"Add route" = "添加线路";
 "Add" = "添加";
 "Add %@ to favorites" = "将 %@ 添加到收藏";
 "Add a matching project on that machine first." = "请先在那台机器上添加匹配的项目。";
@@ -109,6 +109,7 @@
 "All reviews" = "所有审查";
 "All states" = "所有状态";
 "All threads" = "全部会话";
+"Allow retries and repair" = "允许重试和修复";
 "Allow" = "允许";
 "Allow %@ to run %@?" = "允许 %@ 运行 %@？";
 "Allow %@ to share app data with these sites?" = "允许 %@ 与这些网站共享应用数据吗？";
@@ -118,7 +119,6 @@
 "Allow guest links" = "允许访客链接";
 "Allow maintainer edits" = "允许维护者编辑";
 "Allow once" = "允许一次";
-"Allow Save in Place" = "允许覆盖原文件";
 "Allow usage access for %@?" = "允许访问 %@ 的用量数据？";
 "Allowed for this session" = "本次会话已允许";
 "Allowed once" = "已允许一次";
@@ -134,6 +134,7 @@
 "Append" = "追加";
 "Append to draft" = "追加到草稿";
 "Append to the existing draft?" = "追加到现有草稿末尾？";
+"Applies to all chats in this checkout. Save checks the original first. Use copies if others may edit the file. Repair always asks before replacing a damaged file." = "适用于此工作副本中的所有聊天。保存前会先检查原文件。如果其他人也可能编辑此文件，请使用副本。修复时，在替换受损文件前始终会要求确认。";
 "Approval closed" = "审批已结束";
 "Approval from %@" = "来自 %@ 的审批";
 "Approval request" = "审批请求";
@@ -180,6 +181,7 @@
 "Branches" = "分支";
 "Branches and worktrees" = "分支与工作树";
 "Branches and worktrees…" = "分支与工作树…";
+"Bring this thread's latest turn into its source" = "将此会话的最新轮次带入其来源";
 "Browser" = "浏览器";
 "Browser address" = "浏览器地址";
 "Browser page" = "浏览器页面";
@@ -329,6 +331,7 @@
 "Copy All" = "全部复制";
 "Copy as Markdown" = "复制为 Markdown";
 "Delete thread…" = "删除对话…";
+"Discard all messages in this draft?" = "要丢弃此草稿中的所有消息吗？";
 "Drag code" = "拖动代码";
 "Copy checkout path" = "复制工作副本路径";
 "Copy code" = "复制代码";
@@ -605,6 +608,7 @@
 "Free disk space" = "可用磁盘空间";
 "Full access" = "完全访问";
 "Future messages will use %@. Uncommitted files stay in their current folder." = "后续消息将使用 %@。未提交的文件保留在当前文件夹中。";
+"Full screen" = "全屏";
 "Git action failed" = "Git 操作失败";
 "Git actions" = "Git 操作";
 "Git URL or owner/repository" = "Git 地址或所有者/仓库";
@@ -763,6 +767,7 @@
 "Maximum age in minutes" = "最长时限（分钟）";
 "MCP servers" = "MCP 服务器";
 "Mentioning you" = "提及你";
+"Merge back to source" = "合并回来源";
 "Merge" = "合并";
 "Merge %@ into %@." = "将 %@ 合并到 %@。";
 "Merge method" = "合并方式";
@@ -1120,6 +1125,7 @@
 "Resume queue" = "恢复队列";
 "Resume when limits reset" = "限额重置后继续";
 "Resumes %@." = "%@ 继续。";
+"Retry setup" = "重试设置";
 "Retry" = "重试";
 "Retry %@" = "重试 %@";
 "Retry clone" = "重试克隆";
@@ -1168,6 +1174,7 @@
 "Right" = "向右";
 "Risk" = "风险";
 "Rotate device" = "旋转设备";
+"Routes" = "线路";
 "Row details" = "行详情";
 "Run tests" = "运行测试";
 "Run" = "运行";
@@ -1181,12 +1188,12 @@
 "Runs use the destination thread’s model and permissions. Deleting the thread also deletes this task." = "运行时使用目标会话的模型和权限。删除该会话也会删除此任务。";
 "Same repository" = "同一仓库";
 "Same repository path" = "相同的仓库路径";
+"Save checked edits" = "保存已检查的更改";
 "Save the current text before restoring this message." = "请先保存当前文本，再恢复此消息。";
 "Save" = "保存";
 "Save a Copy" = "保存副本";
 "Save a Copy…" = "保存副本…";
 "Save all copies to Files" = "将所有副本保存到“文件”";
-"Save and Repair can overwrite edits made at the same time. This setting applies to all chats in this folder. Tap Save or Repair separately." = "“保存”和“修复”可能会覆盖同时进行的其他修改。此设置适用于此文件夹中的所有会话。设置后仍需轻点“保存”或“修复”。";
 "Save copies only" = "仅保存副本";
 "Save Copy…" = "保存副本…";
 "Save current view" = "保存当前视图";
@@ -1247,6 +1254,7 @@
 "Select threads" = "选择会话";
 "Select Tokens to see activity." = "选择“token”查看活动。";
 "Select up to 128 additional folders." = "最多可额外选择 128 个文件夹。";
+"Send now" = "立即发送";
 "Send unconfirmed · Check send" = "发送未确认 · 检查发送状态";
 "Send when connected" = "连接后发送";
 "Send" = "发送";
@@ -1537,6 +1545,7 @@
 "This link has no prompt." = "此链接不包含提示词。";
 "This link will stop working." = "此链接将失效。";
 "This machine cannot accept one of the files. Deselect it or choose another machine." = "这台机器无法接收其中一个文件。请取消选择该文件或选择其他机器。";
+"This machine is already saved. In Settings, hold its name and choose Add route." = "此机器已保存。在设置中长按机器名称，然后选择“添加线路”。";
 "This permanently deletes the thread, its side chats, scheduled tasks and terminal history." = "这将永久删除该对话及其分支聊天、定时任务和终端历史记录。";
 "This project cannot create a worktree. Choose a workspace before sending." = "此项目无法创建工作树。请先选择工作区，再发送。";
 "This project only" = "仅此项目";
@@ -1609,6 +1618,7 @@
 "Try Again" = "重试";
 "Try again" = "重试";
 "Turn %lld" = "第 %lld 轮";
+"Turn into project" = "转换为项目";
 "Turn off" = "关闭";
 "Turn on" = "开启";
 "Turn on T3 Connect in Sharing & access on your computer." = "在电脑的“共享与访问”中启用 T3 Connect。";
@@ -1648,6 +1658,7 @@
 "Update Draft" = "更新草稿";
 "Update queued message" = "更新排队消息";
 "Update saved view" = "更新已保存视图";
+"Update the host to send queued messages." = "请更新主机以发送队列中的消息。";
 "Updated from the server." = "已从服务器更新文件。";
 "URL or localhost:port" = "网址或 localhost:端口";
 "Usage" = "用量";
