@@ -35,6 +35,7 @@ const mocks = vi.hoisted(() => ({
   voiceCapable: new Set<string>(),
   cloudVoiceCapable: new Set<string>(),
   canDictate: new Set<string>(),
+  dictationDenied: new Set<string>(),
   prepared: new Map<string, unknown>(),
   primaryEnvironmentId: "primary-env",
   statusRequests: [] as string[],
@@ -50,6 +51,7 @@ const mocks = vi.hoisted(() => ({
   platforms: [] as string[],
   microphoneRequests: [] as string[],
   transcribeCalls: [] as string[],
+  sentOn: [] as unknown[],
   cleanupCalls: [] as string[],
   cleanupDraft: vi.fn(),
   cleanupOptions: [] as SpeechPostProcessingOptions[],
@@ -67,6 +69,7 @@ vi.mock("../components/sidebar/mainAppLocation", () => ({
 }));
 vi.mock("../state/session", () => ({
   useEnvironmentScope: (id: string) => mocks.canDictate.has(id),
+  useEnvironmentScopeDenied: (id: string | null) => id !== null && mocks.dictationDenied.has(id),
   usePreparedConnection: (environmentId: string | null) => {
     if (!environmentId || !mocks.connected.has(environmentId)) return Option.none();
     let prepared = mocks.prepared.get(environmentId);
@@ -178,15 +181,16 @@ vi.mock("./appleSpeech", () => ({
 }));
 vi.mock("./browserVoiceInput", () => ({
   createAppleSpeechVoiceInputPlatform: (
-    input: Omit<Parameters<typeof createBrowserVoiceInputPlatform>[0], "prepared">,
+    input: Omit<Parameters<typeof createBrowserVoiceInputPlatform>[0], "getPrepared">,
   ) => mockPlatform("apple-speech", input),
   createBrowserVoiceInputPlatform: (input: Parameters<typeof createBrowserVoiceInputPlatform>[0]) =>
-    mockPlatform(input.prepared.environmentId, input),
+    mockPlatform(input.getPrepared().environmentId, input),
 }));
 
 function mockPlatform(
   environmentId: string,
-  input: Omit<Parameters<typeof createBrowserVoiceInputPlatform>[0], "prepared">,
+  input: Omit<Parameters<typeof createBrowserVoiceInputPlatform>[0], "getPrepared"> &
+    Partial<Pick<Parameters<typeof createBrowserVoiceInputPlatform>[0], "getPrepared">>,
 ) {
   mocks.platforms.push(environmentId);
   return {
@@ -204,6 +208,7 @@ function mockPlatform(
         return {
           locale: "en",
           transcribe: async () => {
+            if (input.getPrepared) mocks.sentOn.push(input.getPrepared());
             mocks.transcribeCalls.push(
               input.cloudProvider
                 ? `${[input.cloudProvider, (input as { cloudModel?: string }).cloudModel].filter(Boolean).join(":")} via ${environmentId}`
@@ -233,6 +238,7 @@ function setup(options: { readonly destination?: string | null } = {}) {
   mocks.voiceCapable = new Set(["primary-env", THREAD_ENV, "env-a", "env-b"]);
   mocks.cloudVoiceCapable.clear();
   mocks.canDictate = new Set(mocks.voiceCapable);
+  mocks.dictationDenied.clear();
   mocks.prepared.clear();
   mocks.statusRequests = [];
   mocks.statusUnavailable = false;
@@ -247,6 +253,7 @@ function setup(options: { readonly destination?: string | null } = {}) {
   mocks.platforms = [];
   mocks.microphoneRequests = [];
   mocks.transcribeCalls = [];
+  mocks.sentOn = [];
   mocks.cleanupCalls = [];
   mocks.cleanupDraft.mockClear();
   mocks.cleanupOptions = [];
@@ -272,6 +279,8 @@ function Probe(props: {
   readonly showWizard?: boolean;
   readonly ownerKey?: string;
   readonly persistent?: boolean;
+  readonly disabled?: boolean;
+  readonly environmentUnavailable?: boolean;
 }) {
   const value = useEnvironmentSpeechInput({
     environmentId: THREAD_ENV as EnvironmentId,
@@ -279,6 +288,8 @@ function Probe(props: {
     projectName: props.projectName,
     cleanup: props.cleanup,
     ownerKey: props.ownerKey ?? "draft",
+    disabled: props.disabled,
+    environmentUnavailable: props.environmentUnavailable,
     persistentDraft: props.persistent
       ? {
           readStoredText: () => mocks.storedDraft,
@@ -391,6 +402,52 @@ it.each([["revoked", null]])(
     expect(mocks.committed).not.toHaveBeenCalled();
   },
 );
+
+it("keeps recording across a reconnect and sends the take on the new connection", async () => {
+  setup({ destination: "env-a" });
+  await using screen = await render(<Probe />);
+  await act(() => mocks.voice.start());
+  expect(mocks.voice.state.phase).toBe("recording");
+  mocks.connected.delete("env-a");
+  mocks.prepared.delete("env-a");
+  // The thread composer reports its environment unavailable while the connection is down.
+  await screen.rerender(<Probe environmentUnavailable />);
+  expect(mocks.voice.state.phase).toBe("recording");
+  mocks.connected.add("env-a");
+  await screen.rerender(<Probe />);
+  expect(mocks.voice.state.phase).toBe("recording");
+  await act(() => mocks.voice.stop());
+  expect(mocks.platforms).toEqual(["env-a"]);
+  expect(mocks.sentOn).toEqual([mocks.prepared.get("env-a")]);
+  expect(mocks.committed).toHaveBeenCalledExactlyOnceWith("dictated", expect.anything());
+});
+
+it("abandons a take when the transcription environment denies dictation", async () => {
+  setup({ destination: "env-a" });
+  await using screen = await render(<Probe />);
+  await act(() => mocks.voice.start());
+  expect(mocks.voice.state.phase).toBe("recording");
+  mocks.canDictate.delete("env-a");
+  mocks.dictationDenied.add("env-a");
+  await screen.rerender(<Probe />);
+  expect(mocks.voice.state.phase).toBe("idle");
+  mocks.canDictate.add("env-a");
+  mocks.dictationDenied.delete("env-a");
+  await screen.rerender(<Probe />);
+  await act(() => mocks.voice.stop());
+  expect(mocks.transcribeCalls).toEqual([]);
+  expect(mocks.committed).not.toHaveBeenCalled();
+});
+
+it("abandons a take when its editor becomes disabled", async () => {
+  setup({ destination: "env-a" });
+  await using screen = await render(<Probe />);
+  await act(() => mocks.voice.start());
+  expect(mocks.voice.state.phase).toBe("recording");
+  await screen.rerender(<Probe disabled />);
+  expect(mocks.voice.state.phase).toBe("idle");
+  expect(mocks.transcribeCalls).toEqual([]);
+});
 
 it.each([true])(
   "transcribes on this Mac with Apple Speech, never an environment, when available is %s",

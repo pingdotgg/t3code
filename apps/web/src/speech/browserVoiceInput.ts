@@ -29,7 +29,8 @@ import { m } from "../i18n/messages";
 const isVoiceTranscriptionError = Schema.is(VoiceTranscriptionError);
 
 export function createBrowserVoiceInputPlatform(input: {
-  readonly prepared: PreparedConnection;
+  /** Read per request, so a recording made across a reconnect still reaches its environment. */
+  readonly getPrepared: () => PreparedConnection;
   readonly cloudProvider?: CloudSpeechProvider | undefined;
   /** The exact OpenRouter model the grant names; required with that provider. */
   readonly cloudModel?: CloudSpeechModelId | undefined;
@@ -43,7 +44,7 @@ export function createBrowserVoiceInputPlatform(input: {
   readonly onText: (text: SpeechStreamText) => void;
   readonly onError: (message: string, code?: VoiceInputErrorCode) => void;
 }) {
-  return createBrowserPcmCapture(input, async (options, canStream) => {
+  return createBrowserPcmCapture(input, async (options, canStream, loseStream) => {
     const onStatus = input.getStatusListener?.();
     const recordingOptions = input.getTranscriptionOptions();
     const streamingEnabled = input.getStreamingEnabled();
@@ -57,7 +58,7 @@ export function createBrowserVoiceInputPlatform(input: {
         const result = await runEnvironmentSpeech(
           input.cloudProvider
             ? transcribeCloudPcm(
-                input.prepared,
+                input.getPrepared(),
                 input.cloudProvider,
                 pcm,
                 recordingOptions,
@@ -65,7 +66,7 @@ export function createBrowserVoiceInputPlatform(input: {
                 input.cloudModel,
               )
             : transcribeEnvironmentPcm(
-                input.prepared,
+                input.getPrepared(),
                 pcm,
                 recordingOptions,
                 input.hasAudioConsent,
@@ -91,7 +92,7 @@ export function createBrowserVoiceInputPlatform(input: {
           message: m(msg("Choose an OpenRouter model in Settings → Voice.")),
         });
       await runEnvironmentSpeech(
-        requireCloudSpeechKey(input.prepared, input.cloudProvider),
+        requireCloudSpeechKey(input.getPrepared(), input.cloudProvider),
         options,
       );
       throwIfVoiceTranscriptionAborted(options.signal);
@@ -100,7 +101,10 @@ export function createBrowserVoiceInputPlatform(input: {
         transcribe: transcribeRecording,
       };
     }
-    const status = await runEnvironmentSpeech(getEnvironmentSpeechStatus(input.prepared), options);
+    const status = await runEnvironmentSpeech(
+      getEnvironmentSpeechStatus(input.getPrepared()),
+      options,
+    );
     throwIfVoiceTranscriptionAborted(options.signal);
     onStatus?.(status);
     throwIfVoiceTranscriptionAborted(options.signal);
@@ -130,7 +134,10 @@ export function createBrowserVoiceInputPlatform(input: {
     ) {
       return batch;
     }
-    const url = await runEnvironmentSpeech(getEnvironmentSpeechStreamUrl(input.prepared), options);
+    const url = await runEnvironmentSpeech(
+      getEnvironmentSpeechStreamUrl(input.getPrepared()),
+      options,
+    );
     if (!canStream()) return batch;
     return {
       locale: nativeStreaming ? language : batchLocale,
@@ -141,7 +148,7 @@ export function createBrowserVoiceInputPlatform(input: {
         options: recordingOptions,
         signal: options.signal,
         onText: input.onText,
-        onError: (error) => input.onError(error.message),
+        onError: loseStream,
       }),
     };
   });

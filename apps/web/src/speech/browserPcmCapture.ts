@@ -28,6 +28,8 @@ export function createBrowserPcmCapture(
   prepare: (
     options: VoiceTranscriptionOptions,
     canStream: () => boolean,
+    /** The live stream failed; the kept audio is transcribed as a recording instead. */
+    loseStream: () => void,
   ) => Promise<PreparedBrowserTranscription>,
 ) {
   let stream: MediaStream | undefined;
@@ -119,8 +121,9 @@ export function createBrowserPcmCapture(
             input.onLevel(data);
             return;
           }
-          if (feed) feed(data);
-          else chunks.push(data);
+          // Kept while streaming too, so a dropped stream still leaves the take to send.
+          chunks.push(data);
+          feed?.(data);
         };
         node.onprocessorerror = () => {
           stopped?.reject(new Error(m(msg("Microphone processing failed."))));
@@ -193,16 +196,22 @@ export function createBrowserPcmCapture(
         };
         const canStream = () => acceptingAudio && !options.signal.aborted;
         let streaming: VoiceStreamingSession | undefined;
+        let streamLost = false;
+        const loseStream = () => {
+          streamLost = true;
+          if (!streaming) return;
+          streaming = undefined;
+          feed = undefined;
+        };
         let destination: PreparedBrowserTranscription | undefined;
-        const pending = prepare(options, canStream)
+        const pending = prepare(options, canStream, loseStream)
           .then((prepared) => {
             options.signal.throwIfAborted();
             destination = prepared;
-            if (canStream() && prepared.streaming) {
+            if (canStream() && prepared.streaming && !streamLost) {
               streaming = prepared.streaming;
               feed = prepared.streaming.feed;
               for (const chunk of chunks) feed(chunk);
-              chunks = [];
             }
             return prepared;
           })
