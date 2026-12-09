@@ -133,6 +133,7 @@ type WatchEndReason =
   | "unreadable"
   | "comment-limit"
   | "settled"
+  | "moved"
   | "subagent"
   | "stopped";
 
@@ -579,11 +580,13 @@ export const make = Effect.gen(function* () {
 
   // A merged snapshot still gets one read, so the wake can name the merge commit.
   const endsWithoutRead = ({ thread }: WatchTarget): WatchEndReason | undefined =>
-    thread.settledOverride === "settled" || thread.settledAt !== null
-      ? "settled"
-      : thread.lineage.relationshipToParent === "subagent"
-        ? "subagent"
-        : undefined;
+    thread.handoff?.state === "departed"
+      ? "moved"
+      : thread.settledOverride === "settled" || thread.settledAt !== null
+        ? "settled"
+        : thread.lineage.relationshipToParent === "subagent"
+          ? "subagent"
+          : undefined;
 
   const eachTarget = <E>(
     group: WatchGroup,
@@ -807,6 +810,8 @@ export const make = Effect.gen(function* () {
         ending.push([target, reason]);
         continue;
       }
+      // The watch must survive a failed handoff, but it cannot wake the source during the move.
+      if (target.thread.handoff?.state === "departing") continue;
       // Group by project because checkout access differs; one failure must not end another project's watches.
       const key = `${target.thread.projectId} ${threadPullRequestKeyOf(target.link)}`;
       byPullRequest.set(key, [...(byPullRequest.get(key) ?? []), target]);
@@ -985,11 +990,10 @@ export const make = Effect.gen(function* () {
     yield* forkParked(
       Stream.runForEach(engine.streamDomainEvents, (event) => {
         if (event.type !== "thread.pull-request-synced") return Effect.void;
-        const unread = visibleThreadPullRequests(event.payload.pullRequests ?? []).flatMap(
-          (link) =>
-            link.watch === undefined || lives.has(lifeKeyOf(event.threadId, link, link.watch))
-              ? []
-              : [threadPullRequestKeyOf(link)],
+        const unread = visibleThreadPullRequests(event.payload.pullRequests ?? []).flatMap((link) =>
+          link.watch === undefined || lives.has(lifeKeyOf(event.threadId, link, link.watch))
+            ? []
+            : [threadPullRequestKeyOf(link)],
         );
         return Effect.forEach(new Set(unread), readOnChange, { discard: true });
       }).pipe(Effect.catchCause(logFailure("pull request watch event stream failed", {}))),

@@ -7,7 +7,7 @@ import {
 import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { useProjects, useThreadShell } from "../state/entities";
-import { tryOpenExternalUrl } from "../lib/openExternalUrl";
+import { tryOpenWebLink } from "../lib/openExternalUrl";
 import { appAtomRegistry } from "../state/atom-registry";
 import { environmentServerConfigsAtom } from "../state/server";
 import { issueTrackerEnvironment } from "../state/issueTrackers";
@@ -17,6 +17,13 @@ import { withKnownPullRequestSummary } from "../state/use-thread-pr";
 
 let linkNavigationId = 0;
 const nextLinkNavigationId = () => ++linkNavigationId;
+
+// Only the newest press may navigate once its lookups return, so a slow older one cannot cover it.
+let latestPress = 0;
+function takeLatestPress(): () => boolean {
+  const press = ++latestPress;
+  return () => press === latestPress;
+}
 
 type PullRequestContext = { readonly environmentId: string; readonly projectId: string };
 
@@ -34,6 +41,7 @@ export function useNavigateToPullRequest(options?: { readonly replace?: boolean 
     reportDefect: false,
   });
   return async (url: string, context: PullRequestContext | null) => {
+    const isLatestPress = takeLatestPress();
     // Read at press time so a config push does not hand every link a new handler.
     const serverConfigs = appAtomRegistry.get(environmentServerConfigsAtom);
     const destination = nativePullRequestDestination(url, context, projects, (environmentId) =>
@@ -50,6 +58,7 @@ export function useNavigateToPullRequest(options?: { readonly replace?: boolean 
         issuesEnabled && isStandaloneIssueLink(url)
           ? await readTrackerConnections({ environmentId, input: {} })
           : null;
+      if (!isLatestPress()) return true;
       const issue =
         issuesEnabled && context !== null
           ? resolveIssueLinkTarget({
@@ -59,10 +68,11 @@ export function useNavigateToPullRequest(options?: { readonly replace?: boolean 
               trackers: connections?._tag === "Success" ? connections.value : undefined,
             })
           : null;
-      if (!issue || !environmentId) return tryOpenExternalUrl(url, "pull-request");
+      if (!issue || !environmentId) return tryOpenWebLink(url, "pull-request");
       const candidate = pullRequestCandidateForIssueLink(url, issue.ref);
       if (candidate) {
         const preview = await readPreview({ environmentId, input: candidate.target });
+        if (!isLatestPress()) return true;
         if (preview._tag === "Success") {
           const params = withKnownPullRequestSummary({
             ...candidate.target,
@@ -76,7 +86,7 @@ export function useNavigateToPullRequest(options?: { readonly replace?: boolean 
           return true;
         }
         // A dropped connection says nothing about what the link names; the browser knows.
-        if (isAtomCommandInterrupted(preview)) return tryOpenExternalUrl(url, "pull-request");
+        if (isAtomCommandInterrupted(preview)) return tryOpenWebLink(url, "pull-request");
       }
       const issueParams = {
         environmentId,

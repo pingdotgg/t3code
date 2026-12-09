@@ -98,13 +98,11 @@ export const remoteTarget = (scope: Scope, environmentId: EnvironmentId | undefi
 // Older peers reject beforePosition during parameter validation.
 const BEFORE_POSITION_REFUSAL =
   /^Invalid parameters for tool 't3_thread_read': Unknown arguments? (?:"[^"]+", )*"beforePosition"(?:, "[^"]+")*\. Accepted arguments: /;
-export const refusesBeforePosition = (failure: {
-  readonly code: string;
-  readonly message: string;
-}) => failure.code === "invalid_request" && BEFORE_POSITION_REFUSAL.test(failure.message);
+const refusesBeforePosition = (failure: { readonly code: string; readonly message: string }) =>
+  failure.code === "invalid_request" && BEFORE_POSITION_REFUSAL.test(failure.message);
 
 /** A newest-page read, retried as the peer always served it when the peer refuses the cursor. */
-export const readNewestOrRetry = Effect.fn("PeerForwarding.readNewestOrRetry")(function* <A>(
+const readNewestOrRetry = Effect.fn("PeerForwarding.readNewestOrRetry")(function* <A>(
   read: (args: unknown) => Effect.Effect<A, OrchestratorMcpFailure>,
   newest: unknown,
   params: unknown,
@@ -254,9 +252,9 @@ const make = Effect.gen(function* () {
     Effect.flatMap((enabled) => (enabled ? Effect.void : Effect.fail(linkedEnvironmentsOff))),
   );
 
-  // A peer pages a client's cursorless read forward; an agent's gets the newest page, as it does here.
-  const newestPageForAgent = (scope: Scope, toolName: string, params: unknown) => {
-    if (toolName !== "t3_thread_read" || scope.thread === undefined) return undefined;
+  // Older peers page some cursorless reads forward; ask for the newest page, as a read here gets.
+  const newestPage = (toolName: string, params: unknown) => {
+    if (toolName !== "t3_thread_read") return undefined;
     const input = params as OrchestratorMcpThreadReadInput;
     return input.afterPosition === undefined && input.beforePosition === undefined
       ? { ...input, beforePosition: Number.MAX_SAFE_INTEGER }
@@ -268,7 +266,7 @@ const make = Effect.gen(function* () {
       args: unknown,
     ): Effect.Effect<Tool.Success<typeof tool>, OrchestratorMcpFailure> =>
       forward(scope, tool.name, tool.parametersSchema, tool.successSchema, environmentId, args);
-    const newest = newestPageForAgent(scope, tool.name, params);
+    const newest = newestPage(tool.name, params);
     const forwarded: Effect.Effect<
       Tool.Success<typeof tool>,
       OrchestratorMcpFailure

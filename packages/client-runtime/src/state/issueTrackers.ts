@@ -1,16 +1,19 @@
 import {
+  IssueTrackerConnectionError,
   MAX_ISSUE_TRACKER_ADDITIONAL_SCOPES,
   WS_METHODS,
   issueTrackerBindingScopes,
+  type IssueTrackerBindProjectInput,
   type IssueTrackerConnection,
   type IssueTrackerConnectionList,
-  type IssueTrackerKind,
   type IssueTrackerProjectBinding,
+  type ProjectId,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 import { Atom } from "effect/reactivity";
-import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import { mFallback, msg, plural, part, type Msg } from "gt-i18n";
+import type { M } from "gt-i18n";
 
 import {
   createAtomCommandScheduler,
@@ -67,8 +70,8 @@ export function createIssueTrackerEnvironmentAtoms<R, E>(
 // when it matches a known tracker's whole sentence; any other tracker keeps the English one.
 function knownTrackerSentence(
   english: string,
-  candidates: ReadonlyArray<string>,
-  resolve: MFunctionType,
+  candidates: ReadonlyArray<string | Msg>,
+  resolve: M,
 ): string {
   const known = candidates.find((candidate) => mFallback(candidate) === english);
   return known === undefined ? english : resolve(known);
@@ -77,8 +80,31 @@ function knownTrackerSentence(
 const SERVER_TRACKER_DETAILS = [msg("Issues cannot be browsed for this host yet.")];
 
 /** A tracker's `detail` from the issue list, translated when it is a fixed server line. */
-export function issueTrackerDetailText(detail: string, resolve: MFunctionType = mFallback): string {
+export function issueTrackerDetailText(detail: string, resolve: M = mFallback): string {
   return knownTrackerSentence(detail, SERVER_TRACKER_DETAILS, resolve);
+}
+
+const isConnectionError = Schema.is(IssueTrackerConnectionError);
+
+/** Why connecting failed, in the tracker's own words rather than the error's "<kind> connection failed:" prefix. */
+export function issueTrackerConnectFailure(error: unknown): string | null {
+  if (isConnectionError(error)) return error.detail;
+  return error instanceof Error ? error.message : null;
+}
+
+/** Every project's binding, whichever account it was made with. */
+export function issueTrackerBindings(
+  list: IssueTrackerConnectionList | null | undefined,
+): IssueTrackerConnectionList["bindings"] {
+  return { ...list?.bindings, ...list?.accountBindings };
+}
+
+/** Whether a project binding reads through this account of the tracker. */
+function issueTrackerBindingIsFor(
+  binding: IssueTrackerProjectBinding,
+  tracker: Pick<IssueTrackerConnection, "tracker" | "accountId">,
+): boolean {
+  return binding.tracker === tracker.tracker && binding.accountId === tracker.accountId;
 }
 
 /**
@@ -88,54 +114,84 @@ export function issueTrackerDetailText(detail: string, resolve: MFunctionType = 
 export function issueTrackerSummary(
   tracker: IssueTrackerConnection,
   bindings: IssueTrackerConnectionList["bindings"],
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): string {
-  if (!tracker.connected)
+  if (!tracker.connected) {
+    // Mid-sentence case, keeping an acronym: "personal API key", "API token".
+    const credential = tracker.credential.label
+      .split(" ")
+      .map((word) => (word === word.toUpperCase() ? word : word.toLowerCase()))
+      .join(" ");
     return knownTrackerSentence(
-      `Not connected. Add a ${tracker.credential.label.toLowerCase()} to list its issues.`,
-      [msg("Not connected. Add a personal api key to list its issues.")],
+      `Not connected. Add your ${credential} to list its issues.`,
+      [
+        msg("Not connected. Add your personal API key to list its issues."),
+        msg("Not connected. Add your API token to list its issues."),
+      ],
       resolve,
     );
+  }
   if (tracker.account === null)
     return tracker.detail ?? resolve(msg("The saved credential was rejected."));
-  const linked = Object.values(bindings).filter(
-    (binding) => binding.tracker === tracker.tracker,
+  const linked = Object.values(bindings).filter((binding) =>
+    issueTrackerBindingIsFor(binding, tracker),
   ).length;
   return linked === 0
     ? knownTrackerSentence(
-        `Connected as ${tracker.account} · no projects linked yet. Pick a ${tracker.scopeNoun} for a project to list its issues.`,
+        `Connected as ${tracker.account} · no projects linked yet. Link one to a ${tracker.displayName} ${tracker.scopeNoun} to list its issues.`,
         [
-          msg(
-            "Connected as {account} · no projects linked yet. Pick a team for a project to list its issues.",
-            { account: tracker.account },
-          ),
+          msg`Connected as ${{ account: tracker.account }} · no projects linked yet. Link one to a Linear team to list its issues.`,
+          msg`Connected as ${{ account: tracker.account }} · no projects linked yet. Link one to a Jira project to list its issues.`,
         ],
         resolve,
       )
     : resolve(
-        msg(
-          "{count, plural, one {Connected as {account} · {count} project linked} other {Connected as {account} · {count} projects linked}}",
-          { account: tracker.account, count: linked },
-        ),
+        msg`${plural(
+          { count: linked },
+          {
+            one: part`Connected as ${{ account: tracker.account }} · ${{ count: linked }} project linked`,
+            other: part`Connected as ${{ account: tracker.account }} · ${{ count: linked }} projects linked`,
+          },
+        )}`,
       );
 }
 
+type TrackerAccount = Pick<IssueTrackerConnection, "tracker" | "accountId">;
+
 export function boundIssueTrackerScopes(
-  tracker: IssueTrackerKind,
+  tracker: TrackerAccount,
   binding: IssueTrackerProjectBinding | undefined,
 ): ReadonlyArray<string> {
-  return binding?.tracker === tracker ? issueTrackerBindingScopes(binding) : [];
+  return binding !== undefined && issueTrackerBindingIsFor(binding, tracker)
+    ? issueTrackerBindingScopes(binding)
+    : [];
 }
 
 export function issueTrackerBindingFor(
-  tracker: IssueTrackerKind,
+  { tracker, accountId }: TrackerAccount,
   current: ReadonlyArray<string>,
   scopes: ReadonlyArray<string>,
 ): IssueTrackerProjectBinding | null {
   const kept = current.filter((key) => scopes.includes(key));
   const [scope, ...additionalScopes] = [...kept, ...scopes.filter((key) => !kept.includes(key))];
   if (scope === undefined) return null;
-  return additionalScopes.length === 0 ? { tracker, scope } : { tracker, scope, additionalScopes };
+  return {
+    tracker,
+    ...(accountId === undefined ? {} : { accountId }),
+    scope,
+    ...(additionalScopes.length === 0 ? {} : { additionalScopes }),
+  };
+}
+
+/** The request that saves a project's picks under this account; an unbind names the account. */
+export function issueTrackerBindInput(
+  projectId: ProjectId,
+  { accountId }: TrackerAccount,
+  binding: IssueTrackerProjectBinding | null,
+): IssueTrackerBindProjectInput {
+  return binding === null && accountId !== undefined
+    ? { projectId, binding, accountId }
+    : { projectId, binding };
 }
 
 export function issueTrackerScopeOptions(
@@ -156,6 +212,6 @@ export function hasIssueTrackerTeams(
 ): boolean {
   return (
     tracker.scopes.length > 0 ||
-    Object.values(bindings).some((binding) => binding.tracker === tracker.tracker)
+    Object.values(bindings).some((binding) => issueTrackerBindingIsFor(binding, tracker))
   );
 }

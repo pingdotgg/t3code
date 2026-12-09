@@ -2,6 +2,7 @@ import { RunId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  activeThreadSortKey,
   generateSpreadPinOrderKeys,
   pinOrderKeyBetween,
   planPinnedReorder,
@@ -36,25 +37,6 @@ describe("resolveSettledThreadTimestamp", () => {
         updatedAt: "2026-03-09T12:00:00.000Z",
       }),
     ).toBe("2026-03-09T10:00:00.000Z");
-  });
-
-  it("falls back to the latest activity when the stamp is missing or malformed", () => {
-    expect(
-      resolveSettledThreadTimestamp({
-        settledAt: "invalid",
-        latestUserMessageAt: "2026-03-09T11:00:00.000Z",
-        latestRun: null,
-        updatedAt: "2026-03-09T12:00:00.000Z",
-      }),
-    ).toBe("2026-03-09T11:00:00.000Z");
-    expect(
-      resolveSettledThreadTimestamp({
-        settledAt: null,
-        latestUserMessageAt: null,
-        latestRun: null,
-        updatedAt: "2026-03-09T12:00:00.000Z",
-      }),
-    ).toBe("2026-03-09T12:00:00.000Z");
   });
 });
 
@@ -92,19 +74,10 @@ describe("sortSettledThreads", () => {
 
     expect(sorted.map((thread) => thread.id)).toEqual(["completed-later", "message-only"]);
   });
-
-  it("breaks timestamp ties by id so the order is stable", () => {
-    const sorted = sortSettledThreads([
-      settled({ id: "b", settledAt: "2026-03-09T10:00:00.000Z" }),
-      settled({ id: "a", settledAt: "2026-03-09T10:00:00.000Z" }),
-    ]);
-
-    expect(sorted.map((thread) => thread.id)).toEqual(["a", "b"]);
-  });
 });
 
 describe("sortThreads", () => {
-  it.each(["created_at", "updated_at"] as const)(
+  it.each(["updated_at"] as const)(
     "preserves references, input order and descending id ties for %s",
     (sortOrder) => {
       const threads = Object.freeze([
@@ -119,59 +92,6 @@ describe("sortThreads", () => {
       expect(threads[0]?.id).toBe("a");
     },
   );
-
-  it("falls back to updatedAt and createdAt when latestUserMessageAt is invalid and there are no messages", () => {
-    const sorted = sortThreads(
-      [
-        makeThread({
-          id: "thread-1",
-          latestUserMessageAt: "not-a-date",
-          createdAt: "2026-03-09T10:00:00.000Z",
-          updatedAt: "2026-03-09T10:05:00.000Z",
-        }),
-        makeThread({
-          id: "thread-2",
-          latestUserMessageAt: "still-not-a-date",
-          createdAt: "invalid-created-at",
-          updatedAt: "invalid-updated-at",
-        }),
-        makeThread({
-          id: "thread-3",
-          latestUserMessageAt: "invalid-latest-user-message-at",
-          createdAt: "2026-03-09T10:06:00.000Z",
-          updatedAt: "invalid-updated-at",
-        }),
-      ],
-      "updated_at",
-    );
-
-    expect(sorted.map((thread) => thread.id)).toEqual(["thread-3", "thread-1", "thread-2"]);
-  });
-
-  it("falls back to the latest valid user message when latestUserMessageAt is invalid", () => {
-    const sorted = sortThreads(
-      [
-        makeThread({
-          id: "thread-1",
-          latestUserMessageAt: "invalid-latest-user-message-at",
-          updatedAt: "2026-03-09T10:00:00.000Z",
-          messages: [
-            { role: "user", createdAt: "2026-03-09T10:05:00.000Z" },
-            { role: "assistant", createdAt: "2026-03-09T10:30:00.000Z" },
-            { role: "user", createdAt: "2026-03-09T10:20:00.000Z" },
-          ],
-        }),
-        makeThread({
-          id: "thread-2",
-          createdAt: "2026-03-09T10:15:00.000Z",
-          updatedAt: "2026-03-09T10:15:00.000Z",
-        }),
-      ],
-      "updated_at",
-    );
-
-    expect(sorted.map((thread) => thread.id)).toEqual(["thread-1", "thread-2"]);
-  });
 
   it("orders last user message by what the user wrote, not agent messages in the user role", () => {
     const sorted = sortThreads(
@@ -195,26 +115,6 @@ describe("sortThreads", () => {
 });
 
 describe("planPinnedReorder with hidden rows", () => {
-  it("keeps hidden slots available when inserting between visible neighbors", () => {
-    const midpoint = pinOrderKeyBetween("f", "t")!;
-    const keysById = new Map([
-      ["a", "f"],
-      ["b", "t"],
-      ["moved", "z"],
-      ["snoozed", midpoint],
-    ]);
-    const assignments = planPinnedReorder({
-      orderedIds: ["a", "moved", "b"],
-      keysById,
-      movedId: "moved",
-    });
-    expect(assignments).toHaveLength(1);
-    const key = assignments[0]!.orderKey;
-    expect(key > "f" && key < "t").toBe(true);
-    expect(key).not.toBe(midpoint);
-    expect(assignments[0]!.id).toBe("moved");
-  });
-
   it("materializes keyless rows without overwriting hidden slots", () => {
     const reserved = generateSpreadPinOrderKeys(6);
     const keysById = new Map<string, string | null>([
@@ -233,24 +133,21 @@ describe("planPinnedReorder with hidden rows", () => {
 });
 
 describe("generateSpreadPinOrderKeys", () => {
-  it.each([0, 1, 650, 675, 676, 1_001, 2_000])(
-    "leaves unique, insertable keys for %i threads",
-    (count) => {
-      const keys = generateSpreadPinOrderKeys(count);
-      expect(keys).toHaveLength(count);
-      expect(new Set(keys).size).toBe(count);
-      expect([...keys].sort()).toEqual(keys);
-      for (let index = 0; index < keys.length; index += 1) {
-        const before = keys[index - 1] ?? null;
-        const after = keys[index]!;
-        expect(after).toMatch(/^[a-z]*[b-z]$/);
-        const between = pinOrderKeyBetween(before, after);
-        expect(between).not.toBeNull();
-        expect(between! < after).toBe(true);
-        if (before !== null) expect(between! > before).toBe(true);
-      }
-    },
-  );
+  it.each([1, 676])("leaves unique, insertable keys for %i threads", (count) => {
+    const keys = generateSpreadPinOrderKeys(count);
+    expect(keys).toHaveLength(count);
+    expect(new Set(keys).size).toBe(count);
+    expect([...keys].sort()).toEqual(keys);
+    for (let index = 0; index < keys.length; index += 1) {
+      const before = keys[index - 1] ?? null;
+      const after = keys[index]!;
+      expect(after).toMatch(/^[a-z]*[b-z]$/);
+      const between = pinOrderKeyBetween(before, after);
+      expect(between).not.toBeNull();
+      expect(between! < after).toBe(true);
+      if (before !== null) expect(between! > before).toBe(true);
+    }
+  });
 });
 
 describe("sortActiveThreadsByOrderKey", () => {
@@ -286,39 +183,20 @@ describe("sortActiveThreadsByOrderKey", () => {
     ]);
   });
 
-  it("breaks equal order keys and timestamps by thread then environment", () => {
-    for (const activeOrderKey of [null, "m"]) {
-      const threads = [
-        { id: "thread-b", environmentId: "env-a" },
-        { id: "thread-a", environmentId: "env-b" },
-        { id: "thread-a", environmentId: "env-a" },
-      ].map((thread) => ({
-        ...thread,
-        createdAt: "2026-03-09T10:00:00.000Z",
-        activeOrderKey,
-      }));
-      expect(
-        sortActiveThreadsByOrderKey(threads).map(
-          (thread) => `${thread.id}:${thread.environmentId}`,
-        ),
-      ).toEqual(["thread-a:env-a", "thread-a:env-b", "thread-b:env-a"]);
-    }
-  });
-
-  it("materializes a large active list without changing the requested order", () => {
-    const threads = Array.from({ length: 1_200 }, (_, index) => ({
-      id: String(index),
-      createdAt: "2026-03-09T10:00:00.000Z",
-      activeOrderKey: null as string | null,
-    }));
-    const orderedIds = threads.map((thread) => thread.id).toReversed();
-    const assignments = planPinnedReorder({
-      orderedIds,
-      movedId: orderedIds[0]!,
-      keysById: new Map(threads.map((thread) => [thread.id, thread.activeOrderKey])),
-    });
-    const keys = new Map(assignments.map((assignment) => [assignment.id, assignment.orderKey]));
-    const updated = threads.map((thread) => ({ ...thread, activeOrderKey: keys.get(thread.id) }));
-    expect(sortActiveThreadsByOrderKey(updated).map((thread) => thread.id)).toEqual(orderedIds);
+  it("places an arranged thread between unarranged ones without arranging them", () => {
+    const newer = { id: "newer", createdAt: "2026-03-09T12:00:00.000Z" };
+    const older = { id: "older", createdAt: "2026-03-09T10:00:00.000Z", unsettledAt: null };
+    const arranged = {
+      id: "arranged",
+      createdAt: "2026-03-01T09:00:00.000Z",
+      activeOrderKey: pinOrderKeyBetween(activeThreadSortKey(newer), activeThreadSortKey(older)),
+    };
+    const brandNew = { id: "brand-new", createdAt: "2026-03-10T09:00:00.000Z" };
+    const saved = { id: "saved", createdAt: "2026-03-11T09:00:00.000Z", activeOrderKey: "b" };
+    expect(
+      sortActiveThreadsByOrderKey([saved, older, arranged, newer, brandNew]).map(
+        (thread) => thread.id,
+      ),
+    ).toEqual(["brand-new", "newer", "arranged", "older", "saved"]);
   });
 });

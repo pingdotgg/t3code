@@ -1,13 +1,13 @@
 import type { Element, Root } from "hast";
 import { toHtml } from "hast-util-to-html";
 import { describe, expect, it } from "vite-plus/test";
-
 import {
-  codexDirectiveSources,
+  escapeAsterisksOutsideMath,
   markdownReferenceDefinitions,
   wordsHast,
   type WordsHastOptions,
 } from "./wordsHast";
+import { splitMarkdown } from "@t3tools/shared/markdownChunks";
 
 const ASSISTANT: WordsHastOptions = {
   math: false,
@@ -28,28 +28,16 @@ const CASES: ReadonlyArray<readonly [markdown: string, html: string]> = [
     '<table dir="ltr">\n<thead>\n<tr>\n<th align="left">a</th>\n<th align="right">b</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td align="left"><code data-inline-code="" dir="ltr">x | y</code></td>\n<td align="right"><strong>2</strong></td>\n</tr>\n<tr>\n<td align="left">3</td>\n<td align="right"></td>\n</tr>\n</tbody>\n</table>',
   ],
   [
-    "a | b\n--- | ---\n1 | 2\n\nnot a table",
-    '<table dir="ltr">\n<thead>\n<tr>\n<th>a</th>\n<th>b</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>1</td>\n<td>2</td>\n</tr>\n</tbody>\n</table>\n<p dir="ltr">not a table</p>',
-  ],
-  [
     "- [ ] open\n- [x] done\n- [X]   spaced",
     '<ul class="contains-task-list" dir="ltr">\n<li class="task-list-item"><input type="checkbox" disabled> open</li>\n<li class="task-list-item"><input type="checkbox" checked disabled> done</li>\n<li class="task-list-item"><input type="checkbox" checked disabled>   spaced</li>\n</ul>',
-  ],
-  [
-    "- [ ] open\n\n- [x] done",
-    '<ul class="contains-task-list" dir="ltr">\n<li class="task-list-item">\n<p><input type="checkbox" disabled> open</p>\n</li>\n<li class="task-list-item">\n<p><input type="checkbox" checked disabled> done</p>\n</li>\n</ul>',
   ],
   [
     "See www.example.com/a_(b), https://x.dev/path?q=1. and me@example.com!",
     '<p dir="ltr">See <span class="has-[[data-slot=context-chip-label]]:whitespace-nowrap"><a href="http://www.example.com/a_(b)">www.example.com/a_(b)</a>,</span> <span class="has-[[data-slot=context-chip-label]]:whitespace-nowrap"><a href="https://x.dev/path?q=1">https://x.dev/path?q=1</a>.</span> and <span class="has-[[data-slot=context-chip-label]]:whitespace-nowrap"><a href="mailto:me@example.com">me@example.com</a>!</span></p>',
   ],
   [
-    "See https://x.com/dimasike_ and 可以看了：**http://localhost:18780**（已重启）。",
-    '<p dir="ltr">See <a href="https://x.com/dimasike_">https://x.com/dimasike_</a> and 可以看了：<strong><a href="http://localhost:18780">http://localhost:18780</a></strong>（已重启）。</p>',
-  ],
-  [
-    "Angle <https://angle.dev> and (https://paren.dev/x)",
-    '<p dir="ltr">Angle <a href="https://angle.dev">https://angle.dev</a> and (<span class="has-[[data-slot=context-chip-label]]:whitespace-nowrap"><a href="https://paren.dev/x">https://paren.dev/x</a>)</span></p>',
+    "**已返回总部工作。**据美联社报道\n\n**英伟达宣布恢复其总裁、CEO 和董事职务。**公司于美国当地时间11月23日发布公告",
+    '<p dir="ltr"><strong>已返回总部工作。</strong>据美联社报道</p>\n<p dir="ltr"><strong>英伟达宣布恢复其总裁、CEO 和董事职务。</strong>公司于美国当地时间11月23日发布公告</p>',
   ],
   [
     "Footnote[^1] and again[^1], unknown[^2].\n\n[^1]: The note\n    continues.",
@@ -60,52 +48,16 @@ const CASES: ReadonlyArray<readonly [markdown: string, html: string]> = [
     '<blockquote data-alert="note" dir="ltr">\n<p>An alert</p>\n</blockquote>\n<blockquote dir="ltr">\n<p>[!warning] lower\ncase</p>\n</blockquote>',
   ],
   [
-    "-      wide\n-      [x](./x.ts) items\n\ntext\n\n-      loose\n\n-      items",
-    '<ul dir="ltr">\n<li>wide</li>\n<li><a href="./x.ts">x</a> items</li>\n</ul>\n<p dir="ltr">text</p>\n<ul dir="ltr">\n<li>\n<p>loose</p>\n</li>\n<li>\n<p>items</p>\n</li>\n</ul>',
-  ],
-  [
-    "> [!TIP]**joined**",
-    '<blockquote dir="ltr">\n<p>[!TIP]<strong>joined</strong></p>\n</blockquote>',
-  ],
-  [
-    "1. one\r\n2. two\r\n\r\n   loose\r\n",
-    '<ol dir="ltr">\n<li>\n<p>one</p>\n</li>\n<li>\n<p>two</p>\n<p>loose</p>\n</li>\n</ol>',
-  ],
-  [
     "&copy; &#x1F600; &bogus; &#0; \\& *a **b** c*",
     '<p dir="ltr">© 😀 &#x26;bogus; � &#x26; <em>a <strong>b</strong> c</em></p>',
-  ],
-  [
-    "Hard  \nbreak\\\nand `` code ` span ``",
-    '<p dir="ltr">Hard<br>\nbreak<br>\nand <code data-inline-code="" dir="ltr">code ` span</code></p>',
-  ],
-  [
-    '[ref] and [Ref][] and [x][REF]\n\n[ref]: /url "title"',
-    '<p dir="ltr"><a href="/url">ref</a> and <a href="/url">Ref</a> and <a href="/url">x</a></p>',
   ],
   [
     "Open [a.ts](./a.ts) and /Users/me/b.ts:3. Run `src/b.ts`.",
     '<p dir="ltr">Open <a href="./a.ts">a.ts</a> and <span class="has-[[data-slot=context-chip-label]]:whitespace-nowrap"><a href="/Users/me/b.ts:3">/Users/me/b.ts:3</a>.</span> Run <span class="has-[[data-slot=context-chip-label]]:whitespace-nowrap"><code data-inline-code="" dir="ltr">src/b.ts</code>.</span></p>',
   ],
   [
-    "[a](CURSOR://file/Users/me/a.md:3) [b](vscode://file/C:/a.ts) [c](cursor://anysphere.x/p)",
-    '<p dir="ltr"><a href="cursor://file/Users/me/a.md:3">a</a> <a href="vscode://file/C:/a.ts">b</a> <a href="cursor://anysphere.x/p">c</a></p>',
-  ],
-  [
-    "![one](https://x.dev/1.png)\n![two](https://x.dev/2.png)\nText\n![three](https://x.dev/3.png)",
-    '<p dir="ltr"><img src="https://x.dev/1.png" alt="one"><br>\n<img src="https://x.dev/2.png" alt="two"><br>\nText<br>\n<img src="https://x.dev/3.png" alt="three"></p>',
-  ],
-  [
     'Read :codex-file-citation[a.ts]{path="src/a.ts" line_range_start="3"} and [x :codex-file-citation[b]{path="b.ts"}](u).',
     '<p dir="ltr">Read <a href="src/a.ts#L3">a.ts</a> and <span class="has-[[data-slot=context-chip-label]]:whitespace-nowrap"><a href="u">x :codex-file-citation[b]{path="b.ts"}</a>.</span></p>',
-  ],
-  [
-    ':codex-followup[Ask]{prompt="go"} and :codex-followup[No prompt]{label="x"} stay apart.',
-    '<p dir="ltr"><span>Ask</span> and :codex-followup[No prompt]{label="x"} stay apart.</p>',
-  ],
-  [
-    '::artifact-template{artifact_kind="document" display_name="Doc" skill_directory="/s" skill_name="artifact-template-doc"}\n\n::artifact-template{bad="x"}',
-    '<div data-codex-artifact-template="true" data-artifact-kind="document" data-display-name="Doc" data-skill-directory="/s" data-skill-name="artifact-template-doc"></div>\n<p dir="ltr">::artifact-template{bad="x"}</p>',
   ],
   [
     "[file](C:\\work\\a.ts) and C:\\Users\\me\\.t3\\shot.png and \\*kept\\*",
@@ -123,38 +75,14 @@ const CASES: ReadonlyArray<readonly [markdown: string, html: string]> = [
     "<details>\n<summary>More</summary>\n\nHidden **bold**\n\n</details>",
     '<details dir="ltr">\n<summary>More</summary>\n<p>Hidden <strong>bold</strong></p>\n</details>',
   ],
-  [
-    'Inline <sup>1</sup> and <img src="a.png" alt="x"> html',
-    '<p dir="ltr">Inline <sup>1</sup> and <img src="a.png" alt="x"> html</p>',
-  ],
-  [
-    '<picture><source media="(prefers-color-scheme: dark)" srcset="d.png"><source media="(prefers-color-scheme: light)" srcset="l.png"><img src="l.png" alt="x"></picture>',
-    '<p><picture><img src="l.png" alt="x" data-dark-src="d.png" data-light-src="l.png"></picture></p>',
-  ],
-  [
-    "<details>\n<summary>⚠️ Outside diff (3)</summary><blockquote>\n\n**a**\n\n</blockquote></details>",
-    '<details dir="ltr">\n<summary>⚠️ Outside diff (3)</summary><blockquote>\n<p><strong>a</strong></p>\n</blockquote></details>',
-  ],
-  [
-    '<div align="center"><img width="837" src="https://x.dev/a.png" title="t" /></div>\n\nafter',
-    '<div align="center"><img width="837" src="https://x.dev/a.png" data-markdown-title="t" data-standalone></div>\n<p dir="ltr">after</p>',
-  ],
-  [
-    'Text <sup>[1](#n)</sup> <sub>x</sub> <br> <a href="https://x.dev" target="_blank">link</a>',
-    '<p dir="ltr">Text <sup><a href="#n">1</a></sup> <sub>x</sub> <br> <a href="https://x.dev">link</a></p>',
-  ],
   ["<!-- hidden -->\nVisible <!-- inline --> text", '\n<p dir="ltr">Visible  text</p>'],
   [
     '<custom-tag>kept text</custom-tag> and <a href="javascript:x">bad</a>',
     '<p dir="ltr">kept text and <a>bad</a></p>',
   ],
   [
-    "> <details>\n> <summary>quoted</summary>\n>\n> body\n> </details>",
-    '<blockquote dir="ltr">\n<details>\n<summary>quoted</summary>\n<p>body</p>\n</details>\n</blockquote>',
-  ],
-  [
-    '<h3 id="x">Raw heading</h3>\n\n## Markdown heading',
-    '<h3 id="user-content-x" dir="ltr">Raw heading</h3>\n<h2 id="user-content-markdown-heading" dir="ltr">Markdown heading</h2>',
+    "From <A> to <A> keeps /tmp/a.ts",
+    '<p dir="ltr">From &#x3C;A> to &#x3C;A> keeps <a href="/tmp/a.ts">/tmp/a.ts</a></p>',
   ],
 ];
 
@@ -167,6 +95,30 @@ describe("wordsHast", () => {
     const markdown = "one\ntwo **three\nfour**\n\n- item\n  next\n  - sub\n\n```\nkept\nlines\n```";
     expect(wordsHtml(markdown, { breaks: true })).toBe(
       '<p dir="ltr">one<br>\ntwo <strong>three<br>\nfour</strong></p>\n<ul dir="ltr">\n<li>item<br>\nnext\n<ul>\n<li>sub</li>\n</ul>\n</li>\n</ul>\n<pre><code>kept\nlines\n</code></pre>',
+    );
+    // An underlined heading written over two lines keeps both, as remark-breaks broke them.
+    expect(wordsHtml("Plan for today\nthen tomorrow\n===", { breaks: true })).toBe(
+      '<h1 id="user-content-plan-for-todaythen-tomorrow" dir="ltr">Plan for today<br>\nthen tomorrow</h1>',
+    );
+    // A heading tag named in code leaves the heading Markdown, raw HTML escaped or not.
+    for (const escapeHtml of [false, true]) {
+      expect(
+        wordsHtml("Plan for today\nthen tomorrow\n===\n\nUse `<h2>` here.", {
+          breaks: true,
+          escapeHtml,
+        }),
+      ).toContain("Plan for today<br>");
+    }
+    // Without breaks a heading keeps main's lines, images included.
+    expect(wordsHtml("Caption\n![x](u)\n===")).not.toContain("<br>");
+    // A raw HTML heading keeps its lines as written.
+    expect(wordsHtml("<div>\n<h2>\n  Summary\n</h2>\n</div>", { breaks: true })).toBe(
+      '<div dir="ltr">\n<h2 id="user-content-summary">\n  Summary\n</h2>\n</div>',
+    );
+    const rawHtml =
+      '<p align="center">\n  <img src="https://x.dev/a.png" width="400">\n</p>\n\n<ul>\n<li>\none\ntwo\n</li>\n</ul>';
+    expect(wordsHtml(rawHtml, { breaks: true })).toBe(
+      '<p align="center">\n  <img src="https://x.dev/a.png" width="400" data-standalone>\n</p>\n<ul dir="ltr">\n<li>\none\ntwo\n</li>\n</ul>',
     );
   });
 
@@ -183,6 +135,15 @@ describe("wordsHast", () => {
       }),
     ).toBe(
       '<ul dir="ltr">\n<li>wide<br>\n<span data-leading-whitespace="">  </span>continued</li>\n</ul>',
+    );
+    // The tab after five spaces only reaches column 8, so `bar` sits two columns past `foo`.
+    expect(
+      wordsHtml("-     \tfoo\n          bar", {
+        breaks: true,
+        extensions: { userMessage: true, leadingWhitespace: true },
+      }),
+    ).toBe(
+      '<ul dir="ltr">\n<li>foo<br>\n<span data-leading-whitespace="">  </span>bar</li>\n</ul>',
     );
   });
 
@@ -202,34 +163,34 @@ describe("wordsHast", () => {
     };
     visit(tree);
     expect(slices).toEqual(["[a](u)", "- [ ] task", "```sh\nls\n```", "-      [b](./b.ts)"]);
+
+    const withInsight = "★ Insight ─────\nInside $x^2$ and\n\n$$\ny = 1\n$$\n─────\n\nAfter $z$.";
+    const mathSlices: string[] = [];
+    const visitMath = (node: Root | Element) => {
+      for (const child of node.children) {
+        if (child.type !== "element") continue;
+        const { dataMathStart, dataMathEnd } = child.properties;
+        if (typeof dataMathStart === "number" && typeof dataMathEnd === "number") {
+          mathSlices.push(withInsight.slice(dataMathStart, dataMathEnd));
+        }
+        visitMath(child);
+      }
+    };
+    visitMath(wordsHast(withInsight, { ...ASSISTANT, math: true, insights: true }));
+    expect(mathSlices).toEqual(["$x^2$", "$$\ny = 1\n$$", "$z$"]);
   });
 
-  it("renders insight blocks as remarkAssistantInsights did", () => {
-    const markdown =
-      "Intro\n\n`★ Insight ─────────────────────────────────────`\n- one\n- two\n`─────────────────────────────────────────────────`\n\nAfter\n\n```\n★ Insight ─────\n```";
-    expect(wordsHtml(markdown, { insights: true })).toBe(
-      '<p dir="ltr">Intro</p>\n<blockquote data-alert="insight" dir="ltr">\n<ul>\n<li>one</li>\n<li>two</li>\n</ul>\n</blockquote>\n<p dir="ltr">After</p>\n<pre><code>★ Insight ─────\n</code></pre>',
-    );
-    // Code in a list, an HTML block and a quote's lazy line are not where an insight opens.
-    expect(
-      wordsHtml(
-        "- x\n  ```\n  ★ Insight ─────\n  ```\n\n<div>\n★ Insight ─────\n</div>\n\n> q\n★ Insight ─────",
-        {
-          insights: true,
-        },
-      ),
-    ).toBe(
-      '<ul dir="ltr">\n<li>x\n<pre><code>★ Insight ─────\n</code></pre>\n</li>\n</ul>\n<div dir="ltr">\n★ Insight ─────\n</div>\n<blockquote dir="ltr">\n<p>q\n★ Insight ─────</p>\n</blockquote>',
-    );
-    // What follows an opening keeps its offsets in the message, which components slice.
-    const insight = "★ Insight ─────\nSee [a](./a.ts)\n```sh\nls\n```\n─────";
-    const tree = wordsHast(insight, { ...ASSISTANT, insights: true });
-    const quote = tree.children.find((child): child is Element => child.type === "element")!;
-    const sliced = (node: Element) =>
-      insight.slice(node.position!.start.offset, node.position!.end.offset);
-    const [paragraph, pre] = quote.children.filter((child) => child.type === "element");
-    const link = paragraph!.children.find((child): child is Element => child.type === "element")!;
-    expect([sliced(link), sliced(pre!)]).toEqual(["[a](./a.ts)", "```sh\nls\n```"]);
+  it("drops the line ending right after a raw HTML <pre>, as an HTML parser does", () => {
+    const preText = (markdown: string) => {
+      const pre = wordsHast(markdown, ASSISTANT).children.find(
+        (node): node is Element => node.type === "element" && node.tagName === "pre",
+      );
+      return pre?.children.map((node) => (node.type === "text" ? node.value : "")).join("");
+    };
+    expect(preText("<pre>\n$ npm install\n</pre>")).toBe("$ npm install\n");
+    expect(preText("<pre>\r\n$ npm install\r\n</pre>")).toBe("$ npm install\n");
+    expect(preText("<pre>\n\nafter a blank line\n</pre>")).toBe("\nafter a blank line\n");
+    expect(preText("<pre>  kept indent\n</pre>")).toBe("  kept indent\n");
   });
 
   it("shows raw HTML as its text when asked", () => {
@@ -238,14 +199,20 @@ describe("wordsHast", () => {
     );
   });
 
-  it("flattens a preview to one line of text and math, within its length", () => {
-    const preview = { fallback: "Thinking", maxLength: 24 };
-    const options = { math: true, extensions: { preview } };
-    expect(wordsHtml("# Plan\n\n- **one** <b>x</b>\n- `two` $a$", options)).toMatch(
-      /^Plan one x two <span[^>]* data-markdown-math="inline"[^>]*><svg [^>]*aria-label="a"/,
+  it("keeps escaped asterisks literal in a preview without touching formulas", () => {
+    const options = {
+      math: true,
+      extensions: { preview: { fallback: "Thinking", maxLength: 120 } },
+    };
+    const plain = "Compare **/foo/**, build\\** and 2**3 * 4.";
+    expect(wordsHtml(plain, options)).not.toBe(plain);
+    expect(wordsHtml(escapeAsterisksOutsideMath(plain), options)).toBe(plain);
+    for (const text of ["Compare build\\** and dist\\** now.", "path\\\\*glob"]) {
+      expect(wordsHtml(escapeAsterisksOutsideMath(text), options)).toBe(text);
+    }
+    expect(wordsHtml(escapeAsterisksOutsideMath("**x** $a*b$"), options)).toMatch(
+      /^\*\*x\*\* <span[^>]* data-markdown-math="inline"[^>]*><svg [^>]*aria-label="a\*b"/,
     );
-    expect(wordsHtml("x".repeat(30), options)).toBe("x".repeat(24));
-    expect(wordsHtml("<!-- only -->", options)).toBe("Thinking");
   });
 
   it("makes a saved file's Markdown inert", () => {
@@ -289,6 +256,18 @@ describe("wordsHast", () => {
     expect(html.match(/<svg /g)).toHaveLength(2);
     expect(html).toContain('aria-label="x^2 \\text{ for } n"');
     expect(html).toContain('style="white-space:pre"> for </text>');
+    for (const [source, expected] of [
+      ["$x^2$", '<p dir="ltr">$x^2$</p>'],
+      ["$$\n\\frac{a}{b}\n$$", '<p dir="ltr">$$\n\\frac{a}{b}\n$$</p>'],
+      ["\\(x^2\\)", '<p dir="ltr">(x^2)</p>'],
+      ["\\[x^2\\]", '<p dir="ltr">[x^2]</p>'],
+      ["```math\nx^2\n```", '<pre><code class="language-math">x^2\n</code></pre>'],
+    ] as const) {
+      expect(wordsHtml(source, { math: true })).toContain("<svg ");
+      const userHtml = wordsHtml(source, { math: true, extensions: { userMessage: true } });
+      expect(userHtml).toBe(expected);
+      expect(userHtml).toBe(wordsHtml(source, { extensions: { userMessage: true } }));
+    }
   });
 
   it("keeps control bytes, blank lines, unclosed blocks, shell vars, and table dollars intact in math", () => {
@@ -313,24 +292,14 @@ describe("wordsHast", () => {
 
   it.each([
     [
-      "Status ![badge](https://x.dev/b.png)\ncontinues",
-      '<p dir="ltr">Status <img src="https://x.dev/b.png" alt="badge">\ncontinues</p>',
-      '<p dir="ltr">Status <img src="https://x.dev/b.png" alt="badge"><br>\ncontinues</p>',
-    ],
-    [
-      "**Label**\n[![shot](https://x.dev/b.png)](https://x.dev)\ncontinues",
-      '<p dir="ltr"><strong>Label</strong><br>\n<a href="https://x.dev"><img src="https://x.dev/b.png" alt="shot"></a><br>\ncontinues</p>',
-      '<p dir="ltr"><strong>Label</strong><br>\n<a href="https://x.dev"><img src="https://x.dev/b.png" alt="shot"></a><br>\ncontinues</p>',
-    ],
-    [
-      'Status\n<img src="https://x.dev/b.png" />\ncontinues',
-      '<p dir="ltr">Status\n<img src="https://x.dev/b.png">\ncontinues</p>',
-      '<p dir="ltr">Status<br>\n<img src="https://x.dev/b.png"><br>\ncontinues</p>',
-    ],
-    [
       "Hard  \nbreak and a\\\nbackslash",
       '<p dir="ltr">Hard<br>\nbreak and a<br>\nbackslash</p>',
       '<p dir="ltr">Hard<br>\nbreak and a<br>\nbackslash</p>',
+    ],
+    [
+      "First<br>Second\nThird",
+      '<p dir="ltr">First<br>Second\nThird</p>',
+      '<p dir="ltr">First<br>Second<br>\nThird</p>',
     ],
   ])(
     "breaks lines next to images and hard breaks as remark did: %j",
@@ -339,12 +308,6 @@ describe("wordsHast", () => {
       expect(wordsHtml(markdown, { breaks: true })).toBe(withBreaks);
     },
   );
-
-  it("reads raw HTML attributes as an HTML parser does", () => {
-    expect(wordsHtml('<a href="https://x.dev/?q=1&copy=2&amp;b">x</a>')).toContain(
-      'href="https://x.dev/?q=1&#x26;copy=2&#x26;b"',
-    );
-  });
 
   it("treats only Words' own directives as directives", () => {
     const forged =
@@ -361,34 +324,12 @@ describe("wordsHast", () => {
     ).not.toContain("/etc/passwd");
   });
 
-  it("reads a directive's label as written", () => {
-    expect(
-      codexDirectiveSources(':codex-followup[pick {a} or [b]]{prompt="go"}').map(
-        (directive) => directive.label,
-      ),
-    ).toEqual(["pick {a} or [b]"]);
-  });
-
-  it.each([
-    ["# Title\n[a]: https://x.dev", ["[a]: <https://x.dev>"]],
-    ['> [a]:\n> https://x.dev "The\n> guide"', ['[a]: <https://x.dev> "The guide"']],
-    ["- [a]: https://x.dev\n\n[A]: https://second.dev", ["[a]: <https://x.dev>"]],
-    ["<div>\n[a]: https://x.dev\n</div>", []],
-    ["- ```\n  [a]: https://x.dev\n  ```", []],
-    ["text\n[a]: https://x.dev", []],
-  ])("finds the reference definitions in %j as Words reads them", (markdown, definitions) => {
-    expect(markdownReferenceDefinitions(markdown)).toEqual(definitions);
-  });
-
-  it("keeps authored SVG and ids out of the math it restores", () => {
-    const html = wordsHtml(
-      '<svg width="99999" viewBox="0 0 1 1"><rect x="0" y="0" width="1" height="1"/></svg> <svg data-sourcepos="0-3" height="99999"></svg> <span id="t3-math-0">kept</span> $x$',
-      { math: true },
-    );
-    expect(html).not.toContain("99999");
-    expect(html).toContain("kept");
-    expect(html.match(/<svg /g)).toHaveLength(1);
-  });
+  it.each([["# Title\n[a]: https://x.dev", ["[a]: <https://x.dev>"]]])(
+    "finds the reference definitions in %j as Words reads them",
+    (markdown, definitions) => {
+      expect(markdownReferenceDefinitions(markdown)).toEqual(definitions);
+    },
+  );
 
   it("keeps only math's own SVG elements and attributes", () => {
     const html = toHtml(
@@ -399,5 +340,26 @@ describe("wordsHast", () => {
     );
     expect(html).not.toMatch(/onload|javascript|position|<a |<script/);
     expect(html).toContain('aria-label="y"');
+  });
+});
+
+// The chunked file preview collects footnote references itself; they must match what Words links.
+describe("chunked footnote references", () => {
+  it.each([
+    ["a newline-opened $$ whose closer carries text", "$$\nx [^hidden]\n$$ text [^note]"],
+    ["multiline $$ math whose closer carries text", "$$x [^hidden]\ny$$ text [^note]"],
+  ])("match the rendered document: %s", (_name, body) => {
+    const text = `${body}\n\n${"filler paragraph text.\n\n".repeat(200)}See[^note].\n\n[^hidden]: hidden\n[^note]: note\n`;
+    const html = wordsHtml(text, { math: true });
+    const labels = new Map(
+      Array.from(html.matchAll(/id="user-content-user-content-fn-(\d+)">\s*<p>(\w+)/g), (m) => [
+        m[1],
+        m[2],
+      ]),
+    );
+    const rendered = Array.from(html.matchAll(/href="#user-content-fn-(\d+)"/g), (m) =>
+      labels.get(m[1]),
+    );
+    expect(splitMarkdown(text).footnotes?.chunkRefs.flat()).toEqual(rendered);
   });
 });

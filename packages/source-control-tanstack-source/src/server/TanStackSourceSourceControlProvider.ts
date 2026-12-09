@@ -7,6 +7,7 @@ import {
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
+  isExecutableOnPath,
   isMissingExecutable,
   providerAuth,
   type SourceControlManagedCliDiscoverySpec,
@@ -102,23 +103,28 @@ export const makeDiscovery = Effect.gen(function* () {
       TanStackSource.settings,
       current?.sourceControlHosts[TanStackSource.definition.kind],
     );
-    const status = yield* sourceControlHost.process
-      .run({
-        operation: "source-control.discovery.auth",
-        command: "src",
-        args: ["auth", "status"],
-        cwd,
-        env: { SRC_NO_TELEMETRY: "1" },
-        allowNonZeroExit: true,
-        timeoutMs: 5_000,
-        maxOutputBytes: 8_000,
-        appendTruncationMarker: true,
-      })
-      .pipe(Effect.result);
-    const installed = Result.isSuccess(status) || !isMissingExecutable(status.failure);
-    const accounts = Result.isSuccess(status)
-      ? parseTanStackSourceAuthStatus(`${status.success.stdout}\n${status.success.stderr}`)
-      : [];
+    // An absent src is never spawned; a saved token or SRC_TOKEN still answers through the API.
+    const status = (yield* isExecutableOnPath("src"))
+      ? yield* sourceControlHost.process
+          .run({
+            operation: "source-control.discovery.auth",
+            command: "src",
+            args: ["auth", "status"],
+            cwd,
+            env: { SRC_NO_TELEMETRY: "1" },
+            allowNonZeroExit: true,
+            timeoutMs: 5_000,
+            maxOutputBytes: 8_000,
+            appendTruncationMarker: true,
+          })
+          .pipe(Effect.result)
+      : undefined;
+    const installed =
+      status !== undefined && (Result.isSuccess(status) || !isMissingExecutable(status.failure));
+    const accounts =
+      status !== undefined && Result.isSuccess(status)
+        ? parseTanStackSourceAuthStatus(`${status.success.stdout}\n${status.success.stderr}`)
+        : [];
     const item = (fields: {
       readonly auth: SourceControlProviderAuth;
       readonly available: boolean;
@@ -203,7 +209,7 @@ export const makeDiscovery = Effect.gen(function* () {
     return item({
       available: true,
       auth: providerAuth({
-        status: Result.isSuccess(status) ? "unauthenticated" : "unknown",
+        status: status !== undefined && Result.isSuccess(status) ? "unauthenticated" : "unknown",
         host: HOST,
         detail: failed?.error ?? `Run \`${LOGIN}\` to sign the src CLI in.`,
       }),
@@ -302,6 +308,18 @@ export const make = Effect.gen(function* () {
     return yield* error(operation, input.cwd, "No TanStack Source repository remote was found.");
   });
 
+  /** A checkout of the private companion still opens and finds its pull requests on the public repository. */
+  const resolvePullRequestTarget = (
+    operation: string,
+    input: Parameters<typeof resolveTarget>[1],
+  ) =>
+    resolveTarget(operation, input).pipe(
+      Effect.map((target): Target => ({
+        ...target,
+        repository: TanStackSource.pullRequestRepository(target.repository),
+      })),
+    );
+
   const toChangeRequest = (target: Target, pull: Json.SourcePullDetail): ChangeRequest => {
     const headRepository = pull.headRepo ?? target.repository;
     const headBranch = Json.headBranchName(pull.head);
@@ -344,7 +362,7 @@ export const make = Effect.gen(function* () {
     const link = TanStackSource.parsePullRequestUrl(input.reference.trim());
     const target: Target = link
       ? { host: HOST, repository: link.repository }
-      : yield* resolveTarget("getChangeRequest", input);
+      : yield* resolvePullRequestTarget("getChangeRequest", input);
     const number = link ? link.number : Number(/^#?([1-9]\d*)$/u.exec(input.reference.trim())?.[1]);
     if (!Number.isSafeInteger(number) || number < 1)
       return yield* error(
@@ -361,7 +379,7 @@ export const make = Effect.gen(function* () {
     getChangeRequest: getPull,
     listChangeRequests: Effect.fn("TanStackSourceSourceControlProvider.listChangeRequests")(
       function* (input) {
-        const target = yield* resolveTarget("listChangeRequests", input);
+        const target = yield* resolvePullRequestTarget("listChangeRequests", input);
         const source = SourceControlProvider.sourceControlRefFromInput(input);
         const branch = SourceControlProvider.sourceBranch(input);
         const limit = input.limit ?? 20;
@@ -398,7 +416,7 @@ export const make = Effect.gen(function* () {
     privateChangeRequestRemote: Effect.fn(
       "TanStackSourceSourceControlProvider.privateChangeRequestRemote",
     )(function* (input) {
-      const target = yield* resolveTarget("privateChangeRequestRemote", input);
+      const target = yield* resolvePullRequestTarget("privateChangeRequestRemote", input);
       const companion = yield* read(
         "privateChangeRequestRemote",
         input.cwd,
@@ -409,14 +427,15 @@ export const make = Effect.gen(function* () {
     }),
     createChangeRequest: Effect.fn("TanStackSourceSourceControlProvider.createChangeRequest")(
       function* (input) {
-        const target = yield* resolveTarget("createChangeRequest", {
+        const target = yield* resolvePullRequestTarget("createChangeRequest", {
           ...input,
           ...(input.target?.repository ? { repository: input.target.repository } : {}),
         });
         const source = SourceControlProvider.sourceControlRefFromInput(input);
         if (
           (source?.repository &&
-            source.repository.toLowerCase() !== target.repository.toLowerCase()) ||
+            TanStackSource.pullRequestRepository(source.repository).toLowerCase() !==
+              target.repository.toLowerCase()) ||
           (source?.owner &&
             source.owner.toLowerCase() !== target.repository.split("/")[0]?.toLowerCase())
         )
@@ -512,6 +531,8 @@ export const make = Effect.gen(function* () {
     checkoutChangeRequest: Effect.fn("TanStackSourceSourceControlProvider.checkoutChangeRequest")(
       function* (input) {
         const pull = yield* getPull(input);
+        // The checkout's own remote, as it is named: a companion checkout's remote must not be
+        // reused for a public pull request's branch.
         const target = yield* resolveTarget("checkoutChangeRequest", input).pipe(
           Effect.orElseSucceed(() => null),
         );

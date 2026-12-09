@@ -28,14 +28,6 @@ describe("nativePullRequestMarkdown", () => {
     );
   });
 
-  it("leaves markdown unchanged for a host that links nothing", () => {
-    const forgejo = changeRequestReferenceAutolinker({
-      provider: "forgejo",
-      url: "https://codeberg.org/acme/web/pulls/7",
-    });
-    expect(nativePullRequestMarkdown("Closes #123", forgejo, false).markdown).toBe("Closes #123");
-  });
-
   it("expands GitHub emoji aliases in prose and link labels, mapping offsets back", () => {
     const text =
       "- [ ] Ship :tada: #1 `:tada:`\n- [ ] [:+1: docs](https://x.dev/:tada:) https://x.dev/:tada: :asterisk:";

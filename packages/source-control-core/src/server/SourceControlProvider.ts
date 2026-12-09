@@ -51,6 +51,10 @@ export function userFacingSourceControlDetail(cause: unknown): string | undefine
     : undefined;
 }
 
+export function repositoryNotFoundDetail(repository: string): string {
+  return `Repository ${transportSafeSourceControlErrorValue(repository)} was not found. Check the owner and name and try again.`;
+}
+
 export function transportSafeSourceControlErrorValue(value: string): string {
   let printable = "";
   for (const character of value) {
@@ -69,7 +73,17 @@ export function transportSafeSourceControlErrorValue(value: string): string {
     safe = url.toString();
   } catch {}
 
-  return safe.slice(0, MAX_ERROR_TRANSPORT_VALUE_LENGTH);
+  if (safe.length <= MAX_ERROR_TRANSPORT_VALUE_LENGTH) {
+    return safe;
+  }
+
+  let end = MAX_ERROR_TRANSPORT_VALUE_LENGTH;
+  const before = safe.charCodeAt(end - 1);
+  const after = safe.charCodeAt(end);
+  if (before >= 0xd800 && before <= 0xdbff && after >= 0xdc00 && after <= 0xdfff) {
+    end -= 1;
+  }
+  return safe.slice(0, end);
 }
 
 export function parseSourceControlOwnerRef(
@@ -107,7 +121,7 @@ export function repositoryPathFromRemoteUrl(url: string | null): string | null {
   }
 
   const match =
-    /^(?:[^@/\s]+@[^:/\s]+:|[^@:/\\\s]{2,}:(?!:)|(?:ssh|https?|git):\/\/[^/]+\/)((?:[^/\s]+\/)+[^/\s]+?)(?:\.git)?\/?$/iu.exec(
+    /^(?:[^@/:\s]+@[^:/\s]+:\/?|[^@:/\\\s]{2,}:(?!:)\/?|(?:ssh|https?|git):\/\/[^/\s]+\/)((?:[^/\s]+(?: +[^/\s]+)*\/)+[^/\s]+?(?: +[^/\s]+?)*)(?:\.git)?\/?$/iu.exec(
       trimmed,
     );
   const path = match?.[1]?.trim() ?? "";

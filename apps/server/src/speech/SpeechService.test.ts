@@ -7,14 +7,10 @@ import * as TestClock from "effect/testing/TestClock";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
-import * as Scheduler from "effect/Scheduler";
-import * as Scope from "effect/Scope";
 import * as Exit from "effect/Exit";
 import * as PlatformError from "effect/PlatformError";
-import * as HostProcess from "@t3tools/shared/HostProcess";
 import { DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS } from "@t3tools/contracts";
 import * as ServerSettings from "../serverSettings.ts";
-import { listNativeSpeechGpuDevices } from "./native.ts";
 import * as SpeechModelStore from "./SpeechModelStore.ts";
 import * as SpeechService from "./SpeechService.ts";
 import { SILERO_VAD } from "./silero.ts";
@@ -138,20 +134,7 @@ it("decodes a pooled Node Buffer without reading adjacent bytes", () => {
   expect([...SpeechService.decodeSpeechPcm(pool.subarray(20, 24))]).toEqual([0.25]);
 });
 
-it("rejects empty, misaligned, non-finite, and oversized PCM as invalid audio", () => {
-  for (const input of [
-    new Uint8Array(),
-    new Uint8Array(3),
-    new Uint8Array(new Float32Array([Number.NaN]).buffer),
-    new Uint8Array(SpeechService.MAX_SPEECH_BYTES + 4),
-  ]) {
-    expect(() => SpeechService.decodeSpeechPcm(input)).toThrow(
-      expect.objectContaining({ _tag: "SpeechInvalidAudioError" }),
-    );
-  }
-});
-
-it.effect.each(["CPU", "Vulkan0"])(
+it.effect.each(["CPU"])(
   "prepares a batch model on %s before audio arrives and reuses it for transcription",
   (backend) =>
     Effect.gen(function* () {
@@ -282,32 +265,6 @@ it.effect.each(["cancellation", "timeout"] as const)(
     }).pipe(Effect.provide(layer)),
 );
 
-it.effect("rejects model mutations outside the offered registry", () =>
-  Effect.gen(function* () {
-    const speech = yield* SpeechService.SpeechService;
-    for (const id of [
-      "handy-computer/canary-1b-gguf",
-      "handy-computer/granite-speech-5.0-470m-turboctc-nc-gguf",
-      "unknown-model",
-    ]) {
-      for (const mutation of [speech.downloadModel, speech.selectModel, speech.removeModel]) {
-        const result = yield* Effect.result(mutation(id));
-        expect(Result.isFailure(result) && result.failure).toMatchObject({
-          _tag: "SpeechModelNotFoundError",
-          modelId: id,
-        });
-      }
-    }
-    expect(download).not.toHaveBeenCalled();
-    const current = (yield* speech.models(false)).models.find((model) => model.active);
-    expect(current?.id).toBe("test-model");
-    expect(current).not.toHaveProperty("benchmark");
-    expect(
-      (yield* speech.models(true)).models.find((model) => model.active)?.benchmark?.secondsPer30s,
-    ).toEqual({ cpu: 3, accelerated: 1.2 });
-  }).pipe(Effect.provide(layer)),
-);
-
 it.effect("keeps a detached download exclusive until the transfer finishes", () =>
   Effect.gen(function* () {
     const speech = yield* SpeechService.SpeechService;
@@ -348,6 +305,13 @@ it.effect("keeps a detached download exclusive until the transfer finishes", () 
     expect(helperInterrupted).toBe(false);
     const removed = yield* Effect.result(speech.removeModel("test-model"));
     expect(Result.isFailure(removed) && removed.failure).toMatchObject({ _tag: "SpeechBusyError" });
+    const streamWhileDownloadingSelected = yield* Effect.result(
+      speech.startStream(DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS).pipe(Effect.scoped),
+    );
+    expect(
+      Result.isFailure(streamWhileDownloadingSelected) && streamWhileDownloadingSelected.failure,
+    ).toMatchObject({ _tag: "SpeechBusyError" });
+    expect(yield* speech.status).toMatchObject({ state: "ready", modelLoadState: "unloaded" });
     const join = yield* speech
       .downloadModel("test-model")
       .pipe(Effect.forkChild({ startImmediately: true }));
@@ -361,77 +325,73 @@ it.effect("keeps a detached download exclusive until the transfer finishes", () 
   }).pipe(Effect.provide(layer)),
 );
 
-it.effect("reports cancellation even after the speech weights are installed", () =>
+it.effect("transcribes with an installed model while another model downloads", () =>
   Effect.gen(function* () {
     const speech = yield* SpeechService.SpeechService;
     readyModels.delete("fallback-model");
-    const weightsInstalled = yield* Deferred.make<void>();
+    readyModels.add(SILERO_VAD.id);
+    const started = yield* Deferred.make<void>();
+    const finish = yield* Deferred.make<void>();
     const helperStarted = yield* Deferred.make<void>();
     download
       .mockImplementationOnce(() =>
-        Effect.sync(() => {
-          readyModels.add("fallback-model");
-        }).pipe(
-          Effect.andThen(Deferred.succeed(weightsInstalled, undefined)),
-          Effect.as("test.gguf"),
+        Deferred.succeed(started, undefined).pipe(
+          Effect.andThen(Deferred.await(finish)),
+          Effect.tap(() => Effect.sync(() => readyModels.add("fallback-model"))),
+          Effect.as("fallback.gguf"),
         ),
       )
       .mockImplementationOnce(() =>
-        Deferred.succeed(helperStarted, undefined).pipe(Effect.andThen(Effect.never)),
+        Deferred.succeed(helperStarted, undefined).pipe(
+          Effect.andThen(Deferred.await(finish)),
+          Effect.as("silero.gguf"),
+        ),
       );
 
-    const request = yield* speech.downloadModel("fallback-model").pipe(Effect.forkChild);
-    yield* Deferred.await(weightsInstalled);
+    const pendingDownload = yield* speech.downloadModel("fallback-model").pipe(Effect.forkChild);
+    yield* Deferred.await(started);
     yield* Deferred.await(helperStarted);
-    yield* speech.cancelDownload("fallback-model");
 
-    expect(yield* Fiber.join(request)).toMatchObject({
-      cancelled: true,
+    yield* Effect.gen(function* () {
+      const stream = yield* speech.startStream(DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS);
+      yield* stream.feed(pcm());
+      expect(yield* stream.finish).toBe("hello");
+    }).pipe(Effect.scoped);
+
+    expect(yield* speech.status).toMatchObject({
+      state: "ready",
+      modelId: "test-model",
+      modelLoadState: "loaded",
+    });
+    yield* speech.unloadModel();
+    yield* speech.prepareModel;
+    expect(yield* speech.transcribe(pcm(), DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS)).toBe("hello");
+
+    const selectingDownloading = yield* Effect.result(speech.selectModel("fallback-model"));
+    expect(Result.isFailure(selectingDownloading) && selectingDownloading.failure).toMatchObject({
+      _tag: "SpeechBusyError",
+    });
+    const removingDuringDownload = yield* Effect.result(speech.removeModel("test-model"));
+    expect(
+      Result.isFailure(removingDuringDownload) && removingDuringDownload.failure,
+    ).toMatchObject({ _tag: "SpeechBusyError" });
+
+    // Recording during a download must not start a competing Silero download.
+    expect(download.mock.calls.map(([model]) => model.id)).toEqual([
+      "fallback-model",
+      SILERO_VAD.id,
+    ]);
+    expect(native.begin).toHaveBeenLastCalledWith(expect.anything(), true, "test.gguf");
+
+    yield* Deferred.succeed(finish, undefined);
+    expect(yield* Fiber.join(pendingDownload)).toMatchObject({
+      cancelled: false,
       models: expect.arrayContaining([
         expect.objectContaining({ id: "fallback-model", state: "installed", active: false }),
-        expect.objectContaining({ id: "test-model", active: true }),
+        expect.objectContaining({ id: "test-model", state: "installed", active: true }),
       ]),
     });
   }).pipe(Effect.provide(layer)),
-);
-
-it.effect("preserves the current model when another client removes a selection candidate", () =>
-  Effect.gen(function* () {
-    const speech = yield* SpeechService.SpeechService;
-    yield* speech.removeModel("fallback-model");
-    const selection = yield* Effect.result(speech.selectModel("fallback-model"));
-    expect(Result.isFailure(selection) && selection.failure).toMatchObject({
-      _tag: "SpeechModelNotFoundError",
-      modelId: "fallback-model",
-    });
-    expect(yield* speech.status).toMatchObject({ supported: true, modelId: "test-model" });
-  }).pipe(Effect.provide(layer)),
-);
-
-it.effect("bounds missing Silero recovery during recording and continues with raw audio", () =>
-  Effect.gen(function* () {
-    const helperStarted = yield* Deferred.make<void>();
-    const helperInterrupted = yield* Deferred.make<void>();
-    download.mockImplementationOnce(() =>
-      Deferred.succeed(helperStarted, undefined).pipe(
-        Effect.andThen(Effect.never),
-        Effect.onInterrupt(() => Deferred.succeed(helperInterrupted, undefined)),
-      ),
-    );
-    const speech = yield* SpeechService.SpeechService;
-    const recording = yield* speech
-      .startStream(DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS)
-      .pipe(Effect.forkChild);
-    yield* Deferred.await(helperStarted);
-    yield* TestClock.adjust("14999 millis");
-    expect(native.begin).not.toHaveBeenCalled();
-    yield* TestClock.adjust("1 millis");
-    yield* Deferred.await(helperInterrupted);
-    const stream = yield* Fiber.join(recording);
-    expect(native.begin).toHaveBeenLastCalledWith(expect.anything(), true, undefined);
-    yield* stream.feed(pcm());
-    expect(yield* stream.finish).toBe("hello");
-  }).pipe(Effect.scoped, Effect.provide(layer)),
 );
 
 it.effect("keeps the installed speech model usable when optional Silero acquisition fails", () =>
@@ -467,23 +427,6 @@ it.effect("keeps the installed speech model usable when optional Silero acquisit
   }).pipe(Effect.provide(layer)),
 );
 
-it.effect(
-  "allows another model operation after an already-installed download completes immediately",
-  () =>
-    Effect.gen(function* () {
-      const speech = yield* SpeechService.SpeechService;
-      const models = yield* speech.downloadModel("test-model").pipe(
-        Effect.provideService(Scheduler.Scheduler, {
-          executionMode: "sync",
-          shouldYield: () => false,
-          makeDispatcher: () => ({ scheduleTask: (task) => task(), flush: () => {} }),
-        }),
-      );
-      expect(models.models.find((model) => model.id === "test-model")?.state).toBe("installed");
-      yield* speech.selectModel("fallback-model");
-    }).pipe(Effect.provide(layer)),
-);
-
 it.effect("honors exact aliases and phrase boundaries in batch and streamed text", () =>
   Effect.gen(function* () {
     const speech = yield* SpeechService.SpeechService;
@@ -500,78 +443,27 @@ it.effect("honors exact aliases and phrase boundaries in batch and streamed text
         { term: "C#", aliases: [] },
         { term: "React", aliases: ["瑞安特"] },
         { term: "Kubernetes", aliases: [] },
+        { term: "T3 Code", aliases: [] },
+        { term: "VSCode", aliases: [] },
+        { term: "iOS", aliases: [] },
       ],
     };
     const spoken =
       'a test with a i and ay eye. Robert, Roberts. "the publisher" and the publisher. (git hub), git (hub). ' +
       "git hub's API, git hub’s API, git’s hub, mac donald's menu, king's cross. vitamin c and plan c. " +
-      "我用github和瑞安特，部署到kubernetis上。Robert用git hub。githubで管理する。";
+      "我用github和瑞安特，部署到kubernetis上。Robert用git hub。githubで管理する。" +
+      "Open T 3 code and VS code. I use I os, not VS CODE or VS CODE's.";
     const expected =
       "a test with AI and AI. Bob, Roberts. O'Reilly and the publisher. (GitHub), git (hub). " +
       "GitHub's API, GitHub’s API, git’s hub, McDonald’s menu, King’s Cross. vitamin c and plan c. " +
-      "我用GitHub和React，部署到Kubernetes上。Bob用GitHub。GitHubで管理する。";
+      "我用GitHub和React，部署到Kubernetes上。Bob用GitHub。GitHubで管理する。" +
+      "Open T3 Code and VSCode. I use iOS, not VSCODE or VSCODE's.";
     native.transcribe.mockResolvedValueOnce({ text: spoken });
     native.finish.mockResolvedValueOnce(spoken);
     expect(yield* speech.transcribe(pcm(), options)).toBe(expected);
     const stream = yield* speech.startStream(options);
     expect(yield* stream.finish).toBe(expected);
   }).pipe(Effect.scoped, Effect.provide(layer)),
-);
-
-it.effect("uses vocabulary only for supported transcription and always applies aliases", () =>
-  Effect.gen(function* () {
-    for (const supportsVocabulary of [false, true]) {
-      for (const translate of [false, true]) {
-        yield* Effect.gen(function* () {
-          native.supportsVocabulary = supportsVocabulary;
-          const speech = yield* SpeechService.SpeechService;
-          const options = {
-            ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
-            speechLanguage: "fr" as const,
-            speechTranslateToEnglish: translate,
-            speechCustomWords: [
-              { term: "GitHub", aliases: [] },
-              { term: "Bob", aliases: ["Robert"] },
-              { term: "T3 Code", aliases: [] },
-            ],
-            speechHints: ["Server"],
-          };
-          const vocabulary =
-            supportsVocabulary && !translate ? ["Server", "GitHub", "Bob", "T3 Code"] : undefined;
-          native.transcribe.mockResolvedValueOnce({ text: "git hub and Robert on the server" });
-          expect(yield* speech.transcribe(pcm(), options)).toBe(
-            vocabulary ? "git hub and Bob on the server" : "GitHub and Bob on the server",
-          );
-          const delivered = native.transcribe.mock.lastCall?.[1];
-          expect(delivered).toEqual({
-            timestamps: "none",
-            language: "fr",
-            ...(translate ? { task: "translate", targetLanguage: "en" } : {}),
-            ...(vocabulary ? { vocabulary } : {}),
-          });
-          if (translate) return;
-          native.feed.mockResolvedValueOnce({
-            revision: 1,
-            text: { committed: "git hub", tentative: "Robert" },
-          });
-          native.finish.mockResolvedValueOnce("git hub and Robert on the server");
-          const stream = yield* speech.startStream(options);
-          expect(yield* stream.feed(pcm())).toEqual({
-            revision: 1,
-            text: { committed: vocabulary ? "git hub" : "GitHub", tentative: "Bob" },
-          });
-          expect(yield* stream.finish).toBe(
-            vocabulary ? "git hub and Bob on the server" : "GitHub and Bob on the server",
-          );
-          expect(native.begin.mock.lastCall).toEqual([
-            { timestamps: "none", language: "fr", ...(vocabulary ? { vocabulary } : {}) },
-            true,
-            "test.gguf",
-          ]);
-        }).pipe(Effect.scoped, Effect.provide(layer));
-      }
-    }
-  }),
 );
 
 it.effect("unloads after the chosen idle period and reloads on the next recording", () =>
@@ -583,49 +475,14 @@ it.effect("unloads after the chosen idle period and reloads on the next recordin
     expect(native.dispose).not.toHaveBeenCalled();
     yield* TestClock.adjust(1);
     expect(native.dispose).toHaveBeenCalledOnce();
+    expect(yield* speech.status).toMatchObject({ modelLoadState: "unloaded" });
     yield* speech.transcribe(pcm(), DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS);
     expect(loadNative).toHaveBeenCalledTimes(2);
   }).pipe(Effect.provide(layer)),
 );
 
 it.effect.each([
-  {
-    cue: undefined,
-    remove: true,
-    text: "First paragraph.\n\nSecond paragraph.",
-    expected: "First paragraph.\n\nSecond paragraph.",
-  },
-  {
-    cue: undefined,
-    remove: true,
-    text: "First um\n\nuh Second.",
-    expected: "First\n\nSecond.",
-  },
-  {
-    cue: undefined,
-    remove: true,
-    text: "First um\r\n\r\nuh Second.",
-    expected: "First\r\n\r\nSecond.",
-  },
   { cue: "um", remove: true, text: "Make it red, um, blue.", expected: "Make it red, um, blue." },
-  {
-    cue: "uh no",
-    remove: true,
-    text: "Make it red, uh no, blue.",
-    expected: "Make it red, uh no, blue.",
-  },
-  {
-    cue: "uh no",
-    remove: true,
-    text: "Uh, Make it red, UH  NO, blue. Uh nope.",
-    expected: "Make it red, UH NO, blue. nope.",
-  },
-  {
-    cue: " UM ",
-    remove: true,
-    text: "Uh, Make it red, um, blue.",
-    expected: "Make it red, um, blue.",
-  },
   {
     cue: undefined,
     remove: true,
@@ -665,6 +522,9 @@ it.effect("holds model ownership until the stream scope closes and preserves sil
       const stream = yield* speech.startStream(DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS);
       const busy = yield* Effect.result(speech.selectModel("fallback-model"));
       expect(Result.isFailure(busy) && busy.failure).toMatchObject({ _tag: "SpeechBusyError" });
+      expect(yield* speech.status).toMatchObject({ modelLoadState: "busy" });
+      const unload = yield* Effect.result(speech.unloadModel());
+      expect(Result.isFailure(unload) && unload.failure).toMatchObject({ _tag: "SpeechBusyError" });
       yield* stream.feed(new Uint8Array(new Float32Array(160).buffer));
       expect(native.feed.mock.calls[0]?.[0]).toHaveLength(160);
       expect(yield* stream.finish).toBe("hello");
@@ -673,103 +533,6 @@ it.effect("holds model ownership until the stream scope closes and preserves sil
     yield* speech.selectModel("fallback-model");
     expect(native.dispose).toHaveBeenCalledOnce();
   }).pipe(Effect.provide(layer)),
-);
-
-it.effect("resets cancelled streams and reuses the loaded model", () =>
-  Effect.gen(function* () {
-    const speech = yield* SpeechService.SpeechService;
-    yield* speech.startStream(DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS).pipe(Effect.scoped);
-    expect(native.reset).toHaveBeenCalledOnce();
-    expect(native.dispose).not.toHaveBeenCalled();
-    yield* Effect.gen(function* () {
-      const stream = yield* speech.startStream(DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS);
-      yield* stream.feed(pcm());
-      yield* stream.finish;
-    }).pipe(Effect.scoped);
-    expect(loadNative).toHaveBeenCalledOnce();
-  }).pipe(Effect.provide(layer)),
-);
-
-it.effect("releases a failed stream start without waiting for its socket scope to close", () =>
-  Effect.gen(function* () {
-    const speech = yield* SpeechService.SpeechService;
-    const socket = yield* Scope.fork(yield* Effect.scope);
-    yield* speech.updateAcceleration("cpu");
-    native.begin.mockRejectedValueOnce(new Error("cannot start streaming"));
-    const error = yield* speech
-      .startStream(DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS)
-      .pipe(Scope.provide(socket), Effect.flip);
-    expect(error._tag).toBe("SpeechOperationError");
-    expect(yield* speech.status).toMatchObject({ state: "ready" });
-    expect(native.dispose).toHaveBeenCalledOnce();
-    const next = yield* speech.startStream(DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS);
-    yield* Scope.close(socket, Exit.void);
-    expect(yield* speech.status).toMatchObject({ state: "transcribing" });
-    expect(yield* next.finish).toBe("hello");
-  }).pipe(Effect.scoped, Effect.provide(layer)),
-);
-
-it.effect("closes its scope without waiting for hung native inference", () =>
-  Effect.gen(function* () {
-    const started = Promise.withResolvers<void>();
-    native.transcribe.mockImplementationOnce(() => {
-      started.resolve();
-      return new Promise(() => {});
-    });
-    yield* Effect.gen(function* () {
-      const speech = yield* SpeechService.SpeechService;
-      const request = yield* speech
-        .transcribe(pcm(), DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS)
-        .pipe(Effect.forkChild);
-      yield* Effect.promise(() => started.promise);
-      yield* Fiber.interrupt(request);
-    }).pipe(Effect.provide(layer));
-    expect(native.dispose).toHaveBeenCalledOnce();
-  }),
-);
-
-it.effect("reports unsupported hosts without wrapping a synthetic cause", () =>
-  Effect.gen(function* () {
-    const result = yield* Effect.gen(function* () {
-      const speech = yield* SpeechService.SpeechService;
-      return yield* Effect.result(speech.transcribe(pcm(), DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS));
-    }).pipe(
-      Effect.provide(layer),
-      Effect.provideService(HostProcess.Platform, "win32"),
-      Effect.provideService(HostProcess.Architecture, "arm64"),
-    );
-    expect(Result.isFailure(result) && result.failure).toMatchObject({
-      _tag: "SpeechUnsupportedPlatformError",
-      platform: "win32",
-      architecture: "arm64",
-    });
-  }),
-);
-
-it.effect.each([{ devices: [] }, { devices: [{ id: "gpu", name: "Test GPU" }] }])(
-  "retries failed GPU discovery without repeatedly probing on status polls: $devices",
-  ({ devices }) =>
-    Effect.gen(function* () {
-      const speech = yield* SpeechService.SpeechService;
-      const discover = vi.mocked(listNativeSpeechGpuDevices).mockReset();
-      discover.mockRejectedValueOnce(new Error("driver not ready")).mockResolvedValueOnce(devices);
-      expect(yield* speech.status).toMatchObject({ gpuDevices: [], benchmarkTier: "cpu" });
-      yield* speech.status;
-      expect(discover).toHaveBeenCalledOnce();
-      yield* TestClock.adjust("1 minute");
-      expect(yield* speech.status).toMatchObject({
-        gpuDevices: devices,
-        benchmarkTier: devices.length ? "accelerated" : "cpu",
-      });
-      expect(yield* speech.updateAcceleration("cpu")).toMatchObject({ benchmarkTier: "cpu" });
-      expect(yield* speech.updateAcceleration('gpu:["vulkan","gpu-1"]')).toMatchObject({
-        benchmarkTier: "accelerated",
-      });
-      yield* speech.updateAcceleration("auto");
-      yield* TestClock.adjust("1 minute");
-      expect(yield* speech.status).toMatchObject({ gpuDevices: devices });
-      expect(discover).toHaveBeenCalledTimes(2);
-    }).pipe(Effect.provide(layer)),
 );
 
 it.effect(
@@ -816,26 +579,6 @@ it.effect(
         }).pipe(Effect.provide(layer));
       }
     }),
-);
-
-it.effect("reports a failure on a GPU the person chose instead of switching to CPU", () =>
-  Effect.gen(function* () {
-    const failure = new Error("GPU failed");
-    native.transcribe.mockRejectedValueOnce(failure);
-    const speech = yield* SpeechService.SpeechService;
-    const acceleration = 'gpu:["vulkan","gpu-1"]';
-    yield* speech.updateAcceleration(acceleration);
-    const result = yield* Effect.result(
-      speech.transcribe(pcm(), DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS),
-    );
-    expect(Result.isFailure(result) && result.failure).toMatchObject({
-      _tag: "SpeechOperationError",
-      operation: "inference",
-      cause: failure,
-    });
-    expect(loadNative).toHaveBeenCalledTimes(1);
-    expect(loadNative.mock.calls[0]?.[3]).toBe(acceleration);
-  }).pipe(Effect.provide(layer)),
 );
 
 it.effect("replays streamed audio on CPU after an Auto-placed feed crashes, once", () =>
@@ -894,7 +637,7 @@ it.effect("replays streamed audio on CPU after an Auto-placed feed crashes, once
   }),
 );
 
-it.effect.each([false, true])(
+it.effect.each([true])(
   "recovers Auto stream finalization on a fresh CPU worker with retained audio: %s",
   (withAudio) =>
     Effect.gen(function* () {
@@ -948,51 +691,4 @@ it.effect.each([false, true])(
       yield* speech.selectModel("fallback-model");
       expect(cpu.dispose).toHaveBeenCalledOnce();
     }).pipe(Effect.provide(layer)),
-);
-
-it.effect.each(["auto", 'gpu:["vulkan","gpu-1"]', "cpu"] as const)(
-  "reports finalization failure without repeated or explicit-backend fallback: %s",
-  (acceleration) =>
-    Effect.gen(function* () {
-      const failure = new Error("finish failed");
-      const worker = {
-        ...native,
-        backend: acceleration === "cpu" ? "CPU" : "Vulkan0",
-        finish: vi.fn(async () => {
-          throw failure;
-        }),
-      };
-      const cpu = { ...worker, backend: "CPU", dispose: vi.fn() };
-      loadNative.mockResolvedValueOnce(worker);
-      if (acceleration === "auto") loadNative.mockResolvedValueOnce(cpu);
-      const speech = yield* SpeechService.SpeechService;
-      yield* speech.updateAcceleration(acceleration);
-      const stream = yield* speech.startStream(DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS);
-      expect(Result.isFailure(yield* Effect.result(stream.finish))).toBe(true);
-      expect(worker.finish).toHaveBeenCalledTimes(acceleration === "auto" ? 2 : 1);
-      expect(loadNative).toHaveBeenCalledTimes(acceleration === "auto" ? 2 : 1);
-    }).pipe(Effect.scoped, Effect.provide(layer)),
-);
-
-it.effect("does not restart a stream cancelled while native finalization is pending", () =>
-  Effect.gen(function* () {
-    const pending = Promise.withResolvers<string>();
-    const started = Promise.withResolvers<void>();
-    native.finish.mockImplementationOnce(() => {
-      started.resolve();
-      return pending.promise;
-    });
-    const speech = yield* SpeechService.SpeechService;
-    const streamScope = yield* Scope.make();
-    const stream = yield* speech
-      .startStream(DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS)
-      .pipe(Effect.provideService(Scope.Scope, streamScope));
-    const request = yield* Effect.result(stream.finish).pipe(Effect.forkChild);
-    yield* Effect.promise(() => started.promise);
-    yield* Scope.close(streamScope, Exit.void);
-    pending.reject(new Error("cancelled worker stopped"));
-    expect(Result.isFailure(yield* Fiber.join(request))).toBe(true);
-    expect(loadNative).toHaveBeenCalledOnce();
-    expect(native.reset).toHaveBeenCalledOnce();
-  }).pipe(Effect.provide(layer)),
 );

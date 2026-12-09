@@ -33,9 +33,7 @@ export function ProjectPinButton(props: {
   readonly shortcutLabel?: string | null;
 }) {
   const gt = useGT();
-  const action = props.pinned
-    ? gt("Unpin {name}", { name: props.name })
-    : gt("Pin {name}", { name: props.name });
+  const action = props.pinned ? gt`Unpin ${{ name: props.name }}` : gt`Pin ${{ name: props.name }}`;
   return (
     <span
       className={cn(
@@ -49,12 +47,13 @@ export function ProjectPinButton(props: {
         tabIndex={-1}
         aria-hidden="true"
         title={
-          props.shortcutLabel
-            ? gt("{action} ({shortcut})", { action, shortcut: props.shortcutLabel })
-            : action
+          props.shortcutLabel ? gt`${{ action }} (${{ shortcut: props.shortcutLabel }})` : action
         }
         onPointerDown={(event) => event.stopPropagation()}
+        onPointerUp={(event) => event.stopPropagation()}
         onMouseDown={(event) => event.preventDefault()}
+        // Base UI select items commit on mouseup once the popup has been open briefly.
+        onMouseUp={(event) => event.stopPropagation()}
         onClick={(event) => {
           event.preventDefault();
           event.stopPropagation();

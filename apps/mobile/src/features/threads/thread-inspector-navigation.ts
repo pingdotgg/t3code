@@ -1,18 +1,19 @@
 import { StackActions, useNavigation } from "@react-navigation/native";
 import { createContext, use } from "react";
-import { Platform } from "react-native";
 
 import { resolveMobileSideThreadPresentation } from "@t3tools/client-runtime/side-thread";
 
 import { useWorkspacePaneState } from "../layout/AdaptiveWorkspaceLayout";
 
-export type ThreadInspectorMode = "route" | "git" | "files" | "preview";
+export type ThreadInspectorMode = "route" | "git" | "files" | "agents" | "preview";
 
 export type ThreadInspectorTarget = {
   /** "linkedThread" is a thread on a linked environment, read through `linked.viaEnvironmentId`. */
   readonly type: "thread" | "linkedThread" | "device" | "localPreview";
   readonly environmentId: string;
   readonly threadId: string;
+  /** Opened from the Agents inspector pane, so the preview header offers a Back button to Agents. */
+  readonly fromAgents?: boolean;
   readonly linked?: {
     readonly viaEnvironmentId: string;
     readonly label: string;
@@ -36,7 +37,7 @@ export function useOpenThreadInspector() {
     target: ThreadInspectorTarget,
   ) => {
     const presentation = resolveMobileSideThreadPresentation({
-      inspectorAvailable: Platform.OS === "ios" && fileInspector.supported,
+      inspectorAvailable: fileInspector.supported,
     });
     if (presentation === "full-screen") return false;
     if (openInInspector) openInInspector(target);
@@ -58,6 +59,17 @@ export function useReturnToThread() {
       isNearestThreadRoute(navigation.getState(), thread)
         ? StackActions.popTo("Thread", thread, { merge: true })
         : StackActions.replace("Thread", thread),
+    );
+}
+
+/** Goes back to `thread` when it is the nearest thread route, so it is not stacked twice. */
+export function useOpenThread() {
+  const navigation = useNavigation();
+  return (thread: { readonly environmentId: string; readonly threadId: string }) =>
+    navigation.dispatch(
+      isNearestThreadRoute(navigation.getState(), thread)
+        ? StackActions.popTo("Thread", thread, { merge: true })
+        : StackActions.push("Thread", thread),
     );
 }
 

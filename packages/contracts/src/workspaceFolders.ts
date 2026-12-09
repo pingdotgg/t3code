@@ -1,6 +1,6 @@
 import * as Schema from "effect/Schema";
 
-import { ProjectId, ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { NonBlankString, ProjectId, ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
 
 /** `git` folders are repositories with their own history; `plain` folders are only files. */
 export const WorkspaceFolderState = Schema.Literals(["git", "plain", "missing"]);
@@ -8,10 +8,12 @@ export type WorkspaceFolderState = typeof WorkspaceFolderState.Type;
 
 export const WorkspaceFolder = Schema.Struct({
   name: TrimmedNonEmptyString,
-  path: TrimmedNonEmptyString,
+  path: NonBlankString,
   state: WorkspaceFolderState,
   /** Found inside the project folder by the server, not added by someone. */
   discovered: Schema.optional(Schema.Boolean),
+  /** False for a `git` folder with no commit yet, which a worktree has nothing to check out of. */
+  hasCommits: Schema.optional(Schema.Boolean),
 });
 export type WorkspaceFolder = typeof WorkspaceFolder.Type;
 
@@ -57,8 +59,8 @@ export const TASK_FOLDER_DEFAULT_REPOSITORIES_MAX = 8;
 /** A tracked repository's own worktree inside a thread's task folder. */
 export const TaskFolderRepository = Schema.Struct({
   /** The tracked folder's path, as the project stores it. */
-  repositoryPath: TrimmedNonEmptyString,
-  worktreePath: TrimmedNonEmptyString,
+  repositoryPath: NonBlankString,
+  worktreePath: NonBlankString,
   name: TrimmedNonEmptyString,
 });
 export type TaskFolderRepository = typeof TaskFolderRepository.Type;
@@ -97,13 +99,48 @@ export type WorkspaceTaskFolderResult = typeof WorkspaceTaskFolderResult.Type;
 export const WorkspaceAddTaskFolderRepositoryInput = Schema.Struct({
   threadId: ThreadId,
   /** One of the project's tracked Git folders. */
-  repositoryPath: TrimmedNonEmptyString,
+  repositoryPath: NonBlankString,
 });
 export type WorkspaceAddTaskFolderRepositoryInput =
   typeof WorkspaceAddTaskFolderRepositoryInput.Type;
 
+export const WorktreeLayoutCommandKind = Schema.Literals(["create", "remove"]);
+export type WorktreeLayoutCommandKind = typeof WorktreeLayoutCommandKind.Type;
+
+/** One of a project's `worktreeLayout` commands, as its `t3.json` holds it now. */
+export const WorktreeLayoutCommand = Schema.Struct({
+  kind: WorktreeLayoutCommandKind,
+  command: Schema.String,
+  /** A person approved this exact text for this project. */
+  approved: Schema.Boolean,
+});
+export type WorktreeLayoutCommand = typeof WorktreeLayoutCommand.Type;
+
+export const WorkspaceLayoutCommandsInput = Schema.Struct({
+  projectId: ProjectId,
+});
+export type WorkspaceLayoutCommandsInput = typeof WorkspaceLayoutCommandsInput.Type;
+
+export const WorkspaceLayoutCommandsResult = Schema.Struct({
+  /** Empty for a project that declares no `worktreeLayout`. */
+  commands: Schema.Array(WorktreeLayoutCommand),
+});
+export type WorkspaceLayoutCommandsResult = typeof WorkspaceLayoutCommandsResult.Type;
+
+export const WorkspaceApproveLayoutCommandsInput = Schema.Struct({
+  projectId: ProjectId,
+  approvals: Schema.Array(
+    Schema.Struct({
+      kind: WorktreeLayoutCommandKind,
+      /** The text the person was shown, so a file that changed since is not approved unseen. Null withdraws the approval. */
+      command: Schema.NullOr(Schema.String.check(Schema.isMaxLength(4096))),
+    }),
+  ),
+});
+export type WorkspaceApproveLayoutCommandsInput = typeof WorkspaceApproveLayoutCommandsInput.Type;
+
 export class TaskFolderError extends Schema.TaggedError<TaskFolderError>()("TaskFolderError", {
-  operation: Schema.Literals(["plan", "create", "add-repository", "remove", "read"]),
+  operation: Schema.Literals(["plan", "create", "add-repository", "remove", "read", "approve"]),
   detail: Schema.String,
   cause: Schema.optional(Schema.Defect()),
 }) {
