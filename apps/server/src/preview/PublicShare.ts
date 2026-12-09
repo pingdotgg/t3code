@@ -55,6 +55,7 @@ const decodeNetbirdStatus = Schema.decodeUnknownOption(Schema.fromJsonString(Net
 interface ActiveShare {
   readonly scope: Scope.Closeable;
   readonly prefix: string;
+  readonly url: string;
 }
 
 const pickPrefix = (shares: Iterable<ActiveShare>): string => {
@@ -166,12 +167,17 @@ const make = Effect.gen(function* () {
   const lock = yield* Semaphore.make(1);
   const active = yield* Ref.make<ReadonlyMap<number, ActiveShare>>(new Map());
   const urls = yield* SubscriptionRef.make<ReadonlyMap<number, string>>(new Map());
+  // Re-shares in progress, by the scope of the share they replace. A stop removes the entry.
+  const resharing = yield* Ref.make<ReadonlyMap<number, Scope.Closeable>>(new Map());
 
   const stopUnlocked = Effect.fn("PublicShare.stopUnlocked")(function* (port: number) {
+    yield* Ref.update(resharing, (current) => withoutKey(current, port));
+    if ((yield* SubscriptionRef.get(urls)).has(port)) {
+      yield* SubscriptionRef.update(urls, (current) => withoutKey(current, port));
+    }
     const share = (yield* Ref.get(active)).get(port);
     if (share === undefined) return;
     yield* Ref.update(active, (current) => withoutKey(current, port));
-    yield* SubscriptionRef.update(urls, (current) => withoutKey(current, port));
     yield* Scope.close(share.scope, Exit.void);
   });
 
@@ -182,25 +188,51 @@ const make = Effect.gen(function* () {
   // Runs outside the share's own scope, which it closes.
   const stopLater = (port: number) => Effect.asVoid(Effect.forkIn(stop({ port }), layerScope));
 
-  // A new URL, since NetBird picks the name; it gives up once the server is gone.
-  const reshareLater = (port: number): Effect.Effect<void> =>
-    Effect.asVoid(
-      Effect.forkIn(
-        stop({ port }).pipe(
-          Effect.andThen(
-            share({ port }).pipe(
-              Effect.retry({
-                schedule: RESHARE_SCHEDULE,
-                times: RESHARE_ATTEMPTS,
-                while: (error) => error.reason !== "not-found",
-              }),
-            ),
-          ),
-          Effect.ignore,
+  /**
+   * Replaces the share whose NetBird process exited. NetBird picks a new URL. The old one stays
+   * listed meanwhile, so the share still shows as public and a stop cancels the re-share.
+   */
+  const reshareLater = (port: number, replaced: Scope.Closeable): Effect.Effect<void> => {
+    const isCurrent = Effect.map(Ref.get(resharing), (current) => current.get(port) === replaced);
+    const begin = lock.withPermit(
+      Effect.gen(function* () {
+        if ((yield* Ref.get(active)).get(port)?.scope !== replaced) return false;
+        yield* Ref.update(active, (current) => withoutKey(current, port));
+        yield* Ref.update(resharing, (current) => new Map(current).set(port, replaced));
+        yield* Scope.close(replaced, Exit.void);
+        return true;
+      }),
+    );
+    const attempt = lock.withPermit(
+      Effect.gen(function* () {
+        if (yield* isCurrent) yield* shareUnlocked(port);
+      }),
+    );
+    const giveUp = lock.withPermit(
+      Effect.gen(function* () {
+        if (yield* isCurrent) yield* stopUnlocked(port);
+      }),
+    );
+    const reshare = attempt.pipe(
+      Effect.retry({
+        schedule: RESHARE_SCHEDULE,
+        times: RESHARE_ATTEMPTS,
+        while: (error) => error.reason !== "not-found",
+      }),
+      Effect.catch(() => giveUp),
+      Effect.andThen(
+        Ref.update(resharing, (current) =>
+          current.get(port) === replaced ? withoutKey(current, port) : current,
         ),
+      ),
+    );
+    return Effect.asVoid(
+      Effect.forkIn(
+        Effect.flatMap(begin, (begun) => (begun ? reshare : Effect.void)),
         layerScope,
       ),
     );
+  };
 
   const netbirdIp = processRunner
     .run({ command: "netbird", args: ["status", "--json"], timeout: STATUS_TIMEOUT })
@@ -297,7 +329,7 @@ const make = Effect.gen(function* () {
       // Only a NetBird exit reaches this: stopping the share interrupts it first.
       yield* child.exitCode.pipe(
         Effect.ignore,
-        Effect.andThen(reshareLater(port)),
+        Effect.andThen(reshareLater(port, scope)),
         Effect.forkScoped,
       );
       yield* portDiscovery.retain;
@@ -307,26 +339,26 @@ const make = Effect.gen(function* () {
       return url;
     }).pipe(Scope.provide(scope));
     const url = yield* started.pipe(Effect.onError(() => Scope.close(scope, Exit.void)));
-    yield* Ref.update(active, (current) => new Map(current).set(port, { scope, prefix }));
+    yield* Ref.update(active, (current) => new Map(current).set(port, { scope, prefix, url }));
     yield* SubscriptionRef.update(urls, (current) => new Map(current).set(port, url));
     return { url };
   });
 
-  const share = Effect.fn("PublicShare.share")(function* (input: PreviewPublicShareInput) {
-    return yield* lock.withPermit(
-      Effect.gen(function* () {
-        const existing = (yield* SubscriptionRef.get(urls)).get(input.port);
-        if (existing !== undefined) return { url: existing };
-        const snapshot = yield* portDiscovery.scan();
-        const server = snapshot.find((listed) => listed.port === input.port);
-        if (server === undefined) {
-          return yield* new PreviewPublicShareError({ reason: "not-found" });
-        }
-        return yield* start(server, snapshot).pipe(
-          Effect.retry({ while: isNameTaken, times: NAME_ATTEMPTS - 1 }),
-        );
-      }),
+  const shareUnlocked = Effect.fn("PublicShare.shareUnlocked")(function* (port: number) {
+    const existing = (yield* Ref.get(active)).get(port);
+    if (existing !== undefined) return { url: existing.url };
+    const snapshot = yield* portDiscovery.scan();
+    const server = snapshot.find((listed) => listed.port === port);
+    if (server === undefined) {
+      return yield* new PreviewPublicShareError({ reason: "not-found" });
+    }
+    return yield* start(server, snapshot).pipe(
+      Effect.retry({ while: isNameTaken, times: NAME_ATTEMPTS - 1 }),
     );
+  });
+
+  const share = Effect.fn("PublicShare.share")(function* (input: PreviewPublicShareInput) {
+    return yield* lock.withPermit(shareUnlocked(input.port));
   });
 
   return PublicShare.of({ share, stop, urls });
