@@ -103,8 +103,9 @@ const longContextCost = (prices: ModelBillingTokenPrices | undefined): string | 
   if (input === undefined || output === undefined) return undefined;
   if (input <= 1 && output <= 1) return undefined;
   // The long rate applies only to requests larger than the default window.
-  const rate = input === output ? `${input}x` : `${input}x input, ${output}x output`;
-  return `${rate} cost beyond the default window`;
+  const rate = input === output ? `${input}x` : `${input}x in, ${output}x out`;
+  const window = prices?.maxPromptTokens;
+  return window === undefined ? `${rate} past Default` : `${rate} above ${formatTokens(window)}`;
 };
 
 /** The context windows a model can be pinned to; empty when Copilot offers only one. */
