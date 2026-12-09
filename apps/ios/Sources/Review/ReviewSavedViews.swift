@@ -9,6 +9,7 @@ struct ReviewSavedViews: Codable, Equatable {
 
     private(set) var views: [View] = []
     private var selectedID: UUID?
+    private var inboxProject: MachineInbox.ProjectSelection?
     var current = ReviewListFilters() {
         didSet {
             if selectedID == nil { selectedID = views.first { $0.filters == current.trimmed }?.id }
@@ -21,6 +22,16 @@ struct ReviewSavedViews: Codable, Equatable {
     mutating func apply(_ view: View) {
         selectedID = view.id
         current = view.filters
+    }
+
+    mutating func enter(_ project: MachineInbox.ProjectSelection?) {
+        // An explicit inbox filter takes priority. Don't carry it into an unfiltered inbox.
+        guard project != nil || inboxProject != nil else { return }
+        inboxProject = project
+        let scope = project.map(ReviewScope.project)
+        guard current.scope != scope else { return }
+        selectedID = nil
+        current = ReviewListFilters(scope: scope)
     }
 
     func nameError(_ input: String, renaming: Bool) -> String? {

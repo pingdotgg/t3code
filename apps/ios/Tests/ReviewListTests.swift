@@ -2,6 +2,31 @@ import XCTest
 @testable import T3Code
 
 final class ReviewListTests: XCTestCase {
+    func testSavedRepositoryViewKeepsSiblingProjectsAndRequiresItsOriginalMachine() throws {
+        func source(_ id: String) -> ReviewSource {
+            let host = SavedEnvironment(id: id, name: id, baseURL: URL(string: "https://example.invalid")!,
+                                        isCloud: false, permissions: ["orchestration:read"])
+            let projects = ["app", "kit", "other"].map { name in
+                Project(id: name, title: name, raw: ["repositoryIdentity": ["canonicalKey": name == "other" ? "other" : "repo"]])
+            }
+            return ReviewSource(rpc: RPCClient(environmentID: id), environment: host, projectIDs: nil, name: id,
+                                projects: Dictionary(uniqueKeysWithValues: projects.map { ($0.id, $0) }))
+        }
+        var saved = ReviewSavedViews()
+        saved.enter(.init(machine: "studio", id: "app", match: .repository))
+        saved.save("Both checkouts")
+        saved.current.scope = .machine("laptop")
+        var restored = try JSONDecoder().decode(ReviewSavedViews.self, from: JSONEncoder().encode(saved))
+        restored.apply(try XCTUnwrap(restored.selected))
+        let laptop = source("laptop")
+        let matches = ReviewSource.matching(restored.current.scope, in: [laptop, source("studio")])
+        XCTAssertEqual(matches.map(\.projectIDs), [["app", "kit"], ["app", "kit"]])
+        XCTAssertTrue(ReviewSource.matching(restored.current.scope, in: [laptop]).isEmpty)
+        restored.enter(nil)
+        XCTAssertNil(restored.current.scope)
+        XCTAssertEqual(restored.views, saved.views)
+    }
+
     func testRestoresEditedViewWithinItsEnvironmentProjectAndList() throws {
         let suite = UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))

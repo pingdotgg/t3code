@@ -3,14 +3,32 @@ import UIKit
 struct ReviewSource: Sendable {
     let rpc: RPCClient
     let environment: SavedEnvironment
-    let projectIDs: Set<String>?
+    var projectIDs: Set<String>?
     var projectID: String? { projectIDs?.count == 1 ? projectIDs?.first : nil }
     let name: String
-    var projects: [String: String] = [:]
+    var projects: [String: Project] = [:]
     var id: String { environment.id }
 
     func label(for reference: JSON) -> String {
-        [name, reference["projectId"].string.flatMap { projects[$0] }].compactMap { $0 }.joined(separator: " · ")
+        [name, reference["projectId"].string.flatMap { projects[$0]?.title }].compactMap { $0 }.joined(separator: " · ")
+    }
+
+    static func matching(_ scope: ReviewScope?, in machines: [Self]) -> [Self] {
+        switch scope {
+        case nil: return machines
+        case .machine(let id): return machines.filter { $0.id == id }
+        case .project(let selection):
+            // If the saved project disappeared, never fall back to an unfiltered request.
+            guard machines.contains(where: { $0.id == selection.machine && $0.projects[selection.id] != nil }) else { return [] }
+            let projects = Dictionary(uniqueKeysWithValues: machines.map { ($0.id, Array($0.projects.values)) })
+            let matches = selection.projects(in: projects)
+            return machines.compactMap { source in
+                guard let id = matches[source.id], let rows = projects[source.id] else { return nil }
+                var scoped = source
+                scoped.projectIDs = SidebarFilter(projectID: id, projectMatch: selection.match).projectIDs(in: rows)
+                return scoped
+            }
+        }
     }
 
     func scope(_ input: inout JSON, for kind: ReviewKind) {
@@ -47,20 +65,24 @@ struct ReviewSource: Sendable {
 }
 
 final class ReviewViewController: UITableViewController, UISearchResultsUpdating {
-    private let sources: [ReviewSource]
+    var projects: ((String) -> [Project])?
+    private var available: [ReviewSource]
+    private let initialProject: MachineInbox.ProjectSelection?
+    private var sources: [ReviewSource]
+    private var displayedScope: ReviewScope?
     private(set) var kind: ReviewKind
     private var saved = ReviewSavedViews()
     private var storageKey: String {
-        if sources.count == 1, let source = sources.first, let projectID = source.projectID {
+        if scoped, let source = available.first, let projectID = source.projectID {
             return ReviewSavedViews.key(environmentID: source.id, projectID: projectID, kind: kind)
         }
-        return ReviewSavedViews.inboxKey(machines: sources.map(\.id), kind: kind)
+        return ReviewSavedViews.inboxKey(machines: available.map(\.id), kind: kind)
     }
     private var lists: [String: ReviewList] = [:]
     private var entries: [ReviewList.Entry] = []
     private var notice: String?
     private var hasMore: Bool { lists.values.contains { $0.next != nil } }
-    private var scoped: Bool { sources.count == 1 && sources.first?.projectID != nil }
+    private var scoped: Bool { available.count == 1 && available.first?.projectID != nil }
     private var loading = false
     private var retryPage = false
     private var pendingRows = false
@@ -76,8 +98,10 @@ final class ReviewViewController: UITableViewController, UISearchResultsUpdating
                   showIssues: showIssues)
     }
 
-    init(sources: [ReviewSource], showIssues: Bool) {
-        self.sources = sources
+    init(sources: [ReviewSource], project: MachineInbox.ProjectSelection? = nil, showIssues: Bool) {
+        available = sources
+        initialProject = project
+        self.sources = []
         kind = showIssues ? .issue : .pullRequest
         super.init(style: .plain)
     }
@@ -91,6 +115,7 @@ final class ReviewViewController: UITableViewController, UISearchResultsUpdating
         tableView.keyboardDismissMode = .onDrag
         tableView.tableHeaderView = bar
         saved = .load(storageKey)
+        saved.enter(initialProject)
         tableView.register(UITableViewCell.self, forCellReuseIdentifier: "item")
         navigationItem.largeTitleDisplayMode = .never
         navigationItem.backButtonDisplayMode = .minimal
@@ -101,6 +126,7 @@ final class ReviewViewController: UITableViewController, UISearchResultsUpdating
             guard let self else { return }
             kind = picker?.selectedSegmentIndex == 1 ? .issue : .pullRequest
             saved = .load(storageKey)
+            saved.enter(initialProject)
             bar.setContentOffset(.zero, animated: false)
             reload()
         }, for: .valueChanged)
@@ -137,10 +163,70 @@ final class ReviewViewController: UITableViewController, UISearchResultsUpdating
 
     private var presenter: UIViewController { search.isActive ? search : self }
 
+    private func name(of scope: ReviewScope?) -> String {
+        switch scope {
+        case nil: return String(localized: "All machines")
+        case .machine(let id):
+            return available.first { $0.id == id }?.name ?? String(localized: "Machine unavailable")
+        case .project(let project):
+            guard let source = available.first(where: { $0.id == project.machine }),
+                  let row = source.projects[project.id] else { return String(localized: "Project unavailable") }
+            switch project.match {
+            case nil: return row.title + " · " + source.name
+            case .repository: return row.title + " · " + String(localized: "Same repository")
+            case .repositoryPath: return row.title + " · " + String(localized: "Same repository path")
+            }
+        }
+    }
+
+    private func scopeMenu() -> UIMenu {
+        UIMenu(title: String(localized: "Filter by machine"), subtitle: name(of: saved.current.scope), children: [
+            UIDeferredMenuElement.uncached { [weak self] done in done(self?.scopeChoices() ?? []) }
+        ])
+    }
+
+    private func scopeChoices() -> [UIMenuElement] {
+        let current = saved.current.scope
+        func choice(_ scope: ReviewScope?) -> UIAction {
+            UIAction(title: name(of: scope), state: current == scope ? .on : .off) { [weak self] _ in
+                guard let self, saved.current.scope != scope else { return }
+                saved.current.scope = scope
+                changed()
+            }
+        }
+        let hosts = [choice(nil)] + available.map { choice(.machine($0.id)) }
+        let projects = available.filter { !$0.projects.isEmpty }.map { source in
+            let id = source.id
+            let selected: String?
+            if case .project(let project) = current, project.machine == id { selected = project.id }
+            else { selected = nil }
+            return SidebarProjects.filterAction(machine: source.name, projects: Array(source.projects.values),
+                                                selectedID: selected) { [weak self] nav in
+                self?.presenter.present(nav, animated: true)
+            } pick: { [weak self] row in
+                guard let self else { return }
+                saved.current.scope = row.map { .project(.init(machine: id, id: $0.id)) } ?? .machine(id)
+                changed()
+            }
+        }
+        var actions: [UIMenuElement] = [UIMenu(options: .displayInline, children: hosts)]
+        if !projects.isEmpty { actions.append(UIMenu(title: String(localized: "Filter by project"), children: projects)) }
+        if case .project(let selected) = current,
+           let row = available.first(where: { $0.id == selected.machine })?.projects[selected.id],
+           case .repository = row.sidebarGroup(.repository).group {
+            let matches: [SidebarFilter.ProjectMatch?] = [nil, .repository, .repositoryPath]
+            actions.append(UIMenu(options: .displayInline, children: matches.map { match in
+                choice(.project(.init(machine: selected.machine, id: selected.id, match: match)))
+            }))
+        }
+        return actions
+    }
+
     private func viewsMenu() -> UIMenu {
         var actions: [UIMenuElement] = saved.views.map { view in
             let selected = view.id == saved.selected?.id
-            return UIAction(title: view.name, subtitle: selected && saved.modified ? String(localized: "Restore saved filters") : nil,
+            let scope = scoped ? nil : name(of: view.filters.scope)
+            return UIAction(title: view.name, subtitle: selected && saved.modified ? String(localized: "Restore saved filters") : scope,
                             state: selected && !saved.modified ? .on : .off) { [weak self] _ in
                 self?.saved.apply(view)
                 self?.changed()
@@ -263,6 +349,7 @@ final class ReviewViewController: UITableViewController, UISearchResultsUpdating
             self?.pick(issues ? .assignees : .authors)
         }
         var menus: [UIMenuElement] = [views, state, people, labels, person, sort]
+        if !scoped { menus.insert(scopeMenu(), at: 1) }
         if let parsed {
             let fields: [(ReviewListQualifier, String, [(String, String)])] = [
                 (.draft, String(localized: "Drafts"), [
@@ -299,6 +386,25 @@ final class ReviewViewController: UITableViewController, UISearchResultsUpdating
 
     private func reload(appending: Bool = false, refresh: Bool = false, debounce: Bool = false) {
         loadTask?.cancel()
+        if !appending && (refresh || sources.isEmpty || displayedScope != saved.current.scope) {
+            if let projects {
+                for i in available.indices {
+                    let rows = projects(available[i].id)
+                    available[i].projects = Dictionary(uniqueKeysWithValues: rows.map { ($0.id, $0) })
+                }
+            }
+            displayedScope = saved.current.scope
+            let next = ReviewSource.matching(displayedScope, in: available)
+            if refresh {
+                // A repository can gain or lose a project between pages.
+                for source in sources where !next.contains(where: { $0.id == source.id && $0.projectIDs == source.projectIDs }) {
+                    lists[source.id] = nil
+                }
+                entries = ReviewList.combined(lists, oldestFirst: saved.current.sort == "oldest")
+                updateFilters()
+            }
+            sources = next
+        }
         if !appending && !refresh {
             lists.removeAll()
             entries.removeAll()
@@ -308,6 +414,11 @@ final class ReviewViewController: UITableViewController, UISearchResultsUpdating
         notice = nil
         pendingRows = false
         retryPage = false
+        guard !sources.isEmpty else {
+            notice = name(of: saved.current.scope)
+            render(loading: false)
+            return
+        }
         render(loading: true)
         let targets = sources.filter { !appending || lists[$0.id]?.next != nil }
         loadTask = Task { [weak self, lists, kind, filters = saved.current] in

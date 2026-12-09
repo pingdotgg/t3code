@@ -1,6 +1,12 @@
 import Foundation
 
+enum ReviewScope: Codable, Equatable {
+    case machine(String)
+    case project(MachineInbox.ProjectSelection)
+}
+
 struct ReviewListFilters: Codable, Equatable {
+    var scope: ReviewScope?
     var query = ""
     var state = "open"
     var involvement = "all"

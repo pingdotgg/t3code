@@ -3,6 +3,18 @@ import UIKit
 final class SidebarProjects: UITableViewController, UISearchResultsUpdating {
     enum Mode { case filter, settings, review }
 
+    static func filterAction(machine: String, projects: [Project], selectedID: String?,
+                             present: @escaping (UINavigationController) -> Void,
+                             pick: @escaping (Project?) -> Void) -> UIAction {
+        let project = projects.count == 1 ? projects[0] : projects.first { $0.id == selectedID }
+        return UIAction(title: machine, subtitle: project?.title, state: selectedID == nil ? .off : .on) { _ in
+            if projects.count == 1 { pick(projects[0]); return }
+            let picker = SidebarProjects(projects: projects, mode: .filter, selectedID: selectedID)
+            picker.onPick = pick
+            present(UINavigationController(rootViewController: picker))
+        }
+    }
+
     var onPick: ((Project?) -> Void)?
     private let mode: Mode
     private let projects: [Project]

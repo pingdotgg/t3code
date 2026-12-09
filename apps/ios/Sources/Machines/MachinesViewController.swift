@@ -263,24 +263,13 @@ final class MachinesViewController: ThreadListViewController, UITextFieldDelegat
             let rows = workspace.sidebar.displayedShell.projects.filter { $0.raw["archivedAt"] == .null }
             guard !rows.isEmpty else { continue }
             let selected = project?.machine == id ? project?.id : nil
-            let subtitle = rows.count == 1 ? rows[0].title : rows.first { $0.id == selected }?.title
-            projects.append(UIAction(title: feed.name, subtitle: subtitle,
-                                     state: selected == nil ? .off : .on) { [weak self, weak feed] _ in
+            projects.append(SidebarProjects.filterAction(machine: feed.name, projects: rows, selectedID: selected) { [weak self] nav in
+                self?.active?.placeSheet(nav)
+                self?.present(nav, animated: true)
+            } pick: { [weak self, weak feed] row in
                 guard let self, let feed, feeds[id] === feed else { return }
-                if rows.count == 1 {
-                    project = .init(machine: id, id: rows[0].id)
-                    filtersChanged()
-                    return
-                }
-                let picker = SidebarProjects(projects: rows, mode: .filter, selectedID: selected)
-                picker.onPick = { [weak self, weak feed] row in
-                    guard let self, let feed, feeds[id] === feed else { return }
-                    project = row.map { .init(machine: id, id: $0.id) }
-                    filtersChanged()
-                }
-                let nav = UINavigationController(rootViewController: picker)
-                active?.placeSheet(nav)
-                present(nav, animated: true)
+                project = row.map { .init(machine: id, id: $0.id) }
+                filtersChanged()
             })
         }
         var result: [UIMenuElement] = [
@@ -406,16 +395,18 @@ final class MachinesViewController: ThreadListViewController, UITextFieldDelegat
 
     private func showReviews(issues: Bool) {
         guard let active else { return }
-        let sources = listedMachines.compactMap { id -> ReviewSource? in
+        let sources = machines.compactMap { id -> ReviewSource? in
             guard let feed = feeds[id], let machine = feed.workspace,
                   machine.environment.permissions.contains("orchestration:read") else { return nil }
-            let projects = machine.projects.filter { $0.raw["archivedAt"] == .null }
-            let matches = filter(for: id).projectIDs(in: projects)
-            return ReviewSource(rpc: machine.rpc, environment: machine.environment, projectIDs: matches,
-                                name: feed.name, projects: Dictionary(uniqueKeysWithValues: projects.map { ($0.id, $0.title) }))
+            return ReviewSource(rpc: machine.rpc, environment: machine.environment, projectIDs: nil,
+                                name: feed.name)
         }
         guard !sources.isEmpty else { return }
-        active.showInspector(ReviewViewController(sources: sources, showIssues: issues))
+        let reviews = ReviewViewController(sources: sources, project: project, showIssues: issues)
+        reviews.projects = { [weak self] id in
+            self?.feeds[id]?.workspace?.sidebar.displayedShell.projects.filter { $0.raw["archivedAt"] == .null } ?? []
+        }
+        active.showInspector(reviews)
     }
 
     private func run(_ action: WorkspaceAction, on id: String) {
