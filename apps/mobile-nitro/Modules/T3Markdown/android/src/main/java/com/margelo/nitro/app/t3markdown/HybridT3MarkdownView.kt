@@ -179,16 +179,19 @@ private constructor(
       return
     }
     try {
-      val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+      val intent = Intent(Intent.ACTION_VIEW, Uri.parse(linkDestination(url))).apply {
         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
       }
       AndroidHost.context.startActivity(intent)
     } catch (_: Throwable) {}
   }
 
+  private fun linkDestination(url: String): String = parseLinkVariants(linksJson).byUrl[url]?.destination ?: url
+
   /** A long-pressed link's own menu from `linkMenusJson`, else Open and Copy. */
   private fun showLinkMenu(url: String, anchor: View, x: Float, y: Float) {
-    val own = parseLinkMenus(linkMenusJson)[url]
+    val destination = linkDestination(url)
+    val own = parseLinkMenus(linkMenusJson)[destination]
     val style = parseStyle(styleJson)
     anchor.setOnCreateContextMenuListener { menu, _, _ ->
       if (own != null) {
@@ -209,7 +212,7 @@ private constructor(
         menu.add(style.copyLinkLabel).setOnMenuItemClickListener {
           val clipboard =
             anchor.context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-          clipboard?.setPrimaryClip(ClipData.newPlainText(url, url))
+          clipboard?.setPrimaryClip(ClipData.newPlainText(destination, destination))
           true
         }
       }
@@ -280,7 +283,7 @@ private constructor(
     private val EMPTY_DOCUMENT = RenderedDocument(emptyList(), false)
     private val styleCache = HashMap<String, MarkdownStyle>(16)
     private val linkVariantCache = LruCache<String, DocumentLinks>(64)
-    private val renderedCache = LruCache<String, RenderedDocument>(128)
+    private val renderedCache = LruCache<RenderKey, RenderedDocument>(128)
     private val imageBitmapCache = object : LruCache<String, Bitmap>(16 * 1024 * 1024) {
       override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount
     }
@@ -307,14 +310,21 @@ private constructor(
     }
 
     // The same text renders differently with its soft breaks kept, so that is part of the key.
+    private data class RenderKey(
+      val styleJson: String,
+      val linksJson: String,
+      val densityBits: Int,
+      val softBreaks: Boolean,
+      val markdown: String,
+    )
+
     private fun cacheKey(
       styleJson: String,
       linksJson: String,
       density: Float,
       softBreaks: Boolean,
       markdown: String,
-    ): String =
-      "${styleJson.hashCode()}:${linksJson.hashCode()}:${density.toRawBits()}:${if (softBreaks) 1 else 0}:$markdown"
+    ): RenderKey = RenderKey(styleJson, linksJson, density.toRawBits(), softBreaks, markdown)
 
     private val linkMenuCache = LruCache<String, Map<String, List<LinkMenuItem>>>(16)
 
@@ -1599,7 +1609,7 @@ private constructor(
         sb.append(shown)
         sb.setSpan(
           MarkdownPillLinkSpan(
-            destination,
+            url,
             shown,
             color,
             icon,
@@ -1623,7 +1633,7 @@ private constructor(
           EXCLUSIVE,
         )
       }
-      sb.setSpan(MarkdownLinkSpan(destination, color, style.linkUnderline), start, sb.length, EXCLUSIVE)
+      sb.setSpan(MarkdownLinkSpan(url, color, style.linkUnderline), start, sb.length, EXCLUSIVE)
     }
 
     /** Plain text, where the document's `textLinkPattern` (a `$skill` or a model mention) makes links. */

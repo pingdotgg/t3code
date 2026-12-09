@@ -566,9 +566,9 @@ function InlineResolvedMarkdown(props: {
   readonly streaming?: boolean | undefined;
   readonly environmentId: EnvironmentId;
   readonly inlineAssets: ReadonlyArray<InlineAssetEntry>;
-  readonly onLinkPress: (url: string) => void;
+  readonly onLinkPress: (url: string, video?: MarkdownImage) => void;
   readonly linkMenusJson: string;
-  readonly onLinkMenuAction: (url: string, id: string) => void;
+  readonly onLinkMenuAction: (url: string, id: string, video?: MarkdownImage) => void;
   readonly linksJson?: string | undefined;
   readonly variant?: MarkdownStyleVariant | undefined;
   readonly onImagePress: (url: string) => void;
@@ -602,7 +602,32 @@ function InlineResolvedMarkdown(props: {
     );
     return { rewrittenText, hrefByRenderedUrl };
   }, [props.text, signedByHref]);
-  const { onImagePress: handleImagePress, renderImage: renderOriginalImage } = props;
+  const {
+    onImagePress: handleImagePress,
+    renderImage: renderOriginalImage,
+    onLinkPress: handleLinkPress,
+    onLinkMenuAction: handleLinkMenuAction,
+  } = props;
+  const onLinkPress = useCallback(
+    (url: string, video?: MarkdownImage) => {
+      const authored =
+        video === undefined
+          ? undefined
+          : { ...video, url: hrefByRenderedUrl.get(video.url) ?? video.url };
+      handleLinkPress(authored?.url ?? url, authored);
+    },
+    [handleLinkPress, hrefByRenderedUrl],
+  );
+  const onLinkMenuAction = useCallback(
+    (url: string, id: string, video?: MarkdownImage) => {
+      const authored =
+        video === undefined
+          ? undefined
+          : { ...video, url: hrefByRenderedUrl.get(video.url) ?? video.url };
+      handleLinkMenuAction(authored?.url ?? url, id, authored);
+    },
+    [handleLinkMenuAction, hrefByRenderedUrl],
+  );
   const onImagePress = useCallback(
     (url: string) => handleImagePress(hrefByRenderedUrl.get(url) ?? url),
     [hrefByRenderedUrl, handleImagePress],
@@ -634,9 +659,9 @@ function InlineResolvedMarkdown(props: {
       <Markdown
         text={rewrittenText}
         streaming={props.streaming}
-        onLinkPress={props.onLinkPress}
+        onLinkPress={onLinkPress}
         linkMenusJson={props.linkMenusJson}
-        onLinkMenuAction={props.onLinkMenuAction}
+        onLinkMenuAction={onLinkMenuAction}
         linksJson={props.linksJson}
         variant={props.variant}
         onImagePress={onImagePress}
@@ -704,10 +729,9 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
   );
   // apps/mobile: a model mention says what it is, a skill mention opens its instructions.
   const onLinkPress = useCallback(
-    (url: string) => {
+    (url: string, video?: MarkdownImage) => {
       const mention = mentionTarget?.(url) ?? null;
       if (mention === null) {
-        const video = nativeMarkdownDocument(text).videoByUrl.get(url);
         const media =
           video === undefined ? null : resolveMessageMedia(video.url, video.alt, mediaContext);
         if (
@@ -733,7 +757,7 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
         if (paths !== null) navigation.push("ThreadFile", { ...threadRef, path: paths.open });
       }
     },
-    [mentionTarget, openLink, navigation, threadRef, text, mediaContext],
+    [mentionTarget, openLink, navigation, threadRef, mediaContext],
   );
   // A streaming message keeps the default menus until it settles, so a tick does not rescan it.
   const linkMenusJson = useMemo(
@@ -742,7 +766,8 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
     [props.streaming, text, threadRef, directory, workspaceRoot, m],
   );
   const onLinkMenuAction = useCallback(
-    (url: string, id: string) => runLinkMenuAction(id, url, threadRef, directory, onLinkPress),
+    (url: string, id: string, video?: MarkdownImage) =>
+      runLinkMenuAction(id, url, threadRef, directory, (target) => onLinkPress(target, video)),
     [threadRef, directory, onLinkPress],
   );
 

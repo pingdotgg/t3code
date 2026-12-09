@@ -197,6 +197,10 @@ function nativeHtmlFenceSource(markdown: string): string {
   if (!/<(?:details|summary)\b/i.test(markdown) || !/`{3}|~{3}/.test(markdown)) return markdown;
   let result = "";
   let cursor = 0;
+  const append = (text: string) => {
+    if (result.endsWith("\r") && text.startsWith("\n")) result += " ";
+    result += text;
+  };
   const literalRanges = markdownCodeRanges(markdown);
   let rangeIndex = 0;
   let literalEnd = 0;
@@ -209,16 +213,19 @@ function nativeHtmlFenceSource(markdown: string): string {
     }
     if (literalEnd >= tag.index + tag[0].length) continue;
     if (isEscapedAt(markdown, tag.index) || !/^<\/?(?:details|summary)\b/i.test(tag[0])) continue;
-    result += markdown.slice(cursor, tag.index) + tag[0].replace(/[^\r\n]/g, "");
+    append(markdown.slice(cursor, tag.index));
+    append(tag[0].match(/\r\n|[\r\n]/g)?.join(" ") ?? "");
     cursor = tag.index + tag[0].length;
   }
-  return cursor === 0 ? markdown : result + markdown.slice(cursor);
+  if (cursor === 0) return markdown;
+  append(markdown.slice(cursor));
+  return result;
 }
 
 /** Keeps native image destinations associated with their authored callback identity. */
-function prepareNativeDocument(markdown: string, android: boolean) {
+export const nativeMarkdownDocument = cached((markdown: string) => {
   const imageHrefByUrl = new Map<string, string>();
-  const videoByUrl = new Map<string, MarkdownImage>();
+  const videoByAlias = new Map<string, MarkdownImage>();
   const videoLinks: Array<{ url: string; destination: string }> = [];
   let videoPrefix: string | undefined;
   const imageUrlByHref = new Map<string, string>();
@@ -233,18 +240,20 @@ function prepareNativeDocument(markdown: string, android: boolean) {
       if (!serializedHrefByUrl.has(markdownUrl)) serializedHrefByUrl.set(markdownUrl, href);
       if (!imageUrlByHref.has(href)) imageUrlByHref.set(href, url);
     },
-    (url, image, markdownUrl) => {
-      const prepared = { ...image, url };
-      if (!videoByUrl.has(url)) videoByUrl.set(url, prepared);
-      if (!android) return markdownUrl;
+    (url, image) => {
       if (videoPrefix === undefined) {
-        const used = new Set([...markdown.matchAll(/t3-video:(\d+):/g)].map((match) => match[1]));
+        const used = new Set(
+          [
+            ...`${markdown}\n${decodeMarkdownDestination(markdown)}`.matchAll(/t3-video:(\d+):/g),
+          ].map((match) => match[1]),
+        );
         let index = 0;
         while (used.has(String(index))) index++;
         videoPrefix = `t3-video:${index}:`;
       }
       const alias = `${videoPrefix}${videoLinks.length}`;
       videoLinks.push({ url: alias, destination: url });
+      videoByAlias.set(alias, { ...image, url });
       return alias;
     },
   );
@@ -256,17 +265,10 @@ function prepareNativeDocument(markdown: string, android: boolean) {
     lineBySourceLine: rewritten.lineBySourceLine,
     imageHrefByUrl,
     imageUrlByHref,
-    videoByUrl,
+    videoByAlias,
     videoLinksJson: videoLinks.length === 0 ? "" : JSON.stringify(videoLinks),
   };
-}
-
-export const nativeMarkdownDocument = cached((markdown: string) =>
-  prepareNativeDocument(markdown, false),
-);
-export const androidMarkdownDocument = cached((markdown: string) =>
-  prepareNativeDocument(markdown, true),
-);
+});
 
 /** Both visible and prewarmed documents need paragraph starts for md4c tables. */
 export const markdownForNativeRendering = (markdown: string): string =>
@@ -859,6 +861,13 @@ function rewriteImageUrls(
     const link = linkLabels[linkIndex];
     return link !== undefined && position >= link[0];
   };
+  const videoLink = (prefix: string, label: string, destination: string) => {
+    const escaped =
+      prefix.endsWith("!") && !isEscapedAt(prefix, prefix.length - 1)
+        ? `${prefix.slice(0, -1)}\\!`
+        : prefix;
+    return `${escaped}[${label}](<${destination}>)`;
+  };
   let offset = 0;
   const rewritten = rawLines.map((line) => {
     const lineStart = offset;
@@ -897,7 +906,7 @@ function rewriteImageUrls(
                   parsed.image,
                   destination,
                 ) ?? destination;
-              out += `[${label}](<${target}>)`;
+              out = videoLink(out, label, target);
             }
             cursor = parsed.end;
             pos = parsed.end;
@@ -962,7 +971,10 @@ function rewriteImageUrls(
                     replacement,
                   ) ?? replacement)
                 : replacement;
-            out += `${marker}[${marker === "" ? escapedAlt || "▶" : escapedAlt}](<${target}>)`;
+            out =
+              marker === ""
+                ? videoLink(out, escapedAlt || "▶", target)
+                : `${out}![${escapedAlt}](<${target}>)`;
           }
           cursor = pos + tag.length;
         }

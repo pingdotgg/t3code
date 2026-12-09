@@ -118,6 +118,9 @@ static LinkVariantConfig *_Nullable T3LinkVariant(id value)
     return nil;
   }
   NSDictionary *entry = value;
+  if (T3String(entry[@"destination"]).length > 0) {
+    return nil;
+  }
   NSString *pattern = T3String(entry[@"pattern"]);
   if (pattern.length == 0) {
     NSString *url = T3String(entry[@"url"]);
@@ -167,6 +170,20 @@ static NSArray<LinkVariantConfig *> *T3LinkVariants(id value)
     }
   }
   return variants;
+}
+
+static NSDictionary<NSString *, NSString *> *T3LinkDestinations(id value)
+{
+  NSMutableDictionary *targets = [NSMutableDictionary dictionary];
+  if ([value isKindOfClass:[NSArray class]]) {
+    for (id entry in (NSArray *)value) {
+      if (![entry isKindOfClass:[NSDictionary class]]) continue;
+      NSString *alias = T3String(entry[@"url"]);
+      NSString *destination = T3String(entry[@"destination"]);
+      if (alias.length > 0 && destination.length > 0) targets[alias] = destination;
+    }
+  }
+  return targets;
 }
 
 static BOOL T3NodeContainsListImage(MarkdownASTNode *node, BOOL withinList)
@@ -506,11 +523,29 @@ static const NSUInteger kT3BlockViewPoolLimit = 3;
   if (cached != nil) {
     return cached;
   }
-  NSArray<LinkVariantConfig *> *variants = T3LinkVariants(T3ParseJSON(linksJSON));
+  id entries = T3ParseJSON(linksJSON);
+  NSArray<LinkVariantConfig *> *variants = T3LinkVariants(entries);
+  NSArray<LinkVariantConfig *> *all = [variants arrayByAddingObjectsFromArray:_config.linkVariants ?: @[]];
+  NSMutableArray<LinkVariantConfig *> *mapped = [NSMutableArray array];
+  [T3LinkDestinations(entries) enumerateKeysAndObjectsUsingBlock:^(NSString *alias, NSString *destination, BOOL *stop) {
+    for (LinkVariantConfig *variant in all) {
+      NSRegularExpression *pattern = [NSRegularExpression regularExpressionWithPattern:variant.pattern options:0 error:nil];
+      if ([pattern firstMatchInString:destination options:0 range:NSMakeRange(0, destination.length)] == nil) continue;
+      LinkVariantConfig *copy = [[LinkVariantConfig alloc] init];
+      copy.pattern = [NSString stringWithFormat:@"^%@$", [NSRegularExpression escapedPatternForString:alias]];
+      copy.color = variant.color;
+      copy.underline = variant.underline;
+      copy.fontFamily = variant.fontFamily;
+      copy.pill = variant.pill;
+      copy.inlineIcon = variant.inlineIcon;
+      [mapped addObject:copy];
+      break;
+    }
+  }];
   StyleConfig *config = _config;
-  if (variants.count > 0) {
+  if (variants.count > 0 || mapped.count > 0) {
     config = [_config copy];
-    [config setLinkVariants:[variants arrayByAddingObjectsFromArray:_config.linkVariants]];
+    [config setLinkVariants:[mapped arrayByAddingObjectsFromArray:all]];
   }
   [_linkConfigs setObject:config forKey:linksJSON];
   return config;
@@ -606,6 +641,7 @@ static ENRMBlockquoteContainerView *T3BlockquoteViewForSegment(ENRMRenderedSegme
   NSString *_styleJSON;
   T3MarkdownStyle *_style;
   NSString *_linksJSON;
+  NSDictionary<NSString *, NSString *> *_linkDestinations;
   NSString *_linkMenusJSON;
   // By pattern, then by item title: the id JS gave each item of a link's own menu.
   NSDictionary<NSString *, NSDictionary<NSString *, NSString *> *> *_linkMenuItemIds;
@@ -1322,6 +1358,11 @@ static void T3UpdateNestedViewports(UIView *view, ENRMVisibleArea *area, BOOL fo
 
 #pragma mark - Presses
 
+- (NSString *)linkDestination:(NSString *)url
+{
+  return _linkDestinations[url] ?: url;
+}
+
 - (void)emitLinkPress:(NSString *)url
 {
   if (url.length == 0) {
@@ -1331,7 +1372,7 @@ static void T3UpdateNestedViewports(UIView *view, ENRMVisibleArea *area, BOOL fo
     _onLinkPress(url);
     return;
   }
-  NSURL *target = [NSURL URLWithString:url];
+  NSURL *target = [NSURL URLWithString:[self linkDestination:url]];
   NSString *scheme = target.scheme.lowercaseString;
   if ([scheme isEqualToString:@"http"] || [scheme isEqualToString:@"https"] || [scheme isEqualToString:@"mailto"] ||
       [scheme isEqualToString:@"tel"]) {
@@ -1405,7 +1446,7 @@ static void T3UpdateNestedViewports(UIView *view, ENRMVisibleArea *area, BOOL fo
   if ([itemText isEqualToString:[_style label:@"openLink" fallback:@"Open link"]]) {
     [self emitLinkPress:url];
   } else if ([itemText isEqualToString:[_style label:@"copyLink" fallback:@"Copy link"]]) {
-    UIPasteboard.generalPasteboard.string = url;
+    UIPasteboard.generalPasteboard.string = [self linkDestination:url];
   } else {
     [self shareURL:url];
   }
@@ -1413,6 +1454,7 @@ static void T3UpdateNestedViewports(UIView *view, ENRMVisibleArea *area, BOOL fo
 
 - (void)shareURL:(NSString *)url
 {
+  url = [self linkDestination:url];
   UIViewController *presenter = self.window.rootViewController;
   while (presenter.presentedViewController != nil) {
     presenter = presenter.presentedViewController;
@@ -1474,11 +1516,17 @@ static void T3UpdateNestedViewports(UIView *view, ENRMVisibleArea *area, BOOL fo
       if (items.count == 0) {
         continue;
       }
-      ENRMLinkContextMenuEntry *entry = [[ENRMLinkContextMenuEntry alloc] init];
-      entry.pattern = [NSString stringWithFormat:@"^%@$", [NSRegularExpression escapedPatternForString:url]];
-      entry.items = items;
-      [entries addObject:entry];
-      itemIds[entry.pattern] = ids;
+      NSMutableArray<NSString *> *urls = [NSMutableArray arrayWithObject:url];
+      [_linkDestinations enumerateKeysAndObjectsUsingBlock:^(NSString *alias, NSString *destination, BOOL *stop) {
+        if ([destination isEqualToString:url]) [urls addObject:alias];
+      }];
+      for (NSString *menuURL in urls) {
+        ENRMLinkContextMenuEntry *entry = [[ENRMLinkContextMenuEntry alloc] init];
+        entry.pattern = [NSString stringWithFormat:@"^%@$", [NSRegularExpression escapedPatternForString:menuURL]];
+        entry.items = items;
+        [entries addObject:entry];
+        itemIds[entry.pattern] = ids;
+      }
     }
   }
   ENRMLinkContextMenuEntry *entry = [[ENRMLinkContextMenuEntry alloc] init];
@@ -1537,8 +1585,20 @@ static void T3UpdateNestedViewports(UIView *view, ENRMVisibleArea *area, BOOL fo
       .copyImageUrlsLabel = copyImageUrlsLabel,
       .copyImageUrlPluralTemplates = nil,
   };
-  NSString *markdown = extractMarkdownFromAttributedString(textView.attributedText, range);
-  return buildEditMenuForSelection(textView.attributedText, range, markdown, _config, suggestedActions, nil,
+  NSAttributedString *selection = textView.attributedText;
+  if (_linkDestinations.count > 0) {
+    NSMutableAttributedString *canonical = [selection mutableCopy];
+    [selection enumerateAttribute:NSLinkAttributeName inRange:range options:0 usingBlock:^(id value, NSRange linkRange, BOOL *stop) {
+      NSString *alias = [value isKindOfClass:[NSURL class]] ? [value absoluteString] : T3String(value);
+      NSString *destination = alias.length > 0 ? self->_linkDestinations[alias] : nil;
+      if (destination != nil) {
+        [canonical addAttribute:NSLinkAttributeName value:destination range:linkRange];
+      }
+    }];
+    selection = canonical;
+  }
+  NSString *markdown = extractMarkdownFromAttributedString(selection, range);
+  return buildEditMenuForSelection(selection, range, markdown, _config, suggestedActions, nil,
                                    menuConfig, nil);
 }
 
@@ -1729,6 +1789,8 @@ static void T3UpdateNestedViewports(UIView *view, ENRMVisibleArea *area, BOOL fo
     return;
   }
   _linksJSON = [json copy];
+  _linkDestinations = T3LinkDestinations(T3ParseJSON(json));
+  [self updateLinkMenus];
   [self updateConfig];
 }
 

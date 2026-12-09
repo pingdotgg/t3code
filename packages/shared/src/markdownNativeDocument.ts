@@ -117,6 +117,7 @@ function htmlTags(content: string): RegExpExecArray[] {
   let tag: RegExpExecArray | null;
   while ((tag = HTML_TAG_OPEN.exec(content)) !== null) {
     let end = -1;
+    let restart = -1;
     if (tag[0] === "<!--") {
       if (isEscaped(content, tag.index)) {
         if (htmlRanges === undefined) {
@@ -150,6 +151,9 @@ function htmlTags(content: string): RegExpExecArray[] {
         } else if (char === ">") {
           end = index + 1;
           break;
+        } else if (char === "<") {
+          restart = index;
+          break;
         } else if (bareValue) {
           if (/\s/.test(char)) bareValue = false;
         } else if (afterEquals) {
@@ -159,6 +163,10 @@ function htmlTags(content: string): RegExpExecArray[] {
           else bareValue = true;
         } else if (char === "=") afterEquals = true;
       }
+    }
+    if (restart >= 0) {
+      HTML_TAG_OPEN.lastIndex = restart;
+      continue;
     }
     if (end < 0) break;
     tag[0] = content.slice(tag.index, end);
