@@ -2,7 +2,6 @@ import type { ClaudeSettings, ProviderInstanceEnvironment } from "@t3tools/contr
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
-import * as Schema from "effect/Schema";
 
 import {
   mergeProviderInstanceEnvironment,
@@ -13,8 +12,6 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import { parseGitfileTarget } from "../../project/worktreeContainer.ts";
 import { readClaudeSettingsEnv } from "./ClaudeSkills.ts";
-
-const quotePath = Schema.encodeSync(Schema.fromJsonString(Schema.String));
 
 export const resolveClaudeHomePath = Effect.fn("resolveClaudeHomePath")(function* (
   config: Pick<ClaudeSettings, "homePath">,
@@ -178,14 +175,16 @@ export const makeClaudeCapabilitiesCacheKey = Effect.fn("makeClaudeCapabilitiesC
   },
 );
 
-/** Separate spawn env from login commands to preserve literal paths, including relative inherited values. */
+// Single quotes keep the path literal in both shells; only the quote itself needs escaping.
+const claudeLoginCommand = (configDir: string | undefined, platform: NodeJS.Platform): string => {
+  if (configDir === undefined) return "claude auth login";
+  return platform === "win32"
+    ? `$env:CLAUDE_CONFIG_DIR='${configDir.replaceAll("'", "''")}'; claude auth login`
+    : `CLAUDE_CONFIG_DIR='${configDir.replaceAll("'", "'\\''")}' claude auth login`;
+};
+
 export const claudeSignedOutMessage = (input: {
   readonly configDir: string | undefined;
-  readonly cwd: string;
-}): string => {
-  const configuration =
-    input.configDir !== undefined
-      ? ` from ${quotePath(input.cwd)}, with CLAUDE_CONFIG_DIR set to ${quotePath(input.configDir)}`
-      : "";
-  return `Claude could not authenticate. Sign in to Claude Code in this provider's settings, or run \`claude auth login\` on this environment's machine${configuration}, then start a new thread. For API-key authentication, check this instance's configured credentials.`;
-};
+  readonly platform: NodeJS.Platform;
+}): string =>
+  `Claude could not authenticate. Sign in to Claude Code in this provider's settings, or run \`${claudeLoginCommand(input.configDir, input.platform)}\` on this environment's machine, then start a new thread. For API-key authentication, check this instance's configured credentials.`;

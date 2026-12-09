@@ -105,7 +105,7 @@ it.layer(NodeServices.layer)("ClaudeHome", (it) => {
     it("quotes a Windows config dir without doubling its backslashes", () => {
       const message = claudeSignedOutMessage({
         configDir: "C:\\Users\\me\\.claude-second",
-        cwd: "C:\\Users\\me\\.t3\\userdata",
+        platform: "win32",
       });
 
       expect(message).toContain("C:\\Users\\me\\.claude-second");
@@ -115,7 +115,7 @@ it.layer(NodeServices.layer)("ClaudeHome", (it) => {
     it("gives one copyable command that sets CLAUDE_CONFIG_DIR and runs claude auth login", () => {
       const message = claudeSignedOutMessage({
         configDir: "/home/me/.claude-second",
-        cwd: "/home/me/project",
+        platform: "linux",
       });
 
       expect(message).toMatch(
