@@ -82,6 +82,31 @@ const threadKeyOf = (thread: EnvironmentThreadShell) =>
 
 const DRAG_MIME = "application/x-noeharness-card";
 
+const EDGE_SCROLL_ZONE_PX = 72;
+const EDGE_SCROLL_MAX_STEP_PX = 28;
+
+/**
+ * Scrolls a container while a dragged card hovers near one of its edges, faster closer in.
+ * Dragover repeats while the pointer rests, so no timer is needed.
+ */
+function scrollNearEdge(element: HTMLElement, pointer: number, axis: "x" | "y") {
+  const rect = element.getBoundingClientRect();
+  const start = axis === "x" ? rect.left : rect.top;
+  const end = axis === "x" ? rect.right : rect.bottom;
+  const toStart = pointer - start;
+  const toEnd = end - pointer;
+  const depth =
+    toStart < EDGE_SCROLL_ZONE_PX
+      ? -(EDGE_SCROLL_ZONE_PX - toStart)
+      : toEnd < EDGE_SCROLL_ZONE_PX
+        ? EDGE_SCROLL_ZONE_PX - toEnd
+        : 0;
+  if (depth === 0) return;
+  const step = Math.round((depth / EDGE_SCROLL_ZONE_PX) * EDGE_SCROLL_MAX_STEP_PX);
+  if (axis === "x") element.scrollLeft += step;
+  else element.scrollTop += step;
+}
+
 function useColumnLabels(): Record<KanbanColumnId, string> {
   const gt = useGT();
   return {
@@ -181,7 +206,14 @@ export function KanbanPage() {
         {showArchived ? (
           <ArchivedList cards={board.archived} />
         ) : (
-          <div className="flex min-h-0 min-w-0 flex-1 gap-3 overflow-x-auto p-3">
+          <div
+            className="flex min-h-0 min-w-0 flex-1 gap-3 overflow-x-auto p-3"
+            onDragOver={(event) => {
+              if (event.dataTransfer.types.includes(DRAG_MIME)) {
+                scrollNearEdge(event.currentTarget, event.clientX, "x");
+              }
+            }}
+          >
             {KANBAN_COLUMNS.map((column, index) => (
               <section
                 key={column}
@@ -220,7 +252,14 @@ export function KanbanPage() {
                     <PlusIcon />
                   </NewCardMenu>
                 </header>
-                <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-2 pb-2 [scrollbar-gutter:stable]">
+                <div
+                  className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-2 pb-2 [scrollbar-gutter:stable]"
+                  onDragOver={(event) => {
+                    if (event.dataTransfer.types.includes(DRAG_MIME)) {
+                      scrollNearEdge(event.currentTarget, event.clientY, "y");
+                    }
+                  }}
+                >
                   {composing?.column === column ? (
                     <CardEditor
                       key={composing.kind ?? "blank"}
