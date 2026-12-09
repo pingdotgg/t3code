@@ -305,8 +305,9 @@ function wrapSession(session: Awaited<ReturnType<CopilotClient["createSession"]>
 }
 
 export const DEFAULT_UTILITY_TIMEOUT_MS = 30_000;
+const MCP_DISCOVER_TIMEOUT_MS = 5_000;
 
-function withinUtilityStage<A>(work: Promise<A>, timeoutMs: number): Promise<A | undefined> {
+function resolvedWithin<A>(work: Promise<A>, timeoutMs: number): Promise<A | undefined> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   return Promise.race([
     work,
@@ -392,7 +393,9 @@ export async function generateCopilotText(
   };
   try {
     await client.start();
-    disabledServers = (await input.mcpServers?.().catch(() => undefined)) ?? [];
+    // A lookup that fails or stalls disables nothing; the request then starts the servers as before.
+    const discovered = Promise.resolve(input.mcpServers?.()).catch(() => undefined);
+    disabledServers = (await resolvedWithin(discovered, MCP_DISCOVER_TIMEOUT_MS)) ?? [];
     if (utility !== undefined) {
       const stageTimeoutMs = utility.timeoutMs ?? DEFAULT_UTILITY_TIMEOUT_MS;
       // Utility models are free but rate limited and weaker, so any failure, unusable reply or
@@ -405,7 +408,7 @@ export async function generateCopilotText(
           ? reply
           : undefined;
       };
-      const reply = await withinUtilityStage(utilityReply(), stageTimeoutMs);
+      const reply = await resolvedWithin(utilityReply(), stageTimeoutMs);
       if (reply !== undefined) return reply;
     }
     return await ask(input.model, input.timeoutMs);
