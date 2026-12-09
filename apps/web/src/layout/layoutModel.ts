@@ -27,10 +27,17 @@ export const THREAD_TERMINAL_SURFACE_ID = "thread-terminal";
 export const LEGACY_PANEL_SURFACE_ID = "legacy-panel";
 
 /** Pull requests, Issues and Workflows always show as workspace tabs; Settings and Usage open as modals. */
+const LAYOUT_PAGE_KINDS = ["settings", "usage", "pull-requests", "issues", "workflows"] as const;
+export type LayoutPageKind = (typeof LAYOUT_PAGE_KINDS)[number];
+
 export type LayoutPageContent = {
-  kind: "settings" | "usage" | "pull-requests" | "issues" | "workflows";
+  kind: LayoutPageKind;
   href?: string;
 };
+
+function isLayoutPageKind(kind: unknown): kind is LayoutPageKind {
+  return LAYOUT_PAGE_KINDS.some((pageKind) => pageKind === kind);
+}
 
 export type LayoutTabContent =
   | { kind: "chat"; target: ThreadRouteTarget }
@@ -50,13 +57,7 @@ export type LayoutTabContent =
   | { kind: "surface"; threadRef: ScopedThreadRef; surfaceId: string };
 
 export function isLayoutPageContent(content: LayoutTabContent): content is LayoutPageContent {
-  return (
-    content.kind === "settings" ||
-    content.kind === "usage" ||
-    content.kind === "pull-requests" ||
-    content.kind === "issues" ||
-    content.kind === "workflows"
-  );
+  return isLayoutPageKind(content.kind);
 }
 
 export type LayoutLauncherContent = Extract<LayoutTabContent, { kind: "launcher" }>;
@@ -2357,13 +2358,7 @@ function isRouteTarget(target: unknown): target is ThreadRouteTarget {
 
 function isTabContent(value: unknown): value is LayoutTabContent {
   if (!isRecord(value) || typeof value.kind !== "string") return false;
-  if (
-    value.kind === "settings" ||
-    value.kind === "usage" ||
-    value.kind === "pull-requests" ||
-    value.kind === "issues" ||
-    value.kind === "workflows"
-  ) {
+  if (isLayoutPageKind(value.kind)) {
     if (value.href === undefined) return true;
     if (typeof value.href !== "string") return false;
     const pathname = value.href.split(/[?#]/, 1)[0];
