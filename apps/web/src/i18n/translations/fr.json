@@ -9419,6 +9419,8 @@
   "392f151cfaf9c7cc": "Enter pour enregistrer le commentaire de la citation ; Command/Ctrl+Enter pour enregistrer et envoyer ; Shift+Enter pour une nouvelle ligne.",
   "719979312f837062": "Ajoutez un commentaire facultatif...",
   "5faaba2f94d48413": "Raccourcir le commentaire",
+  "3c8a9de1773bb67a": "Abandonner votre commentaire ?",
+  "abac141768d80661": "Continuer la modification",
   "55ea4384a5bea291": "Enregistrer",
   "f4238bce6dd83f34": [
     "Les commentaires peuvent contenir jusqu’à",
@@ -23187,5 +23189,13 @@
   "cae9a2562d292fb2": "Supprimé lorsque vous vous déconnectez de T3 Connect ou changez de compte.",
   "d26940b4c84bc412": "Impossible d’associer directement",
   "cf60d69dc03bf548": "Cette route a été modifiée ou supprimée pendant l’association.",
-  "7fb949a3145125c8": "Association…"
+  "7fb949a3145125c8": "Association…",
+  "d1f5354a78226035": "Ce fil est dans sa propre fenêtre",
+  "8f854df0cff4fba4": "Ramener ici",
+  "42b160509203f90d": "Afficher la fenêtre",
+  "4e4aef4304d3d46b": "Revenir à la fenêtre principale",
+  "fdce7a834dd0dc4e": "Détacher dans une fenêtre",
+  "3c308ae0ad70a2b1": "Faites un clic droit sur un fil pour l’ouvrir dans sa propre fenêtre.",
+  "d5955ff43dc976f4": "Fenêtres de fil détachées",
+  "0419a86dcbff1088": "beta popout détacher flottante indépendante fil fenêtre"
 }
