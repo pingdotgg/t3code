@@ -18,6 +18,11 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as ServerConfig from "../config.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as SimlockDeviceHost from "./SimlockDeviceHost.ts";
+import * as DeviceService from "./DeviceService.ts";
+import * as ServerSettings from "../serverSettings.ts";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as Option from "effect/Option";
+import { DeviceId, ThreadId } from "@t3tools/contracts";
 
 const GATEWAY = "https://simlock.test:4700";
 
@@ -509,3 +514,30 @@ describe("Simlock device host", () => {
     }).pipe(Effect.scoped, Effect.provide(layer)),
   );
 });
+
+it.effect("finds and closes a lease by the pool id it was opened with", () =>
+  Effect.gen(function* () {
+    const pool = yield* fakePool();
+    const host = yield* makeHost(pool, config(), yield* Scope.make());
+    const service = yield* DeviceService.makeWithHosts(new Map([["pool", host]]));
+    const threadId = ThreadId.make("thread");
+    const deviceId = DeviceId.make("simlock:ios:iPhone 17 Pro");
+    const opened = yield* service.open({ threadId, hostId: "pool", deviceId, platform: "ios" });
+    expect(opened.deviceId).toBe("lease-1");
+
+    const located = yield* service.locateSession({ threadId, deviceId });
+    expect(Option.getOrUndefined(located)?.deviceId).toBe("lease-1");
+    yield* service.close({ threadId, deviceId, shutdown: true });
+    expect((yield* service.state).sessions).toEqual([]);
+    expect(pool.ran("close")).toHaveLength(1);
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(
+      Layer.mergeAll(
+        layer,
+        NodeCrypto.layer,
+        ServerSettings.layerTest({ enableDeviceSupport: true, enableAgentDeviceAccess: true }),
+      ),
+    ),
+  ),
+);
