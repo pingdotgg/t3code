@@ -30,7 +30,7 @@ import { useTheme } from "../../ui/theme.ts";
 
 function ProjectChoiceRow(props: {
   readonly label: string;
-  readonly description: string;
+  readonly description?: string;
   readonly selected: boolean;
   readonly disabled: boolean;
   readonly onPress: () => void;
@@ -63,9 +63,11 @@ function ProjectChoiceRow(props: {
         >
           {props.label}
         </Text>
-        <Text fontSize={12} color={theme.muted} numberOfLines={1} iosRenderer="label">
-          {props.description}
-        </Text>
+        {props.description ? (
+          <Text fontSize={12} color={theme.muted} numberOfLines={1} iosRenderer="label">
+            {props.description}
+          </Text>
+        ) : null}
       </View>
       {props.selected ? <Icon name="checkmark" size={16} color={theme.primary} /> : null}
     </Pressable>
@@ -107,20 +109,25 @@ export function useHandoffProject(
     key && !projectChoices
       ? synced.filter((project) => project.repositoryIdentity?.canonicalKey === key)
       : [];
+  const matched = matches.length === 1 ? matches[0] : undefined;
   const project =
     candidates.find(
       (candidate) => picked?.environmentId === targetId && picked?.projectId === candidate.id,
-    ) ?? (matches.length === 1 ? matches[0] : undefined);
+    ) ?? matched;
   const remoteUrl = withoutRemoteUrlCredentials(
     source?.repositoryIdentity?.origin?.remoteUrl ??
       source?.repositoryIdentity?.locator.remoteUrl ??
       "",
   );
 
+  const canClone = Boolean(needsProject && targetId && mayClone && mayCreate && remoteUrl);
+  // Clearing a pick only brings back cloning when no project matched the repository on its own.
+  const canReturnToClone = canClone && project !== undefined && matched === undefined;
+
   return {
     projectId: project?.id,
     clone:
-      needsProject && project === undefined && targetId && mayClone && mayCreate && remoteUrl
+      canClone && targetId && project === undefined
         ? () =>
             navigation.push("AddProjectDestination", {
               environmentId: targetId,
@@ -149,6 +156,14 @@ export function useHandoffProject(
               }}
             />
           ))}
+          {canReturnToClone ? (
+            <ProjectChoiceRow
+              label={m(msg("Add project and move"))}
+              selected={false}
+              disabled={disabled}
+              onPress={() => setPicked(undefined)}
+            />
+          ) : null}
         </GroupedSection>
       ) : null,
   };

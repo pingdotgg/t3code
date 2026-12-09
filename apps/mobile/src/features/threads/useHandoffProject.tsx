@@ -51,20 +51,25 @@ export function useHandoffProject(
     key && !projectChoices
       ? synced.filter((project) => project.repositoryIdentity?.canonicalKey === key)
       : [];
+  const matched = matches.length === 1 ? matches[0] : undefined;
   const project =
     candidates.find(
       (candidate) => picked?.environmentId === targetId && picked?.projectId === candidate.id,
-    ) ?? (matches.length === 1 ? matches[0] : undefined);
+    ) ?? matched;
   const remoteUrl = withoutRemoteUrlCredentials(
     source?.repositoryIdentity?.origin?.remoteUrl ??
       source?.repositoryIdentity?.locator.remoteUrl ??
       "",
   );
 
+  const canClone = Boolean(needsProject && targetId && mayClone && mayCreate && remoteUrl);
+  // Clearing a pick only brings back cloning when no project matched the repository on its own.
+  const canReturnToClone = canClone && project !== undefined && matched === undefined;
+
   return {
     projectId: project?.id,
     clone:
-      needsProject && project === undefined && targetId && mayClone && mayCreate && remoteUrl
+      canClone && targetId && project === undefined
         ? () =>
             navigation.dispatch(
               StackActions.push("AddProjectDestination", {
@@ -92,6 +97,15 @@ export function useHandoffProject(
               }}
             />
           ))}
+          {canReturnToClone ? (
+            <ListChoiceRow
+              label={gt`Add project and move`}
+              selected={false}
+              separated
+              disabled={disabled}
+              onPress={() => setPicked(undefined)}
+            />
+          ) : null}
         </SettingsSection>
       ) : null,
   };

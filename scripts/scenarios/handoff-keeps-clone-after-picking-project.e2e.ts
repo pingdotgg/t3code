@@ -69,6 +69,8 @@ test(
       await screen.getByRole("option", /^Other checkout/).waitFor();
       await app.screenshot("picker-after-choosing-project");
       await expect(screen.getByRole("option", /Add|Clone/)).toBeVisible();
+      await screen.getByRole("option", /Add|Clone/).tap();
+      await screen.getByRole("button", "Add project and move").waitFor();
     } finally {
       await server.stop();
     }
