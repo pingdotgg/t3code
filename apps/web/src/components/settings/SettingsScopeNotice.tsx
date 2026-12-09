@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import { resolveEnvironmentMachineKind, type EnvironmentId } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { useGT } from "gt-react";
@@ -7,6 +8,7 @@ import type { ReactNode } from "react";
 import { cn } from "../../lib/utils";
 import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
 import { useEnvironments, type EnvironmentPresentation } from "../../state/environments";
+import { offlineEnvironmentIdsAtom } from "../../state/projects";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { ProjectFavicon } from "../ProjectFavicon";
 import { ITEM_ROW_CLASSNAME } from "./itemRows";
@@ -46,6 +48,7 @@ export function SettingsScopeNotice({
   eligibleEnvironmentIds?: readonly EnvironmentId[];
 }) {
   const gt = useGT();
+  const offlineEnvironmentIds = useAtomValue(offlineEnvironmentIdsAtom);
   const { selectScope, search, groups } = useSettingsScope();
   const navigate = useNavigate({ from: "/settings" });
   const pathname = useRenderedSettingsPathname();
@@ -77,7 +80,13 @@ export function SettingsScopeNotice({
               };
           return {
             label: primary,
-            secondary: [secondary, member.workspaceRoot].filter(Boolean).join(" · "),
+            secondary: [
+              ...(offlineEnvironmentIds.has(member.environmentId) ? [gt`Offline`] : []),
+              secondary,
+              member.workspaceRoot,
+            ]
+              .filter(Boolean)
+              .join(" · "),
             icon: environmentIcon(environment),
             search: {
               project: group.projectKey,
@@ -91,6 +100,11 @@ export function SettingsScopeNotice({
             label: group.displayName,
             secondary: [
               ...(group.archived ? [gt({ context: "project state" })`Archived`] : []),
+              ...(group.memberProjects.every((member) =>
+                offlineEnvironmentIds.has(member.environmentId),
+              )
+                ? [gt`Offline`]
+                : []),
               ...(projectGroups.some(
                 (other) =>
                   other.projectKey !== group.projectKey && other.displayName === group.displayName,

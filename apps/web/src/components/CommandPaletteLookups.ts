@@ -3,6 +3,7 @@ import {
   type EnvironmentId,
   resolveEnvironmentMachineKind,
 } from "@t3tools/contracts";
+import { useAtomValue } from "@effect/atom-react";
 import { useGT } from "gt-react";
 
 import { isDesktopLocalConnectionTarget } from "../connection/desktopLocal";
@@ -10,6 +11,7 @@ import { useClientSettings } from "../hooks/useSettings";
 import { getProjectOrderKey } from "@t3tools/client-runtime/state/project-grouping";
 import { useProjects, useVisibleThreadShells } from "../state/entities";
 import { useEnvironments, usePrimaryEnvironmentId } from "../state/environments";
+import { offlineEnvironmentIdsAtom } from "../state/projects";
 import { buildSidebarProjectSnapshots } from "../sidebarProjectGrouping";
 import { legacyProjectCwdPreferenceKey, useUiStateStore } from "../uiStateStore";
 import { orderItemsByPreferredIds, sortLogicalProjectsForSidebar } from "./Sidebar.logic";
@@ -20,6 +22,7 @@ import { orderItemsByPreferredIds, sortLogicalProjectsForSidebar } from "./Sideb
 export function useEnvironmentLookups() {
   const gt = useGT();
   const { environments } = useEnvironments();
+  const offlineEnvironmentIds = useAtomValue(offlineEnvironmentIdsAtom);
   const environmentLabelById = new Map(
     environments.map((environment) => [environment.environmentId, environment.label] as const),
   );
@@ -27,15 +30,18 @@ export function useEnvironmentLookups() {
     environments.map((environment) => {
       const isPrimary = environment.entry.target._tag === "PrimaryConnectionTarget";
       const isLocal = isPrimary || isDesktopLocalConnectionTarget(environment.entry.target);
+      const label = isPrimary
+        ? gt({ context: "machine location" })`Local`
+        : isLocal
+          ? gt`${{ label: environment.label }} (Local)`
+          : environment.label;
       return [
         environment.environmentId,
         {
           kind: isLocal ? "local" : "remote",
-          label: isPrimary
-            ? gt({ context: "machine location" })`Local`
-            : isLocal
-              ? gt`${{ label: environment.label }} (Local)`
-              : environment.label,
+          label: offlineEnvironmentIds.has(environment.environmentId)
+            ? gt({ context: "machine location that does not answer" })`${{ label }} (offline)`
+            : label,
           machine: resolveEnvironmentMachineKind(environment.serverConfig),
         },
       ] as const;

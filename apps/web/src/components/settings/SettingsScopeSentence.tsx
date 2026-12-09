@@ -14,6 +14,7 @@ import { useOrderWhileOpen } from "../../hooks/useOrderWhileOpen";
 import { shortcutLabelForCommand } from "../../keybindings";
 import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
 import { useEnvironments, type EnvironmentPresentation } from "../../state/environments";
+import { offlineEnvironmentIdsAtom } from "../../state/projects";
 import { primaryServerKeybindingsAtom } from "../../state/server";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { ProjectFavicon } from "../ProjectFavicon";
@@ -509,6 +510,7 @@ function CheckoutScopeMenu({ value, groups, onChange }: SettingsScopeMenuProps) 
 
 function ProjectScopeMenu({ value, groups, environments, onChange }: SettingsScopeMenuProps) {
   const gt = useGT();
+  const offlineEnvironmentIds = useAtomValue(offlineEnvironmentIdsAtom);
   const selected = groups.find((group) => group.projectKey === value.project);
   const projects = projectScopeMenuGroups(groups, value).map((group) => ({
     group,
@@ -540,9 +542,17 @@ function ProjectScopeMenu({ value, groups, environments, onChange }: SettingsSco
         return {
           value: group.projectKey,
           label: group.displayName,
-          secondary: group.archived
-            ? [gt({ context: "project state" })`Archived`, location].filter(Boolean).join(" · ")
-            : location,
+          secondary: [
+            ...(group.archived ? [gt({ context: "project state" })`Archived`] : []),
+            ...(group.memberProjects.every((member) =>
+              offlineEnvironmentIds.has(member.environmentId),
+            )
+              ? [gt`Offline`]
+              : []),
+            location,
+          ]
+            .filter(Boolean)
+            .join(" · "),
           icon: <ProjectFavicon project={group} className="size-3.5 shrink-0" />,
         };
       })}
