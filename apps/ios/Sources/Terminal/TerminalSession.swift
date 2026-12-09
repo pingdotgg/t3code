@@ -20,11 +20,43 @@ struct TerminalTab: Equatable {
     }
 }
 
+struct DiagnosticColumn: Equatable {
+    let number: Int
+    let identifier: String?
+
+    init?(_ value: Substring?, message: Substring) {
+        guard let value, let position = Int32(value), position > 0 else { return nil }
+        number = Int(position)
+        let missing = message.prefixMatch(of: #/:\s+(?:fatal )?error:\s+(?:cannot find (?:type )?|use of undeclared identifier )'([_\p{XID_Start}]\p{XID_Continue}*)'/#)
+        identifier = missing.map { String($0.1) }
+    }
+
+    func selection(in line: String, countsBytes: Bool) -> NSRange {
+        // Swift and Clang count UTF-8 bytes, Rust counts scalars, and UIKit uses UTF-16.
+        var remaining = number - 1
+        var start = line.startIndex
+        while remaining > 0, start < line.endIndex {
+            let character = line[start]
+            let width = countsBytes ? character.utf8.count : character.unicodeScalars.count
+            guard width <= remaining else { break }
+            remaining -= width
+            line.formIndex(after: &start)
+        }
+        let caret = NSRange(start..<start, in: line)
+        // A stale diagnostic must never select part of a new name for replacement.
+        guard remaining == 0, let identifier, line[start...].utf8.starts(with: identifier.utf8),
+              let end = String.Index(line.utf8.index(start, offsetBy: identifier.utf8.count), within: line) else { return caret }
+        let adjacent = [line[..<start].unicodeScalars.last, line[end...].unicodeScalars.first]
+        if adjacent.contains(where: { $0?.properties.isXIDContinue == true || $0 == "$" }) { return caret }
+        return NSRange(start..<end, in: line)
+    }
+}
+
 struct TerminalLocation: Equatable {
     let path: String
     let line: Int
     let absolute: Bool
-    var column: Int?
+    let column: DiagnosticColumn?
 
     // Only an absolute diagnostic identifies the file after the shell changes directories.
     static func visible(in text: String, cwd: String) -> [Self] {
@@ -55,8 +87,8 @@ struct TerminalLocation: Equatable {
             // Don't treat a shell prompt and the command after it as a relative filename.
             if !absolute && file.contains(#/(?:^| )[$%#>] /#) { continue }
             guard isFilePath(file), !(file as NSString).pathExtension.isEmpty else { continue }
-            let column = match.3.flatMap { Int32($0) } ?? 0
-            let location = Self(path: file, line: Int(line), absolute: absolute, column: column > 0 ? Int(column) : nil)
+            let location = Self(path: file, line: Int(line), absolute: absolute,
+                                column: DiagnosticColumn(match.3, message: tail))
             if !result.contains(location) { result.append(location) }
             if result.count == 6 { break }
         }

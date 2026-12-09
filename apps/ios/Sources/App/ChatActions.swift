@@ -221,7 +221,7 @@ extension ChatController {
         }
     }
 
-    func files(path: String? = nil, line: Int? = nil, column: Int? = nil) {
+    func files(path: String? = nil, line: Int? = nil, column: DiagnosticColumn? = nil) {
         workspace?.showTool(.files, from: self, replacing: path != nil) {
             let files = FilesViewController(rpc: rpc, environment: environment, cwd: cwd)
             if let path { files.open(path: path, line: line, column: column) }

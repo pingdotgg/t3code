@@ -539,7 +539,7 @@ final class TerminalViewController: UIViewController {
         let items: [UIMenuElement] = locations.map { location in
             let file = (location.path as NSString).lastPathComponent
             let folder = (location.path as NSString).deletingLastPathComponent
-            let position = String(location.line) + (location.column.map { ":\($0)" } ?? "")
+            let position = String(location.line) + (location.column.map { ":\($0.number)" } ?? "")
             let label = "\(file) · \(position)"
             func open(_ path: String, title: String, subtitle: String) -> UIAction {
                 UIAction(title: title, subtitle: subtitle, image: UIImage(systemName: "doc")) { _ in

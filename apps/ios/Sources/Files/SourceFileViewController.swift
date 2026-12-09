@@ -153,7 +153,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
     private let path: String
     private var editKey: FileEdits.Key
     private var line: Int?
-    private let column: Int?
+    private let column: DiagnosticColumn?
     private let text = InlineSourceTextView()
     private lazy var search = ToolFindBar(text: text)
     private lazy var searchHeight = search.heightAnchor.constraint(equalToConstant: 0)
@@ -301,7 +301,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         return document
     }
 
-    init(files: WorkspaceFiles, path: String, line: Int?, column: Int? = nil, resumeEdit: Bool = false) {
+    init(files: WorkspaceFiles, path: String, line: Int?, column: DiagnosticColumn? = nil, resumeEdit: Bool = false) {
         self.resumeEdit = resumeEdit
         self.files = files
         self.path = path
