@@ -470,6 +470,7 @@ function ModelChip(props: { readonly threadRef: ScopedThreadRef; readonly compac
           fontSize={13}
           color={theme.foreground}
           numberOfLines={1}
+          iosRenderer="core-text"
           ellipsizeMode="tail"
           layout={{ flexShrink: 1 }}
         >
@@ -972,6 +973,7 @@ export function Composer(props: {
       ...(controls ? { canSteer: controls.canSteer } : {}),
       ...(freshContext ? { freshContext: true } : {}),
       ...(compactFirst ? { compactFirst: true } : {}),
+      modelSelection: picks.selection,
     });
     const failure =
       result === null
@@ -1255,7 +1257,13 @@ export function Composer(props: {
           }}
         >
           <Icon name="pencil" size={12} color={theme.iconMuted} />
-          <Text fontSize={12} color={theme.secondary} numberOfLines={1} layout={{ flex: 1 }}>
+          <Text
+            fontSize={12}
+            color={theme.secondary}
+            numberOfLines={1}
+            iosRenderer="core-text"
+            layout={{ flex: 1 }}
+          >
             {m(msg("Editing queued message"))}
           </Text>
           <Pressable
@@ -1458,6 +1466,7 @@ export function Composer(props: {
                           fontSize={13}
                           color={theme.muted}
                           numberOfLines={1}
+                          iosRenderer="label"
                           layout={{ flexShrink: 1 }}
                         >
                           {resolveVoiceComposerPresentation(

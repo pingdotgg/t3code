@@ -1090,11 +1090,12 @@ export function liveThoughtLine(markdown: string): string {
   const heading = /^\s*\*\*([^*\r\n]+)\*\*[ \t]*\r?(?:\n|$)/.exec(markdown)?.[1];
   const text = stripBoldMarkers(
     (heading ?? markdown)
-      .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
+      .replace(/!?\[([^\]]*)\]\((?:\\.|[^\\()]|\((?:\\.|[^\\()])*\))*\)/g, "$1")
       .replace(/^[ \t]*(?:#{1,6}|[-*+]|\d+\.)[ \t]+/gm, ""),
   )
     .replace(/`+|~~/g, "")
-    .replace(/(^|[^\w*])[*_](?!\s)([^*_\n]+)(?<!\s)[*_](?![\w*])/g, "$1$2")
+    .replace(/(^|[^\w*])\*(?!\s)([^*\n]+)(?<!\s)\*(?![\w*])/g, "$1$2")
+    .replace(/(^|\W)_(?![\s_])((?:[^_\n]|(?<=\w)_(?=\w))+)(?<![\s_])_(?!\w)/g, "$1$2")
     .replace(/\s+/g, " ")
     .trim();
   if (heading !== undefined) return text;
@@ -1111,4 +1112,211 @@ export function formatRunningFor(elapsedMs: number, resolve: M = mFallback): str
   return resolve(
     msg({ context: "how long a running command has run so far" })`for ${{ duration }}`,
   );
+}
+
+function normalizeFailureComparisonText(value: string): string {
+  return value
+    .toLowerCase()
+    .replace(/[\s"'`()[\]{}.,;:!?—–-]+/gu, " ")
+    .trim();
+}
+
+/**
+ * Providers such as Claude Code emit a synthetic assistant reply carrying the same
+ * error text as the failed turn result (sometimes differing by a redaction bracket or
+ * 500-char truncation). Match conservatively so real partial replies are never hidden.
+ */
+export function isDuplicateFailureMessage(failureMessage: string, candidateText: string): boolean {
+  const normFailure = normalizeFailureComparisonText(failureMessage);
+  const normCandidate = normalizeFailureComparisonText(candidateText);
+  if (normFailure.length === 0 || normCandidate.length === 0) return false;
+  if (normFailure === normCandidate) return true;
+  const shorterNorm = Math.min(normFailure.length, normCandidate.length);
+  const longerNorm = Math.max(normFailure.length, normCandidate.length);
+  if (shorterNorm < 40) return false;
+  if (!normFailure.startsWith(normCandidate) && !normCandidate.startsWith(normFailure)) {
+    return false;
+  }
+  const shorterRaw = Math.min(failureMessage.trim().length, candidateText.trim().length);
+  return shorterNorm / longerNorm >= 0.75 || shorterRaw >= 400;
+}
+
+export interface ReadableErrorParts {
+  readonly summary: string;
+  readonly guidance: string | null;
+  readonly details: string | null;
+}
+
+const EMBEDDED_ERROR_STATUS = /^(?:API Error|Error|HTTP)\s*:?\s*(\d{3})\b/iu;
+const DIAGNOSTIC_PAREN_MARKER =
+  /\b(?:providers?=|model=|last (?:upstream )?error:|error_description|request_id=|trace_id=|cf-ray|upstream\s+error)|\[REDACTED\]/iu;
+const GUIDANCE_SENTENCE_BREAK =
+  /\.\s+(?=(?:This |If |Please |Try |Check |Retry |Wait |Contact |Start |Run |You ))/u;
+const LONG_ERROR_CHAR_THRESHOLD = 260;
+const LONG_ERROR_LINE_THRESHOLD = 4;
+const LONG_ERROR_SUMMARY_MAX_CHARS = 180;
+
+function extractJsonErrorFields(payload: unknown): {
+  readonly message: string | null;
+  readonly type: string | null;
+} | null {
+  if (typeof payload !== "object" || payload === null) return null;
+  const record = payload as Record<string, unknown>;
+  const nested =
+    typeof record.error === "object" && record.error !== null
+      ? (record.error as Record<string, unknown>)
+      : null;
+  const rawMessage =
+    nested && typeof nested.message === "string" && nested.message.trim().length > 0
+      ? nested.message
+      : typeof record.message === "string" && record.message.trim().length > 0
+        ? record.message
+        : null;
+  const rawType =
+    nested && typeof nested.type === "string" && nested.type.trim().length > 0
+      ? nested.type.trim()
+      : nested && typeof nested.code === "string" && nested.code.trim().length > 0
+        ? nested.code.trim()
+        : typeof record.type === "string" &&
+            record.type.trim().length > 0 &&
+            record.type.trim().toLowerCase() !== "error"
+          ? record.type.trim()
+          : null;
+  return rawMessage !== null || rawType !== null ? { message: rawMessage, type: rawType } : null;
+}
+
+function findMatchingParen(text: string, openIndex: number): number {
+  let depth = 0;
+  for (let index = openIndex; index < text.length; index += 1) {
+    const ch = text[index];
+    if (ch === "(") depth += 1;
+    else if (ch === ")") {
+      depth -= 1;
+      if (depth === 0) return index;
+    }
+  }
+  return -1;
+}
+
+function compactSummaryLine(trimmed: string): string {
+  const firstLine = trimmed
+    .split(/\r?\n/u)
+    .map((line) => line.trim())
+    .find((line) => line.length > 0);
+  const candidate = firstLine ?? trimmed;
+  if (candidate.length <= LONG_ERROR_SUMMARY_MAX_CHARS) return candidate;
+  const sentenceEnd = /[.?!](?=\s)/u.exec(candidate.slice(0, LONG_ERROR_SUMMARY_MAX_CHARS));
+  if (sentenceEnd && sentenceEnd.index >= 24) {
+    return candidate.slice(0, sentenceEnd.index + 1);
+  }
+  const cut = candidate.slice(0, LONG_ERROR_SUMMARY_MAX_CHARS);
+  const lastSpace = cut.lastIndexOf(" ");
+  return `${(lastSpace >= 40 ? cut.slice(0, lastSpace) : cut).trimEnd()}…`;
+}
+
+/**
+ * Separates raw API, gateway, and JSON errors into a scannable summary, optional
+ * human guidance, and full raw diagnostics. Short plain errors stay single-part
+ * (`details: null`) so callers render them with zero extra chrome.
+ */
+export function parseReadableError(raw: string): ReadableErrorParts {
+  const trimmed = raw.trim();
+  if (trimmed.length === 0) {
+    return { summary: raw, guidance: null, details: null };
+  }
+
+  if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
+    try {
+      const fields = extractJsonErrorFields(JSON.parse(trimmed));
+      if (fields?.message !== null && fields?.message !== undefined) {
+        return {
+          summary: fields.message,
+          guidance: null,
+          details: trimmed !== fields.message.trim() ? trimmed : null,
+        };
+      }
+      if (fields?.type) {
+        return { summary: fields.type, guidance: null, details: trimmed };
+      }
+    } catch {
+      // Fall through to non-JSON parsing.
+    }
+  }
+
+  const jsonStart = trimmed.indexOf("{");
+  const jsonEnd = trimmed.lastIndexOf("}");
+  if (jsonStart > 0 && jsonEnd > jsonStart) {
+    try {
+      const fields = extractJsonErrorFields(JSON.parse(trimmed.slice(jsonStart, jsonEnd + 1)));
+      if (fields !== null) {
+        const prefix = trimmed.slice(0, jsonStart).trim();
+        const status = EMBEDDED_ERROR_STATUS.exec(prefix)?.[1] ?? null;
+        const core = fields.message?.trim() || fields.type;
+        if (core) {
+          const after = trimmed
+            .slice(jsonEnd + 1)
+            .replace(/^[\s.;:]+/u, "")
+            .trim();
+          const summaryBase = status ? `API Error ${status}: ${core}` : core;
+          const shortParentheticalAfter = after.startsWith("(") && after.length <= 48;
+          return {
+            summary: shortParentheticalAfter ? `${summaryBase} ${after}` : summaryBase,
+            guidance: !shortParentheticalAfter && after.length > 0 ? after : null,
+            details: trimmed,
+          };
+        }
+      }
+    } catch {
+      // Embedded braces were not valid JSON; continue.
+    }
+  }
+
+  let searchFrom = 0;
+  while (searchFrom < trimmed.length) {
+    const openIndex = trimmed.indexOf(" (", searchFrom);
+    if (openIndex < 0) break;
+    const parenStart = openIndex + 1;
+    const closeIndex = findMatchingParen(trimmed, parenStart);
+    const segment =
+      closeIndex > parenStart
+        ? trimmed.slice(parenStart, closeIndex + 1)
+        : trimmed.slice(parenStart);
+    if (!DIAGNOSTIC_PAREN_MARKER.test(segment)) {
+      searchFrom = parenStart + 1;
+      continue;
+    }
+    const head = trimmed.slice(0, openIndex).trimEnd();
+    if (head.length < 8) {
+      searchFrom = parenStart + 1;
+      continue;
+    }
+    let after = "";
+    if (closeIndex > parenStart) {
+      after = trimmed
+        .slice(closeIndex + 1)
+        .replace(/^[\s.;:]+/u, "")
+        .trim();
+    } else {
+      const guidanceBreak = GUIDANCE_SENTENCE_BREAK.exec(segment);
+      if (guidanceBreak) {
+        after = segment.slice(guidanceBreak.index + guidanceBreak[0].length).trim();
+      }
+    }
+    const shortParentheticalAfter = after.startsWith("(") && after.length <= 48;
+    return {
+      summary: shortParentheticalAfter ? `${head} ${after}` : head,
+      guidance: !shortParentheticalAfter && after.length > 0 ? after : null,
+      details: trimmed,
+    };
+  }
+
+  const lines = trimmed.split(/\r?\n/u);
+  if (trimmed.length > LONG_ERROR_CHAR_THRESHOLD || lines.length > LONG_ERROR_LINE_THRESHOLD) {
+    const summary = compactSummaryLine(trimmed);
+    if (summary !== trimmed) {
+      return { summary, guidance: null, details: trimmed };
+    }
+  }
+
+  return { summary: raw, guidance: null, details: null };
 }

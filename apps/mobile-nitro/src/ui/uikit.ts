@@ -240,6 +240,14 @@ export function hideToast(): void {
   native.hideToast();
 }
 
+/** See T3UIKit.preloadSymbols. */
+export function preloadSymbols(
+  symbols: ReadonlyArray<{ readonly name: string; readonly size: number; readonly color: string }>,
+): void {
+  native ??= new T3UIKit();
+  native.preloadSymbols([...symbols]);
+}
+
 /** See T3UIKit's frame hitch recording: dropped frames and the list binds inside them. */
 export const hitchRecorder = {
   isOn: (): boolean => (native ??= new T3UIKit()).isHitchRecording(),

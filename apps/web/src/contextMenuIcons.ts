@@ -190,6 +190,13 @@ const CONTEXT_MENU_ICON_PATHS: ContextMenuIconRegistry = {
     { tag: "path", attrs: { d: "M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" } },
     { tag: "path", attrs: { d: "M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" } },
   ],
+  "list-tree": [
+    { tag: "path", attrs: { d: "M21 12h-8" } },
+    { tag: "path", attrs: { d: "M21 6H8" } },
+    { tag: "path", attrs: { d: "M21 18h-8" } },
+    { tag: "path", attrs: { d: "M3 6v4c0 1.1.9 2 2 2h3" } },
+    { tag: "path", attrs: { d: "M3 10v6c0 1.1.9 2 2 2h3" } },
+  ],
   "mail-open": [
     {
       tag: "path",
@@ -305,6 +312,19 @@ const CONTEXT_MENU_ICON_PATHS: ContextMenuIconRegistry = {
       },
     },
   ],
+  "square-arrow-down-left": [
+    { tag: "rect", attrs: { width: "18", height: "18", x: "3", y: "3", rx: "2" } },
+    { tag: "path", attrs: { d: "m16 8-8 8" } },
+    { tag: "path", attrs: { d: "M16 16H8V8" } },
+  ],
+  "square-arrow-out-up-right": [
+    {
+      tag: "path",
+      attrs: { d: "M21 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h6" },
+    },
+    { tag: "path", attrs: { d: "m21 3-9 9" } },
+    { tag: "path", attrs: { d: "M15 3h6v6" } },
+  ],
   terminal: [
     { tag: "polyline", attrs: { points: "4 17 10 11 4 5" } },
     { tag: "line", attrs: { x1: "12", x2: "20", y1: "19", y2: "19" } },
@@ -344,6 +364,10 @@ const CONTEXT_MENU_ICON_PATHS: ContextMenuIconRegistry = {
     { tag: "path", attrs: { d: "M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" } },
     { tag: "line", attrs: { x1: "10", x2: "10", y1: "11", y2: "17" } },
     { tag: "line", attrs: { x1: "14", x2: "14", y1: "11", y2: "17" } },
+  ],
+  ungroup: [
+    { tag: "rect", attrs: { width: "8", height: "6", x: "5", y: "4", rx: "1" } },
+    { tag: "rect", attrs: { width: "8", height: "6", x: "11", y: "14", rx: "1" } },
   ],
   unlink: [
     {

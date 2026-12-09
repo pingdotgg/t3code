@@ -23,6 +23,8 @@ import { useLayoutPane, useLayoutPaneFocusedRef } from "../../layout/layoutPaneC
 import { subscribeDocumentReturn } from "../../lib/documentActivity";
 import { AudioPreviewUnmountContext } from "../files/AudioPreview";
 import { WORKING_BAR_CLASS_NAME, WorkFoldToggle, WorkingBarChip } from "./TimelineRowParts";
+import { ReadableErrorBody } from "./ReadableErrorBody";
+import { parseReadableError } from "@t3tools/client-runtime/work-log/presentation";
 import {
   AssistantMetaTimelineRow,
   AssistantTimelineRow,
@@ -53,6 +55,7 @@ import {
   WorkGroupToggleTimelineRow,
   WorkingTimelineRow,
 } from "./TimelineWorkGroupRows";
+import { ViewedImagesTimelineRow } from "./TimelineWorkEntryRow";
 import {
   useIncrementalTimelineRows,
   useStableHandoffRuns,
@@ -301,6 +304,7 @@ interface MessagesTimelineProps {
     citation: AssistantCitation,
     sourceAnchor: AssistantCitationSourceAnchor,
   ) => boolean;
+  onAskAssistantTextInSideChat?: (citation: AssistantCitation) => boolean;
   onReplyToResponse?: TimelineRowSharedState["onReplyToResponse"];
   isWorking: boolean;
   /** The thread is catching up from a cached copy, whose working state may be stale. */
@@ -452,6 +456,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   citationRequest = null,
   citationHistory = CITED_HISTORY_LOADING,
   onCiteAssistantText,
+  onAskAssistantTextInSideChat,
   onReplyToResponse,
   isWorking,
   syncing = false,
@@ -2214,14 +2219,20 @@ const ConversationTimeline = memo(function ConversationTimeline({
                 ref={attachTimelineViewportElement}
                 className="relative -mt-[var(--timeline-top-inset,0px)] h-[calc(100%+var(--timeline-top-inset,0px))] min-h-0"
                 data-assistant-citation-viewport="true"
+                // Scopes the find ::highlight rules in index.css to a timeline that is searching.
+                data-thread-find-highlights={findActive ? "" : undefined}
                 data-sidebar-slide-track="end"
                 data-pane-slide-track="lane"
               >
-                {(onCiteAssistantText || readFromHere) && citationThreadRef ? (
+                {(onCiteAssistantText || onAskAssistantTextInSideChat || readFromHere) &&
+                citationThreadRef ? (
                   <AssistantSelectionToolbar
                     viewport={timelineViewportElement}
                     threadRef={citationThreadRef}
                     {...(onCiteAssistantText ? { onCite: onCiteAssistantText } : {})}
+                    {...(onAskAssistantTextInSideChat
+                      ? { onAskInSideChat: onAskAssistantTextInSideChat }
+                      : {})}
                     {...(readFromHere ? { readFromHere } : {})}
                   />
                 ) : null}
@@ -2408,8 +2419,10 @@ function useSelectedTimelineRowIds(viewport: HTMLElement | null) {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to document selectionchange to track which timeline rows a native selection covers
   useEffect(() => {
     if (!viewport) return;
+    // A thread pop-out shows the timeline in another window than the one running this code.
+    const viewportDocument = viewport.ownerDocument;
     const update = () => {
-      const selection = document.getSelection();
+      const selection = viewportDocument.getSelection();
       const range =
         selection && !selection.isCollapsed && selection.rangeCount > 0
           ? selection.getRangeAt(0)
@@ -2425,9 +2438,9 @@ function useSelectedTimelineRowIds(viewport: HTMLElement | null) {
         current.length === next.length && current.every((id, i) => id === next[i]) ? current : next,
       );
     };
-    document.addEventListener("selectionchange", update);
+    viewportDocument.addEventListener("selectionchange", update);
     return () => {
-      document.removeEventListener("selectionchange", update);
+      viewportDocument.removeEventListener("selectionchange", update);
       setRowIds([]);
     };
   }, [viewport]);
@@ -2514,7 +2527,8 @@ const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: Time
                       row.kind === "attempt-fold" ||
                       row.kind === "html-render" ||
                       row.kind === "sent-message" ||
-                      row.kind === "mcp-app"
+                      row.kind === "mcp-app" ||
+                      row.kind === "viewed-images"
                     ? "pb-2"
                     : "pb-4",
         (row.kind === "message" && row.message.role === "assistant") ||
@@ -2580,6 +2594,7 @@ const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: Time
       {row.kind === "proposed-plan" ? <ProposedPlanTimelineRow row={row} /> : null}
       {row.kind === "html-render" ? <HtmlRenderTimelineRow row={row} /> : null}
       {row.kind === "sent-message" ? <SentMessageTimelineRow row={row} /> : null}
+      {row.kind === "viewed-images" ? <ViewedImagesTimelineRow row={row} /> : null}
       {row.kind === "mcp-app" ? <McpAppTimelineRow row={row} /> : null}
       {row.kind === "working" ? <WorkingTimelineRow row={row} /> : null}
       {row.kind === "worktree-setup" ? <WorktreeSetupTimelineRow row={row} /> : null}
@@ -2808,9 +2823,7 @@ function TurnFoldTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "turn-
           timestampFormat={ctx.timestampFormat}
         />
       ) : failureMessage ? (
-        <p className="whitespace-pre-wrap break-words px-1 pt-2 text-body text-muted-foreground">
-          {failureMessage}
-        </p>
+        <ReadableErrorBody message={failureMessage} className="px-1 pt-2" />
       ) : null}
     </div>
   );
@@ -2863,9 +2876,10 @@ function TurnFoldRetryNotice({
   const nowMs = Date.parse(`${nowMinute}:00Z`);
   const timeZone = new Intl.DateTimeFormat().resolvedOptions().timeZone;
   const resetTime = formatUpcomingTimestamp(resetAt, timestampFormat, nowMs, timeZone, messages);
+  const summary = message ? parseReadableError(message).summary : null;
   return (
-    <p className="whitespace-pre-wrap break-words px-1 pt-2 text-body text-muted-foreground">
-      {message ? `${message} ` : ""}
+    <p className="whitespace-pre-wrap break-words px-1 pt-2 text-body text-foreground select-text">
+      {summary ? `${summary} ` : ""}
       <T>
         Retry after <Var>{resetTime}</Var> (<Var>{timeZone}</Var>).
       </T>

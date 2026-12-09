@@ -149,8 +149,8 @@ describe("question answer paths", () => {
   it.effect.each([
     [
       "text symbols",
-      String.raw`{\rtf1\ansi Pages 1\endash 5\emdash\lquote left\rquote\ldblquote right\rdblquote\bullet\b End\b0\unknown{\*\secret\bullet hidden}}`,
-      "Pages 1–5—‘left’“right”•End",
+      String.raw`{\rtf1\ansi Pages 1\endash 5\emdash\lquote left\rquote\ldblquote right\rdblquote\bullet\b End\b0 , two\zwbo words, kit 42-\zwnbo A\unknown{\*\secret\bullet hidden}}`,
+      "Pages 1–5—‘left’“right”•End, two\u200bwords, kit 42-\u2060A",
     ],
     ["line break paragraphs", "{\\rtf1\\ansi First\\\nSecond\\\r\nThird}", "First\nSecond\nThird"],
     [
@@ -457,6 +457,18 @@ describe("question answer paths", () => {
               '<html xmlns="http://www.w3.org/1999/xhtml"><body><p>Meet at Pier 8.</p></body></html>',
           },
           expected: ["## Chapter 1\nTake the 07:15 ferry.\n\n## Chapter 2\nMeet at Pier 8."],
+          absent: ["Skipped document part"],
+        },
+        {
+          ext: "epub",
+          parts: {
+            "META-INF/container.xml":
+              '<container><rootfile full-path="OEBPS/my%20package" media-type="application/oebps-package+xml"/></container>',
+            "OEBPS/my package":
+              '<package><manifest><item id="a" href="a.xhtml"/></manifest><spine><itemref idref="a"/></spine></package>',
+            "OEBPS/a.xhtml": "<html><body><p>Take the 07:15 ferry.</p></body></html>",
+          },
+          expected: ["## Chapter 1\nTake the 07:15 ferry."],
           absent: ["Skipped document part"],
         },
         {
@@ -1361,10 +1373,16 @@ describe("question answer paths", () => {
           bounded: true,
           parts: {
             "word/document.xml":
-              '<w:document xmlns:w="urn:w"><w:body><w:p><w:r><w:t>Intro</w:t></w:r><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText> PAGEREF _Toc1 \\h </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t> 3</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p><w:p><w:pPr><w:tabs><w:tab w:val="right" w:pos="9350"/></w:tabs></w:pPr><w:r><w:t xml:space="preserve">Fee </w:t></w:r><w:del><w:r><w:delText>$500</w:delText><w:noBreakHyphen/></w:r></w:del><w:ins><w:r><w:t>$700</w:t></w:r></w:ins><w:moveFrom><w:r><w:t>Moved</w:t></w:r></w:moveFrom><w:r><w:tab/><w:t>due</w:t></w:r></w:p></w:body></w:document>',
+              '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>' +
+              '<w:p><w:r><w:t>Intro</w:t></w:r><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText> PAGEREF _Toc1 \\h </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t> 3</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p><w:p><w:pPr><w:tabs><w:tab w:val="right" w:pos="9350"/></w:tabs></w:pPr><w:r><w:t xml:space="preserve">Fee </w:t></w:r><w:del><w:r><w:delText>$500</w:delText><w:noBreakHyphen/></w:r></w:del><w:ins><w:r><w:t>$700</w:t></w:r></w:ins><w:moveFrom><w:r><w:t>Moved</w:t></w:r></w:moveFrom><w:r><w:tab/><w:t>due</w:t></w:r></w:p>' +
+              '<w:p><w:r><w:t xml:space="preserve">Dear </w:t><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText> IF </w:instrText></w:r>' +
+              '<w:r><w:fldChar w:fldCharType="begin"/><w:instrText> MERGEFIELD Gender </w:instrText><w:fldChar w:fldCharType="separate"/><w:t>«Gender»</w:t><w:fldChar w:fldCharType="end"/></w:r>' +
+              '<w:r><w:instrText> = "M" "Mr." "Ms." </w:instrText><w:fldChar w:fldCharType="separate"/><w:t>Mr.</w:t><w:fldChar w:fldCharType="end"/><w:t xml:space="preserve"> Smith,</w:t></w:r></w:p>' +
+              '<w:p><w:r><w:fldChar w:fldCharType="begin"/><w:instrText> REF x </w:instrText></w:r><w:r><w:rPr><w:vanish/></w:rPr><w:fldChar w:fldCharType="separate"/><w:t>Secret</w:t></w:r><w:r><w:t>Shown</w:t><w:fldChar w:fldCharType="end"/></w:r></w:p>' +
+              "</w:body></w:document>",
           },
-          expected: ["Intro 3\nFee $700\tdue"],
-          absent: ["PAGEREF", "$500", "Moved", "\u2011"],
+          expected: ["Intro 3\nFee $700\tdue\nDear Mr. Smith,\nShown"],
+          absent: ["PAGEREF", "$500", "Moved", "\u2011", "Secret"],
         },
         {
           ext: "docx",

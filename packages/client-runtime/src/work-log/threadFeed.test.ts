@@ -3746,3 +3746,73 @@ it.each(["hideAll", "hideSuccessful"] as const)(
     expect(legacyCollapsed.some((row) => row.type === "run-fold")).toBe(false);
   },
 );
+
+it("deduplicates synthetic assistant error replies that repeat a failed run error", () => {
+  const dupRun = RunId.make("run-dup-feed-error");
+  const failureText =
+    'API Error: 503 auth_unavailable: no auth available (providers=claude, model=claude-fable-5-2; last upstream error: token: [REDACTED] "error_description": "Refresh token: [REDACTED]; check Claude auth/key session and cooldown state via /v0/management/auth-files.';
+  const syntheticReplyText =
+    'API Error: 503 auth_unavailable: no auth available (providers=claude, model=claude-fable-5-2; last upstream error: token: [REDACTED] "error_description": "Refresh token: [REDACTED]); check Claude auth/key session and cooldown state via /v0/management/auth-files.';
+  const feed = buildThreadFeed([
+    projected(
+      {
+        ...base("u-dup", "2026-06-20T00:00:00.000Z", 0),
+        runId: dupRun,
+        type: "user_message",
+        messageId: MessageId.make("u-dup"),
+        createdBy: "user",
+        creationSource: "web",
+        inputIntent: "turn_start",
+        text: "Check it",
+        attachments: [],
+      },
+      0,
+    ),
+    projected(
+      {
+        ...base("a-dup", "2026-06-20T00:00:01.000Z", 1),
+        runId: dupRun,
+        type: "assistant_message",
+        messageId: MessageId.make("a-dup"),
+        text: syntheticReplyText,
+        streaming: false,
+      },
+      1,
+    ),
+    projected(
+      {
+        ...base("e-dup", "2026-06-20T00:00:02.000Z", 2),
+        runId: dupRun,
+        type: "error",
+        status: "failed",
+        failure: {
+          class: "provider_error",
+          message: failureText,
+          code: "api_error_503",
+          retryable: true,
+        },
+      },
+      2,
+    ),
+  ]);
+  const rows = deriveThreadFeedPresentation(
+    feed,
+    {
+      runId: dupRun,
+      status: "failed",
+      startedAt: "2026-06-20T00:00:00.000Z",
+      completedAt: "2026-06-20T00:00:02.000Z",
+    },
+    new Set(),
+  );
+  expect(rows.some((row) => row.type === "message" && row.message.role === "assistant")).toBe(
+    false,
+  );
+  expect(
+    rows.some(
+      (row) =>
+        row.type === "activity-group" &&
+        row.activities.some((activity) => activity.projectedItem.item.type === "error"),
+    ),
+  ).toBe(true);
+});

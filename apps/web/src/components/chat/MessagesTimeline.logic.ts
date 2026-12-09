@@ -30,6 +30,7 @@ import {
   commandlessCommandLabel,
   formatSystemNoticeDisplayText,
   genericCommandStatusLabel,
+  isDuplicateFailureMessage,
   liveActivityToolStatus,
   normalizeCompactToolLabel,
   resolveWorkEntryToolPresentation,
@@ -37,7 +38,9 @@ import {
   toolGroupAction,
   toolGroupSummaryKind,
   contextCompactionTokenCounts,
+  workEntriesViewedImages,
   type ToolGroupSummaryKind,
+  type ViewedImage,
   liveThoughtLine,
   workEntryHiddenByToolCallVisibility,
   workEntryIsFoldableTrailingActivity,
@@ -691,6 +694,16 @@ type MessagesTimelineRowContent =
       hasFailure: boolean;
     }
   | {
+      /** Images the agent opened in the tool group above, kept visible while the group is collapsed. */
+      kind: "viewed-images";
+      id: string;
+      createdAt: string;
+      runId?: RunId | null;
+      /** Anchor entry id of the tool group that produced these images. */
+      groupAnchorEntryId?: string;
+      images: ReadonlyArray<ViewedImage>;
+    }
+  | {
       kind: "turn-fold";
       deferredWorkItemIds?: ReadonlyArray<string>;
       id: string;
@@ -824,6 +837,28 @@ function expandedWorkGroupRow(
     groupedEntries,
     isExpandedToolGroup: true,
   };
+}
+
+function viewedImagesRows(
+  groupId: string,
+  createdAt: string,
+  groupedEntries: ReadonlyArray<WorkLogEntry>,
+  groupAnchorEntryId: string,
+  runId: RunId | null,
+): Array<Extract<MessagesTimelineRow, { kind: "viewed-images" }>> {
+  const images = workEntriesViewedImages(groupedEntries);
+  return images.length === 0
+    ? []
+    : [
+        {
+          kind: "viewed-images",
+          id: `${groupId}:viewed-images`,
+          createdAt,
+          runId,
+          groupAnchorEntryId,
+          images,
+        },
+      ];
 }
 
 export function resolveAssistantMessageCopyState({
@@ -2261,6 +2296,10 @@ function attachTrailingToolGroupsToAssistant(
         lastTrailingWorkIndex = index;
         continue;
       }
+      if (candidate.kind === "viewed-images" && hasTrailingToolGroup && candidate.runId === runId) {
+        lastTrailingWorkIndex = index;
+        continue;
+      }
       if (
         candidate.kind === "event" &&
         (candidate.resourceSummary ||
@@ -2627,10 +2666,72 @@ function timelineRowEntries(input: RowEntriesInput) {
   return entries;
 }
 
+/**
+ * Hides synthetic assistant error replies that repeat a failed turn's root error item
+ * so the timeline renders the failure once. Real partial answers stay untouched.
+ */
+function withoutDuplicateFailureReplies(
+  timelineEntries: ReadonlyArray<TimelineEntry>,
+): ReadonlyArray<TimelineEntry> {
+  const failuresByRunId = new Map<RunId, string[]>();
+  const failuresByRunlessTurn = new Map<number, string[]>();
+  let runlessTurn = 0;
+  let hasFailures = false;
+  for (const entry of timelineEntries) {
+    if (timelineEntryStartsResponse(entry)) {
+      runlessTurn += 1;
+      continue;
+    }
+    const failedItem = timelineEntryFailedItem(entry);
+    if (failedItem === null) continue;
+    hasFailures = true;
+    if (failedItem.runId !== null) {
+      const list = failuresByRunId.get(failedItem.runId) ?? [];
+      list.push(failedItem.failure.message);
+      failuresByRunId.set(failedItem.runId, list);
+    } else {
+      const list = failuresByRunlessTurn.get(runlessTurn) ?? [];
+      list.push(failedItem.failure.message);
+      failuresByRunlessTurn.set(runlessTurn, list);
+    }
+  }
+  if (!hasFailures) return timelineEntries;
+  runlessTurn = 0;
+  let droppedAny = false;
+  const kept: TimelineEntry[] = [];
+  for (const entry of timelineEntries) {
+    if (timelineEntryStartsResponse(entry)) {
+      runlessTurn += 1;
+    } else if (
+      entry.kind === "message" &&
+      entry.message.role === "assistant" &&
+      !entry.message.streaming &&
+      (entry.message.attachments?.length ?? 0) === 0
+    ) {
+      const failures =
+        entry.message.runId != null
+          ? failuresByRunId.get(entry.message.runId)
+          : failuresByRunlessTurn.get(runlessTurn);
+      if (
+        failures?.some((failureMessage) =>
+          isDuplicateFailureMessage(failureMessage, entry.message.text),
+        )
+      ) {
+        droppedAny = true;
+        continue;
+      }
+    }
+    kept.push(entry);
+  }
+  return droppedAny ? kept : timelineEntries;
+}
+
 function filterRowEntries(input: RowEntriesInput) {
   const visibility = input.toolCallVisibility ?? "showAll";
   const entries = deduplicateSystemNotices(
-    withoutSupersededBlankReplies(withoutRetriedPrompts(input.timelineEntries)),
+    withoutDuplicateFailureReplies(
+      withoutSupersededBlankReplies(withoutRetriedPrompts(input.timelineEntries)),
+    ),
   );
   let shown = entries;
   if (visibility === "zen") {
@@ -3129,6 +3230,15 @@ export function deriveMessagesTimelineRows(
         ),
       );
     }
+    nextRows.push(
+      ...viewedImagesRows(
+        activeWorkRow.groupId,
+        activeWorkRow.createdAt,
+        activeWorkRow.groupedEntries,
+        activeWorkAnchor!.id,
+        activeWorkRow.entry.runId ?? null,
+      ),
+    );
   };
 
   const timelineSlashCommand = (message: ChatMessage): TimelineSlashCommand | null => {
@@ -3492,6 +3602,15 @@ export function deriveMessagesTimelineRows(
             );
           }
         }
+        nextRows.push(
+          ...viewedImagesRows(
+            workGroupId(timelineEntry.id),
+            timelineEntry.createdAt,
+            visibleGroupedEntries,
+            timelineEntry.id,
+            timelineEntry.entry.runId ?? null,
+          ),
+        );
       }
       index = cursor - 1;
       continue;
@@ -3735,6 +3854,15 @@ export function deriveMessagesTimelineRows(
       if (expanded) {
         nextRows.push(expandedWorkGroupRow(groupId, failedGroupAnchor.createdAt, groupedEntries));
       }
+      nextRows.push(
+        ...viewedImagesRows(
+          groupId,
+          failedGroupAnchor.createdAt,
+          groupedEntries,
+          failedGroupAnchor.id,
+          failedGroupAnchor.entry.runId ?? null,
+        ),
+      );
     } else {
       const waitingOn =
         unsettledRunId === null
@@ -3758,6 +3886,7 @@ export function deriveMessagesTimelineRows(
       supersededRowIds.add(`work-toggle:${entryId}`);
       supersededRowIds.add(`work-live:${entryId}`);
       supersededRowIds.add(`${workGroupId(entryId)}:details`);
+      supersededRowIds.add(`${workGroupId(entryId)}:viewed-images`);
       const entry = timelineEntryById.get(entryId);
       if (entry?.kind === "message") {
         supersededRowIds.add(`assistant-meta:${entry.message.id}`);
@@ -4005,6 +4134,8 @@ export interface WorkingWindow {
   readonly items: ReadonlyArray<WorkingWindowItem>;
   /** Non-fatal setup, branch-rename, and runtime warnings shown on the Working header. */
   readonly warnings: ReadonlyArray<WorkingWindowWarning>;
+  /** Images the agent opened during this live turn, shown below the working window. */
+  readonly viewedImages: ReadonlyArray<ViewedImage>;
   readonly diff: DiffLineStat | null;
   /** The latest test command failed; the count comes from the runner summary. */
   readonly failedTests: { readonly count: number | null } | null;
@@ -4054,6 +4185,16 @@ function sameWorkingWindowWarnings(
   );
 }
 
+function sameViewedImages(a: ReadonlyArray<ViewedImage>, b: ReadonlyArray<ViewedImage>): boolean {
+  return (
+    a === b ||
+    (a.length === b.length &&
+      a.every(
+        (image, index) => image.path === b[index]?.path && image.pending === b[index]?.pending,
+      ))
+  );
+}
+
 function sameWorkingWindow(a: WorkingWindow | undefined, b: WorkingWindow | undefined): boolean {
   if (a === b) return true;
   if (a === undefined || b === undefined) return false;
@@ -4068,6 +4209,7 @@ function sameWorkingWindow(a: WorkingWindow | undefined, b: WorkingWindow | unde
     (a.failedTests === null) === (b.failedTests === null) &&
     sameDiffLineStat(a.diff, b.diff) &&
     sameWorkingWindowWarnings(a.warnings, b.warnings) &&
+    sameViewedImages(a.viewedImages, b.viewedImages) &&
     a.items.length === b.items.length &&
     a.items.every((item, index) => sameWorkingWindowItem(item, b.items[index]!))
   );
@@ -4130,6 +4272,8 @@ function rowIsReplacedByWindow(row: MessagesTimelineRow, ids: ReadonlySet<string
       return ids.has(row.entry.id);
     case "work-toggle":
       return ids.has(row.id.slice("work-toggle:".length));
+    case "viewed-images":
+      return row.groupAnchorEntryId !== undefined && ids.has(row.groupAnchorEntryId);
     case "context-compaction":
     case "event":
       return ids.has(row.id);
@@ -4359,15 +4503,14 @@ export function applyWorkingWindow(
     // A setup row above the bar is history from before the turn's work, never newer work.
     (row.kind === "worktree-setup" && index < workingIndex ? before : after).push(row);
   }
+  const windowWorkEntries = items.flatMap((item) => (item.kind === "work" ? [item.entry] : []));
   const window: WorkingWindow = {
     key,
     items,
     warnings,
+    viewedImages: workEntriesViewedImages(windowWorkEntries),
     compactCommand: compactCommandRunIds.has(unsettledRunId),
-    diff: sumFileChangeLineStat([
-      ...supersededWork,
-      ...items.flatMap((item) => (item.kind === "work" ? [item.entry] : [])),
-    ]),
+    diff: sumFileChangeLineStat([...supersededWork, ...windowWorkEntries]),
     failedTests: deriveFailedTests(items),
     retryAttempt: deriveRetryAttempt(items),
     stopping: interruptRequested && !interruptSettled,
@@ -4529,6 +4672,8 @@ export function applyBackgroundActivityGroups(
         return activeRunId;
       case "work-toggle":
         return row.runId ?? entryRuns.get(row.id.slice("work-toggle:".length)) ?? null;
+      case "viewed-images":
+        return row.runId ?? null;
       default:
         return entryRuns.get(row.id) ?? null;
     }
@@ -5076,6 +5221,11 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
 
     case "proposed-plan":
       return a.proposedPlan === (b as typeof a).proposedPlan;
+
+    case "viewed-images": {
+      const bv = b as typeof a;
+      return a.createdAt === bv.createdAt && sameViewedImages(a.images, bv.images);
+    }
 
     case "html-render": {
       // Tool updates rebuild entries; preserve frames for unchanged pages.
