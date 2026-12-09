@@ -242,6 +242,8 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* () {
   const listInFlight = yield* Ref.make<"idle" | "background" | "explicit">("idle");
   const switchedOff = yield* Ref.make<ReadonlySet<string>>(new Set());
   const offlineReportFingerprints = yield* Ref.make<ReadonlyMap<string, string>>(new Map());
+  // Counts offline notices, so a list request out during one is never fresh.
+  const offlineNotices = yield* Ref.make(0);
 
   const shouldCheck = (environment: RelayClientEnvironmentRecord, off: ReadonlySet<string>) =>
     isRelayConnectable(environment) && !off.has(environment.environmentId);
@@ -431,6 +433,7 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* () {
         error: Option.none(),
       }));
       yield* Ref.set(listInFlight, explicit ? "explicit" : "background");
+      const noticesAtDispatch = yield* Ref.get(offlineNotices);
       const listed = yield* relay.listEnvironments({ clerkToken }).pipe(
         Effect.mapError(mapManagedRelayError),
         Effect.exit,
@@ -446,14 +449,16 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* () {
       }
       const listedAt = yield* clock.currentTimeMillis;
       const off = yield* Ref.get(switchedOff);
+      // An answer to a request that was out during an offline notice updates the rows but cannot
+      // vouch for them, even back online: only a request sent after connectivity returned can.
+      const outWhileOffline = (yield* Ref.get(offlineNotices)) !== noticesAtDispatch;
       yield* SubscriptionRef.update(state, (current) => ({
         ...current,
-        // An answer that lands after the offline notice updates the rows but cannot vouch for them.
         membership: Option.some({
           accountId,
           records,
           listing,
-          fresh: !current.offline,
+          fresh: !current.offline && !outWhileOffline,
           listedAt,
         }),
         environments: new Map(
@@ -653,11 +658,15 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* () {
     Stream.changes,
     Stream.runForEach((networkStatus) =>
       networkStatus === "offline"
-        ? SubscriptionRef.update(state, (current) => ({
-            ...markStale(current),
-            refreshing: false,
-            offline: true,
-          }))
+        ? Ref.update(offlineNotices, (count) => count + 1).pipe(
+            Effect.andThen(
+              SubscriptionRef.update(state, (current) => ({
+                ...markStale(current),
+                refreshing: false,
+                offline: true,
+              })),
+            ),
+          )
         : // The refresh runs on its own, so an offline notice during it is applied at once and a
           // list answer that lands after it stays stale.
           SubscriptionRef.updateSome(state, (current) =>

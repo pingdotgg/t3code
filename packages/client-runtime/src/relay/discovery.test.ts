@@ -1505,4 +1505,57 @@ describe("RelayEnvironmentDiscovery", () => {
       Effect.provide(layerRealRelay(relay.fetchFn)),
     );
   });
+  it.effect.each([
+    { name: "back online before its answer lands", onlineBeforeAnswer: true },
+    { name: "its answer landing while offline", onlineBeforeAnswer: false },
+  ])("a list request out during an offline notice is never fresh ($name)", (scenario) =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness();
+      yield* Effect.gen(function* () {
+        const discovery = yield* RelayEnvironmentDiscovery.RelayEnvironmentDiscovery;
+        const requests = yield* Ref.get(harness.statusRequests);
+        for (const environment of environments) {
+          yield* Deferred.succeed(
+            requests.get(environment.environmentId)!,
+            status(environment, "online"),
+          );
+        }
+        yield* Effect.yieldNow;
+        yield* discovery.refresh;
+        const reached = (
+          check: (state: RelayEnvironmentDiscovery.RelayEnvironmentDiscoveryState) => boolean,
+        ) =>
+          SubscriptionRef.changes(discovery.state).pipe(
+            Stream.filter(check),
+            Stream.runHead,
+            Effect.map(Option.getOrThrow),
+          );
+        const answered = (listing: number) =>
+          reached((state) => Option.getOrUndefined(state.membership)?.listing === listing);
+
+        const gate = yield* makeGate;
+        yield* Ref.set(harness.listGate, gate);
+        const straddling = yield* Effect.forkChild(discovery.refresh, { startImmediately: true });
+        yield* Deferred.await(gate.entered);
+        yield* SubscriptionRef.set(harness.networkStatus, "offline");
+        yield* reached((state) => state.offline);
+        if (scenario.onlineBeforeAnswer) {
+          yield* SubscriptionRef.set(harness.networkStatus, "online");
+          yield* reached((state) => !state.offline);
+        }
+        const answer = yield* answered(2).pipe(Effect.forkChild({ startImmediately: true }));
+        yield* Deferred.succeed(gate.release, undefined);
+        yield* Fiber.join(straddling);
+        expect(Option.getOrThrow((yield* Fiber.join(answer)).membership).fresh).toBe(false);
+
+        // Connectivity back: a new list request goes out, and only its answer is fresh.
+        if (!scenario.onlineBeforeAnswer) {
+          yield* SubscriptionRef.set(harness.networkStatus, "online");
+        }
+        const reconnected = yield* answered(3);
+        expect(Option.getOrThrow(reconnected.membership).fresh).toBe(true);
+        expect(yield* Ref.get(harness.listCalls)).toBe(3);
+      }).pipe(Effect.provide(harness.layer), Effect.scoped);
+    }),
+  );
 });

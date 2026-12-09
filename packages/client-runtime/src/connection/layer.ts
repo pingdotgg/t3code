@@ -15,6 +15,7 @@ import * as ConnectionDriver from "./driver.ts";
 import * as EnvironmentRegistry from "./registry.ts";
 import * as ConnectionOnboarding from "./onboarding.ts";
 import { connectionRoutes, hasRelayRoute, isRelayLearnedRoute } from "./routes.ts";
+import * as ClientCapabilities from "../platform/capabilities.ts";
 import * as PlatformConnectionSource from "../platform/source.ts";
 import * as RelayEnvironmentDiscovery from "../relay/discovery.ts";
 import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
@@ -109,14 +110,47 @@ export const watchDiscoveredCompatibility = Effect.fn("connection.watchDiscovere
 );
 
 /**
+ * The listed host that a fresh listing of the signed-in account offers for saving over T3
+ * Connect. A host waits for this listing's check: the relay's answer, or a failed check (an error
+ * row never outlives its listing), which saves it unless a kept answer says it is incompatible.
+ * An incompatible host is saved when a later check accepts it.
+ */
+function adoptableEnvironment(
+  state: RelayEnvironmentDiscovery.RelayEnvironmentDiscoveryState,
+  listing: number,
+  accountId: string | undefined,
+  environmentId: string,
+) {
+  const membership = Option.getOrUndefined(state.membership);
+  const row = state.environments.get(environmentId);
+  if (
+    !membership?.fresh ||
+    membership.listing !== listing ||
+    membership.accountId !== accountId ||
+    row === undefined ||
+    !RelayEnvironmentDiscovery.isRelayConnectable(row.environment) ||
+    (row.answeredListing !== listing && Option.isNone(row.error))
+  ) {
+    return undefined;
+  }
+  const descriptor = Option.getOrUndefined(row.status)?.descriptor;
+  if (descriptor !== undefined && orchestrationProtocolCompatibilityError(descriptor) !== null) {
+    return undefined;
+  }
+  return row.environment;
+}
+
+/**
  * Saves every compatible environment the T3 Connect account lists, so a signed-in client
- * connects to all of them. A listing saves only in the relay generation its request went out in,
- * so a listing still in memory does not undo the sign-out cleanup.
+ * connects to all of them. A listing saves only in the relay generation it was stamped with, and
+ * only for the account still signed in: clients drop the session before the sign-out cleanup, so a
+ * listing stamped after that cleanup is refused too.
  */
 export const adoptDiscoveredEnvironments = Effect.fn("connection.adoptDiscoveredEnvironments")(
   function* () {
     const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
     const discovery = yield* RelayEnvironmentDiscovery.RelayEnvironmentDiscovery;
+    const session = yield* ClientCapabilities.CloudSession;
     // `relayGeneration` stays unset for the listing discovery already holds: it may predate a sign-out.
     let stamp: { readonly listing: number; readonly relayGeneration?: number } | undefined;
     const scope = yield* Effect.scope;
@@ -139,29 +173,18 @@ export const adoptDiscoveredEnvironments = Effect.fn("connection.adoptDiscovered
       Stream.buffer({ capacity: "unbounded" }),
       Stream.runForEach(
         Effect.fnUntraced(function* ({ current, stamp: { listing, relayGeneration: generation } }) {
-          const membership = Option.getOrUndefined(current.membership);
-          // Retained rows from a failed refresh, or rows of an older listing, never save.
-          if (!membership?.fresh || membership.listing !== listing || generation === undefined)
-            return;
-          const saved = yield* SubscriptionRef.get(registry.entries);
+          if (generation === undefined) return;
           for (const {
-            environment,
-            answeredListing,
-            error,
-            status,
+            environment: { environmentId },
           } of current.environments.values()) {
-            const environmentId = environment.environmentId;
-            // A machine saved over another route gets no T3 Connect route. A host waits for this
-            // listing's check: the relay's answer, or a failed check (an error row never outlives
-            // its listing), which saves it unless a kept answer says it is incompatible. An
-            // incompatible host is saved when a later check accepts it.
-            const descriptor = Option.getOrUndefined(status)?.descriptor;
+            // Checked against the latest state right before each save: a slow save can outlast a
+            // newer listing that dropped this host, a sign-out or an account change.
+            const latest = yield* SubscriptionRef.get(discovery.state);
+            const accountId = Option.getOrUndefined(yield* session.identity)?.accountId;
+            const environment = adoptableEnvironment(latest, listing, accountId, environmentId);
             if (
-              saved.has(environmentId) ||
-              !RelayEnvironmentDiscovery.isRelayConnectable(environment) ||
-              (answeredListing !== listing && Option.isNone(error)) ||
-              (descriptor !== undefined &&
-                orchestrationProtocolCompatibilityError(descriptor) !== null)
+              environment === undefined ||
+              (yield* SubscriptionRef.get(registry.entries)).has(environmentId)
             ) {
               continue;
             }

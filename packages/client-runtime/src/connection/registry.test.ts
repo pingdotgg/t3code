@@ -118,6 +118,15 @@ const BEARER_CREDENTIAL = new BearerConnectionCredential({
   token: "bearer-token",
 });
 
+/** A T3 Connect session whose signed-in account is read from `account`; null is signed out. */
+const signedInAs = (account: Ref.Ref<string | null>) =>
+  ClientCapabilities.CloudSession.of({
+    identity: Ref.get(account).pipe(
+      Effect.map((accountId) => (accountId === null ? Option.none() : Option.some({ accountId }))),
+    ),
+    clerkToken: Effect.die("unused"),
+  });
+
 /** Discovery after a listing; rows answer it unless they say which listing they answer. */
 const answeredState = (
   rows: ReadonlyArray<
@@ -993,6 +1002,124 @@ describe("EnvironmentRegistry", () => {
     }),
   );
 
+  it.effect("adoption checks each save against the latest listing and the signed-in account", () =>
+    Effect.gen(function* () {
+      const slow = EnvironmentId.make("environment-slow");
+      const saveGate = {
+        entered: yield* Deferred.make<void>(),
+        release: yield* Deferred.make<void>(),
+      };
+      const harness = yield* makeHarness([], [], [], {
+        beforeRegistrationRegister: (registration) =>
+          registration.target.environmentId === slow
+            ? Deferred.succeed(saveGate.entered, undefined).pipe(
+                Effect.andThen(Deferred.await(saveGate.release)),
+              )
+            : Effect.void,
+      });
+      yield* Effect.gen(function* () {
+        const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+        const account = yield* Ref.make<string | null>("account-1");
+        const state = yield* SubscriptionRef.make(
+          RelayEnvironmentDiscovery.EMPTY_RELAY_ENVIRONMENT_DISCOVERY_STATE,
+        );
+        let listing = 0;
+        // A new listing of the given hosts, each answered in it, for `account-1`.
+        const list = (...environmentIds: ReadonlyArray<EnvironmentId>) =>
+          Effect.suspend(() => {
+            listing += 1;
+            return SubscriptionRef.update(state, (current) => ({ ...current, listing })).pipe(
+              Effect.andThen(
+                SubscriptionRef.set(
+                  state,
+                  answeredState(
+                    environmentIds.map((environmentId) => discoveredRow(environmentId)),
+                    listing,
+                  ),
+                ),
+              ),
+            );
+          });
+        // The same, published at once, so the only rows adoption reads are the listed ones.
+        const listAtOnce = (environmentId: EnvironmentId) =>
+          Effect.suspend(() => {
+            listing += 1;
+            return SubscriptionRef.set(
+              state,
+              answeredState([discoveredRow(environmentId)], listing),
+            );
+          });
+        const saved = (environmentId: EnvironmentId) =>
+          SubscriptionRef.changes(registry.entries).pipe(
+            Stream.filter((entries) => entries.has(environmentId)),
+            Stream.runHead,
+          );
+        const entry = (environmentId: EnvironmentId) =>
+          SubscriptionRef.get(registry.entries).pipe(
+            Effect.map((entries) => entries.get(environmentId)),
+          );
+        const subscribed = yield* Deferred.make<void>();
+        const readSignedOut = yield* Deferred.make<void>();
+        const readOtherAccount = yield* Deferred.make<void>();
+        yield* adoptDiscoveredEnvironments().pipe(
+          Effect.provideService(
+            RelayEnvironmentDiscovery.RelayEnvironmentDiscovery,
+            RelayEnvironmentDiscovery.RelayEnvironmentDiscovery.of({
+              state,
+              refresh: Deferred.succeed(subscribed, undefined).pipe(Effect.asVoid),
+              setSwitchedOff: () => Effect.void,
+              revalidate: () => Effect.void,
+            }),
+          ),
+          Effect.provideService(ClientCapabilities.CloudSession, {
+            ...signedInAs(account),
+            // Marks when adoption read the session as signed out, or as another account.
+            identity: signedInAs(account).identity.pipe(
+              Effect.tap((identity) =>
+                Option.isNone(identity)
+                  ? Deferred.succeed(readSignedOut, undefined)
+                  : identity.value.accountId === "account-2"
+                    ? Deferred.succeed(readOtherAccount, undefined)
+                    : Effect.void,
+              ),
+            ),
+          }),
+          Effect.forkScoped,
+        );
+        yield* Deferred.await(subscribed);
+
+        // While one save is slow, a newer listing drops a host the older listing still offers.
+        const dropped = EnvironmentId.make("environment-dropped");
+        const afterSlowSave = EnvironmentId.make("environment-after-slow-save");
+        yield* list(slow, dropped);
+        yield* Deferred.await(saveGate.entered);
+        yield* list(slow, afterSlowSave);
+        yield* Deferred.succeed(saveGate.release, undefined);
+        yield* saved(afterSlowSave);
+        expect(yield* entry(dropped)).toBeUndefined();
+
+        // Signed out, then the sign-out cleanup: a listing seen only after it saves nothing.
+        const afterSignOut = EnvironmentId.make("environment-after-sign-out");
+        yield* Ref.set(account, null);
+        yield* registry.removeRelayEnvironments();
+        yield* listAtOnce(afterSignOut);
+        yield* Deferred.await(readSignedOut);
+        // Another account's session never saves this account's hosts.
+        const otherAccount = EnvironmentId.make("environment-other-account");
+        yield* Ref.set(account, "account-2");
+        yield* listAtOnce(otherAccount);
+        yield* Deferred.await(readOtherAccount);
+        // Signed back in, a new listing saves again.
+        const signedBackIn = EnvironmentId.make("environment-signed-back-in");
+        yield* Ref.set(account, "account-1");
+        yield* list(signedBackIn);
+        yield* saved(signedBackIn);
+        expect(yield* entry(afterSignOut)).toBeUndefined();
+        expect(yield* entry(otherAccount)).toBeUndefined();
+      }).pipe(Effect.provide(harness.layer), Effect.scoped);
+    }),
+  );
+
   it.effect(
     "a health check does not touch a switched-off environment until it is switched on",
     () =>
@@ -1138,6 +1265,10 @@ describe("EnvironmentRegistry", () => {
                 setSwitchedOff: () => Effect.void,
                 revalidate: () => Effect.void,
               }),
+            ),
+            Effect.provideService(
+              ClientCapabilities.CloudSession,
+              signedInAs(yield* Ref.make<string | null>("account-1")),
             ),
             Effect.forkScoped,
           );
