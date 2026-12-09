@@ -29,6 +29,7 @@ export type RemoteEnvironmentAuthError = RemoteEnvironmentRequestError;
 
 const DEFAULT_REMOTE_REQUEST_TIMEOUT_MS = 10_000;
 export const PROXY_SESSION_PATH = "/api/auth/proxy-session";
+export const PROXY_SESSION_REVOKE_PATH = "/api/auth/proxy-session/revoke";
 const isUndeclaredStatusError = Schema.is(RemoteEnvironmentAuthUndeclaredStatusError);
 
 const clientMetadataTokenExchangeFields = (
@@ -168,6 +169,25 @@ export const requestRemoteProxySession = Effect.fn(
         environmentId: input.environmentId,
         ...(input.clientMetadata === undefined ? {} : { client: input.clientMetadata }),
       },
+    }),
+  );
+});
+
+/** Ends the proxy session `accessToken` belongs to, and no other. */
+export const revokeRemoteProxySession = Effect.fn(
+  "clientRuntime.authorization.revokeRemoteProxySession",
+)(function* (input: {
+  readonly httpBaseUrl: string;
+  readonly accessToken: string;
+  readonly dpopProof: string;
+}) {
+  const client = yield* makeEnvironmentHttpApiGroupClient(input.httpBaseUrl, "auth");
+  yield* executeEnvironmentHttpRequest(
+    environmentEndpointUrl(input.httpBaseUrl, PROXY_SESSION_REVOKE_PATH),
+    DEFAULT_REMOTE_REQUEST_TIMEOUT_MS,
+    client.revokeProxySession({
+      headers: { authorization: `DPoP ${input.accessToken}`, dpop: input.dpopProof },
+      payload: {},
     }),
   );
 });

@@ -1,5 +1,5 @@
 import { EnvironmentId, ORCHESTRATION_PROTOCOL_VERSION } from "@t3tools/contracts";
-import { assert, describe, it } from "@effect/vitest";
+import { assert, beforeEach, describe, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -55,6 +55,8 @@ function makeGateway(options?: {
     readonly body: string;
   }> = [];
   const discards = new Map<string, () => void>();
+  let principalId = "principal-alice";
+  let sessions = 0;
   const listings: Array<() => void> = [];
   let heldListing: Promise<void> | undefined;
   let listed = 0;
@@ -80,14 +82,16 @@ function makeGateway(options?: {
       issued_token_type: "urn:ietf:params:oauth:token-type:access_token",
       scope: "orchestration:read",
     };
+    if (path === "/api/auth/proxy-session/revoke") return new Response(null, { status: 204 });
     if (path === "/api/auth/proxy-session") {
+      sessions += 1;
       return Response.json({
         ...token,
-        access_token: "proxy-token",
+        access_token: sessions === 1 ? "proxy-token" : `proxy-token-${sessions}`,
         token_type: "DPoP",
         expires_in: 300,
-        sessionId: "session-alice",
-        principalId: "principal-alice",
+        sessionId: `session-${sessions}`,
+        principalId,
         resumeUntil: DateTime.formatIso(DateTime.makeUnsafe(RESUME_UNTIL)),
       });
     }
@@ -151,6 +155,10 @@ function makeGateway(options?: {
     platform,
     requests,
     profiles: () => [...signedIn.keys()],
+    /** The gateway's own sign-in ends, as it does after hours or a company sign-out. */
+    endSignIn: (profileId: string) => void signedIn.set(profileId, false),
+    /** Who the gateway signs in from now on. */
+    signInAs: (person: string) => void (principalId = person),
     /** Makes the next listing wait, as one that is out to the platform does. */
     holdListing: () => {
       let release = () => {};
@@ -173,7 +181,9 @@ function makeGateway(options?: {
 function layerOnboarding(
   gateway: ReturnType<typeof makeGateway>,
   saved: Array<ConnectionRegistration> = [],
+  cleared: Array<EnvironmentId> = [],
 ) {
+  const layerCredentials = ConnectionCredentialStore.layerMemory();
   const dependencies = Layer.mergeAll(
     Layer.succeed(GatewayAccess, Option.some(gateway.platform)),
     Layer.succeed(
@@ -192,15 +202,34 @@ function layerOnboarding(
       listDisabled: Effect.succeed([]),
       listPinned: Effect.succeed([]),
     }),
-    Layer.mock(Persistence.ConnectionRegistrationStore)({
-      register: (registration) => Effect.sync(() => void saved.push(registration)),
-      remove: () => Effect.void,
-      setEnabled: () => Effect.void,
-      setPinned: () => Effect.void,
+    // As a platform's store does, a saved route's credential lands in the credential store.
+    Layer.effect(
+      Persistence.ConnectionRegistrationStore,
+      Effect.map(ConnectionCredentialStore.ConnectionCredentialStore, (credentials) =>
+        Persistence.ConnectionRegistrationStore.of({
+          register: (registration) =>
+            Effect.sync(() => void saved.push(registration)).pipe(
+              Effect.andThen(
+                registration._tag === "RelayConnectionRegistration"
+                  ? Effect.void
+                  : credentials
+                      .put(registration.target.connectionId, registration.credential)
+                      .pipe(Effect.orDie),
+              ),
+            ),
+          setRoutes: () => Effect.void,
+          remove: () => Effect.void,
+          setEnabled: () => Effect.void,
+          forgetRemoved: Effect.void,
+          setPinned: () => Effect.void,
+        }),
+      ),
+    ).pipe(Layer.provide(layerCredentials)),
+    layerCredentials,
+    Layer.mock(Persistence.EnvironmentCacheStore)({
+      clear: (environmentId) => Effect.sync(() => void cleared.push(environmentId)),
     }),
-    Layer.mock(Persistence.EnvironmentCacheStore)({ clear: () => Effect.void }),
     Layer.mock(ConnectionProfileStore.ConnectionProfileStore)({}),
-    Layer.mock(ConnectionCredentialStore.ConnectionCredentialStore)({}),
     Layer.mock(ClientCapabilities.SshEnvironmentGateway)({}),
     Layer.succeed(
       Connectivity.Connectivity,
@@ -229,6 +258,11 @@ const begin = (host = "box.corp.example") =>
   );
 
 describe("signing in through a company gateway", () => {
+  let cleared: Array<EnvironmentId> = [];
+  beforeEach(() => {
+    cleared = [];
+  });
+
   it.effect("gets a session for the signed-in person, with no pairing code", () => {
     const gateway = makeGateway({ proxySignIn: { version: 1, mode: "optional" } });
     const saved: Array<ConnectionRegistration> = [];
@@ -268,7 +302,7 @@ describe("signing in through a company gateway", () => {
           // A five-minute lease renews with a minute left.
           renewAtEpochMs: 240_000,
           resumeUntilEpochMs: RESUME_UNTIL,
-          sessionId: "session-alice",
+          sessionId: "session-1",
           principalId: "principal-alice",
         },
       });
@@ -448,6 +482,103 @@ describe("signing in through a company gateway", () => {
         }),
       );
       assert.strictEqual(signIn.environmentId, ENVIRONMENT_ID);
+    }).pipe(Effect.provide(layerOnboarding(gateway)));
+  });
+
+  it.effect("signs in again in the same profile, and never as someone else unasked", () => {
+    const gateway = makeGateway({ proxySignIn: { version: 1, mode: "optional" } });
+    return Effect.gen(function* () {
+      const onboarding = yield* Onboarding.ConnectionOnboarding;
+      const credentials = yield* ConnectionCredentialStore.ConnectionCredentialStore;
+      const signIn = Option.getOrThrow(yield* begin());
+      yield* onboarding.completeGateway(signIn, { kind: "proxy" });
+      const savedSession = Effect.map(
+        credentials.get("bearer:environment-box:https://box.corp.example"),
+        (saved) => {
+          const credential = Option.getOrThrow(saved);
+          return credential._tag === "ProxyConnectionCredential"
+            ? [credential.accessToken, credential.principalId]
+            : [];
+        },
+      );
+
+      // The company sign-in lapsed. Signing in again keeps the profile and the person.
+      gateway.endSignIn(signIn.profileId);
+      assert.strictEqual(
+        yield* onboarding.resumeGateway({ environmentId: ENVIRONMENT_ID }),
+        "resumed",
+      );
+      assert.deepStrictEqual(yield* savedSession, ["proxy-token-2", "principal-alice"]);
+      assert.deepStrictEqual(gateway.profiles(), [signIn.profileId]);
+
+      // The gateway now signs in someone else. Nobody asked to become them: nothing is
+      // saved, and the session the host issued for them is ended.
+      gateway.endSignIn(signIn.profileId);
+      gateway.signInAs("principal-bob");
+      assert.strictEqual(
+        yield* onboarding.resumeGateway({ environmentId: ENVIRONMENT_ID }),
+        "another-account",
+      );
+      assert.deepStrictEqual(yield* savedSession, ["proxy-token-2", "principal-alice"]);
+      const revoke = gateway.requests.at(-1)!;
+      assert.deepStrictEqual(
+        [revoke.path, revoke.headers.get("authorization")],
+        ["/api/auth/proxy-session/revoke", "DPoP proxy-token-3"],
+      );
+      assert.deepStrictEqual(cleared, []);
+
+      // Agreed to: what the last person left on this device goes before the next session.
+      assert.strictEqual(
+        yield* onboarding.resumeGateway({
+          environmentId: ENVIRONMENT_ID,
+          acceptAnotherAccount: true,
+        }),
+        "resumed",
+      );
+      assert.deepStrictEqual(yield* savedSession, ["proxy-token-4", "principal-bob"]);
+      assert.deepStrictEqual(cleared, [ENVIRONMENT_ID]);
+    }).pipe(Effect.provide(layerOnboarding(gateway, [], cleared)));
+  });
+
+  it.effect("signs out: the route goes off, and its sign-in, session and cached data go", () => {
+    const gateway = makeGateway({ proxySignIn: { version: 1, mode: "optional" } });
+    return Effect.gen(function* () {
+      const onboarding = yield* Onboarding.ConnectionOnboarding;
+      const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+      const credentials = yield* ConnectionCredentialStore.ConnectionCredentialStore;
+      const signIn = Option.getOrThrow(yield* begin());
+      yield* onboarding.completeGateway(signIn, { kind: "proxy" });
+
+      assert.deepStrictEqual(yield* onboarding.signOutGateway(ENVIRONMENT_ID), { revoked: true });
+      const revoke = gateway.requests.at(-1)!;
+      assert.deepStrictEqual(
+        [revoke.path, revoke.headers.get("authorization"), revoke.profileId],
+        ["/api/auth/proxy-session/revoke", "DPoP proxy-token", signIn.profileId],
+      );
+      assert.deepStrictEqual(gateway.profiles(), []);
+      assert.deepStrictEqual(
+        yield* credentials.get("bearer:environment-box:https://box.corp.example"),
+        Option.none(),
+      );
+      assert.deepStrictEqual(cleared, [ENVIRONMENT_ID]);
+      // The address stays saved, switched off, for the next sign-in.
+      assert.strictEqual(
+        (yield* SubscriptionRef.get(registry.entries)).get(ENVIRONMENT_ID)?.enabled,
+        false,
+      );
+    }).pipe(Effect.provide(layerOnboarding(gateway, [], cleared)));
+  });
+
+  it.effect("signs out here even when the host cannot be told", () => {
+    const gateway = makeGateway({ proxySignIn: { version: 1, mode: "optional" } });
+    return Effect.gen(function* () {
+      const onboarding = yield* Onboarding.ConnectionOnboarding;
+      const signIn = Option.getOrThrow(yield* begin());
+      yield* onboarding.completeGateway(signIn, { kind: "proxy" });
+      // The gateway's sign-in is already gone, so the host never hears the request.
+      gateway.endSignIn(signIn.profileId);
+      assert.deepStrictEqual(yield* onboarding.signOutGateway(ENVIRONMENT_ID), { revoked: false });
+      assert.deepStrictEqual(gateway.profiles(), []);
     }).pipe(Effect.provide(layerOnboarding(gateway)));
   });
 

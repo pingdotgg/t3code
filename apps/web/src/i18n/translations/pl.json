@@ -24853,5 +24853,6 @@
   "356895e073d67f32": "Logowanie zostało zakończone, ale ten adres nie odpowiedział jako środowisko T3 Code.",
   "e7cb1bf0f4ee01d0": "Zaktualizuj T3 Code na tym urządzeniu, aby zalogować się do tego środowiska.",
   "b7ce03409962678d": "To środowisko wymaga kodu parowania.",
-  "f9264ad6b688d0ec": "To urządzenie nie mogło podpisać żądania logowania."
+  "f9264ad6b688d0ec": "To urządzenie nie mogło podpisać żądania logowania.",
+  "cba87e4248ff1bf9": "To środowisko nie jest osiągane przez bramę organizacji."
 }

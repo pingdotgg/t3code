@@ -14153,5 +14153,6 @@
   "356895e073d67f32": "Die Anmeldung wurde abgeschlossen, aber diese Adresse hat nicht als T3 Code-Umgebung geantwortet.",
   "e7cb1bf0f4ee01d0": "Aktualisiere T3 Code auf diesem Gerät, um dich bei dieser Umgebung anzumelden.",
   "b7ce03409962678d": "Diese Umgebung benötigt einen Kopplungscode.",
-  "f9264ad6b688d0ec": "Dieses Gerät konnte die Anmeldeanfrage nicht signieren."
+  "f9264ad6b688d0ec": "Dieses Gerät konnte die Anmeldeanfrage nicht signieren.",
+  "cba87e4248ff1bf9": "Diese Umgebung wird nicht über das Gateway einer Organisation erreicht."
 }

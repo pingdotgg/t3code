@@ -13961,5 +13961,6 @@
   "356895e073d67f32": "Inloggningen slutfördes, men den här adressen svarade inte som en T3 Code-miljö.",
   "e7cb1bf0f4ee01d0": "Uppdatera T3 Code på den här enheten för att logga in i den här miljön.",
   "b7ce03409962678d": "Den här miljön behöver en parkopplingskod.",
-  "f9264ad6b688d0ec": "Den här enheten kunde inte signera inloggningsbegäran."
+  "f9264ad6b688d0ec": "Den här enheten kunde inte signera inloggningsbegäran.",
+  "cba87e4248ff1bf9": "Den här miljön nås inte via en organisations gateway."
 }

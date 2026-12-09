@@ -23220,5 +23220,6 @@
   "356895e073d67f32": "El inicio de sesión terminó, pero esta dirección no respondió como un entorno de T3 Code.",
   "e7cb1bf0f4ee01d0": "Actualiza T3 Code en este dispositivo para iniciar sesión en este entorno.",
   "b7ce03409962678d": "Este entorno necesita un código de emparejamiento.",
-  "f9264ad6b688d0ec": "Este dispositivo no pudo firmar la solicitud de inicio de sesión."
+  "f9264ad6b688d0ec": "Este dispositivo no pudo firmar la solicitud de inicio de sesión.",
+  "cba87e4248ff1bf9": "Este entorno no se alcanza a través de la pasarela de una organización."
 }

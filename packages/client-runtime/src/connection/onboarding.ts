@@ -21,7 +21,9 @@ import {
   bootstrapRemoteBearerSession,
   exchangeRemoteDpopAccessToken,
   PROXY_SESSION_PATH,
+  PROXY_SESSION_REVOKE_PATH,
   requestRemoteProxySession,
+  revokeRemoteProxySession,
 } from "../authorization/remote.ts";
 import { proxyCredential } from "../authorization/service.ts";
 import {
@@ -39,6 +41,7 @@ import {
   type ConnectionCatalogEntry,
   type ConnectionCredential,
   DpopConnectionCredential,
+  type ProxyConnectionCredential,
   SshConnectionProfile,
   SshConnectionRegistration,
 } from "./catalog.ts";
@@ -114,6 +117,18 @@ export interface GatewaySignIn {
   readonly expectedEnvironmentId?: EnvironmentId;
 }
 
+export interface GatewayResumeInput {
+  readonly environmentId: EnvironmentId;
+  /** Set once the person has agreed to use this machine as someone else. */
+  readonly acceptAnotherAccount?: boolean;
+}
+
+/**
+ * `another-account`: the gateway signed in a different person than the saved session belongs
+ * to. Nothing was saved; ask, then resume again with `acceptAnotherAccount`.
+ */
+export type GatewayResumeOutcome = "resumed" | "cancelled" | "another-account";
+
 export type GatewayGrant =
   | { readonly kind: "proxy" }
   | { readonly kind: "pairing"; readonly pairingCode: string };
@@ -164,6 +179,24 @@ export class ConnectionOnboarding extends Context.Service<
     >;
     /** Forgets a sign-in that was not completed, and what the gateway stored for it. */
     readonly cancelGateway: (signIn: GatewaySignIn) => Effect.Effect<void>;
+    /**
+     * Signs in again on a saved gateway route whose sign-in ended, in the same profile, and
+     * reconnects. Only for a person who asked: it can put the gateway's sign-in on screen.
+     */
+    readonly resumeGateway: (
+      input: GatewayResumeInput,
+    ) => Effect.Effect<GatewayResumeOutcome, ConnectionAttemptError>;
+    /**
+     * Switches a gateway route off and removes its sign-in, its T3 credential and what it
+     * cached. `revoked` is false when the host could not be told, so its session may live on
+     * until it lapses. The company's own sign-in in other apps is untouched.
+     */
+    readonly signOutGateway: (
+      environmentId: EnvironmentId,
+    ) => Effect.Effect<
+      { readonly revoked: boolean },
+      ConnectionAttemptError | Persistence.ConnectionPersistenceError
+    >;
     readonly updateBearer: (
       input: BearerConnectionUpdateInput,
     ) => Effect.Effect<void, ConnectionAttemptError | Persistence.ConnectionPersistenceError>;
@@ -314,6 +347,14 @@ const gatewayUnsupportedError = () =>
     hop: "device",
   });
 
+const notAnEnvironmentError = () =>
+  new ConnectionBlockedError({
+    reason: "configuration",
+    ...translatableDetail(
+      msg("The sign-in finished, but this address did not answer as a T3 Code environment."),
+    ),
+  });
+
 const beginGatewaySignIn = Effect.fn("clientRuntime.connection.onboarding.beginGateway")(function* (
   input: GatewaySignInInput,
 ) {
@@ -341,12 +382,7 @@ const beginGatewaySignIn = Effect.fn("clientRuntime.connection.onboarding.beginG
     if (outcome === "cancelled") return Option.none();
     const second = yield* probeGateway(httpBaseUrl);
     if (second._tag === "Environment") return Option.some(second.descriptor);
-    return yield* new ConnectionBlockedError({
-      reason: "configuration",
-      ...translatableDetail(
-        msg("The sign-in finished, but this address did not answer as a T3 Code environment."),
-      ),
-    });
+    return yield* notAnEnvironmentError();
   }).pipe(
     throughGatewayProfile(platform, profileId),
     // Interruption included: a closed dialog leaves no profile behind.
@@ -406,6 +442,62 @@ const beginGatewaySignIn = Effect.fn("clientRuntime.connection.onboarding.beginG
   return Option.some(signIn);
 });
 
+const signedByThisDevice = (
+  input: Parameters<ManagedRelay.ManagedRelayDpopSigner["Service"]["createProof"]>[0],
+) =>
+  Effect.serviceOption(ManagedRelay.ManagedRelayDpopSigner).pipe(
+    Effect.flatMap(Effect.fromOption),
+    Effect.flatMap((signer) => signer.createProof(input)),
+    Effect.mapError(
+      () =>
+        new ConnectionBlockedError({
+          reason: "configuration",
+          ...translatableDetail(msg("This device could not sign the sign-in request.")),
+          hop: "device",
+        }),
+    ),
+  );
+
+/** Asks the host for a session for whoever its gateway signed in, bound to this device's key. */
+const requestProxyCredential = Effect.fn(
+  "clientRuntime.connection.onboarding.requestProxyCredential",
+)(function* (machine: { readonly httpBaseUrl: string; readonly environmentId: EnvironmentId }) {
+  const proof = yield* signedByThisDevice({
+    method: "POST",
+    url: environmentEndpointUrl(machine.httpBaseUrl, PROXY_SESSION_PATH),
+  });
+  const presentation = yield* ClientCapabilities.ClientPresentation;
+  const session = yield* requestRemoteProxySession({
+    httpBaseUrl: machine.httpBaseUrl,
+    environmentId: machine.environmentId,
+    ...(presentation.metadata === undefined ? {} : { clientMetadata: presentation.metadata }),
+    dpopProof: proof,
+  }).pipe(Effect.mapError((error) => mapRemoteDpopEnvironmentError(error, "direct")));
+  return proxyCredential({
+    accessToken: session.access_token,
+    issuedAtEpochMs: yield* Clock.currentTimeMillis,
+    expiresInSeconds: session.expires_in,
+    resumeUntilEpochMs: session.resumeUntil.epochMilliseconds,
+    sessionId: session.sessionId,
+    principalId: session.principalId,
+  });
+});
+
+const revokeProxyCredential = Effect.fn(
+  "clientRuntime.connection.onboarding.revokeProxyCredential",
+)(function* (httpBaseUrl: string, credential: ProxyConnectionCredential) {
+  const dpopProof = yield* signedByThisDevice({
+    method: "POST",
+    url: environmentEndpointUrl(httpBaseUrl, PROXY_SESSION_REVOKE_PATH),
+    accessToken: credential.accessToken,
+  });
+  yield* revokeRemoteProxySession({
+    httpBaseUrl,
+    accessToken: credential.accessToken,
+    dpopProof,
+  });
+});
+
 const gatewayRegistration = Effect.fn("clientRuntime.connection.onboarding.gatewayRegistration")(
   function* (signIn: GatewaySignIn, grant: GatewayGrant) {
     if (signIn.proxySignIn === "update-needed") {
@@ -447,30 +539,6 @@ const gatewayRegistration = Effect.fn("clientRuntime.connection.onboarding.gatew
         hop: "server",
       });
     }
-    const signer = yield* Effect.serviceOption(ManagedRelay.ManagedRelayDpopSigner);
-    const proof = yield* Effect.fromOption(signer, () => undefined).pipe(
-      Effect.flatMap((available) =>
-        available.createProof({
-          method: "POST",
-          url: environmentEndpointUrl(signIn.httpBaseUrl, PROXY_SESSION_PATH),
-        }),
-      ),
-      Effect.mapError(
-        () =>
-          new ConnectionBlockedError({
-            reason: "configuration",
-            ...translatableDetail(msg("This device could not sign the sign-in request.")),
-            hop: "device",
-          }),
-      ),
-    );
-    const presentation = yield* ClientCapabilities.ClientPresentation;
-    const session = yield* requestRemoteProxySession({
-      httpBaseUrl: signIn.httpBaseUrl,
-      environmentId: signIn.environmentId,
-      ...(presentation.metadata === undefined ? {} : { clientMetadata: presentation.metadata }),
-      dpopProof: proof,
-    }).pipe(Effect.mapError((error) => mapRemoteDpopEnvironmentError(error, "direct")));
     const connectionId = bearerConnectionId(signIn.environmentId, signIn.httpBaseUrl);
     return new BearerConnectionRegistration({
       target: new BearerConnectionTarget({
@@ -486,14 +554,7 @@ const gatewayRegistration = Effect.fn("clientRuntime.connection.onboarding.gatew
         wsBaseUrl: deriveWsBaseUrl(signIn.httpBaseUrl),
         gateway: { profileId: signIn.profileId, grant: "proxy" },
       }),
-      credential: proxyCredential({
-        accessToken: session.access_token,
-        issuedAtEpochMs: yield* Clock.currentTimeMillis,
-        expiresInSeconds: session.expires_in,
-        resumeUntilEpochMs: session.resumeUntil.epochMilliseconds,
-        sessionId: session.sessionId,
-        principalId: session.principalId,
-      }),
+      credential: yield* requestProxyCredential(signIn),
     });
   },
 );
@@ -526,6 +587,114 @@ const completeGatewaySignIn = Effect.fn("clientRuntime.connection.onboarding.com
         .pipe(Effect.catchTags({ EnvironmentNotRegisteredError: () => Effect.void }));
     }
     return environmentId;
+  },
+);
+
+const savedGatewayRoute = Effect.fn("clientRuntime.connection.onboarding.savedGatewayRoute")(
+  function* (environmentId: EnvironmentId) {
+    const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+    const saved = (yield* SubscriptionRef.get(registry.entries)).get(environmentId);
+    for (const route of saved === undefined ? [] : connectionRoutes(saved)) {
+      const profile = Option.getOrUndefined(route.profile);
+      if (profile?._tag === "BearerConnectionProfile" && profile.gateway !== undefined) {
+        return { profile, gateway: profile.gateway };
+      }
+    }
+    return yield* new ConnectionBlockedError({
+      reason: "configuration",
+      ...translatableDetail(
+        msg("This environment is not reached through an organization's gateway."),
+      ),
+      hop: "device",
+    });
+  },
+);
+
+const forgetPrivateData = Effect.fn("clientRuntime.connection.onboarding.forgetPrivateData")(
+  function* (environmentId: EnvironmentId) {
+    const cache = yield* Persistence.EnvironmentCacheStore;
+    const ownedData = yield* Persistence.EnvironmentOwnedDataCleanup;
+    yield* cache
+      .clear(environmentId)
+      .pipe(
+        Effect.catch((error) =>
+          Effect.logWarning("Could not clear an environment's cached data.", { error }),
+        ),
+      );
+    yield* ownedData.clear(environmentId);
+  },
+);
+
+const resumeGatewaySignIn = Effect.fn("clientRuntime.connection.onboarding.resumeGateway")(
+  function* (input: GatewayResumeInput) {
+    const platform = yield* Effect.fromOption(yield* GatewayAccess, gatewayUnsupportedError);
+    const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+    const credentials = yield* ConnectionCredentialStore.ConnectionCredentialStore;
+    const { profile, gateway } = yield* savedGatewayRoute(input.environmentId);
+    const outcome = yield* Effect.gen(function* () {
+      let probe = yield* probeGateway(profile.httpBaseUrl);
+      if (probe._tag === "SignInRequired") {
+        const shown = yield* presentGatewaySignIn(
+          platform,
+          gateway.profileId,
+          environmentEndpointUrl(profile.httpBaseUrl, DESCRIPTOR_PATH),
+        );
+        if (shown === "cancelled") return "cancelled" as const;
+        probe = yield* probeGateway(profile.httpBaseUrl);
+      }
+      if (probe._tag !== "Environment") return yield* notAnEnvironmentError();
+      // Before any T3 credential travels: the address must still be the saved machine.
+      if (probe.descriptor.environmentId !== input.environmentId) {
+        return yield* differentMachineError(probe.descriptor.label);
+      }
+      // A paired route keeps its pairing; only the gateway's sign-in had lapsed.
+      if (gateway.grant === "pairing") return "resumed" as const;
+      const previous = Option.getOrUndefined(yield* credentials.get(profile.connectionId));
+      const next = yield* requestProxyCredential(profile);
+      if (
+        previous?._tag === "ProxyConnectionCredential" &&
+        previous.principalId !== next.principalId
+      ) {
+        if (input.acceptAnotherAccount !== true) {
+          // Nobody asked to become this person, so the session issued for them is ended.
+          yield* revokeProxyCredential(profile.httpBaseUrl, next).pipe(Effect.ignore);
+          return "another-account" as const;
+        }
+        // What the last person left on this device is not the next person's to see.
+        yield* forgetPrivateData(input.environmentId);
+      }
+      yield* credentials.put(profile.connectionId, next);
+      return "resumed" as const;
+    }).pipe(throughGatewayProfile(platform, gateway.profileId));
+    if (outcome === "resumed") yield* registry.retryNow(input.environmentId);
+    return outcome;
+  },
+);
+
+const signOutGatewayRoute = Effect.fn("clientRuntime.connection.onboarding.signOutGateway")(
+  function* (environmentId: EnvironmentId) {
+    const platform = yield* Effect.fromOption(yield* GatewayAccess, gatewayUnsupportedError);
+    const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+    const credentials = yield* ConnectionCredentialStore.ConnectionCredentialStore;
+    const { profile, gateway } = yield* savedGatewayRoute(environmentId);
+    // Off first, so subscriptions and renewal stop before the session they use is ended.
+    yield* registry
+      .setEnabled(environmentId, false)
+      .pipe(Effect.catchTags({ EnvironmentNotRegisteredError: () => Effect.void }));
+    const saved = Option.getOrUndefined(yield* credentials.get(profile.connectionId));
+    // Only a proxy session can end itself. A paired one is revoked on the host.
+    const revoked =
+      saved?._tag === "ProxyConnectionCredential"
+        ? yield* revokeProxyCredential(profile.httpBaseUrl, saved).pipe(
+            throughGatewayProfile(platform, gateway.profileId),
+            Effect.as(true),
+            Effect.orElseSucceed(() => false),
+          )
+        : false;
+    yield* credentials.remove(profile.connectionId);
+    yield* forgetPrivateData(environmentId);
+    yield* discardGatewayProfile(platform, gateway.profileId);
+    return { revoked };
   },
 );
 
@@ -834,6 +1003,17 @@ export const make = Effect.gen(function* () {
   const credentials = yield* ConnectionCredentialStore.ConnectionCredentialStore;
   const gateway = yield* GatewayAccess;
 
+  const cache = yield* Persistence.EnvironmentCacheStore;
+  const provideGatewayServices = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+    effect.pipe(
+      Effect.provideService(GatewayAccess, gateway),
+      Effect.provideService(EnvironmentRegistry.EnvironmentRegistry, registry),
+      Effect.provideService(ClientCapabilities.ClientPresentation, presentation),
+      Effect.provideService(ConnectionCredentialStore.ConnectionCredentialStore, credentials),
+      Effect.provideService(Persistence.EnvironmentCacheStore, cache),
+      Effect.provideService(HttpClient.HttpClient, httpClient),
+    );
+
   // Provisioning retains the delegated onboarding operation spans.
   return ConnectionOnboarding.of({
     registerPairing: Effect.fnUntraced(
@@ -879,6 +1059,12 @@ export const make = Effect.gen(function* () {
     cancelGateway: Effect.fn("ConnectionOnboarding.cancelGateway")(function* (signIn) {
       if (Option.isSome(gateway)) yield* discardGatewayProfile(gateway.value, signIn.profileId);
     }),
+    resumeGateway: Effect.fnUntraced(function* (input) {
+      return yield* resumeGatewaySignIn(input);
+    }, provideGatewayServices),
+    signOutGateway: Effect.fnUntraced(function* (environmentId) {
+      return yield* signOutGatewayRoute(environmentId);
+    }, provideGatewayServices),
     updateBearer: Effect.fnUntraced(
       function* (input) {
         return yield* updateBearerConnection(input);
