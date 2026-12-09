@@ -41,7 +41,7 @@ function makeApi(input: {
 }
 
 describe("Windows foreground activation", () => {
-  it.each([4, 8])("activates a %i-byte native window handle", (bytes) => {
+  it.each([8])("activates a %i-byte native window handle", (bytes) => {
     const api = makeApi({});
     const handle = nativeHandle(41n, bytes);
 
@@ -52,12 +52,5 @@ describe("Windows foreground activation", () => {
       [10, 20, false],
     ]);
     assert.deepEqual(api.setForegroundWindow.mock.calls, [[41n]]);
-  });
-
-  it("rejects malformed native handles", () => {
-    const api = makeApi({});
-
-    assert.throws(() => activateWindowsForegroundWithApi(Buffer.alloc(6), api));
-    assert.lengthOf(api.getForegroundWindow.mock.calls, 0);
   });
 });

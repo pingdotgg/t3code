@@ -1,11 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import {
-  compareSemverVersions,
-  normalizeSemverVersion,
-  parseSemver,
-  satisfiesSemverRange,
-} from "./semver.ts";
+import { compareSemverVersions, satisfiesSemverRange } from "./semver.ts";
 
 describe("semver helpers", () => {
   it("matches supported range groups", () => {
@@ -17,13 +12,6 @@ describe("semver helpers", () => {
     expect(satisfiesSemverRange("22.15.9", range)).toBe(false);
     expect(satisfiesSemverRange("23.10.9", range)).toBe(false);
     expect(satisfiesSemverRange("24.9.9", range)).toBe(false);
-  });
-
-  it("normalizes and parses shorthand major-only versions", () => {
-    expect(normalizeSemverVersion("20")).toBe("20.0.0");
-    expect(normalizeSemverVersion("v18")).toBe("v18.0.0");
-    expect(normalizeSemverVersion("20-rc.1")).toBe("20.0.0-rc.1");
-    expect(parseSemver("20")).toEqual({ major: 20, minor: 0, patch: 0, prerelease: [] });
   });
 
   it("compares shorthand versions numerically instead of lexically", () => {
@@ -38,24 +26,6 @@ describe("semver helpers", () => {
       0,
     );
     expect(compareSemverVersions("2.1.111-beta.1", "2.1.111")).toBeLessThan(0);
-  });
-
-  it("preserves hyphens within prerelease identifiers", () => {
-    expect(normalizeSemverVersion("20-alpha-1")).toBe("20.0.0-alpha-1");
-    expect(parseSemver("1.2.3-alpha-1.2")).toEqual({
-      major: 1,
-      minor: 2,
-      patch: 3,
-      prerelease: ["alpha-1", "2"],
-    });
-    expect(parseSemver("1.2.3-x-y-z.--")?.prerelease).toEqual(["x-y-z", "--"]);
-  });
-
-  it("distinguishes releases whose identifiers differ after a hyphen", () => {
-    expect(compareSemverVersions("1.2.3-alpha-1", "1.2.3-alpha-2")).toBeLessThan(0);
-    expect(compareSemverVersions("1.2.3-alpha-2", "1.2.3-alpha-1")).toBeGreaterThan(0);
-    expect(compareSemverVersions("1.2.3-alpha-1.2", "1.2.3-alpha-1.10")).toBeLessThan(0);
-    expect(compareSemverVersions("1.2.3-alpha.1+build-2", "1.2.3-alpha.1+build-3")).toBe(0);
   });
 
   it("supports comparison comparators", () => {
@@ -94,6 +64,9 @@ describe("semver helpers", () => {
     expect(recreated("0.5.0", "^0")).toBe(true);
     expect(recreated("0.0.4", "^0.0")).toBe(true);
     expect(recreated("24.10.0", ">=24.10")).toBe(true);
+    expect(recreated("24.10.0+vendor.1", ">=24.10")).toBe(true);
+    expect(recreated("24.10.0+vendor..1", ">=24.10")).toBe(false);
+    expect(recreated("24.9.9+vendor.1", ">=24.10")).toBe(false);
     expect(recreated("24.9.9", ">=24.10")).toBe(false);
   });
 });

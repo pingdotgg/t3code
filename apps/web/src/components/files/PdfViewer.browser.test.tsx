@@ -1,4 +1,5 @@
 import { expect, it, vi } from "vite-plus/test";
+import { userEvent } from "vite-plus/test/browser";
 import { render } from "../../../test/render";
 import "~/index.css";
 
@@ -14,10 +15,6 @@ vi.mock(import("pdfjs-dist/build/pdf.worker.min.mjs?url"), async () => {
 
 // Holds one page's Find text until the test opens it, so a scan can be observed mid-flight.
 const findGate = vi.hoisted(() => ({ page: 0, open: () => {}, opened: Promise.resolve() }));
-function setup(page: number) {
-  findGate.page = page;
-  findGate.opened = new Promise((resolve) => (findGate.open = resolve));
-}
 vi.mock(import("./pdfDocument"), async (importOriginal) => {
   const actual = await importOriginal();
   return {
@@ -47,7 +44,7 @@ import PdfViewer from "./PdfViewer";
 // Page 1 is a short banner whose title is drawn in two runs with a font change, so pdf.js
 // splits it into two text spans. Page 2 is a letter page rotated a quarter turn.
 function testPdf(
-  pages = [
+  pages: { box: string; rotate: number; text: string; annots?: string }[] = [
     {
       box: "0 0 612 140",
       rotate: 0,
@@ -60,8 +57,8 @@ function testPdf(
   const objects = [
     "<< /Type /Catalog /Pages 2 0 R >>",
     `<< /Type /Pages /Count ${pages.length} /Kids [${pages.map((_, index) => `${3 + index * 2} 0 R`).join(" ")}] >>`,
-    ...pages.flatMap(({ box, rotate, text }, index) => [
-      `<< /Type /Page /Parent 2 0 R /MediaBox [${box}] /Rotate ${rotate} /Resources << /Font << /F1 ${fonts} 0 R /F2 ${fonts + 1} 0 R >> >> /Contents ${4 + index * 2} 0 R >>`,
+    ...pages.flatMap(({ box, rotate, text, annots = "" }, index) => [
+      `<< /Type /Page /Parent 2 0 R /MediaBox [${box}] /Rotate ${rotate}${annots && ` /Annots [${annots}]`} /Resources << /Font << /F1 ${fonts} 0 R /F2 ${fonts + 1} 0 R >> >> /Contents ${4 + index * 2} 0 R >>`,
       `<< /Length ${text.length} >>\nstream\n${text}\nendstream`,
     ]),
     "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
@@ -99,6 +96,10 @@ it("fits the width, then finds split and rotated text and jumps to its page", as
     });
 
     const find = screen.getByRole("searchbox", { name: "Find in PDF" });
+    await expect.element(find).not.toBeInTheDocument();
+    region.focus();
+    await userEvent.keyboard("{ControlOrMeta>}f{/ControlOrMeta}");
+    await expect.element(find).toHaveFocus();
     await find.fill("quarterly outlook");
     await expect.element(screen.getByRole("status")).toHaveTextContent("1/1");
     await vi.waitFor(() =>
@@ -135,92 +136,74 @@ it("fits the width, then finds split and rotated text and jumps to its page", as
     expect(selection.toString()).toBe("Budget and risks");
     selection.removeAllRanges();
 
-    await find.fill(" ");
-    await expect.element(screen.getByRole("status")).toHaveTextContent("0/0");
+    await userEvent.keyboard("{Escape}");
+    await expect.element(find).not.toBeInTheDocument();
+    await expect.element(screen.getByRole("region", { name: "Planning PDF" })).toHaveFocus();
+    await userEvent.keyboard("{ControlOrMeta>}f{/ControlOrMeta}");
+    await expect.element(find).toHaveFocus();
+    await expect.element(find).toHaveValue("");
   } finally {
     URL.revokeObjectURL(url);
   }
 });
 
-it("jumps to the first hit while still counting and keeps later manual navigation", async () => {
-  setup(4);
-  const page = (text: string) => ({
-    box: "0 0 612 792",
-    rotate: 0,
-    text: `BT /F1 24 Tf 30 700 Td (${text}) Tj ET`,
-  });
-  const url = URL.createObjectURL(
-    testPdf([page("Intro"), page("Needle one"), page("Needle two"), page("Closing")]),
+it("offers to load a large remote PDF and reports an unavailable PDF separately", async () => {
+  const url = "https://files.example.test/planning.pdf";
+  const fetch = vi.fn<typeof globalThis.fetch>().mockImplementation(
+    async () =>
+      new Response(testPdf(), {
+        headers: { "content-length": String(51 * 1024 * 1024) },
+      }),
+  );
+  const originalFetch = globalThis.fetch;
+  vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) =>
+    input === url ? fetch(input, init) : originalFetch(input, init),
   );
   try {
     await using screen = await render(
-      <div className="flex h-[300px] w-[320px]">
-        <PdfViewer src={url} title="Searched PDF" />
-      </div>,
+      <PdfViewer src={url} title="Remote PDF" actions={<button type="button">Save file</button>} />,
     );
-    await expect.element(screen.getByText("1 / 4 pages")).toBeVisible();
-    await screen.getByRole("searchbox", { name: "Find in PDF" }).fill("needle");
-    await expect.element(screen.getByText("2 / 4 pages")).toBeVisible();
-    await expect.element(screen.getByRole("status")).toHaveTextContent("Searching…");
+    const saveFile = screen.getByRole("button", { name: "Save file", exact: true });
+    await expect
+      .element(screen.getByText("This file is too large to preview.", { exact: true }))
+      .toBeVisible();
+    await expect.element(screen.getByText("51.0 MB", { exact: true })).toBeVisible();
+    await expect.element(saveFile).not.toBeInTheDocument();
+    await expect.element(screen.getByRole("button", { name: "Next page" })).not.toBeInTheDocument();
+    await expect.element(screen.getByRole("button", { name: "Zoom in" })).not.toBeInTheDocument();
+    const region = screen.getByRole("region", { name: "Remote PDF" });
+    (region.element() as HTMLElement).focus();
+    await userEvent.keyboard("{ControlOrMeta>}f{/ControlOrMeta}");
+    await expect
+      .element(screen.getByRole("searchbox", { name: "Find in PDF" }))
+      .not.toBeInTheDocument();
+    await screen.getByRole("button", { name: "Load anyway" }).click();
+    await expect.element(screen.getByText("1 / 2 pages"), { timeout: 10_000 }).toBeVisible();
+    await expect.element(saveFile).toBeVisible();
 
-    await screen.getByRole("button", { name: "Next page", exact: true }).click();
-    await expect.element(screen.getByText("3 / 4 pages")).toBeVisible();
-    findGate.open();
-    await expect.element(screen.getByRole("status")).toHaveTextContent("1/2");
-    await expect.element(screen.getByText("3 / 4 pages")).toBeVisible();
-  } finally {
-    findGate.open();
-    URL.revokeObjectURL(url);
-  }
-});
+    await screen.rerender(<PdfViewer key="local" src={url} title="Local PDF" isLocalFile />);
+    await expect.element(screen.getByText("1 / 2 pages"), { timeout: 10_000 }).toBeVisible();
+    expect(fetch).toHaveBeenCalledTimes(3);
 
-it("restores page, within-page offset and zoom after a remount", async () => {
-  const url = URL.createObjectURL(testPdf());
-  const viewer = (mount: number, positionKey: string) => (
-    <div className="flex h-[300px] w-[320px]">
-      <PdfViewer key={mount} src={url} title="Restored PDF" positionKey={positionKey} />
-    </div>
-  );
-  try {
-    await using screen = await render(viewer(1, "restore:a"));
-    await expect.element(screen.getByText("1 / 2 pages")).toBeVisible();
-    await screen.getByRole("button", { name: "Zoom in", exact: true }).click();
-    await screen.getByRole("button", { name: "Next page", exact: true }).click();
-    await expect.element(screen.getByText("2 / 2 pages")).toBeVisible();
-    const region = () => screen.getByRole("region", { name: "Restored PDF" }).element();
-    const top = region().scrollTop + 40;
-    const scrolled = new Promise((resolve) =>
-      region().addEventListener("scroll", resolve, { once: true }),
-    );
-    region().scrollTop = top;
-    await scrolled;
-    await vi.waitFor(() => expect(region().scrollTop).toBeCloseTo(top, 0));
-    const zoom = screen.container.textContent!.match(/\d+%/)![0];
+    fetch.mockResolvedValueOnce(new Response(null, { status: 404 }));
+    await screen.rerender(<PdfViewer key="missing" src={url} title="Missing PDF" />);
+    await expect
+      .element(screen.getByText("This file is unavailable.", { exact: true }))
+      .toBeVisible();
+    await expect.element(screen.getByRole("button", { name: "Try again" })).toBeVisible();
+    await expect
+      .element(screen.getByRole("button", { name: "Load anyway" }))
+      .not.toBeInTheDocument();
 
-    await screen.rerender(viewer(2, "restore:a"));
-    await expect.element(screen.getByText("2 / 2 pages")).toBeVisible();
-    await vi.waitFor(() => expect(region().scrollTop).toBeCloseTo(top, 0));
-    await vi.waitFor(() => expect(screen.container.textContent).toContain(zoom));
-
-    await screen.getByRole("button", { name: "Fit width", exact: true }).click();
-    await vi.waitFor(() => {
-      const canvas = region().querySelector("canvas")!;
-      expect(canvas.getBoundingClientRect().width).toBe(region().clientWidth - 32);
-    });
-    const fitTop = region().scrollTop;
-    await screen.rerender(viewer(3, "restore:a"));
-    await expect.element(screen.getByText("2 / 2 pages")).toBeVisible();
-    await vi.waitFor(() => {
-      expect(region().querySelector("canvas")!.getBoundingClientRect().width).toBe(
-        region().clientWidth - 32,
+    fetch
+      .mockResolvedValueOnce(new Response(null, { status: 413 }))
+      .mockResolvedValueOnce(
+        new Response(null, { headers: { "content-length": String(75 * 1024 * 1024) } }),
       );
-      expect(region().scrollTop).toBeCloseTo(fitTop, 0);
-    });
-
-    await screen.rerender(viewer(4, "restore:b"));
-    await expect.element(screen.getByText("1 / 2 pages")).toBeVisible();
-    await expect.element(screen.getByText("Fit width")).toBeVisible();
+    await screen.rerender(<PdfViewer key="probe" src={url} title="PDF with no size header" />);
+    await expect.element(screen.getByText("75.0 MB", { exact: true })).toBeVisible();
+    expect(fetch).toHaveBeenLastCalledWith(url, expect.objectContaining({ method: "HEAD" }));
   } finally {
-    URL.revokeObjectURL(url);
+    vi.unstubAllGlobals();
   }
 });

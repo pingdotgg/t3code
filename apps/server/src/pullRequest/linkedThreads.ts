@@ -7,6 +7,7 @@ import {
 import {
   PullRequestLinkedThreadsResult,
   PullRequestOperationError,
+  threadIssueKeyOf,
   type OrchestrationV2AppThread,
   type OrchestrationV2DomainEvent,
   type ThreadId,
@@ -46,10 +47,16 @@ export const listLinkedPullRequestThreads = Effect.fn("listLinkedPullRequestThre
         t.updated_at AS "updatedAt"
       FROM orchestration_v2_projection_threads AS t
       JOIN json_each(t.payload_json, '$.pullRequests') AS link
-      WHERE json_extract(link.value, '$.number') = ${key.number}
-        AND json_extract(link.value, '$.source') != 'stack-dismissed'
-        AND t.deleted_at IS NULL
-        AND json_extract(t.payload_json, '$.lineage.sideChat') IS NOT 1
+      WHERE t.deleted_at IS NULL
+        AND (CASE WHEN json_valid(t.payload_json)
+             THEN json_type(t.payload_json, '$.pullRequests[0]')
+             END) IS NOT NULL
+        AND CASE
+          WHEN json_extract(link.value, '$.number') = ${key.number}
+            AND json_extract(link.value, '$.source') != 'stack-dismissed'
+          THEN json_extract(t.payload_json, '$.lineage.sideChat') IS NOT 1
+          ELSE 0
+        END
       ORDER BY "updatedAt" DESC, id ASC
     `.pipe(NodeSqliteClient.readOnly);
     const threads = rows
@@ -73,12 +80,13 @@ export const listLinkedPullRequestThreads = Effect.fn("listLinkedPullRequestThre
   ),
 );
 
-// Mirrors the rows and filters of `listLinkedPullRequestThreads`.
+// Mirrors the rows and filters of `listLinkedPullRequestThreads` and `listLinkedIssueThreads`.
 function linkedKeys(thread: OrchestrationV2AppThread): ReadonlyArray<string> {
   if (thread.deletedAt !== null || thread.lineage.sideChat === true) return [];
-  return visibleThreadPullRequests(thread.pullRequests ?? [])
-    .map(threadPullRequestKeyOf)
-    .toSorted();
+  return [
+    ...visibleThreadPullRequests(thread.pullRequests ?? []).map(threadPullRequestKeyOf),
+    ...(thread.issues ?? []).map(threadIssueKeyOf),
+  ].toSorted();
 }
 
 function linkedThreadsView(
@@ -97,8 +105,8 @@ function linkedThreadsView(
 }
 
 /**
- * Tells how a domain event changed `pullRequests.linkedThreads` answers, so readers can refresh on
- * change instead of polling. `reordered` means activity on a linked thread, or on one whose links
+ * Tells how a domain event changed `pullRequests.linkedThreads` and `issues.linkedThreads`
+ * answers, so readers can refresh on change instead of polling. `reordered` means activity on a linked thread, or on one whose links
  * are unknown since a restart, which can reorder answers. A thread's first full event after a
  * restart counts as a change, since its earlier links are unknown.
  */

@@ -1,6 +1,11 @@
 import type { EnvironmentId, PullRequestLinkedThreadsResult } from "@t3tools/contracts";
 
-import { dispatchCommandPalette, isCommandPaletteMounted } from "./commandPaletteStore";
+import type { DraftId } from "./composerDraftStore";
+import {
+  dispatchCommandPalette,
+  isCommandPaletteMounted,
+  isCommandPalettePopupMounted,
+} from "./commandPaletteStore";
 
 export interface CommandPaletteLinkedThreads {
   readonly environmentId: EnvironmentId;
@@ -9,6 +14,8 @@ export interface CommandPaletteLinkedThreads {
 
 export interface CommandPaletteOpenDetail {
   readonly open?: "add-project" | "new-thread-in" | "switch-project";
+  /** With add-project: the draft the new project is picked for. */
+  readonly draftId?: DraftId | null;
   readonly query?: string;
   readonly linkedThreads?: CommandPaletteLinkedThreads;
 }
@@ -22,7 +29,10 @@ export function openCommandPalette(detail: CommandPaletteOpenDetail = {}): void 
   } else if (detail.open === "switch-project") {
     dispatchCommandPalette({ _tag: "OpenSwitchProject" });
   } else if (detail.open === "add-project") {
-    dispatchCommandPalette({ _tag: "OpenAddProject" });
+    dispatchCommandPalette({
+      _tag: "OpenAddProject",
+      ...(detail.draftId ? { draftId: detail.draftId } : {}),
+    });
   } else if (detail.query !== undefined) {
     dispatchCommandPalette({
       _tag: "OpenSearch",
@@ -36,7 +46,5 @@ export function openCommandPalette(detail: CommandPaletteOpenDetail = {}): void 
 
 /** True while the palette popup is on screen, including its closing animation. */
 export function isCommandPaletteOpen(): boolean {
-  return (
-    typeof document !== "undefined" && document.querySelector("[data-command-palette]") !== null
-  );
+  return isCommandPalettePopupMounted();
 }

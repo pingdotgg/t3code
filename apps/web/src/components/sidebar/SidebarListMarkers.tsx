@@ -86,7 +86,8 @@ export function SidebarDragBoundary(props: {
       marker={props.marker}
       data-testid={`sidebar-${props.marker}`}
       className={cn(
-        "pointer-events-none relative mx-0.5 -mb-px h-0",
+        "pointer-events-none relative mx-0.5 -mb-px",
+        props.visible ? "h-6" : "h-0",
         props.marker === "pinned-divider" && "mt-auto",
       )}
     >

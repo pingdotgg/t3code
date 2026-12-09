@@ -1,3 +1,5 @@
+import { msg } from "gt-i18n";
+import { translatableDetail } from "../errors/translatable.ts";
 import type {
   RelayClientEnvironmentRecord,
   RelayEnvironmentStatusResponse,
@@ -75,7 +77,7 @@ function validateStatus(
     return Effect.fail(
       new ConnectionBlockedError({
         reason: "configuration",
-        detail: "Relay returned status for a different environment.",
+        ...translatableDetail(msg("Relay returned status for a different environment.")),
       }),
     );
   }
@@ -87,7 +89,7 @@ function validateStatus(
     return Effect.fail(
       new ConnectionBlockedError({
         reason: "configuration",
-        detail: "Relay returned status for a different environment endpoint.",
+        ...translatableDetail(msg("Relay returned status for a different environment endpoint.")),
       }),
     );
   }
@@ -98,7 +100,7 @@ function validateStatus(
     return Effect.fail(
       new ConnectionBlockedError({
         reason: "configuration",
-        detail: "Relay returned a descriptor for a different environment.",
+        ...translatableDetail(msg("Relay returned a descriptor for a different environment.")),
       }),
     );
   }
@@ -198,8 +200,12 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* () {
       } else {
         yield* clearOfflineReport(environment.environmentId);
       }
+      const live = result.success.descriptor;
       yield* updateEnvironment(generation, environment.environmentId, (current) => ({
         ...current,
+        // T3 Connect keeps the name from the last link; the host's signed answer has its current one.
+        environment:
+          live === undefined ? current.environment : { ...current.environment, label: live.label },
         availability: result.success.status,
         status: Option.some(result.success),
         error: Option.none(),

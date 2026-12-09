@@ -1,3 +1,5 @@
+import { msg } from "gt-i18n";
+import { translatableMessage } from "../errors/translatable.ts";
 import {
   ORCHESTRATION_V2_WS_METHODS,
   type EnvironmentId,
@@ -47,7 +49,7 @@ export function threadFamilyRead(
  * shell deltas carry every change; a family copy read before the shell removed that thread is
  * stale.
  */
-export function threadFamilyRowsMissingFromShell(input: {
+function threadFamilyRowsMissingFromShell(input: {
   readonly shellThreads: ReadonlyArray<OrchestrationV2ThreadShell>;
   readonly families: ReadonlyArray<OrchestrationV2ThreadFamily>;
   readonly removedAt: ReadonlyMap<ThreadId, number>;
@@ -100,7 +102,7 @@ export function createThreadFamilyAtoms<R, ER, E>(
       if (Option.isNone(session)) {
         return yield* new EnvironmentRpcUnavailableError({
           environmentId: supervisor.target.environmentId,
-          message: "The environment has no session.",
+          ...translatableMessage(msg("The environment has no session.")),
         });
       }
       // A config failure fails the read: an empty family would read as "the thread is gone".
@@ -109,6 +111,8 @@ export function createThreadFamilyAtoms<R, ER, E>(
       if (config.shellThreadFamilies !== true) return EMPTY_FAMILY;
       return yield* request(ORCHESTRATION_V2_WS_METHODS.getThreadFamily, {
         threadId: input.threadId,
+        compactShell: true,
+        compactIds: true,
       });
     }),
   });

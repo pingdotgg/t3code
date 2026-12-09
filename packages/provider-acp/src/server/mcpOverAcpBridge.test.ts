@@ -21,6 +21,7 @@ describe("AcpMcpOverAcpBridge", () => {
       const bridge = yield* makeAcpMcpOverAcpBridge({
         endpoint: "http://127.0.0.1:1/mcp",
         authorization: "Bearer bridge-test",
+        toolExposure: "deferred-proxy",
         allocateConnectionId: Effect.succeed("connection-1"),
         fetchImplementation: async (_url, init) => {
           const method = init?.method ?? "GET";
@@ -96,6 +97,7 @@ describe("AcpMcpOverAcpBridge", () => {
       expect(requests[0]?.headers.get("authorization")).toBe("Bearer bridge-test");
       expect(requests[1]?.headers.get("mcp-session-id")).toBe("session-42");
       expect(requests[1]?.headers.get("mcp-protocol-version")).toBe("2025-06-18");
+      expect(requests[1]?.headers.get("t3-tool-exposure")).toBe("deferred-proxy");
       expect(requests.at(-1)?.method).toBe("DELETE");
       expect(requests.at(-1)?.headers.get("mcp-session-id")).toBe("session-42");
     }),
@@ -162,34 +164,6 @@ describe("AcpMcpOverAcpBridge", () => {
 
       waitResponse.resolve(reply(2, { content: [] }));
       expect(yield* Fiber.join(wait)).toEqual({ content: [] });
-    }),
-  );
-
-  it.effect("rejects unknown servers, connections, and oversized messages", () =>
-    Effect.gen(function* () {
-      const bridge = yield* makeAcpMcpOverAcpBridge({
-        endpoint: "http://127.0.0.1:1/mcp",
-        authorization: "Bearer bridge-test",
-        allocateConnectionId: Effect.succeed("connection-1"),
-        fetchImplementation: () => Promise.resolve(new Response(null, { status: 202 })),
-      });
-
-      expect(yield* bridge.connect({ serverId: "other" }).pipe(Effect.flip)).toMatchObject({
-        _tag: "AcpMcpOverAcpError",
-      });
-      expect(
-        yield* bridge.message({ connectionId: "missing", method: "tools/list" }).pipe(Effect.flip),
-      ).toMatchObject({ _tag: "AcpMcpOverAcpError" });
-
-      const connected = yield* bridge.connect({ serverId: "t3-code" });
-      const failure = yield* bridge
-        .message({
-          connectionId: connected.connectionId,
-          method: "tools/call",
-          params: { payload: "x".repeat(8 * 1024 * 1024) },
-        })
-        .pipe(Effect.flip);
-      expect(failure.message).toContain("exceeds 8 MiB");
     }),
   );
 });

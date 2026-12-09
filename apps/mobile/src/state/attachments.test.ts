@@ -3,12 +3,10 @@ import {
   EnvironmentAuthorizationError,
   EnvironmentId,
 } from "@t3tools/contracts";
-import { runAttachmentUploadCycle } from "@t3tools/client-runtime/state/attachments";
 import * as Cause from "effect/Cause";
-import { AsyncResult, AtomRegistry } from "effect/reactivity";
+import { AtomRegistry } from "effect/reactivity";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import * as Fiber from "effect/Fiber";
 import { afterEach, beforeEach, vi } from "vite-plus/test";
 
 const state = vi.hoisted(() => ({
@@ -35,73 +33,53 @@ const environmentId = EnvironmentId.make("secondary");
 const registry = AtomRegistry.make();
 beforeEach(() => {
   state.grantedEnvironments = new Set(["primary"]);
-  state.create.mockReset().mockResolvedValue(
-    AsyncResult.success({
+  state.create.mockReset().mockReturnValue(
+    Effect.succeed({
       attachmentId: "pending",
       relativeUrl: "/upload",
       expiresAt: 1,
     }),
   );
-  state.remove.mockReset().mockResolvedValue(AsyncResult.success(undefined));
+  state.remove.mockReset().mockReturnValue(Effect.void);
 });
 afterEach(() => {
   vi.restoreAllMocks();
 });
 
 describe("attachment mutation grants", () => {
-  it("uses the attachment environment for both mint and deletion", async () => {
-    const mintResult = await attachmentEnvironment.createUploadUrl.run(registry, {
-      environmentId,
-      input: { name: "image.png", mimeType: "image/png", sizeBytes: 1 },
-    });
-    const removeResult = await attachmentEnvironment.remove.run(registry, {
-      environmentId,
-      input: { attachmentId: "pending" },
-    });
-    for (const result of [mintResult, removeResult]) {
-      expect(result._tag).toBe("Failure");
-      if (result._tag !== "Failure") throw new Error("Expected permission denial");
-      const error = Cause.squash<unknown>(result.cause);
-      expect(error).toBeInstanceOf(EnvironmentAuthorizationError);
-      expect(error).toMatchObject({ requiredScope: AuthOrchestrationOperateScope });
-    }
-    expect(state.create).not.toHaveBeenCalled();
-    expect(state.remove).not.toHaveBeenCalled();
-    state.grantedEnvironments.add("secondary");
-    expect(
-      (
-        await attachmentEnvironment.remove.run(registry, {
-          environmentId,
-          input: { attachmentId: "pending" },
-        })
-      )._tag,
-    ).toBe("Success");
-    expect(state.remove).toHaveBeenCalledOnce();
-  });
-
-  it.effect("blocks the upload cycle's cleanup after grant revocation", () =>
+  it.effect("uses the attachment environment for both mint and deletion", () =>
     Effect.gen(function* () {
-      state.grantedEnvironments.add("secondary");
-      const transferStarted = Promise.withResolvers<void>();
-      const cycle = yield* Effect.forkChild(
-        runAttachmentUploadCycle({
-          registry,
-          ...attachmentEnvironment,
+      const mintResult = yield* Effect.exit(
+        attachmentEnvironment.createUploadUrl.run(registry, {
           environmentId,
-          upload: { name: "image.png", mimeType: "image/png", sizeBytes: 1 },
-          resolveUploadUrl: () => "https://example.test/upload",
-          transport: () =>
-            Effect.callback<void>(() => {
-              state.grantedEnvironments.delete("secondary");
-              transferStarted.resolve();
-            }),
+          input: { name: "image.png", mimeType: "image/png", sizeBytes: 1 },
         }),
       );
-      yield* Effect.promise(() => transferStarted.promise);
-      // Interrupting deletes the fresh mint, which the revoked grant must refuse.
-      yield* Fiber.interrupt(cycle);
-      expect(state.create).toHaveBeenCalledOnce();
+      const removeResult = yield* Effect.exit(
+        attachmentEnvironment.remove.run(registry, {
+          environmentId,
+          input: { attachmentId: "pending" },
+        }),
+      );
+      for (const result of [mintResult, removeResult]) {
+        expect(result._tag).toBe("Failure");
+        if (result._tag !== "Failure") throw new Error("Expected permission denial");
+        const error = Cause.squash<unknown>(result.cause);
+        expect(error).toBeInstanceOf(EnvironmentAuthorizationError);
+        expect(error).toMatchObject({ requiredScope: AuthOrchestrationOperateScope });
+      }
+      expect(state.create).not.toHaveBeenCalled();
       expect(state.remove).not.toHaveBeenCalled();
+      state.grantedEnvironments.add("secondary");
+      expect(
+        (yield* Effect.exit(
+          attachmentEnvironment.remove.run(registry, {
+            environmentId,
+            input: { attachmentId: "pending" },
+          }),
+        ))._tag,
+      ).toBe("Success");
+      expect(state.remove).toHaveBeenCalledOnce();
     }),
   );
 });

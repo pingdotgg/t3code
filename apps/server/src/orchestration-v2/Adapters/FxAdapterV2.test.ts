@@ -47,13 +47,13 @@ const testLayer = Layer.mergeAll(
 
 const SESSION_ID = "fx-session-01";
 const ENABLED_FX_SETTINGS = Schema.decodeSync(FxSettings)({ enabled: true });
-/** The model `fx status --json` reports. */
+/** The model `fx status --json` reports in the thread's folder, on the gateway. */
 const FX_DEFAULT_MODEL = "anthropic/claude-opus-5.5";
 const NAMED_MODEL = "anthropic/claude-sonnet-5.5";
 const CUSTOM_MODEL = "openai/gpt-6.1-sol";
 const CODEX_MODEL = "gpt-6.1-sol";
 const FX_0_0_13_MODES = ["code", "ask"];
-/** fx `main` after vercel-labs/fx#1189. */
+/** fx 0.0.14+, after vercel-labs/fx#1189. */
 const FX_MAIN_MODES = ["auto", "ask", "full-access"];
 
 type Frame = Record<string, unknown>;
@@ -91,10 +91,11 @@ const fxConfig = (input: {
   readonly model: string;
   readonly modes: ReadonlyArray<string>;
   readonly mode?: string;
+  readonly backend?: string;
   /** The session's own model list, on a backend other than the gateway. */
   readonly models?: ReadonlyArray<string>;
 }) => [
-  select("provider", "model", "gateway", ["gateway", "codex", "grok"]),
+  select("provider", "model", input.backend ?? "gateway", ["gateway", "codex", "grok"]),
   select(
     "model",
     "model",
@@ -112,6 +113,7 @@ const fxConfig = (input: {
 const fxSession = (input: {
   readonly model: string;
   readonly modes: ReadonlyArray<string>;
+  readonly backend?: string;
   readonly models?: ReadonlyArray<string>;
 }) => ({
   sessionId: SESSION_ID,
@@ -151,6 +153,7 @@ const openFxSession = Effect.fn("openFxSession")(function* (input: {
   readonly frames: ReadonlyArray<Frame>;
   readonly runtimeMode: RuntimeMode;
   readonly model?: string;
+  readonly defaultBackend?: string;
   readonly modeOptions?: ReadonlyArray<{ readonly id: string; readonly value: string }>;
   /** Loads this fx session instead of creating one. */
   readonly loadSessionId?: string;
@@ -180,7 +183,13 @@ const openFxSession = Effect.fn("openFxSession")(function* (input: {
     settings: ENABLED_FX_SETTINGS,
     environment: {},
     selfInvocation: yield* resolveSelfInvocation(),
-    defaultModel: Effect.succeed(FX_DEFAULT_MODEL),
+    defaultChoice: (cwd) =>
+      // "Default" resolves in the thread's own folder.
+      Effect.succeed(
+        cwd === replayDir
+          ? { backend: input.defaultBackend ?? "gateway", model: FX_DEFAULT_MODEL }
+          : undefined,
+      ),
     makeRuntime: makeAcpReplayRuntime({
       transcript,
       statusPath,
@@ -204,7 +213,7 @@ const openFxSession = Effect.fn("openFxSession")(function* (input: {
     interactionMode: "default",
     cwd: replayDir,
   });
-  yield* Effect.gen(function* () {
+  const capabilities = yield* Effect.gen(function* () {
     const session = yield* adapter.openSession({
       threadId,
       providerSessionId: ProviderSessionId.make(`provider-session-fx-${input.scenario}`),
@@ -212,7 +221,7 @@ const openFxSession = Effect.fn("openFxSession")(function* (input: {
       runtimePolicy,
       ...(input.loadSessionId === undefined ? {} : { initialNativeThreadId: input.loadSessionId }),
     });
-    if (input.turnModel === undefined) return;
+    if (input.turnModel === undefined) return session.providerSession.capabilities;
     const providerThread = yield* session.ensureThread({ threadId, modelSelection, runtimePolicy });
     const now = yield* DateTime.now;
     const turnSelection = selectionOn(input.turnModel);
@@ -261,21 +270,29 @@ const openFxSession = Effect.fn("openFxSession")(function* (input: {
       Stream.takeUntil((event) => event.type === "turn.terminal"),
       Stream.runDrain,
     );
+    return session.providerSession.capabilities;
   }).pipe(Effect.scoped);
   yield* makeAcpReplayCompletenessAssertion(fileSystem, statusPath, transcript);
+  return capabilities;
 });
 
 describe("FxAdapterV2", () => {
-  it.effect("runs Auto as fx's `code` mode on 0.0.13 and as `auto` where fx advertises it", () =>
+  it.effect("runs Auto as `code` on 0.0.13, and Auto and Full access as fx names them later", () =>
     Effect.forEach(
       [
-        { scenario: "auto-0-0-13", modes: FX_0_0_13_MODES, written: "code" },
-        { scenario: "auto-main", modes: FX_MAIN_MODES, written: "auto" },
-      ],
-      ({ scenario, modes, written }) =>
+        { scenario: "auto-0-0-13", runtimeMode: "auto", modes: FX_0_0_13_MODES, written: "code" },
+        { scenario: "auto-main", runtimeMode: "auto", modes: FX_MAIN_MODES, written: "auto" },
+        {
+          scenario: "full-access-main",
+          runtimeMode: "full-access",
+          modes: FX_MAIN_MODES,
+          written: "full-access",
+        },
+      ] as const,
+      ({ scenario, runtimeMode, modes, written }) =>
         openFxSession({
           scenario,
-          runtimeMode: "auto",
+          runtimeMode,
           frames: [
             ...initialize,
             outbound("session/new", {
@@ -316,54 +333,51 @@ describe("FxAdapterV2", () => {
     }).pipe(Effect.provide(testLayer)),
   );
 
-  it.effect("puts a loaded session that ran a named model back on fx's default for Default", () =>
+  it.effect("switches the session's backend, then its model, for a backend's model", () =>
     openFxSession({
-      scenario: "default-model",
+      scenario: "backend-model",
       runtimeMode: "approval-required",
-      model: "default",
-      loadSessionId: SESSION_ID,
+      model: `codex:${CODEX_MODEL}`,
+      turnModel: "gateway:openai/gpt-5.6-sol",
       frames: [
         ...initialize,
-        outbound("session/load", {
-          sessionId: SESSION_ID,
-          cwd: "<workspace>",
-          mcpServers: "<any>",
-          _meta: { fx: { profileMcpServers: true } },
-        }),
-        answer("session/load", fxSession({ model: NAMED_MODEL, modes: FX_0_0_13_MODES })),
-        // Config id `model`, never fx's `provider`, and never T3's "default".
+        outbound("session/new"),
+        answer("session/new", fxSession({ model: FX_DEFAULT_MODEL, modes: FX_0_0_13_MODES })),
+        // fx already picks the thread's model on Codex, so only the backend is written.
         ...setConfig(
-          "model",
-          FX_DEFAULT_MODEL,
-          fxConfig({ model: FX_DEFAULT_MODEL, modes: FX_0_0_13_MODES }),
-        ),
-        // Written on load even though fx reports ask.
-        ...setConfig("mode", "ask", fxConfig({ model: FX_DEFAULT_MODEL, modes: FX_0_0_13_MODES })),
-      ],
-    }).pipe(Effect.provide(testLayer)),
-  );
-
-  // `fx status` names the gateway default, but this loaded session runs on
-  // Codex, whose catalog lacks it; fx would refuse the write and the thread
-  // could not start.
-  it.effect("keeps the session's model when its backend lacks fx's default", () =>
-    openFxSession({
-      scenario: "default-other-backend",
-      runtimeMode: "approval-required",
-      model: "default",
-      loadSessionId: SESSION_ID,
-      frames: [
-        ...initialize,
-        outbound("session/load"),
-        answer(
-          "session/load",
-          fxSession({ model: CODEX_MODEL, models: [CODEX_MODEL], modes: FX_0_0_13_MODES }),
+          "provider",
+          "codex",
+          fxConfig({
+            model: CODEX_MODEL,
+            backend: "codex",
+            models: [CODEX_MODEL, "gpt-5.4-mini"],
+            modes: FX_0_0_13_MODES,
+          }),
         ),
         ...setConfig(
           "mode",
           "ask",
-          fxConfig({ model: CODEX_MODEL, models: [CODEX_MODEL], modes: FX_0_0_13_MODES }),
+          fxConfig({
+            model: CODEX_MODEL,
+            backend: "codex",
+            models: [CODEX_MODEL, "gpt-5.4-mini"],
+            modes: FX_0_0_13_MODES,
+          }),
         ),
+        // The next turn moves the same session to a gateway model; the id
+        // after the backend goes to fx whole, slash included.
+        ...setConfig(
+          "provider",
+          "gateway",
+          fxConfig({ model: NAMED_MODEL, modes: FX_0_0_13_MODES }),
+        ),
+        ...setConfig(
+          "model",
+          "openai/gpt-5.6-sol",
+          fxConfig({ model: "openai/gpt-5.6-sol", modes: FX_0_0_13_MODES }),
+        ),
+        outbound("session/prompt"),
+        answer("session/prompt", { stopReason: "end_turn" }),
       ],
     }).pipe(Effect.provide(testLayer)),
   );

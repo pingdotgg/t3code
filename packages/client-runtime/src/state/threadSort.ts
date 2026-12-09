@@ -1,6 +1,10 @@
 import type { ProjectId } from "@t3tools/contracts";
 import type { SidebarProjectSortOrder, SidebarThreadSortOrder } from "@t3tools/contracts/settings";
-import { generateSpreadPinOrderKeys, pinOrderKeyBetween } from "@t3tools/shared/pinOrderKey";
+import {
+  generateSpreadPinOrderKeys,
+  LEADING_ORDER_TIER,
+  pinOrderKeyBetween,
+} from "@t3tools/shared/pinOrderKey";
 import type { EnvironmentThreadShell } from "./models.ts";
 
 export { generateSpreadPinOrderKeys, pinOrderKeyBetween } from "@t3tools/shared/pinOrderKey";
@@ -188,8 +192,10 @@ export function planPinnedReorder(input: {
   /** Include retained keys from hidden rows; only orderedIds receive writes. */
   readonly keysById: ReadonlyMap<string, string | null | undefined>;
   readonly movedId: string;
+  readonly writableIds?: ReadonlySet<string>;
+  readonly topKey?: string | null;
 }): ReadonlyArray<{ readonly id: string; readonly orderKey: string }> {
-  const { orderedIds, keysById, movedId } = input;
+  const { orderedIds, keysById, movedId, writableIds, topKey } = input;
   const visibleIds = new Set(orderedIds);
   const reservedKeys = new Set(
     [...keysById].flatMap(([id, key]) => (!visibleIds.has(id) && key != null ? [key] : [])),
@@ -202,10 +208,43 @@ export function planPinnedReorder(input: {
   const afterKey = afterId != null ? (keysById.get(afterId) ?? null) : null;
   const beforeUsable = beforeId === null || beforeKey != null;
   const afterUsable = afterId === null || afterKey != null;
+  const between = (before: string | null, after: string | null) => {
+    const lower = before === null && topKey && (after === null || topKey < after) ? topKey : before;
+    let key = pinOrderKeyBetween(lower, after);
+    while (key !== null && reservedKeys.has(key)) key = pinOrderKeyBetween(key, after);
+    return key;
+  };
   if (beforeUsable && afterUsable) {
-    let key = pinOrderKeyBetween(beforeKey, afterKey);
-    while (key !== null && reservedKeys.has(key)) key = pinOrderKeyBetween(key, afterKey);
+    const key = between(beforeKey, afterKey);
     if (key !== null) return [{ id: movedId, orderKey: key }];
+  }
+  // Independent environments can give their pins the same key. Split just the smaller
+  // writable side of that tie, so an unrelated offline row can't block the move.
+  if (writableIds && beforeKey !== null && beforeKey === afterKey) {
+    const at = (index: number) => keysById.get(orderedIds[index]!) ?? null;
+    let left = movedIndex - 1;
+    let right = movedIndex + 1;
+    while (left > 0 && at(left - 1) === beforeKey) left--;
+    while (right + 1 < orderedIds.length && at(right + 1) === beforeKey) right++;
+    const sides = [
+      { start: left, end: movedIndex },
+      { start: movedIndex, end: right },
+    ];
+    if (right - movedIndex < movedIndex - left) sides.reverse();
+    for (const { start, end } of sides) {
+      let lower = start === 0 ? null : at(start - 1);
+      const upper = end + 1 === orderedIds.length ? null : at(end + 1);
+      const assignments = [];
+      for (let i = start; i <= end; i++) {
+        const id = orderedIds[i]!;
+        if (!writableIds.has(id)) break;
+        const orderKey = between(lower, upper);
+        if (orderKey === null) break;
+        assignments.push({ id, orderKey });
+        lower = orderKey;
+      }
+      if (assignments.length === end - start + 1) return assignments;
+    }
   }
   const keys = generateSpreadPinOrderKeys(orderedIds.length + reservedKeys.size)
     .filter((key) => !reservedKeys.has(key))
@@ -251,6 +290,34 @@ export function sortPinnedThreadsByOrderKey<
   return [...keyed, ...keyless];
 }
 
+const IMPLIED_KEY_WIDTH = 10;
+const IMPLIED_KEY_MAX_MS = 26 ** IMPLIED_KEY_WIDTH - 1;
+
+/**
+ * Sort key for the Active section. A thread nobody arranged takes an implied key from its
+ * anchor time, newest first, in a tier ahead of every arranged key. A move then only writes
+ * the moved thread, even beside threads whose server is offline.
+ */
+export function activeThreadSortKey(thread: {
+  readonly createdAt: string;
+  readonly unsettledAt?: string | null | undefined;
+  readonly activeOrderKey?: string | null | undefined;
+}): string {
+  if (thread.activeOrderKey != null) return thread.activeOrderKey;
+  return activeOrderKeyAt(activeThreadAnchorTimestampMs(thread));
+}
+
+export function activeOrderKeyAt(timestamp: number): string {
+  let value = IMPLIED_KEY_MAX_MS - Math.min(Math.max(timestamp, 0), IMPLIED_KEY_MAX_MS);
+  let digits = "";
+  for (let index = 0; index < IMPLIED_KEY_WIDTH; index += 1) {
+    digits = String.fromCharCode(97 + (value % 26)) + digits;
+    value = Math.floor(value / 26);
+  }
+  // A trailing "a" leaves no room to place a thread directly above this one.
+  return `${LEADING_ORDER_TIER}${digits}n`;
+}
+
 export function sortActiveThreadsByOrderKey<
   T extends {
     readonly id: string;
@@ -259,27 +326,14 @@ export function sortActiveThreadsByOrderKey<
     readonly activeOrderKey?: string | null | undefined;
     readonly environmentId?: string | undefined;
   },
->(threads: readonly T[]): T[] {
+>(threads: readonly T[], keyOf: (thread: T) => string = activeThreadSortKey): T[] {
   if (threads.length < 2) return [...threads];
-  const timestamps = new Map<T, number>();
-  for (const thread of threads) {
-    if (thread.activeOrderKey == null) {
-      timestamps.set(thread, activeThreadAnchorTimestampMs(thread));
-    }
-  }
+  const keys = new Map(threads.map((thread) => [thread, keyOf(thread)]));
   return [...threads].sort((left, right) => {
-    const leftKey = left.activeOrderKey;
-    const rightKey = right.activeOrderKey;
-    if (leftKey == null && rightKey != null) return -1;
-    if (leftKey != null && rightKey == null) return 1;
-    let order = 0;
-    if (leftKey != null && rightKey != null) {
-      order = leftKey < rightKey ? -1 : leftKey > rightKey ? 1 : 0;
-    } else {
-      order = timestamps.get(right)! - timestamps.get(left)!;
-    }
+    const leftKey = keys.get(left)!;
+    const rightKey = keys.get(right)!;
     return (
-      order ||
+      (leftKey < rightKey ? -1 : leftKey > rightKey ? 1 : 0) ||
       left.id.localeCompare(right.id) ||
       (left.environmentId ?? "").localeCompare(right.environmentId ?? "")
     );

@@ -1,114 +1,140 @@
-import {
-  changeRequestReferenceAutolinker,
-  resolveChangeRequestMediaUrl,
-} from "@t3tools/client-runtime/pull-request-markdown";
-import {
-  sourceControlClients,
-  type ReferenceAutolink,
-} from "@t3tools/client-runtime/source-control-clients";
-import {
-  CHAT_MARKDOWN_REHYPE_PLUGINS,
-  CHAT_MARKDOWN_REMARK_PLUGINS,
-} from "@t3tools/shared/markdownPipeline";
+import { changeRequestReferenceAutolinker } from "@t3tools/client-runtime/pull-request-references";
+import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import type { Nodes } from "hast";
-import remarkParse from "remark-parse";
-import remarkRehype from "remark-rehype";
-import { unified, type PluggableList } from "unified";
 
-export {
-  splitPullRequestBody,
-  type PullRequestBodySegment,
+import {
+  splitPullRequestBody as splitBody,
+  type PullRequestBodySegment as BodySegment,
 } from "@t3tools/client-runtime/pull-request-markdown";
+import {
+  markdownFootnoteCitations,
+  markdownFootnoteLabels,
+  markdownReferenceDefinitions,
+  wordsHast,
+  type MarkdownExtensions,
+} from "~/markdown/wordsHast";
 
-type MarkdownNode = {
-  type: string;
-  value?: string;
-  children?: MarkdownNode[];
-  url?: string;
-  data?: unknown;
-};
+type FootnoteMode = NonNullable<MarkdownExtensions["footnotes"]>;
 
-const AUTOLINK_IGNORED_TYPES = new Set(["link", "linkReference"]);
+/** `footnotes` is how a markdown segment renders the body's footnotes. */
+export type PullRequestBodySegment = BodySegment & { readonly footnotes?: FootnoteMode };
 
-export function remarkPullRequestAutolinks(options: {
-  readonly autolinks: (text: string) => ReadonlyArray<ReferenceAutolink>;
-}) {
-  const visit = (node: MarkdownNode): void => {
-    const children = node.children;
-    if (children === undefined) return;
-    for (let index = 0; index < children.length; index += 1) {
-      const child = children[index]!;
-      if (AUTOLINK_IGNORED_TYPES.has(child.type)) continue;
-      if (child.type !== "text" || child.value === undefined) {
-        visit(child);
-        continue;
-      }
-      const value = child.value;
-      const links = options.autolinks(value);
-      if (links.length === 0) continue;
-      const replacements: MarkdownNode[] = [];
-      let start = 0;
-      for (const link of links) {
-        if (start < link.index) {
-          replacements.push({ type: "text", value: value.slice(start, link.index) });
-        }
-        replacements.push({
-          type: "link",
-          url: link.url,
-          data: { hProperties: { dataPullRequestAutolink: link.kind } },
-          children: [{ type: "text", value: link.label }],
-        });
-        start = link.index + link.text.length;
-      }
-      if (start < value.length) replacements.push({ type: "text", value: value.slice(start) });
-      children.splice(index, 1, ...replacements);
-      index += replacements.length - 1;
-    }
-  };
-  return (tree: MarkdownNode) => visit(tree);
-}
-
-function remarkChangeRequestMediaUrls(options: { readonly changeRequestUrl: string }) {
-  const visit = (node: MarkdownNode): void => {
-    if ((node.type === "image" || node.type === "definition") && node.url !== undefined) {
-      node.url = resolveChangeRequestMediaUrl(node.url, options.changeRequestUrl);
-    }
-    node.children?.forEach(visit);
-  };
-  return (tree: MarkdownNode) => visit(tree);
-}
-
-const NO_PLUGINS: PluggableList = [];
-const markdownPlugins = new Map<string, PluggableList>();
+/** How much text the footnote stubs and seeds may add across all segments. */
+const FOOTNOTE_PREFIX_MAX_ADDED_LENGTH = 256 * 1024;
 
 /**
- * One plugin list per repository, so every comment of a pull request shares one markdown
- * renderer and its parse cache instead of parsing again on each render.
+ * Lifted media renders each markdown segment as its own document. A segment that cites footnotes
+ * leads with one-line stubs and the citations before it, so numbers and ids match the whole body,
+ * and one trailing segment renders the body's notes.
  */
-export function pullRequestMarkdownPlugins(
-  changeRequest: { readonly provider: string; readonly url: string } | null,
-): PluggableList {
-  if (changeRequest === null) return NO_PLUGINS;
-  const repositoryUrl = sourceControlClients.parseChangeRequestUrl(changeRequest.url)?.link
-    .repositoryUrl;
-  if (repositoryUrl === undefined) return NO_PLUGINS;
-  const key = `${changeRequest.provider}\u0000${repositoryUrl}`;
-  let plugins = markdownPlugins.get(key);
-  if (plugins === undefined) {
-    const autolinks = changeRequestReferenceAutolinker(changeRequest);
-    plugins = [[remarkChangeRequestMediaUrls, { changeRequestUrl: repositoryUrl }]];
-    if (autolinks) plugins.push([remarkPullRequestAutolinks, { autolinks }]);
-    markdownPlugins.set(key, plugins);
+export function splitPullRequestBody(body: string): ReadonlyArray<PullRequestBodySegment> {
+  const segments = splitBody(body, markdownReferenceDefinitions);
+  if (segments.length < 2 || !body.includes("[^")) return segments;
+  const labels = markdownFootnoteLabels(body);
+  if (labels.length === 0) return segments;
+  const stubs = labels.map((label) => `[^${label}]: .`).join("\n");
+  const cited: string[] = [];
+  const withStubs: PullRequestBodySegment[] = [];
+  let added = 0;
+  for (const segment of segments) {
+    const bomLength =
+      segment.kind === "markdown" && segment.sourceOffset === 0 && segment.text.startsWith("\uFEFF")
+        ? 1
+        : 0;
+    const citations =
+      segment.kind === "markdown"
+        ? markdownFootnoteCitations(segment.text.slice(bomLength), labels)
+        : [];
+    if (segment.kind !== "markdown" || citations.length === 0) {
+      withStubs.push(segment);
+      continue;
+    }
+    // The comment closes the last stub, so a segment opening with indented code stays code.
+    const seed = cited.map((label) => `[^${label}]`).join(" ") || "<!-- -->";
+    const prefix = `${stubs}\n\n${seed}\n\n`;
+    // Seeds grow with segments times citations; past the budget the body renders as one document.
+    added += prefix.length;
+    if (added > FOOTNOTE_PREFIX_MAX_ADDED_LENGTH) {
+      const text = body.replace(/^(?:\r|\n)+/u, "");
+      return [
+        {
+          id: "markdown:0",
+          kind: "markdown",
+          text: text.trimEnd(),
+          sourceOffset: body.length - text.length,
+        },
+      ];
+    }
+    const footnotes = cited.length > 0 ? "omit-seeded" : "omit";
+    cited.push(...citations);
+    withStubs.push({
+      ...segment,
+      text: prefix + segment.text.slice(bomLength),
+      sourceOffset: segment.sourceOffset + bomLength - prefix.length,
+      footnotes,
+    });
   }
-  return plugins;
+  if (cited.length === 0) return segments;
+  return [
+    ...withStubs,
+    { id: "footnotes", kind: "markdown", text: body, sourceOffset: 0, footnotes: "only" },
+  ];
 }
 
-const commentPreviewProcessor = unified()
-  .use(remarkParse)
-  .use(CHAT_MARKDOWN_REMARK_PLUGINS)
-  .use(remarkRehype, { allowDangerousHtml: true })
-  .use(CHAT_MARKDOWN_REHYPE_PLUGINS)
-  .freeze();
+const NO_EXTENSIONS: MarkdownExtensions = {};
+const footnoteExtensions = new WeakMap<MarkdownExtensions, Map<FootnoteMode, MarkdownExtensions>>();
+
+/** Kept per extension object, so a segment keeps sharing its renderer's parse cache. */
+export function pullRequestFootnoteExtensions(
+  extensions: MarkdownExtensions | undefined,
+  footnotes: FootnoteMode,
+): MarkdownExtensions {
+  const base = extensions ?? NO_EXTENSIONS;
+  let byMode = footnoteExtensions.get(base);
+  if (byMode === undefined) footnoteExtensions.set(base, (byMode = new Map()));
+  let withMode = byMode.get(footnotes);
+  if (withMode === undefined) byMode.set(footnotes, (withMode = { ...base, footnotes }));
+  return withMode;
+}
+const markdownExtensions = new Map<string, MarkdownExtensions>();
+
+/**
+ * One extension object per repository, so every comment of a pull request shares one markdown
+ * renderer and its parse cache instead of parsing again on each render.
+ */
+export function pullRequestMarkdownExtensions(
+  changeRequest: { readonly provider: string; readonly url: string } | null,
+): MarkdownExtensions {
+  if (changeRequest === null) return NO_EXTENSIONS;
+  const repositoryUrl = sourceControlClients.parseChangeRequestUrl(changeRequest.url)?.link
+    .repositoryUrl;
+  if (repositoryUrl === undefined) return NO_EXTENSIONS;
+  const key = `${changeRequest.provider}\u0000${repositoryUrl}`;
+  let extensions = markdownExtensions.get(key);
+  if (extensions === undefined) {
+    extensions = {
+      changeRequest: {
+        repositoryUrl,
+        autolinks: changeRequestReferenceAutolinker(changeRequest),
+      },
+      githubEmoji: changeRequest.provider === "github",
+    };
+    markdownExtensions.set(key, extensions);
+  }
+  return extensions;
+}
+
+const PREVIEW_MARKDOWN = {
+  math: false,
+  breaks: false,
+  escapeHtml: false,
+  insights: false,
+  extensions: NO_EXTENSIONS,
+};
+const GITHUB_PREVIEW_MARKDOWN = {
+  ...PREVIEW_MARKDOWN,
+  extensions: { githubEmoji: true },
+};
 
 const PREVIEW_BLOCK_TAGS = new Set([
   "blockquote",
@@ -147,7 +173,7 @@ function commentPreviewText(node: Nodes): string {
   return node.type === "element" && PREVIEW_BLOCK_TAGS.has(node.tagName) ? ` ${text} ` : text;
 }
 
-export function pullRequestCommentPreview(body: string): string {
-  const tree = commentPreviewProcessor.runSync(commentPreviewProcessor.parse(body), body);
-  return commentPreviewText(tree).replace(/\s+/gu, " ").trim();
+export function pullRequestCommentPreview(body: string, provider: string): string {
+  const options = provider === "github" ? GITHUB_PREVIEW_MARKDOWN : PREVIEW_MARKDOWN;
+  return commentPreviewText(wordsHast(body, options)).replace(/\s+/gu, " ").trim();
 }

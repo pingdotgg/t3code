@@ -16,7 +16,8 @@ import {
   CircleCheckIcon,
   CircleIcon,
 } from "lucide-react";
-import { type ReactNode, useRef, useState } from "react";
+import { T, useGT, plural, part } from "gt-react";
+import { type ReactNode, useRef, useState, useSyncExternalStore } from "react";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 
 import { RelativeTime } from "~/components/RelativeTime";
@@ -24,7 +25,6 @@ import { cn } from "~/lib/utils";
 import { SpeechTextField, TextFieldSpeechControls } from "~/speech/useTextFieldSpeech";
 
 import { Button } from "../ui/button";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { PullRequestEditButton } from "./PullRequestEditButton";
 import { isCommentSubmitShortcut } from "../diffs/commentSubmitShortcut";
 import {
@@ -41,6 +41,30 @@ import {
   PullRequestMarkdownTextarea,
   type PullRequestCompletionScope,
 } from "./PullRequestMarkdownTextarea";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+
+interface UnsentReply {
+  readonly text: string;
+  readonly open: boolean;
+  readonly edit?: { readonly id: string; readonly text: string } | null;
+}
+const NO_REPLY: UnsentReply = { text: "", open: false };
+// The diff viewer remounts a file's conversations when a push re-keys it, so drafts live outside.
+// A send that finishes after such a remount clears the reply the new card shows.
+const unsentReplies = new Map<string, UnsentReply>();
+const unsentReplyListeners = new Set<() => void>();
+const subscribeUnsentReplies = (listener: () => void) => {
+  unsentReplyListeners.add(listener);
+  return () => {
+    unsentReplyListeners.delete(listener);
+  };
+};
+const keepUnsentReply = (key: string, change: Partial<UnsentReply>) => {
+  const next = { ...(unsentReplies.get(key) ?? NO_REPLY), ...change };
+  if (next.text === "" && !next.open && !next.edit) unsentReplies.delete(key);
+  else unsentReplies.set(key, next);
+  for (const listener of unsentReplyListeners) listener();
+};
 
 const CARD_CLASS =
   "mx-3 my-2 rounded-xl border border-border/70 bg-background p-3 text-sm shadow-sm";
@@ -53,8 +77,14 @@ function submitKeys(input: {
   readonly onCancel?: (() => void) | undefined;
 }) {
   return (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    // Unclaimed, an IME Escape would reach the pull requests page and leave it.
+    if (event.nativeEvent.isComposing || event.keyCode === 229) {
+      event.stopPropagation();
+      return;
+    }
     if (event.key === "Escape" && input.onCancel) {
       event.preventDefault();
+      event.stopPropagation();
       input.onCancel();
     }
     if (isCommentSubmitShortcut(event, input.value, input.pending, input.allowEmpty)) {
@@ -92,6 +122,7 @@ export function PendingReviewCommentCard({
   comment: PendingReviewComment;
   onRemove: () => void;
 }) {
+  const gt = useGT();
   return (
     <div
       className={cn(CARD_CLASS, "border-dashed")}
@@ -100,12 +131,14 @@ export function PendingReviewCommentCard({
     >
       <div className="flex items-center gap-2 text-xs text-muted-foreground">
         <MessageSquareIcon className="size-3.5" />
-        <span>Pending. Sent when you submit the review</span>
+        <span>
+          <T>Pending. Sent when you submit the review</T>
+        </span>
         <Button
           size="icon-xs"
           variant="ghost"
           className="ml-auto"
-          aria-label="Discard this comment"
+          aria-label={gt`Discard this comment`}
           onClick={onRemove}
         >
           <Trash2Icon className="size-3.5" />
@@ -124,6 +157,7 @@ export function InlineReviewThreads({
   threads: ReadonlyArray<PullRequestReviewThread>;
   renderThread: (thread: PullRequestReviewThread, hidden: boolean) => ReactNode;
 }) {
+  const gt = useGT();
   const [shown, setShown] = useState<ReadonlySet<string>>(() => new Set());
   // A conversation seen open stays shown once resolved, so it does not vanish under the reader.
   const open = threads.filter((thread) => !thread.isResolved);
@@ -137,39 +171,39 @@ export function InlineReviewThreads({
     authors.set(comment.author?.login ?? "ghost", comment.author);
   }
   if (authors.size === 0) authors.set("ghost", null);
-  const label =
-    resolved.length === 1 ? "Resolved conversation" : `${resolved.length} resolved conversations`;
+  const label = gt`${plural(
+    { count: resolved.length },
+    {
+      "=1": "Resolved conversation",
+      other: part`${{ count: resolved.length }} resolved conversations`,
+    },
+  )}`;
   return (
     <>
       {resolved.length > 0 ? (
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <button
-                type="button"
-                data-resolved-threads
-                aria-label={label}
-                aria-expanded={expanded}
-                // Sits on the commented line, which is the row above this annotation.
-                className="absolute right-3 bottom-full flex h-[var(--diffs-line-height,20px)] cursor-pointer items-center -space-x-1 rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
-                contentEditable={false}
-                onPointerDown={(event) => event.stopPropagation()}
-                onClick={() =>
-                  setShown(new Set((expanded ? open : threads).map((thread) => thread.id)))
-                }
-              />
-            }
-          >
-            {[...authors].slice(0, 3).map(([login, author]) => (
-              <PullRequestActorAvatar
-                key={login}
-                actor={author}
-                className="ring-1 ring-background"
-              />
-            ))}
-          </TooltipTrigger>
-          <TooltipPopup side="left">{label}</TooltipPopup>
-        </Tooltip>
+        <SharedTooltipTrigger
+          render={
+            <button
+              type="button"
+              data-resolved-threads
+              aria-label={label}
+              aria-expanded={expanded}
+              // Sits on the commented line, which is the row above this annotation.
+              className="absolute right-3 bottom-full flex h-[var(--diffs-line-height,20px)] cursor-pointer items-center -space-x-1 rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+              contentEditable={false}
+              onPointerDown={(event) => event.stopPropagation()}
+              onClick={() =>
+                setShown(new Set((expanded ? open : threads).map((thread) => thread.id)))
+              }
+            />
+          }
+          label={label}
+          side="left"
+        >
+          {[...authors].slice(0, 3).map(([login, author]) => (
+            <PullRequestActorAvatar key={login} actor={author} className="ring-1 ring-background" />
+          ))}
+        </SharedTooltipTrigger>
       ) : null}
       {threads.map((thread) => renderThread(thread, thread.isResolved && !shown.has(thread.id)))}
     </>
@@ -187,7 +221,7 @@ export function ReviewThreadCard({
   completionScope,
   pending,
   fixPending,
-  fixLabel = "Fix in a thread",
+  fixLabel,
   onFix,
   onAddToChat,
   onReply,
@@ -224,10 +258,26 @@ export function ReviewThreadCard({
   /** Set on a diff line. Hidden draws nothing but stays mounted, so an unsent reply survives. */
   hidden?: boolean;
 }) {
+  const gt = useGT();
   const [expanded, setExpanded] = useState(hidden !== undefined || !thread.isResolved);
-  const [replying, setReplying] = useState(false);
-  const [reply, setReply] = useState("");
-  const [editingId, setEditingId] = useState<string | null>(null);
+  const replyKey = JSON.stringify([
+    environmentId,
+    reference.projectId,
+    reference.host ?? null,
+    reference.repository,
+    reference.number,
+    thread.id,
+  ]);
+  const {
+    text: reply,
+    open: replying,
+    edit,
+  } = useSyncExternalStore(subscribeUnsentReplies, () => unsentReplies.get(replyKey) ?? NO_REPLY);
+  const setReply = (text: string) => keepUnsentReply(replyKey, { text });
+  const setReplying = (open: boolean) => keepUnsentReply(replyKey, { open });
+  const editingId = edit?.id ?? null;
+  const setEdit = (next: { id: string; text: string } | null) =>
+    keepUnsentReply(replyKey, { edit: next });
   const [savingEdit, setSavingEdit] = useState(false);
   const sendingRef = useRef(false);
   const replyRef = useRef<HTMLTextAreaElement>(null);
@@ -255,7 +305,9 @@ export function ReviewThreadCard({
             }
           : previous,
       );
-      setEditingId(null);
+      // A remounted card may hold a newer draft than the one this save sent.
+      const current = unsentReplies.get(replyKey)?.edit;
+      if (current?.id === commentId && current.text === body) setEdit(null);
     }
   };
 
@@ -317,10 +369,23 @@ export function ReviewThreadCard({
           aria-expanded={expanded}
           onClick={() => setExpanded((current) => !current)}
         >
-          {thread.isResolved ? "Resolved" : "Open"} · {commentCount}{" "}
-          {commentCount === 1 ? "comment" : "comments"}
+          {thread.isResolved
+            ? gt({ context: "review thread state" })`Resolved`
+            : gt({ context: "review thread state" })`Open`}{" "}
+          ·{" "}
+          {gt`${plural(
+            { count: commentCount },
+            {
+              one: part`${{ count: commentCount }} comment`,
+              other: part`${{ count: commentCount }} comments`,
+            },
+          )}`}
         </button>
-        {thread.isOutdated ? <span>outdated</span> : null}
+        {thread.isOutdated ? (
+          <span>
+            <T context="review thread state">Outdated</T>
+          </span>
+        ) : null}
         {onFix ? (
           <Button
             size="compact"
@@ -330,7 +395,7 @@ export function ReviewThreadCard({
             onClick={onFix}
           >
             <HammerIcon className="size-3" />
-            {fixPending ? "Preparing..." : fixLabel}
+            {fixPending ? gt`Preparing...` : (fixLabel ?? gt`Fix in a thread`)}
           </Button>
         ) : null}
         {onAddToChat && comments.some((comment) => visibleBody(comment.body) !== null) ? (
@@ -341,7 +406,7 @@ export function ReviewThreadCard({
             onClick={() => onAddToChat({ ...thread, comments })}
           >
             <MessageSquarePlusIcon className="size-3" />
-            Add to chat
+            <T>Add to chat</T>
           </Button>
         ) : null}
         {canResolve ? (
@@ -352,7 +417,7 @@ export function ReviewThreadCard({
             disabled={pending}
             onClick={onToggleResolved}
           >
-            {thread.isResolved ? "Unresolve" : "Resolve"}
+            {thread.isResolved ? gt`Unresolve` : gt`Resolve`}
           </Button>
         ) : null}
       </div>
@@ -380,14 +445,15 @@ export function ReviewThreadCard({
                 {editingId === comment.id ? (
                   <PullRequestMarkdownEditor
                     className="mt-1"
-                    value={comment.body}
+                    value={edit?.text ?? comment.body}
+                    onDraftChange={(text) => setEdit({ id: comment.id, text })}
                     cwd={workspaceRoot}
                     environmentId={environmentId}
                     completionScope={completionScope}
-                    label="Edit comment"
+                    label={gt`Edit comment`}
                     saving={savingEdit}
                     onSave={(body) => void saveEdit(comment.id, body)}
-                    onCancel={() => setEditingId(null)}
+                    onCancel={() => setEdit(null)}
                   />
                 ) : (
                   <div className="mt-1 flex items-start gap-1">
@@ -399,8 +465,8 @@ export function ReviewThreadCard({
                     />
                     {canEditComment(comment) ? (
                       <PullRequestEditButton
-                        aria-label="Edit comment"
-                        onClick={() => setEditingId(comment.id)}
+                        aria-label={gt`Edit comment`}
+                        onClick={() => setEdit({ id: comment.id, text: comment.body })}
                       />
                     ) : null}
                   </div>
@@ -416,7 +482,7 @@ export function ReviewThreadCard({
                 disabled={loadingMore}
                 onClick={() => void loadMore()}
               >
-                {loadingMore ? "Loading..." : "Load more comments"}
+                {loadingMore ? gt`Loading...` : gt`Load more comments`}
               </Button>
             </div>
           ) : null}
@@ -441,8 +507,8 @@ export function ReviewThreadCard({
                       size="sm"
                       completionScope={completionScope}
                       value={reply}
-                      placeholder="Reply"
-                      aria-label="Reply to this conversation"
+                      placeholder={gt({ context: "noun, placeholder" })`Reply`}
+                      aria-label={gt`Reply to this conversation`}
                       onValueChange={setReply}
                       onKeyDown={submitKeys({
                         value: reply,
@@ -456,7 +522,7 @@ export function ReviewThreadCard({
                     <div className="mt-2 flex flex-wrap items-center justify-end gap-2">
                       <TextFieldSpeechControls speech={speech} disabled={pending} />
                       <Button size="xs" variant="ghost" onClick={() => setReplying(false)}>
-                        Cancel
+                        <T>Cancel</T>
                       </Button>
                       <Button
                         size="xs"
@@ -467,7 +533,7 @@ export function ReviewThreadCard({
                         }
                         onClick={() => speech.submitAfterDictation((text) => void send(text))}
                       >
-                        Reply
+                        <T context="verb, button">Reply</T>
                       </Button>
                     </div>
                   </div>
@@ -475,7 +541,7 @@ export function ReviewThreadCard({
               </SpeechTextField>
             ) : (
               <Button size="xs" variant="ghost" className="mt-2" onClick={() => setReplying(true)}>
-                Reply
+                <T context="verb, button">Reply</T>
               </Button>
             )
           ) : null}

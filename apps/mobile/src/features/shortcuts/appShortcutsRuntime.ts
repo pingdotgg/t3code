@@ -4,6 +4,8 @@ import type { NavigationState } from "@react-navigation/native";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 
+import { whenRootNavigationReady } from "../../lib/rootNavigation";
+import { consumeAndroidLaunchIntent } from "../../native/androidLaunchIntent";
 import { environmentCatalog } from "../../connection/catalog";
 import {
   loadRecentThreadShortcuts,
@@ -50,7 +52,11 @@ export function createRecentThreadShortcuts(dependencies: RecentThreadShortcutsD
         () => undefined,
       );
     }
-    void dependencies.publish(next).catch((error: unknown) => {
+    publish(next);
+  };
+
+  const publish = (list: ReadonlyArray<RecentThreadShortcut>) => {
+    void dependencies.publish(list).catch((error: unknown) => {
       console.warn("[app-shortcuts] failed to update launcher shortcuts", error);
     });
   };
@@ -92,7 +98,17 @@ export function createRecentThreadShortcuts(dependencies: RecentThreadShortcutsD
       const kept = recents.filter(isSaved);
       if (kept.length !== recents.length) commit(kept);
     },
+    /** Publishes the current list again, for titles that follow the UI language. */
+    republish(): void {
+      if (recents !== null) publish(recents);
+    },
   };
+}
+
+let installedRecents: ReturnType<typeof createRecentThreadShortcuts> | null = null;
+
+export function republishAppShortcuts(): void {
+  installedRecents?.republish();
 }
 
 const activeThreadRefAtom = Atom.make<ScopedThreadRef | null>(null).pipe(
@@ -135,19 +151,45 @@ export function recordAppShortcutNavigationState(state: NavigationState): void {
  * initial Home route makes back return home instead of exiting the app.
  */
 export function installAppShortcuts(navigate: (href: string) => void): () => void {
+  let disposed = false;
+  let initialNavigationSuperseded = false;
   const initialHref = QuickActions.initial ? shortcutHref(QuickActions.initial) : null;
-  if (initialHref !== null) navigate(initialHref);
+  if (initialHref !== null) {
+    // Wait for root navigation readiness so Android's ReactContext has an attached currentActivity.
+    whenRootNavigationReady(() => {
+      if (disposed) return;
+      void consumeAndroidLaunchIntent("shortcut")
+        .then((shouldNavigate) => {
+          if (!disposed && !initialNavigationSuperseded && shouldNavigate) {
+            navigate(initialHref);
+          }
+        })
+        .catch((error: unknown) => {
+          console.warn("[app-shortcuts] failed to consume launch shortcut intent", error);
+          if (!disposed && !initialNavigationSuperseded) navigate(initialHref);
+        });
+    });
+  }
   const subscription = QuickActions.addListener((action) => {
     const href = shortcutHref(action);
-    if (href !== null) navigate(href);
+    if (href !== null) {
+      initialNavigationSuperseded = true;
+      navigate(href);
+    }
   });
-  if (Platform.OS !== "android") return () => subscription.remove();
+  if (Platform.OS !== "android") {
+    return () => {
+      disposed = true;
+      subscription.remove();
+    };
+  }
 
   const recents = createRecentThreadShortcuts({
     load: loadRecentThreadShortcuts,
     save: saveRecentThreadShortcuts,
     publish: (list) => QuickActions.setItems(buildShortcutActions(list)),
   });
+  installedRecents = recents;
   const unsubscribe = appAtomRegistry.subscribe(
     activeThreadShortcutAtom,
     (active) => recents.recordActiveThread(active),
@@ -161,6 +203,8 @@ export function installAppShortcuts(navigate: (href: string) => void): () => voi
     { immediate: true },
   );
   return () => {
+    disposed = true;
+    if (installedRecents === recents) installedRecents = null;
     subscription.remove();
     unsubscribe();
     unsubscribeCatalog();

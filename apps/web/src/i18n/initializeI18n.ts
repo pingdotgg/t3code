@@ -1,4 +1,4 @@
-import { initializeGTSPA } from "gt-react";
+import { initializeGT } from "gt-react";
 
 import { DEFAULT_LOCALE, SUPPORTED_LOCALES } from "./locales";
 
@@ -9,13 +9,11 @@ async function loadTranslations(locale: string): Promise<unknown> {
   return module.default;
 }
 
-/** Sets up GT's singletons. `onLocaleRequest` receives GT's own locale changes. */
-export function initializeI18n(onLocaleRequest: (locale: string) => void): void {
-  void initializeGTSPA({
+/** Sets up GT's singletons. `<I18nProvider>` names the locale and GT loads its catalog. */
+export function initializeI18n(): void {
+  initializeGT({
     defaultLocale: DEFAULT_LOCALE,
     locales: [...SUPPORTED_LOCALES],
-    locale: DEFAULT_LOCALE,
     loadTranslations,
-    _reload: (state) => onLocaleRequest(state.locale),
   });
 }

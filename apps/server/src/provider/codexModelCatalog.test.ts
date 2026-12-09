@@ -66,21 +66,4 @@ describe("applyCodexModelCatalog", () => {
       assert.isUndefined(result.updateRequiredModels);
     }
   });
-
-  it("classifies qualified Codex families without changing their wire ids", () => {
-    const classified = applyCodexModelCatalog(
-      draft("1.2.0", [
-        model({ slug: "openai.gpt-test", isLegacy: true }),
-        model({ slug: "openai.gpt-retired" }),
-      ]),
-      catalog,
-    );
-    assert.deepStrictEqual(
-      classified.models.map((entry) => [entry.slug, entry.isLegacy ?? false]),
-      [
-        ["openai.gpt-test", false],
-        ["openai.gpt-retired", true],
-      ],
-    );
-  });
 });

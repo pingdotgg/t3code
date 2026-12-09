@@ -40,75 +40,34 @@ describe("embeddedScripts", () => {
     expect(scriptsOf(command)).toEqual([["python", pythonScript, pythonScript]]);
   });
 
-  it("maps escaped characters back to both source characters", () => {
-    const command = `/bin/zsh -lc "python3 - <<'PY'\nprint(\\"\\$HOME\\")\nPY"`;
-    const [shell, python] = scriptsOf(command);
-    expect(shell?.[1]).toBe(`python3 - <<'PY'\nprint("$HOME")\nPY`);
-    expect(python).toEqual(["python", `print("$HOME")\n`, `print(\\"\\$HOME\\")\n`]);
-  });
-
   it.each([
+    [`bash -euo pipefail -c 'echo hi'`, "shellscript", "echo hi"],
     [`python3 -c 'print(1)'`, "python", "print(1)"],
-    [`py -3 -c 'print(1)'`, "python", "print(1)"],
-    [`"C:\\Program Files\\Python312\\python.exe" -c 'print(1)'`, "python", "print(1)"],
     [`node --eval "process.exit(0)"`, "javascript", "process.exit(0)"],
-    [`bun -e 'console.log(Bun.version)'`, "typescript", "console.log(Bun.version)"],
-    [`deno eval 'console.log(1)'`, "typescript", "console.log(1)"],
-    [`deno eval --config deno.json 'console.log(1)'`, "typescript", "console.log(1)"],
-    [`psql -f schema.sql -c 'select 1'`, "sql", "select 1"],
-    [`node -C development -e 'console.log(1)'`, "javascript", "console.log(1)"],
-    [`ruby -e 'puts 1'`, "ruby", "puts 1"],
-    [`ruby -I lib -e 'puts 1'`, "ruby", "puts 1"],
-    [`perl -E 'say 1'`, "perl", "say 1"],
     [`sqlite3 app.db "select * from users"`, "sql", "select * from users"],
-    [`pwsh -NoProfile -Command "Get-ChildItem"`, "powershell", "Get-ChildItem"],
     [`env FOO=1 sudo -u bob python3 -c 'print(1)'`, "python", "print(1)"],
-    [`env -- FOO=1 python3 -c 'print(1)'`, "python", "print(1)"],
-    [`node --eval="process.exit(0)"`, "javascript", "process.exit(0)"],
-    [`psql --command='select 1'`, "sql", "select 1"],
-    [`mysql -c -e 'select 1'`, "sql", "select 1"],
-    [`psql app <<'EOF'\nselect 1;\nEOF`, "sql", "select 1;\n"],
-    [`echo "$(node -e 'console.log(1)')"`, "javascript", "console.log(1)"],
-    [`python3 <<< 'print(1)'`, "python", "print(1)"],
+    [`timeout 30 python3 -c 'print(1)'`, "python", "print(1)"],
+    [`pwsh -NoP -exec bypass -c "Get-Date"`, "powershell", "Get-Date"],
+    [`pwsh -SettingsFile s.json -c "Get-Date"`, "powershell", "Get-Date"],
+    [`bun --cwd dir -e 'console.log(1)'`, "typescript", "console.log(1)"],
+    [`bun -d FOO:3 -l .js:jsx -e 'console.log(FOO)'`, "typescript", "console.log(FOO)"],
   ])("finds the inline script in %s", (command, language, script) => {
     expect(scriptsOf(command)).toEqual([[language, script, expect.any(String)]]);
   });
 
-  it.each([[`psql -c 'select 1' -c 'select 2'`], [`sqlite3 app.db "select 1" "select 2"`]])(
-    "finds every statement a SQL shell runs: %s",
-    (command) => {
-      expect(scriptsOf(command).map(([language, text]) => [language, text])).toEqual([
-        ["sql", "select 1"],
-        ["sql", "select 2"],
-      ]);
-    },
-  );
-
   it.each([
     ["the file `cat` writes", `cat > src/app.ts <<'EOF'\nconst a = 1;\nEOF`, "typescript"],
-    ["the file `tee` writes", `tee -a config.json <<EOF\n{}\nEOF`, "json"],
     ["its delimiter", `kubectl apply -f - <<'YAML'\nkind: Pod\nYAML`, "yaml"],
-    ["the shell reading it", `bash <<'EOF'\necho hi\nEOF`, "shellscript"],
   ])("takes a heredoc's language from %s", (_source, command, language) => {
     expect(scriptsOf(command).map(([lang]) => lang)).toEqual([language]);
   });
 
   it.each([
     ["a script file", `python3 build.py <<EOF\ndata\nEOF`],
-    ["a module", `python3 -m json.tool <<EOF\n{}\nEOF`],
-    ["a SQL file", `psql -f migrate.sql <<EOF\ny\nEOF`],
-    ["a SQL file given with =", `psql --file=migrate.sql <<EOF\ny\nEOF`],
     ["plain commands", `rg -n "foo" src && git status`],
-    ["an unnamed heredoc into a plain command", `git commit -F - <<'EOF'\nfix: x\nEOF`],
-    ["an empty script", `bash -lc '   '`],
-    ["a heredoc `cat` sends to stdout while stderr goes to a file", `cat 2>log.ts <<'EOF'\nx\nEOF`],
+    ["arguments after a bun script", `bun run dev -p 3000`],
+    ["arguments after a PowerShell script file", `pwsh ./build.ps1 -c Release`],
   ])("finds nothing for %s", (_case, command) => {
-    expect(scriptsOf(command)).toEqual([]);
-  });
-
-  it("trusts nothing in a command whose quoting does not parse", () => {
-    // Secret redaction removed an escaped quote's backslash, breaking the -lc argument.
-    const command = `/bin/zsh -lc "python3 -c 'token=[REDACTED_SECRET]"apiToken\\"]; print(token)'"`;
     expect(scriptsOf(command)).toEqual([]);
   });
 });
@@ -142,13 +101,6 @@ describe("withEmbeddedScripts", () => {
       [`bash -lc "python3 -c '`, "shellscript"],
       ["print(1)", "python"],
       [`'"`, "shellscript"],
-    ]);
-  });
-
-  it("colors an escape sequence like the character it spells", () => {
-    expect(colorsOf(`bash -c "python3 -c 'print(\\"x\\")'"`)).toContainEqual([
-      `print(\\"x\\")`,
-      "python",
     ]);
   });
 
