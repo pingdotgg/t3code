@@ -1247,6 +1247,26 @@ describe("resolveAutomaticDraftFallbackSync", () => {
         previousResolutionSelection: fallbackB,
       }),
     ).toEqual(defaultSelection);
+    // An option-only change to the resolved fallback reaches an automatic draft too.
+    const fallbackBWithOptions = {
+      ...fallbackB,
+      options: [{ id: "reasoningEffort", value: "high" }],
+    };
+    expect(
+      resolveAutomaticDraftFallbackSync({
+        draft: draftWith(fallbackB, false, true),
+        fallbackSelection: fallbackBWithOptions,
+        previousResolutionSelection: fallbackB,
+      }),
+    ).toEqual(fallbackBWithOptions);
+    // …but not a carried one keeping its own options on the same model.
+    expect(
+      resolveAutomaticDraftFallbackSync({
+        draft: draftWith(fallbackB),
+        fallbackSelection: fallbackBWithOptions,
+        previousResolutionSelection: defaultSelection,
+      }),
+    ).toBeNull();
   });
 
   it("moves a draft seeded with the default when resolution first falls back", () => {

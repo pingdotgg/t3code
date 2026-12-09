@@ -540,10 +540,15 @@ export function SettingsRow({
         ) : null}
       </div>
       {/* Rows managed through the `managed` prop render their own read-only children, kept readable. */}
-      {(unavailable || managedBy !== undefined) && children ? (
+      {unavailable && children ? (
         <div inert className="opacity-50">
           {children}
         </div>
+      ) : managedBy !== undefined && children ? (
+        // A disabled fieldset blocks editing while keeping locked values readable.
+        <fieldset disabled className="m-0 min-w-0 border-0 p-0 opacity-50">
+          {children}
+        </fieldset>
       ) : (
         children
       )}

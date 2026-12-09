@@ -20,6 +20,7 @@ import {
   latestUnheldRun,
   usageLimitRunPresentedAsLatest,
 } from "@t3tools/shared/orchestrationV2ThreadError";
+import * as Equal from "effect/Equal";
 import * as Option from "effect/Option";
 import type { SetStateAction } from "react";
 import {
@@ -577,7 +578,12 @@ export function resolveAutomaticDraftFallbackSync(input: {
   if (!current) return input.fallbackSelection;
   const sameModel = (selection: ModelSelection) =>
     selection.instanceId === current.instanceId && selection.model === current.model;
-  if (sameModel(input.fallbackSelection)) return null;
+  if (
+    sameModel(input.fallbackSelection) &&
+    Equal.equals(current.options, input.fallbackSelection.options)
+  ) {
+    return null;
+  }
   const automatic =
     input.draft?.modelSelectionAutomatic === true ||
     (input.previousResolutionSelection !== null &&
