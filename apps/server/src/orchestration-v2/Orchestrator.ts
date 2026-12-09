@@ -108,6 +108,7 @@ import { userFacingDispatchErrorMessage } from "./UserFacingErrors.ts";
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
 import { withoutParentSpan } from "../serverActivation.ts";
 import { recordThreadOpen } from "@t3tools/shared/paletteSearch";
+import { threadMatchesGroupRule } from "@t3tools/shared/threadGroupRule";
 import { isSlashCommand } from "@t3tools/shared/composerTrigger";
 import {
   backgroundWorkHoldsCompletion,
@@ -119,6 +120,7 @@ import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as Exit from "effect/Exit";
 import * as FiberMap from "effect/FiberMap";
 import * as FiberSet from "effect/FiberSet";
@@ -238,7 +240,7 @@ import {
   isForkableSourceRunStatus,
   ThreadForkServiceV2,
 } from "./ThreadForkService.ts";
-import { newGroupFor } from "./threadGroups.ts";
+import { groupToStore, handPlaced, newGroupFor } from "./threadGroups.ts";
 import { planThreadDeletion } from "./ThreadDeletion.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ServerSettings from "../serverSettings.ts";
@@ -4388,7 +4390,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const group =
       command.group !== undefined &&
       (yield* serverSettings.getSettings.pipe(Effect.orDie)).threadGroupsEnabled
-        ? command.group
+        ? handPlaced(command.group)
         : undefined;
     const thread: OrchestrationV2AppThread = {
       createdBy: command.createdBy,
@@ -4864,7 +4866,43 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           cause: "The thread group changed. Review its membership and try again.",
         });
       }
-      if (sameGroup(command.group)) return;
+      // Filers read before they dispatch, and an archive can land in between. Checked here, under
+      // the dispatch lock, so no rule or topic filer files or removes an archived thread.
+      if (command.byRule === true && thread.archivedAt !== null) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: "The thread is archived, so its group rules no longer file it.",
+        });
+      }
+      // Same race for a branch or worktree change: the rule must still match under the lock.
+      if (
+        command.byRule === true &&
+        command.byTopic !== true &&
+        command.group !== null &&
+        command.rule &&
+        !threadMatchesGroupRule(command.rule, thread)
+      ) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: "The thread's branch or worktree no longer matches the group's rule.",
+        });
+      }
+      // And the reverse: a filer that read the old branch must not move a thread its rule now holds.
+      if (
+        command.byRule === true &&
+        thread.group &&
+        command.group?.id !== thread.group.id &&
+        threadMatchesGroupRule(thread.group.rule, thread)
+      ) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: "The thread's branch or worktree matches its group's rule again.",
+        });
+      }
+      if (Equal.equals(groupToStore(thread.group, command), thread.group ?? null)) return;
     }
     if (
       command.type === "thread.metadata.update" &&
@@ -5575,7 +5613,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         case "thread.tool-overrides.set":
           return { ...thread, toolOverrides: command.toolOverrides };
         case "thread.group.set":
-          return { ...thread, group: command.group };
+          return { ...thread, group: groupToStore(thread.group, command) };
         case "thread.tag.set": {
           const current = thread.tags ?? [];
           return {
@@ -6674,7 +6712,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const groupsFork =
       command.sideChat !== true &&
       (yield* serverSettings.getSettings.pipe(Effect.orDie)).threadGroupsEnabled;
-    const sourceGroup = sourceProjection.thread.group ?? undefined;
+    const sourceGroup = sourceProjection.thread.group
+      ? handPlaced(sourceProjection.thread.group)
+      : undefined;
     const madeGroup =
       groupsFork && sourceGroup === undefined ? newGroupFor(sourceProjection.thread) : undefined;
     const group = groupsFork ? (sourceGroup ?? madeGroup) : undefined;

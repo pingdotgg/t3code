@@ -228,6 +228,10 @@
       "types": "./src/String.ts",
       "import": "./src/String.ts"
     },
+    "./threadGroupRule": {
+      "types": "./src/threadGroupRule.ts",
+      "import": "./src/threadGroupRule.ts"
+    },
     "./projectScripts": {
       "types": "./src/projectScripts.ts",
       "import": "./src/projectScripts.ts"

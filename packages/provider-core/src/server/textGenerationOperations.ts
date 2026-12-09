@@ -100,6 +100,9 @@ export const decodeJsonReply = <S extends Schema.Top>(
   );
 };
 
+/** The topic group a title call chose. The output schema only has the key when it offered groups. */
+export const topicGroupId = (value: unknown) => (typeof value === "string" ? value : null);
+
 export const generatedThreadTitle = (raw: string) => {
   const title = sanitizeThreadTitle(raw);
   // Some models echo the output schema's key instead of a title.
@@ -202,11 +205,13 @@ export function fromRunner(
         linkedContext: input.linkedContext,
         attachments: input.attachments,
         instructions: input.instructions,
+        topicGroups: input.topicGroups,
       }),
     });
     return {
       title: yield* generatedThreadTitle(generated.title),
       ...(generated.needsRefinement ? { needsRefinement: true } : {}),
+      ...("groupId" in generated ? { topicGroupId: topicGroupId(generated.groupId) } : {}),
     };
   });
 

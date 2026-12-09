@@ -8048,6 +8048,23 @@
   "44ef83b3044fe629": "Thread-Gruppe konnte nicht aktualisiert werden",
   "69b4919df47f81df": "Prüfe die Verbindung und versuche es erneut.",
   "e383e5fef833243b": "Gruppe umbenennen",
+  "21f8efe601147a0f": "Neue Threads sammeln…",
+  "45f575476350be27": "Neue Threads sammeln",
+  "d040b32c9d09d371": "Neue Threads auf diesem Rechner treten der Gruppe bei, wenn ihr Branch oder Worktree passt. Nutze * als Platzhalter und schreibe jedes Muster in eine eigene Zeile. Mit „Nach Thema“ ordnet das Titelmodell einen Thread zu, dessen Thema zur Gruppe passt.",
+  "d3ff18ecff03e918": "Nach Thema",
+  "1291273f8193891a": [
+    "Speichern ändert die Regel nur auf ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "."
+  ],
+  "d522c1730a4ea091": "Die Regel gilt für jeden Rechner in der Gruppe.",
+  "f9d25f824d1751b1": "Branches",
+  "ef49ce3576644b44": "Worktrees",
+  "332afc4a30afd978": "Passende Threads hinzufügen",
+  "628cf69d04923728": "Keine passenden Threads gefunden",
   "016a8894ec3445da": "Gruppierung aufheben",
   "3f6d72fd4277b411": "Zur Gruppe hinzufügen",
   "1d712cbfb1c36bc6": "Gruppenname",

@@ -27,6 +27,8 @@ import {
   ChevronDownIcon,
   CircleCheckIcon,
   EllipsisIcon,
+  FolderInputIcon,
+  ListFilterIcon,
   PencilIcon,
   PinIcon,
   PinOffIcon,
@@ -191,6 +193,8 @@ export function useSidebarOutlines(input: {
 export function SidebarThreadGroup(props: {
   outline: Outline;
   canEdit: boolean;
+  /** Read when the menu opens: setting a group's rule takes settings write, as the server checks. */
+  canSetRule: () => boolean;
   canSettle: boolean;
   canPin: boolean;
   /** Pins the threads under the heading, or in Pinned unpins every pinned thread of the group. */
@@ -205,7 +209,11 @@ export function SidebarThreadGroup(props: {
   snoozeNow: string;
   onSnooze: (choice: Pick<SnoozePreset, "snoozedUntil">) => void;
   onWake: () => void;
-  onEdit: (action: "rename" | "dissolve") => void;
+  onEdit: (action: "rename" | "dissolve" | "rule") => void;
+  /** Read when the menu opens: null when no copy has a branch or worktree rule. */
+  canAddRelated: () => boolean | null;
+  /** Files the ungrouped threads that match the group's rule. */
+  onAddRelated: () => void;
   /** Read when the menu opens: the projects and machines a new thread in the group can start in. */
   newThreadDestinations: () => readonly ThreadGroupDestination[];
   onNewThread: (projectRef: ScopedProjectRef) => void;
@@ -219,12 +227,16 @@ export function SidebarThreadGroup(props: {
   const m = useMessages();
   const [presets, setPresets] = useState<readonly SnoozePreset[]>([]);
   const [destinations, setDestinations] = useState<readonly ThreadGroupDestination[]>([]);
+  const [canSetRule, setCanSetRule] = useState(false);
+  const [canAddRelated, setCanAddRelated] = useState<boolean | null>(null);
   const { environmentId } = members[0]!;
   const [menuOpen, setMenuOpen] = useState(false);
   // Right click opens the menu at the pointer; the ⋯ button opens it under the button.
   const [menuPoint, setMenuPoint] = useState<{ x: number; y: number } | null>(null);
   const prepareMenu = () => {
     setDestinations(props.newThreadDestinations());
+    setCanSetRule(props.canSetRule());
+    setCanAddRelated(props.canAddRelated());
     if (!snoozed)
       setPresets(resolveSnoozePresets(new Date(), props.timestampFormat, environmentId, m));
   };
@@ -450,6 +462,16 @@ export function SidebarThreadGroup(props: {
             <PencilIcon />
             <T>Rename group</T>
           </MenuItem>
+          <MenuItem disabled={!canSetRule} onClick={() => props.onEdit("rule")}>
+            <ListFilterIcon />
+            <T>Collect new threads…</T>
+          </MenuItem>
+          {canAddRelated !== null ? (
+            <MenuItem disabled={!canAddRelated} onClick={props.onAddRelated}>
+              <FolderInputIcon />
+              <T>Add related threads</T>
+            </MenuItem>
+          ) : null}
           <MenuItem disabled={!props.canEdit} onClick={() => props.onEdit("dissolve")}>
             <UngroupIcon />
             <T>Ungroup threads</T>

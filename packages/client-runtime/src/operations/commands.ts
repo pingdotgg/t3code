@@ -28,6 +28,7 @@ import {
   type RuntimeMode,
   type RuntimeRequestId,
   type ThreadGroup,
+  type ThreadGroupRule,
   type ThreadId,
   type ThreadToolOverrides,
   type ThreadEnvMode,
@@ -181,6 +182,8 @@ export interface SetThreadGroupInput extends ThreadCommandInput {
   readonly group: ThreadGroup | null;
   /** The group the caller saw. A thread that changed group since then rejects the edit. */
   readonly expectedGroup?: ThreadGroup | null;
+  /** Sets (null clears) the group's rule. Absent: the thread's own group keeps its rule. */
+  readonly rule?: ThreadGroupRule | null;
 }
 
 interface StartThreadBootstrap {
@@ -855,6 +858,7 @@ export const setThreadGroup = Effect.fn("EnvironmentCommands.setThreadGroup")(fu
     threadId: input.threadId,
     group: input.group,
     ...(input.expectedGroup === undefined ? {} : { expectedGroup: input.expectedGroup }),
+    ...(input.rule === undefined ? {} : { rule: input.rule }),
   });
 });
 

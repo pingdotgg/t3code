@@ -8032,6 +8032,23 @@
   "44ef83b3044fe629": "Le groupe du fil n’a pas pu être mis à jour",
   "69b4919df47f81df": "Vérifiez la connexion et réessayez.",
   "e383e5fef833243b": "Renommer le groupe",
+  "21f8efe601147a0f": "Regrouper les nouveaux fils…",
+  "45f575476350be27": "Regrouper les nouveaux fils",
+  "d040b32c9d09d371": "Les nouveaux fils de cette machine rejoignent le groupe quand leur branche ou leur worktree correspond. Utilisez * comme joker et mettez chaque motif sur sa propre ligne. Par sujet laisse le modèle de titres ajouter au groupe un fil dont le sujet lui correspond.",
+  "d3ff18ecff03e918": "Par sujet",
+  "1291273f8193891a": [
+    "L’enregistrement modifie la règle uniquement sur ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "."
+  ],
+  "d522c1730a4ea091": "La règle s’applique à chaque machine du groupe.",
+  "f9d25f824d1751b1": "Branches",
+  "ef49ce3576644b44": "Worktrees",
+  "332afc4a30afd978": "Ajouter les fils associés",
+  "628cf69d04923728": "Aucun fil associé trouvé",
   "016a8894ec3445da": "Dissocier les fils",
   "3f6d72fd4277b411": "Ajouter à un groupe",
   "1d712cbfb1c36bc6": "Nom du groupe",

@@ -7985,6 +7985,23 @@
   "44ef83b3044fe629": "Não foi possível atualizar o grupo da thread",
   "69b4919df47f81df": "Verifique a conexão e tente novamente.",
   "e383e5fef833243b": "Renomear grupo",
+  "21f8efe601147a0f": "Reunir novos threads…",
+  "45f575476350be27": "Reunir novos threads",
+  "d040b32c9d09d371": "Novos threads nesta máquina entram no grupo quando o branch ou o worktree corresponde. Use * como curinga e coloque cada padrão em uma linha. Por tema permite que o modelo de títulos coloque no grupo um thread cujo assunto combine com ele.",
+  "d3ff18ecff03e918": "Por tema",
+  "1291273f8193891a": [
+    "Salvar altera a regra apenas em ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "."
+  ],
+  "d522c1730a4ea091": "A regra vale para todas as máquinas do grupo.",
+  "f9d25f824d1751b1": "Branches",
+  "ef49ce3576644b44": "Worktrees",
+  "332afc4a30afd978": "Adicionar threads relacionados",
+  "628cf69d04923728": "Nenhum thread relacionado encontrado",
   "016a8894ec3445da": "Desagrupar threads",
   "3f6d72fd4277b411": "Adicionar ao grupo",
   "1d712cbfb1c36bc6": "Nome do grupo",

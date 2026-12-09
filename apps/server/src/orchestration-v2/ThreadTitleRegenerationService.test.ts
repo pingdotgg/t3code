@@ -31,6 +31,7 @@ import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
+import * as ThreadGroupRules from "./ThreadGroupRules.ts";
 import * as ThreadTitleRegeneration from "./ThreadTitleRegenerationService.ts";
 import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
 import { placeholderThreadTitle } from "./placeholderThreadTitle.ts";
@@ -53,6 +54,7 @@ const adapter = {
 function makeHarness(
   options: {
     readonly generateTitle?: TextGeneration.TextGeneration["Service"]["generateThreadTitle"];
+    readonly threadGroupsEnabled?: boolean;
   } = {},
 ) {
   const layerDatabase = SqlitePersistence.layerMemory;
@@ -60,9 +62,15 @@ function makeHarness(
   const layerOrchestrator = ProviderReplayHarness.layerWithRegistry(
     { name: "thread-title-regeneration" },
     layerRegistry,
-    { databaseLayer: layerDatabase, runEffectWorker: false },
+    {
+      databaseLayer: layerDatabase,
+      runEffectWorker: false,
+      threadGroupsEnabled: options.threadGroupsEnabled ?? false,
+    },
   );
-  const layerServerSettings = ServerSettings.layerTest({});
+  const layerServerSettings = ServerSettings.layerTest({
+    threadGroupsEnabled: options.threadGroupsEnabled ?? false,
+  });
   const layerThreadManagement = ThreadManagement.layer.pipe(
     Layer.provide(layerOrchestrator),
     Layer.provide(layerServerSettings),
@@ -103,6 +111,10 @@ function makeHarness(
         layerThreadManagement,
         layerProjectedProjects,
         Layer.mock(TextGeneration.TextGeneration)({ generateThreadTitle }),
+        ThreadGroupRules.layer.pipe(
+          Layer.provide(layerOrchestrator),
+          Layer.provide(layerServerSettings),
+        ),
         layerServerSettings,
         NodeServices.layer,
       ),
@@ -124,6 +136,7 @@ function createThread(input: {
   readonly command: string;
   readonly thread: string;
   readonly worktreePath?: string;
+  readonly projectId?: ProjectId;
 }) {
   return Effect.gen(function* () {
     const threads = yield* ThreadManagement.ThreadManagementService;
@@ -132,8 +145,8 @@ function createThread(input: {
       type: "thread.create",
       commandId: CommandId.make(input.command),
       threadId,
-      projectId,
-      title: "Seed title",
+      projectId: input.projectId ?? projectId,
+      title: input.projectId ? "Other project title" : "Seed title",
       modelSelection,
       runtimeMode: "full-access",
       interactionMode: "default",
@@ -540,6 +553,103 @@ describe("ThreadTitleRegenerationService", () => {
           assert.equal(fork.thread.title, "Generated title");
         }).pipe(Effect.provide(harness.layer));
       }),
+  );
+
+  it.effect("files an ungrouped thread into the topic group its title call chose", () =>
+    Effect.gen(function* () {
+      let duringTitle: Effect.Effect<void> = Effect.void;
+      const harness = makeHarness({
+        threadGroupsEnabled: true,
+        generateTitle: () =>
+          duringTitle.pipe(Effect.as({ title: "Android keyboard", topicGroupId: "mobile" })),
+      });
+      yield* Effect.gen(function* () {
+        const threads = yield* ThreadManagement.ThreadManagementService;
+        const titleRegeneration = yield* ThreadTitleRegeneration.ThreadTitleRegenerationService;
+        const mobile = { id: "mobile", name: "Mobile app", rule: { topic: true } };
+        const member = yield* createThread({ command: "topic:member", thread: "topic:member" });
+        yield* threads.dispatch({
+          type: "thread.group.set",
+          commandId: CommandId.make("topic:member:group"),
+          threadId: member,
+          group: mobile,
+          rule: mobile.rule,
+        });
+        // Another project's titles stay out of this project's title call.
+        const elsewhere = yield* createThread({
+          command: "topic:elsewhere",
+          thread: "topic:elsewhere",
+          projectId: ProjectId.make("project:other"),
+        });
+        yield* threads.dispatch({
+          type: "thread.group.set",
+          commandId: CommandId.make("topic:elsewhere:group"),
+          threadId: elsewhere,
+          group: mobile,
+          rule: mobile.rule,
+        });
+        const threadId = yield* createThread({ command: "topic:new", thread: "topic:new" });
+        yield* dispatchUserMessage({
+          command: "topic:new:message",
+          threadId,
+          text: "The keyboard covers the composer on Android",
+        });
+        const regenerateId = yield* armRegeneration({ command: "topic:new:again", threadId });
+        yield* titleRegeneration.execute({
+          threadId,
+          requestId: regenerateId,
+          kind: { type: "regenerate" },
+        });
+        assert.isUndefined(harness.generateThreadTitle.mock.calls[0]?.[0]?.topicGroups);
+        const requestId = yield* armRegeneration({ command: "topic:new:title", threadId });
+        const messageId = MessageId.make("topic:new:message:message");
+
+        yield* titleRegeneration.execute({
+          threadId,
+          requestId,
+          kind: { type: "initial", messageId },
+        });
+
+        assert.deepEqual(harness.generateThreadTitle.mock.calls[1]?.[0]?.topicGroups, [
+          { id: "mobile", name: "Mobile app", examples: ["Seed title"] },
+        ]);
+        const projection = yield* threads.getThreadProjection(threadId);
+        assert.deepEqual(projection.thread.group, {
+          ...mobile,
+          filedBy: "rule",
+          filedByTopic: true,
+        });
+
+        // A thread archived while its title call ran stays out of the group.
+        const archived = yield* createThread({
+          command: "topic:archived",
+          thread: "topic:archived",
+        });
+        yield* dispatchUserMessage({
+          command: "topic:archived:message",
+          threadId: archived,
+          text: "The Android build fails",
+        });
+        duringTitle = threads
+          .dispatch({
+            type: "thread.archive",
+            commandId: CommandId.make("topic:archived:archive"),
+            threadId: archived,
+          })
+          .pipe(Effect.asVoid, Effect.orDie);
+        yield* titleRegeneration.execute({
+          threadId: archived,
+          requestId: yield* armRegeneration({
+            command: "topic:archived:title",
+            threadId: archived,
+          }),
+          kind: { type: "initial", messageId: MessageId.make("topic:archived:message:message") },
+        });
+        assert.isUndefined(
+          (yield* threads.getThreadProjection(archived)).thread.group ?? undefined,
+        );
+      }).pipe(Effect.provide(harness.layer));
+    }),
   );
 
   it.effect("clears the marker and keeps the title when generation fails", () =>

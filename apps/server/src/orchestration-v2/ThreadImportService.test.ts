@@ -104,12 +104,17 @@ it.effect("an import writes the conversation as imported history, once", () =>
       const imports = yield* ThreadImportService.ThreadImportService;
       const projections = yield* ProjectionStore.ProjectionStoreV2;
 
-      const first = yield* imports.importThread(request);
+      const group = { id: "remote", name: "Remote work" };
+      const first = yield* imports.importThread({
+        ...request,
+        group: { ...group, rule: { branches: ["feature/*"] }, filedBy: "rule" },
+      });
       assert.isTrue(first.created);
       assert.equal(first.runId, RunId.make("run:continued"));
       const projection = yield* projections.getThreadProjection(first.threadId);
       assert.equal(projection.thread.historyOrigin, "v1_import");
       assert.deepEqual(projection.thread.linkOrigin, request.linkOrigin);
+      assert.deepEqual(projection.thread.group, group);
       assert.deepEqual(
         projection.messages.map((message) => [message.role, message.text, message.runId]),
         history.map((message) => [message.role, message.text, null]),
@@ -157,7 +162,11 @@ it.effect("a continuation failure still confirms the imported thread", () =>
     const dispatched = yield* Ref.make<ReadonlyArray<CommandId>>([]);
     yield* Effect.gen(function* () {
       const imports = yield* ThreadImportService.ThreadImportService;
-      const first = yield* imports.importThread(request);
+      const group = { id: "remote", name: "Remote work" };
+      const first = yield* imports.importThread({
+        ...request,
+        group: { ...group, rule: { branches: ["feature/*"] }, filedBy: "rule" },
+      });
       assert.isTrue(first.created);
       assert.isNull(first.runId);
       const retried = yield* imports.importThread(request);

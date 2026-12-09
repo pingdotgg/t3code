@@ -84,6 +84,7 @@ import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import * as LegacyV1ThreadImporter from "./legacy/LegacyV1ThreadImporter.ts";
 import * as Orchestrator from "./Orchestrator.ts";
+import * as ThreadGroupRules from "./ThreadGroupRules.ts";
 import { ROLLBACK_FAILED_MESSAGE } from "./CheckpointRollbackService.ts";
 import * as EffectWorker from "./EffectWorker.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
@@ -3945,8 +3946,242 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
             Effect.map((projection) => projection.thread.group ?? null),
           );
       assert.deepEqual(yield* createdGroup("lifecycle-grouped-create"), group);
+      // A rule files a new ungrouped thread, then moves it out when its branch stops matching.
+      const ruled = { ...group, rule: { branches: ["Feature/*"], topic: true } };
+      // Setting a rule reaches every member on this machine, archived ones included.
+      const archivedMemberId = ThreadId.make("lifecycle-rule-archived-member");
+      yield* orchestrator.dispatch({
+        ...create,
+        commandId: CommandId.make("lifecycle-rule-archived-member-create"),
+        threadId: archivedMemberId,
+        group,
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.archive",
+        commandId: CommandId.make("lifecycle-rule-archived-member-archive"),
+        threadId: archivedMemberId,
+      });
+      yield* (yield* ThreadManagementService.ThreadManagementService).setGroupRule({
+        groupId: group.id,
+        rule: ruled.rule,
+      });
+      assert.deepEqual(
+        (yield* orchestrator.getThreadProjection(archivedMemberId)).thread.group,
+        ruled,
+      );
+      // A filer never takes an archived thread out of its group.
+      assert.instanceOf(
+        yield* orchestrator
+          .dispatch({
+            type: "thread.group.set",
+            commandId: CommandId.make("lifecycle-rule-archived-member-remove"),
+            threadId: archivedMemberId,
+            group: null,
+            expectedGroup: group,
+            byRule: true,
+          })
+          .pipe(Effect.flip),
+        Orchestrator.OrchestratorDispatchError,
+      );
+      // An older client's rename sends no rule, and the group keeps it.
+      const renamed = { ...group, name: "Remote handoff" };
+      yield* orchestrator.dispatch({
+        type: "thread.group.set",
+        commandId: CommandId.make("lifecycle-group-rule-rename"),
+        threadId,
+        group: renamed,
+        expectedGroup: group,
+      });
+      assert.deepEqual(shellOf(yield* orchestrator.getShellSnapshot()).group, {
+        ...ruled,
+        name: renamed.name,
+      });
+      const rules = yield* ThreadGroupRules.ThreadGroupRules.pipe(
+        Effect.provide(ThreadGroupRules.layer),
+      );
+      const fileAndRead = (id: ThreadId) =>
+        rules.fileThread(id).pipe(
+          Effect.andThen(orchestrator.getThreadProjection(id)),
+          Effect.map((projection) => projection.thread.group ?? null),
+        );
+      const filedId = ThreadId.make("lifecycle-rule-filed");
+      yield* orchestrator.dispatch({
+        ...create,
+        commandId: CommandId.make("lifecycle-rule-filed-create"),
+        threadId: filedId,
+        branch: "feature/login",
+      });
+      // A later branch change files no loose thread: the user may have taken it out.
+      yield* rules.fileThread(filedId, true);
+      assert.isNull((yield* orchestrator.getThreadProjection(filedId)).thread.group ?? null);
+      assert.deepEqual(yield* fileAndRead(filedId), { ...ruled, filedBy: "rule" });
+      assert.deepEqual(yield* fileAndRead(threadId), { ...ruled, name: renamed.name });
+      // An agent's launch joins its own group, so the rule leaves the launched thread alone.
+      const launchedId = ThreadId.make("lifecycle-rule-launched");
+      yield* orchestrator.dispatch({
+        ...create,
+        commandId: CommandId.make("lifecycle-rule-launched-create"),
+        threadId: launchedId,
+        branch: "feature/launch",
+        createdBy: "agent",
+        creationSource: "mcp",
+      });
+      assert.isNull(yield* fileAndRead(launchedId));
+      // A copy that carries another machine's rule joins without it.
+      yield* orchestrator.dispatch({
+        type: "thread.group.set",
+        commandId: CommandId.make("lifecycle-rule-copy-join"),
+        threadId: launchedId,
+        group: ruled,
+        expectedGroup: null,
+      });
+      assert.deepEqual((yield* orchestrator.getThreadProjection(launchedId)).thread.group, group);
+      const archivedId = ThreadId.make("lifecycle-rule-archived");
+      yield* orchestrator.dispatch({
+        ...create,
+        commandId: CommandId.make("lifecycle-rule-archived-create"),
+        threadId: archivedId,
+        branch: "feature/archived",
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.archive",
+        commandId: CommandId.make("lifecycle-rule-archived-archive"),
+        threadId: archivedId,
+      });
+      assert.isNull(yield* fileAndRead(archivedId));
+      // A filer that read the thread before it was archived is refused at dispatch.
+      yield* orchestrator
+        .dispatch({
+          type: "thread.group.set",
+          commandId: CommandId.make("lifecycle-rule-archived-late-file"),
+          threadId: archivedId,
+          group: ruled,
+          expectedGroup: null,
+          rule: ruled.rule,
+          byRule: true,
+        })
+        .pipe(Effect.flip);
+      assert.isNull((yield* orchestrator.getThreadProjection(archivedId)).thread.group ?? null);
+      yield* orchestrator.dispatch({
+        type: "thread.metadata.update",
+        commandId: CommandId.make("lifecycle-rule-filed-branch"),
+        threadId: filedId,
+        branch: "main",
+      });
+      assert.isNull(yield* fileAndRead(filedId));
+      // A filer that read the branch before it changed is refused at dispatch.
+      yield* orchestrator
+        .dispatch({
+          type: "thread.group.set",
+          commandId: CommandId.make("lifecycle-rule-stale-branch-file"),
+          threadId: filedId,
+          group: ruled,
+          expectedGroup: null,
+          rule: ruled.rule,
+          byRule: true,
+        })
+        .pipe(Effect.flip);
+      assert.isNull((yield* orchestrator.getThreadProjection(filedId)).thread.group ?? null);
+      // A new worktree starts empty, takes a temporary branch, then gets its real name.
+      const worktreeId = ThreadId.make("lifecycle-rule-worktree");
+      yield* orchestrator.dispatch({
+        ...create,
+        commandId: CommandId.make("lifecycle-rule-worktree-create"),
+        threadId: worktreeId,
+      });
+      const rename = (step: string, branch: string) =>
+        orchestrator.dispatch({
+          type: "thread.metadata.update",
+          commandId: CommandId.make(`lifecycle-rule-worktree-${step}`),
+          threadId: worktreeId,
+          branch,
+          worktreePath: "/work/lifecycle-worktree",
+        });
+      yield* rename("temporary", "t3/abcd1234");
+      // Created before the filer starts, so only adding related threads files it.
+      const relatedId = ThreadId.make("lifecycle-rule-related");
+      yield* orchestrator.dispatch({
+        ...create,
+        commandId: CommandId.make("lifecycle-rule-related-create"),
+        threadId: relatedId,
+        branch: "feature/related",
+      });
+      // Started after the temporary branch, so the real name is the only event it reacts to.
+      yield* rules.start();
+      // A tag on an ungrouped thread is not taking it out of a group.
+      yield* orchestrator.dispatch({
+        type: "thread.tag.set",
+        commandId: CommandId.make("lifecycle-rule-worktree-tag"),
+        threadId: worktreeId,
+        tag: "demo",
+        tagged: true,
+      });
+      const named = (yield* orchestrator.getShellSnapshot()).snapshotSequence;
+      yield* rename("named", "feature/login");
+      yield* orchestrator.streamDomainEventsFrom(named).pipe(
+        Stream.filter(
+          (event) => event.type === "thread.tags-updated" && event.threadId === worktreeId,
+        ),
+        Stream.take(1),
+        Stream.runDrain,
+      );
+      assert.deepEqual((yield* orchestrator.getThreadProjection(worktreeId)).thread.group, {
+        ...ruled,
+        filedBy: "rule",
+      });
+      // A filer that read a branch before it matched again is refused at dispatch.
+      const matchedRemoval = yield* orchestrator
+        .dispatch({
+          type: "thread.group.set",
+          commandId: CommandId.make("lifecycle-rule-stale-branch-remove"),
+          threadId: worktreeId,
+          group: null,
+          expectedGroup: { ...ruled, filedBy: "rule" },
+          byRule: true,
+        })
+        .pipe(Effect.flip);
+      assert.instanceOf(matchedRemoval, Orchestrator.OrchestratorDispatchError);
+      assert.deepEqual((yield* orchestrator.getThreadProjection(worktreeId)).thread.group, {
+        ...ruled,
+        filedBy: "rule",
+      });
+      // A thread the title model filed by topic never matched the globs, so it stays.
+      yield* orchestrator.dispatch({
+        type: "thread.group.set",
+        commandId: CommandId.make("lifecycle-rule-topic"),
+        threadId: filedId,
+        group: ruled,
+        rule: ruled.rule,
+        byRule: true,
+        byTopic: true,
+      });
+      assert.deepEqual(yield* fileAndRead(filedId), {
+        ...ruled,
+        filedBy: "rule",
+        filedByTopic: true,
+      });
+      const management = yield* ThreadManagementService.ThreadManagementService;
+      assert.isNull((yield* orchestrator.getThreadProjection(relatedId)).thread.group ?? null);
+      assert.equal((yield* management.addRelatedThreads({ groupId: group.id })).filed, 1);
+      assert.deepEqual((yield* orchestrator.getThreadProjection(relatedId)).thread.group, {
+        ...ruled,
+        filedBy: "rule",
+      });
+      // A cleared rule is read under the group's lock, so adding related threads cannot restore it.
+      yield* management.setGroupRule({ groupId: group.id, rule: null });
+      assert.equal(
+        (yield* management.addRelatedThreads({ groupId: group.id }).pipe(Effect.flip))._tag,
+        "ThreadManagementGroupRuleMissingError",
+      );
       yield* settings.updateSettings({ threadGroupsEnabled: false });
       assert.isNull(yield* createdGroup("lifecycle-ungrouped-create"));
+      yield* (yield* ThreadManagementService.ThreadManagementService)
+        .setGroupRule({ groupId: group.id, rule: null })
+        .pipe(Effect.flip);
+      assert.instanceOf(
+        yield* management.addRelatedThreads({ groupId: group.id }).pipe(Effect.flip),
+        Orchestrator.OrchestratorDispatchError,
+      );
 
       const preAutoProjection = yield* orchestrator.getThreadProjection(threadId);
       const staleAutoSettle = yield* orchestrator
