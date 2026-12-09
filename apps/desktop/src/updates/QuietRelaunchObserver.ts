@@ -32,6 +32,9 @@ const OCCLUDED_SETTLE_DELAY = Duration.seconds(60);
 const LOCKED_SETTLE_DELAY = Duration.seconds(10);
 const PROBE_RESPONSE_TIMEOUT = Duration.seconds(5);
 const SSH_TUNNEL_RECHECK_INTERVAL = Duration.seconds(5);
+// The server's idle message is the fast path. This fallback covers work that ends without one,
+// such as a backend that restarted after refusing.
+const WORK_RECHECK_INTERVAL = Duration.minutes(5);
 
 export interface QuietRelaunchPlanInput {
   readonly occluded: boolean;
@@ -135,7 +138,7 @@ export const makeQuietRelaunchController = Effect.fn("desktop.quietRelaunch.make
     deps: QuietRelaunchControllerDeps,
   ): Effect.fn.Return<QuietRelaunchController, never, Scope.Scope> {
     const settleHandle = yield* FiberHandle.make<void>();
-    const tunnelRecheckHandle = yield* FiberHandle.make<void>();
+    const recheckHandle = yield* FiberHandle.make<void>();
     const settleDelay = deps.settleDelay ?? settleDelayForState;
     const probeCounter = yield* Ref.make(0);
 
@@ -149,7 +152,7 @@ export const makeQuietRelaunchController = Effect.fn("desktop.quietRelaunch.make
         downloadedVersion !== null && (automation === "install-when-idle" || manualArmed);
 
       if (!armed || downloadedVersion === null) {
-        yield* FiberHandle.clear(tunnelRecheckHandle);
+        yield* FiberHandle.clear(recheckHandle);
         yield* deps.publishStatus({
           automation,
           manual: manualArmed,
@@ -160,7 +163,7 @@ export const makeQuietRelaunchController = Effect.fn("desktop.quietRelaunch.make
       }
 
       if (!occluded) {
-        yield* FiberHandle.clear(tunnelRecheckHandle);
+        yield* FiberHandle.clear(recheckHandle);
         yield* deps.publishStatus({
           automation,
           manual: manualArmed,
@@ -170,16 +173,21 @@ export const makeQuietRelaunchController = Effect.fn("desktop.quietRelaunch.make
         return;
       }
 
-      const getUnprobedBackendCount = deps.getUnprobedBackendCount ?? Effect.succeed(0);
-      const [activeTunnelCount, hasLocalBackend] = yield* Effect.all(
-        [deps.getActiveTunnelCount, deps.hasLocalBackend],
+      const [activeTunnelCount, hasLocalBackend, unprobedBackendCount] = yield* Effect.all(
+        [
+          deps.getActiveTunnelCount,
+          deps.hasLocalBackend,
+          deps.getUnprobedBackendCount ?? Effect.succeed(0),
+        ],
         { concurrency: "unbounded" },
       );
+      // An unprobed backend defers the install anyway, so skip the probe and its restart lease.
+      const probed = hasLocalBackend && unprobedBackendCount === 0;
 
       const seq = yield* Ref.updateAndGet(probeCounter, (n) => n + 1);
       const requestId = `quiet-relaunch-${seq}`;
       yield* Effect.gen(function* () {
-        const serverDecision = hasLocalBackend
+        const serverDecision = probed
           ? yield* deps.probeServer(requestId)
           : Option.none<DesktopTelemetryQuietRestartProbeResult>();
 
@@ -190,7 +198,7 @@ export const makeQuietRelaunchController = Effect.fn("desktop.quietRelaunch.make
           deps.isManualArmed,
         ]);
         if (currentAutomation !== "install-when-idle" && !stillManualArmed) {
-          yield* FiberHandle.clear(tunnelRecheckHandle);
+          yield* FiberHandle.clear(recheckHandle);
           yield* deps.publishStatus({
             automation: currentAutomation,
             armed: false,
@@ -201,7 +209,6 @@ export const makeQuietRelaunchController = Effect.fn("desktop.quietRelaunch.make
         }
         const stillOccluded = yield* deps.isOccluded;
         const currentTunnelCount = yield* deps.getActiveTunnelCount;
-        const unprobedBackendCount = yield* getUnprobedBackendCount;
         const plan = resolveDesktopQuietRelaunchPlan({
           occluded: stillOccluded,
           activeTunnelCount: Math.max(activeTunnelCount, currentTunnelCount),
@@ -212,14 +219,16 @@ export const makeQuietRelaunchController = Effect.fn("desktop.quietRelaunch.make
 
         if (plan.kind === "defer") {
           // A server that never answered (one that restarted mid-probe) will not send its idle
-          // message, so retry through the recheck, which waits at least one interval and a settle.
-          if (
+          // message, so it is retried as fast as a tunnel. Other work gets the slow fallback.
+          if (plan.blockers.includes("window_visible")) {
+            yield* FiberHandle.clear(recheckHandle);
+          } else if (
             plan.blockers.includes("ssh_tunnel") ||
-            (hasLocalBackend && Option.isNone(serverDecision))
+            (probed && Option.isNone(serverDecision))
           ) {
-            yield* scheduleTunnelRecheck;
+            yield* scheduleRecheck(SSH_TUNNEL_RECHECK_INTERVAL);
           } else {
-            yield* FiberHandle.clear(tunnelRecheckHandle);
+            yield* scheduleRecheck(WORK_RECHECK_INTERVAL);
           }
           yield* deps.publishStatus({
             automation,
@@ -230,7 +239,7 @@ export const makeQuietRelaunchController = Effect.fn("desktop.quietRelaunch.make
           return false;
         }
 
-        yield* FiberHandle.clear(tunnelRecheckHandle);
+        yield* FiberHandle.clear(recheckHandle);
         yield* deps.publishStatus({
           automation,
           manual: manualArmed,
@@ -243,12 +252,12 @@ export const makeQuietRelaunchController = Effect.fn("desktop.quietRelaunch.make
         // without quitAndInstall. The backend stop must also finish before the fence is released.
         const started = yield* Effect.uninterruptible(deps.executeQuietInstall(downloadedVersion));
         // A refused install (fence, marker, cancel) publishes nothing the observer reacts to, so
-        // retry through the tunnel recheck; it stops once the request is gone or a window shows.
-        if (!started) yield* scheduleTunnelRecheck;
+        // retry through the recheck; it stops once the request is gone or a window shows.
+        if (!started) yield* scheduleRecheck(SSH_TUNNEL_RECHECK_INTERVAL);
         return started;
       }).pipe(
         Effect.onExit((exit) =>
-          hasLocalBackend && (!Exit.isSuccess(exit) || !exit.value)
+          probed && (!Exit.isSuccess(exit) || !exit.value)
             ? deps.releaseServerLease(requestId)
             : Effect.void,
         ),
@@ -256,7 +265,7 @@ export const makeQuietRelaunchController = Effect.fn("desktop.quietRelaunch.make
     });
 
     const scheduleCheckImpl = Effect.fn("desktop.quietRelaunch.scheduleCheck")(function* (
-      clearTunnelRecheck: boolean,
+      clearRecheck: boolean,
     ) {
       const [automation, downloadedVersion, manualArmed, occluded, screenLocked] =
         yield* Effect.all(
@@ -275,8 +284,8 @@ export const makeQuietRelaunchController = Effect.fn("desktop.quietRelaunch.make
 
       if (!armed) {
         yield* FiberHandle.clear(settleHandle);
-        if (clearTunnelRecheck) {
-          yield* FiberHandle.clear(tunnelRecheckHandle);
+        if (clearRecheck) {
+          yield* FiberHandle.clear(recheckHandle);
         }
         yield* deps.publishStatus({
           automation,
@@ -290,8 +299,8 @@ export const makeQuietRelaunchController = Effect.fn("desktop.quietRelaunch.make
       if (!occluded) {
         // Any window becoming visible cancels an in-flight settle countdown immediately.
         yield* FiberHandle.clear(settleHandle);
-        if (clearTunnelRecheck) {
-          yield* FiberHandle.clear(tunnelRecheckHandle);
+        if (clearRecheck) {
+          yield* FiberHandle.clear(recheckHandle);
         }
         yield* deps.publishStatus({
           automation,
@@ -308,20 +317,22 @@ export const makeQuietRelaunchController = Effect.fn("desktop.quietRelaunch.make
 
     const scheduleCheck = scheduleCheckImpl(true);
 
-    // SSH tunnels have no change stream, so poll the count until it clears and re-schedule a check.
-    const scheduleTunnelRecheck = FiberHandle.run(
-      tunnelRecheckHandle,
-      Effect.gen(function* () {
-        yield* Effect.sleep(SSH_TUNNEL_RECHECK_INTERVAL);
-        yield* deps.getActiveTunnelCount.pipe(
-          Effect.repeat({
-            while: (activeTunnelCount) => activeTunnelCount > 0,
-            schedule: Schedule.spaced(SSH_TUNNEL_RECHECK_INTERVAL),
-          }),
-        );
-        yield* scheduleCheckImpl(false);
-      }),
-    );
+    // Re-schedules a check after `interval`. SSH tunnels have no change stream, so it first polls
+    // the count until it clears. One recheck is pending at a time; a new one replaces it.
+    const scheduleRecheck = (interval: Duration.Duration) =>
+      FiberHandle.run(
+        recheckHandle,
+        Effect.gen(function* () {
+          yield* Effect.sleep(interval);
+          yield* deps.getActiveTunnelCount.pipe(
+            Effect.repeat({
+              while: (activeTunnelCount) => activeTunnelCount > 0,
+              schedule: Schedule.spaced(SSH_TUNNEL_RECHECK_INTERVAL),
+            }),
+          );
+          yield* scheduleCheckImpl(false);
+        }),
+      );
 
     return {
       evaluate,
