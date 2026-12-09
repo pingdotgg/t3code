@@ -4106,8 +4106,6 @@ html:root[data-theme-id="t3-code-classic"] .surface-palette {
     --sidebar-row-active: color-mix(in srgb, var(--foreground) 11%, transparent);
     --sidebar-row-selected: color-mix(in srgb, var(--foreground) 7%, transparent);
     --sidebar-border: var(--border);
-    --raised-fill: linear-gradient(var(--card), var(--card));
-    --raised-hover-fill: linear-gradient(var(--accent), var(--accent));
     --raised-rim: linear-gradient(var(--border), var(--border));
     --raised-hover-rim: var(--raised-rim);
     --lit-fill: linear-gradient(var(--primary), var(--primary));
@@ -4120,6 +4118,14 @@ html:root[data-theme-id="t3-code-classic"] .surface-palette {
       color-mix(in srgb, var(--primary) 45%, white),
       color-mix(in srgb, var(--primary) 0%, transparent)
     );
+  }
+}
+
+@layer roles {
+  html:root[data-theme-id="t3-code-classic"].black-chrome [data-chrome-scope],
+  html:root[data-theme-id="t3-code-classic"].black-chrome [data-app-sidebar] {
+    --raised-fill: linear-gradient(var(--card), var(--card));
+    --raised-hover-fill: linear-gradient(var(--accent), var(--accent));
   }
 }
 
@@ -6772,27 +6778,29 @@ body {
     --diff-deletion-foreground: var(--error-foreground);
     --diff-modified: light-dark(#002acc, #6e8cff);
   }
+}
 
-  /* Chat width setting. Comfortable keeps the default --chat-content-max-width,
+/* Chat width setting. Comfortable keeps the default --chat-content-max-width,
    which sizes the timeline lane, the composer, and ChatCanvas's width probe. */
-  :root[data-chat-width="wide"] {
-    --chat-content-max-width: 72rem;
-  }
+:root[data-chat-width="wide"] {
+  --chat-content-max-width: 72rem;
+}
 
-  :root[data-chat-width="full"] {
-    --chat-content-max-width: 100%;
-  }
+:root[data-chat-width="full"] {
+  --chat-content-max-width: 100%;
+}
 
-  /* HTML preview width setting. ChatCanvas measures this and never lays a
+/* HTML preview width setting. ChatCanvas measures this and never lays a
    preview out narrower than the chat column. */
-  :root[data-html-preview-width="wide"] {
-    --html-preview-max-width: 72rem;
-  }
+:root[data-html-preview-width="wide"] {
+  --html-preview-max-width: 72rem;
+}
 
-  :root[data-html-preview-width="full"] {
-    --html-preview-max-width: 100%;
-  }
+:root[data-html-preview-width="full"] {
+  --html-preview-max-width: 100%;
+}
 
+@layer palette {
   :root[data-diff-color-scheme="blue-orange"] {
     --diff-addition: light-dark(var(--color-blue-600), var(--color-blue-400));
     --diff-deletion: light-dark(var(--color-orange-600), var(--color-orange-400));
