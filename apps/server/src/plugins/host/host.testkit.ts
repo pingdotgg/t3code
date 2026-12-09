@@ -157,7 +157,7 @@ async function withHost(
       {
         cwd: home,
         env: {
-          PATH: process.env.PATH,
+          PATH: NodePath.dirname(process.execPath),
           HOME: home,
           USERPROFILE: home,
           npm_config_offline: "true",

@@ -94,7 +94,7 @@ async function prepareInstallation(home: string, version: string) {
     } satisfies PluginRegistryDocument),
   );
   const env = {
-    PATH: process.env.PATH,
+    PATH: NodePath.dirname(process.execPath),
     HOME: home,
     USERPROFILE: home,
     T3CODE_DEV_AUTH_TOKEN: token,
