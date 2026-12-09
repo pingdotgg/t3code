@@ -60,12 +60,21 @@ export const resolveCodexHomeLayout = Effect.fn("resolveCodexHomeLayout")(functi
   const home = yield* HostProcess.HomeDirectory;
   const sharedHomePath = resolveHomePath(path, home, config.homePath);
   const shadowHomePath = config.shadowHomePath.trim();
+  const launchArgs = config.launchArgs.trim();
+  // A resumed Codex thread keeps its model provider. Launch overrides can select a different one.
+  let continuationKey = `codex:home:${sharedHomePath}`;
+  if (launchArgs) {
+    const hash = yield* Effect.promise(() =>
+      crypto.subtle.digest("SHA-256", new TextEncoder().encode(launchArgs)),
+    );
+    continuationKey = `codex:launch-args:${new Uint8Array(hash).toHex()}:home:${sharedHomePath}`;
+  }
   if (shadowHomePath.length === 0) {
     return {
       mode: "direct",
       sharedHomePath,
       effectiveHomePath: config.homePath.trim().length > 0 ? sharedHomePath : undefined,
-      continuationKey: `codex:home:${sharedHomePath}`,
+      continuationKey,
     };
   }
 
@@ -74,7 +83,7 @@ export const resolveCodexHomeLayout = Effect.fn("resolveCodexHomeLayout")(functi
     mode: "authOverlay",
     sharedHomePath,
     effectiveHomePath,
-    continuationKey: `codex:home:${sharedHomePath}`,
+    continuationKey,
   };
 });
 

@@ -21,6 +21,7 @@ const decodeCodexSettings = (input: {
   readonly shadowHomePath?: string;
   readonly customModels?: readonly string[];
   readonly binaryPath?: string;
+  readonly launchArgs?: string;
 }): CodexSettings => decodeCodexSettingsValue(input);
 
 const makeTempDir = Effect.fn("CodexHomeLayout.test.makeTempDir")(function* (prefix: string) {
@@ -60,6 +61,27 @@ it.layer(NodeServices.layer)("CodexHomeLayout", (it) => {
           effectiveHomePath: shadowHome,
           continuationKey: `codex:home:${sharedHome}`,
         });
+      }),
+    );
+
+    it.effect("gives a custom model provider a separate continuation key in the same home", () =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const sharedHome = yield* makeTempDir("t3code-codex-shared-");
+        const shadowHome = path.join(sharedHome, "overlay");
+        const launchArgs = '-c model_provider="proxy"';
+
+        const native = yield* resolveCodexHomeLayout(decodeCodexSettings({ homePath: sharedHome }));
+        const proxy = yield* resolveCodexHomeLayout(
+          decodeCodexSettings({ homePath: sharedHome, launchArgs }),
+        );
+        const proxyOverlay = yield* resolveCodexHomeLayout(
+          decodeCodexSettings({ homePath: sharedHome, shadowHomePath: shadowHome, launchArgs }),
+        );
+
+        expect(proxy.sharedHomePath).toBe(native.sharedHomePath);
+        expect(proxy.continuationKey).not.toBe(native.continuationKey);
+        expect(proxyOverlay.continuationKey).toBe(proxy.continuationKey);
       }),
     );
   });
