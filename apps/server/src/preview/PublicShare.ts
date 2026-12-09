@@ -253,7 +253,7 @@ const make = Effect.gen(function* () {
               reason: "refused",
               diagnostics: PreviewPublicShareError.diagnosticsOf(
                 lines
-                  .map((line) => line.replace(/^Error:\s*/, ""))
+                  .map((line) => line.replace(/^Error:\s*(receive expose event:\s*)?/, ""))
                   .filter((line) => line.trim() !== "")
                   .join("\n"),
               ),
