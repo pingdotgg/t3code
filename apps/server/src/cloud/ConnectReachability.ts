@@ -15,6 +15,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
@@ -42,12 +43,20 @@ const PUBLIC_DNS_TIMEOUT = Duration.seconds(5);
 // cloudflared registers several connections within a few seconds; they are one change.
 const READINESS_CHANGE_DEBOUNCE = Duration.seconds(3);
 // Readiness changes miss failures and recoveries past cloudflared (DNS, origin, edge errors).
-const RECHECK_INTERVAL = Duration.minutes(5);
+const RECHECK_INTERVAL = Duration.minutes(2);
 // cloudflared can keep reporting ready connections the edge already dropped, so its
 // own readiness watch never restarts it. A 530 can also be brief, so restart only once it
 // lasts, and wait longer after each restart that did not help.
 const DEAD_CONNECTOR_RESTART_AFTER = Duration.minutes(2);
 const DEAD_CONNECTOR_RESTART_AFTER_MAX = Duration.hours(1);
+const WAKE_SETTLE_DELAY = Duration.seconds(3);
+const RECONNECT_WAIT_TIMEOUT = Duration.seconds(8);
+const WAKE_RECOVERABLE_CAUSES: ReadonlySet<Unreachable["cause"]> = new Set([
+  "no_connector",
+  "connector_not_ready",
+  "timeout",
+  "dns_failed",
+]);
 
 export type EndpointProbe =
   | { readonly kind: "status"; readonly status: number; readonly cloudflareError?: string }
@@ -257,6 +266,10 @@ export class ConnectReachability extends Context.Service<
   {
     /** Runs a check now. The server also runs one when the tunnel's readiness changes. */
     readonly check: Effect.Effect<EnvironmentConnectReachability>;
+    /** Restarts the tunnel connector now, waits briefly for registration, and checks reachability. */
+    readonly reconnect: Effect.Effect<EnvironmentConnectReachability>;
+    /** Recovers a stale tunnel after host sleep/resume if a quick probe shows it unhealthy. */
+    readonly recoverAfterWake: Effect.Effect<void>;
     /** The last result, if it was checked against the tunnel the caller sees running now. */
     readonly latest: (
       tunnel: CheckedTunnel,
@@ -430,6 +443,19 @@ const make = Effect.gen(function* () {
       Effect.map((latest) => Option.isNone(latest) || latest.value.order <= order),
     );
 
+  const resetDeadConnectorState = SynchronizedRef.update(deadConnectorRef, () => ({
+    streak: null,
+    restartAfterMillis: Duration.toMillis(DEAD_CONNECTOR_RESTART_AFTER),
+    restartOrder: 0,
+  }));
+
+  const waitForFreshConnector = runtime.tunnelConnected.pipe(
+    Stream.take(1),
+    Stream.runDrain,
+    Effect.timeoutOption(RECONNECT_WAIT_TIMEOUT),
+    Effect.asVoid,
+  );
+
   // Runs inside the check span; the runtime restart has its own. Returns the streak a dead
   // connector just started and when to confirm it.
   const restartDeadConnector = Effect.fnUntraced(function* (
@@ -544,6 +570,50 @@ const make = Effect.gen(function* () {
     return result;
   }).pipe(Effect.withSpan("ConnectReachability.check"));
 
+  const reconnect: Effect.Effect<EnvironmentConnectReachability> = Effect.gen(function* () {
+    yield* resetDeadConnectorState;
+    const restarted = yield* runtime.reconnectConnector("manual");
+    if (restarted) {
+      yield* waitForFreshConnector;
+    }
+    return yield* check;
+  }).pipe(Effect.withSpan("ConnectReachability.reconnect"));
+
+  const wakeQueue = yield* Queue.sliding<void>(1);
+  const recoverAfterWake = Queue.offer(wakeQueue, undefined).pipe(Effect.asVoid);
+
+  const runWakeRecovery = Effect.gen(function* () {
+    yield* Effect.sleep(WAKE_SETTLE_DELAY);
+    yield* resetDeadConnectorState;
+    const initial = yield* check;
+    if (
+      initial.status === "reachable" ||
+      initial.cause === "not_linked" ||
+      !WAKE_RECOVERABLE_CAUSES.has(initial.cause)
+    ) {
+      return;
+    }
+    const restarted = yield* runtime.reconnectConnector("host-wake");
+    if (restarted) {
+      yield* waitForFreshConnector;
+      yield* check;
+    }
+  }).pipe(
+    Effect.catchCause((cause) => Effect.logWarning("S3 Connect wake recovery failed", { cause })),
+    Effect.withSpan("ConnectReachability.recoverAfterWake"),
+  );
+
+  yield* Queue.take(wakeQueue).pipe(
+    Effect.andThen(runWakeRecovery),
+    Effect.forever,
+    Effect.forkScoped,
+  );
+
+  yield* runtime.hostWoke.pipe(
+    Stream.runForEach(() => recoverAfterWake),
+    Effect.forkScoped,
+  );
+
   yield* runtime.readinessChanged.pipe(
     Stream.debounce(READINESS_CHANGE_DEBOUNCE),
     Stream.runForEach(() => check),
@@ -557,6 +627,8 @@ const make = Effect.gen(function* () {
 
   return ConnectReachability.of({
     check,
+    reconnect,
+    recoverAfterWake,
     latest: Effect.fn("ConnectReachability.latest")(function* (tunnel) {
       return Option.flatMap(yield* Ref.get(latestRef), (latest) =>
         latest.tunnel.configured === tunnel.configured &&

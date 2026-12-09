@@ -7,6 +7,7 @@ import {
   PencilIcon,
   PinIcon,
   PinOffIcon,
+  PlayIcon,
   RouteIcon,
 } from "lucide-react";
 import { useAtomValue } from "@effect/atom-react";
@@ -27,6 +28,11 @@ import {
   localEnvironmentMcpUrl,
   type ConnectionCatalogEntry,
 } from "@t3tools/client-runtime/connection";
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
 import * as Option from "effect/Option";
 import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { m, type MessageResolver } from "../../i18n/messages";
@@ -58,6 +64,7 @@ import {
   supportsDesktopAppUpdate,
 } from "~/versionSkew";
 import { hasCloudPublicConfig } from "~/cloud/publicConfig";
+import { reconnectTunnel } from "~/cloud/linkEnvironmentAtoms";
 import { useT3ConnectTurnOn } from "~/cloud/useT3ConnectTurnOn";
 import { useCloudLinkController } from "~/cloud/useCloudLinkController";
 import { usePrimaryCloudLinkState } from "~/cloud/cloudLinkState";
@@ -232,6 +239,7 @@ export function SavedBackendListRow({
     diagnosis: currentDiagnosis,
     state: connectionState,
     relayOnly,
+    sandboxWake,
   } = useConnectionDiagnosis(environment);
   const diagnosis = resumingServerUpdate ? null : currentDiagnosis;
   const prepared = usePreparedConnection(environmentId);
@@ -361,6 +369,8 @@ export function SavedBackendListRow({
               attempt={connectionState.attempt}
               expanded={diagnosisOpen}
               onToggle={() => setDiagnosisOpen((open) => !open)}
+              onWakeSandbox={sandboxWake.canWake ? () => void sandboxWake.wake() : null}
+              wakingSandbox={sandboxWake.isWaking}
             />
           ) : null}
           {serverUpdateState.status !== "idle" ? (
@@ -378,6 +388,8 @@ export function SavedBackendListRow({
               diagnosis={diagnosis}
               onRetry={() => void retryNow(environmentId)}
               onAddRoute={relayOnly ? () => onAddRoute(environment) : null}
+              onWakeSandbox={sandboxWake.canWake ? () => void sandboxWake.wake() : null}
+              wakingSandbox={sandboxWake.isWaking}
             />
           ) : null}
           {routesOpen && (
@@ -514,6 +526,12 @@ export function SavedBackendListRow({
           {mcpUrl ? (
             <MenuItem onClick={() => copyMcpUrl(mcpUrl, { url: mcpUrl })}>
               <T>Copy MCP URL</T>
+            </MenuItem>
+          ) : null}
+          {sandboxWake.canWake && (!isConnected || sandboxWake.sleepState === "asleep") ? (
+            <MenuItem disabled={sandboxWake.isWaking} onClick={() => void sandboxWake.wake()}>
+              <PlayIcon />
+              {sandboxWake.isWaking ? gt`Waking sandbox…` : gt`Wake sandbox`}
             </MenuItem>
           ) : null}
           {errorTraceId ? (
@@ -703,10 +721,12 @@ function ConfiguredCloudLinkRow({
     messages,
   );
   const turnOn = useT3ConnectTurnOn(environmentId);
+  const runReconnectTunnel = useAtomCommand(reconnectTunnel, { reportFailure: false });
   // Turning on needs relay configuration permission; turning off works from anywhere.
   const showSwitch = turnOn.kind !== "on-host" || managedTunnelActive;
   const [isUpdating, setIsUpdating] = useState(false);
   const [isUpdatingPreference, setIsUpdatingPreference] = useState(false);
+  const [isReconnectingTunnel, setIsReconnectingTunnel] = useState(false);
 
   const disabledReason = canManageRelay
     ? null
@@ -827,6 +847,40 @@ function ConfiguredCloudLinkRow({
     setIsUpdatingPreference(false);
   };
 
+  const handleReconnectTunnel = async () => {
+    setIsReconnectingTunnel(true);
+    const result = await runReconnectTunnel({ target: { environmentId } });
+    setIsReconnectingTunnel(false);
+    if (result._tag === "Failure") {
+      if (!isAtomCommandInterrupted(result)) {
+        toastManager.add(
+          stackedThreadToast({
+            type: "error",
+            title: gt`Could not reconnect tunnel`,
+            description:
+              thrownErrorMessage(squashAtomCommandFailure(result), messages) ?? undefined,
+          }),
+        );
+      }
+      return;
+    }
+    cloudLinkState.refresh();
+    const checked = result.value;
+    if (checked.status === "reachable") {
+      toastManager.add({
+        type: "success",
+        title: gt`Tunnel reconnected`,
+        description: formatConnectReachable(checked),
+      });
+    } else {
+      toastManager.add({
+        type: "warning",
+        title: gt`Tunnel restarted, still unreachable`,
+        description: [checked.reason, checked.hint].filter(Boolean).join(" ") || undefined,
+      });
+    }
+  };
+
   return (
     <>
       {showSwitch ? (
@@ -855,12 +909,24 @@ function ConfiguredCloudLinkRow({
             signedOut ? (
               signInButton
             ) : (
-              <CloudLinkSwitch
-                checked={managedTunnelActive}
-                disabled={switchDisabled || tunnelNeedsConfigure}
-                disabledReason={disabledReason ?? (tunnelNeedsConfigure ? configureReason : null)}
-                onCheckedChange={(enabled) => void updateManagedTunnel(enabled)}
-              />
+              <div className="flex items-center gap-2">
+                {managedTunnelActive && canManageRelay ? (
+                  <Button
+                    size="xs"
+                    variant="outline"
+                    disabled={isBusy || isReconnectingTunnel}
+                    onClick={() => void handleReconnectTunnel()}
+                  >
+                    {isReconnectingTunnel ? gt`Reconnecting…` : gt`Reconnect tunnel`}
+                  </Button>
+                ) : null}
+                <CloudLinkSwitch
+                  checked={managedTunnelActive}
+                  disabled={switchDisabled || tunnelNeedsConfigure}
+                  disabledReason={disabledReason ?? (tunnelNeedsConfigure ? configureReason : null)}
+                  onCheckedChange={(enabled) => void updateManagedTunnel(enabled)}
+                />
+              </div>
             )
           }
         >

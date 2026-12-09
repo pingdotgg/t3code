@@ -6907,6 +6907,8 @@
     ["host"],
     "의 S3 Code를 업데이트하세요."
   ],
+  "8c752f432ed91b99": [["host"], " is asleep"],
+  "306add96a37c7328": [["host"], " may be asleep or its tunnel is offline"],
   "061db4286660c980": "이 기기는 오프라인입니다",
   "56f1672643412ba7": "이 기기에서 아직 S3 Connect 로그인을 불러오는 중입니다",
   "bc1e9f13486ec3a5": [["host"], "에서 이 기기의 승인을 기다리는 중입니다"],
@@ -6930,6 +6932,10 @@
   "7235593d8fdae09b": ["S3 Connect에서 ", ["host"], "의 터널에 연결할 수 없습니다"],
   "f7da414690e659f6": [["host"], "의 S3 Code가 이 기기를 수락하지 않았습니다"],
   "2af68594d071869a": [["host"], "의 S3 Code가 응답하지 않았습니다"],
+  "45442e5377e76233": ["Wake ", ["host"], " to reconnect."],
+  "5bf452dacc7f8528": "Sandboxes sleep automatically when idle and keep their workspace state.",
+  "6ebf1cc41f45af50": ["Wake ", ["host"], " to start it and reconnect its tunnel."],
+  "9aaadc6960712875": "If it is already awake, check its status on the Sandboxes page or retry.",
   "bb54c41bcdcd711b": [
     ["host"],
     "에서 설정 > 공유 및 액세스를 확인하거나 `t3 connect status`를 실행하세요."
@@ -6991,6 +6997,7 @@
   "febd60fc49e52e52": [["host"], " 터널"],
   "1687d7e701cfb30d": [["host"], "의 S3 Code"],
   "19525502f7f9d83d": "원인",
+  "8d988908a5a93695": "Sandbox",
   "142615b813f083e3": "HTTP 상태",
   "5097e97ca9105f0b": "시도 횟수",
   "5f9328ee267bd6f3": "다음 재시도",

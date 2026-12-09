@@ -95,4 +95,34 @@ describe("presentConnectionDiagnosis", () => {
     });
     expect(origin?.hops.map((hop) => hop.hop)).toEqual(["device", "relay", "tunnel", "server"]);
   });
+
+  it("reports asleep sandboxes distinctly from broken non-sandbox tunnels", () => {
+    const asleep = presentConnectionDiagnosis({
+      hostLabel: "sbxctl-3648",
+      state: backoff(unavailable("tunnel_down")),
+      via: "relay",
+      isSandbox: true,
+      sandboxSleepState: "asleep",
+    });
+    expect(asleep?.headline).toBe("sbxctl-3648 is asleep");
+    expect(asleep?.steps).toContain("Wake sbxctl-3648 to reconnect.");
+    expect(asleep?.moreInfoUrl).toBeNull();
+    expect(asleep?.facts).toContainEqual(["Sandbox", "asleep"]);
+
+    const ambiguousSandbox = presentConnectionDiagnosis({
+      hostLabel: "sbxctl-3648",
+      state: backoff(unavailable("tunnel_down")),
+      via: "relay",
+      isSandbox: true,
+    });
+    expect(ambiguousSandbox?.headline).toBe("sbxctl-3648 may be asleep or its tunnel is offline");
+    expect(ambiguousSandbox?.steps[0]).toBe(
+      "Wake sbxctl-3648 to start it and reconnect its tunnel.",
+    );
+    expect(ambiguousSandbox?.moreInfoUrl).toBeNull();
+
+    const regularHost = diagnose(backoff(unavailable("tunnel_down")));
+    expect(regularHost?.headline).toBe("Mac mini's tunnel is offline");
+    expect(regularHost?.moreInfoUrl).not.toBeNull();
+  });
 });

@@ -11,6 +11,7 @@ import type {
   ConnectionHop,
   SupervisorConnectionState,
 } from "./model.ts";
+import type { SandboxSleepState } from "../state/sandboxLogic.ts";
 import { mFallback, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
@@ -44,6 +45,8 @@ export interface ConnectionDiagnosisInput {
   > | null;
   readonly clientVersion?: string | undefined;
   readonly serverVersion?: string | null | undefined;
+  readonly isSandbox?: boolean | undefined;
+  readonly sandboxSleepState?: SandboxSleepState | null | undefined;
 }
 
 interface Located {
@@ -53,6 +56,7 @@ interface Located {
     | "offline"
     | "outdated"
     | "released"
+    | "sandbox_asleep"
     | "session_pending"
     | null;
   /** The failure named no hop, so the hops before this one were never probed. */
@@ -68,6 +72,9 @@ function locate(input: ConnectionDiagnosisInput): Located | null {
   const failure = input.state.lastFailure;
   if (input.state.network === "offline" || input.state.phase === "offline") {
     return { hop: "device", cause: "offline" };
+  }
+  if (input.sandboxSleepState === "asleep") {
+    return { hop: input.via === "relay" ? "tunnel" : "server", cause: "sandbox_asleep" };
   }
   if (failure?._tag === "ConnectionBlockedError" && failure.serverUpdateRequired) {
     return { hop: "server", cause: "outdated" };
@@ -97,12 +104,40 @@ function locate(input: ConnectionDiagnosisInput): Located | null {
   return { hop: cause !== null && NOT_ANSWERING.has(cause) ? "server" : "tunnel", cause };
 }
 
+function isAmbiguousSandboxDisconnect(
+  located: Located,
+  failure: ConnectionAttemptError | null,
+  isSandbox: boolean,
+): boolean {
+  if (!isSandbox) return false;
+  if (located.hop !== "tunnel" && located.hop !== "server") return false;
+  if (
+    located.hop === "server" &&
+    (failure?.reason === "authentication" || failure?.reason === "permission")
+  ) {
+    return false;
+  }
+  return (
+    located.cause === "tunnel_down" ||
+    located.cause === "released" ||
+    located.cause === "timeout" ||
+    located.cause === null
+  );
+}
+
 function headline(
   host: string,
   located: Located,
   failure: ConnectionAttemptError | null,
   resolve: M,
+  isSandbox: boolean,
 ): string {
+  if (located.cause === "sandbox_asleep") {
+    return resolve(msg`${{ host }} is asleep`);
+  }
+  if (isAmbiguousSandboxDisconnect(located, failure, isSandbox)) {
+    return resolve(msg`${{ host }} may be asleep or its tunnel is offline`);
+  }
   switch (located.cause) {
     case "offline":
       return resolve(msg("This device is offline"));
@@ -167,7 +202,20 @@ function steps(
   located: Located,
   failure: ConnectionAttemptError | null,
   resolve: M,
+  isSandbox: boolean,
 ): string[] {
+  if (located.cause === "sandbox_asleep") {
+    return [
+      resolve(msg`Wake ${{ host }} to reconnect.`),
+      resolve(msg("Sandboxes sleep automatically when idle and keep their workspace state.")),
+    ];
+  }
+  if (isAmbiguousSandboxDisconnect(located, failure, isSandbox)) {
+    return [
+      resolve(msg`Wake ${{ host }} to start it and reconnect its tunnel.`),
+      resolve(msg("If it is already awake, check its status on the Sandboxes page or retry.")),
+    ];
+  }
   const checkHost = resolve(
     msg`On ${{ host }}, check Settings > Sharing & access or run \`t3 connect status\`.`,
   );
@@ -300,6 +348,7 @@ function helpSection(
     case "released":
     case "tunnel_down":
     case "tunnel_pending":
+    case "sandbox_asleep":
       return "the-hosts-tunnel-is-offline";
     case "origin_unreachable":
     case "invalid_response":
@@ -365,6 +414,7 @@ export function presentConnectionDiagnosis(
   if (located === null) return null;
   const host = input.hostLabel;
   const failure = input.state.lastFailure;
+  const isSandbox = Boolean(input.isSandbox || input.sandboxSleepState != null);
   const relayPath =
     located.hop === "relay" ||
     located.hop === "tunnel" ||
@@ -393,6 +443,9 @@ export function presentConnectionDiagnosis(
     resolve(msg({ context: "diagnostics field label" })`Cause`),
     located.cause ?? failure?.reason,
   );
+  if (input.sandboxSleepState) {
+    add(resolve(msg({ context: "diagnostics field label" })`Sandbox`), input.sandboxSleepState);
+  }
   add(resolve(msg("HTTP status")), httpStatus);
   add(
     resolve(msg({ context: "diagnostics field label" })`Attempts`),
@@ -413,13 +466,16 @@ export function presentConnectionDiagnosis(
   add(resolve(msg({ context: "diagnostics field label" })`Error`), failure?.detail);
   add(resolve(msg("Trace ID")), failure?.traceId);
 
+  const hideTunnelHelpForSandbox =
+    located.cause === "sandbox_asleep" || isAmbiguousSandboxDisconnect(located, failure, isSandbox);
+
   return {
-    headline: headline(host, located, failure, resolve),
+    headline: headline(host, located, failure, resolve, isSandbox),
     hops,
-    steps: steps(host, located, failure, resolve),
+    steps: steps(host, located, failure, resolve, isSandbox),
     facts,
     moreInfoUrl:
-      relayPath || located.cause === "session_pending"
+      !hideTunnelHelpForSandbox && (relayPath || located.cause === "session_pending")
         ? t3ConnectTroubleshootingUrl(helpSection(located, failure))
         : null,
   };

@@ -143,6 +143,9 @@ export const layer = HttpApiBuilder.group(
       .handle("checkReachability", () =>
         requireEnvironmentScope(AuthRelayReadScope).pipe(Effect.andThen(reachability.check)),
       )
+      .handle("reconnect", () =>
+        requireEnvironmentScope(AuthRelayWriteScope).pipe(Effect.andThen(reachability.reconnect)),
+      )
       .handle("unlink", () =>
         requireEnvironmentScope(AuthRelayWriteScope).pipe(
           Effect.andThen(toHttpError(cloudLink.unlink())),

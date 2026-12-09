@@ -84,13 +84,12 @@ import {
   findDeletedSandboxEnvironmentIds,
   findMatchingSandboxEnvironmentIds,
   formatSandboxDisplayLabel,
-  isSandboxAsleepErrorMessage,
   isSandboxCatalogEntry,
-  isSandboxDeletedErrorMessage,
   LAST_USED_NON_SANDBOX_ENVIRONMENT_STORAGE_KEY,
   resolveSandboxSleepState,
   SANDBOX_ENVIRONMENT_IDS_STORAGE_KEY,
   shouldForgetDeletedSandboxEnvironment,
+  shouldRefreshSandboxStatusOnDisconnect,
   shouldSleepSandboxAfterSettlingThread,
   type SandboxSleepState,
 } from "./sandbox.logic";
@@ -1180,16 +1179,18 @@ export function useSandboxSleepStates(
     }
     if (
       statusRefreshTarget === null &&
-      presentation?.connection.phase !== "connected" &&
-      ((isSandboxAsleepErrorMessage(presentation?.connection.error) &&
-        sandboxStatus !== "asleep") ||
-        (isSandboxDeletedErrorMessage(presentation?.connection.error) && sandboxStatus !== null))
+      presentation?.entry.enabled &&
+      shouldRefreshSandboxStatusOnDisconnect({
+        sandboxStatus,
+        connectionPhase: presentation.connection.phase,
+        connectionError: presentation.connection.error,
+      })
     ) {
       statusRefreshTarget = name;
     }
   }
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refreshes cached sbx status once when SSH reports a sandbox is asleep or deleted
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refreshes cached sbx status when a sandbox disconnects or reports asleep/deleted
   useEffect(() => {
     if (hostEnvironmentId === null || statusRefreshTarget === null) return;
     const key = `${hostEnvironmentId}:${statusRefreshTarget}`;
@@ -1211,6 +1212,7 @@ export interface WakeableSandboxTarget {
   readonly hostEnvironmentId: EnvironmentId;
   readonly sandboxEnvironmentId: EnvironmentId;
   readonly sandboxName: string;
+  readonly sandboxProfile?: string | null | undefined;
   readonly sleepState: SandboxSleepState | null;
   readonly connectionPhase: EnvironmentConnectionPresentation["phase"] | null;
 }
@@ -1260,8 +1262,9 @@ export function resolveWakeableSandboxForEnvironment(
     return null;
   }
 
-  const sandboxStatus =
-    statusData?.sandboxes.find((candidate) => candidate.name === sandboxName)?.status ?? null;
+  const matchedSandbox =
+    statusData?.sandboxes.find((candidate) => candidate.name === sandboxName) ?? null;
+  const sandboxStatus = matchedSandbox?.status ?? null;
   const sleepState = resolveSandboxSleepState({
     sandboxStatus,
     connectionPhase: presentation?.connection.phase ?? null,
@@ -1277,6 +1280,7 @@ export function resolveWakeableSandboxForEnvironment(
     hostEnvironmentId,
     sandboxEnvironmentId: environmentId,
     sandboxName,
+    sandboxProfile: matchedSandbox?.profile ?? null,
     sleepState,
     connectionPhase: presentation?.connection.phase ?? null,
   };
@@ -1284,6 +1288,78 @@ export function resolveWakeableSandboxForEnvironment(
 
 export function canWakeSandboxEnvironment(environmentId: EnvironmentId): boolean {
   return resolveWakeableSandboxForEnvironment(environmentId) !== null;
+}
+
+export interface SandboxEnvironmentWakeState {
+  readonly isSandbox: boolean;
+  readonly sandboxName: string | null;
+  readonly sleepState: SandboxSleepState | null;
+  readonly canWake: boolean;
+  readonly isWaking: boolean;
+  readonly wake: () => Promise<void>;
+}
+
+/** Reactively resolves sandbox sleep state and a manual wake handler for any environment row. */
+export function useSandboxEnvironmentWake(
+  environmentId: EnvironmentId | null,
+): SandboxEnvironmentWakeState {
+  const localEnvId = useAtomValue(localEnvironmentIdAtom);
+  const primaryEnvId = useAtomValue(primaryEnvironmentIdAtom);
+  const hostEnvironmentId =
+    localEnvId ?? (typeof primaryEnvId === "string" ? (primaryEnvId as EnvironmentId) : null);
+  const catalogEntries = useAtomValue(environmentCatalog.catalogValueAtom).entries;
+  const sleepStates = useSandboxSleepStates(hostEnvironmentId);
+  const wakingNames = useWakingSandboxNames();
+  const sandboxIds = useSandboxEnvironmentIds();
+
+  const isKnownSandbox = environmentId !== null && sandboxIds.has(environmentId);
+  const catalogEntry = environmentId === null ? undefined : catalogEntries.get(environmentId);
+  const sandboxName =
+    environmentId === null
+      ? null
+      : (sleepStates.sandboxNameByEnvironmentId.get(environmentId) ??
+        (isKnownSandbox ? formatSandboxDisplayLabel(catalogEntry?.target.label) : null));
+  const sleepState =
+    environmentId === null ? null : (sleepStates.byEnvironmentId.get(environmentId) ?? null);
+  const isSandbox =
+    environmentId !== null &&
+    hostEnvironmentId !== environmentId &&
+    (isKnownSandbox || sandboxName !== null);
+  const isWaking =
+    sleepState === "waking" || (sandboxName !== null && wakingNames.has(sandboxName));
+  const canWake =
+    isSandbox && hostEnvironmentId !== null && sandboxName !== null && sleepState !== "deleted";
+
+  const wake = async () => {
+    if (!canWake || environmentId === null || hostEnvironmentId === null || sandboxName === null) {
+      return;
+    }
+    try {
+      await wakeExistingSandboxEnvironment({
+        hostEnvironmentId,
+        sandboxName,
+        sandboxEnvironmentId: environmentId,
+      });
+    } catch (error) {
+      if (isSandboxCancelledError(error)) return;
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: m(msg`Could not wake ${{ sandbox: sandboxName }}`),
+          description: error instanceof Error ? error.message : String(error),
+        }),
+      );
+    }
+  };
+
+  return {
+    isSandbox,
+    sandboxName,
+    sleepState,
+    canWake,
+    isWaking,
+    wake,
+  };
 }
 
 interface SandboxWakeWaiter {
@@ -1321,12 +1397,23 @@ async function runWakeExistingSandboxEnvironment(input: {
   throwIfAborted(signal);
   markSandboxWaking(sandboxName, true);
   try {
+    const statusData = selectEnvironmentQueryData(
+      appAtomRegistry.get(
+        sandboxEnvironment.status({
+          environmentId: hostEnvironmentId,
+          input: EMPTY_SANDBOX_STATUS_INPUT,
+        }),
+      ),
+    );
+    const sandboxProfile =
+      statusData?.sandboxes.find((candidate) => candidate.name === sandboxName)?.profile ?? null;
     onStage?.("ensuring", m(msg`Waking sandbox ${{ sandbox: sandboxName }}…`));
     const readyEvent = await streamSandboxEnsure({
       environmentId: hostEnvironmentId,
       rpcInput: {
         mode: "existing",
         name: sandboxName,
+        ...(sandboxProfile ? { profile: sandboxProfile } : {}),
         ...(projectCwd ? { projectCwd } : {}),
       },
       ...(onEvent ? { onEvent } : {}),

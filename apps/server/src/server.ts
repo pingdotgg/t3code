@@ -1383,6 +1383,22 @@ const layerMakeServer = Layer.unwrap(
       withRootRequestSpans,
       Layer.tap(() => Deferred.succeed(routesReady, undefined).pipe(Effect.orDie)),
     );
+    const layerConnectWakeRecovery = Layer.effectDiscard(
+      Effect.gen(function* () {
+        const hostPower = yield* HostPowerMonitor.HostPowerMonitor;
+        const reachability = yield* ConnectReachability.ConnectReachability;
+        let wasSuspended = (yield* hostPower.snapshot).suspended;
+        yield* hostPower.streamChanges.pipe(
+          Stream.runForEach((next) => {
+            const resumed = wasSuspended && !next.suspended;
+            wasSuspended = next.suspended;
+            return resumed ? reachability.recoverAfterWake : Effect.void;
+          }),
+          Effect.forkScoped,
+        );
+      }),
+    );
+
     const layerServerApplication = Layer.mergeAll(
       layerRoutes,
       layerHttpListening,
@@ -1390,6 +1406,7 @@ const layerMakeServer = Layer.unwrap(
       layerRuntimeState.pipe(Layer.provide(layerLauncher)),
       layerTailscaleServe,
       layerCloudDesiredLinkReconcile,
+      layerConnectWakeRecovery.pipe(Layer.provide(layerHostPowerMonitor)),
       HeapSnapshot.layer,
     );
 

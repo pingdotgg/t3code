@@ -283,6 +283,16 @@ export function useSystemComposerBanners(input: SystemComposerBannersInput) {
         ) : undefined,
         actions: (
           <>
+            {onWakeActiveSandbox && !awaitingApproval ? (
+              <Button
+                size="xs"
+                variant="outline"
+                disabled={sandboxDispatchBusy}
+                onClick={onWakeActiveSandbox}
+              >
+                {gt`Wake sandbox`}
+              </Button>
+            ) : null}
             {unavailableConnection.phase !== "connecting" ? (
               <Button
                 size="xs"

@@ -414,6 +414,33 @@ export function isSandboxDeletedErrorMessage(error: string | null | undefined): 
   return SANDBOX_DELETED_ERROR_PATTERNS.some((pattern) => pattern.test(error));
 }
 
+export function shouldRefreshSandboxStatusOnDisconnect(input: {
+  readonly sandboxStatus: SandboxEntry["status"] | "waking" | null | undefined;
+  readonly connectionPhase: EnvironmentConnectionPresentation["phase"] | null | undefined;
+  readonly connectionError?: string | null | undefined;
+}): boolean {
+  if (
+    input.connectionPhase === null ||
+    input.connectionPhase === undefined ||
+    input.connectionPhase === "connected" ||
+    input.connectionPhase === "connecting" ||
+    input.connectionPhase === "offline"
+  ) {
+    return false;
+  }
+  if (isSandboxAsleepErrorMessage(input.connectionError) && input.sandboxStatus !== "asleep") {
+    return true;
+  }
+  if (isSandboxDeletedErrorMessage(input.connectionError) && input.sandboxStatus !== null) {
+    return true;
+  }
+  return (
+    (input.connectionPhase === "reconnecting" || input.connectionPhase === "error") &&
+    input.sandboxStatus !== "asleep" &&
+    input.sandboxStatus !== "waking"
+  );
+}
+
 /**
  * Resolves the UI sleep state for an existing sandbox from local waking overrides, live
  * connection state, cached `sbx status` output, and no-wake SSH error hints.

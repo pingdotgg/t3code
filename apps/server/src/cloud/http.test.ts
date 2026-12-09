@@ -75,6 +75,14 @@ const layerConfig = Layer.effect(
   }),
 ).pipe(Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-link-proof-test-" })));
 
+let reconnectCalls = 0;
+const reconnectResult = {
+  status: "reachable" as const,
+  checkedAt: "2026-10-19T00:00:00.000Z",
+  readyConnections: 4,
+  protocol: "http2",
+};
+
 // Real credential issuance, verification, origin checks and signing; no relay or tunnel is started.
 const layerLinkProofRoutes = HttpApiBuilder.layer(LinkProofTestApi).pipe(
   Layer.provide([AuthHttp.layer, ConnectHttp.layer]),
@@ -84,7 +92,13 @@ const layerLinkProofRoutes = HttpApiBuilder.layer(LinkProofTestApi).pipe(
   Layer.provide(ServerSettings.ServerSettingsService.layerTest()),
   Layer.provide(EnvironmentKeys.layer),
   Layer.provide(
-    Layer.mock(ConnectReachability.ConnectReachability)({ latest: () => Effect.succeedNone }),
+    Layer.mock(ConnectReachability.ConnectReachability)({
+      latest: () => Effect.succeedNone,
+      reconnect: Effect.sync(() => {
+        reconnectCalls += 1;
+        return reconnectResult;
+      }),
+    }),
   ),
   Layer.provide(EnvironmentAuth.layer),
   Layer.provide([
@@ -295,6 +309,35 @@ describe("link proof over a non-loopback transport", () => {
         code: "insufficient_scope",
         requiredPermission: "relay:configure",
       });
+    }),
+  );
+
+  it.effect("allows relay writers to reconnect the tunnel and rejects read-only tokens", () =>
+    Effect.gen(function* () {
+      reconnectCalls = 0;
+      const { post, exchange } = yield* linkProofClient;
+      const readToken = yield* exchange(DESKTOP_BOOTSTRAP_TOKEN, "relay:read");
+      const denied = yield* post(
+        "/api/connect/reconnect",
+        {},
+        {
+          authorization: `Bearer ${readToken}`,
+        },
+      );
+      expect(denied.status).toBe(403);
+      expect(reconnectCalls).toBe(0);
+
+      const writeToken = yield* exchange(DESKTOP_BOOTSTRAP_TOKEN, "relay:write");
+      const reconnected = yield* post(
+        "/api/connect/reconnect",
+        {},
+        {
+          authorization: `Bearer ${writeToken}`,
+        },
+      );
+      expect(reconnected.status).toBe(200);
+      expect(yield* responseJson(reconnected)).toEqual(reconnectResult);
+      expect(reconnectCalls).toBe(1);
     }),
   );
 

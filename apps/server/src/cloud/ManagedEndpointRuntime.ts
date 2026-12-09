@@ -75,6 +75,8 @@ export class CloudManagedEndpointRuntime extends Context.Service<
     readonly inspectConnector: Effect.Effect<ConnectorFacts | null>;
     /** Emits when a connector registers a connection or its readiness changes. */
     readonly readinessChanged: Stream.Stream<void>;
+    /** Emits when readiness polling detects a wall-clock jump indicating host resume from sleep. */
+    readonly hostWoke: Stream.Stream<void>;
     readonly recoveryRequests: Stream.Stream<RelayManagedEndpointRuntimeConfig>;
     readonly requestRecovery: (config: RelayManagedEndpointRuntimeConfig) => Effect.Effect<void>;
     /**
@@ -85,6 +87,8 @@ export class CloudManagedEndpointRuntime extends Context.Service<
       pid: number,
       stillDead: Effect.Effect<boolean>,
     ) => Effect.Effect<boolean>;
+    /** Stops the active connector, resets crash-loop backoff, and immediately starts a fresh one. */
+    readonly reconnectConnector: (reason: string) => Effect.Effect<boolean>;
     readonly tunnelConnected: Stream.Stream<void>;
     readonly withLinkStateLock: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
   }
@@ -113,10 +117,11 @@ const TUNNEL_AUTHORIZATION_FAILURES_BEFORE_RECOVERY = 4;
 // Unknown rejection wording can leave a dead tunnel unconnected; periodically request recovery.
 const CONNECTOR_REGISTRATION_TIMEOUT = Duration.minutes(3);
 // cloudflared resolves edges only at startup and can keep dialing stale addresses after a network change.
-const CONNECTOR_READINESS_INTERVAL = Duration.seconds(30);
+const CONNECTOR_READINESS_INTERVAL = Duration.seconds(15);
 const CONNECTOR_READINESS_REQUEST_TIMEOUT = Duration.seconds(5);
-const CONNECTOR_NOT_READY_CHECKS_BEFORE_RESTART = 6;
-const CONNECTOR_NOT_READY_CHECKS_MAX = 60;
+const CONNECTOR_NOT_READY_CHECKS_BEFORE_RESTART = 4;
+const CONNECTOR_NOT_READY_CHECKS_MAX = 20;
+const WALL_CLOCK_JUMP_THRESHOLD_MS = 15_000;
 // cloudflared stuck on a dead HTTP/2 socket can ignore SIGTERM for minutes.
 const RELAY_CLIENT_FORCE_KILL_AFTER = Duration.seconds(5);
 const RELAY_CLIENT_METRICS_LINE = /\bStarting metrics server on (127\.0\.0\.1:\d+)\/metrics\b/u;
@@ -249,6 +254,7 @@ export const make = Effect.gen(function* () {
   const recoveryRequests = yield* Queue.sliding<RelayManagedEndpointRuntimeConfig>(1);
   const tunnelConnections = yield* Queue.sliding<void>(1);
   const readinessChanges = yield* Queue.sliding<void>(1);
+  const hostWokeQueue = yield* Queue.sliding<void>(1);
   const reconcileSemaphore = yield* Semaphore.make(1);
   const restartDelayRef = yield* Ref.make(0);
   const linkStateSemaphore = yield* Semaphore.make(1);
@@ -565,10 +571,25 @@ export const make = Effect.gen(function* () {
   // Readiness polling runs for the connector lifetime; keep this loop untraced.
   const watchConnectorReadiness = Effect.fnUntraced(function* (connector: ActiveConnector) {
     const readyUrl = `http://${yield* Deferred.await(connector.metricsAddress)}/ready`;
+    const readinessIntervalMillis = Duration.toMillis(CONNECTOR_READINESS_INTERVAL);
     let notReadyChecks = 0;
     let lastReady: boolean | null = null;
     while (true) {
+      const beforeSleepMillis = yield* Clock.currentTimeMillis;
       yield* Effect.sleep(CONNECTOR_READINESS_INTERVAL);
+      const elapsedMillis = (yield* Clock.currentTimeMillis) - beforeSleepMillis;
+      if (elapsedMillis > readinessIntervalMillis + WALL_CLOCK_JUMP_THRESHOLD_MS) {
+        notReadyChecks = 0;
+        yield* Ref.set(notReadyChecksBeforeRestartRef, CONNECTOR_NOT_READY_CHECKS_BEFORE_RESTART);
+        yield* Ref.set(restartDelayRef, 0);
+        yield* Effect.logInfo("Host wake detected via clock jump; checking relay client", {
+          pid: Number(connector.child.pid),
+          elapsedMillis,
+          tunnelId: connector.config.tunnelId,
+          tunnelName: connector.config.tunnelName,
+        });
+        yield* Queue.offer(hostWokeQueue, undefined);
+      }
       const status = yield* httpClient.get(readyUrl).pipe(
         Effect.map((response) => response.status),
         Effect.scoped,
@@ -969,6 +990,34 @@ export const make = Effect.gen(function* () {
     );
   }, reconcileSemaphore.withPermits(1));
 
+  const reconnectConnector = Effect.fn("CloudManagedEndpointRuntime.reconnectConnector")(
+    (reason: string) =>
+      reconcileSemaphore.withPermits(1)(
+        Effect.gen(function* () {
+          yield* Ref.set(restartDelayRef, 0);
+          yield* Ref.set(notReadyChecksBeforeRestartRef, CONNECTOR_NOT_READY_CHECKS_BEFORE_RESTART);
+          const desiredConfig = yield* Ref.get(desiredConfigRef);
+          if (!desiredConfig || desiredConfig.providerKind !== "cloudflare_tunnel") {
+            return false;
+          }
+          const active = yield* Ref.get(activeRef);
+          yield* Effect.logInfo("Restarting relay client", {
+            reason,
+            pid: active ? Number(active.child.pid) : null,
+            tunnelId: desiredConfig.tunnelId,
+            tunnelName: desiredConfig.tunnelName,
+          });
+          yield* Effect.uninterruptible(stopActive);
+          const status = yield* reconcileConfig(desiredConfig);
+          if (status.status !== "running") {
+            yield* Queue.offer(recoveryRequests, desiredConfig);
+          }
+          return status.status === "running";
+        }),
+      ),
+    withRelayClientLog,
+  );
+
   const readMetrics = <S extends Schema.Decoder<unknown>>(url: string, schema: S) =>
     httpClient.get(url).pipe(
       Effect.flatMap(HttpClientResponse.schemaBodyJson(schema)),
@@ -1015,6 +1064,7 @@ export const make = Effect.gen(function* () {
 
   const runtime = CloudManagedEndpointRuntime.of({
     applyConfig,
+    hostWoke: Stream.fromQueue(hostWokeQueue),
     inspectConnector,
     readinessChanged: Stream.fromQueue(readinessChanges),
     recoveryRequests: Stream.fromQueue(recoveryRequests),
@@ -1022,6 +1072,7 @@ export const make = Effect.gen(function* () {
       return Queue.offer(recoveryRequests, config).pipe(Effect.asVoid);
     }),
     restartConnector,
+    reconnectConnector,
     tunnelConnected: Stream.fromQueue(tunnelConnections),
     withLinkStateLock: linkStateSemaphore.withPermits(1),
   });

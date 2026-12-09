@@ -11,6 +11,7 @@ import {
   partitionT3Sandboxes,
   resolveEffectiveDefaultProfile,
   sandboxNameProblem,
+  shouldRefreshSandboxStatusOnDisconnect,
 } from "./sandboxLogic.ts";
 
 const relayEnv = EnvironmentId.make("env-relay");
@@ -209,5 +210,80 @@ describe("isSandboxCreatedByT3 and partitionT3Sandboxes", () => {
     const partitioned = partitionT3Sandboxes(sandboxes, (sandbox) => sandbox.name === "chat-box");
     expect(partitioned.t3Sandboxes.map((sandbox) => sandbox.name)).toEqual(["t3-box", "chat-box"]);
     expect(partitioned.otherSandboxes.map((sandbox) => sandbox.name)).toEqual(["teammate-box"]);
+  });
+});
+
+describe("shouldRefreshSandboxStatusOnDisconnect", () => {
+  it("refreshes stale awake/unknown status when a sandbox disconnects without an SSH asleep error", () => {
+    expect(
+      shouldRefreshSandboxStatusOnDisconnect({
+        sandboxStatus: "awake",
+        connectionPhase: "reconnecting",
+        connectionError:
+          "Relay could not reach the environment endpoint (endpoint_request_failed).",
+      }),
+    ).toBe(true);
+    expect(
+      shouldRefreshSandboxStatusOnDisconnect({
+        sandboxStatus: null,
+        connectionPhase: "error",
+        connectionError: null,
+      }),
+    ).toBe(true);
+  });
+
+  it("skips refresh when connected, connecting, offline, or already asleep/waking", () => {
+    expect(
+      shouldRefreshSandboxStatusOnDisconnect({
+        sandboxStatus: "awake",
+        connectionPhase: "connected",
+        connectionError: null,
+      }),
+    ).toBe(false);
+    expect(
+      shouldRefreshSandboxStatusOnDisconnect({
+        sandboxStatus: "awake",
+        connectionPhase: "connecting",
+        connectionError: null,
+      }),
+    ).toBe(false);
+    expect(
+      shouldRefreshSandboxStatusOnDisconnect({
+        sandboxStatus: "awake",
+        connectionPhase: "offline",
+        connectionError: null,
+      }),
+    ).toBe(false);
+    expect(
+      shouldRefreshSandboxStatusOnDisconnect({
+        sandboxStatus: "asleep",
+        connectionPhase: "reconnecting",
+        connectionError: "endpoint_request_failed",
+      }),
+    ).toBe(false);
+    expect(
+      shouldRefreshSandboxStatusOnDisconnect({
+        sandboxStatus: "waking",
+        connectionPhase: "reconnecting",
+        connectionError: null,
+      }),
+    ).toBe(false);
+  });
+
+  it("still refreshes on explicit SSH asleep or deleted error hints", () => {
+    expect(
+      shouldRefreshSandboxStatusOnDisconnect({
+        sandboxStatus: "waking",
+        connectionPhase: "available",
+        connectionError: "Sandbox sbxctl-3648 is asleep",
+      }),
+    ).toBe(true);
+    expect(
+      shouldRefreshSandboxStatusOnDisconnect({
+        sandboxStatus: "asleep",
+        connectionPhase: "error",
+        connectionError: "No sandbox named sbxctl-3648",
+      }),
+    ).toBe(true);
   });
 });

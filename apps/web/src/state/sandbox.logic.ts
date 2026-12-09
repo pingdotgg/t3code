@@ -34,6 +34,7 @@ import {
   partitionT3Sandboxes,
   resolveSandboxSleepState,
   selectDisconnectedConnectableSandboxes,
+  shouldRefreshSandboxStatusOnDisconnect,
   validateSandboxImageCommands,
   type SandboxSleepState,
 } from "@t3tools/client-runtime/state/sandbox-logic";
@@ -58,6 +59,7 @@ export {
   partitionT3Sandboxes,
   resolveSandboxSleepState,
   selectDisconnectedConnectableSandboxes,
+  shouldRefreshSandboxStatusOnDisconnect,
   validateSandboxImageCommands,
   type SandboxSleepState,
 };

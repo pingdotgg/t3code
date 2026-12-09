@@ -10,6 +10,7 @@ import {
   presentConnectionDiagnosis,
 } from "@t3tools/client-runtime/connection";
 import type { SupervisorConnectionState } from "@t3tools/client-runtime/connection";
+import { isSandboxCatalogEntry } from "@t3tools/client-runtime/state/sandbox-logic";
 import { AsyncResult } from "effect/reactivity";
 
 import type { MessageResolver } from "../../i18n/messages.ts";
@@ -70,6 +71,7 @@ export function connectionDiagnosis(
       via: relayOnly ? "relay" : "direct",
       clientVersion: undefined,
       serverVersion: presentation.serverConfig?.environment.serverVersion,
+      isSandbox: isSandboxCatalogEntry(presentation.entry),
     },
     resolve,
   );

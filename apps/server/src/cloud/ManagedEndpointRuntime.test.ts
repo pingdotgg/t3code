@@ -1131,4 +1131,40 @@ describe("CloudManagedEndpointRuntime", () => {
       expect(olderKilled).toBe(false);
     }),
   );
+
+  it.effect(
+    "reconnectConnector stops the active connector, resets backoff, and starts a fresh one",
+    () =>
+      Effect.gen(function* () {
+        const spawned: Array<number> = [];
+        const killed: Array<number> = [];
+        const spawner = ChildProcessSpawner.make(() =>
+          Effect.gen(function* () {
+            const pid = 700 + spawned.length;
+            spawned.push(pid);
+            const handle = makeHandle({
+              pid,
+              onKill: () => {
+                killed.push(pid);
+              },
+            });
+            yield* Effect.addFinalizer(() => handle.kill().pipe(Effect.ignore));
+            return handle;
+          }),
+        );
+        const runtime = yield* buildCloudManagedEndpointRuntime(spawner);
+        expect(
+          yield* runtime.applyConfig({
+            providerKind: "cloudflare_tunnel",
+            connectorToken: "token",
+            tunnelId: "tunnel-1",
+          }),
+        ).toMatchObject({ status: "running", pid: 700 });
+
+        expect(yield* runtime.reconnectConnector("manual")).toBe(true);
+        expect(killed).toEqual([700]);
+        expect(spawned).toEqual([700, 701]);
+        expect(yield* runtime.inspectConnector).toMatchObject({ pid: 701 });
+      }),
+  );
 });

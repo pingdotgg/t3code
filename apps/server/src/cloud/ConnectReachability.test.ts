@@ -78,6 +78,9 @@ const reachabilityLayer = (
     readonly spawner?: ChildProcessSpawner.ChildProcessSpawner["Service"];
     readonly resolveExecutable?: SpawnExecutableResolver;
     readonly httpClient?: Layer.Layer<HttpClient.HttpClient>;
+    readonly reconnectConnector?: (reason: string) => Effect.Effect<boolean>;
+    readonly tunnelConnected?: Stream.Stream<void>;
+    readonly hostWoke?: Stream.Stream<void>;
   } = {},
 ) =>
   ConnectReachability.layer.pipe(
@@ -87,6 +90,9 @@ const reachabilityLayer = (
           inspectConnector: Effect.succeed(options.connector ?? connected),
           readinessChanged: Stream.never,
           restartConnector,
+          reconnectConnector: options.reconnectConnector ?? (() => Effect.succeed(false)),
+          tunnelConnected: options.tunnelConnected ?? Stream.never,
+          hostWoke: options.hostWoke ?? Stream.never,
         }),
         Layer.mock(ServerSecretStore.ServerSecretStore)({
           get: () => Effect.succeedSome(new Uint8Array()),
@@ -341,5 +347,98 @@ describe("ConnectReachability tailscale and edge probes", () => {
       expect(result).toMatchObject({ cause: "edge_unreachable", hint: exitNodeHint });
       expect(counter.spawns).toBe(1);
     }),
+  );
+});
+
+describe("ConnectReachability wake recovery and manual reconnect", () => {
+  it.effect("does not restart a healthy connector after host wake", () =>
+    Effect.gen(function* () {
+      using _connect = mockEdgeConnect();
+      const reconnects: Array<string> = [];
+      const layer = reachabilityLayer(
+        Effect.succeed({ status: 200, body: "" }),
+        () => Effect.succeed(false),
+        {
+          reconnectConnector: (reason) =>
+            Effect.sync(() => {
+              reconnects.push(reason);
+              return true;
+            }),
+        },
+      );
+      yield* Effect.gen(function* () {
+        const reachability = yield* ConnectReachability.ConnectReachability;
+        yield* reachability.recoverAfterWake;
+        yield* TestClock.adjust(Duration.seconds(4));
+        expect(reconnects).toEqual([]);
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+
+  it.effect("immediately restarts an unreachable connector after host wake and rechecks", () =>
+    Effect.gen(function* () {
+      using _connect = mockEdgeConnect();
+      const reconnects: Array<string> = [];
+      const tunnelConnected = yield* Queue.unbounded<void>();
+      let status = 530;
+      let body: { cloudflareError: number } | string = { cloudflareError: 1033 };
+      const layer = reachabilityLayer(
+        Effect.sync(() => ({ status, body })),
+        () => Effect.succeed(false),
+        {
+          reconnectConnector: (reason) =>
+            Effect.gen(function* () {
+              reconnects.push(reason);
+              status = 200;
+              body = "";
+              yield* Queue.offer(tunnelConnected, undefined);
+              return true;
+            }),
+          tunnelConnected: Stream.fromQueue(tunnelConnected),
+        },
+      );
+      yield* Effect.gen(function* () {
+        const reachability = yield* ConnectReachability.ConnectReachability;
+        yield* reachability.recoverAfterWake;
+        yield* TestClock.adjust(Duration.seconds(4));
+        expect(reconnects).toEqual(["host-wake"]);
+        expect(
+          yield* reachability.latest({ configured: true, connectorPid: connected.pid }),
+        ).toEqual(Option.some(expect.objectContaining({ status: "reachable" })));
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+
+  it.effect(
+    "reconnect restarts the connector manually and returns a fresh reachability result",
+    () =>
+      Effect.gen(function* () {
+        using _connect = mockEdgeConnect();
+        const reconnects: Array<string> = [];
+        const tunnelConnected = yield* Queue.unbounded<void>();
+        let status = 530;
+        let body: { cloudflareError: number } | string = { cloudflareError: 1033 };
+        const layer = reachabilityLayer(
+          Effect.sync(() => ({ status, body })),
+          () => Effect.succeed(false),
+          {
+            reconnectConnector: (reason) =>
+              Effect.gen(function* () {
+                reconnects.push(reason);
+                status = 200;
+                body = "";
+                yield* Queue.offer(tunnelConnected, undefined);
+                return true;
+              }),
+            tunnelConnected: Stream.fromQueue(tunnelConnected),
+          },
+        );
+        yield* Effect.gen(function* () {
+          const reachability = yield* ConnectReachability.ConnectReachability;
+          const result = yield* reachability.reconnect;
+          expect(reconnects).toEqual(["manual"]);
+          expect(result).toMatchObject({ status: "reachable" });
+        }).pipe(Effect.provide(layer));
+      }),
   );
 });

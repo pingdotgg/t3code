@@ -177,6 +177,8 @@ describe("releaseManagedTunnelOnShutdown", () => {
           ConnectReachability.ConnectReachability,
           ConnectReachability.ConnectReachability.of({
             check: Effect.die("unused"),
+            reconnect: Effect.die("unused"),
+            recoverAfterWake: Effect.void,
             latest: harness.latestReachability ?? (() => Effect.succeedNone),
           }),
         ),
@@ -218,6 +220,8 @@ describe("releaseManagedTunnelOnShutdown", () => {
             recoveryRequests: Stream.empty,
             requestRecovery: () => Effect.void,
             restartConnector: () => Effect.succeed(false),
+            reconnectConnector: () => Effect.succeed(false),
+            hostWoke: Stream.empty,
             tunnelConnected: Stream.empty,
             inspectConnector: Effect.succeed(harness.connector ?? null),
             readinessChanged: Stream.empty,

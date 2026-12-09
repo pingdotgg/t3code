@@ -7375,6 +7375,8 @@
     ["host"],
     ", um dich zu verbinden."
   ],
+  "8c752f432ed91b99": [["host"], " is asleep"],
+  "306add96a37c7328": [["host"], " may be asleep or its tunnel is offline"],
   "061db4286660c980": "Dieses Gerät ist offline",
   "56f1672643412ba7": "Dieses Gerät lädt noch seine T3-Connect-Anmeldung",
   "bc1e9f13486ec3a5": [["host"], " wartet darauf, dass jemand dieses Gerät genehmigt"],
@@ -7402,6 +7404,10 @@
   "7235593d8fdae09b": ["S3 Connect konnte den Tunnel von ", ["host"], " nicht erreichen"],
   "f7da414690e659f6": ["S3 Code auf ", ["host"], " hat dieses Gerät nicht akzeptiert"],
   "2af68594d071869a": ["S3 Code auf ", ["host"], " hat nicht geantwortet"],
+  "45442e5377e76233": ["Wake ", ["host"], " to reconnect."],
+  "5bf452dacc7f8528": "Sandboxes sleep automatically when idle and keep their workspace state.",
+  "6ebf1cc41f45af50": ["Wake ", ["host"], " to start it and reconnect its tunnel."],
+  "9aaadc6960712875": "If it is already awake, check its status on the Sandboxes page or retry.",
   "bb54c41bcdcd711b": [
     "Prüfe auf ",
     ["host"],
@@ -7475,6 +7481,7 @@
   "febd60fc49e52e52": ["Tunnel von ", ["host"]],
   "1687d7e701cfb30d": ["S3 Code auf ", ["host"]],
   "19525502f7f9d83d": "Ursache",
+  "8d988908a5a93695": "Sandbox",
   "142615b813f083e3": "HTTP-Status",
   "5097e97ca9105f0b": "Versuche",
   "5f9328ee267bd6f3": "Nächster Versuch",

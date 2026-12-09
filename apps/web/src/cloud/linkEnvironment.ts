@@ -303,6 +303,28 @@ export const checkCloudReachability: (input: {
     );
   });
 
+/** Restarts the environment's managed tunnel connector and probes reachability. */
+export const reconnectCloudTunnel: (input: {
+  readonly target: CloudLinkTarget;
+}) => Effect.Effect<EnvironmentConnectReachability, CloudEnvironmentLinkError, CloudLinkServices> =
+  Effect.fn("linkEnvironment.reconnectCloudTunnel")(function* (input: {
+    readonly target: CloudLinkTarget;
+  }) {
+    return yield* connectRequest(
+      input.target,
+      {
+        method: "POST",
+        url: (urls) => urls.reconnect(),
+        request: ({ client, headers }) => client.reconnect({ headers }),
+      },
+      {
+        message: msg("Could not reconnect S3 Connect tunnel."),
+        withDetail: ({ detail }: { detail: string }) =>
+          msg`Could not reconnect S3 Connect tunnel: ${{ detail }}`,
+      },
+    );
+  });
+
 export const updateCloudPreferences: (input: {
   readonly target: CloudLinkTarget;
   readonly publishAgentActivity: boolean;

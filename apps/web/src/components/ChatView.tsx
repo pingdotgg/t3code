@@ -3058,7 +3058,9 @@ export default function ChatView(props: ChatViewProps) {
   });
   const allowSendWhileSleeping =
     canWakeActiveSandbox &&
-    (activeSandboxSleepState === "asleep" || activeSandboxSleepState === "waking") &&
+    (activeSandboxSleepState === "asleep" ||
+      activeSandboxSleepState === "waking" ||
+      activeEnvironmentUnavailable) &&
     !(sandboxDispatch.busy && !sandboxDispatch.canQueuePrompt);
   const handleWakeActiveSandbox = useStableCallback(() => {
     if (!canWakeActiveSandbox || !activeThread) return;

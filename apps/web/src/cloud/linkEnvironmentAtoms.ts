@@ -8,6 +8,7 @@ import {
   checkCloudReachability,
   linkEnvironmentToCloud,
   readCloudLinkState,
+  reconnectCloudTunnel,
   type CloudLinkMode,
   type CloudLinkTarget,
   unlinkEnvironmentFromCloud,
@@ -53,6 +54,13 @@ export const updateEnvironmentPreferences = createRuntimeCommand(connectionAtomR
 export const checkReachability = createRuntimeCommand(connectionAtomRuntime, {
   label: "web:cloud:check-reachability",
   execute: (input: { readonly target: CloudLinkTarget }) => checkCloudReachability(input),
+});
+
+export const reconnectTunnel = createRuntimeCommand(connectionAtomRuntime, {
+  label: "web:cloud:reconnect-tunnel",
+  scheduler: cloudLinkScheduler,
+  concurrency: cloudLinkConcurrency,
+  execute: (input: { readonly target: CloudLinkTarget }) => reconnectCloudTunnel(input),
 });
 
 export const readLinkState = createRuntimeCommand(connectionAtomRuntime, {

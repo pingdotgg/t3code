@@ -17,6 +17,7 @@ import { cn } from "~/lib/utils";
 import type { EnvironmentPresentation } from "~/state/environments";
 import type { AddEnvironmentPrefill } from "~/state/linkedThreadView";
 import { peerLinkEnvironment } from "~/state/peerLinks";
+import { useSandboxEnvironmentWake } from "~/state/sandbox";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { useClientSettings } from "../../hooks/useSettings";
 import { accessConfig } from "../auth/ConnectAgentSurface";
@@ -613,11 +614,22 @@ function Reconnect({ environment }: { readonly environment: EnvironmentPresentat
   const gt = useGT();
   const m = useMessages();
   const retryNow = useAtomCommand(environmentCatalog.retryNow);
+  const sandboxWake = useSandboxEnvironmentWake(environment.environmentId);
   const { phase } = environment.connection;
   if (!environment.entry.enabled || phase === "connected" || phase === "unsupported") return null;
   return (
     <div className="flex flex-wrap items-center gap-2">
       <span className="text-muted-foreground">{savedBackendStatus(environment, m).text}</span>
+      {sandboxWake.canWake ? (
+        <Button
+          size="xs"
+          variant="outline"
+          disabled={sandboxWake.isWaking}
+          onClick={() => void sandboxWake.wake()}
+        >
+          {sandboxWake.isWaking ? gt`Waking…` : gt`Wake sandbox`}
+        </Button>
+      ) : null}
       <Button
         size="xs"
         variant="outline"

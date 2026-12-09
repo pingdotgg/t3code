@@ -15,6 +15,7 @@ import { ChevronRightIcon } from "lucide-react";
 import { APP_VERSION } from "~/branding";
 import { environmentCatalog } from "~/connection/catalog";
 import { type EnvironmentPresentation, useRelayEnvironmentDiscovery } from "~/state/environments";
+import { useSandboxEnvironmentWake } from "~/state/sandbox";
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { useDeadlinePassed } from "../../hooks/useDeadline";
 import { useNowSecond } from "../../hooks/useNowSecond";
@@ -35,6 +36,7 @@ export function useConnectionDiagnosis(environment: EnvironmentPresentation) {
     () => AVAILABLE_CONNECTION_STATE,
   );
   const relayStatus = useRelayEnvironmentDiscovery().environments.get(environmentId)?.status;
+  const sandboxWake = useSandboxEnvironmentWake(environmentId);
   const routes = connectionRoutes(environment.entry);
   const relayOnly = routes.length === 1 && hasRelayRoute(environment.entry);
   const phase = environment.connection.phase;
@@ -49,11 +51,13 @@ export function useConnectionDiagnosis(environment: EnvironmentPresentation) {
             relayStatus: relayOnly ? Option.getOrNull(relayStatus ?? Option.none()) : null,
             clientVersion: APP_VERSION,
             serverVersion: environment.serverConfig?.environment.serverVersion,
+            isSandbox: sandboxWake.isSandbox,
+            sandboxSleepState: sandboxWake.sleepState,
           },
           m,
         )
       : null;
-  return { diagnosis, state, relayOnly };
+  return { diagnosis, state, relayOnly, sandboxWake };
 }
 
 /** The failure headline alone, for banners outside Settings. */
@@ -91,17 +95,22 @@ export function ConnectionDiagnosisSummary({
   attempt,
   expanded,
   onToggle,
+  onWakeSandbox = null,
+  wakingSandbox = false,
 }: {
   readonly diagnosis: ConnectionDiagnosis;
   readonly retryAt: number | null;
   readonly attempt: number;
   readonly expanded: boolean;
   readonly onToggle: () => void;
+  readonly onWakeSandbox?: (() => void) | null;
+  readonly wakingSandbox?: boolean;
 }) {
+  const gt = useGT();
   return (
     <div className="text-xs">
       <p className="text-destructive">{diagnosis.headline}</p>
-      <p className="flex flex-wrap items-center gap-1 text-muted-foreground">
+      <div className="flex flex-wrap items-center gap-1.5 text-muted-foreground">
         {retryAt !== null ? <RetryCountdown retryAt={retryAt} /> : null}
         {retryAt !== null && attempt > 0 ? <span aria-hidden>·</span> : null}
         {attempt > 0 ? (
@@ -127,7 +136,18 @@ export function ConnectionDiagnosisSummary({
             )}
           />
         </button>
-      </p>
+        {onWakeSandbox ? (
+          <Button
+            type="button"
+            size="xs"
+            variant="outline"
+            disabled={wakingSandbox}
+            onClick={onWakeSandbox}
+          >
+            {wakingSandbox ? gt`Waking…` : gt`Wake sandbox`}
+          </Button>
+        ) : null}
+      </div>
     </div>
   );
 }
@@ -138,11 +158,15 @@ export function ConnectionDiagnosisPanel({
   diagnosis,
   onRetry,
   onAddRoute,
+  onWakeSandbox = null,
+  wakingSandbox = false,
 }: {
   readonly hostLabel: string;
   readonly diagnosis: ConnectionDiagnosis;
   readonly onRetry: () => void;
   readonly onAddRoute: (() => void) | null;
+  readonly onWakeSandbox?: (() => void) | null;
+  readonly wakingSandbox?: boolean;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -209,6 +233,17 @@ export function ConnectionDiagnosisPanel({
         ))}
       </dl>
       <div className="flex flex-wrap gap-2">
+        {onWakeSandbox ? (
+          <Button
+            type="button"
+            size="xs"
+            variant="outline"
+            disabled={wakingSandbox}
+            onClick={onWakeSandbox}
+          >
+            {wakingSandbox ? gt`Waking…` : gt`Wake sandbox`}
+          </Button>
+        ) : null}
         <Button type="button" size="xs" variant="outline" onClick={onRetry}>
           <T>Retry now</T>
         </Button>
