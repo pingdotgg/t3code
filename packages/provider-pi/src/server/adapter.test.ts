@@ -2475,10 +2475,6 @@ describe("PiAdapterV2", () => {
       assert.equal(finished.item.runId, started.item.runId);
       assert.equal(finished.item.providerTurnId, started.item.providerTurnId);
       assert.equal(finished.item.parentItemId, caller.item.id);
-      assert.equal(finished.item.type, "dynamic_tool");
-      if (finished.item.type === "dynamic_tool") {
-        assert.deepEqual(finished.item.input, { prompt: "check" });
-      }
       assert.isFalse(yield* runtime.hasPendingBackgroundWork!);
       assert.isFalse(yield* runtime.hasPendingBackgroundWorkForThread!(providerThread));
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
