@@ -1076,4 +1076,70 @@ describe("sidebar thread card layout", () => {
     expect(badge?.textContent).toBe("4");
     expect(withoutBadgeRow.querySelector('[role="img"][aria-label*="subagent"]')).toBeNull();
   });
+
+  it("shows the issue badge on a settled row whose live status lease is still cold", async () => {
+    // The lease stays cold: the observer never reports the row intersecting.
+    using _observer = stubGlobal(
+      "IntersectionObserver",
+      class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+        takeRecords() {
+          return [];
+        }
+      },
+    );
+    using stack = new DisposableStack();
+    const previousSettings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
+    const proj = project("t3code");
+    const linkedIssue = makeThreadFixture({
+      environmentId: proj.environmentId,
+      id: ThreadId.make("thread-cold-lease"),
+      projectId: proj.id,
+      title: "Cold lease row",
+      issues: [
+        {
+          tracker: IssueTrackerKind.make("linear"),
+          host: "linear.app",
+          scope: "example",
+          key: "ABCDE-1234",
+          projectId: proj.id,
+          url: "https://linear.app/example/issue/ABCDE-1234",
+          source: "manual" as const,
+          linkedAt: "2026-01-01T00:00:00.000Z",
+          displayKey: "ABCDE-1234",
+          title: "Login redirect loops",
+        },
+      ],
+    });
+    vi.mocked(useProjects).mockReturnValue([proj]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([linkedIssue]);
+    vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: null,
+      defaultProjectRef: { environmentId: proj.environmentId, projectId: proj.id },
+      defaultProjectFallbackReady: true,
+      handleNewThread: vi.fn().mockResolvedValue(null),
+      routeDraftId: null,
+      routeThreadRef: null,
+    });
+
+    await using screen = await render(
+      <SidebarProvider>
+        <div className="flex w-64 min-w-0 flex-col overflow-hidden">
+          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+        </div>
+      </SidebarProvider>,
+    );
+
+    await expect.element(screen.getByText("Cold lease row")).toBeVisible();
+    const row = screen.container.querySelector<HTMLElement>(
+      '[data-thread-item$="thread-cold-lease"]',
+    )!;
+    expect(row.querySelector('[aria-label^="Issue ABCDE-1234"]')).not.toBeNull();
+  });
 });

@@ -1329,7 +1329,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         }
         environmentId={thread.environmentId}
         threadRef={threadRef}
-        issues={leaseLiveStatus ? thread.issues : undefined}
+        issues={thread.issues}
+        liveStatus={leaseLiveStatus}
         onOpenList={openLinkedItems}
         side="right"
         onActivate={() => {

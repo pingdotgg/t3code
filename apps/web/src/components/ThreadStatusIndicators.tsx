@@ -741,6 +741,7 @@ export function ThreadLinkedIssueBadgeControl({
   environmentId,
   threadRef,
   issues,
+  liveStatus = true,
   onOpenList,
   onActivate,
   side,
@@ -749,6 +750,8 @@ export function ThreadLinkedIssueBadgeControl({
   environmentId: EnvironmentId;
   threadRef: ScopedThreadRef;
   issues: ReadonlyArray<ThreadIssueLink> | undefined;
+  /** When false, the badge renders from `issues` without the live state lookup. */
+  liveStatus?: boolean | undefined;
   onOpenList: () => void;
   /** Runs after a row click already opened the issue panel; the sidebar activates its thread then. */
   onActivate?: (() => void) | undefined;
@@ -757,7 +760,7 @@ export function ThreadLinkedIssueBadgeControl({
   const gt = useGT();
   const firstIssue = issues?.[0];
   const issueCount = issues?.length ?? 0;
-  const issueState = useSidebarLinkedIssueState(environmentId, issues);
+  const issueState = useSidebarLinkedIssueState(environmentId, liveStatus ? issues : undefined);
   const issueStatus = issueState === null ? null : issueStatePresentation(issueState);
   const issueLabel =
     issueCount === 1 && firstIssue
