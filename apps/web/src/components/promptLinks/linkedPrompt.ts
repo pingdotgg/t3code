@@ -5,6 +5,7 @@ import {
   composerDraftHasUserContent,
   composerTargetKey,
   type ComposerThreadTarget,
+  resolveComposerDraftKey,
   useComposerDraftStore,
 } from "~/composerDraftStore";
 import { m } from "~/i18n/messages";
@@ -45,12 +46,18 @@ export function placeLinkedPrompt(
       description: [m(msg("Read it before you send.")), ...notes].join(" "),
     });
   };
-  const draft = useComposerDraftStore.getState().getComposerDraft(target);
+  const store = useComposerDraftStore.getState();
+  const draft = store.getComposerDraft(target);
   const existing = draft?.prompt ?? "";
+  // Same keys discardComposerDraftContent cancels: the composer may key them by the draft id.
+  const draftKey = resolveComposerDraftKey(store, target);
+  const preparingImages =
+    countPreparingComposerImages(composerTargetKey(target)) +
+    (draftKey === null ? 0 : countPreparingComposerImages(draftKey));
   if (
     (existing.trim().length === 0 || existing === prompt.text) &&
     !composerDraftHasUserContent(draft && { ...draft, prompt: "" }) &&
-    countPreparingComposerImages(composerTargetKey(target)) === 0
+    preparingImages === 0
   ) {
     place();
     return;
