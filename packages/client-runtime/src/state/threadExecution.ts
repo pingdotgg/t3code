@@ -804,6 +804,8 @@ export interface PendingBackgroundWorkItem {
   readonly taskId: string;
   readonly kind: BackgroundWorkKind;
   readonly label: string;
+  // Rows that list each task name an undescribed command by its command; the bar keeps `label`.
+  readonly detailLabel: string;
   readonly childThreadId: ThreadId | undefined;
 }
 
@@ -887,13 +889,19 @@ export function presentPendingBackgroundWork(
             : task.kind === "command" || task.kind === "monitor"
               ? commandDisplayText(description)
               : description;
+      const shownLabel =
+        label === undefined || label.length === 0
+          ? resolve(BACKGROUND_WORK_KINDS[task.kind].singular)
+          : label;
+      const command =
+        label === undefined && (task.kind === "command" || task.kind === "monitor")
+          ? commandDisplayText(task.command ?? "").trim()
+          : "";
       return {
         taskId: task.taskId,
         kind: task.kind,
-        label:
-          label === undefined || label.length === 0
-            ? resolve(BACKGROUND_WORK_KINDS[task.kind].singular)
-            : label,
+        label: shownLabel,
+        detailLabel: command.length === 0 ? shownLabel : command,
         childThreadId: task.kind === "subagent" ? task.childThreadId : undefined,
       };
     })

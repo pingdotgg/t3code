@@ -24,6 +24,7 @@ import {
   deriveThreadActivityRun,
   deriveThreadRuntime,
   isBackgroundWorkStopPending,
+  presentPendingBackgroundWork,
   presentRunStop,
   threadRuntimeHasInterruptibleRun,
 } from "./threadExecution.ts";
@@ -440,5 +441,15 @@ describe("isBackgroundWorkStopPending", () => {
     expect(isBackgroundWorkStopPending(accepted, "env:thread", [{ taskId: "next" }], false)).toBe(
       false,
     );
+  });
+});
+
+describe("presentPendingBackgroundWork", () => {
+  it("names an undescribed command by its command only in the per-task rows", () => {
+    const presentation = presentPendingBackgroundWork([
+      { taskId: "bg", kind: "command", command: "sleep 25 && echo L2_BG_DONE" },
+    ]);
+    expect(presentation?.title).toBe("Running a command");
+    expect(presentation?.items[0]?.detailLabel).toBe("sleep 25 && echo L2_BG_DONE");
   });
 });

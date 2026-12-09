@@ -68,7 +68,7 @@ function BackgroundWorkRow(props: {
       <Icon name={KIND_ICONS[item.kind]} size={15} color={theme.muted} />
       <View layout={{ flex: 1, gap: 2 }}>
         <Text fontSize={14} fontWeight="medium" color={theme.foreground}>
-          {item.label}
+          {item.detailLabel}
         </Text>
         <Text fontSize={12} color={theme.muted}>
           {m(KIND_LABELS[item.kind])}
