@@ -102,6 +102,33 @@ it.layer(layerTest)("ProjectFaviconResolverLive", (it) => {
       }),
     );
 
+    it.effect("finds the favicon of a Vite app in a web/ folder", () =>
+      Effect.gen(function* () {
+        const resolver = yield* ProjectFaviconResolver.ProjectFaviconResolver;
+        const path = yield* Path.Path;
+        const cwd = yield* makeTempDir;
+        yield* writeTextFile(cwd, "web/public/favicon.svg", "<svg>favicon</svg>");
+
+        const resolved = yield* resolver.resolvePath(cwd);
+
+        expect(resolved).toBe(path.join(cwd, "web", "public", "favicon.svg"));
+      }),
+    );
+
+    it.effect("resolves an icon declared in web/index.html from web/public", () =>
+      Effect.gen(function* () {
+        const resolver = yield* ProjectFaviconResolver.ProjectFaviconResolver;
+        const path = yield* Path.Path;
+        const cwd = yield* makeTempDir;
+        yield* writeTextFile(cwd, "web/index.html", '<link rel="icon" href="/brand.svg">');
+        yield* writeTextFile(cwd, "web/public/brand.svg", "<svg>brand</svg>");
+
+        const resolved = yield* resolver.resolvePath(cwd);
+
+        expect(resolved).toBe(path.join(cwd, "web", "public", "brand.svg"));
+      }),
+    );
+
     it.effect("uses a saved project favicon outside the workspace", () =>
       Effect.gen(function* () {
         const path = yield* Path.Path;
