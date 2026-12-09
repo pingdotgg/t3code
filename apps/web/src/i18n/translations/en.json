@@ -21704,7 +21704,7 @@
     }
   ],
   "8bd6f07136317c8f": "No provider on the selected environments reports subscription limits.",
-  "87f5d0c61b335f38": "View usage in ChatGPT with your connected account.",
+  "13bc0d25e65726ca": "T3 Code cannot show limits for ChatGPT connections. View your usage in ChatGPT, or use an existing Codex CLI login to see limits here.",
   "d57eef71f53204b9": "Cost",
   "794c799ae95f95cd": "Unpriced",
   "f22f04439026c7a9": "Tokens",

@@ -767,7 +767,10 @@ export function UsageLimitsPooled({
               </p>
               {link.url === CHATGPT_USAGE_URL ? (
                 <p className="text-xs text-muted-foreground">
-                  <T>View usage in ChatGPT with your connected account.</T>
+                  <T>
+                    T3 Code cannot show limits for ChatGPT connections. View your usage in ChatGPT,
+                    or use an existing Codex CLI login to see limits here.
+                  </T>
                 </p>
               ) : link.message ? (
                 <p className="max-w-xl text-xs text-muted-foreground">{link.message}</p>
