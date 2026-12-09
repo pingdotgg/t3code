@@ -218,7 +218,6 @@ const unusedServices = Layer.mergeAll(
   Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
   Layer.mock(SecretRequests.SecretRequests)({}),
   Layer.mock(ThreadLaunch.ThreadLaunchService)({}),
-  Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: "/p" }),
   Layer.mock(SourceControlRepositoryService.SourceControlRepositoryService)({}),
   Layer.mock(RemoteDelegation.RemoteDelegation)({}),
   Layer.mock(PeerForwarding.PeerForwarding)({}),
@@ -228,6 +227,23 @@ const unusedServices = Layer.mergeAll(
   Layer.mock(ThreadHandoff.ThreadHandoff)({}),
 );
 
+/** The "No project" project, whose threads each get a folder under `root`. */
+const layerFolders = (scratch?: { readonly projectId: string; readonly root: string }) =>
+  Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+    namedProjectsRoot: "/p",
+    isScratchProject: (projectId) => Effect.succeed(projectId === scratch?.projectId),
+    folderForThread: ({ threadId: id }) =>
+      Effect.gen(function* () {
+        if (scratch === undefined) return Option.none();
+        const folder = `${scratch.root}/${id.replace(/[^A-Za-z0-9]/g, "-")}`;
+        yield* FileSystem.FileSystem.pipe(
+          Effect.flatMap((fileSystem) => fileSystem.makeDirectory(folder, { recursive: true })),
+          Effect.orDie,
+        );
+        return Option.some(folder);
+      }).pipe(Effect.provide(NodeServices.layer)),
+  });
+
 /** The box: its real tools on a real /mcp, with uploads, on its own repo. */
 const serveBox = (
   boxRepo: string,
@@ -235,6 +251,7 @@ const serveBox = (
   captured: Ref.Ref<ReadonlyArray<CapturedTurn>>,
   projects: ReadonlyArray<Project> = [projectAt("project:box", boxRepo)],
   descriptor = box,
+  scratch?: { readonly projectId: string; readonly root: string },
 ) =>
   Effect.gen(function* () {
     const core = yield* Layer.mergeAll(
@@ -280,6 +297,7 @@ const serveBox = (
           listWorktreePaths: () => Effect.succeed([]),
         }),
       ),
+      Layer.provide(layerFolders(scratch)),
       Layer.provide(unusedServices),
       Layer.provide(layerCore),
       Layer.provide(layerUploads),
@@ -306,6 +324,7 @@ const makeLaptop = (
   taskFolder?: TaskFolder,
   // Runs after each settle reads a thread's turns, before it acts on them.
   afterSettleReadsTurns?: Effect.Effect<void>,
+  scratchProjectId?: string,
 ) =>
   Effect.gen(function* () {
     const linking = yield* layerLinkingEnvironment(laptop).pipe(Layer.build);
@@ -408,6 +427,11 @@ const makeLaptop = (
       ),
       Layer.provide(
         layerProjects(laptopProjects).pipe(Layer.provideMerge(RepositoryIdentityResolver.layer)),
+      ),
+      Layer.provide(
+        layerFolders(
+          scratchProjectId === undefined ? undefined : { projectId: scratchProjectId, root: "" },
+        ),
       ),
       Layer.provide(
         Layer.succeed(ServerEnvironment.ServerEnvironment, {
@@ -805,13 +829,16 @@ it.live("a thread outside git does not arrive without its files", () =>
       yield* linkTo(a.links, b, "full-access");
       yield* seedThread(a, laptopFolder);
 
-      // The picker offers no destination it would refuse once accepted.
+      // The picker offers the destination, but requires conversation-only confirmation.
       expect(yield* a.handoff.options(threadId)).toEqual([
         {
           environmentId: box.environmentId,
           label: "Box",
           projectId: null,
-          reason: "This thread's folder is not a Git repository with a commit, so it cannot move.",
+          conversationOnly: true,
+          reason: null,
+          projectSelectionRequired: true,
+          projectChoices: [expect.objectContaining({ projectId: ProjectId.make("project:box") })],
         },
       ]);
       const started = yield* Effect.result(
@@ -830,6 +857,66 @@ it.live("a thread outside git does not arrive without its files", () =>
       const there = yield* idle(b.orchestrator, moved.threadId);
       const cwd = there.thread.worktreePath ?? boxFolder;
       expect(yield* fileSystem.exists(path.join(cwd, "notes.md"))).toBe(true);
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
+);
+
+it.live('a "No project" thread moves with only its conversation once its user accepts that', () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-thread-handoff-" });
+      const laptopFolder = path.join(root, "laptop-scratch");
+      const boxScratch = path.join(root, "box-scratch");
+      const boxOther = path.join(root, "box-notes");
+      for (const folder of [laptopFolder, boxScratch, boxOther]) {
+        yield* fileSystem.makeDirectory(folder);
+      }
+      yield* fileSystem.writeFileString(path.join(laptopFolder, "notes.md"), "# findings\n");
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const b = yield* serveBox(
+        boxScratch,
+        path.join(root, "box-state"),
+        turns,
+        [projectAt("project:box-notes", boxOther), projectAt("project:box-scratch", boxScratch)],
+        box,
+        { projectId: "project:box-scratch", root: boxScratch },
+      );
+      const a = yield* makeLaptop(
+        laptopFolder,
+        turns,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        "project:laptop",
+      );
+      yield* linkTo(a.links, b, "full-access");
+      yield* seedThread(a, laptopFolder);
+
+      const [option] = yield* a.handoff.options(threadId);
+      expect(option).toMatchObject({
+        projectId: ProjectId.make("project:box-scratch"),
+        reason: null,
+        conversationOnly: true,
+      });
+
+      yield* a.handoff.start({
+        threadId,
+        environmentId: box.environmentId,
+        conversationOnly: true,
+      });
+      const moved = (yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff;
+      expect(moved?.state).toBe("departed");
+      if (moved?.state !== "departed") return;
+      const there = yield* idle(b.orchestrator, moved.threadId);
+      expect(there.thread.projectId).toBe(ProjectId.make("project:box-scratch"));
+      // Its own empty folder, as a new "No project" thread there gets.
+      expect(path.dirname(there.thread.worktreePath ?? "")).toBe(boxScratch);
+      expect(there.messages.some((message) => message.text.includes("LAPTOP_QUESTION"))).toBe(true);
     }),
   ).pipe(Effect.provide(layerTestHost)),
 );

@@ -23194,5 +23194,9 @@
     ]
   ],
   "41c31c6ea26aba37": "Organisera",
-  "cdba86ce40c29852": "Lämna över"
+  "cdba86ce40c29852": "Lämna över",
+  "670bde2b69883876": "Bara konversationen flyttas. Den här trådens mapp är inte ett Git-repo, så dess filer stannar på den här datorn.",
+  "9e490c422f09536f": "Flytta konversationen",
+  "db14a08b474a3692": ["Flytta konversationen till ", ["machine"]],
+  "9e2bf7e9eecb6e62": "Bara konversationen flyttas. Den här trådens mapp är inte ett Git-repo, så dess filer stannar på den här datorn. Den här kopian blir skrivskyddad."
 }

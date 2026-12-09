@@ -23053,5 +23053,9 @@
     ]
   ],
   "41c31c6ea26aba37": "Organize",
-  "cdba86ce40c29852": "Hand off"
+  "cdba86ce40c29852": "Hand off",
+  "670bde2b69883876": "Only the conversation moves. This thread's folder is not a Git repository, so its files stay on this machine.",
+  "9e490c422f09536f": "Move conversation",
+  "db14a08b474a3692": ["Move conversation to ", ["machine"]],
+  "9e2bf7e9eecb6e62": "Only the conversation moves. This thread's folder is not a Git repository, so its files stay on this machine. This copy becomes read-only."
 }

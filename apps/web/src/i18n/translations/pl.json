@@ -24995,5 +24995,9 @@
     ]
   ],
   "41c31c6ea26aba37": "Organizuj",
-  "cdba86ce40c29852": "Przekaż"
+  "cdba86ce40c29852": "Przekaż",
+  "670bde2b69883876": "Przenosi się tylko rozmowa. Folder tego wątku nie jest repozytorium Git, więc jego pliki zostają na tej maszynie.",
+  "9e490c422f09536f": "Przenieś rozmowę",
+  "db14a08b474a3692": ["Przenieś rozmowę na ", ["machine"]],
+  "9e2bf7e9eecb6e62": "Przenosi się tylko rozmowa. Folder tego wątku nie jest repozytorium Git, więc jego pliki zostają na tej maszynie. Ta kopia staje się tylko do odczytu."
 }

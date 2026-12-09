@@ -23353,5 +23353,9 @@
     ]
   ],
   "41c31c6ea26aba37": "Organizar",
-  "cdba86ce40c29852": "Transferir"
+  "cdba86ce40c29852": "Transferir",
+  "670bde2b69883876": "Solo se mueve la conversación. La carpeta de este hilo no es un repositorio Git, así que sus archivos se quedan en esta máquina.",
+  "9e490c422f09536f": "Mover conversación",
+  "db14a08b474a3692": ["Mover conversación a ", ["machine"]],
+  "9e2bf7e9eecb6e62": "Solo se mueve la conversación. La carpeta de este hilo no es un repositorio Git, así que sus archivos se quedan en esta máquina. Esta copia pasa a ser de solo lectura."
 }

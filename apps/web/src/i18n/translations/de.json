@@ -23423,5 +23423,9 @@
     ]
   ],
   "41c31c6ea26aba37": "Organisieren",
-  "cdba86ce40c29852": "Übergeben"
+  "cdba86ce40c29852": "Übergeben",
+  "670bde2b69883876": "Nur die Unterhaltung zieht um. Der Ordner dieses Threads ist kein Git-Repository, daher bleiben seine Dateien auf diesem Rechner.",
+  "9e490c422f09536f": "Unterhaltung verschieben",
+  "db14a08b474a3692": ["Unterhaltung nach ", ["machine"], " verschieben"],
+  "9e2bf7e9eecb6e62": "Nur die Unterhaltung zieht um. Der Ordner dieses Threads ist kein Git-Repository, daher bleiben seine Dateien auf diesem Rechner. Diese Kopie wird schreibgeschützt."
 }

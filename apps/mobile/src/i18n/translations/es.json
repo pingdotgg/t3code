@@ -14148,5 +14148,8 @@
   "88ce790ab2ad728f": "Se ejecuta antes de cada ejecución programada. El agente solo empieza si termina con 0.",
   "b751a2090c6d9411": "Se ejecuta antes de cada ejecución programada. El agente solo empieza si termina con 0.",
   "41c31c6ea26aba37": "Organizar",
-  "cdba86ce40c29852": "Transferir"
+  "cdba86ce40c29852": "Transferir",
+  "85d7873d5627bfa2": "Solo se mueve la conversación. La carpeta de este hilo no es un repositorio Git, así que sus archivos se quedan en esta máquina.",
+  "024e8e74fe3b6cd9": "Mover conversación",
+  "670bde2b69883876": "Solo se mueve la conversación. La carpeta de este hilo no es un repositorio Git, así que sus archivos se quedan en esta máquina."
 }

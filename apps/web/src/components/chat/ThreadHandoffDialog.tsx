@@ -62,6 +62,7 @@ function ThreadHandoffDialog({
   const options = targets.data?.options ?? [];
   const chosen = defaultHandoffTarget(options, picked);
   const needsProject = chosen?.projectSelectionRequired === true;
+  const conversationOnly = chosen?.conversationOnly === true;
   const project = useHandoffProject(
     threadRef,
     chosen?.environmentId,
@@ -80,6 +81,7 @@ function ThreadHandoffDialog({
         threadId: threadRef.threadId,
         environmentId: chosen.environmentId,
         ...(projectId === undefined ? {} : { projectId }),
+        ...(conversationOnly ? { conversationOnly } : {}),
       },
     }).then((result) => {
       if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
@@ -107,10 +109,17 @@ function ThreadHandoffDialog({
             <T>Continue on another machine</T>
           </DialogTitle>
           <DialogDescription>
-            <T>
-              The thread moves with its conversation and its code, including commits you have not
-              pushed and uncommitted changes. This copy becomes read-only.
-            </T>
+            {conversationOnly ? (
+              <T>
+                Only the conversation moves. This thread's folder is not a Git repository, so its
+                files stay on this machine. This copy becomes read-only.
+              </T>
+            ) : (
+              <T>
+                The thread moves with its conversation and its code, including commits you have not
+                pushed and uncommitted changes. This copy becomes read-only.
+              </T>
+            )}
           </DialogDescription>
         </DialogHeader>
         <DialogPanel>
@@ -184,7 +193,9 @@ function ThreadHandoffDialog({
               ? gt`Add project and move`
               : chosen === undefined
                 ? gt`Move thread`
-                : gt`Move to ${{ machine: chosen.label }}`}
+                : conversationOnly
+                  ? gt`Move conversation to ${{ machine: chosen.label }}`
+                  : gt`Move to ${{ machine: chosen.label }}`}
           </Button>
         </DialogFooter>
       </DialogPopup>

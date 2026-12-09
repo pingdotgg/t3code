@@ -66,9 +66,16 @@ const ProjectListTool = Tool.make("t3_project_list", {
     limit: Schema.optional(clampedPositiveInt(100)),
   }),
   success: Schema.Struct({
-    projects: Schema.Array(Project),
+    projects: Schema.Array(
+      Schema.Struct({
+        ...Project.fields,
+        /** The built-in "No project" project, where threads get their own empty folder. */
+        isScratch: Schema.optionalKey(Schema.Literal(true)),
+      }),
+    ),
     nextCursor: Schema.NullOr(NonNegativeInt),
   }),
+  dependencies: [...shared.dependencies, ManagedProjectFolders.ManagedProjectFolders],
 })
   .annotate(Tool.Readonly, true)
   .annotate(Tool.Destructive, false);
@@ -219,6 +226,7 @@ const ThreadImportTool = Tool.make("t3_thread_import", {
     HandoffImport.HandoffImport,
     GitVcsDriver.GitVcsDriver,
     FileSystem.FileSystem,
+    ManagedProjectFolders.ManagedProjectFolders,
   ],
 })
   .annotate(Tool.Destructive, true)

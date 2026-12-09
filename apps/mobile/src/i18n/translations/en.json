@@ -13913,5 +13913,8 @@
   "88ce790ab2ad728f": "Runs before each scheduled run. The agent starts only if it exits 0.",
   "b751a2090c6d9411": "Runs before each scheduled run. The agent starts only if it exits 0.",
   "41c31c6ea26aba37": "Organize",
-  "cdba86ce40c29852": "Hand off"
+  "cdba86ce40c29852": "Hand off",
+  "85d7873d5627bfa2": "Only the conversation moves. This thread's folder is not a Git repository, so its files stay on this machine.",
+  "024e8e74fe3b6cd9": "Move conversation",
+  "670bde2b69883876": "Only the conversation moves. This thread's folder is not a Git repository, so its files stay on this machine."
 }

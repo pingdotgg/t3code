@@ -55,7 +55,7 @@ export function ThreadHandoffSheet() {
     entries.some((entry) => entry.environmentId === environmentId && entry.threadId === threadId),
   );
 
-  const choose = async (target: EnvironmentId, projectId?: ProjectId) => {
+  const choose = async (target: EnvironmentId, projectId?: ProjectId, conversationOnly = false) => {
     impactHaptic();
     setStarting(target);
     setError(null);
@@ -68,6 +68,7 @@ export function ThreadHandoffSheet() {
           threadId,
           environmentId: target,
           ...(projectId === undefined ? {} : { projectId }),
+          ...(conversationOnly ? { conversationOnly } : {}),
         },
       },
       { reportFailure: false },
@@ -85,6 +86,7 @@ export function ThreadHandoffSheet() {
   const options = targetsData?.options ?? [];
   const chosen = options.find((option) => option.environmentId === picked);
   const needsProject = chosen?.projectSelectionRequired === true;
+  const conversationOnly = chosen?.conversationOnly === true;
   const project = useHandoffProject(
     { environmentId, threadId },
     picked,
@@ -134,8 +136,10 @@ export function ThreadHandoffSheet() {
                 key={option.environmentId}
                 onPress={() => {
                   if (disabled) return;
-                  if (option.projectSelectionRequired) setPicked(option.environmentId);
-                  else void choose(option.environmentId);
+                  // Moving only the conversation waits for the user to confirm it below.
+                  if (option.projectSelectionRequired || option.conversationOnly) {
+                    setPicked(option.environmentId);
+                  } else void choose(option.environmentId);
                 }}
                 layout={{
                   flexDirection: "row",
@@ -168,15 +172,31 @@ export function ThreadHandoffSheet() {
         </GroupedSection>
       )}
       {project.picker}
-      {needsProject && picked !== undefined && (project.clone || project.projectId) ? (
+      {conversationOnly ? (
+        <Text fontSize={14} lineHeight={20} color={theme.secondary}>
+          {m(
+            msg(
+              "Only the conversation moves. This thread's folder is not a Git repository, so its files stay on this machine.",
+            ),
+          )}
+        </Text>
+      ) : null}
+      {picked !== undefined &&
+      (needsProject ? project.clone || project.projectId : conversationOnly) ? (
         <Button
-          label={project.clone ? m(msg("Add project and move")) : m(msg("Move"))}
+          label={
+            project.clone
+              ? m(msg("Add project and move"))
+              : conversationOnly
+                ? m(msg("Move conversation"))
+                : m(msg("Move"))
+          }
           tone="primary"
           fullWidth
           disabled={starting !== null || outboxWaiting}
           onPress={() => {
             if (project.clone) project.clone();
-            else void choose(picked, project.projectId);
+            else void choose(picked, project.projectId, conversationOnly);
           }}
         />
       ) : null}

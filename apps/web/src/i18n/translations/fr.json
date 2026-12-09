@@ -23460,5 +23460,9 @@
     ]
   ],
   "41c31c6ea26aba37": "Organiser",
-  "cdba86ce40c29852": "Transférer"
+  "cdba86ce40c29852": "Transférer",
+  "670bde2b69883876": "Seule la conversation est déplacée. Le dossier de ce fil n'est pas un dépôt Git, ses fichiers restent donc sur cette machine.",
+  "9e490c422f09536f": "Déplacer la conversation",
+  "db14a08b474a3692": ["Déplacer la conversation vers ", ["machine"]],
+  "9e2bf7e9eecb6e62": "Seule la conversation est déplacée. Le dossier de ce fil n'est pas un dépôt Git, ses fichiers restent donc sur cette machine. Cette copie passe en lecture seule."
 }

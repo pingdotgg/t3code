@@ -174,6 +174,7 @@ function PendingHandoffRequest(props: {
     item.id,
   );
 
+  const conversationOnly = chosen?.conversationOnly === true;
   const move = (environmentId: EnvironmentId, projectId?: ProjectId) =>
     runAtomCommand(
       appAtomRegistry,
@@ -185,6 +186,7 @@ function PendingHandoffRequest(props: {
           environmentId,
           turnItemId: item.id,
           ...(projectId === undefined ? {} : { projectId }),
+          ...(conversationOnly ? { conversationOnly } : {}),
         },
       },
       { reportFailure: false },
@@ -351,6 +353,15 @@ function PendingHandoffRequest(props: {
         </>
       ) : null}
       {project.picker}
+      {conversationOnly ? (
+        <RequestNote>
+          {m(
+            msg(
+              "Only the conversation moves. This thread's folder is not a Git repository, so its files stay on this machine.",
+            ),
+          )}
+        </RequestNote>
+      ) : null}
       {needsProject && project.picker === null && project.clone === undefined ? (
         <RequestNote>
           {chosen?.reason ?? m(msg("No project is available on this machine."))}
@@ -363,7 +374,9 @@ function PendingHandoffRequest(props: {
             : project.clone
               ? m(msg("Add project and move"))
               : toLink === undefined
-                ? m(msg("Move"))
+                ? conversationOnly
+                  ? m(msg("Move conversation"))
+                  : m(msg("Move"))
                 : m(msg("Link and move"))
         }
         tone="primary"

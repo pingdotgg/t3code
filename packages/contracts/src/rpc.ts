@@ -1030,6 +1030,7 @@ const ThreadHandoffProjectChoice = Schema.Struct({
   id: Project.fields.id,
   title: Project.fields.title,
   workspaceRoot: Project.fields.workspaceRoot,
+  isScratch: Schema.optionalKey(Schema.Literal(true)),
 });
 export type ThreadHandoffProjectChoice = typeof ThreadHandoffProjectChoice.Type;
 
@@ -1040,6 +1041,8 @@ const ThreadHandoffOption = Schema.Struct({
   reason: Schema.NullOr(Schema.String),
   projectSelectionRequired: Schema.optionalKey(Schema.Boolean),
   projectChoices: Schema.optionalKey(Schema.Array(ThreadHandoffProjectChoice)),
+  /** The thread's folder is not a Git checkout, so only its conversation can move. */
+  conversationOnly: Schema.optionalKey(Schema.Literal(true)),
 });
 export type ThreadHandoffOption = typeof ThreadHandoffOption.Type;
 
@@ -1056,6 +1059,8 @@ const WsThreadHandoffStartRpc = Rpc.make(WS_METHODS.threadHandoffStart, {
     projectId: Schema.optional(ProjectId),
     /** The agent's request this accepts, when the move answers one. */
     turnItemId: Schema.optional(TurnItemId),
+    /** The user accepted that a folder outside Git moves without its files. */
+    conversationOnly: Schema.optional(Schema.Boolean),
   }),
   success: OrchestrationV2ThreadHandoff,
   error: Schema.Union([ThreadHandoffError, EnvironmentAuthorizationError]),

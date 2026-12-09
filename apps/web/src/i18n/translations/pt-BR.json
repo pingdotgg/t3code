@@ -23361,5 +23361,9 @@
     ]
   ],
   "41c31c6ea26aba37": "Organizar",
-  "cdba86ce40c29852": "Transferir"
+  "cdba86ce40c29852": "Transferir",
+  "670bde2b69883876": "Só a conversa é movida. A pasta desta thread não é um repositório Git, então os arquivos dela ficam nesta máquina.",
+  "9e490c422f09536f": "Mover conversa",
+  "db14a08b474a3692": ["Mover conversa para ", ["machine"]],
+  "9e2bf7e9eecb6e62": "Só a conversa é movida. A pasta desta thread não é um repositório Git, então os arquivos dela ficam nesta máquina. Esta cópia passa a ser somente leitura."
 }

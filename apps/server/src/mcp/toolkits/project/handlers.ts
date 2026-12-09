@@ -781,10 +781,35 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
         });
         const imports = yield* ThreadImportService.ThreadImportService;
         const handoffs = yield* HandoffImport.HandoffImport;
+        const folders = yield* ManagedProjectFolders.ManagedProjectFolders;
         const bundle = input.bundle;
         const workspace =
           bundle === undefined
-            ? undefined
+            ? worktreePath === undefined && (yield* folders.isScratchProject(input.projectId))
+              ? // A conversation moved into "No project" gets its own folder, like a new thread there.
+                folders
+                  .folderForThread({
+                    projectId: input.projectId,
+                    threadId: input.source.threadId,
+                    text: input.title,
+                  })
+                  .pipe(
+                    Effect.mapError(
+                      (error) =>
+                        new OrchestratorMcpFailure({
+                          code: "orchestration_error",
+                          message: error.message,
+                        }),
+                    ),
+                    Effect.flatMap(
+                      Option.match({
+                        onNone: () => Effect.undefined,
+                        onSome: (folder) =>
+                          Effect.succeed({ worktreePath: folder, branch: null, undo: Effect.void }),
+                      }),
+                    ),
+                  )
+              : undefined
             : handoffs.applyBundle({
                 projectId: input.projectId,
                 repoRoot: project.workspaceRoot,
@@ -831,7 +856,22 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
       const page = yield* projects
         .listPage({ cursor: input.cursor ?? 0, limit: input.limit ?? 20 })
         .pipe(Effect.mapError(unavailable));
-      return { ...page, projects: page.projects.map(yield* withSavedProjectSettings) };
+      const folders = yield* ManagedProjectFolders.ManagedProjectFolders;
+      const withSettings = yield* withSavedProjectSettings;
+      return {
+        ...page,
+        projects: yield* Effect.forEach(page.projects, (project) =>
+          folders
+            .isScratchProject(project.id)
+            .pipe(
+              Effect.map((isScratch) =>
+                isScratch
+                  ? { ...withSettings(project), isScratch: true as const }
+                  : withSettings(project),
+              ),
+            ),
+        ),
+      };
     }),
   ),
   t3_project_read: McpToolAccess.reads((input) =>

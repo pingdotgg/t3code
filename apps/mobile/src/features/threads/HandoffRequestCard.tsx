@@ -131,6 +131,7 @@ function PendingHandoffRequest(props: {
     chosen?.projectChoices,
     item.id,
   );
+  const conversationOnly = chosen?.conversationOnly === true;
   const move = (environmentId: EnvironmentId, projectId?: ProjectId) =>
     start({
       environmentId: props.environmentId,
@@ -139,6 +140,7 @@ function PendingHandoffRequest(props: {
         environmentId,
         turnItemId: item.id,
         ...(projectId === undefined ? {} : { projectId }),
+        ...(conversationOnly ? { conversationOnly } : {}),
       },
     });
 
@@ -287,6 +289,11 @@ function PendingHandoffRequest(props: {
         </>
       ) : null}
       {project.picker}
+      {conversationOnly ? (
+        <Text className="font-sans text-xs text-foreground-muted">
+          {gt`Only the conversation moves. This thread's folder is not a Git repository, so its files stay on this machine.`}
+        </Text>
+      ) : null}
       {needsProject && project.picker === null && project.clone === undefined ? (
         <Text className="font-sans text-xs text-foreground-muted">
           {chosen?.reason ?? gt`No project is available on this machine.`}
@@ -297,7 +304,9 @@ function PendingHandoffRequest(props: {
           project.clone
             ? gt`Add project and move`
             : toLink === undefined
-              ? gt`Move`
+              ? conversationOnly
+                ? gt`Move conversation`
+                : gt`Move`
               : gt`Link and move`
         }
         tone="primary"

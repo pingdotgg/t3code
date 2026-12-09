@@ -4,14 +4,31 @@ import type {
   ScopedThreadRef,
   ThreadHandoffProjectChoice,
 } from "@t3tools/contracts";
-import { useGT } from "gt-react";
+import { T, useGT } from "gt-react";
+import { CheckIcon, ChevronDownIcon } from "lucide-react";
 import { useState } from "react";
 
 import { useAddProjectTargets } from "~/hooks/useAddProjectTargets";
 import { useLogicalProjectEnvironments } from "~/hooks/useLogicalProjectEnvironments";
 import { useProject, useProjects, useThreadShell } from "~/state/entities";
 import { openAddProjectToMachine } from "../AddProjectToMachineDialog";
-import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
+import { ProjectFavicon, type ProjectFaviconProject } from "../ProjectFavicon";
+import { Button } from "../ui/button";
+import {
+  Combobox,
+  ComboboxEmpty,
+  ComboboxItem,
+  ComboboxList,
+  ComboboxPopup,
+  ComboboxSearchInput,
+  ComboboxTrigger,
+  useComboboxFilter,
+} from "../ui/combobox";
+
+type Candidate = ProjectFaviconProject & {
+  readonly id: ProjectId;
+  readonly isScratch?: true | undefined;
+};
 
 export function useHandoffProject(
   threadRef: ScopedThreadRef,
@@ -28,16 +45,34 @@ export function useHandoffProject(
   const projects = useProjects();
   const cloneTargets = useAddProjectTargets(source, useLogicalProjectEnvironments(source, false));
   const [picked, setPicked] = useState<{ environmentId: EnvironmentId; projectId: ProjectId }>();
-  const synced = needsProject
-    ? projects.filter((project) => project.environmentId === targetId)
-    : [];
-  const candidates =
-    needsProject && projectChoices
+  const [query, setQuery] = useState("");
+  const filter = useComboboxFilter();
+  const synced =
+    needsProject && targetId !== undefined
+      ? projects.filter(
+          (project) => project.environmentId === targetId && project.archivedAt == null,
+        )
+      : [];
+  const listed: ReadonlyArray<Candidate> =
+    needsProject && projectChoices && targetId !== undefined
       ? [
-          ...projectChoices,
+          ...projectChoices.map(
+            (choice): Candidate =>
+              synced.find((project) => project.id === choice.id) ?? {
+                ...choice,
+                environmentId: targetId,
+                faviconPath: null,
+                projectIcon: null,
+              },
+          ),
           ...synced.filter((project) => !projectChoices.some(({ id }) => id === project.id)),
         ]
       : synced;
+  // "No project" first: it is where a conversation without a repository usually belongs.
+  const candidates = [
+    ...listed.filter((candidate) => candidate.isScratch),
+    ...listed.filter((candidate) => !candidate.isScratch),
+  ];
   const key = source?.repositoryIdentity?.canonicalKey;
   const matches =
     key && !projectChoices
@@ -67,24 +102,74 @@ export function useHandoffProject(
     clone,
     picker:
       needsProject && candidates.length > 0 ? (
-        <Select
-          value={project?.id ?? null}
+        <Combobox
+          items={candidates}
+          filter={(candidate: Candidate, text) =>
+            filter.contains(candidate, text, (item) => `${item.title} ${item.workspaceRoot}`)
+          }
+          autoHighlight
           disabled={disabled}
-          onValueChange={(projectId) => {
-            if (projectId && targetId) setPicked({ environmentId: targetId, projectId });
+          value={project ?? null}
+          itemToStringLabel={(candidate) => candidate.title}
+          isItemEqualToValue={(a, b) => a.id === b.id}
+          inputValue={query}
+          onInputValueChange={setQuery}
+          onOpenChange={(open) => {
+            if (!open) setQuery("");
+          }}
+          onValueChange={(candidate) => {
+            if (candidate && targetId)
+              setPicked({ environmentId: targetId, projectId: candidate.id });
           }}
         >
-          <SelectTrigger size="sm" aria-label={gt`Choose a project`}>
-            <SelectValue>{project?.title ?? gt`Choose a project`}</SelectValue>
-          </SelectTrigger>
-          <SelectPopup alignItemWithTrigger={false}>
-            {candidates.map((candidate) => (
-              <SelectItem key={candidate.id} value={candidate.id}>
-                {candidate.title} · {candidate.workspaceRoot}
-              </SelectItem>
-            ))}
-          </SelectPopup>
-        </Select>
+          <ComboboxTrigger
+            aria-label={gt`Choose a project`}
+            render={<Button variant="outline" size="sm" />}
+            className="w-full min-w-0 justify-start"
+          >
+            {project ? <ProjectFavicon project={project} className="size-4 shrink-0" /> : null}
+            <span
+              className={
+                project
+                  ? "min-w-0 flex-1 truncate text-start"
+                  : "min-w-0 flex-1 truncate text-start text-muted-foreground"
+              }
+            >
+              {project?.title ?? gt`Choose a project`}
+            </span>
+            <ChevronDownIcon
+              aria-hidden
+              className="size-3.5 shrink-0 text-muted-foreground opacity-70"
+            />
+          </ComboboxTrigger>
+          <ComboboxPopup align="start" className="w-(--anchor-width)">
+            <ComboboxSearchInput
+              aria-label={gt`Search projects`}
+              placeholder={gt`Search projects...`}
+            />
+            <ComboboxEmpty>
+              <T>No matching projects.</T>
+            </ComboboxEmpty>
+            <ComboboxList scrollAreaClassName="max-h-72">
+              {(candidate: Candidate) => (
+                <ComboboxItem key={candidate.id} value={candidate} selectedFill={false}>
+                  <ProjectFavicon project={candidate} className="size-4 shrink-0" />
+                  <span className="flex min-w-0 flex-1 flex-col">
+                    <span className="truncate">{candidate.title}</span>
+                    {candidate.isScratch ? null : (
+                      <span className="truncate text-muted-foreground text-xs">
+                        {candidate.workspaceRoot}
+                      </span>
+                    )}
+                  </span>
+                  {candidate.id === project?.id ? (
+                    <CheckIcon aria-hidden className="size-3.5 shrink-0" />
+                  ) : null}
+                </ComboboxItem>
+              )}
+            </ComboboxList>
+          </ComboboxPopup>
+        </Combobox>
       ) : null,
   };
 }

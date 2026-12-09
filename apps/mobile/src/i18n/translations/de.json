@@ -14178,5 +14178,8 @@
   "88ce790ab2ad728f": "Läuft vor jedem geplanten Lauf. Der Agent startet nur, wenn es mit 0 endet.",
   "b751a2090c6d9411": "Läuft vor jedem geplanten Lauf. Der Agent startet nur, wenn es mit 0 endet.",
   "41c31c6ea26aba37": "Organisieren",
-  "cdba86ce40c29852": "Übergeben"
+  "cdba86ce40c29852": "Übergeben",
+  "85d7873d5627bfa2": "Nur die Unterhaltung zieht um. Der Ordner dieses Threads ist kein Git-Repository, daher bleiben seine Dateien auf diesem Rechner.",
+  "024e8e74fe3b6cd9": "Unterhaltung verschieben",
+  "670bde2b69883876": "Nur die Unterhaltung zieht um. Der Ordner dieses Threads ist kein Git-Repository, daher bleiben seine Dateien auf diesem Rechner."
 }
