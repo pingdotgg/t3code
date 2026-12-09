@@ -120,6 +120,7 @@ const unlimitedCgroup = {
 };
 
 // Each path serves its values in order and repeats the last one.
+// A path with no contents exists and cannot be read.
 const linuxHost = (files: Record<string, ReadonlyArray<string>>) => {
   const reads = new Map<string, number>();
   return HostResources.layer.pipe(
@@ -128,10 +129,10 @@ const linuxHost = (files: Record<string, ReadonlyArray<string>>) => {
         FileSystem.layerNoop({
           readFileString: (path) => {
             const values = files[path];
-            if (!values) {
+            if (!values || values.length === 0) {
               return Effect.fail(
                 PlatformError.systemError({
-                  _tag: "NotFound",
+                  _tag: values ? "PermissionDenied" : "NotFound",
                   module: "FileSystem",
                   method: "readFileString",
                   pathOrDescriptor: path,
@@ -734,15 +735,30 @@ describe("HostResources pressure on Linux", () => {
     `num_xprts=1\nnum_active=1\nnum_unique_destaddr=1\nqueue_len=${length}\n`;
   // IO PSI as an idle io_uring waiter leaves it, read twice a second apart at first.
   it.effect.each([
-    { name: "an idle disk and an idle NFS share", busyMs: 1, nfs: 0, expected: "none" },
-    { name: "a busy disk", busyMs: 750, nfs: 0, expected: "severe" },
+    {
+      name: "an idle disk and an idle NFS share",
+      busyMs: 1,
+      nfs: 0,
+      fuse: ["0\n"],
+      expected: "none",
+    },
+    { name: "a busy disk", busyMs: 750, nfs: 0, fuse: ["0\n"], expected: "severe" },
     {
       name: "an idle disk and an NFS server that stopped answering",
       busyMs: 1,
       nfs: 3,
+      fuse: ["0\n"],
       expected: "severe",
     },
-  ] as const)("grades stalled IO beside $name", ({ busyMs, nfs, expected }) =>
+    {
+      // Another user's FUSE mount: its daemon may be the one stalled, and only its owner can tell.
+      name: "an idle disk and a FUSE mount whose counter cannot be read",
+      busyMs: 1,
+      nfs: 0,
+      fuse: [],
+      expected: "severe",
+    },
+  ] as const)("grades stalled IO beside $name", ({ busyMs, nfs, fuse, expected }) =>
     Effect.gen(function* () {
       setup();
       const fiber = yield* Effect.forkChild((yield* HostResources.HostResources).readPressure);
@@ -755,7 +771,7 @@ describe("HostResources pressure on Linux", () => {
           "/proc/pressure/io": ["some avg10=78.00 avg60=80.00\nfull avg10=76.00 avg60=77.00\n"],
           "/proc/diskstats": [diskstats(20_000), diskstats(20_000 + busyMs)],
           "/sys/kernel/sunrpc/xprt-switches/switch-1/xprt_switch_info": [nfsQueue(nfs)],
-          "/sys/fs/fuse/connections/58/waiting": ["0\n"],
+          "/sys/fs/fuse/connections/58/waiting": fuse,
         }),
       ),
     ),

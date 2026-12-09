@@ -152,8 +152,11 @@ interface IoReading {
   readonly at: number;
   /** Per block device, the milliseconds it has had requests in flight (`io_ticks`). */
   readonly busyMs: ReadonlyMap<string, number>;
-  /** Requests a block device, an NFS or SMB server, or a FUSE daemon has yet to answer. */
-  readonly inFlight: number;
+  /**
+   * Requests a block device, an NFS or SMB server, or a FUSE daemon has yet to answer; null when
+   * one of those counters exists and cannot be read, so idle disks say nothing about the rest.
+   */
+  readonly inFlight: number | null;
 }
 
 const FUSE_CONNECTIONS = "/sys/fs/fuse/connections";
@@ -182,6 +185,7 @@ function ioBusyBetween(before: IoReading | null, after: IoReading | null): numbe
   if (before === null || after === null) return null;
   const elapsed = after.at - before.at;
   if (elapsed <= 0 || elapsed > CPU_SAMPLE_MAX_AGE_MS) return null;
+  if (before.inFlight === null || after.inFlight === null) return null;
   if (before.inFlight > 0 && after.inFlight > 0) return 1;
   let busiest = 0;
   for (const [device, ticks] of after.busyMs) {
@@ -697,34 +701,42 @@ const make = Effect.fn("makeHostResources")(function* () {
 
   const readFile = (path: string) => fs.readFileString(path).pipe(Effect.orElseSucceed(() => ""));
 
+  // A counter that does not exist (the module is not loaded, the mount just went away) counts
+  // none; one that cannot be read, as a FUSE connection another user mounted, is unknown.
+  const readCounter = (path: string, pattern: RegExp) =>
+    fs.readFileString(path).pipe(
+      Effect.map((text) => cgroupNumber(text, pattern)),
+      Effect.catch((error) => Effect.succeed(error.reason._tag === "NotFound" ? 0 : null)),
+    );
+
   const readCounters = (directory: string, file: string, pattern: RegExp) =>
     fs.readDirectory(directory).pipe(
-      Effect.orElseSucceed((): ReadonlyArray<string> => []),
       Effect.flatMap(
-        Effect.forEach(
-          (entry) =>
-            readFile(`${directory}/${entry}/${file}`).pipe(
-              Effect.map((text) => cgroupNumber(text, pattern) ?? 0),
-            ),
-          { concurrency: MAX_IN_FLIGHT_PRIMARY_PROBES },
-        ),
+        Effect.forEach((entry) => readCounter(`${directory}/${entry}/${file}`, pattern), {
+          concurrency: MAX_IN_FLIGHT_PRIMARY_PROBES,
+        }),
       ),
-      Effect.map((counts) => counts.reduce((sum, count) => sum + count, 0)),
+      Effect.catch((error) => Effect.succeed(error.reason._tag === "NotFound" ? [] : [null])),
     );
 
   // Network and FUSE filesystems have no block device, so their unanswered requests are counted
-  // where each keeps them. A FUSE connection another user mounted cannot be read and counts none.
+  // where each keeps them.
   const readIo = Effect.gen(function* () {
     const disks = parseDiskstats(yield* readFile("/proc/diskstats"));
     if (disks.busyMs.size === 0) return null;
-    const nfs = yield* readCounters(SUNRPC_TRANSPORTS, "xprt_switch_info", /^queue_len=(\d+)$/m);
-    const fuse = yield* readCounters(FUSE_CONNECTIONS, "waiting", /^(\d+)$/m);
-    const smb =
-      cgroupNumber(yield* readFile("/proc/fs/cifs/Stats"), /^Operations \(MIDs\): (\d+)$/m) ?? 0;
+    const counts = [
+      disks.inFlight,
+      ...(yield* readCounters(SUNRPC_TRANSPORTS, "xprt_switch_info", /^queue_len=(\d+)$/m)),
+      ...(yield* readCounters(FUSE_CONNECTIONS, "waiting", /^(\d+)$/m)),
+      yield* readCounter("/proc/fs/cifs/Stats", /^Operations \(MIDs\): (\d+)$/m),
+    ];
     return {
       at: yield* Clock.currentTimeMillis,
       busyMs: disks.busyMs,
-      inFlight: disks.inFlight + nfs + fuse + smb,
+      inFlight: counts.reduce<number | null>(
+        (sum, count) => (sum === null || count === null ? null : sum + count),
+        0,
+      ),
     } satisfies IoReading;
   });
 
