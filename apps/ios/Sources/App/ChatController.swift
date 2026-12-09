@@ -495,7 +495,7 @@ final class ChatController: UIViewController, UIGestureRecognizerDelegate {
         timeline.onLoadEarlier = { [weak self] in self?.loadEarlier($0) }
         timeline.senderTitle = { [weak self] in self?.senderTitle($0) }
         timeline.onOpenSender = { [weak self] in self?.openSender($0) }
-        timeline.forkAction = { [weak self] in self?.forkAction($0) }
+        timeline.forkAction = { [weak self] in self?.forkAction($0, at: $1) }
         timeline.findEntry = { [weak self] query in
             guard let self, let id = threadID, !showingCache else { return nil }
             let result = try await rpc.call("orchestration.searchThread", [
@@ -776,6 +776,9 @@ final class ChatController: UIViewController, UIGestureRecognizerDelegate {
         prompts.display(next)
         if old?.items.isEmpty != next.items.isEmpty { updateEmptyState() }
         displayTimeline()
+        if let old, subscriptionChanged || old.nonForkableProviderThreadIDs != next.nonForkableProviderThreadIDs {
+            timeline.refreshReplyActions()
+        }
         revealSearchIfReady()
     }
 
@@ -918,8 +921,10 @@ final class ChatController: UIViewController, UIGestureRecognizerDelegate {
     }
 
     func setConnectionMessage(_ message: String?) {
+        let changed = connectionMessage != message
         connectionMessage = message
         guard isViewLoaded else { return }
+        if changed { timeline.refreshReplyActions() }
         updateBanner()
         refreshComposer()
     }

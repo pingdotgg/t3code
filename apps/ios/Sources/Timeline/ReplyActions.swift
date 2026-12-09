@@ -1,0 +1,63 @@
+import UIKit
+
+final class ReplyActions: UIView {
+    private(set) var revision: UInt64?
+    private let time = UILabel()
+    private var controls: [UIButton] = []
+    private var actions: [UIAction] = []
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        time.font = .preferredFont(forTextStyle: .caption1)
+        time.adjustsFontForContentSizeCategory = true
+        time.textColor = .secondaryLabel
+        addSubview(time)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    func clear() {
+        for (button, action) in zip(controls, actions) {
+            button.removeAction(action, for: .touchUpInside)
+            button.isHidden = true
+        }
+        actions.removeAll()
+        revision = nil
+        isHidden = true
+    }
+
+    func show(_ item: TimelineItem, actions: [UIAction]) {
+        clear()
+        revision = item.revision
+        self.actions = actions
+        while controls.count < actions.count {
+            let button = UIButton(type: .system)
+            button.setPreferredSymbolConfiguration(.init(pointSize: 15, weight: .medium), forImageIn: .normal)
+            button.tintColor = .secondaryLabel
+            addSubview(button)
+            controls.append(button)
+        }
+        for (button, action) in zip(controls, actions) {
+            button.accessibilityLabel = action.title
+            button.setImage(action.image, for: .normal)
+            button.addAction(action, for: .touchUpInside)
+            button.isHidden = false
+        }
+        time.text = (item.raw["updatedAt"].workspaceDate ?? item.createdAt)?.formatted(date: .omitted, time: .shortened)
+        isHidden = false
+        setNeedsLayout()
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let rtl = effectiveUserInterfaceLayoutDirection == .rightToLeft
+        var edge: CGFloat = 0
+        for button in controls where !button.isHidden {
+            button.frame = CGRect(x: rtl ? bounds.width - edge - 44 : edge, y: 0, width: 44, height: bounds.height)
+            edge += 44
+        }
+        let width = max(0, bounds.width - edge - 6)
+        time.isHidden = time.intrinsicContentSize.width > width
+        time.frame = CGRect(x: rtl ? 0 : edge + 6, y: 0, width: width, height: bounds.height)
+    }
+}

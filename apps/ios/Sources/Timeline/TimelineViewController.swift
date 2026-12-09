@@ -3,7 +3,7 @@ import UIKit
 final class TimelineViewController: UIViewController, UICollectionViewDataSource, UICollectionViewDelegate {
     var onReadingStopped: (() -> Void)?
     var onLoadEarlier: ((TimelineRequest) -> Void)?
-    var forkAction: ((TimelineItem) -> UIAction?)?
+    var forkAction: ((TimelineItem, Int) -> UIAction?)?
     var senderTitle: ((AgentThread) -> String?)?
     var cwd: String? {
         didSet { if oldValue != cwd, isViewLoaded { configureVisibleCells() } }
@@ -42,7 +42,6 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
     private var pendingMatch = false
     private var items: [TimelineItem] = []
     private var filter = TimelineFilter()
-    private var activeRun: String?
     private var visibilityRevision = TimelineVisibilityRevision()
     private var order: UUID?
     private var snapshot: UUID?
@@ -241,7 +240,7 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
     override func viewDidLoad() {
         super.viewDidLoad()
         sizes = .current
-        filter = TimelineFilter(.current, items: items, activeRun: activeRun)
+        filter.mode = .current
         NotificationCenter.default.addObserver(self, selector: #selector(updateVisibility), name: ToolVisibility.didChange, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(updateReadingSizes), name: ReadingSizes.didChange, object: nil)
         view.backgroundColor = .black
@@ -413,11 +412,12 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
         let updateIndex = messageIndex != nil && (!samePrefix || previousCount != items.count ||
             self.loading != loading || self.isCached != isCached)
         let visibilityChanged = visibilityRevision.changed(from: self.visibilityRevision, in: filter.mode)
-        let answersChanged = filter.mode == .zen && (self.activeRun != activeRun ||
+        let changedRun = filter.activeRun != activeRun
+        let answersChanged = filter.mode == .zen && (changedRun ||
             (previousCount < items.count && items[previousCount...].contains { $0.kind == .assistant && ($0.runId == nil || $0.runId != activeRun) }))
         self.visibilityRevision = visibilityRevision
-        self.activeRun = activeRun
-        if samePrefix, previousCount == items.count, !visibilityChanged, !answersChanged,
+        filter.activeRun = activeRun
+        if samePrefix, previousCount == items.count, !visibilityChanged, !changedRun,
            self.snapshot == snapshot, self.loading == loading, self.isCached == isCached,
            canKeepRenderedRows(for: items) {
             self.items = items
@@ -457,6 +457,7 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
     }
 
     private func appendRows(from offset: Int) {
+        filter.append(items[offset...])
         let count = rows.count
         let last = rows.last?.id
         let insertedHeader = TimelineRow.append(items, from: offset, open: &open, to: &rows, filter: filter, pages: pages)
@@ -492,7 +493,7 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
                 open.insert(.group(items[start].id))
             }
         }
-        filter = TimelineFilter(filter.mode, items: items, activeRun: activeRun, revealed: filter.revealed)
+        filter = TimelineFilter(filter.mode, items: items, activeRun: filter.activeRun, revealed: filter.revealed)
         let next = TimelineRow.build(items, earlier: pages.top != nil, open: &open, filter: filter, pages: pages)
         if let output, !next.contains(where: { $0.id == output.row }) {
             self.output = nil
@@ -528,16 +529,22 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
     private func height(for row: TimelineRow) -> CGFloat {
         let item = row.body(in: items)
         let text = item.flatMap { texts[$0.id] ?? resumeText[$0.id] }
-        let extra = outputHeight(row)
+        let extra = extraHeight(row)
         // Reverting a tall row to its estimate during a cache miss would clamp
         // the reading offset before the worker can restore the measured height.
         if text == nil, let item, !item.text.isEmpty, let height = evictedHeights[item.id] { return height + extra }
         return row.height(in: items, metrics: metrics, text: text) + extra
     }
 
-    private func outputHeight(_ row: TimelineRow) -> CGFloat {
-        guard let output, output.row == row.id else { return 0 }
-        return output.height
+    private func reply(for row: TimelineRow) -> TimelineItem? {
+        guard let item = row.body(in: items), item.kind == .assistant, !item.isStreaming, !item.text.isEmpty,
+              item.runId != nil || isCached, filter.isLastReply(item) else { return nil }
+        return item
+    }
+
+    private func extraHeight(_ row: TimelineRow) -> CGFloat {
+        if let output, output.row == row.id { return output.height }
+        return reply(for: row) == nil ? 0 : metrics.actionHeight
     }
 
     private func toggleOutput(_ row: TimelineRow.ID, file: JSON) {
@@ -864,6 +871,15 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
         }
     }
 
+    func refreshReplyActions() {
+        guard isViewLoaded else { return }
+        for case let cell as TimelineCell in list.visibleCells {
+            guard let index = list.indexPath(for: cell)?.item else { continue }
+            cell.clearActions()
+            configureActions(cell, row: rows[index])
+        }
+    }
+
     // One worker drains the latest viewport, visible rows first. If a token
     // arrives during layout, show the completed version and skip superseded edits.
     private func renderNearby() {
@@ -879,7 +895,11 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
                     if height(for: rows[index]) != layout.frames.height(index) { refresh(); return }
                     continue
                 }
-                if let text = texts[item.id], text.revision == item.revision, text.metrics == metrics { continue }
+                if let text = texts[item.id], text.revision == item.revision, text.metrics == metrics {
+                    // An offscreen turn can finish or gain another reply without changing this text.
+                    if item.kind == .assistant, height(for: rows[index]) != layout.frames.height(index) { refresh(); return }
+                    continue
+                }
                 batch.append(item)
                 if batch.count == 4 { break }
             }
@@ -933,7 +953,7 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
             return window.contains(index) ? nil : (id, abs(index - middle))
         }
         for (id, _) in candidates.sorted(by: { $0.1 > $1.1 }).prefix(count) {
-            if let index = indices[.item(id)] { evictedHeights[id] = layout.frames.height(index) - outputHeight(rows[index]) }
+            if let index = indices[.item(id)] { evictedHeights[id] = layout.frames.height(index) - extraHeight(rows[index]) }
             previousWidths[id] = nil
             texts[id] = nil
         }
@@ -994,8 +1014,15 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
         cell.configure(header: header, item: item, text: text, metrics: metrics, waitForFormatting: followsEnd || restoring != nil,
                        userExpansion: row.userExpansion(in: items, metrics: metrics, text: text))
         cell.showOutput(output?.row == row.id ? output : nil)
+        configureActions(cell, row: row)
         if text == nil || text?.hasAccessories == true { updateViewport(cell, at: index) }
         cell.showMatch(item?.id == match?.id ? match?.range : nil)
+    }
+
+    private func configureActions(_ cell: TimelineCell, row: TimelineRow) {
+        cell.showActions(for: reply(for: row)) { reply in
+            [copyAction(reply), shareAction(reply), forkAction?(reply, row.range.lowerBound)].compactMap { $0 }
+        }
     }
 
     private func updateViewport(_ cell: TimelineCell, at index: Int) {
@@ -1046,12 +1073,38 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
         present(UINavigationController(rootViewController: detail), animated: true)
     }
 
+    private func copyAction(_ item: TimelineItem) -> UIAction {
+        UIAction(title: String(localized: "Copy message"), image: UIImage(systemName: "doc.on.doc")) { action in
+            UIPasteboard.general.string = item.text
+            guard let button = action.sender as? UIButton else { return }
+            UINotificationFeedbackGenerator().notificationOccurred(.success)
+            button.setImage(UIImage(systemName: "checkmark"), for: .normal)
+            Task { [weak button] in
+                try? await Task.sleep(for: .seconds(1.2))
+                guard (button?.superview as? ReplyActions)?.revision == item.revision else { return }
+                button?.setImage(action.image, for: .normal)
+            }
+        }
+    }
+
+    private func shareAction(_ item: TimelineItem) -> UIAction {
+        UIAction(title: String(localized: "Share"), image: UIImage(systemName: "square.and.arrow.up")) { [weak self] action in
+            guard let self, let cell = visibleCell(for: .item(item.id)) else { return }
+            let sheet = UIActivityViewController(activityItems: [item.text], applicationActivities: nil)
+            let source = action.sender as? UIButton ?? cell
+            sheet.popoverPresentationController?.sourceView = source
+            sheet.popoverPresentationController?.sourceRect = source.convert(list.bounds, from: list).intersection(source.bounds)
+            present(sheet, animated: true)
+        }
+    }
+
     func collectionView(_ collectionView: UICollectionView, contextMenuConfigurationForItemAt indexPath: IndexPath, point: CGPoint) -> UIContextMenuConfiguration? {
         let row = rows[indexPath.item]
         guard case .item = row.id else { return nil }
         let item = items[row.range.lowerBound]
         let cell = collectionView.cellForItem(at: indexPath) as? TimelineCell
-        if cell?.hitsCodeAccessory(at: point, in: collectionView) == true || cell?.hitsOutput(at: point, in: collectionView) == true { return nil }
+        if cell?.hitsCodeAccessory(at: point, in: collectionView) == true || cell?.hitsOutput(at: point, in: collectionView) == true ||
+            cell?.hitsActions(at: point, in: collectionView) == true { return nil }
         if let menu = cell?.fileMenu(at: point, in: collectionView) {
             return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { _ in menu }
         }
@@ -1075,27 +1128,20 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
                 })
             }
             if !item.text.isEmpty {
-                actions.append(UIAction(title: String(localized: "Copy message"), image: UIImage(systemName: "doc.on.doc")) { _ in
-                    UIPasteboard.general.string = item.text
-                })
+                guard let self else { return nil }
+                actions.append(copyAction(item))
                 if selectable {
                     actions.append(UIAction(title: String(localized: "Select text"), image: UIImage(systemName: "character.cursor.ibeam")) { [weak self] _ in
                         self?.visibleCell(for: .item(item.id))?.selectMessage()
                     })
                 }
-                if let quote = self?.onQuote {
+                if let quote = onQuote {
                     actions.append(UIAction(title: String(localized: "Quote"), image: UIImage(systemName: "text.quote")) { _ in quote(item.text) })
                 }
-                actions.append(UIAction(title: String(localized: "Share"), image: UIImage(systemName: "square.and.arrow.up")) { [weak self] _ in
-                    guard let self, let cell = visibleCell(for: .item(item.id)) else { return }
-                    let sheet = UIActivityViewController(activityItems: [item.text], applicationActivities: nil)
-                    sheet.popoverPresentationController?.sourceView = cell
-                    sheet.popoverPresentationController?.sourceRect = cell.bounds
-                    present(sheet, animated: true)
-                })
+                actions.append(shareAction(item))
             }
             if let action = self?.retryAction?(item) { actions.append(action) }
-            if let action = self?.forkAction?(item) { actions.append(action) }
+            if let action = self?.forkAction?(item, row.range.lowerBound) { actions.append(action) }
             if item.kind == .user, self?.canRewind?(item) == true, let rewind = self?.onRewind {
                 actions.append(UIAction(title: String(localized: "Edit from here"), image: UIImage(systemName: "arrow.uturn.backward")) { _ in rewind(item) })
             }

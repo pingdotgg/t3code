@@ -650,7 +650,8 @@ final class ScrollPerformanceTests: TimelineTestCase {
                 TimelineItem(id: "r\(id)", kind: .reasoning, text: "Checking callers.", runId: id),
                 TimelineItem(id: "t\(id)", kind: .tool, title: "Read File\(id).swift", text: "Done", runId: id),
                 TimelineItem(id: "a\(id)", kind: .assistant,
-                             text: "**Review \(id)**\n\nI checked the callers of `value`. The new branch handles an empty list and keeps the previous selection. [Details](https://example.org/\(id))\(code)")
+                             text: "**Review \(id)**\n\nI checked the callers of `value`. The new branch handles an empty list and keeps the previous selection. [Details](https://example.org/\(id))\(code)",
+                             createdAt: Date(timeIntervalSince1970: 1_790_000_000), runId: id)
             ]
         }
     }

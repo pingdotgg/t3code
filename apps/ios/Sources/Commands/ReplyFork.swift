@@ -4,11 +4,15 @@ struct ReplyFork: Sendable {
     let threadID: String
     let runID: String
 
-    init?(_ item: TimelineItem, detail: ThreadDetail) {
+    init?(_ item: TimelineItem, detail: ThreadDetail, at index: Int? = nil) {
         guard !detail.isCached, item.kind == .assistant, item.raw["type"] == "assistant_message",
               item.status == "completed", !item.isStreaming,
-              let source = item.raw["threadId"].string, let run = item.runId,
-              detail.items.contains(item) else { return nil }
+              let source = item.raw["threadId"].string, let run = item.runId else { return nil }
+        // Visible rows know their position. A menu action can outlive a history
+        // insertion, so check membership again at activation.
+        if let index {
+            guard detail.items.indices.contains(index), detail.items[index] === item else { return nil }
+        } else if !detail.items.contains(item) { return nil }
         if let provider = item.raw["providerThreadId"].string, detail.nonForkableProviderThreadIDs.contains(provider) {
             return nil
         }

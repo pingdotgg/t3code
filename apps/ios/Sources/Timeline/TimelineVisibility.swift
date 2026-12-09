@@ -80,26 +80,38 @@ struct TimelineVisibilityRevision: Equatable, Sendable {
 struct TimelineFilter {
     var mode: ToolVisibility = .showAll
     var revealed: String?
-    private var answers = Set<String>()
+    var activeRun: String?
+    private var lastReplies: [String: String] = [:]
+    private var runlessAnswers = Set<String>()
+    private var runlessReply: String?
 
     init(_ mode: ToolVisibility = .showAll, items: [TimelineItem] = [], activeRun: String? = nil, revealed: String? = nil) {
         self.mode = mode
         self.revealed = revealed
-        guard mode == .zen else { return }
-        // Some providers omit the phase. Keep their last reply per run, or per prompt for older history.
-        var seen = Set<String>()
-        var sawRunlessReply = false
-        for item in items.reversed() {
-            if item.kind == .user { sawRunlessReply = false }
+        self.activeRun = activeRun
+        append(items[...])
+    }
+
+    // Both Zen and the reply buttons use the last message in a turn. Cached
+    // previews and older histories only have the boundaries between prompts.
+    mutating func append(_ items: ArraySlice<TimelineItem>) {
+        for item in items {
+            if item.kind == .user { runlessReply = nil }
             guard item.kind == .assistant, item.raw["type"] != "dynamic_tool" else { continue }
-            let last: Bool
-            if let run = item.runId { last = seen.insert(run).inserted && run != activeRun }
-            else {
-                last = !sawRunlessReply
-                sawRunlessReply = true
+            if let run = item.runId {
+                lastReplies[run] = item.id
+            } else {
+                if let runlessReply { runlessAnswers.remove(runlessReply) }
+                runlessAnswers.insert(item.id)
+                runlessReply = item.id
             }
-            if last || item.displayKind == .finalAnswer { answers.insert(item.id) }
         }
+    }
+
+    func isLastReply(_ item: TimelineItem) -> Bool {
+        guard item.kind == .assistant else { return false }
+        if let run = item.runId { return run != activeRun && lastReplies[run] == item.id }
+        return runlessAnswers.contains(item.id)
     }
 
     func includes(_ item: TimelineItem) -> Bool {
@@ -107,7 +119,7 @@ struct TimelineFilter {
         if mode == .showAll || item.id == revealed { return true }
         switch item.displayKind {
         case .ordinary, .finalAnswer: return true
-        case .reply: return mode != .zen || answers.contains(item.id)
+        case .reply: return mode != .zen || isLastReply(item)
         case .progress: return mode != .zen
         case .successfulTool: return false
         case .otherTool: return mode == .hideSuccessful

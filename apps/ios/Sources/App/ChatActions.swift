@@ -289,18 +289,18 @@ extension ChatController {
         if view.window != nil { workspace?.open(created, linked: true) }
     }
 
-    func forkAction(_ item: TimelineItem) -> UIAction? {
-        guard replyFork(item) != nil else { return nil }
+    func forkAction(_ item: TimelineItem, at index: Int) -> UIAction? {
+        guard replyFork(item, at: index) != nil else { return nil }
         return UIAction(title: String(localized: "Fork from this response"), image: UIImage(systemName: "arrow.triangle.branch")) { [weak self] _ in
             guard let self, let source = replyFork(item) else { return }
             fork(source.threadID, sideChat: false, runID: source.runID)
         }
     }
 
-    private func replyFork(_ item: TimelineItem) -> ReplyFork? {
+    private func replyFork(_ item: TimelineItem, at index: Int? = nil) -> ReplyFork? {
         guard canWrite, workspace?.connected == true, !showingCache, !composer.isRewinding,
               let detail, detail.thread.id == threadID else { return nil }
-        return ReplyFork(item, detail: detail)
+        return ReplyFork(item, detail: detail, at: index)
     }
 
     private func fork(_ id: String, sideChat: Bool, runID: String? = nil) {

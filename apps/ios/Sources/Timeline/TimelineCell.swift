@@ -42,6 +42,7 @@ final class TimelineCell: UICollectionViewCell, UITextViewDelegate {
     private let chevron = UIImageView()
     private var body = MarkdownTextView()
     private var more: UIButton?
+    private var replyActions: ReplyActions?
     private var userExpansion: Bool?
     private var files: [UIButton] = []
     private var outputView: UIView?
@@ -120,8 +121,33 @@ final class TimelineCell: UICollectionViewCell, UITextViewDelegate {
         return outputView.bounds.contains(outputView.convert(point, from: collection))
     }
 
+    func showActions(for reply: TimelineItem?, make: (TimelineItem) -> [UIAction]) {
+        guard replyActions?.revision != reply?.revision else { return }
+        if let reply {
+            let bar = replyActions ?? ReplyActions()
+            if replyActions == nil {
+                replyActions = bar
+                contentView.addSubview(bar)
+            }
+            bar.show(reply, actions: make(reply))
+        } else {
+            replyActions?.clear()
+        }
+        setNeedsLayout()
+    }
+
+    func clearActions() {
+        replyActions?.clear()
+    }
+
+    func hitsActions(at point: CGPoint, in collection: UICollectionView) -> Bool {
+        guard let replyActions, !replyActions.isHidden else { return false }
+        return replyActions.bounds.contains(replyActions.convert(point, from: collection))
+    }
+
     override func prepareForReuse() {
         super.prepareForReuse()
+        clearActions()
         showOutput(nil)
         showMatch(nil)
         body.selectedRange = NSRange(location: 0, length: 0)
@@ -360,7 +386,8 @@ final class TimelineCell: UICollectionViewCell, UITextViewDelegate {
         let y = headerHeight + (user ? 19 : 10)
         let attachments = item.attachments.reduce(CGFloat.zero) { $0 + metrics.attachmentHeight($1) }
         let footer = more == nil ? 0 : metrics.actionHeight
-        let height = max(0, contentView.bounds.height - y - (user ? 19 : 10) - attachments - footer - outputHeight)
+        let actions = replyActions?.revision == nil ? 0 : metrics.actionHeight
+        let height = max(0, contentView.bounds.height - y - (user ? 19 : 10) - attachments - footer - outputHeight - actions)
         bubble.frame = CGRect(x: x - inset, y: headerHeight + 9, width: width + 2 * inset,
                               height: max(0, contentView.bounds.height - headerHeight - 18))
         let start = min(previewTop ?? 0, height)
@@ -390,6 +417,8 @@ final class TimelineCell: UICollectionViewCell, UITextViewDelegate {
             next += fileHeight
         }
         outputView?.frame = CGRect(x: x, y: next, width: width, height: outputHeight)
+        replyActions?.isHidden = actions == 0 || text == nil
+        replyActions?.frame = CGRect(x: left - 10, y: next + outputHeight, width: metrics.width + 20, height: actions)
     }
 
     func textView(_ textView: UITextView, primaryActionFor textItem: UITextItem, defaultAction: UIAction) -> UIAction? {
