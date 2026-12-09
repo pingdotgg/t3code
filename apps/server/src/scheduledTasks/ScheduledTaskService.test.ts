@@ -582,6 +582,7 @@ it.effect.each([
           ManagedPolicy.layerTest(),
           Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
           Layer.mock(ThreadManagementService.ThreadManagementService)({
+            getThreadRecords: () => Effect.succeed({ runtimeRequests: [] } as never),
             sendToThread: (input) => Ref.set(sent, input.messageId).pipe(Effect.as({} as never)),
             getThreadShell: () => Effect.succeed(threadShell(projectId)),
             getProjectThreadRecords: (_thread, _kinds, filter) =>
@@ -768,6 +769,7 @@ it.effect("a bound run follows its thread when promotion moves it mid-send", () 
           ManagedPolicy.layerTest(),
           Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
           Layer.mock(ThreadManagementService.ThreadManagementService)({
+            getThreadRecords: () => Effect.succeed({ runtimeRequests: [] } as never),
             sendToThread: (input) =>
               Ref.updateAndGet(sends, (all) => [
                 ...all,

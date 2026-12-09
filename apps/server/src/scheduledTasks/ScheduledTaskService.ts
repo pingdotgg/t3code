@@ -1269,14 +1269,30 @@ export const layer = Layer.effect(
         const prompt = webhook?.prompt ?? active.prompt;
         const threadMode = scheduledTaskThreadMode(active);
 
+        const boundThreadId = active.threadId === null ? null : ThreadId.make(active.threadId);
+        // Only a continuing conversation has a turn worth joining. A steer answers a pending
+        // approval or question, so an unattended steer-or-start prompt waits behind one.
+        const boundMode =
+          threadMode !== "continue"
+            ? "queue"
+            : active.sendMode === "auto" &&
+                boundThreadId !== null &&
+                (yield* threadManagement.getThreadRecords(boundThreadId, ["runtimeRequests"]).pipe(
+                  Effect.map(({ runtimeRequests }) =>
+                    runtimeRequests.some((request) => request.status === "pending"),
+                  ),
+                  Effect.orElseSucceed(() => false),
+                ))
+              ? "queue"
+              : active.sendMode;
+
         // A bound thread can move to another project (No project to a project) while
         // this fires. Follow it; one move needs at most two retries. Same ids replay safely.
         const sendBound = (
           threadId: ThreadId,
           projectId: ProjectId,
           retries: number,
-          // Only a continuing conversation has a turn worth joining.
-          mode = threadMode === "continue" ? active.sendMode : "queue",
+          mode = boundMode,
         ): ReturnType<typeof threadManagement.sendToThread> =>
           threadManagement
             .sendToThread({
@@ -1305,16 +1321,10 @@ export const layer = Layer.effect(
                             : sendBound(threadId, shell.projectId, retries - 1, mode),
                         ),
                       ),
-                // The turn waits on a question a steer would never reach, so wait behind it.
-                OrchestratorSteerBlockedByQuestionError: (error) =>
-                  mode === "auto"
-                    ? sendBound(threadId, projectId, retries, "queue")
-                    : Effect.fail(error),
               }),
             );
 
         // Capture defects and interrupts too so dispatch failures still reach markCompleted.
-        const boundThreadId = active.threadId === null ? null : ThreadId.make(active.threadId);
         const result =
           boundThreadId === null
             ? yield* Effect.exit(

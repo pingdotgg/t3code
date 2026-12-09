@@ -15,7 +15,6 @@ import {
   isDelegatedAppThread,
   isListedThreadLineage,
   isOrchestrationV2WorkActive,
-  liveQuestionRequestIds,
   MessageId,
   OrchestrationV2StopWorkflowError,
   type OrchestrationV2StopWorkflowInput,
@@ -65,6 +64,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
+import { providerTurnCapabilities } from "./CommandPolicy.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { projectedRowEncodedBytes } from "./threadHistoryPaging.ts";
@@ -515,8 +515,9 @@ export interface ThreadManagementServiceShape {
     input: ThreadManagementSendInput,
   ) => Effect.Effect<ThreadManagementSendResult, ThreadManagementFailure>;
   /**
-   * Send now for a queued run: moves its message into the running turn. False when no turn can
-   * take it, or that turn waits on a question the message would never reach.
+   * Send now for a queued run, for automatic senders: moves its message into the running turn.
+   * False when a steer-or-start send would wait too: no turn is running, its provider takes new
+   * input only by restarting the turn, or a pending request would be answered by the message.
    */
   readonly steerQueuedRun: (input: {
     readonly threadId: ThreadId;
@@ -1074,9 +1075,17 @@ const make = Effect.gen(function* () {
       "runs",
       "providerTurns",
       "runtimeRequests",
+      "providerThreads",
+      "providerSessions",
     ]);
     const steerableRun = latestSteerableRun(target);
-    if (steerableRun === undefined || liveQuestionRequestIds(target).length > 0) return false;
+    if (
+      steerableRun === undefined ||
+      target.runtimeRequests.some((request) => request.status === "pending") ||
+      providerTurnCapabilities(target, steerableRun)?.supportsActiveSteering !== true
+    ) {
+      return false;
+    }
     yield* dispatch({
       type: "queued-message.promote-to-steer",
       commandId: input.commandId,
