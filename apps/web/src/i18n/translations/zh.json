@@ -21871,6 +21871,6 @@
   "c38ec1ad5100c82e": "需要手动更新",
   "bfd4ecb7c3b3287e": "打开下载页面",
   "f463760dbdf1e4fa": ["请在这台设备上手动将 T3 Code 更新到 ", ["version"], " 版本。"],
-  "94f50e8b010fc2a3": ["Search ", ["scope"], "s"],
-  "8339fc19b56baaaa": ["Search ", ["scope"], "s…"]
+  "94f50e8b010fc2a3": ["搜索 ", ["scope"]],
+  "8339fc19b56baaaa": ["搜索 ", ["scope"], "…"]
 }
