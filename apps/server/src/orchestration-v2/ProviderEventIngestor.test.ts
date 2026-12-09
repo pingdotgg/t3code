@@ -292,22 +292,43 @@ it.effect("takes a hub's reset for an unreset usage_limit, then refreshes the sn
         providerInstanceId: instance.instanceId,
         threadId: threadEvent.threadId,
       };
-      for (const { failureClass, retryable, expectedReset } of [
-        { failureClass: "validation_error", retryable: null, expectedReset: undefined },
-        { failureClass: "usage_limit", retryable: false, expectedReset: null },
-        { failureClass: "usage_limit", retryable: true, expectedReset: "2026-11-13T18:00:00.000Z" },
+      for (const { failureClass, retryable, expectedReset, driver } of [
+        {
+          failureClass: "validation_error",
+          retryable: null,
+          expectedReset: undefined,
+          driver: instance.driverKind,
+        },
+        {
+          failureClass: "usage_limit",
+          retryable: false,
+          expectedReset: null,
+          driver: instance.driverKind,
+        },
+        {
+          failureClass: "usage_limit",
+          retryable: true,
+          expectedReset: null,
+          driver: ProviderDriverKind.make("claudeAgent"),
+        },
+        {
+          failureClass: "usage_limit",
+          retryable: true,
+          expectedReset: "2026-11-13T18:00:00.000Z",
+          driver: instance.driverKind,
+        },
       ] as const) {
         const stored = yield* ingestor.ingestNormalized({
           ...input,
           event: {
             type: "turn.terminal",
-            driver: instance.driverKind,
+            driver,
             providerThreadId: idAllocator.derive.providerThread({
-              driver: instance.driverKind,
+              driver,
               nativeThreadId: "limited",
             }),
             providerTurnId: idAllocator.derive.providerTurn({
-              driver: instance.driverKind,
+              driver,
               nativeTurnId: `${failureClass}:${retryable}`,
             }),
             runOrdinal: 1,
@@ -333,7 +354,7 @@ it.effect("takes a hub's reset for an unreset usage_limit, then refreshes the sn
           );
         }
       }
-      assert.equal(lookups.length, 3);
+      assert.equal(lookups.length, 4);
       assert.isTrue(lookups.every((id) => id === instance.instanceId));
       assert.deepEqual(hubLookups, [["cursor", "http://hub.test:8317", "gpt-5.4"]]);
       yield* Deferred.await(refreshed);

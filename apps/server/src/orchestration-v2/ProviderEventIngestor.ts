@@ -718,8 +718,11 @@ export const layer: Layer.Layer<
                 ? { ...input.event.failure, message: "Killed: out of memory.", code: "oom_kill" }
                 : input.event.failure;
               // A proxied CLI can drop the reset time; the hub still knows when its pool refills.
+              // Claude needs a reset from its native event or verified session checkpoint:
+              // hub usage cannot establish that a Claude turn is safe to continue.
               const endpoint =
                 reported.class === "usage_limit" &&
+                input.event.driver !== "claudeAgent" &&
                 reported.retryable !== false &&
                 reported.resetAt == null
                   ? (yield* Effect.flatMap(
