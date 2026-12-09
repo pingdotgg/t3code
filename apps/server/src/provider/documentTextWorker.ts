@@ -1561,7 +1561,8 @@ const RTF_CODE_PAGES = new Map([
 type RtfDecoder = Pick<InstanceType<typeof TextDecoder>, "decode">;
 
 function rtfDecoder(label: string): RtfDecoder {
-  const decoder = new TextDecoder(label);
+  // Each decode reads a text fragment that can begin with a literal U+FEFF.
+  const decoder = new TextDecoder(label, { ignoreBOM: true });
   if (label !== MAC_CYRILLIC) return decoder;
   // Microsoft CP10007 uses these three characters where the WHATWG decoder uses Mac OS 9 mappings.
   return {
