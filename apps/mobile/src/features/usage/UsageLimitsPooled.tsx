@@ -220,7 +220,13 @@ function PoolWindowCard({
           </View>
         </View>
         {pool.forecast ? (
-          <Text className="text-xs text-foreground-tertiary">
+          <Text
+            className={
+              wide
+                ? "text-xs text-foreground-tertiary"
+                : "shrink text-right text-xs text-foreground-tertiary"
+            }
+          >
             {formatPaceForecast(pool.forecast, m)}
           </Text>
         ) : null}

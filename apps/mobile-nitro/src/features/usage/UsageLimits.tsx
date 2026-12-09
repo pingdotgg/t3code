@@ -179,7 +179,7 @@ function PoolWindowCard(props: {
       style={{ background: theme.groupedCard, cornerRadius: 24, cornerCurve: "continuous" }}
     >
       <View layout={{ flexDirection: "row", alignItems: "flex-start", gap: 12 }}>
-        <View layout={{ flex: 1, gap: 4 }}>
+        <View layout={{ flexGrow: 1, flexShrink: 0, gap: 4 }}>
           {props.label === null ? null : (
             <Text fontSize={14} fontWeight="medium" color={theme.foreground}>
               {props.label ?? pool.label}
@@ -195,7 +195,7 @@ function PoolWindowCard(props: {
           </View>
         </View>
         {pool.forecast ? (
-          <Text fontSize={12} color={theme.tertiary}>
+          <Text fontSize={12} color={theme.tertiary} textAlign="end" layout={{ flexShrink: 1 }}>
             {formatPaceForecast(pool.forecast, m)}
           </Text>
         ) : null}

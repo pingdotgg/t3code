@@ -191,7 +191,8 @@ describe("pace", () => {
     expect(paceForecast({ ...window, usedPercent: 80 }, now)?.pace).toBe("ahead");
   });
 
-  // Cases and numbers from CodexBar's UsagePaceTests and UsagePaceTextTests.
+  // Cases and numbers from CodexBar's UsagePaceTests and UsagePaceTextTests. T3's formatDuration
+  // keeps both units and rounds minutes down, so CodexBar's "3d" and "13h 47m" read "3d 0h" and "13h 46m".
   const HOUR = 3_600_000;
   const DAY = 24 * HOUR;
   const weekly = (usedPercent: number, resetsInMs: number, windowDurationMins = 10_080) => ({
@@ -220,16 +221,15 @@ describe("pace", () => {
     [10, "50% in reserve · Lasts until reset", 2 * HOUR, 300],
     [100, "43% in deficit · Runs out now", 3 * DAY, 10_080],
     [0, "57% in reserve · Lasts until reset", 3 * DAY, 10_080],
+    [100, "99% in deficit · Runs out now", 6.9 * DAY, 10_080],
+    [51, "On pace · Runs out in 3d 8h", 3.5 * DAY, 10_080],
+    [99.9, "40% in deficit · Runs out now", 2 * HOUR, 300],
   ])("%d%% used reads %s", (used, text, resetsIn, minutes) => {
     const forecast = paceForecast(weekly(used, resetsIn, minutes), now);
     expect(forecast && formatPaceForecast(forecast)).toBe(text);
   });
 
-  it("reads on pace when the delta rounds to zero or stays within two points", () => {
-    const forecast = { pace: "on", runsOutInMs: null, lastsUntilReset: true } as const;
-    expect(formatPaceForecast({ ...forecast, deltaPercent: -0.4 })).toBe(
-      "On pace · Lasts until reset",
-    );
+  it("reads on pace while the delta stays within two points", () => {
     expect(paceForecast(weekly(44.8, 4 * DAY), now)?.pace).toBe("on");
     expect(paceForecast(weekly(45, 4 * DAY), now)?.pace).toBe("ahead");
   });
@@ -868,7 +868,13 @@ describe("pools", () => {
       ["env-a:hub:a", 40],
       ["env-a:hub:b", 20],
     ]);
-    expect(week).toMatchObject({ id: "seven_day", remainingPercent: 80, members: [{}] });
+    // A pool of one account forecasts like that account's own window.
+    expect(week).toMatchObject({
+      id: "seven_day",
+      remainingPercent: 80,
+      members: [{}],
+      forecast: { pace: "under", runsOutInMs: null, lastsUntilReset: true },
+    });
     // Codex reports `primary` for both its five-hour and (on Go) monthly window.
     const mixed = collectLimitPools(
       [
