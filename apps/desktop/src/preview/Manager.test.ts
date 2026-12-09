@@ -1154,6 +1154,33 @@ describe("PreviewManager", () => {
     ),
   );
 
+  effectIt.effect("does not silently drop a Refresh that the page's beforeunload blocks", () =>
+    withManager((manager) =>
+      Effect.gen(function* () {
+        const preview = makeFaviconWebContents();
+        fromId.mockReturnValue(preview.webContents);
+        yield* manager.createTab("tab_unload");
+        yield* manager.registerWebview("tab_unload", 42);
+
+        // Electron cancels the unload unless a `will-prevent-unload` handler calls preventDefault.
+        const unloadEvent = { preventDefault: vi.fn() };
+        preview.reload.mockImplementationOnce(() => {
+          const listener = preview.listeners.get("will-prevent-unload") as
+            | ((event: typeof unloadEvent) => void)
+            | undefined;
+          listener?.(unloadEvent);
+        });
+        const refreshed = yield* Effect.exit(manager.refresh("tab_unload"));
+
+        expect(preview.reload).toHaveBeenCalledTimes(1);
+        // Either the user is offered a way past the guard, or the blocked Refresh is reported.
+        expect(unloadEvent.preventDefault.mock.calls.length > 0 || Exit.isFailure(refreshed)).toBe(
+          true,
+        );
+      }),
+    ),
+  );
+
   const makeAttachingGuest = (id: number) => {
     const listeners = new Map<string, () => void>();
     const attach = vi.fn();
