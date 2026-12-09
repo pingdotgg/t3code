@@ -9,9 +9,9 @@ const SEPARATOR_OVERLAP = 3;
 
 function sseEventData(rawEvent: string): string {
   const lines = rawEvent.split(/\r\n|\r|\n/u);
-  const eventType = lines.findLast((line) => line.startsWith("event:"));
+  const eventType = lines.findLast((line) => line === "event" || line.startsWith("event:"));
   // MCP messages travel as default `message` events; other named events are not JSON-RPC.
-  if (eventType !== undefined && !/^event: ?(?:message)?$/u.test(eventType)) return "";
+  if (eventType !== undefined && !/^event(?:: ?(?:message)?)?$/u.test(eventType)) return "";
   return lines
     .filter((line) => line.startsWith("data:"))
     .map((line) => line.slice("data:".length).trimStart())
