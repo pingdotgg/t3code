@@ -78,6 +78,7 @@ export function useIssuePicker<T>(input: {
   useEffect(() => () => latestSend.current(), []);
 
   return {
+    target,
     detail,
     access,
     draft: current.draft,
