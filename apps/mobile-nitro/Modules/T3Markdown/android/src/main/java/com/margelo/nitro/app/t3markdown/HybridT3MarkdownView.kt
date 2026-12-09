@@ -605,6 +605,7 @@ private constructor(
 
     private fun decodeImageFromUrl(url: String): Bitmap? {
       return try {
+        var responseIsSvg = false
         val bytes = when {
           url.startsWith("data:image/", ignoreCase = true) -> {
             val comma = url.indexOf(',')
@@ -627,6 +628,9 @@ private constructor(
           url.startsWith("http://") || url.startsWith("https://") -> {
             val req = Request.Builder().url(url).get().build()
             imageHttpClient.newCall(req).execute().use { resp ->
+              responseIsSvg = resp.body?.contentType()?.let {
+                it.type.equals("image", ignoreCase = true) && it.subtype.equals("svg+xml", ignoreCase = true)
+              } == true
               if (resp.isSuccessful) resp.body?.bytes() else null
             }
           }
@@ -636,7 +640,7 @@ private constructor(
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
-          val isSvg = url.startsWith("data:image/svg+xml", ignoreCase = true) ||
+          val isSvg = responseIsSvg || url.startsWith("data:image/svg+xml", ignoreCase = true) ||
             url.contains(".svg", ignoreCase = true) ||
             String(bytes, 0, minOf(bytes.size, 256), Charsets.UTF_8).contains("<svg")
           if (!isSvg) return null
@@ -658,6 +662,20 @@ private constructor(
     private val OL_RE = Regex("^(\\s*)(\\d+)[.)]\\s+(.*)$")
     private val TASK_RE = Regex("^\\[([ xX])]\\s+(.*)$")
     private val TABLE_SEP_RE = Regex("^\\|?(\\s*:?-+:?\\s*\\|)+(\\s*:?-+:?\\s*)?\\|?$")
+    private fun tableHeader(line: String): String {
+      val unordered = UL_RE.matchEntire(line)
+      val ordered = if (unordered == null) OL_RE.matchEntire(line) else null
+      val body = unordered?.groupValues?.get(2) ?: ordered?.groupValues?.get(3) ?: line.trim()
+      return if (unordered != null) TASK_RE.matchEntire(body)?.groupValues?.get(2) ?: body else body
+    }
+
+    private fun startsTable(lines: List<String>, index: Int): Boolean {
+      val line = lines[index]
+      val delimiter = lines.getOrNull(index + 1)?.trim() ?: return false
+      return line.contains("|") && TABLE_SEP_RE.matches(delimiter) &&
+        splitTableRow(tableHeader(line)).size == splitTableRow(delimiter).size
+    }
+
     private val ESCAPE_RE = Regex("\\\\([!-/:-@\\[-`{-~])")
     private val SETEXT_RE = Regex("^ {0,3}(=+|-+)[ \\t]*$")
     // `[label]: destination`, with an optional title that is not shown.
@@ -1192,9 +1210,7 @@ private constructor(
 
         // Markdown table
         if (
-          trimmed.contains("|") &&
-            i + 1 < lines.size &&
-            TABLE_SEP_RE.matches(lines[i + 1].trim())
+          startsTable(lines, i)
         ) {
           val tableUnordered = UL_RE.matchEntire(line)
           val tableOrdered = if (tableUnordered == null) OL_RE.matchEntire(line) else null
@@ -1298,7 +1314,7 @@ private constructor(
           }
           while (i < lines.size) {
             val cur = lines[i]
-            if (cur.contains("|") && i + 1 < lines.size && TABLE_SEP_RE.matches(lines[i + 1].trim())) break
+            if (startsTable(lines, i)) break
             val u = UL_RE.matchEntire(cur)
             val o = if (u == null) OL_RE.matchEntire(cur) else null
             if (u == null && o == null) {

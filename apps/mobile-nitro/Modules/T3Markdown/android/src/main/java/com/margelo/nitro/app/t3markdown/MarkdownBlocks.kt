@@ -462,6 +462,7 @@ private class TableGridView(context: Context) : View(context) {
     set(value) {
       if (field === value) return
       clearPress()
+      setOnCreateContextMenuListener(null)
       field = value
       accessibility.invalidateRoot()
     }
@@ -492,6 +493,7 @@ private class TableGridView(context: Context) : View(context) {
 
   override fun onDetachedFromWindow() {
     clearPress()
+    setOnCreateContextMenuListener(null)
     super.onDetachedFromWindow()
   }
 
@@ -668,6 +670,7 @@ private class TableGridView(context: Context) : View(context) {
 
   private fun targetAt(x: Float, y: Float): CellTarget? {
     val shown = grid ?: return null
+    val half = shown.border / 2f
     var top = 0
     for (row in shown.rowHeights.indices) {
       val bottom = top + shown.rowHeights[row]
@@ -677,8 +680,8 @@ private class TableGridView(context: Context) : View(context) {
           val right = left + shown.columnWidths[column]
           if (x < right) {
             val cell = shown.cells[row][column] ?: return null
-            val cellX = (x - left - shown.padH).toInt()
-            val cellY = (y - top - shown.padV).toInt()
+            val cellX = (x - left - half - shown.padH).toInt()
+            val cellY = (y - top - half - shown.padV).toInt()
             return imageAt(cell, cellX, cellY)?.let { CellTarget(it, true) }
               ?: linkAt(cell, cellX, cellY)?.let { CellTarget(it, false) }
           }

@@ -47,8 +47,8 @@ static UIImage *T3MarkdownLoadLocalImage(NSString *url)
   if (!T3MarkdownIsDataImageURL(url)) {
     UIImage *image = ENRMLoadLocalImage(url);
     if (image != nil) return image;
-    NSURL *file = [NSURL URLWithString:url];
-    return file.isFileURL ? T3MarkdownDecodeImage([NSData dataWithContentsOfURL:file]) : nil;
+    NSString *path = ENRMResolveLocalImagePath(url);
+    return path != nil ? T3MarkdownDecodeImage([NSData dataWithContentsOfFile:path]) : nil;
   }
   NSRange comma = [url rangeOfString:@","];
   if (comma.location == NSNotFound) return nil;

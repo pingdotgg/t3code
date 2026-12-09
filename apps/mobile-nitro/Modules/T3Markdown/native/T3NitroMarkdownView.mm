@@ -23,6 +23,7 @@
 #import "LinkTapUtils.h"
 #import "MarkdownASTNode.h"
 #import "MarkdownExtractor.h"
+#import "MarkdownASTSerializer.h"
 #import "ParagraphStyleUtils.h"
 #import "RenderedMarkdownSegment.h"
 #import "SegmentReconciler.h"
@@ -42,6 +43,36 @@
 #import <React/RCTUtils.h>
 #import <os/signpost.h>
 #include <vector>
+
+// The pinned containers copy these caches; their rendered AST must retain document-local aliases.
+@protocol T3MarkdownBlockCopyCache <NSObject>
+@property (nonatomic, copy) NSString *cachedMarkdown;
+@property (nonatomic, copy) NSString *cachedLinkedPlainText;
+@end
+@interface ENRMListContainerView (T3MarkdownBlockCopyCache) <T3MarkdownBlockCopyCache>
+@end
+@interface ENRMBlockquoteContainerView (T3MarkdownBlockCopyCache) <T3MarkdownBlockCopyCache>
+@end
+
+static MarkdownASTNode *T3CopyWithDestinations(MarkdownASTNode *node,
+                                              NSDictionary<NSString *, NSString *> *destinations,
+                                              BOOL *changed)
+{
+  MarkdownASTNode *copy = [[MarkdownASTNode alloc] initWithType:node.type];
+  copy.content = node.content;
+  copy.attributes = [node.attributes mutableCopy];
+  if (node.type == MarkdownNodeTypeLink) {
+    NSString *destination = destinations[node.attributes[@"url"]];
+    if (destination != nil) {
+      copy.attributes[@"url"] = destination;
+      *changed = YES;
+    }
+  }
+  for (MarkdownASTNode *child in node.children) {
+    [copy addChild:T3CopyWithDestinations(child, destinations, changed)];
+  }
+  return copy;
+}
 
 static os_log_t T3MarkdownPerformanceLog()
 {
@@ -955,10 +986,27 @@ static void T3UpdateNestedViewports(UIView *view, ENRMVisibleArea *area, BOOL fo
   return YES;
 }
 
+- (void)resolveBlockCopyDestinations:(id<T3MarkdownBlockCopyCache>)container
+{
+  NSString *markdown = container.cachedMarkdown;
+  if (_linkDestinations.count == 0 ||
+      (![markdown containsString:@"t3-video:"] && ![markdown containsString:@"t3-file:"])) return;
+  MarkdownASTNode *parsed = [_parser parseMarkdown:markdown flags:_flags isGFM:YES];
+  BOOL changed = NO;
+  MarkdownASTNode *copy = T3CopyWithDestinations(parsed, _linkDestinations, &changed);
+  if (changed) {
+    container.cachedMarkdown = markdownFromASTNode(copy);
+    container.cachedLinkedPlainText = plainTextWithMarkdownLinksFromASTNode(copy);
+  }
+}
+
 - (void)configureNestedContainer:(ENRMContainerNodeView *)container
 {
   __weak T3NitroMarkdownView *weakSelf = self;
   for (UIView *view in ENRMDescendantSegmentViews(@[ container ])) {
+    if ([view isKindOfClass:ENRMListContainerView.class] || [view isKindOfClass:ENRMBlockquoteContainerView.class]) {
+      [self resolveBlockCopyDestinations:(id<T3MarkdownBlockCopyCache>)view];
+    }
     if ([view conformsToProtocol:@protocol(ENRMNestedSegmentHost)]) {
       id<ENRMNestedSegmentHost> host = (id<ENRMNestedSegmentHost>)view;
       host.dynamicProps = _dynamicBlockProps;

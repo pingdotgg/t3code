@@ -139,8 +139,11 @@ function htmlTags(content: string): RegExpExecArray[] {
     if (isEscaped(content, tag.index) && htmlRangeAt(tag.index) === undefined) continue;
     if (tag[0] === "<!--") {
       const close = content.indexOf("-->", HTML_TAG_OPEN.lastIndex);
-      if (close < 0) continue;
-      end = close + 3;
+      if (close < 0) {
+        const range = htmlRangeAt(tag.index);
+        if (range === undefined) continue;
+        end = range[1];
+      } else end = close + 3;
     } else {
       let quote: string | null = null;
       let afterEquals = false;
@@ -503,7 +506,7 @@ function htmlTagMarkdown(
   anchors: AnchorState,
   options: { readonly inTableCell?: boolean },
 ): string {
-  if (tag.startsWith("<!--")) return "";
+  if (tag.startsWith("<!--")) return tag.endsWith("-->") ? "" : tag;
   if (ANCHOR_TAG.test(tag)) {
     const replacement = anchors.pending.shift() ?? "";
     if (replacement === "[") anchors.open += 1;
@@ -791,7 +794,7 @@ function transformNativeMarkdown(
             edits.push({
               start: lineStart,
               end: lineStart + prefix.length,
-              content: `${markers.trimEnd()}${lineEndingBefore(source, lineStart)}${markers}${header.includes("|") && /^(?:\d{1,9}[.)](?:[ \t]|$)|[-+*][ \t]*$)/.test(header) ? "| " : ""}`,
+              content: `${markers.trimEnd()}${lineEndingBefore(source, lineStart)}${markers}${header.includes("|") && /^(?:\d+[.)](?:[ \t]|$)|[-+*][ \t]*$)/.test(header) ? "| " : ""}`,
             });
           }
           const next = node.children[index + 1] ?? nextBlock;

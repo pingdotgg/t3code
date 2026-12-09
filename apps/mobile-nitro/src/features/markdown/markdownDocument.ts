@@ -1011,11 +1011,7 @@ function rewriteImageUrls(
           else {
             const target =
               marker === "" && fileLabel === undefined
-                ? (onRewrittenVideo?.(
-                    decodeMarkdownDestination(replacement),
-                    parsed,
-                    replacement,
-                  ) ?? replacement)
+                ? (onRewrittenVideo?.(nativeUrl!, parsed, replacement) ?? replacement)
                 : fileLabel === undefined
                   ? replacement
                   : (onRewrittenFile?.(nativeUrl!) ?? replacement);
