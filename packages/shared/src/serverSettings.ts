@@ -411,6 +411,8 @@ export function applyServerSettingsPatch(
     mcpServers: mcpServersPatch,
     // Entry replacement: deepMerge would keep keys the client meant to clear.
     projectSettingsOverrides: projectSettingsOverridesPatch,
+    // Legacy single fallback: translated to the ordered list below, never merged as its own key.
+    fallbackModelSelection: legacyFallbackModelSelectionPatch,
     projectAgentBrowserAccessOverrides: _legacyBrowserAccess,
     projectAutoPullOverrides: _legacyAutoPull,
     projectScriptOverrides: _legacyScripts,
@@ -503,6 +505,14 @@ export function applyServerSettingsPatch(
       },
     };
   }
+  // An older client's singular fallback (null clears) becomes the one-entry list; the list wins when both arrive.
+  const fallbackModelSelectionsPatch =
+    patch.fallbackModelSelections ??
+    (legacyFallbackModelSelectionPatch !== undefined
+      ? legacyFallbackModelSelectionPatch === null
+        ? []
+        : [legacyFallbackModelSelectionPatch]
+      : undefined);
   const next = deepMerge(current, patchForMerge);
   const nextWithReplacementsBase = {
     ...next,
@@ -605,8 +615,8 @@ export function applyServerSettingsPatch(
     ...(patch.defaultModelSelection !== undefined
       ? { defaultModelSelection: patch.defaultModelSelection }
       : {}),
-    ...(patch.fallbackModelSelections !== undefined
-      ? { fallbackModelSelections: patch.fallbackModelSelections }
+    ...(fallbackModelSelectionsPatch !== undefined
+      ? { fallbackModelSelections: fallbackModelSelectionsPatch }
       : {}),
     ...(patch.speechPostProcessingModelSelection !== undefined
       ? { speechPostProcessingModelSelection: patch.speechPostProcessingModelSelection }

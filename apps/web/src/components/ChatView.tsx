@@ -21,6 +21,7 @@ import {
   deriveAvailableRevertTurnCounts,
   deriveThreadPendingBackgroundTasks,
   presentThreadShellFromProjection,
+  resolveAutomaticDraftFallbackSync,
 } from "./ChatView.logic";
 import { usePullRequestDraftThread } from "./chat/usePullRequestDraftThread";
 import { usePullRequestLinking } from "../hooks/usePullRequestLinking";
@@ -1022,6 +1023,41 @@ export default function ChatView(props: ChatViewProps) {
       )
     : undefined;
   const isServerThread = serverThread !== null;
+  const draftFallbackSelection = draftFallback?.selection ?? null;
+  const draftResolutionSelection = draftModelResolution?.selection ?? null;
+  const previousDraftResolutionSelectionRef = useRef<ModelSelection | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- moves a non-explicit draft to the fallback current limits resolve to, instead of the stale fallback it was seeded with
+  useEffect(() => {
+    const previousResolutionSelection = previousDraftResolutionSelectionRef.current;
+    previousDraftResolutionSelectionRef.current = draftResolutionSelection;
+    if (
+      !draftThread ||
+      isServerThread ||
+      multipleModelSelections !== null ||
+      !draftFallbackSelection
+    ) {
+      return;
+    }
+    const store = useComposerDraftStore.getState();
+    const nextSelection = resolveAutomaticDraftFallbackSync({
+      draft: store.getComposerDraft(composerDraftTarget),
+      fallbackSelection: draftFallbackSelection,
+      fallbackSelections: settings.fallbackModelSelections ?? [],
+      previousResolutionSelection,
+    });
+    if (nextSelection) {
+      store.setModelSelection(composerDraftTarget, nextSelection, { replaceOptions: true });
+    }
+  }, [
+    composerDraftTarget,
+    draftFallbackSelection,
+    draftResolutionSelection,
+    draftThread,
+    isServerThread,
+    multipleModelSelections,
+    previousDraftResolutionSelectionRef,
+    settings.fallbackModelSelections,
+  ]);
   const serverThreadProviders = serverThread
     ? (providersByEnvironment.get(serverThread.environmentId) ?? [])
     : [];

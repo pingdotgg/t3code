@@ -88,6 +88,34 @@ describe("serverSettings helpers", () => {
     expect([on.idleCompaction, on.compactIdleThreads]).toEqual(["beforeCacheExpires", true]);
   });
 
+  it("translates a shipped client's singular fallback into the ordered list", () => {
+    const fallback = createModelSelection(ProviderInstanceId.make("codex"), "gpt-5.4");
+    const other = createModelSelection(ProviderInstanceId.make("claudeAgent"), "claude-sonnet");
+    const withFallbacks = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
+      fallbackModelSelections: [fallback, other],
+    });
+    expect(withFallbacks.fallbackModelSelections).toEqual([fallback, other]);
+    expect(
+      applyServerSettingsPatch(withFallbacks, { fallbackModelSelection: fallback })
+        .fallbackModelSelections,
+    ).toEqual([fallback]);
+    // A null singular patch is a clear, not a missing update.
+    expect(
+      applyServerSettingsPatch(withFallbacks, { fallbackModelSelection: null })
+        .fallbackModelSelections,
+    ).toEqual([]);
+    // The list from a newer client wins when both fields arrive.
+    expect(
+      applyServerSettingsPatch(withFallbacks, {
+        fallbackModelSelection: fallback,
+        fallbackModelSelections: [other],
+      }).fallbackModelSelections,
+    ).toEqual([other]);
+    expect(
+      applyServerSettingsPatch(withFallbacks, { fallbackModelSelection: fallback }),
+    ).not.toHaveProperty("fallbackModelSelection");
+  });
+
   it("changes a cleanup rule without replacing the machine's other rules", () => {
     const enabled = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
       storageCleanup: { worktreeAfterDays: 8, worktreeOnMerge: true, logsAfterDays: 30 },

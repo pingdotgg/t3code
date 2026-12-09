@@ -54,6 +54,7 @@ import { useComposerDraftStore } from "../composerDraftStore";
 import { makeThreadFixture, makeThreadProjectionFixture } from "../test-fixtures";
 import {
   getAntigravitySendBlockReason,
+  resolveAutomaticDraftFallbackSync,
   resolveComposerProviderSelection,
   peekRememberedThreadTimeline,
   rememberReadyThreadTimeline,
@@ -1188,5 +1189,97 @@ describe("reconcileProjectedSubagent", () => {
     expect(reconciled?.startedAt).toBe("2026-03-29T00:00:12.000Z");
     expect(reconciled?.completedAt).toBe("2026-03-29T00:00:20.000Z");
     expect(reconciled?.result).toBeNull();
+  });
+});
+
+describe("resolveAutomaticDraftFallbackSync", () => {
+  const fallbackB = {
+    instanceId: ProviderInstanceId.make("codex"),
+    model: "gpt-5.4",
+  };
+  const fallbackC = {
+    instanceId: ProviderInstanceId.make("claudeAgent"),
+    model: "claude-sonnet",
+  };
+  const defaultSelection = {
+    instanceId: ProviderInstanceId.make("cursor"),
+    model: "composer-2.5",
+  };
+  const carried = {
+    instanceId: ProviderInstanceId.make("opencode"),
+    model: "opencode/big-pickle",
+  };
+  const draftWith = (
+    selection: typeof fallbackB | null,
+    explicit = false,
+  ): Parameters<typeof resolveAutomaticDraftFallbackSync>[0]["draft"] =>
+    selection === null
+      ? { activeProvider: null, modelSelectionByProvider: {} }
+      : {
+          activeProvider: selection.instanceId,
+          modelSelectionByProvider: { [selection.instanceId]: selection },
+          ...(explicit ? { modelSelectionExplicit: true as const } : {}),
+        };
+
+  it("moves a draft seeded with stale fallback B to the newly resolved fallback C", () => {
+    expect(
+      resolveAutomaticDraftFallbackSync({
+        draft: draftWith(fallbackB),
+        fallbackSelection: fallbackC,
+        fallbackSelections: [fallbackB, fallbackC],
+        previousResolutionSelection: fallbackB,
+      }),
+    ).toEqual(fallbackC);
+  });
+
+  it("moves a draft seeded with the default when resolution first falls back", () => {
+    expect(
+      resolveAutomaticDraftFallbackSync({
+        draft: draftWith(defaultSelection),
+        fallbackSelection: fallbackB,
+        fallbackSelections: [fallbackB, fallbackC],
+        previousResolutionSelection: defaultSelection,
+      }),
+    ).toEqual(fallbackB);
+  });
+
+  it("preserves an explicit pick even when it matches a stale fallback", () => {
+    expect(
+      resolveAutomaticDraftFallbackSync({
+        draft: draftWith(fallbackB, true),
+        fallbackSelection: fallbackC,
+        fallbackSelections: [fallbackB, fallbackC],
+        previousResolutionSelection: fallbackB,
+      }),
+    ).toBeNull();
+  });
+
+  it("preserves a carried selection resolution never produced", () => {
+    expect(
+      resolveAutomaticDraftFallbackSync({
+        draft: draftWith(carried),
+        fallbackSelection: fallbackB,
+        fallbackSelections: [fallbackB, fallbackC],
+        previousResolutionSelection: defaultSelection,
+      }),
+    ).toBeNull();
+  });
+
+  it("seeds a draft with no stored selection and leaves an up-to-date draft alone", () => {
+    expect(
+      resolveAutomaticDraftFallbackSync({
+        draft: draftWith(null),
+        fallbackSelection: fallbackC,
+        fallbackSelections: [fallbackB, fallbackC],
+      }),
+    ).toEqual(fallbackC);
+    expect(
+      resolveAutomaticDraftFallbackSync({
+        draft: draftWith(fallbackC),
+        fallbackSelection: fallbackC,
+        fallbackSelections: [fallbackB, fallbackC],
+        previousResolutionSelection: fallbackB,
+      }),
+    ).toBeNull();
   });
 });

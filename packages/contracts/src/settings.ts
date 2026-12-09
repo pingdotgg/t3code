@@ -2266,6 +2266,8 @@ export const ServerSettingsPatch = Schema.Struct({
   ),
   defaultModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
   defaultRuntimeMode: Schema.optionalKey(RuntimeMode),
+  /** Single fallback from clients shipped before the ordered list; translated when the patch applies. */
+  fallbackModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
   fallbackModelSelections: Schema.optionalKey(Schema.Array(ModelSelection)),
   /** Replaces each project's override set; null removes it. Omitted providerInstances retains its stored value. */
   projectSettingsOverrides: Schema.optionalKey(

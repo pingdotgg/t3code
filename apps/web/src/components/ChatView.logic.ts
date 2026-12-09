@@ -87,11 +87,12 @@ import {
 import {
   type ComposerFileAttachment,
   type ComposerImageAttachment,
+  type ComposerThreadDraftState,
   type DraftId,
   type DraftThreadState,
 } from "../composerDraftStore";
 import * as Schema from "effect/Schema";
-import { threadHasStarted } from "../lib/chatThreadActions";
+import { hasExplicitComposerModelSelection, threadHasStarted } from "../lib/chatThreadActions";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentThreadDetails } from "../state/threads";
 import {
@@ -546,6 +547,40 @@ export function buildLocalDraftThread(
     settledAt: null,
     deletedAt: null,
   });
+}
+
+/**
+ * The fallback a draft should move to when usage-limit resolution moves on: the selection it was
+ * seeded with automatically (a listed fallback, or the previous resolution) is stale, while an
+ * explicit pick or a carried selection that resolution never produced is left alone.
+ */
+export function resolveAutomaticDraftFallbackSync(input: {
+  readonly draft:
+    | Pick<
+        ComposerThreadDraftState,
+        "activeProvider" | "modelSelectionByProvider" | "modelSelectionExplicit"
+      >
+    | null
+    | undefined;
+  readonly fallbackSelection: ModelSelection;
+  readonly fallbackSelections: ReadonlyArray<ModelSelection>;
+  readonly previousResolutionSelection?: ModelSelection | null;
+}): ModelSelection | null {
+  if (hasExplicitComposerModelSelection(input.draft)) return null;
+  const activeProvider = input.draft?.activeProvider;
+  const current = activeProvider
+    ? input.draft?.modelSelectionByProvider[activeProvider]
+    : undefined;
+  if (!current) return input.fallbackSelection;
+  const sameModel = (selection: ModelSelection) =>
+    selection.instanceId === current.instanceId && selection.model === current.model;
+  if (sameModel(input.fallbackSelection)) return null;
+  const automatic =
+    input.fallbackSelections.some(sameModel) ||
+    (input.previousResolutionSelection !== null && input.previousResolutionSelection !== undefined
+      ? sameModel(input.previousResolutionSelection)
+      : false);
+  return automatic ? input.fallbackSelection : null;
 }
 
 export function resolveComposerProviderSelection(input: {
