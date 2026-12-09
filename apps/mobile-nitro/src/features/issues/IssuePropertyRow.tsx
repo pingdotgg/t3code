@@ -92,7 +92,7 @@ export function IssuePropertyRow(props: {
         </Text>
       </View>
       <View layout={{ flex: 2 }}>
-        <PropertyValue value={property.value} />
+        <PropertyValue key={property.id} value={property.value} />
       </View>
       <Pressable
         isUserInteractionEnabled={!disabled}

@@ -49,7 +49,12 @@ import {
   formatQueryError,
   issues,
 } from "../../state/forge.ts";
-import { preferencesAtom, readPreferences, savePreferences } from "../../state/preferences.ts";
+import {
+  preferencesAtom,
+  preferencesLoadedAtom,
+  readPreferences,
+  savePreferences,
+} from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentProjects } from "../../state/threads.ts";
 import { Icon } from "../../ui/Icon.tsx";
@@ -768,7 +773,7 @@ function PropertyRow({ property, pins }: Rows["property"]) {
     <IssuePropertyRow
       property={property}
       pinned={pinned}
-      disabled={!pinned && pins.length >= ISSUE_PROPERTY_PIN_LIMIT}
+      disabled={togglePin === undefined || (!pinned && pins.length >= ISSUE_PROPERTY_PIN_LIMIT)}
       onToggle={(id) => togglePin?.(id)}
     />
   );
@@ -884,12 +889,13 @@ function IssueRoute(props: { readonly params: IssueParams }) {
   const [pane, setPane] = useState<IssuePane>("summary");
   const [propertySearch, setPropertySearch] = useState("");
   const [showEmptyProperties, setShowEmptyProperties] = useState(false);
+  const preferencesLoaded = useAtomValue(preferencesLoadedAtom);
   const pinKey = detail === null ? null : issuePropertyPinKey(detail);
   const pins = useAtomValue(preferencesAtom, (preferences) =>
     pinKey === null ? undefined : preferences.issuePropertyPins[pinKey],
   );
   const togglePin = (id: string) => {
-    if (pinKey === null) return;
+    if (pinKey === null || !preferencesLoaded) return;
     void savePreferences({
       issuePropertyPins: toggleIssuePropertyPin(readPreferences().issuePropertyPins, pinKey, id),
     });
@@ -1196,7 +1202,7 @@ function IssueRoute(props: { readonly params: IssueParams }) {
         selectPane: setPane,
         selectPropertySearch: setPropertySearch,
         toggleEmptyProperties: () => setShowEmptyProperties((shown) => !shown),
-        togglePin,
+        togglePin: preferencesLoaded ? togglePin : undefined,
       }}
     >
       {canUseInspector ? <SplitInspector config={inspectorConfig} /> : null}
