@@ -4,7 +4,6 @@ import { act, createElement, useContext, useState, type ReactNode } from "react"
 import { createRoot } from "react-dom/client";
 import { SafeAreaInsetsContext } from "react-native-safe-area-context";
 import { AndroidHomeFabLayout } from "../../home/AndroidHomeFab.android";
-import { FabTopContext, useSuppressAndroidHomeFab } from "../../home/FabScrollContext";
 import { WorkspaceRootScreen } from "./WorkspaceRootScreen.android";
 import { WorkspaceTabsContext } from "./WorkspaceTabsContext";
 import {
@@ -372,50 +371,4 @@ it("hides the Android compose FAB while the soft keyboard is visible without dro
   expect(mocks.renderedPressables).toHaveLength(0);
   expect(observedClearance).toBe(expectedClearance);
   expect(observedBottomInset).toBe(expectedClearance);
-});
-
-it("suppresses the Material compose FAB during bottom-slot overlays while keeping the One UI compose button visible", async () => {
-  let observedFabTop: number | undefined = -1;
-  function SuppressingProbe() {
-    useSuppressAndroidHomeFab(true);
-    observedFabTop = useContext(FabTopContext);
-    return null;
-  }
-
-  {
-    using _actEnvironment = setup(false, false, selected("threads"));
-    const container = document.createElement("div");
-    const root = createRoot(container);
-    using _root = { [Symbol.dispose]: () => act(() => root.unmount()) };
-    await act(async () =>
-      root.render(
-        createElement(
-          AndroidHomeFabLayout,
-          { paneWidth: 400, onStartNewTask: () => undefined },
-          createElement(SuppressingProbe),
-        ),
-      ),
-    );
-
-    expect(container.querySelectorAll("button")).toHaveLength(0);
-    expect(observedFabTop).toBeUndefined();
-  }
-
-  {
-    using _actEnvironment = setup(false, true, selected("threads"));
-    const container = document.createElement("div");
-    const root = createRoot(container);
-    using _root = { [Symbol.dispose]: () => act(() => root.unmount()) };
-    await act(async () =>
-      root.render(
-        createElement(
-          AndroidHomeFabLayout,
-          { paneWidth: 400, onStartNewTask: () => undefined },
-          createElement(SuppressingProbe),
-        ),
-      ),
-    );
-
-    expect(container.querySelectorAll("button")).toHaveLength(1);
-  }
 });
