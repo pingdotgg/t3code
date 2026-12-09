@@ -46,6 +46,7 @@ import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import * as StandbyWorktreePool from "../vcs/StandbyWorktreePool.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import {
   removeEmptyDirectory,
@@ -1892,6 +1893,24 @@ const make = Effect.gen(function* () {
       const command = layout?.[kind];
       return command === undefined ? [] : [{ kind, command }];
     });
+    if (
+      declared.length === 0 &&
+      project.trackedFolders.length === 0 &&
+      !StandbyWorktreePool.isActiveRepoClaimInFlight(project.workspaceRoot)
+    ) {
+      // Fire-and-forget draft prewarm hint for standard single-repo projects when a draft opens.
+      const serverSettings = yield* settings.getSettings.pipe(Effect.orElseSucceed(() => null));
+      if (serverSettings !== null) {
+        StandbyWorktreePool.triggerActiveDraftWarm({
+          projectId,
+          projectRoot: project.workspaceRoot,
+          defaultThreadEnvMode: project.defaultThreadEnvMode,
+          defaultModelSelection: project.defaultModelSelection,
+          hasSetupScript: project.scripts.some((script) => script.runOnWorktreeCreate),
+          settings: serverSettings,
+        });
+      }
+    }
     return {
       commands: yield* Effect.forEach(declared, ({ kind, command }) =>
         approvals

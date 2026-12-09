@@ -66,7 +66,10 @@ const codexMcpServerOffFlags = (names: ReadonlyArray<string>) =>
     .filter((name) => !name.includes(".") && !name.includes("="))
     .flatMap((name) => ["--config", `mcp_servers.${name}.enabled=false`]);
 const encodeJsonString = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
-type CodexTextGenerationSnapshot = Pick<ServerProvider, "models" | "version" | "installedVersion">;
+export type CodexTextGenerationSnapshot = Pick<
+  ServerProvider,
+  "models" | "version" | "installedVersion"
+>;
 // Codex's own snake_case feature names; Codex special-cases an ephemeral "thread_title".
 const CODEX_THREAD_SOURCE = {
   generateThreadTitle: "thread_title",

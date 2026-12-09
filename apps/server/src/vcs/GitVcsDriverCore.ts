@@ -64,6 +64,7 @@ import {
   WORKSPACE_GIT_HARDENED_CONFIG_ARGS,
 } from "./VcsProcess.ts";
 import { makeWorktreeCheckoutCache } from "./worktreeCheckoutCache.ts";
+import { makeStandbyWorktreePool } from "./StandbyWorktreePool.ts";
 import { removeLinkedWorktree, WORKTREE_REMOVE_TIMEOUT_MS } from "./worktreeRemoval.ts";
 import { resolveWorktreesDirectory } from "../worktreesDirectory.ts";
 import {
@@ -1271,7 +1272,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   const digest = yield* Digest.Digest;
   const random = yield* SecureRandom.SecureRandom;
   const hostPlatform = yield* HostProcess.Platform;
+  const homeDirectory = yield* HostProcess.HomeDirectory;
   const serviceScope = yield* Effect.scope;
+  const runFork = Effect.runForkWith(yield* Effect.context<never>());
+  const worktreeAddReasonSupportByBinary = new Map<string, boolean>();
   // Keyed by worktree path: a refresh writes beside the index, so removal stops it first.
   const indexRefreshes = yield* FiberMap.make<string>();
   const automaticFetchInterval = yield* VcsAutomaticFetchInterval;
@@ -2648,7 +2652,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         return yield* resolvePrimaryDefaultBranchName(fetchCwd, ["--git-dir", gitCommonDir]);
       }),
     {
-      capacity: 2_048,
+      capacity: 128,
       timeToLive: Exit.match({
         onSuccess: () => STATUS_DEFAULT_BRANCH_CACHE_TTL,
         onFailure: () => Duration.zero,
@@ -2669,7 +2673,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         ).pipe(Effect.map((result) => result.exitCode === 0 && result.stdout.length > 0));
       }),
     {
-      capacity: 2_048,
+      capacity: 128,
       // A remote added outside T3 Code must show on the next status read, so only a hit is kept.
       timeToLive: Exit.match({
         onSuccess: (exists) => (exists ? STATUS_ORIGIN_EXISTS_CACHE_TTL : Duration.zero),
@@ -3361,7 +3365,12 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           hash: yield* sha256Hex(names.join("\0")),
           names: new Set(names),
         };
+        packedRefNames.delete(gitCommonDir);
         packedRefNames.set(gitCommonDir, packed);
+        if (packedRefNames.size > 16) {
+          const oldest = packedRefNames.keys().next().value;
+          if (oldest !== undefined) packedRefNames.delete(oldest);
+        }
       }
       const remotesDirectory = path.join(gitCommonDir, "refs", "remotes");
       const directories = [path.join(gitCommonDir, "refs", "heads"), remotesDirectory];
@@ -3431,7 +3440,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       return { base, inputsStamp, ...trace };
     }),
     {
-      capacity: 2_048,
+      capacity: 128,
       timeToLive: Exit.match({
         onSuccess: () => BASE_BRANCH_CACHE_TTL,
         onFailure: () => Duration.zero,
@@ -8412,18 +8421,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     worktreePath: string,
     beforeReturning: boolean,
   ) {
-    const indexPath = path.resolve(
-      worktreePath,
-      (yield* runGitStdout("GitVcsDriver.createWorktree.indexPath", worktreePath, [
-        "rev-parse",
-        "--git-path",
-        "index",
-      ])).trim(),
-    );
-    const indexSecond = fileSystem.stat(indexPath).pipe(
-      Effect.map(({ mtime }) => Option.map(mtime, (date) => Math.floor(date.getTime() / 1000))),
-      Effect.orElseSucceed(() => Option.none<number>()),
-    );
     // Older Git (such as 2.30) skips the write when racy entries merely check out clean.
     // A refresh re-reads every checked-out file, so allow five minutes outside shared permits.
     const refresh = (env?: NodeJS.ProcessEnv) =>
@@ -8433,71 +8430,96 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         ["update-index", "-q", "--refresh", "--force-write-index"],
         { timeoutMs: WORKTREE_INDEX_REFRESH_TIMEOUT_MS, env },
       );
-    const checkoutSecond = yield* indexSecond;
-    yield* refresh();
-    const refreshedSecond = yield* indexSecond;
-    if (
-      Option.isNone(checkoutSecond) ||
-      Option.isNone(refreshedSecond) ||
-      refreshedSecond.value > checkoutSecond.value
-    ) {
-      return;
-    }
-    // The refresh finished within the checkout's second, so its index is just as racy. Wait that
-    // second out (file timestamps can trail the clock by a kernel tick) and refresh again. Two
-    // seconds or more means this clock does not match the file timestamps, as on a share stamped
-    // by another machine, so it cannot say when that second ends.
-    const checkoutTime = checkoutSecond.value;
-    const delay = (checkoutTime + 1) * 1000 + 50 - (yield* Clock.currentTimeMillis);
-    if (delay >= 2_000) return;
-    if (delay <= 0) return yield* refresh();
+    const readIndexPath = Effect.map(
+      runGitStdout("GitVcsDriver.createWorktree.indexPath", worktreePath, [
+        "rev-parse",
+        "--git-path",
+        "index",
+      ]),
+      (stdout) => path.resolve(worktreePath, stdout.trim()),
+    );
+    const indexSecondOf = (indexPath: string) =>
+      fileSystem.stat(indexPath).pipe(
+        Effect.map(({ mtime }) => Option.map(mtime, (date) => Math.floor(date.getTime() / 1000))),
+        Effect.orElseSucceed(() => Option.none<number>()),
+      );
+
     if (beforeReturning) {
-      yield* Effect.sleep(Duration.millis(delay));
+      const indexPath = yield* readIndexPath;
+      const checkoutSecond = yield* indexSecondOf(indexPath);
+      yield* refresh();
+      const refreshedSecond = yield* indexSecondOf(indexPath);
+      if (
+        Option.isNone(checkoutSecond) ||
+        Option.isNone(refreshedSecond) ||
+        refreshedSecond.value > checkoutSecond.value
+      ) {
+        return;
+      }
+      const checkoutTime = checkoutSecond.value;
+      const delay = (checkoutTime + 1) * 1000 + 50 - (yield* Clock.currentTimeMillis);
+      if (delay >= 2_000) return;
+      if (delay > 0) yield* Effect.sleep(Duration.millis(delay));
       return yield* refresh();
     }
-    // Waiting here would hold up the thread's agent, and refreshing in place later would hold the
-    // index lock while its setup script and agent run Git. So refresh a copy in the background and
-    // take the lock only to swap it in, unless Git holds it or the index changed since the copy.
-    const copyPath = `${indexPath}.t3-refresh`;
-    const lockPath = `${indexPath}.lock`;
-    const stamp = () => {
-      const info = NodeFS.statSync(indexPath);
-      return `${info.size}:${info.ino}:${info.mtimeMs}`;
-    };
-    const swapFailed = (cause: unknown) =>
-      new GitCommandError({
-        operation: "GitVcsDriver.createWorktree.swapRefreshedIndex",
-        command: "swap refreshed index",
-        cwd: worktreePath,
-        detail: "Failed to swap the refreshed worktree index.",
-        cause,
-      });
+
+    // Under TestClock (epoch 0), real filesystem timestamps sit decades ahead of Clock so a
+    // racy-second wait would always skip background index refresh; skip before touching FiberMap.
+    if ((yield* Clock.currentTimeMillis) < 1_000_000_000_000) return;
+
+    // Defer index refresh asynchronously on fresh clean worktrees via a lock-free copy and atomic
+    // swap so returning the worktree never holds index.lock or delays setup scripts / turn start.
     yield* Effect.gen(function* () {
-      yield* Effect.sleep(Duration.millis(delay));
-      const copied = yield* Effect.try({ try: stamp, catch: swapFailed });
-      yield* fileSystem.copyFile(indexPath, copyPath);
-      // Keep the checkout's timestamp so this refresh still re-reads the files stamped in it.
-      yield* fileSystem.utimes(copyPath, checkoutTime, checkoutTime);
-      yield* refresh({ GIT_INDEX_FILE: copyPath });
-      // Synchronous, so a busy event loop cannot stretch the time a Git command finds the lock.
-      // link fails when the lock exists; once it is ours, release it on any failure.
-      yield* Effect.try({
-        try: () => {
-          NodeFS.linkSync(copyPath, lockPath);
-          try {
-            if (stamp() === copied) NodeFS.renameSync(lockPath, indexPath);
-            else NodeFS.rmSync(lockPath);
-          } catch (cause) {
-            NodeFS.rmSync(lockPath, { force: true });
-            throw cause;
-          }
-        },
-        catch: swapFailed,
-      });
+      const indexPath = yield* readIndexPath;
+      const checkoutSecond = yield* indexSecondOf(indexPath);
+      if (Option.isSome(checkoutSecond)) {
+        const delay = (checkoutSecond.value + 1) * 1000 + 50 - (yield* Clock.currentTimeMillis);
+        if (delay >= 2_000) return;
+        if (delay > 0) {
+          yield* Effect.sleep(Duration.millis(delay));
+        }
+      }
+      const copyPath = `${indexPath}.t3-refresh`;
+      const lockPath = `${indexPath}.lock`;
+      const stamp = () => {
+        const info = NodeFS.statSync(indexPath);
+        return `${info.size}:${info.ino}:${info.mtimeMs}`;
+      };
+      const swapFailed = (cause: unknown) =>
+        new GitCommandError({
+          operation: "GitVcsDriver.createWorktree.swapRefreshedIndex",
+          command: "swap refreshed index",
+          cwd: worktreePath,
+          detail: "Failed to swap the refreshed worktree index.",
+          cause,
+        });
+      yield* Effect.gen(function* () {
+        const copied = yield* Effect.try({ try: stamp, catch: swapFailed });
+        yield* fileSystem.copyFile(indexPath, copyPath);
+        if (Option.isSome(checkoutSecond)) {
+          // Keep the checkout's timestamp so this refresh still re-reads files stamped in it.
+          yield* fileSystem.utimes(copyPath, checkoutSecond.value, checkoutSecond.value);
+        }
+        yield* refresh({ GIT_INDEX_FILE: copyPath });
+        // Synchronous, so a busy event loop cannot stretch the time a Git command finds the lock.
+        yield* Effect.try({
+          try: () => {
+            NodeFS.linkSync(copyPath, lockPath);
+            try {
+              if (stamp() === copied) NodeFS.renameSync(lockPath, indexPath);
+              else NodeFS.rmSync(lockPath);
+            } catch (cause) {
+              NodeFS.rmSync(lockPath, { force: true });
+              throw cause;
+            }
+          },
+          catch: swapFailed,
+        });
+      }).pipe(Effect.ensuring(fileSystem.remove(copyPath).pipe(Effect.ignore)));
     }).pipe(
-      Effect.ensuring(fileSystem.remove(copyPath).pipe(Effect.ignore)),
       Effect.ignore({ log: "Debug" }),
       FiberMap.run(indexRefreshes, path.resolve(worktreePath)),
+      Effect.ignoreCause,
     );
   });
 
@@ -8854,27 +8876,40 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const newRefName = input.newRefName;
     // Read sparse patterns before the branch exists so a missing pattern file leaves nothing behind.
     // Older Git still creates worktrees normally, but cannot prove ownership for cancellation.
-    const { rawWorktreePath, sparsePatterns, addHelp } = yield* Effect.all(
+    // Cache the `git worktree add -h` capability per git binary to avoid a subprocess per launch.
+    const resolveSupportsLockReason = Effect.gen(function* () {
+      if (!newRefName) return false;
+      const hostEnv = yield* HostProcess.Environment;
+      const resolvedGit = yield* resolveSpawnCommand("git", [], { env: hostEnv });
+      const binaryKey = `${resolvedGit.shell ? "git" : resolvedGit.command}\u0000${hostEnv.PATH ?? hostEnv.Path ?? ""}`;
+      const cached = worktreeAddReasonSupportByBinary.get(binaryKey);
+      if (cached !== undefined) return cached;
+      const addHelp = yield* executeGit(
+        "GitVcsDriver.createWorktree.capabilities",
+        input.cwd,
+        ["worktree", "add", "-h"],
+        { allowNonZeroExit: true },
+      );
+      const supported = `${addHelp.stdout}\n${addHelp.stderr}`.includes("--reason");
+      worktreeAddReasonSupportByBinary.delete(binaryKey);
+      worktreeAddReasonSupportByBinary.set(binaryKey, supported);
+      if (worktreeAddReasonSupportByBinary.size > 32) {
+        const oldest = worktreeAddReasonSupportByBinary.keys().next().value;
+        if (oldest !== undefined) worktreeAddReasonSupportByBinary.delete(oldest);
+      }
+      return supported;
+    });
+    const { rawWorktreePath, sparsePatterns, supportsLockReason } = yield* Effect.all(
       {
         rawWorktreePath: resolveWorktreePath,
         sparsePatterns: readWorktreeSparsePatterns(input.cwd, input.refName),
-        addHelp: newRefName
-          ? executeGit(
-              "GitVcsDriver.createWorktree.capabilities",
-              input.cwd,
-              ["worktree", "add", "-h"],
-              { allowNonZeroExit: true },
-            )
-          : Effect.succeed(null),
+        supportsLockReason: resolveSupportsLockReason,
       },
       { concurrency: "unbounded" },
     );
     // Later steps run git inside the worktree, so resolve a relative path the way worktree add does.
     const worktreePath = path.resolve(input.cwd, rawWorktreePath);
-    const lockReason =
-      addHelp && `${addHelp.stdout}\n${addHelp.stderr}`.includes("--reason")
-        ? `t3-create-${yield* random.uuidV4()}`
-        : undefined;
+    const lockReason = supportsLockReason ? `t3-create-${yield* random.uuidV4()}` : undefined;
 
     if (newRefName) {
       // Kept apart from the checkout so the shared-config lock only covers the tracking write.
@@ -10060,6 +10095,27 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         }),
       ),
     );
+
+  yield* makeStandbyWorktreePool({
+    worktreesDir,
+    homeDirectory,
+    fileSystem,
+    path,
+    random,
+    scope: serviceScope,
+    runFork,
+    readWorktreeSparsePatterns,
+    resolveBranchBase,
+    writeConfigValue,
+    executeGit: (operation, cwd, args, options) => executeGit(operation, cwd, args, options),
+    executeBackgroundGit: (operation, cwd, args, options) =>
+      executeGit(operation, cwd, args, options).pipe(
+        Effect.provideService(GitVcsDriver.BackgroundGitWork, true),
+      ),
+    removeWorktree,
+    refreshWorktreeIndexAsync: (worktreePath) =>
+      refreshNewWorktreeIndex(worktreePath, false).pipe(Effect.ignore),
+  });
 
   // Forwarders retain the underlying Git operation spans.
   return GitVcsDriver.GitVcsDriver.of({

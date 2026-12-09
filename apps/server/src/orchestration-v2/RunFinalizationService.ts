@@ -10,6 +10,7 @@ import * as Schema from "effect/Schema";
 import * as ProjectEnrichment from "../project/ProjectEnrichmentService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
+import * as StandbyWorktreePool from "../vcs/StandbyWorktreePool.ts";
 import * as VcsStatusBroadcaster from "../vcs/VcsStatusBroadcaster.ts";
 import * as WorkspaceEntries from "../workspace/WorkspaceEntries.ts";
 import * as CheckpointCapture from "./CheckpointCaptureService.ts";
@@ -169,6 +170,29 @@ export const layerObserver = Layer.effect(
       }),
       refresh: Effect.fn("RunFinalizationService.refresh")(
         function* ({ cwd, threadId, runId }) {
+          // A fast read-only Turn 1 on a freshly claimed worktree with zero file edits already has
+          // seeded clean VCS status and deferred reconciliation; skip the immediate VCS/PR storm.
+          const freshClaim = StandbyWorktreePool.getFreshClaimedWorktreeMetadata(cwd);
+          const isUnchangedFreshClaimTurn =
+            freshClaim !== null &&
+            (yield* projections.getThreadRecords(threadId, ["checkpoints"]).pipe(
+              Effect.map(({ checkpoints }) => {
+                const runCheckpoints = checkpoints.filter(
+                  (checkpoint) => checkpoint.runId === runId,
+                );
+                return (
+                  runCheckpoints.length > 0 &&
+                  runCheckpoints.every(
+                    (checkpoint) => checkpoint.status === "ready" && checkpoint.files.length === 0,
+                  )
+                );
+              }),
+              Effect.orElseSucceed(() => false),
+            ));
+          if (isUnchangedFreshClaimTurn) {
+            yield* workspaceEntries.refresh(cwd, "passive");
+            return;
+          }
           const [, local] = yield* Effect.all(
             [workspaceEntries.refresh(cwd, "passive"), vcsStatus.refreshLocalStatus(cwd)],
             { concurrency: "unbounded" },

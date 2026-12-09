@@ -174,6 +174,32 @@ function readyBoundary(scan: AssistantTextScan): number {
 // Long enough to ride out normal gaps between chunks; short enough that text written before a
 // long tool call or background wait does not look lost.
 const ASSISTANT_IDLE_FLUSH_MS = 800;
+// Default steady-state throttle for direct filter callers without explicit options.
+const ASSISTANT_STREAM_THROTTLE_MS = 75;
+// Classic paragraph-mode cadence for viewed threads after the 0ms leading-edge first word.
+export const ASSISTANT_VIEWED_PARAGRAPH_THROTTLE_MS = 400;
+// Background (unviewed) streaming cadence to avoid SQLite/EventSink/PubSub churn across concurrent runs.
+// Opening a background thread immediately flushes held text via `takeViewerFlushes`.
+export const ASSISTANT_BACKGROUND_THROTTLE_MS = 4_000;
+export const ASSISTANT_BACKGROUND_IDLE_FLUSH_MS = 4_000;
+
+export interface AssistantStreamingOptions {
+  /** Minimum interval (ms) between streamed emissions on a viewed thread after the first word. */
+  readonly throttleMs?: number;
+  /**
+   * When true, subsequent streamed updates after the 0ms first word wait for a Markdown boundary
+   * (at most once per `throttleMs`) or `idleFlushMs`, restoring classic paragraph cadence.
+   */
+  readonly paragraphBoundariesAfterFirst?: boolean;
+  /** Root thread id for this run; linked child threads stay behind paragraph boundaries. */
+  readonly rootThreadId?: string;
+  /** Returns whether any client is currently viewing the event's thread. */
+  readonly isViewed?: (threadId: string) => boolean;
+  /** Minimum interval (ms) between streamed emissions for unviewed background threads. */
+  readonly backgroundThrottleMs?: number;
+  /** Idle flush deadline (ms) for held snapshots on unviewed background threads. */
+  readonly backgroundIdleFlushMs?: number;
+}
 
 type StreamedMessage = {
   readonly id: string;
@@ -200,6 +226,12 @@ function streamedMessage(event: ProviderAdapter.ProviderAdapterV2Event): Streame
   return null;
 }
 
+function streamedEventThreadId(event: ProviderAdapter.ProviderAdapterV2Event): string | undefined {
+  if (event.type === "message.updated") return event.message.threadId;
+  if (event.type === "turn_item.updated") return event.turnItem.threadId;
+  return undefined;
+}
+
 function withText(
   event: ProviderAdapter.ProviderAdapterV2Event,
   text: string,
@@ -214,13 +246,15 @@ function withText(
 }
 
 /**
- * Paragraph mode delivers streamed text at Markdown boundaries, at most every 400ms. A snapshot
- * held back that way is delivered whole once its message has been idle for `idleFlushMs`, so a
- * provider that pauses mid-turn still shows everything it wrote.
+ * Paragraph mode emits a leading-edge update as soon as non-empty streamed text arrives on a
+ * viewed root thread so the first word paints immediately, then applies paragraph-boundary and
+ * interval throttling (400ms for viewed threads when enabled, 1,500ms for unviewed background
+ * threads) with idle and viewer-open flushes.
  */
 export function makeAssistantStreamingFilter(
   mode: ResponseStreamingMode,
   idleFlushMs = ASSISTANT_IDLE_FLUSH_MS,
+  options?: AssistantStreamingOptions,
 ) {
   const tracks = new Map<string, StreamTrack>();
   // Earliest deadline of any held snapshot, or earlier: a newer snapshot only pushes its own
@@ -254,24 +288,95 @@ export function makeAssistantStreamingFilter(
     if (mode === "turn") return { delivered: null };
     const previous = tracks.get(key);
     const delivered = previous?.text ?? "";
-    const hold = (scan = previous?.scan ?? EMPTY_SCAN) => ({
+    const hasDelivered = previous !== undefined && delivered.length > 0;
+    const eventThreadId = streamedEventThreadId(event);
+    const isLinkedChildThread =
+      options?.rootThreadId !== undefined &&
+      eventThreadId !== undefined &&
+      eventThreadId !== options.rootThreadId;
+    const viewed =
+      options?.isViewed === undefined || eventThreadId === undefined
+        ? true
+        : options.isViewed(eventThreadId);
+    const effectiveThrottleMs = viewed
+      ? (options?.throttleMs ?? ASSISTANT_STREAM_THROTTLE_MS)
+      : (options?.backgroundThrottleMs ?? ASSISTANT_BACKGROUND_THROTTLE_MS);
+    const effectiveIdleFlushMs = viewed
+      ? idleFlushMs
+      : (options?.backgroundIdleFlushMs ?? ASSISTANT_BACKGROUND_IDLE_FLUSH_MS);
+    // Always flush the very first non-empty assistant reply of a root thread at 0ms even if the
+    // client's thread subscription is still in flight; subsequent unviewed chunks keep full throttle.
+    const isAssistantReplyEvent =
+      event.type === "message.updated" ||
+      (event.type === "turn_item.updated" && event.turnItem.type === "assistant_message");
+    const isLeadingEdgeRootFirstEmission =
+      !hasDelivered && !isLinkedChildThread && isAssistantReplyEvent;
+    const useParagraphBoundaries =
+      (!viewed && !isLeadingEdgeRootFirstEmission) ||
+      (options?.paragraphBoundariesAfterFirst === true && (hasDelivered || isLinkedChildThread));
+    const hold = (
+      scan = previous?.scan ?? EMPTY_SCAN,
+      dueAt = now + effectiveIdleFlushMs,
+      at = previous?.at ?? Number.NEGATIVE_INFINITY,
+    ) => ({
       delivered: null,
       key,
       track: {
         text: delivered,
-        at: previous?.at ?? Number.NEGATIVE_INFINITY,
+        at,
         held: message.text !== delivered ? event : null,
-        dueAt: now + idleFlushMs,
+        dueAt,
         scan,
       },
     });
-    if (previous && now - previous.at < 400) return hold();
+    if (message.text.length === 0) return hold();
+    if (!hasDelivered && message.text.trim().length === 0) return hold();
+    const lastAt = previous?.at ?? Number.NEGATIVE_INFINITY;
+    const hasTrackTimestamp = Number.isFinite(lastAt);
+    const shouldThrottle = viewed
+      ? hasDelivered && now - lastAt < effectiveThrottleMs
+      : !isLeadingEdgeRootFirstEmission &&
+        (!hasTrackTimestamp || now - lastAt < effectiveThrottleMs);
+    if (shouldThrottle) {
+      if (!viewed) {
+        return hold(
+          previous?.scan ?? EMPTY_SCAN,
+          now + effectiveIdleFlushMs,
+          hasTrackTimestamp ? lastAt : now,
+        );
+      }
+      const dueAt = useParagraphBoundaries
+        ? now + effectiveIdleFlushMs
+        : Math.min(lastAt + effectiveThrottleMs, now + effectiveIdleFlushMs);
+      return hold(previous?.scan ?? EMPTY_SCAN, dueAt);
+    }
+    if (message.text === delivered) return hold();
     const scan = advanceScan(previous?.scan ?? EMPTY_SCAN, message.text);
     const boundary = readyBoundary(scan);
-    const ready = boundary === -1 ? "" : message.text.slice(0, boundary);
-    // An idle delivery may already show more than the next boundary; never shrink it. A
-    // provider rewrite or truncation is not a prefix and replaces it.
-    if (extendsPrefix(delivered, ready)) return hold(scan);
+    if (useParagraphBoundaries) {
+      const ready = boundary === -1 ? "" : message.text.slice(0, boundary);
+      // An idle delivery may already show more than the next boundary; never shrink it. A
+      // provider rewrite or truncation is not a prefix and replaces it.
+      if (extendsPrefix(delivered, ready)) return hold(scan);
+      return {
+        delivered: withText(event, ready),
+        key,
+        track: {
+          text: ready,
+          at: now,
+          held: ready !== message.text ? event : null,
+          dueAt: now + effectiveIdleFlushMs,
+          scan,
+        },
+      };
+    }
+    // Emit immediately for leading-edge first word and active streaming; only hold back an
+    // unfinished code fence when a clean Markdown boundary before it has not yet been shown.
+    const ready =
+      scan.openFence !== null && boundary > delivered.length
+        ? message.text.slice(0, boundary)
+        : message.text;
+    if (ready === delivered) return hold(scan);
     return {
       delivered: withText(event, ready),
       key,
@@ -279,7 +384,7 @@ export function makeAssistantStreamingFilter(
         text: ready,
         at: now,
         held: ready !== message.text ? event : null,
-        dueAt: now + idleFlushMs,
+        dueAt: now + effectiveIdleFlushMs,
         scan,
       },
     };
@@ -300,6 +405,15 @@ export function makeAssistantStreamingFilter(
     holds: (event: ProviderAdapter.ProviderAdapterV2Event, now: number): boolean =>
       plan(event, now).delivered === null,
     nextIdleFlushAt: (): number | null => nextDueAt,
+    /** Whether any snapshot for `threadId` is currently held back. */
+    hasHeldForThread(threadId: string): boolean {
+      for (const current of tracks.values()) {
+        if (current.held !== null && streamedEventThreadId(current.held) === threadId) {
+          return true;
+        }
+      }
+      return false;
+    },
     /** Returns the held snapshots due by `now` and counts them as delivered. */
     takeIdleFlushes(now: number): ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event> {
       const due: Array<ProviderAdapter.ProviderAdapterV2Event> = [];
@@ -319,6 +433,50 @@ export function makeAssistantStreamingFilter(
           dueAt: now,
           scan: current.scan,
         });
+      }
+      return due;
+    },
+    /**
+     * Promptly flushes held snapshots for `threadId` when a client begins viewing it, so text
+     * held behind the background streaming cadence appears without waiting for the next tick.
+     */
+    takeViewerFlushes(
+      now: number,
+      threadId: string,
+    ): ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event> {
+      const due: Array<ProviderAdapter.ProviderAdapterV2Event> = [];
+      let recomputeDueAt = false;
+      for (const [key, current] of tracks) {
+        const event = current.held;
+        if (event === null) continue;
+        if (streamedEventThreadId(event) !== threadId) continue;
+        const message = streamedMessage(event);
+        if (message === null || message.text === current.text) continue;
+        const scan = advanceScan(current.scan, message.text);
+        const boundary = readyBoundary(scan);
+        const ready =
+          scan.openFence !== null && boundary > current.text.length
+            ? message.text.slice(0, boundary)
+            : message.text;
+        if (ready === current.text) continue;
+        due.push(withText(event, ready));
+        const stillHeld = ready !== message.text ? event : null;
+        tracks.set(key, {
+          text: ready,
+          at: now,
+          held: stillHeld,
+          dueAt: stillHeld !== null ? now + idleFlushMs : now,
+          scan,
+        });
+        recomputeDueAt = true;
+      }
+      if (recomputeDueAt) {
+        nextDueAt = null;
+        for (const current of tracks.values()) {
+          if (current.held !== null && (nextDueAt === null || current.dueAt < nextDueAt)) {
+            nextDueAt = current.dueAt;
+          }
+        }
       }
       return due;
     },

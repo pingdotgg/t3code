@@ -20,7 +20,6 @@ import {
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
-import { chatMarkdownImageSources } from "@t3tools/shared/markdownPipeline";
 import { htmlRenderFromToolItem } from "@t3tools/shared/toolOutput";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -67,8 +66,17 @@ import {
   guestHostImageType,
   type GuestUpload,
   matchesImageSignature,
-  repliesShowImage,
-} from "./guestAttachments.ts";
+  repliesShowImageWithSources,
+  replyHasImageSyntax,
+} from "./guestAttachmentHelpers.ts";
+
+type MarkdownPipelineModule = typeof import("@t3tools/shared/markdownPipeline");
+let markdownPipelinePromise: Promise<MarkdownPipelineModule> | undefined;
+const loadMarkdownPipeline = (): Promise<MarkdownPipelineModule> =>
+  (markdownPipelinePromise ??= import("@t3tools/shared/markdownPipeline").catch((error) => {
+    markdownPipelinePromise = undefined;
+    throw error;
+  }));
 
 const SIGNING_SECRET_NAME = "guest-share-signing-key";
 const SHARE_ID_BYTES = 16;
@@ -802,13 +810,19 @@ const make = Effect.gen(function* () {
     const { share } = yield* authorize(session, "session");
     const mimeType = guestHostImageType(path);
     if (mimeType === null) return yield* unavailable;
-    const sent = sentImageReplies.get(share.id)?.replies.values() ?? [];
+    const sent = [...(sentImageReplies.get(share.id)?.replies.values() ?? [])];
+    const needsParse = sent.some(
+      (reply) => reply.sources === undefined && replyHasImageSyntax(reply.text),
+    );
+    const parseImageSources = needsParse
+      ? (yield* Effect.promise(loadMarkdownPipeline)).chatMarkdownImageSources
+      : undefined;
     // Each sent reply is parsed once, on the first request that needs it.
     if (
-      !repliesShowImage(
+      !repliesShowImageWithSources(
         path,
-        [...sent],
-        (reply) => (reply.sources ??= chatMarkdownImageSources(reply.text)),
+        sent,
+        (reply) => (reply.sources ??= parseImageSources ? parseImageSources(reply.text) : []),
       )
     ) {
       return yield* unavailable;

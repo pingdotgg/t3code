@@ -4206,7 +4206,7 @@ it.effect.each([
                 ]);
                 if (event.type === "turn_item.updated") {
                   yield* Deferred.succeed(paragraphDelivered, undefined);
-                  if (text === "First.\n\nWaiting on the build.\n\n")
+                  if (text === "First.\n\n```ts\nWaiting on the build\n```\n\n")
                     yield* Deferred.succeed(nextParagraphDelivered, undefined);
                 }
               })
@@ -4222,29 +4222,35 @@ it.effect.each([
     // Waking a sleep runs ingestion until it suspends, so an idle write has landed by now.
     const lastShown = Ref.get(delivered).pipe(Effect.map((shown) => shown.at(-1)));
 
-    yield* Queue.offerAll(providerEvents, assistantText("First.\n\nWaiting on the build", true));
+    yield* Queue.offerAll(
+      providerEvents,
+      assistantText("First.\n\n```ts\nWaiting on the build", true),
+    );
     yield* Deferred.await(paragraphDelivered);
     // The provider keeps its prompt open while a backgrounded command runs.
     yield* TestClock.adjust("2 seconds");
     assert.strictEqual(
       yield* lastShown,
-      'turn_item.updated:streaming:"First.\\n\\nWaiting on the build"',
+      'turn_item.updated:streaming:"First.\\n\\n```ts\\nWaiting on the build"',
     );
-    // The next paragraph's tail still flushes on a later pause.
+    // The next unfinished fence still flushes on a later pause.
     yield* Queue.offerAll(
       providerEvents,
-      assistantText("First.\n\nWaiting on the build.\n\nRunning", true),
+      assistantText("First.\n\n```ts\nWaiting on the build\n```\n\n```ts\nRunning", true),
     );
     yield* Deferred.await(nextParagraphDelivered);
     yield* TestClock.adjust("1 second");
     assert.strictEqual(
       yield* lastShown,
-      'turn_item.updated:streaming:"First.\\n\\nWaiting on the build.\\n\\nRunning"',
+      'turn_item.updated:streaming:"First.\\n\\n```ts\\nWaiting on the build\\n```\\n\\n```ts\\nRunning"',
     );
     yield* Queue.offerAll(providerEvents, [
-      ...assistantText("First.\n\nWaiting on the build.\n\nRunning tests", true),
+      ...assistantText("First.\n\n```ts\nWaiting on the build\n```\n\n```ts\nRunning tests", true),
       blocker,
-      ...assistantText("First.\n\nWaiting on the build.\n\nRunning tests passed.", false),
+      ...assistantText(
+        "First.\n\n```ts\nWaiting on the build\n```\n\n```ts\nRunning tests passed.\n```",
+        false,
+      ),
     ]);
     yield* Deferred.await(blockerStarted);
     // The appended text comes due while its final snapshots wait behind the blocked write.
@@ -4258,14 +4264,14 @@ it.effect.each([
     assert.deepEqual(yield* Ref.get(delivered), [
       `message.updated:streaming:"First.\\n\\n" in commit`,
       `turn_item.updated:streaming:"First.\\n\\n" in commit`,
-      'message.updated:streaming:"First.\\n\\nWaiting on the build"',
-      'turn_item.updated:streaming:"First.\\n\\nWaiting on the build"',
-      `message.updated:streaming:"First.\\n\\nWaiting on the build.\\n\\n" in commit`,
-      `turn_item.updated:streaming:"First.\\n\\nWaiting on the build.\\n\\n" in commit`,
-      'message.updated:streaming:"First.\\n\\nWaiting on the build.\\n\\nRunning"',
-      'turn_item.updated:streaming:"First.\\n\\nWaiting on the build.\\n\\nRunning"',
-      `message.updated:final:"First.\\n\\nWaiting on the build.\\n\\nRunning tests passed." in commit`,
-      `turn_item.updated:final:"First.\\n\\nWaiting on the build.\\n\\nRunning tests passed." in commit`,
+      'message.updated:streaming:"First.\\n\\n```ts\\nWaiting on the build"',
+      'turn_item.updated:streaming:"First.\\n\\n```ts\\nWaiting on the build"',
+      `message.updated:streaming:"First.\\n\\n\`\`\`ts\\nWaiting on the build\\n\`\`\`\\n\\n" in commit`,
+      `turn_item.updated:streaming:"First.\\n\\n\`\`\`ts\\nWaiting on the build\\n\`\`\`\\n\\n" in commit`,
+      'message.updated:streaming:"First.\\n\\n```ts\\nWaiting on the build\\n```\\n\\n```ts\\nRunning"',
+      'turn_item.updated:streaming:"First.\\n\\n```ts\\nWaiting on the build\\n```\\n\\n```ts\\nRunning"',
+      `message.updated:final:"First.\\n\\n\`\`\`ts\\nWaiting on the build\\n\`\`\`\\n\\n\`\`\`ts\\nRunning tests passed.\\n\`\`\`" in commit`,
+      `turn_item.updated:final:"First.\\n\\n\`\`\`ts\\nWaiting on the build\\n\`\`\`\\n\\n\`\`\`ts\\nRunning tests passed.\\n\`\`\`" in commit`,
     ]);
   }),
 );
@@ -4350,14 +4356,23 @@ it.effect.each<{
               // Everything stored for a live turn still commits through the shared transaction.
               const where = write.inSharedCommit ? "" : " outside the shared commit";
               const text =
-                event.type === "message.updated" && event.message.text !== final
+                event.type === "message.updated" &&
+                !event.message.streaming &&
+                event.message.text !== final
                   ? " with stale text"
                   : "";
               yield* Ref.update(stored, (current) => [...current, `${label}${where}${text}`]);
             }),
         },
       );
-      assert.deepEqual(yield* Ref.get(stored), ["message:final", "turn_item:final"]);
+      // Leading-edge first delta emits immediately; the remaining 399 deltas inside the 75ms
+      // throttle stay held out of the shared commit before the final snapshot lands.
+      assert.deepEqual(yield* Ref.get(stored), [
+        "message:streaming",
+        "turn_item:streaming",
+        "message:final",
+        "turn_item:final",
+      ]);
       assert.isAtMost(yield* Ref.get(sharedCommits), 4);
       assert.include(observed, "root-finalized");
     }),
@@ -4367,13 +4382,14 @@ const heldChildText = "partial response";
 
 function childAssistantSnapshot(
   ids: BackgroundScenarioIds,
+  text = heldChildText,
 ): ProviderAdapter.ProviderAdapterV2Event {
   return {
     type: "turn_item.updated",
     driver,
     turnItem: {
       ...makeLinkedChildTurnItemFixture({ ids, driver, type: "assistant_message" }),
-      text: heldChildText,
+      text,
     },
   } as ProviderAdapter.ProviderAdapterV2Event;
 }
@@ -4411,7 +4427,9 @@ const holdChildSnapshot = Effect.fn(function* (
 ) {
   yield* Queue.offerAll(events, [
     childThreadCreatedEvent(ids),
-    childAssistantSnapshot(ids),
+    // Leading-edge first delta delivers immediately; the second delta inside the throttle is held.
+    childAssistantSnapshot(ids, "partial"),
+    childAssistantSnapshot(ids, heldChildText),
     linkedSubagentEvent(ids, "running"),
   ]);
   yield* Deferred.await(subagentIngested);
@@ -4442,7 +4460,7 @@ it.effect.each([
     }).pipe(Effect.forkChild);
 
     yield* holdChildSnapshot(ids, events, subagentIngested);
-    // The root ends mid-paragraph: its tail is held, and the run settles without it.
+    // The root ends mid-fence: its unfinished fence is held, and the run settles without it.
     yield* Queue.offer(
       events,
       streamedMessageEvent({
@@ -4450,7 +4468,7 @@ it.effect.each([
         threadId: ids.threadId,
         runId: ids.runId,
         role: "assistant",
-        text: "Root.\n\nhalf",
+        text: "Root.\n\n```ts\nhalf",
         streaming: true,
       }),
     );

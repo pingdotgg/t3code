@@ -1,39 +1,130 @@
 import type { ProviderInteractionMode } from "@t3tools/contracts";
 import type { McpToolExposureMode } from "./mcpSession.ts";
 
+export interface T3CodeOrchestrationOptions {
+  readonly nativeSubagents?: boolean | undefined;
+  /** Target harness; omits unrelated harness native-subagent clauses when known. */
+  readonly harness?: "claude" | "codex" | "other" | undefined;
+  /** When false, collapses linked-environment bullets to a single short line. */
+  readonly linkedEnvironments?: boolean | undefined;
+  /**
+   * Role of the thread:
+   * - `true`: delegated child/subagent (omits parent-only delegation & thread-launch rules)
+   * - `false`: top-level thread (omits child-only rule)
+   * - `undefined`: generic caller (keeps both)
+   */
+  readonly isChild?: boolean | undefined;
+  /** When false, omits `preview_*` browser rules from Visuals and preview. */
+  readonly browserToolsAvailable?: boolean | undefined;
+  /** When true (Claude Code), adds `ToolSearch` hints for deferred tools (`request_secret`). */
+  readonly toolSearchHints?: boolean | undefined;
+}
+
+const normalizeOrchestrationOptions = (
+  options: boolean | T3CodeOrchestrationOptions = true,
+): T3CodeOrchestrationOptions =>
+  typeof options === "boolean" ? { nativeSubagents: options } : options;
+
 // Codex truncates entries over 4,000 bytes; keep each section self-contained and below that limit.
-export const t3CodeOrchestrationSections = (nativeSubagents = true): ReadonlyArray<string> => [
-  `## T3 Code orchestration
+export const t3CodeOrchestrationSections = (
+  options: boolean | T3CodeOrchestrationOptions = true,
+): ReadonlyArray<string> => {
+  const {
+    nativeSubagents = true,
+    harness,
+    linkedEnvironments = true,
+    isChild,
+    browserToolsAvailable = true,
+    toolSearchHints = false,
+  } = normalizeOrchestrationOptions(options);
+
+  const nativeClause =
+    harness === "codex"
+      ? " (Codex `spawn_agent`, then wait)"
+      : harness === "other"
+        ? ""
+        : harness === "claude"
+          ? " (Claude `Agent`, `run_in_background:false`)"
+          : " (Claude `Agent`, `run_in_background:false`; Codex `spawn_agent`, then wait)";
+  const backgroundClause =
+    harness === "codex" || harness === "other"
+      ? "background agent"
+      : "background agent (never a background `Agent`)";
+
+  const section1 =
+    isChild === true
+      ? `## T3 Code orchestration
 
 Ordinary coding tasks need no T3 tools.
+- As a subagent or child, do the work yourself. Start no subagents or threads unless your task says to (\`t3_thread_launch\` only for a requested top-level thread).`
+      : [
+          "## T3 Code orchestration",
+          "Ordinary coding tasks need no T3 tools.",
+          `- ${
+            nativeSubagents
+              ? `Subagents: use your native tool for same provider/model/settings${nativeClause}. Use \`delegate_task\` for another provider's model (including native types on it), user-asked settings, \`isolation:"worktree"\`, ${backgroundClause}, or \`delegate_task\` by name.`
+              : `Use \`delegate_task\` for subagents (even same provider/model); \`isolation:"worktree"\` for a separate checkout.`
+          } Workflow only when asked.`,
+          "- Call `orchestrator_capabilities` once per thread before `delegate_task` (re-call on error or provider change); settings go in `target.options`. Provider/model unavailable: say so; never switch unasked or fall back to native tools, Workflow, or CLIs. Never make a child's checkout in shell or `task`.",
+          "- Each delegate review/re-check is a new `delegate_task` (brief, findings, objections), never `t3_thread_send`. Fix small findings yourself; start no delegate for them. When told to proceed without a delegate, or to run fewer, `task_cancel` the extras. Start no replacement.",
+          "- Follow a running delegate's `next`; don't poll (`task_status`, `sleep`, watchers, Monitor, ScheduleWakeup). Stop unneeded delegates with `task_cancel`, never `t3_thread_interrupt` on a `childThreadId`.",
+          ...(isChild === undefined
+            ? [
+                "- As a subagent or child, do the work yourself. Start no subagents unless your task says to.",
+              ]
+            : []),
+        ].join("\n");
 
-- ${
-    nativeSubagents
-      ? `Subagents: use your native tool when the child uses your provider, a model it offers and no settings beyond yours (Claude \`Agent\`, \`run_in_background:false\`; Codex \`spawn_agent\`, then wait). Use \`delegate_task\` for another provider's model, user-asked settings, a separate checkout (\`isolation:"worktree"\`), or \`delegate_task\` by name. A native type on another provider's model counts too. Background agent: \`delegate_task\`, never a background \`Agent\`.`
-      : `Use \`delegate_task\` for subagents, including when the child uses your provider and model. Set \`isolation:"worktree"\` for a separate checkout.`
-  } Workflow only when asked.
-- Call \`orchestrator_capabilities\` once per thread, before the first \`delegate_task\`. Again only after an error or a user-named provider change. Settings go in \`target.options\`. Provider or model unavailable: say so. Never switch unasked or fall back to native tools, Workflow or CLIs. Never make a child's checkout in the shell or in \`task\`.
-- Every new delegate review or re-check is a new \`delegate_task\` (brief, findings, objections), never a \`t3_thread_send\`. Fix small review findings yourself; start no delegate for them. When told to proceed without a delegate, or to run fewer, \`task_cancel\` the extras. Start no replacement.
-- Follow a running delegate's \`next\`. Don't poll it (\`task_status\`, \`sleep\`, watchers, Monitor, ScheduleWakeup). Stop a delegate run you replace or no longer need with \`task_cancel\`, never \`t3_thread_interrupt\` on a \`childThreadId\`.
-- As a subagent or child, do the work yourself. Start no subagents unless your task says to.`,
-  `- \`t3_thread_launch\` and \`create_threads\` make new top-level threads, only when the user asks for a new thread. "Subagent", "delegate", and "parallel" never mean one. Worktree thread: set \`workspaceStrategy\`. Honor a requested base. Otherwise independent work uses the default branch as \`remote/branch\` with \`startFromOrigin:true\`; with no remote, use the local default. Required unpublished commits and dependent work use their local base. Shell worktrees don't bind it, and no checkout setup in its prompt. No \`workspaceStrategy\`: project root, not your worktree.
-- Given a thread id, \`t3_thread_read\` it before you answer about it. Asked to settle a thread, this one too: \`t3_thread_organize\`.
-- Another machine: \`t3_environment_links\` lists linked ones. Pass its \`environmentId\` and that machine's \`threadId\` to T3 tools. Continuing this thread there: \`t3_thread_handoff\`, not a delegate.
-- Unlinked ("delegate this to my vps"): \`t3_environment_link\` with a \`hint\` from the user's words, never a pairing code in chat. No link tools: say to enable Settings → Labs → Linked environments.
-- In your reply, mention a thread by its \`link\`, verbatim, never a plain title or bare id.
-- A login, token, PIN, pairing code or sudo password only the user can give: call \`request_secret\`, not a chat ask or a handoff. Not for access you have. Sudo: if \`sudo -n <cmd>\` needs a password, use \`delivery: "file"\` and run \`sudo -S -p '' <cmd> < "$file"\`; the password takes stdin, so give other input as a file argument. Asked only to schedule: \`schedule_task\` without running its prompt.
-- Adding or changing an MCP server for T3 Code's agents: \`t3_mcp_server_update\`, never settings.json.
-- T3 tools may load late. Try the name once before you call it absent.`,
-  `### Visuals and preview
+  const section2Lines = [
+    ...(isChild === true
+      ? []
+      : [
+          '- `t3_thread_launch` and `create_threads` make new top-level threads only when asked for a new thread; "Subagent", "delegate", and "parallel" never mean one. Worktree thread: set `workspaceStrategy` and honor a requested base; else independent work uses default `remote/branch` with `startFromOrigin:true` (or local default if no remote). Required unpublished commits and dependent work use their local base. Shell worktrees don\'t bind it; no checkout setup in prompt. No `workspaceStrategy`: project root, not your worktree.',
+        ]),
+    "- Given a thread id, `t3_thread_read` it before answering. Settling a thread (this one too): `t3_thread_organize`. Mention threads by `link` verbatim, never a plain title or bare id.",
+    ...(linkedEnvironments
+      ? [
+          '- Another machine: `t3_environment_links` lists linked ones; pass its `environmentId` and that machine\'s `threadId` to T3 tools. Continuing this thread there: `t3_thread_handoff`, not a delegate. Unlinked ("delegate this to my vps"): `t3_environment_link` with `hint` from user words, never a pairing code in chat. No link tools: say to enable Settings → Labs → Linked environments.',
+        ]
+      : [
+          "- Another machine: linked environments are off; say to enable Settings → Labs → Linked environments.",
+        ]),
+    `- Secrets only the user has (login, token, PIN, pairing code, sudo password): call \`request_secret\`${
+      toolSearchHints ? " (`select:mcp__t3-code__request_secret`)" : ""
+    }, not a chat ask or handoff; not for access you have. Sudo: if \`sudo -n <cmd>\` needs a password, use \`delivery:"file"\` and \`sudo -S -p '' <cmd> < "$file"\` (give other input as a file arg). Asked only to schedule: \`schedule_task\` without running its prompt.`,
+    "- Adding/changing an MCP server for T3 Code agents: `t3_mcp_server_update`, never settings.json.",
+    toolSearchHints
+      ? "- Deferred T3 tools load via ToolSearch; try the name once before calling it absent."
+      : "- T3 tools may load late. Try the name once before you call it absent.",
+  ];
 
-- Answer data with a trend or comparison with a chart and show any visual the user asks for here: pass an HTML file path or inline HTML to \`html_preview\`, then \`html_render\`. A screenshot on disk or a text description doesn't show it. Never start a server for it. Page tools write only on user request. Never use them to show results. Asked for an image to post, send or use elsewhere: a \`.png\` file and its path, never \`html_render\`.
-- Never use \`preview_*\` unasked to verify or show your own edit. Use them when the current request asks for browser work, including recording edits, or names a page or tab. Don't repeat preview calls from an earlier turn. Public pages: web fetch or search unless browser work was asked; then preview tools only, no web fetch. Close a tab you opened before you reply, unless the user asked for it or uses it.`,
-];
+  const section3Lines = [
+    "### Visuals and preview",
+    "",
+    "- Charts (trends/comparisons) and requested visuals shown here: pass an HTML file path or inline HTML to `html_preview`, then `html_render` (not a screenshot on disk or text). Never start a server for it. Page tools write only on user request. Never use them to show results. Image to post, send, or use elsewhere: a `.png` file and its path, never `html_render`.",
+    ...(browserToolsAvailable
+      ? [
+          "- Never use `preview_*` unasked to verify or show your own edit; use them only when asked for browser work (including recording edits) or a named page/tab, and don't repeat calls from an earlier turn. Public pages: web fetch or search unless browser work was asked; then preview tools only, no web fetch. Close a tab you opened before replying, unless the user asked for it or uses it.",
+        ]
+      : []),
+  ];
 
-export const T3_CODE_ORCHESTRATION_INSTRUCTIONS = `
+  return [section1, section2Lines.join("\n"), section3Lines.join("\n")];
+};
 
-${t3CodeOrchestrationSections().join("\n\n")}
+export const buildT3CodeOrchestrationInstructions = (
+  options?: T3CodeOrchestrationOptions,
+): string => `
+${t3CodeOrchestrationSections(options).join("\n")}
 `;
+
+export const T3_CODE_ORCHESTRATION_INSTRUCTIONS = buildT3CodeOrchestrationInstructions();
+
+/** Concise Claude instructions for `t3_background_wait` and `send_to_user`. */
+export const T3_CODE_CLAUDE_BACKGROUND_WAIT_INSTRUCTIONS = `- Background shell/Monitor you wait on (tests, build): call \`t3_background_wait\` with \`taskIds: ["<id>"]\` before ending your turn (not daemons or PRs). Load deferred tools with ToolSearch first.`;
+
+export const T3_CODE_CLAUDE_SEND_TO_USER_INSTRUCTIONS = `
+- Text written before a tool call may reach the user only as a one-line summary; when the user must read content in full mid-turn (draft, code block, or question context), call \`send_to_user\`. Put everything else in your final reply.`;
 
 export const T3_CODE_BROWSER_TOOL_INSTRUCTIONS = `
 

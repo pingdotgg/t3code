@@ -23,6 +23,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
@@ -34,9 +35,10 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { watchDirectoryPath } from "../watchDirectoryReplacements.ts";
-import { engineTag, text, type WorkflowDefinition } from "./workflow.ts";
+import type { WorkflowDefinition } from "./workflow.ts";
+import { engineTag, text } from "./workflowText.ts";
 import type * as WorkflowEngine from "./WorkflowEngine.ts";
-import * as WorkflowAgentThreads from "./WorkflowAgentThreads.ts";
+import type * as WorkflowAgentThreads from "./WorkflowAgentThreads.ts";
 import * as WorkflowForge from "./WorkflowForge.ts";
 import * as Workflows from "./Workflows.ts";
 
@@ -374,6 +376,10 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
   const broken = new Map<string, WorkflowDefinitionProblem>();
   /** Files whose change clashes with another file or drops what a run needs, and why. */
   const held = new Map<string, Array<WorkflowDefinitionProblem>>();
+  const heldRetryWake = yield* Queue.sliding<void>(1);
+  const wakeHeldRetry = () => {
+    Queue.offerUnsafe(heldRetryWake, undefined);
+  };
   let between: ReadonlyArray<WorkflowDefinitionProblem> = [];
   /** Code files in the folder that are not loaded because of their name. */
   let misnamed: ReadonlyArray<WorkflowDefinitionProblem> = [];
@@ -604,6 +610,7 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
     if (taking.length === 0 && !unstarted) {
       between = standing;
       yield* report;
+      if (held.size > 0) wakeHeldRetry();
       return true;
     }
     const failed = yield* boot(gathered(next).flatMap((file) => file.definitions));
@@ -617,6 +624,7 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
     }
     between = failed === null ? standing : [...standing, { message: failed }];
     yield* report;
+    if (held.size > 0 || unstarted) wakeHeldRetry();
     return true;
   });
 
@@ -680,18 +688,25 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
     Effect.forkIn(outer),
   );
 
-  yield* Effect.sleep(HELD_RETRY).pipe(
-    Effect.andThen(
-      Effect.suspend(() =>
-        held.size > 0 || unstarted ? lock.withPermits(1)(reload()) : Effect.void,
-      ),
-    ),
-    Effect.catchCause((cause) =>
-      Effect.logWarning("Reloading workflow definitions failed", Cause.pretty(cause)),
-    ),
-    Effect.forever,
-    Effect.forkIn(outer),
-  );
+  // Only poll every HELD_RETRY while a definition change is held or an engine failed to start;
+  // park indefinitely when healthy (0 wakeups/s).
+  yield* Effect.gen(function* () {
+    while (true) {
+      if (held.size === 0 && !unstarted) {
+        yield* Queue.take(heldRetryWake);
+        continue;
+      }
+      yield* Effect.sleep(HELD_RETRY);
+      if (held.size === 0 && !unstarted) continue;
+      yield* lock
+        .withPermits(1)(reload())
+        .pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("Reloading workflow definitions failed", Cause.pretty(cause)),
+          ),
+        );
+    }
+  }).pipe(Effect.forkIn(outer));
 
   const current = Effect.suspend(() => Deferred.await(ready));
   // A watcher outlives the engine it began on: each reload hands it the next one's stream.
@@ -1073,11 +1088,15 @@ export const layer = Layer.effectContext(
     const gated = yield* gate(
       make(
         Effect.map(
-          Effect.promise((): Promise<typeof WorkflowEngine> => import("./WorkflowEngine.ts")),
-          (engine) => (definitions) =>
-            engine
-              .layer(definitions)
-              .pipe(Layer.provide(WorkflowAgentThreads.layer), Layer.provide(forge)),
+          Effect.promise(
+            (): Promise<readonly [typeof WorkflowEngine, typeof WorkflowAgentThreads]> =>
+              Promise.all([import("./WorkflowEngine.ts"), import("./WorkflowAgentThreads.ts")]),
+          ),
+          ([engine, agentThreads]) =>
+            (definitions) =>
+              engine
+                .layer(definitions)
+                .pipe(Layer.provide(agentThreads.layer), Layer.provide(forge)),
         ),
         where,
         sql`SELECT 1 FROM workflow_runs LIMIT 1`.pipe(

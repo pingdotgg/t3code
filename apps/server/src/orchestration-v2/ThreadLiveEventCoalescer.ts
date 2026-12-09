@@ -1,5 +1,6 @@
 import type { OrchestrationV2ThreadStreamItem } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -15,8 +16,9 @@ import {
   type RetainedLiveItem,
 } from "./LiveStreamBudget.ts";
 
-const COALESCE_WINDOW = Duration.millis(50);
+const COALESCE_WINDOW_MS = 50;
 const MAX_PENDING_UPDATES = 512;
+const MAX_TRACKED_FLUSH_KEYS = 512;
 
 type ThreadLiveEvent = Extract<OrchestrationV2ThreadStreamItem, { readonly kind: "event" }>;
 export type ThreadLiveInput = ThreadLiveEvent | { readonly kind: "synchronized" };
@@ -93,9 +95,22 @@ export const makeThreadLiveEventCoalescer = Effect.fn(
   const pendingUpdates = new Set<RetainedLiveItem<ThreadLiveEvent>>();
   const latestUpdates = new Map<string, RetainedLiveItem<ThreadLiveEvent>>();
   const pendingKeys = new Map<ThreadLiveEvent["event"]["type"], string>();
+  const lastFlushAtByKey = new Map<string, number>();
   let windowGeneration = 0;
   let windowFiber: Fiber.Fiber<void, never> | null = null;
   let closed = false;
+
+  const recordFlushedKeys = (now: number) => {
+    for (const key of latestUpdates.keys()) {
+      lastFlushAtByKey.delete(key);
+      lastFlushAtByKey.set(key, now);
+    }
+    while (lastFlushAtByKey.size > MAX_TRACKED_FLUSH_KEYS) {
+      const oldest = lastFlushAtByKey.keys().next().value;
+      if (oldest === undefined) break;
+      lastFlushAtByKey.delete(oldest);
+    }
+  };
 
   // cancelWindow/flushPending/offerAll run per live event or batch; sub-ms spans here would flood the rotating trace.
   const cancelWindow = Effect.fnUntraced(function* () {
@@ -111,6 +126,9 @@ export const makeThreadLiveEventCoalescer = Effect.fn(
     if (pendingUpdates.size === 0) {
       return;
     }
+    if (latestUpdates.size > 0) {
+      recordFlushedKeys(yield* Clock.currentTimeMillis);
+    }
     const items = Array.from(pendingUpdates);
     pendingUpdates.clear();
     latestUpdates.clear();
@@ -118,8 +136,8 @@ export const makeThreadLiveEventCoalescer = Effect.fn(
     yield* Queue.offerAll(output, items);
   }, Effect.uninterruptible);
 
-  const flushWindow = (generation: number) =>
-    Effect.sleep(COALESCE_WINDOW).pipe(
+  const flushWindow = (generation: number, delayMs: number) =>
+    Effect.sleep(Duration.millis(Math.max(1, delayMs))).pipe(
       Effect.andThen(
         mutex.withPermits(1)(
           Effect.suspend(() => (generation === windowGeneration ? flushPending() : Effect.void)),
@@ -138,58 +156,85 @@ export const makeThreadLiveEventCoalescer = Effect.fn(
   // events already pulled from PubSub but still being coalesced.
   const offerAll = Effect.fnUntraced(function* (inputs: ReadonlyArray<ThreadLiveInput>) {
     yield* mutex.withPermits(1)(
-      Effect.forEach(
-        inputs,
-        (input) =>
-          Effect.gen(function* () {
-            yield* budget.check;
-            const startsWindow = pendingUpdates.size === 0;
-            const key = input.kind === "event" ? coalescibleUpdateKey(input) : null;
-            if (input.kind === "event" && key !== null) {
-              const pendingKey = pendingKeys.get(input.event.type);
-              if (pendingKey !== undefined && pendingKey !== key) latestUpdates.clear();
-              pendingKeys.set(input.event.type, key);
-              const previous = latestUpdates.get(key);
-              yield* budget.replace(previous ? [previous] : [], [input]).pipe(
-                Effect.tap(([item]) =>
-                  Effect.sync(() => {
-                    if (previous) pendingUpdates.delete(previous);
-                    pendingUpdates.add(item!);
-                    latestUpdates.set(key, item!);
-                  }),
-                ),
-                Effect.uninterruptible,
-              );
-              if (startsWindow) {
-                const generation = ++windowGeneration;
-                windowFiber = yield* Effect.forkIn(flushWindow(generation), coalescerScope);
+      Effect.gen(function* () {
+        yield* Effect.forEach(
+          inputs,
+          (input) =>
+            Effect.gen(function* () {
+              yield* budget.check;
+              const key = input.kind === "event" ? coalescibleUpdateKey(input) : null;
+              if (input.kind === "event" && key !== null) {
+                const pendingKey = pendingKeys.get(input.event.type);
+                if (pendingKey !== undefined && pendingKey !== key) latestUpdates.clear();
+                pendingKeys.set(input.event.type, key);
+                const previous = latestUpdates.get(key);
+                yield* budget.replace(previous ? [previous] : [], [input]).pipe(
+                  Effect.tap(([item]) =>
+                    Effect.sync(() => {
+                      if (previous) pendingUpdates.delete(previous);
+                      pendingUpdates.add(item!);
+                      latestUpdates.set(key, item!);
+                    }),
+                  ),
+                  Effect.uninterruptible,
+                );
+                if (pendingUpdates.size >= MAX_PENDING_UPDATES) {
+                  yield* cancelWindow();
+                  windowGeneration += 1;
+                  yield* flushPending();
+                }
+                return;
               }
-              if (pendingUpdates.size >= MAX_PENDING_UPDATES) {
-                yield* cancelWindow();
-                windowGeneration += 1;
-                yield* flushPending();
-              }
-              return;
-            }
 
-            if (input.kind === "event") {
-              yield* budget.retain(input).pipe(
-                Effect.tap((item) => Effect.sync(() => pendingUpdates.add(item))),
-                Effect.uninterruptible,
-              );
+              if (input.kind === "event") {
+                yield* budget.retain(input).pipe(
+                  Effect.tap((item) => Effect.sync(() => pendingUpdates.add(item))),
+                  Effect.uninterruptible,
+                );
+              }
+              yield* cancelWindow();
+              windowGeneration += 1;
+              yield* flushPending();
+              if (input.kind === "synchronized") {
+                yield* budget.retain({ kind: "synchronized" as const }).pipe(
+                  Effect.flatMap((marker) => Queue.offer(output, marker)),
+                  Effect.uninterruptible,
+                );
+              }
+            }),
+          { discard: true },
+        );
+
+        if (pendingUpdates.size > 0) {
+          const now = yield* Clock.currentTimeMillis;
+          let hasFreshKey = false;
+          let minRemainingMs = COALESCE_WINDOW_MS;
+          for (const key of latestUpdates.keys()) {
+            const lastFlushAt = lastFlushAtByKey.get(key);
+            if (lastFlushAt === undefined) {
+              hasFreshKey = true;
+              break;
             }
+            const remaining = Math.max(0, COALESCE_WINDOW_MS - Math.max(0, now - lastFlushAt));
+            if (remaining < minRemainingMs) minRemainingMs = remaining;
+          }
+          if (hasFreshKey) {
             yield* cancelWindow();
             windowGeneration += 1;
             yield* flushPending();
-            if (input.kind === "synchronized") {
-              yield* budget.retain({ kind: "synchronized" as const }).pipe(
-                Effect.flatMap((marker) => Queue.offer(output, marker)),
-                Effect.uninterruptible,
+          } else if (windowFiber === null) {
+            if (latestUpdates.size === 0 || minRemainingMs === 0) {
+              yield* flushPending();
+            } else {
+              const generation = ++windowGeneration;
+              windowFiber = yield* Effect.forkIn(
+                flushWindow(generation, minRemainingMs),
+                coalescerScope,
               );
             }
-          }),
-        { discard: true },
-      ),
+          }
+        }
+      }),
     );
   });
 
@@ -206,6 +251,7 @@ export const makeThreadLiveEventCoalescer = Effect.fn(
         pendingUpdates.clear();
         latestUpdates.clear();
         pendingKeys.clear();
+        lastFlushAtByKey.clear();
         budget.release(yield* Queue.clear(output).pipe(Effect.orElseSucceed(() => [])));
         if (cause) {
           yield* Queue.failCause(output, cause);

@@ -274,6 +274,18 @@ export interface EventSinkV2Shape {
   }) => Stream.Stream<OrchestrationV2StoredEvent, EventSinkV2Error>;
 }
 
+export interface ThreadViewerHooks {
+  readonly isThreadViewed: (threadId: ThreadId) => boolean;
+  readonly onThreadViewed: (threadId: ThreadId, listener: () => void) => () => void;
+}
+
+const threadViewerHooksBySink = new WeakMap<EventSinkV2Shape, ThreadViewerHooks>();
+
+/** Returns viewer presence hooks for a live `EventSinkV2` (undefined for test mocks). */
+export function getThreadViewerHooks(sink: EventSinkV2Shape): ThreadViewerHooks | undefined {
+  return threadViewerHooksBySink.get(sink);
+}
+
 export class EventSinkV2 extends Context.Service<EventSinkV2, EventSinkV2Shape>()(
   "t3/orchestration-v2/EventSink/EventSinkV2",
 ) {}
@@ -309,6 +321,30 @@ const layerBase: Layer.Layer<
       OrchestrationV2DomainEvent["type"],
       PubSub.PubSub<OrchestrationV2StoredEvent>
     >();
+    const threadViewerListeners = new Map<ThreadId, Set<() => void>>();
+    const notifyThreadViewed = (threadId: ThreadId) => {
+      const listeners = threadViewerListeners.get(threadId);
+      if (listeners === undefined) return;
+      for (const listener of listeners) {
+        listener();
+      }
+    };
+    const onThreadViewed = (threadId: ThreadId, listener: () => void) => {
+      let listeners = threadViewerListeners.get(threadId);
+      if (listeners === undefined) {
+        listeners = new Set();
+        threadViewerListeners.set(threadId, listeners);
+      }
+      listeners.add(listener);
+      return () => {
+        const current = threadViewerListeners.get(threadId);
+        if (current === undefined) return;
+        current.delete(listener);
+        if (current.size === 0) {
+          threadViewerListeners.delete(threadId);
+        }
+      };
+    };
     const subscribeThreadEvents = (threadId: ThreadId) =>
       Effect.acquireRelease(
         Effect.gen(function* () {
@@ -326,6 +362,9 @@ const layerBase: Layer.Layer<
             entry.subscribers += 1;
           }
           const subscription = yield* PubSub.subscribe(entry.pubsub);
+          if (threadViewers.isViewed(threadId)) {
+            notifyThreadViewed(threadId);
+          }
           return { entry, subscription };
         }),
         ({ entry }) =>
@@ -1453,6 +1492,10 @@ const layerBase: Layer.Layer<
           ),
         ),
     } satisfies EventSinkV2Shape);
+    threadViewerHooksBySink.set(sink, {
+      isThreadViewed: threadViewers.isViewed,
+      onThreadViewed,
+    });
     return sink;
   }),
 );

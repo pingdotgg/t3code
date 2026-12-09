@@ -696,17 +696,18 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
           recheckPending && Duration.toMillis(Duration.fromInputUnsafe(configuredInterval)) > 0
             ? FAILED_CHECK_RECHECK_DELAY
             : configuredInterval;
+        const refreshIntervalMs = Duration.toMillis(Duration.fromInputUnsafe(refreshInterval));
+        if (refreshIntervalMs <= 0) {
+          // Park at 0 wakeups/s when periodic refresh is disabled until settings change.
+          return Queue.take(refreshIntervalChanges).pipe(Effect.asVoid);
+        }
         // @effect-diagnostics-next-line raceFirstWithSleepToTimeout:off - races the interval against a settings-change signal, not a timeout
         return Effect.raceFirst(
-          Effect.sleep(
-            Duration.toMillis(Duration.fromInputUnsafe(refreshInterval)) <= 0
-              ? "60 seconds"
-              : refreshInterval,
-          ).pipe(Effect.as(true)),
+          Effect.sleep(refreshInterval).pipe(Effect.as(true)),
           Queue.take(refreshIntervalChanges).pipe(Effect.as(false)),
         ).pipe(
           Effect.flatMap((intervalElapsed) =>
-            intervalElapsed && Duration.toMillis(Duration.fromInputUnsafe(refreshInterval)) > 0
+            intervalElapsed
               ? shouldRefreshOnInterval.pipe(
                   Effect.flatMap((shouldRefresh) =>
                     shouldRefresh

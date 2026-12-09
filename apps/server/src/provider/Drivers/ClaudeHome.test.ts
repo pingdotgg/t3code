@@ -51,7 +51,7 @@ it.layer(NodeServices.layer)("ClaudeHome", (it) => {
   });
 
   it.effect(
-    "drops the launching Claude session and Electron's run-as-Node flag, and labels processes t3-code unless overridden, without reading settings while turned off",
+    "drops the launching Claude session and Electron's run-as-Node flag, leaves CLAUDE_CODE_ENTRYPOINT unset by default while preserving explicit overrides, and skips reading settings while turned off",
     () =>
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
@@ -74,7 +74,15 @@ it.layer(NodeServices.layer)("ClaudeHome", (it) => {
         expect(
           yield* mergeClaudeProcessEnvironment({ homePath, enabled: true }, undefined, host),
         ).toEqual({
-          CLAUDE_CODE_ENTRYPOINT: "t3-code",
+          KEEP: "1",
+        });
+        expect(
+          yield* mergeClaudeProcessEnvironment({ homePath, enabled: true }, undefined, {
+            CLAUDE_CODE_ENTRYPOINT: "manual",
+            KEEP: "1",
+          }),
+        ).toEqual({
+          CLAUDE_CODE_ENTRYPOINT: "manual",
           KEEP: "1",
         });
         expect(

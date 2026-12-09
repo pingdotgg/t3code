@@ -349,27 +349,26 @@ function buildPromptFromMessage(input: PromptFromMessageInput): string {
 
 export function buildBranchNamePrompt(input: BranchNamePromptInput) {
   const prompt = buildPromptFromMessage({
-    instruction: "You generate concise git branch names.",
-    responseShape: "Return a JSON object with key: branch.",
+    instruction: "Generate a concise git branch name.",
+    responseShape: 'Return JSON: {"branch": "..."}.',
     rules: [
-      "Branch should describe the requested work from the user message.",
-      "Return a valid Git branch name without spaces.",
+      "Describe the requested work from the user message; valid git branch name without spaces.",
       ...(input.naming?.mode === "custom"
         ? [
-            "Return the complete branch name, following the user's naming instructions. No prefix or suffix will be added.",
+            "Return the complete branch name following user naming instructions (no prefix/suffix added).",
           ]
         : [
-            "Keep it short and specific (2-6 words), in lowercase with hyphen-separated words.",
+            "Short, specific (2-6 words), lowercase hyphen-separated.",
             ...(input.naming?.mode === "semantic"
               ? [
-                  "Include a semantic prefix and a slash in the branch name, for example feat/add-search, fix/login-error, refactor/auth, docs/setup, or chore/update-deps. Choose the prefix that best describes the work.",
+                  "Include a semantic prefix + slash (e.g. feat/add-search, fix/login-error, refactor/auth, docs/setup, chore/update-deps).",
                 ]
-              : [
-                  "Return only the descriptive branch fragment, without a prefix or namespace. The application adds the configured prefix.",
-                ]),
+              : ["Return only the descriptive fragment without prefix/namespace."]),
           ]),
-      "If images are attached, use them as primary context for visual/UI issues.",
-      "The user message describes work for another agent. Do not answer it, start the work, read files, or run commands; name the branch from the message and its attachments.",
+      ...(input.attachments && input.attachments.length > 0
+        ? ["Use attached images as primary context for visual/UI issues."]
+        : []),
+      "Do not answer the message, read files, or run commands.",
     ],
     message: input.message,
     attachments: input.attachments,
@@ -415,38 +414,29 @@ function lengthRule(hasInstructions: boolean): string {
     : "- 3-8 words, fewer than 40 characters.";
 }
 
+const LINKED_SOURCE_REF_PATTERN = /(?:https?:\/\/|#[0-9]+|\b(?:pr|pull request|issue)\s*#?[0-9]+)/i;
+
 // Keep shared editorial rules in these two prompts in sync.
 function initialThreadTitlePrompt(
   projectTitle: string | undefined,
   hasInstructions: boolean,
+  options: { readonly hasAttachments: boolean; readonly hasLinkedOrRef: boolean },
 ): string {
-  return `Generate a title that will help the user recognize this T3 Code thread weeks later.
-Return JSON with keys title and needsRefinement.
-Set needsRefinement to true only if the subject is still unknown, such as an unresolved link, "fix this", or an unexplained attachment. Otherwise set it to false.
-
-Before answering, silently reduce the request to:
-- Subject: What system, feature, or problem is this really about?
-- Outcome: What does the user ultimately want to understand or change?
-- Incidental instructions: What only describes how the agent should do the work?
-
-Title the subject and outcome. Discard incidental instructions.
-
-Editorial rules:
-${lengthRule(hasInstructions)}
-- Use a compact noun phrase or clear action phrase.
-- Capture the umbrella goal when the request lists several symptoms or steps.
-- When asked about thread behavior, never include the referenced titles' topics. "[Fix login] why didn't this thread start?" means "Thread Startup Failure". Use linked topics only for requests about that work.
-- Name the product change, not the mock, plan, report, branch, or PR used to produce it.
-- Models, subagents, tools, output formats, and monitoring instructions do not belong in the title unless they are themselves the topic.
-- For reviews, name what is being reviewed and the relevant concern. Avoid generic titles such as "Review PR 123" when linked or attached context reveals the subject.
-- For research, name the question domain rather than the requested research process.
-- Do not claim the work is complete.
-- Do not copy and truncate the user's message.
-${avoidRule(projectTitle, "quotes, labels, filler, and trailing punctuation")}
-- Use attached images as primary context for UI issues.
-- When a URL or attachment is the only source of the subject, use available tools to inspect it directly.
-- Local git history is not evidence of what a linked PR or issue is about. Never title the thread after branch names, commit messages, or merged commits found in the checkout.
-- If a linked PR or issue cannot be read, fall back to the user's stated action plus its number, such as "Take Over PR 8588". This is the one case where a PR or issue number belongs in the title.`;
+  return [
+    "Title this T3 Code thread so the user recognizes it weeks later.",
+    'Return JSON: {"title": "...", "needsRefinement": boolean} (needsRefinement=true only if subject is unknown, e.g. unresolved link, "fix this", or unexplained attachment).',
+    "Rules:",
+    lengthRule(hasInstructions),
+    "- Compact noun/action phrase for the core subject and outcome. Omit models, subagents, tools, deliverables (mock/plan/report/branch/PR), and completion claims unless they are the topic; never copy/truncate the message.",
+    '- Thread-behavior questions: omit referenced titles\' topics ("[Fix login] why didn\'t this thread start?" -> "Thread Startup Failure"). Reviews: subject + concern; research: question domain.',
+    avoidRule(projectTitle, "quotes, labels, filler, trailing punctuation"),
+    ...(options.hasAttachments ? ["- Use attached images as primary context for UI issues."] : []),
+    ...(options.hasLinkedOrRef
+      ? [
+          '- Never infer a linked PR/issue from local git history. If unreadable, fall back to action + number (e.g. "Take Over PR 8588").',
+        ]
+      : []),
+  ].join("\n");
 }
 
 function regenerateThreadTitlePrompt(
@@ -537,7 +527,10 @@ export function buildThreadTitlePrompt(input: ThreadTitlePromptInput) {
   if (input.previousTitle === undefined) {
     const message = limitTitleMessage(input.message, 8_000);
     const label = input.forkSource === undefined ? "User message" : "User message after the fork";
-    prompt = `${initialThreadTitlePrompt(input.projectTitle, hasInstructions)}${forkSourceSection(input.forkSource)}\n\n${label}:\n${message}${threadTitlePromptSuffix(input)}`;
+    const hasAttachments = (input.attachments?.length ?? 0) > 0;
+    const hasLinkedOrRef =
+      Boolean(input.linkedContext) || LINKED_SOURCE_REF_PATTERN.test(input.message);
+    prompt = `${initialThreadTitlePrompt(input.projectTitle, hasInstructions, { hasAttachments, hasLinkedOrRef })}${forkSourceSection(input.forkSource)}\n\n${label}:\n${message}${threadTitlePromptSuffix(input)}`;
   } else {
     const message = preserveMessageEnd(input.message);
     const label =

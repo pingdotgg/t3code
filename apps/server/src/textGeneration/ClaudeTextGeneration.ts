@@ -56,6 +56,17 @@ const CLAUDE_INVESTIGATION_ALLOWED = [
 ].join(",");
 // Denies override allows; block git --output/-o because allowed trailing args can otherwise write anywhere.
 const CLAUDE_INVESTIGATION_DENIED = ["Bash(git * --output*)", "Bash(git * -o *)"].join(",");
+const CLAUDE_FAST_JSON_SYSTEM_PROMPT = "Return only valid JSON matching the schema.";
+const CLAUDE_FAST_JSON_ENV: Readonly<Record<string, string>> = {
+  ENABLE_TOOL_SEARCH: "false",
+  CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
+  CLAUDE_CODE_DISABLE_ARTIFACT: "1",
+  CLAUDE_CODE_DISABLE_ADVISOR_TOOL: "1",
+  CLAUDE_CODE_DISABLE_CLAUDE_MDS: "1",
+  CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
+  CLAUDE_CODE_DISABLE_ATTACHMENTS: "1",
+  CLAUDE_CODE_DISABLE_WORKFLOWS: "1",
+};
 
 /**
  * Settings for an investigation, which runs with `--setting-sources ""`: the user's settings file
@@ -84,14 +95,24 @@ const NO_SESSION_PERSISTENCE_REJECTED = `error: unknown option '${NO_SESSION_PER
 const IMAGES_UNSUPPORTED =
   /image[^\n]*(?:not support|unsupported)|(?:not support|unsupported)[^\n]*image/i;
 
-const ClaudeOutputEnvelope = Schema.Struct({
-  structured_output: Schema.Unknown,
-});
+const ClaudeOutputEnvelope = Schema.Union([
+  Schema.Struct({
+    structured_output: Schema.Unknown,
+    result: Schema.optionalKey(Schema.String),
+  }),
+  Schema.Struct({
+    structured_output: Schema.optionalKey(Schema.Unknown),
+    result: Schema.String,
+  }),
+]);
 const ClaudeOutputMessage = Schema.Struct({
   type: Schema.String,
   structured_output: Schema.optionalKey(Schema.Unknown),
+  result: Schema.optionalKey(Schema.String),
 });
-const isClaudeOutputEnvelope = Schema.is(ClaudeOutputEnvelope);
+const isClaudeOutputMessages = (
+  value: typeof ClaudeOutputEnvelope.Type | ReadonlyArray<typeof ClaudeOutputMessage.Type>,
+): value is ReadonlyArray<typeof ClaudeOutputMessage.Type> => Array.isArray(value);
 
 const encodeJsonString = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 const decodeClaudeOutput = Schema.decodeEffect(
@@ -235,11 +256,15 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
       ...modelSelection,
       model: resolveClaudeModelSlug(catalog, modelSelection.model),
     };
-    const jsonSchemaStr = yield* encodeJsonForOperation(
-      operation,
-      toJsonSchemaObject(outputSchemaJson),
-      "Failed to encode structured output schema.",
-    );
+    // Only investigation runs use `--json-schema` (which triggers a 2-turn StructuredOutput tool
+    // round-trip in Claude CLI). Single-shot metadata calls emit JSON directly in 1 API request.
+    const jsonSchemaStr = investigate
+      ? yield* encodeJsonForOperation(
+          operation,
+          toJsonSchemaObject(outputSchemaJson),
+          "Failed to encode structured output schema.",
+        )
+      : undefined;
     const caps = getClaudeCatalogModelCapabilities(catalog, resolvedModelSelection.model);
     const descriptors = getProviderOptionDescriptors({
       caps,
@@ -257,14 +282,17 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
       resolvedEffort,
       resolvedModelSelection.model,
     );
+    // Non-investigation metadata calls (titles, branch names, commits) only emit small JSON.
+    const effectiveEffort = !investigate && rawEffortSelection === undefined ? "low" : cliEffort;
     const ultracode = findDescriptor("ultracode")?.currentValue;
     const thinkingDescriptor = findDescriptor("thinking");
     const fastModeDescriptor = findDescriptor("fastMode");
     // Only a chosen value; otherwise Claude Code's own default applies, as in chat turns.
-    const thinking =
+    const rawThinking =
       thinkingDescriptor?.type === "boolean"
         ? getModelSelectionBooleanOptionValue(resolvedModelSelection, "thinking")
         : undefined;
+    const thinking = !investigate && rawThinking === undefined ? false : rawThinking;
     const fastMode =
       fastModeDescriptor?.type === "boolean" ? fastModeDescriptor.currentValue : undefined;
     const launchArgSettings = yield* readClaudeLaunchArgSettings({
@@ -332,6 +360,12 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
       const streamJson = withImages && imageStdin !== undefined;
       const stdin = streamJson ? imageStdin : prompt;
       const managedMcpConfig = yield* hasClaudeManagedMcpConfig();
+      const spawnEnvironment: NodeJS.ProcessEnv = investigate
+        ? claudeEnvironment
+        : {
+            ...claudeEnvironment,
+            ...CLAUDE_FAST_JSON_ENV,
+          };
       const spawnCommand = yield* resolveSpawnCommand(
         claudeSettings.binaryPath || "claude",
         [
@@ -339,11 +373,10 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
           ...(streamJson
             ? ["--input-format", "stream-json", "--output-format", "stream-json", "--verbose"]
             : ["--output-format", "json"]),
-          "--json-schema",
-          jsonSchemaStr,
+          ...(jsonSchemaStr === undefined ? [] : ["--json-schema", jsonSchemaStr]),
           "--model",
           apiModelId,
-          ...(cliEffort ? ["--effort", cliEffort] : []),
+          ...(effectiveEffort ? ["--effort", effectiveEffort] : []),
           "--settings",
           settingsArgument,
           ...(investigate
@@ -355,8 +388,9 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
                 "--disallowedTools",
                 CLAUDE_INVESTIGATION_DENIED,
               ]
-            : ["--tools", ""]),
-          ...(investigate ? ["--setting-sources", ""] : []),
+            : ["--name", "t3", "--system-prompt", CLAUDE_FAST_JSON_SYSTEM_PROMPT, "--tools", ""]),
+          "--setting-sources",
+          "",
           "--disable-slash-commands",
           ...(noSessionPersistence ? [NO_SESSION_PERSISTENCE] : []),
           // managed-mcp.json already isolates servers and makes Claude reject this flag.
@@ -364,10 +398,10 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
           "--permission-mode",
           "dontAsk",
         ],
-        { env: claudeEnvironment },
+        { env: spawnEnvironment },
       );
       const command = ChildProcess.make(spawnCommand.command, spawnCommand.args, {
-        env: claudeEnvironment,
+        env: spawnEnvironment,
         cwd: workingDirectory,
         shell: spawnCommand.shell,
         stdin: {
@@ -472,23 +506,40 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
           ),
       }),
     );
-    const envelope = isClaudeOutputEnvelope(output)
-      ? output
-      : output.findLast((message) => message.type === "result");
+    const envelope = isClaudeOutputMessages(output)
+      ? output.findLast((message) => message.type === "result")
+      : output;
 
-    const decodeOutput = Schema.decodeEffect(outputSchemaJson);
-    return yield* decodeOutput(envelope?.structured_output).pipe(
-      Effect.catchTags({
-        SchemaError: (cause) =>
-          Effect.fail(
-            new TextGenerationError({
-              operation,
-              detail: "Claude returned invalid structured output.",
-              cause,
-            }),
-          ),
-      }),
-    );
+    if (
+      envelope !== undefined &&
+      envelope.structured_output !== undefined &&
+      envelope.structured_output !== null
+    ) {
+      const decodeOutput = Schema.decodeEffect(outputSchemaJson);
+      return yield* decodeOutput(envelope.structured_output).pipe(
+        Effect.catchTags({
+          SchemaError: (cause) =>
+            Effect.fail(
+              new TextGenerationError({
+                operation,
+                detail: "Claude returned invalid structured output.",
+                cause,
+              }),
+            ),
+        }),
+      );
+    }
+    if (envelope !== undefined && typeof envelope.result === "string") {
+      return yield* TextGenerationOperations.decodeJsonReply(
+        { operation, outputSchema: outputSchemaJson },
+        "Claude",
+        envelope.result,
+      );
+    }
+    return yield* new TextGenerationError({
+      operation,
+      detail: "Claude returned invalid structured output.",
+    });
   });
 
   return TextGenerationOperations.fromRunner(

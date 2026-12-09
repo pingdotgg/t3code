@@ -37,9 +37,12 @@ const COMMAND_OUTPUT_REPLACE_INTERVAL_MS = 500;
 const COMMAND_OUTPUT_MAX_APPEND_CHARS = 16 * 1024;
 /** Evict the least recently written command beyond this limit. */
 const MAX_LIVE_COMMANDS = 64;
-/** Retain finished tails for settlements that omit output. */
-const MAX_FINISHED_COMMANDS = 16;
+/** Retain finished tails briefly for settlements that omit output. */
+const MAX_FINISHED_COMMANDS = 8;
+const FINISHED_COMMAND_IDLE_TTL_MS = 5_000;
 const MAX_FINAL_SOURCE_CHARS = TERMINAL_OUTPUT_TAIL_CHARS * 4;
+// @effect-diagnostics-next-line globalDate:off -- Wall-clock idle TTL tracking outside TestClock.
+const wallClockNow = () => Date.now();
 
 interface Subscriber {
   pendingAppend: string;
@@ -111,7 +114,26 @@ export const make = Effect.gen(function* () {
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const tails = new Map<string, TerminalOutputScreenState>();
   const finished = new Map<string, TerminalOutputScreenState>();
+  const finishedAt = new Map<string, number>();
   const subscribers = new Map<string, Set<Subscriber>>();
+  let finishedSweepTimer: ReturnType<typeof setTimeout> | undefined;
+
+  const scheduleFinishedSweep = (): void => {
+    if (finishedSweepTimer !== undefined || finished.size === 0) return;
+    // @effect-diagnostics-next-line globalTimers:off -- Single unref'd timer parks completely once finished tails expire.
+    finishedSweepTimer = setTimeout(() => {
+      finishedSweepTimer = undefined;
+      const cutoff = wallClockNow() - FINISHED_COMMAND_IDLE_TTL_MS;
+      for (const [key, recordedAt] of finishedAt) {
+        if (recordedAt <= cutoff) {
+          finished.delete(key);
+          finishedAt.delete(key);
+        }
+      }
+      if (finished.size > 0) scheduleFinishedSweep();
+    }, FINISHED_COMMAND_IDLE_TTL_MS);
+    finishedSweepTimer.unref();
+  };
 
   const wakeAll = (key: string, chunk: string) =>
     Effect.forEach(
@@ -154,7 +176,12 @@ export const make = Effect.gen(function* () {
       const tail = tails.get(key);
       if (tail === undefined) return;
       tails.delete(key);
-      setBounded(finished, key, tail, MAX_FINISHED_COMMANDS);
+      setBounded(finished, key, tail, MAX_FINISHED_COMMANDS, (oldest) => {
+        finishedAt.delete(oldest);
+      });
+      finishedAt.delete(key);
+      finishedAt.set(key, wallClockNow());
+      scheduleFinishedSweep();
     });
 
   const subscribe: CommandOutputHubShape["subscribe"] = (target) =>
