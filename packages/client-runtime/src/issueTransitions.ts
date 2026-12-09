@@ -1,4 +1,8 @@
-import type { IssueTransition } from "@t3tools/contracts";
+import {
+  isIssueTransitionDate,
+  issueTransitionDateTimeKind,
+  type IssueTransition,
+} from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 
 export type IssueTransitionDrafts = Readonly<Record<string, string | ReadonlyArray<string>>>;
@@ -48,12 +52,21 @@ export function issueTransitionSubmission(
       else fields[field.id] = number;
     } else if (field.type === "select" && !known.has(draft)) {
       errors[field.id] = "invalid-choice";
-    } else if (field.type === "date" && !/^\d{4}-\d{2}-\d{2}$/.test(draft)) {
+    } else if (field.type === "date" && !isIssueTransitionDate(draft)) {
       errors[field.id] = "invalid-date";
     } else if (field.type === "datetime") {
-      const parsed = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?$/u.test(draft)
-        ? DateTime.makeZoned(draft, { timeZone: DateTime.zoneMakeLocal(), adjustForTimeZone: true })
-        : DateTime.make(draft);
+      const kind = issueTransitionDateTimeKind(draft);
+      if (kind === "invalid") {
+        errors[field.id] = "invalid-datetime";
+        continue;
+      }
+      const parsed =
+        kind === "local"
+          ? DateTime.makeZoned(draft, {
+              timeZone: DateTime.zoneMakeLocal(),
+              adjustForTimeZone: true,
+            })
+          : DateTime.make(draft);
       if (parsed._tag === "None") errors[field.id] = "invalid-datetime";
       else fields[field.id] = DateTime.formatIso(parsed.value);
     } else {

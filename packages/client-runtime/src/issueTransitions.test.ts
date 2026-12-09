@@ -68,6 +68,27 @@ describe("issueTransitionSubmission", () => {
     });
   });
 
+  it("validates the calendar date before converting transition datetimes", () => {
+    const scheduled: IssueTransition = {
+      ...transition,
+      fields: [
+        { id: "due", label: "Due", required: true, type: "date", options: [] },
+        { id: "at", label: "Scheduled", required: true, type: "datetime", options: [] },
+      ],
+    };
+    for (const at of ["2026-02-30T13:00", "2026-02-30T13:00:00-08:00"]) {
+      expect(issueTransitionSubmission(scheduled, { due: "2026-02-29", at })).toEqual({
+        fields: {},
+        errors: { due: "invalid-date", at: "invalid-datetime" },
+        blocked: false,
+      });
+    }
+    expect(
+      issueTransitionSubmission(scheduled, { due: "2024-02-29", at: "2024-02-29T00:15+14:00" })
+        .fields,
+    ).toEqual({ due: "2024-02-29", at: "2024-02-28T10:15:00.000Z" });
+  });
+
   it("blocks unsupported required fields and omits empty optional inputs", () => {
     expect(
       issueTransitionSubmission(

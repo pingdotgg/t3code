@@ -1,7 +1,9 @@
-import type {
-  IssueTransition,
-  IssueTransitionField,
-  IssueTransitionFields,
+import {
+  isIssueTransitionDate,
+  issueTransitionDateTimeKind,
+  type IssueTransition,
+  type IssueTransitionField,
+  type IssueTransitionFields,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
@@ -211,26 +213,18 @@ export function jiraTransitionValues(
         fields[field.id] = value;
         break;
       case "date":
-        if (
-          typeof value !== "string" ||
-          !/^\d{4}-\d{2}-\d{2}$/u.test(value) ||
-          iso(`${value}T00:00:00.000Z`)?.slice(0, 10) !== value
-        )
-          return invalid();
+        if (typeof value !== "string" || !isIssueTransitionDate(value)) return invalid();
         fields[field.id] = value;
         break;
-      case "datetime":
-        if (
-          typeof value !== "string" ||
-          !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})$/u.test(
-            value,
-          ) ||
-          iso(value) === null
-        )
+      case "datetime": {
+        if (typeof value !== "string" || issueTransitionDateTimeKind(value) !== "zoned")
           return invalid();
+        const instant = iso(value);
+        if (instant === null) return invalid();
         // Jira documents datetimes with a `+0000` offset, as it writes them itself.
-        fields[field.id] = iso(value)?.replace(/Z$/u, "+0000");
+        fields[field.id] = instant.replace(/Z$/u, "+0000");
         break;
+      }
       case "text":
       case "multiline":
         if (typeof value !== "string" || value.length > 65536) return invalid();

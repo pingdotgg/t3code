@@ -1,3 +1,4 @@
+import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 import * as HttpServerRespondable from "effect/http/HttpServerRespondable";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
@@ -94,6 +95,20 @@ export type IssueTransition = typeof IssueTransition.Type;
 /** Answers by field id: a string, a number, or an array of option values. */
 export const IssueTransitionFields = Schema.Record(Schema.String, Schema.Json);
 export type IssueTransitionFields = typeof IssueTransitionFields.Type;
+
+export function isIssueTransitionDate(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/u.test(value)) return false;
+  const parsed = DateTime.make(value);
+  return parsed._tag === "Some" && DateTime.formatIsoDateUtc(parsed.value) === value;
+}
+
+export function issueTransitionDateTimeKind(value: string) {
+  const [, date, zone] =
+    /^(\d{4}-\d{2}-\d{2})T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?$/u.exec(value) ??
+    [];
+  if (date === undefined || !isIssueTransitionDate(date)) return "invalid";
+  return zone === undefined ? "local" : "zoned";
+}
 
 /** What a listing asks for: either category, or both. */
 export const IssueListState = Schema.Literals(["all", "open", "closed"]);

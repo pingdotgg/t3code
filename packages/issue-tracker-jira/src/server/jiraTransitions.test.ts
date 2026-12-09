@@ -105,6 +105,7 @@ describe("jiraTransitions", () => {
       { resolution: "1", estimate: "0" },
       { resolution: "1", due: "2026-02-30" },
       { resolution: "1", at: "2026-11-17T13:00" },
+      { resolution: "1", at: "2026-02-30T13:00:00-08:00" },
       { resolution: "1", components: ["6"] },
       { resolution: "1", description: { type: "doc" } },
       { resolution: "1", assignee: "Alice" },
