@@ -158,18 +158,23 @@ const platformError = () =>
     hop: "device",
   });
 
-// What the platform threw stays in the log; the person gets a sentence that is ours.
-const fromPlatform = <A>(run: () => Promise<A>) =>
+// What a platform throws is its own text, which may quote an address or more. The log names
+// the step and the kind of failure and nothing else; the platform's own log has the rest.
+const platformFailure = (step: "begin" | "present" | "discard" | "list", cause: unknown) =>
+  Effect.logWarning("A gateway sign-in step failed on this platform.", {
+    step,
+    failure: cause instanceof Error ? cause.name : typeof cause,
+  });
+
+const fromPlatform = <A>(step: "begin" | "present", run: () => Promise<A>) =>
   Effect.promise(run).pipe(
     Effect.catchDefect((cause) =>
-      Effect.logWarning("A gateway sign-in step failed on this platform.", { cause }).pipe(
-        Effect.andThen(Effect.fail(platformError())),
-      ),
+      platformFailure(step, cause).pipe(Effect.andThen(Effect.fail(platformError()))),
     ),
   );
 
 export const beginGatewayProfile = (platform: GatewayPlatform, origin: string) =>
-  fromPlatform(() => platform.begin(origin)).pipe(
+  fromPlatform("begin", () => platform.begin(origin)).pipe(
     Effect.tap((profileId) => Effect.sync(() => provisionalProfileIds.add(profileId))),
   );
 
@@ -177,7 +182,7 @@ export const presentGatewaySignIn = (
   platform: GatewayPlatform,
   profileId: string,
   returnUrl: string,
-) => fromPlatform(() => platform.present(profileId, returnUrl));
+) => fromPlatform("present", () => platform.present(profileId, returnUrl));
 
 /** The profile now belongs to a saved route, which the sweep reads from the registry. */
 export const commitGatewayProfile = (httpBaseUrl: string, profileId: string) =>
@@ -192,9 +197,7 @@ export const discardGatewayProfile = (platform: GatewayPlatform, profileId: stri
     unpinGatewayProfile(profileId);
   }).pipe(
     Effect.andThen(Effect.promise(() => platform.discard(profileId))),
-    Effect.catchDefect((cause) =>
-      Effect.logWarning("Could not delete a gateway sign-in profile.", { cause }),
-    ),
+    Effect.catchDefect((cause) => platformFailure("discard", cause)),
   );
 
 /**
@@ -235,9 +238,7 @@ export const sweepGatewayProfiles = Effect.fn("clientRuntime.connection.gateway.
             { discard: true },
           );
         }),
-        Effect.catchDefect((cause) =>
-          Effect.logWarning("Could not list gateway sign-in profiles.", { cause }),
-        ),
+        Effect.catchDefect((cause) => platformFailure("list", cause)),
       ),
     ),
   );
