@@ -65,21 +65,6 @@ const reachesEnvironmentLoopback = (target: ConnectionTarget): boolean =>
   isElectron &&
   (target._tag === "PrimaryConnectionTarget" || isDesktopLocalConnectionTarget(target));
 
-/**
- * A server paired at a loopback address runs on this machine, tunnel or not. SSH routes are
- * excluded: their loopback address is a local forward to another machine.
- */
-export const connectsOverLoopback = (
-  connection: { readonly target: ConnectionTarget; readonly httpBaseUrl: string } | null,
-): boolean => {
-  if (connection?.target._tag !== "BearerConnectionTarget") return false;
-  try {
-    return isLocalLoopbackHost(new URL(connection.httpBaseUrl).hostname);
-  } catch {
-    return false;
-  }
-};
-
 /** Desktop carries every other environment's loopback traffic through the preview tunnel. */
 export const tunnelsEnvironmentLoopback = (target: ConnectionTarget | undefined): boolean =>
   isElectron && !(target !== undefined && reachesEnvironmentLoopback(target));
