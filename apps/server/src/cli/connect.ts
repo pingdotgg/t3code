@@ -612,7 +612,6 @@ const linkEnvironmentForConnect = Effect.fn("cloud.cli.link_environment")(functi
   }
 
   const identity = yield* authorizeCli(options);
-  yield* CliState.setCliDesiredCloudLink(true, publishOnly ? "publish_only" : "managed");
   // A link the account removed is replaced now, or startup would only find it removed. A failed
   // check fails the command, so the user retries instead of losing the request.
   const token = yield* (yield* CliTokenManager.CloudCliTokenManager).getExisting;
@@ -624,6 +623,8 @@ const linkEnvironmentForConnect = Effect.fn("cloud.cli.link_environment")(functi
   if (yield* CliState.dropRevokedCloudLink) {
     yield* Console.log("Replacing the link T3 Connect revoked.");
   }
+  // Recorded only once the check passed, so a failed one leaves the previous choice.
+  yield* CliState.setCliDesiredCloudLink(true, publishOnly ? "publish_only" : "managed");
   if (publishOnly) {
     const secrets = yield* ServerSecretStore.ServerSecretStore;
     yield* secrets.set(PUBLISH_AGENT_ACTIVITY_SECRET, stringToBytes("true"));
