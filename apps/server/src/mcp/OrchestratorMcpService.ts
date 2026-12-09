@@ -164,8 +164,8 @@ const DEFAULT_WAIT_TIMEOUT_MS = 30_000;
 const MAX_WAIT_TIMEOUT_MS = 45_000;
 const DEFAULT_SECRET_REQUEST_TIMEOUT_MS = 10 * 60 * 1_000;
 const MAX_SECRET_REQUEST_TIMEOUT_MS = 60 * 60 * 1_000;
-// Antigravity's MCP client abandons any tool call after 180 s.
-const ANTIGRAVITY_SECRET_REQUEST_CALL_MS = 150_000;
+// Room to answer before the agent's MCP client gives up on the call.
+const MCP_TOOL_CALL_DEADLINE_MARGIN_MS = 30_000;
 const MAX_TIMED_OUT_SECRET_REQUESTS = 256;
 
 /** How a secret card's wait ended; none when it timed out. */
@@ -1777,13 +1777,13 @@ const make = Effect.gen(function* () {
   });
 
   const loadProviders = providerRegistry.getProviders;
-  // A secret card's wait outlives an Antigravity call; a call with the same key joins it.
+  // A secret card's wait outlives a call cut short by the agent's MCP deadline; a call with the same key joins it.
   const secretRequestWaits = yield* FiberMap.make<
     string,
     SecretRequestWait,
     OrchestratorMcpFailure
   >();
-  // Cards that timed out between Antigravity calls so the next call reports timed_out, not cancelled.
+  // Cards that timed out between such calls, so the next call reports timed_out, not cancelled.
   const timedOutSecretRequests = new Set<string>();
   const markSecretRequestTimedOut = (id: string) => {
     timedOutSecretRequests.delete(id);
@@ -2985,17 +2985,28 @@ const make = Effect.gen(function* () {
           ),
         (_, exit) => (Exit.isSuccess(exit) && Option.isSome(exit.value) ? Effect.void : closeCard),
       );
-      const callerDriver = (yield* loadProviders).find(
-        (provider) => provider.instanceId === threadScope.thread.providerInstanceId,
-      )?.driver;
-      // An aborted call still closes the card; only an Antigravity call hitting its slice leaves it open.
+      const mcpToolCallTimeoutMs = yield* providerAdapters
+        .get(threadScope.thread.providerInstanceId)
+        .pipe(
+          Effect.flatMap((adapter) => adapter.getCapabilities()),
+          Effect.map((capabilities) => capabilities.tools.mcpToolCallTimeoutMs),
+          Effect.orElseSucceed(() => undefined),
+        );
+      const callMs =
+        mcpToolCallTimeoutMs === undefined
+          ? undefined
+          : Math.max(
+              mcpToolCallTimeoutMs - MCP_TOOL_CALL_DEADLINE_MARGIN_MS,
+              mcpToolCallTimeoutMs / 2,
+            );
+      // An aborted call still closes the card; only a call reaching the agent's deadline leaves it open.
       const joined =
-        callerDriver !== "antigravity"
+        callMs === undefined
           ? Option.some(yield* wait)
           : yield* Effect.uninterruptibleMask((restore) =>
               Effect.gen(function* () {
                 const running = yield* FiberMap.get(secretRequestWaits, turnItemId);
-                if (Option.isNone(running) && timeoutMs <= ANTIGRAVITY_SECRET_REQUEST_CALL_MS) {
+                if (Option.isNone(running) && timeoutMs <= callMs) {
                   return Option.some(yield* restore(wait));
                 }
                 // With a wait already running, run leaves it alone and returns an interrupted fiber.
@@ -3005,9 +3016,7 @@ const make = Effect.gen(function* () {
                       FiberMap.run(secretRequestWaits, turnItemId, { onlyIfMissing: true }),
                     );
                 return yield* restore(
-                  Fiber.join(waiting).pipe(
-                    Effect.timeoutOption(Duration.millis(ANTIGRAVITY_SECRET_REQUEST_CALL_MS)),
-                  ),
+                  Fiber.join(waiting).pipe(Effect.timeoutOption(Duration.millis(callMs))),
                 ).pipe(Effect.onInterrupt(() => Fiber.interrupt(waiting)));
               }),
             );

@@ -1701,7 +1701,7 @@ describe("OrchestratorMcpService provider resolution", () => {
   );
 
   // regression: #41797 Antigravity's MCP client abandons any tool call after 180 s
-  it.effect("keeps a secret card open across Antigravity calls shorter than its MCP deadline", () =>
+  it.effect("keeps a secret card open across calls cut short by the agent's MCP deadline", () =>
     Effect.gen(function* () {
       const cards = new Map<
         string,
@@ -1771,7 +1771,16 @@ describe("OrchestratorMcpService provider resolution", () => {
             driver: ProviderDriverKind.make("antigravity"),
           }),
         ]),
-        adapterRegistryLayer([]),
+        Layer.succeed(
+          ProviderAdapterRegistry.ProviderAdapterRegistryV2,
+          ProviderAdapterRegistry.ProviderAdapterRegistryV2.of({
+            list: () => Effect.succeed([antigravityInstanceId]),
+            get: () =>
+              Effect.succeed({
+                getCapabilities: () => Effect.succeed({ tools: { mcpToolCallTimeoutMs: 180_000 } }),
+              } as unknown as ProviderAdapter.ProviderAdapterV2["Service"]),
+          }),
+        ),
         Layer.mock(ProjectService.ProjectService)({ getById: () => Effect.succeedNone }),
         Layer.mock(SecretRequests.SecretRequests)({
           savedRef: () => Effect.succeedSome(secretRef),

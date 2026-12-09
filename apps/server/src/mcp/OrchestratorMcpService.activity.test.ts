@@ -42,6 +42,10 @@ const layerOrchestratorService = OrchestratorMcpService.layer.pipe(
   Layer.provide(Layer.mock(GitVcsDriver.GitVcsDriver)({})),
 );
 
+const noAdapters = Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({
+  get: (instanceId) =>
+    Effect.fail(new ProviderAdapterRegistry.ProviderAdapterRegistryLookupError({ instanceId })),
+});
 const environmentId = EnvironmentId.make("environment-mcp-orchestrator-detail");
 const projectId = ProjectId.make("project-mcp-orchestrator-detail");
 const parentThreadId = ThreadId.make("thread-mcp-orchestrator-parent");
@@ -1200,7 +1204,7 @@ it("requestSecret returns the unsaved note for a declined, cancelled or timed-ou
           Layer.mock(SecretRequests.SecretRequests)({}),
           Layer.mock(RemoteDelegation.RemoteDelegation)({}),
           Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
-          Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({}),
+          noAdapters,
           NodeCrypto.layer,
         ),
       ),
@@ -1306,7 +1310,7 @@ it("requestSecret cancels its card when a steering restart supersedes the reques
         Layer.mock(SecretRequests.SecretRequests)({}),
         Layer.mock(RemoteDelegation.RemoteDelegation)({}),
         Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
-        Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({}),
+        noAdapters,
         NodeCrypto.layer,
       ),
     ),
@@ -1381,7 +1385,7 @@ it("requestSecret delivers a fields card as one file per field", async () => {
         }),
         Layer.mock(RemoteDelegation.RemoteDelegation)({}),
         Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
-        Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({}),
+        noAdapters,
         NodeCrypto.layer,
       ),
     ),
