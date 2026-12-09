@@ -12827,7 +12827,6 @@
     },
     "” zostanie usunięte z tego konta."
   ],
-  "f5dfd8cd69fc27fd": "Dostęp T3 Connect zostanie cofnięty, każdy zarządzany tunel zostanie usunięty, a miejsce hosta stanie się dostępne. Lokalne połączenia na Twoich urządzeniach nie zostaną zmienione.",
   "7364ee75aca1673d": "Ulepsz w T3 Chat",
   "aba7671e39196e96": "Nie udało się wczytać środowisk T3 Connect",
   "6e9c36110fff2893": "Wczytywanie środowisk…",
@@ -24741,5 +24740,7 @@
   "d5741c868216a488": "Konto T3 Connect zmieniło się przed wyrejestrowaniem serwera.",
   "327da34d3797daa2": "Ponów czyszczenie",
   "824223e109a28c69": "Rozłączono tylko tutaj",
-  "a558953bf8708eea": "Wpis na Twoim koncie T3 Connect nie został zmieniony. Aby go usunąć, użyj sekcji Konto."
+  "a558953bf8708eea": "Wpis na Twoim koncie T3 Connect nie został zmieniony. Aby go usunąć, użyj sekcji Konto.",
+  "149f6aa7a5b99e1e": "Dostęp przez T3 Connect zostanie cofnięty dla tego konta. Jego zarządzany tunel zostanie usunięty. Połączenia lokalne na Twoich urządzeniach nie są zmieniane.",
+  "a487cdd0e992a1a6": "Dostęp przez T3 Connect zostanie cofnięty dla tego konta. Połączenia lokalne na Twoich urządzeniach nie są zmieniane."
 }

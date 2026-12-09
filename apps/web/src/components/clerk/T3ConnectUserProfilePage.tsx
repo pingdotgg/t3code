@@ -1,6 +1,7 @@
 import { findErrorTraceId, thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import {
   deregisterCleanupOwed,
+  deregisterConfirmationText,
   deregisterResultText,
   isDeregisteredResult,
   type ManagedRelayDeregisterResult,
@@ -136,11 +137,7 @@ function T3ConnectEnvironmentRow(props: {
                     </T>
                   </p>
                   <p className="mt-4 max-w-xl text-xs leading-4.5 text-muted-foreground">
-                    <T>
-                      T3 Connect access will be revoked, any managed tunnel will be removed, and a
-                      host space will become available. Local connections on your devices are not
-                      changed.
-                    </T>
+                    {m(deregisterConfirmationText(confirming))}
                   </p>
                 </>
               )}

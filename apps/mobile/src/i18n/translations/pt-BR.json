@@ -3073,13 +3073,6 @@
   "6f56ff5d7cff7b06": [["message"], "\n\nID do trace: ", ["traceId"]],
   "69ab232e17f6e4b2": "Cancelar registro",
   "9c8411f7f834de25": "Cancelar o registro do servidor?",
-  "b6156f7ff674672f": [
-    "“",
-    ["environment"],
-    "” será removido desta conta. O acesso ao ",
-    ["product"],
-    " será revogado, qualquer túnel gerenciado será removido e um espaço de host ficará disponível. As conexões locais nos seus dispositivos não são alteradas."
-  ],
   "5bd53cc3c8ecec50": "Carregando ambientes",
   "4c233923f48b1abf": "Nenhum servidor registrado",
   "a82f6e5f21e1a8d8": [
@@ -13934,5 +13927,8 @@
   "6928d876cab48b52": "O cancelamento do registro não está disponível",
   "2b11b15c8aac29a1": "Remover um servidor da sua conta requer um serviço do T3 Connect mais recente. Nada foi alterado.",
   "5f112afb379d06a7": "O servidor foi removido da sua conta.",
-  "d5741c868216a488": "A conta do T3 Connect mudou antes do cancelamento do registro do servidor."
+  "d5741c868216a488": "A conta do T3 Connect mudou antes do cancelamento do registro do servidor.",
+  "d30e3f33291aee22": ["“", ["environment"], "” será removido desta conta."],
+  "149f6aa7a5b99e1e": "O acesso pelo T3 Connect será revogado para esta conta. O túnel gerenciado dele será removido. As conexões locais nos seus dispositivos não são alteradas.",
+  "a487cdd0e992a1a6": "O acesso pelo T3 Connect será revogado para esta conta. As conexões locais nos seus dispositivos não são alteradas."
 }

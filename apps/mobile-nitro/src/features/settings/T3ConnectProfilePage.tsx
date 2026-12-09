@@ -9,6 +9,7 @@ import {
 } from "@t3tools/client-runtime/relay";
 import {
   deregisterCleanupOwed,
+  deregisterConfirmationText,
   deregisterResultText,
   isDeregisteredResult,
   type ManagedRelayDeregisterResult,
@@ -347,9 +348,7 @@ Trace ID: ${{ traceId }}`)
     }
     const confirmed = await confirmAlert({
       title: mNow(msg("Deregister server?")),
-      message: mNow(
-        msg`“${{ environment: environment.label }}” will be removed from this account. ${{ product: "T3 Connect" }} access will be revoked, any managed tunnel will be removed, and a host space will become available. Local connections on your devices are not changed.`,
-      ),
+      message: `${mNow(msg`“${{ environment: environment.label }}” will be removed from this account.`)} ${mNow(deregisterConfirmationText(environment))}`,
       confirmTitle: mNow(msg("Deregister")),
       destructive: true,
     });

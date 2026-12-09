@@ -3,6 +3,7 @@ import { msg, T, useGT, useMessages } from "gt-react-native";
 import { findErrorTraceId } from "@t3tools/client-runtime/errors";
 import {
   deregisterCleanupOwed,
+  deregisterConfirmationText,
   deregisterResultText,
   isDeregisteredResult,
   type ManagedRelayDeregisterResult,
@@ -61,9 +62,7 @@ function confirmDeregister(environment: RelayClientEnvironmentRecord, onConfirm:
     return;
   }
   const title = m(msg("Deregister server?"));
-  const message = m(
-    msg`“${{ environment: environment.label }}” will be removed from this account. ${{ product: "T3 Connect" }} access will be revoked, any managed tunnel will be removed, and a host space will become available. Local connections on your devices are not changed.`,
-  );
+  const message = `${m(msg`“${{ environment: environment.label }}” will be removed from this account.`)} ${m(deregisterConfirmationText(environment))}`;
   Dialog.confirm({
     title,
     message,

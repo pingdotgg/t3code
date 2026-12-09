@@ -3034,13 +3034,6 @@
   "6f56ff5d7cff7b06": [["message"], "\n\nTrace ID: ", ["traceId"]],
   "69ab232e17f6e4b2": "Deregister",
   "9c8411f7f834de25": "Deregister server?",
-  "b6156f7ff674672f": [
-    "“",
-    ["environment"],
-    "” will be removed from this account. ",
-    ["product"],
-    " access will be revoked, any managed tunnel will be removed, and a host space will become available. Local connections on your devices are not changed."
-  ],
   "5bd53cc3c8ecec50": "Loading environments",
   "4c233923f48b1abf": "No servers registered",
   "a82f6e5f21e1a8d8": [
@@ -13731,5 +13724,8 @@
   "6928d876cab48b52": "Deregister is not available",
   "2b11b15c8aac29a1": "Removing a server from your account needs a newer T3 Connect service. Nothing was changed.",
   "5f112afb379d06a7": "The server was removed from your account.",
-  "d5741c868216a488": "The T3 Connect account changed before the server was deregistered."
+  "d5741c868216a488": "The T3 Connect account changed before the server was deregistered.",
+  "d30e3f33291aee22": ["“", ["environment"], "” will be removed from this account."],
+  "149f6aa7a5b99e1e": "Access through T3 Connect will be revoked for this account. Its managed tunnel will be removed. Local connections on your devices are not changed.",
+  "a487cdd0e992a1a6": "Access through T3 Connect will be revoked for this account. Local connections on your devices are not changed."
 }

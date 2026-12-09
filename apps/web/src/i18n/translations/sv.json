@@ -11728,7 +11728,6 @@
     },
     "” tas bort från det här kontot."
   ],
-  "f5dfd8cd69fc27fd": "Åtkomsten till T3 Connect återkallas, eventuella hanterade tunnlar tas bort och en värdplats blir ledig. Lokala anslutningar på dina enheter ändras inte.",
   "7364ee75aca1673d": "Uppgradera på T3 Chat",
   "aba7671e39196e96": "Kunde inte läsa in T3 Connect-miljöer",
   "6e9c36110fff2893": "Läser in miljöer…",
@@ -22949,5 +22948,7 @@
   "d5741c868216a488": "T3 Connect-kontot ändrades innan servern avregistrerades.",
   "327da34d3797daa2": "Försök städa igen",
   "824223e109a28c69": "Frånkopplad endast här",
-  "a558953bf8708eea": "Posten på ditt T3 Connect-konto ändrades inte. Ta bort den under Konto."
+  "a558953bf8708eea": "Posten på ditt T3 Connect-konto ändrades inte. Ta bort den under Konto.",
+  "149f6aa7a5b99e1e": "Åtkomsten via T3 Connect återkallas för det här kontot. Dess hanterade tunnel tas bort. Lokala anslutningar på dina enheter ändras inte.",
+  "a487cdd0e992a1a6": "Åtkomsten via T3 Connect återkallas för det här kontot. Lokala anslutningar på dina enheter ändras inte."
 }

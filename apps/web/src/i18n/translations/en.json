@@ -11590,7 +11590,6 @@
     },
     "” will be removed from this account."
   ],
-  "f5dfd8cd69fc27fd": "T3 Connect access will be revoked, any managed tunnel will be removed, and a host space will become available. Local connections on your devices are not changed.",
   "7364ee75aca1673d": "Upgrade on T3 Chat",
   "aba7671e39196e96": "Could not load T3 Connect environments",
   "6e9c36110fff2893": "Loading environments…",
@@ -22814,5 +22813,7 @@
   "d5741c868216a488": "The T3 Connect account changed before the server was deregistered.",
   "327da34d3797daa2": "Retry cleanup",
   "824223e109a28c69": "Disconnected here only",
-  "a558953bf8708eea": "Your T3 Connect account entry was not changed. To remove it, use Account."
+  "a558953bf8708eea": "Your T3 Connect account entry was not changed. To remove it, use Account.",
+  "149f6aa7a5b99e1e": "Access through T3 Connect will be revoked for this account. Its managed tunnel will be removed. Local connections on your devices are not changed.",
+  "a487cdd0e992a1a6": "Access through T3 Connect will be revoked for this account. Local connections on your devices are not changed."
 }

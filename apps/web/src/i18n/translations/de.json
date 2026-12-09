@@ -11904,7 +11904,6 @@
     },
     "“ wird aus diesem Konto entfernt."
   ],
-  "f5dfd8cd69fc27fd": "Der T3-Connect-Zugriff wird widerrufen, ein verwalteter Tunnel wird entfernt, und ein Host-Platz wird frei. Lokale Verbindungen auf deinen Geräten bleiben unverändert.",
   "7364ee75aca1673d": "Auf T3 Chat upgraden",
   "aba7671e39196e96": "T3-Connect-Umgebungen konnten nicht geladen werden",
   "6e9c36110fff2893": "Umgebungen werden geladen…",
@@ -23175,5 +23174,7 @@
   "d5741c868216a488": "Das T3-Connect-Konto hat sich geändert, bevor der Server abgemeldet wurde.",
   "327da34d3797daa2": "Bereinigung wiederholen",
   "824223e109a28c69": "Nur hier getrennt",
-  "a558953bf8708eea": "Der Eintrag in deinem T3-Connect-Konto wurde nicht geändert. Entferne ihn unter Konto."
+  "a558953bf8708eea": "Der Eintrag in deinem T3-Connect-Konto wurde nicht geändert. Entferne ihn unter Konto.",
+  "149f6aa7a5b99e1e": "Der Zugriff über T3 Connect wird für dieses Konto widerrufen. Sein verwalteter Tunnel wird entfernt. Lokale Verbindungen auf deinen Geräten bleiben unverändert.",
+  "a487cdd0e992a1a6": "Der Zugriff über T3 Connect wird für dieses Konto widerrufen. Lokale Verbindungen auf deinen Geräten bleiben unverändert."
 }

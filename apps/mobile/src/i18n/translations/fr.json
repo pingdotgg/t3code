@@ -3097,13 +3097,6 @@
   "6f56ff5d7cff7b06": [["message"], "\n\nID de trace : ", ["traceId"]],
   "69ab232e17f6e4b2": "Désinscrire",
   "9c8411f7f834de25": "Désinscrire le serveur ?",
-  "b6156f7ff674672f": [
-    "« ",
-    ["environment"],
-    " » sera retiré de ce compte. L’accès ",
-    ["product"],
-    " sera révoqué, tout tunnel géré sera supprimé et un emplacement d’hôte sera libéré. Les connexions locales sur vos appareils ne sont pas modifiées."
-  ],
   "5bd53cc3c8ecec50": "Chargement des environnements",
   "4c233923f48b1abf": "Aucun serveur inscrit",
   "a82f6e5f21e1a8d8": [
@@ -13991,5 +13984,8 @@
   "6928d876cab48b52": "La désinscription n’est pas disponible",
   "2b11b15c8aac29a1": "Retirer un serveur de votre compte nécessite un service T3 Connect plus récent. Rien n’a été modifié.",
   "5f112afb379d06a7": "Le serveur a été retiré de votre compte.",
-  "d5741c868216a488": "Le compte T3 Connect a changé avant la désinscription du serveur."
+  "d5741c868216a488": "Le compte T3 Connect a changé avant la désinscription du serveur.",
+  "d30e3f33291aee22": ["« ", ["environment"], " » sera retiré de ce compte."],
+  "149f6aa7a5b99e1e": "L’accès via T3 Connect sera révoqué pour ce compte. Son tunnel géré sera supprimé. Les connexions locales sur vos appareils ne sont pas modifiées.",
+  "a487cdd0e992a1a6": "L’accès via T3 Connect sera révoqué pour ce compte. Les connexions locales sur vos appareils ne sont pas modifiées."
 }

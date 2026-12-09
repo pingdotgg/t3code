@@ -337,6 +337,17 @@ export function deregisterResultText(
     : DEREGISTER_RESULT_TEXT[result.outcome];
 }
 
+/** Body of the deregister confirmation for the record bound when it opened. */
+export function deregisterConfirmationText(target: Pick<ManagedRelayEnvironmentRow, "endpoint">) {
+  return target.endpoint.providerKind === "cloudflare_tunnel"
+    ? msg(
+        "Access through T3 Connect will be revoked for this account. Its managed tunnel will be removed. Local connections on your devices are not changed.",
+      )
+    : msg(
+        "Access through T3 Connect will be revoked for this account. Local connections on your devices are not changed.",
+      );
+}
+
 const REMOVAL_OUTCOMES = {
   revoked: "removed",
   revoked_teardown_incomplete: "removed_cleanup_incomplete",
