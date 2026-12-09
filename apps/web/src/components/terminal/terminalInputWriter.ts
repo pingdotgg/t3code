@@ -90,7 +90,7 @@ export function createTerminalInputWriter(onIdle = () => {}) {
       if (pending === null && immediate.size === 0 && closeInterruptedPaste === null) onIdle();
     };
     const chunks = chunkTerminalWrite(data);
-    const interrupt = chunks.length === 1 && /[\x03\x04]/.test(data);
+    const interrupt = chunks.length === 1 && isInterrupt(data);
     if (interrupt) interrupts += 1;
     const generation = interrupts;
     const run = () => sendChunks(data, chunks, send, recover, interrupted, generation);
@@ -119,6 +119,16 @@ export function createTerminalInputWriter(onIdle = () => {}) {
     void current.then(reset, reset);
     return current;
   };
+}
+
+const KITTY_INTERRUPT = /\x1b\[(?:99|100)(?::[\d:]*)?;(\d+)(?::1)?(?:;[\d:]*)?u/g;
+/** Ctrl+C or Ctrl+D, as raw control bytes or as Kitty keyboard protocol presses (lock keys ignored). */
+function isInterrupt(data: string) {
+  if (/[\x03\x04]/.test(data)) return true;
+  for (const [, modifiers] of data.matchAll(KITTY_INTERRUPT)) {
+    if (((Number(modifiers) - 1) & ~(64 | 128)) === 4) return true;
+  }
+  return false;
 }
 
 const writers = new Map<string, ReturnType<typeof createTerminalInputWriter>>();
