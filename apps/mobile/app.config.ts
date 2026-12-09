@@ -114,9 +114,14 @@ function resolveAppVariant(value: string | undefined): AppVariant {
 const variant = VARIANT_CONFIG[APP_VARIANT];
 // Copied thread links open the app. app.t3.codes/.well-known lists every variant's identifiers.
 const HOSTED_APP_HOST = "app.t3.codes";
+// Single source for every iOS identifier below so entitlements cannot drift from the signed bundle ID.
 const iosBundleIdentifier = isIosPersonalTeamBuild
   ? personalTeamBundleIdentifier!
   : variant.iosBundleIdentifier;
+const iosWidgetsBundleIdentifier = `${iosBundleIdentifier}.widgets`;
+const iosSharingBundleIdentifier = `${iosBundleIdentifier}.sharing`;
+const iosAppGroupIdentifier = `group.${iosBundleIdentifier}`;
+const iosKeychainAccessGroup = `$(AppIdentifierPrefix)${iosBundleIdentifier}`;
 
 const dmSansFonts = {
   regular: "@expo-google-fonts/dm-sans/400Regular/DMSans_400Regular.ttf",
@@ -132,8 +137,8 @@ const mesloFonts = {
 const widgetsPlugin: NonNullable<ExpoConfig["plugins"]>[number] = [
   "expo-widgets",
   {
-    bundleIdentifier: `${iosBundleIdentifier}.widgets`,
-    groupIdentifier: `group.${iosBundleIdentifier}`,
+    bundleIdentifier: iosWidgetsBundleIdentifier,
+    groupIdentifier: iosAppGroupIdentifier,
     enablePushNotifications: true,
     // Frequent updates need the iOS entitlement to avoid early throttling.
     frequentUpdates: true,
@@ -213,8 +218,8 @@ const sharingPlugin: NonNullable<ExpoConfig["plugins"]>[number] = [
     ios: {
       // Personal Teams cannot sign App Groups or extension targets; keep local builds usable.
       enabled: !isIosPersonalTeamBuild,
-      extensionBundleIdentifier: `${iosBundleIdentifier}.sharing`,
-      appGroupId: `group.${iosBundleIdentifier}`,
+      extensionBundleIdentifier: iosSharingBundleIdentifier,
+      appGroupId: iosAppGroupIdentifier,
       activationRule: {
         supportsText: true,
         supportsWebUrlWithMaxCount: 1,
@@ -265,7 +270,7 @@ const config: ExpoConfig = {
       `applinks:${HOSTED_APP_HOST}`,
     ],
     entitlements: {
-      "keychain-access-groups": [`$(AppIdentifierPrefix)${variant.iosBundleIdentifier}`],
+      "keychain-access-groups": [iosKeychainAccessGroup],
     },
     infoPlist: {
       UISupportedInterfaceOrientations: [
