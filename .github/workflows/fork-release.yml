@@ -161,7 +161,7 @@ jobs:
       relay_url: ""
       label: macOS arm64
       # The Apple Speech helper needs Xcode 26.
-      runner: macos-26
+      runner: macos-15
       platform: mac
       target: dmg
       arch: arm64
@@ -215,7 +215,7 @@ jobs:
   sign_mac:
     name: Sign macOS build
     needs: [prepare, desktop_mac_arm64]
-    runs-on: macos-26
+    runs-on: macos-15
     timeout-minutes: 20
     steps:
       - name: Checkout

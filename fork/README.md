@@ -16,7 +16,7 @@ If any branch cannot be rebased or made green, the run fails, leaves `main` as i
 
 1. Commits [`rebrand.ts source`](rebrand.ts) on top of `main` and pushes it as tag `vX.Y.Z-j4.<date>.<run>`.
 2. Builds the JS bundle and runs `rebrand.ts dist` on it.
-3. Packages macOS arm64 and Linux x64/arm64 with upstream's `release-desktop.yml` on GitHub-hosted runners.
+3. Packages macOS arm64 and Linux x64/arm64 with upstream's `release-desktop.yml` on GitHub-hosted runners. The org's free plan never gets a `macos-26` runner, and `macos-15` lacks the Xcode 26 the Apple Speech helper needs, so `rebrand.ts` drops that helper: J4 Code on macOS has no on-device dictation.
 4. Re-signs the macOS build with [`sign-macos.sh`](sign-macos.sh).
 5. Publishes the GitHub Release as latest. Installed apps update from it.
 

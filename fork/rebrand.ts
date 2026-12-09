@@ -83,6 +83,21 @@ function rebrandSource() {
       "DESKTOP_APP_ID",
     ).replaceAll('"T3-Code-', '"J4-Code-'),
   );
+  // The Apple Speech helper needs Xcode 26, which no free GitHub macOS runner has. Without it the
+  // app reports on-device dictation as unavailable.
+  edit("scripts/build-desktop-artifact.ts", (text) =>
+    replaceOnce(
+      replaceOnce(
+        text,
+        /(export const stageAppleSpeech = Effect\.fn\("stageAppleSpeech"\)\(function\* \(input: \{[\s\S]*?\}\) \{\n)/,
+        '$1  if (input.platform === "mac") return;\n',
+        "stageAppleSpeech",
+      ),
+      /\.\.\.\(platform === "mac" \? MAC_APPLE_SPEECH_EXTRA_RESOURCES : \[\]\),/,
+      "",
+      "MAC_APPLE_SPEECH_EXTRA_RESOURCES spread",
+    ),
+  );
   edit("apps/web/src/components/T3Wordmark.tsx", swapMark);
   for (const channel of ["latest", "nightly"]) {
     edit(`apps/desktop/resources/dmg/dmg-background-${channel}.svg`, (text) =>
