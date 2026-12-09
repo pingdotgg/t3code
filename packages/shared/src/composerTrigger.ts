@@ -220,6 +220,11 @@ export function isClearComposerCommand(text: string): boolean {
   return /^\/clear\s*$/i.test(text.trim());
 }
 
+/** `/seppuku` as the whole message deletes the thread instead of sending. */
+export function isSeppukuComposerCommand(text: string): boolean {
+  return /^\/seppuku\s*$/i.test(text.trim());
+}
+
 /** `/side [prompt]`, or its alias `/btw [prompt]`, as the whole message. */
 export function parseSideChatCommand(text: string): { prompt: string } | null {
   const match = /^\/(?:side|btw)(?=\s|$)[^\S\n]*([\s\S]*)$/i.exec(text.trim());

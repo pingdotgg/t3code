@@ -62,8 +62,9 @@ it("treats only the commands the composer runs itself as local", () => {
     usageLimits: true,
     codexFeedback: true,
     freshSession: true,
+    deleteThread: true,
   };
-  for (const text of ["/btw why?", "/usage-limits", "/feedback slow", "/clear"]) {
+  for (const text of ["/btw why?", "/usage-limits", "/feedback slow", "/clear", "/seppuku"]) {
     expect(composerRunsDraftLocally({ ...all, text })).toBe(true);
     expect(composerRunsDraftLocally({ ...none, text })).toBe(false);
   }

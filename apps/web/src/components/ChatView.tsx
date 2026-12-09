@@ -183,6 +183,7 @@ import {
 import { AsyncResult } from "effect/reactivity";
 import { isElectron } from "../env";
 import { useActiveThreadRef } from "../hooks/useActiveThreadRef";
+import { useThreadActions } from "../hooks/useThreadActions";
 import { composerRequiresModifier, formatAssistantCitationForComposer } from "../composer-logic";
 import {
   deriveTimelineEntriesFromVisibleTurnItems,
@@ -2978,6 +2979,27 @@ export default function ChatView(props: ChatViewProps) {
   };
   const toggleKeepFullHistoryStable = useStableCallback(toggleKeepFullHistory);
   const armFreshSessionStable = useStableCallback(() => armFreshSession(routeThreadKey));
+  const { confirmAndDeleteThread } = useThreadActions();
+  const deleteThreadCommandAvailable =
+    isServerThread &&
+    canOperateThread &&
+    activePendingApproval === null &&
+    pendingUserInputs.length === 0 &&
+    !queuedRunEdit.isEditing;
+  const deleteThreadFromComposerStable = useStableCallback(async () => {
+    const result = await confirmAndDeleteThread(routeThreadRef);
+    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+      const error = squashAtomCommandFailure(result);
+      toastManager.add({
+        type: "error",
+        title: gt`Failed to delete thread`,
+        description: thrownErrorMessage(error, m) ?? gt`An error occurred.`,
+      });
+    }
+  });
+  const onDeleteThread = deleteThreadCommandAvailable
+    ? () => void deleteThreadFromComposerStable()
+    : undefined;
   const handleRestoreThreadBranch = () => {
     if (!canWriteSourceControl) return;
     if (gitStatusQuery.data?.hasWorkingTreeChanges) {
@@ -3659,6 +3681,7 @@ export default function ChatView(props: ChatViewProps) {
     panelAnimationDurationMs,
     keepFullHistory,
     freshSessionAvailable: freshSessionCommandAvailable,
+    onDeleteThread,
     resumeCompactionTokens,
     usageLimitsKey,
     usageLimitsOffered,
@@ -4542,6 +4565,7 @@ export default function ChatView(props: ChatViewProps) {
                                 onFreshSession={
                                   freshSessionCommandAvailable ? armFreshSessionStable : undefined
                                 }
+                                onDeleteThread={onDeleteThread}
                                 onUsageLimitsCommand={
                                   usageLimitsOffered &&
                                   usageLimitsKey !== null &&
