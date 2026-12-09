@@ -209,7 +209,23 @@ function ThreadServersList(props: ThreadServersPanelProps) {
     if (server.publicUrl === undefined) {
       const result = await sharePublicly(input);
       if (result._tag === "Success") {
-        await copyPublicUrl(result.value.url);
+        const url = result.value.url;
+        // Safari and Firefox refuse the copy once the click is seconds old, so it is best-effort.
+        const copied = await writeTextToClipboard(url).then(
+          () => true,
+          () => false,
+        );
+        toastManager.add(
+          stackedThreadToast({
+            type: "success",
+            title: copied
+              ? gt`Public link copied`
+              : gt({
+                  context: "a dev server shared on the internet at this host name",
+                })`Public at ${{ host: publicHost(url) }}`,
+            description: url,
+          }),
+        );
       } else if (!isAtomCommandInterrupted(result)) {
         reportFailure(
           gt`Could not share localhost:${{ port: server.port }}`,

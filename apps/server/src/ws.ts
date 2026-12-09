@@ -3883,7 +3883,9 @@ export const layerWsRpc = (
                 });
               });
               // A share starting or ending changes no listener, so it republishes the last scan.
+              // `changes` replays the current value, which `publish(initial)` already sends.
               yield* SubscriptionRef.changes(publicShare.urls).pipe(
+                Stream.drop(1),
                 Stream.runForEach(() => Effect.flatMap(Ref.get(latest), publish)),
                 Effect.forkScoped,
               );
