@@ -1,9 +1,12 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
 import { beforeEach, describe, expect, it } from "vite-plus/test";
 
 import { useClosedViewStore } from "./closedViewStore";
+import { removeLocalStorageItem, setLocalStorageItem } from "./hooks/useLocalStorage";
 import {
+  FILE_EXPLORER_STORAGE_KEY,
   hostRightPanel,
   isPreviewFileSurface,
   migratePersistedRightPanelState,
@@ -475,6 +478,24 @@ describe("rightPanelStore", () => {
         },
       ],
     });
+
+    useRightPanelStore.getState().closeSurfaces(refA, ["file:src/index.ts", "file:README.md"]);
+    expect(selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA)).toEqual({
+      isOpen: true,
+      activeSurfaceId: "files",
+      surfaces: [{ id: "files", kind: "files", selectedPath: "README.md" }],
+    });
+
+    setLocalStorageItem(FILE_EXPLORER_STORAGE_KEY, false, Schema.Boolean);
+    try {
+      useRightPanelStore.getState().openFile(refA, "README.md");
+      useRightPanelStore.getState().closeSurface(refA, "file:README.md");
+    } finally {
+      removeLocalStorageItem(FILE_EXPLORER_STORAGE_KEY);
+    }
+    expect(
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA).isOpen,
+    ).toBe(false);
   });
 
   it("reuses a file preview while preserving files opened permanently", () => {
