@@ -6,6 +6,9 @@ const TAI_THAM_CONJUNCT = `\u1A60${TAI_THAM_EXTEND}*${TAI_THAM_CONSONANT}`;
 const TAI_THAM_STACK = `(${TAI_THAM_CONSONANT})(?:${TAI_THAM_EXTEND}*${TAI_THAM_CONJUNCT})+`;
 const taiThamStack = new RegExp(TAI_THAM_STACK, "gu");
 
+// A Tibetan subjoined consonant (U+0F90–U+0FBC) already stacks under the letter before it (སྒྲ, སྐ).
+const LONE_TIBETAN_STACK = "^\\p{sc=Tibetan}\\p{M}*[\u0F90-\u0FBC]";
+
 // A Brahmic virama or Khmer coeng joins the next consonant of its own script into one conjunct (क्ष, ক্ষ, ខ្ម, က္က, ᬓ᭄ᬱ, ꦏ꧀ꦱ).
 // Malayalam virama + ZWJ spells a legacy chillu (ര്\u200D = ർ), not a conjunct, so it takes no optional ZWJ.
 const INDIC_CONJUNCTS = [
@@ -26,7 +29,7 @@ const LONE_INDIC_CONJUNCT = INDIC_CONJUNCTS.map(
   ([script, pattern]) => `^\\p{sc=${script}}\\p{M}*${pattern}`,
 ).join("|");
 const LONE_STACK = new RegExp(
-  `\u17D2|${STACKED_CONJUNCT}|${TAI_THAM_STACK}|${LONE_INDIC_CONJUNCT}`,
+  `\u17D2|${STACKED_CONJUNCT}|${TAI_THAM_STACK}|${LONE_INDIC_CONJUNCT}|${LONE_TIBETAN_STACK}`,
   "u",
 );
 const GLYPH = new RegExp(`${TAI_THAM_STACK}\\p{M}*|\\P{M}(?:${CONJUNCT}|\\p{M})*`, "gu");
