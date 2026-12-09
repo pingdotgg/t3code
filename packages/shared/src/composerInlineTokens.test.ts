@@ -156,6 +156,43 @@ describe("collectComposerInlineTokens", () => {
     expect(collectComposerInlineTokens("看 [a.md](a.md)。谢谢")).toEqual([
       { type: "mention", value: "a.md", source: "[a.md](a.md)", start: 2, end: 14 },
     ]);
+    expect(collectComposerInlineTokens("看（[a.md](a.md)）谢谢")).toEqual([
+      { type: "mention", value: "a.md", source: "[a.md](a.md)", start: 2, end: 14 },
+    ]);
+  });
+
+  it("keeps raw full-width punctuation in file link paths", () => {
+    expect(collectComposerInlineTokens("[a.md](資料（[旧]/a.md) ")).toEqual([
+      {
+        type: "mention",
+        value: "資料（[旧]/a.md",
+        source: "[a.md](資料（[旧]/a.md)",
+        start: 0,
+        end: 19,
+      },
+    ]);
+    expect(collectComposerInlineTokens("[報告（~旧）.md](報告（~旧）.md) ")).toEqual([
+      {
+        type: "mention",
+        value: "報告（~旧）.md",
+        source: "[報告（~旧）.md](報告（~旧）.md)",
+        start: 0,
+        end: 22,
+      },
+    ]);
+  });
+
+  it("finds a file link after unclosed ones in full-width text", () => {
+    const unclosed = "（[a.md](aaaaaaaa".repeat(30_000);
+    expect(collectComposerInlineTokens(`${unclosed} （[b.md](b.md)）`)).toEqual([
+      {
+        type: "mention",
+        value: "b.md",
+        source: "[b.md](b.md)",
+        start: unclosed.length + 2,
+        end: unclosed.length + 14,
+      },
+    ]);
   });
 
   it("keeps a file link chip inside bold, italic or strikethrough markers", () => {
@@ -168,6 +205,13 @@ describe("collectComposerInlineTokens", () => {
     expect(collectComposerInlineTokens("~~[a.md](a.md)~~ now")).toEqual([
       { type: "mention", value: "a.md", source: "[a.md](a.md)", start: 2, end: 14 },
     ]);
+  });
+
+  it("keeps a file link chip wrapped in parentheses", () => {
+    expect(collectComposerInlineTokens("See ([a.md](a.md)) ")).toEqual([
+      { type: "mention", value: "a.md", source: "[a.md](a.md)", start: 5, end: 17 },
+    ]);
+    expect(composerFileLinksToPlainText("See ([a.md](a.md))")).toBe("See (a.md)");
   });
 
   it("leaves a context reference link alone", () => {
