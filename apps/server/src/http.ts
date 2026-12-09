@@ -796,8 +796,10 @@ export const layerAssetRoute = HttpRouter.add(
       );
     });
     // A bound link ends with its session, so a browser may keep the bytes but must ask again
-    // before reusing them. That request is admitted, or refused, like any other.
-    return link.boundSessionId === undefined
+    // before reusing them. That request is admitted, or refused, like any other. A response
+    // that already forbids storing, such as a page carrying a document proof, stays that way.
+    return link.boundSessionId === undefined ||
+      /\bno-store\b/i.test(response.headers["cache-control"] ?? "")
       ? response
       : HttpServerResponse.setHeader(response, "cache-control", "private, no-cache");
   }),

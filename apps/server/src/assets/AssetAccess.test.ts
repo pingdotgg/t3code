@@ -2007,6 +2007,35 @@ describe("AssetAccess", () => {
         );
         expect(revalidated.status).toBe(304);
         expect(revalidated.headers.get("cache-control")).toBe("private, no-cache");
+
+        // A response that already forbids storing, such as an MCP app page carrying its
+        // document proof, is not loosened to "ask again".
+        const proofPage = yield* Effect.gen(function* () {
+          const config = yield* ServerConfig.ServerConfig;
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const attachmentId = "thread-1-00000000-0000-4000-8000-000000000041-html";
+          yield* fs.makeDirectory(config.attachmentsDir, { recursive: true });
+          yield* fs.writeFileString(
+            path.join(config.attachmentsDir, `${attachmentId}.html`),
+            "<!doctype html><p>app</p>",
+          );
+          return yield* issueAssetUrl({
+            resource: {
+              _tag: "attachment",
+              attachmentId,
+              disposition: "inline",
+              renderIntent: "mcp-app",
+              mcpAppDocumentId: "00000000-0000-4000-8000-000000000001",
+            },
+            boundSessionId: "session-alice",
+          });
+        }).pipe(Effect.provide(shared));
+        const page = yield* Effect.promise(() =>
+          handler(new Request(`http://localhost${proofPage.relativeUrl}`)),
+        );
+        expect(page.status).toBe(200);
+        expect(page.headers.get("cache-control")).toBe("private, no-store");
       }),
     ),
   );
