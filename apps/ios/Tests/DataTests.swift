@@ -432,6 +432,41 @@ final class DataTests: XCTestCase {
         XCTAssertTrue(state.detail.requestItems.isEmpty)
     }
 
+    func testPrivateRequestsStayWithTheirSourceThreadAndCloseWhenAnswered() throws {
+        let secret: JSON = [
+            "type": "secret_request", "id": "key", "threadId": "t", "ordinal": 1, "secretStatus": "pending"
+        ]
+        let link: JSON = [
+            "type": "link_request", "id": "link", "threadId": "t", "ordinal": 4, "linkStatus": "pending"
+        ]
+        var input = snapshot()
+        input["projection"]["visibleTurnItems"] = [
+            ["visibility": "inherited", "sourceThreadId": "parent", "item": secret],
+            ["visibility": "local", "sourceThreadId": "t", "item": link],
+        ]
+        input["projection"]["turnItems"] = [secret, link]
+        let state = try ThreadProjection(snapshot: input)
+        XCTAssertEqual(state.detail.prompts.map(\.kind), [.link])
+
+        var linked = link
+        linked["linkStatus"] = "linked"
+        try state.apply(update(11, "turn-item.updated", linked))
+        XCTAssertTrue(state.detail.prompts.isEmpty)
+
+        input["projection"]["visibleTurnItems"] = [["item": reply]]
+        input["projection"]["turnItems"] = [secret]
+        let older = try ThreadProjection(snapshot: input)
+        XCTAssertEqual(older.detail.prompts.map(\.kind), [.secret])
+        var answered = secret
+        answered["secretStatus"] = "saved"
+        try older.apply(update(11, "turn-item.updated", answered))
+        try older.prepend([
+            "items": [["visibility": "local", "sourceThreadId": "t", "item": secret]], "hasMoreHistory": false
+        ], requestedCursor: "before")
+        XCTAssertTrue(older.detail.prompts.isEmpty)
+        XCTAssertEqual(older.detail.items.first?.raw["secretStatus"], "saved")
+    }
+
     func testOutOfWindowApprovalAndProviderCapabilitiesFollowLiveState() throws {
         var input = snapshot()
         let card: JSON = ["type": "approval_request", "id": "old", "requestId": "ask", "prompt": "Continue?"]

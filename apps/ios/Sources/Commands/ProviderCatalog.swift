@@ -92,6 +92,8 @@ struct ProviderCatalog: Equatable, Sendable {
     let supportsIssueLinkedThreads: Bool
     let supportsFreshContext: Bool
     let supportsHandoff: Bool
+    let supportsPeerLinkPairingCodes: Bool
+    let secretSources: [SecretSource]
     let hiddenThreadTags: Set<String>
     let snoozePresets: [JSON]?
     let supportsThreadAutoSettle: Bool
@@ -121,6 +123,8 @@ struct ProviderCatalog: Equatable, Sendable {
         supportsThreadAutoSettle = capabilities["threadAutoSettleOptOut"].bool == true
         supportsHandoff = capabilities["peerLinks"].bool == true &&
             settings["linkedEnvironmentsEnabled"].bool == true
+        supportsPeerLinkPairingCodes = capabilities["peerLinkPairingCodes"].bool == true
+        secretSources = SecretSource.configured(in: config)
         favorites = settings["favorites"].array ?? []
         let drivers = limits["providers"]["allowedDrivers"].array?.compactMap(\.string)
         let ceiling = limits["maxRuntimeMode"].string.flatMap { Self.modes.firstIndex(of: $0) }

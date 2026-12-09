@@ -81,7 +81,7 @@ final class ThreadProjection {
         }
         var planBodies: [String: JSON] = [:]
         for row in visible {
-            let raw = restoreBody(row["item"])
+            let raw = restoreBody(projectedItem(row))
             guard let item = timelineItem(raw), indices[item.id] == nil else { continue }
             if cursor != nil, topSeam == nil { topSeam = HistorySeam(raw) }
             index(item, at: detail.items.count)
@@ -307,10 +307,23 @@ final class ThreadProjection {
         return .object(fields)
     }
 
+    // A fork can display an unanswered card. Only the thread that owns it may answer.
+    private func projectedItem(_ projection: JSON) -> JSON {
+        var item = projection["item"]
+        guard let card = ThreadPrompt.appRequest(item) else { return item }
+        let needsOwner = card.kind == .secret || card.kind == .link
+        if ((needsOwner || projection["visibility"] != .null) && projection["visibility"] != "local") ||
+            (projection["sourceThreadId"] != .null && projection["sourceThreadId"].string != detail.thread.id) ||
+            item["threadId"].string != detail.thread.id {
+            item["requestFromOtherThread"] = true
+        }
+        return item
+    }
+
     private func retainControlItem(_ row: JSON) {
         if let source = row["threadId"].string, source != detail.thread.id { return }
         if let request = row["requestId"].string { requestItems[request] = row }
-        if row["type"] == "handoff_request" || row["type"] == "feedback_request", let id = row["id"].string {
+        if ThreadPrompt.appRequest(row) != nil, row["requestFromOtherThread"] != true, let id = row["id"].string {
             appRequests[id] = row
         }
         if row["type"] == "run_interrupt_request", let id = row["id"].string, let run = row["runId"].string {
@@ -328,7 +341,7 @@ final class ThreadProjection {
 
     private func refreshRequests() {
         let pending = appRequests.values.filter {
-            guard $0["handoffStatus"] == "pending" || $0["feedbackStatus"] == "pending" else { return false }
+            guard ThreadPrompt.appRequest($0)?.pending == true else { return false }
             return detail.rewindRuns[$0["runId"].string ?? ""]?["status"] != "rolled_back"
         }.sorted { ($0["ordinal"].int ?? 0) < ($1["ordinal"].int ?? 0) }
         detail.requestItems = detail.pendingRequests.compactMap { requestItems[$0["id"].string ?? ""] } + pending
@@ -515,7 +528,7 @@ final class ThreadProjection {
         guard let item = timelineItem(row) else { return false }
         let ordinal = row["ordinal"].int ?? 0
         retainControlItem(row)
-        let request = row["requestId"].string != nil || row["type"] == "handoff_request" || row["type"] == "feedback_request"
+        let request = row["requestId"].string != nil || ThreadPrompt.appRequest(row) != nil
         let interrupt = row["type"] == "run_interrupt_request" || row["type"] == "run_interrupt_result"
         if interrupt { refreshStop() }
         if request { refreshRequests() }
@@ -624,7 +637,7 @@ final class ThreadProjection {
         let next = page["nextCursor"].string
         guard let rows = page["items"].array, next != requestedCursor, next != "",
               page["hasMoreHistory"].bool == (next != nil) else { throw WorkspaceReadError.invalidPage }
-        let items = rows.map { $0["item"] }
+        let items = rows.map(projectedItem)
         if let workAnchor {
             try mergeWork(items, anchorID: workAnchor, next: next)
             mergeSubagents(page)
@@ -681,7 +694,7 @@ final class ThreadProjection {
                 return detail.items[index]
             }
             var raw = source
-            if raw["threadId"].string == detail.thread.id {
+            if raw["threadId"].string == detail.thread.id, raw["requestFromOtherThread"] != true {
                 if let edit = unloadedEdits.removeValue(forKey: id) {
                     raw = edit
                     if source["deferredWork"] != .null { raw["deferredWork"] = source["deferredWork"] }
@@ -690,7 +703,7 @@ final class ThreadProjection {
                 } else if let request = appRequests[id] {
                     raw = request
                 }
-                if raw["requestId"].string != nil || raw["type"] == "handoff_request" || raw["type"] == "feedback_request" {
+                if raw["requestId"].string != nil || ThreadPrompt.appRequest(raw) != nil {
                     retainControlItem(raw)
                 }
             }

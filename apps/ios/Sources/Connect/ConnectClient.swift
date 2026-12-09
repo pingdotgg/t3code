@@ -22,6 +22,11 @@ final class ConnectClient {
     private let relay = ConnectRelay()
     private let auth = EnvironmentAuth.shared
     private var approvals = ConnectApprovals()
+    private var listing: (session: ConnectSession, machines: [LinkedEnvironment])?
+    var listedMachines: [LinkedEnvironment] {
+        guard let listing, session == listing.session else { return [] }
+        return listing.machines
+    }
     private var chooseAccount: Bool {
         get { UserDefaults.standard.bool(forKey: "connect-choose-account") }
         set { UserDefaults.standard.set(newValue, forKey: "connect-choose-account") }
@@ -75,6 +80,7 @@ final class ConnectClient {
 
     func signOut(_ current: ConnectSession, detach: @MainActor @Sendable ([SavedEnvironment]) -> Void) async throws {
         guard clerk.session == nil || clerk.session?.id == current.id else { throw ConnectError.signedOut }
+        listing = nil
         approvals = ConnectApprovals()
         try await auth.signOut(current, detach: detach)
         try await finishSignOut()
@@ -98,6 +104,7 @@ final class ConnectClient {
     func switchAccount(_ change: EnvironmentAuth.AccountSwitch,
                        detach: @MainActor @Sendable ([SavedEnvironment]) -> Void) async throws {
         guard session == change.session else { throw ConnectError.signedOut }
+        listing = nil
         approvals = ConnectApprovals()
         try await auth.switchAccount(change, detach: detach)
     }
@@ -117,6 +124,7 @@ final class ConnectClient {
         try await auth.requireAccount(current.account)
         let result = try await relay.list(token: token(for: current))
         guard session == current else { throw ConnectError.signedOut }
+        listing = (current, result)
         chooseAccount = false
         return result
     }

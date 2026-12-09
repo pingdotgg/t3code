@@ -1,7 +1,7 @@
 import Foundation
 
 struct ThreadPrompt: Equatable, Sendable {
-    enum Kind: Sendable { case approval, questions, plan, feedback, handoff, usage }
+    enum Kind: Sendable { case approval, questions, plan, feedback, handoff, usage, secret, link }
     struct Key: Hashable {
         let thread: String
         let id: String
@@ -22,6 +22,8 @@ struct ThreadPrompt: Equatable, Sendable {
         case .questions: String(localized: "Answer questions")
         case .plan: String(localized: "Review plan")
         case .feedback: String(localized: "Feedback for the T3 team")
+        case .secret: String(localized: "Secret request")
+        case .link: String(localized: "Link a machine")
         case .handoff:
             switch item["state"].string {
             case "departed": String(localized: "Open moved thread")
@@ -39,6 +41,8 @@ struct ThreadPrompt: Equatable, Sendable {
         case .questions: "questionmark.bubble"
         case .plan: "list.bullet.clipboard"
         case .feedback: "text.bubble"
+        case .secret: "lock"
+        case .link: "link"
         case .handoff: "arrow.right.arrow.left"
         case .usage: "gauge.with.dots.needle.100percent"
         }
@@ -50,6 +54,13 @@ struct ThreadPrompt: Equatable, Sendable {
         case .questions: item["questions"][0]["question"].string
         case .plan: nil
         case .feedback: item["preview"]["subject"].string
+        case .secret: item["label"].string
+        case .link:
+            if let address = item["url"].string {
+                URL(string: address).flatMap { try? PairingLink.origin($0) }?.absoluteString
+            } else {
+                item["label"].string ?? item["hint"].string
+            }
         case .handoff: item["label"].string
         case .usage: item["usageLimitResetAt"].workspaceDate?.formatted(date: .abbreviated, time: .shortened)
         }
@@ -62,6 +73,8 @@ struct ThreadPrompt: Equatable, Sendable {
         case dismiss
         case implement(String)
         case feedback(send: Bool, includeConversation: Bool)
+        case secret(SecretAnswer)
+        case link(LinkRequestAnswer)
         case move(environment: String, project: String?)
         case cancelMove
         case recovery(JSON)
@@ -69,6 +82,16 @@ struct ThreadPrompt: Equatable, Sendable {
 }
 
 extension ThreadPrompt {
+    static func appRequest(_ item: JSON) -> (kind: Kind, pending: Bool)? {
+        switch item["type"].string {
+        case "feedback_request": (.feedback, item["feedbackStatus"] == "pending")
+        case "handoff_request": (.handoff, item["handoffStatus"] == "pending")
+        case "secret_request": (.secret, item["secretStatus"] == "pending")
+        case "link_request": (.link, item["linkStatus"] == "pending")
+        default: nil
+        }
+    }
+
     func feedbackPreview(includingConversation: Bool) -> JSON {
         var preview = item["preview"]
         if includingConversation, item["conversationTrace"] != .null { preview["trace"] = item["conversationTrace"] }
@@ -116,14 +139,10 @@ extension ThreadDetail {
             )
         }
         for item in requestItems where item["threadId"].string == thread.id {
-            guard let id = item["id"].string else { continue }
-            if item["type"] == "feedback_request", item["feedbackStatus"] == "pending" {
-                result.append(ThreadPrompt(threadID: thread.id, id: id, kind: .feedback, request: .null,
-                                           item: item, actionable: true))
-            } else if item["type"] == "handoff_request", item["handoffStatus"] == "pending" {
-                result.append(ThreadPrompt(threadID: thread.id, id: id, kind: .handoff, request: .null,
-                                           item: item, actionable: canStartMove))
-            }
+            guard let id = item["id"].string, let card = ThreadPrompt.appRequest(item), card.pending,
+                  item["requestFromOtherThread"] != true else { continue }
+            result.append(ThreadPrompt(threadID: thread.id, id: id, kind: card.kind, request: .null,
+                                       item: item, actionable: card.kind != .handoff || canStartMove))
         }
         let handoff = thread.raw["handoff"]
         if let id = handoff["handoffId"].string {

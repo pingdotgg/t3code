@@ -36,14 +36,30 @@ enum PromptHistory {
             default: String(localized: "Move thread")
             }
             return (title, row["acceptedLabel"].string ?? row["label"].string ?? "", [])
+        case "secret_request":
+            let title: String = switch row["secretStatus"].string {
+            case "pending": row["requestFromOtherThread"] == true ? String(localized: "Waiting in the original thread") : String(localized: "Secret request")
+            case "saved": String(localized: "Saved securely")
+            case "declined": String(localized: "Declined")
+            default: String(localized: "Request ended")
+            }
+            return (title, visibleApprovalText(row["label"].string ?? ""), [])
         case "link_request":
+            if row["linkStatus"] == "failed" {
+                let disabled = row["failure"].string?.contains("Linked environments is off on that machine.") == true
+                let next = disabled ? String(localized: "On the other machine, turn on Linked environments in Settings → Labs.")
+                    : String(localized: "Check the address and access level. Try again with a new pairing code.")
+                return (String(localized: "Could not link machine"), next, [])
+            }
             let title: String = switch row["linkStatus"].string {
             case "linked": String(localized: "Machine linked")
-            case "failed": String(localized: "Could not link machine")
-            case "pending": String(localized: "Review this link request on desktop or web")
+            case "pending": row["requestFromOtherThread"] == true ? String(localized: "Waiting in the original thread") : String(localized: "Link a machine")
+            case "declined": String(localized: "Declined")
             default: String(localized: "Link request closed")
             }
-            return (title, row["linkedLabel"].string ?? row["reason"].string ?? "", [])
+            let access = row["linkedAccess"].string.flatMap(PeerLinkAccess.init)?.title
+            let text = [row["linkedLabel"].string ?? row["reason"].string, access].compactMap { $0 }.joined(separator: " · ")
+            return (title, visibleApprovalText(text), [])
         default:
             return nil
         }

@@ -43,11 +43,13 @@
 "1 day" = "1日";
 "1 hour" = "1 時間";
 "1 token" = "1 トークン";
+"Check the address and access level. Try again with a new pairing code." = "アドレスとアクセス権を確認し、新しいペアリングコードでもう一度お試しください。";
 "CPU overload" = "CPU の過負荷";
 "Cancel send" = "送信をキャンセル";
 "Changes in preview (%lld)" = "プレビューの変更箇所（%lld 件）";
 "Could not read this response." = "この応答を読み上げられませんでした。";
 "Jump to current" = "読み上げ中の位置へ";
+"On the other machine, turn on Linked environments in Settings → Labs." = "接続先のマシンで「設定」→「Labs」の「リンクされた環境」をオンにしてください。";
 "Pause reading" = "読み上げを一時停止";
 "Play in background" = "バックグラウンドで再生";
 "Play preview" = "プレビューを再生";
@@ -84,6 +86,7 @@
 "A view with this name already exists." = "この名前のビューはすでに存在します。";
 "About" = "このアプリについて";
 "Access" = "アクセス";
+"Access for agents on %@" = "%@ 上のエージェントのアクセス権";
 "Accessibility" = "アクセシビリティ";
 "Account" = "アカウント";
 "Account name" = "アカウント名";
@@ -113,6 +116,7 @@
 "Add to thread" = "スレッドに追加";
 "Added" = "追加";
 "Adding this project creates the folder if needed." = "プロジェクトの追加時に必要に応じてフォルダを作成します。";
+"Address" = "アドレス";
 "After each turn" = "ターンごと";
 "Agent activity" = "エージェントの状況";
 "Agent" = "エージェント";
@@ -136,6 +140,7 @@
 "All reviews" = "すべてのレビュー";
 "All states" = "すべての状態";
 "All threads" = "すべてのスレッド";
+"Allow commands and edits without asking." = "確認せずにコマンドの実行と編集を許可します。";
 "Allow retries and repair" = "再試行と修復を許可";
 "Allow" = "許可";
 "Allow %@ to run %@?" = "%1$@ が %2$@ を実行することを許可しますか？";
@@ -149,9 +154,12 @@
 "Allow usage access for %@?" = "%@ の使用状況へのアクセスを許可しますか？";
 "Allowed for this session" = "このセッションで許可済み";
 "Allowed once" = "今回のみ許可済み";
+"Already linked" = "リンク済み";
+"Already linked · %@" = "リンク済み · %@";
 "Always allowed" = "常に許可済み";
 "An agent is working in this checkout." = "このチェックアウトでエージェントが作業中です。";
 "Android Emulator" = "Android エミュレータ";
+"Another address…" = "別のアドレス…";
 "another machine" = "別のマシン";
 "Answer questions" = "質問に回答";
 "Answered %@" = "「%@」と回答";
@@ -167,6 +175,7 @@
 "Approval request" = "承認リクエスト";
 "Approval" = "承認";
 "Approve" = "承認";
+"Approve edits automatically and ask before other actions." = "編集は自動で承認し、それ以外の操作は実行前に確認します。";
 "Approve only if the device you are connecting shows this code.\n\n%@" = "接続するデバイスにこのコードが表示されている場合のみ承認してください。\n\n%@";
 "Approve this device in Sharing & access on the host." = "ホストの「共有とアクセス」でこのデバイスを承認してください。";
 "Approved" = "承認済み";
@@ -175,8 +184,10 @@
 "Archived thread" = "アーカイブ済みのスレッド";
 "Archived threads" = "アーカイブ済みのスレッド";
 "Arrange threads" = "スレッドを並べ替え";
+"Ask before commands and file changes." = "コマンドの実行やファイルの変更の前に確認します。";
 "Ask for approval" = "承認を求める";
 "Ask the agent first" = "先にエージェントに質問";
+"Ask the agent for a new link request." = "エージェントに新しいリンクリクエストを送るよう依頼してください。";
 "Ask your workspace admin to increase your ChatGPT usage limit." = "ワークスペース管理者に ChatGPT の使用上限の引き上げを依頼してください。";
 "Assigned to you" = "自分が担当";
 "Assignee" = "担当者";
@@ -254,6 +265,7 @@
 "Check the repository or pull request in the link." = "リンク先のリポジトリまたはプルリクエストを確認してください。";
 "Check the sign-in fields and try again." = "サインインの入力内容を確認して、もう一度お試しください。";
 "Check the value and try again." = "値を確認して再試行してください。";
+"Check this address. Your pairing code will be sent there." = "このアドレスを確認してください。ペアリングコードはここに送信されます。";
 "Check this terminal before inserting." = "挿入する前にこのターミナルを確認してください。";
 "Checking model…" = "モデルを確認中…";
 "Checking out files" = "ファイルをチェックアウトしています";
@@ -275,6 +287,7 @@
 "Choose files" = "ファイルを選択";
 "Choose files for this page?" = "このページ用のファイルを選択しますか？";
 "Choose files totaling less than 100 MB." = "ファイルの合計を100 MB未満にしてください。";
+"Choose machine" = "マシンを選択";
 "Choose up to 20 files." = "ファイルは20個まで選択できます。";
 "Choose up to four shortcuts. Drag to reorder." = "ショートカットを最大4つ選択できます。ドラッグして並べ替えられます。";
 "Choose what to keep. Save separately to update the server." = "残す内容を選んでください。サーバー上のファイルを更新するには、その後で保存してください。";
@@ -358,6 +371,10 @@
 "Copy address" = "アドレスをコピー";
 "Copy All" = "すべてコピー";
 "Copy as Markdown" = "Markdown としてコピー";
+"Could not answer the request. Check the thread and try again." = "リクエストに回答できませんでした。スレッドを確認して、もう一度お試しください。";
+"Could not get a pairing code. Enter a code from that machine." = "ペアリングコードを取得できませんでした。リンク先のマシンで取得したコードを入力してください。";
+"Could not load linked machines. Close this request and try again." = "リンク済みのマシンを読み込めませんでした。このリクエストを閉じて、もう一度お試しください。";
+"Create a link in Sharing & access on the other machine, then paste its code here." = "もう一方のマシンの「共有とアクセス」でリンクを作成し、そのコードをここに貼り付けてください。";
 "Delete thread…" = "スレッドを削除…";
 "Discard all messages in this draft?" = "この下書きのすべてのメッセージを破棄しますか？";
 "Drag code" = "コードをドラッグ";
@@ -550,6 +567,7 @@
 "Enter 10 to 3600 seconds. Leave empty for 120." = "10～3600秒で入力してください。空欄なら120秒です。";
 "Enter a file name without a path." = "パスを含めずにファイル名を入力してください。";
 "Enter a name for this view." = "このビューの名前を入力してください。";
+"Enter a pairing code instead" = "代わりにペアリングコードを入力";
 "Enter a path on the host. This connection cannot list folders." = "ホスト上のパスを入力してください。この接続ではフォルダを一覧表示できません。";
 "Enter a reason for this answer." = "回答の理由を入力してください。";
 "Enter a T3 Code pairing link or server address." = "T3 Code のペアリングリンクまたはサーバーアドレスを入力してください。";
@@ -726,6 +744,7 @@
 "Keep the current draft?" = "現在の下書きを残しますか？";
 "Keep the original" = "元のファイルを残す";
 "Keep threads with open pull requests" = "未処理のプルリクエストがあるスレッドを保持";
+"Kept out of chat. This agent’s commands can read the private files for 24 hours." = "内容はチャットに表示されません。このエージェントが実行するコマンドは、24 時間にわたって非公開ファイルを読み取れます。";
 "Labels" = "ラベル";
 "Language" = "言語";
 "Larger" = "大きくする";
@@ -738,9 +757,15 @@
 "Light" = "ライト";
 "Limits checked %@" = "上限の確認日時 %@";
 "Limits" = "上限";
+"Link" = "リンク";
+"Link %@ to %@?" = "%1$@ を %2$@ にリンクしますか？";
+"Link a machine" = "マシンをリンク";
 "Link current thread" = "現在のスレッドをリンク";
+"Link from %@?" = "%@ からリンクしますか？";
 "Link request closed" = "リンクリクエスト終了";
+"Linked" = "リンク済み";
 "Linked thread · Read only" = "リンク先のスレッド · 読み取り専用";
+"Link…" = "リンク…";
 "Live Activities" = "ライブアクティビティ";
 "Live" = "ライブ";
 "Load earlier comments" = "以前のコメントを読み込む";
@@ -946,6 +971,7 @@
 "One person can use this link to read the full thread, including command output and reasoning, for 24 hours." = "このリンクで1人が24時間、コマンド出力や推論を含むスレッド全体を閲覧できます。";
 "Only people with access to this environment can open the thread link." = "この環境にアクセスできる人だけがスレッドのリンクを開けます。";
 "Only the first results are shown. Refine your search to see more." = "他にも検索結果があります。表示するには検索を絞り込んでください。";
+"Open %@" = "%@ を開く";
 "Open T3 to refresh" = "T3を開いて更新";
 "Open" = "開く";
 "Open a writable draft first." = "先に編集可能な下書きを開いてください。";
@@ -997,6 +1023,7 @@
 "Paste" = "貼り付け";
 "Paste as Text" = "テキストとしてペースト";
 "Paste multiple lines?" = "複数行をペーストしますか？";
+"Paste the secret" = "シークレットを貼り付け";
 "Pasted text is too large for this message. Remove some text or an attachment, then paste again." = "ペーストしたテキストが長すぎます。メッセージの一部か添付ファイルを削除してから、もう一度ペーストしてください。";
 "Pause" = "一時停止";
 "Pause live output" = "出力の更新を一時停止";
@@ -1056,6 +1083,7 @@
 "Reactions" = "リアクション";
 "Read a resource from %@?" = "%@ からリソースを読み取りますか？";
 "Read only" = "読み取り専用";
+"Read projects and threads without making changes." = "プロジェクトとスレッドを変更せずに閲覧します。";
 "Reading repository…" = "リポジトリを読み込んでいます…";
 "Reason" = "理由";
 "Reasoning" = "推論";
@@ -1132,6 +1160,7 @@
 "Request changes" = "変更をリクエスト";
 "Request copied" = "リクエストをコピーしました";
 "Request details are unavailable. Load earlier messages and try again." = "リクエストの詳細がありません。過去のメッセージを読み込んで再試行してください。";
+"Request ended" = "リクエスト終了";
 "Request field" = "リクエストのフィールド";
 "Request filter" = "リクエストフィルタ";
 "Requested model unavailable. Uses %@ · %@." = "指定のモデルは使えません。%@ · %@ を使用します。";
@@ -1193,7 +1222,6 @@
 "Review prompt" = "プロンプトを確認";
 "Review required" = "レビューが必要";
 "Review the draft before sending." = "送信前に下書きを確認してください。";
-"Review this link request on desktop or web" = "デスクトップまたはウェブでリンクリクエストを確認してください";
 "Review usage access" = "使用状況へのアクセスを確認";
 "Review Usage in ChatGPT settings." = "ChatGPT で使用量の設定を確認してください。";
 "Review what the T3 team will receive. Sending is optional." = "T3 チームに送信される内容を確認してください。送信は任意です。";
@@ -1201,6 +1229,7 @@
 "Reviews" = "レビュー";
 "Revoke" = "取り消す";
 "Revoke access for %@?" = "%@ のアクセスを取り消しますか？";
+"Revoke this link in Sharing & access on the other machine." = "このリンクは、もう一方のマシンの「共有とアクセス」で解除できます。";
 "Rewind chat and keep files" = "ファイルを保持してチャットを巻き戻す";
 "Rewind files too" = "ファイルも元に戻す";
 "Rewind removes this message and all later messages. Your prompt and attachments return to your draft." = "このメッセージ以降のすべてのメッセージを削除します。入力内容と添付ファイルは下書きに戻ります。";
@@ -1228,6 +1257,7 @@
 "Same repository" = "同じリポジトリ";
 "Same repository path" = "同じリポジトリパス";
 "Save checked edits" = "確認済みの編集を保存";
+"Save securely" = "安全に保存";
 "Save the current text before restoring this message." = "このメッセージを復元する前に、現在のテキストを保存してください。";
 "Save" = "保存";
 "Save a Copy" = "コピーを保存";
@@ -1263,6 +1293,7 @@
 "Saved address" = "保存済みのアドレス";
 "Saved on the server. Recovery copies are on this device." = "サーバーに保存しました。バックアップはこのデバイスにあります。";
 "Saved on this device" = "このデバイスに保存済み";
+"Saved securely" = "安全に保存しました";
 "Save…" = "保存…";
 "Saving…" = "保存しています…";
 "Schedule" = "スケジュール";
@@ -1280,6 +1311,7 @@
 "Search threads and messages" = "スレッドとメッセージを検索";
 "Search workspace" = "ワークスペースを検索";
 "Searching messages…" = "メッセージを検索しています…";
+"Secret request" = "シークレットのリクエスト";
 "See working agents and requests that need attention." = "実行中のエージェントや対応が必要なリクエストを確認できます。";
 "Select a model to continue." = "続けるにはモデルを選択してください。";
 "Select a thread" = "スレッドを選択";
@@ -1432,6 +1464,7 @@
 "Stopped" = "停止済み";
 "Stopping…" = "停止しています…";
 "Storage unavailable" = "ストレージを利用できません";
+"Stored securely on %@. The agent does not see the value." = "値は %@ に安全に保存されます。エージェントには表示されません。";
 "Subagent" = "サブエージェント";
 "Subagent work" = "サブエージェントの作業";
 "Subject" = "件名";
@@ -1441,6 +1474,7 @@
 "Submodules" = "サブモジュール";
 "Subscription usage" = "サブスクリプションの使用状況";
 "Supervised" = "要承認";
+"Supported providers approve routine actions. Others still ask." = "対応するプロバイダーは日常的な操作を自動で承認します。それ以外のプロバイダーは引き続き確認を求めます。";
 "Switch" = "切り替える";
 "Switch T3 Connect accounts?" = "T3 Connect のアカウントを切り替えますか？";
 "Switch to %@" = "%@ に切り替え";
@@ -1708,6 +1742,7 @@
 "Use %@." = "%@ を使用";
 "Use /compact in an existing thread without attachments." = "既存のスレッドで添付ファイルなしで /compact を使ってください。";
 "Use 80 characters or fewer." = "80 文字以内で入力してください。";
+"Use a 1Password reference like op://vault/item/field." = "op://vault/item/field のような 1Password の参照を使用してください。";
 "Use a config folder on %@ where you already signed in with the Claude CLI." = "%@ で、Claude CLI を使ってすでにサインインした設定フォルダーを指定してください。";
 "Use a path under body, headers or query. Every filter must match." = "body、headers、query のいずれかの配下のパスを使います。すべてのフィルタに一致する必要があります。";
 "Use a request field such as %@. Leave empty to turn off." = "%@ などのリクエストフィールドを使用します。空欄にすると無効になります。";
@@ -1723,6 +1758,7 @@
 "Use T3 Connect" = "T3 Connect を使う";
 "Use the full sign-in page to finish signing in." = "サインインページを開いてサインインを完了してください。";
 "Use the keyboard button to type in the selected field." = "キーボードボタンで選択した欄に入力します。";
+"Use this link" = "このリンクを使用";
 "Use this value" = "この値を使用";
 "Use up to 64 characters. Tags are case-sensitive." = "64文字以内で入力してください。タグは大文字と小文字を区別します。";
 "Use worktree" = "ワークツリーを使用";
@@ -1745,6 +1781,7 @@
 "Waiting for approval" = "承認を待っています";
 "Waiting for sign-in…" = "サインインを待機中…";
 "Waiting for terminal output…" = "ターミナルの出力を待機中…";
+"Waiting in the original thread" = "元のスレッドで待機中";
 "Wake now" = "今すぐ再開";
 "Wake time" = "再開時刻";
 "Warnings on %lld machines" = "%lld 台のマシンで警告";

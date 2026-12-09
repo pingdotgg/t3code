@@ -247,6 +247,12 @@ struct TimelineRow {
             case .plan:
                 return Header(title: item.stepTitle, icon: "checklist")
             case .system:
+                if let request = ThreadPrompt.appRequest(item.raw), request.kind == .secret || request.kind == .link {
+                    return item.title.map {
+                        Header(title: $0, icon: request.kind == .secret ? "lock" : "link",
+                               action: request.pending && item.raw["requestFromOtherThread"] != true)
+                    }
+                }
                 return item.title.map { Header(title: $0, icon: "info.circle", failed: item.failed) }
             case .assistant where item.text.isEmpty && item.isStreaming:
                 return Header(title: String(localized: "Working"), icon: "ellipsis", active: true)

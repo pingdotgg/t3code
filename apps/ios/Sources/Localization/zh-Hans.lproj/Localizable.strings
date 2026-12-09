@@ -43,11 +43,13 @@
 "1 day" = "1 天";
 "1 hour" = "1 小时";
 "1 token" = "1 token";
+"Check the address and access level. Try again with a new pairing code." = "检查地址和访问级别，然后使用新的配对码重试。";
 "CPU overload" = "CPU 过载";
 "Cancel send" = "取消发送";
 "Changes in preview (%lld)" = "预览中的更改（%lld 处）";
 "Could not read this response." = "无法朗读此回复。";
 "Jump to current" = "跳到当前位置";
+"On the other machine, turn on Linked environments in Settings → Labs." = "在另一台机器上，前往“设置 → Labs”并启用“关联环境”。";
 "Pause reading" = "暂停朗读";
 "Play in background" = "在后台播放";
 "Play preview" = "播放试听";
@@ -84,6 +86,7 @@
 "A view with this name already exists." = "已存在同名视图。";
 "About" = "关于";
 "Access" = "访问权限";
+"Access for agents on %@" = "%@ 上智能体的访问权限";
 "Accessibility" = "无障碍";
 "Account" = "账户";
 "Account name" = "账户名称";
@@ -113,6 +116,7 @@
 "Add to thread" = "添加到会话";
 "Added" = "已添加";
 "Adding this project creates the folder if needed." = "添加项目时会按需创建文件夹。";
+"Address" = "地址";
 "After each turn" = "每轮结束后";
 "Agent activity" = "智能体活动";
 "Agent" = "智能体";
@@ -136,6 +140,7 @@
 "All reviews" = "所有审查";
 "All states" = "所有状态";
 "All threads" = "全部会话";
+"Allow commands and edits without asking." = "允许执行命令和编辑，无需询问。";
 "Allow retries and repair" = "允许重试和修复";
 "Allow" = "允许";
 "Allow %@ to run %@?" = "允许 %@ 运行 %@？";
@@ -149,9 +154,12 @@
 "Allow usage access for %@?" = "允许访问 %@ 的用量数据？";
 "Allowed for this session" = "本次会话已允许";
 "Allowed once" = "已允许一次";
+"Already linked" = "已关联";
+"Already linked · %@" = "已关联 · %@";
 "Always allowed" = "始终允许";
 "An agent is working in this checkout." = "智能体正在使用此工作副本。";
 "Android Emulator" = "Android 模拟器";
+"Another address…" = "其他地址…";
 "another machine" = "另一台机器";
 "Answer questions" = "回答问题";
 "Answered %@" = "已回答“%@”";
@@ -167,6 +175,7 @@
 "Approval request" = "审批请求";
 "Approval" = "审批";
 "Approve" = "批准";
+"Approve edits automatically and ask before other actions." = "自动批准编辑，执行其他操作前先询问。";
 "Approve only if the device you are connecting shows this code.\n\n%@" = "仅当要连接的设备显示以下代码时才批准。\n\n%@";
 "Approve this device in Sharing & access on the host." = "请在主机的“共享与访问”中批准此设备。";
 "Approved" = "已批准";
@@ -175,8 +184,10 @@
 "Archived thread" = "已归档的会话";
 "Archived threads" = "已归档会话";
 "Arrange threads" = "整理会话";
+"Ask before commands and file changes." = "执行命令或修改文件前先询问。";
 "Ask for approval" = "请求批准";
 "Ask the agent first" = "先问问智能体";
+"Ask the agent for a new link request." = "请让智能体重新发送关联请求。";
 "Ask your workspace admin to increase your ChatGPT usage limit." = "请联系工作区管理员提高你的 ChatGPT 使用限额。";
 "Assigned to you" = "分配给你";
 "Assignee" = "受理人";
@@ -254,6 +265,7 @@
 "Check the repository or pull request in the link." = "检查链接中的仓库或拉取请求。";
 "Check the sign-in fields and try again." = "请检查登录信息后重试。";
 "Check the value and try again." = "请检查该值并重试。";
+"Check this address. Your pairing code will be sent there." = "请核对这个地址。你的配对码将发送到这里。";
 "Check this terminal before inserting." = "插入前请检查此终端。";
 "Checking model…" = "正在检查模型…";
 "Checking out files" = "正在检出文件";
@@ -275,6 +287,7 @@
 "Choose files" = "选择文件";
 "Choose files for this page?" = "为此页面选择文件？";
 "Choose files totaling less than 100 MB." = "所选文件总大小须小于 100 MB。";
+"Choose machine" = "选择机器";
 "Choose up to 20 files." = "最多可选择 20 个文件。";
 "Choose up to four shortcuts. Drag to reorder." = "最多选择四个快捷操作。拖动可调整顺序。";
 "Choose what to keep. Save separately to update the server." = "选择要保留的内容。要更新服务器上的文件，请在此之后保存。";
@@ -358,6 +371,10 @@
 "Copy address" = "复制地址";
 "Copy All" = "全部复制";
 "Copy as Markdown" = "复制为 Markdown";
+"Could not answer the request. Check the thread and try again." = "无法答复请求。请检查会话后重试。";
+"Could not get a pairing code. Enter a code from that machine." = "无法获取配对码。请输入从那台机器获取的配对码。";
+"Could not load linked machines. Close this request and try again." = "无法加载已关联的机器。请关闭此请求后重试。";
+"Create a link in Sharing & access on the other machine, then paste its code here." = "请在另一台机器的“共享与访问”中创建关联，然后将配对码粘贴到这里。";
 "Delete thread…" = "删除对话…";
 "Discard all messages in this draft?" = "要丢弃此草稿中的所有消息吗？";
 "Drag code" = "拖动代码";
@@ -550,6 +567,7 @@
 "Enter 10 to 3600 seconds. Leave empty for 120." = "输入 10 到 3600 秒。留空则为 120 秒。";
 "Enter a file name without a path." = "请输入不含路径的文件名。";
 "Enter a name for this view." = "请输入此视图的名称。";
+"Enter a pairing code instead" = "改为输入配对码";
 "Enter a path on the host. This connection cannot list folders." = "输入主机上的路径。此连接无法列出文件夹。";
 "Enter a reason for this answer." = "请输入选择此答案的原因。";
 "Enter a T3 Code pairing link or server address." = "请输入 T3 Code 配对链接或服务器地址。";
@@ -726,6 +744,7 @@
 "Keep the current draft?" = "保留当前草稿？";
 "Keep the original" = "保留原文件";
 "Keep threads with open pull requests" = "保留有未关闭拉取请求的会话";
+"Kept out of chat. This agent’s commands can read the private files for 24 hours." = "这些信息不会出现在聊天中。此智能体执行的命令可在 24 小时内读取这些私有文件。";
 "Labels" = "标签";
 "Language" = "语言";
 "Larger" = "放大";
@@ -738,9 +757,15 @@
 "Light" = "浅色";
 "Limits checked %@" = "限额检查时间 %@";
 "Limits" = "限额";
+"Link" = "关联";
+"Link %@ to %@?" = "将 %1$@ 关联到 %2$@？";
+"Link a machine" = "关联机器";
 "Link current thread" = "关联当前会话";
+"Link from %@?" = "从 %@ 发起关联？";
 "Link request closed" = "关联请求已关闭";
+"Linked" = "已关联";
 "Linked thread · Read only" = "关联会话 · 只读";
+"Link…" = "关联…";
 "Live Activities" = "实时活动";
 "Live" = "交互";
 "Load earlier comments" = "加载较早的评论";
@@ -946,6 +971,7 @@
 "One person can use this link to read the full thread, including command output and reasoning, for 24 hours." = "一人可通过此链接在 24 小时内阅读完整会话，包括命令输出和推理过程。";
 "Only people with access to this environment can open the thread link." = "只有能访问此环境的人才能打开会话链接。";
 "Only the first results are shown. Refine your search to see more." = "还有更多搜索结果。请细化搜索以查看。";
+"Open %@" = "打开 %@";
 "Open T3 to refresh" = "打开 T3 以刷新";
 "Open" = "打开";
 "Open a writable draft first." = "请先打开可编辑的草稿。";
@@ -997,6 +1023,7 @@
 "Paste" = "粘贴";
 "Paste as Text" = "粘贴为文本";
 "Paste multiple lines?" = "粘贴多行内容？";
+"Paste the secret" = "粘贴凭据";
 "Pasted text is too large for this message. Remove some text or an attachment, then paste again." = "粘贴的文本超出了消息长度限制。请删除部分文本或一个附件，然后重新粘贴。";
 "Pause" = "暂停";
 "Pause live output" = "暂停实时输出";
@@ -1056,6 +1083,7 @@
 "Reactions" = "表情回应";
 "Read a resource from %@?" = "从 %@ 读取资源？";
 "Read only" = "只读";
+"Read projects and threads without making changes." = "查看项目和会话，不做任何更改。";
 "Reading repository…" = "正在读取仓库…";
 "Reason" = "理由";
 "Reasoning" = "推理";
@@ -1132,6 +1160,7 @@
 "Request changes" = "请求修改";
 "Request copied" = "已复制申请";
 "Request details are unavailable. Load earlier messages and try again." = "无法查看请求详情。请加载更早的消息后重试。";
+"Request ended" = "请求已结束";
 "Request field" = "请求字段";
 "Request filter" = "请求筛选条件";
 "Requested model unavailable. Uses %@ · %@." = "所请求的模型不可用。将使用 %@ · %@。";
@@ -1193,7 +1222,6 @@
 "Review prompt" = "检查提示词";
 "Review required" = "需要审查";
 "Review the draft before sending." = "请在发送前检查草稿。";
-"Review this link request on desktop or web" = "请在桌面端或网页端检查此关联请求";
 "Review usage access" = "检查用量访问权限";
 "Review Usage in ChatGPT settings." = "在 ChatGPT 中查看你的用量设置。";
 "Review what the T3 team will receive. Sending is optional." = "请检查 T3 团队将收到的内容。你可以选择是否发送。";
@@ -1201,6 +1229,7 @@
 "Reviews" = "审查";
 "Revoke" = "撤销授权";
 "Revoke access for %@?" = "撤销 %@ 的访问权限？";
+"Revoke this link in Sharing & access on the other machine." = "你可以在另一台机器的“共享与访问”中撤销此关联。";
 "Rewind chat and keep files" = "回退聊天并保留文件";
 "Rewind files too" = "同时还原文件";
 "Rewind removes this message and all later messages. Your prompt and attachments return to your draft." = "回退会移除本条及之后的所有消息。提示词和附件会回到草稿中。";
@@ -1228,6 +1257,7 @@
 "Same repository" = "同一仓库";
 "Same repository path" = "相同的仓库路径";
 "Save checked edits" = "保存已检查的更改";
+"Save securely" = "安全保存";
 "Save the current text before restoring this message." = "请先保存当前文本，再恢复此消息。";
 "Save" = "保存";
 "Save a Copy" = "保存副本";
@@ -1263,6 +1293,7 @@
 "Saved address" = "已保存的地址";
 "Saved on the server. Recovery copies are on this device." = "已保存到服务器。恢复副本保存在此设备上。";
 "Saved on this device" = "已保存在此设备上";
+"Saved securely" = "已安全保存";
 "Save…" = "保存…";
 "Saving…" = "正在保存…";
 "Schedule" = "定时规则";
@@ -1280,6 +1311,7 @@
 "Search threads and messages" = "搜索会话和消息";
 "Search workspace" = "搜索工作区";
 "Searching messages…" = "正在搜索消息…";
+"Secret request" = "凭据请求";
 "See working agents and requests that need attention." = "查看正在工作的智能体和需要处理的请求。";
 "Select a model to continue." = "请选择模型以继续。";
 "Select a thread" = "选择一个会话";
@@ -1432,6 +1464,7 @@
 "Stopped" = "已停止";
 "Stopping…" = "正在停止…";
 "Storage unavailable" = "存储空间不可用";
+"Stored securely on %@. The agent does not see the value." = "该值将安全地存储在 %@ 上。智能体看不到该值。";
 "Subagent" = "子智能体";
 "Subagent work" = "子智能体工作";
 "Subject" = "主题";
@@ -1441,6 +1474,7 @@
 "Submodules" = "子模块";
 "Subscription usage" = "订阅用量";
 "Supervised" = "需审批";
+"Supported providers approve routine actions. Others still ask." = "支持此功能的提供方会批准常规操作。其他提供方仍会先询问。";
 "Switch" = "切换";
 "Switch T3 Connect accounts?" = "切换 T3 Connect 账户？";
 "Switch to %@" = "切换到 %@";
@@ -1708,6 +1742,7 @@
 "Use %@." = "使用 %@";
 "Use /compact in an existing thread without attachments." = "请在已有会话中使用 /compact，不要添加附件。";
 "Use 80 characters or fewer." = "请勿超过 80 个字符。";
+"Use a 1Password reference like op://vault/item/field." = "请使用类似 op://vault/item/field 的 1Password 引用。";
 "Use a config folder on %@ where you already signed in with the Claude CLI." = "请使用 %@ 上已通过 Claude CLI 登录的配置文件夹。";
 "Use a path under body, headers or query. Every filter must match." = "使用 body、headers 或 query 下的路径。所有筛选条件都必须匹配。";
 "Use a request field such as %@. Leave empty to turn off." = "使用 %@ 等请求字段。留空即可关闭。";
@@ -1723,6 +1758,7 @@
 "Use T3 Connect" = "使用 T3 Connect";
 "Use the full sign-in page to finish signing in." = "请在完整的登录页面上完成登录。";
 "Use the keyboard button to type in the selected field." = "使用键盘按钮在所选字段中输入。";
+"Use this link" = "使用此关联";
 "Use this value" = "使用此值";
 "Use up to 64 characters. Tags are case-sensitive." = "最多 64 个字符。标签区分大小写。";
 "Use worktree" = "使用工作树";
@@ -1745,6 +1781,7 @@
 "Waiting for approval" = "等待批准";
 "Waiting for sign-in…" = "正在等待登录…";
 "Waiting for terminal output…" = "正在等待终端输出…";
+"Waiting in the original thread" = "正在原会话中等待";
 "Wake now" = "立即唤醒";
 "Wake time" = "唤醒时间";
 "Warnings on %lld machines" = "%lld 台主机有警告";

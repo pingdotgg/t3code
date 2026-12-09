@@ -2,7 +2,7 @@ import UIKit
 
 final class PromptSheet: UIViewController, UITextViewDelegate {
     let prompt: ThreadPrompt
-    private let machine: String
+    let machine: String
     let draft: PromptDraft
     let enabled: Bool
     let allowsFiles: Bool
@@ -11,6 +11,8 @@ final class PromptSheet: UIViewController, UITextViewDelegate {
     var openThread: ((String, String) -> Void)?
     var dismissFailedMove: (() -> Void)?
     var moveOptions: (() async throws -> [JSON])?
+    weak var requestWorkspace: WorkspaceController?
+    var clearPrivateInput: (() -> Void)?
     private let submit: (ThreadPrompt.Response) async throws -> Void
     let stack = UIStackView()
     private var submitting = false
@@ -33,6 +35,10 @@ final class PromptSheet: UIViewController, UITextViewDelegate {
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        if prompt.kind == .secret || prompt.kind == .link {
+            NotificationCenter.default.addObserver(self, selector: #selector(clearInput),
+                                                   name: UIApplication.didEnterBackgroundNotification, object: nil)
+        }
         defer { navigationItem.setTitle(title ?? prompt.title, machine: machine) }
         view.backgroundColor = .black
         navigationItem.leftBarButtonItem = UIBarButtonItem(systemItem: .close, primaryAction: UIAction {
@@ -63,6 +69,8 @@ final class PromptSheet: UIViewController, UITextViewDelegate {
             stack.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor, constant: -40),
         ])
         switch prompt.kind {
+        case .secret: showSecretRequest(); return
+        case .link: showLinkRequest(); return
         case .feedback: showFeedback(); return
         case .handoff: showMove(); return
         case .usage: showRecovery(); return
@@ -81,6 +89,15 @@ final class PromptSheet: UIViewController, UITextViewDelegate {
             stack.addArrangedSubview(promptLabel(reason, color: .systemOrange))
         }
         if prompt.kind == .approval { showApproval() } else { showQuestions() }
+    }
+
+    @objc private func clearInput() {
+        clearPrivateInput?()
+    }
+
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        clearInput()
     }
 
     private func showApproval() {
@@ -309,6 +326,7 @@ final class PromptSheet: UIViewController, UITextViewDelegate {
 
     func send(_ response: ThreadPrompt.Response) {
         guard enabled, !submitting else { return }
+        clearInput()
         view.endEditing(true)
         setSubmitting(true)
         Task {
@@ -333,8 +351,11 @@ final class PromptSheet: UIViewController, UITextViewDelegate {
     }
 
     func showError(_ error: Error) {
+        let safe = (error as? PrivateRequestFailure) ?? .answer
+        let message = prompt.kind == .secret || prompt.kind == .link ? safe.localizedDescription : error.localizedDescription
         let alert = UIAlertController(title: String(localized: "Could not complete request"),
-                                      message: error.localizedDescription, preferredStyle: .alert)
+                                      message: message,
+                                      preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: String(localized: "OK"), style: .default))
         present(alert, animated: true)
     }

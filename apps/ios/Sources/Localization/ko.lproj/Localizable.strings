@@ -43,11 +43,13 @@
 "1 day" = "1일";
 "1 hour" = "1시간";
 "1 token" = "토큰 1개";
+"Check the address and access level. Try again with a new pairing code." = "주소와 접근 권한을 확인한 후 새 페어링 코드로 다시 시도하세요.";
 "CPU overload" = "CPU 과부하";
 "Cancel send" = "전송 취소";
 "Changes in preview (%lld)" = "미리보기의 변경 사항(%lld개)";
 "Could not read this response." = "이 응답을 읽을 수 없습니다.";
 "Jump to current" = "현재 위치로 이동";
+"On the other machine, turn on Linked environments in Settings → Labs." = "다른 기기의 설정 → Labs에서 연결된 환경을 켜세요.";
 "Pause reading" = "읽기 일시정지";
 "Play in background" = "백그라운드에서 재생";
 "Play preview" = "미리 듣기 재생";
@@ -84,6 +86,7 @@
 "A view with this name already exists." = "같은 이름의 보기가 이미 있습니다.";
 "About" = "앱 정보";
 "Access" = "액세스";
+"Access for agents on %@" = "%@에서 실행되는 에이전트의 접근 권한";
 "Accessibility" = "접근성";
 "Account" = "계정";
 "Account name" = "계정 이름";
@@ -113,6 +116,7 @@
 "Add to thread" = "스레드에 추가";
 "Added" = "추가됨";
 "Adding this project creates the folder if needed." = "프로젝트 추가 시 필요한 경우 폴더를 만듭니다.";
+"Address" = "주소";
 "After each turn" = "각 턴 이후";
 "Agent activity" = "에이전트 활동";
 "Agent" = "에이전트";
@@ -136,6 +140,7 @@
 "All reviews" = "모든 검토";
 "All states" = "모든 상태";
 "All threads" = "모든 스레드";
+"Allow commands and edits without asking." = "확인 없이 명령 실행과 편집을 허용합니다.";
 "Allow retries and repair" = "재시도 및 복구 허용";
 "Allow" = "허용";
 "Allow %@ to run %@?" = "%@ 서버가 ‘%@’ 도구를 실행하도록 허용할까요?";
@@ -149,9 +154,12 @@
 "Allow usage access for %@?" = "%@의 사용량 정보에 접근하도록 허용할까요?";
 "Allowed for this session" = "이번 세션에 허용됨";
 "Allowed once" = "한 번 허용됨";
+"Already linked" = "이미 연결됨";
+"Already linked · %@" = "이미 연결됨 · %@";
 "Always allowed" = "항상 허용됨";
 "An agent is working in this checkout." = "이 체크아웃에서 에이전트가 작업 중입니다.";
 "Android Emulator" = "Android 에뮬레이터";
+"Another address…" = "다른 주소…";
 "another machine" = "다른 기기";
 "Answer questions" = "질문에 답변";
 "Answered %@" = "답변 “%@”";
@@ -167,6 +175,7 @@
 "Approval request" = "승인 요청";
 "Approval" = "승인";
 "Approve" = "승인";
+"Approve edits automatically and ask before other actions." = "편집은 자동으로 승인하고 다른 작업은 실행 전에 확인합니다.";
 "Approve only if the device you are connecting shows this code.\n\n%@" = "연결할 기기에 이 코드가 표시될 때만 승인하세요.\n\n%@";
 "Approve this device in Sharing & access on the host." = "호스트의 ‘공유 및 액세스’에서 이 기기를 승인하세요.";
 "Approved" = "승인됨";
@@ -175,8 +184,10 @@
 "Archived thread" = "보관된 스레드";
 "Archived threads" = "보관된 스레드";
 "Arrange threads" = "스레드 정렬";
+"Ask before commands and file changes." = "명령을 실행하거나 파일을 변경하기 전에 확인합니다.";
 "Ask for approval" = "승인 요청";
 "Ask the agent first" = "먼저 에이전트에게 묻기";
+"Ask the agent for a new link request." = "에이전트에게 연결 요청을 다시 보내 달라고 하세요.";
 "Ask your workspace admin to increase your ChatGPT usage limit." = "워크스페이스 관리자에게 ChatGPT 사용 한도 증액을 요청하세요.";
 "Assigned to you" = "나에게 할당됨";
 "Assignee" = "담당자";
@@ -254,6 +265,7 @@
 "Check the repository or pull request in the link." = "링크의 저장소나 풀 리퀘스트를 확인하세요.";
 "Check the sign-in fields and try again." = "로그인 정보를 확인하고 다시 시도하세요.";
 "Check the value and try again." = "값을 확인하고 다시 시도하세요.";
+"Check this address. Your pairing code will be sent there." = "이 주소를 확인하세요. 페어링 코드가 이 주소로 전송됩니다.";
 "Check this terminal before inserting." = "삽입하기 전에 이 터미널을 확인하세요.";
 "Checking model…" = "모델 확인 중…";
 "Checking out files" = "파일 체크아웃 중";
@@ -275,6 +287,7 @@
 "Choose files" = "파일 선택";
 "Choose files for this page?" = "이 페이지의 파일을 선택할까요?";
 "Choose files totaling less than 100 MB." = "파일의 총 크기가 100MB 미만이어야 합니다.";
+"Choose machine" = "기기 선택";
 "Choose up to 20 files." = "파일을 최대 20개까지 선택하세요.";
 "Choose up to four shortcuts. Drag to reorder." = "바로 가기를 최대 4개까지 선택하세요. 드래그하여 순서를 바꿀 수 있습니다.";
 "Choose what to keep. Save separately to update the server." = "유지할 내용을 선택하세요. 서버 파일을 업데이트하려면 그다음에 저장하세요.";
@@ -358,6 +371,10 @@
 "Copy address" = "주소 복사";
 "Copy All" = "모두 복사";
 "Copy as Markdown" = "Markdown으로 복사";
+"Could not answer the request. Check the thread and try again." = "요청에 응답할 수 없습니다. 스레드를 확인한 후 다시 시도하세요.";
+"Could not get a pairing code. Enter a code from that machine." = "페어링 코드를 가져올 수 없습니다. 해당 기기에서 받은 코드를 입력하세요.";
+"Could not load linked machines. Close this request and try again." = "연결된 기기를 불러올 수 없습니다. 이 요청을 닫고 다시 시도하세요.";
+"Create a link in Sharing & access on the other machine, then paste its code here." = "다른 기기의 ‘공유 및 액세스’에서 링크를 만든 후 여기에 코드를 붙여 넣으세요.";
 "Delete thread…" = "스레드 삭제…";
 "Discard all messages in this draft?" = "이 초안의 모든 메시지를 버릴까요?";
 "Drag code" = "코드 드래그";
@@ -550,6 +567,7 @@
 "Enter 10 to 3600 seconds. Leave empty for 120." = "10~3600초를 입력하세요. 비워 두면 120초입니다.";
 "Enter a file name without a path." = "경로를 제외한 파일 이름을 입력하세요.";
 "Enter a name for this view." = "이 보기의 이름을 입력하세요.";
+"Enter a pairing code instead" = "대신 페어링 코드 입력";
 "Enter a path on the host. This connection cannot list folders." = "호스트의 경로를 입력하세요. 이 연결에서는 폴더 목록을 볼 수 없습니다.";
 "Enter a reason for this answer." = "이 답변의 이유를 입력하세요.";
 "Enter a T3 Code pairing link or server address." = "T3 Code 페어링 링크 또는 서버 주소를 입력하세요.";
@@ -726,6 +744,7 @@
 "Keep the current draft?" = "현재 초안을 유지할까요?";
 "Keep the original" = "원본 유지";
 "Keep threads with open pull requests" = "열린 풀 리퀘스트가 있는 스레드 유지";
+"Kept out of chat. This agent’s commands can read the private files for 24 hours." = "채팅에는 표시되지 않습니다. 이 에이전트가 실행하는 명령은 24시간 동안 비공개 파일을 읽을 수 있습니다.";
 "Labels" = "레이블";
 "Language" = "언어";
 "Larger" = "확대";
@@ -738,9 +757,15 @@
 "Light" = "라이트";
 "Limits checked %@" = "한도 확인 %@";
 "Limits" = "한도";
+"Link" = "연결";
+"Link %@ to %@?" = "%1$@에서 %2$@에 연결할까요?";
+"Link a machine" = "기기 연결";
 "Link current thread" = "현재 스레드 연결";
+"Link from %@?" = "%@에서 연결할까요?";
 "Link request closed" = "연결 요청 종료";
+"Linked" = "연결됨";
 "Linked thread · Read only" = "연결된 스레드 · 읽기 전용";
+"Link…" = "연결…";
 "Live Activities" = "실시간 현황";
 "Live" = "대화형";
 "Load earlier comments" = "이전 댓글 불러오기";
@@ -946,6 +971,7 @@
 "One person can use this link to read the full thread, including command output and reasoning, for 24 hours." = "한 사람이 이 링크로 24시간 동안 명령 출력과 추론을 포함한 전체 스레드를 읽을 수 있습니다.";
 "Only people with access to this environment can open the thread link." = "이 환경에 접근할 수 있는 사람만 스레드 링크를 열 수 있습니다.";
 "Only the first results are shown. Refine your search to see more." = "검색 결과가 더 있습니다. 보려면 검색어를 구체화하세요.";
+"Open %@" = "%@ 열기";
 "Open T3 to refresh" = "T3를 열어 새로 고침";
 "Open" = "열기";
 "Open a writable draft first." = "먼저 편집 가능한 초안을 여세요.";
@@ -997,6 +1023,7 @@
 "Paste" = "붙여넣기";
 "Paste as Text" = "텍스트로 붙여넣기";
 "Paste multiple lines?" = "여러 줄을 붙여넣을까요?";
+"Paste the secret" = "시크릿 붙여 넣기";
 "Pasted text is too large for this message. Remove some text or an attachment, then paste again." = "붙여넣은 텍스트가 너무 깁니다. 메시지에서 일부 텍스트나 첨부 파일을 삭제한 후 다시 붙여넣으세요.";
 "Pause" = "일시 정지";
 "Pause live output" = "실시간 출력 일시 정지";
@@ -1056,6 +1083,7 @@
 "Reactions" = "반응";
 "Read a resource from %@?" = "%@에서 리소스를 읽을까요?";
 "Read only" = "읽기 전용";
+"Read projects and threads without making changes." = "변경 없이 프로젝트와 스레드를 읽습니다.";
 "Reading repository…" = "저장소 읽는 중…";
 "Reason" = "이유";
 "Reasoning" = "추론";
@@ -1132,6 +1160,7 @@
 "Request changes" = "수정 요청";
 "Request copied" = "요청 복사됨";
 "Request details are unavailable. Load earlier messages and try again." = "요청 세부 정보가 없습니다. 이전 메시지를 불러온 후 다시 시도하세요.";
+"Request ended" = "요청 종료됨";
 "Request field" = "요청 필드";
 "Request filter" = "요청 필터";
 "Requested model unavailable. Uses %@ · %@." = "요청한 모델을 사용할 수 없어 %@ · %@을(를) 사용합니다.";
@@ -1193,7 +1222,6 @@
 "Review prompt" = "프롬프트 검토";
 "Review required" = "검토 필요";
 "Review the draft before sending." = "보내기 전에 초안을 확인하세요.";
-"Review this link request on desktop or web" = "데스크톱 또는 웹에서 연결 요청을 검토하세요";
 "Review usage access" = "사용량 접근 권한 검토";
 "Review Usage in ChatGPT settings." = "ChatGPT에서 사용량 설정을 확인하세요.";
 "Review what the T3 team will receive. Sending is optional." = "T3 팀에 전달될 내용을 확인하세요. 전송은 선택 사항입니다.";
@@ -1201,6 +1229,7 @@
 "Reviews" = "검토";
 "Revoke" = "취소";
 "Revoke access for %@?" = "%@의 접근 권한을 취소할까요?";
+"Revoke this link in Sharing & access on the other machine." = "다른 기기의 ‘공유 및 액세스’에서 이 연결을 해제할 수 있습니다.";
 "Rewind chat and keep files" = "파일을 유지하고 채팅 되돌리기";
 "Rewind files too" = "파일도 되돌리기";
 "Rewind removes this message and all later messages. Your prompt and attachments return to your draft." = "이 메시지와 이후 메시지가 모두 삭제됩니다. 프롬프트와 첨부 파일은 초안으로 돌아갑니다.";
@@ -1228,6 +1257,7 @@
 "Same repository" = "같은 저장소";
 "Same repository path" = "저장소 경로가 같은 프로젝트";
 "Save checked edits" = "확인한 변경 사항 저장";
+"Save securely" = "안전하게 저장";
 "Save the current text before restoring this message." = "메시지를 복원하기 전에 현재 텍스트를 저장하세요.";
 "Save" = "저장";
 "Save a Copy" = "사본 저장";
@@ -1263,6 +1293,7 @@
 "Saved address" = "저장된 주소";
 "Saved on the server. Recovery copies are on this device." = "서버에 저장했습니다. 복구용 사본은 이 기기에 있습니다.";
 "Saved on this device" = "이 기기에 저장됨";
+"Saved securely" = "안전하게 저장됨";
 "Save…" = "저장…";
 "Saving…" = "저장하는 중…";
 "Schedule" = "일정";
@@ -1280,6 +1311,7 @@
 "Search threads and messages" = "스레드 및 메시지 검색";
 "Search workspace" = "작업 영역 검색";
 "Searching messages…" = "메시지를 검색하는 중…";
+"Secret request" = "시크릿 요청";
 "See working agents and requests that need attention." = "작업 중인 에이전트와 확인이 필요한 요청을 확인합니다.";
 "Select a model to continue." = "계속하려면 모델을 선택하세요.";
 "Select a thread" = "스레드 선택";
@@ -1432,6 +1464,7 @@
 "Stopped" = "중지됨";
 "Stopping…" = "중지하는 중…";
 "Storage unavailable" = "저장 공간을 확인할 수 없음";
+"Stored securely on %@. The agent does not see the value." = "값은 %@에 안전하게 저장됩니다. 에이전트는 이 값을 볼 수 없습니다.";
 "Subagent" = "서브에이전트";
 "Subagent work" = "서브에이전트 작업";
 "Subject" = "제목";
@@ -1441,6 +1474,7 @@
 "Submodules" = "하위 모듈";
 "Subscription usage" = "구독 사용량";
 "Supervised" = "감독";
+"Supported providers approve routine actions. Others still ask." = "이 기능을 지원하는 제공자는 일상적인 작업을 자동으로 승인합니다. 그 외의 제공자는 계속 확인을 요청합니다.";
 "Switch" = "전환";
 "Switch T3 Connect accounts?" = "T3 Connect 계정을 전환할까요?";
 "Switch to %@" = "%@(으)로 전환";
@@ -1708,6 +1742,7 @@
 "Use %@." = "%@ 사용";
 "Use /compact in an existing thread without attachments." = "기존 스레드에서 첨부 파일 없이 /compact를 사용하세요.";
 "Use 80 characters or fewer." = "80자 이내로 입력하세요.";
+"Use a 1Password reference like op://vault/item/field." = "op://vault/item/field 형식의 1Password 참조를 사용하세요.";
 "Use a config folder on %@ where you already signed in with the Claude CLI." = "%@에서 Claude CLI로 이미 로그인한 설정 폴더를 사용하세요.";
 "Use a path under body, headers or query. Every filter must match." = "body, headers 또는 query 아래의 경로를 사용하세요. 모든 필터가 일치해야 합니다.";
 "Use a request field such as %@. Leave empty to turn off." = "%@ 같은 요청 필드를 사용하세요. 비워 두면 꺼집니다.";
@@ -1723,6 +1758,7 @@
 "Use T3 Connect" = "T3 Connect 사용";
 "Use the full sign-in page to finish signing in." = "전체 로그인 페이지에서 로그인을 완료하세요.";
 "Use the keyboard button to type in the selected field." = "키보드 버튼을 눌러 선택한 필드에 입력하세요.";
+"Use this link" = "이 연결 사용";
 "Use this value" = "이 값 사용";
 "Use up to 64 characters. Tags are case-sensitive." = "최대 64자입니다. 태그는 대소문자를 구분합니다.";
 "Use worktree" = "워크트리 사용";
@@ -1745,6 +1781,7 @@
 "Waiting for approval" = "승인 대기 중";
 "Waiting for sign-in…" = "로그인 대기 중…";
 "Waiting for terminal output…" = "터미널 출력 대기 중…";
+"Waiting in the original thread" = "원래 스레드에서 대기 중";
 "Wake now" = "지금 깨우기";
 "Wake time" = "다시 시작할 시간";
 "Warnings on %lld machines" = "머신 %lld대에서 경고 발생";

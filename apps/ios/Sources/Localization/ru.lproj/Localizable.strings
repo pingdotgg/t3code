@@ -43,11 +43,13 @@
 "1 day" = "1 день";
 "1 hour" = "1 час";
 "1 token" = "1 токен";
+"Check the address and access level. Try again with a new pairing code." = "Проверьте адрес и уровень доступа. Повторите попытку с новым кодом сопряжения.";
 "CPU overload" = "Процессор перегружен";
 "Cancel send" = "Отменить отправку";
 "Changes in preview (%lld)" = "Изменения в области просмотра (%lld)";
 "Could not read this response." = "Не удалось прочитать этот ответ.";
 "Jump to current" = "К текущему месту";
+"On the other machine, turn on Linked environments in Settings → Labs." = "На другом компьютере включите «Связанные окружения» в разделе «Настройки → Labs».";
 "Pause reading" = "Приостановить чтение";
 "Play in background" = "Воспроизводить в фоне";
 "Play preview" = "Воспроизвести пример";
@@ -84,6 +86,7 @@
 "A view with this name already exists." = "Представление с таким названием уже существует.";
 "About" = "О приложении";
 "Access" = "Доступ";
+"Access for agents on %@" = "Права агентов на компьютере %@";
 "Accessibility" = "Доступность";
 "Account" = "Аккаунт";
 "Account name" = "Название аккаунта";
@@ -113,6 +116,7 @@
 "Add to thread" = "Добавить в тред";
 "Added" = "Добавлено";
 "Adding this project creates the folder if needed." = "При добавлении проекта папка будет создана при необходимости.";
+"Address" = "Адрес";
 "After each turn" = "После каждого хода";
 "Agent activity" = "Активность агентов";
 "Agent" = "Агент";
@@ -136,6 +140,7 @@
 "All reviews" = "Все ревью";
 "All states" = "Все состояния";
 "All threads" = "Все треды";
+"Allow commands and edits without asking." = "Разрешать выполнение команд и правки без подтверждения.";
 "Allow retries and repair" = "Разрешить повторные попытки и восстановление";
 "Allow" = "Разрешить";
 "Allow %@ to run %@?" = "Разрешить серверу %@ запустить инструмент %@?";
@@ -149,9 +154,12 @@
 "Allow usage access for %@?" = "Разрешить доступ к данным об использовании %@?";
 "Allowed for this session" = "Разрешено на этот сеанс";
 "Allowed once" = "Разрешено один раз";
+"Already linked" = "Уже привязан";
+"Already linked · %@" = "Уже привязан · %@";
 "Always allowed" = "Всегда разрешено";
 "An agent is working in this checkout." = "В этой рабочей копии работает агент.";
 "Android Emulator" = "Эмулятор Android";
+"Another address…" = "Другой адрес…";
 "another machine" = "другой компьютер";
 "Answer questions" = "Ответить на вопросы";
 "Answered %@" = "Ответ «%@»";
@@ -167,6 +175,7 @@
 "Approval request" = "Запрос на одобрение";
 "Approval" = "Подтверждение";
 "Approve" = "Подтвердить";
+"Approve edits automatically and ask before other actions." = "Автоматически одобрять правки и запрашивать подтверждение перед другими действиями.";
 "Approve only if the device you are connecting shows this code.\n\n%@" = "Подтвердите, только если на подключаемом устройстве виден этот код.\n\n%@";
 "Approve this device in Sharing & access on the host." = "Подтвердите устройство в разделе «Общий доступ» на хосте.";
 "Approved" = "Одобренные";
@@ -175,8 +184,10 @@
 "Archived thread" = "Архивный тред";
 "Archived threads" = "Архивные треды";
 "Arrange threads" = "Упорядочить треды";
+"Ask before commands and file changes." = "Запрашивать подтверждение перед выполнением команд и изменением файлов.";
 "Ask for approval" = "Запрашивать подтверждение";
 "Ask the agent first" = "Сначала спросить агента";
+"Ask the agent for a new link request." = "Попросите агента отправить новый запрос на привязку.";
 "Ask your workspace admin to increase your ChatGPT usage limit." = "Попросите администратора рабочего пространства увеличить ваш лимит ChatGPT.";
 "Assigned to you" = "Назначены вам";
 "Assignee" = "Исполнитель";
@@ -254,6 +265,7 @@
 "Check the repository or pull request in the link." = "Проверьте репозиторий или пул-реквест в ссылке.";
 "Check the sign-in fields and try again." = "Проверьте данные для входа и повторите попытку.";
 "Check the value and try again." = "Проверьте значение и повторите попытку.";
+"Check this address. Your pairing code will be sent there." = "Проверьте этот адрес. На него будет отправлен ваш код сопряжения.";
 "Check this terminal before inserting." = "Перед вставкой проверьте этот терминал.";
 "Checking model…" = "Проверка модели…";
 "Checking out files" = "Извлечение файлов";
@@ -275,6 +287,7 @@
 "Choose files" = "Выбрать файлы";
 "Choose files for this page?" = "Выбрать файлы для этой страницы?";
 "Choose files totaling less than 100 MB." = "Выберите файлы общим размером менее 100 МБ.";
+"Choose machine" = "Выбрать компьютер";
 "Choose up to 20 files." = "Выберите до 20 файлов.";
 "Choose up to four shortcuts. Drag to reorder." = "Выберите до четырёх команд. Перетаскивайте их, чтобы изменить порядок.";
 "Choose what to keep. Save separately to update the server." = "Выберите, что оставить. Затем сохраните файл, чтобы обновить его на сервере.";
@@ -358,6 +371,10 @@
 "Copy address" = "Копировать адрес";
 "Copy All" = "Копировать всё";
 "Copy as Markdown" = "Копировать как Markdown";
+"Could not answer the request. Check the thread and try again." = "Не удалось ответить на запрос. Проверьте тред и повторите попытку.";
+"Could not get a pairing code. Enter a code from that machine." = "Не удалось получить код сопряжения. Введите код с того компьютера.";
+"Could not load linked machines. Close this request and try again." = "Не удалось загрузить список привязанных компьютеров. Закройте этот запрос и повторите попытку.";
+"Create a link in Sharing & access on the other machine, then paste its code here." = "На другом компьютере создайте привязку в разделе «Общий доступ» и вставьте её код сюда.";
 "Delete thread…" = "Удалить ветку…";
 "Discard all messages in this draft?" = "Удалить все сообщения из этого черновика?";
 "Drag code" = "Перетащить код";
@@ -550,6 +567,7 @@
 "Enter 10 to 3600 seconds. Leave empty for 120." = "Введите от 10 до 3600 секунд. Оставьте поле пустым для 120.";
 "Enter a file name without a path." = "Введите имя файла без пути.";
 "Enter a name for this view." = "Введите название представления.";
+"Enter a pairing code instead" = "Ввести код сопряжения вручную";
 "Enter a path on the host. This connection cannot list folders." = "Введите путь на хосте. Это подключение не позволяет просматривать список папок.";
 "Enter a reason for this answer." = "Укажите причину такого ответа.";
 "Enter a T3 Code pairing link or server address." = "Введите ссылку для сопряжения T3 Code или адрес сервера.";
@@ -726,6 +744,7 @@
 "Keep the current draft?" = "Сохранить текущий черновик?";
 "Keep the original" = "Сохранить оригинал без изменений";
 "Keep threads with open pull requests" = "Сохранять треды с открытыми пул-реквестами";
+"Kept out of chat. This agent’s commands can read the private files for 24 hours." = "Данные не попадают в чат. Команды этого агента могут читать закрытые файлы в течение 24 часов.";
 "Labels" = "Метки";
 "Language" = "Язык";
 "Larger" = "Крупнее";
@@ -738,9 +757,15 @@
 "Light" = "Светлое";
 "Limits checked %@" = "Проверка лимитов %@";
 "Limits" = "Лимиты";
+"Link" = "Привязать";
+"Link %@ to %@?" = "Привязать %1$@ к %2$@?";
+"Link a machine" = "Привязать компьютер";
 "Link current thread" = "Привязать текущий тред";
+"Link from %@?" = "Создать привязку с компьютера %@?";
 "Link request closed" = "Запрос на привязку закрыт";
+"Linked" = "Привязан";
 "Linked thread · Read only" = "Связанный тред · Только чтение";
+"Link…" = "Привязать…";
 "Live Activities" = "Эфир активности";
 "Live" = "Интерактив";
 "Load earlier comments" = "Загрузить старые комментарии";
@@ -946,6 +971,7 @@
 "One person can use this link to read the full thread, including command output and reasoning, for 24 hours." = "По этой ссылке один человек сможет 24 часа читать весь тред, включая вывод команд и рассуждения.";
 "Only people with access to this environment can open the thread link." = "Ссылку на тред могут открыть только пользователи с доступом к окружению.";
 "Only the first results are shown. Refine your search to see more." = "Есть ещё результаты поиска. Уточните запрос, чтобы увидеть их.";
+"Open %@" = "Открыть %@";
 "Open T3 to refresh" = "Откройте T3 для обновления";
 "Open" = "Открыть";
 "Open a writable draft first." = "Сначала откройте доступный для записи черновик.";
@@ -997,6 +1023,7 @@
 "Paste" = "Вставить";
 "Paste as Text" = "Вставить как текст";
 "Paste multiple lines?" = "Вставить несколько строк?";
+"Paste the secret" = "Вставьте секрет";
 "Pasted text is too large for this message. Remove some text or an attachment, then paste again." = "Текст не помещается в сообщение. Удалите часть текста или вложение и вставьте текст снова.";
 "Pause" = "Приостановить";
 "Pause live output" = "Приостановить обновление вывода";
@@ -1056,6 +1083,7 @@
 "Reactions" = "Реакции";
 "Read a resource from %@?" = "Прочитать ресурс с сервера %@?";
 "Read only" = "Только чтение";
+"Read projects and threads without making changes." = "Просматривать проекты и треды без внесения изменений.";
 "Reading repository…" = "Чтение репозитория…";
 "Reason" = "Причина";
 "Reasoning" = "Рассуждение";
@@ -1132,6 +1160,7 @@
 "Request changes" = "Запросить изменения";
 "Request copied" = "Запрос скопирован";
 "Request details are unavailable. Load earlier messages and try again." = "Подробности запроса недоступны. Загрузите предыдущие сообщения и попробуйте ещё раз.";
+"Request ended" = "Запрос завершён";
 "Request field" = "Поле запроса";
 "Request filter" = "Фильтр запросов";
 "Requested model unavailable. Uses %@ · %@." = "Запрошенная модель недоступна. Будет использована %@ · %@.";
@@ -1193,7 +1222,6 @@
 "Review prompt" = "Проверить запрос";
 "Review required" = "Требуется ревью";
 "Review the draft before sending." = "Проверьте черновик перед отправкой.";
-"Review this link request on desktop or web" = "Проверьте запрос на привязку в настольном приложении или веб-версии";
 "Review usage access" = "Проверить доступ к данным об использовании";
 "Review Usage in ChatGPT settings." = "Проверьте настройки использования в ChatGPT.";
 "Review what the T3 team will receive. Sending is optional." = "Проверьте, что получит команда T3. Отправка необязательна.";
@@ -1201,6 +1229,7 @@
 "Reviews" = "Ревью";
 "Revoke" = "Отозвать";
 "Revoke access for %@?" = "Отозвать доступ для %@?";
+"Revoke this link in Sharing & access on the other machine." = "Отменить привязку можно в разделе «Общий доступ» на другом компьютере.";
 "Rewind chat and keep files" = "Откатить чат, сохранив файлы";
 "Rewind files too" = "Откатить и файлы";
 "Rewind removes this message and all later messages. Your prompt and attachments return to your draft." = "Это и все последующие сообщения будут удалены. Запрос и вложения вернутся в черновик.";
@@ -1228,6 +1257,7 @@
 "Same repository" = "Тот же репозиторий";
 "Same repository path" = "Тот же путь к репозиторию";
 "Save checked edits" = "Сохранять проверенные изменения";
+"Save securely" = "Сохранить безопасно";
 "Save the current text before restoring this message." = "Сохраните текущий текст перед восстановлением сообщения.";
 "Save" = "Сохранить";
 "Save a Copy" = "Сохранить копию";
@@ -1263,6 +1293,7 @@
 "Saved address" = "Сохранённый адрес";
 "Saved on the server. Recovery copies are on this device." = "Файл сохранён на сервере. Резервные копии находятся на этом устройстве.";
 "Saved on this device" = "Сохранено на этом устройстве";
+"Saved securely" = "Безопасно сохранено";
 "Save…" = "Сохранить…";
 "Saving…" = "Сохранение…";
 "Schedule" = "Расписание";
@@ -1280,6 +1311,7 @@
 "Search threads and messages" = "Поиск по тредам и сообщениям";
 "Search workspace" = "Поиск в рабочей области";
 "Searching messages…" = "Поиск по сообщениям…";
+"Secret request" = "Запрос секрета";
 "See working agents and requests that need attention." = "Следите за работой агентов и ожидающими запросами.";
 "Select a model to continue." = "Выберите модель, чтобы продолжить.";
 "Select a thread" = "Выберите тред";
@@ -1432,6 +1464,7 @@
 "Stopped" = "Остановлено";
 "Stopping…" = "Остановка…";
 "Storage unavailable" = "Хранилище недоступно";
+"Stored securely on %@. The agent does not see the value." = "Значение сохраняется в защищённом виде на компьютере %@. Агент его не видит.";
 "Subagent" = "Субагент";
 "Subagent work" = "Работа субагентов";
 "Subject" = "Тема";
@@ -1441,6 +1474,7 @@
 "Submodules" = "Подмодули";
 "Subscription usage" = "Расход по подписке";
 "Supervised" = "Под контролем";
+"Supported providers approve routine actions. Others still ask." = "Провайдеры с поддержкой этой функции одобряют стандартные действия. Остальные по-прежнему запрашивают подтверждение.";
 "Switch" = "Переключиться";
 "Switch T3 Connect accounts?" = "Сменить аккаунт T3 Connect?";
 "Switch to %@" = "Переключиться на %@";
@@ -1708,6 +1742,7 @@
 "Use %@." = "Использовать %@";
 "Use /compact in an existing thread without attachments." = "Используйте /compact без вложений в существующем треде.";
 "Use 80 characters or fewer." = "Введите не более 80 символов.";
+"Use a 1Password reference like op://vault/item/field." = "Используйте ссылку 1Password вида op://vault/item/field.";
 "Use a config folder on %@ where you already signed in with the Claude CLI." = "На %@ выберите папку конфигурации, в которой вы уже вошли в аккаунт через Claude CLI.";
 "Use a path under body, headers or query. Every filter must match." = "Используйте путь внутри body, headers или query. Должны совпасть все фильтры.";
 "Use a request field such as %@. Leave empty to turn off." = "Используйте поле запроса, например %@. Оставьте пустым для отключения.";
@@ -1723,6 +1758,7 @@
 "Use T3 Connect" = "Использовать T3 Connect";
 "Use the full sign-in page to finish signing in." = "Завершите вход на полной странице авторизации.";
 "Use the keyboard button to type in the selected field." = "Нажмите кнопку клавиатуры для ввода в выбранное поле.";
+"Use this link" = "Использовать эту привязку";
 "Use this value" = "Использовать это значение";
 "Use up to 64 characters. Tags are case-sensitive." = "До 64 символов. Регистр имеет значение.";
 "Use worktree" = "Использовать рабочее дерево";
@@ -1745,6 +1781,7 @@
 "Waiting for approval" = "Ожидание подтверждения";
 "Waiting for sign-in…" = "Ожидание входа…";
 "Waiting for terminal output…" = "Ожидание вывода терминала…";
+"Waiting in the original thread" = "Ожидание в исходном треде";
 "Wake now" = "Разбудить сейчас";
 "Wake time" = "Время возобновления";
 "Warnings on %lld machines" = "Предупреждения на %lld компьютерах";

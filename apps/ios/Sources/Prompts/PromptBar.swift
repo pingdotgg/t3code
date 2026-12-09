@@ -70,6 +70,9 @@ final class PromptBar: UIView {
 
     func display(_ detail: ThreadDetail?) {
         let switched = self.detail?.thread.id != detail?.thread.id
+        if self.detail?.subscription != detail?.subscription, sheet?.prompt.kind == .secret || sheet?.prompt.kind == .link {
+            closeSheet()
+        }
         if switched {
             drafts.removeAll()
             closeSheet()
@@ -163,6 +166,7 @@ final class PromptBar: UIView {
     }
 
     private func closeSheet() {
+        sheet?.clearPrivateInput?()
         sheet?.navigationController?.presentingViewController?.dismiss(animated: true)
         sheet = nil
     }
@@ -212,16 +216,27 @@ final class PromptBar: UIView {
         return false
     }
 
+    private func canAnswer(_ prompt: ThreadPrompt) -> Bool {
+        guard detail?.isCached == false else { return false }
+        switch prompt.kind {
+        case .link: return host?.activeSubscription != nil && host?.environment.permissions.contains("access:write") == true
+        case .secret: return canOperate && host?.activeSubscription != nil
+        case .plan: return canOperate && onImplementPlan != nil
+        default: return canOperate && commands != nil
+        }
+    }
+
     private func present(_ prompt: ThreadPrompt) {
         guard let host, isCurrent(prompt), host.presentedViewController == nil else { return }
         let draft = drafts[prompt.key] ?? PromptDraft()
         if prompt.kind == .questions || prompt.kind == .approval { drafts[prompt.key] = draft }
-        let enabled = canOperate && detail?.isCached == false && (prompt.kind == .plan ? onImplementPlan != nil : commands != nil)
-        let content = PromptSheet(prompt: prompt, machine: host.machineName, draft: draft, enabled: enabled, allowsFiles: upload != nil) {
+        let subscription = host.activeSubscription
+        let content = PromptSheet(prompt: prompt, machine: host.machineName, draft: draft, enabled: canAnswer(prompt), allowsFiles: upload != nil) {
             [weak self] response in
             guard let self else { throw CancellationError() }
-            try await self.submit(response, for: prompt, draft: draft)
+            try await self.submit(response, for: prompt, draft: draft, subscription: subscription)
         }
+        content.requestWorkspace = host.workspace
         content.openURL = onOpenURL
         content.openThread = onOpenThread
         content.dismissFailedMove = { [weak self] in
@@ -255,13 +270,23 @@ final class PromptBar: UIView {
     }
 
     private func submit(
-        _ response: ThreadPrompt.Response, for prompt: ThreadPrompt, draft: PromptDraft
+        _ response: ThreadPrompt.Response, for prompt: ThreadPrompt, draft: PromptDraft, subscription: RPCSubscription?
     ) async throws {
-        guard canOperate, detail?.isCached == false, prompt.actionable, isCurrent(prompt),
+        guard canAnswer(prompt), prompt.actionable, isCurrent(prompt),
               let commands else { throw CancellationError() }
         let thread = prompt.threadID
         let id = prompt.id
         switch response {
+        case .link(let answer):
+            guard let subscription, let workspace = host?.workspace, workspace.rpc === commands.rpc else { throw RPCSubscription.changed }
+            try await answer.submit(for: prompt, on: workspace, subscription: subscription) {
+                self.host?.workspace === workspace && self.host?.activeSubscription == subscription && self.isCurrent(prompt)
+            }
+        case .secret(let answer):
+            guard prompt.kind == .secret, let subscription, host?.activeSubscription == subscription,
+                  let workspace = host?.workspace, workspace.rpc === commands.rpc else { throw RPCSubscription.changed }
+            let payload = try answer.payload(for: prompt, sources: workspace.secretSources)
+            _ = try await commands.rpc.call("secrets.answerRequest", payload, whileActive: subscription)
         case .approve(let decision, let feedback):
             try await commands.respond(threadID: thread, requestID: id, decision: decision, feedback: feedback)
         case .answer(let answers):

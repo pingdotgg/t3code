@@ -38,6 +38,7 @@
 "%lld requests" = "%lld requests";
 "%lld steps" = "%lld steps";
 "%lld/%lld completed" = "%lld/%lld completed";
+"Access for agents on %@" = "Access for agents on %@";
 "Actions (%lld)" = "Actions (%lld)";
 "Add %@ to favorites" = "Add %@ to favorites";
 "Agents · %lld" = "Agents · %lld";
@@ -45,6 +46,7 @@
 "Allow %@ to run %@?" = "Allow %@ to run %@?";
 "Allow %@ to share app data with these sites?" = "Allow %@ to share app data with these sites?";
 "Allow usage access for %@?" = "Allow usage access for %@?";
+"Already linked · %@" = "Already linked · %@";
 "Answered %@" = "Answered %@";
 "Approval from %@" = "Approval from %@";
 "Approve only if the device you are connecting shows this code.\n\n%@" = "Approve only if the device you are connecting shows this code.\n\n%@";
@@ -86,6 +88,8 @@
 "Include changes in the selected files (%lld)." = "Include changes in the selected files (%lld).";
 "Installed %@" = "Installed %@";
 "Limits checked %@" = "Limits checked %@";
+"Link %@ to %@?" = "Link %@ to %@?";
+"Link from %@?" = "Link from %@?";
 "Marked area from (%lld, %lld) to (%lld, %lld) in a %lld × %lld viewport." = "Marked area from (%lld, %lld) to (%lld, %lld) in a %lld × %lld viewport.";
 "Marked point (%lld, %lld) in a %lld × %lld viewport." = "Marked point (%lld, %lld) in a %lld × %lld viewport.";
 "Merge %@ into %@." = "Merge %@ into %@.";
@@ -103,6 +107,7 @@
 "Next run %@" = "Next run %@";
 "No matching project for %@ on %@." = "No matching project for %@ on %@.";
 "No projects found on %@." = "No projects found on %@.";
+"Open %@" = "Open %@";
 "Open on %@" = "Open on %@";
 "Part %lld of %lld" = "Part %lld of %lld";
 "Preparing triage on %@…" = "Preparing triage on %@…";
@@ -142,6 +147,7 @@
 "Some settings are managed by %@." = "Some settings are managed by %@.";
 "Started in %@" = "Started in %@";
 "Stop %@" = "Stop %@";
+"Stored securely on %@. The agent does not see the value." = "Stored securely on %@. The agent does not see the value.";
 "Switch to %@" = "Switch to %@";
 "Switch to %@?" = "Switch to %@?";
 "Switched to %@" = "Switched to %@";

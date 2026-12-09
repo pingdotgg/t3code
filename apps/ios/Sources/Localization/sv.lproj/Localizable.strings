@@ -43,11 +43,13 @@
 "1 day" = "1 dag";
 "1 hour" = "1 timme";
 "1 token" = "1 token";
+"Check the address and access level. Try again with a new pairing code." = "Kontrollera adressen och åtkomstnivån. Försök igen med en ny parkopplingskod.";
 "CPU overload" = "Överbelastad processor";
 "Cancel send" = "Avbryt sändning";
 "Changes in preview (%lld)" = "Ändringar i förhandsvisningen (%lld)";
 "Could not read this response." = "Det gick inte att läsa upp det här svaret.";
 "Jump to current" = "Gå till aktuell plats";
+"On the other machine, turn on Linked environments in Settings → Labs." = "På den andra datorn aktiverar du Länkade miljöer i Inställningar → Labs.";
 "Pause reading" = "Pausa uppläsningen";
 "Play in background" = "Spela i bakgrunden";
 "Play preview" = "Spela upp förhandsvisning";
@@ -84,6 +86,7 @@
 "A view with this name already exists." = "Det finns redan en vy med det här namnet.";
 "About" = "Om appen";
 "Access" = "Åtkomst";
+"Access for agents on %@" = "Åtkomst för agenter på %@";
 "Accessibility" = "Tillgänglighet";
 "Account" = "Konto";
 "Account name" = "Kontonamn";
@@ -113,6 +116,7 @@
 "Add to thread" = "Lägg till i tråd";
 "Added" = "Tillagd";
 "Adding this project creates the folder if needed." = "När projektet läggs till skapas mappen om det behövs.";
+"Address" = "Adress";
 "After each turn" = "Efter varje tur";
 "Agent activity" = "Agentaktivitet";
 "Agent" = "Agent";
@@ -136,6 +140,7 @@
 "All reviews" = "Alla granskningar";
 "All states" = "Alla tillstånd";
 "All threads" = "Alla trådar";
+"Allow commands and edits without asking." = "Tillåt kommandon och ändringar utan att fråga.";
 "Allow retries and repair" = "Tillåt nya försök och reparation";
 "Allow" = "Tillåt";
 "Allow %@ to run %@?" = "Vill du tillåta att %@ kör %@?";
@@ -149,9 +154,12 @@
 "Allow usage access for %@?" = "Tillåta åtkomst till användningsdata för %@?";
 "Allowed for this session" = "Tillåtet för den här sessionen";
 "Allowed once" = "Tillåtet en gång";
+"Already linked" = "Redan länkad";
+"Already linked · %@" = "Redan länkad · %@";
 "Always allowed" = "Alltid tillåtet";
 "An agent is working in this checkout." = "En agent arbetar i den här utcheckningen.";
 "Android Emulator" = "Android-emulator";
+"Another address…" = "Annan adress…";
 "another machine" = "en annan dator";
 "Answer questions" = "Svara på frågor";
 "Answered %@" = "Svar ”%@”";
@@ -167,6 +175,7 @@
 "Approval request" = "Begäran om godkännande";
 "Approval" = "Godkännande";
 "Approve" = "Godkänn";
+"Approve edits automatically and ask before other actions." = "Godkänn ändringar automatiskt och fråga innan andra åtgärder utförs.";
 "Approve only if the device you are connecting shows this code.\n\n%@" = "Godkänn bara om enheten du ansluter visar den här koden.\n\n%@";
 "Approve this device in Sharing & access on the host." = "Godkänn den här enheten under Delning och åtkomst på värddatorn.";
 "Approved" = "Godkända";
@@ -175,8 +184,10 @@
 "Archived thread" = "Arkiverad tråd";
 "Archived threads" = "Arkiverade trådar";
 "Arrange threads" = "Ordna trådar";
+"Ask before commands and file changes." = "Fråga innan kommandon körs eller filer ändras.";
 "Ask for approval" = "Be om godkännande";
 "Ask the agent first" = "Fråga agenten först";
+"Ask the agent for a new link request." = "Be agenten skicka en ny begäran om länkning.";
 "Ask your workspace admin to increase your ChatGPT usage limit." = "Be arbetsytans administratör att höja din användningsgräns för ChatGPT.";
 "Assigned to you" = "Tilldelade till dig";
 "Assignee" = "Tilldelad";
@@ -254,6 +265,7 @@
 "Check the repository or pull request in the link." = "Kontrollera arkivet eller pull requesten i länken.";
 "Check the sign-in fields and try again." = "Kontrollera inloggningsuppgifterna och försök igen.";
 "Check the value and try again." = "Kontrollera värdet och försök igen.";
+"Check this address. Your pairing code will be sent there." = "Kontrollera adressen. Din parkopplingskod skickas dit.";
 "Check this terminal before inserting." = "Kontrollera terminalen innan du infogar text.";
 "Checking model…" = "Kontrollerar modellen…";
 "Checking out files" = "Checkar ut filer";
@@ -275,6 +287,7 @@
 "Choose files" = "Välj filer";
 "Choose files for this page?" = "Välja filer för den här sidan?";
 "Choose files totaling less than 100 MB." = "Välj filer på sammanlagt mindre än 100 MB.";
+"Choose machine" = "Välj dator";
 "Choose up to 20 files." = "Välj upp till 20 filer.";
 "Choose up to four shortcuts. Drag to reorder." = "Välj upp till fyra genvägar. Dra dem för att ändra ordningen.";
 "Choose what to keep. Save separately to update the server." = "Välj vad du vill behålla. Spara sedan för att uppdatera filen på servern.";
@@ -358,6 +371,10 @@
 "Copy address" = "Kopiera adress";
 "Copy All" = "Kopiera allt";
 "Copy as Markdown" = "Kopiera som Markdown";
+"Could not answer the request. Check the thread and try again." = "Det gick inte att besvara begäran. Kontrollera tråden och försök igen.";
+"Could not get a pairing code. Enter a code from that machine." = "Det gick inte att hämta en parkopplingskod. Ange en kod från den andra datorn.";
+"Could not load linked machines. Close this request and try again." = "Det gick inte att läsa in länkade datorer. Stäng den här begäran och försök igen.";
+"Create a link in Sharing & access on the other machine, then paste its code here." = "Skapa en länk under Delning och åtkomst på den andra datorn och klistra sedan in koden här.";
 "Delete thread…" = "Radera tråd…";
 "Discard all messages in this draft?" = "Vill du kasta alla meddelanden i det här utkastet?";
 "Drag code" = "Dra kod";
@@ -550,6 +567,7 @@
 "Enter 10 to 3600 seconds. Leave empty for 120." = "Ange 10 till 3600 sekunder. Lämna tomt för 120.";
 "Enter a file name without a path." = "Ange ett filnamn utan sökväg.";
 "Enter a name for this view." = "Ange ett namn för den här vyn.";
+"Enter a pairing code instead" = "Ange en parkopplingskod i stället";
 "Enter a path on the host. This connection cannot list folders." = "Ange en sökväg på värddatorn. Den här anslutningen kan inte lista mappar.";
 "Enter a reason for this answer." = "Ange en anledning till svaret.";
 "Enter a T3 Code pairing link or server address." = "Ange en parkopplingslänk för T3 Code eller en serveradress.";
@@ -726,6 +744,7 @@
 "Keep the current draft?" = "Behåll det aktuella utkastet?";
 "Keep the original" = "Behåll originalet";
 "Keep threads with open pull requests" = "Behåll trådar med öppna pull requests";
+"Kept out of chat. This agent’s commands can read the private files for 24 hours." = "Uppgifterna visas inte i chatten. Agentens kommandon kan läsa de privata filerna i 24 timmar.";
 "Labels" = "Etiketter";
 "Language" = "Språk";
 "Larger" = "Större";
@@ -738,9 +757,15 @@
 "Light" = "Ljust";
 "Limits checked %@" = "Gränser kontrollerade %@";
 "Limits" = "Gränser";
+"Link" = "Länka";
+"Link %@ to %@?" = "Länka %1$@ till %2$@?";
+"Link a machine" = "Länka en dator";
 "Link current thread" = "Länka aktuell tråd";
+"Link from %@?" = "Länka från %@?";
 "Link request closed" = "Länkningsbegäran avslutad";
+"Linked" = "Länkad";
 "Linked thread · Read only" = "Länkad tråd · Skrivskyddad";
+"Link…" = "Länka…";
 "Live Activities" = "Liveaktiviteter";
 "Live" = "Interaktiv";
 "Load earlier comments" = "Läs in äldre kommentarer";
@@ -946,6 +971,7 @@
 "One person can use this link to read the full thread, including command output and reasoning, for 24 hours." = "En person kan använda länken för att läsa hela tråden i 24 timmar, inklusive kommandoutdata och resonemang.";
 "Only people with access to this environment can open the thread link." = "Bara personer med åtkomst till miljön kan öppna trådlänken.";
 "Only the first results are shown. Refine your search to see more." = "Fler sökresultat finns. Förfina sökningen för att se dem.";
+"Open %@" = "Öppna %@";
 "Open T3 to refresh" = "Öppna T3 för att uppdatera";
 "Open" = "Öppna";
 "Open a writable draft first." = "Öppna först ett redigerbart utkast.";
@@ -997,6 +1023,7 @@
 "Paste" = "Klistra in";
 "Paste as Text" = "Klistra in som text";
 "Paste multiple lines?" = "Klistra in flera rader?";
+"Paste the secret" = "Klistra in hemligheten";
 "Pasted text is too large for this message. Remove some text or an attachment, then paste again." = "Den inklistrade texten är för lång för meddelandet. Ta bort lite text eller en bilaga och klistra in igen.";
 "Pause" = "Pausa";
 "Pause live output" = "Pausa löpande utdata";
@@ -1056,6 +1083,7 @@
 "Reactions" = "Reaktioner";
 "Read a resource from %@?" = "Läsa en resurs från %@?";
 "Read only" = "Endast läsning";
+"Read projects and threads without making changes." = "Läs projekt och trådar utan att göra ändringar.";
 "Reading repository…" = "Läser arkivet…";
 "Reason" = "Motivering";
 "Reasoning" = "Resonemang";
@@ -1132,6 +1160,7 @@
 "Request changes" = "Begär ändringar";
 "Request copied" = "Begäran kopierades";
 "Request details are unavailable. Load earlier messages and try again." = "Uppgifter om begäran saknas. Läs in tidigare meddelanden och försök igen.";
+"Request ended" = "Begäran avslutad";
 "Request field" = "Anropsfält";
 "Request filter" = "Anropsfilter";
 "Requested model unavailable. Uses %@ · %@." = "Den begärda modellen är inte tillgänglig. Använder %@ · %@.";
@@ -1193,7 +1222,6 @@
 "Review prompt" = "Granska instruktionen";
 "Review required" = "Granskning krävs";
 "Review the draft before sending." = "Granska utkastet innan du skickar det.";
-"Review this link request on desktop or web" = "Granska länkningsbegäran i datorappen eller på webben";
 "Review usage access" = "Granska åtkomst till användningsdata";
 "Review Usage in ChatGPT settings." = "Granska dina användningsinställningar i ChatGPT.";
 "Review what the T3 team will receive. Sending is optional." = "Granska vad T3-teamet får. Det är frivilligt att skicka.";
@@ -1201,6 +1229,7 @@
 "Reviews" = "Granskningar";
 "Revoke" = "Återkalla";
 "Revoke access for %@?" = "Återkalla åtkomst för %@?";
+"Revoke this link in Sharing & access on the other machine." = "Du kan återkalla länken under Delning och åtkomst på den andra datorn.";
 "Rewind chat and keep files" = "Återställ chatten och behåll filerna";
 "Rewind files too" = "Återställ även filer";
 "Rewind removes this message and all later messages. Your prompt and attachments return to your draft." = "Det här och alla senare meddelanden tas bort. Texten och bilagorna återgår till utkastet.";
@@ -1228,6 +1257,7 @@
 "Same repository" = "Samma repo";
 "Same repository path" = "Samma sökväg till repo";
 "Save checked edits" = "Spara kontrollerade ändringar";
+"Save securely" = "Spara säkert";
 "Save the current text before restoring this message." = "Spara den nuvarande texten innan du återställer meddelandet.";
 "Save" = "Spara";
 "Save a Copy" = "Spara en kopia";
@@ -1263,6 +1293,7 @@
 "Saved address" = "Sparad adress";
 "Saved on the server. Recovery copies are on this device." = "Sparat på servern. Säkerhetskopiorna finns på den här enheten.";
 "Saved on this device" = "Sparat på den här enheten";
+"Saved securely" = "Sparat säkert";
 "Save…" = "Spara…";
 "Saving…" = "Sparar…";
 "Schedule" = "Schema";
@@ -1280,6 +1311,7 @@
 "Search threads and messages" = "Sök i trådar och meddelanden";
 "Search workspace" = "Sök i arbetsytan";
 "Searching messages…" = "Söker i meddelanden…";
+"Secret request" = "Begäran om en hemlighet";
 "See working agents and requests that need attention." = "Se aktiva agenter och förfrågningar som väntar på svar.";
 "Select a model to continue." = "Välj en modell för att fortsätta.";
 "Select a thread" = "Välj en tråd";
@@ -1432,6 +1464,7 @@
 "Stopped" = "Stoppat";
 "Stopping…" = "Stoppar…";
 "Storage unavailable" = "Lagringen är inte tillgänglig";
+"Stored securely on %@. The agent does not see the value." = "Värdet lagras säkert på %@. Agenten ser inte värdet.";
 "Subagent" = "Subagent";
 "Subagent work" = "Subagentarbete";
 "Subject" = "Ämne";
@@ -1441,6 +1474,7 @@
 "Submodules" = "Submoduler";
 "Subscription usage" = "Användning av abonnemang";
 "Supervised" = "Övervakat";
+"Supported providers approve routine actions. Others still ask." = "Leverantörer som stöder funktionen godkänner rutinåtgärder. Övriga frågar fortfarande.";
 "Switch" = "Växla";
 "Switch T3 Connect accounts?" = "Byta T3 Connect-konto?";
 "Switch to %@" = "Byt till %@";
@@ -1708,6 +1742,7 @@
 "Use %@." = "Använd %@";
 "Use /compact in an existing thread without attachments." = "Använd /compact utan bilagor i en befintlig tråd.";
 "Use 80 characters or fewer." = "Använd högst 80 tecken.";
+"Use a 1Password reference like op://vault/item/field." = "Använd en 1Password-referens som op://vault/item/field.";
 "Use a config folder on %@ where you already signed in with the Claude CLI." = "Använd en konfigurationsmapp på %@ där du redan har loggat in med Claude CLI.";
 "Use a path under body, headers or query. Every filter must match." = "Använd en sökväg under body, headers eller query. Alla filter måste matcha.";
 "Use a request field such as %@. Leave empty to turn off." = "Använd ett anropsfält som %@. Lämna tomt för att stänga av.";
@@ -1723,6 +1758,7 @@
 "Use T3 Connect" = "Använd T3 Connect";
 "Use the full sign-in page to finish signing in." = "Slutför inloggningen på den fullständiga inloggningssidan.";
 "Use the keyboard button to type in the selected field." = "Använd tangentbordsknappen för att skriva i det valda fältet.";
+"Use this link" = "Använd den här länken";
 "Use this value" = "Använd det här värdet";
 "Use up to 64 characters. Tags are case-sensitive." = "Högst 64 tecken. Taggar skiljer på stora och små bokstäver.";
 "Use worktree" = "Använd worktree";
@@ -1745,6 +1781,7 @@
 "Waiting for approval" = "Väntar på godkännande";
 "Waiting for sign-in…" = "Väntar på inloggning…";
 "Waiting for terminal output…" = "Väntar på utdata från terminalen…";
+"Waiting in the original thread" = "Väntar i den ursprungliga tråden";
 "Wake now" = "Väck nu";
 "Wake time" = "Tid för återupptagning";
 "Warnings on %lld machines" = "Varningar på %lld datorer";

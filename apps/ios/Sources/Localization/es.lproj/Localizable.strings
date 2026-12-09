@@ -43,11 +43,13 @@
 "1 day" = "1 día";
 "1 hour" = "1 hora";
 "1 token" = "1 token";
+"Check the address and access level. Try again with a new pairing code." = "Comprueba la dirección y el nivel de acceso. Vuelve a intentarlo con un código de emparejamiento nuevo.";
 "CPU overload" = "CPU sobrecargada";
 "Cancel send" = "Cancelar envío";
 "Changes in preview (%lld)" = "Cambios en la vista previa (%lld)";
 "Could not read this response." = "No se pudo leer esta respuesta.";
 "Jump to current" = "Ir a la posición actual";
+"On the other machine, turn on Linked environments in Settings → Labs." = "En el otro equipo, activa Entornos vinculados en Ajustes → Labs.";
 "Pause reading" = "Pausar lectura";
 "Play in background" = "Reproducir en segundo plano";
 "Play preview" = "Reproducir vista previa";
@@ -84,6 +86,7 @@
 "A view with this name already exists." = "Ya existe una vista con este nombre.";
 "About" = "Acerca de";
 "Access" = "Acceso";
+"Access for agents on %@" = "Acceso para los agentes de %@";
 "Accessibility" = "Accesibilidad";
 "Account" = "Cuenta";
 "Account name" = "Nombre de la cuenta";
@@ -113,6 +116,7 @@
 "Add to thread" = "Añadir al hilo";
 "Added" = "Añadido";
 "Adding this project creates the folder if needed." = "Al añadir el proyecto se creará la carpeta si hace falta.";
+"Address" = "Dirección";
 "After each turn" = "Después de cada turno";
 "Agent activity" = "Actividad de agentes";
 "Agent" = "Agente";
@@ -136,6 +140,7 @@
 "All reviews" = "Todas las revisiones";
 "All states" = "Todos los estados";
 "All threads" = "Todos los hilos";
+"Allow commands and edits without asking." = "Permitir comandos y ediciones sin pedir confirmación.";
 "Allow retries and repair" = "Permitir reintentos y reparación";
 "Allow" = "Permitir";
 "Allow %@ to run %@?" = "¿Permitir que %@ ejecute %@?";
@@ -149,9 +154,12 @@
 "Allow usage access for %@?" = "¿Permitir el acceso a los datos de uso de %@?";
 "Allowed for this session" = "Permitido en esta sesión";
 "Allowed once" = "Permitido una vez";
+"Already linked" = "Ya vinculado";
+"Already linked · %@" = "Ya vinculado · %@";
 "Always allowed" = "Siempre permitido";
 "An agent is working in this checkout." = "Hay un agente trabajando en este checkout.";
 "Android Emulator" = "Emulador de Android";
+"Another address…" = "Otra dirección…";
 "another machine" = "otro equipo";
 "Answer questions" = "Responder preguntas";
 "Answered %@" = "Respuesta «%@»";
@@ -167,6 +175,7 @@
 "Approval request" = "Solicitud de aprobación";
 "Approval" = "Aprobación";
 "Approve" = "Aprobar";
+"Approve edits automatically and ask before other actions." = "Aprobar las ediciones automáticamente y pedir confirmación antes de otras acciones.";
 "Approve only if the device you are connecting shows this code.\n\n%@" = "Aprueba solo si el dispositivo que vas a conectar muestra este código.\n\n%@";
 "Approve this device in Sharing & access on the host." = "Aprueba este dispositivo en «Compartir y acceso» en el host.";
 "Approved" = "Aprobadas";
@@ -175,8 +184,10 @@
 "Archived thread" = "Hilo archivado";
 "Archived threads" = "Hilos archivados";
 "Arrange threads" = "Organizar hilos";
+"Ask before commands and file changes." = "Pedir confirmación antes de ejecutar comandos o modificar archivos.";
 "Ask for approval" = "Pedir aprobación";
 "Ask the agent first" = "Preguntar antes al agente";
+"Ask the agent for a new link request." = "Pide al agente que envíe otra solicitud de vinculación.";
 "Ask your workspace admin to increase your ChatGPT usage limit." = "Pide al administrador del espacio de trabajo que aumente tu límite de uso de ChatGPT.";
 "Assigned to you" = "Asignadas a ti";
 "Assignee" = "Persona asignada";
@@ -254,6 +265,7 @@
 "Check the repository or pull request in the link." = "Comprueba el repositorio o la pull request del enlace.";
 "Check the sign-in fields and try again." = "Revisa los datos de inicio de sesión e inténtalo de nuevo.";
 "Check the value and try again." = "Comprueba el valor e inténtalo de nuevo.";
+"Check this address. Your pairing code will be sent there." = "Comprueba esta dirección. Tu código de emparejamiento se enviará allí.";
 "Check this terminal before inserting." = "Revisa esta terminal antes de insertar.";
 "Checking model…" = "Comprobando el modelo…";
 "Checking out files" = "Haciendo checkout de archivos";
@@ -275,6 +287,7 @@
 "Choose files" = "Elegir archivos";
 "Choose files for this page?" = "¿Elegir archivos para esta página?";
 "Choose files totaling less than 100 MB." = "Elige archivos que sumen menos de 100 MB.";
+"Choose machine" = "Elegir equipo";
 "Choose up to 20 files." = "Elige hasta 20 archivos.";
 "Choose up to four shortcuts. Drag to reorder." = "Elige hasta cuatro accesos directos. Arrástralos para cambiar el orden.";
 "Choose what to keep. Save separately to update the server." = "Elige qué conservar. Guarda después para actualizar el archivo en el servidor.";
@@ -358,6 +371,10 @@
 "Copy address" = "Copiar dirección";
 "Copy All" = "Copiar todo";
 "Copy as Markdown" = "Copiar como Markdown";
+"Could not answer the request. Check the thread and try again." = "No se pudo responder a la solicitud. Revisa el hilo y vuelve a intentarlo.";
+"Could not get a pairing code. Enter a code from that machine." = "No se pudo obtener un código de emparejamiento. Introduce un código de ese equipo.";
+"Could not load linked machines. Close this request and try again." = "No se pudieron cargar los equipos vinculados. Cierra esta solicitud y vuelve a intentarlo.";
+"Create a link in Sharing & access on the other machine, then paste its code here." = "Crea un vínculo en «Compartir y acceso» en el otro equipo y pega aquí el código.";
 "Delete thread…" = "Eliminar hilo…";
 "Discard all messages in this draft?" = "¿Descartar todos los mensajes de este borrador?";
 "Drag code" = "Arrastrar código";
@@ -550,6 +567,7 @@
 "Enter 10 to 3600 seconds. Leave empty for 120." = "Indica de 10 a 3600 segundos. Déjalo vacío para usar 120.";
 "Enter a file name without a path." = "Introduce un nombre de archivo sin ruta.";
 "Enter a name for this view." = "Escribe un nombre para esta vista.";
+"Enter a pairing code instead" = "Introducir un código de emparejamiento en su lugar";
 "Enter a path on the host. This connection cannot list folders." = "Escribe una ruta del host. Esta conexión no puede listar carpetas.";
 "Enter a reason for this answer." = "Indica el motivo de esta respuesta.";
 "Enter a T3 Code pairing link or server address." = "Introduce un enlace de emparejamiento de T3 Code o la dirección del servidor.";
@@ -726,6 +744,7 @@
 "Keep the current draft?" = "¿Conservar el borrador actual?";
 "Keep the original" = "Conservar el original";
 "Keep threads with open pull requests" = "Conservar hilos con pull requests abiertas";
+"Kept out of chat. This agent’s commands can read the private files for 24 hours." = "Los datos no aparecen en el chat. Los comandos de este agente pueden leer los archivos privados durante 24 horas.";
 "Labels" = "Etiquetas";
 "Language" = "Idioma";
 "Larger" = "Más grande";
@@ -738,9 +757,15 @@
 "Light" = "Claro";
 "Limits checked %@" = "Límites comprobados %@";
 "Limits" = "Límites";
+"Link" = "Vincular";
+"Link %@ to %@?" = "¿Vincular %1$@ a %2$@?";
+"Link a machine" = "Vincular un equipo";
 "Link current thread" = "Vincular el hilo actual";
+"Link from %@?" = "¿Vincular desde %@?";
 "Link request closed" = "Solicitud de vinculación cerrada";
+"Linked" = "Vinculado";
 "Linked thread · Read only" = "Hilo vinculado · Solo lectura";
+"Link…" = "Vincular…";
 "Live Activities" = "Actividades en directo";
 "Live" = "Interactiva";
 "Load earlier comments" = "Cargar comentarios anteriores";
@@ -946,6 +971,7 @@
 "One person can use this link to read the full thread, including command output and reasoning, for 24 hours." = "Una persona puede usar este enlace durante 24 horas para leer todo el hilo, incluidas la salida de comandos y el razonamiento.";
 "Only people with access to this environment can open the thread link." = "Solo quienes tienen acceso a este entorno pueden abrir el enlace del hilo.";
 "Only the first results are shown. Refine your search to see more." = "Hay más resultados de búsqueda. Afina la búsqueda para verlos.";
+"Open %@" = "Abrir %@";
 "Open T3 to refresh" = "Abre T3 para actualizar";
 "Open" = "Abrir";
 "Open a writable draft first." = "Abre primero un borrador editable.";
@@ -997,6 +1023,7 @@
 "Paste" = "Pegar";
 "Paste as Text" = "Pegar como texto";
 "Paste multiple lines?" = "¿Pegar varias líneas?";
+"Paste the secret" = "Pega el secreto";
 "Pasted text is too large for this message. Remove some text or an attachment, then paste again." = "El texto pegado es demasiado largo para este mensaje. Elimina parte del texto o un archivo adjunto y vuelve a pegarlo.";
 "Pause" = "Pausar";
 "Pause live output" = "Pausar la salida en directo";
@@ -1056,6 +1083,7 @@
 "Reactions" = "Reacciones";
 "Read a resource from %@?" = "¿Leer un recurso de %@?";
 "Read only" = "Solo lectura";
+"Read projects and threads without making changes." = "Leer proyectos e hilos sin hacer cambios.";
 "Reading repository…" = "Leyendo repositorio…";
 "Reason" = "Motivo";
 "Reasoning" = "Razonamiento";
@@ -1132,6 +1160,7 @@
 "Request changes" = "Solicitar cambios";
 "Request copied" = "Solicitud copiada";
 "Request details are unavailable. Load earlier messages and try again." = "Los detalles de la solicitud no están disponibles. Carga mensajes anteriores y vuelve a intentarlo.";
+"Request ended" = "Solicitud finalizada";
 "Request field" = "Campo de solicitud";
 "Request filter" = "Filtro de solicitudes";
 "Requested model unavailable. Uses %@ · %@." = "El modelo solicitado no está disponible. Se usará %@ · %@.";
@@ -1193,7 +1222,6 @@
 "Review prompt" = "Revisar prompt";
 "Review required" = "Revisión necesaria";
 "Review the draft before sending." = "Revisa el borrador antes de enviarlo.";
-"Review this link request on desktop or web" = "Revisa esta solicitud en la aplicación de escritorio o en la web";
 "Review usage access" = "Revisar el acceso a los datos de uso";
 "Review Usage in ChatGPT settings." = "Revisa tus ajustes de uso en ChatGPT.";
 "Review what the T3 team will receive. Sending is optional." = "Revisa lo que recibirá el equipo de T3. El envío es opcional.";
@@ -1201,6 +1229,7 @@
 "Reviews" = "Revisiones";
 "Revoke" = "Revocar";
 "Revoke access for %@?" = "¿Revocar el acceso de %@?";
+"Revoke this link in Sharing & access on the other machine." = "Puedes revocar este vínculo en «Compartir y acceso» en el otro equipo.";
 "Rewind chat and keep files" = "Revertir el chat y conservar los archivos";
 "Rewind files too" = "Revertir también los archivos";
 "Rewind removes this message and all later messages. Your prompt and attachments return to your draft." = "Se eliminarán este mensaje y todos los posteriores. Tu texto y los adjuntos volverán al borrador.";
@@ -1228,6 +1257,7 @@
 "Same repository" = "Mismo repositorio";
 "Same repository path" = "Misma ruta del repositorio";
 "Save checked edits" = "Guardar cambios verificados";
+"Save securely" = "Guardar de forma segura";
 "Save the current text before restoring this message." = "Guarda el texto actual antes de restaurar este mensaje.";
 "Save" = "Guardar";
 "Save a Copy" = "Guardar una copia";
@@ -1263,6 +1293,7 @@
 "Saved address" = "Dirección guardada";
 "Saved on the server. Recovery copies are on this device." = "Guardado en el servidor. Las copias de recuperación están en este dispositivo.";
 "Saved on this device" = "Guardado en este dispositivo";
+"Saved securely" = "Guardado de forma segura";
 "Save…" = "Guardar…";
 "Saving…" = "Guardando…";
 "Schedule" = "Programación";
@@ -1280,6 +1311,7 @@
 "Search threads and messages" = "Buscar hilos y mensajes";
 "Search workspace" = "Buscar en el espacio de trabajo";
 "Searching messages…" = "Buscando mensajes…";
+"Secret request" = "Solicitud de secreto";
 "See working agents and requests that need attention." = "Consulta los agentes activos y las solicitudes pendientes.";
 "Select a model to continue." = "Selecciona un modelo para continuar.";
 "Select a thread" = "Selecciona un hilo";
@@ -1432,6 +1464,7 @@
 "Stopped" = "Detenido";
 "Stopping…" = "Deteniendo…";
 "Storage unavailable" = "Almacenamiento no disponible";
+"Stored securely on %@. The agent does not see the value." = "El valor se guarda de forma segura en %@. El agente no lo ve.";
 "Subagent" = "Subagente";
 "Subagent work" = "Trabajo del subagente";
 "Subject" = "Asunto";
@@ -1441,6 +1474,7 @@
 "Submodules" = "Submódulos";
 "Subscription usage" = "Uso de la suscripción";
 "Supervised" = "Supervisado";
+"Supported providers approve routine actions. Others still ask." = "Los proveedores compatibles aprueban las acciones habituales. Los demás siguen pidiendo confirmación.";
 "Switch" = "Cambiar";
 "Switch T3 Connect accounts?" = "¿Cambiar de cuenta de T3 Connect?";
 "Switch to %@" = "Cambiar a %@";
@@ -1708,6 +1742,7 @@
 "Use %@." = "Usar %@";
 "Use /compact in an existing thread without attachments." = "Usa /compact sin adjuntos en un hilo existente.";
 "Use 80 characters or fewer." = "Usa 80 caracteres como máximo.";
+"Use a 1Password reference like op://vault/item/field." = "Usa una referencia de 1Password como op://vault/item/field.";
 "Use a config folder on %@ where you already signed in with the Claude CLI." = "Usa una carpeta de configuración de %@ en la que ya hayas iniciado sesión con la CLI de Claude.";
 "Use a path under body, headers or query. Every filter must match." = "Usa una ruta de body, headers o query. Deben coincidir todos los filtros.";
 "Use a request field such as %@. Leave empty to turn off." = "Usa un campo de solicitud como %@. Déjalo vacío para desactivar.";
@@ -1723,6 +1758,7 @@
 "Use T3 Connect" = "Usar T3 Connect";
 "Use the full sign-in page to finish signing in." = "Usa la página completa de inicio de sesión para terminar.";
 "Use the keyboard button to type in the selected field." = "Usa el botón del teclado para escribir en el campo seleccionado.";
+"Use this link" = "Usar este vínculo";
 "Use this value" = "Usar este valor";
 "Use up to 64 characters. Tags are case-sensitive." = "Usa hasta 64 caracteres. Las etiquetas distinguen mayúsculas de minúsculas.";
 "Use worktree" = "Usar worktree";
@@ -1745,6 +1781,7 @@
 "Waiting for approval" = "Esperando aprobación";
 "Waiting for sign-in…" = "Esperando el inicio de sesión…";
 "Waiting for terminal output…" = "Esperando la salida del terminal…";
+"Waiting in the original thread" = "En espera en el hilo original";
 "Wake now" = "Reactivar ahora";
 "Wake time" = "Hora de reactivación";
 "Warnings on %lld machines" = "Avisos en %lld equipos";
