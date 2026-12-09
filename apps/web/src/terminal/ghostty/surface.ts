@@ -262,6 +262,7 @@ export function terminalLinkAtPositionWithRange(
   rows: GhosttySnapshot["rowData"],
   rowIndex: number,
   column: number,
+  folder?: string,
 ): TerminalLinkWithRange | null {
   const wrappedLine = collectWrappedTerminalLinkLine(rowIndex + 1, (index) => {
     const row = rows[index];
@@ -310,7 +311,7 @@ export function terminalLinkAtPositionWithRange(
       },
     };
   };
-  for (const match of extractTerminalLinks(wrappedLine.text)) {
+  for (const match of extractTerminalLinks(wrappedLine.text, folder)) {
     if (offset >= match.start && offset < match.end) {
       if (match.end === wrappedLine.text.length && continuesBelowViewport) return null;
       const range = rangeOf(match.start, match.end);
@@ -556,6 +557,8 @@ export interface GhosttyTerminalSurfaceOptions {
   readonly onLinkActivate: (text: string, event: MouseEvent) => void;
   readonly canActivateLink?: (text: string) => boolean;
   readonly validateLink?: (text: string) => Promise<boolean>;
+  /** The terminal's working folder: an unquoted path under it may hold the folder's spaces. */
+  readonly linkFolder?: string;
   /**
    * Reports hovered candidates once their rendered text is stable for 250 ms; null cancels.
    * `fallbackText` is the candidate's shorter reading, used when `text` is no file.
@@ -2323,7 +2326,12 @@ export class GhosttyTerminalSurface {
         range: { start, end },
       };
     }
-    return terminalLinkAtPositionWithRange(this.snapshot.rowData, cell.y, cell.x);
+    return terminalLinkAtPositionWithRange(
+      this.snapshot.rowData,
+      cell.y,
+      cell.x,
+      this.options.linkFolder,
+    );
   }
 
   private sendMouse(action: TerminalMouseAction, button: number | null, event: MouseEvent): void {

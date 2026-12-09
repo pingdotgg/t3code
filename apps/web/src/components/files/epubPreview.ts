@@ -258,6 +258,26 @@ function cssUnescape(value: string) {
   );
 }
 
+// An @import condition is an optional layer, an optional supports() and a media query list.
+function importCondition(condition: string) {
+  const layer = /^layer(?:\(\s*([^\s(){};]+)\s*\))?(?![\w(-])\s*/i.exec(condition);
+  return {
+    layer: layer ? (layer[1] ?? "") : undefined,
+    ...supportsCondition(condition.slice(layer?.[0].length ?? 0)),
+  };
+}
+
+function supportsCondition(condition: string): { supports?: string; media: string } {
+  if (!/^supports\(/i.test(condition)) return { media: condition };
+  let depth = 0;
+  for (let i = 8; i < condition.length; i++) {
+    if (condition[i] === "(") depth++;
+    else if (condition[i] === ")" && --depth === 0)
+      return { supports: condition.slice(9, i), media: condition.slice(i + 1).trim() };
+  }
+  return { media: condition };
+}
+
 function localPath(archive: JSZip, base: string, href: string) {
   const path = archivePath(base, href.trim());
   if (path && archive.file(path)) return path;
@@ -523,7 +543,7 @@ export async function openEpub(archive: JSZip) {
     }
 
     function embeddedAsset(source: string, kind: "raster" | "font"): string {
-      const header = /^data:([\w.+-]+\/[\w.+-]+)?;base64,/i.exec(source);
+      const header = /^data:([\w.+-]+\/[\w.+-]+)?(?:;[\w.+-]+=[\w.+-]+)*;base64,/i.exec(source);
       if (!header) return "";
       const declared = header[1]?.toLowerCase();
       const expectedMime =
@@ -717,8 +737,9 @@ export async function openEpub(archive: JSZip) {
     const styles: { css: string; media: string }[] = [];
     const stylePaths = new Set<string>();
     let styleBytes = 0;
+    let anonymousLayers = 0;
     // Media queries cannot be joined with "and" ("screen and print" is invalid), so an import's
-    // condition under an outer query nests as @media blocks around the imported sheet.
+    // media under an outer query, and any supports(), nest as blocks around the imported sheet.
     async function addStyle(
       css: string,
       base: string,
@@ -739,29 +760,32 @@ export async function openEpub(archive: JSZip) {
           base,
           cssUnescape(match[1] ?? match[2] ?? match[3] ?? ""),
         );
-        const condition = match[5]?.trim() ?? "";
+        const { layer, supports, media } = importCondition(match[5]?.trim() ?? "");
         if (target && !stylePaths.has(target)) {
           stylePaths.add(target);
           const imported = await archive.file(target)!.async("string");
-          await addStyle(
-            imported,
-            target,
-            query || condition,
-            depth + 1,
-            query && condition ? [...nested, condition] : nested,
-          );
+          await addStyle(imported, target, query || media, depth + 1, [
+            ...nested,
+            ...(supports === undefined ? [] : [`@supports (${supports})`]),
+            ...(query && media ? [`@media ${media}`] : []),
+            // Innermost, so the layer is only declared when the conditions match. A sheet with its own
+            // imports is emitted in several blocks, and each bare `@layer{}` would be a separate layer.
+            ...(layer === undefined
+              ? []
+              : [`@layer ${layer || `--t3-epub-anonymous-${anonymousLayers++}`}`]),
+          ]);
           stylePaths.delete(target);
         }
       }
       if (css.trim()) {
-        // @namespace is invalid inside @media, so it stays ahead of the nested blocks.
+        // @namespace is invalid inside conditional rules, so it stays ahead of the nested blocks.
         const namespaces =
           /^(?:\s*(?:\/\*[^*]*\*+(?:[^/*][^*]*\*+)*\/\s*)*@namespace\s[^;{]*;)*/i.exec(css)![0];
         styles.push({
           css: (
             namespaces +
             nested.reduceRight(
-              (inner, condition) => `@media ${condition}{${inner}}`,
+              (inner, prelude) => `${prelude}{${inner}}`,
               await cssUrls(css.slice(namespaces.length), base),
             )
           )
