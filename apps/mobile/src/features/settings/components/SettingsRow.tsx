@@ -14,6 +14,7 @@ export function SettingsRow(props: {
   readonly disabled?: boolean;
   readonly icon: ComponentProps<typeof ListRow>["icon"];
   readonly label: string;
+  readonly description?: string;
   readonly value?: string;
   readonly valuePosition?: "below" | "trailing";
   readonly target?: SettingsPageTarget;
@@ -30,7 +31,7 @@ export function SettingsRow(props: {
   const content = {
     icon: props.icon,
     label: props.label,
-    description: valueBelow ? props.value : undefined,
+    description: valueBelow ? props.value : props.description,
     detail: valueBelow ? undefined : props.value,
     disabled: props.disabled,
   };

@@ -372,6 +372,7 @@ function ProjectBindings({
           <SettingsRow
             key={project.id}
             title={project.title}
+            description={project.repositoryIdentity?.displayName ?? project.workspaceRoot}
             control={
               <Select
                 multiple
