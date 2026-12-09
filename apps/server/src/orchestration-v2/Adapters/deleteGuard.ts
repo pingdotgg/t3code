@@ -92,6 +92,10 @@ const GIT_READ_ONLY_SUBCOMMANDS = new Set([
   "reflog",
   "version",
   "help",
+  // These write history or the index but never remove working-tree files.
+  "add",
+  "commit",
+  "push",
 ]);
 // Text that can point git at another work tree through persisted config.
 const GIT_WORKTREE_CONFIG_TEXT_RE = /core\.worktree|\.git[\\/]+config\b/i;
@@ -989,7 +993,10 @@ function validateScriptsInPayload(
   validateScriptPath: (scriptPath: string, stepRaw: string) => DeleteGuardResult | null,
 ): DeleteGuardResult | null {
   for (const tok of tokenizeStep(text)) {
-    const candidate = tok.value.replace(/^[&.(]+(?=[^.\\/])/, "").replace(/[;|&)]+$/, "");
+    const candidate = tok.value
+      .replace(/^\(+/, "")
+      .replace(/^[&.]+(?=[^.\\/])/, "")
+      .replace(/[;|&)]+$/, "");
     if (!SCRIPT_FILE_EXT_RE.test(candidate)) continue;
     const verdict = validateScriptPath(candidate, stepRaw);
     if (verdict !== null) return verdict;
