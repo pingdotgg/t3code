@@ -9,14 +9,21 @@ import { page, userEvent } from "vite-plus/test/browser";
 
 import { act, render } from "../../../test/render";
 import { deriveProviderInstanceEntries } from "../../providerInstances";
+import { SharedTooltipProvider } from "../ui/shared-tooltip";
 import { ProviderModelPicker } from "./ProviderModelPicker";
 
 const instanceId = ProviderInstanceId.make("codex");
 
-function Picker({ keybindings = [] }: { keybindings?: ResolvedKeybindingsConfig }) {
+function Picker({
+  keybindings = [],
+  getModelDisabledReason,
+}: {
+  keybindings?: ResolvedKeybindingsConfig;
+  getModelDisabledReason?: (instanceId: ProviderInstanceId, model: string) => string | null;
+}) {
   const [model, setModel] = useState("original");
   return (
-    <>
+    <SharedTooltipProvider>
       <output aria-label="Selected model">{model}</output>
       <ProviderModelPicker
         environmentId={null}
@@ -50,10 +57,11 @@ function Picker({ keybindings = [] }: { keybindings?: ResolvedKeybindingsConfig 
             ],
           ])
         }
+        {...(getModelDisabledReason ? { getModelDisabledReason } : {})}
         triggerAriaLabel="Choose model"
         onInstanceModelChange={(_, selected) => setModel(selected)}
       />
-    </>
+    </SharedTooltipProvider>
   );
 }
 
@@ -90,4 +98,19 @@ it("keeps composition keys out of model selection and dismissal", async () => {
   await expect.element(search).toBeVisible();
   await userEvent.keyboard("{Escape}");
   await expect.element(search).not.toBeInTheDocument();
+});
+
+it("shows the disabled reason tooltip when hovering a disabled model row", async () => {
+  const reason =
+    "This model is unavailable on macbook. Select that environment to choose its model separately.";
+  await using _screen = await render(
+    <div className="flex justify-end p-20">
+      <Picker getModelDisabledReason={(_, model) => (model === "target" ? reason : null)} />
+    </div>,
+  );
+  await page.getByRole("button", { name: "Choose model" }).click();
+  const disabledRow = page.getByRole("option", { name: /Target model/ });
+  await expect.element(disabledRow).toBeVisible();
+  await userEvent.hover(disabledRow);
+  await expect.element(page.getByText(reason)).toBeVisible();
 });
