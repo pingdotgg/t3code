@@ -216,9 +216,14 @@ export type SidebarListMarker =
   | "active-placeholder"
   | "settled-placeholder"
   | "pinned-divider"
-  | "working-header"
-  | "snoozed-header"
+  | "waiting-header"
   | "settled-header";
+
+/** The collapsible header a row lists under, if any. Working and snoozed rows share Waiting. */
+export function sidebarShelfId(section: SidebarSection): string | undefined {
+  if (section === "working" || section === "snoozed") return "shelf:waiting";
+  return section === "settled" ? "shelf:settled" : undefined;
+}
 
 export function sidebarMarkerId(marker: SidebarListMarker): string {
   return `${SIDEBAR_MARKER_PREFIX}${marker}`;
@@ -253,8 +258,8 @@ function sectionAtSidebarSlot(items: readonly SidebarListItem[], index: number):
     const item = items[i]!;
     if (item.kind !== "marker") continue;
     if (item.marker === "pinned-divider") section = "active";
-    else if (item.marker === "working-header") section = "working";
-    else if (item.marker === "snoozed-header") section = "snoozed";
+    // Waiting lists working rows, then snoozed ones; neither accepts drops.
+    else if (item.marker === "waiting-header") section = "working";
     else if (item.marker === "settled-header") section = "settled";
   }
   return section;
@@ -340,12 +345,7 @@ export function resolveSidebarDropTarget(
   for (const item of moved) {
     if (item.kind === "marker") {
       if (item.marker === "pinned-divider") currentSection = "active";
-      else if (
-        item.marker === "working-header" ||
-        item.marker === "snoozed-header" ||
-        item.marker === "settled-header"
-      )
-        break;
+      else if (item.marker === "waiting-header" || item.marker === "settled-header") break;
       continue;
     }
     (currentSection === "pinned" ? pinnedRows : activeRows).push(item.key);

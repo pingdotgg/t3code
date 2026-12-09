@@ -264,7 +264,7 @@ describe("sidebar drag projection", () => {
         marker("active-placeholder"),
         thread("a1", "active"),
         thread("a2", "active"),
-        marker("snoozed-header"),
+        marker("waiting-header"),
         thread("z", "snoozed"),
         settledHeader,
         marker("settled-placeholder"),
@@ -274,7 +274,7 @@ describe("sidebar drag projection", () => {
         items,
         settledOrder: ["z", "s"],
         settledExpanded: true,
-        snoozedThreadCount: 1,
+        waitingThreadCount: 1,
       };
       const reordered = preview(input, active, over);
       expect([...reordered.values()].some((transform) => transform?.y !== 0)).toBe(true);
