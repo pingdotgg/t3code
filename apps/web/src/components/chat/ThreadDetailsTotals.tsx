@@ -310,60 +310,91 @@ function CacheStatus({ totals }: { readonly totals: ThreadTotals }) {
   );
 }
 
-function RowBar({
-  share,
-  tone = "bg-foreground/75",
-}: {
-  readonly share: number;
-  readonly tone?: string;
-}) {
-  const clamped = Math.max(0, Math.min(100, share));
-  return (
-    <div className="h-[3px] overflow-hidden rounded-full bg-muted-foreground/25 dark:bg-muted-foreground/20">
-      {clamped > 0 ? (
-        <div
-          className={cn("h-full rounded-full transition-[width] duration-500", tone)}
-          style={{ width: `max(${clamped}%, 4px)` }}
-        />
-      ) : null}
-    </div>
-  );
+interface ShareSegment {
+  readonly key: string;
+  readonly label: string;
+  readonly hint?: string;
+  readonly usd: number;
+  readonly tokens: number;
 }
 
-function CostRow({
-  name,
-  hint,
-  detail,
-  usd,
-  share,
-  tone,
+// Neutral steps, so these bars never read as the four cost-part colours above.
+const SHARE_TONES = [
+  "bg-foreground/80",
+  "bg-foreground/55",
+  "bg-foreground/35",
+  "bg-foreground/20",
+];
+const shareTone = (index: number) => SHARE_TONES[Math.min(index, SHARE_TONES.length - 1)]!;
+
+/** A share-of-spend bar with one line per entry: name, tokens and dollars. */
+function ShareBar({
+  segments,
+  total,
+  label,
 }: {
-  readonly name: string;
-  readonly hint?: string;
-  readonly detail: string;
-  readonly usd: number;
-  readonly share: number;
-  readonly tone?: string;
+  readonly segments: ReadonlyArray<ShareSegment>;
+  readonly total: number;
+  readonly label: string;
 }) {
+  const gt = useGT();
   return (
-    <div className="flex flex-col gap-1">
-      <div className="flex min-w-0 items-baseline gap-2 text-xs">
-        <Tooltip>
-          <TooltipTrigger render={<span className="min-w-0 flex-1 truncate text-foreground" />}>
-            {name}
-          </TooltipTrigger>
-          <TooltipPopup side="left" sideOffset={14}>
-            <div className="max-w-72 text-xs">{hint ?? name}</div>
-          </TooltipPopup>
-        </Tooltip>
-        <span className="shrink-0 whitespace-nowrap text-2xs text-muted-foreground tabular-nums">
-          {detail}
-        </span>
-        <span className="w-14 shrink-0 text-right whitespace-nowrap text-foreground tabular-nums">
-          {formatUsd(usd)}
-        </span>
+    <div className="flex flex-col gap-2">
+      <div
+        className={cn(
+          "flex h-2 w-full gap-0.5 overflow-hidden rounded-full",
+          total <= 0 && "bg-muted-foreground/20",
+        )}
+        role="img"
+        aria-label={label}
+      >
+        {total > 0
+          ? segments.map((segment, index) => {
+              if (segment.usd <= 0) return null;
+              return (
+                <Tooltip key={segment.key}>
+                  <TooltipTrigger
+                    render={
+                      <div
+                        className={cn(
+                          shareTone(index),
+                          "h-full min-w-[3px] rounded-xs transition-[width] duration-500 first:rounded-l-full last:rounded-r-full",
+                        )}
+                        style={{ width: `${(segment.usd / total) * 100}%` }}
+                      />
+                    }
+                  />
+                  <TooltipPopup side="left" sideOffset={14}>
+                    <div className="text-xs">{`${segment.label}: ${formatUsd(segment.usd)} (${formatShare(segment.usd, total)})`}</div>
+                  </TooltipPopup>
+                </Tooltip>
+              );
+            })
+          : null}
       </div>
-      <RowBar share={share} {...(tone ? { tone } : {})} />
+      <div className="flex max-h-[13.5rem] flex-col gap-1 overflow-y-auto pr-1 text-xs">
+        {segments.map((segment, index) => (
+          <div key={segment.key} className="flex min-w-0 items-center gap-1.5">
+            <span className={cn("size-2 shrink-0 rounded-xs", shareTone(index))} />
+            <Tooltip>
+              <TooltipTrigger
+                render={<span className="min-w-0 flex-1 truncate text-muted-foreground" />}
+              >
+                {segment.label}
+              </TooltipTrigger>
+              <TooltipPopup side="left" sideOffset={14}>
+                <div className="max-w-72 text-xs">{segment.hint ?? segment.label}</div>
+              </TooltipPopup>
+            </Tooltip>
+            <span className="shrink-0 text-2xs whitespace-nowrap text-muted-foreground tabular-nums">
+              {gt`${{ count: compact.format(segment.tokens) }} tok`}
+            </span>
+            <span className="w-14 shrink-0 text-right whitespace-nowrap text-foreground tabular-nums">
+              {formatUsd(segment.usd)}
+            </span>
+          </div>
+        ))}
+      </div>
     </div>
   );
 }
@@ -409,26 +440,19 @@ function collectSubagents(
   return found;
 }
 
-function ChildAgentRow({
+/** Loads one subagent thread and hands its totals to the store; it draws nothing itself. */
+function ChildAgentReporter({
   environmentId,
   threadId,
-  title,
   model,
-  prices,
-  totalUsd,
 }: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
-  readonly title: string;
   readonly model: string;
-  readonly prices: PriceTable | null;
-  readonly totalUsd: number;
 }) {
-  const gt = useGT();
   const detail = useQuietThreadProjection(scopeThreadRef(environmentId, threadId));
   const projection = detail?.projection ?? null;
   const totals = projection ? sumThreadTotals(keptProviderTurns(projection), model) : null;
-  const cost = totals && prices ? priceThread(totals, prices) : null;
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- hands this subagent thread's totals to the parent card through the shared store.
   useEffect(() => {
@@ -436,16 +460,7 @@ function ChildAgentRow({
       reportThreadTotals(scopedThreadKey(scopeThreadRef(environmentId, threadId)), totals);
   }, [environmentId, threadId, totals]);
 
-  if (!totals || totals.turns === 0) return null;
-  return (
-    <CostRow
-      name={title}
-      detail={gt`${{ count: compact.format(totals.totalTokens) }} tok`}
-      usd={cost?.usd ?? 0}
-      share={totalUsd > 0 && cost ? (cost.usd / totalUsd) * 100 : 0}
-      tone="bg-foreground/45"
-    />
-  );
+  return null;
 }
 
 function AgentBreakdown({
@@ -463,11 +478,42 @@ function AgentBreakdown({
 }) {
   const gt = useGT();
   const [expanded, setExpanded] = useState(false);
+  const reported = useReportedTotals();
   const hasOther = totals.otherInputTokens + totals.otherOutputTokens > 0;
   if (!hasOther && subagents.length === 0) return null;
-  const total = totalUsd;
-  const mainUsd = cost ? cost.usd - cost.otherUsd : 0;
-  const agentCount = 1 + (hasOther ? 1 : 0) + subagents.length;
+
+  const otherTokens = totals.otherInputTokens + totals.otherOutputTokens;
+  const segments: ShareSegment[] = [
+    {
+      key: "self",
+      label: gt`This agent`,
+      usd: cost ? cost.usd - cost.otherUsd : 0,
+      tokens: totals.totalTokens - otherTokens,
+    },
+  ];
+  if (hasOther) {
+    segments.push({
+      key: "inline",
+      label: gt`Inline subagents`,
+      hint: gt`Subagents and compaction the provider ran inside this thread's own turns. It reports only token totals, so they are priced at this thread's average rate.`,
+      usd: cost?.otherUsd ?? 0,
+      tokens: otherTokens,
+    });
+  }
+  const threads = subagents.flatMap((thread) => {
+    const entry = reported.get(scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)));
+    if (!entry || entry.turns === 0) return [];
+    return [
+      {
+        key: thread.id,
+        label: thread.title,
+        usd: prices ? priceThread(entry, prices).usd : 0,
+        tokens: entry.totalTokens,
+      },
+    ];
+  });
+  segments.push(...threads.toSorted((a, b) => b.usd - a.usd));
+
   return (
     <div className="border-t border-border/50 pt-2.5">
       <button
@@ -477,49 +523,29 @@ function AgentBreakdown({
         className="-mx-1 flex w-[calc(100%+0.5rem)] items-center gap-2 rounded-md px-1 py-0.5 text-left text-2xs font-medium text-muted-foreground select-none hover:bg-muted/60 hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:outline-none"
       >
         <span className="flex-1">{gt`Agents`}</span>
-        <span className="font-normal tabular-nums">{agentCount}</span>
-        <span className="text-xs font-normal text-foreground tabular-nums">{formatUsd(total)}</span>
+        <span className="font-normal tabular-nums">{segments.length}</span>
+        <span className="text-xs font-normal text-foreground tabular-nums">
+          {formatUsd(totalUsd)}
+        </span>
         <ChevronDownIcon
           aria-hidden
           className={cn("size-3.5 shrink-0 transition-transform", !expanded && "-rotate-90")}
         />
       </button>
-      {/* Rows stay mounted while collapsed: they hand their totals to the spend figure above. */}
-      <div
-        className={cn(
-          "mt-2 flex max-h-[13.5rem] flex-col gap-2 overflow-y-auto pr-1",
-          !expanded && "hidden",
-        )}
-      >
-        <CostRow
-          name={gt`This agent`}
-          detail={gt`${{ count: compact.format(totals.totalTokens - totals.otherInputTokens - totals.otherOutputTokens) }} tok`}
-          usd={mainUsd}
-          share={total > 0 ? (mainUsd / total) * 100 : 0}
-          tone="bg-foreground/75"
+      {/* Reporters stay mounted while collapsed: they feed the spend figure above. */}
+      {subagents.map((thread) => (
+        <ChildAgentReporter
+          key={thread.id}
+          environmentId={thread.environmentId}
+          threadId={thread.id}
+          model={thread.model}
         />
-        {hasOther ? (
-          <CostRow
-            name={gt`Inline subagents`}
-            hint={gt`Subagents and compaction the provider ran inside this thread's own turns. It reports only token totals, so they are priced at this thread's average rate.`}
-            detail={gt`${{ count: compact.format(totals.otherInputTokens + totals.otherOutputTokens) }} tok`}
-            usd={cost?.otherUsd ?? 0}
-            share={total > 0 && cost ? (cost.otherUsd / total) * 100 : 0}
-            tone="bg-foreground/45"
-          />
-        ) : null}
-        {subagents.map((thread) => (
-          <ChildAgentRow
-            key={thread.id}
-            environmentId={thread.environmentId}
-            threadId={thread.id}
-            title={thread.title}
-            model={thread.model}
-            prices={prices}
-            totalUsd={total}
-          />
-        ))}
-      </div>
+      ))}
+      {expanded ? (
+        <div className="mt-2">
+          <ShareBar segments={segments} total={totalUsd} label={gt`Spend by agent`} />
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -636,18 +662,16 @@ export function ThreadDetailsTotals({
         {combinedCost && combinedCost.models.length > 0 ? (
           <div className="border-t border-border/50 pt-2.5">
             <Label>{gt`Models`}</Label>
-            <div className="flex flex-col gap-2">
-              {combinedCost.models.map((entry, index) => (
-                <CostRow
-                  key={entry.model}
-                  name={shortModel(entry.model)}
-                  detail={gt`${{ count: compact.format(entry.tokens) }} tok`}
-                  usd={entry.usd}
-                  share={combinedCost.usd > 0 ? (entry.usd / combinedCost.usd) * 100 : 0}
-                  tone={index === 0 ? "bg-foreground/75" : "bg-foreground/45"}
-                />
-              ))}
-            </div>
+            <ShareBar
+              segments={combinedCost.models.map((entry) => ({
+                key: entry.model,
+                label: shortModel(entry.model),
+                usd: entry.usd,
+                tokens: entry.tokens,
+              }))}
+              total={combinedCost.usd}
+              label={gt`Spend by model`}
+            />
           </div>
         ) : null}
 
