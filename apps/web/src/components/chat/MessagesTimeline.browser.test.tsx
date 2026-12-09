@@ -44,6 +44,8 @@ import { RevertConfirmHost, openRevertConfirm } from "./ChatOverlayHosts";
 import { MessagesTimeline } from "./MessagesTimeline";
 import { LayoutPaneContext, type LayoutPaneState } from "../../layout/layoutPaneContext";
 import { ScrollToEndButton } from "./TimelineOverlays";
+import { ViewedImagesTimelineRow } from "./TimelineWorkEntryRow";
+import { TimelineRowCtx } from "./timelineRowContext";
 import { useTimelineFollow } from "./useTimelineFollow";
 import { TimelineApprovalCard } from "./TimelinePendingApprovalRow";
 import { usePendingThreadRequests } from "./usePendingThreadRequests";
@@ -2255,6 +2257,161 @@ describe("MessagesTimeline attachments", () => {
       void props.listRef.current!.scrollToIndex({ index: 20, animated: false });
     });
     await vi.waitFor(() => expect(one!.isConnected).toBe(false));
+  });
+
+  it("opens a viewed image as a gallery of the images beside it", async () => {
+    stubbedAsset.url =
+      "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
+    onTestFinished(() => {
+      stubbedAsset.url = "";
+    });
+    const onImageExpand = vi.fn<ComponentProps<typeof MessagesTimeline>["onImageExpand"]>();
+    await using screen = await renderElement(
+      <TimelineRowCtx
+        value={
+          {
+            threadRef: { environmentId: ENVIRONMENT_ID, threadId: ThreadId.make("thread-1") },
+            workspaceRoot: "/repo",
+            onImageExpand,
+          } as never
+        }
+      >
+        <ViewedImagesTimelineRow
+          row={{
+            kind: "viewed-images",
+            id: "viewed",
+            createdAt: CREATED_AT,
+            images: ["/repo/first.png", "/repo/second.png", "/repo/third.png"].map((path) => ({
+              path,
+              pending: false,
+            })),
+          }}
+        />
+      </TimelineRowCtx>,
+    );
+    await screen.getByRole("button", { name: "Preview second.png" }).click();
+    expect(onImageExpand).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        index: 1,
+        images: ["first.png", "second.png", "third.png"].map((name) =>
+          expect.objectContaining({ name }),
+        ),
+      }),
+    );
+  });
+
+  it("shows viewed images below the working window while a turn is running and opens the lightbox", async () => {
+    using _turnWorkFold = withTurnWorkFold();
+    stubbedAsset.url =
+      "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
+    onTestFinished(() => {
+      stubbedAsset.url = "";
+    });
+    const threadId = ThreadId.make("thread-1");
+    const runId = RunId.make("run-viewed");
+    const onImageExpand = vi.fn<ComponentProps<typeof MessagesTimeline>["onImageExpand"]>();
+    const at = DateTime.makeUnsafe(CREATED_AT);
+    const items = [
+      {
+        id: TurnItemId.make("prompt"),
+        threadId,
+        runId,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 0,
+        status: "completed" as const,
+        title: null,
+        startedAt: at,
+        completedAt: at,
+        updatedAt: at,
+        type: "user_message" as const,
+        messageId: MessageId.make("prompt"),
+        text: "Inspect these screenshots",
+        attachments: [],
+        inputIntent: "turn_start" as const,
+        createdBy: "user" as const,
+        creationSource: "web" as const,
+      },
+      {
+        id: TurnItemId.make("read-first"),
+        threadId,
+        runId,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 1,
+        status: "completed" as const,
+        title: null,
+        startedAt: at,
+        completedAt: at,
+        updatedAt: at,
+        type: "dynamic_tool" as const,
+        toolName: "Read",
+        viewedImagePath: "/repo/first.png",
+        input: { file_path: "/repo/first.png" },
+      },
+      {
+        id: TurnItemId.make("read-second"),
+        threadId,
+        runId,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 2,
+        status: "running" as const,
+        title: null,
+        startedAt: at,
+        completedAt: null,
+        updatedAt: at,
+        type: "dynamic_tool" as const,
+        toolName: "Read",
+        viewedImagePath: "/repo/second.png",
+        input: { file_path: "/repo/second.png" },
+      },
+    ].map((item, position) => ({
+      position,
+      visibility: "local" as const,
+      sourceThreadId: threadId,
+      sourceItemId: item.id,
+      item,
+    }));
+    const entries = deriveTimelineEntriesFromVisibleTurnItems({
+      visibleTurnItems: items,
+      optimisticMessages: [],
+    });
+    const props = baseProps();
+    await using screen = await renderTimeline(entries, {
+      ...props,
+      isWorking: true,
+      runningRunId: runId,
+      latestRun: {
+        runId,
+        status: "running",
+        startedAt: CREATED_AT,
+        completedAt: null,
+      },
+      activeTurnStartedAt: CREATED_AT,
+      workspaceRoot: "/repo",
+      onImageExpand,
+    });
+    await vi.waitFor(() => {
+      expect(screen.container.querySelector('[aria-label="Preview first.png"]')).not.toBeNull();
+      expect(screen.container.querySelector('[aria-label="Loading image"]')).not.toBeNull();
+    });
+    await screen.getByRole("button", { name: "Preview first.png" }).click();
+    expect(onImageExpand).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        index: 0,
+        images: [expect.objectContaining({ name: "first.png" })],
+      }),
+    );
   });
 
   it("shows the quoted lines of a file comment on a .diff file", async () => {
