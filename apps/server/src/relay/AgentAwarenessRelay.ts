@@ -448,8 +448,9 @@ export const make = Effect.gen(function* () {
   const startedAt = (yield* DateTime.now).epochMilliseconds;
   const catchUpRequests = yield* Queue.dropping<void>(1);
   const publishedStateByThreadRef = yield* Ref.make(new Map<ThreadId, string>());
-  // Threads the heartbeat sweep asked to re-publish even though their projected state is unchanged.
-  const heartbeatDueThreads = new Set<ThreadId>();
+  // Threads last published as starting or running, the only ones the heartbeat renews. True once
+  // the sweep owes one a re-publish, and until that publish succeeds, so a failed one is retried.
+  const heartbeatDueByWorkingThread = new Map<ThreadId, boolean>();
   // Android keys alerts by phase and time, so a child's unchanged request keeps
   // its first alert time through parent renames, relinks and the parent's own requests.
   const childAlertByThread = new Map<ThreadId, SubagentAlert>();
@@ -547,7 +548,7 @@ export const make = Effect.gen(function* () {
     cachedRelayClient = undefined;
     publishConfirmDeadlines.clear();
     heldCompletions.clear();
-    heartbeatDueThreads.clear();
+    heartbeatDueByWorkingThread.clear();
     yield* Ref.set(publishedStateByThreadRef, new Map());
   });
 
@@ -667,7 +668,7 @@ export const make = Effect.gen(function* () {
       if (Option.isNone(thread) || !terminalWorkSinceStart(thread.value, startedAt)) return;
     }
     const heartbeatDue =
-      heartbeatDueThreads.delete(threadId) &&
+      heartbeatDueByWorkingThread.get(threadId) === true &&
       isHeartbeatPhase(snapshot.state?.phase) &&
       publishedStateByThread.get(threadId) === publishIdentity;
     if (
@@ -787,6 +788,11 @@ export const make = Effect.gen(function* () {
     }
     publishConfirmDeadlines.delete(threadId);
     heldCompletions.delete(threadId);
+    if (isHeartbeatPhase(state?.phase)) {
+      heartbeatDueByWorkingThread.set(threadId, false);
+    } else {
+      heartbeatDueByWorkingThread.delete(threadId);
+    }
     yield* Ref.update(publishedStateByThreadRef, (publishedStates) =>
       new Map(publishedStates).set(threadId, publishIdentity),
     );
@@ -1064,14 +1070,16 @@ export const make = Effect.gen(function* () {
         Effect.forever(
           Effect.sleep(RELAY_AGENT_ACTIVITY_HEARTBEAT_INTERVAL_MS).pipe(
             Effect.andThen(
-              Effect.gen(function* () {
-                const published = yield* Ref.get(publishedStateByThreadRef);
-                for (const threadId of published.keys()) {
-                  if (!hasLivePublishedState(published, threadId)) continue;
-                  heartbeatDueThreads.add(threadId);
-                  yield* enqueueThreadPublish(threadId);
-                }
-              }),
+              Effect.suspend(() =>
+                Effect.forEach(
+                  [...heartbeatDueByWorkingThread.keys()],
+                  (threadId) => {
+                    heartbeatDueByWorkingThread.set(threadId, true);
+                    return enqueueThreadPublish(threadId);
+                  },
+                  { discard: true },
+                ),
+              ),
             ),
             Effect.catchCause((cause) =>
               Effect.logWarning("agent activity heartbeat sweep failed", {

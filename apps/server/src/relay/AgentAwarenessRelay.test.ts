@@ -583,7 +583,12 @@ describe("AgentAwarenessRelay", () => {
     "re-publishes a long running thread every few minutes so its card never goes stale",
     () =>
       Effect.gen(function* () {
-        const { relay, publications } = yield* makeTestRelay();
+        const { relay, publications } = yield* makeTestRelay({
+          respond: (attempt) =>
+            attempt === 3
+              ? new Response("unavailable", { status: 503 })
+              : Response.json({ ok: true, deliveries: [] }),
+        });
         yield* relay.start();
         yield* relay.publishThread(THREAD_ID);
         assert.equal(publications.length, 1);
@@ -598,9 +603,14 @@ describe("AgentAwarenessRelay", () => {
         assert.equal(publications[1]?.state?.phase, "running");
         assert.notEqual(publications[1]?.state?.updatedAt, publications[0]?.state?.updatedAt);
 
+        // A heartbeat the relay rejects is retried, not left for the next sweep.
         yield* TestClock.adjust("4 minutes");
         yield* relay.drain;
         assert.equal(publications.length, 3);
+        yield* TestClock.adjust("1 second");
+        yield* relay.drain;
+        assert.equal(publications.length, 4);
+        assert.equal(publications[3]?.state?.phase, "running");
       }),
   );
 
