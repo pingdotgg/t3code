@@ -153,9 +153,8 @@ export class BitbucketPullRequestApi extends Context.Service<
       readonly limit: number;
       readonly query?: string | undefined;
       readonly cursor?: ProviderListCursor | undefined;
-      /** Matched against the account nickname, which is the login a row shows. */
-      readonly author?: string | undefined;
-      readonly reviewer?: string | undefined;
+      /** Narrows to pull requests the signed-in account wrote or is a reviewer on. */
+      readonly viewerAs?: "author" | "reviewer" | undefined;
       readonly draft?: boolean | undefined;
     }) => Effect.Effect<BitbucketPullRequestBatch, BitbucketPullRequestApiError>;
 
@@ -324,13 +323,10 @@ function searchFilter(query: string): string {
   return `(title ~ "${literal}" OR description ~ "${literal}")`;
 }
 
-// Bitbucket rejects the whole query when it names `display_name`, which is not filterable.
-function authorFilter(login: string): string {
-  return `author.nickname = "${filterLiteral(login)}"`;
-}
-
-function reviewerFilter(login: string): string {
-  return `reviewers.nickname = "${filterLiteral(login)}"`;
+// Bitbucket cannot filter on `display_name`, and `nickname` matches only the signed-in account.
+function viewerFilter(role: "author" | "reviewer", account: string): string {
+  const field = account.startsWith("{") ? "uuid" : "account_id";
+  return `${role === "author" ? "author" : "reviewers"}.${field} = "${filterLiteral(account)}"`;
 }
 
 /**
@@ -593,29 +589,33 @@ export const make = Effect.gen(function* () {
     }),
 
     listPullRequests: Effect.fn("BitbucketPullRequestApi.listPullRequests")(function (input) {
-      return withRepository(input.repository, (path) => {
-        const search = input.query?.trim() ?? "";
-        // Exclude already-sent IDs in the boundary millisecond before applying the page limit.
-        const predicates = [
-          ...(search.length === 0 ? [] : [searchFilter(search)]),
-          ...(input.author === undefined ? [] : [authorFilter(input.author)]),
-          ...(input.reviewer === undefined ? [] : [reviewerFilter(input.reviewer)]),
-          ...(input.draft === undefined ? [] : [`draft = ${input.draft}`]),
-          ...(input.cursor === undefined ? [] : [updatedBeforeFilter(input.cursor.updatedBefore)]),
-          ...(input.cursor?.seenAt ?? []).map((number) => `id != ${number}`),
-        ];
-        return listPage({
-          // Listings omit reviewers needed by `viewerReviewRequested`.
-          url: `${path}/pullrequests?${stateParams(input.state)
-            .map((state) => `state=${state}`)
-            .join("&")}&pagelen=${MAX_PAGE_SIZE}&sort=-updated_on&fields=%2Bvalues.reviewers${
-            predicates.length === 0 ? "" : `&q=${encodeURIComponent(predicates.join(" AND "))}`
-          }`,
-          limit: input.limit,
-          page: 1,
-          collected: [],
-        });
-      });
+      return withRepository(input.repository, (path) =>
+        Effect.gen(function* () {
+          const viewerAs = input.viewerAs;
+          const search = input.query?.trim() ?? "";
+          // Exclude already-sent IDs in the boundary millisecond before applying the page limit.
+          const predicates = [
+            ...(viewerAs === undefined ? [] : [viewerFilter(viewerAs, yield* viewerAccount)]),
+            ...(search.length === 0 ? [] : [searchFilter(search)]),
+            ...(input.draft === undefined ? [] : [`draft = ${input.draft}`]),
+            ...(input.cursor === undefined
+              ? []
+              : [updatedBeforeFilter(input.cursor.updatedBefore)]),
+            ...(input.cursor?.seenAt ?? []).map((number) => `id != ${number}`),
+          ];
+          return yield* listPage({
+            // Listings omit reviewers needed by `viewerReviewRequested`.
+            url: `${path}/pullrequests?${stateParams(input.state)
+              .map((state) => `state=${state}`)
+              .join("&")}&pagelen=${MAX_PAGE_SIZE}&sort=-updated_on&fields=%2Bvalues.reviewers${
+              predicates.length === 0 ? "" : `&q=${encodeURIComponent(predicates.join(" AND "))}`
+            }`,
+            limit: input.limit,
+            page: 1,
+            collected: [],
+          });
+        }),
+      );
     }),
 
     getPullRequest: Effect.fn("BitbucketPullRequestApi.getPullRequest")(function (input) {
