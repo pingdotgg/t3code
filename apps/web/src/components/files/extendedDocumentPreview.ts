@@ -326,15 +326,16 @@ async function odfHtml(
         : node.name.startsWith("draw:") && node.attrs["presentation:style-name"]
           ? odfStyleMarks(listStyles, "presentation", node.attrs["presentation:style-name"])
           : undefined;
-  // A paragraph in a frame inside raised text sits at its own style's position.
-  const childScript = style?.script !== undefined ? style.script : paragraph ? null : script;
+  // A drawing drops the formatting of the text it is anchored in; its paragraphs inherit the shape's.
+  const drawing = node.name.startsWith("draw:") && node.name !== "draw:text-box";
+  const childScript = style?.script !== undefined ? style.script : drawing ? null : script;
+  const inherited = drawing ? [] : decorations;
   const childDecorations = style
     ? (["u", "s"] as const).filter(
         (mark) =>
-          !style.off.includes(mark) &&
-          (style.marks.includes(mark) || (!paragraph && decorations.includes(mark))),
+          !style.off.includes(mark) && (style.marks.includes(mark) || inherited.includes(mark)),
       )
-    : decorations;
+    : inherited;
   for (const child of node.children) {
     const html = await odfHtml(
       child,
@@ -772,6 +773,7 @@ const RTF_CHARACTERS = new Map([
   ["emspace", "\u2003"],
   ["qmspace", "\u2005"],
   ["zwbo", "\u200b"],
+  ["zwnbo", "\u2060"],
   ["zwnj", "\u200c"],
   ["zwj", "\u200d"],
   ["ltrmark", "\u200e"],
@@ -780,6 +782,8 @@ const RTF_CHARACTERS = new Map([
 
 const RTF_UNDERLINE_WORD =
   /^(?:ul|uld|uldash|uldashd|uldashdd|uldb|ulhair|ulhwave|ulldash|ulth|ulthd|ulthdash|ulthdashd|ulthdashdd|ulthldash|ululdbwave|ulw|ulwave)$/;
+
+const RTF_MAC_CYRILLIC = "x-mac-cyrillic";
 
 const rtfCodePageLabel = (codePage: number) =>
   (
@@ -793,6 +797,7 @@ const rtfCodePageLabel = (codePage: number) =>
       950: "big5",
       874: "windows-874",
       10000: "macintosh",
+      10007: RTF_MAC_CYRILLIC,
       54936: "gb18030",
     } as Record<number, string>
   )[codePage] ?? `windows-${codePage}`;
@@ -866,8 +871,13 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
   let encodedLength = 0;
   const decodeBytes = () => {
     if (!encodedLength) return;
+    const decoder = fonts.get(state.font) ?? state.decoder;
+    const text = decoder.decode(encoded.subarray(0, encodedLength));
+    // Microsoft CP10007 and the browser's Mac Cyrillic decoder differ at three byte values.
     run += escape(
-      (fonts.get(state.font) ?? state.decoder).decode(encoded.subarray(0, encodedLength)),
+      decoder.encoding === RTF_MAC_CYRILLIC
+        ? text.replaceAll("Ґ", "¢").replaceAll("ґ", "∂").replaceAll("€", "¤")
+        : text,
     );
     encodedLength = 0;
   };
@@ -1009,6 +1019,7 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
             0: "windows-1252",
             1: state.decoder.encoding,
             77: "macintosh",
+            89: RTF_MAC_CYRILLIC,
             128: "shift_jis",
             129: "euc-kr",
             134: "gbk",
