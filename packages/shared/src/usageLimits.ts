@@ -556,13 +556,13 @@ function hasDuplicateCursorTotal(pool: LimitPool): boolean {
     total !== undefined &&
     auto !== undefined &&
     total.members.length === auto.members.length &&
+    // Compare pooled members on both sides, so a lapsed reset clears both totals alike.
     total.members.every(({ account, window }) =>
-      account.limits.windows.some(
+      auto.members.some(
         (candidate) =>
-          candidate.id === auto.id &&
-          candidate.kind === auto.kind &&
-          candidate.usedPercent === window.usedPercent &&
-          candidate.resetsAt === window.resetsAt,
+          candidate.account === account &&
+          candidate.window.usedPercent === window.usedPercent &&
+          candidate.window.resetsAt === window.resetsAt,
       ),
     )
   );

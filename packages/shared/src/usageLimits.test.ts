@@ -16,6 +16,7 @@ import {
   collectHttpQuotaSources,
   collectLimitAccounts,
   collectLimitPools,
+  displayLimitWindows,
   elapsedShare,
   exhaustedUsageWindow,
   paceOf,
@@ -736,6 +737,48 @@ describe("pools", () => {
     // Only the live account still has a reset ahead of it.
     expect(pooledWeekly?.resets.map(({ member }) => member.account.email)).toEqual([
       "live@example.com",
+    ]);
+  });
+
+  it("still hides a duplicate Cursor total after its reset has passed", () => {
+    const lapsed = { ...weekly, kind: "monthly", resetsAt: "2026-09-03T11:00:00.000Z" } as const;
+    const [pool] = collectLimitPools(
+      collectLimitAccounts(
+        new Map([
+          [
+            EnvironmentId.make("env-a"),
+            {
+              ...laptop,
+              serverConfig: {
+                providers: [],
+                usageLimitSources: [
+                  {
+                    ...source,
+                    accounts: [
+                      {
+                        id: "cursor",
+                        email: "cursor@example.com",
+                        driver: ProviderDriverKind.make("cursor"),
+                        usageLimits: {
+                          checkedAt,
+                          windows: [
+                            { ...lapsed, id: "totalPercentUsed", usedPercent: 30 },
+                            { ...lapsed, id: "autoPercentUsed", usedPercent: 30 },
+                          ],
+                        },
+                      },
+                    ],
+                  },
+                ],
+              },
+            },
+          ],
+        ]),
+      ),
+      now,
+    );
+    expect(pool && displayLimitWindows(pool).map((window) => window.id)).toEqual([
+      "autoPercentUsed",
     ]);
   });
 
