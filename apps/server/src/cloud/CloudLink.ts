@@ -70,6 +70,7 @@ import { loopbackUrlHostForAddress } from "../startupAccess.ts";
 import {
   type CliDesiredLinkMode,
   dropRevokedCloudLink,
+  checkStoredCloudLink,
   readCliDesiredCloudLink,
   readCliDesiredLinkMode,
   setCliDesiredCloudLink,
@@ -1016,6 +1017,11 @@ const make = Effect.gen(function* () {
     Effect.catchIf(ServerSecretStore.isSecretStoreError, internalError("persist-desired-link")),
   );
 
+  /**
+   * Relinks a desired link at startup. A link this host already holds is relinked only while its
+   * account still lists it: removing it from T3 Connect must not be undone by a restart. Only an
+   * explicit `t3 connect link` replaces a link the account removed.
+   */
   const reconcileDesiredLinkIfStillDesired = Effect.fn(
     "environment.cloud.reconcileDesiredLinkIfStillDesired",
   )(function* (localOrigin: string) {
@@ -1023,6 +1029,24 @@ const make = Effect.gen(function* () {
       Effect.gen(function* () {
         if (!(yield* readCliDesiredCloudLink.pipe(withSecrets))) {
           return null;
+        }
+        const token = yield* cliTokenManager.getExisting;
+        const stored = yield* checkStoredCloudLink({
+          relayUrl: yield* requireRelayUrl,
+          accessToken: Option.getOrUndefined(token)?.accessToken,
+          environmentId: yield* environment.getEnvironmentId,
+        }).pipe(withSecrets, Effect.provideService(HttpClient.HttpClient, httpClient));
+        if (stored === "removed") {
+          yield* Effect.logWarning(
+            "This environment was removed from T3 Connect. Run `t3 connect link` to link it again.",
+          );
+          return null;
+        }
+        // Without its own account confirming the link, a relink could move this host to another one.
+        if (stored === "unconfirmed") {
+          return yield* Option.isNone(token)
+            ? new CloudLinkAuthorizationMissingError({})
+            : new CloudLinkAccountMismatchError({});
         }
         return yield* reconcileDesiredCloudLinkWith(localOrigin);
       }),

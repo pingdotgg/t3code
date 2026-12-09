@@ -1,5 +1,13 @@
+import {
+  RelayEnvironmentLinkChallengeResponse,
+  RelayListEnvironmentsResponse,
+} from "@t3tools/contracts/relay";
+import { decodeRelayJwt } from "@t3tools/shared/relayJwt";
+import { withRelayClientTracing } from "@t3tools/shared/relayTracing";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import {
@@ -14,6 +22,7 @@ import {
   RELAY_ISSUER_SECRET,
   RELAY_URL_SECRET,
 } from "./config.ts";
+import { filterRelayResponse, relayRequestError } from "./relayResponse.ts";
 
 export const CLOUD_CLI_DESIRED_LINK_SECRET = "cloud-cli-desired-link";
 
@@ -52,6 +61,66 @@ export const setCliDesiredCloudLink = Effect.fn("cloud.cli_state.set_desired")(f
     yield* secrets.remove(CLOUD_CLI_DESIRED_LINK_SECRET);
   }
 });
+
+/**
+ * Asks the CLI sign-in's account about the stored link, never through the environment credential
+ * the relay briefly caches. The account comes from a relay-signed challenge: tokens may be opaque.
+ * `removed` marks the link revoked; `unconfirmed` (no sign-in, other account) proves nothing.
+ */
+export const checkStoredCloudLink = Effect.fn("cloud.cli_state.check_stored_link")(
+  function* (input: {
+    readonly relayUrl: string;
+    readonly accessToken: string | undefined;
+    readonly environmentId: string;
+  }) {
+    const secrets = yield* ServerSecretStore.ServerSecretStore;
+    const [credential, linkedUserId, revoked] = yield* Effect.all([
+      secrets.get(RELAY_ENVIRONMENT_CREDENTIAL_SECRET),
+      secrets.get(CLOUD_LINKED_USER_ID),
+      secrets.get(CLOUD_LINK_REVOKED),
+    ]);
+    if (Option.isNone(credential) || Option.isNone(linkedUserId)) return "no-link" as const;
+    if (Option.isSome(revoked)) return "removed" as const;
+    const accessToken = input.accessToken;
+    if (accessToken === undefined) return "unconfirmed" as const;
+    const httpClient = yield* HttpClient.HttpClient;
+    const relayRead = <A, I>(
+      request: HttpClientRequest.HttpClientRequest,
+      schema: Schema.Codec<A, I>,
+    ) =>
+      request.pipe(
+        HttpClientRequest.bearerToken(accessToken),
+        httpClient.execute,
+        Effect.flatMap(filterRelayResponse),
+        Effect.flatMap(HttpClientResponse.schemaBodyJson(schema)),
+        Effect.timeout("10 seconds"),
+        Effect.mapError(relayRequestError),
+        withRelayClientTracing,
+      );
+    const { challenge } = yield* relayRead(
+      HttpClientRequest.post(`${input.relayUrl}/v1/client/environment-link-challenges`).pipe(
+        HttpClientRequest.bodyJsonUnsafe({
+          notificationsEnabled: false,
+          liveActivitiesEnabled: false,
+          managedTunnelsEnabled: false,
+        }),
+      ),
+      RelayEnvironmentLinkChallengeResponse,
+    );
+    const claims = yield* decodeRelayJwt(challenge).pipe(Effect.option);
+    const linkedUser = new TextDecoder().decode(linkedUserId.value);
+    if (Option.isNone(claims) || claims.value.sub !== linkedUser) return "unconfirmed" as const;
+    const { environments } = yield* relayRead(
+      HttpClientRequest.get(`${input.relayUrl}/v1/environments`),
+      RelayListEnvironmentsResponse,
+    );
+    if (environments.some((listed) => listed.environmentId === input.environmentId)) {
+      return "listed" as const;
+    }
+    yield* secrets.set(CLOUD_LINK_REVOKED, new TextEncoder().encode("true"));
+    return "removed" as const;
+  },
+);
 
 export const dropRevokedCloudLink = Effect.gen(function* () {
   const secrets = yield* ServerSecretStore.ServerSecretStore;

@@ -613,6 +613,21 @@ const linkEnvironmentForConnect = Effect.fn("cloud.cli.link_environment")(functi
 
   const identity = yield* authorizeCli(options);
   yield* CliState.setCliDesiredCloudLink(true, publishOnly ? "publish_only" : "managed");
+  // A link the account removed is replaced now, or startup would only find it removed.
+  yield* Effect.gen(function* () {
+    const token = yield* (yield* CliTokenManager.CloudCliTokenManager).getExisting;
+    yield* CliState.checkStoredCloudLink({
+      relayUrl: yield* relayUrlConfig,
+      accessToken: Option.getOrUndefined(token)?.accessToken,
+      environmentId: yield* (yield* ServerEnvironment.ServerEnvironmentIdentity).getEnvironmentId,
+    });
+  }).pipe(
+    Effect.catch((error) =>
+      Effect.logDebug("Could not check whether T3 Connect still lists this environment", {
+        error,
+      }),
+    ),
+  );
   if (yield* CliState.dropRevokedCloudLink) {
     yield* Console.log("Replacing the link T3 Connect revoked.");
   }
