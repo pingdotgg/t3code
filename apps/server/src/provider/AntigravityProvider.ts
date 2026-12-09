@@ -248,7 +248,9 @@ interface AntigravityProviderOptions {
   readonly rememberedRuntimeModes?: ReadonlyArray<RuntimeMode>;
   readonly rememberRuntimeModes?: (modes: ReadonlyArray<RuntimeMode>) => Effect.Effect<void>;
   /** Last saved values, because passive health checks do not open an ACP session to observe slash commands or unversioned overrides. */
-  readonly rememberedMetadata?: Pick<ServerProvider, "version" | "slashCommands">;
+  readonly rememberedMetadata?: Pick<ServerProvider, "version" | "slashCommands"> & {
+    readonly models?: ServerProvider["models"];
+  };
 }
 
 const RUNTIME_MODES_WITHOUT_AUTO = [
@@ -290,7 +292,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       },
       enabled: settings.enabled,
       checkedAt,
-      models: [],
+      models: options.rememberedMetadata?.models ?? [],
       slashCommands: options.rememberedMetadata?.slashCommands ?? [],
       probe: {
         installed: false,
