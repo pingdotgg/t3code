@@ -36,10 +36,11 @@ import {
   type NodeType,
   type ResolvedPos,
 } from "@tiptap/pm/model";
-import type {
-  AssistantCitation,
-  ComposerContextClipboardFragment,
-  ServerProviderSkill,
+import {
+  ASSISTANT_CITATION_MAX_COMMENT_LENGTH,
+  type AssistantCitation,
+  type ComposerContextClipboardFragment,
+  type ServerProviderSkill,
 } from "@t3tools/contracts";
 import {
   serializeAssistantCitation,
@@ -137,6 +138,8 @@ import { WorkspaceEntryTooltip } from "./chat/WorkspaceEntryIcon";
 import { FileTagChipContent } from "./chat/FileTagChip";
 import { SkillChipPopover, skillPopoverDescription } from "./chat/SkillInlineText";
 import { AssistantCitationChip } from "./chat/AssistantCitationChip";
+import type { AssistantCitationSpeechTarget } from "./chat/AssistantCitationCommentEditor";
+import { HiddenThreadContext } from "./chat/backgroundThread";
 import { ModelMentionChip, modelMentionKey, modelMentionKeysAtom } from "./chat/ModelMentionChip";
 import { getTimelinePageScrollKey } from "./chat/pageScrollController";
 import { ContextChip } from "./ContextChip";
@@ -147,7 +150,13 @@ import {
 } from "./composerContextPresentation";
 import type { AssistantCitationSourceAnchor } from "~/lib/assistantTextSelection";
 import { ComposerCodeBlockNodeView } from "./chat/ComposerCodeBlockNodeView";
-import { resolveAssistantCitationCommentDismissal } from "./chat/assistantCitationCommentDismissal";
+import {
+  assistantCitationBaseHref,
+  findAssistantCitationOccurrenceIndex,
+  readStoredAssistantCitationComment,
+  resolveAssistantCitationCommentDismissal,
+  writeStoredAssistantCitationComment,
+} from "./chat/assistantCitationCommentDismissal";
 import { composerCodeBlockHighlight } from "./composerCodeBlockHighlight";
 import {
   importPastedComposerText,
@@ -227,6 +236,8 @@ export interface ComposerPromptEditorProps {
   onCitationSubmitAndSend?: () => boolean;
   /** Saves unsaved citation text into draftKey's replacedValue when a rewrite or draft switch replaces the document. */
   onCitationDraftSave?: (replacedValue: string, savedValue: string, draftKey: string) => void;
+  /** Stored draft accessors so citation-comment dictation survives switching threads. */
+  citationVoiceDraft?: ComposerCitationVoiceDraft | undefined;
   onPaste: (
     event: React.ClipboardEvent<HTMLElement>,
     readClipboard: (plainTextOnly: boolean) => PastedComposerClipboard,
@@ -242,25 +253,81 @@ export type ComposerCitationCommentRequest = {
   insertedSpaces: CitationInsertedSpaces;
 };
 
+type ComposerCitationVoiceDraft = {
+  readonly ownerScope?: string | undefined;
+  readonly label: string | null;
+  readonly readPrompt: () => string | null;
+  readonly commitPrompt: (nextPrompt: string) => void;
+  readonly open: () => void;
+};
+
+type CitationVoiceIdentity = {
+  readonly baseHref: string;
+  readonly occurrenceIndex: number;
+};
+
 type CitationInsertedSpaces = { before: boolean; after: boolean };
 
 type OpenCitationComment = {
   key: string;
   sourceAnchor?: AssistantCitationSourceAnchor;
   removeOnCancel?: CitationInsertedSpaces;
+  voiceIdentity?: CitationVoiceIdentity | undefined;
 };
 
 const ComposerCitationCommentContext = createContext<{
+  draftKey: string;
+  citationVoiceDraft?: ComposerCitationVoiceDraft | undefined;
   openComment: OpenCitationComment | null;
-  onOpenChange: (citeKey: string, open: boolean) => void;
+  onOpenChange: (
+    citeKey: string,
+    open: boolean,
+    voiceIdentity?: CitationVoiceIdentity | undefined,
+  ) => void;
   onDraftChange: (citeKey: string, comment: string) => void;
   onSubmitAndSend: () => boolean;
 }>({
+  draftKey: "",
   openComment: null,
   onOpenChange: () => {},
   onDraftChange: () => {},
   onSubmitAndSend: () => false,
 });
+
+function resolveCitationVoiceIdentityFromMap(
+  prompt: string,
+  mdStart: number,
+  citation: AssistantCitation,
+): CitationVoiceIdentity | undefined {
+  const baseHref = assistantCitationBaseHref(citation);
+  const occurrenceIndex = findAssistantCitationOccurrenceIndex(prompt, mdStart, baseHref);
+  return occurrenceIndex === null ? undefined : { baseHref, occurrenceIndex };
+}
+
+function resolveCitationVoiceIdentity(
+  doc: ProseMirrorNode,
+  citeKey: string,
+): CitationVoiceIdentity | undefined {
+  const [target] = findChildren(
+    doc,
+    (candidate) =>
+      candidate.type.name === "composer-citation" && candidate.attrs.citeKey === citeKey,
+  );
+  if (!target) return undefined;
+  const map = serializeEditorDoc(doc);
+  const run = map.runs.find(
+    (entry) =>
+      entry.kind === "token" &&
+      entry.nodeName === "composer-citation" &&
+      entry.pmPos === target.pos,
+  );
+  if (!run) return undefined;
+  return resolveCitationVoiceIdentityFromMap(
+    map.value,
+    run.mdStart,
+    target.node.attrs.citation as AssistantCitation,
+  );
+}
 
 const RichComposerSkillsContext = createContext<ReadonlyArray<ServerProviderSkill>>([]);
 
@@ -504,6 +571,53 @@ function ComposerCitationNodeView({ node, editor, getPos }: NodeViewProps) {
   const citeKey = node.attrs.citeKey as string;
   const commentTarget =
     commentContext.openComment?.key === citeKey ? commentContext.openComment : null;
+  const citationVoiceDraft = commentContext.citationVoiceDraft;
+  const voiceIdentity = commentTarget?.voiceIdentity;
+  const speechTarget: AssistantCitationSpeechTarget | undefined =
+    voiceIdentity && citationVoiceDraft
+      ? {
+          ownerKey: JSON.stringify([
+            "citation",
+            citationVoiceDraft.ownerScope ?? commentContext.draftKey,
+            voiceIdentity.baseHref,
+            voiceIdentity.occurrenceIndex,
+          ]),
+          label: citationVoiceDraft.label,
+          persistentDraft: {
+            readStoredText: () => {
+              const storedPrompt = citationVoiceDraft.readPrompt();
+              return storedPrompt === null
+                ? null
+                : readStoredAssistantCitationComment(
+                    storedPrompt,
+                    voiceIdentity.baseHref,
+                    voiceIdentity.occurrenceIndex,
+                  );
+            },
+            commitStoredText: (text) => {
+              const storedPrompt = citationVoiceDraft.readPrompt();
+              if (storedPrompt === null) return;
+              const nextPrompt = writeStoredAssistantCitationComment(
+                storedPrompt,
+                voiceIdentity.baseHref,
+                voiceIdentity.occurrenceIndex,
+                text,
+              );
+              if (nextPrompt === null) {
+                if (text.trim().length > ASSISTANT_CITATION_MAX_COMMENT_LENGTH) {
+                  // Surface a finish error on the voice controller instead of silently dropping an over-limit comment.
+                  throw new Error("Citation comment exceeds maximum length.");
+                }
+                return;
+              }
+              if (nextPrompt !== storedPrompt) {
+                citationVoiceDraft.commitPrompt(nextPrompt);
+              }
+            },
+            open: citationVoiceDraft.open,
+          },
+        }
+      : undefined;
 
   const nodePos = () => {
     const pos = typeof getPos === "function" ? getPos() : null;
@@ -596,9 +710,14 @@ function ComposerCitationNodeView({ node, editor, getPos }: NodeViewProps) {
         commentEditor={{
           open: commentTarget !== null,
           sourceAnchor: commentTarget?.sourceAnchor,
+          speechTarget,
           onOpenChange: (open) => {
             if (open && !editor.isEditable) return;
-            commentContext.onOpenChange(citeKey, open);
+            commentContext.onOpenChange(
+              citeKey,
+              open,
+              open ? resolveCitationVoiceIdentity(editor.state.doc, citeKey) : undefined,
+            );
           },
           ...(removeOnCancel ? { onCancel: onRemove } : {}),
           onSave: onSaveComment,
@@ -1150,6 +1269,7 @@ function ComposerPromptEditorTiptapInner(
     onPageScrollRelease,
     onCitationSubmitAndSend,
     onCitationDraftSave,
+    citationVoiceDraft,
     onPaste,
     editorRef,
     restoreFocusRef,
@@ -1200,17 +1320,29 @@ function ComposerPromptEditorTiptapInner(
     setOpenCitation(null);
     setIsEmpty(value.length === 0);
   }
+  const hiddenThread = use(HiddenThreadContext);
+  const [renderedHiddenThread, setRenderedHiddenThread] = useState(hiddenThread);
+  if (renderedHiddenThread !== hiddenThread) {
+    setRenderedHiddenThread(hiddenThread);
+    if (hiddenThread) setOpenCitation(null);
+  }
   const appliedDraftKeyRef = useRef(draftKey);
   const draftSetAsideRef = useRef<{ key: string; state: EditorState } | null>(null);
 
   const citationCommentActions = {
+    draftKey,
+    citationVoiceDraft,
     openComment: openCitation,
-    onOpenChange: (nodeKey: string, open: boolean) => {
+    onOpenChange: (
+      nodeKey: string,
+      open: boolean,
+      voiceIdentity?: CitationVoiceIdentity | undefined,
+    ) => {
       if (!open && citationDraftRef.current?.key === nodeKey) citationDraftRef.current = null;
       setOpenCitation((current) => {
         if (open) {
           if (current?.key === nodeKey) return current;
-          return { key: nodeKey };
+          return { key: nodeKey, voiceIdentity };
         }
         return current?.key === nodeKey ? null : current;
       });
@@ -2028,11 +2160,15 @@ function ComposerPromptEditorTiptapInner(
       if (target) {
         const node = editor.state.doc.nodeAt(target.pmPos);
         const citeKey = (node?.attrs as { citeKey?: string } | undefined)?.citeKey;
+        const citation = (node?.attrs as { citation?: AssistantCitation } | undefined)?.citation;
         if (citeKey) {
           setOpenCitation({
             key: citeKey,
             sourceAnchor: pendingCitation.sourceAnchor,
             removeOnCancel: pendingCitation.insertedSpaces,
+            voiceIdentity: citation
+              ? resolveCitationVoiceIdentityFromMap(map.value, target.mdStart, citation)
+              : undefined,
           });
         }
       }
@@ -2052,6 +2188,15 @@ function ComposerPromptEditorTiptapInner(
     isKnownModel,
     value,
   ]);
+
+  // KeepAlive threads stay mounted out of sight; save and close any open citation comment before
+  // another thread takes the viewport so its portal popover does not float over the active thread.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- saves an open citation comment into the draft when its thread moves to the background
+  useLayoutEffect(() => {
+    if (hiddenThread && editor && !editor.isDestroyed) {
+      saveCitationDraft(editor, snapshotRef.current.value, appliedDraftKeyRef.current);
+    }
+  }, [editor, hiddenThread]);
 
   // Moving between a new-thread draft and a thread remounts the composer, so an open comment is
   // saved into the draft it leaves before this editor goes.
@@ -2188,12 +2333,16 @@ function ComposerPromptEditorTiptapInner(
         if (!target) return;
         const node = editor.state.doc.nodeAt(target.pmPos);
         const citeKey = (node?.attrs as { citeKey?: string } | undefined)?.citeKey;
+        const citation = (node?.attrs as { citation?: AssistantCitation } | undefined)?.citation;
         if (citeKey) {
           citationRequestRef.current = null;
           setOpenCitation({
             key: citeKey,
             sourceAnchor: request.sourceAnchor,
             removeOnCancel: request.insertedSpaces,
+            voiceIdentity: citation
+              ? resolveCitationVoiceIdentityFromMap(map.value, target.mdStart, citation)
+              : undefined,
           });
         }
       },
