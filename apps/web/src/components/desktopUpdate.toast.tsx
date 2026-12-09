@@ -55,7 +55,8 @@ function ArmQuietRelaunchButton({ shell }: { shell: DesktopUpdateShell }) {
     <button
       className="ml-2 inline cursor-pointer text-muted-foreground underline decoration-dotted underline-offset-4 transition-colors hover:text-foreground"
       onClick={() => {
-        void shell.armQuietRelaunch?.().then(() => {
+        void shell.armQuietRelaunch?.().then((state) => {
+          if (state.quietRelaunch?.armed !== true) return;
           const cancelQuietRelaunch = shell.cancelQuietRelaunch;
           const id = toastManager.add({
             type: "info",

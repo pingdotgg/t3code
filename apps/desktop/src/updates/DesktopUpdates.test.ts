@@ -3,6 +3,7 @@ import { DESKTOP_UPDATE_RESTART_MARKER_FILE, DesktopUpdateStateSchema } from "@t
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
@@ -442,41 +443,105 @@ describe("DesktopUpdates", () => {
     },
   );
 
-  it.effect("defers a quiet install when a window appears during its re-download", () => {
-    const downloadedFile = "/cache/pending/T3-Code-1.2.4-arm64.zip";
-    let windowVisible = false;
-    const harness = makeHarness({
-      checkForUpdates: Effect.sync(() => harness.emit("update-available", { version: "1.2.4" })),
-      downloadUpdate: Effect.sync(() => {
-        harness.deletedFiles.delete(downloadedFile);
-        harness.emit("update-downloaded", { version: "1.2.4", downloadedFile });
-      }),
-    });
+  it.effect("a quiet install re-downloads a missing archive outside the server lease", () =>
+    Effect.gen(function* () {
+      const downloadedFile = "/cache/pending/T3-Code-1.2.4-arm64.zip";
+      const releaseDownload = yield* Deferred.make<void>();
+      const rearmed = yield* Deferred.make<void>();
+      const installed = yield* Deferred.make<void>();
+      let onSettle = () => {};
+      const harness = makeHarness({
+        quitAndInstall: Deferred.succeed(installed, undefined).pipe(Effect.asVoid),
+        checkForUpdates: Effect.sync(() => harness.emit("update-available", { version: "1.2.4" })),
+        downloadUpdate: Effect.suspend(() =>
+          harness.downloadCount() > 1 ? Deferred.await(releaseDownload) : Effect.void,
+        ).pipe(
+          Effect.andThen(
+            Effect.sync(() => {
+              harness.deletedFiles.delete(downloadedFile);
+              harness.emit("update-downloaded", { version: "1.2.4", downloadedFile });
+            }),
+          ),
+        ),
+      });
 
-    return Effect.scoped(
-      Effect.gen(function* () {
-        const updates = yield* DesktopUpdates.DesktopUpdates;
-        yield* updates.configure;
-        yield* updates.check("poll");
-        yield* updates.download;
-        yield* flushCallbacks;
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const updates = yield* DesktopUpdates.DesktopUpdates;
+          yield* updates.configure;
+          yield* updates.check("poll");
+          yield* updates.download;
+          yield* flushCallbacks;
+          harness.deletedFiles.add(downloadedFile);
+          // A one-time request in Notify only mode still gets its version downloaded again.
+          yield* updates.armQuietRelaunch;
+          let releases = 0;
 
-        harness.deletedFiles.add(downloadedFile);
-        windowVisible = true;
-        yield* updates.armQuietRelaunch;
-        const result = yield* updates.installQuiet({
-          expectedVersion: "1.2.4",
-          isStillOccluded: Effect.sync(() => !windowVisible),
-        });
-        assert.isFalse(result.accepted);
-        assert.isFalse(result.failed);
-        assert.equal(harness.downloadCount(), 2);
-        assert.equal(harness.quitAndInstalls(), 0);
-        assert.isUndefined(harness.quietRelaunchMarker());
-        assert.equal(result.state.status, "downloaded");
-      }),
-    ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
-  });
+          const controller = yield* makeQuietRelaunchController({
+            settleDelay: () => {
+              onSettle();
+              return Duration.seconds(60);
+            },
+            isOccluded: Effect.succeed(true),
+            isScreenLocked: Effect.succeed(false),
+            getActiveTunnelCount: Effect.succeed(0),
+            hasLocalBackend: Effect.succeed(true),
+            getAutomationMode: updates.getAutomationMode,
+            getDownloadedVersion: updates.getState.pipe(
+              Effect.map((state) =>
+                state.status === "downloaded" ? state.downloadedVersion : null,
+              ),
+            ),
+            isManualArmed: updates.isQuietRelaunchArmed,
+            probeServer: (requestId) =>
+              Effect.succeedSome({
+                version: 1 as const,
+                type: "quietRestartProbeResult" as const,
+                requestId,
+                admitted: true,
+                blockers: [],
+              }),
+            releaseServerLease: () =>
+              Effect.sync(() => {
+                releases += 1;
+              }),
+            executeQuietInstall: (expectedVersion) =>
+              updates
+                .installQuiet({ expectedVersion, isStillOccluded: Effect.succeed(true) })
+                .pipe(Effect.map((result) => result.accepted && !result.failed)),
+            publishStatus: updates.setQuietRelaunchStatus,
+          });
+          yield* scheduleChecksOnUpdateChanges(updates, controller.scheduleCheck).pipe(
+            Effect.forkScoped,
+          );
+          yield* flushCallbacks;
+
+          yield* controller.scheduleCheck;
+          yield* TestClock.adjust("60 seconds");
+          yield* flushCallbacks;
+          const releasesWhileDownloading = releases;
+          const downloadsStarted = harness.downloadCount();
+          yield* TestClock.adjust("30 seconds");
+          const downloadsAfterRechecks = harness.downloadCount();
+          onSettle = () => Deferred.doneUnsafe(rearmed, Exit.void);
+          yield* Deferred.succeed(releaseDownload, undefined);
+          assert.equal(releasesWhileDownloading, 1);
+          assert.equal(downloadsStarted, 2);
+          assert.equal(downloadsAfterRechecks, 2);
+          assert.equal(harness.quitAndInstalls(), 0);
+
+          // The finished download re-arms the request and the next check installs it.
+          yield* Deferred.await(rearmed);
+          yield* TestClock.adjust("60 seconds");
+          // The test clock can end the settle while the download still holds the updater; the
+          // refused install then retries through the fast recheck.
+          yield* TestClock.adjust("65 seconds");
+          yield* Deferred.await(installed);
+          assert.equal(harness.quitAndInstalls(), 1);
+        }),
+      ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+    }),
+  );
 
   it.effect(
     "defers a quiet install when a window appears while waiting for an in-flight check",

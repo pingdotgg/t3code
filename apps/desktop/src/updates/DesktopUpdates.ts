@@ -1252,6 +1252,17 @@ export const make = Effect.gen(function* () {
         version: retainedVersion,
       });
       yield* updateState(reduceDesktopUpdateStateOnDownloadLost);
+      // A quiet install holds the server's restart lease, which refuses new work, so it never waits
+      // on a download. The finished download re-arms the observer, which tries again.
+      if (quietOptions !== undefined) {
+        yield* Effect.forkDetach(downloadAvailableUpdate(true, retainedVersion));
+        return {
+          accepted: false,
+          completed: false,
+          failed: false,
+          state: yield* Ref.get(updateStateRef),
+        };
+      }
       const download = yield* downloadAvailableUpdate(true, retainedVersion);
       if (!download.completed) {
         return {
@@ -1316,19 +1327,6 @@ export const make = Effect.gen(function* () {
       if (Option.isSome(earlyReturn)) {
         return earlyReturn.value;
       }
-    }
-    // A re-download can take long enough for a window to be restored. The quiet install must stop
-    // before it writes its markers, since the caller cannot interrupt it once it starts.
-    if (quietOptions !== undefined && !(yield* quietOptions.isStillOccluded)) {
-      yield* logUpdaterWarning("a window became visible; deferring quiet install", {
-        version: installVersion ?? null,
-      });
-      return {
-        accepted: false,
-        completed: false,
-        failed: false,
-        state: yield* Ref.get(updateStateRef),
-      };
     }
     const result = yield* installDownloadedUpdate(installVersion, quietOptions);
     return {
