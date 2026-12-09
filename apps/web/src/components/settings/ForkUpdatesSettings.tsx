@@ -1,5 +1,5 @@
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
-import { T, useGT } from "gt-react";
+import { T, useGT, Var } from "gt-react";
 import { useState } from "react";
 
 import { useNewThreadHandler } from "../../hooks/useHandleNewThread";
@@ -146,8 +146,11 @@ export function ForkUpdatesSection() {
             <T>Check what is new, then prepare a merge for an agent to finish.</T>
           ) : (
             <T>
-              Prepared on <span className="font-mono">{update.branch}</span>. Apply moves main to
-              it; rebuild the app afterwards.
+              Prepared on{" "}
+              <span className="font-mono">
+                <Var>{update.branch}</Var>
+              </span>
+              . Apply moves main to it; rebuild the app afterwards.
             </T>
           )
         }
@@ -224,13 +227,21 @@ export function ForkUpdatesSection() {
             <>
               <p>
                 <T>
-                  <span className="font-mono">{check.behind}</span> new upstream commits,{" "}
-                  <span className="font-mono">{check.ahead}</span> of NoeHarness's own.
+                  <span className="font-mono">
+                    <Var>{check.behind}</Var>
+                  </span>{" "}
+                  new upstream commits,{" "}
+                  <span className="font-mono">
+                    <Var>{check.ahead}</Var>
+                  </span>{" "}
+                  of NoeHarness's own.
                 </T>{" "}
                 {check.conflicts.length > 0 ? (
                   <T>
                     Expected conflicts:{" "}
-                    <span className="font-mono">{check.conflicts.join(", ")}</span>
+                    <span className="font-mono">
+                      <Var>{check.conflicts.join(", ")}</Var>
+                    </span>
                   </T>
                 ) : (
                   <T>No conflict expected.</T>
