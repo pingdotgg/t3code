@@ -180,6 +180,8 @@ describe("DesktopSettings", () => {
         yield* Effect.exit(
           settings.setMainWindowBounds({ x: 10, y: 20, width: 900, height: 600 }, false),
         );
+        const titleBarError = yield* Effect.flip(settings.setSystemTitleBar(true));
+        assert.equal(titleBarError._tag, "DesktopSettingsPersistenceDisabledError");
 
         const persisted = yield* decodeDesktopSettingsPatch(
           yield* fileSystem.readFileString(environment.desktopSettingsPath),

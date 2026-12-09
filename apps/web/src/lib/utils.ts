@@ -26,10 +26,6 @@ export function isWindowsPlatform(platform: string): boolean {
   return /^win(dows)?/i.test(platform);
 }
 
-export function isLinuxPlatform(platform: string): boolean {
-  return /linux/i.test(platform);
-}
-
 export function normalizeSearchText(value: string): string {
   return value
     .normalize("NFKD")

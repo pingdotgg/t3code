@@ -161,6 +161,15 @@ export class DesktopSettingsWriteError extends Schema.TaggedError<DesktopSetting
   }
 }
 
+export class DesktopSettingsPersistenceDisabledError extends Schema.TaggedError<DesktopSettingsPersistenceDisabledError>()(
+  "DesktopSettingsPersistenceDisabledError",
+  { path: Schema.String },
+) {
+  override get message(): string {
+    return `Desktop settings at ${this.path} could not be read, so this change cannot be saved.`;
+  }
+}
+
 export class DesktopAppSettings extends Context.Service<
   DesktopAppSettings,
   {
@@ -181,7 +190,10 @@ export class DesktopAppSettings extends Context.Service<
     ) => Effect.Effect<DesktopSettingsChange, DesktopSettingsWriteError>;
     readonly setSystemTitleBar: (
       enabled: boolean,
-    ) => Effect.Effect<DesktopSettingsChange, DesktopSettingsWriteError>;
+    ) => Effect.Effect<
+      DesktopSettingsChange,
+      DesktopSettingsWriteError | DesktopSettingsPersistenceDisabledError
+    >;
     readonly setTailscaleServe: (input: {
       readonly enabled: boolean;
       readonly port: Option.Option<number>;
@@ -598,6 +610,13 @@ export const make = Effect.gen(function* () {
     }),
     setSystemTitleBar: Effect.fn("desktop.settings.setSystemTitleBar")(function* (enabled) {
       yield* Effect.annotateCurrentSpan({ enabled });
+      // The change only applies after a relaunch, which would drop an unsaved in-memory value.
+      const current = yield* SynchronizedRef.get(settingsRef);
+      if (current.systemTitleBar !== enabled && !(yield* Ref.get(persistenceEnabled))) {
+        return yield* new DesktopSettingsPersistenceDisabledError({
+          path: environment.desktopSettingsPath,
+        });
+      }
 
       return yield* persist((settings) => setSystemTitleBar(settings, enabled));
     }),
