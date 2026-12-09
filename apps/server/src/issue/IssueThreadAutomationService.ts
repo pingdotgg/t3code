@@ -23,6 +23,7 @@ import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
@@ -299,48 +300,92 @@ const make = Effect.gen(function* () {
       },
     );
     const previous = yield* observations.list;
-    const now = yield* Clock.currentTimeMillis;
-    // Null for a rule whose statuses could not be read this sweep.
-    const batches = new Map<string, ReadonlyMap<string, string> | null>();
-    for (const rule of rules) {
-      const keys = [
-        ...new Set(
-          candidates.flatMap(({ links }) =>
-            links.filter((entry) => entry.rule === rule).map(({ link }) => link.key),
-          ),
-        ),
-      ];
-      if (keys.length === 0) continue;
-      batches.set(
-        rule.id,
-        (retryAt.get(rule.id) ?? 0) > now
-          ? null
-          : yield* readStatuses(trackers.get(rule.tracker), rule, keys, now),
-      );
+    const ruleFingerprints = new Map(rules.map((rule) => [rule.id, automationFingerprint(rule)]));
+    const keysByRule = new Map<string, Set<string>>();
+    for (const { links } of candidates) {
+      for (const { rule, link } of links) {
+        const keys = keysByRule.get(rule.id) ?? new Set<string>();
+        keys.add(link.key);
+        keysByRule.set(rule.id, keys);
+      }
     }
+    const readsByTracker = Map.groupBy(
+      rules.filter((rule) => keysByRule.has(rule.id)),
+      (rule) => rule.tracker,
+    );
+    const reads = new Map(
+      (yield* Effect.forEach(readsByTracker, ([tracker, trackerRules]) =>
+        Effect.gen(function* () {
+          const limit = yield* Semaphore.make(2);
+          return yield* Effect.forEach(trackerRules, (rule) =>
+            Effect.gen(function* () {
+              const read = yield* Effect.gen(function* () {
+                const now = yield* Clock.currentTimeMillis;
+                if ((retryAt.get(rule.id) ?? 0) > now) return null;
+                return yield* readStatuses(
+                  trackers.get(tracker),
+                  rule,
+                  [...(keysByRule.get(rule.id) ?? [])],
+                  now,
+                );
+              }).pipe(limit.withPermit, Effect.forkScoped);
+              return [rule.id, read] as const;
+            }),
+          );
+        }),
+      )).flat(),
+    );
     const refreshed = new Set<string>();
-    for (const {
-      thread,
-      revision,
-      organizationRevision,
-      autoSettleRevision,
-      links,
-    } of candidates) {
+    const applyStatuses = Effect.fn("IssueThreadAutomationService.applyStatuses")(function* (
+      {
+        thread,
+        revision,
+        organizationRevision,
+        autoSettleRevision,
+        links,
+      }: (typeof candidates)[number],
+      batches: ReadonlyMap<string, ReadonlyMap<string, string> | null>,
+    ) {
       const batchOf = (rule: IssueAutomationRule) => batches.get(rule.id) ?? null;
       const old = previous.get(thread.id);
+      const fingerprint = automationFingerprint({
+        links: (thread.issues ?? [])
+          .map((link) => [link.tracker, link.key, link.url, link.linkedAt])
+          .sort(),
+        ...(autoSettleRevision === 0 ? {} : { autoSettleRevision }),
+      });
+      const sameLinks = old?.fingerprint === fingerprint ? old : undefined;
+      const previousCoverage = sameLinks?.coveredLinks ?? {};
       // A link the read left out is outside the rule's container, unless it was seen there before.
       const eligible = links.filter(
         ({ rule, link, key }) =>
           batchOf(rule) === null ||
           batchOf(rule)?.has(link.key.toUpperCase()) === true ||
-          old?.statuses[key] != null,
+          previousCoverage[key] !== undefined,
       );
-      const fingerprint = automationFingerprint({
-        rules: [...new Set(links.map(({ rule }) => rule))],
-        links: links.map(({ key, link }) => [key, link.url, link.linkedAt]).sort(),
-        ...(autoSettleRevision === 0 ? {} : { autoSettleRevision }),
-      });
-      const previousRead = old?.fingerprint === fingerprint ? old : undefined;
+      const ruleVersions = Object.fromEntries(
+        links.map(({ rule }) => [
+          rule.id,
+          ruleFingerprints.get(rule.id) ?? automationFingerprint(rule),
+        ]),
+      );
+      const coveredLinks = Object.fromEntries(
+        eligible.flatMap(({ rule, link, key }) =>
+          batchOf(rule)?.has(link.key.toUpperCase()) === true || previousCoverage[key] !== undefined
+            ? [[key, rule.id] as const]
+            : [],
+        ),
+      );
+      // A rules edit matters only if a status read established coverage for this thread.
+      const relevantRules = new Set([
+        ...Object.values(previousCoverage),
+        ...Object.values(coveredLinks),
+      ]);
+      const previousRead =
+        sameLinks !== undefined &&
+        [...relevantRules].every((id) => sameLinks.ruleVersions?.[id] === ruleVersions[id])
+          ? sameLinks
+          : undefined;
       // Trackers give us current statuses, so a sweep cannot order a change against a manual move.
       const baseline =
         (previousRead?.organizationRevision ?? 0) === organizationRevision
@@ -385,7 +430,10 @@ const make = Effect.gen(function* () {
           action === "unchanged" && !unknown
             ? null
             : { commandId: yield* newCommandId, action, revision };
-      } else if (pending?.action === "unchanged" && (!unknown || action === "wake")) {
+      } else if (
+        pending !== null &&
+        (action === "wake" || (pending.action === "unchanged" && !unknown))
+      ) {
         // Wake takes precedence even if another issue is still unread.
         pending = action === "unchanged" ? null : { ...pending, action };
       }
@@ -395,12 +443,14 @@ const make = Effect.gen(function* () {
         threadId: thread.id,
         fingerprint,
         organizationRevision,
+        ruleVersions,
+        coveredLinks,
         statuses,
         pending,
       };
       if (old === undefined || automationFingerprint(old) !== automationFingerprint(observation))
         yield* observations.save(observation);
-      if (pending === null || pending.action === "unchanged" || pending.action !== action) continue;
+      if (pending === null || pending.action === "unchanged" || pending.action !== action) return;
       const command = {
         type: "thread.issue-automation.apply" as const,
         commandId: pending.commandId,
@@ -434,7 +484,31 @@ const make = Effect.gen(function* () {
         ...observation,
         pending: waiting ? { ...pending, commandId: yield* newCommandId } : null,
       });
-    }
+    });
+    // Evaluate each set of dependencies as it becomes ready, without tying unrelated threads
+    // to a slow tracker read or starting a fiber for every thread.
+    const groups = Map.groupBy(candidates, ({ links }) =>
+      automationFingerprint([...new Set(links.map(({ rule }) => rule.id))]),
+    );
+    yield* Effect.forEach(
+      groups.values(),
+      (group) =>
+        Effect.gen(function* () {
+          const ruleIds = new Set(group[0]?.links.map(({ rule }) => rule.id));
+          const batches = new Map(
+            yield* Effect.forEach(ruleIds, (id) => {
+              const read = reads.get(id);
+              return (read === undefined ? Effect.succeed(null) : Fiber.join(read)).pipe(
+                Effect.map((batch) => [id, batch] as const),
+              );
+            }),
+          );
+          yield* Effect.forEach(group, (candidate) => applyStatuses(candidate, batches), {
+            discard: true,
+          });
+        }),
+      { concurrency: "unbounded", discard: true },
+    );
     yield* observations.prune(candidates.map(({ thread }) => thread.id));
     const linked = new Set(
       candidates.flatMap(({ links }) =>
@@ -445,7 +519,7 @@ const make = Effect.gen(function* () {
       refreshes,
       (current) => new Map([...current].filter(([key]) => linked.has(key))),
     );
-  }).pipe(Effect.mapError(wrap("sweep")));
+  }).pipe(Effect.scoped, Effect.mapError(wrap("sweep")));
 
   return IssueThreadAutomationService.of({
     overview,

@@ -271,6 +271,50 @@ it.effect.each([
   }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("issue automation waits for a pull request watch to end before settling", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const threadId = ThreadId.make("thread:automation-pr-watch");
+    const pullRequest = { host: "github.com", repository: "acme/demo", number: 7 };
+    yield* createThread(threadId);
+    yield* orchestrator.dispatch({
+      type: "thread.pull-request.watch",
+      commandId: CommandId.make("automation:watch-start"),
+      threadId,
+      ...pullRequest,
+      watching: true,
+      link: { url: "https://github.com/acme/demo/pull/7", source: "manual" },
+    });
+    const command = {
+      type: "thread.issue-automation.apply" as const,
+      commandId: CommandId.make("automation:watch-active"),
+      threadId,
+      action: "settle" as const,
+      expectedRevision: yield* projections.getIssueAutomationRevision(threadId),
+      rulesFingerprint: automationFingerprint([]),
+    };
+    const error = yield* orchestrator.dispatch(command).pipe(Effect.flip);
+    assert.equal(
+      error._tag === "OrchestratorDispatchError" && error.cause,
+      ISSUE_AUTOMATION_WAITS_FOR_IDLE,
+    );
+    assert.isDefined((yield* projections.getThread(threadId)).pullRequests?.[0]?.watch);
+    yield* orchestrator.dispatch({
+      type: "thread.pull-request.watch",
+      commandId: CommandId.make("automation:watch-end"),
+      threadId,
+      ...pullRequest,
+      watching: false,
+    });
+    yield* orchestrator.dispatch({
+      ...command,
+      commandId: CommandId.make("automation:watch-finished"),
+    });
+    assert.isNotNull((yield* projections.getThread(threadId)).settledAt);
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("issue automation waits for a preparing run, then applies under a new command id", () =>
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;

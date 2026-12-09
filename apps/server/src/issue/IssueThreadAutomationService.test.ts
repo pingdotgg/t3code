@@ -118,7 +118,8 @@ function setup(
     unreadContainers: new Set<string>(),
     busy: false,
     refuseOnce: null as "previously rejected" | "projection error" | null,
-    beforeRead: Effect.void as Effect.Effect<void>,
+    beforeRead: (_containerId: string): Effect.Effect<void> => Effect.void,
+    onDispatch: Effect.void as Effect.Effect<void>,
     beforeCatalog: Effect.void as Effect.Effect<void>,
   };
   const tracker: StandaloneIssueTrackerApi = {
@@ -170,7 +171,7 @@ function setup(
       readStatuses: (input) =>
         Effect.gen(function* () {
           state.reads.push(input.keys);
-          yield* state.beforeRead;
+          yield* state.beforeRead(input.containerId);
           if (state.fail || state.unreadContainers.has(input.containerId))
             return yield* new IssueTrackerError({
               tracker: LINEAR,
@@ -216,6 +217,7 @@ function setup(
               cause: ISSUE_AUTOMATION_WAITS_FOR_IDLE,
             });
           state.commands.push(command);
+          yield* state.onDispatch;
           return { sequence: state.commands.length, storedEvents: [] };
         }),
     }),
@@ -382,6 +384,47 @@ describe("IssueThreadAutomationService", () => {
     },
   );
 
+  it.effect("a newly covering rule can wake a thread with a pending Settle", () => {
+    const { state, layer } = setup([rule(), rule("team-b", { mappings: { done: "wake" } })]);
+    return Effect.gen(function* () {
+      const automation = yield* Automation.IssueThreadAutomationService;
+      yield* automation.sweep;
+      state.busy = true;
+      state.statuses.set("team-a", [{ key: "ENG-1", stateId: "done" }]);
+      yield* automation.sweep;
+      expect(actions(state.attempts)).toEqual(["settle"]);
+
+      state.busy = false;
+      state.statuses.set("team-b", [{ key: "ENG-1", stateId: "done" }]);
+      yield* automation.sweep;
+      expect(actions(state.commands)).toEqual(["wake"]);
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("applies a rule while an unrelated status read is still running", () => {
+    const slow = rule("team-b", { workspace: "elsewhere" });
+    const { state, layer } = setup([slow, rule()]);
+    const otherThread = ThreadId.make("thread:slow-read");
+    state.threads.push({
+      ...thread([link("OPS-2", { url: "https://linear.app/elsewhere/issue/OPS-2" })]),
+      id: otherThread,
+    });
+    return Effect.gen(function* () {
+      const automation = yield* Automation.IssueThreadAutomationService;
+      yield* automation.sweep;
+      const release = yield* Deferred.make<void>();
+      const applied = yield* Deferred.make<void>();
+      state.beforeRead = (id) => (id === "team-b" ? Deferred.await(release) : Effect.void);
+      state.onDispatch = Deferred.succeed(applied, undefined).pipe(Effect.asVoid);
+      state.statuses.set("team-a", [{ key: "ENG-1", stateId: "done" }]);
+      const sweep = yield* automation.sweep.pipe(Effect.forkChild);
+      yield* Deferred.await(applied);
+      expect(state.commands).toMatchObject([{ threadId, action: "settle" }]);
+      yield* Deferred.succeed(release, undefined);
+      yield* Fiber.join(sweep);
+    }).pipe(Effect.provide(layer));
+  });
+
   it.effect("ignores the same issue key in another workspace", () => {
     const { state, layer } = setup(
       [rule()],
@@ -498,6 +541,7 @@ describe("IssueThreadAutomationService", () => {
       const automation = yield* Automation.IssueThreadAutomationService;
       yield* automation.sweep;
       const checkedAt = (yield* automation.overview).status[0]?.checkedAt;
+      yield* TestClock.adjust("1 second");
       state.fail = true;
       state.statuses.set("team-a", [{ key: "ENG-1", stateId: "done" }]);
       yield* automation.sweep;
@@ -569,23 +613,29 @@ describe("IssueThreadAutomationService", () => {
   });
 
   it.effect.each([
-    { change: "its rule is removed", rules: [], expected: [] },
+    { change: "its rule is removed", initialRules: [rule()], rules: [], expected: [] },
     {
       change: "another workspace gets a rule",
+      initialRules: [rule()],
       rules: [rule(), rule("team-z", { workspace: "elsewhere" })],
       expected: ["settle"],
     },
-  ])("decides again when $change during the status read", ({ rules, expected }) => {
-    const { state, layer } = setup();
+    {
+      change: "an unrelated team in the same workspace changes its rule",
+      initialRules: [rule(), rule("team-b")],
+      rules: [rule(), rule("team-b", { mappings: { done: "wake" } })],
+      expected: ["settle"],
+    },
+  ])("decides again when $change during the status read", ({ initialRules, rules, expected }) => {
+    const { state, layer } = setup(initialRules);
     return Effect.gen(function* () {
       const automation = yield* Automation.IssueThreadAutomationService;
       const settings = yield* ServerSettings.ServerSettingsService;
       yield* automation.sweep;
       const started = yield* Deferred.make<void>();
       const finish = yield* Deferred.make<void>();
-      state.beforeRead = Deferred.succeed(started, undefined).pipe(
-        Effect.andThen(Deferred.await(finish)),
-      );
+      state.beforeRead = () =>
+        Deferred.succeed(started, undefined).pipe(Effect.andThen(Deferred.await(finish)));
       state.statuses.set("team-a", [{ key: "ENG-1", stateId: "done" }]);
       const sweep = yield* automation.sweep.pipe(Effect.forkChild);
       yield* Deferred.await(started);
@@ -593,7 +643,7 @@ describe("IssueThreadAutomationService", () => {
       yield* Deferred.succeed(finish, undefined);
       yield* Fiber.join(sweep);
       expect(state.commands).toHaveLength(0);
-      state.beforeRead = Effect.void;
+      state.beforeRead = () => Effect.void;
       yield* automation.sweep;
       expect(actions(state.commands)).toEqual(expected);
     }).pipe(Effect.provide(layer));

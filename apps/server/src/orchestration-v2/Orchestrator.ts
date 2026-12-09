@@ -17397,17 +17397,23 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         }
         // Like a merged pull request, a rule never settles a pinned thread.
         if (command.action === "settle" && thread.pinnedAt != null) break;
+        const waitsForIdle = new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: ISSUE_AUTOMATION_WAITS_FOR_IDLE,
+        });
+        if (
+          command.action === "settle" &&
+          thread.pullRequests?.some((link) => link.watch !== undefined)
+        ) {
+          return yield* waitsForIdle;
+        }
         const { runs, runtimeRequests } = yield* projectionStore
           .getThreadRecords(command.threadId, ["runs", "runtimeRequests"], {
             runStatuses: ["queued", "preparing", "starting", "running", "waiting"],
             runtimeRequestStatuses: ["pending"],
           })
           .pipe(Effect.mapError(toProjectionError));
-        const waitsForIdle = new OrchestratorDispatchError({
-          commandId: command.commandId,
-          commandType: command.type,
-          cause: ISSUE_AUTOMATION_WAITS_FOR_IDLE,
-        });
         if (
           runs.length > 0 ||
           runtimeRequests.length > 0 ||

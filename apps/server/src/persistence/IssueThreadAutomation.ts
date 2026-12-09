@@ -13,9 +13,11 @@ import { PersistenceSqlError } from "./Errors.ts";
  */
 const Observation = Schema.Struct({
   threadId: ThreadId,
-  /** The rules and links the statuses belong to; a different one starts a new baseline. */
+  /** The links and opt-out history the statuses belong to. */
   fingerprint: Schema.String,
   organizationRevision: Schema.optional(NonNegativeInt),
+  ruleVersions: Schema.optional(Schema.Record(Schema.String, Schema.String)),
+  coveredLinks: Schema.optional(Schema.Record(Schema.String, Schema.String)),
   statuses: Schema.Record(Schema.String, Schema.NullOr(Schema.String)),
   pending: Schema.NullOr(
     Schema.Struct({
