@@ -542,7 +542,8 @@ export function SettingsRow({
           </div>
         ) : null}
       </div>
-      {(unavailable || managedBy !== undefined || managed !== undefined) && children ? (
+      {/* Rows managed through the `managed` prop render their own read-only children, kept readable. */}
+      {(unavailable || managedBy !== undefined) && children ? (
         <div inert className="opacity-50">
           {children}
         </div>
