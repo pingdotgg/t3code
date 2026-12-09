@@ -22,7 +22,6 @@ import {
   ChevronDownIcon,
   CircleCheckIcon,
   EllipsisIcon,
-  ListTreeIcon,
   PencilIcon,
   PinIcon,
   PinOffIcon,
@@ -287,7 +286,12 @@ export function SidebarThreadGroup(props: {
         }
         aria-expanded={!collapsed}
         onClick={props.onToggle}
-        className="min-w-0 flex-1"
+        className={cn(
+          "min-w-0 flex-1",
+          active
+            ? "text-sidebar-foreground"
+            : "text-sidebar-foreground/75 hover:text-sidebar-foreground",
+        )}
       >
         <ChevronDownIcon
           className={cn(
@@ -295,20 +299,7 @@ export function SidebarThreadGroup(props: {
             collapsed && "-rotate-90",
           )}
         />
-        <ListTreeIcon
-          className={cn(
-            "size-4 shrink-0",
-            active ? "text-thread-group" : "text-sidebar-foreground",
-          )}
-        />
-        <span
-          className={cn(
-            "min-w-0 flex-1 truncate text-label",
-            active ? "text-thread-group" : "text-sidebar-foreground",
-          )}
-        >
-          {group.name}
-        </span>
+        <span className="min-w-0 flex-1 truncate text-label">{group.name}</span>
         {dot ? (
           <StatusDot
             size="sm"
