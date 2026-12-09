@@ -34,6 +34,15 @@ function sameFileIdentity(a: VerifiedFileIdentity, b: VerifiedFileIdentity | und
   return b !== undefined && a.dev === b.dev && a.ino === b.ino;
 }
 
+const statIdentity = Effect.fnUntraced(function* (
+  fileSystem: FileSystem.FileSystem,
+  filePath: string,
+  type: "File" | "Directory",
+) {
+  const info = yield* fileSystem.lstat(filePath);
+  return info.type === type ? extractFileIdentity(info) : undefined;
+});
+
 // Windows has no O_NOFOLLOW, so there the callers' identity checks bind the opened file.
 const openNoFollow = (fileSystem: FileSystem.FileSystem, filePath: string) =>
   fileSystem.open(filePath, { flag: "r", noFollow: true }).pipe(
@@ -116,8 +125,7 @@ const readMetadataLine = (fileSystem: FileSystem.FileSystem, filePath: string) =
 const isVerifiedRootIntact = Effect.fn("AntigravityClientFiles.isVerifiedRootIntact")(
   function* (fileSystem: FileSystem.FileSystem, root: VerifiedClientFileRoot) {
     if ((yield* fileSystem.realPath(root.path)) !== root.path) return false;
-    const info = yield* fileSystem.lstat(root.path);
-    return info.type === "Directory" && sameFileIdentity(root.identity, extractFileIdentity(info));
+    return sameFileIdentity(root.identity, yield* statIdentity(fileSystem, root.path, "Directory"));
   },
   Effect.orElseSucceed(() => false),
 );
@@ -159,18 +167,15 @@ export const resolveGitWorktreeDirectory = Effect.fn(
 
       const realDotGit = yield* fileSystem.realPath(dotGit);
       if (realDotGit !== dotGit) return undefined;
-      const realDotGitInfo = yield* fileSystem.lstat(realDotGit);
       if (
-        realDotGitInfo.type !== "File" ||
-        !sameFileIdentity(pointer.identity, extractFileIdentity(realDotGitInfo))
+        !sameFileIdentity(pointer.identity, yield* statIdentity(fileSystem, realDotGit, "File"))
       ) {
         return undefined;
       }
 
       const gitDirectory = yield* fileSystem.realPath(path.resolve(dir, gitdir));
-      const gitDirInfo = yield* fileSystem.lstat(gitDirectory);
-      const gitDirIdentity = extractFileIdentity(gitDirInfo);
-      if (gitDirInfo.type !== "Directory" || gitDirIdentity === undefined) return undefined;
+      const gitDirIdentity = yield* statIdentity(fileSystem, gitDirectory, "Directory");
+      if (gitDirIdentity === undefined) return undefined;
 
       const commonDir = yield* readMetadataLine(fileSystem, path.join(gitDirectory, "commondir"));
       if (!commonDir) return undefined;
@@ -185,12 +190,8 @@ export const resolveGitWorktreeDirectory = Effect.fn(
       const backlink = yield* readMetadataLine(fileSystem, path.join(gitDirectory, "gitdir"));
       if (!backlink) return undefined;
       const realTarget = yield* fileSystem.realPath(path.resolve(gitDirectory, backlink));
-      const targetInfo = yield* fileSystem.lstat(realTarget);
-      if (
-        targetInfo.type !== "File" ||
-        realTarget !== realDotGit ||
-        !sameFileIdentity(pointer.identity, extractFileIdentity(targetInfo))
-      ) {
+      const targetIdentity = yield* statIdentity(fileSystem, realTarget, "File");
+      if (realTarget !== realDotGit || !sameFileIdentity(pointer.identity, targetIdentity)) {
         return undefined;
       }
 
@@ -209,6 +210,11 @@ function isInsideRoot(path: Path.Path, root: string, candidate: string): boolean
   );
 }
 
+const outsideWorkspace = (requestPath: string) =>
+  EffectAcpErrors.AcpRequestError.invalidParams(
+    `Path '${requestPath}' is outside the session workspace.`,
+  );
+
 /** Resolve all symlinks, including the final component, before checking workspace containment. */
 const resolveClientFilePath = Effect.fn("AntigravityClientFiles.resolveClientFilePath")(
   function* (input: {
@@ -219,16 +225,13 @@ const resolveClientFilePath = Effect.fn("AntigravityClientFiles.resolveClientFil
     readonly requestPath: string;
   }) {
     const { fileSystem, path } = input;
-    const outside = EffectAcpErrors.AcpRequestError.invalidParams(
-      `Path '${input.requestPath}' is outside the session workspace.`,
-    );
     let resolved: string;
     if (path.isAbsolute(input.requestPath)) {
       resolved = path.resolve(input.requestPath);
     } else if (input.cwd !== null && input.cwd !== undefined) {
       resolved = path.resolve(input.cwd, input.requestPath);
     } else {
-      return yield* outside;
+      return yield* outsideWorkspace(input.requestPath);
     }
     // Canonicalize the deepest existing ancestor, so a link above missing directories cannot escape.
     let candidate = resolved;
@@ -247,7 +250,7 @@ const resolveClientFilePath = Effect.fn("AntigravityClientFiles.resolveClientFil
         Effect.orElseSucceed(() => true),
       );
       const parent = path.dirname(candidate);
-      if (entryExists || parent === candidate) return yield* outside;
+      if (entryExists || parent === candidate) return yield* outsideWorkspace(input.requestPath);
       missingSuffix.unshift(path.basename(candidate));
       candidate = parent;
     }
@@ -257,7 +260,7 @@ const resolveClientFilePath = Effect.fn("AntigravityClientFiles.resolveClientFil
     }
     const verifiedRoot = yield* resolveGitWorktreeDirectory({ fileSystem, path, cwd: input.cwd });
     if (verifiedRoot === undefined || !isInsideRoot(path, verifiedRoot.path, real)) {
-      return yield* outside;
+      return yield* outsideWorkspace(input.requestPath);
     }
     return { filePath: real, verifiedRoot };
   },
@@ -276,49 +279,45 @@ export const readAntigravityClientTextFile = Effect.fn("AntigravityClientFiles.r
       ...input,
       requestPath: input.request.path,
     });
-    const notFound = EffectAcpErrors.AcpRequestError.resourceNotFound(
-      `File '${input.request.path}' not found.`,
-    );
-    const outside = EffectAcpErrors.AcpRequestError.invalidParams(
-      `Path '${input.request.path}' is outside the session workspace.`,
-    );
-    const notText = EffectAcpErrors.AcpRequestError.invalidParams(
-      `File '${input.request.path}' is not a readable text file under ${CLIENT_FILE_MAX_BYTES} bytes.`,
-    );
-    const unreadable = EffectAcpErrors.AcpRequestError.internalError(
-      `Could not read '${input.request.path}'.`,
-    );
+    const notFound = () =>
+      EffectAcpErrors.AcpRequestError.resourceNotFound(`File '${input.request.path}' not found.`);
+    const notText = () =>
+      EffectAcpErrors.AcpRequestError.invalidParams(
+        `File '${input.request.path}' is not a readable text file under ${CLIENT_FILE_MAX_BYTES} bytes.`,
+      );
+    const unreadable = () =>
+      EffectAcpErrors.AcpRequestError.internalError(`Could not read '${input.request.path}'.`);
     // Checked before opening so a FIFO is refused instead of blocking the open.
-    const info = yield* fileSystem.stat(filePath).pipe(Effect.mapError(() => notFound));
+    const info = yield* fileSystem.stat(filePath).pipe(Effect.mapError(notFound));
     if (info.type !== "File" || Number(info.size) > CLIENT_FILE_MAX_BYTES) {
-      return yield* notText;
+      return yield* notText();
     }
     const bytes = yield* Effect.scoped(
       Effect.gen(function* () {
         const file = yield* openNoFollow(fileSystem, filePath).pipe(
           Effect.catch((error) =>
             error.reason._tag === "NotFound"
-              ? Effect.fail(notFound)
+              ? Effect.fail(notFound())
               : fileSystem.lstat(filePath).pipe(
                   Effect.option,
                   Effect.flatMap((entry) =>
                     Effect.fail(
                       Option.isSome(entry) && entry.value.type === "SymbolicLink"
-                        ? outside
-                        : unreadable,
+                        ? outsideWorkspace(input.request.path)
+                        : unreadable(),
                     ),
                   ),
                 ),
           ),
         );
-        const fdInfo = yield* file.stat.pipe(Effect.mapError(() => unreadable));
+        const fdInfo = yield* file.stat.pipe(Effect.mapError(unreadable));
         if (fdInfo.type !== "File" || Number(fdInfo.size) > CLIENT_FILE_MAX_BYTES) {
-          return yield* notText;
+          return yield* notText();
         }
         const read = yield* readBoundedBytes(file, CLIENT_FILE_MAX_BYTES, Number(fdInfo.size)).pipe(
-          Effect.mapError(() => unreadable),
+          Effect.mapError(unreadable),
         );
-        if (read === undefined) return yield* notText;
+        if (read === undefined) return yield* notText();
         if (verifiedRoot !== undefined) {
           const fdIdentity = extractFileIdentity(fdInfo);
           const stillInside = yield* Effect.gen(function* () {
@@ -330,7 +329,7 @@ export const readAntigravityClientTextFile = Effect.fn("AntigravityClientFiles.r
               extractFileIdentity(yield* fileSystem.lstat(filePath)),
             );
           }).pipe(Effect.orElseSucceed(() => false));
-          if (!stillInside) return yield* outside;
+          if (!stillInside) return yield* outsideWorkspace(input.request.path);
         }
         return read;
       }),
