@@ -31,6 +31,9 @@ const contentHeaders = {
   "x-content-type-options": "nosniff",
 };
 
+const conflict = (detail: string) =>
+  HttpServerResponse.jsonUnsafe({ detail }, { status: 409, headers: contentHeaders });
+
 const listPlugins = Effect.gen(function* () {
   yield* authenticateRawRouteWithScope(AuthOrchestrationReadScope);
   const host = yield* PluginHost.PluginHost;
@@ -105,16 +108,8 @@ const setEnabled = Effect.fn("PluginHost.manageEnablement")(function* (enabled: 
   return yield* host.setEnabled(pluginId, enabled).pipe(
     Effect.as(HttpServerResponse.empty({ status: 204 })),
     Effect.catchTags({
-      PluginLoadError: (error) =>
-        Effect.succeed(
-          HttpServerResponse.jsonUnsafe(
-            { detail: error.message },
-            {
-              status: 409,
-              headers: contentHeaders,
-            },
-          ),
-        ),
+      PluginLoadError: (error) => Effect.succeed(conflict(error.message)),
+      PluginStateBusyError: (error) => Effect.succeed(conflict(error.message)),
     }),
   );
 });
@@ -150,6 +145,7 @@ const uninstall = Effect.gen(function* () {
     Effect.catchTags({
       InvalidPluginIdError: () => Effect.succeed(notFound),
       PluginNotInstalledError: () => Effect.succeed(notFound),
+      PluginStateBusyError: (error) => Effect.succeed(conflict(error.message)),
     }),
   );
 });

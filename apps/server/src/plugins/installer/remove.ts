@@ -5,9 +5,9 @@ import * as Schema from "effect/Schema";
 
 import { setPluginEnabled } from "../enablement/setPluginEnabled.ts";
 import { isPluginId } from "../host/manifest.ts";
-import { readRegistry, writeRegistry } from "../host/registryFile.ts";
+import { readRegistry, updateRegistry } from "../host/registryFile.ts";
 import { resolveRefreshHostVersion } from "../hostVersion.ts";
-import { pluginDataDir, pluginPackageDir } from "../paths.ts";
+import { pluginDataDir, pluginLockfileSnapshotPath, pluginPackageDir } from "../paths.ts";
 import { acquirePluginInstallLock, moveInstalledPackage, resolveInstallHome } from "./installer.ts";
 
 class InvalidPluginIdError extends Schema.TaggedError<
@@ -53,14 +53,9 @@ export const removeInstalledPlugin = Effect.fn("PluginInstaller.remove")(functio
           Effect.map(({ home, stateDir }) => ({ baseDir: home.baseDir, stateDir })),
         );
   const { stateDir } = location;
-  yield* acquirePluginInstallLock(location.baseDir, stateDir).pipe(
-    Effect.catchTags({
-      PlatformError: (error) =>
-        error.reason._tag === "NotFound"
-          ? Effect.fail(new PluginNotInstalledError({ pluginId }))
-          : Effect.fail(error),
-    }),
-  );
+  if (!(yield* fs.exists(location.baseDir)))
+    return yield* new PluginNotInstalledError({ pluginId });
+  yield* acquirePluginInstallLock(location.baseDir, stateDir);
 
   const { plugins } = yield* readRegistry(stateDir);
   const record = plugins.find((plugin) => plugin.id === pluginId);
@@ -88,13 +83,9 @@ export const removeInstalledPlugin = Effect.fn("PluginInstaller.remove")(functio
   const backup = path.join(staging, "package");
   yield* Effect.gen(function* () {
     const moved = yield* moveInstalledPackage(packageDir, backup);
-    yield* readRegistry(stateDir).pipe(
-      Effect.flatMap(({ plugins }) =>
-        writeRegistry(
-          stateDir,
-          plugins.filter((plugin) => plugin.id !== pluginId),
-        ),
-      ),
+    yield* updateRegistry(stateDir, (plugins) =>
+      plugins.filter((plugin) => plugin.id !== pluginId),
+    ).pipe(
       Effect.onError(() =>
         moved
           ? fs.rename(backup, packageDir).pipe(
@@ -109,6 +100,7 @@ export const removeInstalledPlugin = Effect.fn("PluginInstaller.remove")(functio
       ),
     );
   }).pipe(Effect.uninterruptible);
+  yield* fs.remove(pluginLockfileSnapshotPath(stateDir, pluginId), { force: true });
 
   return { removed: true, dataDirPreserved: pluginDataDir(stateDir, pluginId) } as const;
 }, Effect.scoped);

@@ -14,7 +14,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as ServerConfig from "../../config.ts";
 import { resolveBaseDir } from "../../os-jank.ts";
 import { validateManifest } from "../host/manifest.ts";
-import { readRegistry, writeRegistry } from "../host/registryFile.ts";
+import { readRegistry, updateRegistry } from "../host/registryFile.ts";
 import {
   PLUGIN_LOCKFILE_NAME,
   pluginDataDir,
@@ -24,6 +24,7 @@ import {
   pluginsDataRootDir,
   pluginsRootDir,
 } from "../paths.ts";
+import { holdPluginStateLock } from "../stateLock.ts";
 
 class PluginSourceError extends Schema.TaggedError<PluginSourceError>()("PluginSourceError", {
   reason: Schema.String,
@@ -72,9 +73,10 @@ export const acquirePluginInstallLock = Effect.fn("PluginInstaller.acquireLock")
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const lockPath = path.join(baseDir, `.${path.basename(stateDir)}-plugin-install.lock`);
-  yield* Effect.acquireRelease(fs.makeDirectory(lockPath), () =>
-    fs.remove(lockPath, { recursive: true }).pipe(Effect.orDie),
+  yield* fs.makeDirectory(baseDir, { recursive: true });
+  yield* holdPluginStateLock(
+    path.join(baseDir, `.${path.basename(stateDir)}-plugin-install.sqlite`),
+    { operation: "install or removal", busyTimeoutMs: 250 },
   );
 });
 
@@ -237,30 +239,23 @@ export const installPlugin = Effect.fn("PluginInstaller.add")(function* (
   const previousCopied =
     previous !== undefined && !(previous.source.kind === "local" && previous.source.link);
   const savedLockfile = yield* readLockfile(snapshotPath);
-  const previousLockfile = previousCopied ? yield* readLockfile(installedLockfile) : undefined;
-  const restoreLockfile = savedLockfile ?? previousLockfile;
+  // Only a reinstall of the same version reuses the saved resolution; an upgrade keeps the lockfile it ships with.
+  const reinstall = previousCopied && previous.version === version;
+  const restoreLockfile = reinstall
+    ? (savedLockfile ?? (yield* readLockfile(installedLockfile)))
+    : undefined;
   const replaceLockfile = (file: string, contents: string) =>
     fs
       .writeFileString(path.join(staging, PLUGIN_LOCKFILE_NAME), contents)
       .pipe(Effect.andThen(fs.rename(path.join(staging, PLUGIN_LOCKFILE_NAME), file)));
-  const restoreInstalledLockfile =
-    previousCopied && restoreLockfile !== undefined && restoreLockfile !== previousLockfile
-      ? replaceLockfile(installedLockfile, restoreLockfile).pipe(Effect.orDie)
-      : Effect.void;
   let nextLockfile: string | undefined;
   if (!linked) {
     if (restoreLockfile !== undefined) yield* replaceLockfile(candidateLockfile, restoreLockfile);
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-    yield* spawner
-      .exitCode(ChildProcess.make("pnpm", ["install", "--ignore-workspace"], { cwd: candidate }))
-      .pipe(
-        Effect.flatMap((exitCode) =>
-          exitCode === 0
-            ? Effect.void
-            : new PluginDependencyInstallError({ pluginId: id, exitCode }),
-        ),
-        Effect.onError(() => restoreInstalledLockfile),
-      );
+    const exitCode = yield* spawner.exitCode(
+      ChildProcess.make("pnpm", ["install", "--ignore-workspace"], { cwd: candidate }),
+    );
+    if (exitCode !== 0) return yield* new PluginDependencyInstallError({ pluginId: id, exitCode });
     nextLockfile = yield* readLockfile(candidateLockfile);
   }
 
@@ -301,15 +296,13 @@ export const installPlugin = Effect.fn("PluginInstaller.add")(function* (
     yield* fs.rename(candidate, packageDir);
     undo.push(fs.remove(packageDir, { recursive: true }));
 
-    const currentRegistry = yield* readRegistry(stateDir);
-    yield* writeRegistry(stateDir, [
-      ...currentRegistry.plugins.filter((plugin) => plugin.id !== id),
+    yield* updateRegistry(stateDir, (plugins) => [
+      ...plugins.filter((plugin) => plugin.id !== id),
       record,
     ]);
   }).pipe(
     Effect.onError(() =>
       Effect.forEach(undo.reverse(), (rollback) => rollback, { discard: true }).pipe(
-        Effect.andThen(restoreInstalledLockfile),
         Effect.tapError(() =>
           Effect.sync(() => {
             keepStaging = true;

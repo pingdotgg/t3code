@@ -21,25 +21,31 @@ export async function withPluginCli(
     readonly cliWithRegistry: (registry: string, ...args: string[]) => Promise<string>;
     readonly cli: (...args: string[]) => Promise<string>;
     readonly cliAtVersion: (version: string, ...args: string[]) => Promise<string>;
+    readonly spawnCli: (...args: string[]) => NodeChildProcess.ChildProcess;
   }) => Promise<void>,
 ) {
   await using home = await NodeFSP.mkdtempDisposable(
     NodePath.join(NodeOS.tmpdir(), "refresh-plugin-cli-"),
   );
   const stateDir = NodePath.join(home.path, ".refresh", "userdata");
+  const options = (version: string, registry: string) => ({
+    cwd: home.path,
+    env: {
+      PATH: process.env.PATH,
+      HOME: home.path,
+      USERPROFILE: home.path,
+      REFRESH_HOST_VERSION: version,
+      npm_config_registry: registry,
+      npm_config_fetch_retries: "0",
+      GIT_CONFIG_NOSYSTEM: "1",
+    },
+  });
   const cliWith = async (version: string, registry: string, args: string[]) => {
-    const { stdout } = await run(process.execPath, [bin, "plugin", ...args], {
-      cwd: home.path,
-      env: {
-        PATH: process.env.PATH,
-        HOME: home.path,
-        USERPROFILE: home.path,
-        REFRESH_HOST_VERSION: version,
-        npm_config_registry: registry,
-        npm_config_fetch_retries: "0",
-        GIT_CONFIG_NOSYSTEM: "1",
-      },
-    });
+    const { stdout } = await run(
+      process.execPath,
+      [bin, "plugin", ...args],
+      options(version, registry),
+    );
     return stdout;
   };
   await check({
@@ -48,6 +54,12 @@ export async function withPluginCli(
     cliWithRegistry: (registry, ...args) => cliWith("0.1.0", registry, args),
     cli: (...args) => cliWith("0.1.0", "http://127.0.0.1:9", args),
     cliAtVersion: (version, ...args) => cliWith(version, "http://127.0.0.1:9", args),
+    spawnCli: (...args) =>
+      NodeChildProcess.spawn(
+        process.execPath,
+        [bin, "plugin", ...args],
+        options("0.1.0", "http://127.0.0.1:9"),
+      ),
   });
 }
 

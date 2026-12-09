@@ -44,7 +44,7 @@ describe("Refresh plugin installer", () => {
       );
     }));
 
-  it("restores a plugin's saved pnpm lockfile on failed installation and reinstall", () =>
+  it("reuses the saved lockfile only for a same-version reinstall and takes an upgrade's own lockfile", () =>
     withPluginCli(async ({ cli, home, stateDir }) => {
       const id = "fixture.valid";
       const source = NodePath.join(home, "source");
@@ -71,12 +71,21 @@ describe("Refresh plugin installer", () => {
         stderr: expect.stringContaining("pnpm install exited with code 1"),
       });
       await expect(NodeFSP.readFile(snapshot, "utf8")).resolves.toBe(saved);
-      await expect(NodeFSP.readFile(installed, "utf8")).resolves.toBe(saved);
+      await expect(NodeFSP.readFile(installed, "utf8")).resolves.toBe(
+        "# Changed installed lockfile\n",
+      );
 
       await NodeFSP.writeFile(pkg, manifest);
       await NodeFSP.writeFile(NodePath.join(source, PLUGIN_LOCKFILE_NAME), original);
       await cli("add", source);
       await expect(NodeFSP.readFile(installed, "utf8")).resolves.toBe(saved);
       await expect(NodeFSP.readFile(snapshot, "utf8")).resolves.toBe(saved);
+
+      await NodeFSP.writeFile(pkg, JSON.stringify({ ...JSON.parse(manifest), version: "0.1.1" }));
+      await cli("add", source);
+      await expect(cli("list")).resolves.toBe("fixture.valid\t0.1.1\tenabled\n");
+      const upgraded = await NodeFSP.readFile(installed, "utf8");
+      expect(upgraded).toBe(original);
+      await expect(NodeFSP.readFile(snapshot, "utf8")).resolves.toBe(upgraded);
     }));
 });

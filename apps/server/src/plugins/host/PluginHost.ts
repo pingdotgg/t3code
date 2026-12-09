@@ -43,7 +43,8 @@ import {
 } from "../paths.ts";
 import { watchPluginRegistry } from "../registry.ts";
 import { isPackageRelativePath, isPluginId, validateManifest } from "./manifest.ts";
-import { readRegistry, writeRegistry } from "./registryFile.ts";
+import type { PluginStateBusyError } from "../stateLock.ts";
+import { readRegistry, updateRegistry } from "./registryFile.ts";
 
 type RouteHandler = Parameters<PluginServerContext["registerHttpRoute"]>[1];
 type Dispose = Parameters<PluginServerContext["onDispose"]>[0];
@@ -160,14 +161,14 @@ export class PluginHost extends Context.Service<
       enabled: boolean,
     ) => Effect.Effect<
       PluginInstallRecord,
-      PluginLoadError | PlatformError.PlatformError | Schema.SchemaError
+      PluginLoadError | PluginStateBusyError | PlatformError.PlatformError | Schema.SchemaError
     >;
     readonly reportRenderFailure: (
       pluginId: string,
       failure: PluginRenderFailure,
     ) => Effect.Effect<
       PluginInstallRecord,
-      PluginLoadError | PlatformError.PlatformError | Schema.SchemaError
+      PluginLoadError | PluginStateBusyError | PlatformError.PlatformError | Schema.SchemaError
     >;
     readonly findRoute: (
       pluginId: string,
@@ -379,44 +380,48 @@ const make = Effect.fn("PluginHost.make")(function* (
         });
       }
 
-      const records: PluginInstallRecord[] = [];
-      const safeModeDisabled: PluginSafeModeDisabledRecord[] = [];
-      let changed = false;
+      const failures = new Map<string, Pick<PluginInstallRecord, "lastError" | "failureStage">>();
       for (const record of registry.plugins) {
-        let next = record;
-        if (record.status === "enabled" && !active.has(record.id)) {
-          const loaded = yield* load(record).pipe(Effect.result);
-          if (loaded._tag === "Success") {
-            active.set(record.id, loaded.success);
-          } else {
-            const reason = loaded.failure.message;
-            const failureStage =
-              loaded.failure._tag === "PluginLoadError" && loaded.failure.incompatible
-                ? "compatibility"
-                : "activation";
-            next = { ...record, status: "safe_disabled", lastError: reason, failureStage };
-            changed = true;
-            yield* Effect.logWarning("Refresh plugin entered safe mode", {
-              pluginId: record.id,
-              reason,
-            });
-          }
+        if (record.status !== "enabled" || active.has(record.id)) continue;
+        const loaded = yield* load(record).pipe(Effect.result);
+        if (loaded._tag === "Success") {
+          active.set(record.id, loaded.success);
+          continue;
         }
-        records.push(next);
-        if (next.status === "safe_disabled") {
-          safeModeDisabled.push({ ...next, reason: disabledReason(next) });
-        }
+        const reason = loaded.failure.message;
+        failures.set(record.id, {
+          lastError: reason,
+          failureStage:
+            loaded.failure._tag === "PluginLoadError" && loaded.failure.incompatible
+              ? "compatibility"
+              : "activation",
+        });
+        yield* Effect.logWarning("Refresh plugin entered safe mode", {
+          pluginId: record.id,
+          reason,
+        });
       }
 
-      if (changed) {
-        yield* writeRegistry(stateDir, records).pipe(
-          Effect.catch((error) =>
-            Effect.logWarning("Failed to persist Refresh plugin safe mode", {
-              error: error.message,
-            }),
-          ),
-        );
-      }
+      const markFailed = (plugins: ReadonlyArray<PluginInstallRecord>) =>
+        plugins.map((record): PluginInstallRecord => {
+          const failure = failures.get(record.id);
+          return failure && record.status === "enabled"
+            ? { ...record, status: "safe_disabled", ...failure }
+            : record;
+        });
+      const records =
+        failures.size === 0
+          ? registry.plugins
+          : yield* updateRegistry(stateDir, markFailed).pipe(
+              Effect.catch((error) =>
+                Effect.logWarning("Failed to persist Refresh plugin safe mode", {
+                  error: error.message,
+                }).pipe(Effect.as(markFailed(registry.plugins))),
+              ),
+            );
+      const safeModeDisabled: PluginSafeModeDisabledRecord[] = records
+        .filter((record) => record.status === "safe_disabled")
+        .map((record) => ({ ...record, reason: disabledReason(record) }));
       yield* Ref.set(snapshot, { active, records });
       return {
         active: Array.from(active.values(), (plugin) => plugin.record),
@@ -455,11 +460,12 @@ const make = Effect.fn("PluginHost.make")(function* (
             failureStage: "render",
           }
         : { ...identity, status: enabled ? "enabled" : "disabled" };
-      const records = registry.plugins.map((entry) => (entry.id === pluginId ? next : entry));
       return yield* Effect.uninterruptibleMask((restore) =>
         Effect.gen(function* () {
           const loaded = enabled ? yield* restore(load(next)) : undefined;
-          yield* writeRegistry(stateDir, records).pipe(
+          const records = yield* updateRegistry(stateDir, (plugins) =>
+            plugins.map((entry) => (entry.id === pluginId ? next : entry)),
+          ).pipe(
             Effect.onError(() => (loaded ? Scope.close(loaded.scope, Exit.void) : Effect.void)),
           );
           if (loaded) {

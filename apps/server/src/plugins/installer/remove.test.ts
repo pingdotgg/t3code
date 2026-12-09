@@ -118,7 +118,6 @@ export function activate(ctx) {
                 directory,
                 file,
                 snapshot,
-                lockfile: await NodeFSP.readFile(snapshot),
                 sqliteBytes: await NodeFSP.readFile(file),
                 note,
                 noteBytes: await NodeFSP.readFile(note),
@@ -144,24 +143,10 @@ export function activate(ctx) {
           expect(await cli("list")).toBe("No plugins installed.\n");
           expect(await NodeFSP.readdir(pluginInstallDir(stateDir))).toEqual([]);
           const baseEntries = await NodeFSP.readdir(baseDir);
-          expect(baseEntries).not.toContain(".userdata-plugin-install.lock");
           expect(baseEntries.some((entry) => entry.startsWith(".plugin-remove-"))).toBe(false);
-          for (const {
-            id,
-            directory,
-            file,
-            sqliteBytes,
-            note,
-            noteBytes,
-            snapshot,
-            lockfile,
-          } of data) {
-            expect((await NodeFSP.readdir(directory)).sort()).toEqual([
-              "note",
-              "plugin.sqlite",
-              PLUGIN_LOCKFILE_NAME,
-            ]);
-            expect(await NodeFSP.readFile(snapshot)).toEqual(lockfile);
+          for (const { id, directory, file, sqliteBytes, note, noteBytes, snapshot } of data) {
+            expect((await NodeFSP.readdir(directory)).sort()).toEqual(["note", "plugin.sqlite"]);
+            await expect(NodeFSP.lstat(snapshot)).rejects.toMatchObject({ code: "ENOENT" });
             expect(await NodeFSP.readFile(file)).toEqual(sqliteBytes);
             expect(await NodeFSP.readFile(note)).toEqual(noteBytes);
             using db = new NodeSqlite.DatabaseSync(file, { readOnly: true });
