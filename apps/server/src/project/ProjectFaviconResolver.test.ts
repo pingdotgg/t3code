@@ -269,6 +269,38 @@ it.layer(layerTest)("ProjectFaviconResolverLive", (it) => {
           (yield* Path.Path).join(jsxCwd, "public", "brand", "a&amp-b.svg"),
         );
 
+        const commentedCwd = yield* makeTempDir;
+        yield* writeTextFile(
+          commentedCwd,
+          "app/root.tsx",
+          `<p>We couldn't load</p>
+// { rel: "icon", href: "/old.svg" },
+/* { rel: "icon", href: "/old.svg" }, */
+{/* <link rel="icon" href="/old.svg" /> */}
+const css = \`
+  src/*
+\`;
+const links = [{ rel: "icon",
+  // href: "/old.svg",
+  href: "/brand//current.svg" }];`,
+        );
+        yield* writeTextFile(commentedCwd, "public/old.svg", "<svg>old</svg>");
+        yield* writeTextFile(commentedCwd, "public/brand/current.svg", "<svg>current</svg>");
+        expect(yield* resolver.resolvePath(commentedCwd)).toBe(
+          (yield* Path.Path).join(commentedCwd, "public", "brand", "current.svg"),
+        );
+
+        const unclosedSlashStarCwd = yield* makeTempDir;
+        yield* writeTextFile(
+          unclosedSlashStarCwd,
+          "app/root.tsx",
+          `<p>src/* files</p>\nconst special = /[/*]/;\nconst links = [{ rel: "icon", href: "/current.svg" }];`,
+        );
+        yield* writeTextFile(unclosedSlashStarCwd, "public/current.svg", "<svg>current</svg>");
+        expect(yield* resolver.resolvePath(unclosedSlashStarCwd)).toBe(
+          (yield* Path.Path).join(unclosedSlashStarCwd, "public", "current.svg"),
+        );
+
         const malformedCwd = yield* makeTempDir;
         yield* writeTextFile(malformedCwd, "index.html", '<link rel="icon" href="/100%.svg">');
         yield* writeTextFile(malformedCwd, "public/100%.svg", "<svg>100</svg>");
