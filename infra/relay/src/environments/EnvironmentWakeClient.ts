@@ -112,7 +112,7 @@ const ENSURE_SANDBOX_RPC_TIMEOUT = Duration.seconds(60);
 /** Covers the Worker's 30 s Daytona deadline and its lookup. */
 const RESTART_SANDBOX_RPC_TIMEOUT = Duration.seconds(45);
 const DELETE_SANDBOX_RPC_TIMEOUT = Duration.seconds(45);
-const KEEP_SANDBOX_AWAKE_RPC_TIMEOUT = Duration.seconds(10);
+const KEEP_SANDBOX_AWAKE_RPC_TIMEOUT = Duration.seconds(6);
 const RETAIN_IDLE_TUNNEL_RPC_TIMEOUT = Duration.seconds(2);
 
 const callWorker = <A>(

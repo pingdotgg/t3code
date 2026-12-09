@@ -260,7 +260,11 @@ const layerAccountDeletionTest = (fakeDb: RelayDb.RelayDb["Service"], calls: Arr
         Layer.mock(EnvironmentCredentials.EnvironmentCredentials, {}),
         Layer.mock(EnvironmentWakeClient.EnvironmentWakeClient, {
           deleteSandbox: ({ userId }) =>
-            Effect.sync(() => void calls.push(`delete-sandbox ${userId}`)),
+            userId === "user_pending" || userId === "user_stuck"
+              ? Effect.fail(
+                  new EnvironmentWakeClient.SandboxEnsureError({ reason: "delete_pending" }),
+                )
+              : Effect.sync(() => void calls.push(`delete-sandbox ${userId}`)),
         }),
         Layer.mock(HookInbox.HookInbox, {
           clear: ({ endpointKey }) => Effect.sync(() => void calls.push(`clear ${endpointKey}`)),
@@ -378,6 +382,8 @@ describe("AccountDeletion", () => {
       { userId: "user_settled", requestedAt: "2026-11-24T11:00:00.000Z", attempts: 0 },
       { userId: "user_fresh", requestedAt: "2026-11-24T11:59:00.000Z", attempts: 0 },
       { userId: "user_broken", requestedAt: "2026-11-24T11:00:00.000Z", attempts: 2 },
+      { userId: "user_pending", requestedAt: "2026-11-24T11:59:00.000Z", attempts: 0 },
+      { userId: "user_stuck", requestedAt: "2026-11-24T11:00:00.000Z", attempts: 0 },
     ];
     // processPending selects the pending deletions, then the notices to send.
     const selected = [pending, []];
@@ -417,11 +423,12 @@ describe("AccountDeletion", () => {
     return Effect.gen(function* () {
       yield* TestClock.setTime(Date.parse("2026-11-24T12:00:00.000Z"));
       const accounts = yield* AccountDeletion.AccountDeletion;
-      expect(yield* accounts.processPending).toEqual({ completed: 1, failed: 1 });
+      expect(yield* accounts.processPending).toEqual({ completed: 1, failed: 2 });
       expect(calls).toContain("delete relay_mobile_devices user_fresh");
       expect(calls.filter((call) => call.includes("relay_account_deletions"))).toEqual([
         "complete relay_account_deletions user_settled",
         "retry relay_account_deletions user_broken",
+        "retry relay_account_deletions user_stuck",
       ]);
     }).pipe(Effect.provide(layerAccountDeletionTest(fakeDb, calls)));
   });

@@ -153,7 +153,7 @@ export const processMessage = Effect.fn("relay.sandbox_ensure_queue.process_mess
     Effect.matchEffect({
       onFailure: Effect.fnUntraced(function* (error) {
         // Cloudflare keeps the first ack/retry decision; decide before Alchemy acknowledges the batch.
-        // A body that fails to decode never will, so retrying it only delays the dead-letter queue.
+        // A body that fails to decode never will; acknowledge it to discard it.
         if (error._tag === "SchemaError") message.ack();
         else message.retry();
         yield* Effect.logWarning("Sandbox ensure failed", {

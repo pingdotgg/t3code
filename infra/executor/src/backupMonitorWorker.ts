@@ -3,6 +3,7 @@ import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Alchemy from "alchemy";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 
 import { checkBackups } from "./backupMonitor.ts";
@@ -26,7 +27,10 @@ export default BackupMonitor.make(
     const backups = yield* ExecutorBackups;
     const bucket = yield* Cloudflare.R2.ReadBucket(backups);
     // Required: a monitor with nowhere to send alerts would fail silently.
-    const webhookUrl = yield* Config.Redacted("EXECUTOR_BACKUP_ALERT_WEBHOOK_URL");
+    const webhookUrl = yield* Config.schema(
+      Schema.RedactedFromValue(Schema.Trim.check(Schema.isNonEmpty())),
+      "EXECUTOR_BACKUP_ALERT_WEBHOOK_URL",
+    );
 
     // 06:00 UTC, four hours after the nightly backup.
     yield* Cloudflare.Workers.cron("0 6 * * *", () =>
@@ -35,6 +39,7 @@ export default BackupMonitor.make(
         Effect.catchTags({
           HttpClientError: (error) =>
             Effect.logError("Executor backup alert webhook failed", {
+              reason: error.reason._tag,
               status: error.response?.status,
             }),
         }),

@@ -130,6 +130,21 @@ describe("EnvironmentWakeClient.layerRpc", () => {
     }).pipe(Effect.provide(EnvironmentWakeClient.layerRpc(stalled))),
   );
 
+  it.effect("finishes best-effort keep-awake before the HTTP deadline when the worker stalls", () =>
+    Effect.gen(function* () {
+      const client = yield* EnvironmentWakeClient.EnvironmentWakeClient;
+      const kept = yield* Effect.forkChild(
+        client.keepSandboxAwake({
+          userId: "user-1",
+          environmentId: sandboxEnvironmentIdForUser("user-1"),
+        }),
+      );
+      yield* TestClock.adjust("6 seconds");
+      expect(kept.pollUnsafe()?._tag).toBe("Success");
+      expect(yield* Fiber.join(kept)).toBeUndefined();
+    }).pipe(Effect.provide(EnvironmentWakeClient.layerRpc(stalled))),
+  );
+
   it.effect("retains the tunnel when the retention lookup stalls", () =>
     Effect.gen(function* () {
       const wakeClient = yield* EnvironmentWakeClient.EnvironmentWakeClient;

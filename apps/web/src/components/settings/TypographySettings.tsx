@@ -1,3 +1,6 @@
+import { useAtomValue } from "@effect/atom-react";
+import { isManagedClientSettingPath } from "@t3tools/contracts";
+import { globalManagedPolicyAtom } from "../../state/server";
 import type { ReactNode } from "react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import {
@@ -427,6 +430,14 @@ function FontFamilySettingsRow({
 }) {
   const gt = useGT();
   const policyEditor = useManagedPolicyEditor();
+  const policy = useAtomValue(globalManagedPolicyAtom);
+  const familyManagedBy =
+    policyEditor === null &&
+    id === "interface-font" &&
+    policy &&
+    isManagedClientSettingPath(policy, "fontFamilySans")
+      ? policy.organization
+      : undefined;
   // When a font row's family is policy-managed but its size key is not, dim only the size half so
   // admins don't click a dropdown whose writes are dropped; unmanageable rows are dimmed whole by SettingsRow.
   const sizeInertInPolicyMode =
@@ -484,7 +495,8 @@ function FontFamilySettingsRow({
     onReset();
   };
   const resetAction =
-    value !== defaultValue || size.value !== size.defaultValue ? (
+    familyManagedBy === undefined &&
+    (value !== defaultValue || size.value !== size.defaultValue) ? (
       <SettingResetButton ariaLabel={resetLabel} onClick={resetToDefault} />
     ) : null;
   const fontEnumeration = useFontEnumeration();
@@ -579,7 +591,25 @@ function FontFamilySettingsRow({
   );
   const control = (
     <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto @min-[32rem]/settings-row:flex-nowrap">
-      <div className="min-w-36 flex-1 sm:w-44 sm:flex-none">{familyControl}</div>
+      <div className="min-w-36 flex-1 sm:w-44 sm:flex-none">
+        {familyManagedBy !== undefined ? (
+          <SharedTooltipTrigger
+            render={
+              <span
+                tabIndex={0}
+                className="flex rounded-md outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+              />
+            }
+            label={gt`Managed by ${{ organization: familyManagedBy }}.`}
+          >
+            <div inert className="w-full opacity-50">
+              {familyControl}
+            </div>
+          </SharedTooltipTrigger>
+        ) : (
+          familyControl
+        )}
+      </div>
       {sizeInertInPolicyMode ? (
         <SharedTooltipTrigger
           render={
@@ -604,6 +634,8 @@ function FontFamilySettingsRow({
       {...(id !== undefined ? { id } : {})}
       title={title}
       description={description}
+      // The family handles its own lock so the size stays editable.
+      managedPaths={[]}
       resetAction={resetAction}
       control={control}
     >

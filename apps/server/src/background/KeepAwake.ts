@@ -147,16 +147,19 @@ export const layer = Layer.effectDiscard(
   Effect.gen(function* () {
     const platform = yield* HostProcess.Platform;
     const fileSystem = yield* FileSystem.FileSystem;
+    // Only a provisioned sandbox pauses when idle; its provisioner names its environment id.
+    const provisioned = Option.isSome(yield* ServerEnvironment.readProvisionedEnvironmentId);
     // Services started by systemd lack WSL_DISTRO_NAME and WSL_INTEROP; the kernel release does not.
     const isWsl =
+      !provisioned &&
       platform === "linux" &&
       (yield* fileSystem.readFileString("/proc/sys/kernel/osrelease").pipe(
         Effect.map((release) => release.toLowerCase().includes("microsoft")),
         Effect.orElseSucceed(() => false),
       ));
-    const command = inhibitorCommand(platform, process.pid, isWsl, yield* HostProcess.Environment);
-    // Only a provisioned sandbox pauses when idle; its provisioner names its environment id.
-    const provisioned = Option.isSome(yield* ServerEnvironment.readProvisionedEnvironmentId);
+    const command = provisioned
+      ? undefined
+      : inhibitorCommand(platform, process.pid, isWsl, yield* HostProcess.Environment);
     if (command === undefined && !provisioned) return;
     const serverEnvironment = yield* ServerEnvironment.ServerEnvironment;
     const secrets = yield* ServerSecretStore.ServerSecretStore;
@@ -274,16 +277,11 @@ export const layer = Layer.effectDiscard(
         Effect.logWarning("keep-awake could not reach T3 Connect", { cause }),
       ),
     );
-    const holdRelay = provisioned
-      ? keepRelayAwake.pipe(
-          Effect.repeat(Schedule.spaced(RELAY_KEEP_AWAKE_INTERVAL)),
-          Effect.asVoid,
-        )
-      : Effect.void;
-    const hold = Effect.all([holdInhibitor, holdRelay], {
-      concurrency: "unbounded",
-      discard: true,
-    });
+    const holdRelay = keepRelayAwake.pipe(
+      Effect.repeat(Schedule.spaced(RELAY_KEEP_AWAKE_INTERVAL)),
+      Effect.asVoid,
+    );
+    const hold = provisioned ? holdRelay : holdInhibitor;
 
     yield* forkParked(
       holdWhileWanted(

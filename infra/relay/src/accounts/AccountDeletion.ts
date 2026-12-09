@@ -73,6 +73,7 @@ const DELETION_SETTLE = Duration.sum(
   Duration.minutes(5),
 );
 const PENDING_BATCH_SIZE = 25;
+const isSandboxEnsureError = Schema.is(EnvironmentWakeClient.SandboxEnsureError);
 // A notice that keeps failing (for example, a dead address) stops being retried after this.
 const NOTICE_GIVE_UP = Duration.days(1);
 
@@ -302,7 +303,19 @@ const make = Effect.gen(function* () {
     let completed = 0;
     let failed = 0;
     for (const row of pending) {
-      const result = yield* Effect.exit(deleteAccount({ userId: row.userId }));
+      const result = yield* deleteAccount({ userId: row.userId }).pipe(
+        Effect.as("deleted" as const),
+        Effect.catchTags({
+          AccountDeletionFailed: (error) =>
+            row.requestedAt > settledBefore &&
+            error.stage === "delete-sandbox" &&
+            isSandboxEnsureError(error.cause) &&
+            error.cause.reason === "delete_pending"
+              ? Effect.succeed("pending" as const)
+              : Effect.fail(error),
+        }),
+        Effect.exit,
+      );
       if (result._tag === "Failure") {
         failed += 1;
         yield* Effect.logWarning("Account deletion attempt failed; retrying next sweep", {
@@ -315,7 +328,7 @@ const make = Effect.gen(function* () {
           .set({ attempts: sql`${relayAccountDeletions.attempts} + 1` })
           .where(eq(relayAccountDeletions.userId, row.userId))
           .pipe(Effect.mapError((cause) => new AccountDeletionQueueFailed({ cause })));
-      } else if (row.requestedAt <= settledBefore) {
+      } else if (result.value === "deleted" && row.requestedAt <= settledBefore) {
         completed += 1;
         yield* db
           .update(relayAccountDeletions)

@@ -171,6 +171,7 @@ import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
@@ -1834,7 +1835,10 @@ export const layerQueryRunner: Layer.Layer<
     };
 
     // The open span below is the tracing boundary for both attempts.
-    const openQuery = Effect.fnUntraced(function* (input: ClaudeAgentSdkQueryOpenInput) {
+    const openQueryInScope = Effect.fnUntraced(function* (
+      input: ClaudeAgentSdkQueryOpenInput,
+      queryScope: Scope.Closeable,
+    ) {
       const protocolLogger = makeClaudeAgentSdkProtocolLogger({
         nativeEventLogger,
         threadId: input.threadId,
@@ -1852,6 +1856,25 @@ export const layerQueryRunner: Layer.Layer<
       );
       // Send MCP credentials over stdin to keep them out of SDK argv and inherited command environments.
       const { mcpServers, ...sdkOptions } = input.options;
+      // The SDK puts object settings on argv; env can contain credentials.
+      if (
+        typeof sdkOptions.settings === "object" &&
+        sdkOptions.settings !== null &&
+        sdkOptions.settings.env !== undefined
+      ) {
+        sdkOptions.settings = yield* fileSystem
+          .makeTempFileScoped({
+            prefix: "t3code-claude-settings-",
+            suffix: ".json",
+          })
+          .pipe(
+            Effect.tap((filePath) =>
+              fileSystem.writeFileString(filePath, encodeClaudeJson(sdkOptions.settings)),
+            ),
+            Scope.provide(queryScope),
+            Effect.mapError((cause) => queryRunnerError(cause, "settings")),
+          );
+      }
       // Jobs the agent starts inherit the thread, so port discovery can attribute their servers.
       let resumeSessionAt = sdkOptions.resumeSessionAt;
       let endsOnFailedRequest = false;
@@ -1977,10 +2000,15 @@ export const layerQueryRunner: Layer.Layer<
         const releaseAgent = portDiscovery.trackAgent();
         child.once("exit", releaseAgent);
         child.on("error", releaseAgent);
+        const releaseSettings = () => void runFork(Scope.close(queryScope, Exit.void));
+        child.once("exit", releaseSettings);
+        child.once("error", releaseSettings);
         processExited = child.exitCode !== null || child.signalCode != null;
         processExit = new Promise<void>((resolve) => {
-          if (processExited) resolve();
-          else
+          if (processExited) {
+            releaseSettings();
+            resolve();
+          } else
             child.once("exit", () => {
               processExited = true;
               resolve();
@@ -2357,6 +2385,7 @@ export const layerQueryRunner: Layer.Layer<
         ).pipe(
           Effect.andThen(Queue.shutdown(promptQueue)),
           Effect.andThen(closeClaudeQuery(queryRuntime)),
+          Effect.ensuring(Scope.close(queryScope, Exit.void)),
           Effect.tap(() =>
             logProtocolEvent({
               direction: "outgoing",
@@ -2368,6 +2397,18 @@ export const layerQueryRunner: Layer.Layer<
           ),
         ),
       } satisfies ClaudeAgentSdkQuerySession;
+    });
+
+    // Each attempt owns its settings until its CLI exits or the session closes.
+    const openQuery = Effect.fnUntraced(function* (input: ClaudeAgentSdkQueryOpenInput) {
+      return yield* Effect.uninterruptibleMask((restore) =>
+        Effect.gen(function* () {
+          const queryScope = yield* Scope.make();
+          return yield* restore(openQueryInScope(input, queryScope)).pipe(
+            Effect.onError((cause) => Scope.close(queryScope, Exit.failCause(cause))),
+          );
+        }),
+      );
     });
 
     return ClaudeAgentSdkQueryRunner.of({

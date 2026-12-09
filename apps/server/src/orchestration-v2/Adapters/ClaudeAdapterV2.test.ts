@@ -3025,6 +3025,8 @@ describe("ClaudeAdapterV2 MCP credential channel", () => {
             cwd: null,
             environment: { PATH: "/usr/bin" },
             mcpServers: { "t3-code": t3McpServer },
+            lockedEnvironment: { ANTHROPIC_API_KEY: "dummy-settings-credential" },
+            sdkSettings: { env: { USER_SETTING: "preserved", ANTHROPIC_API_KEY: "overridden" } },
           }),
           pathToClaudeCodeExecutable: "/opt/claude/cli.js",
           spawnClaudeCodeProcess: cli.spawn,
@@ -3043,7 +3045,17 @@ describe("ClaudeAdapterV2 MCP credential channel", () => {
     Effect.gen(function* () {
       const cli = makeFakeClaudeCli();
       const session = yield* openWith(cli);
+      const settingsPath = cli.spawns[0]!.args[cli.spawns[0]!.args.indexOf("--settings") + 1]!;
+      assert.notInclude(settingsPath, "dummy-settings-credential");
+      assert.deepInclude(JSON.parse(NodeFS.readFileSync(settingsPath, "utf8")), {
+        env: { USER_SETTING: "preserved", ANTHROPIC_API_KEY: "dummy-settings-credential" },
+        showThinkingSummaries: true,
+      });
+      assert.equal(NodeFS.statSync(NodePath.dirname(settingsPath)).mode & 0o077, 0);
+      yield* session.interrupt;
+      assert.isTrue(NodeFS.existsSync(settingsPath));
       yield* session.close;
+      assert.isFalse(NodeFS.existsSync(settingsPath));
 
       assert.deepInclude(cli.controlRequests, {
         subtype: "mcp_set_servers",
@@ -3057,6 +3069,20 @@ describe("ClaudeAdapterV2 MCP credential channel", () => {
       assert.notInclude(spawned, "--title");
       assert.notInclude(spawned, "--mcp-config");
       assert.notInclude(spawned, "dummy-mcp-credential");
+      assert.notInclude(spawned, "dummy-settings-credential");
+
+      let failedSettingsPath = "";
+      const failed = yield* openWith({
+        ...makeFakeClaudeCli(),
+        spawn: (options) => {
+          failedSettingsPath = options.args[options.args.indexOf("--settings") + 1]!;
+          assert.isTrue(NodeFS.existsSync(failedSettingsPath));
+          throw new Error("test spawn failure");
+        },
+      }).pipe(Effect.exit);
+      assert.isTrue(Exit.isFailure(failed));
+      assert.isNotEmpty(failedSettingsPath);
+      assert.isFalse(NodeFS.existsSync(failedSettingsPath));
     }),
   );
 });

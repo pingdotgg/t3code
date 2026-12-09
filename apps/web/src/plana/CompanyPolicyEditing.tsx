@@ -28,8 +28,6 @@ import {
 } from "./companyPolicy.logic";
 import { resolvePolicyApiUrl } from "./policyApiUrl";
 
-// Clerk's built-in admin role; the policy service requires it in the token.
-
 interface AdminOrganization {
   readonly id: string;
   readonly name: string;

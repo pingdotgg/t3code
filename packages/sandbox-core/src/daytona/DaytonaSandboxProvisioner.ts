@@ -31,6 +31,15 @@ export class DaytonaLinkError extends Schema.TaggedError<DaytonaLinkError>()("Da
   }
 }
 
+export class DaytonaDeletionPending extends Schema.TaggedError<DaytonaDeletionPending>()(
+  "DaytonaDeletionPending",
+  {},
+) {
+  override get message(): string {
+    return "Daytona sandbox deletion is still pending";
+  }
+}
+
 /** Covers the server's link proof, the relay's link and its tunnel provisioning. */
 const LINK_TIMEOUT = Duration.seconds(45);
 /**
@@ -44,6 +53,38 @@ export interface DaytonaSandboxes {
   readonly client: Daytona.CreateSandboxClient;
   readonly runtimeContext: Alchemy.BaseRuntimeContext;
 }
+
+/** Deletes all matching sandboxes before their retained backups, including on retries. */
+export const makeDelete = (
+  { client, runtimeContext }: DaytonaSandboxes,
+  deleteBackup: (environmentId: EnvironmentId) => Effect.Effect<void, Error>,
+) =>
+  Effect.fn("DaytonaSandboxProvisioner.delete")(function* (input: {
+    readonly environmentId: EnvironmentId;
+  }) {
+    // Daytona names are not unique; remove every sandbox carrying getOrCreate's name label.
+    const page = yield* client
+      .search({ labels: { name: input.environmentId } })
+      .pipe(Effect.provideService(Alchemy.RuntimeContext, runtimeContext));
+    yield* Effect.forEach(
+      page.sandboxes,
+      (sandbox) =>
+        client
+          .delete(sandbox.id)
+          .pipe(Effect.provideService(Alchemy.RuntimeContext, runtimeContext)),
+      { discard: true },
+    );
+    if (page.sandboxes.length > 0) {
+      // Daytona deletion is asynchronous; let the account-deletion sweep retry until it finishes.
+      const remaining = yield* client
+        .search({ labels: { name: input.environmentId } })
+        .pipe(Effect.provideService(Alchemy.RuntimeContext, runtimeContext));
+      if (remaining.sandboxes.length > 0) {
+        return yield* new DaytonaDeletionPending();
+      }
+    }
+    yield* deleteBackup(input.environmentId);
+  });
 
 /**
  * Links a running sandbox with `t3 connect --grant` once its server answers. The sandbox's image
@@ -103,6 +144,7 @@ const linkable = (
  */
 export const layerProvisioner = (options: {
   readonly sandboxes: DaytonaSandboxes;
+  readonly deleteBackup: (environmentId: EnvironmentId) => Effect.Effect<void, Error>;
   readonly orgId: string;
   readonly relayUrl: string;
   readonly env?: Readonly<Record<string, string>>;
@@ -158,14 +200,7 @@ export const layerProvisioner = (options: {
         if (found?.status !== "running") return;
         yield* provide(found.sandbox.resetSandboxIdleTimer());
       }),
-      // Names aren't unique in Daytona, and `find` gives one, so every sandbox with the `name` label
-      // `getOrCreate` stamps goes.
-      delete: Effect.fn("DaytonaSandboxProvisioner.delete")(function* (input) {
-        const page = yield* provide(client.search({ labels: { name: input.environmentId } }));
-        yield* Effect.forEach(page.sandboxes, (sandbox) => provide(client.delete(sandbox.id)), {
-          discard: true,
-        });
-      }),
+      delete: makeDelete(options.sandboxes, options.deleteBackup),
     }),
   );
 };

@@ -4,7 +4,7 @@ import * as Infisical from "@alchemy.run/infisical";
 import * as Alchemy from "alchemy";
 import * as Output from "alchemy/Output";
 import { Random } from "alchemy/Random";
-import { protect, retain } from "alchemy/RemovalPolicy";
+import { protect } from "alchemy/RemovalPolicy";
 import * as Secrets from "alchemy/Secrets";
 import { sha256 } from "alchemy/Util/sha256";
 import * as Effect from "effect/Effect";
@@ -51,7 +51,7 @@ export default Alchemy.Stack(
     const { stage } = yield* Alchemy.Stack;
     const prod = stage === "prod";
     const name = executorName(stage);
-    const hostname = `${prod ? "executor-next" : name}.planasolutions.ai`;
+    const hostname = `${prod ? "executor-next" : `${name}-dev`}.planasolutions.ai`;
     const url = `https://${hostname}`;
 
     // Executor would make its own keys on the disk. We make them here so Infisical holds a copy
@@ -84,13 +84,13 @@ export default Alchemy.Stack(
       location: LOCATION,
       firewalls: [firewall],
     });
-    // Executor's data, on a disk that outlives the server. Kept if the stack is destroyed.
+    // Executor's data outlives the server; production refuses replacement or deletion.
     const data = yield* Hetzner.Volume("ExecutorData", {
       name: `${name}-data`,
       size: 10,
       format: "ext4",
       location: LOCATION,
-    }).pipe(retain());
+    }).pipe(protect(prod));
     const attachment = yield* Hetzner.VolumeAttachment("ExecutorDataAttachment", {
       volume: data,
       server,

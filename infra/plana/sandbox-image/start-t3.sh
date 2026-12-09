@@ -44,7 +44,7 @@ trap 'if [ -n "$t3_pid" ]; then kill -TERM "$t3_pid" 2>/dev/null || true; wait "
     kill "$files_pid" 2>/dev/null || true
     wait "$files_pid" || true
     sync_files
-    kill -TERM "$litestream_pid"; wait "$litestream_pid" || true
+    kill -TERM "$litestream_pid" 2>/dev/null || true; wait "$litestream_pid" || true
   fi
   exit 0' TERM INT
 

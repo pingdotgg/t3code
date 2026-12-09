@@ -914,7 +914,7 @@ export const make = Effect.gen(function* () {
           yield* Effect.forkIn(restore(superviseConnector(connector)), connectorScope);
           yield* Effect.forkIn(restore(watchConnectorRegistration(connector)), connectorScope);
           yield* Effect.forkIn(restore(watchConnectorReadiness(connector)), connectorScope);
-          yield* Effect.forkIn(restore(watchHostSleep()), connectorScope);
+          yield* Effect.forkIn(restore(watchHostSleep(connector)), connectorScope);
         }),
       );
       return {
@@ -975,9 +975,9 @@ export const make = Effect.gen(function* () {
   }, reconcileSemaphore.withPermits(1));
 
   const restartAfterHostWake = Effect.fn("CloudManagedEndpointRuntime.restartAfterHostWake")(
-    function* (sleptMillis: number) {
+    function* (connector: ActiveConnector, sleptMillis: number) {
       const active = yield* Ref.get(activeRef);
-      if (!active) return;
+      if (active !== connector) return;
       yield* Effect.logInfo("The host woke from sleep; restarting the relay client to reconnect", {
         pid: Number(active.child.pid),
         sleptMillis,
@@ -988,7 +988,7 @@ export const make = Effect.gen(function* () {
     reconcileSemaphore.withPermits(1),
   );
 
-  const watchHostSleep = Effect.fnUntraced(function* () {
+  const watchHostSleep = Effect.fnUntraced(function* (connector: ActiveConnector) {
     let lastTick = yield* Clock.currentTimeMillis;
     return yield* Effect.sleep(HOST_WAKE_TICK).pipe(
       Effect.andThen(Clock.currentTimeMillis),
@@ -996,7 +996,7 @@ export const make = Effect.gen(function* () {
         const sleptMillis = now - lastTick - Duration.toMillis(HOST_WAKE_TICK);
         lastTick = now;
         return sleptMillis >= HOST_WAKE_MIN_SLEEP_MS
-          ? restartAfterHostWake(sleptMillis)
+          ? restartAfterHostWake(connector, sleptMillis)
           : Effect.void;
       }),
       Effect.forever,

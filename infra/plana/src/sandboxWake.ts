@@ -8,15 +8,16 @@ import {
   makeSandboxWakeHttpEffect,
 } from "@t3tools/sandbox-core/wake/SandboxWakeWorker";
 import type * as Alchemy from "alchemy";
-import * as RemovalPolicy from "alchemy/RemovalPolicy";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
+import * as Schema from "effect/Schema";
 
 import { orgPolicyPath } from "@t3tools/contracts/plana-policy";
-import { SandboxBackupApi } from "./sandboxBackup.ts";
+import { layerSandboxDeletion, makeDeleteBackup } from "./sandboxBackupDeletion.ts";
+import { PlanaSandboxBackups, SandboxBackupApi } from "./sandboxBackup.ts";
 import { PlanaSandboxImage } from "./sandboxImage.ts";
 
 /** Set in a new sandbox's env when set here. Values are never logged. */
@@ -38,6 +39,7 @@ const SANDBOX_ENV_NAMES = [
  */
 const makeProvisionerLayer = Effect.fn("SandboxWake.makeProvisionerLayer")(function* (
   sandboxes: DaytonaSandboxProvisioner.DaytonaSandboxes,
+  deleteBackup: Parameters<typeof DaytonaSandboxProvisioner.layerProvisioner>[0]["deleteBackup"],
 ) {
   const provisioning = yield* Config.option(Config.String("PLANA_SANDBOX_PROVISIONING"));
   const relayUrl = yield* Config.option(Config.NonEmptyString("T3CODE_RELAY_URL"));
@@ -51,7 +53,10 @@ const makeProvisionerLayer = Effect.fn("SandboxWake.makeProvisionerLayer")(funct
   const orgId = yield* Config.option(Config.NonEmptyString("PLANA_SANDBOX_ORG_ID"));
   // The org's read token from PLANA_POLICY_ORG_TOKENS, never PLANA_POLICY_READ_TOKEN, which
   // reads every org's policy.
-  const policyToken = yield* Config.option(Config.Redacted("PLANA_SANDBOX_POLICY_TOKEN"));
+  const policyToken = Option.filter(
+    yield* Config.option(Config.Redacted("PLANA_SANDBOX_POLICY_TOKEN")),
+    (value) => Redacted.value(value).trim().length > 0,
+  );
   if (Option.isNone(orgId) || Option.isNone(policyToken)) {
     return yield* Effect.die(
       "PLANA_SANDBOX_PROVISIONING is on, so set PLANA_SANDBOX_ORG_ID and PLANA_SANDBOX_POLICY_TOKEN (that org's read token from PLANA_POLICY_ORG_TOKENS); without them new sandboxes would run unmanaged",
@@ -61,7 +66,10 @@ const makeProvisionerLayer = Effect.fn("SandboxWake.makeProvisionerLayer")(funct
   const policyApiUrl = yield* (yield* Cloudflare.Worker.ref("PlanaPolicyApi", {
     stack: "PlanaPolicy",
   })).url;
-  const backupKey = yield* Config.option(Config.Redacted("PLANA_SANDBOX_BACKUP_KEY"));
+  const backupKey = Option.filter(
+    yield* Config.option(Config.Redacted("PLANA_SANDBOX_BACKUP_KEY")),
+    (value) => Redacted.value(value).trim().length > 0,
+  );
   if (Option.isNone(backupKey)) {
     yield* Effect.logWarning(
       "PLANA_SANDBOX_BACKUP_KEY is not set, so new sandboxes are not backed up",
@@ -93,6 +101,7 @@ const makeProvisionerLayer = Effect.fn("SandboxWake.makeProvisionerLayer")(funct
       }
       return DaytonaSandboxProvisioner.layerProvisioner({
         sandboxes,
+        deleteBackup,
         orgId: orgId.value,
         relayUrl: relayUrl.value,
         env: {
@@ -121,20 +130,23 @@ export const layer = SandboxWakeWorker.make(
   },
   Effect.gen(function* () {
     // A key held as a secret rather than one Alchemy mints, so deploys need no Daytona user session.
-    const apiKey = yield* Config.Redacted("DAYTONA_SANDBOX_WAKE_API_KEY");
-    // Every sandbox lives in the Daytona project this key belongs to and boots from the image.
-    // Retained like the stack's own declaration: Daytona won't delete an image a sandbox boots from.
-    const client = yield* Daytona.CreateSandbox(PlanaSandboxImage, { apiKey }).pipe(
-      RemovalPolicy.retain(),
+    const apiKey = yield* Config.schema(
+      Schema.RedactedFromValue(Schema.NonEmptyString),
+      "DAYTONA_SANDBOX_WAKE_API_KEY",
     );
+    // Every sandbox lives in the Daytona project this key belongs to and boots from the image.
+    const client = yield* Daytona.CreateSandbox(PlanaSandboxImage, { apiKey });
     const runtimeContext: Alchemy.BaseRuntimeContext = yield* Cloudflare.Worker;
     const sandboxes = { client, runtimeContext };
+    const bucket = yield* Cloudflare.R2.ReadWriteBucket(PlanaSandboxBackups);
+    const deleteBackup = makeDeleteBackup(bucket, runtimeContext);
     const handlers = layerEnvironmentWakeRpcHandlers.pipe(
-      Layer.provide(yield* makeProvisionerLayer(sandboxes)),
+      Layer.provide(yield* makeProvisionerLayer(sandboxes, deleteBackup)),
       Layer.provide(DaytonaSandboxProvisioner.layerRegistry(sandboxes)),
+      Layer.merge(layerSandboxDeletion(sandboxes, deleteBackup)),
     );
     return makeSandboxWakeHttpEffect.pipe(Effect.provide(handlers));
-  }).pipe(Effect.provide(Daytona.CreateSandboxHttp)),
+  }).pipe(Effect.provide([Daytona.CreateSandboxHttp, Cloudflare.R2.ReadWriteBucketBinding])),
 );
 
 export default layer;

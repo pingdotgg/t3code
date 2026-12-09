@@ -1,14 +1,21 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Alchemy from "alchemy";
-import { retain } from "alchemy/RemovalPolicy";
+import { protect } from "alchemy/RemovalPolicy";
 import * as Effect from "effect/Effect";
 
 const BACKUP_SECONDS = 30 * 86_400;
 
-export const executorName = (stage: string) =>
-  stage === "prod" ? "executor" : `executor-${stage.toLowerCase().replaceAll(/[^a-z0-9-]/g, "-")}`;
+export const executorName = (stage: string) => {
+  if (stage === "prod") return "executor";
+  const slug = stage
+    .toLowerCase()
+    .replaceAll(/[^a-z0-9]+/g, "-")
+    .replaceAll(/^-|-$/g, "");
+  if (slug.length === 0) throw new Error("Executor stage must contain a letter or digit");
+  return `executor-${slug}`;
+};
 
-// Nightly encrypted copy of the data disk, off the server. Kept if the stack is destroyed.
+// Nightly encrypted copy of the data disk. Production refuses replacement or deletion.
 export const ExecutorBackups = Effect.gen(function* () {
   const { stage } = yield* Alchemy.Stack;
   return yield* Cloudflare.R2.Bucket("ExecutorBackups", {
@@ -21,8 +28,15 @@ export const ExecutorBackups = Effect.gen(function* () {
       },
     ],
     // Prevents a compromised upload token from deleting or overwriting recent backups.
-    locks: [
-      { id: "retain", enabled: true, condition: { type: "Age", maxAgeSeconds: BACKUP_SECONDS } },
-    ],
-  }).pipe(retain());
+    locks:
+      stage === "prod"
+        ? [
+            {
+              id: "retain",
+              enabled: true,
+              condition: { type: "Age", maxAgeSeconds: BACKUP_SECONDS },
+            },
+          ]
+        : [],
+  }).pipe(protect(stage === "prod"));
 });

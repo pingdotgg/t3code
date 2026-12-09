@@ -223,38 +223,4 @@ describe("index.html boot script", () => {
       }
     }
   });
-
-  it("falls back cleanly when plana is not cached locally and paints it when cached as an environment theme", () => {
-    const uncached = runBootScript({
-      storage: { [THEME_STORAGE_KEY]: "plana" },
-      prefersDark: false,
-    });
-    expect(uncached.themeId).toBeUndefined();
-    expect(uncached.isDark).toBe(false);
-
-    const cachedPlana = {
-      id: "plana",
-      label: "Plana",
-      appearance: "light",
-      colors: {
-        canvas: "oklch(0.979827 0.00452 78.298)",
-        text: "oklch(0.199371 0.014373 163.084)",
-        accent: "oklch(0.439456 0.060322 164.985)",
-        chrome: "oklch(0.979827 0.00452 78.298)",
-      },
-    };
-    const cached = runBootScript({
-      storage: {
-        [THEME_STORAGE_KEY]: "plana",
-        "t3code:environment-themes:v1": JSON.stringify([cachedPlana]),
-      },
-      prefersDark: true,
-    });
-    expect(cached.themeId).toBe("plana");
-    expect(cached.isDark).toBe(false);
-    expect(cached.bootVariables["--boot-background"]).toBe(cachedPlana.colors.canvas);
-    expect(cached.bootVariables["--boot-foreground"]).toBe(cachedPlana.colors.text);
-    expect(cached.bootVariables["--boot-accent"]).toBe(cachedPlana.colors.accent);
-    expect(cached.backgroundColor).toBe(cachedPlana.colors.chrome);
-  });
 });

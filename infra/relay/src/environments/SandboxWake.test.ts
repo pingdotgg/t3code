@@ -82,6 +82,31 @@ describe("SandboxWake.makeSandboxWaker", () => {
     }),
   );
 
+  it.effect("a failed background handoff releases the wake for the next caller", () =>
+    Effect.gen(function* () {
+      for (const failHandoff of [Effect.die("handoff failed"), Effect.interrupt]) {
+        let attempts = 0;
+        const waker = SandboxWake.makeSandboxWaker<Scope.Scope>({
+          run: () => Effect.void,
+          restart: () => Effect.void,
+          serverAnswers: () => Effect.succeed(true),
+          restartPending: { get: Effect.succeed(false), set: () => Effect.void },
+          background: (effect) =>
+            Effect.suspend(() => {
+              attempts += 1;
+              return attempts === 1 ? failHandoff : Effect.forkScoped(effect).pipe(Effect.asVoid);
+            }),
+        });
+        const first = yield* Effect.forkChild(waker.awaitReady(TARGET, LONG_WAIT));
+        expect((yield* Fiber.await(first))._tag).toBe("Failure");
+        const next = yield* Effect.forkChild(waker.awaitReady(TARGET, Duration.seconds(6)));
+        yield* TestClock.adjust("6 seconds");
+        expect(yield* Fiber.join(next)).toEqual({ status: "ready" });
+        expect(attempts).toBe(2);
+      }
+    }),
+  );
+
   it.effect("answers starting until the server answers, then ready", () =>
     Effect.gen(function* () {
       const { sandbox, awaitReady } = makeSandbox({ restartBringsServerUp: true });

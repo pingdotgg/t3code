@@ -111,15 +111,15 @@ catalog:
   unified: 11.0.5
 
 overrides:
-  # Alchemy from alchemy#3982 at f505005813 (pnpm pack of each package) and the distilled SDKs
-  # its submodule pins, 346a99ffbe (distilled's own preview tarballs). Their state store speaks v11;
+  # Alchemy PR #3982: Daytona at 673cb4e624; other packages unchanged since f505005813.
+  # Distilled SDKs use its submodule pin 346a99ffbe (native preview tarballs). The state store speaks v11;
   # npm's beta.88 speaks v9. Drop these once alchemy publishes a release that speaks v11.
   alchemy: "file:packages/sandbox-core/deps/alchemy-f505005.tgz"
   "@alchemy.run/acme": "file:packages/sandbox-core/deps/alchemy-acme-f505005.tgz"
   "@alchemy.run/axiom": "file:packages/sandbox-core/deps/alchemy-axiom-f505005.tgz"
   "@alchemy.run/cloudflare": "file:packages/sandbox-core/deps/alchemy-cloudflare-f505005.tgz"
   "@alchemy.run/cloudflare-runtime": "file:packages/sandbox-core/deps/alchemy-cloudflare-runtime-f505005.tgz"
-  "@alchemy.run/daytona": "file:packages/sandbox-core/deps/alchemy-daytona-f505005.tgz"
+  "@alchemy.run/daytona": "file:packages/sandbox-core/deps/alchemy-daytona-673cb4e.tgz"
   "@alchemy.run/docker": "file:packages/sandbox-core/deps/alchemy-docker-f505005.tgz"
   "@alchemy.run/drizzle": "file:packages/sandbox-core/deps/alchemy-drizzle-f505005.tgz"
   "@alchemy.run/infisical": "file:packages/sandbox-core/deps/alchemy-infisical-f505005.tgz"

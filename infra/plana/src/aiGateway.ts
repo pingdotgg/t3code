@@ -8,6 +8,7 @@ import * as Alchemy from "alchemy";
 import * as Output from "alchemy/Output";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 import * as Option from "effect/Option";
 
 interface ManagedAiGatewayRuntimeContext {
@@ -214,7 +215,10 @@ export const PlanaAiGatewayProviderKeys = Effect.gen(function* () {
 
   return yield* Effect.forEach(enabledProviders, (provider) =>
     Effect.gen(function* () {
-      const value = yield* Config.Redacted(provider.secretName);
+      const value = yield* Config.schema(
+        Schema.RedactedFromValue(Schema.NonEmptyString),
+        provider.secretName,
+      );
       const key = yield* Cloudflare.AI.ProviderKey(`PlanaAiGateway${provider.id}Key`, {
         store,
         gatewayId: gateway.gatewayId,

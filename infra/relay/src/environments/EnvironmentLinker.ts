@@ -96,6 +96,8 @@ export class EnvironmentLinker extends Context.Service<
   }
 >()("t3code-relay/environments/EnvironmentLinker") {}
 
+const LINK_CHALLENGE_CLOCK_TOLERANCE_SECONDS = 60;
+
 const decodeProof = Schema.decodeUnknownEffect(RelayEnvironmentLinkProofPayload);
 
 function proofAuthorizesRequestedCapabilities(
@@ -280,8 +282,10 @@ const make = Effect.gen(function* () {
         thumbprint: "relay-environment-link-challenge",
         jti: challenge.jti,
         iat: challenge.iat,
-        // A challenge can outlive the proof that spends it; keep it spent until it expires.
-        expiresAt: DateTime.makeUnsafe(challenge.exp * 1_000),
+        // Keep the challenge spent through verifyRelayJwt's clock tolerance and second rounding.
+        expiresAt: DateTime.makeUnsafe(
+          (challenge.exp + LINK_CHALLENGE_CLOCK_TOLERANCE_SECONDS + 1) * 1_000,
+        ),
       });
       if (!consumedChallenge) {
         return yield* new EnvironmentLinkProofInvalid({

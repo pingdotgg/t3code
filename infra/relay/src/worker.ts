@@ -670,7 +670,7 @@ export const layer = Api.make(
               const { traces, workerIngestToken } = relay;
               const targetToken = yield* Config.option(
                 Config.Redacted("AXIOM_RELAY_WORKER_INGEST_TOKEN"),
-              );
+              ).pipe(Effect.map(Option.filter((token) => Redacted.value(token).trim().length > 0)));
               if (Option.isNone(targetToken)) {
                 return Axiom.Telemetry({
                   serviceName: "t3code-relay",

@@ -295,16 +295,18 @@ it.effect("HTTP handler enforces auth and returns 304 Not Modified on matching E
     });
     assert.equal(plaintextSourceControlToken.status, 400);
 
-    const staleWrite = yield* runRequest({
-      method: "PUT",
-      url: "/v1/orgs/acme/policy",
-      headers: {
-        authorization: "Bearer acme-admin-secret",
-        "if-match": '"stale-etag"',
-      },
-      body: { schemaVersion: 1, organization: "Acme Stale" },
-    });
-    assert.equal(staleWrite.status, 412);
+    for (const tag of ['"stale-etag"', "", "W/"]) {
+      const staleWrite = yield* runRequest({
+        method: "PUT",
+        url: "/v1/orgs/acme/policy",
+        headers: {
+          authorization: "Bearer acme-admin-secret",
+          "if-match": tag,
+        },
+        body: { schemaVersion: 1, organization: "Acme Stale" },
+      });
+      assert.equal(staleWrite.status, 412);
+    }
 
     const matchingWrite = yield* runRequest({
       method: "PUT",

@@ -1,3 +1,6 @@
+import { useAtomValue } from "@effect/atom-react";
+import { globalManagedPolicyAtom } from "../../state/server";
+import { CLIENT_SETTING_ADMIN } from "../../plana/policyAdminSettings";
 import { SettingsGroup } from "./SettingsGroup";
 import { AuthSettingsWriteScope } from "@t3tools/contracts";
 import { usePrimaryEnvironmentId, usePrimaryEnvironment } from "../../state/environments";
@@ -345,7 +348,7 @@ function VisibleSettingsRow({
   serverScoped = false,
   devicePreference = false,
   settingKeys = EMPTY_SETTING_KEYS,
-  managedPaths = EMPTY_MANAGED_PATHS,
+  managedPaths,
   mixed: mixedOverride,
   managed,
   children,
@@ -362,7 +365,7 @@ function VisibleSettingsRow({
   /** Saved on this device, so a project cannot override it and the row is read-only there. */
   devicePreference?: boolean;
   settingKeys?: readonly (keyof ServerSettings)[];
-  /** Dot paths inside a setting, such as `storageCleanup.logsAfterDays`, an administrator can lock. */
+  /** Explicit lock paths override the client row mapping; server settingKeys still apply. */
   managedPaths?: readonly string[];
   mixed?: boolean;
   /** Why an administrator's policy turns this row's control off, from the contract's denial helpers. */
@@ -389,24 +392,27 @@ function VisibleSettingsRow({
       context.connectedEnvironments.every((target) => writableIds.has(target.environmentId))
     : primaryCanWrite;
   const serverConfigs = useServerConfigs();
-  // An administrator's lock on any target wins over every other reason a control is inert.
-  const lockablePaths = [...settingKeys, ...managedPaths];
+  // Client locks follow the active policy; server locks follow the selected targets.
+  const clientPolicy = useAtomValue(globalManagedPolicyAtom);
+  const clientPaths =
+    managedPaths ??
+    Object.entries(CLIENT_SETTING_ADMIN).flatMap(([key, id]) => (id === rowProps.id ? [key] : []));
+  const lockablePaths = [...settingKeys, ...(managedPaths ?? EMPTY_MANAGED_PATHS)];
   const managedBy =
-    lockablePaths.length === 0
-      ? undefined
-      : (context
-          ? context.connectedEnvironments.map((environment) => environment.serverConfig)
-          : [primaryEnvironmentId === null ? undefined : serverConfigs.get(primaryEnvironmentId)]
-        )
-          .map((config) => config?.managedPolicy)
-          .find(
-            (policy) =>
-              policy !== undefined &&
-              lockablePaths.some(
-                (path) =>
-                  isManagedSettingPath(policy, path) || isManagedClientSettingPath(policy, path),
-              ),
-          )?.organization;
+    clientPolicy && clientPaths.some((path) => isManagedClientSettingPath(clientPolicy, path))
+      ? clientPolicy.organization
+      : lockablePaths.length === 0
+        ? undefined
+        : (context
+            ? context.connectedEnvironments.map((environment) => environment.serverConfig)
+            : [primaryEnvironmentId === null ? undefined : serverConfigs.get(primaryEnvironmentId)]
+          )
+            .map((config) => config?.managedPolicy)
+            .find(
+              (policy) =>
+                policy !== undefined &&
+                lockablePaths.some((path) => isManagedSettingPath(policy, path)),
+            )?.organization;
   const clearOverrides = useClearScopedSettings();
   const clearProjectOverrides = useClearProjectOverrides();
   const isProjectScope =

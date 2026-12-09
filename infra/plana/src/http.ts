@@ -254,8 +254,11 @@ const layerOrgsApi = (overlayReadPolicy?: ReadPolicyOverlay) =>
           "putPolicy",
           Effect.fn("PolicyHttp.putPolicy")(function* ({ params, headers, payload }) {
             const expectedEtag =
-              opaqueEtag(headers["if-match"]) ||
-              (headers["if-none-match"]?.trim() === "*" ? null : undefined);
+              headers["if-match"] !== undefined
+                ? (opaqueEtag(headers["if-match"]) ?? "")
+                : headers["if-none-match"]?.trim() === "*"
+                  ? null
+                  : undefined;
             const stored = yield* service
               .putOrgPolicy({
                 orgId: params.orgId,
@@ -307,7 +310,7 @@ const layerOrgsApi = (overlayReadPolicy?: ReadPolicyOverlay) =>
         .handle(
           "listAuditLog",
           Effect.fn("PolicyHttp.listAuditLog")(function* ({ params, query }) {
-            const limit = Number(query.limit);
+            const limit = query.limit?.trim() ? Number(query.limit) : Number.NaN;
             const entries = yield* service
               .listAuditLog(params.orgId, Number.isFinite(limit) ? limit : undefined)
               .pipe(Effect.catch(toHttpError));

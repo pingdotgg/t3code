@@ -72,18 +72,29 @@ export const layer = PolicyApi.make(
     const db = yield* Drizzle.Postgres(hyperdrive.connectionString, {
       client: { prepare: false },
     });
-    const kek = yield* Config.Redacted("PLANA_POLICY_KEK");
+    const kek = yield* Config.schema(
+      Schema.RedactedFromValue(Schema.NonEmptyString),
+      "PLANA_POLICY_KEK",
+    );
     // The relay's Clerk values: admins send the same JWT-template token the relay accepts.
     const verifyClerkToken = makeClerkTokenVerifier({
-      key: yield* Config.Redacted("CLERK_SECRET_KEY").pipe(
+      key: yield* Config.schema(
+        Schema.RedactedFromValue(Schema.NonEmptyString),
+        "CLERK_SECRET_KEY",
+      ).pipe(
         Config.map((secretKey) => ({ secretKey })),
         Config.orElse(() =>
-          Config.Redacted("CLERK_JWT_KEY").pipe(Config.map((jwtKey) => ({ jwtKey }))),
+          Config.schema(Schema.RedactedFromValue(Schema.NonEmptyString), "CLERK_JWT_KEY").pipe(
+            Config.map((jwtKey) => ({ jwtKey })),
+          ),
         ),
       ),
       audience: yield* Config.NonEmptyString("CLERK_JWT_AUDIENCE"),
     });
-    const readToken = yield* Config.option(Config.Redacted("PLANA_POLICY_READ_TOKEN"));
+    const readToken = Option.filter(
+      yield* Config.option(Config.Redacted("PLANA_POLICY_READ_TOKEN")),
+      (value) => Redacted.value(value).trim().length > 0,
+    );
     const orgTokensRaw = yield* Config.option(Config.Redacted("PLANA_POLICY_ORG_TOKENS"));
     const aiGateway = yield* PlanaAiGateway.PlanaAiGateway;
     const aiGatewayRunToken = yield* PlanaAiGateway.PlanaAiGatewayRunToken;

@@ -173,28 +173,38 @@ export const makeSandboxWaker = <R>(operations: SandboxWakeOperations<R>) => {
     const release = Effect.sync(() => {
       if (inflight === started) inflight = undefined;
     });
-    yield* operations.background(
-      wake(target).pipe(
-        Effect.catchCause((cause) =>
-          Effect.logError("Sandbox wake crashed", { cause }).pipe(Effect.as(failed("wake_failed"))),
+    yield* Effect.suspend(() =>
+      operations.background(
+        wake(target).pipe(
+          Effect.catchCause((cause) =>
+            Effect.logError("Sandbox wake crashed", { cause }).pipe(
+              Effect.as(failed("wake_failed")),
+            ),
+          ),
+          Effect.tap((readiness) =>
+            readiness.status === "ready"
+              ? Clock.currentTimeMillis.pipe(
+                  Effect.map((now) => {
+                    readyUntilMillis = now + Duration.toMillis(READY_KEPT);
+                  }),
+                )
+              : Effect.void,
+          ),
+          Effect.tap(() => release),
+          Effect.flatMap((readiness) => Deferred.succeed(started, readiness)),
+          Effect.ensuring(release),
+          Effect.asVoid,
         ),
-        Effect.tap((readiness) =>
-          readiness.status === "ready"
-            ? Clock.currentTimeMillis.pipe(
-                Effect.map((now) => {
-                  readyUntilMillis = now + Duration.toMillis(READY_KEPT);
-                }),
-              )
-            : Effect.void,
-        ),
-        Effect.tap(() => release),
-        Effect.flatMap((readiness) => Deferred.succeed(started, readiness)),
-        Effect.ensuring(release),
-        Effect.asVoid,
+      ),
+    ).pipe(
+      Effect.onExit((exit) =>
+        exit._tag === "Failure"
+          ? release.pipe(Effect.andThen(Deferred.succeed(started, failed("wake_failed"))))
+          : Effect.void,
       ),
     );
     return started;
-  });
+  }, Effect.uninterruptible);
 
   const awaitReady = Effect.fnUntraced(function* (
     target: SandboxWakeTarget,

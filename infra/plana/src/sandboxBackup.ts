@@ -9,6 +9,7 @@ import * as Effect from "effect/Effect";
 import * as Base64Url from "effect/encoding/Base64Url";
 import * as Hex from "effect/encoding/Hex";
 import * as Option from "effect/Option";
+import * as Redacted from "effect/Redacted";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 
@@ -88,7 +89,10 @@ export const layer = SandboxBackupApi.make(
       access: "read-write",
     });
     // Optional like in sandboxWake.ts, so the stack deploys without backups configured.
-    const tokenKey = yield* Config.option(Config.Redacted("PLANA_SANDBOX_BACKUP_KEY"));
+    const tokenKey = Option.filter(
+      yield* Config.option(Config.Redacted("PLANA_SANDBOX_BACKUP_KEY")),
+      (value) => Redacted.value(value).trim().length > 0,
+    );
     return {
       fetch: Effect.gen(function* () {
         if (Option.isNone(tokenKey)) {
