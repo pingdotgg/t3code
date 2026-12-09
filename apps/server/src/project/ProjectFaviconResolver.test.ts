@@ -297,6 +297,28 @@ const links = [{ rel: "icon",
           (yield* Path.Path).join(slashStarCwd, "public", "current.svg"),
         );
 
+        const jsxTextSlashStarCwd = yield* makeTempDir;
+        yield* writeTextFile(
+          jsxTextSlashStarCwd,
+          "app/root.tsx",
+          `export default function Root() { return <p>\n/* files\n</p>; }\nexport const links = () => [{ rel: "icon", href: "/current.svg" }];\n/* note */`,
+        );
+        yield* writeTextFile(jsxTextSlashStarCwd, "public/current.svg", "<svg>current</svg>");
+        expect(yield* resolver.resolvePath(jsxTextSlashStarCwd)).toBe(
+          (yield* Path.Path).join(jsxTextSlashStarCwd, "public", "current.svg"),
+        );
+
+        const inlineCommentCwd = yield* makeTempDir;
+        yield* writeTextFile(
+          inlineCommentCwd,
+          "app/root.tsx",
+          `export const links = () => [{ /* primary */ rel: "icon", href: "/current.svg" }];\nfunction App() { return <div>{/* footer */}</div>; }`,
+        );
+        yield* writeTextFile(inlineCommentCwd, "public/current.svg", "<svg>current</svg>");
+        expect(yield* resolver.resolvePath(inlineCommentCwd)).toBe(
+          (yield* Path.Path).join(inlineCommentCwd, "public", "current.svg"),
+        );
+
         const malformedCwd = yield* makeTempDir;
         yield* writeTextFile(malformedCwd, "index.html", '<link rel="icon" href="/100%.svg">');
         yield* writeTextFile(malformedCwd, "public/100%.svg", "<svg>100</svg>");

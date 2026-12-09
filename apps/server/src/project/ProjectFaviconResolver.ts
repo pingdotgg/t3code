@@ -85,9 +85,11 @@ const ICON_SOURCE_FILES = [
 // A comment (to `-->`, `--!>` or the end) hides the links inside it, as in a browser.
 const HTML_LINK_RE =
   /<!--(?:-?>|[\s\S]*?--!?>|[\s\S]*)|<link\b(?:[^<>=]|=(?=([\t\n\f\r ]*(?:"[^"]*"|'[^']*')|))\1)*>/gi;
-// Only comments that open a line or a JSX `{/* */}`: elsewhere `//` and `/*` can sit in a regex
-// literal or JSX text, where treating them as comments would hide live metadata.
-const JS_COMMENT_RE = /^[\t ]*(?:\/\/.*|\/\*[\s\S]*?\*\/)|\{\s*\/\*[\s\S]*?\*\/\s*\}/gm;
+// Only `//` lines, one-line `/* */` lines and JSX `{/* */}`, each ending at its first `*/`.
+// Elsewhere `/*` can sit in a regex literal or JSX text, and a match running to a later `*/`
+// would hide live metadata.
+const JS_COMMENT_RE =
+  /^[\t ]*(?:\/\/.*|\/\*(?:[^*\n]|\*(?!\/))*\*\/)|\{\s*\/\*(?:[^*]|\*(?!\/))*\*\/\s*\}/gm;
 // `rel` is an unordered, whitespace-separated token list; any `icon` token marks an icon link.
 const ICON_REL_VALUE = String.raw`(?:"(?:[^"]*[\t\n\f\r ])?icon(?=[\t\n\f\r "])|'(?:[^']*[\t\n\f\r ])?icon(?=[\t\n\f\r ']))`;
 // HTML attribute syntax: a name, then an optional double-quoted, single-quoted, or unquoted value.
