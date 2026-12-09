@@ -100,7 +100,16 @@ describe("commandProgramName", () => {
     expect(commandProgramName(command)).toBe(program);
   });
 
-  it.each(["command -v git"])(
+  it.each([
+    ["! git diff --quiet", "git"],
+    ["bash -c '! grep -q x f && npm test'", "grep"],
+    // negation flips which branch runs, so a later branch must not supply the label
+    ["! true || npm test", null],
+  ])("labels a pipeline negated with `!` by its own program: %s", (command, program) => {
+    expect(commandProgramName(command)).toBe(program);
+  });
+
+  it.each(["command -v git", "command -v rg || exit 1"])(
     "does not treat shell lookup and commandless wrapper forms as executions: %s",
     (command) => {
       expect(commandProgramName(command)).toBeNull();
@@ -122,6 +131,14 @@ describe("commandProgramName", () => {
       expect(commandProgramName(command)).toBe(program);
     },
   );
+
+  it.each([
+    ["command -v pnpm >/dev/null && pnpm install", "pnpm"],
+    ["command -pv node && node build.js", "node"],
+    ["command -V rg >/dev/null 2>&1 || exit 1; rg TODO", "rg"],
+  ])("labels the command after a lookup guard: %s", (command, program) => {
+    expect(commandProgramName(command)).toBe(program);
+  });
 
   it("uses the command after leading shell comments", () => {
     expect(commandProgramName("# first comment\n  # second comment\ngit status")).toBe("git");
