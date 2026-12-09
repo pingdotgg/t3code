@@ -111,7 +111,7 @@ const REQUEST_TIMEOUT = "15 seconds";
  * Unauthenticated GETs to a Streamable HTTP MCP endpoint may open an SSE stream and never send
  * headers. Cap the challenge probe below `McpSignIn`'s status budget so `answers()` still runs.
  */
-const CHALLENGE_TIMEOUT = "3 seconds";
+const CHALLENGE_TIMEOUT = "7 seconds";
 
 const stringOf = (value: unknown) => (typeof value === "string" ? value : undefined);
 
@@ -400,9 +400,8 @@ const make = Effect.gen(function* () {
         ? undefined
         : yield* metadata(`${issuer.origin}${issuerPath}/.well-known/openid-configuration`));
     const value = discoveryFrom(issuer.toString(), protectedResource, authServer);
-    if (!challenged.timedOut || value !== null) {
-      discovered.set(url, { at: now, value });
-    }
+    // An unanswered challenge proves nothing; a later attempt may still read it.
+    if (!challenged.timedOut) discovered.set(url, { at: now, value });
     return value;
   });
 

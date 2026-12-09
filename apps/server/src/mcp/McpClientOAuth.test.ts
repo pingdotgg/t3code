@@ -8,7 +8,7 @@ import type { ResolvedMcpServer } from "@t3tools/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
-import { HttpClient, HttpClientResponse } from "effect/http";
+import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as TestClock from "effect/testing/TestClock";
@@ -456,33 +456,51 @@ it.effect("authenticates a confidential client with Basic when the server lists 
   }).pipe(Effect.scoped, Effect.provide(layer)),
 );
 
-it.effect("reports noSignIn within the status budget when GET to the MCP endpoint hangs", () =>
+/**
+ * What `status` reports within its budget for a server with no well-known metadata, whose GET
+ * either never answers or sends its sign-in challenge after five seconds.
+ */
+const statusWhenGet = (get: "hangs" | "slowChallenge") =>
   Effect.gen(function* () {
     const getReceived = yield* Deferred.make<void>();
+    const json = (request: HttpClientRequest.HttpClientRequest, status: number, body?: unknown) =>
+      Effect.succeed(
+        HttpClientResponse.fromWeb(
+          request,
+          new Response(body === undefined ? null : JSON.stringify(body), {
+            status,
+            headers: {
+              "content-type": "application/json",
+              ...(status === 401
+                ? { "www-authenticate": 'Bearer resource_metadata="https://mcp.example/prm"' }
+                : {}),
+            },
+          }),
+        ),
+      );
     const httpClient = HttpClient.make((request) => {
-      const path = new URL(request.url).pathname;
-      if (path.startsWith("/.well-known/")) {
-        return Effect.succeed(
-          HttpClientResponse.fromWeb(
-            request,
-            new Response("<html></html>", {
-              status: 200,
-              headers: { "content-type": "text/html; charset=UTF-8" },
-            }),
-          ),
-        );
+      const { host, pathname: path } = new URL(request.url);
+      if (host === "auth.example" && path === "/.well-known/oauth-authorization-server") {
+        return json(request, 200, {
+          issuer: "https://auth.example",
+          authorization_endpoint: "https://auth.example/authorize",
+          token_endpoint: "https://auth.example/token",
+        });
       }
       if (path === "/mcp" && request.method === "GET") {
-        return Deferred.succeed(getReceived, undefined).pipe(Effect.andThen(Effect.never));
-      }
-      if (path === "/mcp" && request.method === "HEAD") {
-        return Effect.succeed(
-          HttpClientResponse.fromWeb(request, new Response(null, { status: 405 })),
+        return Deferred.succeed(getReceived, undefined).pipe(
+          Effect.andThen(get === "hangs" ? Effect.never : Effect.sleep("5 seconds")),
+          Effect.andThen(json(request, 401)),
         );
       }
-      return Effect.succeed(
-        HttpClientResponse.fromWeb(request, new Response(null, { status: 404 })),
-      );
+      if (path === "/mcp") return json(request, 405);
+      if (path === "/prm") {
+        return json(request, 200, {
+          resource: "https://mcp.example/mcp",
+          authorization_servers: ["https://auth.example"],
+        });
+      }
+      return json(request, 404);
     });
     const testLayer = McpClientOAuth.layerWithoutHttp.pipe(
       Layer.provide(Layer.succeed(HttpClient.HttpClient, httpClient)),
@@ -490,19 +508,28 @@ it.effect("reports noSignIn within the status budget when GET to the MCP endpoin
       Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-mcp-oauth-test-" })),
       Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
     );
-
-    yield* Effect.gen(function* () {
+    return yield* Effect.gen(function* () {
       const oauth = yield* McpClientOAuth.McpClientOAuth;
-      const server: ResolvedMcpServer = {
-        name: "hanging-get",
-        transport: { type: "http", url: "https://mcp.example/mcp", headers: [] },
-      };
       const fiber = yield* Effect.forkChild(
-        oauth.status(server).pipe(Effect.timeoutOption("10 seconds")),
+        oauth
+          .status({
+            name: "slow-get",
+            transport: { type: "http", url: "https://mcp.example/mcp", headers: [] },
+          })
+          .pipe(Effect.timeoutOption("10 seconds")),
       );
       yield* Deferred.await(getReceived);
       yield* TestClock.adjust("10 seconds");
-      assert.deepStrictEqual(yield* Fiber.join(fiber), Option.some("noSignIn" as const));
+      return yield* Fiber.join(fiber);
     }).pipe(Effect.provide(testLayer));
-  }).pipe(Effect.scoped),
+  }).pipe(Effect.scoped);
+
+it.effect("reports a status within its budget whether the GET hangs or challenges slowly", () =>
+  Effect.gen(function* () {
+    assert.deepStrictEqual(yield* statusWhenGet("hangs"), Option.some("noSignIn" as const));
+    assert.deepStrictEqual(
+      yield* statusWhenGet("slowChallenge"),
+      Option.some("signedOut" as const),
+    );
+  }),
 );
