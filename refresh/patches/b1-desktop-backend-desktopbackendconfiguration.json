@@ -1,0 +1,7 @@
+{
+  "id": "b1-desktop-backend-desktopbackendconfiguration",
+  "upstreamPath": "apps/desktop/src/backend/DesktopBackendConfiguration.ts",
+  "summary": "Pin explicit desktop homes and isolate WSL from host home overrides.",
+  "reason": "Keep relative overrides stable across process working directories and resolve WSL state in the distro.",
+  "exitCondition": "Remove when upstream offers distribution-configurable home resolution and first-launch migration at this entrypoint."
+}

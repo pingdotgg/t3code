@@ -1,0 +1,7 @@
+{
+  "id": "c0-contracts-index",
+  "upstreamPath": "packages/contracts/src/index.ts",
+  "summary": "Re-export Refresh plugin host contract schemas and route constants from ./plugins.ts.",
+  "reason": "Expose shared plugin schemas to server, web, and future plugin packages via @t3tools/contracts.",
+  "exitCondition": "Remove when upstream T3 Code adopts an official plugin host contract package or Refresh migrates plugin contracts to a standalone workspace package."
+}

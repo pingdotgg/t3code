@@ -1,0 +1,7 @@
+{
+  "id": "b1-server-cli-pair",
+  "upstreamPath": "apps/server/src/cli/pair.ts",
+  "summary": "Find the running Refresh server using the shared home resolver.",
+  "reason": "Honor explicit overrides and retain implicit linked-worktree isolation.",
+  "exitCondition": "Remove when upstream offers distribution-configurable home resolution and first-launch migration at this entrypoint."
+}

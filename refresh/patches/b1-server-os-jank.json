@@ -1,0 +1,7 @@
+{
+  "id": "b1-server-os-jank",
+  "upstreamPath": "apps/server/src/os-jank.ts",
+  "summary": "Resolve CLI data paths with the shared Refresh home policy.",
+  "reason": "Apply the same default and explicit precedence across CLI entrypoints.",
+  "exitCondition": "Remove when upstream offers distribution-configurable home resolution and first-launch migration at this entrypoint."
+}

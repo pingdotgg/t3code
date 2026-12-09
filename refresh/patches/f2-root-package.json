@@ -1,0 +1,7 @@
+{
+  "id": "f2-root-package",
+  "upstreamPath": "package.json",
+  "summary": "Expose refresh:check-upstream-baseline as a workspace script.",
+  "reason": "Give maintainers one command to check that changes to upstream files have an exit condition.",
+  "exitCondition": "Remove when the Refresh upstream sync tooling supplies the baseline check directly."
+}

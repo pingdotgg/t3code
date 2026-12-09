@@ -1,0 +1,7 @@
+{
+  "id": "f1-apps-desktop-resources-dmg-dmg-background-latest-svg",
+  "upstreamPath": "apps/desktop/resources/dmg/dmg-background-latest.svg",
+  "summary": "Replace upstream desktop installer/DMG/Linux metainfo resources with Refresh branding.",
+  "reason": "Remove T3 Code trademarked artwork and desktop metadata from packaged desktop builds.",
+  "exitCondition": "Retain while Refresh packages desktop installers."
+}

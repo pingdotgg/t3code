@@ -137,6 +137,9 @@ import * as GitManager from "./git/GitManager.ts";
 import * as EnvironmentTheme from "./environmentTheme.ts";
 import * as Keybindings from "./keybindings.ts";
 import * as ServerRuntimeStartup from "./serverRuntimeStartup.ts";
+import * as PluginHost from "./plugins/host/PluginHost.ts";
+import * as PluginHttp from "./plugins/routes/http.ts";
+import * as RefreshHostVersion from "./plugins/hostVersion.ts";
 import * as ServerOwnership from "./serverOwnership.ts";
 import * as AgentAwarenessRelay from "./relay/AgentAwarenessRelay.ts";
 import { hasCloudPublicConfig } from "./cloud/publicConfig.ts";
@@ -946,6 +949,7 @@ const layerMakeRoutes = Layer.mergeAll(
     ServerHttp.layerDesktopReadinessProofRoute,
     ServerHttp.layerAssetRoute,
     ServerHttp.layerAttachmentUploadRoute,
+    PluginHttp.layer,
     GuestHttp.layer,
     LinkThreadHttp.layer,
     DeviceHubProxy.layer,
@@ -1340,19 +1344,29 @@ const layerMakeServer = Layer.unwrap(
       }),
     );
 
-    const layerRuntimeServices = ServerRuntimeStartup.layerWithOptions({
-      activate: Deferred.succeed(activation, undefined).pipe(Effect.asVoid),
-      abort: (error) => Deferred.die(activation, error).pipe(Effect.asVoid),
-      awaitAuxiliaryParked: Effect.all(
-        [
-          Deferred.await(runtimeStateParked),
-          Deferred.await(cloudLinkParked),
-          Deferred.await(routesReady),
-          ...(config.tailscaleServeEnabled ? [Deferred.await(tailscaleParked)] : []),
-        ],
-        { concurrency: "unbounded" },
-      ).pipe(Effect.asVoid),
-    }).pipe(Layer.provideMerge(layerRuntimeDependencies), Layer.provide(layerLauncher));
+    const layerRuntimeServices = Layer.unwrap(
+      Effect.gen(function* () {
+        const pluginHost = yield* PluginHost.PluginHost;
+        return ServerRuntimeStartup.layerWithOptions({
+          bootPlugins: pluginHost.boot.pipe(Effect.asVoid),
+          activate: Deferred.succeed(activation, undefined).pipe(Effect.asVoid),
+          abort: (error) => Deferred.die(activation, error).pipe(Effect.asVoid),
+          awaitAuxiliaryParked: Effect.all(
+            [
+              Deferred.await(runtimeStateParked),
+              Deferred.await(cloudLinkParked),
+              Deferred.await(routesReady),
+              ...(config.tailscaleServeEnabled ? [Deferred.await(tailscaleParked)] : []),
+            ],
+            { concurrency: "unbounded" },
+          ).pipe(Effect.asVoid),
+        });
+      }),
+    ).pipe(
+      Layer.provideMerge(PluginHost.layer.pipe(Layer.provide(RefreshHostVersion.layerDefault))),
+      Layer.provideMerge(layerRuntimeDependencies),
+      Layer.provide(layerLauncher),
+    );
 
     const layerRoutes = HttpRouter.serve(layerMakeRoutes.pipe(Layer.provide(layerLauncher)), {
       disableLogger: !config.logWebSocketEvents,

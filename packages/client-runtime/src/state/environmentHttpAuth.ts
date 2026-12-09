@@ -3,13 +3,22 @@ import { translatableMessage } from "../errors/translatable.ts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import {
+  EnvironmentHttpCommonError,
   ORCHESTRATION_PROTOCOL_HEADER,
   ORCHESTRATION_PROTOCOL_VERSION_TEXT,
 } from "@t3tools/contracts";
 import * as Result from "effect/Result";
+import * as Schema from "effect/Schema";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { withRelayClientTracing } from "@t3tools/shared/relayTracing";
-import { FetchHttpClient, HttpClientError, type HttpMethod } from "effect/http";
+import {
+  FetchHttpClient,
+  HttpClient,
+  HttpClientError,
+  HttpClientRequest,
+  HttpClientResponse,
+  HttpMethod,
+} from "effect/http";
 
 import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
 import type { PreparedConnection, PreparedHttpAuthorization } from "../connection/model.ts";
@@ -109,13 +118,15 @@ export const executeAuthenticatedEnvironmentHttpRequest = <
   R,
 >(
   input: Parameters<typeof executeEnvironmentRequest<Group, A, E, R>>[0],
+) => traceEnvironmentRequest(input.prepared, executeEnvironmentRequest(input));
+
+const traceEnvironmentRequest = <A, E, R>(
+  { httpAuthorization }: Pick<PreparedConnection, "httpAuthorization">,
+  effect: Effect.Effect<A, E, R>,
 ) =>
-  input.prepared.httpAuthorization?._tag === "Dpop"
-    ? executeEnvironmentRequest(input).pipe(
-        Effect.withSpan(ENVIRONMENT_REQUEST_SPAN, { root: true }),
-        withRelayClientTracing,
-      )
-    : executeEnvironmentRequest(input).pipe(Effect.withSpan(ENVIRONMENT_REQUEST_SPAN));
+  httpAuthorization?._tag === "Dpop"
+    ? effect.pipe(Effect.withSpan(ENVIRONMENT_REQUEST_SPAN, { root: true }), withRelayClientTracing)
+    : effect.pipe(Effect.withSpan(ENVIRONMENT_REQUEST_SPAN));
 
 const HTTP_ORIGIN_REPORT_TIMEOUT_MS = 5_000;
 
@@ -137,6 +148,13 @@ export const executeConnectedEnvironmentHttpRequest = Effect.fn(
     "prepared" | "signer" | "remoteAuthorization"
   >,
 ) {
+  return yield* executeAuthenticatedEnvironmentHttpRequest({
+    ...input,
+    ...(yield* connectedAuthorization),
+  });
+});
+
+const connectedAuthorization = Effect.gen(function* () {
   const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
   const prepared = yield* SubscriptionRef.get(supervisor.prepared);
   if (Option.isNone(prepared)) {
@@ -145,14 +163,56 @@ export const executeConnectedEnvironmentHttpRequest = Effect.fn(
       cause: supervisor.target._tag,
     });
   }
-  return yield* executeAuthenticatedEnvironmentHttpRequest({
-    ...input,
+  return {
     prepared: prepared.value,
     signer: yield* Effect.serviceOption(ManagedRelay.ManagedRelayDpopSigner),
     remoteAuthorization: yield* Effect.serviceOption(
       RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization,
     ),
-  });
+  };
+});
+
+const decodeEnvironmentHttpCommonError = Schema.decodeUnknownEffect(EnvironmentHttpCommonError);
+
+export const executeConnectedEnvironmentRawHttpRequest = Effect.fn(
+  "clientRuntime.state.executeConnectedEnvironmentRawHttpRequest",
+)(function* <A, E, R>(
+  request: HttpClientRequest.HttpClientRequest,
+  timeoutMs: number,
+  read: (response: HttpClientResponse.HttpClientResponse) => Effect.Effect<A, E, R>,
+) {
+  const authorization = yield* connectedAuthorization;
+  const method = request.method as HttpMethod.HttpMethod;
+  return yield* traceEnvironmentRequest(
+    authorization.prepared,
+    executeAuthorizedRequest<
+      A,
+      E | HttpClientError.HttpClientError | EnvironmentHttpCommonError,
+      R | HttpClient.HttpClient
+    >({
+      ...authorization,
+      method,
+      timeoutMs,
+      requestInit: { redirect: "error" },
+      url: (baseUrl) => new URL(baseUrl).origin + request.url,
+      request: (url, headers) =>
+        HttpClient.execute(
+          request.pipe(HttpClientRequest.setUrl(url), HttpClientRequest.setHeaders({ ...headers })),
+        ).pipe(
+          Effect.flatMap(
+            Effect.fnUntraced(function* (response) {
+              if (response.status >= 200 && response.status < 300) return yield* read(response);
+              const error = yield* response.json.pipe(
+                Effect.flatMap(decodeEnvironmentHttpCommonError),
+                Effect.option,
+              );
+              if (Option.isSome(error)) return yield* error.value;
+              return yield* HttpClientResponse.filterStatusOk(response).pipe(Effect.flatMap(read));
+            }),
+          ),
+        ),
+    }),
+  );
 });
 
 const ENVIRONMENT_REQUEST_SPAN = "clientRuntime.state.executeAuthenticatedEnvironmentHttpRequest";
@@ -193,6 +253,36 @@ const executeEnvironmentRequest = Effect.fnUntraced(function* <
   RemoteEnvironmentRequestError,
   Effect.Services<ReturnType<typeof makeEnvironmentHttpApiGroupClient<Group>>> | R
 > {
+  return yield* executeAuthorizedRequest<
+    A,
+    E,
+    Effect.Services<ReturnType<typeof makeEnvironmentHttpApiGroupClient<Group>>> | R
+  >({
+    ...input,
+    url: (baseUrl) => input.url(makeEnvironmentHttpApiUrlBuilder(baseUrl)[input.group]),
+    request: (url, headers) =>
+      makeEnvironmentHttpApiGroupClient(new URL(url).origin, input.group).pipe(
+        Effect.flatMap((client) => input.request({ client, headers })),
+      ),
+  });
+});
+
+const executeAuthorizedRequest = Effect.fnUntraced(function* <A, E, R>(input: {
+  readonly prepared: Pick<
+    PreparedConnection,
+    "environmentId" | "httpBaseUrl" | "httpAuthorization" | "target"
+  >;
+  readonly signer: Option.Option<ManagedRelay.ManagedRelayDpopSigner["Service"]>;
+  readonly remoteAuthorization?: Option.Option<
+    RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization["Service"]
+  >;
+  readonly method: HttpMethod.HttpMethod;
+  readonly url: (baseUrl: string) => string;
+  readonly timeoutMs: number;
+  readonly requestInit?: RequestInit;
+  readonly request: (url: string, headers: EnvironmentHttpAuthHeaders) => Effect.Effect<A, E, R>;
+  readonly isUnauthorizedResponse?: (response: NoInfer<A>) => boolean;
+}): Effect.fn.Return<A, RemoteEnvironmentRequestError, R> {
   const supervisor = yield* Effect.serviceOption(EnvironmentSupervisor.EnvironmentSupervisor);
   const registry = yield* Effect.serviceOption(EnvironmentRegistry.EnvironmentRegistry);
   const reportHttpOriginTransportFailure = (failedOrigin: string) => {
@@ -231,8 +321,7 @@ const executeEnvironmentRequest = Effect.fnUntraced(function* <
 
   let httpBaseUrl = input.prepared.httpBaseUrl;
   let requestInFlight = false;
-  const requestUrlFor = (baseUrl: string) =>
-    input.url(makeEnvironmentHttpApiUrlBuilder(baseUrl)[input.group]);
+  const requestUrlFor = input.url;
   return yield* Effect.gen(function* () {
     let rejectedAccessToken: string | undefined;
     for (;;) {
@@ -273,7 +362,6 @@ const executeEnvironmentRequest = Effect.fnUntraced(function* <
       }
 
       const requestUrl = requestUrlFor(httpBaseUrl);
-      const client = yield* makeEnvironmentHttpApiGroupClient(httpBaseUrl, input.group);
       const headers = yield* buildEnvironmentAuthHeaders(
         authorization,
         input.method,
@@ -287,7 +375,7 @@ const executeEnvironmentRequest = Effect.fnUntraced(function* <
         withEnvironmentRequestInit(
           authorization,
           input.requestInit,
-          input.request({ client, headers }),
+          input.request(requestUrl, headers),
         ),
       ).pipe(Effect.result);
       requestInFlight = false;

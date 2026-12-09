@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>app.refresh-agents.desktop</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <name>Refresh</name>
+  <summary>Desktop GUI for coding agents (unofficial fork based on T3 Code)</summary>
+  <developer id="app.refresh-agents">
+    <name>Refresh Contributors</name>
+  </developer>
+  <description>
+    <p>
+      Refresh is an open-source desktop app for coding agents. Work with your
+      existing agent subscriptions, review code changes, and run commands in
+      your projects.
+    </p>
+    <p>
+      Refresh is an unofficial fork based on the MIT-licensed T3 Code source
+      code and is not affiliated with, endorsed by, or maintained by T3 Tools, Inc.
+    </p>
+  </description>
+  <launchable type="desktop-id">refresh.desktop</launchable>
+  <icon type="stock">refresh</icon>
+  <provides>
+    <binary>refresh</binary>
+  </provides>
+  <categories>
+    <category>Development</category>
+  </categories>
+  <url type="homepage">https://github.com/Dimon94/refresh</url>
+  <url type="bugtracker">https://github.com/Dimon94/refresh/issues</url>
+  <url type="vcs-browser">https://github.com/Dimon94/refresh</url>
+</component>

@@ -1,0 +1,7 @@
+{
+  "id": "repair4-shared-brand-export",
+  "upstreamPath": "packages/shared/package.json",
+  "summary": "Export Refresh branding identifiers to the Web, CLI and desktop packaging.",
+  "reason": "The About page and the applications it describes must share the same identifiers.",
+  "exitCondition": "Remove when upstream exposes its product identity through a shared configurable module."
+}

@@ -1,0 +1,7 @@
+{
+  "id": "repair2-desktop-preready-test",
+  "upstreamPath": "apps/desktop/src/app/DesktopPreReadyPlatform.test.ts",
+  "summary": "Cover the Refresh home stat and protocol in the desktop pre-ready test.",
+  "reason": "The desktop entry test needs the filesystem dependency for home initialization and the Refresh scheme.",
+  "exitCondition": "Remove when upstream tests support distribution-specific homes and protocols."
+}

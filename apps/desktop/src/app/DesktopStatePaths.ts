@@ -1,32 +1,18 @@
-import * as Option from "effect/Option";
+import { resolveRefreshHome } from "../../../server/src/refreshHome/home.mjs";
 
 export type JoinPath = (first: string, ...segments: string[]) => string;
 
-function normalizeConfiguredBaseDir(t3Home: Option.Option<string>): Option.Option<string> {
-  if (Option.isNone(t3Home)) {
-    return Option.none();
-  }
-  const trimmed = t3Home.value.trim();
-  return trimmed.length > 0 ? Option.some(trimmed) : Option.none();
-}
-
-export function resolveDesktopBaseDir(input: {
-  readonly homeDirectory: string;
-  readonly joinPath: JoinPath;
-  readonly t3Home: Option.Option<string>;
-}): string {
-  return Option.getOrElse(normalizeConfiguredBaseDir(input.t3Home), () =>
-    input.joinPath(input.homeDirectory, ".t3"),
-  );
-}
+export const resolveDesktopHome = (
+  env: Readonly<Record<string, string | undefined>>,
+  homeDirectory: string,
+) => resolveRefreshHome({ ...env, HOME: homeDirectory });
 
 export function resolveDesktopStateDir(input: {
   readonly baseDir: string;
   readonly isDevelopment: boolean;
   readonly joinPath: JoinPath;
-  readonly t3Home: Option.Option<string>;
+  readonly isExplicit: boolean;
 }): string {
-  const useDevSubdir =
-    input.isDevelopment && Option.isNone(normalizeConfiguredBaseDir(input.t3Home));
+  const useDevSubdir = input.isDevelopment && !input.isExplicit;
   return input.joinPath(input.baseDir, useDevSubdir ? "dev" : "userdata");
 }

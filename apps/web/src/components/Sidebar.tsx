@@ -306,6 +306,7 @@ import {
   SidebarSectionHeader,
   SidebarSectionPlaceholder,
 } from "./sidebar/SidebarListMarkers";
+import { SidebarPluginsSection } from "../plugins/SidebarPluginsSection";
 
 declare module "@tanstack/react-router" {
   interface HistoryState {
@@ -3555,6 +3556,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               activeSearchResultIndex={activeSearchResultIndex}
               onClearSearch={clearThreadSearch}
             />
+            <SidebarPluginsSection />
           </SidebarGroup>
         }
       >

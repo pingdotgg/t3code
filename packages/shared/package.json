@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./refreshBrand": "./src/refreshBrand.ts",
     "./read-aloud": "./src/readAloud.ts",
     "./formatBytes": {
       "types": "./src/formatBytes.ts",

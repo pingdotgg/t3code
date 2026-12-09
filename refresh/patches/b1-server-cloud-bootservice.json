@@ -1,0 +1,7 @@
+{
+  "id": "b1-server-cloud-bootservice",
+  "upstreamPath": "apps/server/src/cloud/bootService.ts",
+  "summary": "Pin the resolved Refresh home in managed service configuration.",
+  "reason": "Keep the launcher on the same state directory when the service manager has its own environment.",
+  "exitCondition": "Remove when upstream offers distribution-configurable home resolution and first-launch migration at this entrypoint."
+}

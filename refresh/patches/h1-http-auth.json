@@ -1,0 +1,7 @@
+{
+  "id": "h1-http-auth",
+  "upstreamPath": "apps/server/src/http.ts",
+  "summary": "Reuse the core raw-route session and scope check for plugin HTTP.",
+  "reason": "Plugin routes follow environment HTTP authentication and authorization.",
+  "exitCondition": "Remove when upstream exports reusable raw-route authorization."
+}

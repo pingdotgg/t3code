@@ -1,0 +1,7 @@
+{
+  "id": "w1-apps-web-src-components-settings-settingssidebarnav-tsx",
+  "upstreamPath": "apps/web/src/components/settings/SettingsSidebarNav.tsx",
+  "summary": "Add the Plugins section icon to the settings sidebar navigation.",
+  "reason": "SettingsSidebarNav maps every SettingsPath to its navigation icon.",
+  "exitCondition": "Remove when upstream provides a built-in Plugins settings section."
+}

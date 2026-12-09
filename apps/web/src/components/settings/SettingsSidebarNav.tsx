@@ -26,6 +26,7 @@ import {
   KeyRoundIcon,
   MicIcon,
   PaletteIcon,
+  PuzzleIcon,
   SearchIcon,
   ServerIcon,
   Settings2Icon,
@@ -38,6 +39,11 @@ import { resolveEventKeys } from "@t3tools/shared/keybindings";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
 
+import {
+  isPluginUnhealthy,
+  useLoadPluginHost,
+  usePluginHostSnapshot,
+} from "../../plugins/pluginHostStore";
 import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
 import { Kbd } from "../ui/kbd";
@@ -117,6 +123,7 @@ const SETTINGS_SECTION_ICONS: Readonly<
   "/settings/access": ShieldCheckIcon,
   "/settings/secrets": KeyRoundIcon,
   "/settings/maintenance": WrenchIcon,
+  "/settings/plugins": PuzzleIcon,
   "/settings/labs": FlaskConicalIcon,
   "/settings/about": InfoIcon,
   "/settings/archived": ArchiveIcon,
@@ -139,6 +146,9 @@ function SettingsSectionIcon({ to }: { to: SettingsPath }) {
 
 export function SettingsSidebarNav({ pathname }: { pathname: string }) {
   const gt = useGT();
+  useLoadPluginHost();
+  const { plugins } = usePluginHostSnapshot();
+  const hasPluginIssues = plugins.some(isPluginUnhealthy);
   const m = useMessages();
   const navArea = workspaceAreaProps("settings-nav", 0, gt`Settings sections`);
   const navigate = useNavigate();
@@ -445,7 +455,20 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
                                   onFocus={() => preloadSection(to)}
                                   onClick={() => handleSectionClick(to)}
                                 >
-                                  <Icon />
+                                  {to === "/settings/plugins" && hasPluginIssues ? (
+                                    <span className="relative inline-flex shrink-0">
+                                      <Icon className="size-4" />
+                                      <span
+                                        className="absolute -end-0.5 -top-0.5 size-2 rounded-full bg-destructive ring-1 ring-sidebar"
+                                        aria-hidden="true"
+                                      />
+                                      <span className="sr-only">
+                                        <T>Plugin issues</T>
+                                      </span>
+                                    </span>
+                                  ) : (
+                                    <Icon />
+                                  )}
                                   <span
                                     className={cn(
                                       "truncate",

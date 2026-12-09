@@ -1,0 +1,7 @@
+{
+  "id": "w1-apps-web-src-routetree-gen-ts",
+  "upstreamPath": "apps/web/src/routeTree.gen.ts",
+  "summary": "Include generated routes for /plugins/$pluginId and /settings/plugins.",
+  "reason": "TanStack Router generated route tree registers the Refresh plugin main and settings routes.",
+  "exitCondition": "Remove when upstream provides built-in plugin routes."
+}

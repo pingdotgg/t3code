@@ -11,9 +11,11 @@ import * as Option from "effect/Option";
 import * as Electron from "electron";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
+import { ensureInitializedHomeSync } from "../../../server/src/refreshHome/home.mjs";
 import * as DesktopEarlyElectronStartup from "./DesktopEarlyElectronStartup.ts";
 import { trimmedString } from "./DesktopConfig.ts";
 import { resolveDesktopAppBranding } from "./DesktopEnvironment.ts";
+import { resolveDesktopHome } from "./DesktopStatePaths.ts";
 import {
   appImageUrlHandlerPath,
   renderAppImageUrlHandler,
@@ -71,6 +73,8 @@ export const make = Effect.gen(function* () {
   const homeDirectory = yield* HostProcess.HomeDirectory;
   const linuxDesktopEntryConfig = yield* LinuxDesktopEntryConfig;
   return yield* Effect.sync((): DesktopPreReadyElectronOptions["Service"] => {
+    // Linux reads migrated settings before Chromium registers its schemes or starts writing state.
+    ensureInitializedHomeSync(resolveDesktopHome(process.env, homeDirectory));
     const linuxPasswordStoreCommandLine =
       platform === "linux"
         ? readCommandLineSwitchValue(Electron.app.commandLine, "password-store")

@@ -1,0 +1,7 @@
+{
+  "id": "c0-server-bin-cli",
+  "upstreamPath": "apps/server/src/binCli.ts",
+  "summary": "Register the `plugin` subcommand group on the root CLI command.",
+  "reason": "Provide the `refresh plugin add|remove|list|enable|disable` CLI entrypoint without duplicating CLI bootstrap.",
+  "exitCondition": "Remove when upstream T3 Code supports pluggable CLI subcommand registration."
+}

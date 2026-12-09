@@ -11,7 +11,6 @@ import {
 } from "@t3tools/contracts";
 import { fromJsonStringPretty, fromLenientJson } from "@t3tools/shared/schemaJson";
 import { BUILT_IN_THEME_IDS, UNPUBLISHABLE_THEME_IDS } from "@t3tools/shared/themePalettes";
-import * as Config from "effect/Config";
 import * as Console from "effect/Console";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -184,7 +183,6 @@ export class ThemeTargetMissingError extends Schema.TaggedError<ThemeTargetMissi
   }
 }
 
-const envT3Home = Config.String("T3CODE_HOME").pipe(Config.option);
 const DEV_STATE_PLACEHOLDER_URL = new URL("http://localhost");
 
 const hasLiveServer = (statePath: string) =>
@@ -194,19 +192,16 @@ const hasLiveServer = (statePath: string) =>
   );
 
 export const resolveSettingsPaths = Effect.fn(function* (explicitBaseDir: Option.Option<string>) {
-  const envHome = Option.filter(yield* envT3Home, (value) => value.trim().length > 0);
-  const configuredBaseDir = Option.orElse(explicitBaseDir, () => envHome);
-  const baseDir = yield* resolveBaseDir(Option.getOrUndefined(configuredBaseDir));
+  const home = yield* resolveBaseDir(Option.getOrUndefined(explicitBaseDir));
+  yield* ServerConfig.initializeRefreshHome(home);
+  const { baseDir, isExplicit } = home;
   const userdataPaths = yield* ServerConfig.deriveServerPaths(baseDir, undefined, {
-    baseDirIsExplicit: Option.isSome(configuredBaseDir),
+    baseDirIsExplicit: isExplicit,
   });
   // A dev server with an implicit home keeps its state in `dev`; follow it unless a
   // `userdata` server is running too, the same order `t3 pair` checks.
   let derivedPaths = userdataPaths;
-  if (
-    Option.isNone(configuredBaseDir) &&
-    !(yield* hasLiveServer(userdataPaths.serverRuntimeStatePath))
-  ) {
+  if (!isExplicit && !(yield* hasLiveServer(userdataPaths.serverRuntimeStatePath))) {
     const devPaths = yield* ServerConfig.deriveServerPaths(baseDir, DEV_STATE_PLACEHOLDER_URL);
     if (yield* hasLiveServer(devPaths.serverRuntimeStatePath)) derivedPaths = devPaths;
   }

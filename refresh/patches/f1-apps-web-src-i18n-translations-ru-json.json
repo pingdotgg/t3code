@@ -1,0 +1,7 @@
+{
+  "id": "f1-apps-web-src-i18n-translations-ru-json",
+  "upstreamPath": "apps/web/src/i18n/translations/ru.json",
+  "summary": "Regenerate web i18n catalog for Refresh sidebar and About page attribution copy.",
+  "reason": "Keep all translation catalogs synchronized with new Refresh UI copy.",
+  "exitCondition": "Retain while Refresh maintains custom user-facing i18n strings."
+}

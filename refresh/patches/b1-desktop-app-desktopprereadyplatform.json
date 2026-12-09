@@ -1,0 +1,7 @@
+{
+  "id": "b1-desktop-app-desktopprereadyplatform",
+  "upstreamPath": "apps/desktop/src/app/DesktopPreReadyPlatform.ts",
+  "summary": "Initialize the Refresh home before the desktop runtime starts.",
+  "reason": "Linux must read migrated settings before Electron enters its ready lifecycle.",
+  "exitCondition": "Remove when upstream offers distribution-configurable home resolution and first-launch migration at this entrypoint."
+}

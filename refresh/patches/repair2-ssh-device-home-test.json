@@ -1,0 +1,7 @@
+{
+  "id": "repair2-ssh-device-home-test",
+  "upstreamPath": "apps/server/src/device/sshDeviceScript.test.ts",
+  "summary": "Exercise SSH hub startup under the Refresh default and overridden homes.",
+  "reason": "The SSH fixture layout must match the remote Refresh home resolution.",
+  "exitCondition": "Remove when upstream ships the same configurable device home and tests both paths."
+}

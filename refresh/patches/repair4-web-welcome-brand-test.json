@@ -1,0 +1,7 @@
+{
+  "id": "repair4-web-welcome-brand-test",
+  "upstreamPath": "apps/web/src/components/onboarding/WelcomePage.import.browser.test.tsx",
+  "summary": "Cover the Refresh name in the Welcome page browser test.",
+  "reason": "Guard against reintroducing the upstream product name when updating the Welcome page.",
+  "exitCondition": "Remove when the upstream Welcome page accepts the host product name and tests its branding."
+}

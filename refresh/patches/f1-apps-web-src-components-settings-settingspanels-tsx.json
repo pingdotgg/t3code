@@ -1,0 +1,7 @@
+{
+  "id": "f1-apps-web-src-components-settings-settingspanels-tsx",
+  "upstreamPath": "apps/web/src/components/settings/SettingsPanels.tsx",
+  "summary": "Mount AboutSettingsNotice and update Legal copy in AboutSettingsPanel to Refresh.",
+  "reason": "Display prominent unofficial fork notice and full upstream MIT license text on the About page.",
+  "exitCondition": "Retain while Refresh ships its own About page attribution."
+}

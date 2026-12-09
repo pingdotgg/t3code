@@ -1,0 +1,7 @@
+{
+  "id": "b1-server-config",
+  "upstreamPath": "apps/server/src/config.ts",
+  "summary": "Expose Refresh home initialization at the Effect boundary.",
+  "reason": "Report initialization failures before server or CLI helpers write state.",
+  "exitCondition": "Remove when upstream offers distribution-configurable home resolution and first-launch migration at this entrypoint."
+}

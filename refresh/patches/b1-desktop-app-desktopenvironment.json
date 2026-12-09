@@ -1,0 +1,7 @@
+{
+  "id": "b1-desktop-app-desktopenvironment",
+  "upstreamPath": "apps/desktop/src/app/DesktopEnvironment.ts",
+  "summary": "Derive desktop state paths from the Refresh home resolver.",
+  "reason": "Give desktop settings and the backend the same configuration.",
+  "exitCondition": "Remove when upstream offers distribution-configurable home resolution and first-launch migration at this entrypoint."
+}

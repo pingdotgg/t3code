@@ -1,0 +1,7 @@
+{
+  "id": "f1-scripts-build-desktop-artifact-test-ts",
+  "upstreamPath": "scripts/build-desktop-artifact.test.ts",
+  "summary": "Update desktop artifact tests to verify Refresh productName, app.refresh-agents.desktop appId, refresh/refresh-dev protocols, and LICENSE/NOTICE resources.",
+  "reason": "Keep desktop build configuration tests aligned with Refresh branding requirements (S9).",
+  "exitCondition": "Retain while Refresh customizes desktop packaging identity."
+}

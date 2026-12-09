@@ -1,0 +1,7 @@
+{
+  "id": "repair4-web-welcome-brand",
+  "upstreamPath": "apps/web/src/components/onboarding/WelcomePage.tsx",
+  "summary": "Use the Refresh product name in localized Welcome page copy.",
+  "reason": "Welcome should identify the running application consistently with the rest of Refresh.",
+  "exitCondition": "Remove when the upstream Welcome page accepts the host product name."
+}

@@ -1,0 +1,18 @@
+{
+  "name": "@refresh-fixtures/install-fail-plugin",
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "postinstall": "node -e \"process.exit(1)\""
+  },
+  "engines": {
+    "refresh": "^0.1.0"
+  },
+  "refresh": {
+    "id": "fixture.install-fail",
+    "title": "Install Fail Fixture Plugin",
+    "slots": [
+      "sidebar"
+    ]
+  }
+}

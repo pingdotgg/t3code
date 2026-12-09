@@ -1,0 +1,7 @@
+{
+  "id": "f1-scripts-build-desktop-artifact-ts",
+  "upstreamPath": "scripts/build-desktop-artifact.ts",
+  "summary": "Update desktop bundle ID, productName, URL schemes, artifact names, Linux metainfo, and LICENSE/NOTICE extraResources for Refresh.",
+  "reason": "Ensure packaged desktop builds identify as Refresh (app.refresh-agents.desktop, refresh:// and refresh-dev://) and include fork notice and MIT license.",
+  "exitCondition": "Retain while Refresh builds its own desktop artifacts from upstream T3 Code."
+}

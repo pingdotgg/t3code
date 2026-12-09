@@ -1,0 +1,7 @@
+{
+  "id": "b1-server-servicelauncher",
+  "upstreamPath": "apps/server/src/serviceLauncher.ts",
+  "summary": "Resolve the launcher home and pin it for child servers.",
+  "reason": "Keep launcher records and child state in the same directory across managed restarts.",
+  "exitCondition": "Remove when upstream offers distribution-configurable home resolution and first-launch migration at this entrypoint."
+}

@@ -1,0 +1,7 @@
+{
+  "id": "f1-apps-server-package-json",
+  "upstreamPath": "apps/server/package.json",
+  "summary": "Expose CLI entrypoint as refresh while keeping internal package name unchanged.",
+  "reason": "Provide the refresh CLI command for Refresh users without renaming internal workspace packages.",
+  "exitCondition": "Retain while Refresh distributes its CLI from apps/server."
+}

@@ -1,0 +1,7 @@
+{
+  "id": "h1-server",
+  "upstreamPath": "apps/server/src/server.ts",
+  "summary": "Provide the Refresh plugin host and mount its routes.",
+  "reason": "Startup and HTTP must share the same per-server plugin state.",
+  "exitCondition": "Remove when upstream provides a plugin lifecycle and HTTP registration seam."
+}

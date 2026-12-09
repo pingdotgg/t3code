@@ -1,0 +1,7 @@
+{
+  "id": "f1-apps-web-src-components-sidebar-sidebarchrome-tsx",
+  "upstreamPath": "apps/web/src/components/sidebar/SidebarChrome.tsx",
+  "summary": "Replace sidebar brand mark and label with Refresh icon and name while preserving layout.",
+  "reason": "Remove upstream T3 wordmark from user-facing sidebar header per TRADEMARK.md.",
+  "exitCondition": "Retain while Refresh provides its own web UI branding."
+}

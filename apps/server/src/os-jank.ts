@@ -12,6 +12,7 @@ import {
   setWindowsPath,
   WindowsShellEnvironment,
 } from "@t3tools/shared/shell";
+import * as Config from "effect/Config";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -23,6 +24,8 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- the shared login shell probe runs synchronously through execFileSync.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeOS from "node:os";
+
+import { resolveRefreshHome } from "./refreshHome/home.mjs";
 
 function logPathHydrationWarning(message: string, error?: unknown): void {
   process.stderr.write(
@@ -299,10 +302,27 @@ export const expandHomePath = Effect.fn(function* (input: string) {
   return input;
 });
 
-export const resolveBaseDir = Effect.fn(function* (raw: string | undefined) {
-  const { join, resolve } = yield* Path.Path;
-  if (!raw || raw.trim().length === 0) {
-    return join(yield* HostProcess.HomeDirectory, ".t3");
-  }
-  return resolve(yield* expandHomePath(raw.trim()));
+const RefreshHomeEnvironment = Config.all({
+  REFRESH_HOME: Config.String("REFRESH_HOME").pipe(
+    Config.option,
+    Config.map(Option.getOrUndefined),
+  ),
+  T3CODE_HOME: Config.String("T3CODE_HOME").pipe(Config.option, Config.map(Option.getOrUndefined)),
+});
+
+export const resolveBaseDir = Effect.fn("resolveBaseDir")(function* (
+  cliBaseDir?: string,
+  options?: {
+    readonly env?: Readonly<NodeJS.ProcessEnv>;
+    readonly homeDirectory?: string;
+  },
+) {
+  return resolveRefreshHome(
+    {
+      ...(options?.env ?? (yield* RefreshHomeEnvironment)),
+      HOME: options?.homeDirectory ?? (yield* HostProcess.HomeDirectory),
+    },
+    cliBaseDir,
+    { paths: yield* Path.Path, cwd: yield* HostProcess.WorkingDirectory },
+  );
 });

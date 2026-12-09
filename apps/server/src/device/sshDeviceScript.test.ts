@@ -116,26 +116,32 @@ it.effect("preserves shell metacharacters and newlines in remote arguments", () 
   }),
 );
 
-it.effect("starts the hub requiring a session token and reports the one it printed", () =>
+it.effect.each([
+  { label: "default Refresh home", override: undefined },
+  { label: "REFRESH_HOME override", override: "device-home" },
+])("starts the hub requiring a session token in the $label", ({ override }) =>
   Effect.gen(function* () {
     if ((yield* HostProcess.Platform) === "win32") return;
     yield* Effect.promise(async () => {
       const home = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-ssh-hub-"));
+      const baseDir = NodePath.join(home, override ?? ".refresh");
       const run = (mode: "start" | "stop") =>
         NodeChildProcess.spawnSync(process.execPath, [], {
           input: remoteDeviceScript("owner", mode),
           env: {
             HOME: home,
+            REFRESH_HOME: override === undefined ? undefined : baseDir,
             PATH: `${NodePath.join(home, "bin")}:/usr/bin:/bin`,
             ANDROID_HOME: NodePath.join(home, "sdk"),
           },
           encoding: "utf8",
         });
       try {
-        const state = NodePath.join(home, ".t3/device/hosts/owner");
+        const state = NodePath.join(baseDir, "device", "hosts", "owner");
         const install = NodePath.join(
-          home,
-          ".t3/device/tools",
+          baseDir,
+          "device",
+          "tools",
           `expo-device-hub@${DEVICE_HUB_VERSION}`,
         );
         const entry = NodePath.join(install, "node_modules/expo-device-hub/dist/server/cli.mjs");

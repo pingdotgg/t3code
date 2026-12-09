@@ -1,0 +1,7 @@
+{
+  "id": "c0-shared-semver",
+  "upstreamPath": "packages/shared/src/semver.ts",
+  "summary": "Export the `satisfiesRefreshEngineRange` signature stub for plugin engines.refresh compatibility checks.",
+  "reason": "Keep Refresh plugin SemVer range validation co-located with the existing shared semver utilities.",
+  "exitCondition": "Remove if plugin SemVer range validation moves to a standalone Refresh plugin host package."
+}

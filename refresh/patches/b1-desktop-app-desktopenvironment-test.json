@@ -1,0 +1,7 @@
+{
+  "id": "b1-desktop-app-desktopenvironment-test",
+  "upstreamPath": "apps/desktop/src/app/DesktopEnvironment.test.ts",
+  "summary": "Expect the Refresh default in the desktop path test.",
+  "reason": "Cover the original development and production state split under the relocated home.",
+  "exitCondition": "Remove when upstream offers distribution-configurable home resolution and first-launch migration at this entrypoint."
+}

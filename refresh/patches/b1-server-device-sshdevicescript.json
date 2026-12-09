@@ -1,0 +1,7 @@
+{
+  "id": "b1-server-device-sshdevicescript",
+  "upstreamPath": "apps/server/src/device/sshDeviceScript.ts",
+  "summary": "Resolve and initialize Refresh device state on the remote host.",
+  "reason": "Share the host home policy with SSH bootstraps that do not have Refresh installed.",
+  "exitCondition": "Remove when upstream offers distribution-configurable home resolution and first-launch migration at this entrypoint."
+}

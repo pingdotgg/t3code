@@ -1,0 +1,7 @@
+{
+  "id": "b1-server-cli-app",
+  "upstreamPath": "apps/server/src/cli/app.ts",
+  "summary": "Resolve activation sockets in the selected Refresh home.",
+  "reason": "Reach the running desktop with the same override precedence as its launcher.",
+  "exitCondition": "Remove when upstream offers distribution-configurable home resolution and first-launch migration at this entrypoint."
+}

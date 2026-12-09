@@ -1,0 +1,7 @@
+{
+  "id": "f1-license",
+  "upstreamPath": "LICENSE",
+  "summary": "Retain full upstream MIT license text and add Refresh Contributors copyright line.",
+  "reason": "Preserve upstream T3 Tools Inc. MIT license while attributing Refresh fork additions.",
+  "exitCondition": "Retain for the lifetime of the Refresh fork."
+}

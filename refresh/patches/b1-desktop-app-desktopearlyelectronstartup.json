@@ -1,0 +1,7 @@
+{
+  "id": "b1-desktop-app-desktopearlyelectronstartup",
+  "upstreamPath": "apps/desktop/src/app/DesktopEarlyElectronStartup.ts",
+  "summary": "Resolve Chromium settings from the Refresh home.",
+  "reason": "Make the pre-ready Linux settings lookup agree with the desktop and backend paths.",
+  "exitCondition": "Remove when upstream offers distribution-configurable home resolution and first-launch migration at this entrypoint."
+}

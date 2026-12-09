@@ -1,0 +1,7 @@
+{
+  "id": "h1-runtime-startup",
+  "upstreamPath": "apps/server/src/serverRuntimeStartup.ts",
+  "summary": "Boot Refresh plugins before accepting commands.",
+  "reason": "Activation and safe mode must finish before plugin routes are visible.",
+  "exitCondition": "Remove when upstream exposes a pre-readiness plugin startup callback."
+}

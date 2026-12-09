@@ -63,6 +63,8 @@
         "scripts/update-test-shard-weights.ts",
         "scripts/verify-background-live.ts",
         "src/provider/testFixtures/*.mjs",
+        // Plugin tests load fixture entry points dynamically from their manifest paths.
+        "src/plugins/fixtures/*/{client,server}.mjs",
         // graphqlgen reads its config.
         "graphql.config.ts",
       ],

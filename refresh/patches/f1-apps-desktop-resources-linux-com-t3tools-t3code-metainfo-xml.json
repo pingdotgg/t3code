@@ -1,0 +1,7 @@
+{
+  "id": "f1-apps-desktop-resources-linux-com-t3tools-t3code-metainfo-xml",
+  "upstreamPath": "apps/desktop/resources/linux/com.t3tools.t3code.metainfo.xml",
+  "summary": "Replace upstream desktop installer/DMG/Linux metainfo resources with Refresh branding.",
+  "reason": "Remove T3 Code trademarked artwork and desktop metadata from packaged desktop builds.",
+  "exitCondition": "Retain while Refresh packages desktop installers."
+}

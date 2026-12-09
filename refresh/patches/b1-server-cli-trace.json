@@ -1,0 +1,7 @@
+{
+  "id": "b1-server-cli-trace",
+  "upstreamPath": "apps/server/src/cli/trace.ts",
+  "summary": "Find default trace files in the selected Refresh home.",
+  "reason": "Keep the CLI trace lookup aligned with server configuration.",
+  "exitCondition": "Remove when upstream offers distribution-configurable home resolution and first-launch migration at this entrypoint."
+}

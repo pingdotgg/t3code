@@ -1,0 +1,7 @@
+{
+  "id": "repair2-knip-plugin-fixtures",
+  "upstreamPath": "knip.jsonc",
+  "summary": "Declare Refresh plugin fixture entry points in Knip.",
+  "reason": "Plugin tests load modules by manifest path outside Knip's static import graph.",
+  "exitCondition": "Remove when the plugin fixtures are covered by upstream Knip configuration or have static importers."
+}

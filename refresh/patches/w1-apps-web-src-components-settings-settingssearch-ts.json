@@ -1,0 +1,7 @@
+{
+  "id": "w1-apps-web-src-components-settings-settingssearch-ts",
+  "upstreamPath": "apps/web/src/components/settings/settingsSearch.ts",
+  "summary": "Register /settings/plugins in settings navigation and search.",
+  "reason": "Users need a Settings section to inspect Refresh plugin config, slots, and safe-mode errors.",
+  "exitCondition": "Remove when upstream provides a built-in Plugins settings section."
+}

@@ -1,0 +1,46 @@
+{
+  "name": "@refresh-fixtures/valid-plugin",
+  "version": "0.1.0",
+  "type": "module",
+  "engines": {
+    "refresh": "^0.1.0"
+  },
+  "refresh": {
+    "id": "fixture.valid",
+    "title": "Valid Fixture Plugin",
+    "icon": "puzzle",
+    "server": "./server.mjs",
+    "client": "./client.mjs",
+    "slots": [
+      "sidebar",
+      "main",
+      "config"
+    ],
+    "configSchema": {
+      "enabledFeature": {
+        "type": "boolean",
+        "label": "Enable feature",
+        "default": true
+      },
+      "apiEndpoint": {
+        "type": "string",
+        "label": "API endpoint",
+        "default": "https://example.invalid"
+      },
+      "refreshInterval": {
+        "type": "number",
+        "label": "Refresh interval",
+        "default": 30
+      },
+      "mode": {
+        "type": "enum",
+        "label": "Mode",
+        "options": [
+          "compact",
+          "detailed"
+        ],
+        "default": "compact"
+      }
+    }
+  }
+}

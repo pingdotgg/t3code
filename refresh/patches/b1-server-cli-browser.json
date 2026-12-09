@@ -1,0 +1,7 @@
+{
+  "id": "b1-server-cli-browser",
+  "upstreamPath": "apps/server/src/cli/browser.ts",
+  "summary": "Resolve browser setup from the selected Refresh home.",
+  "reason": "Retain explicit home overrides across sudo while leaving the invoking user’s default intact.",
+  "exitCondition": "Remove when upstream offers distribution-configurable home resolution and first-launch migration at this entrypoint."
+}

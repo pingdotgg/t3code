@@ -1,0 +1,7 @@
+{
+  "id": "b1-desktop-app-desktopstatepaths",
+  "upstreamPath": "apps/desktop/src/app/DesktopStatePaths.ts",
+  "summary": "Delegate desktop home selection to the shared resolver.",
+  "reason": "Use the server migration contract on both sides of the desktop bootstrap.",
+  "exitCondition": "Remove when upstream offers distribution-configurable home resolution and first-launch migration at this entrypoint."
+}

@@ -1,0 +1,60 @@
+import type { PluginConfigSchema, PluginSlotKind, PluginStatus } from "@t3tools/contracts";
+import type { ComponentType } from "react";
+
+export const ALLOWED_PLUGIN_SLOTS = [
+  "sidebar",
+  "main",
+  "config",
+] as const satisfies ReadonlyArray<PluginSlotKind>;
+
+const ALLOWED_PLUGIN_SLOT_SET: ReadonlySet<string> = new Set(ALLOWED_PLUGIN_SLOTS);
+
+export function isAllowedPluginSlot(slot: string): slot is PluginSlotKind {
+  return ALLOWED_PLUGIN_SLOT_SET.has(slot);
+}
+
+export interface PluginSlotProps {
+  readonly pluginId: string;
+  readonly title: string;
+  readonly apiBaseUrl: string;
+}
+
+export type PluginSlotComponent = ComponentType<PluginSlotProps>;
+
+export interface PluginClientModule {
+  readonly slots?: Partial<Record<PluginSlotKind, PluginSlotComponent>>;
+}
+
+export type PluginLoadState = "idle" | "loading" | "loaded" | "rejected" | "error";
+
+export interface LoadedPluginEntry {
+  readonly pluginId: string;
+  readonly title: string;
+  readonly icon?: string;
+  readonly clientUrl?: string;
+  readonly activationId?: string;
+  readonly slots: ReadonlyArray<PluginSlotKind>;
+  readonly declaredSlots: ReadonlyArray<string>;
+  readonly status: PluginStatus;
+  readonly lastError?: string;
+  readonly configSchema?: PluginConfigSchema;
+  readonly loadState: PluginLoadState;
+  readonly loadError?: string;
+  readonly renderError?: string;
+  readonly module?: PluginClientModule;
+}
+
+export interface PluginHostErrorRecord {
+  readonly pluginId: string;
+  readonly stage: "manifest" | "load" | "render";
+  readonly message: string;
+  readonly timestamp: number;
+}
+
+export interface PluginHostSnapshot {
+  readonly status: "idle" | "loading" | "ready" | "error";
+  readonly hostVersion: string | null;
+  readonly plugins: ReadonlyArray<LoadedPluginEntry>;
+  readonly errors: ReadonlyArray<PluginHostErrorRecord>;
+  readonly fetchError: string | null;
+}

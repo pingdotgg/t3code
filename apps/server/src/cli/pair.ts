@@ -272,60 +272,47 @@ interface DiscoveredPairTarget {
 const discoverPairTarget = Effect.fn("pair.discoverPairTarget")(function* (
   explicitBaseDir: string | undefined,
 ) {
-  const bases: Array<string> = [];
-  let inLinkedWorktree = false;
   const hasExplicitBaseDir = explicitBaseDir !== undefined && explicitBaseDir.trim().length > 0;
-  if (hasExplicitBaseDir) {
-    bases.push(yield* resolveBaseDir(explicitBaseDir));
-  } else {
-    // Same precedence as dev-runner: inside a linked worktree only its own
-    // `.t3` counts. Minting opens the target database with this checkout's
-    // migrations, so falling back to the shared home could migrate the live
-    // install with unreleased schema.
-    const worktreeHome = yield* resolveWorktreeT3Home(yield* HostProcess.WorkingDirectory);
-    if (worktreeHome !== undefined) {
-      bases.push(worktreeHome);
-      inLinkedWorktree = true;
-    } else {
-      const envHome = yield* Config.String("T3CODE_HOME").pipe(Config.option);
-      bases.push(yield* resolveBaseDir(Option.getOrUndefined(envHome)));
-    }
-  }
+  const refreshHome = yield* Config.option(Config.String("REFRESH_HOME"));
+  // An inherited T3CODE_HOME must not point a linked worktree at the live database.
+  const worktreeHome =
+    hasExplicitBaseDir || Option.exists(refreshHome, (value) => value.trim().length > 0)
+      ? undefined
+      : yield* resolveWorktreeT3Home(yield* HostProcess.WorkingDirectory);
+  const baseDir = worktreeHome ?? (yield* resolveBaseDir(explicitBaseDir)).baseDir;
 
   const checkedStatePaths: Array<string> = [];
-  for (const baseDir of new Set(bases)) {
-    for (const variant of ["userdata", "dev"] as const) {
-      const derivedPaths = yield* ServerConfig.deriveServerPaths(
-        baseDir,
-        variant === "dev" ? DEV_VARIANT_PLACEHOLDER_URL : undefined,
-        {},
-      );
-      const statePath = derivedPaths.serverRuntimeStatePath;
-      checkedStatePaths.push(statePath);
-      const state = yield* readPersistedServerRuntimeState(statePath);
-      if (Option.isNone(state)) {
-        continue;
-      }
-      // A dead server's port may be reused; do not mint tokens in its old database for another server.
-      if (!isProcessAlive(state.value.pid)) {
-        continue;
-      }
-      const probed = yield* probeEnvironmentDescriptor(state.value.origin);
-      if (probed._tag !== "descriptor") {
-        continue;
-      }
-      return {
-        baseDir,
-        variant,
-        state: state.value,
-        descriptor: probed.descriptor,
-      } satisfies DiscoveredPairTarget;
+  for (const variant of ["userdata", "dev"] as const) {
+    const derivedPaths = yield* ServerConfig.deriveServerPaths(
+      baseDir,
+      variant === "dev" ? DEV_VARIANT_PLACEHOLDER_URL : undefined,
+      {},
+    );
+    const statePath = derivedPaths.serverRuntimeStatePath;
+    checkedStatePaths.push(statePath);
+    const state = yield* readPersistedServerRuntimeState(statePath);
+    if (Option.isNone(state)) {
+      continue;
     }
+    // A dead server's port may be reused; do not mint tokens in its old database for another server.
+    if (!isProcessAlive(state.value.pid)) {
+      continue;
+    }
+    const probed = yield* probeEnvironmentDescriptor(state.value.origin);
+    if (probed._tag !== "descriptor") {
+      continue;
+    }
+    return {
+      baseDir,
+      variant,
+      state: state.value,
+      descriptor: probed.descriptor,
+    } satisfies DiscoveredPairTarget;
   }
   const baseDirArgs = hasExplicitBaseDir ? ["--base-dir", explicitBaseDir] : [];
   return yield* new NoRunningServerError({
     checkedStatePaths,
-    inLinkedWorktree,
+    inLinkedWorktree: worktreeHome !== undefined,
     serveCommand: (yield* resolveHostCliCommand("serve", baseDirArgs)).command,
     connectCommand: (yield* resolveHostCliCommand("connect", baseDirArgs)).command,
   });

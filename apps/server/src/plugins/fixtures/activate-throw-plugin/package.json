@@ -1,0 +1,17 @@
+{
+  "name": "@refresh-fixtures/activate-throw-plugin",
+  "version": "0.1.0",
+  "type": "module",
+  "engines": {
+    "refresh": "^0.1.0"
+  },
+  "refresh": {
+    "id": "fixture.activate-throw",
+    "title": "Activate Throw Fixture Plugin",
+    "server": "./server.mjs",
+    "slots": [
+      "sidebar",
+      "main"
+    ]
+  }
+}

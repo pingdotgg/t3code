@@ -1,0 +1,7 @@
+{
+  "id": "w1-apps-web-src-components-sidebar-tsx",
+  "upstreamPath": "apps/web/src/components/Sidebar.tsx",
+  "summary": "Mount the Refresh plugin sidebar section and keep-alive host.",
+  "reason": "Enabled sidebar plugins need a persistent navigation section and keep-alive portal host in the app shell.",
+  "exitCondition": "Remove when upstream provides a built-in plugin sidebar slot and keep-alive host."
+}

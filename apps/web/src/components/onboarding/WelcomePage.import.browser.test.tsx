@@ -404,6 +404,13 @@ it("reads no agent history until Find my projects is pressed, which can also all
   await vi.waitFor(() => button("Import 2 projects and start"));
 });
 
+it("uses Refresh branding on the Welcome page", async () => {
+  using _now = setup();
+  await using _screen = await mountWelcome({ findProjects: false });
+  expect(pageText()).toMatch(/Refresh can read your .* session history/);
+  expect(pageText()).not.toContain("T3 Code");
+});
+
 it("completes accepted imports when permission is revoked after the final server write", async () => {
   using _now = setup();
   appAtomRegistry.set(candidatesAtom(), [candidate("/projects/first")]);

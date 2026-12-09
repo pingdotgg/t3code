@@ -1,0 +1,7 @@
+{
+  "id": "f1-apps-desktop-package-json",
+  "upstreamPath": "apps/desktop/package.json",
+  "summary": "Set desktop productName to Refresh.",
+  "reason": "Rebrand packaged desktop application name to Refresh per TRADEMARK.md.",
+  "exitCondition": "Retain as long as Refresh ships as an unofficial fork of T3 Code."
+}

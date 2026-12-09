@@ -1,0 +1,7 @@
+{
+  "id": "b1-desktop-wsl-desktopwslenvironment",
+  "upstreamPath": "apps/desktop/src/wsl/DesktopWslEnvironment.ts",
+  "summary": "Use the distro override and stage implicit WSL runtimes outside the data home.",
+  "reason": "Avoid creating the implicit Refresh home before the WSL server can migrate it.",
+  "exitCondition": "Remove when upstream offers distribution-configurable home resolution and first-launch migration at this entrypoint."
+}

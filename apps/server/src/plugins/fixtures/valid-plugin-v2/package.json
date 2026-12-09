@@ -1,0 +1,20 @@
+{
+  "name": "@refresh-fixtures/valid-plugin",
+  "version": "0.2.0",
+  "type": "module",
+  "engines": {
+    "refresh": "^0.2.0"
+  },
+  "refresh": {
+    "id": "fixture.valid",
+    "title": "Valid Fixture Plugin v2",
+    "icon": "puzzle",
+    "server": "./server.mjs",
+    "client": "./client.mjs",
+    "slots": [
+      "sidebar",
+      "main",
+      "config"
+    ]
+  }
+}

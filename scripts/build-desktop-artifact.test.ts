@@ -895,7 +895,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     });
 
     assert.deepStrictEqual(configuration, {
-      appId: "com.t3tools.t3code",
+      appId: "app.refresh-agents.desktop",
       teamId: "ABC1234567",
       rpDomains: ["example.clerk.accounts.dev"],
       provisioningProfilePath: "/tmp/t3code.provisionprofile",
@@ -918,7 +918,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       "clerk.example.com",
       "example.clerk.accounts.dev",
     ]);
-    assert.include(entitlements, "<string>ABC1234567.com.t3tools.t3code</string>");
+    assert.include(entitlements, "<string>ABC1234567.app.refresh-agents.desktop</string>");
     assert.include(entitlements, "<string>webcredentials:clerk.example.com</string>");
     assert.include(entitlements, "<string>webcredentials:example.clerk.accounts.dev</string>");
     assert.include(entitlements, "<key>com.apple.security.cs.allow-jit</key>");
@@ -1058,5 +1058,62 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         assert.equal(hash, `${NodeCrypto.createHash("sha256").update(source).digest("hex")}\n`);
       }),
     ),
+  );
+
+  it.effect("configures Refresh productName, appId, protocols, and legal resources", () =>
+    Effect.gen(function* () {
+      const macConfig = yield* createBuildConfig(
+        "mac",
+        "dmg",
+        "0.1.15",
+        false,
+        false,
+        undefined,
+        undefined,
+      );
+      const linuxConfig = yield* createBuildConfig(
+        "linux",
+        "AppImage",
+        "0.1.15",
+        false,
+        false,
+        undefined,
+        undefined,
+      );
+
+      assert.equal(macConfig.productName, "Refresh");
+      assert.equal(macConfig.appId, "app.refresh-agents.desktop");
+      assert.equal(linuxConfig.productName, "Refresh");
+      assert.equal(linuxConfig.appId, "app.refresh-agents.desktop");
+
+      const macProtocols = (
+        macConfig.mac as { protocols: ReadonlyArray<{ name: string; schemes: string[] }> }
+      ).protocols;
+      assert.deepStrictEqual(macProtocols[0], {
+        name: "Refresh",
+        schemes: ["refresh", "refresh-dev"],
+      });
+
+      const linuxProtocols = (
+        linuxConfig.linux as { protocols: ReadonlyArray<{ name: string; schemes: string[] }> }
+      ).protocols;
+      assert.deepStrictEqual(linuxProtocols, [
+        {
+          name: "Refresh",
+          schemes: ["refresh", "refresh-dev"],
+        },
+      ]);
+
+      const extraResources = macConfig.extraResources as ReadonlyArray<{
+        from: string;
+        to: string;
+      }>;
+      assert.isTrue(
+        extraResources.some((entry) => entry.from === "LICENSE" && entry.to === "LICENSE"),
+      );
+      assert.isTrue(
+        extraResources.some((entry) => entry.from === "NOTICE" && entry.to === "NOTICE"),
+      );
+    }),
   );
 });

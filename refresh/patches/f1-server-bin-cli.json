@@ -1,0 +1,7 @@
+{
+  "id": "f1-server-bin-cli",
+  "upstreamPath": "apps/server/src/binCli.ts",
+  "summary": "Name the root CLI command `refresh` so `refresh --help` shows the Refresh entrypoint.",
+  "reason": "DD-734 rebrands the user-visible CLI entrypoint to `refresh`; the package bin alone does not change the help output.",
+  "exitCondition": "Remove when Refresh stops shipping its own CLI entrypoint name or upstream makes the root command name configurable."
+}

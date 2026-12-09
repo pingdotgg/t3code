@@ -1,0 +1,7 @@
+{
+  "id": "f1-apps-desktop-src-electron-electronprotocol-ts",
+  "upstreamPath": "apps/desktop/src/electron/ElectronProtocol.ts",
+  "summary": "Switch Electron desktop protocol schemes to refresh and refresh-dev.",
+  "reason": "Isolate Refresh desktop URL schemes from upstream t3code/t3code-dev.",
+  "exitCondition": "Retain while Refresh registers its own desktop custom protocol schemes."
+}

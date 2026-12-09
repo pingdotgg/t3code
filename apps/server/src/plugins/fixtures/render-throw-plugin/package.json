@@ -1,0 +1,17 @@
+{
+  "name": "@refresh-fixtures/render-throw-plugin",
+  "version": "0.1.0",
+  "type": "module",
+  "engines": {
+    "refresh": "^0.1.0"
+  },
+  "refresh": {
+    "id": "fixture.render-throw",
+    "title": "Render Throw Fixture Plugin",
+    "client": "./client.mjs",
+    "slots": [
+      "sidebar",
+      "main"
+    ]
+  }
+}

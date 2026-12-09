@@ -1,0 +1,16 @@
+{
+  "name": "@refresh-fixtures/unknown-slot-plugin",
+  "version": "0.1.0",
+  "type": "module",
+  "engines": {
+    "refresh": "^0.1.0"
+  },
+  "refresh": {
+    "id": "fixture.unknown-slot",
+    "title": "Unknown Slot Fixture Plugin",
+    "client": "./client.mjs",
+    "slots": [
+      "toolbar"
+    ]
+  }
+}

@@ -1,3 +1,5 @@
+import { PluginNotImplementedError } from "@t3tools/contracts";
+
 interface ParsedSemver {
   readonly major: number;
   readonly minor: number;
@@ -227,3 +229,7 @@ export const satisfiesSemverRange: (rawVersion: string, range: string) => boolea
       });
     });
   };
+
+export function satisfiesRefreshEngineRange(_hostVersion: string, _range: string): boolean {
+  throw new PluginNotImplementedError({ operation: "satisfiesRefreshEngineRange" });
+}

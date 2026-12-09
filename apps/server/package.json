@@ -8,7 +8,7 @@
     "directory": "apps/server"
   },
   "bin": {
-    "t3": "./dist/bin.mjs"
+    "refresh": "./dist/bin.mjs"
   },
   "files": [
     "dist"

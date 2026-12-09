@@ -1,0 +1,7 @@
+{
+  "id": "b1-server-cli-theme",
+  "upstreamPath": "apps/server/src/cli/theme.ts",
+  "summary": "Resolve settings and themes under the initialized Refresh home.",
+  "reason": "Keep settings mutations from preempting the default migration.",
+  "exitCondition": "Remove when upstream offers distribution-configurable home resolution and first-launch migration at this entrypoint."
+}

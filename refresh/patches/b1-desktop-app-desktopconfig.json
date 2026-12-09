@@ -1,0 +1,7 @@
+{
+  "id": "b1-desktop-app-desktopconfig",
+  "upstreamPath": "apps/desktop/src/app/DesktopConfig.ts",
+  "summary": "Read REFRESH_HOME in desktop configuration.",
+  "reason": "Make the explicit Refresh override available to Electron state resolution.",
+  "exitCondition": "Remove when upstream offers distribution-configurable home resolution and first-launch migration at this entrypoint."
+}

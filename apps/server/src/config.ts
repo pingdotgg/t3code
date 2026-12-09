@@ -8,9 +8,10 @@ import * as Path from "effect/Path";
 import type * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 
-import type { OtlpEndpointSource } from "@t3tools/contracts";
+import type { HomeResolution, OtlpEndpointSource } from "@t3tools/contracts";
 import { sweepStalePendingAttachments } from "./attachmentStore.ts";
 import { markNoCopyOnWrite } from "./noCopyOnWrite.ts";
+import { ensureInitializedHome } from "./refreshHome/home.mjs";
 import {
   DEFAULT_SIGNAL_EXPORT,
   nodeProcessRuntimeAttributes,
@@ -143,6 +144,22 @@ export const otlpResource = (
 });
 
 export const layer = (config: ServerConfig["Service"]) => Layer.succeed(ServerConfig, make(config));
+
+class RefreshHomeInitializationError extends Schema.TaggedError<RefreshHomeInitializationError>()(
+  "RefreshHomeInitializationError",
+  { baseDir: Schema.String, cause: Schema.Defect() },
+) {
+  override get message() {
+    return `Could not initialize the Refresh home at ${this.baseDir}.`;
+  }
+}
+
+export const initializeRefreshHome = Effect.fn("initializeRefreshHome")((home: HomeResolution) =>
+  Effect.tryPromise({
+    try: () => ensureInitializedHome(home),
+    catch: (cause) => new RefreshHomeInitializationError({ baseDir: home.baseDir, cause }),
+  }),
+);
 
 export const deriveServerPaths = Effect.fn(function* (
   baseDir: ServerConfig["Service"]["baseDir"],

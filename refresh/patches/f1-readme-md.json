@@ -1,0 +1,7 @@
+{
+  "id": "f1-readme-md",
+  "upstreamPath": "README.md",
+  "summary": "Rebrand README to Refresh with prominent unofficial fork notice and full upstream MIT license text.",
+  "reason": "Comply with upstream TRADEMARK.md and MIT license attribution requirements.",
+  "exitCondition": "Retain for the lifetime of the Refresh fork."
+}

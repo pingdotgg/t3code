@@ -389,6 +389,7 @@ export const openStartupBrowser = Effect.gen(function* () {
 });
 
 interface StartupOptions {
+  readonly bootPlugins?: Effect.Effect<void>;
   readonly activate?: Effect.Effect<void>;
   readonly awaitAuxiliaryParked?: Effect.Effect<void>;
   readonly abort?: (error: ServerRuntimeStartupError) => Effect.Effect<void>;
@@ -654,6 +655,7 @@ const make = Effect.fn("serverRuntimeStartup.make")(function* (options?: Startup
     yield* runStartupPhase("auxiliary-roots.parked", options?.awaitAuxiliaryParked ?? Effect.void);
 
     const updateOutcome = yield* launcher.prepareTrial({ baseDir: serverConfig.baseDir });
+    yield* runStartupPhase("plugins.boot", options?.bootPlugins ?? Effect.void);
 
     yield* Effect.logDebug("startup phase: publishing welcome event", {
       environmentId: environment.environmentId,

@@ -1,0 +1,7 @@
+{
+  "id": "f1-assets-dev-blueprint-web-favicon-16x16-png",
+  "upstreamPath": "assets/dev/blueprint-web-favicon-16x16.png",
+  "summary": "Replace upstream T3 Code icon and logo assets with Refresh brand assets from Dimon94/refresh-legacy.",
+  "reason": "Comply with upstream TRADEMARK.md by replacing all T3 icons and logos with Refresh assets.",
+  "exitCondition": "Retain while Refresh ships its own brand icons."
+}
