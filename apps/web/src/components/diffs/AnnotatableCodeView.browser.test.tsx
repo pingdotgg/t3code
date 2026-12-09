@@ -124,7 +124,10 @@ describe("diff comment drafts", () => {
     await screen.rerender(test.view([refreshed], "refreshed", [], true));
     await vi.waitFor(() => expect(test.editor().value).toBe("Keep this draft"));
     expect(test.viewerRef.current?.getSelectedLines()).toEqual(
-      expect.objectContaining({ id: original.fileKey, range: expect.objectContaining({start:2,end:2}) }),
+      expect.objectContaining({
+        id: original.fileKey,
+        range: expect.objectContaining({ start: 2, end: 2 }),
+      }),
     );
     await test.click("Comment");
     expect(useComposerDraftStore.getState().getComposerDraft(target)?.reviewComments ?? []).toEqual(
@@ -151,7 +154,10 @@ describe("diff comment drafts", () => {
     await screen.rerender(test.view([refreshed], "loaded"));
     await vi.waitFor(() => expect(test.editor().value).toBe("Keep this draft"));
     expect(test.viewerRef.current?.getSelectedLines()).toEqual(
-      expect.objectContaining({ id: original.fileKey, range: expect.objectContaining({start:2,end:2}) }),
+      expect.objectContaining({
+        id: original.fileKey,
+        range: expect.objectContaining({ start: 2, end: 2 }),
+      }),
     );
     await test.click("Comment");
     expect(useComposerDraftStore.getState().getComposerDraft(target)?.reviewComments).toEqual([
@@ -167,7 +173,7 @@ describe("diff comment drafts", () => {
   it("rejects old line ranges and retained submission until Pierre adopts refreshed content", async () => {
     using test = setup();
     const original = file("adoption.ts");
-    const refreshed = file("adoption.ts", "change", undefined, "inserted\n+new");
+    const refreshed = file("adoption.ts", "change", undefined, "inserted\n+replacement");
     const highlight = WorkerPoolManager.prototype.highlightDiffAST;
     let resumeHighlight: (() => void) | undefined;
     let pool: WorkerPoolManager | undefined;

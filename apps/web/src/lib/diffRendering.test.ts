@@ -6,6 +6,7 @@ import {
   buildFileDiffContentVersion,
   buildFileDiffEntries,
   buildFileDiffIdentityKey,
+  buildFileDiffRenderKey,
   getDiffLineStat,
   getRenderablePatch,
   getRenderablePatchSections,
