@@ -1,4 +1,7 @@
-import { buildProjectGroups, type ProjectGroup } from "@t3tools/client-runtime/state/project-grouping";
+import {
+  buildProjectGroups,
+  type ProjectGroup,
+} from "@t3tools/client-runtime/state/project-grouping";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import {
   pullRequestListKey,
@@ -291,7 +294,10 @@ export function patchPullRequestListEntry(
 export function pullRequestListInput(
   controls: PullRequestListControls,
   query: string,
-  scope?: { readonly environmentId: EnvironmentId; readonly projectRefs: readonly ScopedProjectRef[] },
+  scope?: {
+    readonly environmentId: EnvironmentId;
+    readonly projectRefs: readonly ScopedProjectRef[];
+  },
 ): PullRequestListInput {
   const parsed = parsePullRequestQuery(query);
   return {
