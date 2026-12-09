@@ -3149,7 +3149,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           thread.worktreePath ??
           projectByKey.get(`${thread.environmentId}:${thread.projectId}`)?.workspaceRoot ??
           null;
-        const configLoaded = serverConfigs.has(thread.environmentId);
+        const configLoaded =
+          serverConfigs.has(thread.environmentId) &&
+          !disconnectedEnvironmentIds.has(thread.environmentId);
         const supportsAutoSettleOptOut =
           serverConfigs.get(thread.environmentId)?.environment.capabilities
             .threadAutoSettleOptOut === true;
@@ -4191,9 +4193,16 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             key={outline.id}
                             outline={outline}
                             canEdit={canOperateThreads(outline.members)}
-                            canSettle={canOperateThreads(outline.members, true)}
+                            canSettle={
+                              outline.members.every(
+                                (member) => !disconnectedEnvironmentIds.has(member.environmentId),
+                              ) && canOperateThreads(outline.members, true)
+                            }
                             canPin={
                               pinTargets.length > 0 &&
+                              pinTargets.every(
+                                (member) => !disconnectedEnvironmentIds.has(member.environmentId),
+                              ) &&
                               pinTargets.every((member) =>
                                 serverConfigs.has(member.environmentId),
                               ) &&
