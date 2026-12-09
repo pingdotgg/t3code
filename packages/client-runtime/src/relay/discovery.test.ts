@@ -60,6 +60,24 @@ function status(
   };
 }
 
+interface Gate {
+  readonly entered: Deferred.Deferred<void>;
+  readonly release: Deferred.Deferred<void>;
+}
+
+const makeGate = Effect.all({ entered: Deferred.make<void>(), release: Deferred.make<void>() });
+
+const passGate = (gate: Ref.Ref<Gate | null>) =>
+  Ref.getAndSet(gate, null).pipe(
+    Effect.flatMap((held) =>
+      held === null
+        ? Effect.void
+        : Deferred.succeed(held.entered, undefined).pipe(
+            Effect.andThen(Deferred.await(held.release)),
+          ),
+    ),
+  );
+
 const makeHarness = Effect.fn("RelayDiscoveryTest.makeHarness")(function* () {
   const networkStatus = yield* SubscriptionRef.make<NetworkStatus>("online");
   const listCalls = yield* Ref.make(0);
@@ -69,12 +87,9 @@ const makeHarness = Effect.fn("RelayDiscoveryTest.makeHarness")(function* () {
   const listFailure = yield* Ref.make<ManagedRelay.ManagedRelayClientError | null>(null);
   const secondListCall = yield* Deferred.make<void>();
   // Holds the next list request after it read the account's rows, until `release` completes.
-  const listGate = yield* Ref.make<{
-    readonly entered: Deferred.Deferred<void>;
-    readonly release: Deferred.Deferred<void>;
-  } | null>(null);
-  // Holds token reads, which come before a list request goes out.
-  const tokenGate = yield* Ref.make<Deferred.Deferred<void> | null>(null);
+  const listGate = yield* Ref.make<Gate | null>(null);
+  // Holds the next token read, which comes before a list request goes out.
+  const tokenGate = yield* Ref.make<Gate | null>(null);
   const clerkToken = yield* Ref.make<string | null>("clerk-token");
   const sessionIdentity = { accountId: "account-1" };
   const wakeups = yield* SubscriptionRef.make<{
@@ -110,15 +125,11 @@ const makeHarness = Effect.fn("RelayDiscoveryTest.makeHarness")(function* () {
         if (count >= 2) {
           yield* Deferred.succeed(secondListCall, undefined);
         }
+        const listed = yield* Ref.get(listedEnvironments);
+        yield* passGate(listGate);
         const failure = yield* Ref.get(listFailure);
         if (failure) {
           return yield* failure;
-        }
-        const listed = yield* Ref.get(listedEnvironments);
-        const gate = yield* Ref.getAndSet(listGate, null);
-        if (gate !== null) {
-          yield* Deferred.succeed(gate.entered, undefined);
-          yield* Deferred.await(gate.release);
         }
         return listed;
       }),
@@ -160,8 +171,7 @@ const makeHarness = Effect.fn("RelayDiscoveryTest.makeHarness")(function* () {
                 token === null ? Option.none() : Option.some(sessionIdentity),
               ),
             ),
-            clerkToken: Ref.get(tokenGate).pipe(
-              Effect.flatMap((gate) => (gate === null ? Effect.void : Deferred.await(gate))),
+            clerkToken: passGate(tokenGate).pipe(
               Effect.andThen(Ref.get(clerkToken)),
               Effect.filterOrFail(
                 (token) => token !== null,
@@ -930,11 +940,12 @@ describe("RelayEnvironmentDiscovery", () => {
           const environmentsAtom = queries.environmentsAtom("account-1");
           yield* Effect.yieldNow;
 
-          const tokenGate = yield* Deferred.make<void>();
+          const tokenGate = yield* makeGate;
           yield* Ref.set(harness.tokenGate, tokenGate);
           const first = yield* Effect.forkChild(discovery.refresh, { startImmediately: true });
+          yield* Deferred.await(tokenGate.entered);
           const second = yield* Effect.forkChild(discovery.refresh, { startImmediately: true });
-          yield* Deferred.succeed(tokenGate, undefined);
+          yield* Deferred.succeed(tokenGate.release, undefined);
           yield* Fiber.joinAll([first, second]);
           expect(yield* Ref.get(harness.listCalls)).toBe(1);
 
@@ -1025,6 +1036,144 @@ describe("RelayEnvironmentDiscovery", () => {
         yield* open;
         yield* listed(3);
         expect(yield* Ref.get(harness.listCalls)).toBe(3);
+      }).pipe(Effect.provide(harness.layer), Effect.scoped);
+    }),
+  );
+  it.effect("a row switched off again while its token is read gets no check", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness();
+      const host = environments[0]!;
+      yield* Ref.set(harness.listedEnvironments, [host]);
+      yield* Effect.gen(function* () {
+        const discovery = yield* RelayEnvironmentDiscovery.RelayEnvironmentDiscovery;
+        const requests = yield* Ref.get(harness.statusRequests);
+        yield* Deferred.succeed(requests.get(host.environmentId)!, status(host, "online"));
+        yield* discovery.setSwitchedOff(new Set([host.environmentId]));
+        yield* Effect.yieldNow;
+        yield* discovery.refresh;
+
+        const gate = yield* makeGate;
+        yield* Ref.set(harness.tokenGate, gate);
+        yield* discovery.setSwitchedOff(new Set());
+        yield* Deferred.await(gate.entered);
+        yield* discovery.setSwitchedOff(new Set([host.environmentId]));
+        yield* Deferred.succeed(gate.release, undefined);
+        // Runs after the switched-on check, which holds the same lock.
+        yield* discovery.refresh;
+
+        expect(yield* Ref.get(harness.statusCalls)).toBe(0);
+        expect(
+          (yield* SubscriptionRef.get(discovery.state)).environments.get(host.environmentId)
+            ?.availability,
+        ).toBe("unchecked");
+      }).pipe(Effect.provide(harness.layer), Effect.scoped);
+    }),
+  );
+
+  it.effect("an explicit request riding on a background listing shows its failure", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness();
+      const failure = new ManagedRelay.ManagedRelayRequestFailedError({
+        action: "list relay-managed environments",
+        cause: new Error("Relay request failed."),
+      });
+      yield* Effect.gen(function* () {
+        const discovery = yield* RelayEnvironmentDiscovery.RelayEnvironmentDiscovery;
+        const requests = yield* Ref.get(harness.statusRequests);
+        for (const environment of environments) {
+          yield* Deferred.succeed(
+            requests.get(environment.environmentId)!,
+            status(environment, "online"),
+          );
+        }
+        yield* Effect.yieldNow;
+        yield* discovery.refresh;
+        const collectUntilFailed = SubscriptionRef.changes(discovery.state).pipe(
+          Stream.takeUntil(
+            (state) =>
+              !state.refreshing && Option.getOrUndefined(state.membership)?.fresh === false,
+          ),
+          Stream.runCollect,
+          Effect.forkChild({ startImmediately: true }),
+        );
+
+        // A refresh asked for while a background check reads its token shares its list request.
+        const tokenGate = yield* makeGate;
+        yield* Ref.set(harness.tokenGate, tokenGate);
+        yield* harness.wake("application-active");
+        yield* Deferred.await(tokenGate.entered);
+        const states = yield* collectUntilFailed;
+        const explicit = yield* Effect.forkChild(discovery.refresh, { startImmediately: true });
+        yield* Ref.set(harness.listFailure, failure);
+        yield* Deferred.succeed(tokenGate.release, undefined);
+        yield* Fiber.join(explicit);
+        const shown = yield* Fiber.join(states);
+        expect(shown.some((state) => state.refreshing)).toBe(true);
+        expect(Option.isSome(shown.at(-1)!.error)).toBe(true);
+        expect(yield* Ref.get(harness.listCalls)).toBe(2);
+
+        // Opening the list while a background list request is out joins it.
+        yield* Ref.set(harness.listFailure, null);
+        yield* discovery.refresh;
+        expect(Option.isNone((yield* SubscriptionRef.get(discovery.state)).error)).toBe(true);
+        const listGate = yield* makeGate;
+        yield* Ref.set(harness.listGate, listGate);
+        yield* harness.wake("application-active");
+        yield* Deferred.await(listGate.entered);
+        yield* Ref.set(harness.listFailure, failure);
+        const joined = yield* Effect.forkChild(discovery.revalidate(0), {
+          startImmediately: true,
+        });
+        yield* Deferred.succeed(listGate.release, undefined);
+        yield* Fiber.join(joined);
+        expect(Option.isSome((yield* SubscriptionRef.get(discovery.state)).error)).toBe(true);
+        expect(yield* Ref.get(harness.listCalls)).toBe(4);
+      }).pipe(Effect.provide(harness.layer), Effect.scoped);
+    }),
+  );
+
+  it.effect("a failed check keeps the incompatible answer it had for that endpoint", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness();
+      const host = environments[0]!;
+      yield* Ref.set(harness.listedEnvironments, [host]);
+      yield* Effect.gen(function* () {
+        const discovery = yield* RelayEnvironmentDiscovery.RelayEnvironmentDiscovery;
+        const requests = yield* Ref.get(harness.statusRequests);
+        yield* Deferred.succeed(requests.get(host.environmentId)!, {
+          ...status(host, "online"),
+          descriptor: {
+            environmentId: host.environmentId,
+            label: host.label,
+            platform: { os: "linux", arch: "x64" },
+            serverVersion: "1.0.0",
+            orchestrationProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION - 1,
+            capabilities: { repositoryIdentity: true },
+          },
+        });
+        yield* Effect.yieldNow;
+        yield* discovery.refresh;
+
+        const failing = yield* Deferred.make<
+          RelayEnvironmentStatusResponse,
+          ManagedRelay.ManagedRelayClientError
+        >();
+        yield* Deferred.fail(
+          failing,
+          new ManagedRelay.ManagedRelayRequestFailedError({
+            action: "get relay environment status",
+            cause: new Error("Relay request failed."),
+          }),
+        );
+        yield* Ref.set(harness.statusRequests, new Map([[host.environmentId, failing]]));
+        yield* discovery.refresh;
+
+        const row = (yield* SubscriptionRef.get(discovery.state)).environments.get(
+          host.environmentId,
+        )!;
+        expect(row.availability).toBe("error");
+        const descriptor = Option.getOrThrow(row.status).descriptor!;
+        expect(orchestrationProtocolCompatibilityError(descriptor)?.reason).toBe("unsupported");
       }).pipe(Effect.provide(harness.layer), Effect.scoped);
     }),
   );

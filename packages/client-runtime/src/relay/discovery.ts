@@ -224,13 +224,16 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* () {
   const refreshLock = yield* Semaphore.make(1);
   const foregroundCheckLock = yield* Semaphore.make(1);
   const registrationCheckRequested = yield* Ref.make(false);
-  const refreshRequested = yield* Ref.make(false);
+  // The strongest refresh asked for since the last list request went out.
+  const pendingRefresh = yield* Ref.make<"none" | "background" | "explicit">("none");
+  // Whether the running refresh shows its failure; a joined explicit request upgrades it.
+  const reportsFailure = yield* Ref.make(false);
   const hasRefreshed = yield* Ref.make(false);
   const accountGeneration = yield* Ref.make(0);
   const activeAccountId = yield* Ref.make<Option.Option<string>>(Option.none());
   const refreshGeneration = yield* Ref.make(0);
   const listingCount = yield* Ref.make(0);
-  const listInFlight = yield* Ref.make(false);
+  const listInFlight = yield* Ref.make<"idle" | "background" | "explicit">("idle");
   const switchedOff = yield* Ref.make<ReadonlySet<string>>(new Set());
   const offlineReportFingerprints = yield* Ref.make<ReadonlyMap<string, string>>(new Map());
 
@@ -253,24 +256,31 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* () {
   const applyCheck = Effect.fn("RelayEnvironmentDiscovery.applyCheck")(function* (
     generation: number,
     listing: number,
-    row: RelayDiscoveredEnvironment,
+    environment: RelayClientEnvironmentRecord,
+    answer: (existing: RelayDiscoveredEnvironment) => RelayDiscoveredEnvironment,
   ) {
     if ((yield* Ref.get(accountGeneration)) !== generation) {
       return;
     }
-    const environmentId = row.environment.environmentId;
+    const environmentId = environment.environmentId;
+    const off = yield* Ref.get(switchedOff);
     yield* SubscriptionRef.update(state, (current) => {
       const existing = current.environments.get(environmentId);
-      // A late answer for an older listing, or for a row switched off since, is dropped.
+      // A late answer for an older listing or another endpoint is dropped, and one for a row
+      // switched off since leaves it unchecked.
       if (
         Option.getOrUndefined(current.membership)?.listing !== listing ||
         existing === undefined ||
-        existing.availability === "unchecked"
+        existing.availability === "unchecked" ||
+        !sameEndpoint(existing.environment.endpoint, environment.endpoint)
       ) {
         return current;
       }
       const environments = new Map(current.environments);
-      environments.set(environmentId, row);
+      environments.set(
+        environmentId,
+        off.has(environmentId) ? listedRow(environment, undefined, false) : answer(existing),
+      );
       return { ...current, environments };
     });
   });
@@ -313,26 +323,30 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* () {
       } else {
         yield* clearOfflineReport(environment.environmentId);
       }
-      yield* applyCheck(generation, listing, checkedRow(environment, result.success));
+      const status = result.success;
+      yield* applyCheck(generation, listing, environment, () => checkedRow(environment, status));
       return;
     }
 
     yield* clearOfflineReport(environment.environmentId);
-    yield* applyCheck(generation, listing, {
+    // A failed check keeps the last answer for this endpoint, such as an incompatible host.
+    yield* applyCheck(generation, listing, environment, (existing) => ({
       environment,
       availability: "error",
-      status: Option.none(),
+      status: existing.status,
       error: Option.some(result.failure),
-    });
+    }));
   });
 
   const list = Effect.fn("RelayEnvironmentDiscovery.list")(
-    function* (background: boolean) {
+    function* () {
       yield* Ref.set(hasRefreshed, true);
       // A list request sent after this refresh was requested already answered it.
-      if (!(yield* Ref.get(refreshRequested))) {
+      const pending = yield* Ref.get(pendingRefresh);
+      if (pending === "none") {
         return;
       }
+      yield* Ref.set(reportsFailure, pending === "explicit");
       if ((yield* connectivity.status) === "offline") {
         yield* SubscriptionRef.update(state, (current) => ({
           ...markStale(current),
@@ -345,10 +359,11 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* () {
       let generation = yield* Ref.get(accountGeneration);
       yield* Ref.set(refreshGeneration, generation);
       // A background check keeps loaded rows on screen without a refreshing state.
+      const shown = pending === "explicit";
       yield* SubscriptionRef.updateSome(state, (current) =>
-        current.refreshing === !background && !current.offline
+        current.refreshing === shown && !current.offline
           ? Option.none()
-          : Option.some({ ...current, refreshing: !background, offline: false }),
+          : Option.some({ ...current, refreshing: shown, offline: false }),
       );
 
       // Sign-out triggers credentials-changed refreshes and must settle to an empty list.
@@ -391,17 +406,29 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* () {
       }
       yield* Ref.set(activeAccountId, Option.some(accountId));
 
-      yield* Ref.set(refreshRequested, false);
+      // An explicit request made while this one read its token rides on this listing.
+      if ((yield* Ref.getAndSet(pendingRefresh, "none")) === "explicit") {
+        yield* Ref.set(reportsFailure, true);
+      }
+      const explicit = yield* Ref.get(reportsFailure);
       const listing = yield* Ref.updateAndGet(listingCount, (current) => current + 1);
       yield* SubscriptionRef.update(state, (current) => ({
         ...current,
         listing,
+        refreshing: current.refreshing || explicit,
         error: Option.none(),
       }));
-      yield* Ref.set(listInFlight, true);
-      const records = yield* relay
-        .listEnvironments({ clerkToken })
-        .pipe(Effect.mapError(mapManagedRelayError), Effect.ensuring(Ref.set(listInFlight, false)));
+      yield* Ref.set(listInFlight, explicit ? "explicit" : "background");
+      const listed = yield* relay.listEnvironments({ clerkToken }).pipe(
+        Effect.mapError(mapManagedRelayError),
+        Effect.exit,
+        Effect.onInterrupt(() => Ref.set(listInFlight, "idle")),
+      );
+      // `revalidate` may have joined this listing while it was out.
+      if ((yield* Ref.getAndSet(listInFlight, "idle")) === "explicit") {
+        yield* Ref.set(reportsFailure, true);
+      }
+      const records = yield* listed;
       if ((yield* Ref.get(accountGeneration)) !== generation) {
         return;
       }
@@ -434,11 +461,12 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* () {
         current.refreshing ? Option.some({ ...current, refreshing: false }) : Option.none(),
       );
     },
-    (effect, background) =>
+    (effect) =>
       effect.pipe(
         Effect.catch((error) =>
           Effect.gen(function* () {
-            if (background) {
+            const reports = yield* Ref.get(reportsFailure);
+            if (!reports) {
               yield* Effect.logDebug("Relay foreground registration check failed", { error });
             }
             const generation = yield* Ref.get(refreshGeneration);
@@ -448,25 +476,32 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* () {
             yield* SubscriptionRef.update(state, (current) => ({
               ...markStale(current),
               refreshing: false,
-              error: background ? current.error : Option.some(error),
+              error: reports ? Option.some(error) : current.error,
             }));
           }),
         ),
       ),
   );
 
-  const refreshWith = (background: boolean) =>
-    Ref.set(refreshRequested, true).pipe(
-      Effect.andThen(refreshLock.withPermits(1)(list(background))),
+  const refreshWith = (intent: "background" | "explicit") =>
+    Ref.update(pendingRefresh, (current) => (current === "explicit" ? current : intent)).pipe(
+      Effect.andThen(refreshLock.withPermits(1)(list())),
     );
-  const refresh = refreshWith(false);
+  const refresh = refreshWith("explicit");
 
   const revalidate = Effect.fn("RelayEnvironmentDiscovery.revalidate")(function* (
     maxAgeMs: number,
   ) {
     const current = yield* SubscriptionRef.get(state);
-    if (current.refreshing || (yield* Ref.get(listInFlight))) {
+    if (current.refreshing) {
       return;
+    }
+    // A background listing already out answers this too, and now shows its failure.
+    const joined = yield* Ref.modify(listInFlight, (inFlight) =>
+      inFlight === "background" ? [true, "explicit" as const] : [inFlight !== "idle", inFlight],
+    );
+    if (joined) {
+      return yield* refreshLock.withPermits(1)(Effect.void);
     }
     const membership = Option.getOrUndefined(current.membership);
     const accountId = Option.getOrUndefined(yield* session.identity)?.accountId;
@@ -504,18 +539,24 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* () {
           if ((yield* Ref.get(accountGeneration)) !== generation) {
             return;
           }
+          // A row switched off again while the token was read gets no check.
+          const offNow = yield* Ref.get(switchedOff);
+          const toCheck = records.filter((environment) => !offNow.has(environment.environmentId));
+          if (toCheck.length === 0) {
+            return;
+          }
           yield* SubscriptionRef.update(state, (latest) => {
             if (Option.getOrUndefined(latest.membership)?.listing !== membership.listing) {
               return latest;
             }
             const environments = new Map(latest.environments);
-            for (const environment of records) {
+            for (const environment of toCheck) {
               environments.set(environment.environmentId, listedRow(environment, undefined, true));
             }
             return { ...latest, environments };
           });
           yield* Effect.forEach(
-            records,
+            toCheck,
             (environment) => checkStatus(generation, membership.listing, clerkToken, environment),
             { concurrency: "unbounded", discard: true },
           );
@@ -569,7 +610,11 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* () {
       const current = yield* SubscriptionRef.get(state);
       // Only a check over loaded rows runs in the background; one that may fill an empty or
       // failed list shows its progress and failure.
-      yield* refreshWith(Option.isNone(current.error) && Option.isSome(current.membership));
+      yield* refreshWith(
+        Option.isNone(current.error) && Option.isSome(current.membership)
+          ? "background"
+          : "explicit",
+      );
     },
   );
   // A wakeup during a running check is answered by one more check once that one finishes.

@@ -52,6 +52,7 @@ import {
   entryWithLabel,
   entryWithRoutes,
   findRouteToSameAddress,
+  hasRelayRoute,
   hasSavedBearerRoute,
   isRelayLearnedRoute,
   mergeLearnedRoutes,
@@ -63,6 +64,11 @@ import {
 } from "./routes.ts";
 
 const isSshConnectionProfile = Schema.is(SshConnectionProfile);
+
+// `setEnabled` will not retry such a block, so only a T3 Connect health check clears it, and that
+// check skips switched-off environments. Switched off, it keeps no block; switched on, it is checked.
+const clearedOnlyByRelayCheck = (entry: ConnectionCatalogEntry) =>
+  hasRelayRoute(entry) && !hasSavedBearerRoute(entry);
 
 function unsupportedState(
   entry: ConnectionCatalogEntry,
@@ -1210,11 +1216,10 @@ export const make = Effect.gen(function* () {
         if (!(yield* Ref.get(platformEnvironmentIds)).has(environmentId)) {
           yield* registrations.setEnabled(environmentId, enabled);
         }
-        // A cached rejection can outlive a server update, and a switched-off environment is not
-        // checked, so switching it on again decides compatibility afresh.
+        // A cached rejection can outlive a server update.
         const { unsupportedReason: _reason, serverUpdateRequired: _update, ...rest } = entry;
         const next: ConnectionCatalogEntry = {
-          ...(retryUnsupported || !enabled ? rest : entry),
+          ...(retryUnsupported || (!enabled && clearedOnlyByRelayCheck(entry)) ? rest : entry),
           enabled,
         };
         // Update the lease in place so the supervisor keeps its generation and
@@ -1332,8 +1337,7 @@ export const make = Effect.gen(function* () {
         const entry = (yield* SubscriptionRef.get(entries)).get(environmentId);
         if (
           entry === undefined ||
-          // A switched-off environment keeps no verdict; switching it on checks again.
-          (!entry.enabled && error !== null) ||
+          (!entry.enabled && error !== null && clearedOnlyByRelayCheck(entry)) ||
           (entry.unsupportedReason === (error?.message ?? undefined) &&
             entry.serverUpdateRequired === (error?.serverUpdateRequired ?? undefined))
         )
