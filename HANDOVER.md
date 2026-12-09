@@ -176,10 +176,9 @@ from the old branch; `live` rechecks all rows but auto-accept edits.
 
 ## Open work
 
-1. **Four checks are owed** in [VERIFY.md](.agents/skills/fork-update/VERIFY.md). `verify` is
-   free and has not run since `015f571971`. `skill`, `request` and `app` have never passed: the
-   first two cost Copilot requests and the third needs the owner at the installed app, so ask
-   before running those.
+1. **Three checks have never passed:** `skill`, `request` and `app` in
+   [VERIFY.md](.agents/skills/fork-update/VERIFY.md). The first two cost Copilot requests and the
+   third needs the owner at the installed app, so ask before running any of them.
 
 ### Declined or parked
 
