@@ -20,17 +20,19 @@ curl -fsSL https://raw.githubusercontent.com/CreeJee/context-generactive-t3code/
 irm https://raw.githubusercontent.com/CreeJee/context-generactive-t3code/main/scripts/install.ps1 | iex
 ```
 
+Run the installer at a terminal and it also sets Context Agent up as a background service that starts at login, waits for the server, and opens it in your browser. Piped or non-interactive runs only install the command.
+
 Set `T3CODE_CHANNEL=nightly` for nightly builds or `T3CODE_VERSION=<ver>` to pin a version.
 
-| Task                          | Command                                                                         |
-| ----------------------------- | ------------------------------------------------------------------------------- |
-| Start server and open web app | `ca-desktop` (or `ca-desktop ./my-project`)                                     |
-| Start server without browser  | `ca-desktop serve`                                                              |
-| Set up remote access          | `ca-desktop up` ([Remote access](./remote-access.md))                           |
-| Run in the background         | `ca-desktop service install` ([Background service](./background-service.md))    |
-| Update                        | `ca-desktop update`                                                             |
-| Reclaim database space        | `ca-desktop doctor` ([Details](./background-service.md#reclaim-database-space)) |
-| Uninstall                     | `ca-desktop uninstall`                                                          |
+| Task                          | Command                                                                                                                      |
+| ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| Start server and open web app | `ca-desktop` (or `ca-desktop ./my-project`)                                                                                  |
+| Start server without browser  | `ca-desktop serve`                                                                                                           |
+| Set up remote access          | `ca-desktop up` ([Remote access](./remote-access.md))                                                                        |
+| Run in the background         | `ca-desktop service install` — the installer already does this at a terminal ([Background service](./background-service.md)) |
+| Update                        | `ca-desktop update`                                                                                                          |
+| Reclaim database space        | `ca-desktop doctor` ([Details](./background-service.md#reclaim-database-space))                                              |
+| Uninstall                     | `ca-desktop uninstall`                                                                                                       |
 
 If `ca-desktop` reports a server is already running, connect with `ca-desktop pair` or pass a separate `--base-dir`. Run `ca-desktop --help` for all commands.
 

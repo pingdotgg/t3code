@@ -4,7 +4,7 @@ Run Context Agent as a background user service on Linux, macOS, or Windows so yo
 
 ## Manage the service
 
-Install the `ca-desktop` CLI first ([Command line](./install.md#command-line)), then run these commands on the host machine:
+Install the `ca-desktop` CLI first ([Command line](./install.md#command-line)). Running the installer at a terminal sets the service up for you: it runs `ca-desktop service install`, waits for the server, and opens it in the browser, and the service starts at login from then on. The commands below manage it afterwards on the host machine:
 
 | Task                                    | Command                                                           |
 | --------------------------------------- | ----------------------------------------------------------------- |

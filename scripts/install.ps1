@@ -13,6 +13,10 @@
 #
 # The archive is unpacked into $T3CODE_HOME\runtime\versions\<version>, the
 # same layout `ca-desktop service install` uses, so the service reuses this download.
+#
+# Run at a terminal, the installer also sets Context Agent up as a background
+# service that starts at sign-in, and opens it in the browser once it answers.
+# Piped or non-terminal runs only install the command, as before.
 $ErrorActionPreference = "Stop"
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
@@ -254,6 +258,49 @@ if (-not ((Test-Path $launchers) -and ((Get-Content $launchers) -contains $shimP
 }
 if ($interactive) { [Console]::Error.Write("`r$esc[2K") }
 [Console]::Error.WriteLine("  ${green}Installed Context Agent $version$reset`n")
+# An install at a terminal finishes the setup: the server runs as a background
+# service from now on, so nothing needs to be started by hand.
+$serviceStarted = $false
+$serviceUrl = "http://127.0.0.1:3773"
+if ($interactive) {
+  Step "Setting up the background service..."
+  # The service must use this install's T3 home even when the script resolved a relative one.
+  $env:T3CODE_HOME = $t3Home
+  # A native command's stderr becomes error records under the global Stop preference.
+  $savedPreference = $ErrorActionPreference
+  $ErrorActionPreference = "Continue"
+  try {
+    $serviceOutput = & (Join-Path $targetDir "ca-desktop.exe") service install 2>&1 | Out-String
+  } finally {
+    $ErrorActionPreference = $savedPreference
+  }
+  if ($LASTEXITCODE -eq 0) {
+    $serviceStarted = $true
+    # service.env can pin another port for the service.
+    $serviceEnvPath = Join-Path $t3Home "service.env"
+    if (Test-Path $serviceEnvPath) {
+      $pinned = Select-String -Path $serviceEnvPath -Pattern '^\s*T3CODE_PORT=' | Select-Object -Last 1
+      if ($pinned) {
+        $pinnedPort = ($pinned.Line -replace '^\s*T3CODE_PORT=', '').Trim().Trim('"', "'")
+        if ($pinnedPort -match '^\d+$') { $serviceUrl = "http://127.0.0.1:$pinnedPort" }
+      }
+    }
+    Step "Waiting for Context Agent to start..."
+    for ($waited = 0; $waited -lt 90; $waited++) {
+      try {
+        Invoke-WebRequest -Uri $serviceUrl -UseBasicParsing -TimeoutSec 2 -ErrorAction Stop | Out-Null
+        break
+      } catch { Start-Sleep -Seconds 1 }
+    }
+    try { Start-Process $serviceUrl } catch { Write-Host "  Open $serviceUrl in your browser." }
+  } else {
+    Write-Warning ($serviceOutput.Trim())
+  }
+}
+if ($serviceStarted) {
+  Write-Host "  Context Agent runs in the background and starts when you sign in."
+  Write-Host "  Open ${bold}$serviceUrl$reset anytime · ca-desktop service status to check it · ca-desktop service uninstall to remove it.`n"
+}
 if ($binDir.Contains(";")) {
   # PATH would split the folder at the `;`, so name the command in full instead.
   Write-Host "  Run ${bold}& '$($shim.Replace("'", "''"))'$reset to get started.`n"
@@ -268,8 +315,14 @@ if ($binDir.Contains(";")) {
   if ($first -and [System.IO.Path]::GetFullPath($first.Source) -ne [System.IO.Path]::GetFullPath($shimPath)) {
     Write-Host "  Another ca-desktop at $($first.Source) runs first, so run ${bold}& '$($shim.Replace("'", "''"))'$reset to use this one.`n"
   } elseif ($added) {
-    Write-Host "  Run ${bold}ca-desktop$reset to get started. For new windows, add $binDir to your PATH.`n"
+    if ($serviceStarted) {
+      Write-Host "  For new windows, add $binDir to your PATH.`n"
+    } else {
+      Write-Host "  Run ${bold}ca-desktop$reset to get started. For new windows, add $binDir to your PATH.`n"
+    }
   } else {
-    Write-Host "  Run ${bold}ca-desktop$reset to use Context Agent here, or ${bold}ca-desktop up$reset to use it from your other devices.`n"
+    if (-not $serviceStarted) {
+      Write-Host "  Run ${bold}ca-desktop$reset to use Context Agent here, or ${bold}ca-desktop up$reset to use it from your other devices.`n"
+    }
   }
 }

@@ -239,6 +239,93 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
   },
 );
 
+// `script` gives the installer a terminal (a pty on stderr) so it takes the
+// interactive path; util-linux spells its exit-code flag -e.
+const hasPtyTool =
+  HostProcess.Platform.defaultValue() === "linux" &&
+  NodeChildProcess.spawnSync("sh", ["-c", "command -v script"]).status === 0;
+
+describe.skipIf(!hasPtyTool)("install.sh background service setup", () => {
+  it("starts the service, waits for the server, and opens the browser at a terminal", async () => {
+    const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-install-service-"));
+    const server = NodeHttp.createServer((_request, response) => response.end("ok"));
+    try {
+      await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+      const address = server.address();
+      if (!address || typeof address === "string") throw new Error("Expected a TCP listener");
+      const home = NodePath.join(root, "home");
+      const binDir = NodePath.join(root, "bin");
+      const target = NodePath.join(home, "runtime", "versions", "1.2.3");
+      await NodeFSP.mkdir(target, { recursive: true });
+      await NodeFSP.writeFile(NodePath.join(target, ".install-complete"), "1.2.3\n");
+
+      // Stands in for `ca-desktop service install`: records the call and writes the port it
+      // serves on, like the real command does.
+      const calls = NodePath.join(root, "calls.log");
+      await NodeFSP.writeFile(
+        NodePath.join(target, "ca-desktop"),
+        `#!/bin/sh\nprintf '%s\\n' "$*" >> ${JSON.stringify(calls)}\nprintf 'T3CODE_PORT=${address.port}\\n' > "$T3CODE_HOME/service.env"\n`,
+        { mode: 0o755 },
+      );
+      const opened = NodePath.join(root, "opened.log");
+      const stubDir = NodePath.join(root, "stub");
+      await NodeFSP.mkdir(stubDir);
+      await NodeFSP.writeFile(
+        NodePath.join(stubDir, "xdg-open"),
+        `#!/bin/sh\nprintf '%s\\n' "$*" >> ${JSON.stringify(opened)}\n`,
+        { mode: 0o755 },
+      );
+
+      const installer = NodePath.resolve(import.meta.dirname, "install.sh");
+      const { code, output } = await new Promise<{ code: number | null; output: string }>(
+        (resolve, reject) => {
+          const child = NodeChildProcess.spawn(
+            "script",
+            ["-q", "-e", "-c", `sh ${JSON.stringify(installer)}`, "/dev/null"],
+            {
+              env: {
+                ...process.env,
+                TERM: "xterm-256color",
+                T3CODE_CHANNEL: "",
+                T3CODE_VERSION: "1.2.3",
+                T3CODE_HOME: home,
+                T3CODE_INSTALL_BIN_DIR: binDir,
+                T3CODE_RELEASE_BASE_URL: "http://127.0.0.1:9",
+                PATH: `${stubDir}:${process.env.PATH ?? ""}`,
+              },
+              stdio: ["ignore", "pipe", "pipe"],
+            },
+          );
+          let output = "";
+          child.stdout.on("data", (chunk: Buffer) => (output += chunk.toString()));
+          child.stderr.on("data", (chunk: Buffer) => (output += chunk.toString()));
+          child.on("error", reject);
+          child.on("close", (code) => resolve({ code, output }));
+        },
+      );
+      expect(code, output).toBe(0);
+      expect(output).toContain("Installed Context Agent 1.2.3");
+      expect(output).toContain("Context Agent runs in the background");
+      expect(output).toContain(`http://127.0.0.1:${address.port}`);
+      expect(await NodeFSP.readFile(calls, "utf8")).toBe("service install\n");
+      expect(await NodeFSP.readFile(NodePath.join(home, "service.env"), "utf8")).toContain(
+        `T3CODE_PORT=${address.port}`,
+      );
+      expect(await NodeFSP.readFile(opened, "utf8")).toContain(`http://127.0.0.1:${address.port}`);
+
+      // The same install piped or run from CI keeps the old behavior: no service, no browser.
+      const piped = await installOver({ script: "install.sh", home, binDir });
+      expect(piped.code, piped.output).toBe(0);
+      expect(piped.output).not.toContain("runs in the background");
+      expect(await NodeFSP.readFile(calls, "utf8")).toBe("service install\n");
+    } finally {
+      server.closeAllConnections();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+      await NodeFSP.rm(root, { recursive: true, force: true });
+    }
+  });
+});
+
 describe.skipIf(HostProcess.Platform.defaultValue() !== "win32")(
   "install.ps1 ca-desktop command",
   () => {

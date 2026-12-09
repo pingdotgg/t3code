@@ -15,6 +15,10 @@
 # The archive is unpacked into $T3CODE_HOME/runtime/versions/<version>, the
 # same layout `ca-desktop service install` uses, so the service reuses this download
 # instead of fetching the release again.
+#
+# Run at a terminal, the installer also sets Context Agent up as a background
+# service that starts at login, and opens it in the browser once it answers.
+# Piped or non-terminal runs only install the command, as before.
 set -eu
 
 # Keep in sync with packages/shared/src/sourceRepository.ts, appHome.ts and cliCommand.ts.
@@ -345,6 +349,51 @@ launchers="${t3_home}/runtime/launchers"
 grep -qxF "$launcher" "$launchers" 2>/dev/null || printf '%s\n' "$launcher" >> "$launchers"
 if "$interactive"; then printf '\r\033[2K' >&2; fi
 printf '  %sInstalled Context Agent %s%s\n\n' "$green" "$version" "$reset" >&2
+# An install at a terminal finishes the setup: the server runs as a background
+# service from now on, so nothing needs to be started by hand.
+service_started=false
+service_url="http://127.0.0.1:3773"
+if "$interactive"; then
+  step "Setting up the background service..."
+  # The service must use this install's T3 home even when T3CODE_HOME was relative
+  # and this script resolved it against the working directory.
+  T3CODE_HOME="$t3_home"
+  export T3CODE_HOME
+  if service_output="$("${target_dir}/ca-desktop" service install </dev/null 2>&1)"; then
+    service_started=true
+    # service.env can pin another port for the service.
+    if [ -f "${t3_home}/service.env" ]; then
+      pinned_port="$(sed -n 's/^[[:space:]]*T3CODE_PORT=//p' "${t3_home}/service.env" | tail -n 1 | tr -d " \t\"'" || true)"
+      case "$pinned_port" in ''|*[!0-9]*) ;; *) service_url="http://127.0.0.1:${pinned_port}" ;; esac
+    fi
+    step "Waiting for Context Agent to start..."
+    waited=0
+    while [ "$waited" -lt 90 ]; do
+      ready=false
+      if command -v curl >/dev/null 2>&1; then
+        curl -sf -o /dev/null --max-time 2 "$service_url" && ready=true
+      elif command -v wget >/dev/null 2>&1; then
+        wget -q -T 2 -O /dev/null "$service_url" && ready=true
+      else
+        # No HTTP client to poll with; open the browser and let it wait.
+        ready=true
+      fi
+      "$ready" && break
+      sleep 1
+      waited=$((waited + 1))
+    done
+    case "$(uname -s)" in
+      Darwin) open "$service_url" >/dev/null 2>&1 || true ;;
+      Linux)
+        if command -v xdg-open >/dev/null 2>&1; then xdg-open "$service_url" >/dev/null 2>&1 || true; fi
+        ;;
+    esac
+    printf '\r\033[2K' >&2
+  else
+    printf '\r\033[2K' >&2
+    printf '%s\n' "$service_output" >&2
+  fi
+fi
 # The folder a shell reads its startup file from: $1 when set and safe to paste, else $2 when
 # unset. A set but unsafe folder prints nothing, since the default would never be read.
 read_from() {
@@ -381,17 +430,33 @@ fi
 # A PATH entry with a trailing slash gives `dir//ca-desktop`.
 first_t3="$(command -v ca-desktop 2>/dev/null | tr -s / || true)"
 case "$first_t3" in "" | "${bin_dir}/ca-desktop") first_t3= ;; esac
+if "$service_started"; then
+  printf '  %sContext Agent runs in the background%s and starts when you sign in.\n' "$bold" "$reset"
+  printf '  Open %s%s%s anytime · %sca-desktop service status%s to check it · %sca-desktop service uninstall%s to remove it.\n\n' "$bold" "$service_url" "$reset" "$bold" "$reset" "$bold" "$reset"
+fi
 if [ -n "$first_t3" ]; then
   shown="$(printf '%sx' "${bin_dir}/ca-desktop" | sed "s/'/'\\\\''/g")"
   printf "  Another ca-desktop at %s runs first, so run %s'%s'%s to use this one.\\n\\n" "$first_t3" "$bold" "${shown%x}" "$reset"
 else
   case ":${PATH}:" in
-    *":${bin_dir}:"* | *":${bin_dir}/:"*) printf '  Run %sca-desktop%s to use Context Agent here, or %sca-desktop up%s to use it from your other devices.\n\n' "$bold" "$reset" "$bold" "$reset" ;;
+    *":${bin_dir}:"* | *":${bin_dir}/:"*)
+      if ! "$service_started"; then
+        printf '  Run %sca-desktop%s to use Context Agent here, or %sca-desktop up%s to use it from your other devices.\n\n' "$bold" "$reset" "$bold" "$reset"
+      fi
+      ;;
     *)
       if [ -n "$path_command" ]; then
-        printf '  %s is not on your PATH yet. Add it with:\n\n    %s\n\n  Then open a new terminal and run %sca-desktop%s.\n\n' "$bin_dir" "$path_command" "$bold" "$reset"
+        if "$service_started"; then
+          printf '  %s is not on your PATH yet. Add it with:\n\n    %s\n\n  Then open a new terminal to use the %sca-desktop%s command.\n\n' "$bin_dir" "$path_command" "$bold" "$reset"
+        else
+          printf '  %s is not on your PATH yet. Add it with:\n\n    %s\n\n  Then open a new terminal and run %sca-desktop%s.\n\n' "$bin_dir" "$path_command" "$bold" "$reset"
+        fi
       else
-        printf '  Add %s to your PATH, then run %sca-desktop%s.\n\n' "$bin_dir" "$bold" "$reset"
+        if "$service_started"; then
+          printf '  Add %s to your PATH to use the %sca-desktop%s command.\n\n' "$bin_dir" "$bold" "$reset"
+        else
+          printf '  Add %s to your PATH, then run %sca-desktop%s.\n\n' "$bin_dir" "$bold" "$reset"
+        fi
       fi
       ;;
   esac
