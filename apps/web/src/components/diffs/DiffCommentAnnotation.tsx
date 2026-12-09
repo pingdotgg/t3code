@@ -119,7 +119,6 @@ export function DiffCommentAnnotation({
     allowEmpty = false,
   ) => {
     const finish = (value: string) => {
-      // A multi-line comment keeps its first line's indentation, as a sent message does.
       if (!pending && (allowEmpty || value.trim())) action(trimMessageText(value));
     };
     if (speech) speech.submitAfterDictation(finish);
