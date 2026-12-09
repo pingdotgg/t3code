@@ -830,6 +830,12 @@ export const buildLocalAcpCommandSuggestions = Effect.fn("buildLocalAcpCommandSu
   },
 );
 
+const WINDOWS_COMMAND_WRAPPER = /\.(?:cmd|bat)$/iu;
+
+function isUnsupportedLocalExecutable(command: string, platform: NodeJS.Platform): boolean {
+  return platform === "win32" && WINDOWS_COMMAND_WRAPPER.test(command);
+}
+
 export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(function* (
   input: AcpRegistryCatalogOptions,
 ): Effect.fn.Return<
@@ -2203,7 +2209,10 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
       managed,
       resolveCommand: (command) =>
         resolveExecutable(command, hostEnvironment).pipe(
-          Effect.map((executable) => executable !== undefined),
+          Effect.map(
+            (executable) =>
+              executable !== undefined && !isUnsupportedLocalExecutable(executable, platform),
+          ),
         ),
     });
     return { commands } satisfies AcpLocalCommandListResult;
@@ -2236,7 +2245,7 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
   );
 
   const validateLocalExecutable = (command: string) =>
-    platform === "win32" && /\.(?:cmd|bat)$/iu.test(command)
+    isUnsupportedLocalExecutable(command, platform)
       ? Effect.fail(
           new AcpRegistryError({
             reason: "runner_unavailable",

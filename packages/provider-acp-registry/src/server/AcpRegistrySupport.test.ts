@@ -1657,6 +1657,117 @@ describe("AcpRegistryCatalog.listLocalCommands", () => {
       Effect.provideService(HostProcess.LinuxLibc, "gnu"),
     );
   });
+
+  it.effect("filters Windows batch wrappers without spending suggestion slots", () => {
+    const genuine = Array.from({ length: 20 }, (_, index) => {
+      const suffix = String(index + 1).padStart(2, "0");
+      return {
+        ...makeAgent({
+          binary: {
+            "windows-x86_64": { archive: archiveUrl, cmd: `bin/genuine-${suffix}` },
+          },
+        }),
+        id: `genuine-${suffix}`,
+        name: `Genuine ${suffix}`,
+      } satisfies AcpRegistrySupport.AcpRegistryAgent;
+    });
+    const commandWrapper = {
+      ...makeAgent({
+        binary: {
+          "windows-x86_64": { archive: archiveUrl, cmd: "bin/command-wrapper" },
+        },
+      }),
+      id: "command-wrapper",
+      name: "A Command Wrapper",
+    } satisfies AcpRegistrySupport.AcpRegistryAgent;
+    const batchWrapper = {
+      ...makeAgent({
+        binary: {
+          "windows-x86_64": { archive: archiveUrl, cmd: "bin/batch-wrapper" },
+        },
+      }),
+      id: "batch-wrapper",
+      name: "B Batch Wrapper",
+    } satisfies AcpRegistrySupport.AcpRegistryAgent;
+    const managedWrapper = {
+      ...makeAgent({ npx: { package: "@example/managed@1.0.0" } }),
+      id: "managed-wrapper",
+      name: "Managed Wrapper",
+      version: "1.0.0",
+    } satisfies AcpRegistrySupport.AcpRegistryAgent;
+
+    return Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const cacheDir = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "t3-acp-windows-wrappers-",
+      });
+      const managedBin = path.join(cacheDir, "tools", "managed-wrapper", "1.0.0", "npm");
+      const managedPath = path.join(managedBin, "managed-wrapper.cmd");
+      yield* fileSystem.makeDirectory(managedBin, { recursive: true });
+      yield* fileSystem.writeFileString(managedPath, "@echo off\n");
+      const receiptsDirectory = path.join(cacheDir, "acp-registry", "package-installs");
+      yield* fileSystem.makeDirectory(receiptsDirectory, { recursive: true });
+      yield* fileSystem.writeFileString(
+        path.join(receiptsDirectory, "managed-wrapper.json"),
+        encodeUnknownJson({
+          agentId: "managed-wrapper",
+          agentVersion: "1.0.0",
+          distribution: "npx",
+          packageSpec: "@example/managed@1.0.0",
+          managerPath: "C:\\node\\npm.cmd",
+          binDirectory: managedBin,
+          executablePath: managedPath,
+        }),
+      );
+      yield* fileSystem.writeFileString(
+        path.join(cacheDir, "acp-registry", "registry.json"),
+        JSON.stringify({
+          version: "1.0.0",
+          agents: [managedWrapper, commandWrapper, batchWrapper, ...genuine],
+        }),
+      );
+
+      const resolved = new Map<string, string>([
+        [managedPath, managedPath],
+        ["command-wrapper", "C:\\tools\\command-wrapper.CMD"],
+        ["batch-wrapper", "C:\\tools\\batch-wrapper.Bat"],
+      ]);
+      for (const agent of genuine) {
+        resolved.set(agent.id, `C:\\tools\\${agent.id}.exe`);
+      }
+      const catalog = yield* AcpRegistrySupport.makeAcpRegistryCatalog({
+        cacheDir,
+        toolsDir: path.join(cacheDir, "tools"),
+        registryUrl,
+      }).pipe(
+        Effect.provideService(SpawnExecutableResolution, (command) => resolved.get(command)),
+        Effect.provideService(
+          HttpClient.HttpClient,
+          HttpClient.make(() => Effect.die("listLocalCommands fetched the registry")),
+        ),
+      );
+      const result = yield* catalog.listLocalCommands();
+
+      expect(result.commands.map((command) => command.id)).toEqual(
+        genuine.map((agent) => agent.id),
+      );
+      expect(result.commands.every((command) => command.source === "registry")).toBe(true);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          NodeServices.layer,
+          NodeCrypto.layer,
+          TestProviderHost.layer().pipe(
+            Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+          ),
+        ),
+      ),
+      Effect.provideService(HostProcess.Platform, "win32"),
+      Effect.provideService(HostProcess.Architecture, "x64"),
+    );
+  });
 });
 
 describe("acpRegistryManagedBinaryDirectories", () => {
