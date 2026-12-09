@@ -29,6 +29,7 @@ import {
 
 import { ensureLocalApi } from "../../localApi";
 import { usePrimarySettings } from "../../hooks/useSettings";
+import { observeResize } from "../../lib/observeResize";
 import { cn } from "../../lib/utils";
 import { formatUpcomingTimestamp } from "../../timestampFormat";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
@@ -312,6 +313,7 @@ function PoolSegment({
   readonly now: number;
   readonly index: number;
   readonly showAccountName: boolean;
+  readonly inlineLabels: boolean;
 }) {
   return account.redeem ? (
     <RedeemableSegment account={account} redeemAt={account.redeem} {...props} />
@@ -359,12 +361,14 @@ function SegmentTriggers({
   now,
   index,
   showAccountName,
+  inlineLabels,
 }: SegmentPayload & {
   readonly refillPercent: number;
   readonly color: string;
   readonly now: number;
   readonly index: number;
   readonly showAccountName: boolean;
+  readonly inlineLabels: boolean;
 }) {
   const popover = use(SegmentPopoverContext) ?? undefined;
   const payload: SegmentPayload = { account, window, reset, redeem };
@@ -404,7 +408,10 @@ function SegmentTriggers({
             type="button"
             style={{ gridColumn: index, gridRow: 1, ...paceMark?.gappedTrack }}
             aria-label={segmentLabel}
-            className="relative h-5 min-w-0 cursor-pointer rounded-md bg-muted text-start outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background data-[popup-open]:ring-1 data-[popup-open]:ring-inset data-[popup-open]:ring-border @2xl/pool:h-8"
+            className={cn(
+              "relative h-5 min-w-0 cursor-pointer rounded-md bg-muted text-start outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background data-[popup-open]:ring-1 data-[popup-open]:ring-inset data-[popup-open]:ring-border",
+              inlineLabels && "h-8",
+            )}
           />
         }
       >
@@ -437,46 +444,50 @@ function SegmentTriggers({
             style={paceMark.tick}
           />
         ) : null}
-        <span
-          aria-hidden
-          className="absolute inset-0 flex items-center justify-center overflow-hidden rounded-md text-3xs leading-none font-semibold text-foreground/80 tabular-nums @2xl/pool:hidden"
-        >
-          {index}
-        </span>
-        <div className="relative hidden h-full min-w-0 items-center gap-1.5 overflow-hidden rounded-md px-2 text-xs @2xl/pool:flex">
-          {showAccountName ? (
-            <AccountName
-              account={account}
-              className="min-w-0 truncate font-medium text-foreground"
-            />
-          ) : null}
-          {/* A single-account bar repeats the headline percentage. */}
-          {showAccountName ? (
-            <span className="shrink-0 font-semibold text-foreground tabular-nums">
-              {remaining}%
-            </span>
-          ) : null}
-          {resetsIn || credits ? (
-            <span className="ms-auto flex min-w-0 items-center gap-1.5 overflow-hidden rounded-sm bg-background/85 px-1.5 py-0.5 text-2xs whitespace-nowrap text-foreground tabular-nums">
-              {refillIn ?? ""}
-              {credits ? (
-                <>
-                  {resetsIn ? (
-                    <span aria-hidden className="text-muted-foreground">
-                      ·
+        {inlineLabels ? null : (
+          <span
+            aria-hidden
+            className="absolute inset-0 flex items-center justify-center overflow-hidden rounded-md text-3xs leading-none font-semibold text-foreground/80 tabular-nums"
+          >
+            <span className="rounded-sm bg-background/85 px-1">{index}</span>
+          </span>
+        )}
+        {inlineLabels ? (
+          <div className="relative flex h-full min-w-0 items-center gap-1.5 overflow-hidden rounded-md px-2 text-xs">
+            {/* A single-account bar repeats the headline percentage. Backed like the timer so the pace tick never runs through the text. */}
+            {showAccountName ? (
+              <span className="flex min-w-0 items-center gap-1.5 rounded-sm bg-background/85 px-1.5 py-0.5">
+                <AccountName
+                  account={account}
+                  className="min-w-0 truncate font-medium text-foreground"
+                />
+                <span className="shrink-0 font-semibold text-foreground tabular-nums">
+                  {remaining}%
+                </span>
+              </span>
+            ) : null}
+            {resetsIn || credits ? (
+              <span className="ms-auto flex min-w-0 items-center gap-1.5 overflow-hidden rounded-sm bg-background/85 px-1.5 py-0.5 text-2xs whitespace-nowrap text-foreground tabular-nums">
+                {refillIn ?? ""}
+                {credits ? (
+                  <>
+                    {resetsIn ? (
+                      <span aria-hidden className="text-muted-foreground">
+                        ·
+                      </span>
+                    ) : null}
+                    <span aria-hidden className="inline-flex items-center gap-0.5 font-semibold">
+                      <TicketIcon className="size-3" aria-hidden />
+                      {credits}
                     </span>
-                  ) : null}
-                  <span aria-hidden className="inline-flex items-center gap-0.5 font-semibold">
-                    <TicketIcon className="size-3" aria-hidden />
-                    {credits}
-                  </span>
-                </>
-              ) : null}
-            </span>
-          ) : null}
-        </div>
+                  </>
+                ) : null}
+              </span>
+            ) : null}
+          </div>
+        ) : null}
       </PopoverTrigger>
-      <LegendRow payload={payload} color={color} now={now} index={index} />
+      {inlineLabels ? null : <LegendRow payload={payload} color={color} now={now} index={index} />}
     </>
   );
 }
@@ -505,7 +516,7 @@ function LegendRow({
       payload={payload}
       style={{ gridColumn: "1 / -1", gridRow: index + 1 }}
       render={<Button variant="ghost" size="compact" />}
-      className="min-w-0 @2xl/pool:hidden"
+      className="min-w-0"
     >
       <span className="relative inline-flex size-4 shrink-0 items-center justify-center rounded-sm text-3xs leading-none font-semibold text-foreground/80 tabular-nums">
         <span
@@ -546,6 +557,27 @@ function LegendRow({
   );
 }
 
+/**
+ * Labels sit inside the bars only when every segment has room for a name, its
+ * percentage and its timer; otherwise the bars carry an index and a legend lists them.
+ */
+function useInlineLabels(columns: number) {
+  const [pool, setPool] = useState<HTMLElement | null>(null);
+  const [inline, setInline] = useState(false);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures the pool DOM width before paint and remeasures through a ResizeObserver
+  useLayoutEffect(() => {
+    if (!pool) return;
+    const measure = () => {
+      const rem = Number.parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+      const width = pool.getBoundingClientRect().width;
+      setInline(width >= 42 * rem && width / columns >= 14 * rem);
+    };
+    measure();
+    return observeResize(pool, measure);
+  }, [pool, columns]);
+  return [setPool, inline] as const;
+}
+
 function PoolBar({
   pool,
   color,
@@ -556,9 +588,10 @@ function PoolBar({
   readonly now: number;
 }) {
   const restores = new Map(pool.resets.map((reset) => [reset.member.account.key, reset]));
+  const [poolRef, inlineLabels] = useInlineLabels(pool.columns.length);
   const gt = useGT();
   return (
-    <div className="@container/pool min-w-0">
+    <div ref={poolRef} className="min-w-0">
       <div
         className="grid gap-x-1 gap-y-1"
         style={{ gridTemplateColumns: `repeat(${pool.columns.length}, minmax(0, 1fr))` }}
@@ -575,19 +608,47 @@ function PoolBar({
               now={now}
               index={position + 1}
               showAccountName={pool.columns.length > 1}
+              inlineLabels={inlineLabels}
             />
           ) : pool.kind === "monthly" && member.account.limits.zeroSpendCap ? (
-            <div
-              key={member.account.key}
-              style={{ gridColumn: position + 1, gridRow: 1 }}
-              className="flex h-5 min-w-0 items-center justify-center gap-1.5 overflow-hidden rounded-md border border-dashed border-border text-3xs whitespace-nowrap text-muted-foreground @2xl/pool:h-8 @2xl/pool:justify-start @2xl/pool:px-2 @2xl/pool:text-xs"
-            >
-              <AccountName
-                account={member.account}
-                className="hidden min-w-0 truncate @2xl/pool:inline-flex"
-              />
-              {gt`$0 cap`}
-            </div>
+            <Fragment key={member.account.key}>
+              <div
+                style={{ gridColumn: position + 1, gridRow: 1 }}
+                className={cn(
+                  "flex h-5 min-w-0 items-center justify-center gap-1.5 overflow-hidden rounded-md border border-dashed border-border text-3xs whitespace-nowrap text-muted-foreground",
+                  inlineLabels && "h-8 justify-start px-2 text-xs",
+                )}
+              >
+                {inlineLabels ? (
+                  <>
+                    <AccountName account={member.account} className="min-w-0 truncate" />
+                    {gt`$0 cap`}
+                  </>
+                ) : (
+                  <span className="font-semibold text-foreground/80 tabular-nums">
+                    {position + 1}
+                  </span>
+                )}
+              </div>
+              {!inlineLabels ? (
+                <div
+                  style={{ gridColumn: "1 / -1", gridRow: position + 2 }}
+                  className="flex h-7 min-w-0 items-center gap-2 px-2 text-xs"
+                >
+                  <span className="inline-flex size-4 shrink-0 items-center justify-center rounded-sm border border-dashed border-border text-3xs leading-none font-semibold text-foreground/80 tabular-nums">
+                    <span className="sr-only">{`${gt`Segment`} `}</span>
+                    <span>{position + 1}</span>
+                  </span>
+                  <AccountName
+                    account={member.account}
+                    className="min-w-0 truncate font-medium text-foreground"
+                  />
+                  <span className="ms-auto shrink-0 text-2xs text-muted-foreground">
+                    {gt`$0 cap`}
+                  </span>
+                </div>
+              ) : null}
+            </Fragment>
           ) : null,
         )}
       </div>
