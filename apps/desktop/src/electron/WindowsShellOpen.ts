@@ -1,3 +1,6 @@
+// @effect-diagnostics nodeBuiltinImport:off -- a plain native helper outside the Effect runtime, like WindowsForeground.ts
+import * as NodeChildProcess from "node:child_process";
+
 let shellExecutePromise: Promise<(path: string) => boolean> | undefined;
 
 const SW_SHOWNORMAL = 1;
@@ -28,4 +31,16 @@ export async function openWindowsFolder(path: string): Promise<boolean> {
     };
   });
   return (await shellExecutePromise)(path);
+}
+
+// The server's earlier reveal, for when the native call is unavailable. The path travels in the
+// environment so the command needs no quoting; detached Windows PowerShell exits without running.
+export function openWindowsFolderWithPowerShell(path: string): void {
+  const child = NodeChildProcess.spawn(
+    `${process.env.SYSTEMROOT || String.raw`C:\Windows`}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`,
+    ["-NoProfile", "-NonInteractive", "-Command", "Invoke-Item -LiteralPath $env:T3_OPEN_FOLDER"],
+    { env: { ...process.env, T3_OPEN_FOLDER: path }, stdio: "ignore", windowsHide: true },
+  );
+  child.on("error", () => undefined);
+  child.unref();
 }

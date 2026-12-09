@@ -24,7 +24,10 @@ import * as Stream from "effect/Stream";
 import * as ElectronApp from "../electron/ElectronApp.ts";
 import * as ElectronPowerMonitor from "../electron/ElectronPowerMonitor.ts";
 import * as ElectronShell from "../electron/ElectronShell.ts";
-import { openWindowsFolder } from "../electron/WindowsShellOpen.ts";
+import {
+  openWindowsFolder,
+  openWindowsFolderWithPowerShell,
+} from "../electron/WindowsShellOpen.ts";
 import * as DesktopRendererHistory from "./DesktopRendererHistory.ts";
 import * as DesktopShellEnvironment from "../shell/DesktopShellEnvironment.ts";
 
@@ -362,7 +365,11 @@ export const make = Effect.fn("desktop.telemetryPublisher.make")(function* () {
           Effect.flatMap((opened) =>
             opened
               ? Effect.void
-              : Effect.logWarning("Windows could not open the folder", { path: message.path }),
+              : Effect.logWarning("Native folder open failed; using PowerShell", {
+                  path: message.path,
+                }).pipe(
+                  Effect.andThen(Effect.sync(() => openWindowsFolderWithPowerShell(message.path))),
+                ),
           ),
         );
       case "serverReady":
