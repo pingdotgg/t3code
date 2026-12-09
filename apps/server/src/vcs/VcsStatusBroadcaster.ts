@@ -14,6 +14,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
+import * as References from "effect/References";
 import * as Schedule from "effect/Schedule";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
@@ -32,6 +33,7 @@ import type {
 import { DEFAULT_AUTOMATIC_GIT_FETCH_INTERVAL } from "@t3tools/contracts";
 import { mergeGitStatusParts } from "@t3tools/shared/git";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
+import { routineSpan, withoutRoutineSpans } from "@t3tools/shared/observability";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
@@ -812,7 +814,7 @@ export const make = Effect.gen(function* () {
         return null;
 
       pullAttempted = true;
-      yield* workflow.pullCurrentBranch(cwd);
+      yield* withoutRoutineSpans(workflow.pullCurrentBranch(cwd));
       yield* workflow.invalidateStatus(cwd);
       yield* refreshLocalStatusCore(cwd);
       const { remote: refreshedRemote } = yield* readRemoteStatus(cwd, { refreshUpstream: false });
@@ -1046,7 +1048,12 @@ export const make = Effect.gen(function* () {
       );
     }
 
-    return yield* refreshRemoteStatusIfEnabled.pipe(
+    // Each idle poll runs about ten fast Git processes; let the local trace file sample them.
+    return yield* Effect.updateService(
+      refreshRemoteStatusIfEnabled,
+      References.TracerSpanAnnotations,
+      (annotations) => ({ ...annotations, ...routineSpan }),
+    ).pipe(
       Effect.repeat(
         Schedule.identity<Duration.Duration>().pipe(
           Schedule.addDelay(({ output: delay }) => Effect.succeed(delay)),
