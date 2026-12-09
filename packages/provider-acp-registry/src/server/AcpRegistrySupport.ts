@@ -740,6 +740,10 @@ function compareLocalCommandLabels(
   );
 }
 
+// A local command cannot carry a distribution's environment, so skip agents that need it.
+const requiresDistributionEnvironment = (distribution: ResolvedAcpRegistryDistribution) =>
+  Object.keys(distribution.env).length > 0;
+
 /**
  * Detection only: each candidate is a managed-install or PATH lookup. `resolveCommand` must
  * stay passive, so opening Add provider never runs an agent.
@@ -760,7 +764,7 @@ export const buildLocalAcpCommandSuggestions = Effect.fn("buildLocalAcpCommandSu
         preference: install.distribution,
         platformTarget: input.platformTarget,
       });
-      if (distribution === undefined) continue;
+      if (distribution === undefined || requiresDistributionEnvironment(distribution)) continue;
       managedById.set(install.agent.id, {
         id: install.agent.id,
         label: install.agent.name,
@@ -780,7 +784,13 @@ export const buildLocalAcpCommandSuggestions = Effect.fn("buildLocalAcpCommandSu
       const binary = distribution?.binaryTarget;
       const command =
         binary === undefined ? undefined : normalizeRegistryCommandPath(binary.cmd)?.at(-1);
-      if (distribution === undefined || command === undefined) continue;
+      if (
+        distribution === undefined ||
+        command === undefined ||
+        requiresDistributionEnvironment(distribution)
+      ) {
+        continue;
+      }
       registryCommands.push({
         id: agent.id,
         label: agent.name,
@@ -791,12 +801,8 @@ export const buildLocalAcpCommandSuggestions = Effect.fn("buildLocalAcpCommandSu
     }
 
     const candidates = [
-      ...Array.from(managedById.values())
-        .toSorted(compareLocalCommandLabels)
-        .slice(0, LOCAL_ACP_MAX_MANAGED_COMMANDS),
-      ...registryCommands
-        .toSorted(compareLocalCommandLabels)
-        .slice(0, LOCAL_ACP_MAX_REGISTRY_COMMANDS),
+      ...Array.from(managedById.values()).toSorted(compareLocalCommandLabels),
+      ...registryCommands.toSorted(compareLocalCommandLabels),
       ...input.presets.map((preset): AcpLocalCommandSuggestion => ({
         id: preset.id,
         label: preset.label,
@@ -805,11 +811,22 @@ export const buildLocalAcpCommandSuggestions = Effect.fn("buildLocalAcpCommandSu
         source: "preset",
       })),
     ];
+    const limits: Record<AcpLocalCommandSuggestion["source"], number> = {
+      managed: LOCAL_ACP_MAX_MANAGED_COMMANDS,
+      registry: LOCAL_ACP_MAX_REGISTRY_COMMANDS,
+      preset: Number.POSITIVE_INFINITY,
+    };
+    const counts: Record<AcpLocalCommandSuggestion["source"], number> = {
+      managed: 0,
+      registry: 0,
+      preset: 0,
+    };
     const availability = new Map<string, boolean>();
     const seen = new Set<string>();
     const suggestions: Array<AcpLocalCommandSuggestion> = [];
     for (const candidate of candidates) {
-      if (seen.has(candidate.id)) continue;
+      // The display cap applies to resolved candidates, not to the input list.
+      if (seen.has(candidate.id) || counts[candidate.source] >= limits[candidate.source]) continue;
       let available = availability.get(candidate.command);
       if (available === undefined) {
         available = yield* input.resolveCommand(candidate.command);
@@ -818,6 +835,7 @@ export const buildLocalAcpCommandSuggestions = Effect.fn("buildLocalAcpCommandSu
       if (!available) continue;
       seen.add(candidate.id);
       suggestions.push(candidate);
+      counts[candidate.source] += 1;
     }
     return suggestions;
   },

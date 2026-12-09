@@ -1544,6 +1544,74 @@ describe("buildLocalAcpCommandSuggestions", () => {
       ]);
     });
   });
+
+  it.effect("omits agents whose distribution needs environment variables", () => {
+    const agent = {
+      ...makeAgent({
+        binary: {
+          "linux-x86_64": {
+            archive: archiveUrl,
+            cmd: "bin/kimi",
+            env: { KIMI_ACP_MODE: "1" },
+          },
+        },
+      }),
+      id: "kimi",
+      name: "Kimi",
+    } satisfies AcpRegistrySupport.AcpRegistryAgent;
+    const managedPath = "/t3/tools/kimi/1.2.3/linux-x86_64/bin/kimi";
+    const { lookups, resolve } = resolveAvailable(new Set(["kimi", managedPath]));
+
+    return Effect.gen(function* () {
+      const suggestions = yield* AcpRegistrySupport.buildLocalAcpCommandSuggestions({
+        registryAgents: [agent],
+        platformTarget: "linux-x86_64",
+        managed: [{ agent, executablePath: managedPath, distribution: "binary" }],
+        presets: [],
+        resolveCommand: resolve,
+      });
+
+      expect(suggestions).toEqual([]);
+      expect(lookups).toEqual([]);
+    });
+  });
+
+  it.effect("applies the display cap to resolved registry candidates", () => {
+    const agents = Array.from({ length: 21 }, (_, index) => {
+      const suffix = String(index + 1).padStart(2, "0");
+      return {
+        ...makeAgent({
+          binary: { "linux-x86_64": { archive: archiveUrl, cmd: `bin/agent-${suffix}` } },
+        }),
+        id: `agent-${suffix}`,
+        name: `Agent ${suffix}`,
+      };
+    });
+    const lastOnly = resolveAvailable(new Set(["agent-21"]));
+    const all = resolveAvailable(new Set(agents.map((agent) => agent.id)));
+
+    return Effect.gen(function* () {
+      const lateMatch = yield* AcpRegistrySupport.buildLocalAcpCommandSuggestions({
+        registryAgents: agents,
+        platformTarget: "linux-x86_64",
+        managed: [],
+        presets: [],
+        resolveCommand: lastOnly.resolve,
+      });
+      const capped = yield* AcpRegistrySupport.buildLocalAcpCommandSuggestions({
+        registryAgents: agents,
+        platformTarget: "linux-x86_64",
+        managed: [],
+        presets: [],
+        resolveCommand: all.resolve,
+      });
+
+      expect(lateMatch.map((suggestion) => suggestion.id)).toEqual(["agent-21"]);
+      expect(lastOnly.lookups).toHaveLength(21);
+      expect(capped).toHaveLength(20);
+      expect(all.lookups).toHaveLength(20);
+    });
+  });
 });
 
 describe("AcpRegistryCatalog.listLocalCommands", () => {
