@@ -1,3 +1,5 @@
+import * as HostResources from "../resourceTelemetry/HostResources.ts";
+import * as ResourceTelemetry from "../resourceTelemetry/ResourceTelemetry.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as CodexInstallation from "./CodexInstallation.ts";
 import * as CodexManagedTokenBroker from "./CodexManagedTokenBroker.ts";
@@ -612,6 +614,11 @@ const layerTestNodeServices = Layer.mergeAll(
       return yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped();
     }),
   ).pipe(Layer.provide(NodeServices.layer)),
+);
+
+const layerStallDiagnostics = Layer.mergeAll(
+  Layer.mock(HostResources.HostResources)({}),
+  Layer.mock(ResourceTelemetry.ResourceTelemetry)({}),
 );
 
 it.layer(
@@ -3186,6 +3193,7 @@ it.layer(
         const layerProviderRegistry = ProviderRegistry.layer.pipe(
           Layer.provideMerge(
             ProviderInstanceRegistryHydration.layer.pipe(
+              Layer.provide(layerStallDiagnostics),
               Layer.provide(
                 Layer.mergeAll(
                   PortScanner.layerTest,

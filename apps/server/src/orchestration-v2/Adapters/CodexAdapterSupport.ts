@@ -1,3 +1,5 @@
+import * as HostResources from "../../resourceTelemetry/HostResources.ts";
+import * as ResourceTelemetry from "../../resourceTelemetry/ResourceTelemetry.ts";
 import {
   defaultInstanceIdForDriver,
   ProviderDriverKind,
@@ -143,6 +145,7 @@ export interface CodexAppServerClientOpenInput {
 export interface CodexAppServerClientFactoryShape {
   readonly open: (input: CodexAppServerClientOpenInput) => Effect.Effect<
     CodexClient.CodexAppServerClient["Service"] & {
+      readonly captureStallDiagnostics?: Effect.Effect<void>;
       readonly windowsShellThreads?: Effect.Effect<ReadonlyArray<string>>;
     },
     ProviderAdapter.ProviderAdapterOpenSessionError,
@@ -172,6 +175,8 @@ export const layerAppServerClientFactory: Layer.Layer<
   | ChildProcessSpawner.ChildProcessSpawner
   | PortScanner.PortDiscovery
   | ProviderEventLoggers.ProviderEventLoggers
+  | HostResources.HostResources
+  | ResourceTelemetry.ResourceTelemetry
 > = Layer.effect(
   CodexAppServerClientFactory,
   Effect.gen(function* () {
@@ -179,6 +184,8 @@ export const layerAppServerClientFactory: Layer.Layer<
     const eventLoggers = yield* ProviderEventLoggers.ProviderEventLoggers;
     const agentScope = yield* AgentScope;
     const portDiscovery = yield* PortScanner.PortDiscovery;
+    const hostResources = yield* HostResources.HostResources;
+    const telemetry = yield* ResourceTelemetry.ResourceTelemetry;
 
     return CodexAppServerClientFactory.of({
       // `openCodexAppServerClient` owns the `CodexAdapter.open` span.
@@ -197,6 +204,8 @@ export const layerAppServerClientFactory: Layer.Layer<
           Effect.provideService(ProviderEventLoggers.ProviderEventLoggers, eventLoggers),
           Effect.provideService(AgentScope, agentScope),
           Effect.provideService(PortScanner.PortDiscovery, portDiscovery),
+          Effect.provideService(HostResources.HostResources, hostResources),
+          Effect.provideService(ResourceTelemetry.ResourceTelemetry, telemetry),
         );
       }),
     });
