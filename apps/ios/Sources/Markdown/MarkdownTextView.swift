@@ -24,6 +24,10 @@ final class MarkdownTextView: AccessibleTextView, UIDragInteractionDelegate {
     private let storage: NSTextStorage
     private var controls: [MarkdownAccessory: Controls] = [:]
 
+    // A growing reply must keep the same accessibility elements when it passes
+    // the height where a file reader would switch to a window of paragraphs.
+    override var usesReadingWindow: Bool { !isEditable }
+
     override var readingScroll: UIScrollView? {
         var ancestor = superview
         while let view = ancestor {
@@ -169,14 +173,6 @@ final class MarkdownTextView: AccessibleTextView, UIDragInteractionDelegate {
             })
         }
         return actions
-    }
-
-    override var accessibilityCustomActions: [UIAccessibilityCustomAction]? {
-        get {
-            guard !usesReadingWindow else { return super.accessibilityCustomActions }
-            return (super.accessibilityCustomActions ?? []) + commandActions(in: NSRange(location: 0, length: storage.length))
-        }
-        set { super.accessibilityCustomActions = newValue }
     }
 
     @objc private func updateInsertButtons() {

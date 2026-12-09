@@ -107,7 +107,8 @@ private final class ReadingWindow: NSObject {
             }
             guard !frame.isEmpty else { continue }
             let existing = anchor.map(range.contains) == true ? focused : previous[range.location]
-            let stop = existing ?? ReadingStop(accessibilityContainer: view)
+            // An activation already in flight must not follow a replacement URL.
+            let stop = if let existing, existing.link == link { existing } else { ReadingStop(accessibilityContainer: view) }
             stop.range = range
             stop.link = link
             stop.code = attributes[.chatCodeSurface] != nil

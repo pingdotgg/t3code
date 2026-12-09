@@ -157,6 +157,7 @@ final class MarkdownAccessibilityTests: XCTestCase {
         view.textStorage.addAttribute(.link, value: replacement, range: range)
         XCTAssertFalse(link.accessibilityActivate())
         let updated = try XCTUnwrap(view.accessibilityElements as? [UIAccessibilityElement])
+        XCTAssertFalse(link.accessibilityActivate())
         XCTAssertTrue(try XCTUnwrap(updated.first { $0.accessibilityTraits.contains(.link) }).accessibilityActivate())
         XCTAssertEqual(opened, replacement)
         XCTAssertEqual(scroll.contentOffset, .zero)
