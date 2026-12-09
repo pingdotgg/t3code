@@ -1799,6 +1799,19 @@ useRightPanelStore.subscribe((next, previous) => {
   }
 });
 
+/**
+ * A panel as a thread pop-out shows it: without the tabs that hold another conversation. A
+ * pop-out has one conversation, and the stored tabs wait for the thread to return.
+ */
+export function withoutConversationSurfaces(state: ThreadRightPanelState): ThreadRightPanelState {
+  const surfaces = state.surfaces.filter(
+    (surface) => surface.kind !== "thread" && surface.kind !== "linked-thread",
+  );
+  if (surfaces.length === state.surfaces.length) return state;
+  const activeShown = surfaces.some((surface) => surface.id === state.activeSurfaceId);
+  return { ...state, surfaces, activeSurfaceId: activeShown ? state.activeSurfaceId : null };
+}
+
 export function selectThreadRightPanelState(
   byThreadKey: Record<string, ThreadRightPanelState>,
   ref: ScopedThreadRef | null | undefined,

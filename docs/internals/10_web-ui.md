@@ -61,7 +61,19 @@ A pop-out is an empty `about:blank` window that the main page draws into with a 
 ([`ThreadPopoutHost.tsx`](../../apps/web/src/components/ThreadPopoutHost.tsx)). It is not a second
 client: the chat stays in the main page's React tree, so it shares that page's connections, atoms,
 drafts and pending sends, and there is nothing to keep in sync between windows. The main window
-shows a placeholder for a popped-out thread, so a thread has one editor.
+shows a placeholder for a popped-out thread, so a thread has one editor, one terminal view and one
+panel.
+
+A pop-out shows one thread's whole workspace: header, thread details, terminal and right panel.
+`ChatView` has three cases. The main window's chat follows the route and takes app-wide actions. A
+pop-out's chat is pinned to its thread and draws the same workspace. A side chat leaves its panels
+to its parent. A pop-out's panel leaves out the tabs that hold another conversation; they stay
+stored for the thread's return.
+
+The app has one router, and its location is what the main window shows. A pop-out gets a router
+whose `navigate` asks for a place to be shown: in the window of the thread it names, or else in
+the main window, which comes to the front. Nothing a pop-out does on its own thread changes the
+route, so its quote links are kept in `threadPopoutStore`, not in the URL.
 
 It is desktop only. All of the app's code runs in the main page, and Chromium stops the frames,
 timers and resize observers of a page that is covered, minimized or in a background tab, which
@@ -77,9 +89,19 @@ The code runs in one window and the nodes live in another, so:
 - The globals `window` and `document` are the main window's. Code a pop-out can show reads sizes,
   selection, focus and listeners from `useOwnerWindow()` or from an element's `ownerDocument`.
   A shortcut scope a pop-out registers passes its window as `view`.
+- Two chats are mounted at once, each for a different checkout. A listener on the global `window`
+  in code both can show makes a key in the main window act on the pop-out's thread. Listen on the
+  owner window. A pop-out is not a background thread (`BackgroundThreadContext`): it is in the
+  front of its own window.
+- State that was one-per-app is one-per-window where a window acts on it: thread find, area focus
+  (`workspaceFocus`) and the preview action bus.
 - Every portal mounts in `usePortalContainer()`. The `components/ui` popups already do. A bare
   `createPortal(…, document.body)` opens in the main window.
-- Toasts and the dialog hosts in the root route stay in the main window.
+- Toasts and the thread dialog hosts in the root route are mounted once. They draw in the window
+  the user last worked in.
+- A desktop-hosted browser page is a webview in the main document, and Electron destroys a
+  webview that moves. `BrowserSurfaceSlot` does not present it in a pop-out; it offers the way
+  back instead.
 
 ## React Compiler
 

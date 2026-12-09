@@ -34,9 +34,9 @@ export const threadHandoffDialogThreadAtom = Atom.make<ScopedThreadRef | null>(n
   Atom.withLabel("thread-handoff:dialog-thread"),
 );
 
-registerThreadOverlay((threadKey) => {
+registerThreadOverlay((shown) => {
   const current = appAtomRegistry.get(threadHandoffDialogThreadAtom);
-  if (current !== null && scopedThreadKey(current) !== threadKey) {
+  if (current !== null && !shown(scopedThreadKey(current))) {
     appAtomRegistry.set(threadHandoffDialogThreadAtom, null);
   }
 });

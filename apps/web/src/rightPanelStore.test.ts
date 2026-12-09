@@ -15,6 +15,7 @@ import {
   selectThreadPanelOpen,
   selectThreadRightPanelState,
   useRightPanelStore,
+  withoutConversationSurfaces,
 } from "./rightPanelStore";
 
 const refA = scopeThreadRef("env-1" as EnvironmentId, ThreadId.make("thread-A"));
@@ -807,6 +808,22 @@ describe("rightPanelStore", () => {
       isOpen: false,
       activeSurfaceId: null,
       surfaces: [],
+    });
+  });
+
+  it("shows a thread pop-out its panel without another conversation's tabs", () => {
+    const diff = { id: "diff", kind: "diff" } as const;
+    const sideChat = { id: "thread:t", kind: "thread", threadId: ThreadId.make("t") } as const;
+    const state = { isOpen: true, activeSurfaceId: sideChat.id, surfaces: [diff, sideChat] };
+    // The stored tab stays for the thread's return; the pop-out falls back to no selection.
+    expect(withoutConversationSurfaces(state)).toEqual({
+      isOpen: true,
+      activeSurfaceId: null,
+      surfaces: [diff],
+    });
+    expect(state.surfaces).toHaveLength(2);
+    expect(withoutConversationSurfaces({ ...state, activeSurfaceId: diff.id })).toMatchObject({
+      activeSurfaceId: diff.id,
     });
   });
 

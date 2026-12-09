@@ -25,9 +25,22 @@ export interface ThreadPopout {
  * Desktop only: a browser freezes the frames, timers and resize observers of a covered or
  * background page, which would freeze the pop-outs it draws. The desktop app keeps its page running.
  */
-export const useThreadPopoutStore = create<{ readonly popouts: ReadonlyArray<ThreadPopout> }>(
-  () => ({ popouts: [] }),
-);
+export const useThreadPopoutStore = create<{
+  readonly popouts: ReadonlyArray<ThreadPopout>;
+  /**
+   * The quote each pop-out last went to, by thread key. The main window keeps a quote in its URL;
+   * a pop-out must leave that URL alone.
+   */
+  readonly citations: Readonly<Record<string, ThreadPopoutCitation>>;
+  /** The pop-out the user last worked in, by thread key; null when that is the main window. */
+  readonly workingKey: string | null;
+}>(() => ({ popouts: [], citations: {}, workingKey: null }));
+
+export interface ThreadPopoutCitation {
+  readonly href: string;
+  /** Changes on every click, so the same quote can be revealed again. */
+  readonly activation: string;
+}
 
 export const threadPopoutsSupported = isElectron;
 
@@ -45,13 +58,45 @@ export function useThreadPopout(threadRef: ScopedThreadRef | null): ThreadPopout
   return useThreadPopoutStore((state) => state.popouts.find((popout) => popout.key === key));
 }
 
+/**
+ * The pop-out the user is working in, if it is not the main window. The app's dialogs and toasts
+ * are hosted once, in the main window's tree; they draw in this window so the user sees them.
+ */
+export function useWorkingThreadPopout(): ThreadPopout | undefined {
+  return useThreadPopoutStore((state) =>
+    state.popouts.find((popout) => popout.key === state.workingKey),
+  );
+}
+
+let watchingMainWindowFocus = false;
+function watchMainWindowFocus(): void {
+  if (watchingMainWindowFocus) return;
+  watchingMainWindowFocus = true;
+  window.addEventListener("focus", () => useThreadPopoutStore.setState({ workingKey: null }));
+}
+
 export function isThreadPoppedOut(threadRef: ScopedThreadRef): boolean {
   return findThreadPopout(threadRef) !== undefined;
+}
+
+/** The window that shows the thread by itself, if it has one. */
+export function threadPopoutWindow(threadRef: ScopedThreadRef): Window | undefined {
+  return findThreadPopout(threadRef)?.window;
 }
 
 /** Whether the user is looking at the thread in its own window. */
 export function isThreadPopoutFocused(threadRef: ScopedThreadRef): boolean {
   return findThreadPopout(threadRef)?.window.document.hasFocus() ?? false;
+}
+
+/** Shows a quote of the thread in its own window. */
+export function showThreadPopoutCitation(
+  threadRef: ScopedThreadRef,
+  citation: ThreadPopoutCitation,
+): void {
+  useThreadPopoutStore.setState((state) => ({
+    citations: { ...state.citations, [scopedThreadKey(threadRef)]: citation },
+  }));
 }
 
 /**
@@ -75,9 +120,23 @@ export function revealThreadPopout(threadRef: ScopedThreadRef): boolean {
   return popout !== undefined;
 }
 
-/** Copies this page's styles and root attributes into `child`, and keeps them current. */
+interface WindowControlsOverlay extends EventTarget {
+  readonly visible: boolean;
+}
+
+function windowControlsOverlayOf(view: Window | null): WindowControlsOverlay | undefined {
+  const navigator: (Navigator & { windowControlsOverlay?: WindowControlsOverlay }) | undefined =
+    view?.navigator;
+  return navigator?.windowControlsOverlay;
+}
+
+/**
+ * Copies this page's styles and root attributes into `child`, and keeps them current. The `wco`
+ * class is the child's own: each window reports whether its native buttons cover its page.
+ */
 function mirrorDocumentStyles(child: Document): () => void {
   const copies = new Map<Node, Node>();
+  const overlay = windowControlsOverlayOf(child.defaultView);
   const syncHead = () => {
     const sources = document.head.querySelectorAll('style, link[rel="stylesheet"]');
     const live = new Set<Node>(sources);
@@ -103,6 +162,7 @@ function mirrorDocumentStyles(child: Document): () => void {
     for (const name of source.getAttributeNames()) {
       child.documentElement.setAttribute(name, source.getAttribute(name) ?? "");
     }
+    child.documentElement.classList.toggle("wco", overlay?.visible === true);
   };
   syncHead();
   syncRoot();
@@ -117,9 +177,11 @@ function mirrorDocumentStyles(child: Document): () => void {
   headObserver.observe(document.head, { childList: true, subtree: true, characterData: true });
   const rootObserver = new MutationObserver(syncRoot);
   rootObserver.observe(document.documentElement, { attributes: true });
+  overlay?.addEventListener("geometrychange", syncRoot);
   return () => {
     headObserver.disconnect();
     rootObserver.disconnect();
+    overlay?.removeEventListener("geometrychange", syncRoot);
     stopThemeCss();
   };
 }
@@ -169,12 +231,16 @@ const opening = new Set<string>();
 // One entry for each open that is still waiting. `closeAllThreadPopouts` calls them.
 const cancelPendingOpens = new Set<() => void>();
 
-/** Opens the thread in its own window, or raises the one it already has. */
-export async function openThreadPopout(threadRef: ScopedThreadRef): Promise<void> {
-  if (revealThreadPopout(threadRef)) return;
+/**
+ * Opens the thread in its own window, or raises the one it already has. False when the window
+ * could not be made; a request that another one overtakes is not a failure. `popOutThread`
+ * reports a failure to the user.
+ */
+export async function openThreadPopout(threadRef: ScopedThreadRef): Promise<boolean> {
+  if (revealThreadPopout(threadRef)) return true;
   const key = scopedThreadKey(threadRef);
   // A second request for the same thread can arrive while the first one waits.
-  if (opening.has(key)) return;
+  if (opening.has(key)) return true;
   opening.add(key);
   let cancelled = false;
   let pendingWindow: Window | null = null;
@@ -187,9 +253,9 @@ export async function openThreadPopout(threadRef: ScopedThreadRef): Promise<void
     openedPopouts += 1;
     const name = `t3-thread-popout:${openedPopouts}`;
     await window.desktopBridge?.allowThreadPopout(name);
-    if (cancelled) return;
+    if (cancelled) return true;
     const child = window.open("about:blank", name, "popup");
-    if (child === null) return;
+    if (child === null) return false;
     pendingWindow = child;
     makeNodesWithThisDocument(child.document);
     const stopMirroringStyles = mirrorDocumentStyles(child.document);
@@ -200,7 +266,7 @@ export async function openThreadPopout(threadRef: ScopedThreadRef): Promise<void
     const loaded = await Promise.race([stylesLoaded(child.document), closed]);
     if (loaded === "closed" || cancelled || child.closed) {
       stopMirroringStyles();
-      return;
+      return true;
     }
     const popout: ThreadPopout = {
       key,
@@ -213,7 +279,14 @@ export async function openThreadPopout(threadRef: ScopedThreadRef): Promise<void
     };
     // The user closing the window returns the thread to the main window.
     child.addEventListener("pagehide", () => closeThreadPopout(threadRef));
-    useThreadPopoutStore.setState((state) => ({ popouts: [...state.popouts, popout] }));
+    watchMainWindowFocus();
+    child.addEventListener("focus", () => useThreadPopoutStore.setState({ workingKey: key }));
+    // A new window opens in front.
+    useThreadPopoutStore.setState((state) => ({
+      popouts: [...state.popouts, popout],
+      workingKey: key,
+    }));
+    return true;
   } finally {
     opening.delete(key);
     cancelPendingOpens.delete(cancel);
@@ -230,9 +303,14 @@ export function closeAllThreadPopouts(): void {
 export function closeThreadPopout(threadRef: ScopedThreadRef): void {
   const popout = findThreadPopout(threadRef);
   if (!popout) return;
-  useThreadPopoutStore.setState((state) => ({
-    popouts: state.popouts.filter((entry) => entry !== popout),
-  }));
+  useThreadPopoutStore.setState((state) => {
+    const { [popout.key]: _citation, ...citations } = state.citations;
+    return {
+      popouts: state.popouts.filter((entry) => entry !== popout),
+      citations,
+      workingKey: state.workingKey === popout.key ? null : state.workingKey,
+    };
+  });
   popout.stopMirroringStyles();
   popout.window.close();
 }
