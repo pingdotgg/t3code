@@ -306,20 +306,29 @@ function blockElementByText(root: HTMLElement, highlight: ReadAloudHighlight) {
 
 /**
  * The markdown offset where reading from a point in message `id`'s rendered markdown starts, such
- * as a clicked block or the start of a selection, or null when the point maps to no spoken word.
- * A block's own source range wins; Words leaves most blocks without one, so their words are matched
- * to the reply's instead.
+ * as a clicked word or the start of a selection, or null when the point maps to no spoken word.
+ * The point's words are matched to the reply's. Words writes a source range only on some blocks;
+ * when a block has one, a match outside it falls back to the block's start.
  */
 export function readAloudSourceAt(id: string, markdown: string, node: Node, offset: number) {
   const root = roots.get(id);
   if (!root?.isConnected || !root.contains(node)) return null;
   const element = node instanceof Element ? node : node.parentElement;
   const block = element?.closest<HTMLElement>(SPEECH_BLOCK_SELECTOR);
-  const start = block && root.contains(block) ? block.dataset.speechStart : undefined;
-  if (start !== undefined) return Number(start);
+  const own =
+    block && root.contains(block) && block.dataset.speechStart !== undefined
+      ? { start: Number(block.dataset.speechStart), end: Number(block.dataset.speechEnd) }
+      : null;
   const text = spokenText(root);
   const at = textOffset(text, node, offset);
-  return at === null ? null : readAloudSourceAtShown(markdown, text.value, at);
+  const from =
+    at === null
+      ? null
+      : readAloudSourceAtShown(markdown, text.value, at, {
+          math: root.querySelector(MATH_SELECTOR) !== null,
+        });
+  if (!own) return from;
+  return from !== null && from >= own.start && from < own.end ? from : own.start;
 }
 
 /** The word under a pointer in message `id` while it is read aloud, as a DOM range. */
