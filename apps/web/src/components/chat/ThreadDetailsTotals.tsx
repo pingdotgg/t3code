@@ -385,10 +385,10 @@ function ShareBar({
                 <div className="max-w-72 text-xs">{segment.hint ?? segment.label}</div>
               </TooltipPopup>
             </Tooltip>
-            <span className="shrink-0 text-2xs whitespace-nowrap text-muted-foreground tabular-nums">
+            <span className="w-10 shrink-0 text-right text-2xs whitespace-nowrap text-muted-foreground tabular-nums">
               {compact.format(segment.tokens)}
             </span>
-            <span className="w-14 shrink-0 text-right whitespace-nowrap text-foreground tabular-nums">
+            <span className="w-11 shrink-0 text-right whitespace-nowrap text-foreground tabular-nums">
               {formatUsd(segment.usd)}
             </span>
           </div>
