@@ -71,6 +71,7 @@ const state = vi.hoisted(() => ({
   confirm: vi.fn<(message: string) => Promise<boolean>>(),
   toasts: [] as string[],
   afterRequest: undefined as ((action: string) => void) | undefined,
+  onArchivedSnapshotRead: undefined as (() => void) | undefined,
   archivedSnapshotFails: false,
   sessionLookupFails: false,
 }));
@@ -117,9 +118,12 @@ vi.mock("../state/use-atom-query-runner", () => ({
       : family === "worktreeThreadIds"
         ? AsyncResult.success({ threadIds: state.worktreeThreadIds })
         : family === "archivedShellSnapshot"
-          ? state.archivedSnapshotFails
-            ? AsyncResult.failure(Cause.fail(new Error("Archived snapshot lookup failed")))
-            : AsyncResult.success({ threads: state.archivedThreads, projects: state.projects })
+          ? (() => {
+              state.onArchivedSnapshotRead?.();
+              return state.archivedSnapshotFails
+                ? AsyncResult.failure(Cause.fail(new Error("Archived snapshot lookup failed")))
+                : AsyncResult.success({ threads: state.archivedThreads, projects: state.projects });
+            })()
           : state.sessionLookupFails
             ? AsyncResult.failure(Cause.fail(new Error("Session lookup failed")))
             : AsyncResult.success({
@@ -341,6 +345,7 @@ beforeEach(() => {
   state.confirm.mockReset().mockResolvedValue(true);
   state.toasts = [];
   state.afterRequest = undefined;
+  state.onArchivedSnapshotRead = undefined;
   state.archivedSnapshotFails = false;
   state.sessionLookupFails = false;
   useRightPanelStore.setState(useRightPanelStore.getInitialState(), true);
@@ -627,6 +632,28 @@ describe("thread action permissions", () => {
     expect(state.confirm).not.toHaveBeenCalled();
     expect(state.requests.map((request) => request.action)).toEqual(["delete"]);
     state.archivedSnapshotFails = false;
+
+    // Without shellThreadFamilies, a thread unarchived while the post-delete archived snapshot
+    // is in flight still keeps the worktree.
+    state.threads = [];
+    state.archivedThreads = [archivedTarget];
+    state.requests = [];
+    state.confirm.mockClear();
+    let archiveReads = 0;
+    state.onArchivedSnapshotRead = () => {
+      archiveReads += 1;
+      if (archiveReads === 2) {
+        state.threads = [
+          archivedShell(ThreadId.make("unarchived-occupant"), "/worktrees/archived-shared"),
+        ];
+      }
+    };
+    expect((await useThreadActions().deleteThread(target))._tag).toBe("Success");
+    expect(state.confirm).toHaveBeenCalledOnce();
+    expect(state.requests.map((request) => request.action)).toEqual(["delete"]);
+    state.onArchivedSnapshotRead = undefined;
+    state.threads = [];
+    state.confirm.mockClear();
 
     // With shellThreadFamilies, an archived side chat cascades so the worktree can be deleted,
     // while another occupant from the server keeps it.

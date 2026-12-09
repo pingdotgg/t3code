@@ -596,6 +596,13 @@ export function useThreadActions() {
     const survivingThreads = knownThreads.filter(
       (entry) => entry.id === threadRef.threadId || !removedIds.has(entry.id),
     );
+    const readSurvivingLiveThreads = () =>
+      readEnvironmentThreadRefs(threadRef.environmentId).flatMap((ref) => {
+        const shell = readThreadShell(ref);
+        return shell === null || shell.id === threadRef.threadId || removedIds.has(shell.id)
+          ? []
+          : [shell];
+      });
     const findOrphanedWorktreePath = async (
       candidates: ReadonlyArray<Pick<typeof thread, "id" | "worktreePath">>,
     ) => {
@@ -639,10 +646,13 @@ export function useThreadActions() {
       const survivingFreshArchived = freshArchived.value.threads.filter(
         (entry) => entry.id !== threadRef.threadId && !removedIds.has(entry.id),
       );
+      const currentLiveProjects = readProjects().filter(
+        (project) => project.environmentId === threadRef.environmentId,
+      );
       return getOrphanedWorktreePathForThread(
-        [...candidates, ...survivingFreshArchived],
+        [...candidates, ...readSurvivingLiveThreads(), ...survivingFreshArchived],
         threadRef.threadId,
-        [...liveProjects, ...freshArchived.value.projects],
+        [...liveProjects, ...currentLiveProjects, ...freshArchived.value.projects],
       );
     };
     const orphanedWorktreePath = await findOrphanedWorktreePath(survivingThreads);
@@ -768,14 +778,7 @@ export function useThreadActions() {
       return deleteResult;
     }
     // Another thread may have joined the worktree while the confirmation was open.
-    const survivingLiveThreads = readEnvironmentThreadRefs(threadRef.environmentId).flatMap(
-      (ref) => {
-        const shell = readThreadShell(ref);
-        return shell === null || shell.id === threadRef.threadId || removedIds.has(shell.id)
-          ? []
-          : [shell];
-      },
-    );
+    const survivingLiveThreads = readSurvivingLiveThreads();
     const survivingArchivedThreads =
       archivedThread !== null
         ? readArchivedThreadShells(threadRef.environmentId).filter(
