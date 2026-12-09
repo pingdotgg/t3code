@@ -6,6 +6,7 @@ import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Base64Url from "effect/encoding/Base64Url";
@@ -108,10 +109,10 @@ const MAX_RESPONSE_BYTES = 256 * 1024;
 const TERMINAL_OAUTH_ERRORS: ReadonlySet<string> = new Set(["invalid_grant"]);
 const REQUEST_TIMEOUT = "15 seconds";
 /**
- * Below `McpSignIn`'s status budget: a GET to a Streamable HTTP MCP endpoint may open an event
- * stream and never send headers, and `status()` must still answer from HEAD in time.
+ * How long `status()` waits for discovery, and for HEAD alongside it. A GET to a Streamable HTTP
+ * MCP endpoint may open an event stream and never send headers; HEAD still answers by then.
  */
-const STATUS_DISCOVERY_TIMEOUT = "9 seconds";
+export const STATUS_WAIT = Duration.seconds(10);
 
 const stringOf = (value: unknown) => (typeof value === "string" ? value : undefined);
 
@@ -763,8 +764,13 @@ const make = Effect.gen(function* () {
       return "signedOut" as const;
     }
     // Discovery that runs out of time caches nothing, so the next check asks again.
-    const reachable = yield* Effect.forkChild(answers(url));
-    const discovery = yield* discover(url).pipe(Effect.timeoutOption(STATUS_DISCOVERY_TIMEOUT));
+    const reachable = yield* Effect.forkChild(
+      answers(url).pipe(
+        Effect.timeoutOption(STATUS_WAIT),
+        Effect.map(Option.getOrElse(() => false)),
+      ),
+    );
+    const discovery = yield* discover(url).pipe(Effect.timeoutOption(STATUS_WAIT));
     if (Option.isSome(discovery) && discovery.value !== null) {
       yield* Fiber.interrupt(reachable);
       return "signedOut" as const;

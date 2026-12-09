@@ -458,7 +458,7 @@ it.effect("authenticates a confidential client with Basic when the server lists 
 );
 
 /**
- * What `status` reports within its budget for a server with no well-known metadata, whose GET
+ * What `status` reports within McpSignIn's 12-second wait for a server with no well-known metadata, whose GET
  * either never answers or sends its sign-in challenge after a delay.
  */
 const statusWhenGet = (challengeAfter: "never" | Duration.Input) =>
@@ -517,10 +517,10 @@ const statusWhenGet = (challengeAfter: "never" | Duration.Input) =>
             name: "slow-get",
             transport: { type: "http", url: "https://mcp.example/mcp", headers: [] },
           })
-          .pipe(Effect.timeoutOption("10 seconds")),
+          .pipe(Effect.timeoutOption("12 seconds")),
       );
       yield* Deferred.await(getReceived);
-      yield* TestClock.adjust("10 seconds");
+      yield* TestClock.adjust("12 seconds");
       return yield* Fiber.join(fiber);
     }).pipe(Effect.provide(testLayer));
   }).pipe(Effect.scoped);
@@ -528,6 +528,6 @@ const statusWhenGet = (challengeAfter: "never" | Duration.Input) =>
 it.effect("reports a status within its budget whether the GET hangs or challenges slowly", () =>
   Effect.gen(function* () {
     assert.deepStrictEqual(yield* statusWhenGet("never"), Option.some("noSignIn" as const));
-    assert.deepStrictEqual(yield* statusWhenGet("8 seconds"), Option.some("signedOut" as const));
+    assert.deepStrictEqual(yield* statusWhenGet("9500 millis"), Option.some("signedOut" as const));
   }),
 );
