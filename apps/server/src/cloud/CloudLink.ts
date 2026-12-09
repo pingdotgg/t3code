@@ -1907,7 +1907,6 @@ const make = Effect.gen(function* () {
       publishAgentActivity,
       holdWebhooks,
       revoked,
-      latestReachability,
     ] = yield* Effect.all(
       [
         secrets.get(CLOUD_LINKED_USER_ID),
@@ -1917,7 +1916,6 @@ const make = Effect.gen(function* () {
         secrets.get(PUBLISH_AGENT_ACTIVITY_SECRET),
         secrets.get(HOLD_WEBHOOKS_WHILE_OFFLINE_SECRET),
         secrets.get(CLOUD_LINK_REVOKED),
-        reachability.latest,
       ],
       { concurrency: 8 },
     );
@@ -1925,13 +1923,10 @@ const make = Effect.gen(function* () {
     const connector = Option.isSome(endpointRuntimeConfig)
       ? yield* endpointRuntime.inspectConnector
       : null;
-    // A not-linked check predates the stored tunnel config; the next check replaces it.
-    const currentReachability = Option.filter(
-      latestReachability,
-      (result) =>
-        Option.isNone(endpointRuntimeConfig) ||
-        !(result.status === "unreachable" && result.cause === "not_linked"),
-    );
+    const latestReachability = yield* reachability.latest({
+      configured: Option.isSome(endpointRuntimeConfig),
+      connectorPid: connector?.pid ?? null,
+    });
     return {
       linked: Option.isSome(cloudUserId),
       linkRevoked: Option.isSome(cloudUserId) && Option.isSome(revoked),
@@ -1944,7 +1939,7 @@ const make = Effect.gen(function* () {
         : false,
       holdWebhooksWhileOffline:
         Option.isSome(holdWebhooks) && bytesToString(holdWebhooks.value) === "true",
-      ...(Option.isSome(currentReachability) ? { reachability: currentReachability.value } : {}),
+      ...(Option.isSome(latestReachability) ? { reachability: latestReachability.value } : {}),
       ...(connector?.hostname ? { tunnelHostname: connector.hostname } : {}),
     } satisfies EnvironmentCloudLinkStateResult;
   });

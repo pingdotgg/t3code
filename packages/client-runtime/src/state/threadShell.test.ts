@@ -34,6 +34,7 @@ function makeHarness(environmentIds: ReadonlyArray<EnvironmentId> = [environment
   const snapshotAtom = Atom.family((_environmentId: EnvironmentId) =>
     Atom.make<OrchestrationV2ShellSnapshot | null>(v2ShellSnapshot),
   );
+  const threadGroupsEnabledAtom = Atom.family((_environmentId: EnvironmentId) => Atom.make(true));
   const catalogValueAtom = Atom.make({
     isReady: true,
     entries: new Map(
@@ -57,16 +58,42 @@ function makeHarness(environmentIds: ReadonlyArray<EnvironmentId> = [environment
     snapshotAtom,
     catalogValueAtom,
     connectionPhaseAtom,
+    threadGroupsEnabledAtom,
     threads: createEnvironmentThreadShellAtoms({
       catalogValueAtom,
       snapshotAtom,
       connectionPhaseAtom,
       hiddenThreadTagsAtom: () => Atom.make(null),
+      threadGroupsEnabledAtom,
     }),
   };
 }
 
 describe("v2 thread shell lists", () => {
+  it("reads a machine's threads as ungrouped while its Thread groups setting is off", () => {
+    const { registry, threads, snapshotAtom, threadGroupsEnabledAtom } = makeHarness([
+      environmentId,
+      remoteEnvironmentId,
+    ]);
+    const group = { id: "launch", name: "Launch week" };
+    for (const id of [environmentId, remoteEnvironmentId]) {
+      registry.set(snapshotAtom(id), {
+        ...v2ShellSnapshot,
+        threads: [{ ...v2ThreadShell, group }],
+      });
+    }
+    const remoteRef = { environmentId: remoteEnvironmentId, threadId: v2ThreadShell.id };
+    const groups = () =>
+      registry.get(threads.threadShellsAtom).map((thread) => thread.group ?? null);
+
+    registry.set(threadGroupsEnabledAtom(remoteEnvironmentId), false);
+    expect(groups()).toEqual([group, null]);
+    expect(registry.get(threads.threadShellAtom(remoteRef))?.group ?? null).toBeNull();
+
+    registry.set(threadGroupsEnabledAtom(remoteEnvironmentId), true);
+    expect(groups()).toEqual([group, group]);
+  });
+
   it("updates cached point and list reads on connection loss and recovery without changing runtime", () => {
     const { registry, threads, snapshotAtom, connectionPhaseAtom } = makeHarness([
       environmentId,
@@ -79,7 +106,8 @@ describe("v2 thread shell lists", () => {
       latestRunId: RunId.make("run-disconnected"),
       pinnedAt: v2Now,
     };
-    registry.set(snapshotAtom(environmentId), { ...v2ShellSnapshot, threads: [raw] });
+    const idle = { ...v2ThreadShell, id: ThreadId.make("idle") };
+    registry.set(snapshotAtom(environmentId), { ...v2ShellSnapshot, threads: [raw, idle] });
     const ref = { environmentId, threadId: raw.id };
     const reads = Atom.make((get) =>
       [
@@ -91,10 +119,16 @@ describe("v2 thread shell lists", () => {
         ...get(
           threads.threadShellsForProjectRefsAtom([{ environmentId, projectId: raw.projectId }]),
         ),
-      ].filter((thread) => thread?.environmentId === environmentId),
+      ].filter((thread) => thread?.environmentId === environmentId && thread.id === raw.id),
     );
     const dispose = registry.mount(reads);
     const before = registry.get(threads.threadShellAtom(ref));
+    // A reconnect flips every environment's phase; idle rows that rebuilt would rebuild
+    // every list holding them once per row.
+    const idleRow = () =>
+      registry.get(threads.quietThreadShellsAtom).find((thread) => thread.id === idle.id);
+    const idleBefore = idleRow();
+    expect(idleBefore?.connectionPhase).toBeUndefined();
     const other = registry.get(
       threads.threadShellAtom({ ...ref, environmentId: remoteEnvironmentId }),
     );
@@ -112,6 +146,7 @@ describe("v2 thread shell lists", () => {
       expect(
         registry.get(threads.threadShellAtom({ ...ref, environmentId: remoteEnvironmentId })),
       ).toBe(other);
+      expect(idleRow()).toBe(idleBefore);
     }
     dispose();
     registry.dispose();

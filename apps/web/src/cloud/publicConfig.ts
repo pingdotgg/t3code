@@ -43,20 +43,28 @@ function normalizeSecureUrl(value: string): string | null {
   }
 }
 
+function resolveConnectConfig() {
+  const clerkPublishableKey = trimNonEmpty(import.meta.env.VITE_CLERK_PUBLISHABLE_KEY);
+  const clerkJwtTemplate = trimNonEmpty(import.meta.env.VITE_CLERK_JWT_TEMPLATE);
+  const relayUrl = trimNonEmpty(import.meta.env.VITE_T3CODE_RELAY_URL);
+
+  // Keep each deployment's Clerk identity and relay together, even with a partial override.
+  if (!clerkPublishableKey && !clerkJwtTemplate && !relayUrl && typeof window !== "undefined") {
+    const bundled = window.desktopBridge?.connectConfig;
+    if (bundled) return bundled;
+  }
+  return { clerkPublishableKey, clerkJwtTemplate, relayUrl };
+}
+
 export function resolveCloudPublicConfig(): CloudPublicConfig {
   const riparianOnPrem = isRiparianOnPremMode();
   const riparianConfig = riparianOnPrem ? resolveRiparianConfig() : null;
+  const { clerkPublishableKey, clerkJwtTemplate, relayUrl } = resolveConnectConfig();
   return {
-    clerkPublishableKey: riparianOnPrem
-      ? null
-      : trimNonEmpty(import.meta.env.VITE_CLERK_PUBLISHABLE_KEY as string | undefined),
-    clerkJwtTemplate: riparianOnPrem
-      ? "riparian"
-      : trimNonEmpty(import.meta.env.VITE_CLERK_JWT_TEMPLATE as string | undefined),
+    clerkPublishableKey: riparianOnPrem ? null : clerkPublishableKey,
+    clerkJwtTemplate: riparianOnPrem ? "riparian" : clerkJwtTemplate,
     relayUrl: normalizeSecureRelayUrl(
-      riparianConfig
-        ? riparianConfig.relayUrl
-        : ((import.meta.env.VITE_T3CODE_RELAY_URL as string | undefined) ?? ""),
+      riparianConfig ? riparianConfig.relayUrl : (relayUrl ?? ""),
     ),
     relayTracing: {
       tracesUrl: normalizeSecureUrl(
@@ -101,8 +109,7 @@ export function resolveRelayTracingConfig() {
     : null;
 }
 
-export function hasCloudPublicConfig(): boolean {
-  const config = resolveCloudPublicConfig();
+export function hasCloudPublicConfig(config = resolveCloudPublicConfig()): boolean {
   if (isRiparianOnPremMode()) {
     return Boolean(config.relayUrl);
   }
