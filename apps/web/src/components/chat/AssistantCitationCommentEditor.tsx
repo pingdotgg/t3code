@@ -175,7 +175,7 @@ export function AssistantCitationCommentEditor({
       ) : null}
       <div className="mt-2 flex flex-wrap items-center justify-end gap-2">
         {confirmingDiscard ? (
-          <p role="status" className="me-auto text-xs text-muted-foreground">
+          <p role="status" className="me-auto text-meta text-muted-foreground">
             <T>Discard your comment?</T>
           </p>
         ) : null}
