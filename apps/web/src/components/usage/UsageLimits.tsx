@@ -12,6 +12,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
 import { resetCreditFailureText } from "@t3tools/client-runtime/state/usage";
 import {
+  formatCompactUsageWindowLabel,
   type LimitPace,
   paceOf,
   paceRemainingPercent,
@@ -242,24 +243,26 @@ export function LimitWindows({
     <div
       className={
         compact
-          ? "grid grid-cols-[minmax(0,9rem)_minmax(3rem,1fr)_auto] gap-x-3 gap-y-0.5"
+          ? "grid grid-cols-[minmax(0,14rem)_minmax(3rem,1fr)_auto] gap-x-3 gap-y-0.5"
           : "grid grid-cols-[11rem_minmax(0,1fr)_7rem] gap-x-4 gap-y-1"
       }
     >
       {windows.map((window) => {
-        const pace = paceOf(window, now);
-        const resetsIn = formatResetsIn(window, now, m);
+        const label = formatCompactUsageWindowLabel(driver, window);
+        const displayWindow = label === window.label ? window : { ...window, label };
+        const pace = paceOf(displayWindow, now);
+        const resetsIn = formatResetsIn(displayWindow, now, m);
         return (
           <Fragment key={window.id}>
             <span className="flex min-w-0 items-center gap-2 text-xs">
-              <span className="truncate text-muted-foreground">{window.label}</span>
+              <span className="truncate text-muted-foreground">{label}</span>
               <span className="ms-auto shrink-0 font-medium text-foreground tabular-nums">
                 {showUsed
-                  ? gt`${{ used: usageLimitDisplayPercent(remainingPercent(window), true) }}% used`
-                  : gt`${{ remaining: remainingPercent(window) }}% left`}
+                  ? gt`${{ used: usageLimitDisplayPercent(remainingPercent(displayWindow), true) }}% used`
+                  : gt`${{ remaining: remainingPercent(displayWindow) }}% left`}
               </span>
             </span>
-            <WindowBar color={color} window={window} now={now} />
+            <WindowBar color={color} window={displayWindow} now={now} />
             <span className="flex items-center gap-2 text-xs whitespace-nowrap text-muted-foreground tabular-nums">
               {pace ? <PaceIcon pace={pace} /> : null}
               <span className="ms-auto shrink-0">{resetsIn ?? ""}</span>

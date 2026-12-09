@@ -18,6 +18,8 @@ import {
   collectLimitPools,
   elapsedShare,
   exhaustedUsageWindow,
+  formatCompactUsageWindowLabel,
+  groupDisplayLimitWindows,
   paceOf,
   paceRemainingPercent,
   usageLimitDisplayPercent,
@@ -1045,6 +1047,36 @@ describe("pooled account columns", () => {
       `${secondId}-5h`,
       `${secondId}-weekly`,
     ]);
+    if (!unnamed) {
+      expect(report?.accounts[0]?.limits.windows.map((row) => row.label)).toEqual([
+        "Gemini · 5h",
+        "Gemini · Weekly",
+        "Claude & GPT · 5h",
+        "Claude & GPT · Weekly",
+      ]);
+      expect(
+        groupDisplayLimitWindows(pool!).map((group) => ({
+          label: group.label,
+          windows: group.windows.map((entry) => [entry.window.id, entry.label]),
+        })),
+      ).toEqual([
+        {
+          label: "Gemini",
+          windows: [
+            ["gemini-5h", "Session"],
+            ["gemini-weekly", "Weekly"],
+          ],
+        },
+        {
+          label: "Claude & GPT",
+          windows: [
+            ["3p-5h", "Session"],
+            ["3p-weekly", "Weekly"],
+          ],
+        },
+      ]);
+      expect(formatCompactUsageWindowLabel(antigravity, interleaved[1]!)).toBe("Claude & GPT · 5h");
+    }
   });
 });
 

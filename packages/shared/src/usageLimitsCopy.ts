@@ -10,6 +10,8 @@ import type { M } from "gt-i18n";
 import {
   collectExternalUsageLinks as collectExternalUsageLinksWith,
   cursorUsageWindowDetails as cursorUsageWindowDetailsBase,
+  groupDisplayLimitWindows as groupDisplayLimitWindowsBase,
+  type DisplayLimitWindowGroup,
   type LimitPool,
   type LimitPresentations,
   providersWithLimits,
@@ -38,6 +40,32 @@ const CURSOR_USAGE_WINDOW_COPY: Readonly<
     description: msg("Usage allowance for third-party models such as Claude, GPT, and Gemini."),
   },
 };
+
+const USAGE_WINDOW_PERIOD_COPY: Readonly<Record<"session" | "weekly", string | Msg>> = {
+  session: msg({ context: "usage limit window period" })`Session`,
+  weekly: msg({ context: "usage limit window period" })`Weekly`,
+};
+
+/** @public */
+export function groupDisplayLimitWindows(
+  pool: LimitPool,
+  resolve: M = mFallback,
+): readonly DisplayLimitWindowGroup[] {
+  const groups = groupDisplayLimitWindowsBase(pool);
+  return groups.map((group) => {
+    if (group.label === null) return group;
+    return {
+      ...group,
+      windows: group.windows.map((entry) => {
+        const copy =
+          entry.window.kind === "session" || entry.window.kind === "weekly"
+            ? USAGE_WINDOW_PERIOD_COPY[entry.window.kind]
+            : undefined;
+        return copy === undefined ? entry : { ...entry, label: resolve(copy) };
+      }),
+    };
+  });
+}
 
 /** @public */
 export function cursorUsageWindowDetails(id: string, pool: LimitPool, resolve: M = mFallback) {

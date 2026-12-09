@@ -46,6 +46,7 @@ import {
   cursorUsageWindowDetails,
   formatDuration,
   formatResetsIn,
+  groupDisplayLimitWindows,
   resetCreditChoices,
 } from "@t3tools/shared/usageLimitsCopy";
 
@@ -697,8 +698,22 @@ function PoolWindowCard({
 function PoolSection({ pool, now }: { readonly pool: LimitPool; readonly now: number }) {
   const color = barColor(pool.driver);
   const label = providerClients.get(pool.driver)?.label ?? String(pool.driver);
-  const windows = displayLimitWindows(pool);
   const m = useMessages();
+  const groups = groupDisplayLimitWindows(pool, m);
+  const renderCard = (window: LimitPoolWindow, entryLabel: string | undefined) => {
+    const details =
+      pool.driver === "cursor" ? cursorUsageWindowDetails(window.id, pool, m) : undefined;
+    return (
+      <PoolWindowCard
+        key={`${window.kind}:${window.id}`}
+        pool={window}
+        color={color}
+        now={now}
+        label={details !== undefined ? details.label : entryLabel}
+        description={details?.description}
+      />
+    );
+  };
   return (
     <section className="flex flex-col gap-3">
       <h2 className="flex items-center gap-2 text-sm font-medium text-foreground">
@@ -711,20 +726,18 @@ function PoolSection({ pool, now }: { readonly pool: LimitPool; readonly now: nu
         />
         {label}
       </h2>
-      {windows.map((window) => {
-        const details =
-          pool.driver === "cursor" ? cursorUsageWindowDetails(window.id, pool, m) : undefined;
-        return (
-          <PoolWindowCard
-            key={`${window.kind}:${window.id}`}
-            pool={window}
-            color={color}
-            now={now}
-            label={details?.label}
-            description={details?.description}
-          />
-        );
-      })}
+      {groups.map((group, index) =>
+        group.label !== null ? (
+          <div key={group.key} className={cn("flex flex-col gap-2.5", index > 0 && "pt-2")}>
+            <h3 className="text-xs font-medium text-muted-foreground">{group.label}</h3>
+            {group.windows.map(({ window, label: entryLabel }) => renderCard(window, entryLabel))}
+          </div>
+        ) : (
+          <Fragment key={group.key}>
+            {group.windows.map(({ window, label: entryLabel }) => renderCard(window, entryLabel))}
+          </Fragment>
+        ),
+      )}
     </section>
   );
 }
