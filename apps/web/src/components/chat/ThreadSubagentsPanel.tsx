@@ -6,7 +6,7 @@ import {
   formatSubagentDisplayTitle,
   resolveSubagentMetadata,
   subagentCardDetail,
-  subagentDetailPreview,
+  subagentCardPreview,
   summarizeSubagentStatuses,
 } from "@t3tools/client-runtime/state/subagent-display";
 import {
@@ -124,13 +124,12 @@ function nonEmptyTitle(value: string | null | undefined): string | null {
   return trimmed && trimmed.length > 0 ? trimmed : null;
 }
 
-function formatCompactPreview(raw: string | null | undefined): string | null {
-  if (!raw) return null;
-  const cleaned = raw
+function withoutModelNotice(preview: string | null): string | null {
+  if (!preview) return null;
+  const cleaned = preview
     .replace(/^Requested model [^;\n]+;\s*the provider reported running [^.\n]+\.\s*/i, "")
-    .replace(/\[([^\]]+)\]\([^)\s]*(?:\)|$)/g, "$1")
     .trim();
-  return subagentCardDetail(cleaned.length > 0 ? cleaned : raw);
+  return cleaned.length > 0 ? cleaned : preview;
 }
 
 function focusOpenedPanelThread(parentRef: ScopedThreadRef, childThreadId: ThreadId) {
@@ -360,7 +359,7 @@ function RemoteSubagentRow(props: {
   const provider = ctx.providersByEnvironment
     .get(remoteChild.environmentId)
     ?.find((entry) => entry.instanceId === subagent.providerInstanceId);
-  const preview = formatCompactPreview(subagentDetailPreview(subagent));
+  const preview = withoutModelNotice(subagentCardPreview(subagent));
 
   return (
     <li className="list-none">
@@ -495,10 +494,10 @@ function SubagentRowItem(props: {
       : attentionKind === "user_input"
         ? gt`Needs input`
         : null;
-  const preview = formatCompactPreview(
-    (subagent ? subagentDetailPreview(subagent) : null) ??
+  const preview = withoutModelNotice(
+    (subagent ? subagentCardPreview(subagent) : null) ??
       (childShell?.latestVisibleMessage?.role === "assistant"
-        ? childShell.latestVisibleMessage.text
+        ? subagentCardDetail(childShell.latestVisibleMessage.text)
         : null),
   );
   const timing = toSubagentElapsedInput(row);
