@@ -102,7 +102,7 @@ const longContextCost = (prices: ModelBillingTokenPrices | undefined): string | 
   const input = priceRatio(prices?.longContext?.inputPrice, prices?.inputPrice);
   const output = priceRatio(prices?.longContext?.outputPrice, prices?.outputPrice);
   if (input === undefined || output === undefined) return undefined;
-  if (input === 1 && output === 1) return "Same price as Default.";
+  if (input === 1 && output === 1) return "Same token prices as Default.";
   return input === output
     ? `Up to ${input}× the price of Default.`
     : `Up to ${input}× the input and ${output}× the output price of Default.`;

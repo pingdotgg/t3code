@@ -88,7 +88,7 @@ it("says what the long context window costs next to Default", () => {
       outputPrice: 10,
       longContext: { inputPrice: 2, outputPrice: 10 },
     }),
-    "Same price as Default.",
+    "Same token prices as Default.",
   );
   assert.isUndefined(longOption({ inputPrice: 2, longContext: { inputPrice: 4 } }));
   assert.isUndefined(longOption({ longContext: { maxPromptTokens: 1_000_000 } }));
