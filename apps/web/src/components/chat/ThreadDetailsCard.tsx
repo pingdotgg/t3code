@@ -63,8 +63,8 @@ export function ThreadDetailsCard({
   // The mode derives from canvas measurements, the preview frame and the
   // inline flag, which live in three stores, so no single write site sees the
   // card leave popover mode. A flag left set would reopen the popover unasked
-  // when the card returns to popover mode. An open popover reopens inline instead,
-  // as when a card first measured as a popover turns out to fit beside a preview.
+  // when the card returns to popover mode, so an open popover moves to inline; a card
+  // opened as a popover before it measured can turn out to fit beside a preview.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- moves the open flag in the right panel store from popover to inline when the derived mode turns inline
   useLayoutEffect(() => {
     if (mode !== "inline" || !popoverOpen) return;
