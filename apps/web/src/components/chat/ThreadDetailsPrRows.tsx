@@ -1,4 +1,5 @@
 import { ThreadDetailsMoreButton } from "./ThreadDetailsControl";
+import { LegendList } from "@legendapp/list/react";
 import type {
   EnvironmentId,
   ProjectId,
@@ -12,7 +13,7 @@ import {
   resolveThreadPullRequestChains,
   threadPullRequestKeyOf,
 } from "@t3tools/client-runtime/thread-pull-requests";
-import { useMessages } from "gt-react";
+import { useGT, useMessages } from "gt-react";
 import type { ComponentProps, MouseEvent as ReactMouseEvent } from "react";
 
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
@@ -35,6 +36,8 @@ import {
 } from "../ThreadStatusIndicators";
 
 import { ThreadDetailsPrRow } from "./ThreadDetailsPrRow";
+
+const MAX_UNVIRTUALIZED_LINKED_PR_ROWS = 8;
 
 function ThreadDetailsPrLinkRow({
   environmentId,
@@ -96,6 +99,7 @@ function ThreadDetailsPrRows({
   currentLink: ThreadPullRequestLink | null;
   onOpenLink: (event: ReactMouseEvent<HTMLElement>, url: string) => void;
 }) {
+  const gt = useGT();
   const expanded = useThreadDetailsExpanded(threadRef, "pullRequests");
   const watch = useAtomCommand(threadEnvironment.watchPullRequest, { reportFailure: true });
   const stopWatching = (link: ThreadPullRequestLink | null) =>
@@ -121,24 +125,45 @@ function ThreadDetailsPrRows({
           .filter((link) => threadPullRequestKeyOf(link) !== threadPullRequestKeyOf(currentLink));
   if (rest.length === 0) return currentRow;
 
+  const renderLink = (link: ThreadPullRequestLink) => (
+    <ThreadDetailsPrLinkRow
+      key={threadPullRequestKeyOf(link)}
+      environmentId={row.environmentId}
+      projectId={projectId}
+      link={link}
+      onOpen={(event) => onOpenLink(event, link.url)}
+      onActed={row.onActed}
+      onStopWatching={stopWatching(link)}
+      composerTarget={row.composerTarget}
+    />
+  );
+
   return (
     <>
       {currentRow}
       {expanded ? (
-        <div data-thread-details-pr-list className="flex flex-col">
-          {rest.map((link) => (
-            <ThreadDetailsPrLinkRow
-              key={threadPullRequestKeyOf(link)}
-              environmentId={row.environmentId}
-              projectId={projectId}
-              link={link}
-              onOpen={(event) => onOpenLink(event, link.url)}
-              onActed={row.onActed}
-              onStopWatching={stopWatching(link)}
-              composerTarget={row.composerTarget}
-            />
-          ))}
-        </div>
+        rest.length > MAX_UNVIRTUALIZED_LINKED_PR_ROWS ? (
+          // Mounting a row starts detail and check reads in the thread's environment.
+          <LegendList
+            data={rest}
+            keyExtractor={threadPullRequestKeyOf}
+            renderItem={({ item }) => renderLink(item)}
+            extraData={renderLink}
+            estimatedItemSize={44}
+            drawDistance={88}
+            recycleItems={false}
+            tabIndex={0}
+            role="region"
+            aria-label={gt`Pull requests`}
+            data-thread-details-pr-list
+            style={{ height: "min(16rem, 50dvh)" }}
+            className="overflow-x-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+          />
+        ) : (
+          <div data-thread-details-pr-list className="flex flex-col">
+            {rest.map(renderLink)}
+          </div>
+        )
       ) : null}
       <ThreadDetailsMoreButton
         expanded={expanded}

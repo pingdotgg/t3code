@@ -6,6 +6,7 @@ import {
   ThreadId,
   type PullRequestCheck,
   type ScopedThreadRef,
+  type ThreadPullRequestLink,
 } from "@t3tools/contracts";
 import { DraftId } from "~/composerDraftStore";
 import { AsyncResult } from "effect/reactivity";
@@ -13,6 +14,7 @@ import { expect, it, vi } from "vite-plus/test";
 
 const state = vi.hoisted(() => ({
   issuesSupported: false,
+  checksSupported: false,
   isDraft: false,
   headSha: "shown-head",
   status: "success" as PullRequestCheck["status"],
@@ -40,7 +42,15 @@ vi.mock(import("~/state/entities"), async (importOriginal) => ({
     new Map([
       [
         EnvironmentId.make("environment"),
-        { environment: { capabilities: { pullRequests: true, issues: state.issuesSupported } } },
+        {
+          environment: {
+            capabilities: {
+              pullRequests: true,
+              pullRequestChecks: state.checksSupported,
+              issues: state.issuesSupported,
+            },
+          },
+        },
       ],
     ])) as never,
   useProjects: (() => state.projects) as never,
@@ -80,8 +90,8 @@ const queryData = () => ({
 });
 vi.mock(import("~/state/query"), async (importOriginal) => ({
   ...(await importOriginal()),
-  useEnvironmentQuerySelector: ((_atom: unknown, select: (result: unknown) => unknown) =>
-    select(AsyncResult.success(queryData()))) as never,
+  useEnvironmentQuerySelector: ((atom: unknown, select: (result: unknown) => unknown) =>
+    select(atom === null ? AsyncResult.initial() : AsyncResult.success(queryData()))) as never,
   useEnvironmentQueryIsNewer: () => true,
   useEnvironmentQueryRefresh: () => ({ refresh: vi.fn(), isPending: () => false }),
   useEnvironmentQuery: (() => ({
@@ -127,6 +137,7 @@ vi.mock(import("../ui/toast"), async (original) => {
 
 import { act, render as renderUi } from "../../../test/render";
 import { useComposerDraftStore } from "~/composerDraftStore";
+import { pullRequestEnvironment } from "~/state/pullRequests";
 import { removeThreadDetailsExpanded } from "~/threadDetailsExpandedStore";
 import { useUiStateStore } from "~/uiStateStore";
 import { ThreadDetailsPrRow } from "./ThreadDetailsPrRow";
@@ -229,6 +240,7 @@ async function setup() {
   state.updateToast.mockReset();
 
   state.issuesSupported = false;
+  state.checksSupported = false;
   state.headSha = "shown-head";
   state.isDraft = false;
   state.status = "success";
@@ -308,4 +320,57 @@ it.each([
   expect(document.querySelector('[role="alertdialog"]')!.textContent).toContain(
     `using ${expected}`,
   );
+});
+
+it("loads only the visible rows of a long linked PR list and loads later rows when scrolled", async () => {
+  await using screen = await setup();
+  state.checksSupported = true;
+  state.projects = [repositoryProject];
+  const count = 5_201;
+  const date = "2026-10-30T00:00:00.000Z";
+  state.pullRequests = Array.from({ length: count }, (_, index): ThreadPullRequestLink => {
+    const number = index + 1;
+    return {
+      host: "github.com",
+      repository: "owner/repo",
+      number,
+      url: `https://github.com/owner/repo/pull/${number}`,
+      source: "manual",
+      linkedAt: date,
+      snapshot: {
+        title: `Synthetic PR ${number}`,
+        state: number === 1 ? "open" : "closed",
+        headBranch: `topic-${number}`,
+        baseBranch: "main",
+        isDraft: false,
+        updatedAt: date,
+        syncedAt: date,
+      },
+      stack: null,
+    };
+  });
+  using details = vi.spyOn(pullRequestEnvironment, "detail");
+  using checks = vi.spyOn(pullRequestEnvironment, "checks");
+  await screen.rerender(
+    <div className="h-96 w-80 overflow-y-auto">
+      <ThreadDetailsThreadPrRows threadRef={threadRef} project={repositoryProject} />
+    </div>,
+  );
+  await clickButton(screen.container, "Show 5200 more");
+
+  const requested = (calls: typeof details.mock.calls | typeof checks.mock.calls) =>
+    new Set(calls.map(([{ input }]) => input.number));
+  const list = screen.container.querySelector<HTMLElement>("[data-thread-details-pr-list]")!;
+  await vi.waitFor(() => expect(requested(details.mock.calls)).toContain(2));
+  expect(requested(details.mock.calls).size).toBeLessThan(30);
+  expect(requested(checks.mock.calls).size).toBeLessThan(30);
+  expect(list.querySelectorAll('button[aria-label^="Pull request #"]').length).toBeLessThan(30);
+  expect(requested(details.mock.calls)).not.toContain(count);
+
+  list.scrollTop = list.scrollHeight;
+  await vi.waitFor(() => {
+    expect(requested(details.mock.calls)).toContain(count);
+    expect(requested(checks.mock.calls)).toContain(count);
+  });
+  expect(list.querySelectorAll('button[aria-label^="Pull request #"]').length).toBeLessThan(30);
 });
