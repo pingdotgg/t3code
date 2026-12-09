@@ -26,6 +26,7 @@ const silent = vi.hoisted(() => ({
   },
   links: new Map<string, string>(),
   missing: new Set<string>(),
+  inodes: new Map<string, bigint>(),
   listeners: new Map<string, (event: string, filename: string | null) => void>(),
 }));
 
@@ -49,7 +50,17 @@ vi.mock("node:fs", async (importOriginal) => {
     }
     return callback(null, silent.links.get(path) ?? path);
   };
-  return { ...actual, watch, realpath: Object.assign(actual.realpath.bind(undefined), { native }) };
+  const statSync = (...args: Parameters<typeof actual.statSync>) => {
+    const inode = silent.owns(args[0]) ? silent.inodes.get(args[0]) : undefined;
+    if (inode === undefined) return actual.statSync(...args);
+    return { dev: 0n, ino: inode, birthtimeNs: 0n };
+  };
+  return {
+    ...actual,
+    watch,
+    statSync,
+    realpath: Object.assign(actual.realpath.bind(undefined), { native }),
+  };
 });
 
 it.effect.each([
@@ -79,6 +90,7 @@ it.effect.each([
         );
       silent.links.clear();
       silent.missing.clear();
+      silent.inodes.clear();
 
       yield* watchDirectoryPath(
         entry,
@@ -132,6 +144,7 @@ it.effect.each([
       // The link target's parent is watched now: replacing the target rearms its contents.
       const targetParent = silent.listeners.get(path.dirname(target));
       assert.isDefined(targetParent);
+      silent.inodes.set(target, 1n);
       targetParent("rename", path.basename(target));
       yield* Queue.take(acquisitions);
     }).pipe(Effect.provide(NodeServices.layer)),
