@@ -367,24 +367,29 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
                   ? caller.modelSelection.options
                   : undefined,
             });
-            // A model named without options runs as the user's default does when it is that model,
-            // as a thread opened by hand would. The default's own mode pick needs full access.
-            const defaultSelection = projectSettings?.defaultModelSelection;
-            const defaultOptions =
-              requestedSelection.options === undefined &&
-              defaultSelection?.instanceId === instanceId &&
-              defaultSelection.model === model
-                ? context.limits.runtimeMode === "full-access"
-                  ? defaultSelection.options
-                  : withoutAgentModePicks(
-                      defaultSelection.options,
-                      providerOptionDescriptors(provider),
-                    )
+            // A model named without options runs as the user saved it as the default (else the
+            // fallback), as a thread opened by hand would. Only options the model still offers
+            // carry over, and the saved mode pick needs full access.
+            const savedSelection =
+              requestedSelection.options === undefined
+                ? [
+                    projectSettings?.defaultModelSelection,
+                    projectSettings?.fallbackModelSelection,
+                  ].find((saved) => saved?.instanceId === instanceId && saved.model === model)
                 : undefined;
+            const offeredOptions = OrchestrationMcp.offeredSavedOptions(
+              provider,
+              model,
+              savedSelection?.options,
+            );
+            const savedOptions =
+              context.limits.runtimeMode === "full-access"
+                ? offeredOptions
+                : withoutAgentModePicks(offeredOptions, providerOptionDescriptors(provider));
             const selection =
-              defaultOptions === undefined
+              savedOptions === undefined || savedOptions.length === 0
                 ? requestedSelection
-                : { ...requestedSelection, options: defaultOptions };
+                : { ...requestedSelection, options: savedOptions };
             if (provider === undefined) return selection;
             const optionCatalogModel = OrchestrationMcp.modelCatalogSwitchedByOptions(
               provider,

@@ -582,6 +582,29 @@ function invalidOptionSelections(
   return problems;
 }
 
+/**
+ * The saved options a model still accepts, each checked alone. None when the model advertises no
+ * descriptors to check them by, so a saved option can never skip validation.
+ */
+export const offeredSavedOptions = (
+  provider: ServerProvider | undefined,
+  model: string,
+  options: ReadonlyArray<ProviderOptionSelection> | undefined,
+): ReadonlyArray<ProviderOptionSelection> | undefined => {
+  const descriptors =
+    provider === undefined
+      ? undefined
+      : (
+          advertisedModel(provider, model) ??
+          modelCatalogSwitchedByOptions(provider, model, options)
+        )?.capabilities?.optionDescriptors;
+  if (descriptors === undefined || options === undefined) return undefined;
+  const offered = withLegacyUltracodeEffort(descriptors, options).filter(
+    (selection) => invalidOptionSelections([selection], descriptors).length === 0,
+  );
+  return offered.length === 0 ? undefined : offered;
+};
+
 /** Validate and normalize requested options against the model's advertised option descriptors. */
 export const validateModelOptions = (
   provider: ServerProvider,
