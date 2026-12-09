@@ -963,10 +963,15 @@ function IssueRoute(props: { readonly params: IssueParams }) {
         ...(properties.length ? { pane } : {}),
       },
     };
+    const errorRows =
+      shownError === null
+        ? []
+        : [{ type: "error" as const, key: "error", data: { message: shownError } }];
     if (pane === "properties" && properties.length > 0) {
       const visible = visibleIssueProperties(properties, propertySearch, showEmptyProperties);
       rows.replaceData([
         identity,
+        ...errorRows,
         {
           type: "propertySearch",
           key: "property-search",
@@ -996,9 +1001,7 @@ function IssueRoute(props: { readonly params: IssueParams }) {
     rows.replaceData([
       identity,
       ...propertyRows(pinnedIssueProperties(properties, pins ?? []), pins ?? []),
-      ...(shownError === null
-        ? []
-        : [{ type: "error" as const, key: "error", data: { message: shownError } }]),
+      ...errorRows,
       { type: "description", key: "description", data: { detail, canReact } },
       ...(detail.linkedPullRequests.length > 0
         ? [{ type: "linkedPullRequests" as const, key: "linked-prs", data: { detail } }]

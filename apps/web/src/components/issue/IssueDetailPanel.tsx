@@ -1,4 +1,5 @@
 import { IssuePinnedProperties, IssuePropertiesTab } from "./IssuePropertiesTab";
+import { Tabs } from "@base-ui/react/tabs";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { issueEventSentence, issueWriteAccess } from "@t3tools/client-runtime/issue-presentation";
 import { createIssueCommentPager } from "@t3tools/client-runtime/state/issues";
@@ -58,6 +59,7 @@ import { Badge } from "../ui/badge";
 import { Button, InlineButton } from "../ui/button";
 import { Input } from "../ui/input";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
+import { SegmentedTab, SegmentedTabList } from "../ui/segmented-tabs";
 import { cn } from "~/lib/utils";
 import { LRUCache } from "~/lib/lruCache";
 import { PullRequestMetaRow, PullRequestSection } from "../pullRequest/PullRequestSummaryTab";
@@ -65,10 +67,7 @@ import { holdScrollTop } from "../pullRequest/holdLinkedNodeInView";
 import { toastManager } from "../ui/toast";
 import { PullRequestCandidatePicker } from "../pullRequest/PullRequestCandidatePicker";
 import { PullRequestCommentBody } from "../pullRequest/PullRequestCommentBody";
-import {
-  PullRequestDetailTabBar,
-  PullRequestDetailTitleRow,
-} from "../pullRequest/PullRequestDetailLayout";
+import { PullRequestDetailTitleRow } from "../pullRequest/PullRequestDetailLayout";
 import { PullRequestEditButton } from "../pullRequest/PullRequestEditButton";
 import {
   PullRequestMarkdown,
@@ -674,7 +673,13 @@ export function IssueDetailPanel({
     );
 
   return (
-    <div className="relative flex h-full min-h-0 flex-col">
+    <Tabs.Root
+      className="relative flex h-full min-h-0 flex-col"
+      value={tab}
+      onValueChange={(value) => {
+        if (value === "summary" || value === "properties") setSelectedTab(value);
+      }}
+    >
       <div className="flex max-h-1/2 shrink-0 flex-col border-b border-border/60">
         <div className="min-h-0 overflow-y-auto px-4 pb-4">
           <PullRequestDetailTitleRow className="h-7 gap-1 text-sm sm:text-xs">
@@ -807,23 +812,27 @@ export function IssueDetailPanel({
           </PullRequestMetaLine>
         </div>
         {properties !== undefined ? (
-          <PullRequestDetailTabBar
-            aria-label={gt`Issue tabs`}
-            value={tab}
-            onValueChange={setSelectedTab}
-            tabs={[
-              { value: "summary", label: gt({ context: "issue tab" })`Summary` },
-              { value: "properties", label: gt({ context: "issue tab" })`Properties` },
-            ]}
-          />
+          <div className="flex min-w-0 items-center border-t border-border/60 px-4 py-2">
+            <SegmentedTabList aria-label={gt`Issue tabs`}>
+              <SegmentedTab value="summary">{gt({ context: "issue tab" })`Summary`}</SegmentedTab>
+              <SegmentedTab value="properties">
+                {gt({ context: "issue tab" })`Properties`}
+              </SegmentedTab>
+            </SegmentedTabList>
+          </div>
         ) : null}
       </div>
-      {tab === "properties" && properties !== undefined ? (
-        <div className="min-h-0 flex-1">
-          <IssuePropertiesTab issue={detail} properties={properties} />
-        </div>
+      {properties !== undefined ? (
+        <Tabs.Panel value="properties" keepMounted className="min-h-0 flex-1">
+          {tab === "properties" ? (
+            <IssuePropertiesTab issue={detail} properties={properties} />
+          ) : null}
+        </Tabs.Panel>
       ) : null}
-      <div
+      <Tabs.Panel
+        value="summary"
+        keepMounted
+        {...(properties === undefined ? { role: undefined, tabIndex: undefined } : {})}
         ref={scrollRef}
         onScroll={(event) => {
           if (scrollKey !== null && !restoringScroll.current) {
@@ -1091,7 +1100,7 @@ export function IssueDetailPanel({
             )}
           </div>
         </PullRequestSection>
-      </div>
+      </Tabs.Panel>
 
       <div className={tab === "summary" ? "contents" : "hidden"}>
         {detail.capabilities.comment ? (
@@ -1104,6 +1113,6 @@ export function IssueDetailPanel({
           />
         ) : null}
       </div>
-    </div>
+    </Tabs.Root>
   );
 }
