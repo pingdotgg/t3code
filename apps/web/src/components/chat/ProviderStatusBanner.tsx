@@ -277,13 +277,17 @@ export const ProviderStatusBanner = memo(function ProviderStatusBanner({
         <AlertTitle>{title}</AlertTitle>
         <AlertDescription>
           <div className="flex flex-col gap-2">
-            <SharedTooltipTrigger
-              render={<div className="line-clamp-3" />}
-              label={message}
-              className="whitespace-pre-wrap"
-            >
-              {message}
-            </SharedTooltipTrigger>
+            {isUnauthenticated ? (
+              <div className="whitespace-pre-wrap break-words">{message}</div>
+            ) : (
+              <SharedTooltipTrigger
+                render={<div className="line-clamp-3" />}
+                label={message}
+                className="whitespace-pre-wrap"
+              >
+                {message}
+              </SharedTooltipTrigger>
+            )}
             <div className="flex flex-wrap items-center justify-end gap-3">
               {onOpenProviderSetup && hasProviderSetup(status) ? (
                 <InlineButton onClick={() => onOpenProviderSetup(status.instanceId)}>
