@@ -40,6 +40,7 @@ describe("extractTerminalLinks", () => {
   it.each([
     ["/Users/jane/My App", "/Users/jane/My App/src/index.ts:12:7"],
     [String.raw`C:\Users\Jane Doe\app`, String.raw`C:\Users\Jane Doe\app\src\index.ts:12`],
+    [String.raw`C:\Work\My App`, "C:/Work/My App/src/index.ts:12"],
   ])(
     "finds an unquoted path under the terminal's folder %s, whose name has a space",
     (folder, text) => {
@@ -213,6 +214,16 @@ describe("extractTerminalLinks", () => {
       ]);
     },
   );
+
+  it.each([
+    ["GET https://registry.npmjs.org/left-pad: 404", "https://registry.npmjs.org/left-pad"],
+    ["see http://localhost:8080/a:b", "http://localhost:8080/a:b"],
+  ])("drops only a colon that ends the URL in %s", (line, text) => {
+    const start = line.indexOf(text);
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "url", text, start, end: start + text.length },
+    ]);
+  });
 
   it.each([
     ['grep -n "TODO" src/app.ts | grep -v "done"', ["src/app.ts"]],

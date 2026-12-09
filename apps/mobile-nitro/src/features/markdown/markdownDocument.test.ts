@@ -77,7 +77,7 @@ describe("markdownParts", () => {
     const markdown = [
       "![Before](/tmp/before.png) ![After](/tmp/after.png)",
       "Result: ![Shot](file:///Users/julius/shot(1).png)",
-      '<img src="/Users/julius/html.png" alt="HTML Shot" />',
+      '<img title="More > less" src="/Users/julius/html.png" alt="HTML Shot" />',
     ].join("\n");
     expect(markdownParts(markdown)).toEqual([
       { kind: "image", line: 0, image: { alt: "Before", url: "/tmp/before.png" } },
@@ -86,6 +86,13 @@ describe("markdownParts", () => {
       { kind: "image", line: 1, image: { alt: "Shot", url: "file:///Users/julius/shot(1).png" } },
       { kind: "image", line: 2, image: { alt: "HTML Shot", url: "/Users/julius/html.png" } },
     ]);
+
+    // A `>` inside a quoted attribute does not end the tag, in a list item either.
+    const listed = `- <img title='a > b' src="/tmp/a.png" data-by=it's alt="Shot"> after`;
+    expect(extractInlineMarkdownImageUrls(listed)).toEqual(["/tmp/a.png"]);
+    expect(
+      rewriteInlineMarkdownImageUrls(listed, new Map([["/tmp/a.png", "https://signed"]])),
+    ).toBe("- ![Shot](<https://signed>) after");
   });
 
   it("resolves reference-style images and preserves linked badges and mid-sentence inline images", () => {
