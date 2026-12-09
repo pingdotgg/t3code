@@ -22,6 +22,8 @@ it.effect.each(["t3code", "T3 Code (Alpha)"])(
       yield* fs.writeFileString(path.join(source, "IndexedDB", "LOCK"), "V1 owns this database");
       yield* resolveUserDataPath({
         appDataDirectory: directory,
+        homeDirectory: directory,
+        baseDir: path.join(directory, ".t3"),
         isDevelopment: false,
         platform: "win32",
       });
@@ -31,6 +33,8 @@ it.effect.each(["t3code", "T3 Code (Alpha)"])(
       yield* fs.writeFileString(path.join(destination, "Local State"), "existing V2 state");
       yield* resolveUserDataPath({
         appDataDirectory: directory,
+        homeDirectory: directory,
+        baseDir: path.join(directory, ".t3"),
         isDevelopment: false,
         platform: "win32",
       });
@@ -38,6 +42,36 @@ it.effect.each(["t3code", "T3 Code (Alpha)"])(
         yield* fs.readFileString(path.join(destination, "Local State")),
         "existing V2 state",
       );
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect.each(["linux", "win32"] as const)(
+  "gives a separate T3 home its own profile on %s",
+  (platform) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-home-profile-" });
+      const state = '{"os_crypt":{"encrypted_key":"test-encrypted-key"}}';
+      yield* fs.makeDirectory(path.join(directory, "t3code-v2"), { recursive: true });
+      yield* fs.writeFileString(path.join(directory, "t3code-v2", "Local State"), state);
+      const resolve = (baseDir: string) =>
+        resolveUserDataPath({
+          appDataDirectory: directory,
+          homeDirectory: directory,
+          baseDir,
+          isDevelopment: false,
+          platform,
+        });
+
+      assert.equal(yield* resolve(path.join(directory, ".t3")), path.join(directory, "t3code-v2"));
+      const separateHome = path.join(directory, "home-b");
+      const userDataPath = yield* resolve(separateHome);
+      assert.equal(userDataPath, path.join(separateHome, "electron-user-data"));
+      assert.equal(yield* fs.exists(path.join(userDataPath, "Local State")), platform === "win32");
+      if (platform === "win32") {
+        assert.equal(yield* fs.readFileString(path.join(userDataPath, "Local State")), state);
+      }
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 

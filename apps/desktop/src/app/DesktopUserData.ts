@@ -34,6 +34,8 @@ export class DesktopUserDataInitializationError extends Schema.TaggedError<Deskt
 export const resolveUserDataPath = Effect.fn("desktop.userData.resolveUserDataPath")(
   function* (input: {
     readonly appDataDirectory: string;
+    readonly homeDirectory: string;
+    readonly baseDir: string;
     readonly isDevelopment: boolean;
     readonly platform: NodeJS.Platform;
   }) {
@@ -42,7 +44,7 @@ export const resolveUserDataPath = Effect.fn("desktop.userData.resolveUserDataPa
     const names = input.isDevelopment
       ? { current: "t3code-dev", legacy: "T3 Code (Dev)" }
       : { current: "t3code-v2", legacy: "T3 Code (Alpha)" };
-    const destinationPath = path.join(input.appDataDirectory, names.current);
+    const defaultPath = path.join(input.appDataDirectory, names.current);
     const legacyPath = path.join(input.appDataDirectory, names.legacy);
     const inspect = (resourcePath: string) =>
       fs
@@ -53,17 +55,29 @@ export const resolveUserDataPath = Effect.fn("desktop.userData.resolveUserDataPa
           ),
         );
     if (input.isDevelopment) {
-      return (yield* inspect(legacyPath)) ? legacyPath : destinationPath;
+      return (yield* inspect(legacyPath)) ? legacyPath : defaultPath;
     }
+    // The profile holds the single-instance lock, so a separate T3 home needs its own profile.
+    const isDefaultHome = path.resolve(input.baseDir) === path.resolve(input.homeDirectory, ".t3");
+    const destinationPath = isDefaultHome
+      ? defaultPath
+      : path.join(input.baseDir, "electron-user-data");
     // Chromium databases require their own profile for each running version.
     if (input.platform !== "win32") return destinationPath;
     const destinationState = path.join(destinationPath, "Local State");
     if (yield* inspect(destinationState)) return destinationPath;
-    const legacyState = path.join(legacyPath, "Local State");
-    const sourceState = (yield* inspect(legacyState))
-      ? legacyState
-      : path.join(input.appDataDirectory, "t3code", "Local State");
-    if (!(yield* inspect(sourceState))) return destinationPath;
+    let sourceState: string | undefined;
+    for (const candidate of [
+      ...(isDefaultHome ? [] : [defaultPath]),
+      legacyPath,
+      path.join(input.appDataDirectory, "t3code"),
+    ]) {
+      if (yield* inspect(path.join(candidate, "Local State"))) {
+        sourceState = path.join(candidate, "Local State");
+        break;
+      }
+    }
+    if (sourceState === undefined) return destinationPath;
     // Windows safeStorage keys live here. Copy only these preferences, never locked databases.
     const state = yield* fs
       .readFileString(sourceState)
