@@ -803,6 +803,15 @@ it.live("a thread outside git does not arrive without its files", () =>
       yield* linkTo(a.links, b, "full-access");
       yield* seedThread(a, laptopFolder);
 
+      // The picker offers no destination it would refuse once accepted.
+      expect(yield* a.handoff.options(threadId)).toEqual([
+        {
+          environmentId: box.environmentId,
+          label: "Box",
+          projectId: null,
+          reason: "This thread's folder is not a Git repository with a commit, so it cannot move.",
+        },
+      ]);
       const started = yield* Effect.result(
         a.handoff.start({
           threadId,
@@ -1157,6 +1166,10 @@ it.live("a refused retry of a move whose import reply was lost releases the sour
           shell.title.includes("Flaky"),
         ),
       ).toEqual([]);
+
+      // Dismissing the failure clears it on the thread, so it closes on every client.
+      yield* a.handoff.cancel({ threadId, handoffId: "fenced-move" });
+      expect((yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff).toBeUndefined();
     }),
   ).pipe(Effect.provide(layerTestHost)),
 );

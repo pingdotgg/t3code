@@ -579,17 +579,52 @@ const decodeAntigravityMcpConfig = Schema.decodeEffect(
   ),
 );
 
+const decodeAntigravityPluginPreferences = Schema.decodeEffect(
+  Schema.fromJsonString(
+    Schema.Struct({
+      plugins: Schema.optional(
+        Schema.Record(Schema.String, Schema.Struct({ enabled: Schema.optional(Schema.Boolean) })),
+      ),
+    }),
+  ),
+);
+
+const readEnabledMcpNames = Effect.fn("readEnabledMcpNames")(function* (configFile: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const config = yield* fs
+    .readFileString(configFile)
+    .pipe(Effect.flatMap(decodeAntigravityMcpConfig), Effect.option);
+  if (Option.isNone(config)) return [];
+  return Object.entries(config.value.mcpServers)
+    .filter(([, server]) => server.disabled !== true)
+    .map(([name]) => name);
+});
+
 export const readAntigravityProfileMcpNames = Effect.fn("readAntigravityProfileMcpNames")(
   function* (profileDirectory: string) {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const config = yield* fs
-      .readFileString(path.join(profileDirectory, "config", "mcp_config.json"))
-      .pipe(Effect.flatMap(decodeAntigravityMcpConfig), Effect.option);
-    if (Option.isNone(config)) return [];
-    return Object.entries(config.value.mcpServers)
-      .filter(([, server]) => server.disabled !== true)
-      .map(([name]) => name);
+    const configDirectory = path.join(profileDirectory, "config");
+    const names = yield* readEnabledMcpNames(path.join(configDirectory, "mcp_config.json"));
+
+    const pluginsDirectory = path.join(configDirectory, "plugins");
+    const plugins = yield* fs
+      .readDirectory(pluginsDirectory)
+      .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
+    if (plugins.length === 0) return names;
+    const preferences = yield* fs
+      .readFileString(path.join(configDirectory, "config.json"))
+      .pipe(Effect.flatMap(decodeAntigravityPluginPreferences), Effect.option);
+    const pluginPreferences = Option.isSome(preferences) ? preferences.value.plugins : undefined;
+    for (const plugin of plugins.toSorted()) {
+      if (pluginPreferences?.[plugin]?.enabled === false) continue;
+      // agy reports a plugin's server as `<plugin>_<server>` in GetMcpServerStates.
+      const pluginNames = yield* readEnabledMcpNames(
+        path.join(pluginsDirectory, plugin, "mcp_config.json"),
+      );
+      names.push(...pluginNames.map((name) => `${plugin}_${name}`));
+    }
+    return names;
   },
 );
 
