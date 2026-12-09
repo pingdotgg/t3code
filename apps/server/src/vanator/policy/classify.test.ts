@@ -234,6 +234,7 @@ describe("vanator/policy/classify", () => {
           }),
         );
         expect(result.kind).toBe("ask");
+        expect(result.floorRule).toBe("screenshot_consent");
       },
     );
 
