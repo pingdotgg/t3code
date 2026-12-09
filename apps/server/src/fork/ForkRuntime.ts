@@ -204,7 +204,7 @@ export class ForkRuntime extends Context.Service<
     readonly prepare: (input: {
       readonly source: ForkSource;
       readonly commit: string;
-      /** Reuse only a build newer than this version: the service launcher only moves forward. */
+      /** Reuse only this version or a newer build: the service launcher only moves forward. */
       readonly newerThan?: string | undefined;
       readonly validate: (
         build: ForkBuild,
@@ -289,7 +289,10 @@ const make = Effect.fn("ForkRuntime.make")(function* (config: {
       .filter(
         (version) =>
           forkBuildCommitOf(version) === commit &&
-          (newerThan === undefined || compareExactServiceVersions(version, newerThan) > 0),
+          // The floor itself is this commit when the service already runs it: reuse, not rebuild.
+          (newerThan === undefined ||
+            version === newerThan ||
+            compareExactServiceVersions(version, newerThan) > 0),
       )
       .toSorted((left, right) => compareExactServiceVersions(right, left));
     for (const version of newestFirst) {

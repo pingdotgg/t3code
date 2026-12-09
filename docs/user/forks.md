@@ -1,6 +1,6 @@
 # Run your own fork
 
-`t3 fork` builds T3 Code from your own Git repository on a machine and runs that build in place of a release. After that, a `git push` to your fork's `main` is all it takes to ship a change: each machine updates to that commit.
+`t3 fork` builds T3 Code from your own Git repository on a machine and runs that build in place of a release. After that, you ship a change with a `git push` to your fork's `main` and an update: each machine builds that commit when you update it.
 
 ## Switch a machine to your fork
 
@@ -8,7 +8,7 @@
 t3 fork github.com/you/t3code
 ```
 
-- Any repository that git can read from the machine works: HTTPS, SSH, or the `github.com/you/repo` short form. Private repositories use your Git credential helper or SSH agent. A URL with a login in it is refused.
+- Give an HTTPS or SSH URL, the `github.com/you/repo` short form, or the full path of a repository on the machine. Private repositories use your Git credential helper or SSH agent. A URL with a login in it is refused.
 - `t3` shows the repository and commit, then asks before it builds. The fork's build scripts and its server run as you on that machine, so only use a repository you trust. Pass `--yes` in scripts.
 - The machine needs `git`, [Vite+](https://viteplus.dev) (`vp`), and Rust (`cargo`). The fork needs T3 Code's `scripts/build-local-cli.ts`, which every fork of a current `main` has.
 - The build runs while the current server keeps working. `t3` switches only after the build passes its checks, including a check that it can read this machine's database.
