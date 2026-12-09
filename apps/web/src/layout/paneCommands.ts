@@ -2,11 +2,7 @@ import type { KeybindingCommand, ResolvedKeybindingsConfig } from "@t3tools/cont
 import { useEffect, useEffectEvent } from "react";
 
 import type { ShortcutMatchContext } from "../keybindings";
-import {
-  registerCommands,
-  type CommandHandler,
-  type CommandHandlers,
-} from "../shortcuts/dispatcher";
+import { registerCommands, type CommandHandlers } from "../shortcuts/dispatcher";
 import { useLayoutPaneFocusedRef, useLayoutPaneOwnsThreadRef } from "./layoutPaneContext";
 
 export interface PaneCommandOptions {
@@ -15,17 +11,16 @@ export interface PaneCommandOptions {
   readonly thread?: boolean;
   readonly keybindings?: ResolvedKeybindingsConfig;
   readonly context?: () => Partial<ShortcutMatchContext>;
-  readonly onKeyDown?: CommandHandler;
 }
 
 export function usePaneCommands(commands: CommandHandlers, options: PaneCommandOptions = {}): void {
   const focusedRef = useLayoutPaneFocusedRef();
   const ownsThreadRef = useLayoutPaneOwnsThreadRef();
   const ownsRef = options.thread === true ? ownsThreadRef : focusedRef;
-  const runCommand = useEffectEvent((command: KeybindingCommand, event: KeyboardEvent) =>
-    commands[command]?.(event),
-  );
-  const runKeyDown = useEffectEvent((event: KeyboardEvent) => options.onKeyDown?.(event));
+  const runCommand = useEffectEvent((command: KeybindingCommand, event: KeyboardEvent) => {
+    const handler = commands[command];
+    return handler === undefined ? false : handler(event);
+  });
   const readContext = useEffectEvent(() => options.context?.() ?? {});
   const readKeybindings = useEffectEvent(() => options.keybindings ?? []);
   const names = (Object.keys(commands) as KeybindingCommand[])
@@ -34,7 +29,6 @@ export function usePaneCommands(commands: CommandHandlers, options: PaneCommandO
     .join(" ");
   const enabled = options.enabled !== false;
   const capture = options.capture === true;
-  const hasKeyDown = options.onKeyDown !== undefined;
   const hasKeybindings = options.keybindings !== undefined;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers the pane's scope with the window keyboard dispatcher while mounted
   useEffect(() => {
@@ -50,7 +44,6 @@ export function usePaneCommands(commands: CommandHandlers, options: PaneCommandO
       when: () => ownsRef.current,
       context: () => readContext(),
       ...(hasKeybindings ? { keybindings: () => readKeybindings() } : {}),
-      ...(hasKeyDown ? { onKeyDown: (event: KeyboardEvent) => runKeyDown(event) } : {}),
     });
-  }, [capture, enabled, hasKeyDown, hasKeybindings, names, ownsRef]);
+  }, [capture, enabled, hasKeybindings, names, ownsRef]);
 }
