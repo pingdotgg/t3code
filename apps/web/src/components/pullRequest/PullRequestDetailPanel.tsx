@@ -26,9 +26,8 @@ import { PullRequestActionsMenu } from "./PullRequestActionsMenu";
 import { normalizeThreadPullRequestKey } from "@t3tools/client-runtime/thread-pull-requests";
 import { pullRequestCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import { copyThreadReference } from "~/lib/copyThreadReference";
-import { useLayoutPaneFocusedRef } from "../../layout/layoutPaneContext";
+import { usePaneCommands } from "../../layout/paneCommands";
 import { openPullRequestWorkspace } from "../../layout/openRules";
-import { useAtomValue } from "@effect/atom-react";
 import { usePullRequestStack } from "~/state/usePullRequestStack";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
@@ -83,8 +82,7 @@ import { usePanelAnimationSettings } from "~/panelAnimations";
 import { useNewThreadHandler } from "~/hooks/useHandleNewThread";
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { isCommandPaletteOpen } from "~/commandPaletteBus";
-import { resolveShortcutCommand, type ShortcutMatchContext } from "~/keybindings";
-import { primaryServerKeybindingsAtom } from "~/state/server";
+import type { ShortcutMatchContext } from "~/keybindings";
 import {
   prepareDraftCheckout,
   usePullRequestDefaultMergeMethodResolver,
@@ -676,7 +674,6 @@ export function PullRequestDetailPanel({
   const terminology = sourceControlClients.get(
     handoffSummary?.provider ?? listEntry?.provider ?? referenceHost.provider,
   ).changeRequest;
-  const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const { copyToClipboard: copyReference } = useCopyToClipboard<string>({
     target: {
       target: `${terminology.singular} reference`,
@@ -704,53 +701,46 @@ export function PullRequestDetailPanel({
         description: error.message,
       }),
   });
-  const paneFocusedRef = useLayoutPaneFocusedRef();
-  const copyFromShortcut = useEffectEvent((event: KeyboardEvent) => {
-    if (!paneFocusedRef.current) return;
-    if (
-      !shortcutsEnabled ||
-      backgroundThread ||
-      event.defaultPrevented ||
-      isCommandPaletteOpen() ||
-      (event.target instanceof Element && event.target.closest("[data-keybinding-capture]"))
-    )
-      return;
-    const command = resolveShortcutCommand(event, keybindings, {
-      context: getShortcutContext(),
-    });
-    const url = handoffSummary?.url ?? referenceHost.url;
-    if (command === "thread.copyReference" && url) {
-      event.preventDefault();
-      event.stopPropagation();
-      if (!event.repeat)
-        void copyThreadReference(pullRequestCopyTarget(url, terminology.shortLabel, m));
-      return;
-    }
-    if (command !== "pullRequest.copyNumber") return;
-    event.preventDefault();
-    event.stopPropagation();
-    if (!event.repeat)
-      copyReference(
-        `#${reference.number}`,
-        m(
-          msg`Failed to copy ${select(
-            { term: changeRequestTermKind(terminology) },
-            {
-              mr: "MR",
-              cr: "change request",
-              other: "PR",
+  const copyUrl = handoffSummary?.url ?? referenceHost.url;
+  usePaneCommands(
+    {
+      ...(copyUrl
+        ? {
+            "thread.copyReference": (event: KeyboardEvent) => {
+              if (isCommandPaletteOpen()) return false;
+              event.preventDefault();
+              event.stopPropagation();
+              if (!event.repeat)
+                void copyThreadReference(pullRequestCopyTarget(copyUrl, terminology.shortLabel, m));
             },
-          )} number`,
-        ),
-      );
-  });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- window keydown capture listener for the copy-number and copy-link shortcuts
-  useEffect(() => {
-    if (!shortcutsEnabled || backgroundThread) return;
-    const onKeyDown = (event: KeyboardEvent) => copyFromShortcut(event);
-    window.addEventListener("keydown", onKeyDown, true);
-    return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [backgroundThread, shortcutsEnabled]);
+          }
+        : {}),
+      "pullRequest.copyNumber": (event) => {
+        if (isCommandPaletteOpen()) return false;
+        event.preventDefault();
+        event.stopPropagation();
+        if (!event.repeat)
+          copyReference(
+            `#${reference.number}`,
+            m(
+              msg`Failed to copy ${select(
+                { term: changeRequestTermKind(terminology) },
+                {
+                  mr: "MR",
+                  cr: "change request",
+                  other: "PR",
+                },
+              )} number`,
+            ),
+          );
+      },
+    },
+    {
+      enabled: shortcutsEnabled && !backgroundThread,
+      capture: true,
+      context: getShortcutContext,
+    },
+  );
   const autoMergeKey = `${pullRequestKey}:${detail?.autoMergeMethod ?? ""}`;
   const [seenAutoMergeKey, setSeenAutoMergeKey] = useState<string | null>(null);
   if (seenAutoMergeKey !== autoMergeKey) {

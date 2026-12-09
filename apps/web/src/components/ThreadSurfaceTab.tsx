@@ -55,7 +55,7 @@ import {
   waitForThreadChatSendReady,
 } from "../layout/threadSurfaceBridge";
 import { showThreadChatBeside } from "../layout/openRules";
-import { requestLayoutSurfacePlacement } from "../layout/surfaceSync";
+import { openLayoutSurfaceAt } from "../layout/surfaceSync";
 import { shortcutLabelForCommand } from "../keybindings";
 import { readLocalApi } from "../localApi";
 import { randomUUID } from "../lib/utils";
@@ -605,10 +605,9 @@ function ThreadSurfacePane({
     browserProfileId?: string,
     duplicateFrom?: PreviewSessionSnapshot,
   ) => {
-    if (paneId !== null && openers.available[kind]) {
-      requestLayoutSurfacePlacement(threadRef, { kind: "pane", paneId });
-    }
-    openers.open(kind, browserProfileId, duplicateFrom);
+    const open = () => openers.open(kind, browserProfileId, duplicateFrom);
+    if (paneId === null) open();
+    else openLayoutSurfaceAt(threadRef, { kind: "pane", paneId }, open);
   };
   const getShortcutContext = () => ({
     terminalFocus: false,

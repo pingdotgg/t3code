@@ -49,7 +49,7 @@ import {
   readSelectedLayoutTabIds,
 } from "./paneTabSelection";
 import type { WorkspaceTabPageKind } from "./pageRoutes";
-import { keepLayoutPreviewFileTab, requestLayoutSurfacePlacement } from "./surfaceSync";
+import { keepLayoutPreviewFileTab, openLayoutSurfaceAt } from "./surfaceSync";
 
 export type LayoutDragSurface =
   | Exclude<RightPanelSurface, { kind: "diff" }>
@@ -540,9 +540,10 @@ export function commitLayoutDrop(
       source.surface.kind !== "thread-terminal" &&
       !panel.isOpen &&
       panel.surfaces.some((surface) => surface.id !== source.surface.id);
+    const open = () => openLayoutDragSurface(source.threadRef, source.surface);
     if (existing) store.moveTab(existing.tab.id, destination);
-    else if (!reopensOthers) requestLayoutSurfacePlacement(owner, destination);
-    openLayoutDragSurface(source.threadRef, source.surface);
+    if (existing || reopensOthers) open();
+    else openLayoutSurfaceAt(owner, destination, open);
     if (reopensOthers) {
       const layout = useLayoutStore.getState().layout;
       const placed = layoutDragSourceTab(layout, source);
