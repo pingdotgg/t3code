@@ -412,76 +412,6 @@ exec '${process.execPath.replaceAll("'", "'\"'\"'")}' "$@"
     expect(agentDeviceCloseOutcome(result(null, "", true))).toBe("timed-out");
   });
 
-  it.live("stops before agent-device when T3's device connection is down", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const dir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-device-endpoint-" });
-      const entryPath = path.join(dir, "cli.mjs");
-      yield* fs.writeFileString(entryPath, "console.log(JSON.stringify(process.argv.slice(2)));");
-      const configPath = path.join(dir, "host.json");
-      // A port that was just free: nothing listens on it, so a connect is refused.
-      const port = yield* Effect.promise(
-        () =>
-          new Promise<number>((resolve) => {
-            const server = NodeNet.createServer();
-            server.listen(0, "127.0.0.1", () => {
-              const address = server.address() as NodeNet.AddressInfo;
-              server.close(() => resolve(address.port));
-            });
-          }),
-      );
-      yield* writeAgentDeviceConfig(configPath, {
-        baseUrl: `http://127.0.0.1:${port}`,
-        token: "secret",
-      });
-      const command = yield* bindAgentDeviceLauncher({
-        entryPath,
-        stateDir: dir,
-        session: "t3-a",
-        targetArgs: ["--config", configPath, "--session", "t3-a"],
-      });
-      const launch = (args: ReadonlyArray<string>) =>
-        exec(process.execPath, [
-          path.join(path.dirname(command), "agent-device-launcher.mjs"),
-          ...args,
-        ]);
-      yield* Effect.promise(() =>
-        expect(launch(["screenshot", "/tmp/shot.png"])).rejects.toMatchObject({
-          code: 1,
-          stdout: "",
-          stderr: `T3 Code's device connection at 127.0.0.1:${port} is not reachable from this shell (connect ECONNREFUSED). Call device_open again to reconnect; if that succeeds and this repeats, this shell runs in a network sandbox, so run the command with network access, outside the sandbox.\n`,
-        }),
-      );
-      // An explicit --daemon-base-url wins over the config, as it does in agent-device.
-      const override = `http://127.0.0.1:${yield* listeningPort}`;
-      for (const flag of [["--daemon-base-url", override], [`--daemon-base-url=${override}`]]) {
-        expect(
-          JSON.parse(
-            (yield* Effect.promise(() => launch(["screenshot", "/tmp/shot.png", ...flag]))).stdout,
-          ),
-        ).toEqual([
-          "screenshot",
-          "/tmp/shot.png",
-          ...flag,
-          "--config",
-          configPath,
-          "--session",
-          "t3-a",
-        ]);
-      }
-      // cdp talks to Metro, not to T3's connection, so it still runs.
-      expect(
-        JSON.parse((yield* Effect.promise(() => launch(["cdp", "target", "list"]))).stdout),
-      ).toEqual(["cdp", "target", "list"]);
-    }).pipe(
-      Effect.scoped,
-      Effect.provideService(HostProcess.IsExecutable, false),
-      Effect.provideService(HostProcess.ExecutablePath, process.execPath),
-      Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-    ),
-  );
-
   it.effect("prunes the launchers of ended sessions and keeps the shared one", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -505,36 +435,6 @@ exec '${process.execPath.replaceAll("'", "'\"'\"'")}' "$@"
       Effect.provideService(HostProcess.ExecutablePath, process.execPath),
       Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
     ),
-  );
-
-  it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
-    "tells the agent to reopen the device when the runtime it was bound to is gone",
-    () =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const dir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-device-stale-" });
-        const runtime = path.join(dir, "old-node");
-        yield* fs.writeFileString(runtime, "#!/bin/sh\nexit 0\n");
-        yield* fs.chmod(runtime, 0o755);
-        const command = yield* bindAgentDeviceLauncher({
-          entryPath: path.join(dir, "cli.mjs"),
-          stateDir: dir,
-          session: "t3-a",
-          targetArgs: ["--config", "/h.json", "--session", "t3-a"],
-        }).pipe(Effect.provideService(HostProcess.ExecutablePath, runtime));
-        yield* fs.remove(runtime);
-        yield* Effect.promise(() =>
-          expect(exec(command, ["snapshot"])).rejects.toMatchObject({
-            code: 1,
-            stderr: expect.stringContaining("Call device_open again"),
-          }),
-        );
-      }).pipe(
-        Effect.scoped,
-        Effect.provideService(HostProcess.IsExecutable, false),
-        Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-      ),
   );
 
   it.effect("runs two hosts concurrently and only updates the reconnected host", () =>

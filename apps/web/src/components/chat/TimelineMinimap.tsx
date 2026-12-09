@@ -174,9 +174,7 @@ export function TimelineMinimap({
             }}
           />
           <button
-            aria-label={gt("Jump to message: {text}", {
-              text: activeItem?.userText ?? gt("User message"),
-            })}
+            aria-label={gt`Jump to message: ${{ text: activeItem?.userText ?? gt`User message` }}`}
             className="absolute inset-y-0 left-0 w-full cursor-pointer bg-transparent before:absolute before:inset-x-0 before:-inset-y-1 before:content-[''] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
             onBlur={() => setActiveIndex(null)}
             onClick={(event) => {
@@ -315,7 +313,7 @@ function TimelineMinimapNavigationButton({
 }) {
   const gt = useGT();
   const previous = direction === "previous";
-  const label = previous ? gt("Previous turn") : gt("Next turn");
+  const label = previous ? gt`Previous turn` : gt`Next turn`;
   const Icon = previous ? ChevronUpIcon : ChevronDownIcon;
 
   return (

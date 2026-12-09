@@ -145,17 +145,27 @@ interface RenderablePatchOptions {
   compactPartialHunkOffsets?: boolean;
 }
 
+const WHITESPACE_EXCEPT_BOM = /[^\S\uFEFF]/g;
+
 function hideWhitespaceChanges(file: FileDiffMetadata): FileDiffMetadata {
   let splitDelta = 0;
   let unifiedDelta = 0;
   const hunks = file.hunks.map((hunk) => {
+    // Re-diffing a one-sided hunk hides nothing but can move changed lines onto repeated context.
+    if (hunk.additionLines === 0 || hunk.deletionLines === 0) {
+      return {
+        ...hunk,
+        splitLineStart: hunk.splitLineStart + splitDelta,
+        unifiedLineStart: hunk.unifiedLineStart + unifiedDelta,
+      };
+    }
     const oldContents = file.deletionLines
       .slice(hunk.deletionLineIndex, hunk.deletionLineIndex + hunk.deletionCount)
-      .map((line) => `${line.replace(/\s/g, "")}\n`)
+      .map((line) => `${line.replace(WHITESPACE_EXCEPT_BOM, "")}\n`)
       .join("");
     const newContents = file.additionLines
       .slice(hunk.additionLineIndex, hunk.additionLineIndex + hunk.additionCount)
-      .map((line) => `${line.replace(/\s/g, "")}\n`)
+      .map((line) => `${line.replace(WHITESPACE_EXCEPT_BOM, "")}\n`)
       .join("");
     const filtered = parseDiffFromFile(
       { name: file.name, contents: oldContents },

@@ -2,7 +2,7 @@ import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { useAtomValue } from "@effect/atom-react";
 import { visibleLinkedThreads } from "@t3tools/client-runtime/state/threads";
 import { AsyncResult } from "effect/reactivity";
-import { useGT } from "gt-react-native";
+import { useGT, select } from "gt-react-native";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import * as Dialog from "../../components/ui/Dialog";
 import {
@@ -24,7 +24,6 @@ import { sourceControlClients } from "@t3tools/client-runtime/source-control-cli
 import { changeRequestTermKind } from "../../lib/changeRequestTerm";
 import { normalizeThreadPullRequestKey } from "@t3tools/client-runtime/thread-pull-requests";
 import { useRef, useState } from "react";
-import { pullRequestComposerContext } from "../../lib/composerContext";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { uuidv4 } from "../../lib/uuid";
 import { useEnvironmentServerConfig } from "../../state/entities";
@@ -46,8 +45,9 @@ import { pullRequestTarget, type PullRequestParams } from "./usePullRequestDiff"
 import {
   appendPullRequestAgentPrompt,
   pullRequestAgentPrompt,
+  pullRequestComposerContext,
   type PullRequestAgentTask,
-} from "./pullRequestAgentTasks";
+} from "@t3tools/client-runtime/pull-request-agent-tasks";
 import { m } from "../../i18n/messages";
 
 type LinkedThread = PullRequestLinkedThreadsResult["threads"][number];
@@ -111,12 +111,14 @@ export function usePullRequestThreads(
     const result = await settlePromise(async () => {
       if (connected && !thread && !canCheckout)
         throw new Error(
-          gt(
-            "Starting work from this {term, select, mr {MR} cr {change request} other {PR}} requires source control write access.",
+          gt`Starting work from this ${select(
+            { term: changeRequestTermKind(terminology) },
             {
-              term: changeRequestTermKind(terminology),
+              mr: "MR",
+              cr: "change request",
+              other: "PR",
             },
-          ),
+          )} requires source control write access.`,
         );
       await waitForComposerDraftsLoaded();
       const draftKey = thread
@@ -167,7 +169,7 @@ export function usePullRequestThreads(
           { text: draft.text, start: draft.text.length, end: draft.text.length },
         )
       )
-        throw new Error(gt("Remove some context from this thread's draft, then try again."));
+        throw new Error(gt`Remove some context from this thread's draft, then try again.`);
       const withContext = getComposerDraftSnapshot(draftKey);
       setComposerDraftText(
         draftKey,
@@ -182,7 +184,7 @@ export function usePullRequestThreads(
       if (thread) openThread(thread);
       else
         openThreadRoute({
-          draft: { draftId: draftKey, title: gt("Ask about #{number}", { number: pr.number }) },
+          draft: { draftId: draftKey, title: gt`Ask about #${{ number: pr.number }}` },
         });
     });
     pending.current = false;
@@ -190,10 +192,8 @@ export function usePullRequestThreads(
     if (AsyncResult.isFailure(result)) {
       const cause = squashAtomCommandFailure(result);
       Dialog.alert(
-        gt("Couldn't open a thread"),
-        cause instanceof Error
-          ? (errorDisplayMessage(cause, m) ?? cause.message)
-          : gt("Try again."),
+        gt`Couldn't open a thread`,
+        cause instanceof Error ? (errorDisplayMessage(cause, m) ?? cause.message) : gt`Try again.`,
       );
     }
   };

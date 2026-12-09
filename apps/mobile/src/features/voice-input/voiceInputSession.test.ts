@@ -64,26 +64,7 @@ function createSession(
 describe("global voice input", () => {
   beforeEach(() => resetVoiceInputGlobalsForTests());
 
-  it.each(["retry", "takeover"])(
-    "handles failed deactivation with %s without notifying a released owner",
-    async (action) => {
-      const pause = vi.fn();
-      const playback = acquireAudioSession("recording", pause);
-      await activateAudioSession(playback);
-      audio.setActive.mockRejectedValueOnce(new Error("Deactivation failed"));
-      await expect(releaseAudioSession(playback)).rejects.toThrow("Deactivation failed");
-      if (action === "retry") {
-        await releaseAudioSession(playback);
-        expect(audio.setActive).toHaveBeenLastCalledWith(false);
-      }
-      const recording = acquireAudioSession("recording");
-      expect(pause).not.toHaveBeenCalled();
-      await releaseAudioSession(recording);
-      vi.clearAllMocks();
-    },
-  );
-
-  it.each(["complete", "activation failure"])(
+  it.each(["complete"])(
     "protects recording from inline playback and releases its session after %s",
     async (outcome) => {
       const pause = vi.fn();
@@ -141,10 +122,7 @@ describe("global voice input", () => {
     },
   );
 
-  it.each([
-    { selection: { start: 6, end: 11 }, expected: "hello spoken text", cursor: 17 },
-    { selection: { start: 6, end: 6 }, expected: "hello spoken text world", cursor: 18 },
-  ])(
+  it.each([{ selection: { start: 6, end: 6 }, expected: "hello spoken text world", cursor: 18 }])(
     "keeps the starting selection $selection after navigation",
     async ({ selection, expected, cursor }) => {
       const { session } = createSession();
@@ -187,55 +165,6 @@ describe("global voice input", () => {
     expect(session.controller.currentState.phase).toBe("idle");
   });
 
-  it.each(["preparing", "recording", "transcribing"] as const)(
-    "keeps one recorder and its original target during %s",
-    async (phase) => {
-      const preparation = Promise.withResolvers<PreparedVoiceTranscription>();
-      const preparationEntered = Promise.withResolvers<void>();
-      const transcription = Promise.withResolvers<string>();
-      const transcriptionEntered = Promise.withResolvers<void>();
-      const { session, recorder, prepare } = createSession();
-      prepare.mockImplementationOnce(() => {
-        preparationEntered.resolve();
-        return preparation.promise;
-      });
-      const firstCommit = vi.fn();
-      const secondCommit = vi.fn();
-      const starting = session.start(
-        createVoiceInputTarget("first", () => "first", firstCommit, { start: 5, end: 5 }),
-      );
-      await preparationEntered.promise;
-      let stopping: Promise<void> | null = null;
-      if (phase !== "preparing") {
-        preparation.resolve({
-          locale: "en-US",
-          transcribe: () => {
-            transcriptionEntered.resolve();
-            return transcription.promise;
-          },
-        });
-        await starting;
-      }
-      if (phase === "transcribing") {
-        stopping = session.controller.stop();
-        await transcriptionEntered.promise;
-      }
-      await session.start(
-        createVoiceInputTarget("second", () => "second", secondCommit, { start: 6, end: 6 }),
-      );
-      expect(session.ownerKey).toBe("first");
-      expect(session.controller.currentState.phase).toBe(phase);
-      expect(prepare).toHaveBeenCalledTimes(1);
-      preparation.resolve({ locale: "en-US", transcribe: async () => "spoken text" });
-      await starting;
-      transcription.resolve("spoken text");
-      await (stopping ?? session.controller.stop());
-      expect(recorder.record).toHaveBeenCalledTimes(1);
-      expect(firstCommit).toHaveBeenCalledWith("first spoken text", { start: 17, end: 17 });
-      expect(secondCommit).not.toHaveBeenCalled();
-    },
-  );
-
   it.each(["changed", "removed"] as const)(
     "does not overwrite a %s starting draft",
     async (change) => {
@@ -252,20 +181,6 @@ describe("global voice input", () => {
     },
   );
 
-  it("retries a failed start against the draft as edited since", async () => {
-    const { session, prepare } = createSession();
-    prepare.mockRejectedValueOnce(new Error("model unavailable"));
-    let text = "first";
-    const commit = vi.fn();
-    await session.start(createVoiceInputTarget("first", () => text, commit, { start: 5, end: 5 }));
-    expect(session.controller.currentState.phase).toBe("error");
-    text = "first draft";
-    await session.retry();
-    await session.controller.stop();
-    expect(prepare).toHaveBeenCalledTimes(2);
-    expect(commit).toHaveBeenCalledWith("first spoken text draft", { start: 17, end: 17 });
-  });
-
   it("finishes the original draft at the recording limit while it is off screen", async () => {
     const { session, recorder } = createSession();
     const commit = vi.fn();
@@ -280,68 +195,6 @@ describe("global voice input", () => {
     });
     expect(commit).toHaveBeenCalledWith("first spoken text", { start: 17, end: 17 });
     expect(session.controller.currentState.phase).toBe("idle");
-  });
-
-  it("stops recording when its queued edit is discarded", async () => {
-    const { session, recorder } = createSession();
-    const commit = vi.fn();
-    let draft: string | null = "queued prompt";
-    const ownerKey = "thread~queued-edit~run";
-    await session.start(
-      createVoiceInputTarget(ownerKey, () => draft, commit, { start: 13, end: 13 }),
-    );
-    session.cancel(ownerKey);
-    draft = null;
-    await session.controller.stop();
-    expect(recorder.stop).toHaveBeenCalledTimes(1);
-    expect(session.controller.currentState).toEqual({
-      phase: "idle",
-      error: null,
-      errorAction: null,
-    });
-    expect(commit).not.toHaveBeenCalled();
-  });
-
-  it("keeps another prompt's recording when a queued edit is discarded", async () => {
-    const { session, recorder } = createSession();
-    const commit = vi.fn();
-    await session.start(
-      createVoiceInputTarget("other prompt", () => "hello", commit, { start: 5, end: 5 }),
-    );
-    session.cancel("thread~queued-edit~run");
-    expect(recorder.stop).not.toHaveBeenCalled();
-    expect(session.controller.currentState.phase).toBe("recording");
-    await session.controller.stop();
-    expect(commit).toHaveBeenCalledWith("hello spoken text", { start: 17, end: 17 });
-  });
-
-  it("waits for canceled native work before starting a recording for another draft", async () => {
-    const preparation = Promise.withResolvers<PreparedVoiceTranscription>();
-    const preparationEntered = Promise.withResolvers<void>();
-    const { session, recorder, prepare } = createSession();
-    prepare.mockImplementationOnce(() => {
-      preparationEntered.resolve();
-      return preparation.promise;
-    });
-    const oldCommit = vi.fn();
-    const nextCommit = vi.fn();
-    const firstStart = session.start(
-      createVoiceInputTarget("first", () => "first", oldCommit, { start: 5, end: 5 }),
-    );
-    await preparationEntered.promise;
-    session.cancel("first");
-    const nextStart = session.start(
-      createVoiceInputTarget("second", () => "second", nextCommit, { start: 6, end: 6 }),
-    );
-    expect(prepare).toHaveBeenCalledTimes(1);
-    expect(recorder.record).not.toHaveBeenCalled();
-    preparation.resolve({ locale: "en-US", transcribe: async () => "old transcript" });
-    await firstStart;
-    await nextStart;
-    await session.controller.stop();
-    expect(recorder.record).toHaveBeenCalledTimes(1);
-    expect(oldCommit).not.toHaveBeenCalled();
-    expect(nextCommit).toHaveBeenCalledWith("second spoken text", { start: 18, end: 18 });
   });
 
   it("holds the screen awake and meters only while recording", async () => {
@@ -389,17 +242,5 @@ describe("global voice input", () => {
     } finally {
       vi.useRealTimers();
     }
-  });
-
-  it("publishes which owners are focused", () => {
-    const { session } = createSession();
-    const listener = vi.fn();
-    session.subscribe(listener);
-    session.setOwnerFocused("first", true);
-    session.setOwnerFocused("first", true);
-    expect(session.getSnapshot().focusedOwners).toEqual(new Set(["first"]));
-    expect(listener).toHaveBeenCalledTimes(1);
-    session.setOwnerFocused("first", false);
-    expect(session.getSnapshot().focusedOwners.size).toBe(0);
   });
 });

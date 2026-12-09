@@ -119,9 +119,7 @@ export function secretProviderUses(
         ? [
             {
               id: `voice:${provider}`,
-              label: resolve(
-                msg("Voice · {provider}", { provider: CLOUD_SPEECH_LABELS[provider] }),
-              ),
+              label: resolve(msg`Voice · ${{ provider: CLOUD_SPEECH_LABELS[provider] }}`),
             },
           ]
         : [];
