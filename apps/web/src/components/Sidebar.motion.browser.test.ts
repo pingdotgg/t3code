@@ -77,4 +77,33 @@ describe("createSidebarListMotion", () => {
 
     expect(below.getAnimations()).toHaveLength(0);
   });
+
+  it.each([
+    { name: "a short bottom-anchored shelf", rowsAbove: 0 },
+    { name: "a list scrolled to its end", rowsAbove: 10 },
+  ])("keeps a toggled heading in place in $name", ({ rowsAbove }) => {
+    using mounted = mountList(rowsAbove + 6);
+    const heading = mounted.rows[rowsAbove]!;
+    const members = mounted.rows.slice(rowsAbove + 1);
+    mounted.rows[0]!.style.marginTop = "";
+    heading.style.marginTop = "auto";
+    mounted.viewport.scrollTop = mounted.viewport.scrollHeight;
+    mounted.motion.update(false);
+    const scrollTop = mounted.viewport.scrollTop;
+    // Layout position, without the FLIP transform that starts every moved row where it was.
+    const restingTop = () => heading.parentElement!.getBoundingClientRect().top + heading.offsetTop;
+    const top = restingTop();
+
+    mounted.motion.anchor(heading);
+    for (const member of members) member.remove();
+    mounted.motion.update(true);
+    expect(restingTop()).toBe(top);
+    expect(mounted.viewport.scrollTop).toBe(scrollTop);
+
+    mounted.motion.anchor(heading);
+    heading.after(...members);
+    mounted.motion.update(true);
+    expect(restingTop()).toBe(top);
+    expect(mounted.viewport.scrollTop).toBe(scrollTop);
+  });
 });

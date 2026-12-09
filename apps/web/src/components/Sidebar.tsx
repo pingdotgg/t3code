@@ -4182,7 +4182,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               for (const member of outline.members)
                                 attemptUnsnooze(scopeThreadRef(member.environmentId, member.id));
                             }}
-                            onToggle={() => toggleGroup(outline.group.id)}
+                            onToggle={(heading) => {
+                              listMotionRef.current?.anchor(heading);
+                              toggleGroup(outline.group.id);
+                            }}
                             onSettle={() => {
                               if (!checkThreadOperations(outline.members, true)) return;
                               if (outline.section === "settled") {
