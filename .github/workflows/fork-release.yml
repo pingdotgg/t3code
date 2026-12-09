@@ -145,7 +145,8 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  # Packaging runs unsigned (no secrets are passed); sign_mac signs the macOS build afterwards.
+  # Packaging runs unsigned (no secrets are passed); sign_mac signs the macOS build afterwards on
+  # Linux, since GitHub often leaves a second macOS job unassigned until it is cancelled.
   desktop_mac_arm64:
     name: Desktop macOS arm64
     needs: [prepare, build_bundle]
@@ -215,9 +216,21 @@ jobs:
   sign_mac:
     name: Sign macOS build
     needs: [prepare, desktop_mac_arm64]
-    runs-on: macos-15
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
+      - name: Install rcodesign
+        env:
+          RCODESIGN: apple-codesign-0.29.0-x86_64-unknown-linux-musl
+          RCODESIGN_SHA256: dbe85cedd8ee4217b64e9a0e4c2aef92ab8bcaaa41f20bde99781ff02e600002
+        run: |
+          set -euo pipefail
+          curl -fsSL -o "$RUNNER_TEMP/rcodesign.tar.gz" \
+            "https://github.com/indygreg/apple-platform-rs/releases/download/apple-codesign%2F0.29.0/$RCODESIGN.tar.gz"
+          echo "$RCODESIGN_SHA256  $RUNNER_TEMP/rcodesign.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/rcodesign.tar.gz" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/$RCODESIGN" >> "$GITHUB_PATH"
+
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -281,7 +294,7 @@ jobs:
           Built from ${GITHUB_REPOSITORY}@${SOURCE_SHA}.
 
           ### Install
-          - **macOS (Apple Silicon):** open the \`.dmg\` and drag J4 Code into Applications. The app is not notarized by Apple, so the first launch is blocked: open **System Settings → Privacy & Security** and click **Open Anyway** (or run \`xattr -dr com.apple.quarantine "/Applications/J4 Code.app"\`). This is needed only once.
+          - **macOS (Apple Silicon):** download the \`-arm64.zip\`, unzip it, and move J4 Code into Applications. The app is not notarized by Apple, so the first launch is blocked: open **System Settings → Privacy & Security** and click **Open Anyway** (or run \`xattr -dr com.apple.quarantine "/Applications/J4 Code.app"\`). This is needed only once.
           - **Linux:** download the \`.AppImage\` for your architecture, \`chmod +x\` it, and run it.
 
           Installed apps download and install later releases on their own.
