@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import { matchInlineSkills } from "./inlineSkills.ts";
+import { matchInlineCodeSkill, matchInlineSkills } from "./inlineSkills.ts";
 
 describe("matchInlineSkills", () => {
   it("preserves offsets, skill identity, first-name precedence, and unknown tokens", () => {
@@ -21,5 +21,34 @@ describe("matchInlineSkills", () => {
     expect(matches[0]?.skill).toBe(first);
     expect(matches[1]?.skill).toBe(namespaced);
     expect(matches[2]?.skill).toBe(first);
+  });
+});
+
+describe("matchInlineCodeSkill", () => {
+  const battlePlan = { name: "battle-plan", displayName: "Battle Plan" };
+  const namespaced = { name: "pdf:pdf" };
+  const moneyCollision = { name: "20k" };
+  const skills = [battlePlan, namespaced, moneyCollision];
+
+  it("matches an inline code span whose entire content is a known skill token", () => {
+    expect(matchInlineCodeSkill("$battle-plan", skills)).toBe(battlePlan);
+    expect(matchInlineCodeSkill(" $battle-plan ", skills)).toBe(battlePlan);
+    expect(matchInlineCodeSkill("€battle-plan", skills)).toBe(battlePlan);
+    expect(matchInlineCodeSkill("$pdf:pdf", skills)).toBe(namespaced);
+  });
+
+  it("rejects multi-token spans, unknown names, bare or slash names, and money", () => {
+    for (const code of [
+      "echo $battle-plan",
+      "$battle-plan --dry",
+      "$HOME",
+      "battle-plan",
+      "/battle-plan",
+      "$20k",
+      "",
+    ]) {
+      expect(matchInlineCodeSkill(code, skills), code).toBeUndefined();
+    }
+    expect(matchInlineCodeSkill("$battle-plan", [])).toBeUndefined();
   });
 });

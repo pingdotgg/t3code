@@ -18,6 +18,7 @@ import {
   parseComposerContextHref,
 } from "@t3tools/shared/composerContextReferences";
 import { hasThreadLinks, parseThreadLinkHref } from "@t3tools/shared/threadLinks";
+import { isInlineSkillName } from "@t3tools/shared/inlineSkills";
 import { INLINE_CODE_FILE_LINK_REGEX } from "@t3tools/shared/markdownLinks";
 
 export function enrichedContextLinkPresentation(
@@ -106,6 +107,18 @@ export function enrichedSkillLinkRegex(skills?: ReadonlyArray<SelectableMarkdown
     `(?<![A-Za-z0-9_-])(?<!\\p{Sc})\\p{Sc}(?:${alternatives.join("|")})(?![A-Za-z0-9_-])`,
     "u",
   );
+}
+
+export function enrichedInlineCodeSkillLinkRegex(
+  skills?: ReadonlyArray<SelectableMarkdownSkill>,
+  userMessage = false,
+) {
+  if (userMessage) return null;
+  const names = [...new Set((skills ?? []).map((skill) => skill.name).filter(isInlineSkillName))];
+  if (names.length === 0) return null;
+  names.sort((a, b) => b.length - a.length);
+  const alternatives = names.map((name) => name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  return new RegExp(`^\\p{Sc}(?:${alternatives.join("|")})$`, "u");
 }
 
 export function enrichedSkillReference(

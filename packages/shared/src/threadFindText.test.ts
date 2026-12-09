@@ -180,6 +180,28 @@ it.each([
   expect(searchableMessageSegments({ role, text, streaming: false })).toEqual(expected);
 });
 
+it("indexes backticked single-token skill mentions by display name only in assistant messages", () => {
+  const skills = [{ name: "battle-plan", displayName: "Battle Plan" }];
+  expect(
+    searchableMessageSegments(
+      {
+        role: "assistant",
+        text: "Put together a `$battle-plan`? Not `echo $battle-plan`.\n\n```bash\n$battle-plan\n```",
+        streaming: false,
+      },
+      undefined,
+      skills,
+    ),
+  ).toEqual(["Put together a Battle Plan? Not echo $battle-plan.", "$battle-plan\n"]);
+  expect(
+    searchableMessageSegments(
+      { role: "user", text: "Why didn't `$battle-plan` run?", streaming: false },
+      undefined,
+      skills,
+    ),
+  ).toEqual(["Why didn't $battle-plan run?"]);
+});
+
 it("searches skill chip labels inside table cells as the chat renders them", () => {
   const text = "| $design |\n| --- |\n| Use $design |";
   expect(
