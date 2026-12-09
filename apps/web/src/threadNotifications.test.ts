@@ -48,6 +48,17 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+describe("unlockNotificationAudio", () => {
+  it("does nothing when the browser has Web Audio disabled", async () => {
+    vi.stubGlobal("AudioContext", undefined);
+    const { unlockNotificationAudio, playNotificationSound } =
+      await import("./threadNotifications");
+    expect(() => unlockNotificationAudio()).not.toThrow();
+    await playNotificationSound("completion", () => true);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+});
+
 describe("playNotificationSound", () => {
   it("preloads both sounds on unlock and reuses them for playback", async () => {
     const { unlockNotificationAudio, playNotificationSound } = await loadUnlocked();
