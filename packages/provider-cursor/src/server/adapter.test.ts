@@ -48,6 +48,7 @@ import {
 import * as CursorAgentSdk from "./CursorAgentSdk.ts";
 import * as CursorSdk from "./CursorSdk.ts";
 import { cursorWorkspaceMcpServers } from "./workspaceMcpServers.ts";
+import { cursorUserSubagents } from "./subagents.ts";
 
 // The SDK reads CURSOR_BACKEND_URL once when it loads, before any test body runs.
 const cursorBackendUrl = await vi.hoisted(async () => {
@@ -2696,6 +2697,7 @@ describe("CursorAdapterV2", () => {
         USERPROFILE: home,
         CURSOR_CONFIG_DIR: path.join(home, ".cursor"),
       });
+      const userSubagents = yield* cursorUserSubagents();
       const agent = yield* Effect.acquireRelease(
         Effect.promise(() =>
           Agent.create(
@@ -2712,6 +2714,7 @@ describe("CursorAdapterV2", () => {
               },
               threadId: ThreadId.make("cursor-user-agents-thread"),
               platform: "linux",
+              agents: userSubagents,
             }),
           ),
         ),
