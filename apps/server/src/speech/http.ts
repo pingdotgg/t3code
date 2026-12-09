@@ -380,6 +380,7 @@ export const speechHttpApiLayer = HttpApiBuilder.group(
               decoded.value.pcm,
               decoded.value.options,
               args.query.model,
+              args.query.endpoint,
             )
             .pipe(
               Effect.catchTags({

@@ -16145,14 +16145,6 @@
     " med dikteringsåtkomst för att fortsätta."
   ],
   "1d33877ef8ea3559": "Försök läsa in API-nyckeln igen",
-  "ac17621b48da9bb1": [
-    "Uppdatera ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " för att använda diktering med OpenRouter."
-  ],
   "d7acad5dde4c1d1b": "Söker efter en API-nyckel…",
   "8257030da7a4ad4e": "Modell",
   "e3202f9db28aaf1c": [
@@ -23017,5 +23009,57 @@
   "56a3cb02e961194c": "Inga subagenter ännu",
   "1108860eb12b1a2c": "Öppna panelerna för subagenter, pull requests och ändringar proaktivt",
   "5343a6d5a58c9fee": "Öppna aktiva subagenter och länkade pull requests först. Annars öppnas Ändringar för redigeringar av minst 3 filer eller 50 rader.",
-  "03f05e395eb0ecad": "proaktiv öppna automatiskt subagenter agenter diff pull request pr högerpanel agent slutförd"
+  "03f05e395eb0ecad": "proaktiv öppna automatiskt subagenter agenter diff pull request pr högerpanel agent slutförd",
+  "1cd0a32c541d9d2c": [
+    "När du slutar spela in skickar ",
+    ["environment"],
+    " din inspelning till din slutpunkt på ",
+    ["host"],
+    "."
+  ],
+  "046dac7dee3b9d87": [
+    "När du slutar spela in skickar ",
+    ["environment"],
+    " din inspelning till den konfigurerade anpassade slutpunkten."
+  ],
+  "220f6bed6351bfc5": "Ange nyckeln igen för den nya URL:en.",
+  "e80a38cee0a0fa8b": "Ta bort anpassad diktering?",
+  "2688388da1e61c69": "Hantera anpassad diktering",
+  "b0cd5717b9df1dfa": [
+    "Tar bort slutpunktens URL och nyckeln på ",
+    ["environment"],
+    ". Alla som använder den för diktering förlorar åtkomsten."
+  ],
+  "aa529498c436082c": [
+    "Uppdatera ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " för att använda diktering med ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    "."
+  ],
+  "01335e078627544e": "En OpenAI-kompatibel bas-URL som https://example.com/v1, eller den fullständiga URL som inspelningar ska skickas till. Använd https om inte slutpunkten finns i ett nätverk du litar på.",
+  "5499d39f2ec56029": [
+    "Inspelningar skickas till ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "d0f01651e96f01c9": "Skickas som fältet model. Lämna tomt om slutpunkten inte tar emot något.",
+  "242717485ad57422": "Ange en http- eller https-URL.",
+  "46584a63459697ea": "Custom endpoint",
+  "be36b30ca3c2b6a6": [
+    "Every device connected to ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " sees this name."
+  ]
 }

@@ -2,33 +2,100 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
-import { NonBlankString, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { NonBlankString, TrimmedNonEmptyString, TrimmedString } from "./baseSchemas.ts";
 
 export const CloudSpeechApiKey = TrimmedNonEmptyString.check(
   Schema.isMaxLength(4096),
   Schema.isPattern(/^(?![a-z][a-z\d+.-]*:\/\/)[!-~]+$/i),
 );
 
-export const CloudSpeechProvider = Schema.Literals(["openai", "xai", "openrouter", "elevenlabs"]);
+/**
+ * The custom endpoint URL: empty until one is set, otherwise an http(s) URL with no credentials,
+ * query, or hash. See `customSpeechTranscriptionsUrl` for where audio is posted.
+ */
+export const CloudSpeechCustomBaseUrl = TrimmedString.check(
+  Schema.isMaxLength(2048),
+  Schema.makeFilter(
+    (value) => {
+      if (value === "") return true;
+      try {
+        const url = new URL(value);
+        return (
+          (url.protocol === "http:" || url.protocol === "https:") &&
+          !url.username &&
+          !url.password &&
+          !url.search &&
+          !url.hash
+        );
+      } catch {
+        return false;
+      }
+    },
+    { expected: "an http or https URL without credentials, a query, or a hash" },
+  ),
+);
+
+/**
+ * Where custom endpoint audio is posted, or null for an unusable URL. A bare host or a path ending
+ * in a version segment (`/v1`, `/openai/v1`) is an OpenAI-compatible base URL and gets
+ * `/audio/transcriptions`; any other path is used as given.
+ */
+export function customSpeechTranscriptionsUrl(value: string): string | null {
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return null;
+  }
+  if (url.search || url.hash || url.username || url.password) return null;
+  if (url.protocol !== "https:" && url.protocol !== "http:") return null;
+  const path = url.pathname.replace(/\/+$/, "");
+  const base = path === "" || /\/v\d+(?:alpha\d*|beta\d*)?$/i.test(path);
+  return `${url.origin}${path}${base ? "/audio/transcriptions" : ""}`;
+}
+
+/** The model a custom endpoint is asked for; empty sends no model field. */
+export const CloudSpeechCustomModel = TrimmedString.check(Schema.isMaxLength(160));
+export const CloudSpeechCustomName = TrimmedString.check(Schema.isMaxLength(64));
+
+export const CloudSpeechProvider = Schema.Literals([
+  "openai",
+  "xai",
+  "openrouter",
+  "elevenlabs",
+  "custom",
+]);
 export type CloudSpeechProvider = typeof CloudSpeechProvider.Type;
 export const CLOUD_SPEECH_LABELS = {
   openai: "OpenAI",
   xai: "Grok Voice Transcribe",
   openrouter: "OpenRouter",
   elevenlabs: "ElevenLabs",
+  custom: "Custom endpoint",
 } as const;
 export const CLOUD_SPEECH_PROVIDER_NAMES = {
   openai: "OpenAI",
   xai: "xAI",
   openrouter: "OpenRouter",
   elevenlabs: "ElevenLabs",
+  custom: "Custom endpoint",
 } as const;
+/** The provider's label, using the name an environment gave its custom endpoint. */
+export function cloudSpeechLabel(
+  provider: CloudSpeechProvider,
+  settings?: { readonly cloudSpeechCustomName?: string } | null,
+) {
+  return (
+    (provider === "custom" && settings?.cloudSpeechCustomName) || CLOUD_SPEECH_LABELS[provider]
+  );
+}
 /** Servers that predate OpenRouter report only the first two providers. */
 export const CloudSpeechKeys = Schema.Struct({
   openai: Schema.Boolean,
   xai: Schema.Boolean,
   openrouter: Schema.optionalKey(Schema.Boolean),
   elevenlabs: Schema.optionalKey(Schema.Boolean),
+  custom: Schema.optionalKey(Schema.Boolean),
 });
 export type CloudSpeechKeys = typeof CloudSpeechKeys.Type;
 
@@ -118,6 +185,24 @@ export class CloudSpeechError extends Schema.TaggedError<CloudSpeechError>()(
 ) {
   override get message() {
     const name = CLOUD_SPEECH_PROVIDER_NAMES[this.provider];
+    if (this.provider === "custom") {
+      switch (this.reason) {
+        case "missing-key":
+          return "Add an API key for the custom endpoint in Settings → Voice.";
+        case "key-changed":
+          return "The custom endpoint key changed before your recording was sent. Try again.";
+        case "unreadable-key":
+          return "Couldn’t read the custom endpoint API key. Unlock the vault on the selected environment or update the key in Settings → Voice. No audio was sent.";
+        case "rejected-key":
+          return "The custom endpoint rejected this API key. Check the key and endpoint URL in Settings → Voice.";
+        case "rate-limit":
+          return "The custom endpoint reached a usage limit. Check the endpoint's quota or try again later.";
+        case "model-unavailable":
+          return "Check the custom endpoint URL and model in Settings → Voice, then choose it again.";
+        case "unavailable":
+          return "The custom endpoint couldn’t transcribe this recording. Check its URL in Settings → Voice.";
+      }
+    }
     switch (this.reason) {
       case "missing-key":
         return `Add your ${name} API key in Settings → Voice.`;

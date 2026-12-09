@@ -13846,5 +13846,18 @@
   "5a6ecd53c23f1ef1": [["address"], " · parkopplad direkt"],
   "d26940b4c84bc412": "Det gick inte att parkoppla direkt",
   "cf60d69dc03bf548": "Den här rutten ändrades eller togs bort under parkopplingen.",
-  "20102b1884591f73": "Inga agenter än"
+  "20102b1884591f73": "Inga agenter än",
+  "daac360334c954b6": "Set up this endpoint in T3 Code on web or desktop",
+  "1cd0a32c541d9d2c": [
+    "After you stop, ",
+    ["environment"],
+    " sends your recording to your endpoint at ",
+    ["host"],
+    "."
+  ],
+  "046dac7dee3b9d87": [
+    "After you stop, ",
+    ["environment"],
+    " sends your recording to the custom endpoint configured on it."
+  ]
 }

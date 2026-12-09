@@ -13781,5 +13781,18 @@
   "5a6ecd53c23f1ef1": [["address"], " · paired directly"],
   "d26940b4c84bc412": "Could not pair directly",
   "cf60d69dc03bf548": "This route changed or was removed while pairing.",
-  "20102b1884591f73": "No agents yet"
+  "20102b1884591f73": "No agents yet",
+  "daac360334c954b6": "Set up this endpoint in T3 Code on web or desktop",
+  "1cd0a32c541d9d2c": [
+    "After you stop, ",
+    ["environment"],
+    " sends your recording to your endpoint at ",
+    ["host"],
+    "."
+  ],
+  "046dac7dee3b9d87": [
+    "After you stop, ",
+    ["environment"],
+    " sends your recording to the custom endpoint configured on it."
+  ]
 }

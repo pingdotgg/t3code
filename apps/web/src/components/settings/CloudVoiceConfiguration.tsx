@@ -16,8 +16,12 @@ import {
   AuthProvidersManageScope,
   AuthSettingsWriteScope,
   CloudSpeechApiKey,
+  CloudSpeechCustomModel,
+  customSpeechTranscriptionsUrl,
+  CloudSpeechCustomBaseUrl,
   DEFAULT_OPENROUTER_TRANSCRIPTION_MODEL,
-  CLOUD_SPEECH_LABELS,
+  CloudSpeechCustomName,
+  cloudSpeechLabel,
   CLOUD_SPEECH_PROVIDER_NAMES,
   isSecretReference,
   type CloudSpeechModel,
@@ -33,6 +37,8 @@ import type { HttpClient } from "effect/http";
 import { Atom, AsyncResult } from "effect/reactivity";
 import { useId, useState } from "react";
 import { T, useGT, useMessages, Var } from "gt-react";
+import { serverEnvironment } from "../../state/server";
+import { useAtomCommand } from "../../state/use-atom-command";
 import {
   inEnvironmentSpeechRuntime,
   runEnvironmentSpeech,
@@ -77,6 +83,20 @@ export function useCloudRead<A, E>(
   return [useAtomValue(current.atom), useAtomRefresh(current.atom)] as const;
 }
 const isApiKey = Schema.is(CloudSpeechApiKey);
+const isCustomModel = Schema.is(CloudSpeechCustomModel);
+const isCustomName = Schema.is(CloudSpeechCustomName);
+const isCustomUrl = Schema.is(CloudSpeechCustomBaseUrl);
+/** The server ignores trailing slashes when it compares the saved URL with the current one. */
+function normalizeEndpoint(value: string) {
+  const trimmed = value.trim();
+  try {
+    const url = new URL(trimmed);
+    url.pathname = url.pathname.replace(/\/+$/, "");
+    return url.href;
+  } catch {
+    return trimmed;
+  }
+}
 type CloudDestination = Extract<VoiceTranscriptionDestination, { kind: "cloud" }>;
 
 /** Chooses the OpenRouter model dictation transcribes with. */
@@ -167,7 +187,7 @@ export function OpenRouterDictationModel({
 export function CloudVoiceConfiguration({
   environment,
   provider,
-  active,
+  active: selected,
   close,
 }: {
   environment: Pick<EnvironmentPresentation, "environmentId" | "label" | "serverConfig">;
@@ -178,9 +198,10 @@ export function CloudVoiceConfiguration({
   const gt = useGT();
   const messages = useMessages();
   const id = environment.environmentId;
-  const name = CLOUD_SPEECH_LABELS[provider];
+  const name = cloudSpeechLabel(provider, environment.serverConfig?.settings);
   const company = CLOUD_SPEECH_PROVIDER_NAMES[provider];
-  const routed = provider === "openrouter";
+  const routed = provider === "openrouter" || provider === "custom";
+  const custom = provider === "custom";
   const formId = useId();
   const prepared = Option.getOrNull(usePreparedConnection(id));
   const canUse = useEnvironmentScope(id, AuthOrchestrationOperateScope);
@@ -190,12 +211,37 @@ export function CloudVoiceConfiguration({
   const choice = useAudioChoice();
   const grant = choice === "off" ? null : choice;
   const currentModel =
-    active && grant?.destination.kind === "cloud" && grant.destination.provider === "openrouter"
+    selected && grant?.destination.kind === "cloud" && grant.destination.provider === "openrouter"
       ? grant.destination.model
       : undefined;
+  const updateSettings = useAtomCommand(serverEnvironment.updateSettings, {
+    label: "custom speech endpoint update",
+    reportFailure: false,
+  });
+  const savedEndpoint = environment.serverConfig?.settings?.cloudSpeechCustomBaseUrl ?? "";
+  // Null until edited, so a URL saved elsewhere shows up instead of being overwritten by a draft.
+  const [endpointDraft, setEndpointDraft] = useState<string | null>(null);
+  const endpoint = endpointDraft ?? savedEndpoint;
+  const endpointChanged =
+    custom && normalizeEndpoint(endpoint) !== normalizeEndpoint(savedEndpoint);
+  // A custom grant bound to another URL is void, so it must be approved again.
+  const active =
+    selected &&
+    (grant?.destination.kind !== "cloud" ||
+      grant.destination.provider !== "custom" ||
+      grant.destination.endpoint === savedEndpoint);
+  const endpointReady = !custom || (endpoint.trim() !== "" && isCustomUrl(endpoint.trim()));
+  const postUrl = custom && endpointReady ? customSpeechTranscriptionsUrl(endpoint.trim()) : null;
+  const savedModel = environment.serverConfig?.settings?.cloudSpeechCustomModel ?? "";
   const [remove, setRemove] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [modelDraft, setModelDraft] = useState<string | null>(null);
+  const model = modelDraft ?? savedModel;
+  const savedName = environment.serverConfig?.settings?.cloudSpeechCustomName ?? "";
+  const [nameDraft, setNameDraft] = useState<string | null>(null);
+  const endpointName = nameDraft ?? savedName;
+  const nameChanged = custom && endpointName.trim() !== savedName;
   const saved = AsyncResult.isSuccess(presence) ? presence.value?.[provider] : undefined;
   const existing = environment.serverConfig?.settings?.cloudSpeechCredentials?.[provider];
   const sources =
@@ -227,26 +273,46 @@ export function CloudVoiceConfiguration({
   const connected = canUse && prepared !== null;
   // Fixed providers edit the key only when nothing is saved or the device already uses them.
   const editingKey = canManage && saved !== undefined && (routed || active || !saved);
+  const customModelReady = isCustomModel(model.trim());
+  const modelChanged = custom && model.trim() !== savedModel;
   const keyReady = draft.trim() ? credential !== undefined : Boolean(saved);
   // The model is chosen in voice settings once OpenRouter is set up; it starts at the default.
   const destination = (): CloudDestination =>
-    routed
+    custom
       ? {
           kind: "cloud",
-          provider: "openrouter",
+          provider: "custom",
           environmentId: id,
-          model: currentModel ?? DEFAULT_OPENROUTER_TRANSCRIPTION_MODEL,
+          // The grant must equal the stored URL, which keeps its old spelling when only a slash changed.
+          endpoint: endpointChanged ? endpoint.trim() : savedEndpoint,
         }
-      : { kind: "cloud", provider: provider as "openai" | "xai", environmentId: id };
+      : provider === "openrouter"
+        ? {
+            kind: "cloud",
+            provider: "openrouter",
+            environmentId: id,
+            model: currentModel ?? DEFAULT_OPENROUTER_TRANSCRIPTION_MODEL,
+          }
+        : { kind: "cloud", provider: provider as "openai" | "xai", environmentId: id };
   const enable = () => chooseAudioDestination(destination());
-  const canSubmit = routed ? keyReady && (!active || keyChanged) : credential !== undefined;
+  // A changed URL clears the saved key on the server, even a kept reference, so a new one is needed.
+  const endpointNeedsKey = endpointChanged && !keyChanged;
+  const canSubmit = custom
+    ? customModelReady &&
+      isCustomName(endpointName.trim()) &&
+      endpointReady &&
+      keyReady &&
+      !endpointNeedsKey &&
+      (!active || modelChanged || nameChanged || keyChanged || endpointChanged)
+    : routed
+      ? keyReady && (!active || keyChanged)
+      : credential !== undefined;
 
-  const saveKey = async (value: SettingsSecretValue | null, thenEnable: boolean) => {
+  const saveKey = async (value: SettingsSecretValue | null, commit: (() => void) | null) => {
     if (!connected || !canManage || busy) return;
     setError("");
     setBusy(true);
     try {
-      const commit = thenEnable ? pendingCloudAudioChoice(destination()) : null;
       await runEnvironmentSpeech(setCloudSpeechKey(prepared, provider, value));
       refresh();
       commit?.();
@@ -256,17 +322,67 @@ export function CloudVoiceConfiguration({
     }
     setBusy(false);
   };
-  const submit = () => {
+  // The URL and its key are one consent, so they are saved in one settings patch: a failed write
+  // never leaves a saved key pointed at a URL nobody approved.
+  const saveCustom = async (
+    patch: {
+      cloudSpeechCustomBaseUrl?: string;
+      cloudSpeechCustomModel?: string;
+      cloudSpeechCustomName?: string;
+      cloudSpeechCredentials?: { custom: SettingsSecretValue };
+    },
+    commit: (() => void) | null,
+  ) => {
+    if (!connected || !canManage || busy) return;
+    setError("");
+    setBusy(true);
+    try {
+      const result = await updateSettings({ environmentId: id, input: { patch } });
+      setBusy(false);
+      if (result._tag !== "Success") {
+        setError(gt`Couldn’t save this change. Check your connection and try again.`);
+        return;
+      }
+      refresh();
+      commit?.();
+      close();
+    } catch {
+      setBusy(false);
+      setError(gt`Couldn’t save this change. Check your connection and try again.`);
+    }
+  };
+  const customPatch = () => ({
+    ...(endpointChanged ? { cloudSpeechCustomBaseUrl: endpoint.trim() } : {}),
+    ...(modelChanged ? { cloudSpeechCustomModel: model.trim() } : {}),
+    ...(nameChanged ? { cloudSpeechCustomName: endpointName.trim() } : {}),
+    ...(credential !== undefined && keyChanged
+      ? { cloudSpeechCredentials: { custom: credential } }
+      : {}),
+  });
+  const submit = async () => {
     if (!canSubmit || busy) return;
-    if (credential !== undefined && (!routed || keyChanged))
-      return void saveKey(credential, !active);
-    if (!active) enable();
+    const grantChanges = custom ? !active || endpointChanged : !active || modelChanged;
+    // Created before the first await so an Off chosen elsewhere during the save
+    // is never overwritten by this submission's commit.
+    const commit = grantChanges ? pendingCloudAudioChoice(destination()) : null;
+    if (custom) {
+      const patch = customPatch();
+      if (Object.keys(patch).length === 0) {
+        if (commit) enable();
+        close();
+        return;
+      }
+      return void saveCustom(patch, commit);
+    }
+    if (credential !== undefined && keyChanged) return void saveKey(credential, commit);
+    // Model-only changes never write to the environment.
+    if (commit) enable();
     close();
   };
 
   const keyField = (
     <>
-      {routed && connected && (
+      {provider === "openrouter" && connected && (
         <OpenRouterSignIn
           prepared={prepared}
           disabled={busy}
@@ -278,7 +394,7 @@ export function CloudVoiceConfiguration({
         />
       )}
       {/* OpenRouter's sign-in divider names the key field instead. */}
-      {!routed && <Label htmlFor="voice-cloud-key">{gt`API key`}</Label>}
+      {provider !== "openrouter" && <Label htmlFor="voice-cloud-key">{gt`API key`}</Label>}
       <div className="flex min-w-0 items-start gap-2">
         {sources.length > 0 && (
           <SecretSourceSelect
@@ -333,7 +449,11 @@ export function CloudVoiceConfiguration({
           {gt`Updating the key keeps dictation enabled.`}
         </p>
       ) : routed && saved ? (
-        <p className="text-sm text-muted-foreground">{gt`Leave blank to keep the saved key.`}</p>
+        <p className="text-sm text-muted-foreground">
+          {endpointChanged
+            ? gt`Enter the key again for the new URL.`
+            : gt`Leave blank to keep the saved key.`}
+        </p>
       ) : null}
     </>
   );
@@ -349,17 +469,28 @@ export function CloudVoiceConfiguration({
         <DialogHeader>
           <DialogTitle>
             {remove
-              ? gt`Remove the ${{ company }} key?`
+              ? custom
+                ? gt`Remove custom dictation?`
+                : gt`Remove the ${{ company }} key?`
               : active
-                ? gt`Manage ${{ company }} key`
+                ? custom
+                  ? gt`Manage custom dictation`
+                  : gt`Manage ${{ company }} key`
                 : gt`Use ${{ name }} for dictation?`}
           </DialogTitle>
           <DialogDescription>
             {remove
-              ? gt`Everyone using ${{ name }} for dictation on ${{ environment: environment.label }} will lose access.`
+              ? custom
+                ? gt`Removes the endpoint URL and key on ${{ environment: environment.label }}. Everyone using it for dictation loses access.`
+                : gt`Everyone using ${{ name }} for dictation on ${{ environment: environment.label }} will lose access.`
               : active && !routed
                 ? gt`Anyone with dictation access to ${{ environment: environment.label }} can use this API key.`
-                : cloudSpeechDisclosure(provider, environment.label, messages)}
+                : cloudSpeechDisclosure(
+                    provider,
+                    environment.label,
+                    messages,
+                    custom ? { endpoint: endpoint.trim() || savedEndpoint } : undefined,
+                  )}
           </DialogDescription>
         </DialogHeader>
         {!remove && (
@@ -380,7 +511,7 @@ export function CloudVoiceConfiguration({
               saved === undefined ? (
               <p>
                 <T>
-                  Update <Var>{environment.label}</Var> to use OpenRouter dictation.
+                  Update <Var>{environment.label}</Var> to use <Var>{name}</Var> dictation.
                 </T>
               </p>
             ) : saved === undefined ? (
@@ -393,9 +524,91 @@ export function CloudVoiceConfiguration({
                 className="grid gap-3"
                 onSubmit={(event) => {
                   event.preventDefault();
-                  submit();
+                  void submit();
                 }}
               >
+                {custom && (
+                  <>
+                    <div className="grid gap-2">
+                      <Label htmlFor="voice-cloud-name">
+                        <T>Name</T>
+                      </Label>
+                      <Input
+                        id="voice-cloud-name"
+                        placeholder={gt`Custom endpoint`}
+                        value={endpointName}
+                        maxLength={64}
+                        disabled={busy || !canManage}
+                        autoComplete="off"
+                        onChange={(event) => setNameDraft(event.target.value)}
+                      />
+                      <p className="text-sm text-muted-foreground">
+                        <T>
+                          Every device connected to <Var>{environment.label}</Var> sees this name.
+                        </T>
+                      </p>
+                    </div>
+                    <div className="grid gap-2">
+                      <Label htmlFor="voice-cloud-endpoint">
+                        <T>Endpoint URL</T>
+                      </Label>
+                      <Input
+                        id="voice-cloud-endpoint"
+                        placeholder="https://example.com/v1"
+                        value={endpoint}
+                        disabled={busy || !canManage}
+                        autoComplete="off"
+                        spellCheck={false}
+                        aria-invalid={endpoint.trim() !== "" && !endpointReady}
+                        aria-describedby="voice-cloud-endpoint-help voice-cloud-endpoint-error"
+                        onChange={(event) => setEndpointDraft(event.target.value)}
+                      />
+                      <p id="voice-cloud-endpoint-help" className="text-sm text-muted-foreground">
+                        <T>
+                          An OpenAI-compatible base URL such as https://example.com/v1, or the full
+                          URL to post recordings to. Use https unless the endpoint is on a network
+                          you trust.
+                        </T>
+                      </p>
+                      {postUrl ? (
+                        <p className="truncate text-xs text-muted-foreground">
+                          <T>
+                            Recordings are posted to <Var>{postUrl}</Var>
+                          </T>
+                        </p>
+                      ) : null}
+                      {endpoint.trim() && !endpointReady ? (
+                        <p
+                          id="voice-cloud-endpoint-error"
+                          className="text-sm text-destructive"
+                          role="alert"
+                        >
+                          <T>Enter an http or https URL.</T>
+                        </p>
+                      ) : null}
+                    </div>
+                    <div className="grid gap-2">
+                      <Label htmlFor="voice-cloud-model">
+                        <T>Model</T>
+                      </Label>
+                      <Input
+                        id="voice-cloud-model"
+                        placeholder="whisper-1"
+                        value={model}
+                        disabled={busy || !canManage}
+                        autoComplete="off"
+                        spellCheck={false}
+                        aria-describedby="voice-cloud-model-help"
+                        onChange={(event) => setModelDraft(event.target.value)}
+                      />
+                      <p id="voice-cloud-model-help" className="text-sm text-muted-foreground">
+                        <T>
+                          Sent as the model field. Leave blank if the endpoint doesn’t take one.
+                        </T>
+                      </p>
+                    </div>
+                  </>
+                )}
                 {editingKey ? (
                   <div className="grid gap-2">{keyField}</div>
                 ) : !saved ? (
@@ -419,7 +632,7 @@ export function CloudVoiceConfiguration({
                 className="grid gap-2"
                 onSubmit={(event) => {
                   event.preventDefault();
-                  submit();
+                  void submit();
                 }}
               >
                 {keyField}
@@ -443,19 +656,23 @@ export function CloudVoiceConfiguration({
           </p>
         )}
         <DialogFooter>
-          {connected && canManage && saved && (active || routed) && !remove && (
-            <div className="sm:mr-auto">
-              <Button
-                type="button"
-                size="sm"
-                variant="ghost"
-                disabled={busy}
-                onClick={() => setRemove(true)}
-              >
-                <T>Remove key…</T>
-              </Button>
-            </div>
-          )}
+          {connected &&
+            canManage &&
+            (saved || (custom && savedEndpoint)) &&
+            (active || routed) &&
+            !remove && (
+              <div className="sm:mr-auto">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  disabled={busy}
+                  onClick={() => setRemove(true)}
+                >
+                  <T>Remove key…</T>
+                </Button>
+              </div>
+            )}
           <Button type="button" size="sm" variant="outline" disabled={busy} onClick={close}>
             <T>Cancel</T>
           </Button>
@@ -466,7 +683,19 @@ export function CloudVoiceConfiguration({
                 size="sm"
                 variant="destructive"
                 disabled={busy}
-                onClick={() => void saveKey(null, false)}
+                onClick={() =>
+                  void (custom
+                    ? saveCustom(
+                        {
+                          cloudSpeechCustomBaseUrl: "",
+                          cloudSpeechCustomModel: "",
+                          cloudSpeechCustomName: "",
+                          cloudSpeechCredentials: { custom: "" },
+                        },
+                        null,
+                      )
+                    : saveKey(null, null))
+                }
               >
                 <T>Remove key</T>
               </Button>

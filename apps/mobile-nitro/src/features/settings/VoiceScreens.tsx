@@ -15,6 +15,8 @@ import {
   AuthProvidersManageScope,
   AuthSettingsWriteScope,
   CLOUD_SPEECH_LABELS,
+  cloudSpeechLabel,
+  customSpeechTranscriptionsUrl,
   CLOUD_SPEECH_PROVIDER_NAMES,
   CloudSpeechApiKey,
   CloudSpeechModelId,
@@ -335,6 +337,7 @@ function EnvironmentMethodSection(props: {
     readonly provider: CloudSpeechProvider;
     readonly model?: CloudSpeechModelId;
   } | null;
+  readonly cloudSettings?: { readonly cloudSpeechCustomName?: string } | undefined;
   readonly onSelectLocal: () => void;
   readonly onOpenModels: () => void;
   readonly onOpenCloud: () => void;
@@ -357,7 +360,7 @@ function EnvironmentMethodSection(props: {
           title={m(msg("Cloud provider"))}
           subtitle={
             props.activeCloud
-              ? `${CLOUD_SPEECH_LABELS[props.activeCloud.provider]}${
+              ? `${cloudSpeechLabel(props.activeCloud.provider, props.cloudSettings)}${
                   props.activeCloud.provider === "openrouter" && props.activeCloud.model
                     ? ` · ${props.activeCloud.model}`
                     : ""
@@ -482,6 +485,7 @@ export function VoiceScreen() {
               ? activeCloudDestination
               : null
           }
+          cloudSettings={grantEnvironment.serverConfig?.settings}
           onSelectLocal={() => void saveVoiceDestination(grantEnvironmentId, m)}
           onOpenModels={() => navigation.push("VoiceModels", { environmentId: grantEnvironmentId })}
           onOpenCloud={() => navigation.push("CloudVoice", { environmentId: grantEnvironmentId })}
@@ -787,9 +791,45 @@ export function CloudVoiceScreen() {
           footer={m(msg`Audio is sent through ${{ environment: envLabel }} using its API key.`)}
         >
           {CloudSpeechProvider.literals.map((provider) => {
-            const label = CLOUD_SPEECH_LABELS[provider];
+            const label = cloudSpeechLabel(provider, serverConfig?.settings);
             const routed = provider === "openrouter";
             const key = saved[provider];
+            if (provider === "custom") {
+              // Set up on web or desktop; this device opts in and the environment sends the request.
+              const endpoint = serverConfig?.settings.cloudSpeechCustomBaseUrl ?? "";
+              const isCurrent = active?.provider === "custom" && active.endpoint === endpoint;
+              return (
+                <ChoiceRow
+                  key={provider}
+                  title={label}
+                  description={
+                    key === undefined
+                      ? m(msg("Update the environment to use this provider"))
+                      : key && endpoint
+                        ? (customSpeechTranscriptionsUrl(endpoint) ?? endpoint)
+                        : m(msg("Set up this endpoint in T3 Code on web or desktop"))
+                  }
+                  selected={isCurrent}
+                  disabled={!key || !endpoint || saving}
+                  onPress={() => {
+                    if (isCurrent) return;
+                    void confirmAlert({
+                      title: m(msg`Use ${{ provider: label }} for dictation?`),
+                      message: m(
+                        msg`${{ disclosure: cloudSpeechDisclosure(provider, envLabel, m, { endpoint }) }} Select This device to stop sharing.`,
+                      ),
+                      confirmTitle: m(msg`Use ${{ provider: label }}`),
+                    }).then((confirmed) => {
+                      if (confirmed) {
+                        void commitGrant(
+                          pendingCloudVoiceChoice(environmentId, provider, undefined, endpoint),
+                        ).then(() => navigation.goBack());
+                      }
+                    });
+                  }}
+                />
+              );
+            }
             const isActive = active?.provider === provider;
             const description =
               key === undefined

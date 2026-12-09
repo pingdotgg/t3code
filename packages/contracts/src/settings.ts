@@ -64,6 +64,9 @@ import {
 } from "./providerInstance.ts";
 import { PullRequestMergeMethod } from "./pullRequest.ts";
 import {
+  CloudSpeechCustomModel,
+  CloudSpeechCustomName,
+  CloudSpeechCustomBaseUrl,
   CloudSpeechModelId,
   SpeechAcceleration,
   SpeechCorrectionCue,
@@ -413,6 +416,7 @@ export type VoiceMicrophoneEntry = typeof VoiceMicrophoneEntry.Type;
 /**
  * Where this device sends microphone audio. A cloud grant names the forwarding environment and
  * the provider; an OpenRouter grant also names the exact model, since OpenRouter has no default.
+ * A custom endpoint grant names the URL it consented to; a later server-side change voids it.
  */
 export const VoiceTranscriptionDestination = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("environment"), environmentId: EnvironmentId }),
@@ -426,6 +430,12 @@ export const VoiceTranscriptionDestination = Schema.Union([
     environmentId: EnvironmentId,
     provider: Schema.Literal("openrouter"),
     model: CloudSpeechModelId,
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("cloud"),
+    environmentId: EnvironmentId,
+    provider: Schema.Literal("custom"),
+    endpoint: Schema.String,
   }),
 ]);
 export type VoiceTranscriptionDestination = typeof VoiceTranscriptionDestination.Type;
@@ -1444,6 +1454,7 @@ export const CloudSpeechCredentials = Schema.Struct({
   xai: CloudSpeechCredential,
   openrouter: CloudSpeechCredential,
   elevenlabs: CloudSpeechCredential,
+  custom: CloudSpeechCredential,
 });
 
 export const ServerSettings = Schema.Struct({
@@ -1486,9 +1497,18 @@ export const ServerSettings = Schema.Struct({
   enablePreviewTunnel: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   cloudSpeechCredentials: CloudSpeechCredentials.pipe(
     Schema.withDecodingDefault(
-      Effect.succeed({ openai: "", xai: "", openrouter: "", elevenlabs: "" }),
+      Effect.succeed({ openai: "", xai: "", openrouter: "", elevenlabs: "", custom: "" }),
     ),
   ),
+  /** An OpenAI-compatible base URL (`https://host/v1`) or the full URL to post audio to. */
+  cloudSpeechCustomBaseUrl: CloudSpeechCustomBaseUrl.pipe(
+    Schema.withDecodingDefault(Effect.succeed("")),
+  ),
+  cloudSpeechCustomModel: CloudSpeechCustomModel.pipe(
+    Schema.withDecodingDefault(Effect.succeed("")),
+  ),
+  /** Shown to every client in place of "Custom endpoint"; empty uses that label. */
+  cloudSpeechCustomName: CloudSpeechCustomName.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
   speechModelId: Schema.String.pipe(
     Schema.withDecodingDefault(Effect.succeed("handy-computer/parakeet-unified-en-0.6b-gguf")),
   ),
@@ -2224,8 +2244,12 @@ export const ServerSettingsPatch = Schema.Struct({
       xai: Schema.optionalKey(SettingsSecretValue),
       openrouter: Schema.optionalKey(SettingsSecretValue),
       elevenlabs: Schema.optionalKey(SettingsSecretValue),
+      custom: Schema.optionalKey(SettingsSecretValue),
     }),
   ),
+  cloudSpeechCustomBaseUrl: Schema.optionalKey(CloudSpeechCustomBaseUrl),
+  cloudSpeechCustomModel: Schema.optionalKey(CloudSpeechCustomModel),
+  cloudSpeechCustomName: Schema.optionalKey(CloudSpeechCustomName),
   speechModelId: Schema.optionalKey(Schema.String),
   speechAcceleration: Schema.optionalKey(SpeechAcceleration),
   speechModelUnloadTimeout: Schema.optionalKey(SpeechModelUnloadTimeout),

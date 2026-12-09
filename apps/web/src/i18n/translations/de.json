@@ -16299,14 +16299,6 @@
     ", um fortzufahren."
   ],
   "1d33877ef8ea3559": "Laden des API-Schlüssels wiederholen",
-  "ac17621b48da9bb1": [
-    "Aktualisiere ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    ", um OpenRouter-Diktat zu nutzen."
-  ],
   "d7acad5dde4c1d1b": "Es wird nach einem API-Schlüssel gesucht…",
   "8257030da7a4ad4e": "Modell",
   "e3202f9db28aaf1c": [
@@ -23247,5 +23239,57 @@
   "56a3cb02e961194c": "Noch keine Subagenten",
   "1108860eb12b1a2c": "Subagenten-, Pull-Request- und Änderungs-Panels proaktiv öffnen",
   "5343a6d5a58c9fee": "Aktive Subagenten und verknüpfte Pull Requests zuerst öffnen. Andernfalls „Änderungen“ bei Bearbeitungen an mindestens 3 Dateien oder 50 Zeilen öffnen.",
-  "03f05e395eb0ecad": "proaktiv automatisch öffnen subagenten agenten diff pull request pr rechter bereich agent abschluss"
+  "03f05e395eb0ecad": "proaktiv automatisch öffnen subagenten agenten diff pull request pr rechter bereich agent abschluss",
+  "1cd0a32c541d9d2c": [
+    "Nachdem du aufgehört hast, sendet ",
+    ["environment"],
+    " deine Aufnahme an deinen Endpunkt unter ",
+    ["host"],
+    "."
+  ],
+  "046dac7dee3b9d87": [
+    "Nachdem du aufgehört hast, sendet ",
+    ["environment"],
+    " deine Aufnahme an den dafür konfigurierten benutzerdefinierten Endpunkt."
+  ],
+  "220f6bed6351bfc5": "Gib den Schlüssel für die neue URL erneut ein.",
+  "e80a38cee0a0fa8b": "Benutzerdefiniertes Diktat entfernen?",
+  "2688388da1e61c69": "Benutzerdefiniertes Diktat verwalten",
+  "b0cd5717b9df1dfa": [
+    "Entfernt die Endpunkt-URL und den Schlüssel auf ",
+    ["environment"],
+    ". Alle, die es für Diktat nutzen, verlieren den Zugriff."
+  ],
+  "aa529498c436082c": [
+    "Aktualisiere ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ", um Diktat mit ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " zu nutzen."
+  ],
+  "01335e078627544e": "Eine OpenAI-kompatible Basis-URL wie https://example.com/v1 oder die vollständige URL, an die Aufnahmen gesendet werden. Verwende https, außer der Endpunkt befindet sich in einem Netzwerk, dem du vertraust.",
+  "5499d39f2ec56029": [
+    "Aufnahmen werden gesendet an ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "d0f01651e96f01c9": "Wird als Feld „model“ gesendet. Leer lassen, wenn der Endpunkt keines erwartet.",
+  "242717485ad57422": "Gib eine http- oder https-URL ein.",
+  "46584a63459697ea": "Custom endpoint",
+  "be36b30ca3c2b6a6": [
+    "Every device connected to ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " sees this name."
+  ]
 }

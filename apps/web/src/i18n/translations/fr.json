@@ -16304,14 +16304,6 @@
     " avec l’accès à la dictée pour continuer."
   ],
   "1d33877ef8ea3559": "Réessayer de charger la clé API",
-  "ac17621b48da9bb1": [
-    "Mettez à jour ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " pour utiliser la dictée OpenRouter."
-  ],
   "d7acad5dde4c1d1b": "Recherche d’une clé API…",
   "8257030da7a4ad4e": "Modèle",
   "e3202f9db28aaf1c": [
@@ -23283,5 +23275,57 @@
   "56a3cb02e961194c": "Aucun sous-agent pour le moment",
   "1108860eb12b1a2c": "Ouvrir proactivement les panneaux des sous-agents, des pull requests et des modifications",
   "5343a6d5a58c9fee": "Ouvre d’abord les sous-agents actifs et les pull requests associées. Sinon, ouvre Modifications pour des changements touchant au moins 3 fichiers ou 50 lignes.",
-  "03f05e395eb0ecad": "proactif ouvrir automatiquement sous-agents agents diff pull request pr panneau de droite agent fin"
+  "03f05e395eb0ecad": "proactif ouvrir automatiquement sous-agents agents diff pull request pr panneau de droite agent fin",
+  "1cd0a32c541d9d2c": [
+    "Une fois l’enregistrement terminé, ",
+    ["environment"],
+    " envoie votre enregistrement à votre point de terminaison sur ",
+    ["host"],
+    "."
+  ],
+  "046dac7dee3b9d87": [
+    "Une fois l’enregistrement terminé, ",
+    ["environment"],
+    " envoie votre enregistrement au point de terminaison personnalisé configuré."
+  ],
+  "220f6bed6351bfc5": "Saisissez à nouveau la clé pour la nouvelle URL.",
+  "e80a38cee0a0fa8b": "Supprimer la dictée personnalisée ?",
+  "2688388da1e61c69": "Gérer la dictée personnalisée",
+  "b0cd5717b9df1dfa": [
+    "Supprime l’URL du point de terminaison et la clé sur ",
+    ["environment"],
+    ". Toutes les personnes qui l’utilisent pour la dictée perdent l’accès."
+  ],
+  "aa529498c436082c": [
+    "Mettez à jour ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " pour utiliser la dictée avec ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    "."
+  ],
+  "01335e078627544e": "Une URL de base compatible OpenAI comme https://example.com/v1, ou l’URL complète à laquelle envoyer les enregistrements. Utilisez https sauf si le point de terminaison se trouve sur un réseau de confiance.",
+  "5499d39f2ec56029": [
+    "Les enregistrements sont envoyés à ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "d0f01651e96f01c9": "Envoyé dans le champ model. Laissez vide si le point de terminaison n’en attend pas.",
+  "242717485ad57422": "Saisissez une URL http ou https.",
+  "46584a63459697ea": "Custom endpoint",
+  "be36b30ca3c2b6a6": [
+    "Every device connected to ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " sees this name."
+  ]
 }

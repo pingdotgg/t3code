@@ -17606,14 +17606,6 @@
     " z dostępem do dyktowania, aby kontynuować."
   ],
   "1d33877ef8ea3559": "Ponów ładowanie klucza API",
-  "ac17621b48da9bb1": [
-    "Zaktualizuj ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " aby korzystać z dyktowania OpenRouter."
-  ],
   "d7acad5dde4c1d1b": "Sprawdzanie klucza API…",
   "8257030da7a4ad4e": "Model",
   "e3202f9db28aaf1c": [
@@ -24809,5 +24801,57 @@
   "56a3cb02e961194c": "Brak subagentów",
   "1108860eb12b1a2c": "Proaktywnie otwieraj panele subagentów, pull requestów i zmian",
   "5343a6d5a58c9fee": "Najpierw otwieraj aktywnych subagentów i powiązane pull requesty. Poza tym otwieraj Zmiany dla edycji w co najmniej 3 plikach lub 50 wierszach.",
-  "03f05e395eb0ecad": "proaktywnie automatycznie otwórz subagenci agenci diff pull request pr prawy panel agent zakończenie"
+  "03f05e395eb0ecad": "proaktywnie automatycznie otwórz subagenci agenci diff pull request pr prawy panel agent zakończenie",
+  "1cd0a32c541d9d2c": [
+    "Po zatrzymaniu ",
+    ["environment"],
+    " wysyła Twoje nagranie do Twojego punktu końcowego pod adresem ",
+    ["host"],
+    "."
+  ],
+  "046dac7dee3b9d87": [
+    "Po zatrzymaniu ",
+    ["environment"],
+    " wysyła Twoje nagranie do skonfigurowanego na nim niestandardowego punktu końcowego."
+  ],
+  "220f6bed6351bfc5": "Podaj klucz ponownie dla nowego adresu URL.",
+  "e80a38cee0a0fa8b": "Usunąć niestandardowe dyktowanie?",
+  "2688388da1e61c69": "Zarządzaj niestandardowym dyktowaniem",
+  "b0cd5717b9df1dfa": [
+    "Usuwa adres URL punktu końcowego i klucz w ",
+    ["environment"],
+    ". Wszyscy, którzy używają go do dyktowania, stracą dostęp."
+  ],
+  "aa529498c436082c": [
+    "Zaktualizuj ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ", aby korzystać z dyktowania ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    "."
+  ],
+  "01335e078627544e": "Bazowy adres URL zgodny z OpenAI, np. https://example.com/v1, albo pełny adres URL, na który mają być wysyłane nagrania. Używaj https, chyba że punkt końcowy znajduje się w sieci, której ufasz.",
+  "5499d39f2ec56029": [
+    "Nagrania są wysyłane na ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "d0f01651e96f01c9": "Wysyłane jako pole model. Pozostaw puste, jeśli punkt końcowy go nie obsługuje.",
+  "242717485ad57422": "Podaj adres URL http lub https.",
+  "46584a63459697ea": "Custom endpoint",
+  "be36b30ca3c2b6a6": [
+    "Every device connected to ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " sees this name."
+  ]
 }

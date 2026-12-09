@@ -33,6 +33,8 @@ export function createBrowserVoiceInputPlatform(input: {
   readonly cloudProvider?: CloudSpeechProvider | undefined;
   /** The exact OpenRouter model the grant names; required with that provider. */
   readonly cloudModel?: CloudSpeechModelId | undefined;
+  /** The custom endpoint URL the grant consented to. */
+  readonly cloudEndpoint?: string | undefined;
   readonly hasAudioConsent: () => boolean;
   readonly getTranscriptionOptions: () => SpeechTranscriptionOptions;
   readonly getStatusListener?: () => ((status: EnvironmentSpeechStatus) => void) | undefined;
@@ -63,6 +65,7 @@ export function createBrowserVoiceInputPlatform(input: {
                 recordingOptions,
                 input.hasAudioConsent,
                 input.cloudModel,
+                input.cloudEndpoint,
               )
             : transcribeEnvironmentPcm(
                 input.prepared,

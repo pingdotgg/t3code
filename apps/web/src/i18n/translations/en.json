@@ -16029,14 +16029,6 @@
     " with dictation access to continue."
   ],
   "1d33877ef8ea3559": "Retry loading API key",
-  "ac17621b48da9bb1": [
-    "Update ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " to use OpenRouter dictation."
-  ],
   "d7acad5dde4c1d1b": "Checking for an API key…",
   "8257030da7a4ad4e": "Model",
   "e3202f9db28aaf1c": [
@@ -22882,5 +22874,57 @@
   "56a3cb02e961194c": "No subagents yet",
   "1108860eb12b1a2c": "Open subagents, pull requests, and changes panels proactively",
   "5343a6d5a58c9fee": "Open active subagents and linked pull requests first. Otherwise, open Changes for edits to at least 3 files or 50 lines.",
-  "03f05e395eb0ecad": "proactive automatically open subagents agents diff pull request pr right panel agent completion"
+  "03f05e395eb0ecad": "proactive automatically open subagents agents diff pull request pr right panel agent completion",
+  "1cd0a32c541d9d2c": [
+    "After you stop, ",
+    ["environment"],
+    " sends your recording to your endpoint at ",
+    ["host"],
+    "."
+  ],
+  "046dac7dee3b9d87": [
+    "After you stop, ",
+    ["environment"],
+    " sends your recording to the custom endpoint configured on it."
+  ],
+  "220f6bed6351bfc5": "Enter the key again for the new URL.",
+  "e80a38cee0a0fa8b": "Remove custom dictation?",
+  "2688388da1e61c69": "Manage custom dictation",
+  "b0cd5717b9df1dfa": [
+    "Removes the endpoint URL and key on ",
+    ["environment"],
+    ". Everyone using it for dictation loses access."
+  ],
+  "aa529498c436082c": [
+    "Update ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " to use ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " dictation."
+  ],
+  "01335e078627544e": "An OpenAI-compatible base URL such as https://example.com/v1, or the full URL to post recordings to. Use https unless the endpoint is on a network you trust.",
+  "5499d39f2ec56029": [
+    "Recordings are posted to ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "d0f01651e96f01c9": "Sent as the model field. Leave blank if the endpoint doesn’t take one.",
+  "242717485ad57422": "Enter an http or https URL.",
+  "46584a63459697ea": "Custom endpoint",
+  "be36b30ca3c2b6a6": [
+    "Every device connected to ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " sees this name."
+  ]
 }

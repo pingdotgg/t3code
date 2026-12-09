@@ -13223,5 +13223,18 @@
   "5a6ecd53c23f1ef1": [["address"], " · 直接ペアリング済み"],
   "d26940b4c84bc412": "直接ペアリングできませんでした",
   "cf60d69dc03bf548": "ペアリング中にこのルートが変更または削除されました。",
-  "20102b1884591f73": "エージェントはまだいません"
+  "20102b1884591f73": "エージェントはまだいません",
+  "daac360334c954b6": "Set up this endpoint in T3 Code on web or desktop",
+  "1cd0a32c541d9d2c": [
+    "After you stop, ",
+    ["environment"],
+    " sends your recording to your endpoint at ",
+    ["host"],
+    "."
+  ],
+  "046dac7dee3b9d87": [
+    "After you stop, ",
+    ["environment"],
+    " sends your recording to the custom endpoint configured on it."
+  ]
 }

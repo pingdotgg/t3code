@@ -13,6 +13,8 @@ import {
   AuthProvidersManageScope,
   AuthSettingsWriteScope,
   CLOUD_SPEECH_LABELS,
+  cloudSpeechLabel,
+  customSpeechTranscriptionsUrl,
   CLOUD_SPEECH_PROVIDER_NAMES,
   CloudSpeechProvider,
   CloudSpeechApiKey,
@@ -66,7 +68,7 @@ export function CloudVoiceChoice({
         label={gt`Cloud provider`}
         description={
           active
-            ? `${CLOUD_SPEECH_LABELS[active.provider]}${active.provider === "openrouter" ? ` · ${active.model}` : ""}`
+            ? `${cloudSpeechLabel(active.provider, environment.serverConfig?.settings)}${active.provider === "openrouter" ? ` · ${active.model}` : ""}`
             : usable
               ? gt`Use your own API key`
               : gt`Not connected`
@@ -241,9 +243,40 @@ function CloudChoices({ environment, active, onClose }: Props & { onClose: () =>
             footer={gt`Audio is sent through ${{ environment: environment.label }} using its API key.`}
           >
             {CloudSpeechProvider.literals.map((provider, index) => {
-              const label = CLOUD_SPEECH_LABELS[provider];
+              const label = cloudSpeechLabel(provider, environment.serverConfig?.settings);
               const routed = provider === "openrouter";
               const key = saved[provider];
+              if (provider === "custom") {
+                // Set up on web or desktop; this device opts in and the environment sends the request.
+                const endpoint = environment.serverConfig?.settings.cloudSpeechCustomBaseUrl ?? "";
+                const isCurrent = active?.provider === "custom" && active.endpoint === endpoint;
+                return (
+                  <ListChoiceRow
+                    key={provider}
+                    label={label}
+                    selected={isCurrent}
+                    separated={index > 0}
+                    disabled={!key || !endpoint || saving}
+                    description={
+                      key === undefined
+                        ? gt`Update the environment to use this provider`
+                        : key && endpoint
+                          ? (customSpeechTranscriptionsUrl(endpoint) ?? endpoint)
+                          : gt`Set up this endpoint in T3 Code on web or desktop`
+                    }
+                    onPress={() => {
+                      if (isCurrent) return;
+                      Dialog.confirm({
+                        title: gt`Use ${{ provider: label }} for dictation?`,
+                        message: gt`${{ disclosure: cloudSpeechDisclosure(provider, environment.label, messages, { endpoint }) }} Select This device to stop sharing.`,
+                        confirmText: gt`Use ${{ provider: label }}`,
+                        onConfirm: () =>
+                          enable(pendingCloudVoiceChoice(id, provider, undefined, endpoint)),
+                      });
+                    }}
+                  />
+                );
+              }
               const isActive = active?.provider === provider;
               return (
                 <ListChoiceRow

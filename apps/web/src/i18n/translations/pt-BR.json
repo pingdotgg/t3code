@@ -16259,14 +16259,6 @@
     " com acesso ao ditado para continuar."
   ],
   "1d33877ef8ea3559": "Tentar carregar a chave de API novamente",
-  "ac17621b48da9bb1": [
-    "Atualize ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " para usar o ditado do OpenRouter."
-  ],
   "d7acad5dde4c1d1b": "Verificando se há uma chave de API…",
   "8257030da7a4ad4e": "Modelo",
   "e3202f9db28aaf1c": [
@@ -23184,5 +23176,57 @@
   "56a3cb02e961194c": "Nenhum subagente ainda",
   "1108860eb12b1a2c": "Abrir os painéis de subagentes, pull requests e alterações proativamente",
   "5343a6d5a58c9fee": "Abre primeiro os subagentes ativos e os pull requests vinculados. Caso contrário, abre Alterações para edições em pelo menos 3 arquivos ou 50 linhas.",
-  "03f05e395eb0ecad": "proativo abrir automaticamente subagentes agentes diff pull request pr painel direito agente conclusão"
+  "03f05e395eb0ecad": "proativo abrir automaticamente subagentes agentes diff pull request pr painel direito agente conclusão",
+  "1cd0a32c541d9d2c": [
+    "Quando você parar, ",
+    ["environment"],
+    " enviará sua gravação para o seu endpoint em ",
+    ["host"],
+    "."
+  ],
+  "046dac7dee3b9d87": [
+    "Quando você parar, ",
+    ["environment"],
+    " enviará sua gravação para o endpoint personalizado configurado."
+  ],
+  "220f6bed6351bfc5": "Insira a chave novamente para a nova URL.",
+  "e80a38cee0a0fa8b": "Remover o ditado personalizado?",
+  "2688388da1e61c69": "Gerenciar o ditado personalizado",
+  "b0cd5717b9df1dfa": [
+    "Remove a URL do endpoint e a chave em ",
+    ["environment"],
+    ". Todos que o usam para ditado perdem o acesso."
+  ],
+  "aa529498c436082c": [
+    "Atualize ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " para usar o ditado com ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    "."
+  ],
+  "01335e078627544e": "Uma URL base compatível com OpenAI, como https://example.com/v1, ou a URL completa para onde enviar as gravações. Use https, a menos que o endpoint esteja em uma rede confiável.",
+  "5499d39f2ec56029": [
+    "As gravações são enviadas para ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "d0f01651e96f01c9": "Enviado como o campo model. Deixe em branco se o endpoint não usar um.",
+  "242717485ad57422": "Insira uma URL http ou https.",
+  "46584a63459697ea": "Custom endpoint",
+  "be36b30ca3c2b6a6": [
+    "Every device connected to ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " sees this name."
+  ]
 }

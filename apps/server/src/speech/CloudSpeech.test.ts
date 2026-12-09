@@ -67,6 +67,7 @@ it.effect.each(["openai", "xai", "elevenlabs"] as const)(
         xai: provider !== "elevenlabs",
         openrouter: false,
         elevenlabs: provider === "elevenlabs",
+        custom: false,
       });
       yield* Effect.flip(transcribe(new Uint8Array(3)));
       expect(upstream).not.toHaveBeenCalled();
@@ -279,5 +280,177 @@ it.effect("uploads to OpenRouter only for a listed exact model, as zero-retentio
     const wav = Buffer.from(body.input_audio.data, "base64");
     expect(wav.toString("ascii", 0, 4)).toBe("RIFF");
     expect(wav.readInt16LE(46)).toBe(16384);
+  }),
+);
+
+const customPcm = () => new Uint8Array(new Float32Array([0, 0.5]).buffer);
+
+function customStack(url: string, model = "") {
+  return CloudSpeech.layer.pipe(
+    Layer.provide(FetchHttpClient.layer),
+    Layer.provide(
+      ServerSettings.ServerSettingsService.layerTest({
+        cloudSpeechCustomBaseUrl: url,
+        cloudSpeechCustomModel: model,
+      }),
+    ),
+    Layer.provide(Layer.mock(SecretResolver.SecretResolver)({})),
+  );
+}
+
+it.effect("posts multipart audio to an OpenAI-compatible custom endpoint with its model", () =>
+  Effect.gen(function* () {
+    const url = "http://localhost:8080/v1";
+    const upstream = vi.fn<typeof fetch>(async () => Response.json({ text: "hello" }));
+    const service = yield* CloudSpeech.CloudSpeech.pipe(
+      Effect.provide(yield* Layer.build(customStack(url, "whisper-1"))),
+    );
+    yield* service.setKey("custom", Redacted.make("custom-key"));
+    const transcribe = (endpoint: string | undefined) =>
+      service
+        .transcribe(
+          "custom",
+          customPcm(),
+          { ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS, speechLanguage: "en" },
+          undefined,
+          endpoint,
+        )
+        .pipe(Effect.provideService(FetchHttpClient.Fetch, upstream));
+    expect(yield* Effect.flip(transcribe(undefined))).toMatchObject({
+      reason: "model-unavailable",
+    });
+    // A grant for another URL is void: the saved setting is what the server uploads to.
+    expect(yield* Effect.flip(transcribe("http://localhost:9090/v1"))).toMatchObject({
+      reason: "model-unavailable",
+    });
+    expect(upstream).not.toHaveBeenCalled();
+    expect(yield* transcribe(url)).toBe("hello");
+    const [sent, init] = upstream.mock.calls[0]!;
+    expect(String(sent)).toBe("http://localhost:8080/v1/audio/transcriptions");
+    expect(init?.redirect).toBe("error");
+    expect(new Headers(init?.headers).get("authorization")).toBe("Bearer custom-key");
+    const form = init?.body as FormData;
+    expect(form.get("model")).toBe("whisper-1");
+    expect(form.get("language")).toBe("en");
+    expect([...form.keys()].at(-1)).toBe("file");
+    expect(upstream).toHaveBeenCalledTimes(1);
+    yield* service.setKey("custom", null);
+    expect((yield* service.configured).custom).toBe(false);
+    expect(yield* Effect.flip(transcribe(url))).toMatchObject({ reason: "missing-key" });
+    expect(upstream).toHaveBeenCalledTimes(1);
+  }),
+);
+
+it.effect("posts to a custom endpoint path as given, without a model when none is set", () =>
+  Effect.gen(function* () {
+    const url = "https://dictate.example.com/v2/dictate";
+    const upstream = vi.fn<typeof fetch>(async () => Response.json({ text: "hello" }));
+    const service = yield* CloudSpeech.CloudSpeech.pipe(
+      Effect.provide(yield* Layer.build(customStack(url))),
+    );
+    yield* service.setKey("custom", Redacted.make("custom-key"));
+    expect(
+      yield* service
+        .transcribe("custom", customPcm(), DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS, undefined, url)
+        .pipe(Effect.provideService(FetchHttpClient.Fetch, upstream)),
+    ).toBe("hello");
+    const [sent, init] = upstream.mock.calls[0]!;
+    expect(String(sent)).toBe(url);
+    expect((init!.body as FormData).has("model")).toBe(false);
+  }),
+);
+
+it.effect("refuses an empty custom endpoint URL", () =>
+  Effect.gen(function* () {
+    const url = "";
+    const upstream = vi.fn<typeof fetch>(async () => Response.json({ text: "hello" }));
+    const service = yield* CloudSpeech.CloudSpeech.pipe(
+      Effect.provide(yield* Layer.build(customStack(url))),
+    );
+    yield* service.setKey("custom", Redacted.make("custom-key"));
+    expect(
+      yield* Effect.flip(
+        service
+          .transcribe("custom", customPcm(), DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS, undefined, url)
+          .pipe(Effect.provideService(FetchHttpClient.Fetch, upstream)),
+      ),
+    ).toMatchObject({ provider: "custom", reason: "model-unavailable" });
+    expect(upstream).not.toHaveBeenCalled();
+  }),
+);
+
+it.effect("a grant for a URL the environment no longer has is void", () =>
+  Effect.gen(function* () {
+    const upstream = vi.fn<typeof fetch>(async () => Response.json({ text: "unexpected" }));
+    const service = yield* CloudSpeech.CloudSpeech.pipe(
+      Effect.provide(yield* Layer.build(customStack(""))),
+    );
+    yield* service.setKey("custom", Redacted.make("custom-key"));
+    expect(
+      yield* Effect.flip(
+        service
+          .transcribe(
+            "custom",
+            customPcm(),
+            DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+            undefined,
+            "http://localhost:8080/v1/audio/transcriptions",
+          )
+          .pipe(Effect.provideService(FetchHttpClient.Fetch, upstream)),
+      ),
+    ).toMatchObject({ provider: "custom", reason: "model-unavailable" });
+    expect(upstream).not.toHaveBeenCalled();
+  }),
+);
+
+it.effect("a URL change while the key is being read prevents the upload", () =>
+  Effect.gen(function* () {
+    const uploads: string[] = [];
+    const upstream: typeof fetch = async (input) => {
+      uploads.push(String(input));
+      return Response.json({ text: "unexpected" });
+    };
+    const settings = yield* ServerSettings.ServerSettingsService.pipe(
+      Effect.provide(
+        ServerSettings.ServerSettingsService.layerTest({
+          cloudSpeechCustomBaseUrl: "https://one.example/v1",
+        }),
+      ),
+    );
+    const service = yield* CloudSpeech.CloudSpeech.pipe(
+      Effect.provide(
+        CloudSpeech.layer.pipe(
+          Layer.provide(FetchHttpClient.layer),
+          Layer.provide(Layer.succeed(ServerSettings.ServerSettingsService, settings)),
+          Layer.provide(
+            Layer.mock(SecretResolver.SecretResolver)({
+              // The settings change lands while the server is still reading the key.
+              read: () =>
+                settings
+                  .updateSettings({ cloudSpeechCustomBaseUrl: "https://two.example/v1" })
+                  .pipe(Effect.orDie, Effect.as(["custom-key"])),
+              invalidate: () => Effect.void,
+            }),
+          ),
+        ),
+      ),
+    );
+    yield* service.setKey("custom", {
+      provider: SecretProviderId.make("work"),
+      reference: "op://Work/Voice/key",
+    });
+    const error = yield* Effect.flip(
+      service
+        .transcribe(
+          "custom",
+          customPcm(),
+          DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+          undefined,
+          "https://one.example/v1",
+        )
+        .pipe(Effect.provideService(FetchHttpClient.Fetch, upstream)),
+    );
+    expect(error).toMatchObject({ provider: "custom", reason: "model-unavailable" });
+    expect(uploads).toEqual([]);
   }),
 );

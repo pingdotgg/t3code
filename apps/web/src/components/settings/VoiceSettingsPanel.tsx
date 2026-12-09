@@ -17,7 +17,7 @@ import type { PreparedConnection } from "@t3tools/client-runtime/connection";
 import {
   AuthFilesystemReadScope,
   AuthSettingsWriteScope,
-  CLOUD_SPEECH_LABELS,
+  cloudSpeechLabel,
   CloudSpeechProvider,
   DEFAULT_OPENROUTER_TRANSCRIPTION_MODEL,
   DEFAULT_SPEECH_POST_PROCESSING_PROMPT,
@@ -1497,7 +1497,10 @@ export function VoiceSettingsPanel() {
                         {destination.device
                           ? appleSpeechLabel
                           : destination.cloudProvider
-                            ? CLOUD_SPEECH_LABELS[destination.cloudProvider]
+                            ? cloudSpeechLabel(
+                                destination.cloudProvider,
+                                chosenEnvironment?.serverConfig?.settings,
+                              )
                             : destination.environmentId
                               ? (chosenEnvironment?.label ?? gt`Chosen environment (unavailable)`)
                               : destination.offerFirstRunSetup
@@ -1559,11 +1562,11 @@ export function VoiceSettingsPanel() {
                         <SelectItem
                           key={value}
                           value={value}
-                          aria-label={`${CLOUD_SPEECH_LABELS[provider]} via ${environment.label}`}
+                          aria-label={`${cloudSpeechLabel(provider, environment.serverConfig?.settings)} via ${environment.label}`}
                         >
                           <span className="flex items-center gap-2">
                             <CloudSpeechLogo provider={provider} />
-                            {CLOUD_SPEECH_LABELS[provider]}
+                            {cloudSpeechLabel(provider, environment.serverConfig?.settings)}
                           </span>
                         </SelectItem>
                       ))}

@@ -52,9 +52,13 @@ function cloudVoiceDestination(
   environmentId: EnvironmentId,
   provider: CloudSpeechProvider,
   model?: CloudSpeechModelId,
+  endpoint?: string,
 ): CloudDestination | null {
   if (provider === "openrouter")
     return model ? { kind: "cloud", environmentId, provider, model } : null;
+  // A custom grant consents to the URL the environment had when it was chosen.
+  if (provider === "custom")
+    return endpoint ? { kind: "cloud", environmentId, provider, endpoint } : null;
   return { kind: "cloud", environmentId, provider };
 }
 
@@ -62,6 +66,7 @@ export function chooseVoiceDestination(
   environmentId: EnvironmentId | null,
   provider?: CloudSpeechProvider,
   model?: CloudSpeechModelId,
+  endpoint?: string,
 ) {
   choiceRevision++;
   // A failed change must not leave the old destination armed in this session.
@@ -70,7 +75,7 @@ export function chooseVoiceDestination(
     environmentId === null
       ? null
       : provider
-        ? cloudVoiceDestination(environmentId, provider, model)
+        ? cloudVoiceDestination(environmentId, provider, model, endpoint)
         : { kind: "environment", environmentId };
   const grant: VoiceGrant | null = destination && { id: uuidv4(), destination };
   writeVoiceGrant(grant);
@@ -81,10 +86,11 @@ export function pendingCloudVoiceChoice(
   id: EnvironmentId,
   provider: CloudSpeechProvider,
   model?: CloudSpeechModelId,
+  endpoint?: string,
 ) {
   const revision = ++choiceRevision;
   return () => {
-    if (revision === choiceRevision) chooseVoiceDestination(id, provider, model);
+    if (revision === choiceRevision) chooseVoiceDestination(id, provider, model, endpoint);
   };
 }
 
@@ -145,6 +151,7 @@ function environmentTranscriber(
 ) {
   const provider = cloud?.provider;
   const model = cloud?.provider === "openrouter" ? cloud.model : undefined;
+  const endpoint = cloud?.provider === "custom" ? cloud.endpoint : undefined;
   return createEnvironmentTranscriber({
     canSend,
     prepare: async (signal) => {
@@ -193,6 +200,7 @@ function environmentTranscriber(
                 DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
                 canSend,
                 model,
+                endpoint,
               )
             : transcribeEnvironmentPcm(
                 prepared,

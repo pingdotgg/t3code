@@ -290,8 +290,8 @@ effectIt.effect(
               Redacted.isRedacted(key) &&
               Redacted.value(key) === "fixture";
           }),
-        transcribe: (provider, _pcm, _options, model) => {
-          transcribe(provider, model);
+        transcribe: (provider, _pcm, _options, model, endpoint) => {
+          transcribe(provider, model, endpoint);
           return Effect.fail(
             new CloudSpeechError({
               provider,
@@ -407,7 +407,7 @@ effectIt.effect(
         provider: "openai",
         reason: "rejected-key",
       });
-      expect(transcribe).toHaveBeenLastCalledWith("openai", undefined);
+      expect(transcribe).toHaveBeenLastCalledWith("openai", undefined, undefined);
       const catalog = yield* call("openrouter/models");
       expect(yield* Effect.promise(() => catalog.json())).toEqual({
         models: [{ id: "acme/transcribe-1", name: "Acme Transcribe" }],
@@ -423,7 +423,23 @@ effectIt.effect(
       expect((yield* call("openrouter/transcribe?model=acme%2Ftranscribe-1", audio)).status).toBe(
         422,
       );
-      expect(transcribe).toHaveBeenLastCalledWith("openrouter", "acme/transcribe-1");
+      expect(transcribe).toHaveBeenLastCalledWith("openrouter", "acme/transcribe-1", undefined);
+      // The consenting endpoint travels with the recording, so the server can re-check it.
+      expect(
+        (yield* call(
+          "custom/transcribe?endpoint=http%3A%2F%2Flocalhost%3A8080%2Fv2%2Fdictate",
+          audio,
+        )).status,
+      ).toBe(422);
+      expect(transcribe).toHaveBeenLastCalledWith(
+        "custom",
+        undefined,
+        "http://localhost:8080/v2/dictate",
+      );
+      // A malformed endpoint is rejected before anything reaches the speech service.
+      expect((yield* call("custom/transcribe?endpoint=ftp%3A%2F%2Fhost%2Fv1", audio)).status).toBe(
+        400,
+      );
       // Naming a path on the environment needs filesystem access, not only settings access.
       const linkSynthesisModel = yield* Effect.promise(() =>
         handler(
