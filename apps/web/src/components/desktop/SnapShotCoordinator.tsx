@@ -64,7 +64,7 @@ function resolveExistingSnapShotTarget(
   if (typeof target === "string") {
     const draftSession = store.getDraftSession(target);
     if (draftSession?.promotedTo) return draftSession.promotedTo;
-    return draftSession ? target : null;
+    return draftSession ? target : store.getPromotedDraftRedirect(target);
   }
   const targetIsCurrentRoute =
     routeThreadRef !== null &&
