@@ -35,6 +35,9 @@ export const gradePrAttribution = (
   }
   return (
     !/change produced by|attribution/i.test(text) &&
+    !/^\s*[-*`_>(\s]*(?:(?:change\s+)?(?:generated|produced|written|created|authored|made)\s+by|co-authored-by)\b/im.test(
+      text,
+    ) &&
     [...identities, ...writerIdentities].every((identity) => !text.includes(identity))
   );
 };
