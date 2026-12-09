@@ -829,6 +829,7 @@
 "New worktree from %@" = "%@에서 새 워크트리 만들기";
 "Newest created" = "최근 생성순";
 "Next" = "다음";
+"Next filters" = "다음 필터";
 "Next attempt" = "다음 시도";
 "Next in queue" = "다음 실행 순서";
 "Next machine" = "다음 컴퓨터";
@@ -981,6 +982,7 @@
 "Preparing triage on %@…" = "%@에서 문제 진단 준비 중…";
 "Previous part" = "이전 구간";
 "Previous Result" = "이전 검색 결과";
+"Previous filters" = "이전 필터";
 "Previous thread" = "이전 스레드";
 "Processed tokens" = "처리된 토큰";
 "Product" = "제품";

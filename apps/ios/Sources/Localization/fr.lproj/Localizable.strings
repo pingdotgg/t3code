@@ -829,6 +829,7 @@
 "New worktree from %@" = "Nouveau worktree à partir de %@";
 "Newest created" = "Création la plus récente";
 "Next" = "Suivant";
+"Next filters" = "Filtres suivants";
 "Next attempt" = "Prochaine tentative";
 "Next in queue" = "Prochain dans la file";
 "Next machine" = "Machine suivante";
@@ -981,6 +982,7 @@
 "Preparing triage on %@…" = "Préparation du diagnostic sur %@…";
 "Previous part" = "Partie précédente";
 "Previous Result" = "Résultat précédent";
+"Previous filters" = "Filtres précédents";
 "Previous thread" = "Fil précédent";
 "Processed tokens" = "Tokens traités";
 "Product" = "Produit";

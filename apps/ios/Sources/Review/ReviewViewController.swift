@@ -124,6 +124,11 @@ final class ReviewViewController: UITableViewController, UISearchResultsUpdating
         tableView.backgroundColor = .black
         tableView.keyboardDismissMode = .onDrag
         tableView.tableHeaderView = bar
+        sizeFilterBar()
+        registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (page: ReviewViewController, _) in
+            page.sizeFilterBar()
+            page.tableView.reloadData()
+        }
         restoreViews()
         tableView.register(UITableViewCell.self, forCellReuseIdentifier: "item")
         navigationItem.largeTitleDisplayMode = .never
@@ -155,6 +160,14 @@ final class ReviewViewController: UITableViewController, UISearchResultsUpdating
         refreshControl = UIRefreshControl()
         refreshControl?.addAction(UIAction { [weak self] _ in self?.reload(refresh: true) }, for: .valueChanged)
         reload()
+    }
+
+    private func sizeFilterBar() {
+        let font = UIFont.preferredFont(forTextStyle: .subheadline, compatibleWith: traitCollection)
+        let height = max(48, ceil(font.lineHeight) + 8)
+        guard bar.frame.height != height else { return }
+        bar.frame.size.height = height
+        tableView.tableHeaderView = bar
     }
 
     func updateSearchResults(for searchController: UISearchController) {
@@ -525,7 +538,7 @@ final class ReviewViewController: UITableViewController, UISearchResultsUpdating
         let cell = tableView.dequeueReusableCell(withIdentifier: "item", for: indexPath)
         var config = UIListContentConfiguration.subtitleCell()
         config.text = item.title
-        config.textProperties.numberOfLines = 3
+        config.textProperties.numberOfLines = traitCollection.preferredContentSizeCategory.isAccessibilityCategory ? 0 : 3
         let origin = scoped ? nil : sources.first { $0.id == entry.machine }?.label(for: item.reference)
         config.secondaryText = [origin, item.subtitle].compactMap { $0 }.joined(separator: " · ")
         config.secondaryTextProperties.color = .secondaryLabel

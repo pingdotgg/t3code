@@ -829,6 +829,7 @@
 "New worktree from %@" = "基于 %@ 新建工作树";
 "Newest created" = "按创建时间从新到旧";
 "Next" = "下一步";
+"Next filters" = "下一组筛选条件";
 "Next attempt" = "下次尝试";
 "Next in queue" = "排在队首";
 "Next machine" = "下一台设备";
@@ -981,6 +982,7 @@
 "Preparing triage on %@…" = "正在 %@ 上准备问题诊断…";
 "Previous part" = "上一段";
 "Previous Result" = "上一个结果";
+"Previous filters" = "上一组筛选条件";
 "Previous thread" = "上一个会话";
 "Processed tokens" = "已处理的 token";
 "Product" = "产品";

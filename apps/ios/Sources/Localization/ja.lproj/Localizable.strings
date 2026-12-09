@@ -829,6 +829,7 @@
 "New worktree from %@" = "%@ からワークツリーを作成";
 "Newest created" = "作成日が新しい順";
 "Next" = "次へ";
+"Next filters" = "次のフィルタ";
 "Next attempt" = "次の試行";
 "Next in queue" = "次に実行";
 "Next machine" = "次のマシン";
@@ -981,6 +982,7 @@
 "Preparing triage on %@…" = "%@ で問題の調査を準備中…";
 "Previous part" = "前のパート";
 "Previous Result" = "前の検索結果";
+"Previous filters" = "前のフィルタ";
 "Previous thread" = "前のスレッド";
 "Processed tokens" = "処理済みトークン";
 "Product" = "プロダクト";

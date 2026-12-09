@@ -829,6 +829,7 @@
 "New worktree from %@" = "Новое рабочее дерево на основе %@";
 "Newest created" = "Недавно созданные";
 "Next" = "Далее";
+"Next filters" = "Следующие фильтры";
 "Next attempt" = "Следующая попытка";
 "Next in queue" = "Следующий в очереди";
 "Next machine" = "Следующий компьютер";
@@ -981,6 +982,7 @@
 "Preparing triage on %@…" = "Подготовка диагностики на %@…";
 "Previous part" = "Предыдущая часть";
 "Previous Result" = "Предыдущее совпадение";
+"Previous filters" = "Предыдущие фильтры";
 "Previous thread" = "Предыдущий тред";
 "Processed tokens" = "Обработанные токены";
 "Product" = "Продукт";

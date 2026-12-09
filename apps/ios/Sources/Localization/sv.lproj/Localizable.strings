@@ -829,6 +829,7 @@
 "New worktree from %@" = "Ny worktree från %@";
 "Newest created" = "Senast skapade";
 "Next" = "Nästa";
+"Next filters" = "Nästa filter";
 "Next attempt" = "Nästa försök";
 "Next in queue" = "Näst i kön";
 "Next machine" = "Nästa dator";
@@ -981,6 +982,7 @@
 "Preparing triage on %@…" = "Förbereder felsökning på %@…";
 "Previous part" = "Föregående del";
 "Previous Result" = "Föregående träff";
+"Previous filters" = "Föregående filter";
 "Previous thread" = "Föregående tråd";
 "Processed tokens" = "Bearbetade token";
 "Product" = "Produkt";
