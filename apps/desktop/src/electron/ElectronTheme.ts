@@ -1,6 +1,7 @@
 import { DesktopThemeSchema, type DesktopTheme } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
@@ -8,7 +9,7 @@ import * as Scope from "effect/Scope";
 
 import * as Electron from "electron";
 
-import { watchLinuxColorScheme, type LinuxColorScheme } from "./LinuxColorScheme.ts";
+import type { LinuxColorScheme } from "./LinuxColorScheme.ts";
 
 export class ElectronThemeSetSourceError extends Schema.TaggedError<ElectronThemeSetSourceError>()(
   "ElectronThemeSetSourceError",
@@ -35,8 +36,12 @@ type WatchSystemColorScheme = (onChange: (scheme: LinuxColorScheme) => void) => 
   readonly stop: () => void;
 };
 
-export const makeWith = Effect.fn("ElectronTheme.make")(function* (
-  watchSystemColorScheme: WatchSystemColorScheme | undefined,
+const LINUX_COLOR_SCHEME_WATCH_DELAY = Duration.seconds(5);
+
+const makeTheme = Effect.fn("ElectronTheme.make")(function* (
+  attachSystemColorScheme:
+    | ((onChange: (scheme: LinuxColorScheme) => void) => Effect.Effect<void, never, Scope.Scope>)
+    | undefined,
 ) {
   let source: DesktopTheme = Electron.nativeTheme.themeSource;
   let systemScheme: LinuxColorScheme = null;
@@ -46,20 +51,11 @@ export const makeWith = Effect.fn("ElectronTheme.make")(function* (
     Electron.nativeTheme.themeSource = source === "system" ? (systemScheme ?? source) : source;
   };
 
-  if (watchSystemColorScheme) {
-    yield* Effect.acquireRelease(
-      Effect.sync(() => {
-        try {
-          return watchSystemColorScheme((scheme) => {
-            systemScheme = scheme;
-            apply();
-          });
-        } catch {
-          return undefined;
-        }
-      }),
-      (watcher) => Effect.sync(() => watcher?.stop()),
-    );
+  if (attachSystemColorScheme) {
+    yield* attachSystemColorScheme((scheme) => {
+      systemScheme = scheme;
+      apply();
+    });
   }
 
   return ElectronTheme.of({
@@ -89,10 +85,52 @@ export const makeWith = Effect.fn("ElectronTheme.make")(function* (
   });
 });
 
+export const makeWith = (watchSystemColorScheme: WatchSystemColorScheme | undefined) =>
+  makeTheme(
+    watchSystemColorScheme
+      ? (onChange: (scheme: LinuxColorScheme) => void) =>
+          Effect.acquireRelease(
+            Effect.sync(() => {
+              try {
+                return watchSystemColorScheme(onChange);
+              } catch {
+                return undefined;
+              }
+            }),
+            (watcher) => Effect.sync(() => watcher?.stop()),
+          ).pipe(Effect.asVoid)
+      : undefined,
+  );
+
+// Electron already reads the initial color scheme at startup; deferring the D-Bus portal watcher
+// keeps dbus-next module initialization and session-bus RPCs out of pre-ready main boot.
+const attachDeferredLinuxColorScheme = Effect.fnUntraced(function* (
+  onChange: (scheme: LinuxColorScheme) => void,
+) {
+  const scope = yield* Scope.Scope;
+  yield* Effect.sleep(LINUX_COLOR_SCHEME_WATCH_DELAY).pipe(
+    Effect.andThen(Effect.promise(() => import("./LinuxColorScheme.ts").catch(() => undefined))),
+    Effect.flatMap((module) => {
+      if (module === undefined) return Effect.void;
+      return Effect.acquireRelease(
+        Effect.sync(() => {
+          try {
+            return module.watchLinuxColorScheme(onChange);
+          } catch {
+            return undefined;
+          }
+        }),
+        (watcher) => Effect.sync(() => watcher?.stop()),
+      ).pipe(Scope.provide(scope), Effect.asVoid);
+    }),
+    Effect.forkScoped,
+  );
+});
+
 /** @public */
 export const make = Effect.gen(function* () {
   const platform = yield* HostProcess.Platform;
-  return yield* makeWith(platform === "linux" ? watchLinuxColorScheme : undefined);
+  return yield* makeTheme(platform === "linux" ? attachDeferredLinuxColorScheme : undefined);
 });
 
 export const layer = Layer.effect(ElectronTheme, make);

@@ -80,6 +80,104 @@ export type WorktreeLayoutApprovalOutcome =
   | { readonly status: "cancelled" }
   | { readonly status: "blocked"; readonly message: string };
 
+const PREFETCH_TTL_MS = 60_000;
+const MAX_PREFETCH_CACHE_ENTRIES = 64;
+
+interface PrefetchedLayoutCommands {
+  readonly commands: ReadonlyArray<WorktreeLayoutCommand>;
+  readonly fetchedAt: number;
+}
+
+const prefetchedLayoutCache = new Map<string, PrefetchedLayoutCommands>();
+const prefetchedLayoutInFlight = new Map<
+  string,
+  Promise<ReadonlyArray<WorktreeLayoutCommand> | null>
+>();
+
+function layoutPrefetchKey(environmentId: EnvironmentId, projectId: ProjectId): string {
+  return `${environmentId}\u0000${projectId}`;
+}
+
+function readFreshPrefetchedLayout(
+  environmentId: EnvironmentId,
+  projectId: ProjectId,
+): PrefetchedLayoutCommands | undefined {
+  const key = layoutPrefetchKey(environmentId, projectId);
+  const entry = prefetchedLayoutCache.get(key);
+  if (entry === undefined) return undefined;
+  if (Date.now() - entry.fetchedAt > PREFETCH_TTL_MS) {
+    prefetchedLayoutCache.delete(key);
+    return undefined;
+  }
+  return entry;
+}
+
+function invalidateWorktreeLayoutApprovalCache(
+  environmentId: EnvironmentId,
+  projectId: ProjectId,
+): void {
+  const key = layoutPrefetchKey(environmentId, projectId);
+  prefetchedLayoutCache.delete(key);
+  prefetchedLayoutInFlight.delete(key);
+}
+
+/**
+ * Synchronous 0ms fast-path check: true when a recent draft prefetch already confirmed no
+ * unapproved worktree layout commands exist for `(environmentId, projectId)`.
+ */
+export function hasCachedApprovedWorktreeLayout(input: {
+  readonly environmentId: EnvironmentId;
+  readonly projectId: ProjectId;
+}): boolean {
+  if (!readEnvironmentScope(input.environmentId, AuthFilesystemReadScope)) return true;
+  const entry = readFreshPrefetchedLayout(input.environmentId, input.projectId);
+  return entry !== undefined && entry.commands.every((command) => command.approved);
+}
+
+/**
+ * Pre-fetches worktree layout command approval status when a draft composer mounts so pressing
+ * Enter hits an in-memory cache instead of blocking on a serial RPC round-trip (and hints the
+ * server to prewarm a standby worktree / provider session for the open draft).
+ */
+export function prefetchWorktreeLayoutApproval(input: {
+  readonly environmentId: EnvironmentId;
+  readonly projectId: ProjectId;
+  readonly draftKey?: string | null;
+}): void {
+  const { environmentId, projectId, draftKey } = input;
+  void draftKey;
+  if (!readEnvironmentScope(environmentId, AuthFilesystemReadScope)) return;
+  const key = layoutPrefetchKey(environmentId, projectId);
+  if (prefetchedLayoutInFlight.has(key)) return;
+  const request = runAtomCommand(
+    appAtomRegistry,
+    filesystemEnvironment.readLayoutCommands,
+    { environmentId, input: { projectId } },
+    { reportFailure: false, reportDefect: false },
+  )
+    .then((read) => {
+      if (read._tag !== "Success") return null;
+      prefetchedLayoutCache.delete(key);
+      prefetchedLayoutCache.set(key, {
+        commands: read.value.commands,
+        fetchedAt: Date.now(),
+      });
+      while (prefetchedLayoutCache.size > MAX_PREFETCH_CACHE_ENTRIES) {
+        const oldest = prefetchedLayoutCache.keys().next().value;
+        if (oldest === undefined) break;
+        prefetchedLayoutCache.delete(oldest);
+      }
+      return read.value.commands;
+    })
+    .catch(() => null)
+    .finally(() => {
+      if (prefetchedLayoutInFlight.get(key) === request) {
+        prefetchedLayoutInFlight.delete(key);
+      }
+    });
+  prefetchedLayoutInFlight.set(key, request);
+}
+
 /**
  * Before a worktree thread starts: when the project's layout commands are not approved as
  * written, shows them and records the user's approval. The server refuses unapproved commands
@@ -92,14 +190,25 @@ export async function ensureWorktreeLayoutApproved(input: {
 }): Promise<WorktreeLayoutApprovalOutcome> {
   const { environmentId, projectId } = input;
   if (!readEnvironmentScope(environmentId, AuthFilesystemReadScope)) return { status: "proceed" };
-  const read = await runAtomCommand(
-    appAtomRegistry,
-    filesystemEnvironment.readLayoutCommands,
-    { environmentId, input: { projectId } },
-    { reportFailure: false, reportDefect: false },
-  );
-  if (read._tag !== "Success") return { status: "proceed" };
-  const commands = read.value.commands.filter((command) => !command.approved);
+  const key = layoutPrefetchKey(environmentId, projectId);
+  let allCommands: ReadonlyArray<WorktreeLayoutCommand> | null | undefined =
+    readFreshPrefetchedLayout(environmentId, projectId)?.commands;
+  if (allCommands === undefined) {
+    const inFlight = prefetchedLayoutInFlight.get(key);
+    if (inFlight !== undefined) {
+      allCommands = await inFlight;
+    } else {
+      const read = await runAtomCommand(
+        appAtomRegistry,
+        filesystemEnvironment.readLayoutCommands,
+        { environmentId, input: { projectId } },
+        { reportFailure: false, reportDefect: false },
+      );
+      allCommands = read._tag === "Success" ? read.value.commands : null;
+    }
+  }
+  if (allCommands === null) return { status: "proceed" };
+  const commands = allCommands.filter((command) => !command.approved);
   if (commands.length === 0) return { status: "proceed" };
   // An approval would change nothing; the server's refusal names the policy.
   const policy = appAtomRegistry
@@ -118,6 +227,7 @@ export async function ensureWorktreeLayoutApproved(input: {
     };
   }
   if (!(await requestWorktreeLayoutApproval({ projectTitle: input.projectTitle, commands }))) {
+    invalidateWorktreeLayoutApprovalCache(environmentId, projectId);
     return { status: "cancelled" };
   }
   const approved = await runAtomCommand(
@@ -132,6 +242,7 @@ export async function ensureWorktreeLayoutApproved(input: {
     },
     { reportFailure: false },
   );
+  invalidateWorktreeLayoutApprovalCache(environmentId, projectId);
   if (approved._tag !== "Success") {
     const error = squashAtomCommandFailure(approved);
     return {

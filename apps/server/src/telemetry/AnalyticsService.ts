@@ -12,6 +12,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
 import * as Random from "effect/Random";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
@@ -193,6 +194,7 @@ export const make = Effect.gen(function* () {
   >({ server: new Set(), client: new Set() });
   // The background flush and the shutdown flush must not send the same batch at once.
   const flushLock = yield* Semaphore.make(1);
+  const flushSignal = yield* Queue.sliding<void>(1);
   const clientType = serverConfig.mode === "desktop" ? "desktop-app" : "cli-web-client";
   const hostPlatform = yield* HostProcess.Platform;
   const hostArchitecture = yield* HostProcess.Architecture;
@@ -226,6 +228,7 @@ export const make = Effect.gen(function* () {
 
         return [
           {
+            wasEmpty: current.length === 0,
             size: next.length,
             dropped: next.length !== appended.length,
           } as const,
@@ -372,6 +375,9 @@ export const make = Effect.gen(function* () {
         properties,
         options?.anonymous === true,
       );
+      if (enqueueResult.wasEmpty) {
+        Queue.offerUnsafe(flushSignal, undefined);
+      }
       if (enqueueResult.dropped) {
         yield* Effect.logDebug("analytics buffer full; dropping oldest event", {
           size: enqueueResult.size,
@@ -405,9 +411,21 @@ export const make = Effect.gen(function* () {
     ),
   );
 
-  yield* Effect.forever(Effect.sleep(FLUSH_INTERVAL_MS).pipe(Effect.andThen(flushWhenDue)), {
-    disableYield: true,
-  }).pipe(Effect.forkScoped);
+  // Demand-driven flush loop: park indefinitely when buffer and retry queue are empty (0 wakeups/s).
+  yield* Effect.forever(
+    Effect.gen(function* () {
+      const [buffer, delivery] = yield* Effect.all([Ref.get(bufferRef), Ref.get(deliveryRef)]);
+      if (buffer.length === 0 && delivery.failedBatch.length === 0) {
+        yield* Queue.take(flushSignal);
+        return;
+      }
+      const now = yield* Clock.currentTimeMillis;
+      const waitMs = Math.max(FLUSH_INTERVAL_MS, delivery.retryAt - now);
+      yield* Effect.sleep(waitMs);
+      yield* flushWhenDue;
+    }),
+    { disableYield: true },
+  ).pipe(Effect.forkScoped);
 
   yield* Effect.addFinalizer(() =>
     flush.pipe(Effect.timeout(SHUTDOWN_FLUSH_TIMEOUT), Effect.ignore),

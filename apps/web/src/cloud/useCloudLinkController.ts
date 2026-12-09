@@ -1,5 +1,4 @@
 import { useAtomValue } from "@effect/atom-react";
-import { useAuth } from "@clerk/react";
 import { findErrorTraceId, thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { AuthRelayReadScope, AuthRelayWriteScope, type EnvironmentId } from "@t3tools/contracts";
 import { ManagedRelay } from "@t3tools/client-runtime/relay";
@@ -12,6 +11,7 @@ import * as Schema from "effect/Schema";
 import { useState } from "react";
 import { msg } from "gt-react";
 
+import { useClerkAuth } from "../components/clerk/clerkBridge";
 import { toastManager } from "../components/ui/toast";
 import { m } from "../i18n/messages";
 import { stackedThreadToast } from "../components/ui/toastHelpers";
@@ -54,7 +54,7 @@ function tunnelLimitFromLinkFailure(cause: unknown): number | null {
 }
 
 export function useCloudLinkController(environmentId: EnvironmentId | null) {
-  const { getToken, isSignedIn } = useAuth();
+  const { getToken, isSignedIn } = useClerkAuth();
   const refreshRelayEnvironments = useAtomCommand(relayEnvironmentDiscovery.refresh, {
     reportFailure: false,
   });

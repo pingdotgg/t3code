@@ -169,16 +169,44 @@ export function remoteFallbackEditors(identity: BrowserIdentity): ReadonlyArray<
   return os === "iOS" || os === "Android" ? [] : REMOTE_FALLBACK_EDITORS;
 }
 
-// Probed once per page: installed editors rarely change, and the probe spawns processes.
+const REMOTE_EDITOR_PROBE_DELAY_MS = 2_000;
+const REMOTE_EDITOR_PROBE_IDLE_TIMEOUT_MS = 1_000;
+
+// Probed once per page after boot settles: installed editors rarely change, and the probe spawns processes.
 const remoteCapableEditorsAtom = Atom.make((get): ReadonlyArray<EditorId> => {
-  const probe = window.desktopBridge?.probeRemoteEditors;
-  probe?.().then(
-    (ids) => {
-      const remoteCapable = ids.filter((id) => REMOTE_CAPABLE_EDITOR_IDS.includes(id));
-      if (remoteCapable.length > 0) get.setSelf(remoteCapable);
-    },
-    () => undefined,
-  );
+  const probe =
+    typeof window === "undefined" ? undefined : window.desktopBridge?.probeRemoteEditors;
+  if (probe !== undefined) {
+    let cancelled = false;
+    let idleHandle: number | null = null;
+    const runProbe = () => {
+      if (cancelled) return;
+      void probe().then(
+        (ids) => {
+          if (cancelled) return;
+          const remoteCapable = ids.filter((id) => REMOTE_CAPABLE_EDITOR_IDS.includes(id));
+          if (remoteCapable.length > 0) get.setSelf(remoteCapable);
+        },
+        () => undefined,
+      );
+    };
+    const timerId = window.setTimeout(() => {
+      if (typeof window.requestIdleCallback === "function") {
+        idleHandle = window.requestIdleCallback(runProbe, {
+          timeout: REMOTE_EDITOR_PROBE_IDLE_TIMEOUT_MS,
+        });
+      } else {
+        runProbe();
+      }
+    }, REMOTE_EDITOR_PROBE_DELAY_MS);
+    get.addFinalizer(() => {
+      cancelled = true;
+      window.clearTimeout(timerId);
+      if (idleHandle !== null && typeof window.cancelIdleCallback === "function") {
+        window.cancelIdleCallback(idleHandle);
+      }
+    });
+  }
   return remoteFallbackEditors(navigator);
 }).pipe(Atom.keepAlive, Atom.withLabel("remote-capable-editors"));
 

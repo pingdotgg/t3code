@@ -4,6 +4,7 @@ import { urlAttributes } from "html-url-attributes";
 import type { ReactElement } from "react";
 import { Fragment, jsx, jsxs } from "react/jsx-runtime";
 
+import { registerRendererPreCompactCleanupListener } from "../../lib/rendererIdleHeapCompaction";
 import { wordsHast, type WordsHastOptions } from "../../markdown/wordsHast";
 import { rehypeSpeechOffsets } from "../../speech/rehypeSpeechOffsets";
 
@@ -17,8 +18,8 @@ interface MarkdownRendererOptions {
 
 // Elements are immutable, so a remount (a thread switch, a row scrolled back into view)
 // reuses one instead of parsing again. Parsing is most of the cost of rendering markdown.
-// An element and the hast it keeps hold about 20 bytes per source character, so ~10 MB.
-const MAX_CACHED_CHARS = 500_000;
+// An element and the hast it keeps hold about 20 bytes per source character, so ~3 MB.
+const MAX_CACHED_CHARS = 150_000;
 interface Rendered {
   readonly tree: Root;
   element?: ReactElement;
@@ -27,6 +28,11 @@ const rendered = new Map<string, Rendered>();
 let cachedChars = 0;
 let nextRendererId = 0;
 const addSpeechOffsets = rehypeSpeechOffsets();
+
+registerRendererPreCompactCleanupListener(() => {
+  rendered.clear();
+  cachedChars = 0;
+});
 
 // A short block still holds a whole element tree.
 const ENTRY_OVERHEAD_CHARS = 200;

@@ -14,12 +14,10 @@ import {
   type MouseEvent as ReactMouseEvent,
 } from "react";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { useShallow } from "zustand/react/shallow";
 import { terminalContextDisplayLabels } from "~/lib/terminalContext";
 import { cn } from "~/lib/utils";
 import { markdownProseDirection } from "~/textDirection";
-import { useTerminalLabelsByThreadKey } from "~/state/terminalSessions";
 import { resolveSidebarRowAccessibility } from "../Sidebar.logic";
 import { ProjectFavicon, type ProjectFaviconProject } from "../ProjectFavicon";
 import {
@@ -76,44 +74,7 @@ const EMPTY_COMPOSER_PARTS = {
   reviewComments: [],
 } as const;
 
-const EMPTY_ENVIRONMENT_IDS: ReadonlyArray<EnvironmentId> = [];
-const EMPTY_WANTED_THREAD_KEYS: ReadonlySet<string> = new Set();
 const EMPTY_PROJECTS: ReadonlyArray<EnvironmentProject> = [];
-
-/** Terminal labels for draft threads; an unsent draft stays listed while it has a terminal. */
-export function useDraftTerminalLabels(): ReadonlyMap<string, string> {
-  const draftRefsKey = useComposerDraftStore((store) => {
-    const refs: Array<[EnvironmentId, ThreadId]> = [];
-    for (const session of Object.values(store.draftThreadsByThreadKey)) {
-      if (session.promotedTo == null) refs.push([session.environmentId, session.threadId]);
-    }
-    if (refs.length === 0) return "";
-    refs.sort((left, right) =>
-      left[0] === right[0] ? left[1].localeCompare(right[1]) : left[0].localeCompare(right[0]),
-    );
-    return JSON.stringify(refs);
-  });
-  const { environmentIds, wantedThreadKeys } = (() => {
-    if (draftRefsKey === "") {
-      return {
-        environmentIds: EMPTY_ENVIRONMENT_IDS,
-        wantedThreadKeys: EMPTY_WANTED_THREAD_KEYS,
-      };
-    }
-    const refs = JSON.parse(draftRefsKey) as Array<[EnvironmentId, ThreadId]>;
-    const envIds = new Set<EnvironmentId>();
-    const threadKeys = new Set<string>();
-    for (const [environmentId, threadId] of refs) {
-      envIds.add(environmentId);
-      threadKeys.add(`${environmentId}:${threadId}`);
-    }
-    return {
-      environmentIds: [...envIds],
-      wantedThreadKeys: threadKeys,
-    };
-  })();
-  return useTerminalLabelsByThreadKey(environmentIds, wantedThreadKeys);
-}
 
 export function draftTerminalLabel(
   session: DraftSessionState,
@@ -351,7 +312,13 @@ export const SidebarDraftBlock = memo(function SidebarDraftBlock(props: {
     source: ContextMenuSource,
   ) => void;
 }) {
-  const draftThreadsByThreadKey = useComposerDraftStore((store) => store.draftThreadsByThreadKey);
+  const draftThreadsByThreadKey = useComposerDraftStore(
+    useShallow((store) =>
+      Object.fromEntries(
+        props.draftIds.map((draftId) => [draftId, store.draftThreadsByThreadKey[draftId]] as const),
+      ),
+    ),
+  );
   const draftsByThreadKey = useComposerDraftStore(
     useShallow((store) =>
       Object.fromEntries(

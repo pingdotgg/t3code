@@ -81,12 +81,92 @@ export function startTimelinePositionRestore({
     onPositioned(listIdentityKey);
     return () => {};
   }
+  if (position?.atEnd !== false && listOpenedOn === listIdentityKey) {
+    // initialScrollAtEnd already positioned this target at the end.
+    if (releaseForFind) viewport.navigate({ releasesFollow: true });
+    onPositioned(listIdentityKey);
+    return () => {};
+  }
   let cancelled = false;
+  const settlesAtEnd = position?.atEnd !== false;
   const rows = list.getState().data as ReadonlyArray<MessagesTimelineRow>;
-  const index = position ? rows.findIndex((row) => row.id === position.rowId) : -1;
+  const savedPosition = position;
+  const index =
+    !settlesAtEnd && savedPosition ? rows.findIndex((row) => row.id === savedPosition.rowId) : -1;
   // Reading history or finding: follow lets go before the restore claims the viewport.
-  if (position?.atEnd === false || releaseForFind) viewport.navigate({ releasesFollow: true });
+  if (savedPosition?.atEnd === false || releaseForFind) viewport.navigate({ releasesFollow: true });
   const releaseScrollHold = viewport.holdProgrammaticScroll();
+  if (settlesAtEnd || !savedPosition) {
+    const scrollNode = list.getScrollableNode() ?? viewport.scrollNode;
+    const scrolling = list.scrollToEnd({ animated: false });
+    const listState = list.getState();
+    const contentMatchesDom =
+      typeof listState.contentLength !== "number" ||
+      !Number.isFinite(listState.contentLength) ||
+      listState.contentLength <= scrollNode.scrollHeight + 2;
+    const isAtBottom = () =>
+      scrollNode.scrollHeight <= scrollNode.clientHeight + 2 ||
+      scrollNode.scrollHeight - scrollNode.scrollTop - scrollNode.clientHeight <= 2;
+    if (contentMatchesDom) {
+      if (!isAtBottom()) {
+        scrollNode.scrollTop = scrollNode.scrollHeight;
+      }
+      if (isAtBottom()) {
+        if (
+          scrolling !== null &&
+          scrolling !== undefined &&
+          typeof (scrolling as PromiseLike<unknown>).then === "function"
+        ) {
+          void Promise.resolve(scrolling).finally(releaseScrollHold);
+        } else {
+          releaseScrollHold();
+        }
+        onPositioned(listIdentityKey);
+        return releaseScrollHold;
+      }
+    }
+    const stop = () => {
+      cancelled = true;
+      releaseScrollHold();
+      unsubscribe();
+    };
+    const unsubscribe = viewport.subscribe(() => {
+      if (cancelled) return;
+      stop();
+      void list.scrollToOffset({ offset: viewport.scrollNode.scrollTop, animated: false });
+      onPositioned(listIdentityKey);
+    });
+    const finish = () => {
+      stop();
+      onPositioned(listIdentityKey);
+    };
+    const finishSettling = async () => {
+      if (cancelled) return;
+      const element = list.getScrollableNode();
+      // When already positioned at the measured end, skip the multi-rAF settle loop;
+      // maintainScrollAtEnd keeps the list pinned as rows finish measuring.
+      if (
+        element &&
+        (element.scrollHeight <= element.clientHeight + 2 ||
+          element.scrollHeight - element.scrollTop - element.clientHeight <= 2)
+      ) {
+        finish();
+        return;
+      }
+      await settleListScroll(list, measuredEndOffset, () => cancelled);
+      if (!cancelled) finish();
+    };
+    if (
+      scrolling !== null &&
+      scrolling !== undefined &&
+      typeof (scrolling as PromiseLike<unknown>).then === "function"
+    ) {
+      void Promise.resolve(scrolling).then(finishSettling);
+    } else {
+      void finishSettling();
+    }
+    return stop;
+  }
   const stop = () => {
     cancelled = true;
     releaseScrollHold();
@@ -103,31 +183,23 @@ export function startTimelinePositionRestore({
     onPositioned(listIdentityKey);
   };
   const scrolling =
-    position?.atEnd === false
-      ? index >= 0
-        ? list.scrollToIndex({
-            index,
-            animated: false,
-            viewPosition: 0,
-            viewOffset: -position.offsetWithinRow,
-          })
-        : list.scrollToOffset({ offset: position.scrollOffset, animated: false })
-      : // initialScrollAtEnd measured this target; scrollToEnd would replace it with an estimate.
-        listOpenedOn === listIdentityKey
-        ? undefined
-        : list.scrollToEnd({ animated: false });
-  const settlesAtEnd = position?.atEnd !== false && scrolling !== undefined;
-  void Promise.resolve(scrolling).then(async () => {
+    index >= 0
+      ? list.scrollToIndex({
+          index,
+          animated: false,
+          viewPosition: 0,
+          viewOffset: -savedPosition.offsetWithinRow,
+        })
+      : list.scrollToOffset({ offset: savedPosition.scrollOffset, animated: false });
+  const finishSettling = async () => {
     if (cancelled) return;
-    if (settlesAtEnd) {
-      await settleListScroll(list, measuredEndOffset, () => cancelled);
-    } else if (position?.atEnd === false && index >= 0) {
+    if (index >= 0) {
       // Keep the saved row mounted until its measured position and the DOM agree.
       await settleListScroll(
         list,
         (element) => {
           const state = list.getState();
-          const rowIndex = state.indexByKey(position.rowId);
+          const rowIndex = state.indexByKey(savedPosition.rowId);
           const row = rowIndex === undefined ? undefined : state.elementAtIndex(rowIndex);
           if (!row) return undefined;
           return Math.max(
@@ -136,7 +208,7 @@ export function startTimelinePositionRestore({
               element.scrollTop +
                 row.getBoundingClientRect().top -
                 element.getBoundingClientRect().top +
-                position.offsetWithinRow,
+                savedPosition.offsetWithinRow,
               measuredEndOffset(element),
             ),
           );
@@ -145,6 +217,15 @@ export function startTimelinePositionRestore({
       );
     }
     if (!cancelled) finish();
-  });
+  };
+  if (
+    scrolling !== null &&
+    scrolling !== undefined &&
+    typeof (scrolling as PromiseLike<unknown>).then === "function"
+  ) {
+    void Promise.resolve(scrolling).then(finishSettling);
+  } else {
+    void finishSettling();
+  }
   return stop;
 }

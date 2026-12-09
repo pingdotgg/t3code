@@ -1,19 +1,19 @@
 import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
-import { createFileRoute, useRouter } from "@tanstack/react-router";
+import { createFileRoute, redirect, useRouter } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { isElectron } from "../env";
-import { NoProjectsHero } from "../components/NoProjectsHero";
 import { sortScopedProjectsForSidebar } from "../components/Sidebar.logic";
+import { ElectronClerkBoundary } from "../components/clerk/DeferredElectronAuth";
 import { Button } from "../components/ui/button";
-import { HostedEmptyState } from "../components/HostedEmptyState";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "../components/ui/empty";
 import { SidebarInset } from "../components/ui/sidebar";
 import { WorkspacePageHeader } from "../components/WorkspacePageHeader";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
+import { tryOpenBootDraft } from "../lib/bootDraftRedirect";
 import {
   readProject,
   useAllEnvironmentShellsBootstrapped,
@@ -21,6 +21,29 @@ import {
   useVisibleThreadShells,
 } from "../state/entities";
 import { useEnvironments } from "../state/environments";
+import { readBootPrimaryProjects } from "../state/shell";
+
+const LazyHostedEmptyState = lazy(() =>
+  import("../components/HostedEmptyState").then((module) => ({
+    default: module.HostedEmptyState,
+  })),
+);
+
+const LazyNoProjectsHero = lazy(() =>
+  import("../components/NoProjectsHero").then((module) => ({
+    default: module.NoProjectsHero,
+  })),
+);
+
+function tryOpenBootDraftRedirect() {
+  const draftId = tryOpenBootDraft();
+  if (draftId === null) return null;
+  return redirect({
+    to: "/draft/$draftId",
+    params: { draftId },
+    replace: true,
+  });
+}
 
 function ChatIndexRouteView() {
   const { authGateState } = Route.useRouteContext();
@@ -28,14 +51,23 @@ function ChatIndexRouteView() {
 
   if (authGateState.status === "hosted-static") {
     if (!isReady) return null;
-    if (environments.length === 0) return <HostedEmptyState />;
+    if (environments.length === 0) {
+      return (
+        <ElectronClerkBoundary>
+          <Suspense fallback={null}>
+            <LazyHostedEmptyState />
+          </Suspense>
+        </ElectronClerkBoundary>
+      );
+    }
   }
 
   return <IndexDraftLanding />;
 }
 
 function IndexDraftLanding() {
-  const projects = useProjects();
+  const liveProjects = useProjects();
+  const projects = liveProjects.length > 0 ? liveProjects : readBootPrimaryProjects();
   const threads = useVisibleThreadShells();
   const bootstrapped = useAllEnvironmentShellsBootstrapped();
   const handleNewThread = useNewThreadHandler();
@@ -88,7 +120,11 @@ function IndexDraftLanding() {
     ) : null;
   }
   // A pending environment cannot prove the workspace is empty.
-  return bootstrapped ? <NoProjectsHero /> : null;
+  return bootstrapped ? (
+    <Suspense fallback={null}>
+      <LazyNoProjectsHero />
+    </Suspense>
+  ) : null;
 }
 
 function DraftStartError({ onRetry }: { readonly onRetry: () => void }) {
@@ -122,5 +158,13 @@ function DraftStartError({ onRetry }: { readonly onRetry: () => void }) {
 }
 
 export const Route = createFileRoute("/_chat/")({
+  beforeLoad: ({ context }) => {
+    if (context.authGateState.status === "authenticated") {
+      const bootDraftRedirect = tryOpenBootDraftRedirect();
+      if (bootDraftRedirect !== null) {
+        throw bootDraftRedirect;
+      }
+    }
+  },
   component: ChatIndexRouteView,
 });

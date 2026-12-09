@@ -112,12 +112,58 @@ type RenderOptions = Omit<WordsRenderOptions, "frontmatter">;
 const decoder = new TextDecoder();
 const encoder = new TextEncoder();
 
-// Browsers can disable WebAssembly (JIT off by policy, CSP); renderToHtml then falls back below.
-try {
-  initWords(new WebAssembly.Module(wordsWasm));
-} catch {}
+// Pre-compile WASM off-thread when idle, falling back to sync compilation if markdown renders first.
+// Browsers can disable WebAssembly (JIT off, CSP) or disallow sync main-thread compilation of large
+// modules; renderToHtml then falls back below until async compilation completes.
+let wordsInitialized = false;
+let syncWordsInitFailed = false;
+let asyncWordsPrecompileStarted = false;
+
+function initializeWordsWithModule(module: WebAssembly.Module): void {
+  if (wordsInitialized) return;
+  initWords(module);
+  wordsInitialized = true;
+}
+
+function startAsyncWordsPrecompile(): void {
+  if (
+    wordsInitialized ||
+    asyncWordsPrecompileStarted ||
+    typeof WebAssembly === "undefined" ||
+    typeof WebAssembly.compile !== "function"
+  ) {
+    return;
+  }
+  asyncWordsPrecompileStarted = true;
+  void WebAssembly.compile(wordsWasm)
+    .then((module) => {
+      try {
+        initializeWordsWithModule(module);
+      } catch {}
+    })
+    .catch(() => {});
+}
+
+function ensureWordsInitialized(): void {
+  if (wordsInitialized || syncWordsInitFailed) return;
+  try {
+    initializeWordsWithModule(new WebAssembly.Module(wordsWasm));
+  } catch {
+    syncWordsInitFailed = true;
+    startAsyncWordsPrecompile();
+  }
+}
+
+if (typeof window !== "undefined") {
+  if (typeof window.requestIdleCallback === "function") {
+    window.requestIdleCallback(startAsyncWordsPrecompile, { timeout: 2_000 });
+  } else {
+    window.setTimeout(startAsyncWordsPrecompile, 500);
+  }
+}
 
 function renderToHtml(markdown: string, options: RenderOptions): Uint8Array {
+  ensureWordsInitialized();
   try {
     return wordsRenderToHtml(markdown, options);
   } catch {

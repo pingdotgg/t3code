@@ -23,7 +23,7 @@ import { useAllEnvironmentShellsBootstrapped, useProjects } from "../../state/en
 import { useEnvironments } from "../../state/environments";
 import { environmentProjects } from "../../state/projects";
 import { primaryServerConfigAtom, primaryServerWelcomeAtom } from "../../state/server";
-import { environmentShell } from "../../state/shell";
+import { environmentShell, syncBootPrimaryShellSeed } from "../../state/shell";
 import { environmentThreadShells } from "../../state/threads";
 import { Button } from "../ui/button";
 
@@ -140,6 +140,15 @@ export function FirstRunGate({
     });
     if (transitioned !== gateState) setGateState(transitioned);
   }
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- caches primary environment projects for fast warm relaunch before the live shell connects
+  useEffect(() => {
+    if (!primaryShellLive || primaryEnvironmentId === null) return;
+    const primaryProjects = projects
+      .filter((project) => project.environmentId === primaryEnvironmentId)
+      .map(({ environmentId: _environmentId, isScratch: _isScratch, ...shell }) => shell);
+    syncBootPrimaryShellSeed(primaryEnvironmentId, primaryProjects);
+  }, [primaryEnvironmentId, primaryShellLive, projects]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- persists onboarding completion to settings once the gate settles on skipping the wizard
   useEffect(() => {

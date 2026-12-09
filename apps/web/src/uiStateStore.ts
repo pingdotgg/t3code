@@ -4,6 +4,8 @@ import * as Schema from "effect/Schema";
 import { create } from "zustand";
 import { normalizeProjectPathForComparison } from "@t3tools/client-runtime/state/projects";
 
+import { registerRendererPreCompactCleanupListener } from "./lib/rendererIdleHeapCompaction";
+
 export const PERSISTED_STATE_KEY = "t3code:ui-state:v1";
 const LEGACY_PERSISTED_STATE_KEYS = [
   "t3code:renderer-state:v8",
@@ -97,17 +99,31 @@ function sanitizeOptionalKey(value: unknown): string | null {
 
 const isPullRequestMergeMethod = Schema.is(PullRequestMergeMethod);
 
+const MAX_THREAD_LAST_VISITED_ENTRIES = 64;
+
+function pruneThreadLastVisited(
+  record: Record<string, string>,
+  maxEntries: number = MAX_THREAD_LAST_VISITED_ENTRIES,
+): Record<string, string> {
+  const entries = Object.entries(record);
+  if (entries.length <= maxEntries) return record;
+  entries.sort((left, right) => Date.parse(right[1]) - Date.parse(left[1]));
+  return Object.fromEntries(entries.slice(0, maxEntries));
+}
+
 function sanitizeTimestampRecord(value: unknown): Record<string, string> {
   if (!value || typeof value !== "object") {
     return {};
   }
-  return Object.fromEntries(
-    Object.entries(value).filter(
-      (entry): entry is [string, string] =>
-        entry[0].length > 0 &&
-        typeof entry[1] === "string" &&
-        entry[1].length > 0 &&
-        Number.isFinite(Date.parse(entry[1])),
+  return pruneThreadLastVisited(
+    Object.fromEntries(
+      Object.entries(value).filter(
+        (entry): entry is [string, string] =>
+          entry[0].length > 0 &&
+          typeof entry[1] === "string" &&
+          entry[1].length > 0 &&
+          Number.isFinite(Date.parse(entry[1])),
+      ),
     ),
   );
 }
@@ -220,10 +236,10 @@ export function markThreadVisited(state: UiState, threadId: string, visitedAt: s
   }
   return {
     ...state,
-    threadLastVisitedAtById: {
+    threadLastVisitedAtById: pruneThreadLastVisited({
       ...state.threadLastVisitedAtById,
       [threadId]: visitedAt,
-    },
+    }),
   };
 }
 
@@ -245,10 +261,10 @@ export function markThreadUnread(
   }
   return {
     ...state,
-    threadLastVisitedAtById: {
+    threadLastVisitedAtById: pruneThreadLastVisited({
       ...state.threadLastVisitedAtById,
       [threadId]: unreadVisitedAt,
-    },
+    }),
   };
 }
 
@@ -394,6 +410,13 @@ export const useUiStateStore = create<UiStateStore>((set) => ({
 }));
 
 useUiStateStore.subscribe((state) => debouncedPersistState.maybeExecute(state));
+
+registerRendererPreCompactCleanupListener(() => {
+  useUiStateStore.setState((state) => {
+    const pruned = pruneThreadLastVisited(state.threadLastVisitedAtById);
+    return pruned === state.threadLastVisitedAtById ? state : { threadLastVisitedAtById: pruned };
+  });
+});
 
 if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
   window.addEventListener("beforeunload", () => {

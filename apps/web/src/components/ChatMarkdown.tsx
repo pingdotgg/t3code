@@ -130,7 +130,8 @@ import {
   usePreferredEditor,
 } from "../editorPreferences";
 import { openInEditorMenuLabel } from "../editorLabels";
-import { useDiffThemeName } from "../lib/diffRendering";
+import { useDiffThemeName } from "../lib/diffThemeName";
+import { registerRendererPreCompactCleanupListener } from "../lib/rendererIdleHeapCompaction";
 import { RenderErrorBoundary } from "./RenderErrorBoundary";
 import { useRenderedAppearance } from "../hooks/useTheme";
 import { useClientSettings } from "../hooks/useSettings";
@@ -577,6 +578,15 @@ function hasInsightText(text: string): boolean {
   insightTextCache.push({ text, found });
   return found;
 }
+
+registerRendererPreCompactCleanupListener(() => {
+  finishedBlockFileLinkPathsByConfig.clear();
+  cachedBlockChars = 0;
+  closedPrefixFilePathsCache.length = 0;
+  fileLinkParentSuffixMapCache.clear();
+  insightTextCache.length = 0;
+  shownStreamingIds.clear();
+});
 
 function cachedBlockPaths(
   config: string,

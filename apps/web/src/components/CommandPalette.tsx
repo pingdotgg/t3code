@@ -345,45 +345,62 @@ function openIntentView(
 
 const NEW_THREAD_NO_PROJECT_VALUE = "new-thread-in:no-project";
 
-export function CommandPalette({ children }: { children: ReactNode }) {
+function StandaloneCommandPaletteMount() {
   useCommandPaletteMount();
+  return null;
+}
+
+export function CommandPalette({ children }: { children?: ReactNode }) {
+  const parentComposerHandleRef = useComposerHandleContext();
+  const isStandalone = parentComposerHandleRef === null;
+  const fallbackComposerHandleRef = useRef<ChatComposerHandle | null>(null);
   const state = useCommandPaletteStore();
   const setOpen = (open: boolean) => dispatchCommandPalette({ _tag: "SetOpen", open });
   const openChildSearch = (mode: "files" | "content", context: CommandPaletteReturnContext) =>
     dispatchCommandPalette({ _tag: "OpenChildSearch", mode, context });
-  const composerHandleRef = useRef<ChatComposerHandle | null>(null);
 
-  return (
-    <ComposerHandleContext value={composerHandleRef}>
-      <ThreadContextDragGhost />
-      <CommandDialog
-        open={state.open}
-        onOpenChange={(open, eventDetails) => {
-          // Held Escape emits repeat keydowns; only a fresh press should step back or close.
-          if (!open && eventDetails.reason === "escape-key" && eventDetails.event.repeat) {
-            eventDetails.cancel();
-            return;
-          }
-          if (!open && eventDetails.reason === "escape-key" && state.mode !== "command") {
-            eventDetails.cancel();
-            dispatchCommandPalette({ _tag: "BackToCommand" });
-            return;
-          }
-          setOpen(open);
-        }}
-      >
+  const dialog = (
+    <CommandDialog
+      open={state.open}
+      onOpenChange={(open, eventDetails) => {
+        // Held Escape emits repeat keydowns; only a fresh press should step back or close.
+        if (!open && eventDetails.reason === "escape-key" && eventDetails.event.repeat) {
+          eventDetails.cancel();
+          return;
+        }
+        if (!open && eventDetails.reason === "escape-key" && state.mode !== "command") {
+          eventDetails.cancel();
+          dispatchCommandPalette({ _tag: "BackToCommand" });
+          return;
+        }
+        setOpen(open);
+      }}
+    >
+      {children ? (
         <div className="contents" inert={state.open}>
           {children}
         </div>
-        <CommandPaletteDialog
-          mode={state.mode}
-          session={state.session}
-          openIntent={state.openIntent}
-          setOpen={setOpen}
-          openChildSearch={openChildSearch}
-          initialContext={state.restoredSearch}
-        />
-      </CommandDialog>
+      ) : null}
+      <CommandPaletteDialog
+        mode={state.mode}
+        session={state.session}
+        openIntent={state.openIntent}
+        setOpen={setOpen}
+        openChildSearch={openChildSearch}
+        initialContext={state.restoredSearch}
+      />
+    </CommandDialog>
+  );
+
+  if (!isStandalone) {
+    return dialog;
+  }
+
+  return (
+    <ComposerHandleContext value={fallbackComposerHandleRef}>
+      <StandaloneCommandPaletteMount />
+      <ThreadContextDragGhost />
+      {dialog}
     </ComposerHandleContext>
   );
 }

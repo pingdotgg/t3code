@@ -36,6 +36,8 @@ import {
   DialogFooter,
 } from "./ui/dialog";
 
+export type { SnoozeChoice as CustomSnoozeChoice } from "./customSnoozeDialogStore";
+
 function startOfLocalDay(ms: number) {
   const day = new Date(ms);
   day.setHours(0, 0, 0, 0);

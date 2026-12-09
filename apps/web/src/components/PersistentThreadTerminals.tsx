@@ -9,7 +9,7 @@ import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { projectScriptCwd, projectScriptRuntimeEnv } from "@t3tools/shared/projectScripts";
 import { resolveTerminalSessionLabel } from "@t3tools/shared/terminalLabelsCopy";
 import { useMessages } from "gt-react";
-import { lazy, memo, Suspense, useEffect } from "react";
+import { lazy, memo, Suspense, useEffect, useState } from "react";
 import { useComposerDraftStore } from "../composerDraftStore";
 import { useStableCallback } from "../hooks/useStableCallback";
 import { preloadChunk, trackRequiredChunkLoad } from "../lib/chunkReloadGuard";
@@ -202,7 +202,11 @@ export const PersistentThreadTerminalDrawer = memo(function PersistentThreadTerm
     onAddTerminalContext(selection);
   };
 
-  if (!project || (!terminalUiState.terminalOpen && !active) || !cwd) {
+  const hasActiveDrawerNeed = terminalUiState.terminalOpen || drawerTerminalSessions.length > 0;
+  const [hasOpenedDrawer, setHasOpenedDrawer] = useState(hasActiveDrawerNeed);
+  if (hasActiveDrawerNeed && !hasOpenedDrawer) setHasOpenedDrawer(true);
+
+  if (!project || (!terminalUiState.terminalOpen && !active) || !cwd || !hasOpenedDrawer) {
     return null;
   }
 

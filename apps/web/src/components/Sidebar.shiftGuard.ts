@@ -20,6 +20,23 @@ function editsText(event: KeyboardEvent) {
   return editable && event.key !== "Enter" && !event.ctrlKey && !event.metaKey && !event.altKey;
 }
 
+function collectChildren(list: HTMLElement): HTMLElement[] {
+  const children: HTMLElement[] = [];
+  for (let index = 0; index < list.children.length; index += 1) {
+    const child = list.children[index];
+    if (child instanceof HTMLElement) children.push(child);
+  }
+  return children;
+}
+
+function sameChildren(previous: readonly HTMLElement[], next: readonly HTMLElement[]): boolean {
+  if (previous.length !== next.length) return false;
+  for (let index = 0; index < next.length; index += 1) {
+    if (previous[index] !== next[index]) return false;
+  }
+  return true;
+}
+
 function readTops(list: HTMLElement) {
   const tops = new Map<HTMLElement, number>();
   // Include list.offsetTop so hiding the empty state above the list keeps bottom-aligned rows invariant.
@@ -38,7 +55,10 @@ function readTops(list: HTMLElement) {
  */
 export function createSidebarShiftGuard(list: HTMLElement) {
   const view = list.ownerDocument.defaultView;
-  let tops = readTops(list);
+  let prevChildren = collectChildren(list);
+  let tops: Map<HTMLElement, number> | null = null;
+  let baselineFrame: number | null = null;
+  let disposed = false;
   const movedAt = new WeakMap<Element, number>();
   let lastInputAt = Number.NEGATIVE_INFINITY;
   // Pointers still down on a dropped press. Only their own release or cancel ends the drop, so
@@ -46,6 +66,28 @@ export function createSidebarShiftGuard(list: HTMLElement) {
   const heldDrops = new Set<number>();
   let pressDropped = false;
   let releasedDrop: number | null = null;
+
+  const cancelBaselineFrame = () => {
+    if (baselineFrame !== null) {
+      cancelAnimationFrame(baselineFrame);
+      baselineFrame = null;
+    }
+  };
+  const scheduleBaseline = () => {
+    if (disposed || baselineFrame !== null) return;
+    if (typeof requestAnimationFrame === "function") {
+      baselineFrame = requestAnimationFrame(() => {
+        baselineFrame = null;
+        if (disposed) return;
+        prevChildren = collectChildren(list);
+        tops = readTops(list);
+      });
+    } else {
+      prevChildren = collectChildren(list);
+      tops = readTops(list);
+    }
+  };
+  scheduleBaseline();
 
   const rowOf = (target: EventTarget | null) => {
     let node = target instanceof Node ? target : null;
@@ -110,23 +152,51 @@ export function createSidebarShiftGuard(list: HTMLElement) {
 
   return {
     update() {
-      const next = readTops(list);
+      if (disposed) return;
+      const nextChildren = collectChildren(list);
+      if (sameChildren(prevChildren, nextChildren)) return;
       const now = performance.now();
       // A list filling from empty slid nothing under the pointer.
-      const ownMove = tops.size === 0 || now - lastInputAt < OWN_INPUT_WINDOW_MS;
-      for (const [row, top] of next) {
-        const previous = tops.get(row);
-        if (previous === top) continue;
-        // A nudge of under half a row, such as a header settling, still leaves the row the pointer
-        // aimed at under it.
-        if (previous !== undefined && Math.abs(top - previous) * 2 < row.offsetHeight) continue;
-        // The latest move decides: one the user caused clears an earlier mark.
-        if (ownMove) movedAt.delete(row);
-        else movedAt.set(row, now);
+      const ownMove =
+        (tops !== null ? tops.size === 0 : prevChildren.length === 0) ||
+        now - lastInputAt < OWN_INPUT_WINDOW_MS;
+      if (ownMove) {
+        // The latest move decides: one the user caused clears earlier marks without forcing layout.
+        for (const row of nextChildren) movedAt.delete(row);
+        prevChildren = nextChildren;
+        tops = null;
+        scheduleBaseline();
+        return;
       }
+      cancelBaselineFrame();
+      const next = readTops(list);
+      if (tops !== null) {
+        for (const [row, top] of next) {
+          const previous = tops.get(row);
+          if (previous === top) continue;
+          // A nudge of under half a row, such as a header settling, still leaves the row the pointer
+          // aimed at under it.
+          if (previous !== undefined && Math.abs(top - previous) * 2 < row.offsetHeight) continue;
+          movedAt.set(row, now);
+        }
+      } else {
+        const previousIndexByRow = new Map<HTMLElement, number>();
+        for (let index = 0; index < prevChildren.length; index += 1) {
+          previousIndexByRow.set(prevChildren[index]!, index);
+        }
+        for (let index = 0; index < nextChildren.length; index += 1) {
+          const row = nextChildren[index]!;
+          if (previousIndexByRow.get(row) !== index) {
+            movedAt.set(row, now);
+          }
+        }
+      }
+      prevChildren = nextChildren;
       tops = next;
     },
     dispose() {
+      disposed = true;
+      cancelBaselineFrame();
       view?.removeEventListener("pointerdown", onPointerDown, { capture: true });
       view?.removeEventListener("pointerup", onPointerUp, { capture: true });
       view?.removeEventListener("pointercancel", onPointerCancel, { capture: true });

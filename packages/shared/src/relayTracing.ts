@@ -1,14 +1,16 @@
 import * as Cause from "effect/Cause";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Context from "effect/Context";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import { identity } from "effect/Function";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
 import * as Tracer from "effect/Tracer";
 import { HttpClient, HttpClientResponse } from "effect/http";
-import { OtlpSerialization, OtlpTracer } from "effect/observability";
+import { OtlpExporter, OtlpSerialization, OtlpTracer } from "effect/observability";
 
 export interface RelayClientTracingConfig {
   readonly tracesUrl: string;
@@ -163,6 +165,23 @@ function gatedTracer(delegate: Tracer.Tracer, isEnabled: () => boolean): Tracer.
   });
 }
 
+const RELAY_EXPORT_DEBOUNCE = Duration.seconds(5);
+
+function flushOnSpanEndTracer(delegate: Tracer.Tracer, scheduleFlush: () => void): Tracer.Tracer {
+  return Tracer.make({
+    span: (options) => {
+      const span = delegate.span(options);
+      const end = span.end.bind(span);
+      span.end = (endTime, exit) => {
+        end(endTime, exit);
+        scheduleFlush();
+      };
+      return span;
+    },
+    ...(delegate.context ? { context: delegate.context } : {}),
+  });
+}
+
 export function layer(
   config: RelayClientTracingConfig | null,
   resource: RelayClientTracingResource,
@@ -172,8 +191,10 @@ export function layer(
     return Layer.succeed(RelayClientTracer, Option.none());
   }
 
+  // Disable OtlpExporter's unconditional 5s background polling timer; flush only after real spans end.
   const layerTracer = OtlpTracer.layer({
     url: config.tracesUrl,
+    exportInterval: Duration.infinity,
     headers: {
       Authorization: `Bearer ${config.tracesToken}`,
       "X-Axiom-Dataset": config.tracesDataset,
@@ -199,12 +220,22 @@ export function layer(
 
   return Layer.effect(
     RelayClientTracer,
-    Tracer.Tracer.pipe(
-      Effect.map(nonInterferingTracer),
-      Effect.map((tracer) =>
-        options?.isEnabled ? gatedTracer(tracer, options.isEnabled) : tracer,
-      ),
-      Effect.asSome,
-    ),
+    Effect.gen(function* () {
+      const baseTracer = yield* Tracer.Tracer;
+      const flusher = yield* OtlpExporter.Flusher;
+      const flushQueue = yield* Queue.sliding<void>(1);
+      yield* Effect.gen(function* () {
+        while (true) {
+          yield* Queue.take(flushQueue);
+          yield* Effect.sleep(RELAY_EXPORT_DEBOUNCE);
+          yield* flusher.flush;
+        }
+      }).pipe(Effect.forkScoped);
+      const scheduleFlush = () => {
+        Queue.offerUnsafe(flushQueue, undefined);
+      };
+      const tracer = flushOnSpanEndTracer(nonInterferingTracer(baseTracer), scheduleFlush);
+      return Option.some(options?.isEnabled ? gatedTracer(tracer, options.isEnabled) : tracer);
+    }),
   ).pipe(Layer.provide(layerTracer));
 }

@@ -1,9 +1,12 @@
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+
+const PRIMARY_PASTE_PROBE_POST_READY_DELAY = Duration.millis(1_500);
 
 export class DesktopPrimaryPaste extends Context.Service<
   DesktopPrimaryPaste,
@@ -41,10 +44,24 @@ export const readGtkPrimaryPasteEnabled = Effect.gen(function* () {
 
 const make = Effect.gen(function* () {
   const platform = yield* HostProcess.Platform;
-  // Resolved before any window exists so the first preload never sees a provisional value.
-  const enabled =
-    platform === "darwin" || platform === "win32" ? true : yield* readGtkPrimaryPasteEnabled;
-  return DesktopPrimaryPaste.of({ enabled });
+  let enabled = true;
+  if (platform !== "darwin" && platform !== "win32") {
+    // Defer dconf/gsettings subprocess probing past startup and first paint so it never competes with boot.
+    yield* Effect.sleep(PRIMARY_PASTE_PROBE_POST_READY_DELAY).pipe(
+      Effect.andThen(readGtkPrimaryPasteEnabled),
+      Effect.tap((value) =>
+        Effect.sync(() => {
+          enabled = value;
+        }),
+      ),
+      Effect.forkScoped,
+    );
+  }
+  return DesktopPrimaryPaste.of({
+    get enabled() {
+      return enabled;
+    },
+  });
 });
 
 export const layer = Layer.effect(DesktopPrimaryPaste, make);

@@ -49,6 +49,7 @@ import { msSinceLastComposerKeystroke } from "~/lib/composerTypingPriority";
 import { observeResize } from "~/lib/observeResize";
 import { preserveReadingPosition } from "~/lib/preserveReadingPosition";
 import { useStableCallback } from "~/hooks/useStableCallback";
+import { noteOptimisticNavigationInput } from "../optimisticThreadNavigation";
 
 const NOOP_USE_ARTIFACT_TEMPLATE = () => {};
 const EMPTY_PENDING_APPROVALS: ReadonlyArray<PendingApproval> = [];
@@ -172,6 +173,7 @@ import {
 } from "./timelineViewport";
 import { useThreadFindPositionReader } from "./useThreadFindPositionReader";
 import { ThreadActivityAnnouncer } from "./ThreadActivityAnnouncer";
+import { registerRendererPreCompactCleanupListener } from "../../lib/rendererIdleHeapCompaction";
 import { useIncrementalTimelineRows, useStableHandoffRuns, useStableRows } from "./useTimelineRows";
 import { useClientSettings } from "../../hooks/useSettings";
 import { useAtomValue } from "@effect/atom-react";
@@ -293,11 +295,20 @@ const INITIAL_TAIL_TOP_IMMEDIATE_EXPAND_PX = 200;
 const INITIAL_TAIL_TOP_PREFETCH_PX = 900;
 const INITIAL_TAIL_NOOP_CACHE_KEY = "\u0000initial-tail-noop";
 const MAX_FULL_TIMELINE_ROWS_CACHE = 4;
+const PRE_COMPACT_FULL_TIMELINE_ROWS_CACHE = 2;
 
 const fullTimelineRowsCache = new Map<
   string,
   { readonly input: MessagesTimelineRowsInput; readonly rows: MessagesTimelineRow[] }
 >();
+
+registerRendererPreCompactCleanupListener(() => {
+  while (fullTimelineRowsCache.size > PRE_COMPACT_FULL_TIMELINE_ROWS_CACHE) {
+    const oldest = fullTimelineRowsCache.keys().next().value;
+    if (oldest === undefined) break;
+    fullTimelineRowsCache.delete(oldest);
+  }
+});
 
 function peekFullTimelineRowsCache(
   key: string,
@@ -2360,6 +2371,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
         typeof performance !== "undefined" && typeof performance.now === "function"
           ? performance.now()
           : Date.now();
+      noteOptimisticNavigationInput();
     };
     if (scrollNode) {
       scrollNode.addEventListener("wheel", recordScrollInput, { passive: true });

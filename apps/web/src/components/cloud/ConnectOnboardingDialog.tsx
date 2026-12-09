@@ -1,4 +1,3 @@
-import { useAuth } from "@clerk/react";
 import { useAtomValue } from "@effect/atom-react";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
 import {
@@ -10,7 +9,7 @@ import {
 } from "@t3tools/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { msg, T, useGT, useMessages } from "gt-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import {
   CONNECT_ONBOARDING_OPT_OUT_STORAGE_KEY,
@@ -36,6 +35,11 @@ import {
   useEnvironmentCanConfigureRelay,
   useEnvironmentScope,
 } from "~/state/session";
+import { useClerkAuth } from "../clerk/clerkBridge";
+import {
+  clearPendingElectronClerkSignInAccount,
+  peekPendingElectronClerkSignInAccount,
+} from "../clerk/DeferredElectronAuth";
 import {
   type T3ConnectAccountPageUrl,
   useT3ConnectAccountPage,
@@ -73,7 +77,7 @@ function canPublishOnEnvironment(id: EnvironmentId | null): boolean {
 
 function ConfiguredConnectOnboardingDialog() {
   // Pending Clerk sessions must not look signed out or activation would look like a new sign-in.
-  const { isLoaded, isSignedIn, userId } = useAuth({ treatPendingAsSignedOut: false });
+  const { isLoaded, isSignedIn, userId } = useClerkAuth({ treatPendingAsSignedOut: false });
   const gt = useGT();
   const m = useMessages();
   const [optOutState, setOptOutState] = useLocalStorage(
@@ -136,11 +140,20 @@ function ConfiguredConnectOnboardingDialog() {
     const nextAccount = isSignedIn && userId ? userId : null;
     if (nextAccount !== observedAccount) {
       setObservedAccount(nextAccount);
-      if (observedAccount !== undefined && nextAccount !== null) {
+      const freshElectronSignIn =
+        observedAccount === undefined && peekPendingElectronClerkSignInAccount(nextAccount);
+      if ((observedAccount !== undefined || freshElectronSignIn) && nextAccount !== null) {
         setRequestedAccount(nextAccount);
       }
     }
   }
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the one-shot fresh Electron sign-in marker after onboarding has observed the account
+  useEffect(() => {
+    if (observedAccount !== undefined && observedAccount !== null) {
+      clearPendingElectronClerkSignInAccount(observedAccount);
+    }
+  }, [observedAccount]);
 
   if (openForAccount !== null && (!isSignedIn || userId !== openForAccount)) {
     setOpenForAccount(null);
@@ -185,6 +198,7 @@ function ConfiguredConnectOnboardingDialog() {
     if (isApplying) return;
     const account = openForAccount;
     setOpenForAccount(null);
+    clearPendingElectronClerkSignInAccount(account);
     if (account !== null && dontShowAgain) {
       setOptOutState((state) =>
         state.optOutAccounts.includes(account)

@@ -244,7 +244,12 @@ export const T3_PIERRE_ICONS = {
   },
 } satisfies FileTreeIcons;
 
-const completeIconResolver = createFileTreeIconResolver(T3_PIERRE_ICONS);
+let completeIconResolver: ReturnType<typeof createFileTreeIconResolver> | null = null;
+
+function getCompleteIconResolver(): ReturnType<typeof createFileTreeIconResolver> {
+  completeIconResolver ??= createFileTreeIconResolver(T3_PIERRE_ICONS);
+  return completeIconResolver;
+}
 
 const LANGUAGE_EXTENSION_ALIASES: Record<string, string> = {
   bash: "sh",
@@ -300,25 +305,40 @@ export function resolvePierreIconForEntry(
 }
 
 function resolveFileIcon(pathValue: string) {
-  const icon = completeIconResolver.resolveIcon("file-tree-icon-file", pathValue);
+  const resolver = getCompleteIconResolver();
+  const icon = resolver.resolveIcon("file-tree-icon-file", pathValue);
   // @pierre/trees reads extensions from plain objects, so `.constructor` resolves to Object.prototype.
   const token: unknown = icon?.token;
   return token === undefined || typeof token === "string"
     ? icon
-    : completeIconResolver.resolveIcon("file-tree-icon-file", "file");
+    : resolver.resolveIcon("file-tree-icon-file", "file");
 }
 
-const DOCUMENT_CHIP_KINDS: Readonly<Record<string, ContextChipAccentKind>> = {
-  "t3-file-icon-pdf": "doc-pdf",
-  "t3-file-icon-word": "doc-word",
-  "t3-file-icon-spreadsheet": "doc-spreadsheet",
-  "t3-file-icon-slides": "doc-slides",
-  "t3-file-icon-epub": "doc-epub",
+const DOCUMENT_CHIP_KIND_BY_EXTENSION: Readonly<Record<string, ContextChipAccentKind>> = {
+  pdf: "doc-pdf",
+  doc: "doc-word",
+  docx: "doc-word",
+  odt: "doc-word",
+  rtf: "doc-word",
+  xls: "doc-spreadsheet",
+  xlsx: "doc-spreadsheet",
+  ods: "doc-spreadsheet",
+  csv: "doc-spreadsheet",
+  tsv: "doc-spreadsheet",
+  ppt: "doc-slides",
+  pptx: "doc-slides",
+  odp: "doc-slides",
+  epub: "doc-epub",
 };
 
-export function documentChipKindForFileName(fileName: string) {
-  const icon = resolvePierreIconForEntry(fileName, "file");
-  return icon ? DOCUMENT_CHIP_KINDS[icon.name] : undefined;
+export function documentChipKindForFileName(fileName: string): ContextChipAccentKind | undefined {
+  const baseName = basenameOfPath(fileName);
+  const dotIndex = baseName.lastIndexOf(".");
+  if (dotIndex <= 0 || dotIndex === baseName.length - 1) return undefined;
+  const extension = baseName.slice(dotIndex + 1).toLowerCase();
+  return Object.hasOwn(DOCUMENT_CHIP_KIND_BY_EXTENSION, extension)
+    ? DOCUMENT_CHIP_KIND_BY_EXTENSION[extension]
+    : undefined;
 }
 
 export function hasSpecificPierreIconForFileName(fileName: string): boolean {

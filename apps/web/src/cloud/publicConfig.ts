@@ -7,6 +7,8 @@ import * as Schema from "effect/Schema";
 
 import { isHostedStaticApp } from "../hostedPairing";
 
+export const ELECTRON_CLERK_SESSION_STORAGE_KEY = "t3code:electron-clerk-session";
+
 export class CloudPublicConfigMissingError extends Schema.TaggedError<CloudPublicConfigMissingError>()(
   "CloudPublicConfigMissingError",
   {
