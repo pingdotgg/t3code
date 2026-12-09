@@ -3151,7 +3151,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           null;
         const configLoaded =
           serverConfigs.has(thread.environmentId) &&
-          !disconnectedEnvironmentIds.has(thread.environmentId);
+          !disconnectedThreads.some((candidate) => threadShellKey(candidate) === threadKey);
         const supportsAutoSettleOptOut =
           serverConfigs.get(thread.environmentId)?.environment.capabilities
             .threadAutoSettleOptOut === true;
@@ -4086,16 +4086,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                 : "settle"
                           }
                           settlementSupported={
-                            !disconnectedEnvironmentIds.has(thread.environmentId) &&
-                            serverConfigs.has(thread.environmentId)
+                            section !== "disconnected" && serverConfigs.has(thread.environmentId)
                           }
                           snoozeSupported={
-                            !disconnectedEnvironmentIds.has(thread.environmentId) &&
-                            serverConfigs.has(thread.environmentId)
+                            section !== "disconnected" && serverConfigs.has(thread.environmentId)
                           }
                           pinningSupported={
-                            !disconnectedEnvironmentIds.has(thread.environmentId) &&
-                            serverConfigs.has(thread.environmentId)
+                            section !== "disconnected" && serverConfigs.has(thread.environmentId)
                           }
                           multiplePullRequestsSupported={serverConfigs.has(thread.environmentId)}
                           isPinned={thread.pinnedAt != null}
@@ -4194,15 +4191,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             outline={outline}
                             canEdit={canOperateThreads(outline.members)}
                             canSettle={
-                              outline.members.every(
-                                (member) => !disconnectedEnvironmentIds.has(member.environmentId),
-                              ) && canOperateThreads(outline.members, true)
+                              item.section !== "disconnected" &&
+                              canOperateThreads(outline.members, true)
                             }
                             canPin={
                               pinTargets.length > 0 &&
-                              pinTargets.every(
-                                (member) => !disconnectedEnvironmentIds.has(member.environmentId),
-                              ) &&
+                              item.section !== "disconnected" &&
                               pinTargets.every((member) =>
                                 serverConfigs.has(member.environmentId),
                               ) &&
