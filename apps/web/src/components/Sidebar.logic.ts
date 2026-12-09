@@ -278,6 +278,8 @@ type SidebarDropTarget = {
   readonly heir?: string;
   /** The members that list above the dropped thread in the group it ends in, in order. */
   readonly above?: readonly string[];
+  /** The row keeps its place and its group, so the drop changes nothing. */
+  readonly stays?: true;
 };
 
 const inGroup = (item: SidebarListItem | undefined, group: string) =>
@@ -393,16 +395,12 @@ export function resolveSidebarDropTarget(
     !(group === active.group && before?.kind === "group")
       ? sidebarListItemId(next!)
       : undefined;
-  const above: string[] = [];
-  if (joins)
-    for (let i = at - 1; i >= 0; i -= 1) {
-      const item = moved[i]!;
-      if (item.kind !== "thread" || item.group !== group) break;
-      above.unshift(item.key);
-    }
+  let top = at;
+  if (joins) while (inGroup(moved[top - 1], group)) top -= 1;
   return {
     ...(heir === undefined ? {} : { heir }),
-    ...(joins ? { above } : {}),
+    ...(joins ? { above: moved.slice(top, at).map(sidebarListItemId) } : {}),
+    ...(at === activeIndex && group === own ? { stays: true as const } : {}),
     section,
     pinnedOrder,
     activeOrder,
@@ -562,7 +560,7 @@ export function planSidebarThreadDrop(input: {
   readonly supportsSettlement?: boolean;
   readonly target: Pick<
     SidebarDropTarget,
-    "section" | "pinnedOrder" | "activeOrder" | "bounds" | "heir" | "above"
+    "section" | "pinnedOrder" | "activeOrder" | "bounds" | "heir" | "above" | "stays"
   >;
   readonly pinnedOrder: readonly string[];
   readonly pinnedKeysById: ReadonlyMap<string, string | null | undefined>;
@@ -582,7 +580,9 @@ export function planSidebarThreadDrop(input: {
     activeOrder,
     activeKeysById,
   } = input;
-  if (activeSection === "working") return { kind: "none" };
+  // An unpinned member of a pinned group has a section other than its row's. Without this, a
+  // drop back on its own place would pin it.
+  if (activeSection === "working" || target.stays) return { kind: "none" };
   if (input.supportsSettlement === false && (target.section === "settled" || activeSettled)) {
     return { kind: "none" };
   }
