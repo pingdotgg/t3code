@@ -607,6 +607,11 @@ it.effect("appends T3 system instructions and exposes Fusion tier on auto/fusion
       content: "Follow T3 instructions.",
     });
     assert.isTrue(fakes.sessionConfig().enableConfigDiscovery);
+    assert.deepEqual(fakes.sessionConfig().extensionSources, {
+      user: false,
+      project: false,
+      plugins: false,
+    });
     const options = yield* runtime.getConfigOptions;
     const tierOption = options.find((option) => option.id === "auto_tier");
     assert.strictEqual(tierOption?.type, "select");
@@ -906,7 +911,7 @@ it("limits only an investigation to read-only tools behind the hook", async () =
   await generateCopilotText(client, { ...input, investigate: true });
 
   assert.deepEqual(configs[0]?.tools?.availableTools, []);
-  assert.isUndefined(configs[0]?.hooks);
+  assert.deepEqual(configs[0]?.hooks, { enableRepositoryHooks: false, enableHostHooks: false });
   assert.deepEqual(configs[1]?.tools?.availableTools, ["view", "grep", "glob", "bash"]);
   assert.isDefined(configs[1]?.hooks?.handlers?.onPreToolUse);
 });

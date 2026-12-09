@@ -92,6 +92,7 @@ export type CopilotSdkSessionConfig = Pick<
   | "clientName"
   | "workingDirectory"
   | "enableConfigDiscovery"
+  | "extensionSources"
   | "systemMessage"
   | "events"
   | "mcp"
@@ -347,15 +348,18 @@ export async function generateCopilotText(
             ? copilotInvestigationDecision(request, input.cwd)
             : { kind: "reject" },
       },
-      ...(input.investigate === true
-        ? {
-            hooks: {
+      hooks: {
+        // Background requests such as a title would otherwise run the hooks a second time.
+        enableRepositoryHooks: false,
+        enableHostHooks: false,
+        ...(input.investigate === true
+          ? {
               handlers: {
                 onPreToolUse: (tool) => copilotInvestigationToolDecision(tool, input.cwd),
               },
-            },
-          }
-        : {}),
+            }
+          : {}),
+      },
     });
     try {
       return (await session.sendAndWait(input.prompt, timeoutMs))?.data.content ?? "";

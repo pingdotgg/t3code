@@ -61,8 +61,14 @@ T3 Code reads your Copilot account quota and reset dates directly from the Copil
 T3 Code session instructions are appended via the Copilot SDK `systemMessage` hook rather than
 prepended to the first user message.
 
-Your own Copilot skills and the hooks in your Copilot home (`~/.copilot/skills`, `~/.copilot/hooks`)
-load in T3 Code threads, as do a project's skills and hooks.
+Your own Copilot skills, custom agents and the hooks in your Copilot home (`~/.copilot/skills`,
+`~/.copilot/agents`, `~/.copilot/hooks`) load in T3 Code threads, as do a project's. So do GitHub's
+built-in MCP server and a project's `.mcp.json` when Copilot trusts the folder. Copilot extensions
+do not run in T3 Code.
+
+T3 Code does not ask whether you trust a project: its hooks, skills and agents run as soon as you
+start a thread there, even where the Copilot CLI would hold them back. A hook can approve tool
+calls on its own, including in Supervised mode, so open only projects you trust.
 
 ## Rewind, forks, compaction, and commands
 

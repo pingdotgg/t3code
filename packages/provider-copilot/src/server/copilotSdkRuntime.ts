@@ -555,6 +555,8 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
       workingDirectory: options.cwd,
       // Without this the runtime skips the user's own skills and the hooks in their Copilot home.
       enableConfigDiscovery: true,
+      // Discovery would also start every Copilot extension, which T3 Code cannot show or approve.
+      extensionSources: { user: false, project: false, plugins: false },
       ...(options.systemInstructions === undefined
         ? {}
         : { systemMessage: { mode: "append" as const, content: options.systemInstructions } }),
