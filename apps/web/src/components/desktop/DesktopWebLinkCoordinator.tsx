@@ -244,22 +244,21 @@ export function DesktopWebLinkCoordinator() {
   });
 
   const receiveLink = useEffectEvent((url: string) => {
-    // A connected server publishes its config before its project snapshot, so a source control
-    // link delivered at launch would miss its project and fall through to the browser. Hold
-    // those links until discovery settles. Without Local environment, a web page also waits for
-    // the saved environments that could open it to connect or give up, when there are any.
+    // Source control links wait for discovery: a server publishes its config before its projects.
+    // Without Local environment, a web page waits for a sole saved backend; with several, waiting
+    // could stall on an often-offline machine while another could open it.
     const isSourceControlLink =
       openPullRequestsInApp &&
       (sourceControlClients.parseChangeRequestUrl(url) !== null ||
         sourceControlClients.parseCommitUrl(url) !== null);
-    const isWebPageForSavedEnvironment =
+    const isWebPageForSoleEnvironment =
       localEnvironmentDisabled &&
-      environments.length > 0 &&
+      environments.length === 1 &&
       !url.startsWith("file:") &&
       readPairingAppLink(url) === null &&
       promptLinkAppPath(url) === null;
     const hold =
-      isSourceControlLink || isWebPageForSavedEnvironment ? projectsSettled() : Promise.resolve();
+      isSourceControlLink || isWebPageForSoleEnvironment ? projectsSettled() : Promise.resolve();
     void hold.then(() => {
       queueRef.current = queueRef.current.then(() => openLink(url)).catch(() => undefined);
     });
