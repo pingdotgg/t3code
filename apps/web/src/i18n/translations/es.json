@@ -16549,7 +16549,10 @@
     {
       "t": "span",
       "i": 2,
-      "c": [" ", "en el ordenador que abrió esta página"]
+      "c": [
+        " ",
+        "en el ordenador que abrió esta página"
+      ]
     }
   ],
   "d45fa27e38818ed1": [
@@ -16560,7 +16563,10 @@
     {
       "t": "span",
       "i": 2,
-      "c": [" ", "· quien lo ejecute obtiene este acceso"]
+      "c": [
+        " ",
+        "· quien lo ejecute obtiene este acceso"
+      ]
     }
   ],
   "c54cc9c75db9dc58": "Aprueba solo un inicio de sesión que acabes de iniciar.",
@@ -39301,29 +39307,35 @@
   "1d39176684bf17b3": "No se pudieron insertar las instrucciones de la habilidad. Elige un archivo de habilidad local completo y legible.",
   "215ec8bfe5df602c": "Aún se están insertando las instrucciones de la habilidad en este mensaje.",
   "3f03e263cdc77407": "Vuelve a enviar cuando aparezcan en el borrador.",
-  "823e4a35ba91a124": "La conversación de voz se ha trasladado a otra ventana o dispositivo.",
-  "5f1973fa3f60dd9b": "La conversación de voz ha finalizado.",
-  "a53db1aa31b7b8a5": "La conversación de voz ha finalizado: {reason}.",
-  "91ed2a58f11e1a25": "Se ha denegado el acceso al micrófono.",
-  "2790ccdd22d4ae74": "No se ha encontrado ningún micrófono.",
-  "f0629e45d48ce196": "La conversación de voz ha fallado.",
-  "42c5bdf1d551212a": "La sesión del proveedor ya no está activa. Envía un mensaje primero.",
-  "d394fce5a1b98ea8": "Iniciar conversación de voz",
-  "c8064012b82f0849": "Finalizar conversación de voz",
-  "2bb4255e60242a94": "Activar micrófono",
-  "b11faf835fd94171": "Silenciar micrófono",
-  "e53c1992c68ba598": "Conversación de voz finalizada",
-  "ed4268280d2ed2b2": "No se ha podido iniciar la conversación de voz",
-  "f09eef7d73da2dca": "Hablando",
-  "695ac7932f6e78e3": "Silenciado",
-  "1568aaf4ef22264b": "Voz conectada",
-  "d0cb139f3129d239": "Conectando voz…",
-  "87f43ab4913275da": "Nivel del micrófono",
-  "030556dd13f9b181": "Nivel del altavoz",
-  "4acd198d86a05fe1": "Activar sonido",
-  "7c9d104d5fc75704": "Silenciar",
-  "5907f334f138e7af": "Finalizar la conversación de voz",
-  "326dd639b2afc02f": "Iniciar una conversación de voz",
-  "c03c9397e62a1ac7": "Voz: Iniciar o terminar conversación",
-  "ba7c3640b3741aba": "Voz: Silenciar o activar el micrófono"
+  "e0587bbec55de44f": "La conversación de voz se ha trasladado a otra ventana o dispositivo.",
+  "3c8aa837223a0d3a": "La conversación de voz ha finalizado.",
+  "dcd5cf44ea41835c": [
+    "La conversación de voz ha finalizado: ",
+    [
+      "_gt_1"
+    ],
+    "."
+  ],
+  "d8b3760b9675b6d7": "Se ha denegado el acceso al micrófono.",
+  "e6a2290123ca60a0": "No se ha encontrado ningún micrófono.",
+  "7856b6948aa7961b": "La conversación de voz ha fallado.",
+  "20aa80a9ea729073": "La sesión del proveedor ya no está activa. Envía un mensaje primero.",
+  "f9e2186b2d379f76": "Iniciar conversación de voz",
+  "6b3710c78195e8f1": "Finalizar conversación de voz",
+  "e99496a03d25907b": "Activar micrófono",
+  "8907af7c99c1dfbf": "Silenciar micrófono",
+  "04d009b65d979dc5": "Conversación de voz finalizada",
+  "d0e3a3e536618964": "No se ha podido iniciar la conversación de voz",
+  "1f743ee23a0ec5ed": "Hablando",
+  "ef84de1d6d09d9da": "Silenciado",
+  "4b4632be2c36ce9f": "Voz conectada",
+  "d559881bdc13d8ab": "Conectando voz…",
+  "925f5131f24bb630": "Nivel del micrófono",
+  "c4f0185846cb114c": "Nivel del altavoz",
+  "fa081cfca6657e83": "Activar sonido",
+  "fdacfa462e6fa207": "Silenciar",
+  "a7e0dc43e1c57d68": "Finalizar la conversación de voz",
+  "1851513e3e9efa4e": "Iniciar una conversación de voz",
+  "73b46700d89bcb02": "Voz: Iniciar o terminar conversación",
+  "060e3a33cfb25dc9": "Voz: Silenciar o activar el micrófono"
 }

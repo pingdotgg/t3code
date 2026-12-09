@@ -21113,7 +21113,10 @@
     {
       "t": "span",
       "i": 2,
-      "c": [" ", "na komputerze, który otworzył tę stronę"]
+      "c": [
+        " ",
+        "na komputerze, który otworzył tę stronę"
+      ]
     }
   ],
   "d45fa27e38818ed1": [
@@ -21124,7 +21127,10 @@
     {
       "t": "span",
       "i": 2,
-      "c": [" ", "· dostęp otrzymuje każdy, kto go uruchamia"]
+      "c": [
+        " ",
+        "· dostęp otrzymuje każdy, kto go uruchamia"
+      ]
     }
   ],
   "c54cc9c75db9dc58": "Zatwierdzaj tylko logowanie, które właśnie rozpocząłeś.",
@@ -46762,29 +46768,35 @@
   "1d39176684bf17b3": "Nie udało się wstawić instrukcji umiejętności. Wybierz kompletny, czytelny lokalny plik umiejętności.",
   "215ec8bfe5df602c": "Nadal trwa wstawianie instrukcji umiejętności do tej wiadomości.",
   "3f03e263cdc77407": "Wyślij ponownie, gdy pojawią się w wersji roboczej.",
-  "823e4a35ba91a124": "Rozmowa głosowa została przeniesiona do innego okna lub na inne urządzenie.",
-  "5f1973fa3f60dd9b": "Rozmowa głosowa została zakończona.",
-  "a53db1aa31b7b8a5": "Rozmowa głosowa została zakończona: {reason}.",
-  "91ed2a58f11e1a25": "Odmówiono dostępu do mikrofonu.",
-  "2790ccdd22d4ae74": "Nie znaleziono mikrofonu.",
-  "f0629e45d48ce196": "Rozmowa głosowa nie powiodła się.",
-  "42c5bdf1d551212a": "Sesja dostawcy nie jest już aktywna. Najpierw wyślij wiadomość.",
-  "d394fce5a1b98ea8": "Rozpocznij rozmowę głosową",
-  "c8064012b82f0849": "Zakończ rozmowę głosową",
-  "2bb4255e60242a94": "Włącz mikrofon",
-  "b11faf835fd94171": "Wycisz mikrofon",
-  "e53c1992c68ba598": "Rozmowa głosowa została zakończona",
-  "ed4268280d2ed2b2": "Nie udało się rozpocząć rozmowy głosowej",
-  "f09eef7d73da2dca": "Mówi",
-  "695ac7932f6e78e3": "Wyciszono",
-  "1568aaf4ef22264b": "Połączono głosowo",
-  "d0cb139f3129d239": "Łączenie rozmowy głosowej…",
-  "87f43ab4913275da": "Poziom mikrofonu",
-  "030556dd13f9b181": "Poziom głośnika",
-  "4acd198d86a05fe1": "Włącz dźwięk",
-  "7c9d104d5fc75704": "Wycisz",
-  "5907f334f138e7af": "Zakończ rozmowę głosową",
-  "326dd639b2afc02f": "Rozpocznij rozmowę głosową",
-  "c03c9397e62a1ac7": "Głos: Rozpocznij lub zakończ rozmowę",
-  "ba7c3640b3741aba": "Głos: Przełącz wyciszenie mikrofonu"
+  "e0587bbec55de44f": "Rozmowa głosowa została przeniesiona do innego okna lub na inne urządzenie.",
+  "3c8aa837223a0d3a": "Rozmowa głosowa została zakończona.",
+  "dcd5cf44ea41835c": [
+    "Rozmowa głosowa została zakończona: ",
+    [
+      "_gt_1"
+    ],
+    "."
+  ],
+  "d8b3760b9675b6d7": "Odmówiono dostępu do mikrofonu.",
+  "e6a2290123ca60a0": "Nie znaleziono mikrofonu.",
+  "7856b6948aa7961b": "Rozmowa głosowa nie powiodła się.",
+  "20aa80a9ea729073": "Sesja dostawcy nie jest już aktywna. Najpierw wyślij wiadomość.",
+  "f9e2186b2d379f76": "Rozpocznij rozmowę głosową",
+  "6b3710c78195e8f1": "Zakończ rozmowę głosową",
+  "e99496a03d25907b": "Włącz mikrofon",
+  "8907af7c99c1dfbf": "Wycisz mikrofon",
+  "04d009b65d979dc5": "Rozmowa głosowa została zakończona",
+  "d0e3a3e536618964": "Nie udało się rozpocząć rozmowy głosowej",
+  "1f743ee23a0ec5ed": "Mówi",
+  "ef84de1d6d09d9da": "Wyciszono",
+  "4b4632be2c36ce9f": "Połączono głosowo",
+  "d559881bdc13d8ab": "Łączenie rozmowy głosowej…",
+  "925f5131f24bb630": "Poziom mikrofonu",
+  "c4f0185846cb114c": "Poziom głośnika",
+  "fa081cfca6657e83": "Włącz dźwięk",
+  "fdacfa462e6fa207": "Wycisz",
+  "a7e0dc43e1c57d68": "Zakończ rozmowę głosową",
+  "1851513e3e9efa4e": "Rozpocznij rozmowę głosową",
+  "73b46700d89bcb02": "Głos: Rozpocznij lub zakończ rozmowę",
+  "060e3a33cfb25dc9": "Głos: Przełącz wyciszenie mikrofonu"
 }

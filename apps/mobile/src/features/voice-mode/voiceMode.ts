@@ -78,8 +78,8 @@ voiceMode.subscribe(({ phase }) => {
       voiceMode.stop();
       if (error !== undefined)
         Alert.alert(
-          m(msg("Voice audio failed")),
-          error instanceof Error ? error.message : m(msg("Could not activate audio.")),
+          m(msg`Voice audio failed`),
+          error instanceof Error ? error.message : m(msg`Could not activate audio.`),
         );
     }).catch(() => undefined);
   }

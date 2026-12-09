@@ -1,5 +1,4 @@
-import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import { mFallback, msg, type M } from "gt-i18n";
 import {
   EnvironmentId,
   ThreadId,
@@ -21,7 +20,7 @@ class VoiceSessionUnavailable extends Schema.TaggedError<VoiceSessionUnavailable
   { message: Schema.String },
 ) {}
 
-function failureMessage(cause: Cause.Cause<unknown>, resolveMessage: MFunctionType): string {
+function failureMessage(cause: Cause.Cause<unknown>, resolveMessage: M): string {
   const error = Cause.squash(cause);
   if (error && typeof error === "object") {
     if ("detail" in error && typeof error.detail === "string") return error.detail;
@@ -29,7 +28,7 @@ function failureMessage(cause: Cause.Cause<unknown>, resolveMessage: MFunctionTy
       return error.message;
     }
   }
-  return resolveMessage(msg("Voice conversation failed."));
+  return resolveMessage(msg`Voice conversation failed.`);
 }
 
 /**
@@ -39,7 +38,7 @@ function failureMessage(cause: Cause.Cause<unknown>, resolveMessage: MFunctionTy
  */
 export function makeVoiceSessionOpener(
   runFork: (effect: Effect.Effect<void, never, EnvironmentRegistry>) => Fiber.Fiber<void>,
-  resolveMessage: MFunctionType = mFallback,
+  resolveMessage: M = mFallback,
 ): VoiceModePlatform["openSession"] {
   return ({ environmentId, threadId, offerSdp }, handlers) => {
     const fiber = runFork(
@@ -71,7 +70,7 @@ export function makeVoiceSessionOpener(
 /** Refreshes the bound provider session before requesting microphone access. */
 export function makeVoiceSessionValidator(
   runFork: (effect: Effect.Effect<void, never, EnvironmentRegistry>) => Fiber.Fiber<void>,
-  resolveMessage: MFunctionType = mFallback,
+  resolveMessage: M = mFallback,
 ): NonNullable<VoiceModePlatform["validateTarget"]> {
   return ({ environmentId, threadId }) =>
     new Promise((resolve, reject) => {
@@ -93,7 +92,7 @@ export function makeVoiceSessionValidator(
           if (!session || !["ready", "running", "waiting"].includes(session.status)) {
             return yield* new VoiceSessionUnavailable({
               message: resolveMessage(
-                msg("The provider session is no longer running. Send a message first."),
+                msg`The provider session is no longer running. Send a message first.`,
               ),
             });
           }
