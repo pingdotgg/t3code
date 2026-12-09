@@ -8,7 +8,7 @@ const HIGHLIGHT_NAME = "t3-cut-line-note";
  */
 export const CUT_LINES_CSS = `
 ::highlight(${HIGHLIGHT_NAME}) {
-  color: var(--color-warning-foreground);
+  color: var(--text-color-warning-foreground);
   background-color: color-mix(in srgb, var(--color-warning) 18%, transparent);
 }
 :host([data-cut-lines]) :is([data-expand-button], [data-expand-all-button]) {
