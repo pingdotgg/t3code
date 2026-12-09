@@ -670,7 +670,10 @@ const make = Effect.fn("PluginHost.make")(function* (
   });
 });
 
-const layerCapabilities = Layer.merge(PluginThreads.layer, PluginTools.layer);
+const layerOfflineCapabilities = Layer.merge(
+  PluginThreads.layerOffline,
+  PluginTextGeneration.layerOffline,
+);
 
 export const layer = Layer.effect(
   PluginHost,
@@ -679,12 +682,14 @@ export const layer = Layer.effect(
     const version = yield* HostVersion.RefreshHostVersion;
     return yield* make(config.stateDir, version.version, true);
   }),
-).pipe(Layer.provide(layerCapabilities));
+).pipe(Layer.provide(PluginTools.layer));
+
+export const layerOffline = layer.pipe(Layer.provide(layerOfflineCapabilities));
 
 export const setPluginEnabledOffline = Effect.fn("PluginHost.setEnabledOffline")(
   function* (stateDir: string, hostVersion: string, pluginId: string, enabled: boolean) {
     const host = yield* make(stateDir, hostVersion);
     return yield* host.setEnabled(pluginId, enabled);
   },
-  Effect.provide(Layer.merge(layerCapabilities, PluginTextGeneration.layerOffline)),
+  Effect.provide(Layer.merge(PluginTools.layer, layerOfflineCapabilities)),
 );

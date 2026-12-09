@@ -28,7 +28,26 @@ This section will document manifest timeouts for activation and cleanup.
 
 ## `ctx.threads`
 
-This section will document how plugins start native threads and work with turns.
+From a running Refresh server, call `ctx.threads.start` with a project ID, title, prompt, and a key to create a native thread and start its first turn. Save the returned `threadId` and `turnId` to read the result later. Reuse the key when retrying the same request, including after the host restarts. Use a new key to start another thread.
+
+Refresh uses the project's new-thread model defaults when you omit `model`. It starts in the project root by default. Pass `workspace: { type: "worktree", baseRef: "main" }` to run in a separate Git worktree.
+
+```js
+const turn = await ctx.threads.start({
+  projectId,
+  title: "Review release notes",
+  key: `release-review-${releaseId}`,
+  prompt: "Read the release notes and give a short verdict.",
+  outputSchema: {
+    type: "object",
+    properties: { verdict: { type: "string" } },
+    required: ["verdict"],
+  },
+});
+const result = await ctx.threads.result(turn, { signal: request.signal });
+```
+
+`ctx.threads.result` waits for the turn to finish. A completed result contains the last assistant `reply`, the submitted `output` when available, and `usage` when the provider reported token counts. Aborting `signal` ends that call while the turn continues. Use the same turn IDs to wait again.
 
 ## `ctx.textGeneration`
 

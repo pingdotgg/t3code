@@ -26,7 +26,6 @@ import {
   pluginPackageDir,
   pluginSqlitePath,
 } from "../paths.ts";
-import * as PluginTextGeneration from "../textGeneration/PluginTextGeneration.ts";
 import { readInstalledRecords, withPluginCli } from "./installer.testkit.ts";
 
 const execFile = NodeUtil.promisify(NodeChildProcess.execFile);
@@ -87,8 +86,7 @@ export function activate(ctx) {
         }
       });
 
-      const runtime = PluginHost.layer.pipe(
-        Layer.provide(PluginTextGeneration.layerOffline),
+      const runtime = PluginHost.layerOffline.pipe(
         Layer.provideMerge(ServerConfig.layerTest(process.cwd(), baseDir)),
         Layer.provideMerge(HostVersion.layer("0.1.0")),
       );

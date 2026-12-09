@@ -2,6 +2,7 @@
 import * as NodeHttp from "node:http";
 import {
   OrchestrationV2ShellHttpSnapshot,
+  OrchestrationV2ThreadDetailSnapshot,
   pluginConfigEndpointPath,
   ProviderInstanceId,
 } from "@t3tools/contracts";
@@ -16,7 +17,15 @@ const fixture = { directory: PLUGIN_FIXTURES.m1c, id: "fixture.m1c" };
 const route = (suffix: string) => `/api/plugins/${fixture.id}/${suffix}`;
 const configEndpoint = pluginConfigEndpointPath(fixture.id);
 const turnRequest = { projectId: "fixture-project", title: "Fixture", key: "k1", prompt: "Hi" };
-const decodeShellSnapshot = Schema.decodeUnknownSync(OrchestrationV2ShellHttpSnapshot);
+const decodeStarted = Schema.decodeUnknownSync(
+  Schema.Struct({ result: Schema.Struct({ threadId: Schema.String, turnId: Schema.String }) }),
+);
+const decodeSnapshot = Schema.decodeUnknownSync(
+  Schema.toCodecJson(OrchestrationV2ThreadDetailSnapshot),
+);
+const decodeShellSnapshot = Schema.decodeUnknownSync(
+  Schema.toCodecJson(OrchestrationV2ShellHttpSnapshot),
+);
 
 describe("M1c scenarios index", () => {
   it("exposes the capability facades during activation and passes exact route matches", () =>
@@ -34,7 +43,7 @@ describe("M1c scenarios index", () => {
         expect(activation.status).toBe(200);
         expect(await activation.json()).toEqual({
           result: {
-            threads: { error: "ctx.threads.start: 未实现" },
+            threads: { error: "ctx.threads.send: 未实现" },
             textGeneration: "function",
             tools: { error: "ctx.tools.register: 未实现" },
           },
@@ -134,12 +143,82 @@ describe("M1c scenarios index", () => {
       },
     ));
 
-  it.fails("S6: start returns the native thread and turn identifiers", () =>
-    withHost("0.1.0", [fixture], async ({ post }) => {
-      expect(await (await post(route("start"), turnRequest)).json()).toMatchObject({
-        result: { threadId: expect.any(String), turnId: expect.any(String) },
-      });
-    }));
+  it("S6: a plugin can retry a native turn and wait for its recorded result", () =>
+    withHost(
+      "0.1.0",
+      [fixture],
+      async ({ get, post, restart, stateDir }) => {
+        const project = await post("/api/projects/mutate", {
+          type: "project.create",
+          commandId: "create-m1c-fixture-project",
+          projectId: turnRequest.projectId,
+          title: "Fixture Project",
+          workspaceRoot: `${stateDir}/fixture-project`,
+          createWorkspaceRootIfMissing: true,
+          defaultModelSelection: { instanceId: "pluginReplay", model: "plugin-turn" },
+        });
+        expect(project.status).toBe(200);
+        const input = {
+          ...turnRequest,
+          outputSchema: {
+            type: "object",
+            properties: { verdict: { type: "string" } },
+            required: ["verdict"],
+          },
+        };
+        const start = async () => (await post(route("start"), input)).json();
+        const [first, duplicate] = await Promise.all([start(), start()]);
+        expect(first).toEqual({
+          result: { threadId: expect.any(String), turnId: expect.any(String) },
+        });
+        expect(duplicate).toEqual(first);
+        const { result: turn } = decodeStarted(first);
+        const snapshot = async () =>
+          decodeSnapshot(
+            await (
+              await get(`/api/orchestration/threads/${encodeURIComponent(turn.threadId)}`)
+            ).json(),
+          ).projection;
+
+        expect(await (await post(route("abort-result"), turn)).json()).toEqual({
+          error: "Turn wait aborted.",
+        });
+        const waiting = await snapshot();
+        expect(waiting.runs).toMatchObject([
+          {
+            id: turn.turnId,
+            status: expect.stringMatching(/^(preparing|queued|starting|running)$/u),
+          },
+        ]);
+
+        const pendingResult = post(route("result"), turn);
+        await post(route("release-replay"));
+        const result = await (await pendingResult).json();
+        const completedSnapshot = await snapshot();
+        const failure = completedSnapshot.turnItems.find((item) => item.type === "error")?.failure;
+        expect(result, failure?.message).toEqual({
+          result: {
+            ending: "completed",
+            reply: "Review complete.",
+            output: { verdict: "pass" },
+            usage: { usedTokens: 1200, inputTokens: 1000, outputTokens: 200 },
+          },
+        });
+
+        await restart();
+        expect(await start()).toEqual(first);
+        const shell = decodeShellSnapshot(await (await get("/api/orchestration/shell")).json());
+        expect(
+          shell.threads.filter((thread) => thread.projectId === turnRequest.projectId),
+        ).toMatchObject([{ id: turn.threadId, title: turnRequest.title }]);
+        const completed = await snapshot();
+        expect(completed.messages.filter((message) => message.role === "user")).toMatchObject([
+          { text: turnRequest.prompt, id: completed.runs[0]?.userMessageId },
+        ]);
+        expect(completed.runs).toMatchObject([{ id: turn.turnId, status: "completed" }]);
+      },
+      { replayAgent: new URL("../fixtures/m1c-plugin/thread-replay.mjs", import.meta.url) },
+    ));
 
   it.fails("S7: start rejects a missing project with a project error", () =>
     withHost("0.1.0", [fixture], async ({ post }) => {

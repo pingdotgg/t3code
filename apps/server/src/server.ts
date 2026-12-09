@@ -140,6 +140,7 @@ import * as ServerRuntimeStartup from "./serverRuntimeStartup.ts";
 import * as PluginHost from "./plugins/host/PluginHost.ts";
 import * as PluginHttp from "./plugins/routes/http.ts";
 import * as PluginTextGeneration from "./plugins/textGeneration/PluginTextGeneration.ts";
+import * as PluginThreads from "./plugins/threads/PluginThreads.ts";
 import * as RefreshHostVersion from "./plugins/hostVersion.ts";
 import * as ServerOwnership from "./serverOwnership.ts";
 import * as AgentAwarenessRelay from "./relay/AgentAwarenessRelay.ts";
@@ -1366,7 +1367,13 @@ const layerMakeServer = Layer.unwrap(
     ).pipe(
       Layer.provideMerge(
         PluginHost.layer.pipe(
-          Layer.provide(Layer.merge(RefreshHostVersion.layerDefault, PluginTextGeneration.layer)),
+          Layer.provide(
+            Layer.mergeAll(
+              RefreshHostVersion.layerDefault,
+              PluginTextGeneration.layer,
+              PluginThreads.layer,
+            ),
+          ),
         ),
       ),
       Layer.provideMerge(layerRuntimeDependencies),

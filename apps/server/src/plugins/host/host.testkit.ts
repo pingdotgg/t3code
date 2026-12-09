@@ -74,8 +74,13 @@ export async function withHost(
     readonly get: (path: string, authenticated?: boolean) => Promise<Response>;
     readonly post: (path: string, body?: unknown) => Promise<Response>;
     readonly origin: string;
+    readonly restart: () => Promise<void>;
   }) => Promise<void>,
-  { browserOrigin, settings }: { browserOrigin?: string; settings?: Partial<ServerSettings> } = {},
+  {
+    browserOrigin,
+    settings,
+    replayAgent,
+  }: { browserOrigin?: string; settings?: Partial<ServerSettings>; replayAgent?: URL } = {},
 ) {
   const home = await NodeFSP.realpath(
     await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "refresh-plugin-host-")),
@@ -84,9 +89,6 @@ export async function withHost(
   const stateDir = NodePath.join(baseDir, "userdata");
   try {
     await NodeFSP.mkdir(pluginsRootDir(stateDir), { recursive: true });
-    if (settings !== undefined) {
-      await NodeFSP.writeFile(NodePath.join(stateDir, "settings.json"), JSON.stringify(settings));
-    }
     const plugins = await Promise.all(
       fixtures
         .filter((fixture) => !fixture.installWithRisk)
@@ -165,66 +167,106 @@ export async function withHost(
 
     const port = await localPort();
     const origin = `http://127.0.0.1:${port}`;
-    const child = NodeChildProcess.spawn(
-      process.execPath,
-      [
-        bin,
-        "serve",
-        "--base-dir",
-        baseDir,
-        "--host",
-        "127.0.0.1",
-        "--port",
-        String(port),
-        "--dev-url",
-        browserOrigin ?? "http://127.0.0.1:9",
-      ],
-      {
-        cwd: home,
-        env: {
-          PATH: NodePath.dirname(process.execPath),
-          HOME: home,
-          USERPROFILE: home,
-          npm_config_offline: "true",
-          npm_config_registry: "http://127.0.0.1:9",
-          T3CODE_DEV_AUTH_TOKEN: testToken,
-          REFRESH_HOST_VERSION: version,
-          ...(browserOrigin === undefined ? {} : { T3CODE_DEV_ALLOWED_ORIGINS: browserOrigin }),
-        },
-        stdio: ["ignore", "pipe", "pipe"],
-      },
-    );
-    let stderr = "";
-    child.stderr.setEncoding("utf8").on("data", (chunk: string) => {
-      stderr += chunk;
-    });
-    const exited = new Promise<number | null>((resolve, reject) => {
-      child.once("error", reject);
-      child.once("close", resolve);
-    });
-    const output = NodeReadline.createInterface({ input: child.stdout });
-    const readiness = Promise.withResolvers<void>();
-    output.on("line", (line) => {
-      if (line.startsWith("Connection string: ")) readiness.resolve();
-    });
-    const timeout = AbortSignal.timeout(15_000);
-    const startupTimeout = new Promise<never>((_, reject) => {
-      timeout.addEventListener(
-        "abort",
-        () => {
-          reject(new Error(`Plugin test server startup timed out.\n${stderr}`));
-        },
-        { once: true },
-      );
-    });
-    try {
-      await Promise.race([
-        readiness.promise,
-        startupTimeout,
-        exited.then((code) => {
-          throw new Error(`Plugin test server exited with code ${code}.\n${stderr}`);
+    const settingsPath = NodePath.join(stateDir, "settings.json");
+    if (replayAgent !== undefined) {
+      // The ACP registry's GLM flavor records the replay's per-turn prompt counters.
+      const commandPath = NodePath.join(home, `glm${NodePath.extname(process.execPath)}`);
+      await NodeFSP.symlink(process.execPath, commandPath, "file");
+      await NodeFSP.writeFile(
+        settingsPath,
+        JSON.stringify({
+          ...settings,
+          providerInstances: {
+            ...settings?.providerInstances,
+            pluginReplay: {
+              driver: "acpRegistry",
+              displayName: "Replay (dev)",
+              config: {
+                source: "local",
+                commandPath,
+                commandArgs: [NodeURL.fileURLToPath(replayAgent), origin, testToken],
+              },
+            },
+          },
         }),
-      ]);
+      );
+    } else if (settings !== undefined) {
+      await NodeFSP.writeFile(settingsPath, JSON.stringify(settings));
+    }
+    const start = async () => {
+      const child = NodeChildProcess.spawn(
+        process.execPath,
+        [
+          bin,
+          "serve",
+          "--base-dir",
+          baseDir,
+          "--host",
+          "127.0.0.1",
+          "--port",
+          String(port),
+          "--dev-url",
+          browserOrigin ?? "http://127.0.0.1:9",
+        ],
+        {
+          cwd: home,
+          env: {
+            PATH: NodePath.dirname(process.execPath),
+            HOME: home,
+            USERPROFILE: home,
+            npm_config_offline: "true",
+            npm_config_registry: "http://127.0.0.1:9",
+            T3CODE_DEV_AUTH_TOKEN: testToken,
+            REFRESH_HOST_VERSION: version,
+            ...(browserOrigin === undefined ? {} : { T3CODE_DEV_ALLOWED_ORIGINS: browserOrigin }),
+          },
+          stdio: ["ignore", "pipe", "pipe"],
+        },
+      );
+      let stderr = "";
+      child.stderr.setEncoding("utf8").on("data", (chunk: string) => {
+        stderr += chunk;
+      });
+      const exited = new Promise<number | null>((resolve, reject) => {
+        child.once("error", reject);
+        child.once("close", resolve);
+      });
+      const output = NodeReadline.createInterface({ input: child.stdout });
+      const readiness = Promise.withResolvers<void>();
+      output.on("line", (line) => {
+        if (line.startsWith("Connection string: ")) readiness.resolve();
+      });
+      const timeout = AbortSignal.timeout(15_000);
+      const startupTimeout = new Promise<never>((_, reject) => {
+        timeout.addEventListener(
+          "abort",
+          () => {
+            reject(new Error(`Plugin test server startup timed out.\n${stderr}`));
+          },
+          { once: true },
+        );
+      });
+      const stop = async () => {
+        output.close();
+        child.kill();
+        await exited;
+      };
+      try {
+        await Promise.race([
+          readiness.promise,
+          startupTimeout,
+          exited.then((code) => {
+            throw new Error(`Plugin test server exited with code ${code}.\n${stderr}`);
+          }),
+        ]);
+        return stop;
+      } catch (cause) {
+        await stop();
+        throw cause;
+      }
+    };
+    let stop = await start();
+    try {
       const request = (
         method: "GET" | "POST",
         path: string,
@@ -252,11 +294,13 @@ export async function withHost(
         origin,
         get: (path, authenticated) => request("GET", path, authenticated),
         post: (path, body) => request("POST", path, true, body),
+        restart: async () => {
+          await stop();
+          stop = await start();
+        },
       });
     } finally {
-      output.close();
-      child.kill();
-      await exited;
+      await stop();
     }
   } finally {
     await NodeFSP.rm(home, { recursive: true, force: true });

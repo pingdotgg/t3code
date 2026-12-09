@@ -4,6 +4,10 @@ import * as NodePath from "node:path";
 const defaultRoutes = {
   "/read-config": "config",
   "/start": "start",
+  "/result": "result",
+  "/abort-result": "abortResult",
+  "/hold-replay": "holdReplay",
+  "/release-replay": "releaseReplay",
   "/generate": "generate",
   "/register": "register",
   "/activation": "activation",
@@ -19,6 +23,7 @@ async function capture(call) {
 }
 
 export async function activate(ctx) {
+  const replayGate = Promise.withResolvers();
   const scenario = JSON.parse(
     await NodeFSP.readFile(new URL("./scenario.json", import.meta.url), "utf8"),
   );
@@ -33,12 +38,7 @@ export async function activate(ctx) {
   const activation = scenario.probeActivation
     ? {
         threads: await capture(() =>
-          ctx.threads.start({
-            projectId: "fixture-project",
-            title: "Fixture",
-            key: "k1",
-            prompt: "Hi",
-          }),
+          ctx.threads.send("fixture-thread", { key: "k1", prompt: "Hi" }),
         ),
         textGeneration: typeof ctx.textGeneration.generate,
         tools: await capture(() =>
@@ -55,6 +55,16 @@ export async function activate(ctx) {
   const handlers = {
     config: () => ctx.config,
     start: async (request) => ctx.threads.start(await request.json()),
+    result: async (request) => ctx.threads.result(await request.json()),
+    abortResult: async (request) => {
+      const turn = await request.json();
+      const controller = new AbortController();
+      const result = ctx.threads.result(turn, { signal: controller.signal });
+      queueMicrotask(() => controller.abort());
+      return result;
+    },
+    holdReplay: () => replayGate.promise,
+    releaseReplay: () => replayGate.resolve(),
     generate: async (request) => ctx.textGeneration.generate(await request.json()),
     register: async (request) => register(await request.json()),
     activation: () => activation,
