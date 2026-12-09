@@ -657,6 +657,9 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.confirmThreadArchive !== DEFAULT_UNIFIED_SETTINGS.confirmThreadArchive
       ? [gt`Archive confirmation`]
       : []),
+    ...(settings.confirmMessageEdit !== DEFAULT_UNIFIED_SETTINGS.confirmMessageEdit
+      ? [gt`Edit confirmation`]
+      : []),
     ...(settings.confirmTerminalClose !== DEFAULT_UNIFIED_SETTINGS.confirmTerminalClose
       ? [gt`Terminal close confirmation`]
       : []),
@@ -779,6 +782,7 @@ export function useSettingsRestore(onRestored?: () => void) {
         ? { newProjectsDirectory: DEFAULT_UNIFIED_SETTINGS.newProjectsDirectory }
         : {}),
       confirmThreadArchive: DEFAULT_UNIFIED_SETTINGS.confirmThreadArchive,
+      confirmMessageEdit: DEFAULT_UNIFIED_SETTINGS.confirmMessageEdit,
       confirmTerminalClose: DEFAULT_UNIFIED_SETTINGS.confirmTerminalClose,
       confirmThreadDelete: DEFAULT_UNIFIED_SETTINGS.confirmThreadDelete,
       confirmThreadUnpin: DEFAULT_UNIFIED_SETTINGS.confirmThreadUnpin,
@@ -1067,6 +1071,33 @@ export function GeneralSettingsPanel() {
                 updateSettings({ confirmThreadArchive: Boolean(checked) })
               }
               aria-label={gt`Confirm thread archiving`}
+            />
+          }
+        />
+        <SettingsRow
+          {...setting("message-edit-confirmation")}
+          description={
+            <T>Ask before editing an earlier message. When off, editing keeps your file changes.</T>
+          }
+          resetAction={
+            settings.confirmMessageEdit !== DEFAULT_UNIFIED_SETTINGS.confirmMessageEdit ? (
+              <SettingResetButton
+                ariaLabel={gt`Reset edit confirmation to default`}
+                onClick={() =>
+                  updateSettings({
+                    confirmMessageEdit: DEFAULT_UNIFIED_SETTINGS.confirmMessageEdit,
+                  })
+                }
+              />
+            ) : null
+          }
+          control={
+            <Switch
+              checked={settings.confirmMessageEdit}
+              onCheckedChange={(checked) =>
+                updateSettings({ confirmMessageEdit: Boolean(checked) })
+              }
+              aria-label={gt`Confirm message editing`}
             />
           }
         />

@@ -6,6 +6,7 @@ import type { ComposerThreadTarget } from "../../composerDraftStore";
 import type { ComposerHandleRef } from "../../composerHandleContext";
 import type { SessionPhase } from "../../types";
 import { useStableCallback } from "../../hooks/useStableCallback";
+import { useClientSettings } from "../../hooks/useSettings";
 import {
   AuthOrchestrationOperateScope,
   type EnvironmentId,
@@ -80,6 +81,7 @@ export function useTimelineRewind(input: TimelineRewindInput) {
     composerDraftTarget,
     setThreadError,
   } = input;
+  const confirmMessageEdit = useClientSettings((settings) => settings.confirmMessageEdit);
   const navigate = useNavigate();
   const router = useRouter();
   const createAttachmentAssetUrl = useAtomQueryRunner(assetEnvironment.createUrl, {
@@ -137,7 +139,7 @@ export function useTimelineRewind(input: TimelineRewindInput) {
       );
       return;
     }
-    if (restoreFiles === undefined) {
+    if (restoreFiles === undefined && confirmMessageEdit) {
       openRevertConfirm(routeThreadKey, { turnCount, messageId });
       return;
     }
@@ -152,7 +154,7 @@ export function useTimelineRewind(input: TimelineRewindInput) {
       routeThreadRef,
       threadId: activeThread.id,
       turnCount,
-      restoreFiles,
+      restoreFiles: restoreFiles ?? false,
       // Keep the live checkpoint identity when command context refetches a bounded window.
       checkpoint: findRevertCheckpoint(serverProjection, turnCount),
       draftTarget: composerDraftTarget,

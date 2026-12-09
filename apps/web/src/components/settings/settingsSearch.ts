@@ -1015,6 +1015,12 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("ask before thread second click inline action")],
   },
   {
+    id: "message-edit-confirmation",
+    title: msg("Edit confirmation"),
+    to: "/settings/general",
+    searchTerms: [msg("ask before rewind revert message keep changes files")],
+  },
+  {
     id: "delete-confirmation",
     title: msg("Delete confirmation"),
     to: "/settings/general",
