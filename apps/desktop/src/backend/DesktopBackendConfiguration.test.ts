@@ -411,6 +411,8 @@ describe("DesktopBackendConfiguration", () => {
             "env",
             `PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:${resolvedPath}`,
             `T3CODE_HOME=${t3Home}`,
+            "MALLOC_ARENA_MAX=8",
+            "T3_MALLOC_ARENA_DEFAULT=1",
             `${linuxAppRoot}/t3`,
             "--bootstrap-fd",
             "0",

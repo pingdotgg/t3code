@@ -4,7 +4,7 @@ import * as NodeModule from "node:module";
 import * as NodeSea from "node:sea";
 import * as NodeURL from "node:url";
 
-import { SERVICE_ARENA_DEFAULT_ENV, serverArenaEnvironment } from "./cloud/serviceProtocol.ts";
+import { MALLOC_ARENA_DEFAULT_ENV, serverArenaEnvironment } from "@t3tools/shared/mallocArenas";
 import { isEntrypoint } from "./entrypoint.ts";
 
 // Loads the CLI outside the launcher's module graph. Packaged builds embed it as a raw asset.
@@ -46,13 +46,13 @@ async function loadCliMain(): Promise<typeof import("./binMain.ts")> {
 
 function ignoreOutputError(): void {}
 
-// A server started directly has no launcher to cap its malloc arenas (see serverArenaEnvironment),
+// A server started directly has no parent to cap its malloc arenas (see serverArenaEnvironment),
 // and glibc reads the cap only at process start. It replaces itself in place instead: same PID,
 // arguments and stdio.
 function capServerMallocArenas(): void {
-  if (process.env[SERVICE_ARENA_DEFAULT_ENV] !== undefined) {
+  if (process.env[MALLOC_ARENA_DEFAULT_ENV] !== undefined) {
     // The cap is for this process, which has read it. Agents and terminals keep their allocator.
-    delete process.env[SERVICE_ARENA_DEFAULT_ENV];
+    delete process.env[MALLOC_ARENA_DEFAULT_ENV];
     delete process.env.MALLOC_ARENA_MAX;
     return;
   }

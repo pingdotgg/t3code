@@ -73,7 +73,7 @@ import {
   readTranscriptRecords,
 } from "./usageTranscriptReader.ts";
 import {
-  decodeScanCache,
+  decodeScanCacheEntries,
   dedupeWithinFile,
   LEGACY_SCAN_CACHE_FILE_NAMES,
   makeScanCacheWriter,
@@ -100,6 +100,15 @@ const STALE_TEMP_DIRECTORY_MS = 60 * 60 * 1000;
 const TRANSCRIPT_READ_CONCURRENCY = 4;
 const TRANSCRIPT_DIR_CONCURRENCY = 4;
 const PERSIST_DEBOUNCE_MS = 2_000;
+// A large history takes seconds to decode or total. That work runs in slices this long, with
+// the event loop free between them, so other requests are not held up behind it.
+const WORK_SLICE_MS = 12;
+const yieldToEventLoop = Effect.promise(
+  () =>
+    new Promise<void>((resolve) => {
+      setImmediate(resolve);
+    }),
+);
 const SUMMARY_CACHE_CAPACITY = 16;
 const PERSISTED_SUMMARY_LIMIT = 6;
 const SUMMARY_DISK_CACHE_FILE_NAME = "usage-summary-cache-v1.json";
@@ -867,7 +876,17 @@ export const make = Effect.gen(function* () {
         scanCacheLoaded = true;
         return;
       }
-      const decoded = decodeScanCache(document, transcriptFormats);
+      yield* yieldToEventLoop;
+      const decoded = new Map<string, CachedFile>();
+      let sliceStartedAt = performance.now();
+      for (const [path, entry] of decodeScanCacheEntries(document, transcriptFormats)) {
+        decoded.set(path, entry);
+        if (performance.now() - sliceStartedAt >= WORK_SLICE_MS) {
+          yield* yieldToEventLoop;
+          sliceStartedAt = performance.now();
+        }
+      }
+      // Applied in one step: nothing may read a half-loaded cache.
       for (const [path, entry] of decoded) setFileCache(path, entry);
       if (current && !cacheDirty) persistedFileCacheVersion = fileCacheVersion;
       scanCacheLoaded = true;
@@ -1604,7 +1623,11 @@ export const make = Effect.gen(function* () {
     input: UsageSummaryInput,
     settings: ServerSettingsValue,
     provisional: boolean,
-  ) {
+    sliced = true,
+  ): Effect.fn.Return<
+    { readonly summary: UsageSummary; readonly fromMemory: boolean },
+    UsageReadError
+  > {
     if (input.sinceDay > input.untilDay) {
       return yield* new UsageReadError({
         reason: "invalidWindow",
@@ -2040,6 +2063,8 @@ export const make = Effect.gen(function* () {
       }
     }
     const crossFileSessions = sharedSessions(allFiles);
+    const slicedFileCacheVersion = fileCacheVersion;
+    let sliceStartedAt = performance.now();
 
     const rollupContextKey = isDaily
       ? encodeUsageRecordKey([
@@ -2101,6 +2126,14 @@ export const make = Effect.gen(function* () {
       let counted = false;
 
       for (const file of filesByDir[index] ?? []) {
+        if (sliced && performance.now() - sliceStartedAt >= WORK_SLICE_MS) {
+          yield* yieldToEventLoop;
+          sliceStartedAt = performance.now();
+          // Totals built across a cache change would mix two states, so start over in one piece.
+          if (fileCacheVersion !== slicedFileCacheVersion) {
+            return yield* scanSummary(input, settings, provisional, false);
+          }
+        }
         const cached = activeCachedFiles.get(file);
         const canUseRollup =
           isDaily &&

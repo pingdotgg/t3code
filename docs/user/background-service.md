@@ -35,6 +35,7 @@ T3CODE_HOST=127.0.0.1
 
 - `PATH`, `T3CODE_HOME`, `T3_BOOT_SERVICE_UNIT`, and `T3_SERVICE_LAUNCHER_CONTEXT` cannot be overridden here.
 - Run `t3 service restart` after editing (and `chmod 600 ~/.t3/service.env` if it holds secrets).
+- On Linux the server starts with `MALLOC_ARENA_MAX=8` so it returns memory after a peak; set your own value here to change it.
 
 ## Platform support
 

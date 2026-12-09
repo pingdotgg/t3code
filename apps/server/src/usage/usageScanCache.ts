@@ -188,9 +188,16 @@ export function decodeScanCache(
   document: unknown,
   formats: ReadonlyMap<UsageProviderKind, TranscriptUsageFormat<unknown>>,
 ): ScanCache {
-  const cache: ScanCache = new Map();
+  return new Map(decodeScanCacheEntries(document, formats));
+}
+
+/** One file at a time, so a caller can let other work run while a large cache decodes. */
+export function* decodeScanCacheEntries(
+  document: unknown,
+  formats: ReadonlyMap<UsageProviderKind, TranscriptUsageFormat<unknown>>,
+): Generator<[string, CachedFile], void> {
   const isValidState = makeStateValidators(formats);
-  if (typeof document !== "object" || document === null) return cache;
+  if (typeof document !== "object" || document === null) return;
 
   const root = document as Partial<SerializedCache>;
   const version = root.version;
@@ -199,13 +206,13 @@ export function decodeScanCache(
     version < SPEED_COMPATIBLE_SINCE_VERSION ||
     version > USAGE_SCAN_CACHE_VERSION
   ) {
-    return cache;
+    return;
   }
-  if (!isRecordArray(root.models) || !isRecordArray(root.sessions)) return cache;
-  if (typeof root.files !== "object" || root.files === null) return cache;
+  if (!isRecordArray(root.models) || !isRecordArray(root.sessions)) return;
+  if (typeof root.files !== "object" || root.files === null) return;
 
-  if (!root.models.every((value) => typeof value === "string")) return cache;
-  if (!root.sessions.every((value) => typeof value === "string")) return cache;
+  if (!root.models.every((value) => typeof value === "string")) return;
+  if (!root.sessions.every((value) => typeof value === "string")) return;
   const models = root.models as readonly string[];
   const sessions = root.sessions as readonly string[];
 
@@ -385,26 +392,27 @@ export function decodeScanCache(
     const tailRecords = decodeRecords(entry.t, provider);
     if (records === null || tailRecords === null) continue;
 
-    cache.set(path, {
-      size: legacy || undated ? -1 : entry.s,
-      mtimeMs: entry.m,
-      provider,
-      records,
-      tailRecords,
-      malformedRecords: malformedRecords ?? [],
-      position: resumable
-        ? {
-            ...(typeof entry.fi === "string" ? { fileId: entry.fi } : {}),
-            resumeOffset: entry.o,
-            guardLength: entry.gl,
-            guardHash: entry.gh,
-            state: entry.cs,
-          }
-        : { resumeOffset: 0, guardLength: 0, guardHash: 0, state: null },
-    });
+    yield [
+      path,
+      {
+        size: legacy || undated ? -1 : entry.s,
+        mtimeMs: entry.m,
+        provider,
+        records,
+        tailRecords,
+        malformedRecords: malformedRecords ?? [],
+        position: resumable
+          ? {
+              ...(typeof entry.fi === "string" ? { fileId: entry.fi } : {}),
+              resumeOffset: entry.o,
+              guardLength: entry.gl,
+              guardHash: entry.gh,
+              state: entry.cs,
+            }
+          : { resumeOffset: 0, guardLength: 0, guardHash: 0, state: null },
+      },
+    ];
   }
-
-  return cache;
 }
 
 function makeStateValidators(
