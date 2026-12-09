@@ -378,11 +378,6 @@ export function mapRemoteEnvironmentError(
 }
 
 /**
- * An older environment server reports a DPoP clock failure as the same generic
- * invalid-credential response as other failures, so keep the compatibility hint
- * cautious when the server omits the category.
- */
-/**
  * A pairing code the host refuses without naming a session or DPoP cause was not redeemable: it
  * expired, was already used, or never existed. The host does not say which, so it cannot be
  * used to probe for live codes; the client knows it sent a pairing code and says so.
@@ -408,12 +403,16 @@ export function mapPairingCodeExchangeError(
       via: "direct",
     });
   }
-  // Only a reported DPoP failure gets the DPoP hint.
   return error._tag === "EnvironmentAuthInvalidError" && error.dpopFailureReason !== undefined
     ? mapRemoteDpopEnvironmentError(error, "direct")
     : mapRemoteEnvironmentError(error);
 }
 
+/**
+ * An older environment server reports a DPoP clock failure as the same generic
+ * invalid-credential response as other failures, so keep the compatibility hint
+ * cautious when the server omits the category.
+ */
 export function mapRemoteDpopEnvironmentError(
   error: RemoteEnvironmentAuthError,
   connectionMethod: "relay" | "direct" = "relay",
