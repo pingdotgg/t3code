@@ -79,15 +79,6 @@ export function SettingsProviderRow(props: {
       ) : (
         summary
       )}
-      {props.toggle ? (
-        <ThemedSwitch
-          accessibilityLabel={props.toggle.accessibilityLabel}
-          style={{ alignSelf: "center" }}
-          disabled={props.toggle.disabled}
-          onValueChange={props.toggle.onValueChange}
-          value={props.toggle.value}
-        />
-      ) : null}
       {props.onPress ? (
         <Pressable
           accessibilityElementsHidden
@@ -102,6 +93,15 @@ export function SettingsProviderRow(props: {
             type="monochrome"
           />
         </Pressable>
+      ) : null}
+      {props.toggle ? (
+        <ThemedSwitch
+          accessibilityLabel={props.toggle.accessibilityLabel}
+          style={{ alignSelf: "center" }}
+          disabled={props.toggle.disabled}
+          onValueChange={props.toggle.onValueChange}
+          value={props.toggle.value}
+        />
       ) : null}
     </View>
   );

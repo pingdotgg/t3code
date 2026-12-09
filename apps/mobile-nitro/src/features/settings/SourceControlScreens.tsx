@@ -161,13 +161,6 @@ function IntegrationRow(props: {
       ) : (
         <View layout={{ flex: 1 }}>{summary}</View>
       )}
-      {props.toggle ? (
-        <Switch
-          value={props.toggle.value}
-          disabled={props.toggle.disabled}
-          onChange={props.toggle.onChange}
-        />
-      ) : null}
       {props.onPress ? (
         <Pressable
           onPress={props.onPress}
@@ -175,6 +168,13 @@ function IntegrationRow(props: {
         >
           <Icon name="chevron.right" size={12} color={theme.iconSubtle} />
         </Pressable>
+      ) : null}
+      {props.toggle ? (
+        <Switch
+          value={props.toggle.value}
+          disabled={props.toggle.disabled}
+          onChange={props.toggle.onChange}
+        />
       ) : null}
     </View>
   );
