@@ -97,6 +97,14 @@ const MTIME_SLACK_MS = 36 * 60 * 60 * 1000;
 const MAX_HOURLY_WINDOW_MS = 24 * 60 * 60 * 1000;
 const ISO_INSTANT_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/i;
 
+/** Native parsing rolls impossible dates such as February 30 into the next month. */
+const isCalendarInstant = (value: string) => {
+  if (!ISO_INSTANT_PATTERN.test(value)) return false;
+  const wallClock = value.slice(0, 19);
+  const parsed = DateTime.make(`${wallClock}Z`);
+  return Option.isSome(parsed) && DateTime.formatIso(parsed.value).slice(0, 19) === wallClock;
+};
+
 const STALE_TEMP_DIRECTORY_MS = 60 * 60 * 1000;
 
 const TRANSCRIPT_READ_CONCURRENCY = 4;
@@ -1621,7 +1629,7 @@ export const make = Effect.gen(function* () {
     let exactWindow: { readonly sinceTimeMs: number; readonly untilTimeMs: number } | null = null;
     if (isHourly || isBoundedDay) {
       const parseInstant = (value: string | undefined) =>
-        value === undefined || (isBoundedDay && !ISO_INSTANT_PATTERN.test(value))
+        value === undefined || (isBoundedDay && !isCalendarInstant(value))
           ? Option.none()
           : DateTime.make(value);
       const sinceTime = parseInstant(input.sinceTime);

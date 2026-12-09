@@ -3237,6 +3237,7 @@ describe("UsageService", () => {
           { ...window, sinceTime: window.sinceDay, untilTime },
           { ...window, sinceTime: untilTime, untilTime },
           { ...window, sinceTime: isoAt(nowMs - MAX_CUSTOM_USAGE_WINDOW_MS - 1), untilTime },
+          { ...window, sinceTime: "2026-02-30T10:00:00Z", untilTime: "2026-03-03T10:00:00Z" },
         ];
         for (const invalid of invalidCases) {
           const error = yield* Effect.flip(service.readSummary(invalid));
