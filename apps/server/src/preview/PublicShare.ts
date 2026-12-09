@@ -7,7 +7,6 @@ import {
   type PreviewPublicShareResult,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
-import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -17,6 +16,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
+import * as Schedule from "effect/Schedule";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
@@ -36,10 +36,15 @@ import * as PortScanner from "./PortScanner.ts";
 const FORWARD_PORT_MIN = 47_100;
 const FORWARD_PORT_MAX = 47_199;
 /**
- * Marks the `netbird expose` processes T3 starts. A host-side sweep stops any whose forward port
- * no longer listens, which is what is left when T3 dies without cleaning up.
+ * NetBird names a share `<prefix>-<4 random>.<domain>`. The prefix is the easiest free letter on
+ * a QWERTZ keyboard, home row first and never y or z (QWERTY swaps them), so links read
+ * `a-k3x9.8c.lc`. A one-letter prefix also marks the `netbird expose` processes T3 starts: a
+ * host-side sweep stops any whose forward port no longer listens, left when T3 dies first.
  */
-const NAME_PREFIX = "t3-share";
+const PREFIX_LETTERS = "asdfghjklertuiowqpnmcvbx";
+// NetBird ends a share on its first failed renewal, such as a brief DNS outage.
+const RESHARE_SCHEDULE = Schedule.spaced(Duration.seconds(5));
+const RESHARE_ATTEMPTS = 12;
 const READY_TIMEOUT = Duration.seconds(30);
 const STATUS_TIMEOUT = Duration.seconds(10);
 const URL_LINE = /^\s*URL:\s*(https:\/\/\S+)\s*$/;
@@ -49,7 +54,13 @@ const decodeNetbirdStatus = Schema.decodeUnknownOption(Schema.fromJsonString(Net
 
 interface ActiveShare {
   readonly scope: Scope.Closeable;
+  readonly prefix: string;
 }
+
+const pickPrefix = (shares: Iterable<ActiveShare>): string => {
+  const taken = new Set(Array.from(shares, (share) => share.prefix));
+  return Array.from(PREFIX_LETTERS).find((letter) => !taken.has(letter)) ?? "a";
+};
 
 export class PublicShare extends Context.Service<
   PublicShare,
@@ -82,16 +93,10 @@ const normalizeDomain = (domain: string): string =>
     .toLowerCase()
     .replace(/^\*?\./, "");
 
-const LABEL_ALPHABET = "abcdefghijkmnpqrstuvwxyz23456789";
+const NAME_ATTEMPTS = 3;
 
-const randomLabel = (random: SecureRandom.SecureRandom["Service"]) =>
-  random
-    .randomBytes(6)
-    .pipe(
-      Effect.map((bytes) =>
-        Array.from(bytes, (byte) => LABEL_ALPHABET[byte % LABEL_ALPHABET.length]).join(""),
-      ),
-    );
+const isNameTaken = (error: PreviewPublicShareError) =>
+  error.reason === "refused" && error.diagnostics?.includes("already taken") === true;
 
 /** Listens on the first free port in the range and pipes every connection to localhost:target. */
 const openForwarder = (host: string, target: number) =>
@@ -157,7 +162,6 @@ const make = Effect.gen(function* () {
   const processRunner = yield* ProcessRunner.ProcessRunner;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const settings = yield* Settings.ServerSettingsService;
-  const random = yield* SecureRandom.SecureRandom;
   const layerScope = yield* Effect.scope;
   const lock = yield* Semaphore.make(1);
   const active = yield* Ref.make<ReadonlyMap<number, ActiveShare>>(new Map());
@@ -177,6 +181,26 @@ const make = Effect.gen(function* () {
 
   // Runs outside the share's own scope, which it closes.
   const stopLater = (port: number) => Effect.asVoid(Effect.forkIn(stop({ port }), layerScope));
+
+  // A new URL, since NetBird picks the name; it gives up once the server is gone.
+  const reshareLater = (port: number): Effect.Effect<void> =>
+    Effect.asVoid(
+      Effect.forkIn(
+        stop({ port }).pipe(
+          Effect.andThen(
+            share({ port }).pipe(
+              Effect.retry({
+                schedule: RESHARE_SCHEDULE,
+                times: RESHARE_ATTEMPTS,
+                while: (error) => error.reason !== "not-found",
+              }),
+            ),
+          ),
+          Effect.ignore,
+        ),
+        layerScope,
+      ),
+    );
 
   const netbirdIp = processRunner
     .run({ command: "netbird", args: ["status", "--json"], timeout: STATUS_TIMEOUT })
@@ -207,10 +231,10 @@ const make = Effect.gen(function* () {
     const domain = normalizeDomain(
       (yield* Effect.orElseSucceed(settings.getSettings, () => null))?.publicShareDomain ?? "",
     );
+    const prefix = pickPrefix((yield* Ref.get(active)).values());
     const scope = yield* Scope.fork(layerScope, "sequential");
     const started = Effect.gen(function* () {
       const forwardPort = yield* openForwarder(host, port);
-      const name = domain === "" ? "" : `${yield* randomLabel(random)}.${domain}`;
       const child = yield* spawner
         .spawn(
           ChildProcess.make(
@@ -218,8 +242,8 @@ const make = Effect.gen(function* () {
             [
               "expose",
               "--with-name-prefix",
-              NAME_PREFIX,
-              ...(name === "" ? [] : ["--with-custom-domain", name]),
+              prefix,
+              ...(domain === "" ? [] : ["--with-custom-domain", domain]),
               String(forwardPort),
             ],
             { detached: false, shell: false, stdin: "ignore", stdout: "pipe", stderr: "pipe" },
@@ -270,8 +294,12 @@ const make = Effect.gen(function* () {
           }),
         ),
       );
-      // The share ends with NetBird's process or the server it forwards to.
-      yield* child.exitCode.pipe(Effect.ignore, Effect.andThen(stopLater(port)), Effect.forkScoped);
+      // Only a NetBird exit reaches this: stopping the share interrupts it first.
+      yield* child.exitCode.pipe(
+        Effect.ignore,
+        Effect.andThen(reshareLater(port)),
+        Effect.forkScoped,
+      );
       yield* portDiscovery.retain;
       yield* portDiscovery.subscribe({ configuredUrls: [], initialSnapshot: snapshot }, (servers) =>
         servers.some((listed) => listed.port === port) ? Effect.void : stopLater(port),
@@ -279,7 +307,7 @@ const make = Effect.gen(function* () {
       return url;
     }).pipe(Scope.provide(scope));
     const url = yield* started.pipe(Effect.onError(() => Scope.close(scope, Exit.void)));
-    yield* Ref.update(active, (current) => new Map(current).set(port, { scope }));
+    yield* Ref.update(active, (current) => new Map(current).set(port, { scope, prefix }));
     yield* SubscriptionRef.update(urls, (current) => new Map(current).set(port, url));
     return { url };
   });
@@ -294,7 +322,9 @@ const make = Effect.gen(function* () {
         if (server === undefined) {
           return yield* new PreviewPublicShareError({ reason: "not-found" });
         }
-        return yield* start(server, snapshot);
+        return yield* start(server, snapshot).pipe(
+          Effect.retry({ while: isNameTaken, times: NAME_ATTEMPTS - 1 }),
+        );
       }),
     );
   });
