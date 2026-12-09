@@ -377,6 +377,76 @@ it.layer(NodeServices.layer)("ensurePinnedRuntimeInstalled", (it) => {
     }),
   );
 
+  it.effect("keeps a lengthless archive whose last window is slow", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-pinned-lengthless-" });
+      const unit = 256 * 1024;
+      const archive = new Uint8Array(32 * unit);
+      const checksums = yield* archiveHex(archive).pipe(
+        Effect.map((hex) => `${hex}  ${archiveName}\n`),
+      );
+      // A mirror without a length: 7.5 MiB in the first window, then 0.5 MiB across the
+      // second one, which ends the stream right after it closes.
+      const body = Stream.concat(
+        Stream.make(archive.slice(0, 26 * unit)),
+        Stream.concat(
+          Stream.fromEffect(
+            Effect.sleep("30 seconds").pipe(Effect.as(archive.slice(26 * unit, 28 * unit))),
+          ),
+          Stream.concat(
+            Stream.fromEffect(
+              Effect.sleep("30 seconds").pipe(Effect.as(archive.slice(28 * unit, 30 * unit))),
+            ),
+            Stream.concat(
+              Stream.fromEffect(
+                Effect.sleep("30 seconds").pipe(Effect.as(archive.slice(30 * unit, 31 * unit))),
+              ),
+              Stream.fromEffect(
+                Effect.sleep("30 seconds").pipe(Effect.as(archive.slice(31 * unit))),
+              ),
+            ),
+          ),
+        ),
+      );
+      const requested = yield* Deferred.make<void>();
+      const progress: PinnedRuntimeProgress[] = [];
+      const install = yield* ensurePinnedRuntimeInstalled({
+        baseDir,
+        version,
+        fs,
+        path,
+        platform: "linux",
+        arch: "x64",
+        httpClient: HttpClient.make((request) => {
+          if (request.url.endsWith("/SHA256SUMS")) {
+            return Effect.succeed(HttpClientResponse.fromWeb(request, new Response(checksums)));
+          }
+          Deferred.doneUnsafe(requested, Effect.void);
+          const response = HttpClientResponse.fromWeb(request, new Response(null));
+          return Effect.succeed(Object.create(response, { stream: { value: body } }));
+        }),
+        runner: extractingRunner(fs, path),
+        validate: () => Effect.void,
+        onProgress: (event) => progress.push(event),
+      }).pipe(Effect.forkScoped);
+      yield* Deferred.await(requested);
+      yield* TestClock.adjust(Duration.seconds(30));
+      yield* TestClock.adjust(Duration.minutes(4));
+      const installed = yield* Fiber.join(install);
+      assert.equal(yield* fs.readFileString(installed.sentinelPath), `${version}\n`);
+      assert.deepEqual(
+        progress.findLast((event) => event.stage === "download"),
+        {
+          stage: "download",
+          received: archive.length,
+          total: archive.length,
+        },
+      );
+    }),
+  );
+
   it.effect("refuses an archive whose checksum does not match the release", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;

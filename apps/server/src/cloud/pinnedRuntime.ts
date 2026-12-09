@@ -300,6 +300,7 @@ const fetchReleaseAsset = Effect.fn("cloud.pinned_runtime.fetch_release_asset")(
         // The window starts at the first byte, so the retry backoff is not charged to the link.
         let windowStart: number | undefined;
         let windowBytes = 0;
+        let slowWindow = false;
         yield* response.stream.pipe(
           Stream.timeoutOrElse({
             duration: PINNED_RUNTIME_DOWNLOAD_STALL_TIMEOUT,
@@ -310,15 +311,19 @@ const fetchReleaseAsset = Effect.fn("cloud.pinned_runtime.fetch_release_asset")(
               chunks.push(chunk);
               received += chunk.byteLength;
               onProgress?.({ stage: "download", received, total });
+              // A window is judged by the byte after it, so a slow tail that ends the
+              // stream still finishes, while a transfer that keeps going below the floor
+              // fails one chunk later.
+              const trickled = slowWindow;
+              slowWindow = false;
               const now = yield* Clock.currentTimeMillis;
               windowStart ??= now;
               windowBytes += chunk.byteLength;
-              if (now - windowStart < PINNED_RUNTIME_DOWNLOAD_RATE_WINDOW_MILLIS) return;
-              const trickled =
-                windowBytes < PINNED_RUNTIME_DOWNLOAD_MINIMUM_BYTES_PER_WINDOW &&
-                (total === undefined || received < total);
-              windowStart = now;
-              windowBytes = 0;
+              if (now - windowStart >= PINNED_RUNTIME_DOWNLOAD_RATE_WINDOW_MILLIS) {
+                slowWindow = windowBytes < PINNED_RUNTIME_DOWNLOAD_MINIMUM_BYTES_PER_WINDOW;
+                windowStart = now;
+                windowBytes = 0;
+              }
               if (!trickled) return;
               return yield* new HttpClientError.HttpClientError({
                 reason: new HttpClientError.DecodeError({
