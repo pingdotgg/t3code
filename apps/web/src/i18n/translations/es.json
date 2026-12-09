@@ -23205,5 +23205,16 @@
   "ca834f7ebabb9f37": [["label"], ": ", ["used"], " % usado entre ", ["accounts"], " cuentas"],
   "39b83a62239554fc": "Restablecer la dirección de las barras de límites de uso al valor predeterminado",
   "1d28859f957f9a4b": "Usado",
-  "4817dcff4ca87b3a": ["Debería haberse usado un ", ["elapsed"], "% a estas alturas"]
+  "4817dcff4ca87b3a": ["Debería haberse usado un ", ["elapsed"], "% a estas alturas"],
+  "98848c320b48a127": "Ya está en el cuadro de mensaje",
+  "fa60e145858c3c42": ["Se referenció ", ["issue"], " en el cuadro de mensaje."],
+  "42b633fa314d2bfd": "Continuar hilo",
+  "ab2a7b7700e6a0ea": "Trabajar en el issue",
+  "63d910456a3170e5": "Añadir al cuadro",
+  "346efb3899f32eb4": ["Añadir ", ["issue"], " al cuadro de mensaje"],
+  "447d568ee66554fc": ["Iniciar un hilo para ", ["issue"]],
+  "512c0fd8ae5f4b68": "Archivado",
+  "8e4718c779c60cce": "Resuelto",
+  "2e7c7e15cfdd0eb1": "Añadir al cuadro",
+  "756a5e6f507f0217": "Iniciar un hilo nuevo"
 }

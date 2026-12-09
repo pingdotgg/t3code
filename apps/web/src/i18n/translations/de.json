@@ -23276,5 +23276,16 @@
   "ca834f7ebabb9f37": [["label"], ": ", ["used"], " % verbraucht über ", ["accounts"], " Konten"],
   "39b83a62239554fc": "Richtung der Nutzungslimit-Balken auf Standard zurücksetzen",
   "1d28859f957f9a4b": "Verbraucht",
-  "4817dcff4ca87b3a": [["elapsed"], " % sollten jetzt verbraucht sein"]
+  "4817dcff4ca87b3a": [["elapsed"], " % sollten jetzt verbraucht sein"],
+  "98848c320b48a127": "Bereits im Eingabefeld",
+  "fa60e145858c3c42": [["issue"], " wurde im Eingabefeld referenziert."],
+  "42b633fa314d2bfd": "Thread fortsetzen",
+  "ab2a7b7700e6a0ea": "An Issue arbeiten",
+  "63d910456a3170e5": "Ins Eingabefeld",
+  "346efb3899f32eb4": [["issue"], " zum Eingabefeld hinzufügen"],
+  "447d568ee66554fc": ["Thread für ", ["issue"], " starten"],
+  "512c0fd8ae5f4b68": "Archiviert",
+  "8e4718c779c60cce": "Erledigt",
+  "2e7c7e15cfdd0eb1": "Ins Eingabefeld",
+  "756a5e6f507f0217": "Neuen Thread starten"
 }

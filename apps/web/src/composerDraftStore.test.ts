@@ -21,6 +21,7 @@ import {
   defaultInstanceIdForDriver,
   DEFAULT_MODEL_BY_PROVIDER,
   EnvironmentId,
+  IssueTrackerKind,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -1816,5 +1817,45 @@ describe("composerDraftStore checkout pull request", () => {
     liveBranchSync("main");
 
     expect(toLink()).toBeNull();
+  });
+});
+
+describe("composerDraftStore linked issue", () => {
+  const projectId = ProjectId.make("project-issue");
+  const otherProjectId = ProjectId.make("project-other");
+  const projectRef = scopeProjectRef(TEST_ENVIRONMENT_ID, projectId);
+  const otherProjectRef = scopeProjectRef(TEST_ENVIRONMENT_ID, otherProjectId);
+  const threadId = ThreadId.make("thread-issue");
+  const draftId = DraftId.make("draft-issue");
+  const linkedIssue = {
+    tracker: IssueTrackerKind.make("github"),
+    host: "github.com",
+    scope: "acme/widgets",
+    key: "7",
+    projectId,
+    url: "https://github.com/acme/widgets/issues/7",
+    displayKey: "#7",
+    title: "Something is broken",
+  };
+
+  beforeEach(() => {
+    resetComposerDraftStore();
+  });
+
+  const store = () => useComposerDraftStore.getState();
+
+  it("keeps a linked issue across branch updates and clears it on project change", () => {
+    store().setProjectDraftThreadId(projectRef, draftId, {
+      threadId,
+      branch: "main",
+      linkedIssue,
+    });
+    expect(store().getDraftSession(draftId)?.linkedIssue).toEqual(linkedIssue);
+
+    store().setDraftThreadContext(draftId, { branch: "feat/fix-7" });
+    expect(store().getDraftSession(draftId)?.linkedIssue).toEqual(linkedIssue);
+
+    store().setDraftThreadContext(draftId, { projectRef: otherProjectRef });
+    expect(store().getDraftSession(draftId)?.linkedIssue).toBeUndefined();
   });
 });

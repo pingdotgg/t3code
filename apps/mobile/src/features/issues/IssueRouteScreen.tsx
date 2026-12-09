@@ -3,13 +3,13 @@ import { StackActions, useNavigation, type StaticScreenProps } from "@react-navi
 import { issueEventSentence } from "@t3tools/client-runtime/issue-presentation";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { createIssueCommentPager } from "@t3tools/client-runtime/state/issues";
-import { visibleLinkedThreads } from "@t3tools/client-runtime/state/threads";
 import type {
   IssueComment,
   IssueCommentAudience,
   IssueEvent,
   IssueEventReference,
   IssueLinkedPullRequest,
+  IssueLinkedThreadsResult,
   IssueReaction,
   IssueState,
   IssueSummary,
@@ -42,10 +42,8 @@ import { useOpenThread } from "../threads/thread-inspector-navigation";
 import { useNativeWorkspaceColumnsSupported } from "../../native/NativeWorkspaceColumns";
 import { useDeviceType, useNativeColumnLayoutMetrics } from "../../native/native-layout-metrics";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
-import { useEnvironmentServerConfig } from "../../state/entities";
 import { issueEnvironment, refreshIssueLists } from "../../state/issues";
 import { useEnvironmentQuery } from "../../state/query";
-import { environmentThreadShells } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { usePullToRefresh } from "../../state/use-pull-to-refresh";
 import { useAdaptiveWorkspaceLayout } from "../layout/AdaptiveWorkspaceLayout";
@@ -69,6 +67,7 @@ import {
   issueStatus,
   useIssueAccess,
 } from "./issuePresentation";
+import { useIssueAgentActions } from "./useIssueAgentActions";
 
 type IssueAccess = NonNullable<ReturnType<typeof useIssueAccess>>;
 
@@ -302,48 +301,26 @@ function LinkedPullRequests(props: {
 }
 
 /** The threads this issue is linked to, most recently active first; hidden while there are none. */
-function LinkedThreads(props: { readonly params: IssueParams; readonly host: string }) {
+function LinkedThreads(props: {
+  readonly environmentId: IssueParams["environmentId"];
+  readonly threads: IssueLinkedThreadsResult["threads"];
+}) {
   const gt = useGT();
   const openThread = useOpenThread();
-  const { environmentId, input } = issueTarget(props.params);
-  const listsThreads =
-    useEnvironmentServerConfig(environmentId)?.environment.capabilities.issueLinkedThreads === true;
-  const relations = useEnvironmentQuery(
-    listsThreads
-      ? issueEnvironment.linkedThreads({
-          environmentId,
-          input: { tracker: input.tracker, host: props.host, scope: input.scope, key: input.key },
-        })
-      : null,
-  );
-  const hiddenKeys = useAtomValue(environmentThreadShells.hiddenThreadKeysAtom);
-  const hidingAnywhere = useAtomValue(environmentThreadShells.anyEnvironmentHidingAtom);
-  const loadedThreadRefs = useAtomValue(
-    environmentThreadShells.environmentThreadRefsAtom(environmentId),
-  );
-  const threads = visibleLinkedThreads(
-    relations.data?.threads ?? [],
-    environmentId,
-    loadedThreadRefs,
-    hiddenKeys,
-    hidingAnywhere,
-  );
-  if (threads.length === 0) return null;
+  if (props.threads.length === 0) return null;
   return (
     <View className="gap-2">
       <PullRequestSectionHeading>
         <T>Linked threads</T>
       </PullRequestSectionHeading>
-      {threads.map((thread) => {
+      {props.threads.map((thread) => {
         const title = thread.title || gt`Untitled thread`;
         return (
           <Pressable
             key={thread.id}
             accessibilityRole="button"
             accessibilityLabel={gt`Open thread ${{ title }}`}
-            onPress={() =>
-              openThread({ environmentId: props.params.environmentId, threadId: thread.id })
-            }
+            onPress={() => openThread({ environmentId: props.environmentId, threadId: thread.id })}
             className="flex-row items-center gap-2 rounded-2xl bg-grouped-card p-3 active:opacity-70"
           >
             <SymbolView name="bubble.left" size={15} tintColorClassName="accent-icon-muted" />
@@ -541,6 +518,7 @@ function IssueRoute({ params }: { readonly params: IssueParams }) {
   const detail = detailQuery.data;
   const issue: IssueSummary | null = detail ?? params.initialSummary ?? null;
   const access = useIssueAccess(params, detail);
+  const agent = useIssueAgentActions(params, detail);
 
   const loadComments = useAtomCommand(issueEnvironment.comments, { reportFailure: false });
   const postComment = useAtomCommand(issueEnvironment.comment, { reportFailure: false });
@@ -606,6 +584,20 @@ function IssueRoute({ params }: { readonly params: IssueParams }) {
         ? CHAT_CONTENT_MAX_WIDTH
         : undefined;
   const url = issue?.url;
+  const showWorkAction = detail !== null && (agent.canAsk || agent.threads.length > 0);
+  const workActionLabel = agent.hasActiveThread ? gt`Continue thread` : gt`Work on issue`;
+  const workActionButton = (
+    <Button
+      label={workActionLabel}
+      icon="bubble.left.and.bubble.right"
+      tone="primary"
+      size="compact"
+      fullWidth
+      loading={agent.busy}
+      disabled={agent.disabled}
+      onPress={() => agent.start()}
+    />
+  );
   return (
     <PullRequestMarkdownRepository
       params={{
@@ -626,6 +618,17 @@ function IssueRoute({ params }: { readonly params: IssueParams }) {
               title: gt`Issue actions`,
               icon: "ellipsis",
               items: [
+                ...(detail !== null && agent.canAsk
+                  ? [
+                      {
+                        id: "new-thread",
+                        title: gt`Start a new thread`,
+                        icon: "plus",
+                        disabled: agent.disabled,
+                        onPress: () => agent.start("new"),
+                      },
+                    ]
+                  : []),
                 ...(access?.edit
                   ? [
                       {
@@ -722,6 +725,19 @@ function IssueRoute({ params }: { readonly params: IssueParams }) {
                   onEditLabels={() => navigation.navigate("IssueLabels", identity)}
                   onEditAssignees={() => navigation.navigate("IssueAssignees", identity)}
                 />
+                {showWorkAction ? (
+                  agent.chooseThread ? (
+                    <Menu
+                      title={gt`Open thread`}
+                      actions={agent.threadActions}
+                      onPressAction={({ nativeEvent }) => agent.select(nativeEvent.event)}
+                    >
+                      <View pointerEvents="none">{workActionButton}</View>
+                    </Menu>
+                  ) : (
+                    workActionButton
+                  )
+                ) : null}
                 {mutationError || olderCommentsError || (detail && detailQuery.error) ? (
                   <Text selectable className="text-sm text-danger-foreground">
                     {mutationError ?? olderCommentsError ?? detailQuery.error}
@@ -754,7 +770,7 @@ function IssueRoute({ params }: { readonly params: IssueParams }) {
                     {detail.linkedPullRequests.length > 0 ? (
                       <LinkedPullRequests params={params} links={detail.linkedPullRequests} />
                     ) : null}
-                    <LinkedThreads params={params} host={detail.host} />
+                    <LinkedThreads environmentId={params.environmentId} threads={agent.threads} />
                     <WorkflowRunsAbout
                       environmentId={issueTarget(params).environmentId}
                       item={{

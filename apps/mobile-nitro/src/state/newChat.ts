@@ -1,3 +1,4 @@
+import type { DraftLinkedIssue } from "@t3tools/client-runtime/issue-agent-tasks";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { managedRuntimeModeDenial } from "@t3tools/client-runtime/contract-labels";
 import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
@@ -51,6 +52,8 @@ export type NewChatDraft = {
   readonly repositories: ReadonlyArray<string> | null;
   /** A pull request the thread starts from, in its own worktree at the PR's head. */
   readonly pullRequestReference?: string;
+  /** An issue the thread starts from, linked after the first turn creates the thread. */
+  readonly linkedIssue?: DraftLinkedIssue;
 };
 
 const freshDraft = (previous?: NewChatDraft): NewChatDraft => ({
@@ -115,17 +118,34 @@ export function beginNewChatFromPullRequest(input: {
   return draft;
 }
 
+/** Opens a draft on the issue's project, respecting the project's default workspace mode. */
+export function beginNewChatFromIssue(input: {
+  readonly environmentId: EnvironmentId;
+  readonly projectId: ProjectId;
+  readonly linkedIssue: DraftLinkedIssue;
+}): NewChatDraft {
+  const draft: NewChatDraft = {
+    ...freshDraft(),
+    environmentId: input.environmentId,
+    projectId: input.projectId,
+    linkedIssue: input.linkedIssue,
+  };
+  appAtomRegistry.set(newChatDraftAtom, draft);
+  return draft;
+}
+
 export function updateNewChat(patch: Partial<Omit<NewChatDraft, "threadId">>): void {
   const current = appAtomRegistry.get(newChatDraftAtom);
   if (current === null) return;
-  const { pullRequestReference, ...rest } = current;
-  // A pull request belongs to the project it was opened on.
+  const { pullRequestReference, linkedIssue, ...rest } = current;
+  // A pull request or issue belongs to the project it was opened on.
   const sameProject =
     (patch.environmentId === undefined || patch.environmentId === current.environmentId) &&
     (patch.projectId === undefined || patch.projectId === current.projectId);
   appAtomRegistry.set(newChatDraftAtom, {
     ...rest,
     ...(sameProject && pullRequestReference !== undefined ? { pullRequestReference } : {}),
+    ...(sameProject && linkedIssue !== undefined ? { linkedIssue } : {}),
     ...patch,
   });
 }
@@ -256,6 +276,7 @@ export async function startNewChat(input: {
     ...(workspaceMode === "worktree" && draft.pullRequestReference
       ? { pullRequestReference: draft.pullRequestReference }
       : {}),
+    ...(draft.linkedIssue ? { linkedIssue: draft.linkedIssue } : {}),
     attachments: input.attachments,
     title,
     modelSelection,

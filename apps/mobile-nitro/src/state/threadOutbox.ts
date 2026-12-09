@@ -1,5 +1,9 @@
 // @effect-diagnostics globalTimers:off - The retry backoff runs outside an Effect runtime.
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import {
+  DraftLinkedIssue,
+  draftLinkedIssueLinkInput,
+} from "@t3tools/client-runtime/issue-agent-tasks";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { asLaunchingThread } from "@t3tools/client-runtime/state/thread-inbox";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
@@ -34,6 +38,7 @@ import { m as mNow } from "../i18n/messages.ts";
 import { t3Platform } from "../platform/native.ts";
 import { discardAttachmentFiles, uploadAttachmentsForSend } from "./composerAttachments.ts";
 import { environmentShell } from "./environments.ts";
+import { issues } from "./forge.ts";
 import { appAtomRegistry } from "./registry.ts";
 import { environmentSession, sessionHasScope } from "./server.ts";
 import { workspaceConnections } from "./threadList.ts";
@@ -83,6 +88,8 @@ const QueuedNewChat = Schema.Struct({
   repositories: Schema.optional(Schema.Array(Schema.String)),
   /** A pull request whose worktree the thread runs in, checked out at its head first. */
   pullRequestReference: Schema.optional(Schema.String),
+  /** An issue to link to the thread once creation succeeds. */
+  linkedIssue: Schema.optional(DraftLinkedIssue),
   /** Context chips the first message carries, such as the pull request it is about. */
   context: Schema.optional(OrchestrationMessageContext),
   createdAt: Schema.String,
@@ -334,6 +341,9 @@ async function deliver(chat: QueuedNewChat) {
       { reportFailure: false },
     );
     if (result._tag === "Success") {
+      if (chat.linkedIssue !== undefined) {
+        linkCreatedIssue(chat.environmentId, chat.threadId, chat.linkedIssue);
+      }
       await finish(chat);
       return;
     }
@@ -341,6 +351,35 @@ async function deliver(chat: QueuedNewChat) {
   } finally {
     inFlight.delete(chat.messageId);
   }
+}
+
+function linkCreatedIssue(
+  environmentId: EnvironmentId,
+  threadId: ThreadId,
+  linkedIssue: DraftLinkedIssue,
+) {
+  void runAtomCommand(
+    appAtomRegistry,
+    threadEnvironment.linkIssue,
+    {
+      environmentId,
+      input: draftLinkedIssueLinkInput(linkedIssue, threadId),
+    },
+    { reportFailure: false },
+  ).then((result) => {
+    if (result._tag !== "Success") return;
+    appAtomRegistry.refresh(
+      issues.linkedThreads({
+        environmentId,
+        input: {
+          tracker: linkedIssue.tracker,
+          host: linkedIssue.host,
+          scope: linkedIssue.scope,
+          key: linkedIssue.key,
+        },
+      }),
+    );
+  });
 }
 
 function retryOrFail(chat: QueuedNewChat, cause: Cause.Cause<unknown>, fallback: string) {

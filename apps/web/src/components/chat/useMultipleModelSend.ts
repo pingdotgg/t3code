@@ -1,4 +1,5 @@
 import { msg, plural, part } from "gt-react";
+import type { DraftLinkedIssue } from "@t3tools/client-runtime/issue-agent-tasks";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { m } from "~/i18n/messages";
 import {
@@ -59,6 +60,10 @@ interface MultipleModelSendInput {
   readonly worktreeRepositories: ReadonlyArray<{ readonly path: string }> | undefined;
   readonly resetLocalDispatch: ReturnType<typeof useLocalDispatchState>["resetLocalDispatch"];
   readonly setThreadError: ReturnType<typeof makeThreadErrorSetter>;
+  readonly linkDraftIssue: (
+    threadRef: ReturnType<typeof scopeThreadRef>,
+    issue: DraftLinkedIssue,
+  ) => void;
 }
 
 /**
@@ -80,6 +85,7 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
     worktreeRepositories,
     resetLocalDispatch,
     setThreadError,
+    linkDraftIssue,
   } = input;
   const navigate = useNavigate();
   const startThreadTurn = useOrchestrationCommand(threadEnvironment.startTurn, {
@@ -160,10 +166,11 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
         appAtomRegistry.get(fanoutSelectionsAtom) === submittedSelections;
       setThreadError(threadId, null);
       // Every thread a group draft starts joins the draft's group.
-      const group = draftSendGroup(
-        draftId ? useComposerDraftStore.getState().getDraftSession(draftId)?.group : undefined,
-        environmentId,
-      );
+      const draftSession = draftId
+        ? useComposerDraftStore.getState().getDraftSession(draftId)
+        : null;
+      const group = draftSendGroup(draftSession?.group, environmentId);
+      const draftLinkedIssue = draftSession?.linkedIssue ?? null;
       const starts = Promise.all(
         targets.map(async (target) => {
           const started = await startFanoutThread({
@@ -177,8 +184,8 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
             ]),
             model: target.selection.model,
             uncertainSubmissions: uncertainSubmissionsRef.current,
-            start: (targetThreadId) => {
-              return startThreadTurn({
+            start: async (targetThreadId) => {
+              const result = await startThreadTurn({
                 environmentId,
                 input: {
                   threadId: targetThreadId,
@@ -219,6 +226,10 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
                   createdAt: createdAt,
                 },
               });
+              if (result._tag === "Success" && draftLinkedIssue) {
+                linkDraftIssue(scopeThreadRef(environmentId, targetThreadId), draftLinkedIssue);
+              }
+              return result;
             },
             openThread: (threadId) =>
               void navigate({

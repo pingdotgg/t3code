@@ -18,6 +18,7 @@ import {
   CommandId,
   ComposerContextId,
   EnvironmentId,
+  IssueTrackerKind,
   MessageId,
   ProjectId,
   ProviderInstanceId,
@@ -1454,6 +1455,21 @@ describe("mobile composer drafts", () => {
     });
     retargetNewTaskDraft(key, to);
     expect(getComposerDraftSnapshot(key).workspaceSelection).toBeUndefined();
+
+    const linkedIssue = {
+      tracker: IssueTrackerKind.make("github"),
+      host: "github.com",
+      scope: "acme/repo",
+      key: "7",
+      projectId: to.projectId,
+      url: "https://github.com/acme/repo/issues/7",
+      displayKey: "#7",
+      title: "Fix issue",
+    };
+    updateComposerDraftSettings(key, { linkedIssue });
+    expect(getComposerDraftSnapshot(key).linkedIssue).toEqual(linkedIssue);
+    retargetNewTaskDraft(key, from);
+    expect(getComposerDraftSnapshot(key).linkedIssue).toBeUndefined();
   });
 
   it("flush waits for pending hydration instead of clobbering disk", async () => {

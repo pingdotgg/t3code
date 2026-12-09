@@ -1,9 +1,11 @@
-import { EnvironmentId, type IssueDetail } from "@t3tools/contracts";
+import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import { EnvironmentId, ProjectId, ThreadId, type IssueDetail } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
+import { DraftId, useComposerDraftStore } from "~/composerDraftStore";
 import { act, render } from "../../../test/render";
 const detail = vi.hoisted(() => ({
   tracker: "github",
@@ -53,7 +55,14 @@ const detail = vi.hoisted(() => ({
 })) as unknown as IssueDetail;
 
 const state = vi.hoisted(() => ({
+  canOperate: true,
   openLink: vi.fn(async () => {}),
+  newThread: vi.fn(
+    async (
+      _projectRef: unknown,
+      _options?: { readonly prompt?: string },
+    ): Promise<{ readonly draftId: DraftId } | null> => null,
+  ),
   comment: vi.fn(async (_value: unknown): Promise<AsyncResult.AsyncResult<void, string>> =>
     AsyncResult.success(undefined),
   ),
@@ -63,6 +72,10 @@ const state = vi.hoisted(() => ({
 }));
 
 vi.mock(import("~/browser/useOpenLink"), () => ({ useOpenLink: () => state.openLink }));
+vi.mock(import("~/hooks/useHandleNewThread"), async (original) => ({
+  ...(await original()),
+  useNewThreadHandler: (() => state.newThread) as never,
+}));
 vi.mock(import("~/state/use-atom-command"), async (original) => {
   const actual = await original();
   const { issueEnvironment } = await import("~/state/issues");
@@ -77,7 +90,7 @@ vi.mock(import("~/state/use-atom-command"), async (original) => {
 });
 vi.mock(import("~/state/session"), async (original) => ({
   ...(await original()),
-  useEnvironmentScope: () => true,
+  useEnvironmentScope: () => state.canOperate,
 }));
 vi.mock(import("~/state/issues"), async (original) => {
   const { Atom } = await import("effect/reactivity");
@@ -237,5 +250,89 @@ describe("IssueDetailPanel", () => {
     expect(state.comment).toHaveBeenLastCalledWith(
       expect.objectContaining({ input: expect.objectContaining({ body, audience: "public" }) }),
     );
+  });
+
+  it("starts a new draft thread with issue prompt and linked issue when clicking Work on issue", async () => {
+    state.canOperate = true;
+    const environmentId = EnvironmentId.make("env-1");
+    const projectId = ProjectId.make("project-1");
+    const draftId = DraftId.make("draft-work-on-issue");
+    const threadId = ThreadId.make("thread-work-on-issue");
+    const store = useComposerDraftStore.getState();
+    store.clearDraftThread(draftId);
+    state.newThread.mockReset().mockImplementation(async (_projectRef, options) => {
+      useComposerDraftStore
+        .getState()
+        .setProjectDraftThreadId(scopeProjectRef(environmentId, projectId), draftId, { threadId });
+      if (options?.prompt) {
+        useComposerDraftStore.getState().setPrompt(draftId, options.prompt);
+      }
+      return { draftId };
+    });
+
+    await using screen = await render(
+      <IssueDetailPanel environmentId={environmentId} reference={reference} />,
+    );
+    await screen.getByRole("button", { name: "Work on issue" }).click();
+
+    await vi.waitFor(() => expect(state.newThread).toHaveBeenCalledOnce());
+    const draft = useComposerDraftStore.getState().getComposerDraft(draftId);
+    const session = useComposerDraftStore.getState().getDraftSession(draftId);
+    expect(draft?.prompt).toContain("[#7](https://github.com/owner/repo/issues/7)");
+    expect(draft?.prompt).toContain("read_issue");
+    expect(session?.linkedIssue).toMatchObject({
+      tracker: "github",
+      host: "github.com",
+      scope: "owner/repo",
+      key: "7",
+      projectId,
+      url: "https://github.com/owner/repo/issues/7",
+      displayKey: "#7",
+      title: "Something is broken",
+    });
+    useComposerDraftStore.getState().clearDraftThread(draftId);
+  });
+
+  it("adds an issue reference to the active composer and hides actions without operate scope", async () => {
+    state.canOperate = true;
+    const environmentId = EnvironmentId.make("env-1");
+    const projectId = ProjectId.make("project-1");
+    const draftId = DraftId.make("draft-add-to-composer");
+    const threadId = ThreadId.make("thread-add-to-composer");
+    const store = useComposerDraftStore.getState();
+    store.clearDraftThread(draftId);
+    store.setProjectDraftThreadId(scopeProjectRef(environmentId, projectId), draftId, { threadId });
+    store.setPrompt(draftId, "Investigate");
+
+    await using screen = await render(
+      <IssueDetailPanel
+        environmentId={environmentId}
+        reference={reference}
+        composerDraftTarget={draftId}
+      />,
+    );
+    await screen.getByRole("button", { name: "Add to composer" }).click();
+
+    expect(useComposerDraftStore.getState().getComposerDraft(draftId)?.prompt).toBe(
+      "Investigate [#7](https://github.com/owner/repo/issues/7) ",
+    );
+    expect(useComposerDraftStore.getState().getDraftSession(draftId)?.linkedIssue).toMatchObject({
+      key: "7",
+      displayKey: "#7",
+    });
+
+    state.canOperate = false;
+    await screen.rerender(
+      <IssueDetailPanel
+        environmentId={environmentId}
+        reference={reference}
+        composerDraftTarget={draftId}
+      />,
+    );
+    await expect
+      .element(screen.getByRole("button", { name: "Add to composer" }))
+      .not.toBeInTheDocument();
+    state.canOperate = true;
+    useComposerDraftStore.getState().clearDraftThread(draftId);
   });
 });

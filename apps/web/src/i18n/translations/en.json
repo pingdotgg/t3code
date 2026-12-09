@@ -22904,5 +22904,16 @@
   "ca834f7ebabb9f37": [["label"], ": ", ["used"], "% used across ", ["accounts"], " accounts"],
   "39b83a62239554fc": "Reset usage limit bar direction to default",
   "1d28859f957f9a4b": "Used",
-  "4817dcff4ca87b3a": [["elapsed"], "% used by now"]
+  "4817dcff4ca87b3a": [["elapsed"], "% used by now"],
+  "98848c320b48a127": "Already in the composer",
+  "fa60e145858c3c42": ["Referenced ", ["issue"], " in the composer."],
+  "42b633fa314d2bfd": "Continue thread",
+  "ab2a7b7700e6a0ea": "Work on issue",
+  "63d910456a3170e5": "Add to composer",
+  "346efb3899f32eb4": ["Add ", ["issue"], " to the composer"],
+  "447d568ee66554fc": ["Start a thread for ", ["issue"]],
+  "512c0fd8ae5f4b68": "Archived",
+  "8e4718c779c60cce": "Settled",
+  "2e7c7e15cfdd0eb1": "Add to composer",
+  "756a5e6f507f0217": "Start a new thread"
 }

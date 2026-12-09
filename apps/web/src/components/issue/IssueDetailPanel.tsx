@@ -1,6 +1,15 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
+import {
+  appendIssueReferenceToComposer,
+  appendIssueWorkPrompt,
+  draftLinkedIssueFromDetail,
+  issueAgentThread,
+  issueWorkPrompt,
+} from "@t3tools/client-runtime/issue-agent-tasks";
+import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { issueEventSentence, issueWriteAccess } from "@t3tools/client-runtime/issue-presentation";
 import { createIssueCommentPager } from "@t3tools/client-runtime/state/issues";
+import { visibleLinkedThreads } from "@t3tools/client-runtime/state/threads";
 import {
   issueAssigneeHeld,
   issueAssigneeSearchView,
@@ -14,25 +23,31 @@ import {
 } from "@t3tools/client-runtime/issue-selection";
 import { isSelected, toggleSelection } from "@t3tools/client-runtime/pull-request-selection";
 import { executeAtomQuery, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import type {
-  EnvironmentId,
-  IssueAssigneeCandidate,
-  IssueComment,
-  IssueDetail,
-  IssueEvent,
-  IssueEventReference,
-  IssueLabelCandidate,
-  IssueLinkedPullRequest,
-  IssueListEntry,
-  IssueReaction,
-  IssueRef,
-  PullRequestRef,
-  ScopedThreadRef,
+import {
+  AuthOrchestrationOperateScope,
+  type EnvironmentId,
+  type IssueAssigneeCandidate,
+  type IssueComment,
+  type IssueDetail,
+  type IssueEvent,
+  type IssueEventReference,
+  type IssueLabelCandidate,
+  type IssueLinkedPullRequest,
+  type IssueListEntry,
+  type IssueReaction,
+  type IssueRef,
+  type PullRequestRef,
+  type ScopedThreadRef,
+  type ThreadId,
 } from "@t3tools/contracts";
+import { useNavigate } from "@tanstack/react-router";
 import {
   CheckIcon,
   ChevronDownIcon,
   ExternalLinkIcon,
+  MessageSquareIcon,
+  MessageSquarePlusIcon,
+  PlusIcon,
   TagIcon,
   UserPlusIcon,
   UsersIcon,
@@ -43,20 +58,31 @@ import { flushSync } from "react-dom";
 
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { preloadPullRequestDetailPanel } from "~/components/chat/rightPanelSurfacePreload";
+import { type DraftId, useComposerDraftStore } from "~/composerDraftStore";
+import { useNewThreadHandler } from "~/hooks/useHandleNewThread";
 import { m } from "~/i18n/messages";
 import { issueEnvironment, refreshIssueLists } from "~/state/issues";
-import { useProjects } from "~/state/entities";
+import {
+  useAnyEnvironmentHiding,
+  useEnvironmentThreadRefs,
+  useProjects,
+  useServerConfigs,
+} from "~/state/entities";
 import { useEnvironmentQuery } from "~/state/query";
 import { useDebouncedValue } from "~/state/queries";
+import { useEnvironmentScope } from "~/state/session";
+import { environmentThreadShells } from "~/state/threads";
 import { useOpenLink } from "~/browser/useOpenLink";
 import { useAtomCommand } from "~/state/use-atom-command";
+import { buildThreadRouteParams } from "~/threadRoutes";
 import { formatRelativeTimeLabel } from "~/timestampFormat";
 
 import { Alert, AlertDescription, AlertTitle } from "../ui/alert";
 import { Badge } from "../ui/badge";
 import { Button, InlineButton } from "../ui/button";
 import { Input } from "../ui/input";
-import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
+import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { cn } from "~/lib/utils";
 import { LRUCache } from "~/lib/lruCache";
 import { PullRequestMetaRow, PullRequestSection } from "../pullRequest/PullRequestSummaryTab";
@@ -438,6 +464,7 @@ export function IssueDetailPanel({
   environmentId,
   reference,
   threadRef = null,
+  composerDraftTarget,
   listEntry = null,
   onSelectPullRequest,
   onSelectIssue,
@@ -447,6 +474,7 @@ export function IssueDetailPanel({
   /** The list row this issue was opened from, shown until the detail arrives. */
   listEntry?: IssueListEntry | null;
   threadRef?: ScopedThreadRef | null;
+  composerDraftTarget?: ScopedThreadRef | DraftId | undefined;
   /** Opens a linked change request beside this one; absent, the link goes to the host. */
   onSelectPullRequest?: ((reference: PullRequestRef) => void) | undefined;
   /** Opens a referenced issue beside this one; absent, the link goes to the host. */
@@ -454,6 +482,8 @@ export function IssueDetailPanel({
 }) {
   const gt = useGT();
   const messages = useMessages();
+  const navigate = useNavigate();
+  const newThread = useNewThreadHandler();
   const detailAtom = issueEnvironment.detail({ environmentId, input: reference });
   const detailQuery = useEnvironmentQuery(detailAtom);
   const registry = useContext(RegistryContext);
@@ -461,6 +491,32 @@ export function IssueDetailPanel({
   const { comments, nextCursor, loadingOlder, canLoadOlder } = useAtomValue(pager.view);
   const detail = detailQuery.data;
   const canWrite = useAtomValue(issueEnvironment.comment.permissionAtom(environmentId));
+  const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const listsThreads =
+    useServerConfigs().get(environmentId)?.environment.capabilities.issueLinkedThreads === true;
+  const linkedThreadsQuery = useEnvironmentQuery(
+    composerDraftTarget === undefined && listsThreads && detail !== null
+      ? issueEnvironment.linkedThreads({
+          environmentId,
+          input: {
+            tracker: reference.tracker,
+            host: reference.host ?? detail.host,
+            scope: reference.scope,
+            key: reference.key,
+          },
+        })
+      : null,
+  );
+  const hiddenKeys = useAtomValue(environmentThreadShells.hiddenThreadKeysAtom);
+  const hidingAnywhere = useAnyEnvironmentHiding();
+  const loadedThreadRefs = useEnvironmentThreadRefs(environmentId);
+  const linkedThreads = visibleLinkedThreads(
+    linkedThreadsQuery.data?.threads ?? [],
+    environmentId,
+    loadedThreadRefs,
+    hiddenKeys,
+    hidingAnywhere,
+  );
   const projects = useProjects();
   const cwd =
     projects.find((p) => p.environmentId === environmentId && p.id === reference.projectId)
@@ -474,6 +530,7 @@ export function IssueDetailPanel({
   const [titleDraft, setTitleDraft] = useState("");
   const [saving, setSaving] = useState(false);
   const [changingState, setChangingState] = useState(false);
+  const [startingThread, setStartingThread] = useState(false);
   const listPanelRef = useContext(PullRequestMarkdownPanelContext);
   const panelRef = threadRef ?? listPanelRef;
   const scrollKey =
@@ -619,6 +676,173 @@ export function IssueDetailPanel({
     refreshIssueLists(environmentId);
   };
 
+  const addToComposer = () => {
+    if (composerDraftTarget === undefined || !canOperate) return;
+    const store = useComposerDraftStore.getState();
+    const currentPrompt = store.getComposerDraft(composerDraftTarget)?.prompt ?? "";
+    const nextPrompt = appendIssueReferenceToComposer(currentPrompt, detail);
+    if (typeof composerDraftTarget === "string") {
+      const draftSession = store.getDraftSession(composerDraftTarget);
+      if (
+        draftSession !== null &&
+        draftSession.environmentId === environmentId &&
+        draftSession.projectId === reference.projectId
+      ) {
+        store.setDraftThreadContext(composerDraftTarget, {
+          linkedIssue: draftLinkedIssueFromDetail(reference, detail),
+        });
+      }
+    }
+    if (nextPrompt === currentPrompt) {
+      toastManager.add({
+        type: "info",
+        title: m(msg("Already in the composer")),
+      });
+      return;
+    }
+    store.setPrompt(composerDraftTarget, nextPrompt);
+    toastManager.add({
+      type: "success",
+      title: m(msg("Added to the composer")),
+      description: m(msg`Referenced ${{ issue: detail.displayKey }} in the composer.`),
+    });
+  };
+
+  const startNewIssueThread = async () => {
+    if (startingThread || !canOperate) return;
+    setStartingThread(true);
+    const projectRef = scopeProjectRef(environmentId, reference.projectId);
+    const opened = await newThread(projectRef, {
+      prompt: issueWorkPrompt(detail),
+    }).then(
+      (session) => session,
+      () => null,
+    );
+    setStartingThread(false);
+    if (opened === null) {
+      toastManager.add({
+        type: "error",
+        title: m(msg("Could not open a thread")),
+        description: m(msg("Try again from the project, or open a thread first.")),
+      });
+      return;
+    }
+    const store = useComposerDraftStore.getState();
+    store.setDraftThreadContext(opened.draftId, {
+      linkedIssue: draftLinkedIssueFromDetail(reference, detail),
+    });
+    const currentPrompt = store.getComposerDraft(opened.draftId)?.prompt ?? "";
+    const nextPrompt = appendIssueWorkPrompt(currentPrompt, detail);
+    if (nextPrompt !== currentPrompt) store.setPrompt(opened.draftId, nextPrompt);
+  };
+
+  const openLinkedThread = (threadId: ThreadId) => {
+    void navigate({
+      to: "/$environmentId/$threadId",
+      params: buildThreadRouteParams(scopeThreadRef(environmentId, threadId)),
+    });
+  };
+
+  const activeLinkedThread = issueAgentThread(linkedThreads);
+  const activeLinkedThreads = linkedThreads.filter(
+    (candidate) => !candidate.settled && candidate.archivedAt === null,
+  );
+  const otherLinkedThreads = linkedThreads.filter(
+    (candidate) => candidate.settled || candidate.archivedAt !== null,
+  );
+  const workActionLabel =
+    activeLinkedThread !== undefined || activeLinkedThreads.length > 0
+      ? gt`Continue thread`
+      : gt`Work on issue`;
+
+  const threadActionControl: ReactNode = !canOperate ? null : composerDraftTarget !== undefined ? (
+    <SharedTooltipTrigger
+      render={
+        <Button
+          size="xs"
+          variant="outline"
+          aria-label={gt`Add to composer`}
+          onClick={addToComposer}
+        >
+          <MessageSquarePlusIcon aria-hidden className="size-3.5" />
+          <span className="@max-[26rem]/issue-header:hidden">
+            <T>Add to composer</T>
+          </span>
+        </Button>
+      }
+      label={gt`Add ${{ issue: detail.displayKey }} to the composer`}
+    />
+  ) : linkedThreads.length === 0 ? (
+    <SharedTooltipTrigger
+      render={
+        <Button
+          size="xs"
+          variant="default"
+          disabled={startingThread}
+          aria-label={startingThread ? gt`Opening…` : gt`Work on issue`}
+          onClick={() => void startNewIssueThread()}
+        >
+          <MessageSquarePlusIcon aria-hidden className="size-3.5" />
+          <span className="@max-[26rem]/issue-header:hidden">
+            {startingThread ? gt`Opening…` : gt`Work on issue`}
+          </span>
+        </Button>
+      }
+      label={gt`Start a thread for ${{ issue: detail.displayKey }}`}
+    />
+  ) : (
+    <Menu>
+      <SharedTooltipTrigger
+        render={
+          <MenuTrigger
+            disabled={startingThread}
+            render={
+              <Button
+                size="xs"
+                variant="default"
+                aria-label={startingThread ? gt`Opening…` : workActionLabel}
+              >
+                <MessageSquarePlusIcon aria-hidden className="size-3.5" />
+                <span className="@max-[26rem]/issue-header:hidden">
+                  {startingThread ? gt`Opening…` : workActionLabel}
+                </span>
+                <ChevronDownIcon aria-hidden className="size-3" />
+              </Button>
+            }
+          />
+        }
+        label={workActionLabel}
+      />
+      <MenuPopup align="end">
+        {activeLinkedThreads.map((candidate) => (
+          <MenuItem key={candidate.id} onClick={() => openLinkedThread(candidate.id)}>
+            <MessageSquareIcon aria-hidden className="size-3.5 shrink-0" />
+            <span className="min-w-0 flex-1 truncate">
+              {candidate.title || gt`Untitled thread`}
+            </span>
+          </MenuItem>
+        ))}
+        {activeLinkedThreads.length > 0 ? <MenuSeparator /> : null}
+        <MenuItem disabled={startingThread} onClick={() => void startNewIssueThread()}>
+          <PlusIcon aria-hidden className="size-3.5 shrink-0" />
+          <T>Start a new thread</T>
+        </MenuItem>
+        {otherLinkedThreads.length > 0 ? <MenuSeparator /> : null}
+        {otherLinkedThreads.map((candidate) => (
+          <MenuItem key={candidate.id} onClick={() => openLinkedThread(candidate.id)}>
+            <MessageSquareIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+            <span className="min-w-0 flex-1 truncate">
+              {candidate.title || gt`Untitled thread`}
+            </span>
+            <span className="shrink-0 text-xs text-muted-foreground">
+              {candidate.archivedAt !== null ? gt`Archived` : gt`Settled`}
+            </span>
+          </MenuItem>
+        ))}
+      </MenuPopup>
+    </Menu>
+  );
+
   const currentStateIcon = (
     <currentState.Icon
       aria-hidden
@@ -684,7 +908,7 @@ export function IssueDetailPanel({
         )}
         data-pull-request-summary-scroll
       >
-        <div className="px-4 pb-1">
+        <div className="@container/issue-header px-4 pb-1">
           <PullRequestDetailTitleRow className="h-7 gap-1 text-sm sm:text-xs">
             <span className="min-w-0 truncate font-medium text-muted-foreground">
               {detail.scope}
@@ -702,6 +926,7 @@ export function IssueDetailPanel({
               <ExternalLinkIcon aria-hidden className="size-2.5" />
             </InlineButton>
             <span className="flex-1" />
+            {threadActionControl}
             {stateControl}
             <IssueThreadLinks
               key={`${environmentId}:${detail.url}`}

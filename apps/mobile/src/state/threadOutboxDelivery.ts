@@ -1,3 +1,4 @@
+import { draftLinkedIssueLinkInput } from "@t3tools/client-runtime/issue-agent-tasks";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { trimMessageText } from "@t3tools/shared/model";
 import { changeRequestTermKind } from "../lib/changeRequestTerm";
@@ -12,6 +13,7 @@ import {
   type AtomCommandResult,
   awaitAtomResult,
   reportAtomCommandResult,
+  runAtomCommand,
 } from "@t3tools/client-runtime/state/runtime";
 import { threadFamilyRead, type ThreadFamilyRead } from "@t3tools/client-runtime/state/threads";
 import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
@@ -24,6 +26,7 @@ import {
   MessageId,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   type EnvironmentId,
+  type ThreadId,
 } from "@t3tools/contracts";
 import { buildTemporaryWorktreeBranchName } from "@t3tools/shared/git";
 import * as Cause from "effect/Cause";
@@ -64,6 +67,7 @@ import { environmentProjects } from "./projects";
 import { environmentServerConfigsAtom, serverEnvironment } from "./server";
 import { uploadComposerAttachmentShared } from "./composer-attachment-uploads";
 import { gitEnvironment } from "./git";
+import { issueEnvironment } from "./issues";
 import { environmentSession, readEnvironmentScope, sessionHasScope } from "./session";
 import {
   confirmThreadOutboxMessageQueued,
@@ -563,6 +567,9 @@ export const restoreRejectedQueuedMessage = Effect.fn("ThreadOutbox.restoreRejec
                   ? { repositories: queuedMessage.creation.repositories }
                   : {}),
               },
+              ...(queuedMessage.creation.linkedIssue !== undefined
+                ? { linkedIssue: queuedMessage.creation.linkedIssue }
+                : {}),
             }
           : {}),
       });
@@ -722,6 +729,35 @@ function deliveredSequence(
   result: AtomCommandResult<{ readonly sequence?: number }, unknown>,
 ): number | undefined {
   return AsyncResult.isSuccess(result) ? result.value.sequence : undefined;
+}
+
+function linkCreatedIssue(
+  environmentId: EnvironmentId,
+  threadId: ThreadId,
+  linkedIssue: NonNullable<QueuedThreadCreation["linkedIssue"]>,
+): void {
+  void runAtomCommand(
+    appAtomRegistry,
+    threadEnvironment.linkIssue,
+    {
+      environmentId,
+      input: draftLinkedIssueLinkInput(linkedIssue, threadId),
+    },
+    { reportFailure: false },
+  ).then((result) => {
+    if (!AsyncResult.isSuccess(result)) return;
+    appAtomRegistry.refresh(
+      issueEnvironment.linkedThreads({
+        environmentId,
+        input: {
+          tracker: linkedIssue.tracker,
+          host: linkedIssue.host,
+          scope: linkedIssue.scope,
+          key: linkedIssue.key,
+        },
+      }),
+    );
+  });
 }
 
 const deliveryCommand = <W, A, E>(
@@ -1246,6 +1282,9 @@ export function createThreadOutboxDelivery(): {
     }
     if (failure?.action === "restore") {
       return yield* restoreQueuedMessage(persistedMessage, failure.message);
+    }
+    if (creation.linkedIssue !== undefined) {
+      linkCreatedIssue(queuedMessage.environmentId, queuedMessage.threadId, creation.linkedIssue);
     }
     recordPendingThreadCreationOutcome({ kind: "delivered", message: persistedMessage });
     const outcome = yield* completeQueuedMessageDelivery(

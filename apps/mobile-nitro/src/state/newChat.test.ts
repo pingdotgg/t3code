@@ -1,11 +1,17 @@
-import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
+import type { DraftLinkedIssue } from "@t3tools/client-runtime/issue-agent-tasks";
+import { EnvironmentId, IssueTrackerKind, ProjectId, ThreadId } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 import { beforeEach, expect, it, vi } from "vite-plus/test";
 
 const { enqueueNewChat } = vi.hoisted(() => ({
-  enqueueNewChat: vi.fn(async (_chat: { readonly pullRequestReference?: string }) => ({
-    _tag: "Queued" as const,
-  })),
+  enqueueNewChat: vi.fn(
+    async (_chat: {
+      readonly pullRequestReference?: string;
+      readonly linkedIssue?: DraftLinkedIssue;
+    }) => ({
+      _tag: "Queued" as const,
+    }),
+  ),
 }));
 
 vi.mock("../platform/native.ts", () => ({ randomUUID: () => "thread" }));
@@ -33,6 +39,7 @@ vi.mock("./threads.ts", () => ({
 }));
 
 import {
+  beginNewChatFromIssue,
   beginNewChatFromPullRequest,
   newChatDraftAtom,
   startNewChat,
@@ -85,4 +92,36 @@ it("drops the pull request when the project cannot take a worktree", async () =>
   await send({ isGitRepo: false });
   expect(enqueueNewChat.mock.calls[0]?.[0]).toMatchObject({ workspaceMode: "local" });
   expect(enqueueNewChat.mock.calls[0]?.[0].pullRequestReference).toBeUndefined();
+});
+
+it("keeps a linked issue across workspace mode changes and drops it on project change", async () => {
+  const linkedIssue: DraftLinkedIssue = {
+    tracker: IssueTrackerKind.make("github"),
+    host: "github.com",
+    scope: "acme/repo",
+    key: "7",
+    projectId: ProjectId.make("project"),
+    url: "https://github.com/acme/repo/issues/7",
+    displayKey: "#7",
+    title: "Something is broken",
+  };
+  beginNewChatFromIssue({
+    environmentId: EnvironmentId.make("env"),
+    projectId: ProjectId.make("project"),
+    linkedIssue,
+  });
+  updateNewChat({ workspaceMode: "worktree" });
+  await send();
+  expect(enqueueNewChat.mock.calls[0]?.[0]).toMatchObject({
+    workspaceMode: "worktree",
+    linkedIssue,
+  });
+
+  beginNewChatFromIssue({
+    environmentId: EnvironmentId.make("env"),
+    projectId: ProjectId.make("project"),
+    linkedIssue,
+  });
+  updateNewChat({ projectId: ProjectId.make("other-project") });
+  expect(appAtomRegistry.get(newChatDraftAtom)?.linkedIssue).toBeUndefined();
 });
