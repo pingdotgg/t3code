@@ -260,7 +260,7 @@ function cssUnescape(value: string) {
 
 // An @import condition is an optional layer, an optional supports() and a media query list.
 function importCondition(condition: string) {
-  const layer = /^layer(?:\(\s*([^\s(){};]+)\s*\))?(?![\w(-])\s*/i.exec(condition);
+  const layer = /^layer(?:\(\s*([^\s(){};]+)\s*\)|(?![\w(-]))\s*/i.exec(condition);
   return {
     layer: layer ? (layer[1] ?? "") : undefined,
     ...supportsCondition(condition.slice(layer?.[0].length ?? 0)),
