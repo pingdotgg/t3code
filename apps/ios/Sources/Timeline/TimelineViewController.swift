@@ -68,6 +68,20 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
     private var metrics = TimelineMetrics(width: 0, category: .large)
     private var viewport = CGSize.zero
     private var texts: [String: TimelineText] = [:]
+    var resumeText: [String: TimelineText] = [:]
+
+    func visibleText() -> [String: TimelineText] {
+        var remaining = 65_536
+        var saved: [String: TimelineText] = [:]
+        for index in layout.frames.rows(in: list.bounds) {
+            guard let item = rows[index].body(in: items), let text = texts[item.id],
+                  text.revision == item.revision, text.string.length <= remaining else { continue }
+            remaining -= text.string.length
+            saved[item.id] = TimelineText(snapshot: text)
+        }
+        return saved
+    }
+
     private var previousWidths: [String: TimelineText] = [:]
     private var evictedHeights: [String: CGFloat] = [:]
     private var tracksRowViewport = false
@@ -399,6 +413,13 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
         }
         rows = next
         indices = Dictionary(uniqueKeysWithValues: rows.enumerated().map { ($0.element.id, $0.offset) })
+        if !resumeText.isEmpty, !rows.isEmpty {
+            for (id, text) in resumeText where text.metrics == metrics {
+                guard let index = indices[.item(id)], rows[index].body(in: items)?.revision == text.revision else { continue }
+                texts[id] = text
+            }
+            resumeText.removeAll()
+        }
         layout.frames = TimelineFrames(heights: rows.map { height(for: $0) })
         if (start > 0 || end < oldCount), end - start <= 3 {
             applyPosition(.history(remove: start..<end, insert: start..<nextEnd))
@@ -509,6 +530,7 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
             switch changes {
             case .reload:
                 list.reloadData()
+                if target != list.contentOffset.y { list.contentOffset.y = target }
             case .insert(let paths):
                 list.insertItems(at: paths)
             case .history(let remove, let insert):
@@ -717,8 +739,8 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
         guard readyWindow != window else { return }
         let visible = layout.frames.rows(in: list.bounds)
         var batch: [TimelineItem] = []
-        for prioritizeVisible in [true, false] {
-            for index in window where visible.contains(index) == prioritizeVisible {
+        for range in [visible, window] {
+            for index in range {
                 guard let item = rows[index].body(in: items), !item.text.isEmpty else {
                     // A collapsed step has no text measurement to refresh its Dynamic Type height.
                     if height(for: rows[index]) != layout.frames.height(index) { refresh(); return }
@@ -728,7 +750,8 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
                 batch.append(item)
                 if batch.count == 4 { break }
             }
-            if batch.count == 4 { break }
+            // Never make a visible reply wait for an offscreen code block.
+            if !batch.isEmpty { break }
         }
         guard !batch.isEmpty else {
             for id in previousWidths.keys where indices[.item(id)].map(window.contains) != true {
@@ -760,6 +783,7 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
 
     override func didReceiveMemoryWarning() {
         super.didReceiveMemoryWarning()
+        resumeText.removeAll()
         previousWidths.removeAll()
         trimTextCache(keeping: nearby, count: texts.count)
     }

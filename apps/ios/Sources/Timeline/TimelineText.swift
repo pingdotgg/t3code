@@ -59,6 +59,18 @@ final class TimelineText {
     }
     private let liveLayout: TextMeasurement?
 
+    // Returning to a recent chat needs its visible text and line breaks, not
+    // the worker’s mutable TextKit stack or the stream’s edit history.
+    init(snapshot text: TimelineText) {
+        revision = text.revision
+        metrics = text.metrics
+        string = text.string
+        accessories = text.accessories
+        size = text.size
+        prefixes = []
+        liveLayout = nil
+    }
+
     // Keep only geometry for a return fold. Never pin a second formatted
     // message, a streaming TextKit stack, or an unbounded list of controls.
     func canKeepAlongside(_ other: TimelineText) -> Bool {

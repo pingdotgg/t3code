@@ -262,11 +262,28 @@ struct TimelineRow {
         guard hasText || !item.attachments.isEmpty else { return max(1, headerHeight) }
         let padding: CGFloat = item.kind == .user ? 38 : 20
         let attachments = item.attachments.reduce(CGFloat.zero) { $0 + metrics.attachmentHeight($1) }
-        let estimatedLines = min(12, 1 + item.text.utf8.count / max(1, Int(metrics.width / (metrics.line * 0.38))))
-        let bodyHeight = hasText ? (text?.size.height ?? metrics.line * CGFloat(estimatedLines)) : 0
+        let bodyHeight = hasText ? (text?.size.height ?? estimatedHeight(item, metrics)) : 0
         if let expanded = userExpansion(in: items, metrics: metrics, text: text) {
             return headerHeight + padding + (expanded ? bodyHeight : foldedHeight(item, metrics)) + metrics.actionHeight + attachments
         }
         return headerHeight + padding + bodyHeight + attachments
+    }
+
+    private func estimatedHeight(_ item: TimelineItem, _ metrics: TimelineMetrics) -> CGFloat {
+        let bytes = item.text.utf8
+        let wrapped = 1 + bytes.count / max(1, Int(metrics.width / (metrics.line * 0.38)))
+        guard item.kind == .assistant else { return metrics.line * CGFloat(min(12, wrapped)) }
+        // A long answer can fill the first screen on its own. Reserving only a few
+        // lines flashes the previous prompt before the Markdown worker finishes.
+        var lines = min(96, wrapped)
+        if lines < 96, bytes.count > 12 {
+            var breaks = 0
+            for byte in bytes.prefix(4096) where byte == 10 {
+                breaks += 1
+                if breaks == 192 { break }
+            }
+            lines = max(lines, breaks / 2)
+        }
+        return metrics.line * CGFloat(lines)
     }
 }

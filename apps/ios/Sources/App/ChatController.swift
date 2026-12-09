@@ -386,6 +386,7 @@ final class ChatController: UIViewController {
     }
 
     func stop() {
+        if subscription != nil { workspace?.rememberVisibleText(of: self) }
         subscription?.cancel()
         subscription = nil
         detail?.subscription = nil

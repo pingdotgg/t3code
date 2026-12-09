@@ -47,6 +47,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
     var chat: ChatController? { detailNavigation.topViewController as? ChatController }
     private weak var selectedChat: ChatController?
     private var bookmarks: ReadingPositions
+    private var recentText: [(id: String, rows: [String: TimelineText])] = []
     private var geometry: WorkspaceGeometry?
     private(set) var hasHinge = false {
         didSet {
@@ -576,8 +577,20 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
         }
     }
 
+    func rememberVisibleText(of chat: ChatController) {
+        guard !stopped, let id = chat.threadID, chat.isViewLoaded else { return }
+        let rows = chat.timeline.visibleText()
+        guard !rows.isEmpty else { return }
+        recentText.removeAll { $0.id == id }
+        recentText.insert((id, rows), at: 0)
+        if recentText.count > 4 { recentText.removeLast() }
+    }
+
     func restoreReadingPosition(of chat: ChatController) {
         guard let id = chat.threadID else { return }
+        if let index = recentText.firstIndex(where: { $0.id == id }) {
+            chat.timeline.resumeText = recentText.remove(at: index).rows
+        }
         chat.timeline.restore(bookmarks[id], find: bookmarks[find: id])
     }
 
@@ -873,6 +886,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
         super.didReceiveMemoryWarning()
         lastReview = nil
         lastUsage = nil
+        recentText.removeAll()
         for item in recentTools { rememberFile(in: item.tools, project: item.project) }
         recentTools.removeAll()
         parkedTool = nil
@@ -921,6 +935,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
         stopped = true
         lastReview = nil
         lastUsage = nil
+        recentText.removeAll()
         recentTools.removeAll()
         recentFiles.removeAll()
         sidebar.stop()
