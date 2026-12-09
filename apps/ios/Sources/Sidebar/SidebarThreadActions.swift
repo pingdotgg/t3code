@@ -55,6 +55,7 @@ extension WorkspaceController {
             })
         }
         if sidebar.canWrite {
+            if let promote = scratchProjectAction(thread, from: presenter, current: current) { items.append(promote) }
             items.append(UIAction(title: String(localized: "Rename"), image: UIImage(systemName: "pencil")) { [weak self, weak presenter] _ in
                 guard let presenter, let current = current() else { return }
                 self?.renameThread(current, from: presenter)

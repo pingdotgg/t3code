@@ -1,5 +1,15 @@
 import UIKit
 
+private extension ThreadSummary {
+    var canArchive: Bool {
+        switch status {
+        case "preparing", "starting", "running": false
+        case "queued": activeRunId == nil
+        default: true
+        }
+    }
+}
+
 enum SidebarTriage: Equatable, Sendable {
     case archive(Bool), settle(Bool), snooze(Date?), pin(Bool), markRead, markUnread
 
@@ -23,6 +33,7 @@ enum SidebarTriage: Equatable, Sendable {
         let restoreSnooze: [Self] = snooze.map { [.snooze($0)] } ?? []
         switch self {
         case .archive(let archived):
+            if archived && !thread.canArchive { return [] }
             return archived == (thread.archivedAt != nil) ? [] : [.archive(!archived)]
         case .settle(let settled):
             guard settled != thread.isSettled else { return [] }
@@ -35,7 +46,19 @@ enum SidebarTriage: Equatable, Sendable {
             guard pinned != thread.isPinned else { return [] }
             return [.pin(!pinned)] + (thread.isSettled ? [.settle(true)] : []) + restoreSnooze
         case .markRead: return thread.isUnread ? [.markUnread] : []
-        case .markUnread: return thread.canMarkUnread ? [.markRead] : []
+        case .markUnread: return thread.canMarkUnread && thread.canArchive ? [.markRead] : []
+        }
+    }
+
+    // Reordering and streamed text are harmless. Do not let an open menu clear a newer pin or snooze.
+    func stillApplies(to rows: [ThreadSummary], from selection: [ThreadSummary]) -> Bool {
+        guard rows.count == selection.count else { return false }
+        let original = Dictionary(uniqueKeysWithValues: selection.map { ($0.id, $0) })
+        let now = Date()
+        return rows.allSatisfy { row in
+            guard let previous = original[row.id], previous.projectId == row.projectId,
+                  previous.archivedAt == row.archivedAt else { return false }
+            return inverse(for: previous, now: now) == inverse(for: row, now: now)
         }
     }
 }
@@ -59,7 +82,7 @@ extension SidebarTriage {
             if threads.contains(where: \.isPinned) {
                 items.append(action(String(localized: "Unpin"), "pin.slash", .pin(false)))
             }
-            if threads.contains(where: \.canMarkUnread) {
+            if threads.contains(where: { $0.canMarkUnread && $0.canArchive }) {
                 items.append(action(String(localized: "Mark unread"), "envelope.badge", .markUnread))
             }
             if threads.contains(where: \.isUnread) {
@@ -81,7 +104,9 @@ extension SidebarTriage {
         if threads.contains(where: \.isSettled) {
             items.append(action(String(localized: "Unsettle"), "arrow.uturn.backward", .settle(false)))
         }
-        if !offline { items.append(action(String(localized: "Archive"), "archivebox", .archive(true))) }
+        if !offline && threads.contains(where: \.canArchive) {
+            items.append(action(String(localized: "Archive"), "archivebox", .archive(true)))
+        }
         return items
     }
 
@@ -129,7 +154,7 @@ extension SidebarTriage {
         var actions: [UIContextualAction] = []
         if thread.isUnread {
             actions.append(swipe(String(localized: "Mark read"), "envelope.open", .systemBlue, .markRead, perform: perform))
-        } else if thread.canMarkUnread {
+        } else if thread.canMarkUnread && thread.canArchive {
             actions.append(swipe(String(localized: "Mark unread"), "envelope.badge", .systemBlue, .markUnread, perform: perform))
         }
         actions.append(thread.isPinned ? swipe(String(localized: "Unpin"), "pin.slash", .systemOrange, .pin(false), perform: perform)
@@ -145,16 +170,23 @@ extension SidebarTriage {
         let actions: [SidebarTriage]
     }
 
-    struct Request {
+    final class Request {
         let id: Int
         let action: SidebarTriage
         let title: String
+        fileprivate(set) var undone = false
+
+        init(id: Int, action: SidebarTriage, title: String) {
+            self.id = id
+            self.action = action
+            self.title = title
+        }
     }
 
     private weak var presenter: UIViewController?
     private let changed: () -> Void
     private var sequence = 0
-    private var steps: [(request: Request, run: () -> Task<Void, Never>?)] = []
+    private var steps: [(request: Request, actions: [UUID: () -> Task<Void, Never>?])] = []
     private var timeout: Task<Void, Never>?
     var title: String? { steps.last?.request.title }
 
@@ -181,24 +213,36 @@ extension SidebarTriage {
         return Request(id: sequence, action: action, title: title)
     }
 
-    func append(_ request: Request, run: @escaping () -> Task<Void, Never>?) {
-        steps.append((request, run))
-        steps.sort { $0.request.id < $1.request.id }
-        if steps.count > 10 { steps.removeFirst() }
-        update()
+    // A bulk action shares one request. A slower machine may confirm after Undo.
+    @discardableResult
+    func append(_ request: Request, run: @escaping () -> Task<Void, Never>?) -> () -> Void {
+        let key = UUID()
+        if let index = steps.firstIndex(where: { $0.request === request }) {
+            steps[index].actions[key] = run
+        } else {
+            steps.append((request, [key: run]))
+            steps.sort { $0.request.id < $1.request.id }
+            if steps.count > 10 { steps.removeFirst() }
+            update()
+        }
+        return { [weak self, weak request] in
+            guard let self, let index = steps.firstIndex(where: { $0.request === request }) else { return }
+            steps[index].actions[key] = nil
+            if steps[index].actions.isEmpty {
+                steps.remove(at: index)
+                update()
+            }
+        }
     }
 
     @discardableResult
     func perform() -> Task<Void, Never>? {
         guard let step = steps.popLast() else { return nil }
+        step.request.undone = true
         update()
-        return step.run()
-    }
-
-    func remove(_ request: Request) {
-        guard let index = steps.firstIndex(where: { $0.request.id == request.id }) else { return }
-        steps.remove(at: index)
-        update()
+        let tasks = step.actions.values.compactMap { $0() }
+        if tasks.count < 2 { return tasks.first }
+        return Task { for task in tasks { await task.value } }
     }
 
     func clear() {

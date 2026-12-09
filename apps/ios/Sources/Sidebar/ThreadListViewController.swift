@@ -9,12 +9,160 @@ private final class ThreadTableView: UITableView {
 
 class ThreadListViewController: UITableViewController {
     private var returnInset: CGFloat = 0
+    private(set) var selecting = false
+    private var selectionCount: Int?
+    private lazy var selectionButton = UIBarButtonItem(menu: UIMenu(children: [
+        UIDeferredMenuElement.uncached { [weak self] complete in
+            complete(self?.selectionActions() ?? [])
+        }
+    ]))
+    private lazy var clearSelectionButton = UIBarButtonItem(title: String(localized: "Deselect all"), primaryAction: UIAction { [weak self] _ in
+        self?.clearSelection()
+        self?.updateSelectionButtons()
+    })
+    private(set) lazy var selectionItems: [UIBarButtonItem] = [
+        UIBarButtonItem(title: String(localized: "Select all"), primaryAction: UIAction { [weak self] _ in self?.selectAllThreads() }),
+        .flexibleSpace(), clearSelectionButton
+    ]
+
+    struct DeliveryNotice: Equatable {
+        let machineID: String
+        let commandID: String
+        let message: String
+        let detail: String
+    }
+
+    private var shownNotice: DeliveryNotice?
+    private(set) var deliveryItems: [UIBarButtonItem]?
+
+    // Use the same slot as Undo. Inserting a row above the viewport hides the result.
+    func setDeliveryNotice(_ notice: DeliveryNotice?, dismiss: @escaping (DeliveryNotice) -> Void) -> Bool {
+        guard notice != shownNotice else { return false }
+        shownNotice = notice
+        guard let notice else { deliveryItems = nil; return true }
+        var config = UIButton.Configuration.plain()
+        config.attributedTitle = AttributedString(notice.message, attributes: AttributeContainer()
+            .font(UIFont.preferredFont(forTextStyle: .footnote)).foregroundColor(UIColor.systemOrange))
+        config.attributedSubtitle = AttributedString(notice.detail, attributes: AttributeContainer()
+            .font(UIFont.preferredFont(forTextStyle: .caption1)).foregroundColor(UIColor.label))
+        config.titleAlignment = .leading
+        config.titleLineBreakMode = .byTruncatingTail
+        config.subtitleLineBreakMode = .byTruncatingTail
+        config.image = UIImage(systemName: "xmark.circle")
+        config.imagePlacement = .trailing
+        config.imagePadding = 8
+        config.contentInsets = .init(top: 0, leading: 6, bottom: 0, trailing: 6)
+        config.baseForegroundColor = .secondaryLabel
+        let button = UIButton(configuration: config, primaryAction: UIAction { _ in dismiss(notice) })
+        button.accessibilityIdentifier = "sidebar.delivery"
+        button.accessibilityLabel = notice.message + " " + notice.detail
+        button.accessibilityHint = String(localized: "Dismiss")
+        button.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+        button.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        deliveryItems = [.flexibleSpace(), UIBarButtonItem(customView: button), .flexibleSpace()]
+        return true
+    }
 
     override func loadView() {
         let list = ThreadTableView(frame: .zero, style: .plain)
         list.delaysContentTouches = false
+        list.allowsMultipleSelectionDuringEditing = true
         list.delegate = self
         tableView = list
+    }
+
+    func canSelectThread(at path: IndexPath) -> Bool { false }
+    func selectionActions() -> [UIMenuElement] { [] }
+    func selectionModeChanged() {}
+    func selectCurrent() {}
+
+    func selectThreadsAction<Section, Row>(in source: UITableViewDiffableDataSource<Section, Row>, startingAt row: Row? = nil) -> UIAction {
+        UIAction(title: String(localized: "Select threads"), image: UIImage(systemName: "checkmark.circle")) { [weak self, weak source] _ in
+            guard let row else { self?.beginSelection(); return }
+            if let path = source?.indexPath(for: row) { self?.beginSelection(initial: path) }
+        }
+    }
+
+    func selectedRows<Section, Row>(in source: UITableViewDiffableDataSource<Section, Row>) -> [Row] {
+        (tableView.indexPathsForSelectedRows ?? []).compactMap { source.itemIdentifier(for: $0) }
+    }
+
+    // Follow the same threads through moves. A row at the old position can belong to another machine.
+    func restoreSelection<Section, Row>(_ rows: [Row], in source: UITableViewDiffableDataSource<Section, Row>) {
+        guard selecting else { selectCurrent(); return }
+        let paths = Set(rows.compactMap { source.indexPath(for: $0) }.filter { canSelectThread(at: $0) })
+        let current = Set(tableView.indexPathsForSelectedRows ?? [])
+        for path in current.subtracting(paths) { tableView.deselectRow(at: path, animated: false) }
+        for path in paths.subtracting(current) { tableView.selectRow(at: path, animated: false, scrollPosition: .none) }
+        updateSelectionButtons()
+    }
+
+    override func tableView(_ tableView: UITableView, shouldBeginMultipleSelectionInteractionAt path: IndexPath) -> Bool {
+        canSelectThread(at: path)
+    }
+
+    override func tableView(_ tableView: UITableView, didBeginMultipleSelectionInteractionAt path: IndexPath) {
+        beginSelection(initial: path)
+    }
+
+    override func tableView(_ tableView: UITableView, willSelectRowAt path: IndexPath) -> IndexPath? {
+        selecting && !canSelectThread(at: path) ? nil : path
+    }
+
+    override func tableView(_ tableView: UITableView, didDeselectRowAt path: IndexPath) {
+        if selecting { updateSelectionButtons() }
+    }
+
+    private func clearSelection(except initial: IndexPath? = nil) {
+        for path in tableView.indexPathsForSelectedRows ?? [] where path != initial {
+            tableView.deselectRow(at: path, animated: false)
+        }
+    }
+
+    func beginSelection(initial: IndexPath? = nil) {
+        guard !selecting, initial.map({ canSelectThread(at: $0) }) != false else { return }
+        selecting = true
+        tableView.tableHeaderView?.endEditing(true)
+        tableView.tableHeaderView?.isUserInteractionEnabled = false
+        clearSelection(except: initial)
+        if !tableView.isEditing { tableView.setEditing(true, animated: true) }
+        if let initial { tableView.selectRow(at: initial, animated: false, scrollPosition: .none) }
+        navigationItem.leftBarButtonItem = UIBarButtonItem(systemItem: .cancel, primaryAction: UIAction { [weak self] _ in
+            self?.endSelection()
+        })
+        navigationItem.rightBarButtonItems = [selectionButton]
+        updateSelectionButtons()
+        selectionModeChanged()
+    }
+
+    private func selectAllThreads() {
+        guard selecting else { return }
+        for section in 0..<tableView.numberOfSections {
+            for row in 0..<tableView.numberOfRows(inSection: section) {
+                let path = IndexPath(row: row, section: section)
+                if canSelectThread(at: path) { tableView.selectRow(at: path, animated: false, scrollPosition: .none) }
+            }
+        }
+        updateSelectionButtons()
+    }
+
+    func updateSelectionButtons() {
+        let count = tableView.indexPathsForSelectedRows?.count ?? 0
+        guard selectionCount != count else { return }
+        selectionCount = count
+        selectionButton.title = String(localized: "Actions (\(count))")
+        selectionButton.isEnabled = count > 0
+        clearSelectionButton.isEnabled = count > 0
+    }
+
+    func endSelection() {
+        guard selecting else { return }
+        selecting = false
+        tableView.tableHeaderView?.isUserInteractionEnabled = true
+        clearSelection()
+        tableView.setEditing(false, animated: true)
+        selectionModeChanged()
+        selectCurrent()
     }
 
     override func viewWillAppear(_ animated: Bool) {
@@ -36,7 +184,10 @@ class ThreadListViewController: UITableViewController {
                 guard let self, self.viewIfLoaded?.window != nil, !self.tableView.isTracking,
                       !self.tableView.isDecelerating, self.navigationController?.topViewController === self,
                       let workspace = self.splitViewController as? WorkspaceController else { return }
-                workspace.sessions?.firstComposer?.loadViewIfNeeded()
+                guard let composer = workspace.sessions?.firstComposer else { return }
+                composer.loadViewIfNeeded()
+                // UIKit sets up keyboard tracking on the window's first attached guide.
+                _ = workspace.view.keyboardLayoutGuide
             }
         }
         guard returnInset > 0 else { return }

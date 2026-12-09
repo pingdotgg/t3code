@@ -157,7 +157,7 @@ struct SidebarList: Sendable {
     }
 
     enum Row: Hashable, Sendable {
-        case connection(String), deliveryNotice(String), searchStatus(String), hideAgain
+        case connection(String), searchStatus(String), hideAgain
         case group(Group), draft(String), thread(String), older(loading: Bool)
     }
 
@@ -326,7 +326,7 @@ struct SidebarList: Sendable {
             default: date = filter.order == .created ? created ?? activity : activity
             }
             let section: Group = switch words.isEmpty ? filter.grouping : .none {
-            case .project where group != .active && !shell.isCached: group
+            case .project where group != .active: group
             case .project, .repository, .repositoryPath: projectGroups[thread.projectId] ?? .project(thread.projectId)
             case .status: group
             case .none: .active

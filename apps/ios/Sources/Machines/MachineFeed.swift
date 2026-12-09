@@ -56,6 +56,22 @@ import Foundation
         return workspace.sidebar.visibleThreads([thread]).first
     }
 
+    // Select all can include thousands of matches. Scan each source once, with the live shell winning.
+    func threads(_ ids: Set<String>) -> [ThreadSummary] {
+        guard let workspace, !changingFilter, ids.isSubset(of: inbox.entries.lazy.map(\.id.thread)) else { return [] }
+        let shell = workspace.sidebar.displayedShell
+        let projects = filter.projectIDs(in: shell.projects)
+        var pending = ids
+        var rows = shell.threads.filter { pending.remove($0.id) != nil }
+        if !pending.isEmpty, !shell.isCached { rows += matches.filter { pending.remove($0.id) != nil } }
+        let now = Date()
+        guard pending.isEmpty, rows.allSatisfy({
+            ($0.archivedAt != nil) == filter.archived && projects?.contains($0.projectId) != false &&
+                filter.includes($0, state: $0.sidebarState(at: now))
+        }) else { return [] }
+        return workspace.sidebar.visibleThreads(rows)
+    }
+
     var notice: String? {
         guard let workspace else { return nil }
         guard workspace.environment.permissions.contains("orchestration:read") else {
@@ -63,15 +79,10 @@ import Foundation
         }
         if let status = workspace.sidebar.statusMessage { return status }
         if !online { return String(localized: "Loading threads…") }
-        if let notice = workspace.sidebar.deliveryNotice { return notice }
         if pageFailed { return String(localized: "Could not load threads. Tap to retry.") }
         if filter.archived && page != nil { return String(localized: "Loading threads…") }
         if let searchFailure { return searchFailure }
         return search == nil ? nil : String(localized: "Searching messages…")
-    }
-
-    var canDismissNotice: Bool {
-        online && workspace?.sidebar.statusMessage == nil && workspace?.sidebar.deliveryNotice != nil
     }
 
     var canRetry: Bool {
@@ -80,7 +91,6 @@ import Foundation
     }
 
     func actOnNotice() {
-        if canDismissNotice { workspace?.sidebar.dismissDeliveryNotice(); return }
         guard canRetry else { return }
         if pageFailed && online { loadPage() }
         else if searchFailure != nil { searchMessages() }
@@ -173,7 +183,7 @@ import Foundation
     }
 
     private func refresh() {
-        guard let workspace else { return }
+        guard let workspace, !workspace.sidebar.loadingPreviews else { return }
         // Finish a running sort even on busy servers. Coalesce intervening changes into one more pass.
         guard render == nil else { renderAgain = true; return }
         renderAgain = false

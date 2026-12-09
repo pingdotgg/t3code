@@ -73,22 +73,52 @@ struct QueuedTriage: Codable, Equatable, Sendable {
         return input
     }
 
-    var skippedNotice: String {
-        if case .snooze(let date?) = intent, date <= Date() {
-            return String(localized: "Skipped Snooze. The wake time passed.")
+    struct Notice: Codable, Sendable {
+        enum Reason: String, Codable { case changed, expired, incompatible, failed }
+
+        let commandID: String
+        let threadID: String
+        let intent: Intent
+        let reason: Reason
+
+        init(_ item: QueuedTriage, reason: Reason) {
+            commandID = item.commandID
+            threadID = item.threadID
+            intent = item.intent
+            if reason == .changed, case .snooze(let date?) = intent, date <= Date() {
+                self.reason = .expired
+            } else { self.reason = reason }
         }
-        return String(localized: "Skipped \(intent.title). The thread changed.")
+
+        var message: String {
+            switch reason {
+            case .changed: String(localized: "Skipped \(intent.title). The thread changed.")
+            case .expired: String(localized: "Skipped Snooze. The wake time passed.")
+            case .incompatible: String(localized: "Skipped \(intent.title). Update the host to use offline actions.")
+            case .failed: String(localized: "Could not apply \(intent.title). Check the thread.")
+            }
+        }
     }
 
-    static func load(_ machine: String) -> [QueuedTriage] {
-        guard let data = UserDefaults.standard.data(forKey: "queuedTriage/" + machine) else { return [] }
-        return (try? PropertyListDecoder().decode([Self].self, from: data)) ?? []
+    // Keep the outcome and removal in one write. Never persist thread titles here.
+    struct State: Codable, Sendable {
+        var pending: [QueuedTriage] = []
+        var notices: [Notice] = []
     }
 
-    static func save(_ entries: [QueuedTriage], for machine: String) {
+    static func load(_ machine: String) -> State {
+        guard let data = UserDefaults.standard.data(forKey: "queuedTriage/" + machine) else { return State() }
+        let decoder = PropertyListDecoder()
+        if let state = try? decoder.decode(State.self, from: data) { return state }
+        // Earlier versions stored only the pending array.
+        return State(pending: (try? decoder.decode([Self].self, from: data)) ?? [])
+    }
+
+    static func save(_ entries: [QueuedTriage], notices: [Notice] = [], for machine: String) {
         let key = "queuedTriage/" + machine
-        if entries.isEmpty { UserDefaults.standard.removeObject(forKey: key) }
-        else if let data = try? PropertyListEncoder().encode(entries) { UserDefaults.standard.set(data, forKey: key) }
+        let state = State(pending: entries, notices: notices)
+        if entries.isEmpty && notices.isEmpty { UserDefaults.standard.removeObject(forKey: key) }
+        else if let data = try? PropertyListEncoder().encode(state) { UserDefaults.standard.set(data, forKey: key) }
     }
 }
 

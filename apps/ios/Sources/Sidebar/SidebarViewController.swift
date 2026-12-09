@@ -119,18 +119,22 @@ final class SidebarViewController: ThreadListViewController, UISearchBarDelegate
     private var newerShell = false
     private var restoreTop = false
     private var searchOnAppear = false
-    private var selecting = false
     private var triageTask: Task<Void, Never>?
     private var queued: [QueuedTriage] = []
     private var dismissUndo: [String: () -> Void] = [:]
     private var delivery: Task<Void, Never>?
-    private var missedActions: [(threadID: String, reason: String)] = []
-    var deliveryNotice: String? {
+    private var missedActions: [QueuedTriage.Notice] = []
+
+    func deliveryNotice(on machine: String) -> DeliveryNotice? {
         guard let missed = missedActions.first else { return nil }
-        guard let thread = displayedShell.threads.first(where: { $0.id == missed.threadID }),
-              !visibleThreads([thread]).isEmpty, !thread.title.isEmpty else { return missed.reason }
-        return missed.reason + "\n" + thread.title
+        var detail = machine
+        if let thread = displayedShell.threads.first(where: { $0.id == missed.threadID }),
+           !visibleThreads([thread]).isEmpty, !thread.title.isEmpty {
+            detail += " · " + thread.title
+        }
+        return DeliveryNotice(machineID: environmentID, commandID: missed.commandID, message: missed.message, detail: detail)
     }
+
     private var sendingTriage: String?
     private lazy var undo = SidebarUndo(presenter: self) { [weak self] in self?.updateToolbar() }
     private lazy var pressure = HostPressureNotice(presenter: self, machines: { [weak self] in
@@ -143,12 +147,6 @@ final class SidebarViewController: ThreadListViewController, UISearchBarDelegate
         guard let owner = self?.owner, owner.environment.id == id else { return }
         owner.openThread(thread, fromList: true)
     })
-    private lazy var selectionButton = UIBarButtonItem(menu: UIMenu(children: [
-        UIDeferredMenuElement.uncached { [weak self] complete in
-            guard let self else { complete([]); return }
-            complete(triageMenu(selectedThreads))
-        }
-    ]))
     private lazy var source = SidebarSource(tableView: tableView) { [weak self] table, path, row in
         guard let self else { return nil }
         let cell = table.dequeueReusableCell(withIdentifier: "row", for: path) as! SidebarCell
@@ -184,9 +182,6 @@ final class SidebarViewController: ThreadListViewController, UISearchBarDelegate
         case .connection(let message):
             cell.action(message, symbol: "wifi.exclamationmark", color: .systemOrange)
             cell.accessibilityHint = String(localized: "Retry connection")
-        case .deliveryNotice(let message):
-            cell.action(message, symbol: "xmark.circle", color: .systemOrange)
-            cell.accessibilityHint = String(localized: "Dismiss")
         case .searchStatus(let message):
             cell.action(message, symbol: "magnifyingglass", color: .secondaryLabel)
         case .hideAgain:
@@ -208,7 +203,6 @@ final class SidebarViewController: ThreadListViewController, UISearchBarDelegate
         tableView.separatorStyle = .none
         tableView.estimatedRowHeight = 60
         tableView.prepareForFloatingToolbar()
-        tableView.allowsMultipleSelectionDuringEditing = true
         tableView.keyboardDismissMode = .interactive
         tableView.register(SidebarCell.self, forCellReuseIdentifier: "row")
         tableView.dataSource = source
@@ -221,9 +215,9 @@ final class SidebarViewController: ThreadListViewController, UISearchBarDelegate
         tableView.tableHeaderView = search
         updateButtons()
         registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (controller: SidebarViewController, _) in
-            let selection = controller.selectedRows
+            let selection = controller.selectedRows(in: controller.source)
             controller.tableView.reloadData()
-            controller.restoreSelection(selection)
+            controller.restoreSelection(selection, in: controller.source)
         }
     }
 
@@ -268,7 +262,9 @@ final class SidebarViewController: ThreadListViewController, UISearchBarDelegate
         owner = workspace
         canWrite = false
         guard canDraft else { return }
-        queued = QueuedTriage.load(environmentID)
+        let state = QueuedTriage.load(environmentID)
+        queued = state.pending
+        missedActions = state.notices
         for id in ComposerDrafts.keys(startingWith: environmentID + "/") {
             savedDrafts[id] = SavedDraft.read(id, environmentID: environmentID)?.preview
         }
@@ -344,6 +340,10 @@ final class SidebarViewController: ThreadListViewController, UISearchBarDelegate
         return visible
     }
 
+    // An empty set of preview IDs during the disk read would remove every row,
+    // including the one being swiped. Keep both inboxes on the previous snapshot.
+    var loadingPreviews: Bool { !online && shell?.isCached == false && preview == nil }
+
     func setOnline(_ connected: Bool) {
         guard online != connected else { return }
         online = connected
@@ -412,6 +412,10 @@ final class SidebarViewController: ThreadListViewController, UISearchBarDelegate
         guard hasTagSettings || environmentID.isEmpty else { return [] }
         guard tagVisibility.isFiltering else { return threads }
         let snapshot = displayedShell
+        if threads.count > 1 {
+            let hidden = tagVisibility.hiddenIDs(in: snapshot.threads + threads, isCached: snapshot.isCached)
+            return threads.filter { !hidden.contains($0.id) }
+        }
         let hidden = tagVisibility.hiddenIDs(checking: threads.lazy.map(\.id), isCached: snapshot.isCached) { id in
             snapshot.threads.first { $0.id == id } ?? threads.first { $0.id == id }
         }
@@ -448,7 +452,36 @@ final class SidebarViewController: ThreadListViewController, UISearchBarDelegate
         selectCurrent()
     }
 
-    private func selectCurrent() {
+    override func canSelectThread(at path: IndexPath) -> Bool {
+        guard let row = thread(at: path), !hasQueuedTriage(row.id) else { return false }
+        return canWrite || canTriageOffline(row)
+    }
+
+    override func selectionActions() -> [UIMenuElement] {
+        guard selecting else { return [] }
+        let ids = selectedRows(in: source)
+        let threads = ids.compactMap { row -> ThreadSummary? in
+            guard case .thread(let id) = row else { return nil }
+            return list.threads[id]
+        }
+        return SidebarTriage.menu(threads, catalog: owner?.catalog, from: self, offline: !canWrite) { [weak self] action in
+            guard let self, selecting else { return }
+            let rows = ids.compactMap { self.source.indexPath(for: $0) }.filter { self.canSelectThread(at: $0) }.compactMap { self.thread(at: $0) }
+            guard Set(ids) == Set(selectedRows(in: source)), action.stillApplies(to: visibleThreads(rows), from: threads) else {
+                undo.report([String(localized: "The machine status changed. Check the thread before trying again.")])
+                return
+            }
+            triage(rows, action)
+        }
+    }
+
+    override func selectionModeChanged() {
+        displayedScope = nil
+        if !selecting { updateButtons() }
+        updateToolbar()
+    }
+
+    override func selectCurrent() {
         guard isViewLoaded, !selecting else { return }
         let row = selectedDraft.map { SidebarList.Row.draft($0.id) } ?? selectedID.map(SidebarList.Row.thread)
         let path = row.flatMap { source.indexPath(for: $0) }
@@ -591,6 +624,10 @@ final class SidebarViewController: ThreadListViewController, UISearchBarDelegate
         renderTask?.cancel()
         renderTask = nil
         newerShell = false
+        if setDeliveryNotice(deliveryNotice(on: environmentName), dismiss: { [weak self] in self?.dismissDeliveryNotice($0) }) {
+            updateToolbar(animated: false)
+        }
+        guard !loadingPreviews else { return }
         if tableView.isDragging || tableView.isDecelerating {
             deferredRefresh = true
             return
@@ -635,7 +672,6 @@ final class SidebarViewController: ThreadListViewController, UISearchBarDelegate
         }
         if let message = pageError ?? searchStatus { next.rows.append(.searchStatus(message)) }
         if tagVisibility.revealed { next.rows.insert(.hideAgain, at: 0) }
-        if let deliveryNotice { next.rows.insert(.deliveryNotice(deliveryNotice), at: 0) }
         if let statusMessage {
             let message = displayedShell.isCached ? String(localized: "Offline") + " · " + statusMessage : statusMessage
             next.rows.insert(.connection(message), at: 0)
@@ -655,7 +691,7 @@ final class SidebarViewController: ThreadListViewController, UISearchBarDelegate
         } ?? []
         let anchor = candidates.first(where: \.stable) ?? candidates.first
 
-        let selection = selecting ? selectedRows : []
+        let selection = selecting ? selectedRows(in: source) : []
         var snapshot = NSDiffableDataSourceSnapshot<Int, SidebarList.Row>()
         snapshot.appendSections([0])
         snapshot.appendItems(next.rows)
@@ -667,7 +703,7 @@ final class SidebarViewController: ThreadListViewController, UISearchBarDelegate
             snapshot.reconfigureItems(changed.filter { source.indexPath(for: $0) != nil })
             source.apply(snapshot, animatingDifferences: false)
         }
-        restoreSelection(selection)
+        restoreSelection(selection, in: source)
         if !restoreTop, offset > top + 1, let anchor, let path = source.indexPath(for: anchor.row) {
             tableView.layoutIfNeeded()
             let bottom = tableView.contentSize.height + tableView.adjustedContentInset.bottom - tableView.bounds.height
@@ -679,7 +715,7 @@ final class SidebarViewController: ThreadListViewController, UISearchBarDelegate
     private func updateEmptyState() {
         guard list.rows.allSatisfy({ row in
             switch row {
-            case .connection, .deliveryNotice, .hideAgain: true
+            case .connection, .hideAgain: true
             default: false
             }
         }) else {
@@ -734,7 +770,6 @@ final class SidebarViewController: ThreadListViewController, UISearchBarDelegate
         case .group(let group): toggleCollapsed(group)
         case .older: loadPage()
         case .connection: onRetry?()
-        case .deliveryNotice: dismissDeliveryNotice()
         case .hideAgain: toggleHiddenThreads()
         case .searchStatus:
             if pageError != nil { loadPage() } else { searchRemote() }
@@ -758,10 +793,8 @@ final class SidebarViewController: ThreadListViewController, UISearchBarDelegate
 
     private func filterMenu() -> [UIMenuElement] {
         var items: [UIMenuElement] = []
-        if canWrite, !list.threads.isEmpty {
-            items.append(UIAction(title: String(localized: "Select threads"), image: UIImage(systemName: "checkmark.circle")) { [weak self] _ in
-                self?.beginSelection()
-            })
+        if (canWrite || canQueueTriage && !filter.archived), !list.threads.isEmpty {
+            items.append(selectThreadsAction(in: source))
         }
         if canWrite, onReorder != nil, !list.arrangeable.isEmpty {
             items.append(UIAction(title: String(localized: "Arrange threads"), image: UIImage(systemName: "arrow.up.arrow.down")) { [weak self] _ in
@@ -932,7 +965,10 @@ extension SidebarViewController {
             return visibleThreads([row]).first
         }
         if let cancel = queuedAction(for: thread.id) { items.append(cancel) }
-        else if canWrite || canTriageOffline(thread) { items += triageMenu([thread]) }
+        else if canWrite || canTriageOffline(thread) {
+            items.insert(selectThreadsAction(in: source, startingAt: .thread(thread.id)), at: 0)
+            items += triageMenu([thread])
+        }
         return UIMenu(children: items)
     }
 
@@ -961,78 +997,6 @@ extension SidebarViewController {
 }
 
 extension SidebarViewController {
-    private var selectedRows: [SidebarList.Row] {
-        (tableView.indexPathsForSelectedRows ?? []).compactMap { source.itemIdentifier(for: $0) }
-    }
-
-    private var selectedThreads: [ThreadSummary] {
-        selectedRows.compactMap {
-            guard case .thread(let id) = $0 else { return nil }
-            return list.threads[id]
-        }
-    }
-
-    private func restoreSelection(_ rows: [SidebarList.Row]) {
-        guard selecting else { selectCurrent(); return }
-        let paths = Set(rows.compactMap { source.indexPath(for: $0) })
-        let current = Set(tableView.indexPathsForSelectedRows ?? [])
-        for path in current.subtracting(paths) { tableView.deselectRow(at: path, animated: false) }
-        for path in paths.subtracting(current) { tableView.selectRow(at: path, animated: false, scrollPosition: .none) }
-        updateSelectionButtons()
-    }
-
-    override func tableView(_ tableView: UITableView, shouldBeginMultipleSelectionInteractionAt indexPath: IndexPath) -> Bool {
-        canWrite && thread(at: indexPath) != nil
-    }
-
-    override func tableView(_ tableView: UITableView, didBeginMultipleSelectionInteractionAt indexPath: IndexPath) {
-        beginSelection(initial: indexPath)
-    }
-
-    override func tableView(_ tableView: UITableView, willSelectRowAt indexPath: IndexPath) -> IndexPath? {
-        selecting && thread(at: indexPath) == nil ? nil : indexPath
-    }
-
-    override func tableView(_ tableView: UITableView, didDeselectRowAt indexPath: IndexPath) {
-        if selecting { updateSelectionButtons() }
-    }
-
-    private func beginSelection(initial: IndexPath? = nil) {
-        guard canWrite, !selecting else { return }
-        selecting = true
-        displayedScope = nil
-        updateToolbar()
-        search.resignFirstResponder()
-        search.isUserInteractionEnabled = false
-        for path in tableView.indexPathsForSelectedRows ?? [] where path != initial {
-            tableView.deselectRow(at: path, animated: false)
-        }
-        if !tableView.isEditing { tableView.setEditing(true, animated: true) }
-        if let initial { tableView.selectRow(at: initial, animated: false, scrollPosition: .none) }
-        navigationItem.leftBarButtonItem = UIBarButtonItem(systemItem: .cancel, primaryAction: UIAction { [weak self] _ in
-            self?.endSelection()
-        })
-        navigationItem.rightBarButtonItems = [selectionButton]
-        updateSelectionButtons()
-    }
-
-    private func updateSelectionButtons() {
-        let count = tableView.indexPathsForSelectedRows?.count ?? 0
-        selectionButton.title = String(localized: "Actions (\(count))")
-        selectionButton.isEnabled = count > 0
-    }
-
-    private func endSelection() {
-        guard selecting else { return }
-        selecting = false
-        search.isUserInteractionEnabled = true
-        for path in tableView.indexPathsForSelectedRows ?? [] { tableView.deselectRow(at: path, animated: false) }
-        tableView.setEditing(false, animated: true)
-        updateButtons()
-        updateToolbar()
-        selectCurrent()
-    }
-
     private func triage(_ threads: [ThreadSummary], _ action: SidebarTriage) {
         endSelection()
         triage(threads, action, undo: undo)
@@ -1040,13 +1004,15 @@ extension SidebarViewController {
 
     @discardableResult
     func triage(_ threads: [ThreadSummary], _ action: SidebarTriage, undo: SidebarUndo, machine: String? = nil,
+                group: SidebarUndo.Request? = nil,
                 allowed: @escaping () -> Bool = { true }) -> Task<Void, Never>? {
-        if !canWrite, threads.count == 1, let thread = threads.first {
-            queue(action, for: thread, undo: undo, machine: machine)
+        let request = group ?? undo.begin(action, machine: machine)
+        if !canWrite {
+            queue(request, for: threads, undo: undo)
             return nil
         }
         let changes = threads.map { SidebarUndo.Change(thread: $0, actions: [action]) }
-        return applyChanges(changes, undoable: undo.begin(action, machine: machine), undo: undo, allowed: allowed)
+        return applyChanges(changes, undoable: request, undo: undo, allowed: allowed)
     }
 
     func hasQueuedTriage(_ id: String) -> Bool { queued.contains { $0.threadID == id } }
@@ -1060,42 +1026,58 @@ extension SidebarViewController {
         }
     }
 
-    func canTriageOffline(_ thread: ThreadSummary) -> Bool {
-        !canWrite && canDraft && thread.archivedAt == nil && !online && owner?.catalog?.supportsGuardedTriage != false
+    var canQueueTriage: Bool {
+        !canWrite && canDraft && !online && owner?.catalog?.supportsGuardedTriage != false
     }
 
-    private func queue(_ action: SidebarTriage, for thread: ThreadSummary, undo: SidebarUndo, machine: String?) {
-        guard canTriageOffline(thread), let item = QueuedTriage(action, thread: thread),
-              !hasQueuedTriage(thread.id) else { return }
-        queued.append(item)
-        let request = undo.begin(action, machine: machine)
-        undo.append(request) { [weak self] in
-            self?.removeQueued(item)
+    func canTriageOffline(_ thread: ThreadSummary) -> Bool {
+        canQueueTriage && thread.archivedAt == nil
+    }
+
+    private func queue(_ request: SidebarUndo.Request, for threads: [ThreadSummary], undo: SidebarUndo) {
+        guard canQueueTriage else { return }
+        var known = Set(queued.map(\.threadID))
+        let items = threads.compactMap { thread in
+            known.insert(thread.id).inserted ? QueuedTriage(request.action, thread: thread) : nil
+        }
+        guard !items.isEmpty else { return }
+        queued += items
+        var pending = Set(items.map(\.commandID))
+        let dismiss = undo.append(request) { [weak self] in
+            guard let self, canDraft, !pending.isEmpty else { return nil }
+            queued.removeAll { pending.contains($0.commandID) }
+            for id in pending { dismissUndo[id] = nil }
+            queueChanged()
             return nil
         }
-        dismissUndo[item.commandID] = { [weak undo] in undo?.remove(request) }
+        for item in items {
+            dismissUndo[item.commandID] = {
+                pending.remove(item.commandID)
+                if pending.isEmpty { dismiss() }
+            }
+        }
         queueChanged()
     }
 
-    private func removeQueued(_ item: QueuedTriage) {
+    private func removeQueued(_ item: QueuedTriage, missed reason: QueuedTriage.Notice.Reason? = nil) {
         guard item.commandID != sendingTriage, let i = queued.firstIndex(of: item) else { return }
         queued.remove(at: i)
+        if let reason { missedActions.append(.init(item, reason: reason)) }
         dismissUndo.removeValue(forKey: item.commandID)?()
         queueChanged()
     }
 
     private func queueChanged() {
-        QueuedTriage.save(queued, for: environmentID)
+        QueuedTriage.save(queued, notices: missedActions, for: environmentID)
         owner?.updateRetryPriority()
         refresh()
         if let owner { owner.sessions?.changed(owner) }
     }
 
-    func dismissDeliveryNotice() {
-        guard !missedActions.isEmpty else { return }
+    func dismissDeliveryNotice(_ notice: DeliveryNotice) {
+        guard owner != nil, notice.machineID == environmentID, missedActions.first?.commandID == notice.commandID else { return }
         missedActions.removeFirst()
-        refresh()
-        if let owner { owner.sessions?.changed(owner) }
+        queueChanged()
     }
 
     func deliverTriage() {
@@ -1111,8 +1093,7 @@ extension SidebarViewController {
             while !Task.isCancelled, let item = queued.first, owner.canOperate, owner.socketID == socket {
                 do {
                     guard owner.catalog?.supportsGuardedTriage == true else {
-                        missedActions.append((item.threadID, String(localized: "Skipped \(item.intent.title). Update the host to use offline actions.")))
-                        removeQueued(item)
+                        removeQueued(item, missed: .incompatible)
                         continue
                     }
                     let latest = try await owner.data.versionedThread(item.threadID)
@@ -1120,8 +1101,7 @@ extension SidebarViewController {
                     guard queued.first == item else { continue }
                     guard let command = item.command(for: latest.thread, sequence: latest.sequence),
                           !visibleThreads([latest.thread]).isEmpty else {
-                        missedActions.append((item.threadID, item.skippedNotice))
-                        removeQueued(item)
+                        removeQueued(item, missed: .changed)
                         continue
                     }
                     dismissUndo.removeValue(forKey: item.commandID)?()
@@ -1130,10 +1110,10 @@ extension SidebarViewController {
                 } catch {
                     guard await owner.rpc.connectedSocketID == socket, !Task.isCancelled else { return }
                     guard queued.first == item else { continue }
-                    let reason = (error as? RPCError)?.detail["_tag"] == "OrchestratorCommandPreviouslyRejectedError"
-                        ? item.skippedNotice
-                        : String(localized: "Could not apply \(item.intent.title). Check the thread.")
-                    missedActions.append((item.threadID, reason))
+                    let changed = (error as? RPCError)?.detail["_tag"] == "OrchestratorCommandPreviouslyRejectedError"
+                    sendingTriage = nil
+                    removeQueued(item, missed: changed ? .changed : .failed)
+                    continue
                 }
                 guard !Task.isCancelled, self.owner === owner else { return }
                 sendingTriage = nil
@@ -1160,25 +1140,34 @@ extension SidebarViewController {
             defer {
                 if !archives.isEmpty { self?.removeSearchResults(archives) }
             }
-            for change in changes {
-                let inverse = request?.action.inverse(for: change.thread, now: Date()) ?? []
-                if request != nil, inverse.isEmpty { continue }
-                do {
-                    for step in change.actions {
-                        guard self?.canWrite == true, allowed() else { return }
-                        if case .snooze(let until?) = step, until <= Date() { continue }
-                        try await onTriage(change.thread, step)
-                        if case .archive = step { archives.insert(change.thread.id) }
+            @MainActor func apply(_ batch: [SidebarUndo.Change], recording request: SidebarUndo.Request?) async {
+                for change in batch {
+                    if request?.undone == true { return }
+                    let inverse = request?.action.inverse(for: change.thread, now: Date()) ?? []
+                    if request != nil, inverse.isEmpty { continue }
+                    do {
+                        for step in change.actions {
+                            guard self?.canWrite == true, allowed() else { return }
+                            if case .snooze(let until?) = step, until <= Date() { continue }
+                            try await onTriage(change.thread, step)
+                            if case .archive = step { archives.insert(change.thread.id) }
+                        }
+                        if !inverse.isEmpty { restored.append(.init(thread: change.thread, actions: inverse)) }
+                    } catch {
+                        failures.append(error.localizedDescription)
                     }
-                    if !inverse.isEmpty { restored.append(.init(thread: change.thread, actions: inverse)) }
-                } catch {
-                    failures.append(error.localizedDescription)
                 }
             }
+            await apply(changes, recording: request)
             if self?.canWrite == true, allowed(), let request, !restored.isEmpty {
-                undo.append(request) { [weak self, weak undo, restored] in
-                    guard let undo else { return nil }
-                    return self?.applyChanges(restored, undoable: nil, undo: undo, allowed: allowed)
+                if request.undone {
+                    // Undo arrived on a faster machine. Reverse the completed rows before later gestures.
+                    await apply(restored, recording: nil)
+                } else {
+                    undo.append(request) { [weak self, weak undo, restored] in
+                        guard let undo else { return nil }
+                        return self?.applyChanges(restored, undoable: nil, undo: undo, allowed: allowed)
+                    }
                 }
             }
             undo.report(failures)
@@ -1198,7 +1187,7 @@ extension SidebarViewController {
     }
 
     private func updateToolbar(animated: Bool = true) {
-        toolbarItems = selecting ? nil : undo.items ?? pressure.toolbar(workspaceButtons)
+        toolbarItems = selecting ? selectionItems : undo.items ?? deliveryItems ?? pressure.toolbar(workspaceButtons)
         guard visible, navigationController?.topViewController === self else { return }
         navigationController?.setToolbarHidden(toolbarItems?.isEmpty != false, animated: animated)
     }

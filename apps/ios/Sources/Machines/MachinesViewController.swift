@@ -51,6 +51,7 @@ final class MachinesViewController: ThreadListViewController, UITextFieldDelegat
         }
     }
     private var projectIDs: [String: String] = [:]
+    private lazy var composeButton = WorkspaceBrand.compose { [weak self] in self?.onCompose?() }
     private let filterButton = UIBarButtonItem()
     private var displayedScope: String?
     private var filtered: Bool { project != nil || scope != .all || archived }
@@ -82,8 +83,9 @@ final class MachinesViewController: ThreadListViewController, UITextFieldDelegat
             var create: (() -> Void)?
             if heading.canCreate, let workspace = feeds[machine]?.workspace, workspace.sidebar.canDraft {
                 create = { [weak self, weak workspace] in
-                    self?.search.resignFirstResponder()
-                    self?.active?.sessions?.select(machine) { target in
+                    guard let self, !selecting else { return }
+                    search.resignFirstResponder()
+                    active?.sessions?.select(machine) { target in
                         guard target === workspace, target.sidebar.canDraft, let project = target.project(id),
                               project.raw["archivedAt"] == .null, !project.isScratch(root: target.sidebar.scratchWorkspaceRoot) else { return }
                         target.startFreshDraft(project)
@@ -112,21 +114,19 @@ final class MachinesViewController: ThreadListViewController, UITextFieldDelegat
             return cell
         case .notice(let id):
             let cell = table.dequeueReusableCell(withIdentifier: "machine", for: path)
-            let dismiss = feeds[id]?.canDismissNotice == true
             var content = UIListContentConfiguration.subtitleCell()
             content.text = feeds[id]?.name
             content.secondaryText = notices[id]
-            content.secondaryTextProperties.numberOfLines = dismiss ? 3 : 2
-            content.secondaryTextProperties.color = dismiss ? .systemOrange : .secondaryLabel
+            content.secondaryTextProperties.numberOfLines = 2
+            content.secondaryTextProperties.color = .secondaryLabel
             content.image = UIImage(named: "t3-monitor")
             content.imageProperties.tintColor = .secondaryLabel
             cell.contentConfiguration = content
-            let actionable = dismiss || feeds[id]?.canRetry == true
-            let symbol = dismiss ? "xmark.circle" : "arrow.clockwise"
-            cell.accessoryView = actionable ? UIImageView(image: UIImage(systemName: symbol)) : nil
+            let actionable = feeds[id]?.canRetry == true
+            cell.accessoryView = actionable ? UIImageView(image: UIImage(systemName: "arrow.clockwise")) : nil
             cell.selectionStyle = actionable ? .default : .none
             cell.accessibilityTraits = actionable ? .button : .staticText
-            cell.accessibilityHint = actionable ? (dismiss ? String(localized: "Dismiss") : String(localized: "Try again")) : nil
+            cell.accessibilityHint = actionable ? String(localized: "Try again") : nil
             return cell
         }
     }
@@ -158,6 +158,7 @@ final class MachinesViewController: ThreadListViewController, UITextFieldDelegat
                 next[id] = MachineFeed(workspace: machine, name: name) { [weak self] in self?.refresh() }
             }
         }
+        if selecting, feeds.contains(where: { next[$0.key]?.workspace !== $0.value.workspace }) { endSelection() }
         feeds = next
         updatePressure()
         if let project, feeds[project.machine] == nil { self.project = nil }
@@ -166,6 +167,7 @@ final class MachinesViewController: ThreadListViewController, UITextFieldDelegat
 
     func machineChanged(_ machine: WorkspaceController) {
         guard visible || pendingJump != nil, let feed = feeds[machine.environment.id], feed.workspace === machine else { return }
+        updateDeliveryNotice()
         if let project, project.match != nil, selectedProjects() != projectIDs { updateAll(); return }
         guard project == nil || projectIDs[machine.environment.id] != nil else { return }
         if project?.machine == machine.environment.id, machine.shellReady {
@@ -190,10 +192,7 @@ final class MachinesViewController: ThreadListViewController, UITextFieldDelegat
         tableView.keyboardDismissMode = .interactive
         tableView.register(SidebarCell.self, forCellReuseIdentifier: "thread")
         tableView.register(UITableViewCell.self, forCellReuseIdentifier: "machine")
-        source.canEdit = { [weak self] id in
-            guard let self else { return false }
-            return canEdit(id) || feeds[id.machine]?.workspace?.sidebar.canDraft == true
-        }
+        source.canEdit = { [weak self] id in self?.canSelect(id) == true }
         tableView.dataSource = source
         let header = UIView(frame: CGRect(x: 0, y: 0, width: tableView.bounds.width, height: 60))
         search.translatesAutoresizingMaskIntoConstraints = false
@@ -218,7 +217,7 @@ final class MachinesViewController: ThreadListViewController, UITextFieldDelegat
         filterButton.menu = UIMenu(children: [UIDeferredMenuElement.uncached { [weak self] complete in
             complete(self?.filters() ?? [])
         }])
-        navigationItem.rightBarButtonItems = [WorkspaceBrand.compose { [weak self] in self?.onCompose?() }, filterButton]
+        navigationItem.rightBarButtonItems = [composeButton, filterButton]
     }
 
     private func updateFilterTitle() {
@@ -231,7 +230,7 @@ final class MachinesViewController: ThreadListViewController, UITextFieldDelegat
         }
         let status = archived ? String(localized: "Archived") : scope == .all ? nil : scope.title
         let title = [selected, status].compactMap { $0 }.joined(separator: " · ")
-        guard displayedScope != title else { return }
+        guard !selecting, displayedScope != title else { return }
         displayedScope = title
         filterButton.image = UIImage(systemName: filtered ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease")
         filterButton.accessibilityValue = filtered ? title : scope.title
@@ -272,9 +271,11 @@ final class MachinesViewController: ThreadListViewController, UITextFieldDelegat
                 filtersChanged()
             })
         }
-        var result: [UIMenuElement] = [
-            UIMenu(title: String(localized: "Filter by project"), image: UIImage(systemName: "folder"), children: projects)
-        ]
+        var result: [UIMenuElement] = []
+        if display.entries.keys.contains(where: { source.indexPath(for: .thread($0)) != nil && canSelect($0) }) {
+            result.append(selectThreadsAction(in: source))
+        }
+        result.append(UIMenu(title: String(localized: "Filter by project"), image: UIImage(systemName: "folder"), children: projects))
         if let project, let row = feeds[project.machine]?.workspace?.project(project.id),
            case .repository = row.sidebarGroup(.repository).group {
             let choices: [(SidebarFilter.ProjectMatch?, String)] = [
@@ -313,6 +314,7 @@ final class MachinesViewController: ThreadListViewController, UITextFieldDelegat
     }
 
     private func filtersChanged() {
+        endSelection()
         defaults.set(scope.rawValue, forKey: "inbox.scope")
         if scope == .snoozed { collapsed.remove(.snoozed) }
         if scope == .settled { collapsed.remove(.settled) }
@@ -334,7 +336,7 @@ final class MachinesViewController: ThreadListViewController, UITextFieldDelegat
 
     func updateButtons() {
         guard isViewLoaded, active != nil else { return }
-        navigationItem.rightBarButtonItem?.isEnabled = feeds.values.contains { $0.workspace?.canWrite == true }
+        composeButton.isEnabled = feeds.values.contains { $0.workspace?.canWrite == true }
         let available = Set(listedMachines.flatMap { feeds[$0]?.workspace?.availableActions ?? [] })
         let actions = WorkspaceToolbar().visible.filter { $0 != .machines && available.contains($0) }
         guard toolbarActions != actions else { return }
@@ -402,7 +404,8 @@ final class MachinesViewController: ThreadListViewController, UITextFieldDelegat
                                 name: feed.name)
         }
         guard !sources.isEmpty else { return }
-        let reviews = ReviewViewController(sources: sources, project: project, showIssues: issues)
+        let reviews = ReviewViewController(sources: sources, project: project, showIssues: issues,
+                                           paired: active.sessions.map { Set($0.saved.map(\.id)) })
         reviews.projects = { [weak self] id in
             self?.feeds[id]?.workspace?.sidebar.displayedShell.projects.filter { $0.raw["archivedAt"] == .null } ?? []
         }
@@ -423,8 +426,18 @@ final class MachinesViewController: ThreadListViewController, UITextFieldDelegat
     }
 
     private func updateToolbar() {
-        toolbarItems = undo.items ?? pressure.toolbar(shortcuts)
+        toolbarItems = selecting ? selectionItems : undo.items ?? deliveryItems ?? pressure.toolbar(shortcuts)
         if visible { navigationController?.setToolbarHidden(toolbarItems?.isEmpty != false, animated: false) }
+    }
+
+    private func updateDeliveryNotice() {
+        let notice = machines.lazy.compactMap { [self] id -> DeliveryNotice? in
+            guard let feed = feeds[id] else { return nil }
+            return feed.workspace?.sidebar.deliveryNotice(on: feed.name)
+        }.first
+        if setDeliveryNotice(notice, dismiss: { [weak self] in self?.feeds[$0.machineID]?.workspace?.sidebar.dismissDeliveryNotice($0) }) {
+            updateToolbar()
+        }
     }
 
     override func viewWillAppear(_ animated: Bool) {
@@ -471,6 +484,7 @@ final class MachinesViewController: ThreadListViewController, UITextFieldDelegat
     }
 
     private func updateAll() {
+        updateDeliveryNotice()
         updateFilterTitle()
         projectIDs = selectedProjects()
         updateButtons()
@@ -493,6 +507,7 @@ final class MachinesViewController: ThreadListViewController, UITextFieldDelegat
     @objc func focusSearch() {
         searchOnAppear = !visible || viewIfLoaded?.window == nil
         guard !searchOnAppear else { return }
+        endSelection()
         tableView.setContentOffset(CGPoint(x: 0, y: -tableView.adjustedContentInset.top), animated: false)
         searchOnAppear = !search.becomeFirstResponder()
     }
@@ -513,6 +528,7 @@ final class MachinesViewController: ThreadListViewController, UITextFieldDelegat
             return id
         }
         guard ids.indices.contains(index) else { return }
+        endSelection()
         let id = ids[index]
         if visible, let path = source.indexPath(for: .thread(id)) {
             tableView.scrollToRow(at: path, at: .none, animated: false)
@@ -595,11 +611,7 @@ final class MachinesViewController: ThreadListViewController, UITextFieldDelegat
             }
         }
         if !status.isEmpty {
-            if let first = next.sectionIdentifiers.first, status.keys.contains(where: { feeds[$0]?.canDismissNotice == true }) {
-                next.insertSections([.machines], beforeSection: first)
-            } else {
-                next.appendSections([.machines])
-            }
+            next.appendSections([.machines])
             for id in machines where status[id] != nil {
                 next.appendItems([.notice(id)], toSection: .machines)
                 if notices[id] != nil, notices[id] != status[id] { updates.append(.notice(id)) }
@@ -615,6 +627,7 @@ final class MachinesViewController: ThreadListViewController, UITextFieldDelegat
             let old = display.entries[id]
             return (row, tableView.rectForRow(at: path).minY - offset, entry.section == old?.section && entry.updated == old?.updated)
         } ?? []
+        let selection = selecting ? selectedRows(in: source) : []
         notices = status
         loadingOlder = loading
         displayedCollapsed = hidden
@@ -627,7 +640,7 @@ final class MachinesViewController: ThreadListViewController, UITextFieldDelegat
             next.reconfigureItems(updates.filter { next.indexOfItem($0) != nil && source.indexPath(for: $0) != nil })
             source.apply(next, animatingDifferences: false)
         }
-        selectCurrent()
+        restoreSelection(selection, in: source)
         if next.numberOfItems == 0 && filtered {
             var config = UIContentUnavailableConfiguration.empty()
             config.text = archived && query.isEmpty ? String(localized: "No archived threads") : String(localized: "No matching threads")
@@ -654,7 +667,8 @@ final class MachinesViewController: ThreadListViewController, UITextFieldDelegat
         restoreTop = false
     }
 
-    private func selectCurrent() {
+    override func selectCurrent() {
+        guard !selecting else { return }
         let selected = active.flatMap { workspace -> Row? in
             guard !workspace.isCollapsed, let chat = workspace.chat else { return nil }
             if let thread = chat.threadID { return .thread(.init(machine: workspace.environment.id, thread: thread)) }
@@ -675,6 +689,7 @@ final class MachinesViewController: ThreadListViewController, UITextFieldDelegat
     }
 
     override func tableView(_ tableView: UITableView, didSelectRowAt path: IndexPath) {
+        if selecting { updateSelectionButtons(); return }
         switch source.itemIdentifier(for: path) {
         case .heading(let section):
             if case .project(let machine, let id) = section {
@@ -709,7 +724,7 @@ final class MachinesViewController: ThreadListViewController, UITextFieldDelegat
 
     override func tableView(_ tableView: UITableView, contextMenuConfigurationForRowAt path: IndexPath,
                             point: CGPoint) -> UIContextMenuConfiguration? {
-        guard case .thread(let id) = source.itemIdentifier(for: path), let feed = feeds[id.machine] else { return nil }
+        guard !selecting, case .thread(let id) = source.itemIdentifier(for: path), let feed = feeds[id.machine] else { return nil }
         return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self, weak feed] _ in
             guard let self, let feed, feeds[id.machine] === feed else { return nil }
             return threadMenu(id, feed: feed)
@@ -722,6 +737,7 @@ final class MachinesViewController: ThreadListViewController, UITextFieldDelegat
             self?.onMachine?(id.machine)
         }
         var items: [UIMenuElement] = [machine]
+        if canSelect(id) { items.insert(selectThreadsAction(in: source, startingAt: .thread(id)), at: 0) }
         items += workspace.threadActions(thread, from: self) { [weak self, weak feed] in
             guard let self, let feed, feeds[id.machine] === feed else { return nil }
             return feed.thread(id.thread)
@@ -740,6 +756,79 @@ final class MachinesViewController: ThreadListViewController, UITextFieldDelegat
         return MachineFeed.canEdit(workspace)
     }
 
+    private func canSelect(_ id: MachineInbox.ID) -> Bool {
+        guard let workspace = feeds[id.machine]?.workspace, !workspace.sidebar.hasQueuedTriage(id.thread) else { return false }
+        return canEdit(id) || (!archived && workspace.sidebar.canQueueTriage)
+    }
+
+    override func canSelectThread(at path: IndexPath) -> Bool {
+        guard case .thread(let id) = source.itemIdentifier(for: path) else { return false }
+        return canSelect(id)
+    }
+
+    override func selectionModeChanged() {
+        if !selecting {
+            displayedScope = nil
+            updateFilterTitle()
+            navigationItem.rightBarButtonItems = [composeButton, filterButton]
+        }
+        updateToolbar()
+    }
+
+    private struct Selection {
+        let feed: MachineFeed
+        let threads: [ThreadSummary]
+        let offline: Bool
+    }
+
+    private func selection(_ rows: [Row]) -> [Selection] {
+        var ids: [String: Set<String>] = [:]
+        for row in rows {
+            guard case .thread(let id) = row, canSelect(id) else { return [] }
+            ids[id.machine, default: []].insert(id.thread)
+        }
+        var groups: [Selection] = []
+        for machine in listedMachines {
+            guard let keys = ids.removeValue(forKey: machine) else { continue }
+            guard let feed = feeds[machine], let workspace = feed.workspace,
+                  workspace.sessions?.machine(machine) === workspace else { return [] }
+            let threads = feed.threads(keys)
+            guard threads.count == keys.count else { return [] }
+            groups.append(Selection(feed: feed, threads: threads, offline: !workspace.sidebar.canWrite))
+        }
+        return ids.isEmpty ? groups : []
+    }
+
+    override func selectionActions() -> [UIMenuElement] {
+        guard selecting else { return [] }
+        let rows = selectedRows(in: source)
+        let groups = selection(rows)
+        let offline = groups.contains(where: \.offline)
+        // Only offer actions that all selected machines can perform.
+        return SidebarTriage.menu(groups.flatMap(\.threads), catalog: groups.first?.feed.workspace?.catalog,
+                                  from: self, offline: offline) { [weak self] action in
+            guard let self, selecting else { return }
+            let current = selection(rows)
+            guard Set(rows) == Set(selectedRows(in: source)), current.count == groups.count,
+                  zip(current, groups).allSatisfy({ latest, original in
+                      latest.feed === original.feed && latest.offline == original.offline &&
+                          action.stillApplies(to: latest.threads, from: original.threads)
+                  }) else {
+                undo.report([String(localized: "The machine status changed. Check the thread before trying again.")])
+                return
+            }
+            endSelection()
+            let request = undo.begin(action, machine: current.count == 1 ? current.first?.feed.name : nil)
+            for group in current {
+                guard let workspace = group.feed.workspace else { continue }
+                workspace.sidebar.triage(group.threads, action, undo: undo, group: request) { [weak workspace] in
+                    guard let workspace else { return false }
+                    return MachineFeed.canEdit(workspace)
+                }
+            }
+        }
+    }
+
     private func triage(_ id: MachineInbox.ID, feed: MachineFeed) -> (SidebarTriage) -> Void {
         { [weak self, weak feed] action in
             guard let self, let feed, feeds[id.machine] === feed, let workspace = feed.workspace,
@@ -752,7 +841,7 @@ final class MachinesViewController: ThreadListViewController, UITextFieldDelegat
     }
 
     private func swipes(at path: IndexPath, leading: Bool) -> UISwipeActionsConfiguration? {
-        guard case .thread(let id) = source.itemIdentifier(for: path), let feed = feeds[id.machine],
+        guard !selecting, case .thread(let id) = source.itemIdentifier(for: path), let feed = feeds[id.machine],
               let workspace = feed.workspace, let thread = feed.thread(id.thread),
               !workspace.sidebar.hasQueuedTriage(thread.id) else { return nil }
         let live = canEdit(id)
