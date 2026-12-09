@@ -35,6 +35,8 @@ const AGENT_INPUT_METHOD = /^(?:Input\.|Page\.navigate$|Runtime\.(?:evaluate|cal
 const AGENT_INPUT_WINDOW_MS = 5_000;
 /** A viewer's pointer travelling over the stream activates nothing on the page. */
 const POINTER_TRAVEL = new Set<unknown>(["mouseMoved", "mouseWheel"]);
+/** Page-level commands whose navigation a page can block with an unsaved-changes guard. */
+const LEAVE_METHODS = new Set(["Page.navigate", "Page.navigateToHistoryEntry", "Page.reload"]);
 const ANNOTATING_MESSAGE =
   "This page is being annotated in the desktop app. Input resumes when the annotation ends.";
 const FOCUS_IDLE = "5 seconds";
@@ -172,6 +174,20 @@ interface AttachedTab {
     sessionId: string,
   ) => void;
   readonly onNewDocument: () => void;
+  /**
+   * The server's last command that leaves the page. Electron answers a page's unsaved-changes
+   * guard before the server can, so a `blocked` one keeps the server's dialog open and is sent
+   * again, `approved`, when that dialog is accepted.
+   */
+  leave: {
+    readonly method: string;
+    readonly params: Record<string, unknown>;
+    state: "sent" | "blocked" | "approved";
+  } | null;
+  readonly onPreventUnload: (event: Electron.Event) => void;
+  readonly onNavigationStarted: (
+    event: Electron.Event<Electron.WebContentsDidStartNavigationEventParams>,
+  ) => void;
   /** Stops waiting for the first page; set until the tab is announced. */
   stopWaiting: (() => void) | null;
 }
@@ -564,6 +580,24 @@ export const make = Effect.gen(function* () {
         if (annotated(method)) throw new Error(ANNOTATING_MESSAGE);
       };
       refuseAnnotated();
+      if (sessionId === undefined) {
+        const blocked = tab.leave?.state === "blocked" ? tab.leave : null;
+        if (blocked && method === "Page.handleJavaScriptDialog") {
+          const accept = params["accept"] === true;
+          if (accept) blocked.state = "approved";
+          else tab.leave = null;
+          tab.relay?.event("Page.javascriptDialogClosed", { result: accept, userInput: "" }, "");
+          if (accept) {
+            void sendPageCommand(webContents, debuggee, blocked.method, blocked.params).catch(
+              () => {
+                if (tab.leave === blocked) tab.leave = null;
+              },
+            );
+          }
+          return {};
+        }
+        if (LEAVE_METHODS.has(method)) tab.leave = { method, params, state: "sent" };
+      }
       const result = await (method === "Page.getFrameTree" && received !== undefined
         ? debuggee.sendCommand(method, params, sessionId).then((result) => {
             received();
@@ -762,6 +796,8 @@ export const make = Effect.gen(function* () {
     tab.downloadCompletions.clear();
     tab.debuggee.debugger.off("message", tab.onMessage);
     tab.debuggee.webContents.off("did-navigate", tab.onNewDocument);
+    tab.debuggee.webContents.off("will-prevent-unload", tab.onPreventUnload);
+    tab.debuggee.webContents.off("did-start-navigation", tab.onNavigationStarted);
     // Input routed to a frame would wait for a detach event the tab no longer hears.
     const listeners = [...tab.frameDetachListeners.values()].flatMap((set) => [...set]);
     tab.frameDetachListeners.clear();
@@ -817,8 +853,35 @@ export const make = Effect.gen(function* () {
             return;
           }
         }
+        if (method === "Page.javascriptDialogOpening") {
+          // Any other dialog replaces the guard's at the server.
+          if ((params as { type?: unknown } | undefined)?.type !== "beforeunload") tab.leave = null;
+          else if (tab.leave?.state === "approved") return;
+        }
+        if (method === "Page.javascriptDialogClosed") {
+          if (tab.leave?.state === "blocked") return;
+          if (tab.leave?.state === "approved") {
+            tab.leave = null;
+            return;
+          }
+        }
         trackFrameSession(tab, method, params);
         tab.relay?.event(method, params, sessionId);
+      },
+      leave: null,
+      onPreventUnload: (event) => {
+        if (tab.leave?.state === "approved") event.preventDefault();
+        // A choice made at this window may already have let the page go.
+        else if (tab.leave?.state === "sent" && !event.defaultPrevented)
+          tab.leave.state = "blocked";
+      },
+      onNavigationStarted: (event) => {
+        if (!event.isMainFrame || tab.leave === null) return;
+        if (tab.leave.state === "blocked") {
+          if (event.isSameDocument) return;
+          tab.relay?.event("Page.javascriptDialogClosed", { result: true, userInput: "" }, "");
+        }
+        tab.leave = null;
       },
       // A screenshot pending when the page loads a new document, a reload included, can
       // stay unanswered. A crashed page lands here once it reloads, well after its renderer died.
@@ -833,6 +896,8 @@ export const make = Effect.gen(function* () {
     tabs.set(id, tab);
     debuggee.debugger.on("message", tab.onMessage);
     debuggee.webContents.on("did-navigate", tab.onNewDocument);
+    debuggee.webContents.on("will-prevent-unload", tab.onPreventUnload);
+    debuggee.webContents.on("did-start-navigation", tab.onNavigationStarted);
     const announce = () => {
       emit({ type: "attached", ...key });
       const shown = shownTabs.get(id);
