@@ -253,6 +253,7 @@ describe("makeQuietRelaunchController", () => {
         const statuses = yield* Ref.make<Array<Omit<DesktopQuietRelaunchStatus, "supported">>>([]);
         const unprobed = yield* Ref.make(1);
         const probes = yield* Ref.make(0);
+        const releases = yield* Ref.make(0);
 
         const controller = yield* makeQuietRelaunchController({
           settleDelay: () => Duration.seconds(60),
@@ -264,9 +265,13 @@ describe("makeQuietRelaunchController", () => {
           getAutomationMode: Effect.succeed<DesktopUpdateAutomationMode>("install-when-idle"),
           getDownloadedVersion: Effect.succeed("1.42.0"),
           isManualArmed: Effect.succeed(false),
+          // A WSL backend starts while the first probe is pending.
           probeServer: () =>
-            Ref.update(probes, (n) => n + 1).pipe(Effect.as(Option.some(makeServerDecision()))),
-          releaseServerLease: () => Effect.void,
+            Ref.updateAndGet(probes, (n) => n + 1).pipe(
+              Effect.tap((n) => (n === 1 ? Ref.set(unprobed, 1) : Effect.void)),
+              Effect.as(Option.some(makeServerDecision())),
+            ),
+          releaseServerLease: () => Ref.update(releases, (n) => n + 1),
           executeQuietInstall: (version) =>
             Ref.update(installs, (list) => [...list, version]).pipe(Effect.as(true)),
           publishStatus: (status) => Ref.update(statuses, (list) => [...list, status]),
@@ -277,6 +282,12 @@ describe("makeQuietRelaunchController", () => {
         assert.deepEqual(yield* Ref.get(installs), []);
         assert.deepEqual((yield* Ref.get(statuses)).at(-1)?.blockers, ["active_run"]);
         assert.equal(yield* Ref.get(probes), 0);
+
+        yield* Ref.set(unprobed, 0);
+        yield* controller.scheduleCheck;
+        yield* TestClock.adjust("60 seconds");
+        assert.deepEqual(yield* Ref.get(installs), []);
+        assert.equal(yield* Ref.get(releases), 1);
 
         yield* Ref.set(unprobed, 0);
         yield* controller.scheduleCheck;

@@ -209,12 +209,16 @@ export const makeQuietRelaunchController = Effect.fn("desktop.quietRelaunch.make
         }
         const stillOccluded = yield* deps.isOccluded;
         const currentTunnelCount = yield* deps.getActiveTunnelCount;
+        // A backend (WSL) can start while the probe waits, and the install would stop it unchecked.
+        const currentUnprobedBackendCount = yield* (
+          deps.getUnprobedBackendCount ?? Effect.succeed(0)
+        );
         const plan = resolveDesktopQuietRelaunchPlan({
           occluded: stillOccluded,
           activeTunnelCount: Math.max(activeTunnelCount, currentTunnelCount),
           serverDecision,
           hasLocalBackend,
-          unprobedBackendCount,
+          unprobedBackendCount: Math.max(unprobedBackendCount, currentUnprobedBackendCount),
         });
 
         if (plan.kind === "defer") {
