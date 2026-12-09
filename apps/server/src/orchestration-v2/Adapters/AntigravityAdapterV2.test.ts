@@ -448,6 +448,57 @@ describe("AntigravityAdapterV2 profile MCP wait", () => {
   );
 });
 
+describe("AntigravityAdapterV2 profile MCP servers", () => {
+  it.effect(
+    "leaves out of every session a server the profile's mcp_config.json already loads",
+    () =>
+      Effect.gen(function* () {
+        const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const mockAgentPath = yield* path.fromFileUrl(
+          new URL("../../../scripts/acp-mock-agent.ts", import.meta.url),
+        );
+        const logs = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-ag-profile-mcp-" });
+        const requestLog = path.join(logs, "requests.ndjson");
+        const t3 = { name: "t3-code", command: "t3", args: [], env: [] };
+        const echoes = { name: "echoes", command: "node", args: ["echoes.mjs"], env: [] };
+        const other = { name: "other", command: "node", args: ["other.mjs"], env: [] };
+        const runtime = yield* makeAntigravityAcpRuntime({
+          cwd: logs,
+          childProcessSpawner,
+          spawn: {
+            command: process.execPath,
+            args: [mockAgentPath],
+            cwd: logs,
+            env: { T3_ACP_ANTIGRAVITY: "1", T3_ACP_REQUEST_LOG_PATH: requestLog },
+          },
+          mcpServers: [t3, echoes, other],
+          profileMcpNames: ["echoes"],
+        });
+        yield* runtime.start();
+        yield* runtime.newSession({ mcpServers: [t3, echoes, other] });
+        const sessionNews = (yield* fileSystem.readFileString(requestLog))
+          .trim()
+          .split("\n")
+          .map(
+            (line) =>
+              JSON.parse(line) as {
+                method?: string;
+                params?: { mcpServers?: ReadonlyArray<{ name: string }> };
+              },
+          )
+          .filter((request) => request.method === "session/new")
+          .map((request) => request.params?.mcpServers?.map((server) => server.name));
+        // agy keeps both copies of a same-named server and renames the second `echoes_<hash>`.
+        assert.deepEqual(sessionNews, [
+          ["t3-code", "other"],
+          ["t3-code", "other"],
+        ]);
+      }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  );
+});
+
 describe("AntigravityAdapterV2 plugin MCP wait", () => {
   it.live("holds the first prompt until a profile plugin's MCP server is ready", () =>
     Effect.gen(function* () {
