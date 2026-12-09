@@ -44,11 +44,13 @@ extension HostPressure.Agent {
     private let changed: () -> Void
     private let open: (String, ThreadDestination) -> Void
     private weak var details: PressureDetails?
+    private var detailMachine: String?
     private var wake: Task<Void, Never>?
     private var wakeDate: Date?
     private var entries: [Entry] = []
     private var marked: [MachineInbox.ID: HostPressure.Agent] = [:]
     private static let key = "hostPressureDismissals"
+    var warning: HostPressure.Kind? { entries.first?.warnings.first?.kind }
 
     init(presenter: UITableViewController, machines: @escaping () -> [WorkspaceController],
          changed: @escaping () -> Void, open: @escaping (String, ThreadDestination) -> Void) {
@@ -84,18 +86,16 @@ extension HostPressure.Agent {
             ? String(localized: "This agent is using \(agent.usage) while the CPU is overloaded.")
             : String(localized: "This agent is using \(agent.usage) while memory is low.")
         cell.warning(message) { [weak self] in
-            guard let self, marked[id] == agent, let presenter, presenter.presentedViewController == nil else { return }
-            let alert = UIAlertController(title: String(localized: "Machine warning"), message: message, preferredStyle: .alert)
-            alert.addAction(UIAlertAction(title: String(localized: "OK"), style: .default))
-            presenter.present(alert, animated: true)
+            guard let self, marked[id] != nil else { return }
+            show(machine: id.machine)
         }
     }
 
     func update() {
-        guard presenter?.isViewLoaded == true else { return }
+        guard presenter != nil else { return }
         let hosts = machines()
         let now = Date()
-        let old = entries.isEmpty
+        let old = warning
         let hides = hosts.contains { $0.hostPressure != nil } ? hidden : []
         let environments = hosts.map(\.environment)
         var next: [MachineInbox.ID: HostPressure.Agent] = [:]
@@ -118,7 +118,8 @@ extension HostPressure.Agent {
         if next != marked {
             let previous = marked
             marked = next
-            for case let cell as SidebarCell in presenter?.tableView.visibleCells ?? [] {
+            let cells = presenter?.isViewLoaded == true ? presenter?.tableView.visibleCells : nil
+            for case let cell as SidebarCell in cells ?? [] {
                 guard let id = cell.pressureID, previous[id] != marked[id] else { continue }
                 if marked[id] == nil { cell.clearWarning() } else { mark(cell) }
             }
@@ -139,12 +140,23 @@ extension HostPressure.Agent {
                 ? String(localized: "Warnings on \(entries.count) machines")
                 : first.name + " · " + warning.kind.title
         }
-        if entries.isEmpty != old { changed() }
-        details?.display(entries)
+        if warning != old { changed() }
+        details?.display(detailEntries())
     }
 
-    private func show() {
-        guard let presenter, presenter.presentedViewController == nil, !entries.isEmpty else { return }
+    private func detailEntries() -> [Entry] {
+        // The row still leads to the agent when the toolbar warning is hidden.
+        guard let id = detailMachine else { return entries }
+        guard let host = machines().first(where: { $0.environment.id == id }), let sample = host.hostPressure else { return [] }
+        let name = MachineInbox.name(host.environment, among: host.sessions?.machines.map(\.environment) ?? [])
+        return [Entry(id: id, name: name, sample: sample, warnings: sample.warnings)]
+    }
+
+    func show(machine: String? = nil, from pagePresenter: UIViewController? = nil) {
+        guard let presenter = pagePresenter ?? presenter, presenter.presentedViewController == nil else { return }
+        detailMachine = machine
+        let entries = detailEntries()
+        guard !entries.isEmpty else { return }
         let page = PressureDetails(style: .plain)
         page.machine = { [weak self] id in self?.machines().first { $0.environment.id == id } }
         page.open = open
@@ -168,6 +180,8 @@ extension HostPressure.Agent {
             }
         }
         UserDefaults.standard.set(try? JSONEncoder().encode(dismissals), forKey: Self.key)
-        update()
+        let hosts = machines()
+        for host in hosts { host.sidebar.updatePressure() }
+        hosts.first?.sessions?.active?.inbox?.updatePressure()
     }
 }

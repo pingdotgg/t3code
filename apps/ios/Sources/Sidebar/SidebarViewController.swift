@@ -135,7 +135,11 @@ final class SidebarViewController: ThreadListViewController, UISearchBarDelegate
     private lazy var undo = SidebarUndo(presenter: self) { [weak self] in self?.updateToolbar() }
     private lazy var pressure = HostPressureNotice(presenter: self, machines: { [weak self] in
         [self?.owner].compactMap { $0 }
-    }, changed: { [weak self] in self?.updateToolbar() }, open: { [weak self] id, thread in
+    }, changed: { [weak self] in
+        guard let self else { return }
+        if isViewLoaded { updateToolbar() }
+        owner?.chat?.updatePressure()
+    }, open: { [weak self] id, thread in
         guard let owner = self?.owner, owner.environment.id == id else { return }
         owner.openThread(thread, fromList: true)
     })
@@ -1183,8 +1187,14 @@ extension SidebarViewController {
     }
 
     func updatePressure() {
-        guard isViewLoaded else { return }
         pressure.update()
+    }
+
+    var warning: HostPressure.Kind? { pressure.warning }
+
+    func showPressure(from chat: ChatController) {
+        guard let owner, owner.chat === chat, warning != nil else { return }
+        pressure.show(machine: owner.environment.id, from: chat)
     }
 
     private func updateToolbar(animated: Bool = true) {

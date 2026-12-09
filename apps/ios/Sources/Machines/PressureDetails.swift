@@ -6,6 +6,7 @@ final class PressureDetails: UITableViewController {
     var open: ((String, ThreadDestination) -> Void)?
     var hide: (([Entry], Date?) -> Void)?
     private var entries: [Entry] = []
+    private var stopped: [ForceStop] = []
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -96,7 +97,11 @@ final class PressureDetails: UITableViewController {
                 config.textProperties.color = .systemBlue
                 cell.accessibilityTraits = .link
                 cell.selectionStyle = .default
-                if let target = target(id, on: host) {
+                let target = target(id, on: host)
+                if let target, stopped.contains(target) {
+                    // The resource sample can lag behind the stop reply.
+                    config.secondaryText = String(localized: "Stopped")
+                } else if let target {
                     let button = UIButton(type: .system)
                     let busy = host.forceStopping.contains(id)
                     button.isEnabled = !busy
@@ -112,7 +117,9 @@ final class PressureDetails: UITableViewController {
                     button.frame.size.height = max(44, button.bounds.height)
                     button.addAction(UIAction { [weak self, weak host] _ in
                         guard let self, let host else { return }
-                        target.confirm(on: host, from: self, name: name) { [weak self, weak host] in
+                        target.confirm(on: host, from: self, name: name, stopped: { [weak self] in
+                            self?.stopped.append(target)
+                        }) { [weak self, weak host] in
                             guard let host else { return nil }
                             return self?.target(id, on: host)
                         }

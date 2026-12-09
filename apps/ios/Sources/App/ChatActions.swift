@@ -66,6 +66,13 @@ extension ChatController {
         guard let workspace else { return [] }
         var items = tools()
         if let recent = workspace.recentThreadsMenu() { items.insert(recent, at: 0) }
+        if let warning = workspace.sidebar.warning {
+            let action = UIAction(title: warning.title, subtitle: machineName,
+                                  image: UIImage(systemName: "exclamationmark.triangle.fill")) { [weak self] _ in
+                if let self { self.workspace?.sidebar.showPressure(from: self) }
+            }
+            items.insert(action, at: 0)
+        }
         let reading = workspace.menuActions([.find, .messages], from: self)
         if !reading.isEmpty { items.append(UIMenu(options: .displayInline, children: reading)) }
         let common = UIMenu(options: .displayInline, children: [workspace.paletteAction(from: self)])

@@ -102,6 +102,7 @@ final class ChatController: UIViewController {
     })
     private var bottomClearance: NSLayoutConstraint!
     private var finding = false
+    private var warning: HostPressure.Kind?
     private lazy var controls = UIStackView(arrangedSubviews: [banner, stopNotice, guest, agents, queue, goal, start, missingProject, fileRecovery, composer.view])
     private var controlsCenter: NSLayoutConstraint!
     private var controlsWidth: NSLayoutConstraint!
@@ -364,6 +365,7 @@ final class ChatController: UIViewController {
         super.viewWillAppear(animated)
         // UIKit briefly reattaches the old detail as the inbox moves between machines.
         guard workspace?.inboxDestination == nil else { return }
+        updatePressure()
         fileRecovery.update()
         subscribeIfNeeded()
     }
@@ -733,8 +735,22 @@ final class ChatController: UIViewController {
         timeline.display(detail, loading: request)
     }
 
+    func updatePressure() {
+        guard isViewLoaded, warning != workspace?.sidebar.warning else { return }
+        warning = workspace?.sidebar.warning
+        actionButton.accessibilityValue = warning?.title
+        if #available(iOS 26.0, *) {
+            var badge: UIBarButtonItem.Badge? = warning == nil ? nil : .indicator()
+            badge?.backgroundColor = .systemOrange
+            actionButton.badge = badge
+        } else {
+            actionButton.tintColor = warning == nil ? nil : .systemOrange
+        }
+        updateHeading()
+    }
+
     func headingSubtitle(machine: String?, status: String?) -> String {
-        [machine, status, project.title, thread?.branch].compactMap { $0 }.joined(separator: " · ")
+        [machine, warning?.title, status, project.title, thread?.branch].compactMap { $0 }.joined(separator: " · ")
     }
 
     private func updateEmptyState() {

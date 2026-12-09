@@ -19,7 +19,7 @@ struct ForceStop: Equatable, Sendable {
     // The dialog can outlive both the run and the connection. Bind the request
     // to the run the user saw, even if the host starts another one in transit.
     @MainActor func confirm(on host: WorkspaceController, from page: UIViewController,
-                            name: String, current: @escaping @MainActor () -> ForceStop?) {
+                            name: String, stopped: (() -> Void)? = nil, current: @escaping @MainActor () -> ForceStop?) {
         guard !host.forceStopping.contains(thread) else { return }
         let machineName = MachineInbox.name(host.environment, among: host.sessions?.machines.map(\.environment) ?? [])
         let message = String(localized: "End the turn in “\(name)” on \(machineName) and kill its agent processes? Processes shared with other working threads stay open.")
@@ -43,7 +43,9 @@ struct ForceStop: Equatable, Sendable {
                     ], whileActive: subscription)
                     let note: String
                     switch result["outcome"].string {
-                    case "killed", "released": return
+                    case "killed", "released":
+                        stopped?()
+                        return
                     case "releasing": note = String(localized: "The turn stopped. The agent is still shutting down.")
                     case "shared": note = String(localized: "The turn stopped. Other threads still use this agent process.")
                     default: throw RPCError(String(localized: "The server did not confirm that the agent stopped."))
