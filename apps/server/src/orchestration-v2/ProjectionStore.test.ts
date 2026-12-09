@@ -15388,3 +15388,180 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       }),
   );
 });
+
+// Picking completed runs to fold must read only the window, not every item of the thread.
+it.effect("selects foldable completed runs through the thread ordinal index", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const sql = yield* SqlClient.SqlClient;
+    const now = DateTime.makeUnsafe("2026-12-09T12:00:00.000Z");
+    const threadId = ThreadId.make("thread:fold-window");
+    let seq = 0;
+    const nextEventId = () => EventId.make(`event:fold-window:${++seq}`);
+    yield* store.apply({
+      id: nextEventId(),
+      type: "thread.created",
+      threadId,
+      occurredAt: now,
+      payload: {
+        id: threadId,
+        projectId: ProjectId.make("project:fold-window"),
+        title: "Fold window",
+        providerInstanceId,
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        activeProviderThreadId: null,
+        lineage: { rootThreadId: threadId, parentThreadId: null, relationshipToParent: null },
+        forkedFrom: null,
+        createdBy: "user",
+        creationSource: "web",
+        createdAt: now,
+        updatedAt: now,
+        archivedAt: null,
+        settledOverride: null,
+        settledAt: null,
+        lastVisitedAt: null,
+        deletedAt: null,
+      },
+    });
+    let ordinal = 1;
+    for (let runOrdinal = 1; runOrdinal <= 3; runOrdinal++) {
+      const runId = RunId.make(`run:fold-window:${runOrdinal}`);
+      const nodeId = NodeId.make(`node:fold-window:${runOrdinal}`);
+      const userMessageId = MessageId.make(`msg:fold-window:${runOrdinal}:u`);
+      const assistantMessageId = MessageId.make(`msg:fold-window:${runOrdinal}:a`);
+      const scope = { threadId, runId, nodeId, driver, providerInstanceId, occurredAt: now };
+      const item = {
+        threadId,
+        runId,
+        nodeId,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        status: "completed" as const,
+        startedAt: now,
+        completedAt: now,
+        updatedAt: now,
+      };
+      yield* store.apply({
+        ...scope,
+        id: nextEventId(),
+        type: "run.created",
+        payload: {
+          id: runId,
+          threadId,
+          ordinal: runOrdinal,
+          providerInstanceId,
+          modelSelection,
+          providerThreadId: null,
+          userMessageId,
+          rootNodeId: nodeId,
+          activeAttemptId: null,
+          status: "completed",
+          requestedAt: now,
+          startedAt: now,
+          completedAt: now,
+          checkpointId: null,
+          contextHandoffId: null,
+        },
+      });
+      yield* store.apply({
+        ...scope,
+        id: nextEventId(),
+        type: "turn-item.updated",
+        payload: {
+          ...item,
+          id: TurnItemId.make(`item:fold-window:u:${ordinal}`),
+          type: "user_message",
+          ordinal: ordinal++,
+          title: null,
+          createdBy: "user",
+          creationSource: "web",
+          messageId: userMessageId,
+          inputIntent: "turn_start",
+          text: `Prompt ${runOrdinal}`,
+          attachments: [],
+        },
+      });
+      yield* store.apply({
+        ...scope,
+        id: nextEventId(),
+        type: "turn-item.updated",
+        payload: {
+          ...item,
+          id: TurnItemId.make(`item:fold-window:cmd:${ordinal}`),
+          type: "command_execution",
+          ordinal: ordinal++,
+          title: "step",
+          input: "true",
+          output: "ok",
+          exitCode: 0,
+        },
+      });
+      yield* store.apply({
+        ...scope,
+        id: nextEventId(),
+        type: "message.updated",
+        payload: {
+          id: assistantMessageId,
+          threadId,
+          runId,
+          nodeId,
+          role: "assistant",
+          text: `Reply ${runOrdinal}`,
+          attachments: [],
+          streaming: false,
+          createdAt: now,
+          updatedAt: now,
+          createdBy: "agent",
+          creationSource: "web",
+        },
+      });
+      yield* store.apply({
+        ...scope,
+        id: nextEventId(),
+        type: "turn-item.updated",
+        payload: {
+          ...item,
+          id: TurnItemId.make(`item:fold-window:a:${ordinal}`),
+          type: "assistant_message",
+          ordinal: ordinal++,
+          title: null,
+          messageId: assistantMessageId,
+          text: `Reply ${runOrdinal}`,
+          streaming: false,
+        },
+      });
+    }
+
+    const compiled: Array<readonly [string, ReadonlyArray<unknown>]> = [];
+    yield* store
+      .getThreadSnapshotWindow(threadId, {
+        rowLimit: THREAD_HISTORY_SNAPSHOT_ROW_LIMIT,
+        deferWork: "turn",
+        pruneOffWindowMessages: true,
+        userTurnLimit: THREAD_HISTORY_PAGE_POLICY.maxUserTurns,
+      })
+      .pipe(
+        Effect.provideService(Statement.CurrentTransformer, (statement) => {
+          compiled.push(statement.compile());
+          return Effect.succeed(statement);
+        }),
+      );
+    const candidateRuns = compiled.find(([query]) => query.includes("candidate_runs AS ("));
+    assert.isDefined(candidateRuns);
+    const [query, params] = candidateRuns!;
+    const plan = (yield* sql.unsafe<{ readonly detail: string }>(
+      `EXPLAIN QUERY PLAN ${query}`,
+      params as Array<unknown>,
+    )).map((row) => row.detail);
+    assert.include(
+      plan,
+      "SEARCH item USING INDEX orchestration_v2_projection_turn_items_thread_ordinal_idx (thread_id=? AND ordinal>? AND ordinal<?)",
+    );
+  }).pipe(Effect.provide(layerTest)),
+);
