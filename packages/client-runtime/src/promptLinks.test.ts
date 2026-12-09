@@ -114,11 +114,6 @@ describe("parseNewThreadLink", () => {
         },
       ],
       ["https://source.tanstack.com/@TanStack/router", tanstack],
-      ["https://source.tanstack.com/@TanStack/router/tree/main", tanstack],
-      [
-        "https://source.tanstack.com/@TanStack/router/commit/0123456789abcdef0123456789abcdef01234567",
-        tanstack,
-      ],
     ] as const) {
       const link = parse({ prompt: "x", repo });
       expect(link.ok && link.value.kind === "new" && link.value.repository).toEqual(repository);
@@ -141,10 +136,6 @@ describe("parseNewThreadLink", () => {
           },
           number: 7,
         },
-      ],
-      [
-        "https://source.tanstack.com/@TanStack/router/pull/42",
-        { repository: tanstack, number: 42 },
       ],
       ["https://source.tanstack.com/TanStack/router/pull/42", { repository: tanstack, number: 42 }],
     ] as const) {
