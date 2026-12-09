@@ -24,7 +24,10 @@ interface LabsEnvironment {
   readonly config: EnvironmentServerConfig;
 }
 
-type MachineBetaSetting = "linkedEnvironmentsEnabled" | "fastWorktreeCheckout";
+type MachineBetaSetting =
+  | "linkedEnvironmentsEnabled"
+  | "fastWorktreeCheckout"
+  | "threadGroupsEnabled";
 
 const AGENT_FEEDBACK_CHOICES: ReadonlyArray<{
   readonly mode: AgentFeedbackMode;
@@ -72,6 +75,9 @@ export function LabsScreen() {
   const boringSidebarEnabled = useAtomValue(preferencesAtom, (prefs) => prefs.boringSidebarEnabled);
   const environments = useConnectedEnvironments();
   const peerLinks = environments.filter((entry) => entry.config.environment.capabilities.peerLinks);
+  const threadGroups = environments.filter(
+    (entry) => entry.config.environment.capabilities.threadGroups,
+  );
   const fastCheckout = environments.filter(
     (entry) => entry.config.environment.capabilities.fastWorktreeCheckout === true,
   );
@@ -95,6 +101,25 @@ export function LabsScreen() {
           onChange={(value) => void savePreferences({ boringSidebarEnabled: value })}
         />
       </GroupedSection>
+      {threadGroups.length === 0 ? null : (
+        <GroupedSection
+          key="groups"
+          title={m(msg`Beta: ${{ feature: m(msg("Thread groups")) }}`)}
+          footer={m(
+            msg(
+              "Keep a machine's related threads together in the thread list, with threads from other projects and machines. Its agents can read and change groups. Turn it on for each machine. Create and edit groups on web or desktop.",
+            ),
+          )}
+        >
+          {threadGroups.map((entry) => (
+            <MachineBetaRow
+              key={entry.environmentId}
+              environment={entry}
+              setting="threadGroupsEnabled"
+            />
+          ))}
+        </GroupedSection>
+      )}
       {peerLinks.length === 0 ? null : (
         <GroupedSection
           key="links"
@@ -149,7 +174,7 @@ export function LabsScreen() {
           )}
         </Note>
       )}
-      {peerLinks.length + fastCheckout.length + feedback.length === 0 ? (
+      {peerLinks.length + threadGroups.length + fastCheckout.length + feedback.length === 0 ? (
         <Note key="empty">{m(msg("Connect an environment to try its betas."))}</Note>
       ) : null}
     </SettingsPage>
@@ -175,14 +200,7 @@ function MachineBetaRow(props: {
         : {})}
       value={environment.config.settings[setting] === true}
       disabled={managed || !writable}
-      onChange={(value) =>
-        updateSettings(
-          environment.environmentId,
-          setting === "linkedEnvironmentsEnabled"
-            ? { linkedEnvironmentsEnabled: value }
-            : { fastWorktreeCheckout: value },
-        )
-      }
+      onChange={(value) => updateSettings(environment.environmentId, { [setting]: value })}
     />
   );
 }

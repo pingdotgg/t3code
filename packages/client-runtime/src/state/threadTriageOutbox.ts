@@ -13,6 +13,7 @@ import * as Exit from "effect/Exit";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
+import * as Stream from "effect/Stream";
 import { Atom, type AtomRegistry } from "effect/reactivity";
 
 import {
@@ -174,9 +175,17 @@ export function createThreadTriageOutbox<R, E, SendError, RE>(input: {
         : Effect.asVoid(read(get.registry)),
     ),
   );
+  // Another tab's change arrives only through storage; the next shell status would be too late.
+  const storeChangesAtom = input.runtime.atom((get) =>
+    Effect.gen(function* () {
+      const store = yield* ThreadTriageOutboxStore;
+      yield* Stream.runForEach(store.changes, () => Effect.ignore(read(get.registry)));
+    }),
+  );
   const environmentEntriesAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get) => {
       get.mount(syncAtom(environmentId));
+      get.mount(storeChangesAtom);
       return get(entriesAtom).filter((entry) => entry.environmentId === environmentId);
     }),
   );
