@@ -422,8 +422,8 @@ async function loadNativeSpeechModelOnce(
       moduleUrl,
       acceleration,
       // The library default is a thread per core, and those threads spin while they wait on
-      // each other, so a decode on a machine busy with agents slows down sharply. Half the
-      // cores is no slower on an idle machine.
+      // each other, so a decode on a machine busy with agents slows down several times over.
+      // Half the cores avoids most of that at a modest cost when the machine is idle.
       nThreads: Math.min(cores, Math.max(2, Math.floor(cores / 2))),
     });
   } catch (error) {
