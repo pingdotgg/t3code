@@ -39,4 +39,26 @@ describe("subagentCardDetail", () => {
       "Added __init__.py in src/**/*.ts and test/**/*.ts",
     );
   });
+
+  it("drops emphasis that encloses a code span", () => {
+    expect(subagentCardDetail("**Updated `src/a.ts` successfully**")).toBe(
+      "Updated src/a.ts successfully",
+    );
+  });
+
+  it("keeps intraword underscores and fenced code literal", () => {
+    expect(subagentCardDetail("Renamed foo__bar__baz, not __bold__")).toBe(
+      "Renamed foo__bar__baz, not bold",
+    );
+    expect(subagentCardDetail("Ran:\n```sh\n# comment\nls *.ts\n```\n# Done")).toBe(
+      "Ran: sh # comment ls *.ts Done",
+    );
+  });
+
+  it("stays linear on long runs of unmatched openers", () => {
+    for (const opener of ["**a ", "__a ", "*a ", "`a "]) {
+      const detail = opener.repeat(50_000);
+      expect(subagentCardDetail(detail)?.length).toBeGreaterThan(0);
+    }
+  });
 });

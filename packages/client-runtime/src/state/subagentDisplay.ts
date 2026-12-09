@@ -193,25 +193,35 @@ export function subagentDetailPreview(input: {
   return characters.join("") || null;
 }
 
+const CODE = "```[^`]*```|`[^`]+`";
+const CODE_OR_TICK = new RegExp(`(${CODE})|\``, "g");
+const HEADING = new RegExp(`(${CODE})|(^|\\s)#{1,6}(?=\\s)`, "g");
+const STRONG = new RegExp(
+  `(${CODE})|(?<!\\w)__(?=\\S)((?:${CODE}|[^_\`\\n]|_(?!_))+?)(?<=\\S)__(?!\\w)|\\*\\*(?=\\S)((?:${CODE}|[^*\`\\n]|\\*(?!\\*))+?)(?<=\\S)\\*\\*`,
+  "g",
+);
+const EMPHASIS = new RegExp(
+  `(${CODE})|(?<![\\w*])([*_])(?=\\S)((?:${CODE}|[^*_\`\\n])+?)(?<=\\S)\\2(?![\\w*])`,
+  "g",
+);
+
 export function subagentCardDetail(detail: string | null | undefined): string | null {
   if (!detail || /^Child task ended with status\b/i.test(detail)) return null;
   return (
     detail
       .replace(/!?\[([^\]]+)\]\((?:\\.|[^\\()]|\((?:\\.|[^\\()])*\))*\)/g, "$1")
       .replace(/^[ \t]*[-*][ \t]+/gm, "")
-      // Odd parts are code spans, whose `__` and `*` are literal.
-      .split(/(`[^`]+`)/)
-      .map((part, index) =>
-        index % 2 === 1
-          ? part.slice(1, -1)
-          : part
-              .replace(/`/g, "")
-              // Heading markers may follow text when the caller already collapsed newlines.
-              .replace(/(^|\s)#{1,6}(?=\s)/g, "$1")
-              .replace(/(\*\*|__)(?=\S)(.+?)(?<=\S)\1/g, "$2")
-              .replace(/(^|[^\w*])([*_])(?=\S)([^*_]+?)(?<=\S)\2(?![\w*])/g, "$1$3"),
+      .replace(HEADING, (_, code: string | undefined, lead: string) => code ?? lead)
+      .replace(
+        STRONG,
+        (_, code: string | undefined, underscore: string | undefined, star: string | undefined) =>
+          code ?? underscore ?? star ?? "",
       )
-      .join("")
+      .replace(
+        EMPHASIS,
+        (_, code: string | undefined, _delimiter: string, text: string) => code ?? text,
+      )
+      .replace(CODE_OR_TICK, (_, code: string | undefined) => code?.replace(/^`+|`+$/g, "") ?? "")
       .replace(/\s+/g, " ")
       .trim() || null
   );
