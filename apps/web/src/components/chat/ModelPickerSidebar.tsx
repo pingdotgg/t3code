@@ -1,3 +1,5 @@
+import { accountHeadroom } from "@t3tools/shared/usageLimits";
+import { pickerQuotaSummary } from "@t3tools/shared/usageLimitsCopy";
 import { Toolbar } from "@base-ui/react/toolbar";
 import { type ProviderInstanceId } from "@t3tools/contracts";
 import { memo, useLayoutEffect, useRef, useState } from "react";
@@ -61,6 +63,9 @@ export const ModelPickerSidebar = memo(function ModelPickerSidebar(props: {
   const handleSelect = (instanceId: ProviderInstanceId | "favorites") => {
     props.onSelectInstance(instanceId);
   };
+  const named = props.instanceEntries.some((entry) =>
+    props.instanceEntries.some((other) => other !== entry && other.driverKind === entry.driverKind),
+  );
   const showFavorites = props.showFavorites ?? true;
   const [hoveredInstanceId, setHoveredInstanceId] = useState<ProviderInstanceId | null>(null);
   const sidebarContentRef = useRef<HTMLDivElement>(null);
@@ -88,7 +93,7 @@ export const ModelPickerSidebar = memo(function ModelPickerSidebar(props: {
 
   return (
     <Toolbar.Root
-      className="w-11 shrink-0 overflow-hidden bg-muted/30"
+      className={cn("shrink-0 overflow-hidden bg-muted/30", named ? "w-28" : "w-11")}
       data-model-picker-sidebar="true"
       aria-label={m(msg("Providers"))}
       orientation="vertical"
@@ -118,6 +123,7 @@ export const ModelPickerSidebar = memo(function ModelPickerSidebar(props: {
                     render={
                       <Toolbar.Button
                         className={cn(
+                          named && "h-9 aspect-auto!",
                           "relative isolate flex w-full cursor-pointer aspect-square items-center justify-center rounded-md transition-colors hover:bg-foreground/10 focus-visible:bg-foreground/10 focus-visible:outline-none",
                         )}
                         onClick={() => handleSelect("favorites")}
@@ -159,10 +165,14 @@ export const ModelPickerSidebar = memo(function ModelPickerSidebar(props: {
                 ? (props.getDisabledInstanceTooltip?.(entry) ?? entry.displayName)
                 : entry.displayName;
 
+            const quota = pickerQuotaSummary(entry.snapshot.usageLimits, m);
+            const remaining = named ? accountHeadroom(entry.snapshot.usageLimits) : undefined;
+            const description = quota ? `${tooltip} · ${quota}` : tooltip;
             const button = (
               <Toolbar.Button
                 className={cn(
                   "relative isolate flex w-full cursor-pointer aspect-square items-center justify-center rounded-md transition-colors hover:bg-foreground/10 focus-visible:bg-foreground/10 focus-visible:outline-none",
+                  named && "min-h-9 aspect-auto! justify-start! gap-1 px-1",
                   isDisabled && "opacity-50 cursor-not-allowed hover:bg-transparent",
                 )}
                 data-provider-accent-color={entry.accentColor}
@@ -179,7 +189,7 @@ export const ModelPickerSidebar = memo(function ModelPickerSidebar(props: {
                 focusableWhenDisabled={!isDisabled}
                 aria-pressed={isSelected}
                 type="button"
-                aria-label={isUnavailable || isContextDisabled ? tooltip : entry.displayName}
+                aria-label={description}
               >
                 <ProviderInstanceIcon
                   driverKind={entry.driverKind}
@@ -199,6 +209,21 @@ export const ModelPickerSidebar = memo(function ModelPickerSidebar(props: {
                   }
                   {...(entry.accentColor ? { badgeClassName: "h-3 min-w-3 px-0.5 text-5xs" } : {})}
                 />
+                {named ? (
+                  <span className="flex min-w-0 flex-col items-start text-left leading-tight">
+                    <span className="line-clamp-2 text-xs">{entry.displayName}</span>
+                    {remaining !== undefined ? (
+                      <span
+                        className={cn(
+                          "text-2xs tabular-nums",
+                          remaining <= 15 ? "text-warning" : "text-muted-foreground",
+                        )}
+                      >
+                        {m(msg("{remaining}% left", { remaining }))}
+                      </span>
+                    ) : null}
+                  </span>
+                ) : null}
               </Toolbar.Button>
             );
 
@@ -221,7 +246,7 @@ export const ModelPickerSidebar = memo(function ModelPickerSidebar(props: {
                     sideOffset={PICKER_TOOLTIP_SIDE_OFFSET}
                     align="center"
                   >
-                    {tooltip}
+                    {description}
                   </TooltipPopup>
                 </Tooltip>
               </div>

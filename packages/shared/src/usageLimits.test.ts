@@ -438,6 +438,49 @@ describe("pools", () => {
     expect(accounts[0]?.limits.windows[0]?.usedPercent).toBe(30);
   });
 
+  it("pools only the Gemini CLI windows and gives them pace clocks", () => {
+    const { windowDurationMins: _, ...cliWindow } = window;
+    const accounts = collectLimitAccounts(
+      new Map([
+        [
+          EnvironmentId.make("env-a"),
+          {
+            ...laptop,
+            serverConfig: {
+              providers: [],
+              usageLimitSources: [
+                {
+                  id: UsageLimitSourceId.make("antigravity-cli"),
+                  kind: "antigravityCli",
+                  label: "Antigravity CLI",
+                  checkedAt,
+                  accounts: [],
+                  quotaAccounts: [
+                    {
+                      id: "gemini",
+                      label: "Gemini Models",
+                      windows: [
+                        { ...cliWindow, id: "gemini-5h" },
+                        { ...cliWindow, id: "gemini-weekly", kind: "weekly" },
+                        { ...cliWindow, id: "3p-5h" },
+                      ],
+                    },
+                  ],
+                },
+              ],
+            },
+          },
+        ],
+      ]),
+    );
+    const [pool] = collectLimitPools(accounts, now);
+    expect(pool?.driver).toBe("antigravity");
+    expect(pool?.windows.map((window) => [window.id, window.pace])).toEqual([
+      ["gemini-5h", "under"],
+      ["gemini-weekly", "under"],
+    ]);
+  });
+
   it("takes windows from a fresher hub read but credits and redeem from the native instance", () => {
     const native = provider({
       driver: claude,

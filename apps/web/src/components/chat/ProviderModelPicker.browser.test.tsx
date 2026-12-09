@@ -96,6 +96,53 @@ it("keeps each registry image when adding a model from another ACP agent", async
   await vi.waitFor(() => expect(imageWidths()).toEqual([11, 17]));
 });
 
+it("shows each Codex account's own quota before choosing a model", async () => {
+  const checkedAt = "2026-11-26T19:00:00.000Z";
+  const entries = deriveProviderInstanceEntries(
+    [21, 100].map((usedPercent, index) => ({
+      instanceId: ProviderInstanceId.make(`codex-account-${index}`),
+      driver: ProviderDriverKind.make("codex"),
+      displayName: `Account ${index}`,
+      enabled: true,
+      installed: true,
+      version: null,
+      status: "ready" as const,
+      auth: { status: "authenticated" as const },
+      checkedAt,
+      models: [{ slug: "shared", name: "Shared model", isCustom: false, capabilities: {} }],
+      slashCommands: [],
+      skills: [],
+      usageLimits: {
+        checkedAt,
+        windows: [{ id: "primary", kind: "session" as const, label: "Session", usedPercent }],
+      },
+    })),
+  );
+  const onChange = vi.fn();
+  await using screen = await render(
+    <ProviderModelPicker
+      environmentId={null}
+      activeInstanceId={entries[0]!.instanceId}
+      model="shared"
+      lockedProvider={null}
+      instanceEntries={entries}
+      modelOptionsByInstance={new Map(entries.map((entry) => [entry.instanceId, entry.models]))}
+      triggerAriaLabel="Choose account"
+      onInstanceModelChange={onChange}
+    />,
+  );
+  await screen.getByRole("button", { name: "Choose account" }).click();
+  await page.getByRole("button", { name: "Account 0 · Session: 79% left" }).click();
+  await expect
+    .element(page.getByText("Account 0 · Session: 79% left", { exact: true }).first())
+    .toBeVisible();
+  await page.getByRole("button", { name: "Account 1 · Session: 0% left" }).click();
+  await expect
+    .element(page.getByText("Account 1 · Session: 0% left", { exact: true }).first())
+    .toBeVisible();
+  expect(onChange).not.toHaveBeenCalled();
+});
+
 it("keeps a docked picker open after a pick and hands focus to that model's effort", async () => {
   const instanceId = ProviderInstanceId.make("codex");
   const entries = deriveProviderInstanceEntries([

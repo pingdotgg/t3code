@@ -1,10 +1,11 @@
+import { formatTokens } from "@t3tools/shared/usageFormat";
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { EnvironmentId } from "@t3tools/contracts";
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
 import {
-  collectHttpQuotaSources,
+  collectQuotaSources,
   collectLimitAccounts,
   collectLimitPools,
   displayLimitWindows,
@@ -470,8 +471,14 @@ export function UsageLimitsSection({
   now,
   failedLabels,
   selectedEnvironmentIds,
+  historyTokens,
+  historyPeriod,
+  onOpenTokenHistory,
   wide = false,
 }: {
+  readonly historyTokens: number | undefined;
+  readonly historyPeriod: string;
+  readonly onOpenTokenHistory: (() => void) | undefined;
   readonly now: number;
   readonly failedLabels: readonly string[];
   readonly selectedEnvironmentIds: ReadonlySet<EnvironmentId> | null;
@@ -483,7 +490,20 @@ export function UsageLimitsSection({
       ? presentations
       : new Map([...presentations].filter(([id]) => selectedEnvironmentIds.has(id)));
   const pools = collectLimitPools(collectLimitAccounts(selected), now);
-  const quotaSources = collectHttpQuotaSources(selected);
+  const quotaSources = collectQuotaSources(selected);
+  const hasAntigravityCliQuota = [...selected.values()].some((presentation) =>
+    presentation.serverConfig?.usageLimitSources?.some(
+      (source) => source.kind === "antigravityCli",
+    ),
+  );
+  const showAntigravity =
+    historyTokens !== undefined ||
+    (!hasAntigravityCliQuota &&
+      [...selected.values()].some((presentation) =>
+        presentation.serverConfig?.providers.some(
+          (provider) => provider.driver === "antigravity" && provider.enabled && provider.installed,
+        ),
+      ));
   const m = useMessages();
   const notices = collectLimitNotices(selected, m);
   const externalLinks = collectExternalUsageLinks(selected, m);
@@ -510,13 +530,16 @@ export function UsageLimitsSection({
               <Text className="text-sm font-t3-medium text-foreground">{account.label}</Text>
               {account.windows.map((window) => {
                 const reset = resetLabels(window, now, m);
+                const remaining = remainingPercent(window);
                 return (
-                  <View key={window.id} className="flex-row justify-between gap-3">
-                    <Text className="shrink text-sm text-foreground-muted">{window.label}</Text>
-                    <Text className="text-sm text-foreground-muted">
-                      {gt("{remaining}% left", { remaining: remainingPercent(window) })}
-                      {reset ? ` · ${reset.compact}` : ""}
-                    </Text>
+                  <View key={window.id} className="gap-1.5 py-1">
+                    <View className="flex-row justify-between gap-3">
+                      <Text className="shrink text-sm text-foreground-muted">{window.label}</Text>
+                      <Text className="text-sm text-foreground-muted">
+                        {gt("{remaining}% left", { remaining })}
+                        {reset ? ` · ${reset.compact}` : ""}
+                      </Text>
+                    </View>
                   </View>
                 );
               })}
@@ -559,6 +582,38 @@ export function UsageLimitsSection({
           </Fragment>
         );
       })}
+      {showAntigravity ? (
+        <View className="gap-2 rounded-[24px] bg-grouped-card p-4">
+          <View className="flex-row items-center gap-2">
+            <ProviderIcon provider="antigravity" size={18} />
+            <Text className="text-base font-t3-medium text-foreground">Antigravity</Text>
+          </View>
+          {onOpenTokenHistory && historyTokens !== undefined ? (
+            <Text className="text-sm text-foreground">
+              {gt("{tokens} tokens · {period}", {
+                tokens: formatTokens(historyTokens),
+                period: historyPeriod,
+              })}
+            </Text>
+          ) : null}
+          {hasAntigravityCliQuota ? null : (
+            <Text className="text-sm text-foreground-muted">
+              {gt("For live quotas, enter /usage in the Antigravity CLI for this account.")}
+            </Text>
+          )}
+          {onOpenTokenHistory ? (
+            <Pressable
+              accessibilityRole="button"
+              className="min-h-11 justify-center"
+              onPress={onOpenTokenHistory}
+            >
+              <Text className="text-sm font-t3-medium text-primary">
+                {gt("View token history")}
+              </Text>
+            </Pressable>
+          ) : null}
+        </View>
+      ) : null}
       {externalLinks.map((link) => (
         <View key={link.url} className="gap-3 rounded-xl border border-border-subtle p-4">
           <Text className="text-base font-t3-medium text-foreground">{link.label}</Text>

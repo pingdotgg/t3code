@@ -1,3 +1,5 @@
+import { useStableCallback } from "../../lib/useStableCallback";
+import { pickerQuotaSummary } from "@t3tools/shared/usageLimitsCopy";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
 import type { ComposerTextPaste } from "../../native/T3ComposerEditor.types";
@@ -20,6 +22,7 @@ import {
   type UsageLimitsReport,
 } from "@t3tools/contracts";
 import {
+  accountHeadroom,
   collectProviderUsageLimits,
   hasProviderUsageLimits,
   isUsageLimitsCommand,
@@ -397,7 +400,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     messages,
   );
   const sendLabel = sendPresentation.label;
-  const openUsageLimits = () => {
+  const openUsageLimits = useStableCallback(() => {
     const report = collectProviderUsageLimits(
       currentModelSelection.instanceId,
       props.serverConfig?.providers ?? [],
@@ -413,7 +416,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       );
     }
     return report !== null;
-  };
+  });
 
   const mentionableEnvironments = useMentionableEnvironments();
   // Mentions name any model for the agent, so they aren't limited to models this thread can switch to.
@@ -686,6 +689,10 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     </>
   ) : null;
 
+  const remaining = accountHeadroom(
+    selectedProviderStatus?.usageLimits,
+    currentModelSelection.model,
+  );
   const modelControl = (
     // Only the expanded label can truncate; shrinking the icon-only control clips the icon.
     <View className={compactEditor.isExpanded ? "min-w-0 shrink" : "shrink-0"}>
@@ -1042,6 +1049,17 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                   entering={compactEditor.toolbarControlsEntering}
                 >
                   {compactControl}
+                  {remaining !== undefined ? (
+                    <ComposerInlineControl
+                      label={gt("{remaining}% left", { remaining })}
+                      accessibilityLabel={
+                        pickerQuotaSummary(selectedProviderStatus?.usageLimits, messages) ??
+                        gt("{remaining}% left", { remaining })
+                      }
+                      showChevron={false}
+                      onPress={openUsageLimits}
+                    />
+                  ) : null}
                   {modelControl}
                 </Animated.View>
                 <ComposerDictationStartAction

@@ -97,12 +97,17 @@ export function ModelRowContent(
               </Text>
             ) : null}
           </View>
-          {props.option.subtitle ? (
+          {props.option.subtitle || props.option.selection.model !== props.option.label ? (
             <Text
               className="text-xs text-foreground-muted"
               numberOfLines={props.labelNumberOfLines}
             >
-              {props.option.subtitle}
+              {[
+                props.option.subtitle,
+                props.option.selection.model !== props.option.label && props.option.selection.model,
+              ]
+                .filter(Boolean)
+                .join(" · ")}
             </Text>
           ) : null}
         </View>

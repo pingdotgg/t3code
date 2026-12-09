@@ -13019,5 +13019,7 @@
   ],
   "77f4d9d19a46d0e4": "Nutzung nach Codex-Konto",
   "5034d6cc112496ea": "Nicht zugeordnete Nutzung",
-  "c23087906885e7a9": "Mit einem anderen Konto fortsetzen"
+  "02e8dd52434f0527": "Gib /usage in der Antigravity-CLI für dieses Konto ein, um die aktuellen Kontingente zu sehen.",
+  "5acc1927a07eedd4": "Tokenverlauf anzeigen",
+  "651c5bbda2d8bdce": "{tokens} Token · {period}"
 }

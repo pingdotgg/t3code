@@ -308,6 +308,15 @@ function UsageScreen(props: {
               {showingLimits ? (
                 <UsageLimitsSection
                   now={limits.now}
+                  historyTokens={
+                    merged.providers.find((provider) => provider.provider === "antigravity")
+                      ?.totalTokens
+                  }
+                  historyPeriod={
+                    windowOptions.find((option) => option.value === windowDays)
+                      ?.accessibilityLabel ?? ""
+                  }
+                  onOpenTokenHistory={canReadDiagnostics ? () => setView("tokens") : undefined}
                   failedLabels={limits.failedLabels}
                   selectedEnvironmentIds={selectedEnvironmentIds}
                   wide={wide}

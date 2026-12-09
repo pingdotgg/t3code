@@ -2,6 +2,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { expect, it } from "@effect/vitest";
 import {
   ProviderDriverKind,
+  ProviderInstanceId,
   SecretProviderId,
   ServerConfigStreamEvent,
   UsageLimitSourceId,
@@ -20,6 +21,7 @@ import { HttpClient, HttpClientResponse } from "effect/http";
 
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import { AntigravityCliQuota } from "./antigravityCliQuota.ts";
 import * as UsageLimitSources from "./UsageLimitSources.ts";
 
 const encodeConfigEvent = Schema.encodeSync(ServerConfigStreamEvent);
@@ -522,4 +524,75 @@ it.effect("the reset fallback refreshes its hub, and a stalled hub cannot hold t
     yield* TestClock.adjust("5 seconds");
     expect(yield* Fiber.join(stalled)).toBeNull();
   }),
+);
+
+it.effect(
+  "refreshes the Antigravity CLI independently after three turns and on the provider timer",
+  () => {
+    let reads = 0;
+    return Effect.gen(function* () {
+      const sources = yield* UsageLimitSources.make;
+      const waitForRead = (usedPercent: number) =>
+        sources.streamChanges.pipe(
+          Stream.filter((snapshots) =>
+            snapshots.some((source) =>
+              source.quotaAccounts?.some((account) =>
+                account.windows.some((window) => window.usedPercent === usedPercent),
+              ),
+            ),
+          ),
+          Stream.runHead,
+        );
+      yield* waitForRead(1);
+      const turnCompleted = sources.onAntigravityTurnCompleted ?? Effect.void;
+      yield* turnCompleted;
+      yield* turnCompleted;
+      expect(reads).toBe(1);
+      yield* turnCompleted;
+      yield* TestClock.adjust("2 minutes");
+      yield* waitForRead(2);
+      yield* TestClock.adjust("3 minutes");
+      yield* waitForRead(3);
+      expect(reads).toBe(3);
+    }).pipe(
+      Effect.provide([
+        Layer.succeed(
+          AntigravityCliQuota,
+          Effect.gen(function* () {
+            return {
+              id: UsageLimitSourceId.make("antigravity-cli"),
+              kind: "antigravityCli",
+              label: "Antigravity CLI",
+              checkedAt: DateTime.formatIso(yield* DateTime.now),
+              accounts: [],
+              quotaAccounts: [
+                {
+                  id: "gemini",
+                  label: "Gemini",
+                  windows: [
+                    { id: "gemini-5h", kind: "session", label: "Five hour", usedPercent: ++reads },
+                  ],
+                },
+              ],
+            } satisfies UsageLimitSourceSnapshot;
+          }),
+        ),
+        Layer.mock(SecretResolver.SecretResolver)({}),
+        ServerSettings.layerTest({
+          providerInstances: {
+            [ProviderInstanceId.make("antigravity")]: {
+              driver: ProviderDriverKind.make("antigravity"),
+              enabled: true,
+              config: {},
+            },
+          },
+        }),
+        Layer.mock(BackgroundPolicy.BackgroundPolicy)({
+          shouldRunScopeWork: () => Effect.succeed(true),
+        }),
+        Layer.mock(HttpClient.HttpClient)({}),
+        NodeCrypto.layer,
+      ]),
+    );
+  },
 );

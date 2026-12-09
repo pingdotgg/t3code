@@ -13014,5 +13014,7 @@
   ],
   "77f4d9d19a46d0e4": "Uso por cuenta de Codex",
   "5034d6cc112496ea": "Uso sin atribuir",
-  "c23087906885e7a9": "Reanudar con otra cuenta"
+  "02e8dd52434f0527": "Para ver las cuotas actuales, escribe /usage en la CLI de Antigravity de esta cuenta.",
+  "5acc1927a07eedd4": "Ver historial de tokens",
+  "651c5bbda2d8bdce": "{tokens} tokens · {period}"
 }

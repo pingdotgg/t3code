@@ -930,6 +930,8 @@ const accountSwitchModes = [
   "idle",
   "selection-command",
   "pooled",
+  "pooled-active",
+  "pooled-selection-command",
   "separate-home",
   "active-separate-home",
 ] as const;
@@ -939,7 +941,8 @@ it.live.each(accountSwitchModes)(
   (mode) =>
     Effect.gen(function* () {
       const name = `shared-home-${mode}`;
-      const active = mode === "active" || mode === "active-separate-home";
+      const active =
+        mode === "active" || mode === "active-separate-home" || mode === "pooled-active";
       const separateHome = mode === "separate-home" || mode === "active-separate-home";
       const cwd = yield* checkpointWorkspace(name);
       const threadId = ThreadId.make(`thread:${name}`);
@@ -956,7 +959,9 @@ it.live.each(accountSwitchModes)(
         nativeId: string | null | undefined;
       }> = [];
       const messages: string[] = [];
-      const capabilities = mode === "pooled" ? pooledCapabilities : exclusiveCapabilities;
+      const unloaded: Array<{ instanceId: ProviderInstanceId; nativeId: string | undefined }> = [];
+      const pooled = mode.startsWith("pooled");
+      const capabilities = pooled ? pooledCapabilities : exclusiveCapabilities;
       const adapters = [providerInstanceId, targetId].map((instanceId) => {
         const base = makeRestartAdapter(state, capabilities, instanceId);
         return {
@@ -965,6 +970,13 @@ it.live.each(accountSwitchModes)(
             base.openSession(input).pipe(
               Effect.map((session) => ({
                 ...session,
+                unloadThread: ({ providerThread }) =>
+                  Effect.sync(() => {
+                    unloaded.push({
+                      instanceId,
+                      nativeId: providerThread.nativeThreadRef?.nativeId,
+                    });
+                  }),
                 resumeThread: (input) =>
                   Effect.gen(function* () {
                     resumes.push({
@@ -1052,7 +1064,7 @@ it.live.each(accountSwitchModes)(
           (thread) => thread.id === first.thread.activeProviderThreadId,
         )!;
         const targetSelection = { instanceId: targetId, model: "complete" };
-        if (mode === "selection-command") {
+        if (mode === "selection-command" || mode === "pooled-selection-command") {
           yield* orchestrator.dispatch({
             type: "provider.switch",
             commandId: CommandId.make(`${name}:switch`),
@@ -1093,13 +1105,18 @@ it.live.each(accountSwitchModes)(
           { instanceId: targetId, nativeId: originalThread.nativeThreadRef?.nativeId },
         ]);
         assert.deepEqual(messages, ["first", "second"]);
-        assert.equal((yield* Ref.get(state)).closedSessionCount, mode === "pooled" ? 0 : 1);
-        if (mode === "pooled") {
-          assert.isFalse(
-            second.providerSessions.some(
-              (session) => session.id === originalThread.providerSessionId,
-            ),
-          );
+        assert.equal((yield* Ref.get(state)).closedSessionCount, pooled ? 0 : 1);
+        if (pooled) {
+          assert.deepEqual(unloaded, [
+            { instanceId: providerInstanceId, nativeId: originalThread.nativeThreadRef?.nativeId },
+          ]);
+          if (!active) {
+            assert.isFalse(
+              second.providerSessions.some(
+                (session) => session.id === originalThread.providerSessionId,
+              ),
+            );
+          }
         }
         const third = yield* dispatch("third", { ...selection, model: "complete" });
         const returnedThread = third.providerThreads.find(
@@ -1110,6 +1127,12 @@ it.live.each(accountSwitchModes)(
         assert.equal(returnedThread.providerInstanceId, providerInstanceId);
         assert.isEmpty(third.contextHandoffs);
         assert.deepEqual(messages, ["first", "second", "third"]);
+        if (pooled) {
+          assert.deepEqual(unloaded.at(-1), {
+            instanceId: targetId,
+            nativeId: originalThread.nativeThreadRef?.nativeId,
+          });
+        }
       }).pipe(Effect.provide(ProviderReplayHarness.layerWithRegistry({ name }, layerRegistry)));
     }),
 );

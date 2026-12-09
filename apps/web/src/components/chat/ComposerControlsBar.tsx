@@ -1,9 +1,12 @@
+import { accountHeadroom } from "@t3tools/shared/usageLimits";
+import { pickerQuotaSummary } from "@t3tools/shared/usageLimitsCopy";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import type { ChatComposerProps } from "./ChatComposer";
 import type { PromptUltrathink } from "./TraitsPicker";
 import type { ProviderInstanceEntry } from "../../providerInstances";
 import { type AppModelOption } from "../../modelSelection";
 import { useGT, useMessages } from "gt-react";
-import { CircleAlertIcon } from "lucide-react";
+import { GaugeIcon, CircleAlertIcon } from "lucide-react";
 import { CompactComposerControlsMenu } from "./CompactComposerControlsMenu";
 import { ComposerControl } from "./ComposerControl";
 import {
@@ -148,6 +151,14 @@ export function ComposerControlsBar(props: {
   const controlSize = composerControlsCollapsed ? "xs" : "sm";
   const gt = useGT();
   const m = useMessages();
+  const account = providerInstanceEntries.find((entry) => entry.instanceId === selectedInstanceId);
+  const remaining = multipleModelSelections?.length
+    ? undefined
+    : accountHeadroom(account?.snapshot.usageLimits, selectedModel);
+  const quotaLabel = remaining === undefined ? "" : gt("{remaining}% left", { remaining });
+  const quotaDetail = [account?.displayName, pickerQuotaSummary(account?.snapshot.usageLimits, m)]
+    .filter(Boolean)
+    .join(" · ");
   const applyThreadModelPick = useApplyThreadModelPick();
   const applyRouteThreadModelPick = useStableCallback(() => applyThreadModelPick(routeThreadRef));
   const traitsInput = resolveComposerTraitsInput({
@@ -265,6 +276,24 @@ export function ComposerControlsBar(props: {
     </ComposerControl>
   ) : (
     <>
+      {remaining !== undefined ? (
+        <div className="flex shrink-0 items-center gap-0.5">
+          <SharedTooltipTrigger
+            label={quotaDetail}
+            render={
+              <ComposerControl
+                size={controlSize}
+                aria-label={quotaDetail}
+                onClick={() => onModelPickerOpenChange(true)}
+                className={cn("gap-1 tabular-nums", remaining <= 15 && "text-warning")}
+              >
+                <GaugeIcon className="size-3.5" />
+                <span>{quotaLabel}</span>
+              </ComposerControl>
+            }
+          />
+        </div>
+      ) : null}
       {composerModelPicker}
 
       <>

@@ -2,7 +2,7 @@
 
 K3 Code is an unofficial source fork of T3 Code, independent of T3 Tools, Inc.
 
-This fork adds [usage by Codex account](./docs/user/usage.md) and lets you [resume a usage-limited thread on another Codex account](./docs/user/providers-codex.md#use-multiple-accounts).
+This fork adds [usage by Codex account](./docs/user/usage.md) and account quotas in the model picker. Provider switches use [T3’s portable handoff](./docs/user/portable-handoffs.md).
 
 Install Vite+, then run these commands from this checkout. [Vite+ setup](https://viteplus.dev/guide/)
 

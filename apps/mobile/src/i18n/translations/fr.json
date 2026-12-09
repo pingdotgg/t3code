@@ -5703,6 +5703,9 @@
   "46d614fa7b4bf1e5": "Exécutions de workflow",
   "77f4d9d19a46d0e4": "Utilisation par compte Codex",
   "5034d6cc112496ea": "Utilisation non attribuée",
-  "68e3d1df2c83b364": "Reprendre avec un autre compte",
-  "fce17caaa0d1a45b": "Sans tarif"
+  "fce17caaa0d1a45b": "Sans tarif",
+  "02e8dd52434f0527": "Pour consulter les quotas en direct, saisissez /usage dans la CLI Antigravity de ce compte.",
+  "5acc1927a07eedd4": "Voir l’historique des jetons",
+  "651c5bbda2d8bdce": "{tokens} jetons · {period}",
+  "3d55c97a8189568e": "{label} : {remaining} % restant"
 }

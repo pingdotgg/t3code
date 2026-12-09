@@ -33,7 +33,10 @@ import {
 } from "../telemetry/ProviderUsageAnalytics.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
-import { UsageLimitResetFallback } from "../usage/UsageLimitSources.ts";
+import {
+  AntigravityQuotaTurnRefresh,
+  UsageLimitResetFallback,
+} from "../usage/UsageLimitSources.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -258,6 +261,7 @@ export const layer: Layer.Layer<
     const agentScope = yield* AgentScope;
     const instances = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
     const usageLimitResets = yield* UsageLimitResetFallback;
+    const refreshAntigravityQuotaAfterTurn = yield* AntigravityQuotaTurnRefresh;
     const scope = yield* Effect.scope;
     const completedTurnAnalytics = new Set<string>();
 
@@ -906,6 +910,9 @@ export const layer: Layer.Layer<
                   if (completedTurnAnalytics.size > 4096) {
                     const oldest = completedTurnAnalytics.values().next().value;
                     if (oldest !== undefined) completedTurnAnalytics.delete(oldest);
+                  }
+                  if (input.event.driver === "antigravity" && providerTurn.status === "completed") {
+                    yield* refreshAntigravityQuotaAfterTurn;
                   }
                   yield* analytics.turnCompleted({
                     driver: input.event.driver,

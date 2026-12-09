@@ -274,6 +274,15 @@ export function UsagePage() {
       setLimitsNow(Date.now());
       if (!AsyncResult.isSuccess(result)) throw Cause.squash(result.cause);
     });
+  const refreshLimitsWithStatus = (automatic = false) => {
+    if (refreshingRef.current) return;
+    refreshingRef.current = true;
+    setIsRefreshing(true);
+    void refreshLimits(automatic).finally(() => {
+      refreshingRef.current = false;
+      setIsRefreshing(false);
+    });
+  };
   const onUsageKeyDown = useEffectEvent((event: KeyboardEvent) => {
     if (
       event.defaultPrevented ||
@@ -311,12 +320,7 @@ export function UsagePage() {
     if (refreshingRef.current) return;
 
     if (showingLimits) {
-      refreshingRef.current = true;
-      setIsRefreshing(true);
-      void refreshLimits().finally(() => {
-        refreshingRef.current = false;
-        setIsRefreshing(false);
-      });
+      refreshLimitsWithStatus();
       return;
     }
     const nextWindow = makeWindow(windowDays, undefined, isPast24Hours ? "hour" : "day");
@@ -346,7 +350,7 @@ export function UsagePage() {
     .sort()
     .join(",");
   const autoRefreshLimits = useEffectEvent(() => {
-    void refreshLimits(true);
+    refreshLimitsWithStatus(true);
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refreshes provider limits from the server when the connected environment set changes
   useEffect(() => {
@@ -358,6 +362,27 @@ export function UsagePage() {
     shownWindow.sinceTime === undefined || shownWindow.untilTime === undefined
       ? []
       : enumerateHourStarts(shownWindow.sinceTime, shownWindow.untilTime);
+  const agyTokens = merged.providers.find(
+    (provider) => provider.provider === "antigravity",
+  )?.totalTokens;
+  const antigravityEnvironments = [...presentationsWithProviders].filter(
+    ([id]) => selectedEnvironmentIds === null || selectedEnvironmentIds.has(id),
+  );
+  const hasAntigravityCliQuota = antigravityEnvironments.some(([, presentation]) =>
+    presentation.serverConfig?.usageLimitSources?.some(
+      (source) => source.kind === "antigravityCli",
+    ),
+  );
+  const showAntigravity =
+    !hiddenProviders.has("antigravity") &&
+    (agyTokens !== undefined ||
+      (!hasAntigravityCliQuota &&
+        antigravityEnvironments.some(([, presentation]) =>
+          presentation.serverConfig?.providers.some(
+            (provider) =>
+              provider.driver === "antigravity" && provider.enabled && provider.installed,
+          ),
+        )));
   const showChatGptSharing =
     !hiddenProviders.has("codex") &&
     [...presentationsWithProviders].some(
@@ -541,11 +566,43 @@ export function UsagePage() {
                     : gt("Select an environment to see usage.")}
               </p>
             ) : showingLimits ? (
-              <UsageLimitsSection
-                selectedEnvironmentIds={selectedEnvironmentIds}
-                hiddenProviders={hiddenProviders}
-                now={limitsNow}
-              />
+              <div className="flex flex-col gap-8">
+                <UsageLimitsSection
+                  selectedEnvironmentIds={selectedEnvironmentIds}
+                  hiddenProviders={hiddenProviders}
+                  now={limitsNow}
+                />
+                {showAntigravity ? (
+                  <section className="flex flex-col items-start gap-2">
+                    <h2 className="flex items-center gap-2 text-sm font-medium">
+                      <ProviderMark provider="antigravity" className="size-4" />
+                      Antigravity
+                    </h2>
+                    {canReadDiagnostics && agyTokens !== undefined ? (
+                      <p className="text-sm tabular-nums">
+                        {gt("{tokens} tokens · {period}", {
+                          tokens: formatTokens(agyTokens),
+                          period: windowLabel,
+                        })}
+                      </p>
+                    ) : null}
+                    {hasAntigravityCliQuota ? null : (
+                      <p className="text-xs text-muted-foreground" role="status">
+                        {isRefreshing
+                          ? gt("Loading")
+                          : gt(
+                              "For live quotas, enter /usage in the Antigravity CLI for this account.",
+                            )}
+                      </p>
+                    )}
+                    {canReadDiagnostics ? (
+                      <Button size="xs" variant="outline" onClick={() => selectMetric("tokens")}>
+                        {gt("View token history")}
+                      </Button>
+                    ) : null}
+                  </section>
+                ) : null}
+              </div>
             ) : shown === null ? (
               <UsageSkeleton />
             ) : !canReadDiagnostics ? (

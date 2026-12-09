@@ -13028,5 +13028,7 @@
   ],
   "77f4d9d19a46d0e4": "Usage by Codex account",
   "5034d6cc112496ea": "Unattributed usage",
-  "c23087906885e7a9": "Resume with another account"
+  "02e8dd52434f0527": "For live quotas, enter /usage in the Antigravity CLI for this account.",
+  "5acc1927a07eedd4": "View token history",
+  "651c5bbda2d8bdce": "{tokens} tokens · {period}"
 }

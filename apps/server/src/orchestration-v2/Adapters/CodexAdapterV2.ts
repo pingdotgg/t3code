@@ -8812,11 +8812,21 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               if (unloadInput.archive === true) {
                 yield* client.request("thread/archive", { threadId: nativeThreadId });
               } else {
-                // A resume may already wait on the pending entry; replacing it would strand that wait.
-                if (!threadClosings.has(nativeThreadId)) {
-                  threadClosings.set(nativeThreadId, yield* Deferred.make<void>());
+                const pendingClose = threadClosings.get(nativeThreadId);
+                const closing = pendingClose ?? (yield* Deferred.make<void>());
+                threadClosings.set(nativeThreadId, closing);
+                const { status } = yield* client.request("thread/unsubscribe", {
+                  threadId: nativeThreadId,
+                });
+                if (status === "notLoaded") {
+                  threadClosings.delete(nativeThreadId);
+                  yield* Deferred.succeed(closing, undefined);
+                } else if (
+                  unloadInput.waitForClose === true &&
+                  (status === "unsubscribed" || pendingClose !== undefined)
+                ) {
+                  yield* Deferred.await(closing).pipe(Effect.timeoutOption("5 seconds"));
                 }
-                yield* client.request("thread/unsubscribe", { threadId: nativeThreadId });
               }
               // No turn/completed arrives for an unloaded thread, so a Stop Codex never
               // confirmed would otherwise keep its turn open for the life of the session.

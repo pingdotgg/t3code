@@ -1,3 +1,4 @@
+import { pickerQuotaSummary } from "@t3tools/shared/usageLimitsCopy";
 import {
   getPromptControlledTraits,
   getTraitSelectChange,
@@ -178,7 +179,7 @@ function ProviderHeader(props: {
       )}
       {props.collapsible ? (
         <>
-          <View className="flex-1" />
+          {props.detail ? null : <View className="flex-1" />}
           {props.collapsed ? (
             <Text className="text-2xs font-t3-medium text-foreground-muted">
               {props.modelCount}
@@ -205,6 +206,7 @@ function ProviderHeader(props: {
             count: props.modelCount,
           },
         )}
+        accessibilityHint={props.detail}
         accessibilityRole="button"
         accessibilityState={{ expanded: !props.collapsed }}
         className="mx-4 mt-1 flex-row items-center gap-2 rounded-xl px-1 pt-2 active:opacity-60"
@@ -316,6 +318,7 @@ type ThreadSettingsSessionValue = {
   readonly environmentId: EnvironmentId | null;
   readonly providerInstanceId?: ProviderInstanceId;
   readonly providerGroups: ReadonlyArray<ProviderGroup>;
+  readonly quotaByInstance: ReadonlyMap<string, string | undefined>;
   readonly favoriteKeys: ReadonlySet<string>;
   readonly favoritesLoaded: boolean;
   readonly toggleFavorite: (option: ModelOption) => void;
@@ -654,6 +657,12 @@ function ThreadSettingsSessionProvider(
     environmentId,
     providerInstanceId: props.providerInstanceId,
     providerGroups,
+    quotaByInstance: new Map(
+      config?.providers.map(
+        (provider) =>
+          [provider.instanceId, pickerQuotaSummary(provider.usageLimits, messages)] as const,
+      ),
+    ),
     manageHidden,
     setManageHidden,
     toggleHidden,
@@ -808,6 +817,7 @@ function ThreadSettingsProviderListHeader(props: {
       collapsed={props.provider.collapsed}
       driver={props.provider.driver}
       iconUrl={props.provider.iconUrl}
+      detail={session.quotaByInstance.get(props.provider.key)}
       label={props.provider.label}
       modelCount={props.provider.modelCount}
       onToggle={onToggle}

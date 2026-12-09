@@ -52,6 +52,7 @@ Add a separate Antigravity instance in **Settings → Providers** for each Googl
 
 ## Usage and troubleshooting
 
-- T3 Code does not read your Google account's Antigravity allowances; **Usage** shows tokens and cost from Antigravity's local history.
+- In **Usage → Limits**, **Antigravity CLI** shows Gemini’s five-hour and weekly quota and reset times reported by `agy --print /usage` (CLI 1.5.18 or newer). It uses the terminal CLI sign-in on that environment, which can be a different Google account from your T3-managed sign-in. T3 reads it when you refresh Limits, on the provider refresh interval, and after every three completed Antigravity turns subject to a two-minute cooldown. [Google’s model quota guide](https://antigravity.google/docs/cli/commands/usage).
+- Choose **View token history** to see recorded token usage for the selected period.
 - Use **Refresh provider status** (web/desktop) or **Refresh models** (mobile) to reload models and access.
 - For `SUBSCRIPTION_REQUIRED` or account restriction errors, see [Google's account plans](https://antigravity.google/docs/plans).

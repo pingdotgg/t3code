@@ -14,6 +14,7 @@ import {
   type LimitPresentations,
   providersWithLimits,
   type ResetCreditChoice,
+  remainingPercent,
   resetCountdown,
   unshownFailedHubAccounts,
 } from "./usageLimits.ts";
@@ -38,6 +39,29 @@ const CURSOR_USAGE_WINDOW_COPY: Readonly<
     description: msg("Usage allowance for third-party models such as Claude, GPT, and Gemini."),
   },
 };
+
+/** @public */
+export function pickerQuotaSummary(
+  limits: ServerProviderUsageLimits | undefined,
+  resolve: MFunctionType = mFallback,
+): string | undefined {
+  if (!limits || limits.unavailable) return undefined;
+  const windows = limits.windows.filter(
+    (window) => !window.modelIds?.length && !window.providerIds?.length,
+  );
+  return (
+    windows
+      .map((window) =>
+        resolve(
+          msg("{label}: {remaining}% left", {
+            label: window.label,
+            remaining: remainingPercent(window),
+          }),
+        ),
+      )
+      .join(" · ") || undefined
+  );
+}
 
 /** @public */
 export function cursorUsageWindowDetails(
@@ -108,8 +132,9 @@ export function collectLimitNotices(
       if (source.error) {
         notices.add(`${label(environmentLabel, source.label)}: ${source.error}`);
       } else if (
-        (source.kind === "http" ? (source.quotaAccounts?.length ?? 0) : source.accounts.length) ===
-        0
+        (source.kind === "cliproxy"
+          ? source.accounts.length
+          : (source.quotaAccounts?.length ?? 0)) === 0
       ) {
         notices.add(
           resolve(

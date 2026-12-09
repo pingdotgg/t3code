@@ -3547,9 +3547,15 @@ export const layerWithOptions = (
                 ]),
               );
               if (Option.isSome(projection)) {
+                const loadKey = currentEntry.loadedProviderThreadKeyByThread.get(input.threadId);
                 const providerThreads = new Map(
                   projection.value.providerThreads
-                    .filter((thread) => thread.providerSessionId === input.providerSessionId)
+                    // A switch can commit the new binding before the old runtime detaches.
+                    .filter(
+                      (thread) =>
+                        thread.providerSessionId === input.providerSessionId ||
+                        (loadKey !== undefined && isLoadKeyFor(loadKey, thread)),
+                    )
                     .map((thread) => [thread.id, thread] as const),
                 );
                 detachedProviderThreads = [...providerThreads.values()];
@@ -3678,7 +3684,7 @@ export const layerWithOptions = (
                     ) {
                       return;
                     }
-                    yield* unloadThread({ providerThread }).pipe(
+                    yield* unloadThread({ providerThread, waitForClose: true }).pipe(
                       Effect.timeout(UNLOAD_THREAD_TIMEOUT_MS),
                       Effect.catchCause((cause) =>
                         Effect.logWarning("orchestration-v2.driver-session.detach-unload-failed", {

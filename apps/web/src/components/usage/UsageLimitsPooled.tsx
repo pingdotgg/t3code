@@ -1,6 +1,6 @@
 import {
   CHATGPT_USAGE_URL,
-  collectHttpQuotaSources,
+  collectQuotaSources,
   collectLimitAccounts,
   collectLimitPools,
   displayLimitWindows,
@@ -691,7 +691,7 @@ export function UsageLimitsPooled({
   const [segmentPopover] = useState(() => PopoverCreateHandle<SegmentPayload>());
   const segmentPopoverActions = useRef<PopoverPrimitive.Root.Actions | null>(null);
   const pools = collectLimitPools(collectLimitAccounts(presentations), now);
-  const quotaSources = collectHttpQuotaSources(presentations);
+  const quotaSources = collectQuotaSources(presentations);
   const notices = collectLimitNotices(presentations, m);
   const externalLinks = collectExternalUsageLinks(presentations, m);
   return (
@@ -732,16 +732,16 @@ export function UsageLimitsPooled({
               <h3 className="text-sm font-medium">{account.label}</h3>
               {account.windows.map((window) => {
                 const reset = formatResetsIn(window, now, m);
+                const remaining = remainingPercent(window);
                 return (
-                  <div
-                    key={window.id}
-                    className="flex justify-between gap-3 text-sm text-muted-foreground"
-                  >
-                    <span>{window.label}</span>
-                    <span>
-                      {gt("{remaining}% left", { remaining: remainingPercent(window) })}
-                      {reset ? ` · ${reset}` : ""}
-                    </span>
+                  <div key={window.id} className="space-y-1.5 py-1">
+                    <div className="flex justify-between gap-3 text-sm text-muted-foreground">
+                      <span>{window.label}</span>
+                      <span className="tabular-nums">
+                        {gt("{remaining}% left", { remaining })}
+                        {reset ? ` · ${reset}` : ""}
+                      </span>
+                    </div>
                   </div>
                 );
               })}

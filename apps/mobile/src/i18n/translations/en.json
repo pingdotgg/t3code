@@ -5711,6 +5711,9 @@
   "46d614fa7b4bf1e5": "Workflow runs",
   "77f4d9d19a46d0e4": "Usage by Codex account",
   "5034d6cc112496ea": "Unattributed usage",
-  "68e3d1df2c83b364": "Resume with another account",
-  "fce17caaa0d1a45b": "Unpriced"
+  "fce17caaa0d1a45b": "Unpriced",
+  "02e8dd52434f0527": "For live quotas, enter /usage in the Antigravity CLI for this account.",
+  "5acc1927a07eedd4": "View token history",
+  "651c5bbda2d8bdce": "{tokens} tokens · {period}",
+  "3d55c97a8189568e": "{label}: {remaining}% left"
 }

@@ -6,6 +6,7 @@ import {
   resolveProjectProviderInstanceEnabled,
   type UsageLimitsReport,
   type ProviderInstanceId,
+  ProviderDriverKind,
   type ProviderConsumeResetCreditInput,
   type ServerProviderSlashCommand,
   isProviderAvailable,
@@ -33,7 +34,9 @@ export function exhaustedUsageWindow(
   const exhausted = windows.filter(
     (window) =>
       (window.usedPercent ?? 0) >= 100 &&
-      (model === undefined || window.modelIds === undefined || window.modelIds.includes(model)) &&
+      (model === undefined ||
+        window.modelIds === undefined ||
+        (model !== undefined && window.modelIds.includes(model))) &&
       (model === undefined ||
         window.providerIds === undefined ||
         window.providerIds.includes(model.split("/")[0] ?? "")) &&
@@ -308,7 +311,7 @@ export interface LimitAccount {
   readonly limits: ServerProviderUsageLimits;
 }
 
-export function collectHttpQuotaSources(presentations: Parameters<typeof collectLimitAccounts>[0]) {
+export function collectQuotaSources(presentations: Parameters<typeof collectLimitAccounts>[0]) {
   return [...presentations].flatMap(([environmentId, presentation]) =>
     (presentation.serverConfig?.usageLimitSources ?? []).flatMap((source) =>
       source.kind === "http" && source.quotaAccounts?.length
@@ -425,6 +428,34 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
       const sourceLabel = labelEnvironment
         ? `${presentation.entry.target.label} · ${source.label}`
         : source.label;
+      if (source.kind === "antigravityCli") {
+        for (const account of source.quotaAccounts ?? []) {
+          const windows = account.windows.flatMap((window) => {
+            const duration =
+              window.id === "gemini-5h"
+                ? 5 * 60
+                : window.id === "gemini-weekly"
+                  ? 7 * 24 * 60
+                  : undefined;
+            return duration === undefined ? [] : [{ ...window, windowDurationMins: duration }];
+          });
+          if (windows.length === 0) continue;
+          const key = `${environmentId}:${source.id}:${account.id}`;
+          merge(key, {
+            key,
+            driver: ProviderDriverKind.make("antigravity"),
+            displayName: account.label,
+            email: undefined,
+            plan: undefined,
+            accentColor: undefined,
+            environments: [],
+            sourceLabel,
+            redeem: null,
+            limits: { checkedAt: source.checkedAt, windows },
+          });
+        }
+        continue;
+      }
       for (const account of source.accounts) {
         if (limitsNotice(account.usageLimits) !== null) continue;
         const resolved = resolveKey(account);
@@ -760,6 +791,16 @@ function limitsNotice(limits: ServerProviderUsageLimits): string | null {
     return limits.unavailable.message ?? "Could not read limits.";
   }
   return limits.windows.length === 0 ? "No limits reported." : null;
+}
+
+export function accountHeadroom(limits: ServerProvider["usageLimits"], model?: string) {
+  if (!limits || limits.unavailable) return undefined;
+  const windows = limits.windows.filter(
+    (window) =>
+      !window.providerIds?.length &&
+      (!window.modelIds?.length || (model !== undefined && window.modelIds.includes(model))),
+  );
+  return windows.length ? Math.min(...windows.map(remainingPercent)) : undefined;
 }
 
 export function remainingPercent(window: ServerProviderUsageWindow): number {

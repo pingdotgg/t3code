@@ -1,6 +1,7 @@
 import {
   DEFAULT_PROVIDER_HEALTH_REFRESH_INTERVAL,
   HttpQuotaResponse,
+  resolveProviderInstanceEnabled,
   UsageLimitSourceError,
   type UsageLimitSourceConsumeResetCreditInput,
   type ProviderConsumeResetCreditResult,
@@ -11,6 +12,7 @@ import {
   type UsageLimitSourceId,
   type UsageLimitSourceSnapshot,
 } from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
 import { resolveServerBackgroundActivitySettings } from "@t3tools/shared/backgroundActivitySettings";
 import { hubRoutes } from "@t3tools/shared/usageLimits";
 import * as Context from "effect/Context";
@@ -18,6 +20,7 @@ import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
+import * as FiberHandle from "effect/FiberHandle";
 import * as Layer from "effect/Layer";
 import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
@@ -34,6 +37,13 @@ import { resolveSettingsSecrets } from "../secrets/settingsSecretValue.ts";
 import * as Settings from "../serverSettings.ts";
 import { windowLimitsModel } from "../provider/claudeUsageLimits.ts";
 import { makeCliproxyApi } from "./cliproxyApi.ts";
+import * as AntigravityQuota from "./antigravityCliQuota.ts";
+
+const antigravityEnabled = (settings: ServerSettings | null) =>
+  Object.values(settings?.providerInstances ?? {}).some(
+    (instance) => instance.driver === "antigravity" && resolveProviderInstanceEnabled(instance),
+  );
+const ANTIGRAVITY_TURN_REFRESH_MIN_AGE_MS = 120_000;
 
 const decodeHttpQuotaJson = Schema.decodeUnknownEffect(Schema.fromJsonString(HttpQuotaResponse));
 const decodeHttpQuotaResponse = Effect.fn("UsageLimitSources.decodeHttpQuotaResponse")(function* (
@@ -68,6 +78,7 @@ export class UsageLimitSources extends Context.Service<
     readonly current: Effect.Effect<ReadonlyArray<UsageLimitSourceSnapshot>>;
     readonly streamChanges: Stream.Stream<ReadonlyArray<UsageLimitSourceSnapshot>>;
     readonly refresh: Effect.Effect<void>;
+    readonly onAntigravityTurnCompleted?: Effect.Effect<void>;
     readonly consumeResetCredit: (
       input: UsageLimitSourceConsumeResetCreditInput,
     ) => Effect.Effect<ProviderConsumeResetCreditResult, UsageLimitSourceError>;
@@ -134,6 +145,7 @@ export const make = Effect.gen(function* () {
   const settingsService = yield* Settings.ServerSettingsService;
   const secrets = yield* SecretResolver.SecretResolver;
   const backgroundPolicy = yield* BackgroundPolicy.BackgroundPolicy;
+  const readAntigravityQuota = yield* AntigravityQuota.AntigravityCliQuota;
   const readManagementKey = Effect.fn("UsageLimitSources.readManagementKey")(function* (
     config: UsageLimitSourceConfig,
   ) {
@@ -216,20 +228,75 @@ export const make = Effect.gen(function* () {
 
   // Serialize refreshes so slow old-settings reads cannot resurrect removed sources after newer refreshes.
   const refreshLock = yield* Semaphore.make(1);
+  let antigravityLastAttempt: number | undefined;
+  let antigravityTurns = 0;
+  const refreshAntigravity = Effect.fn("UsageLimitSources.refreshAntigravity")(function* (
+    settings: ServerSettings | null,
+    previous: ReadonlyArray<UsageLimitSourceSnapshot>,
+    minAge: number,
+  ) {
+    if (!antigravityEnabled(settings)) {
+      antigravityLastAttempt = undefined;
+      antigravityTurns = 0;
+      return undefined;
+    }
+    const now = yield* Clock.currentTimeMillis;
+    if (antigravityLastAttempt !== undefined && now - antigravityLastAttempt < minAge) {
+      return previous.find((source) => source.kind === "antigravityCli");
+    }
+    antigravityLastAttempt = now;
+    antigravityTurns = 0;
+    return yield* readAntigravityQuota;
+  });
+  const getSettings = settingsService.getSettings.pipe(
+    Effect.orElseSucceed((): ServerSettings | null => null),
+  );
   const refresh = Effect.gen(function* () {
-    const settings = yield* settingsService.getSettings.pipe(
-      Effect.orElseSucceed((): ServerSettings | null => null),
-    );
+    const settings = yield* getSettings;
+    const previous = yield* Ref.get(stateRef);
     const entries = Object.entries(settings?.usageLimitSources ?? {}).filter(
       ([, config]) => config.enabled,
     );
-    const snapshots = yield* Effect.forEach(
-      entries,
-      ([id, config]) => readSource(id as UsageLimitSourceId, config),
-      { concurrency: 4 },
+    const [snapshots, antigravity] = yield* Effect.all(
+      [
+        Effect.forEach(entries, ([id, config]) => readSource(id as UsageLimitSourceId, config), {
+          concurrency: 4,
+        }),
+        refreshAntigravity(settings, previous, 15_000),
+      ],
+      { concurrency: 2 },
     );
-    yield* publish(keepLastGoodReadings(yield* Ref.get(stateRef), snapshots));
+    const next = keepLastGoodReadings(previous, snapshots);
+    yield* publish(antigravity ? [...next, antigravity] : next);
   }).pipe(refreshLock.withPermits(1), Effect.ignoreCause({ log: true }));
+
+  const turnRefresh = yield* FiberHandle.make();
+  const refreshAfterTurns = Effect.gen(function* () {
+    if (antigravityTurns < 3) return;
+    const previous = yield* Ref.get(stateRef);
+    const antigravity = yield* refreshAntigravity(
+      yield* getSettings,
+      previous,
+      ANTIGRAVITY_TURN_REFRESH_MIN_AGE_MS,
+    );
+    const next = previous.filter((source) => source.kind !== "antigravityCli");
+    yield* publish(antigravity ? [...next, antigravity] : next);
+  }).pipe(refreshLock.withPermits(1), Effect.ignoreCause({ log: true }));
+  const onAntigravityTurnCompleted = Effect.fn("UsageLimitSources.onAntigravityTurnCompleted")(
+    function* () {
+      antigravityTurns = Math.min(antigravityTurns + 1, 3);
+      if (antigravityTurns === 3) {
+        const now = yield* Clock.currentTimeMillis;
+        const wait =
+          antigravityLastAttempt === undefined
+            ? 0
+            : Math.max(0, antigravityLastAttempt + ANTIGRAVITY_TURN_REFRESH_MIN_AGE_MS - now);
+        yield* FiberHandle.run(turnRefresh, refreshAfterTurns.pipe(Effect.delay(wait)), {
+          onlyIfMissing: true,
+        });
+      }
+    },
+  );
 
   // Shares the refresh lock so a stale in-flight read cannot overwrite a redemption.
   const consumeResetCredit = Effect.fn("UsageLimitSources.consumeResetCredit")(function* (
@@ -256,12 +323,16 @@ export const make = Effect.gen(function* () {
     // A redemption changes the reading, so a refused re-read must not bring back the one before it.
     const snapshot = yield* readSource(input.sourceId, config);
     const previous = yield* Ref.get(stateRef);
-    yield* publish(previous.map((source) => (source.id === input.sourceId ? snapshot : source)));
+    yield* publish(
+      previous.map((source) =>
+        source.kind === "cliproxy" && source.id === input.sourceId ? snapshot : source,
+      ),
+    );
     return result;
   }, refreshLock.withPermits(1));
 
   yield* settingsService.streamChanges.pipe(
-    Stream.map((settings) => settings.usageLimitSources),
+    Stream.map((settings) => [settings.usageLimitSources, antigravityEnabled(settings)] as const),
     Stream.changes,
     Stream.runForEach(() => refresh),
     Effect.forkScoped,
@@ -293,6 +364,7 @@ export const make = Effect.gen(function* () {
     current: Ref.get(stateRef),
     consumeResetCredit,
     refresh,
+    onAntigravityTurnCompleted: onAntigravityTurnCompleted(),
     get streamChanges() {
       return Stream.unwrap(
         Effect.gen(function* () {
@@ -308,7 +380,17 @@ export const make = Effect.gen(function* () {
 });
 
 export const layer = Layer.effect(UsageLimitSources, make).pipe(
-  Layer.provide(SecretResolverLayer.layer),
+  Layer.provide(Layer.merge(SecretResolverLayer.layer, AntigravityQuota.layer)),
+);
+
+export class AntigravityQuotaTurnRefresh extends Context.Reference<Effect.Effect<void>>(
+  "t3/usage/AntigravityQuotaTurnRefresh",
+  { defaultValue: () => Effect.void },
+) {}
+
+export const layerAntigravityTurnRefresh = Layer.effect(
+  AntigravityQuotaTurnRefresh,
+  Effect.map(UsageLimitSources, (sources) => sources.onAntigravityTurnCompleted ?? Effect.void),
 );
 
 /** A hub returns a usage limit only when every account it routes the model to is spent. */
