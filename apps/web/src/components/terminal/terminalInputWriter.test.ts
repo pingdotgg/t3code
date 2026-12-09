@@ -160,7 +160,7 @@ describe("createTerminalInputWriter", () => {
     expect(interrupted).toHaveBeenCalledTimes(2);
   });
 
-  it.each(["\x03", "\x04"])(
+  it.each(["\x03", "\x04", "\x1b[99;5u"])(
     "sends %j past a split write and cancels the rest of it",
     async (control) => {
       const write = createTerminalInputWriter();
