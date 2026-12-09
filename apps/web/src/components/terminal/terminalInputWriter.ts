@@ -121,8 +121,8 @@ export function createTerminalInputWriter(onIdle = () => {}) {
   };
 }
 
-/** Ctrl+C or Ctrl+D, as raw control bytes or as Kitty keyboard protocol presses (lock keys ignored). */
 const KITTY_INTERRUPT = /\x1b\[(?:99|100)(?::[\d:]*)?;(\d+)(?::1)?(?:;[\d:]*)?u/g;
+/** Ctrl+C or Ctrl+D, as raw control bytes or as Kitty keyboard protocol presses (lock keys ignored). */
 function isInterrupt(data: string) {
   if (/[\x03\x04]/.test(data)) return true;
   for (const [, modifiers] of data.matchAll(KITTY_INTERRUPT)) {
