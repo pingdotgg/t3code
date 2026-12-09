@@ -664,16 +664,27 @@ function delegatedTaskRun(
     : childProjection.runs.find((run) => run.id === spawnTransfer.targetRunId);
 }
 
+/**
+ * A run the task is still waiting on. Stop is the only interrupt a queued run has, so a
+ * queued turn holds the task open until it is held or cancelled; task_cancel must accept
+ * exactly the runs this counts or the task would report work it refuses to stop.
+ */
+function isPendingChildRun(
+  run: OrchestrationV2Run,
+  delegatedRun: OrchestrationV2Run | undefined,
+): boolean {
+  return (
+    !ThreadManagementService.isTerminalRunStatus(run.status) &&
+    !(run.status === "queued" && run.queueHeld === true) &&
+    (delegatedRun === undefined || run.ordinal > delegatedRun.ordinal)
+  );
+}
+
 function hasPendingChildRuns(
   childProjection: Pick<OrchestrationV2ThreadProjection, "runs">,
   delegatedRun: OrchestrationV2Run | undefined,
 ): boolean {
-  return childProjection.runs.some(
-    (run) =>
-      !ThreadManagementService.isTerminalRunStatus(run.status) &&
-      !(run.status === "queued" && run.queueHeld === true) &&
-      (delegatedRun === undefined || run.ordinal > delegatedRun.ordinal),
-  );
+  return childProjection.runs.some((run) => isPendingChildRun(run, delegatedRun));
 }
 
 function isTerminalTaskStatus(
@@ -3506,13 +3517,18 @@ const make = Effect.gen(function* () {
         } satisfies OrchestratorMcpTaskCancelResult;
       }
       const child = yield* loadThreadRecords(childThreadId, ["runs"]);
+      const delegatedRun =
+        current.childRunId === null
+          ? undefined
+          : child.runs.find((run) => run.id === current.childRunId);
       if (
         current.workState !== "waiting_for_children" &&
         ThreadManagementService.latestActiveRun(child) === undefined &&
         !child.runs.some(
           (run) =>
-            run.status === "queued" &&
-            (run.delegatedTaskId === input.taskId || run.id === current.childRunId),
+            (run.status === "queued" &&
+              (run.delegatedTaskId === input.taskId || run.id === current.childRunId)) ||
+            isPendingChildRun(run, delegatedRun),
         )
       ) {
         if (yield* cancelOrphan) return { taskId: input.taskId, status: "cancelled" };

@@ -4,6 +4,7 @@ import { assert, it } from "@effect/vitest";
 import {
   CommandId,
   EnvironmentId,
+  EventId,
   MessageId,
   NodeId,
   ProjectId,
@@ -26,6 +27,7 @@ import * as TestClock from "effect/testing/TestClock";
 import { ClaudeProviderCapabilitiesV2 } from "../orchestration-v2/Adapters/ClaudeAdapterV2.ts";
 import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
 import * as EffectWorker from "../orchestration-v2/EffectWorker.ts";
+import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -703,4 +705,150 @@ it.effect("task_status from another thread names the thread that owns the task",
       assert.include(failure.message, parentThreadId);
     }),
   ),
+);
+
+// A child that queued a turn of its own keeps the delegate looking busy: task_status
+// reports hasPendingChildRuns until that queued run is interrupted or held. Stop is the
+// only interrupt a queued run has, so task_cancel must accept the same runs that make
+// the delegate look busy instead of refusing with task_not_cancellable.
+it.effect("task_cancel stops a delegate whose only pending child run is queued", () =>
+  Effect.gen(function* () {
+    const cwd = yield* checkpointWorkspace("task-cancel-pending-child-run");
+    const turns: Array<StartedTurn> = [];
+    const layerTest = makeLayer(
+      makeAdapter(cwd, turns, () => Effect.void),
+      new Map(),
+    );
+
+    yield* Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const sink = yield* EventSink.EventSinkV2;
+      const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+      const parentThreadId = ThreadId.make("thread:task-cancel-pending-parent");
+      const turnRunning = () =>
+        orchestrator.streamDomainEvents.pipe(
+          Stream.filter(
+            (event) => event.type === "provider-turn.updated" && event.payload.status === "running",
+          ),
+          Stream.take(1),
+          Stream.runDrain,
+          Effect.forkScoped,
+        );
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("create-parent"),
+        threadId: parentThreadId,
+        projectId: ProjectId.make("project:task-cancel-pending"),
+        title: "Parent",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: cwd,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const parentRunning = yield* turnRunning();
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("start-parent"),
+        threadId: parentThreadId,
+        messageId: MessageId.make("message:start-parent"),
+        text: "Delegate a long task",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      yield* worker.drain();
+      yield* Fiber.join(parentRunning);
+
+      const parentRun = (yield* orchestrator.getThreadProjection(parentThreadId)).runs[0]!;
+      const childRunning = yield* turnRunning();
+      yield* orchestrator.dispatch({
+        type: "delegated_task.request",
+        commandId: CommandId.make("delegate"),
+        parentThreadId,
+        parentRunId: parentRun.id,
+        parentNodeId: parentRun.rootNodeId!,
+        task: "Run sleep 150",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        completionWake: "always",
+        createdBy: "agent",
+        creationSource: "mcp",
+      });
+      yield* worker.drain();
+      yield* Fiber.join(childRunning);
+      const task = (yield* orchestrator.getThreadProjection(parentThreadId)).subagents[0]!;
+      const childThreadId = task.childThreadId!;
+      const child = turns.find((entry) => entry.turn.threadId === childThreadId)!;
+
+      const scope: McpInvocationScope = {
+        environmentId: EnvironmentId.make("environment:task-cancel-pending"),
+        requestNamespace: "provider-session:task-cancel-pending",
+        thread: {
+          threadId: parentThreadId,
+          providerSessionId: "provider-session:task-cancel-pending",
+          providerInstanceId: instanceId,
+        },
+        client: undefined,
+        capabilities: new Set(["orchestration"]),
+        issuedAt: 1,
+      };
+      const sent = yield* service.sendToThread(scope, {
+        threadId: childThreadId,
+        message: "Also check the logs",
+        mode: "queue",
+        clientRequestId: "queue-follow-up",
+      });
+      yield* worker.drain();
+      assert.equal(sent.status, "queued");
+
+      // Settle the delegated run without draining the queue, so the child keeps an
+      // unheld queued turn and no active run, as a child that finished between two of
+      // its own scheduled turns does.
+      const now = yield* DateTime.now;
+      const settled = (yield* orchestrator.getThreadProjection(childThreadId)).runs.find(
+        (run) => run.id === child.turn.runId,
+      )!;
+      yield* sink.write({
+        events: [
+          {
+            id: EventId.make("settle-delegated-run"),
+            type: "run.updated",
+            threadId: childThreadId,
+            runId: settled.id,
+            occurredAt: now,
+            payload: { ...settled, status: "failed", completedAt: now },
+          },
+        ],
+      });
+      yield* worker.drain();
+
+      // The task's only remaining work is a queued turn, so it cannot be interrupted by
+      // an active run and Stop is the only way to reach it.
+      const beforeCancel = yield* orchestrator.getThreadProjection(childThreadId);
+      assert.isUndefined(ThreadManagementService.latestActiveRun(beforeCancel));
+      assert.deepEqual(
+        beforeCancel.runs
+          .filter((run) => run.status === "queued" && run.queueHeld !== true)
+          .map((run) => run.id),
+        [sent.runId],
+      );
+
+      const cancelled = yield* service.cancelTask(scope, {
+        taskId: task.id,
+        clientRequestId: "cancel-task",
+      });
+      yield* worker.drain();
+      assert.equal(cancelled.status, "cancel_requested");
+
+      const childAfter = yield* orchestrator.getThreadProjection(childThreadId);
+      assert.equal(childAfter.runs.find((run) => run.id === sent.runId)?.status, "cancelled");
+      assert.isFalse(Orchestrator.threadHasUnfinishedWork(childAfter));
+    }).pipe(Effect.provide(layerTest));
+  }),
 );
