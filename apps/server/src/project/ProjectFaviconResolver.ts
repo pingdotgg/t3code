@@ -85,9 +85,9 @@ const ICON_SOURCE_FILES = [
 // A comment (to `-->`, `--!>` or the end) hides the links inside it, as in a browser.
 const HTML_LINK_RE =
   /<!--(?:-?>|[\s\S]*?--!?>|[\s\S]*)|<link\b(?:[^<>=]|=(?=([\t\n\f\r ]*(?:"[^"]*"|'[^']*')|))\1)*>/gi;
-// Strings and escapes are consumed too, so a `//` or `/*` inside them does not start a comment.
-const JS_COMMENT_OR_STRING_RE =
-  /\\[^\r\n]|"(?:\\[^\r\n]|[^"\\\r\n])*"|'(?:\\[^\r\n]|[^'\\\r\n])*'|`(?:\\[\s\S]|[^`\\])*`|\/\*[\s\S]*?(?:\*\/|$)|\/\/[^\r\n]*/g;
+// Only comments that open a line or a JSX `{/* */}`: elsewhere `//` and `/*` can sit in a regex
+// literal or JSX text, where treating them as comments would hide live metadata.
+const JS_COMMENT_RE = /^[\t ]*(?:\/\/.*|\/\*[\s\S]*?\*\/)|\{\s*\/\*[\s\S]*?\*\/\s*\}/gm;
 // `rel` is an unordered, whitespace-separated token list; any `icon` token marks an icon link.
 const ICON_REL_VALUE = String.raw`(?:"(?:[^"]*[\t\n\f\r ])?icon(?=[\t\n\f\r "])|'(?:[^']*[\t\n\f\r ])?icon(?=[\t\n\f\r ']))`;
 // HTML attribute syntax: a name, then an optional double-quoted, single-quoted, or unquoted value.
@@ -189,14 +189,7 @@ export function decodeHtmlAttribute(value: string, html: boolean): string {
 }
 
 function* extractIconHrefs(source: string, html: boolean): Generator<string> {
-  const scannable = html
-    ? source
-    : source.replace(JS_COMMENT_OR_STRING_RE, (token) =>
-        token.startsWith("//") ||
-        (token.length >= 4 && token.startsWith("/*") && token.endsWith("*/"))
-          ? " "
-          : token,
-      );
+  const scannable = html ? source : source.replace(JS_COMMENT_RE, " ");
   for (const [tag] of scannable.matchAll(HTML_LINK_RE)) {
     if (tag.startsWith("<!--")) continue;
     const attributes = new Map<string, { value: string; quoted: boolean }>();
