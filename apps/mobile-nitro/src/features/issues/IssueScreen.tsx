@@ -5,6 +5,7 @@ import { executeAtomQuery, runAtomCommand } from "@t3tools/client-runtime/state/
 import type {
   IssueActor,
   IssueComment,
+  IssueCommentAudience,
   IssueDetail,
   IssueEvent,
   IssueEventReference,
@@ -44,7 +45,7 @@ import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { copyText, shareUrl } from "../../ui/uikit.ts";
 import { ForgeMarkdown } from "../forge/ForgeMarkdown.tsx";
-import { CommentComposer, LabelPills, ListMessage, TextButton } from "../forge/ForgeUI.tsx";
+import { LabelPills, ListMessage, TextButton } from "../forge/ForgeUI.tsx";
 import { ReactionPills } from "../forge/ReactionPills.tsx";
 import { relativeTime } from "../home/threadRowStatus.ts";
 import { pullRequestStatus, toneColor } from "../pull-requests/pullRequestPresentation.ts";
@@ -56,6 +57,7 @@ import {
   useIssueAccess,
   useIssueConnected,
 } from "./issueAccess.ts";
+import { IssueCommentComposer } from "./IssueCommentComposer.tsx";
 import { issueStatus, issueTimeline } from "./issuePresentation.ts";
 import { WorkflowRunsAbout } from "../workflows/WorkflowRunsAbout.tsx";
 import { useSafeArea } from "../../ui/safeArea.ts";
@@ -577,7 +579,11 @@ function CommentRow(props: Rows["comment"]) {
     <View layout={{ paddingBottom: 12 }}>
       <View
         layout={{ padding: 12, gap: 12 }}
-        style={{ background: theme.groupedCard, cornerRadius: 16 }}
+        style={{
+          background: comment.internal ? theme.warningBackground : theme.groupedCard,
+          cornerRadius: 16,
+          ...(comment.internal ? { borderColor: theme.warningBorder, borderWidth: 1 } : {}),
+        }}
       >
         <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
           <Avatar actor={comment.author} size={22} />
@@ -591,6 +597,11 @@ function CommentRow(props: Rows["comment"]) {
           >
             {comment.author?.login ?? m(msg("Unknown author"))}
           </Text>
+          {comment.internal ? (
+            <Text fontSize={11} fontWeight="medium" color={theme.warningForeground}>
+              {m(msg`Internal note`)}
+            </Text>
+          ) : null}
           <Text fontSize={11} color={theme.tertiary}>
             {relativeTime(comment.createdAt, props.nowMs)}
           </Text>
@@ -901,20 +912,26 @@ function IssueRoute(props: { readonly params: IssueParams }) {
       .finally(() => setRefreshing(false));
   };
 
-  const sendComment = async (body: string) => {
+  const sendComment = async (body: string, audience?: IssueCommentAudience) => {
     if (access?.comment !== true) return access?.blocked ?? mNow(msg("You cannot comment here."));
     setBusy("comment");
-    const failure = commandError(
-      await runAtomCommand(
-        appAtomRegistry,
-        issues.comment,
-        { ...target, input: { ...target.input, body } },
-        { reportFailure: false },
-      ),
-    );
-    setBusy(null);
-    if (failure === null) refreshIssueLists(target.environmentId);
-    return failure;
+    try {
+      const failure = commandError(
+        await runAtomCommand(
+          appAtomRegistry,
+          issues.comment,
+          {
+            ...target,
+            input: { ...target.input, body, ...(audience === undefined ? {} : { audience }) },
+          },
+          { reportFailure: false },
+        ),
+      );
+      if (failure === null) refreshIssueLists(target.environmentId);
+      return failure;
+    } finally {
+      setBusy(null);
+    }
   };
 
   const url = detail?.url;
@@ -1037,10 +1054,14 @@ function IssueRoute(props: { readonly params: IssueParams }) {
           // Native keyboard avoidance: the composer (last child) rides the keyboard.
           <KeyboardInset layout={{ flex: 1 }}>
             {list}
-            <CommentComposer
-              placeholder={
+            <IssueCommentComposer
+              key={`${params.environmentId}:${detail.url}`}
+              environmentId={params.environmentId}
+              issueUrl={detail.url}
+              audiences={detail.commentAudiences === true}
+              blocked={
                 access?.comment === true
-                  ? m(msg("Leave a comment"))
+                  ? null
                   : (access?.blocked ?? m(msg("You cannot comment here.")))
               }
               bottomInset={insets.bottom}

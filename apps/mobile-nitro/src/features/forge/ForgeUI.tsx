@@ -1,8 +1,8 @@
 import { msg } from "gt-i18n";
-import { useRef, useState } from "react";
+import { type ReactNode, type Ref, useRef, useState } from "react";
 import { Platform } from "nitro-ui-core";
 import { LiquidGlassView } from "nitro-ui-glass";
-import { Text, TextInput, type TextInputRef, View } from "nitro-ui-renderer";
+import { Text, TextInput, type TextInputProps, type TextInputRef, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
 import { Icon } from "../../ui/Icon.tsx";
@@ -193,8 +193,6 @@ export function CommentComposer(props: {
   readonly bottomInset?: number;
   readonly onSend: (body: string) => Promise<string | null>;
 }) {
-  const theme = useTheme();
-  const sides = useSafeArea("bottom", "left", "right");
   const input = useRef<TextInputRef>(null);
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
@@ -219,6 +217,58 @@ export function CommentComposer(props: {
   };
 
   return (
+    <CommentComposerSurface
+      placeholder={props.placeholder}
+      bottomInset={props.bottomInset}
+      input={input}
+      draft={draft}
+      sending={sending}
+      error={error}
+      canSend={canSend}
+      onSend={send}
+      onTextChanged={(change) => setDraft(change.text)}
+    />
+  );
+}
+
+export function CommentComposerSurface(props: {
+  readonly placeholder: string;
+  readonly bottomInset?: number | undefined;
+  readonly input: Ref<TextInputRef>;
+  readonly draft: string;
+  readonly sending: boolean;
+  readonly error: string | null;
+  readonly canSend: boolean;
+  readonly onSend: () => void;
+  readonly onTextChanged: TextInputProps["onTextChanged"];
+  readonly onBeforeTextChange?: TextInputProps["onBeforeTextChange"];
+  readonly audienceMenu?: ReactNode;
+}) {
+  const theme = useTheme();
+  const sides = useSafeArea("bottom", "left", "right");
+  const stacked = props.audienceMenu != null;
+  const sendButton = (
+    <Pressable
+      onPress={props.onSend}
+      layout={{
+        width: SEND_SIZE,
+        height: SEND_SIZE,
+        justifyContent: "center",
+        alignItems: "center",
+      }}
+      style={{
+        background: props.canSend ? theme.primary : theme.groupedCard,
+        cornerRadius: SEND_SIZE / 2,
+      }}
+    >
+      <Icon
+        name={props.sending ? "ellipsis" : "arrow.up"}
+        size={17}
+        color={props.canSend ? theme.primaryForeground : theme.tertiary}
+      />
+    </Pressable>
+  );
+  return (
     <View
       layout={{
         position: "absolute",
@@ -228,14 +278,14 @@ export function CommentComposer(props: {
         gap: 6,
       }}
     >
-      {error === null ? null : (
+      {props.error === null ? null : (
         <Text
           fontSize={13}
           color={theme.danger}
           numberOfLines={0}
           layout={{ paddingLeft: 16, paddingRight: 16 }}
         >
-          {error}
+          {props.error}
         </Text>
       )}
       <LiquidGlassView
@@ -250,8 +300,8 @@ export function CommentComposer(props: {
             : {}),
         }}
         layout={{
-          flexDirection: "row",
-          alignItems: "flex-end",
+          flexDirection: stacked ? "column" : "row",
+          alignItems: stacked ? "stretch" : "flex-end",
           minHeight: COMPOSER_MIN_HEIGHT,
           paddingLeft: 14,
           paddingRight: 6,
@@ -261,39 +311,36 @@ export function CommentComposer(props: {
         }}
       >
         <TextInput
-          ref={input}
+          ref={props.input}
           multiline
-          defaultValue={draft}
+          defaultValue={props.draft}
           placeholder={props.placeholder}
-          onTextChanged={(change) => setDraft(change.text)}
+          onTextChanged={props.onTextChanged}
+          onBeforeTextChange={props.onBeforeTextChange}
           layout={{
-            flex: 1,
+            ...(stacked ? {} : { flex: 1 }),
             height: undefined,
-            minHeight: SEND_SIZE,
+            minHeight: stacked ? 56 : SEND_SIZE,
             maxHeight: 140,
             paddingTop: 10,
             paddingBottom: 9,
           }}
         />
-        <Pressable
-          onPress={send}
-          layout={{
-            width: SEND_SIZE,
-            height: SEND_SIZE,
-            justifyContent: "center",
-            alignItems: "center",
-          }}
-          style={{
-            background: canSend ? theme.primary : theme.groupedCard,
-            cornerRadius: SEND_SIZE / 2,
-          }}
-        >
-          <Icon
-            name={sending ? "ellipsis" : "arrow.up"}
-            size={17}
-            color={canSend ? theme.primaryForeground : theme.tertiary}
-          />
-        </Pressable>
+        {stacked ? (
+          <View
+            layout={{
+              flexDirection: "row",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: 8,
+            }}
+          >
+            {props.audienceMenu}
+            {sendButton}
+          </View>
+        ) : (
+          sendButton
+        )}
       </LiquidGlassView>
     </View>
   );
