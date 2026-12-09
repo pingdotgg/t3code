@@ -70,6 +70,19 @@ it("stops on a new press when the OS omitted keyup, but ignores autorepeat", asy
   expect(speech.stop).toHaveBeenCalledOnce();
 });
 
+it("stops the draft that started a hold when the chord is released after its editor unmounts", async () => {
+  const speech = actions(true);
+  const bound = { stop: vi.fn(async () => {}), cancel: vi.fn() };
+  speech.bindRecording = () => bound;
+  await using screen = await render(<Probe speech={speech} />);
+  press();
+  await screen.unmount();
+  window.dispatchEvent(new KeyboardEvent("keyup", { code: "KeyD" }));
+  await speech.start.mock.results[0]?.value;
+  expect(bound.stop).toHaveBeenCalledOnce();
+  expect(speech.stop).not.toHaveBeenCalled();
+});
+
 it("finishes a released hold after startup even if the chord was pressed again while preparing", async () => {
   const speech = actions(true);
   let finishStart!: () => void;
