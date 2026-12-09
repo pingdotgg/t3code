@@ -8,6 +8,7 @@ import * as Path from "effect/Path";
 import type * as GitVcsDriver from "./GitVcsDriver.ts";
 
 const INDEX_LIST_MAX_BYTES = 64 * 1024 * 1024;
+const STATUS_CHECK_MAX_BYTES = 64 * 1024;
 // Git's own removal and the checks that mirror it share one bound.
 export const WORKTREE_REMOVE_TIMEOUT_MS = 5 * 60_000;
 
@@ -62,11 +63,15 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
   readonly cwd: string;
   readonly worktreePath: string;
   readonly force: boolean;
+  /** Automatic cleanup disables this so submodule force never removes a locked worktree. */
+  readonly allowLocked?: boolean;
   readonly execute: GitVcsDriver.GitVcsDriver["Service"]["execute"];
   readonly run: (args: ReadonlyArray<string>, cwd: string) => Effect.Effect<A, E, R>;
 }) {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+  const forceLocked = input.allowLocked ?? input.force;
+  const removeForceArgs = forceLocked ? ["--force", "--force"] : input.force ? ["--force"] : [];
   // Deleting through a symlink would only unlink the alias and leave the checkout.
   const worktreePath = yield* fileSystem
     .realPath(input.worktreePath)
@@ -114,14 +119,7 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
   );
   if (!linked) {
     return yield* input.run(
-      [
-        ...statusConfig,
-        "worktree",
-        "remove",
-        ...(input.force ? ["--force"] : []),
-        "--",
-        worktreePath,
-      ],
+      [...statusConfig, "worktree", "remove", ...removeForceArgs, "--", worktreePath],
       input.cwd,
     );
   }
@@ -190,28 +188,29 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
   );
   if (!pointsBack || !(yield* samePath(path.dirname(adminDir), path.join(commonDir, "worktrees"))))
     return yield* notAWorktree;
-  // Git counts the file's existence as a lock. T3 passes at most one
-  // `--force`, which never removes a locked worktree. Anything but a
-  // confirmed absence refuses.
-  const lockFile = path.join(adminDir, "locked");
-  const locked = yield* fileSystem.stat(lockFile).pipe(
-    Effect.as(true),
-    Effect.catch((error) =>
-      error.reason._tag === "NotFound"
-        ? Effect.succeed(false)
-        : Effect.fail(refuse(`cannot inspect the lock of '${worktreePath}'`, error)),
-    ),
-  );
-  if (locked) {
-    const reason = (yield* fileSystem.readFileString(lockFile).pipe(Effect.option)).pipe(
-      Option.map((text) => text.trim()),
-      Option.getOrElse(() => ""),
+  // Git counts the file's existence as a lock and requires `-f -f` to override it.
+  // Anything but a confirmed absence refuses when lock override is not allowed.
+  if (!forceLocked) {
+    const lockFile = path.join(adminDir, "locked");
+    const locked = yield* fileSystem.stat(lockFile).pipe(
+      Effect.as(true),
+      Effect.catch((error) =>
+        error.reason._tag === "NotFound"
+          ? Effect.succeed(false)
+          : Effect.fail(refuse(`cannot inspect the lock of '${worktreePath}'`, error)),
+      ),
     );
-    return yield* refuse(
-      reason === ""
-        ? "cannot remove a locked working tree;\nuse 'remove -f -f' to override or unlock first"
-        : `cannot remove a locked working tree, lock reason: ${reason}\nuse 'remove -f -f' to override or unlock first`,
-    );
+    if (locked) {
+      const reason = (yield* fileSystem.readFileString(lockFile).pipe(Effect.option)).pipe(
+        Option.map((text) => text.trim()),
+        Option.getOrElse(() => ""),
+      );
+      return yield* refuse(
+        reason === ""
+          ? "cannot remove a locked working tree;\nuse 'remove -f -f' to override or unlock first"
+          : `cannot remove a locked working tree, lock reason: ${reason}\nuse 'remove -f -f' to override or unlock first`,
+      );
+    }
   }
   if (!input.force) {
     // Bound like Git's own check, so `core.worktree` can't point it elsewhere.
@@ -227,12 +226,22 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
       const submodule = entry.slice(entry.indexOf("\t") + 1);
       if (yield* present(path.join(worktreePath, submodule, ".git"))) return yield* submodules;
     }
-    const status = yield* gitOutput(
-      worktreePath,
-      [...statusConfig, "status", "--porcelain", "--ignore-submodules=none"],
-      boundEnv,
-    );
-    if (status !== "")
+    const status = yield* input.execute({
+      operation: input.operation,
+      cwd: worktreePath,
+      args: [
+        ...statusConfig,
+        "status",
+        "--porcelain",
+        "--untracked-files=normal",
+        "--ignore-submodules=none",
+      ],
+      maxOutputBytes: STATUS_CHECK_MAX_BYTES,
+      appendTruncationMarker: true,
+      timeoutMs: WORKTREE_REMOVE_TIMEOUT_MS,
+      env: boundEnv,
+    });
+    if (status.stdout !== "" || status.stdoutTruncated)
       return yield* refuse(
         `'${worktreePath}' contains modified or untracked files, use --force to delete it`,
       );
@@ -250,11 +259,11 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
     .pipe(Effect.mapError(failedToDelete))) {
     if (name === ".git") continue;
     yield* fileSystem
-      .remove(path.join(worktreePath, name), { recursive: true })
+      .remove(path.join(worktreePath, name), { recursive: true, force: true })
       .pipe(Effect.mapError(failedToDelete));
   }
-  yield* fileSystem.remove(gitFile).pipe(Effect.mapError(failedToDelete));
-  yield* fileSystem.remove(worktreePath, { recursive: true }).pipe(
+  yield* fileSystem.remove(gitFile, { force: true }).pipe(Effect.mapError(failedToDelete));
+  yield* fileSystem.remove(worktreePath, { recursive: true, force: true }).pipe(
     Effect.tapError(() => fileSystem.writeFileString(gitFile, gitFileContents).pipe(Effect.ignore)),
     Effect.mapError(failedToDelete),
   );
@@ -262,14 +271,7 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
   // have been inside it; the common Git directory survives, and is named explicitly
   // because `safe.bareRepository=explicit` refuses to discover it.
   return yield* input.run(
-    [
-      `--git-dir=${commonDir}`,
-      "worktree",
-      "remove",
-      ...(input.force ? ["--force"] : []),
-      "--",
-      worktreePath,
-    ],
+    [`--git-dir=${commonDir}`, "worktree", "remove", ...removeForceArgs, "--", worktreePath],
     commonDir,
   );
 }, Effect.scoped);
