@@ -122,6 +122,12 @@
   "5fc83e63e028cfed": "Browser preview",
   "9a977b37cce7d9ea": "Unnamed passkey",
   "8cfcc2b2943aae3e": "Choose a passkey",
+  "f2f48fc69242b9dd": ["Chrome: ", ["profile"]],
+  "b3767b8e0d5c3ecf": ["Agents are controlling ", ["targets"]],
+  "632e4e00241c233a": ["Agents may control ", ["apps"]],
+  "4aa60feb2bcb25a7": "Agents are controlling",
+  "a15740346ba9e531": "Allowed for this session",
+  "2c9c07e2ed475f36": "Stop agents",
   "936b24e87270b744": "Nightly",
   "e0b83984bb26f730": "Stable",
   "401d077e95c45668": "You're up to date!",
@@ -217,5 +223,6 @@
   "699e785bd8e7ccee": "Copy Email Address",
   "7b82ecc522028dbb": "Copy Image",
   "a99041bf11de0677": "Desktop config",
-  "4188ef53a7b02ef1": "Images"
+  "4188ef53a7b02ef1": "Images",
+  "eb8186d45a830c05": "Stop Agents"
 }

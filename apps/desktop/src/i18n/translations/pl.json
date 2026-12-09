@@ -122,6 +122,12 @@
   "5fc83e63e028cfed": "Podgląd w przeglądarce",
   "9a977b37cce7d9ea": "Klucz dostępu bez nazwy",
   "8cfcc2b2943aae3e": "Wybierz klucz dostępu",
+  "f2f48fc69242b9dd": ["Chrome: ", ["profile"]],
+  "b3767b8e0d5c3ecf": ["Agenci sterują: ", ["targets"]],
+  "632e4e00241c233a": ["Agenci mogą sterować: ", ["apps"]],
+  "4aa60feb2bcb25a7": "Agenci sterują",
+  "a15740346ba9e531": "Dozwolone w tej sesji",
+  "2c9c07e2ed475f36": "Zatrzymaj agentów",
   "936b24e87270b744": "Nightly",
   "e0b83984bb26f730": "Stabilna",
   "401d077e95c45668": "Masz najnowszą wersję!",
@@ -217,5 +223,6 @@
   "699e785bd8e7ccee": "Kopiuj adres e-mail",
   "7b82ecc522028dbb": "Kopiuj obraz",
   "a99041bf11de0677": "Konfiguracja pulpitu",
-  "4188ef53a7b02ef1": "Obrazy"
+  "4188ef53a7b02ef1": "Obrazy",
+  "eb8186d45a830c05": "Zatrzymaj agentów"
 }

@@ -17,6 +17,7 @@ import { installDesktopIpcHandlers } from "../ipc/DesktopIpcHandlers.ts";
 import * as DesktopAppActivation from "./DesktopAppActivation.ts";
 import * as DesktopAppIdentity from "./DesktopAppIdentity.ts";
 import * as DesktopClerk from "./DesktopClerk.ts";
+import * as DesktopChromeExtension from "./DesktopChromeExtension.ts";
 import * as DesktopCustomFrontend from "./DesktopCustomFrontend.ts";
 import * as DesktopCliShim from "./DesktopCliShim.ts";
 import * as DesktopCliCommand from "./DesktopCliCommand.ts";
@@ -366,6 +367,11 @@ const bootstrap = Effect.fn("desktop.bootstrap")(function* (backendStarted: bool
   }
   yield* startAppActivation;
   yield* Effect.forkScoped((yield* DesktopWslBackend.DesktopWslBackend).reconcile);
+  yield* Effect.forkScoped(
+    DesktopChromeExtension.sync.pipe(
+      Effect.catch((cause) => logStartupError("Chrome extension folder update failed", { cause })),
+    ),
+  );
 });
 
 const startup = Effect.gen(function* () {

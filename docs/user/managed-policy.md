@@ -60,6 +60,8 @@ Run `t3 policy settings` to list every manageable path from `settings.json` and 
 
 Locking `linkedEnvironmentsEnabled` to `false` also disables existing links. T3 Code stops reading, waiting on, or interrupting threads through those links and stops checking whether linked machines are reachable. You can still unlink and revoke access. Saved links work again after removing the policy and restarting T3 Code if the links are still valid and linked environments are enabled.
 
+Lock `enableAgentBrowserAccess` to `false` to remove both the built-in browser tools and the [Chrome extension](./chrome-extension.md) tools. Lock `chromeBlockedSites` to sites agents must never use in a user's Chrome, and `chromeAllowedSites` to the sites they may use without asking.
+
 Key constraints:
 
 - Lock `worktreeCleanup` together with `storageCleanup` worktree rules.

@@ -1,0 +1,25 @@
+{
+  "manifest_version": 3,
+  "name": "T3 Code",
+  "description": "Lets T3 Code agents use tabs you share with them in Chrome.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAyUKAUqAaGAYH/BnLuJ9EPIQpXLTAIe/G9JkkAJKw+OF5GA45zQV9dloifNkS0M7zzc3P4iOL/6hi1fT5XEPxvo39xt6urjBsOLwVyfpK6y6PBwn/LF3arBA8tpVpjLYfbNDIYMWRpN53KNIUrvSuyyCPCHdZy0CPGIxb175TBvgYiRGjYHzL9NMrejeNUVZKzQcJiwvNTd3pwv+4V9bJTOtQPcwm0EMcTSlMZxnRTW726aqMMNo2g9GZHqG6GyAR4Hszlq/smUUximodjXhQvmDPt7kchuenA/ccViXiB1fw9xMFCEEWtCjHseq8T1fBLSHpigJvMuIX+IQCuupxFwIDAQAB",
+  "minimum_chrome_version": "120",
+  "permissions": [
+    "alarms",
+    "debugger",
+    "downloads",
+    "identity",
+    "identity.email",
+    "nativeMessaging",
+    "storage",
+    "tabGroups",
+    "tabs"
+  ],
+  "background": { "service_worker": "background.js", "type": "module" },
+  "action": {
+    "default_title": "T3 Code",
+    "default_popup": "popup.html",
+    "default_icon": { "16": "icons/16.png", "32": "icons/32.png" }
+  },
+  "icons": { "16": "icons/16.png", "32": "icons/32.png", "128": "icons/128.png" }
+}

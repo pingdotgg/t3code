@@ -23175,5 +23175,55 @@
   "56a3cb02e961194c": "Aún no hay subagentes",
   "1108860eb12b1a2c": "Abrir los paneles de subagentes, pull requests y cambios de forma proactiva",
   "5343a6d5a58c9fee": "Abre primero los subagentes activos y las pull requests vinculadas. Si no hay, abre Cambios cuando se editan al menos 3 archivos o 50 líneas.",
-  "03f05e395eb0ecad": "proactivo abrir automáticamente subagentes agentes diff pull request pr panel derecho agente finalización"
+  "03f05e395eb0ecad": "proactivo abrir automáticamente subagentes agentes diff pull request pr panel derecho agente finalización",
+  "34714819462cd455": "Esta compilación no incluye la carpeta de la extensión de Chrome",
+  "e795d4fe542ffb28": ["Créala con ", ["command"], "."],
+  "9a3cee943866cca5": "Extensión de Chrome",
+  "8d251ec6c3a428ae": "Actualiza T3 Code en este equipo para que los agentes usen tu propio Chrome.",
+  "62f94a5760e51142": ["Conectada · versión ", ["version"]],
+  "dd15795345ed49e4": "Aún no está disponible en este sistema. Consulta la guía de la extensión de Chrome para ver los sistemas compatibles.",
+  "2c5fa54b015319f5": "Eliminada. Chrome no podrá llegar a T3 Code hasta que la repares.",
+  "89b314c002c21cbd": "Aún no está instalada en ningún navegador.",
+  "2060a9109d409f37": ["Instalada para ", ["browsers"], "."],
+  "a715651c57ff3dd6": "Permite que los agentes usen las pestañas que compartas en tu propio Chrome, con tus sesiones iniciadas. Los agentes solo pueden usar pestañas del grupo de pestañas T3 Code. El navegador integrado sigue siendo independiente.",
+  "0ad4a3543cac21ea": "Conexión con Chrome",
+  "70f32737d26c9f6b": "Así llega la extensión a T3 Code en este equipo, sin abrir un puerto de red. La aplicación de escritorio la configura al iniciarse.",
+  "030a7ca03522c9ea": "Reparando",
+  "1fb3ec9cf3ab881d": "Reparar conexión con Chrome",
+  "bb83d16f0aa72f6c": "Eliminando",
+  "704d06e05067ff21": "Eliminar",
+  "623ea7b32662a04c": "Mostrar carpeta de la extensión",
+  "dd5e9b3be5c2c6b9": "Haz clic en Mostrar carpeta de la extensión.",
+  "1163443be527b132": "La extensión viene con la aplicación de escritorio de T3 Code. Instálala en el equipo donde usas Chrome.",
+  "c7e6bc9677f8cc26": [
+    "En Chrome, abre ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "chrome://extensions"
+    },
+    " y activa el Modo de desarrollador."
+  ],
+  "f4612641fae48e14": "Haz clic en Cargar descomprimida y elige la carpeta de la extensión.",
+  "a119365ca911679c": "chrome extensión navegador real pestañas sesión iniciada compartir native messaging reparar conexión",
+  "3af368073e89aee4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Conectado en ", ["count"], " perfil"],
+        "other": ["Conectado en ", ["count"], " perfiles"]
+      }
+    ]
+  ],
+  "87f24789d04e9698": "Quitar",
+  "887910b307713a7f": "Sitios siempre permitidos",
+  "c09cde7bd54e208b": "Los agentes usan estos sitios en tu Chrome sin preguntar. Los demás sitios preguntan la primera vez en cada sesión del agente.",
+  "413d1aa1d74d1da2": "Sitios bloqueados",
+  "d83845fe373ecdb5": "Los agentes nunca usan estos sitios en tu Chrome, ni siquiera en pestañas que compartes. Escribe un sitio como https://bank.example, un host o *.example.com para todos los subdominios.",
+  "6dffa95bc564284b": "Sitio que bloquear",
+  "88a8209e3ae84685": "Bloquear",
+  "93446e4b868d647f": "chrome sitios permitir aprobar quitar extensión agentes",
+  "7a38f0435442aab4": "chrome sitios bloquear denegar nunca extensión agentes",
+  "6458d91973a68559": "Agentes detenidos"
 }

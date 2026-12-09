@@ -1,6 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off - Names download files on the shared disk.
 /** The manager owns the single debugger attachment; the relay shares it. */
 import {
+  type AgentControlActivity,
   DesktopBrowserCommand,
   DesktopBrowserEvent,
   type DesktopBrowserEvent as DesktopBrowserEventType,
@@ -15,6 +16,7 @@ import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import { createCdpRelayConnection, type CdpRelayConnection } from "./CdpRelay.ts";
 import {
@@ -227,8 +229,13 @@ export class DesktopBrowserHost extends Context.Service<
       readonly key: DesktopBrowserTabKey;
       readonly size: { readonly width: number; readonly height: number } | null;
     }>;
+    /** What the backend says agents control, for the menu-bar indicator; empty without one. */
+    readonly agentControl: Stream.Stream<AgentControlActivity>;
+    readonly stopAgentControl: Effect.Effect<void>;
   }
 >()("@t3tools/desktop/preview/DesktopBrowserHost") {}
+
+const NO_AGENT_CONTROL: AgentControlActivity = { controlling: [], approved: [] };
 
 export const make = Effect.gen(function* () {
   const outbox = yield* PubSub.unbounded<DesktopBrowserEventType>();
@@ -246,6 +253,7 @@ export const make = Effect.gen(function* () {
     readonly key: DesktopBrowserTabKey;
     readonly size: { readonly width: number; readonly height: number } | null;
   }>();
+  const agentControl = yield* SubscriptionRef.make(NO_AGENT_CONTROL);
   const runFork = Effect.runForkWith(yield* Effect.context<never>());
   const tabs = new Map<string, AttachedTab>();
   /** Threads whose agent turn runs, by the server's account. */
@@ -972,6 +980,10 @@ export const make = Effect.gen(function* () {
     Effect.sync(() => {
       const command = decodeCommand(line);
       if (Option.isNone(command)) return;
+      if (command.value.type === "agentControl") {
+        runFork(SubscriptionRef.set(agentControl, command.value.activity));
+        return;
+      }
       if (command.value.type === "turn") {
         if (command.value.active) agentTurns.add(command.value.threadId);
         else endAgentTurn(command.value.threadId);
@@ -1041,13 +1053,15 @@ export const make = Effect.gen(function* () {
       }),
     ).pipe(
       Stream.map((event) => lineEncoder.encode(`${encodeEvent(event)}\n`)),
-      // The backend that asked for these sizes has gone.
+      // The backend that asked for these sizes has gone, and its agents with it.
       Stream.ensuring(
         Effect.sync(() => {
           for (const tab of tabs.values()) setViewerSize(tab, null);
-        }),
+        }).pipe(Effect.andThen(SubscriptionRef.set(agentControl, NO_AGENT_CONTROL))),
       ),
     ),
+    agentControl: SubscriptionRef.changes(agentControl),
+    stopAgentControl: Effect.sync(() => emit({ type: "stopAgentControl" })),
     handleCommandLine,
     attach,
     detach,
