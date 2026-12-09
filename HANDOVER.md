@@ -50,8 +50,11 @@ round 1 at `56ec625726`, round 2 at `b7c18c6535`. All items passed. The numbers 
 | First token, extensions on then off | 20.7s  | 9.6s  |
 | Title, with 15 personal MCP servers | 7.5s   | 5.5s  |
 
-Before any of it the first token took 9.2s. The first request with on-demand MCP on stayed at
-22.7k tokens.
+Before any of it the first token took 9.2s. The pull request does not change the size of the
+first request: `fork-check.ts live` on CLI 1.0.122 measured 16,121 tokens with on-demand MCP on
+and 41,000 with it off on the base, and 16,133 and 41,010 on this branch. The 22.7k and 65k of
+the signed-in rounds came from the same check on CLI 1.0.120 with more skills and MCP servers in
+the Copilot home; do not compare them with these.
 
 Not seen: the `/model` change in a running app (unit test only), and anything on a phone. The
 owner does not care about mobile for this work.
@@ -59,13 +62,18 @@ owner does not care about mobile for this work.
 What a newcomer would get wrong:
 
 - The `$` menu hides a skill named like a Copilot command, because Copilot runs the command.
-  The command names come from the CLI, except five a client only sees inside a session; those
-  are `SESSION_ONLY_COMMANDS` in `status.ts`. Recheck that list at an SDK bump.
-- Only a name the composer offered as a skill is turned into `/name`. `$session is undefined`
-  must stay a plain message; a test covers it.
+  The names come from the CLI's complete command list (`serverCommands(true)`). The default list
+  leaves out the six that need a session.
+- Only a name the thread's own session lists as a skill is turned into `/name`. Copilot marks
+  each command as built-in or skill, and a built-in wins a shared name. The adapter keeps that
+  list per folder and replaces it whenever Copilot lists its commands again (`sessionSkills` in
+  `adapter.ts`). `$session is undefined` must stay a plain message; a test covers it.
+- A `/name` the session does not know is not lost: Copilot passes it to the model as text
+  (checked on the 1.0.123 runtime).
 - A failed skill read fails the scan on purpose, so the previous list stays. Returning an empty
   list would be cached for five minutes.
-- A new skill shows up after at most five minutes, or at once with Refresh in Settings > Providers.
+- A new skill shows up in the `$` menu after at most five minutes. Refresh in Settings >
+  Providers rescans a project's skills only when the model list changed.
 - Skills also appear in the `/` menu as `/skill:<name>`. That is the shared composer, not ours.
 
 Left as they are:
@@ -76,7 +84,9 @@ Left as they are:
 - **A picked skill sent while a turn runs** (steering) reaches the model as `$name …`. The model
   still used the skill when tested. A `/command` sent then is queued and runs after the turn.
 - `/allow-all`, `/permissions` and `/autopilot` typed in the composer change Copilot's own
-  approvals behind T3 Code's access mode. It was so before this pull request.
+  approvals behind T3 Code's access mode. It was so before this pull request. All three are in a
+  session's command list on CLI 1.0.122, so they do run. Orca refuses them and VS Code maps them
+  to its own mode; the owner has not decided.
 - The owner's Hindsight hook runs at chat start. In a project it is not enabled for, it cost
   0.1s. Its cost in an enabled project was not measured.
 
@@ -191,6 +201,8 @@ from the old branch; `live` rechecks all rows but auto-accept edits.
   loads can be checked in the cloud: point `COPILOT_HOME` at a scratch folder and start the
   runtime through `makeCopilotSdkClient`. Keep the script inside `packages/provider-copilot`
   while it runs, or its imports do not resolve.
+  On a machine with a stored Copilot sign-in a scratch `COPILOT_HOME` does not sign you out:
+  the runtime found the sign-in and answered, so a send there spends real requests.
 - `vp run check:changed` on its own compares against `main` and runs out of time. Use
   `fork-check.ts verify`, which compares against the release tag.
 
