@@ -23539,5 +23539,8 @@
   "50423d47fe8e463f": "Diese Kopie kann keine Updates installieren. Starte das AppImage direkt oder installiere unter Ubuntu oder Debian das .deb-Paket.",
   "c38ec1ad5100c82e": "Manuelles Update erforderlich",
   "bfd4ecb7c3b3287e": "Downloads öffnen",
-  "f463760dbdf1e4fa": ["Aktualisiere T3 Code auf diesem Computer manuell auf ", ["version"], "."]
+  "f463760dbdf1e4fa": ["Aktualisiere T3 Code auf diesem Computer manuell auf ", ["version"], "."],
+  "94f50e8b010fc2a3": ["Search ", ["scope"], "s"],
+  "8339fc19b56baaaa": ["Search ", ["scope"], "s…"],
+  "5f409011b22ab0f1": [["count"], " more, keep typing to narrow."]
 }

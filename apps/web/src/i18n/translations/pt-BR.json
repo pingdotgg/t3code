@@ -23477,5 +23477,8 @@
     "Atualize o T3 Code manualmente para a versão ",
     ["version"],
     " nesta máquina."
-  ]
+  ],
+  "94f50e8b010fc2a3": ["Search ", ["scope"], "s"],
+  "8339fc19b56baaaa": ["Search ", ["scope"], "s…"],
+  "5f409011b22ab0f1": [["count"], " more, keep typing to narrow."]
 }

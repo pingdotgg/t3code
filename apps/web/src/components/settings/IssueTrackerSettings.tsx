@@ -28,12 +28,11 @@ import { JiraIcon, LinearIcon } from "../Icons";
 import { cn } from "~/lib/utils";
 
 import { Badge } from "../ui/badge";
-import { CheckboxMark } from "../ui/checkbox";
 import { Button, InlineButton } from "../ui/button";
 import { Collapsible, CollapsibleContent } from "../ui/collapsible";
 import { Input } from "../ui/input";
-import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Skeleton } from "../ui/skeleton";
+import { TrackerScopePicker } from "./TrackerScopePicker";
 import { SecretInput } from "./SecretInput";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
@@ -373,44 +372,14 @@ function ProjectBindings({
             key={project.id}
             title={project.title}
             control={
-              <Select
-                multiple
-                value={[...value]}
+              <TrackerScopePicker
+                options={options}
+                value={value}
                 disabled={busy}
                 onValueChange={(next) => void change(project.id, next)}
-              >
-                <SelectTrigger
-                  aria-label={gt`${{ tracker: tracker.displayName }} ${{ scope: tracker.scopeNoun }} for ${{ project: project.title }}`}
-                  className="w-full @min-[32rem]/settings-row:w-56"
-                  size="sm"
-                >
-                  <SelectValue>
-                    {value.length === 0
-                      ? gt`Not bound`
-                      : value
-                          .map(
-                            (key) => tracker.scopes.find((scope) => scope.key === key)?.name ?? key,
-                          )
-                          .join(", ")}
-                  </SelectValue>
-                </SelectTrigger>
-                <SelectPopup>
-                  {options.map((scope) => (
-                    <SelectItem
-                      key={scope.key}
-                      value={scope.key}
-                      disabled={!scope.addable}
-                      // The checkbox marks each pick; Base UI's shading of selected rows reads as a cursor.
-                      data-selected={undefined}
-                    >
-                      <span className="flex items-center gap-2">
-                        <CheckboxMark checked={value.includes(scope.key)} />
-                        {scope.name} ({scope.key})
-                      </span>
-                    </SelectItem>
-                  ))}
-                </SelectPopup>
-              </Select>
+                scopeNoun={tracker.scopeNoun}
+                ariaLabel={gt`${{ tracker: tracker.displayName }} ${{ scope: tracker.scopeNoun }} for ${{ project: project.title }}`}
+              />
             }
           />
         );
