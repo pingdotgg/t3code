@@ -4,6 +4,7 @@ import {
   issueTrackerBindingFor,
   issueTrackerBindings,
   issueTrackerConnectFailure,
+  issueTrackerProjectLocation,
   issueTrackerScopeOptions,
   issueTrackerSummary,
 } from "@t3tools/client-runtime/state/issue-trackers";
@@ -335,7 +336,7 @@ export function IssueTrackerProjectRows(props: {
         <SettingsRow
           icon="folder"
           label={project.title}
-          description={project.repositoryIdentity?.displayName ?? project.workspaceRoot}
+          description={issueTrackerProjectLocation(project)}
           valuePosition="trailing"
           value={
             value.length === 0

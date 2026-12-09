@@ -6,6 +6,7 @@ import {
   issueTrackerBindingFor,
   issueTrackerBindings,
   issueTrackerConnectFailure,
+  issueTrackerProjectLocation,
   issueTrackerScopeOptions,
   issueTrackerSummary,
 } from "@t3tools/client-runtime/state/issue-trackers";
@@ -368,11 +369,12 @@ function ProjectBindings({
         // A project bound to another tracker or account keeps that binding; this picker shows it unbound.
         const value = bound(project.id);
         const options = issueTrackerScopeOptions(tracker, value);
+        const location = issueTrackerProjectLocation(project);
         return (
           <SettingsRow
             key={project.id}
             title={project.title}
-            description={project.repositoryIdentity?.displayName ?? project.workspaceRoot}
+            description={<span className="break-words">{location}</span>}
             control={
               <Select
                 multiple
@@ -381,7 +383,7 @@ function ProjectBindings({
                 onValueChange={(next) => void change(project.id, next)}
               >
                 <SelectTrigger
-                  aria-label={gt`${{ tracker: tracker.displayName }} ${{ scope: tracker.scopeNoun }} for ${{ project: project.title }}`}
+                  aria-label={gt`${{ tracker: tracker.displayName }} ${{ scope: tracker.scopeNoun }} for ${{ project: `${project.title} (${location})` }}`}
                   className="w-full @min-[32rem]/settings-row:w-56"
                   size="sm"
                 >
