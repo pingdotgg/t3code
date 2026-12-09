@@ -2214,30 +2214,55 @@ export const layerWsRpc = (
         function* (input: { readonly cwd: string; readonly path: string }) {
           const fileSystem = yield* FileSystem.FileSystem;
           const path = yield* Path.Path;
-          const realPath = (value: string) =>
-            fileSystem.realPath(value).pipe(Effect.orElseSucceed(() => value));
-          const worktreePath = yield* realPath(path.resolve(input.cwd, input.path));
-          const projects = yield* projectStore.listShells().pipe(
-            Effect.mapError(
-              (cause) =>
-                new GitCommandError({
-                  operation: "GitWorkflowService.removeWorktree",
-                  command: "git worktree remove",
-                  cwd: input.cwd,
-                  detail: `Could not check which projects use the worktree: ${cause.message}`,
-                }),
-            ),
-          );
+          const refuse = (detail: string) =>
+            new GitCommandError({
+              operation: "GitWorkflowService.removeWorktree",
+              command: "git worktree remove",
+              cwd: input.cwd,
+              detail,
+            });
+          // Touching a WSL share from Windows goes through WSL, so those paths stay as written.
+          const withRealPath = (value: string) =>
+            isWslSharePath(value)
+              ? Effect.succeed([value])
+              : fileSystem.realPath(value).pipe(
+                  Effect.map((real) => [value, real]),
+                  Effect.orElseSucceed(() => [value]),
+                );
+          const target = path.resolve(input.cwd, input.path);
+          // Removing a task folder's project checkout removes the whole task folder.
+          const taskFolder = yield* taskFolders
+            .find(target)
+            .pipe(
+              Effect.mapError((cause) =>
+                refuse(`Could not check which projects use the worktree: ${cause.detail}`),
+              ),
+            );
+          const removed =
+            taskFolder !== null && (target === taskFolder.root || target === taskFolder.projectPath)
+              ? [
+                  taskFolder.root,
+                  ...taskFolder.repositories.map((repository) => repository.worktreePath),
+                ]
+              : [target];
+          const removedPaths = (yield* Effect.forEach(removed, withRealPath)).flat();
+          const projects = yield* projectStore
+            .listShells()
+            .pipe(
+              Effect.mapError((cause) =>
+                refuse(`Could not check which projects use the worktree: ${cause.message}`),
+              ),
+            );
           for (const project of projects) {
-            if (isWslSharePath(project.workspaceRoot)) continue;
-            const projectRoot = yield* realPath(path.resolve(project.workspaceRoot));
-            if (isSameOrInsideProjectPath(worktreePath, projectRoot)) {
-              return yield* new GitCommandError({
-                operation: "GitWorkflowService.removeWorktree",
-                command: "git worktree remove",
-                cwd: input.cwd,
-                detail: `The worktree is still used by the project "${project.title}".`,
-              });
+            const projectPaths = yield* withRealPath(path.resolve(project.workspaceRoot));
+            if (
+              removedPaths.some((removedPath) =>
+                projectPaths.some((projectPath) =>
+                  isSameOrInsideProjectPath(removedPath, projectPath),
+                ),
+              )
+            ) {
+              return yield* refuse(`The worktree is still used by the project "${project.title}".`);
             }
           }
         },
