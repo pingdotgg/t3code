@@ -1,4 +1,5 @@
 import { msg } from "gt-react";
+import { trimMessageText } from "@t3tools/shared/model";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { m } from "~/i18n/messages";
 import { useAtomValue } from "@effect/atom-react";
@@ -125,7 +126,7 @@ async function submitQueuedRunEdit(input: {
   readonly draftChanged: () => boolean;
 }): Promise<string | null> {
   const { environmentId, draftTarget, editing, content } = input;
-  const editText = content.prompt.trim();
+  const editText = trimMessageText(content.prompt);
   const newAttachments = [...content.images, ...content.files];
   const uploadFiles = async (files: ReadonlyArray<ComposerFileAttachment>) => {
     const validateFiles = () => {
@@ -506,7 +507,7 @@ export function useQueuedRunEdit(input: {
       workflow.activeRun === null ||
       !workflow.canPromoteToSteer ||
       queued.stopBlocksPromotion ||
-      (queued.run.freshContext === true && !workflow.promoteSkipsCompaction)
+      (queued.startsOwnTurn && !workflow.promoteSkipsCompaction)
     ) {
       return;
     }

@@ -597,7 +597,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       : []),
     ...(settings.diffLayout !== DEFAULT_UNIFIED_SETTINGS.diffLayout ? [gt`Diff layout`] : []),
     ...(settings.proactivePanelsEnabled !== DEFAULT_UNIFIED_SETTINGS.proactivePanelsEnabled
-      ? [gt`Open pull requests and changes panels proactively`]
+      ? [gt`Open subagents, pull requests, and changes panels proactively`]
       : []),
     ...(settings.showSkillsInSlashMenu !== DEFAULT_UNIFIED_SETTINGS.showSkillsInSlashMenu
       ? [gt`Show skills in slash menu`]
@@ -848,7 +848,11 @@ function AutoSettleDaysInput({
       onChange={(event) => setField(editAutoSettleDaysField(field, event.target.value))}
       onBlur={commit}
       onKeyDown={(event) => {
-        if (event.nativeEvent.isComposing) return;
+        if (event.nativeEvent.isComposing || event.keyCode === 229) {
+          // Base UI's Escape dismiss skips isComposing, not a bare keyCode 229 from an IME.
+          if (event.key === "Escape") event.stopPropagation();
+          return;
+        }
         if (event.key === "Enter") commit();
         if (event.key === "Escape" && field.dirty) {
           // An unhandled Escape closes the settings page, and the blur that follows would save.
@@ -1807,7 +1811,7 @@ export function DiffsSettingsPanel() {
       <SettingsSection id="pull-requests" title={gt`Pull requests`}>
         <SettingsRow
           {...setting("proactive-panels")}
-          description={gt`Open linked pull requests first. Otherwise, open Changes for edits to at least 3 files or 50 lines.`}
+          description={gt`Open active subagents and linked pull requests first. Otherwise, open Changes for edits to at least 3 files or 50 lines.`}
           resetAction={
             settings.proactivePanelsEnabled !== DEFAULT_UNIFIED_SETTINGS.proactivePanelsEnabled ? (
               <SettingResetButton
@@ -1826,7 +1830,7 @@ export function DiffsSettingsPanel() {
               onCheckedChange={(checked) =>
                 updateSettings({ proactivePanelsEnabled: Boolean(checked) })
               }
-              aria-label={gt`Open pull requests and changes panels proactively`}
+              aria-label={gt`Open subagents, pull requests, and changes panels proactively`}
             />
           }
         />

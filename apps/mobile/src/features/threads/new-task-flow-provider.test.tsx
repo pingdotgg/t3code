@@ -269,11 +269,11 @@ function setup() {
     get current() {
       return current;
     },
-    async render(active: boolean, pickOnMount?: EnvironmentProject) {
+    async render(active: boolean, pickOnMount?: EnvironmentProject, routeDraftId?: string) {
       await act(async () =>
         root.render(
           <RegistryContext.Provider value={registry}>
-            <NewTaskFlowProvider active={active} flowKey="test-flow">
+            <NewTaskFlowProvider active={active} flowKey="test-flow" routeDraftId={routeDraftId}>
               <Probe pickOnMount={pickOnMount} />
             </NewTaskFlowProvider>
           </RegistryContext.Provider>,
@@ -306,6 +306,92 @@ it("keeps the draft on a project the screen picks as it mounts", async () => {
     environmentId: "two",
     projectId: "b",
   });
+});
+
+it("does not send a saved draft to another project after its project is removed", async () => {
+  using screen = setup();
+  mocks.serverConfig.mockReturnValue({
+    settings: DEFAULT_SERVER_SETTINGS,
+    providers: [
+      {
+        instanceId: "codex",
+        driver: "codex",
+        displayName: "Codex",
+        enabled: true,
+        installed: true,
+        auth: { status: "authenticated" },
+        models: [{ slug: "test-model", name: "Test Model", isCustom: false, capabilities: null }],
+      },
+    ],
+  });
+  const originalProject = screen.projects[0]!;
+  const project = screen.projects[1]!;
+  const draftId = mocks.createDraft({
+    environmentId: originalProject.environmentId,
+    projectId: originalProject.id,
+  });
+  mocks.writeSettings(draftId, {
+    text: "Update the billing logic in this repository",
+    modelSelection: { instanceId: "codex", model: "test-model" },
+    workspaceSelection: { mode: "local", branch: "main", worktreePath: null },
+  });
+  await screen.render(true, undefined, draftId);
+  expect(screen.current.selectedProject).toEqual(originalProject);
+  act(() => screen.current.setProject(project));
+  expect(screen.current.selectedProject).toEqual(project);
+  const metadata = {
+    commandId: "command-1",
+    messageId: "message-1",
+    threadId: "thread-1",
+    createdAt: "2026-10-26T00:00:00Z",
+  };
+  expect(screen.current.buildPendingTaskMessage(metadata)?.creation?.projectId).toBe(project.id);
+
+  mocks.projects.mockReturnValue(screen.projects.filter((candidate) => candidate !== project));
+  await screen.render(true, undefined, draftId);
+
+  expect(screen.snapshot(draftId).project).toEqual({
+    environmentId: project.environmentId,
+    projectId: project.id,
+  });
+  expect(screen.current.buildPendingTaskMessage(metadata)).toBeNull();
+});
+
+it("keeps the first line's indentation in a multiline first message", async () => {
+  using screen = setup();
+  mocks.serverConfig.mockReturnValue({
+    settings: DEFAULT_SERVER_SETTINGS,
+    providers: [
+      {
+        instanceId: "codex",
+        driver: "codex",
+        displayName: "Codex",
+        enabled: true,
+        installed: true,
+        auth: { status: "authenticated" },
+        models: [{ slug: "test-model", name: "Test Model", isCustom: false, capabilities: null }],
+      },
+    ],
+  });
+  const project = screen.projects[0]!;
+  const draftId = mocks.createDraft({
+    environmentId: project.environmentId,
+    projectId: project.id,
+  });
+  mocks.writeSettings(draftId, {
+    text: '\n    if ready:\n        print("go")\n',
+    modelSelection: { instanceId: "codex", model: "test-model" },
+    workspaceSelection: { mode: "local", branch: "main", worktreePath: null },
+  });
+  await screen.render(true, undefined, draftId);
+
+  const message = screen.current.buildPendingTaskMessage({
+    commandId: "command-1",
+    messageId: "message-1",
+    threadId: "thread-1",
+    createdAt: "2026-10-26T00:00:00Z",
+  });
+  expect(message?.text).toBe('    if ready:\n        print("go")');
 });
 
 it("owns a status stream only while the draft is active, retaining draft choices on reopen", async () => {

@@ -87,6 +87,8 @@ export const PreviewAutomationStatus = Schema.Struct({
   visible: Schema.Boolean.annotate({ description: VISIBLE_DESCRIPTION }),
   /** Set when `visible` is false for an open tab, so an agent can tell the user where to find it. */
   notVisibleReason: Schema.optional(Schema.String),
+  /** Set when a connected desktop app did not take the tab, so it lacks the user's browser profile. */
+  profileWarning: Schema.optional(Schema.String),
   tabId: Schema.NullOr(PreviewTabId),
   url: Schema.NullOr(Schema.String),
   title: Schema.NullOr(Schema.String),

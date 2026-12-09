@@ -180,4 +180,11 @@ it("tells the next completed turn about delegated tasks its Stop interrupted, on
   assert.deepEqual(pending([spawning, racing, run(3, claudeThread, { requestedAt: at(2) })]), []);
   // A fresh-context turn on another provider thread never carried the note.
   assert.deepEqual(pending([spawning, run(3, codexThread, { requestedAt: at(2) })]), [stopped]);
+  // Rolling back the turn that delivered the note must not suppress re-delivery.
+  assert.deepEqual(
+    pending([spawning, run(3, claudeThread, { requestedAt: at(2), status: "rolled_back" })]),
+    [stopped],
+  );
+  // Rolling back the stopped turn itself must not inject a stale note.
+  assert.deepEqual(pending([{ ...spawning, status: "rolled_back" }]), []);
 });

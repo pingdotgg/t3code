@@ -7,6 +7,7 @@ import {
 } from "./markdownLinks.ts";
 
 import {
+  INLINE_CODE_FILE_LINK_REGEX,
   inlineCodeFilePathCandidate,
   isMarkdownFileLinkLabel,
   parseMarkdownFileLink,
@@ -36,6 +37,9 @@ describe("inlineCodeFilePathCandidate", () => {
     // regression: #37740 absolute paths with spaces are files, commands are not
     ["/Users/me/Path Test/notes with spaces.md", "/Users/me/Path Test/notes with spaces.md"],
     ["cd /tmp && ls", null],
+    ["~\\@work\\notes.md", "~/@work/notes.md"],
+    ["~\\$235/mo", null],
+    ["\\$0.50", null],
   ])("distinguishes file paths from code and hostnames in %s", (source, candidate) => {
     expect(inlineCodeFilePathCandidate(source)).toBe(candidate);
   });
@@ -47,6 +51,7 @@ describe("parseMarkdownFileLink", () => {
     ["app/routes/posts.$postId.tsx", "app/routes/posts.$postId.tsx"],
     ["app/(marketing)/page.tsx:12", "app/(marketing)/page.tsx"],
     ["pages/posts/%5Bid%5D.tsx", "pages/posts/[id].tsx"],
+    ["~\\@work\\notes.md", "~/@work/notes.md"],
   ])("recognizes %s as a file", (href, path) => {
     expect(parseMarkdownFileLink(href)?.path).toBe(path);
   });
@@ -74,6 +79,7 @@ describe("parseMarkdownFileLink", () => {
     "sandbox://server/share/notes.txt",
     "sandbox:/%2Fserver/share/notes.txt",
     "sandbox:/%5Cserver/share/notes.txt",
+    "~\\$235/mo",
   ])("does not treat %s as a file", (href) => {
     expect(parseMarkdownFileLink(href)).toBeNull();
   });
@@ -127,6 +133,13 @@ describe("extractInlineCodeSpans", () => {
   ])("skips code spans inside code blocks in %j", (markdown, spans) => {
     expect(extractInlineCodeSpans(markdown)).toEqual(spans);
   });
+
+  it.each([
+    ["[`./a/shared.ts`](https://x.dev) `./b/shared.ts`", ["./b/shared.ts"]],
+    ["![[`./a/shared.ts`](y) `./c.ts`](i.png) `./b/shared.ts`", ["./b/shared.ts"]],
+  ])("skips code spans inside link and image labels in %j", (markdown, spans) => {
+    expect(extractInlineCodeSpans(markdown)).toEqual(spans);
+  });
 });
 
 describe("extractMarkdownLinkHrefs", () => {
@@ -135,6 +148,7 @@ describe("extractMarkdownLinkHrefs", () => {
     ["[a [b](x) [c \\[d](y) [e\\]](z)", ["x", "y", "z"]],
     ["[literal](\n\n./old/a.ts)\n\n[actual](./new/a.ts)", ["./new/a.ts"]],
     ["[a]( \n \n<./old/a.ts>) [b](\n./new/a.ts)", ["./new/a.ts"]],
+    ["- run `vp\n- [shared.ts](./a/shared.ts) or `b`", ["./a/shared.ts"]],
     [`See ${serializeComposerFileLink("pages/posts/[id].tsx")} now`, ["pages/posts/%5Bid%5D.tsx"]],
     ["[a](</tmp/one/a.ts >) [b]( /tmp/two/b.ts )", ["/tmp/one/a.ts ", "/tmp/two/b.ts"]],
   ])("extracts links from incomplete and nested text", (markdown, hrefs) => {
@@ -167,6 +181,18 @@ describe("resolveMarkdownFileLinkTarget", () => {
     expect(resolveMarkdownFileLinkTarget(href, "C:\\repo")).toBe(target);
   });
 
+  it("collapses ../ in a relative link against the markdown file's folder", () => {
+    expect(
+      resolveMarkdownFileLinkTarget("../operations/a.md:12", "/repo", "/repo/docs/internals"),
+    ).toBe("/repo/docs/operations/a.md:12");
+  });
+
+  it("keeps an absolute link's ../ for the filesystem to resolve", () => {
+    expect(
+      resolveMarkdownFileLinkTarget("/tmp/artifacts/link/../only.txt", "/repo", "/repo/docs"),
+    ).toBe("/tmp/artifacts/link/../only.txt");
+  });
+
   it("does not treat filename line references as external schemes", () => {
     expect(resolveMarkdownFileLinkTarget("script.ts:10", "/Users/julius/project")).toBe(
       "/Users/julius/project/script.ts:10",
@@ -196,5 +222,29 @@ describe("resolveMarkdownFileLinkTarget", () => {
         "/D:/Programme/t3code/apps/web/src/components/chat/OpenInPicker.tsx#L69",
       ),
     ).toBe("D:/Programme/t3code/apps/web/src/components/chat/OpenInPicker.tsx:69");
+  });
+});
+
+describe("INLINE_CODE_FILE_LINK_REGEX", () => {
+  // iOS compiles the source with ICU, which reads a bare `[` inside a class as a nested set and
+  // rejects the pattern: no inline code path was a file link in either iOS app.
+  it("has no unescaped bracket inside a character class", () => {
+    const source = INLINE_CODE_FILE_LINK_REGEX.source;
+    let inClass = false;
+    const nested: number[] = [];
+    for (let index = 0; index < source.length; index += 1) {
+      const char = source[index];
+      if (char === "\\") index += 1;
+      else if (char === "[" && inClass) nested.push(index);
+      else if (char === "[") inClass = true;
+      else if (char === "]") inClass = false;
+    }
+    expect(nested).toEqual([]);
+    expect(INLINE_CODE_FILE_LINK_REGEX.test("routes/[id]/+page.svelte")).toBe(true);
+  });
+
+  it("ignores escaped currency after ~\\ while keeping Windows home paths", () => {
+    expect(INLINE_CODE_FILE_LINK_REGEX.test("~\\$235/mo")).toBe(false);
+    expect(INLINE_CODE_FILE_LINK_REGEX.test("~\\@work\\notes.md")).toBe(true);
   });
 });

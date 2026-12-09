@@ -42,6 +42,7 @@ import * as HookInbox from "../hooks/HookInbox.ts";
 import * as EnvironmentLinks from "../environments/EnvironmentLinks.ts";
 import * as ManagedEndpointAllocations from "../environments/ManagedEndpointAllocations.ts";
 import * as ManagedEndpointProvider from "../environments/ManagedEndpointProvider.ts";
+import * as HostRequests from "../environments/HostRequests.ts";
 import * as ManagedTunnelLimits from "../environments/ManagedTunnelLimits.ts";
 import * as T3ChatAccounts from "../t3chat/T3ChatAccounts.ts";
 
@@ -121,6 +122,7 @@ describe("device listing compatibility", () => {
           }),
           Layer.mock(T3ChatAccounts.T3ChatAccounts, { available: false }),
           Layer.mock(ManagedTunnelLimits.ManagedTunnelLimits, {}),
+          Layer.mock(HostRequests.HostRequests, {}),
         ),
       ),
       Layer.provideMerge(
@@ -203,6 +205,7 @@ describe("Cloudflare rate-limit retry hint", () => {
           Layer.mock(Devices.Devices, {}),
           Layer.mock(T3ChatAccounts.T3ChatAccounts, { available: false }),
           Layer.mock(ManagedTunnelLimits.ManagedTunnelLimits, {}),
+          Layer.mock(HostRequests.HostRequests, {}),
         ),
       ),
       Layer.provideMerge(
@@ -329,6 +332,7 @@ describe("relay environment authentication", () => {
       create: () => Effect.die("unused create"),
       authenticate: () => Effect.fail(failure),
       revokeForEnvironmentPublicKey: () => Effect.die("unused revoke"),
+      pruneRevoked: Effect.die("unused pruneRevoked"),
     };
 
     return Effect.gen(function* () {
@@ -399,6 +403,7 @@ function layerRelayUnlinkTest(input?: {
           Effect.die("unexpected Live Activity preference update"),
         setHoldWebhooksWhileOffline: () => Effect.die("unused setHoldWebhooksWhileOffline"),
         revokeForUser: input?.revokeForUser ?? (() => Effect.succeed(false)),
+        pruneRevoked: Effect.die("unused pruneRevoked"),
       }),
     ),
     Layer.succeed(
@@ -407,6 +412,7 @@ function layerRelayUnlinkTest(input?: {
         create: () => Effect.die("unused create"),
         authenticate: () => Effect.die("unused authenticate"),
         revokeForEnvironmentPublicKey: input?.revokeCredential ?? (() => Effect.succeed(false)),
+        pruneRevoked: Effect.die("unused pruneRevoked"),
       }),
     ),
     Layer.succeed(
@@ -884,5 +890,65 @@ describe("relay environment unlink", () => {
         }),
       ),
     );
+  });
+});
+
+describe("host request creation rate limiting", () => {
+  it.effect("rejects rate-limited client IPs before invoking host request creation", () => {
+    let createCalls = 0;
+    const seenKeys: Array<string> = [];
+    const layerHandlers = RelayHttpApi.layerHostEnrollmentApi.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          Layer.succeed(RelayConfiguration.RelayConfiguration, relaySettings),
+          Layer.mock(HostRequests.HostRequests, {
+            create: () =>
+              Effect.sync(() => {
+                createCalls += 1;
+                throw new Error("should not reach hostRequests.create");
+              }),
+          }),
+          Layer.succeed(HostRequests.HostRequestRateLimiter, {
+            allowCreate: (key) =>
+              Effect.sync(() => {
+                seenKeys.push(key);
+                return false;
+              }),
+          }),
+        ),
+      ),
+    );
+    return Effect.gen(function* () {
+      const app = yield* Effect.acquireRelease(
+        Effect.sync(() =>
+          HttpRouter.toWebHandler(
+            HttpApiBuilder.layer(HttpApi.make("RelayApi").add(RelayApi.groups.hostEnrollment)).pipe(
+              Layer.provide(layerHandlers),
+              Layer.provide(HttpServer.layerServices),
+            ),
+            { disableLogger: true },
+          ),
+        ),
+        (app) => Effect.promise(() => app.dispose()),
+      );
+      const response = yield* Effect.promise(() =>
+        app.handler(
+          new Request("https://relay.example.test/v1/host-requests", {
+            method: "POST",
+            headers: {
+              "content-type": "application/json",
+              "cf-connecting-ip": "203.0.113.10",
+            },
+            body: JSON.stringify({ proof: "unverified-proof" }),
+          }),
+        ),
+      );
+      expect(response.status).toBe(429);
+      expect(response.headers.get("retry-after")).toBe(
+        String(HostRequests.HOST_REQUEST_CREATE_RATE_LIMIT.periodSeconds),
+      );
+      expect(seenKeys).toEqual(["203.0.113.10"]);
+      expect(createCalls).toBe(0);
+    }).pipe(Effect.scoped);
   });
 });
