@@ -4,6 +4,7 @@ import {
   markdownCodeRanges,
   markdownLinkLabelRanges,
   markdownHtmlTags,
+  markdownHtmlFenceRanges,
   decodeMarkdownDestination,
   markdownReferenceDefinitionUrls,
   markdownReferenceDefinitionsForFragments,
@@ -197,6 +198,8 @@ export const markdownWithMultilineFileLinks = (markdown: string) =>
 function nativeHtmlFenceSource(markdown: string): string {
   if (!/<(?:details|summary)(?=[\s/>])/i.test(markdown) || !/`{3}|~{3}/.test(markdown))
     return markdown;
+  const fences = markdownHtmlFenceRanges(markdown);
+  if (fences.length === 0) return markdown;
   let result = "";
   let cursor = 0;
   const append = (text: string) => {
@@ -206,7 +209,7 @@ function nativeHtmlFenceSource(markdown: string): string {
   const literalRanges = markdownCodeRanges(markdown);
   let rangeIndex = 0;
   let literalEnd = 0;
-  // Raw HTML blocks swallow fence openers through the first blank line in native.
+  const tags = [];
   for (const tag of markdownHtmlTags(markdown)) {
     // A tag's own exclusion starts at the tag; enclosing code starts before it.
     while (literalRanges[rangeIndex] && literalRanges[rangeIndex]![0] < tag.index) {
@@ -216,6 +219,37 @@ function nativeHtmlFenceSource(markdown: string): string {
     if (literalEnd >= tag.index + tag[0].length) continue;
     if (isEscapedAt(markdown, tag.index) || !/^<\/?(?:details|summary)(?=[\s/>])/i.test(tag[0]))
       continue;
+    tags.push(tag);
+  }
+  const wrappers: Array<readonly [number, number]> = [];
+  const open = new Map<string, number[]>();
+  for (const tag of tags) {
+    const name = /^<\/?(details|summary)/i.exec(tag[0])![1]!.toLowerCase();
+    const stack = open.get(name) ?? [];
+    if (tag[0].startsWith("</")) {
+      const start = stack.pop();
+      if (start !== undefined) wrappers.push([start, tag.index + tag[0].length]);
+    } else if (!tag[0].endsWith("/>")) stack.push(tag.index);
+    open.set(name, stack);
+  }
+  for (const stack of open.values())
+    for (const start of stack) wrappers.push([start, markdown.length]);
+  wrappers.sort(([a], [b]) => a - b);
+  const unwrapped: Array<[number, number]> = [];
+  let fenceIndex = 0;
+  for (const [start, end] of wrappers) {
+    while (fences[fenceIndex] && fences[fenceIndex]![0] < start) fenceIndex++;
+    if (!fences[fenceIndex] || fences[fenceIndex]![0] >= end) continue;
+    const last = unwrapped.at(-1);
+    if (last && start <= last[1]) last[1] = Math.max(last[1], end);
+    else unwrapped.push([start, end]);
+  }
+  let wrapperIndex = 0;
+  // A raw HTML wrapper hides its fence until the first blank line in native.
+  for (const tag of tags) {
+    while (unwrapped[wrapperIndex] && unwrapped[wrapperIndex]![1] <= tag.index) wrapperIndex++;
+    const range = unwrapped[wrapperIndex];
+    if (!range || tag.index < range[0] || tag.index + tag[0].length > range[1]) continue;
     append(markdown.slice(cursor, tag.index));
     append(tag[0].match(/\r\n|[\r\n]/g)?.join(" ") ?? "");
     cursor = tag.index + tag[0].length;
@@ -990,7 +1024,8 @@ function rewriteImageUrls(
         const nativeUrl = parsed?.url.startsWith("//") ? `https:${parsed.url}` : parsed?.url;
         const replacement = imageDestination(
           parsed
-            ? (replacements.get(parsed.url) ?? (normalizeForNative ? nativeUrl : undefined))
+            ? (replacements.get(parsed.url) ??
+                (normalizeForNative ? nativeUrl?.replace(/\\/g, "\\\\") : undefined))
             : undefined,
         );
         if (parsed !== null && replacement !== undefined) {

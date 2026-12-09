@@ -998,11 +998,14 @@ function MessageImage(props: {
   }
 
   if (resolved.kind === "direct-image") {
+    const index = gallery.indexByUrl.get(image.url);
+    const item = index === undefined ? undefined : gallery.items[index];
+    const uri = item && "url" in item ? item.url : resolved.uri;
     return (
       <DirectMessageImage
         environmentId={threadRef.environmentId}
         sourceUrl={image.url}
-        uri={resolved.uri}
+        uri={uri}
         svg={resolved.svg}
         title={resolved.title}
         alt={resolved.alt}

@@ -113,6 +113,7 @@ function htmlTags(content: string): RegExpExecArray[] {
   const tags: RegExpExecArray[] = [];
   let htmlRanges: Array<readonly [number, number]> | undefined;
   let htmlIndex = 0;
+  let missingCommentEnd = false;
   const htmlRangeAt = (index: number) => {
     if (htmlRanges === undefined) {
       htmlRanges = [];
@@ -138,8 +139,9 @@ function htmlTags(content: string): RegExpExecArray[] {
     let restart = -1;
     if (isEscaped(content, tag.index) && htmlRangeAt(tag.index) === undefined) continue;
     if (tag[0] === "<!--") {
-      const close = content.indexOf("-->", HTML_TAG_OPEN.lastIndex);
+      const close = missingCommentEnd ? -1 : content.indexOf("-->", HTML_TAG_OPEN.lastIndex);
       if (close < 0) {
+        missingCommentEnd = true;
         const range = htmlRangeAt(tag.index);
         if (range === undefined) continue;
         end = range[1];
@@ -361,7 +363,7 @@ function containerFenceEnd(content: string, opening: RegExpExecArray, prefix: st
 
 function htmlCodeRanges(content: string, tags: RegExpExecArray[]) {
   // An HTML block such as <details> can also contain Markdown fences and code spans.
-  const codeRanges: Array<{ start: number; end: number }> = [];
+  const codeRanges: Array<{ start: number; end: number; fenced: boolean }> = [];
   const delimiters = [...content.matchAll(/`+|~{3,}/g)];
   if (delimiters.length === 0) return codeRanges;
   const prefixes = new Map<number, string | null>();
@@ -447,17 +449,35 @@ function htmlCodeRanges(content: string, tags: RegExpExecArray[]) {
     }
     if (closingIndex === -1) {
       if (!fenced) continue;
-      codeRanges.push({ start: opening.index, end: fenceEnd });
+      codeRanges.push({ start: opening.index, end: fenceEnd, fenced });
       lastCodeEnd = fenceEnd;
       while (delimiters[index + 1] && delimiters[index + 1]!.index < fenceEnd) index += 1;
       continue;
     }
     const closing = delimiters[closingIndex]!;
     lastCodeEnd = closing.index + closing[0].length;
-    codeRanges.push({ start: openerStart, end: lastCodeEnd });
+    codeRanges.push({ start: openerStart, end: lastCodeEnd, fenced });
     index = closingIndex;
   }
   return codeRanges;
+}
+
+export function markdownHtmlFenceRanges(
+  markdown: string,
+): ReadonlyArray<readonly [number, number]> {
+  const [bom, source] = splitLeadingBom(markdown);
+  const ranges: Array<readonly [number, number]> = [];
+  const visit = (node: MarkdownNode) => {
+    if (node.type === "html" && node.position) {
+      const offset = node.position.start.offset!;
+      const content = source.slice(offset, node.position.end.offset);
+      for (const range of htmlCodeRanges(content, htmlTags(content)))
+        if (range.fenced)
+          ranges.push([bom.length + offset + range.start, bom.length + offset + range.end]);
+    } else if ("children" in node) node.children.forEach(visit);
+  };
+  visit(parse(source));
+  return ranges;
 }
 
 export function markdownHtmlTags(content: string): RegExpExecArray[] {
@@ -789,12 +809,20 @@ function transformNativeMarkdown(
           const [, prefix = "", header = "", ending = "\n", markers = "", delimiter = ""] =
             /^([ \t>]*)([^\r\n]*)(\r\n|\r|\n)([ \t>]*)([^\r\n]*)/.exec(source.slice(lineStart)) ??
             [];
+          const headerNeedsPipe =
+            header.includes("|") && /^(?:\d+[.)](?:[ \t]|$)|[-+*][ \t]*$)/.test(header);
           if (previous?.type === "paragraph" && previous.position?.end.line === start.line - 1) {
             // Replace only the container prefix, leaving cell edits disjoint from the table break.
             edits.push({
               start: lineStart,
               end: lineStart + prefix.length,
-              content: `${markers.trimEnd()}${lineEndingBefore(source, lineStart)}${markers}${header.includes("|") && /^(?:\d+[.)](?:[ \t]|$)|[-+*][ \t]*$)/.test(header) ? "| " : ""}`,
+              content: `${markers.trimEnd()}${lineEndingBefore(source, lineStart)}${markers}${headerNeedsPipe ? "| " : ""}`,
+            });
+          } else if (headerNeedsPipe && start.offset === lineStart + prefix.length) {
+            edits.push({
+              start: lineStart + prefix.length,
+              end: lineStart + prefix.length,
+              content: "| ",
             });
           }
           const next = node.children[index + 1] ?? nextBlock;

@@ -1314,9 +1314,14 @@ private constructor(
           }
           while (i < lines.size) {
             val cur = lines[i]
-            if (startsTable(lines, i)) break
             val u = UL_RE.matchEntire(cur)
             val o = if (u == null) OL_RE.matchEntire(cur) else null
+            val sourceIndent = indentation(cur)
+            val continuation = if (u == null && o == null) {
+              listIndents.lastOrNull { sourceIndent >= it.content }
+            } else null
+            if (startsTable(lines, i) &&
+              (continuation == null || sourceIndent < continuation.content + 4)) break
             if (u == null && o == null) {
               if (itemStart < 0 || !continuesItem(i)) break
               if (itemBreak || context.softBreaks) {

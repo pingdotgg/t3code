@@ -568,7 +568,8 @@ static const NSUInteger kT3BlockViewPoolLimit = 3;
       }
     }
   }
-  [T3LinkDestinations(entries) enumerateKeysAndObjectsUsingBlock:^(NSString *alias, NSString *destination, BOOL *stop) {
+  NSDictionary<NSString *, NSString *> *destinations = T3LinkDestinations(entries);
+  [destinations enumerateKeysAndObjectsUsingBlock:^(NSString *alias, NSString *destination, BOOL *stop) {
     for (LinkVariantConfig *variant in all) {
       NSRegularExpression *pattern = [NSRegularExpression regularExpressionWithPattern:variant.pattern options:0 error:nil];
       if ([pattern firstMatchInString:destination options:0 range:NSMakeRange(0, destination.length)] == nil) continue;
@@ -584,7 +585,7 @@ static const NSUInteger kT3BlockViewPoolLimit = 3;
     }
   }];
   StyleConfig *config = _config;
-  if (variants.count > 0 || mapped.count > 0) {
+  if (variants.count > 0 || mapped.count > 0 || destinations.count > 0) {
     config = [_config copy];
     [config setLinkVariants:[mapped arrayByAddingObjectsFromArray:all]];
   }
@@ -1859,6 +1860,7 @@ static void T3UpdateNestedViewports(UIView *view, ENRMVisibleArea *area, BOOL fo
     return;
   }
   _config = config;
+  if (_segmentViews.count > 0) _recreateSegments = YES;
   [self setNeedsRender];
 }
 
