@@ -1602,26 +1602,40 @@ function OpenCommandPaletteDialog(props: {
   }
 
   const desktopBridge = window.desktopBridge;
-  if (desktopBridge?.chooseCustomFrontend) {
-    const chooseCustomFrontend = desktopBridge.chooseCustomFrontend;
+  if (desktopBridge?.chooseCustomFrontend && desktopBridge.restoreBundledFrontend) {
+    const { chooseCustomFrontend, restoreBundledFrontend } = desktopBridge;
     actionItems.push({
-      kind: "action",
-      value: "action:use-custom-frontend",
-      searchTerms: ["custom frontend", "development server", "build folder", "fork", "dev"],
-      title: gt`Use custom frontend…`,
+      kind: "submenu",
+      value: "action:custom-frontend",
+      searchTerms: ["custom frontend", "development server", "build folder", "fork", "bundled"],
+      title: gt`Custom frontend`,
       icon: <AppWindowIcon className={ITEM_ICON_CLASS} />,
-      run: () => chooseCustomFrontend(),
-    });
-  }
-  if (desktopBridge?.restoreBundledFrontend && isRunningCustomFrontend()) {
-    const restoreBundledFrontend = desktopBridge.restoreBundledFrontend;
-    actionItems.push({
-      kind: "action",
-      value: "action:restore-bundled-frontend",
-      searchTerms: ["custom frontend", "bundled frontend", "restore", "default", "reset"],
-      title: gt`Restore bundled frontend`,
-      icon: <RotateCcwIcon className={ITEM_ICON_CLASS} />,
-      run: () => restoreBundledFrontend(),
+      addonIcon: <AppWindowIcon className={ADDON_ICON_CLASS} />,
+      groups: [
+        {
+          value: "custom-frontend",
+          label: gt`Custom frontend`,
+          items: [
+            {
+              kind: "action",
+              value: "action:use-custom-frontend",
+              searchTerms: ["configure", "use", "choose", "development server", "build folder"],
+              title: gt`Configure…`,
+              icon: <AppWindowIcon className={ITEM_ICON_CLASS} />,
+              run: () => chooseCustomFrontend(),
+            },
+            {
+              kind: "action",
+              value: "action:restore-bundled-frontend",
+              searchTerms: ["restore", "bundled", "default", "reset"],
+              title: gt`Restore bundled frontend`,
+              disabled: !isRunningCustomFrontend(),
+              icon: <RotateCcwIcon className={ITEM_ICON_CLASS} />,
+              run: () => restoreBundledFrontend(),
+            },
+          ],
+        },
+      ],
     });
   }
 
