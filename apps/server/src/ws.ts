@@ -3221,7 +3221,7 @@ export const layerWsRpc = (
           ),
         [WS_METHODS.forkUpdaterSubscribe]: (_input) => forkUpdater.subscribe(),
         [WS_METHODS.forkUpdaterCheck]: (_input) => forkUpdater.check(),
-        [WS_METHODS.forkUpdaterRestart]: (_input) => forkUpdater.restart(),
+        [WS_METHODS.forkUpdaterRestart]: (input) => forkUpdater.restart(input),
         [WS_METHODS.secretsAnswerRequest]: (input) =>
           Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
             Effect.andThen(secretRequests.answer(input)),

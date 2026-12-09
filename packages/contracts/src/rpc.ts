@@ -2627,7 +2627,7 @@ const WsForkUpdaterCheckRpc = Rpc.make(WS_METHODS.forkUpdaterCheck, {
 });
 
 const WsForkUpdaterRestartRpc = Rpc.make(WS_METHODS.forkUpdaterRestart, {
-  payload: Schema.Struct({}),
+  payload: Schema.Struct({ fetchUpstream: Schema.optional(Schema.Boolean) }),
   success: ForkUpdaterState,
   error: Schema.Union([ForkUpdaterError, EnvironmentAuthorizationError]),
 });

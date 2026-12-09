@@ -13,6 +13,7 @@ import { useEnvironmentProviders, useEnvironments } from "~/state/environments";
 import { serverEnvironment } from "~/state/server";
 import { useEnvironmentsWithScope } from "~/state/session";
 import { useAtomCommand } from "~/state/use-atom-command";
+import type { UpdateEverythingInclude } from "./sidebar/updateEverything.logic";
 import {
   canOneClickUpdateProviderCandidate,
   collectProviderUpdateCandidates,
@@ -94,9 +95,22 @@ export function useProviderUpdates() {
       : [];
   });
 
-  const updateAll = async ({ quiet = false }: { readonly quiet?: boolean } = {}) => {
+  const updateAll = async ({
+    quiet = false,
+    include,
+  }: { readonly quiet?: boolean; readonly include?: UpdateEverythingInclude } = {}) => {
+    const selectedMachines = include
+      ? machines
+          .map((machine) => ({
+            ...machine,
+            candidates: machine.candidates.filter((candidate) =>
+              include.provider(machine.environmentId, candidate.instanceId),
+            ),
+          }))
+          .filter((machine) => machine.candidates.length > 0)
+      : machines;
     const runs = await Promise.all(
-      machines.flatMap(({ environmentId, label, candidates }) =>
+      selectedMachines.flatMap(({ environmentId, label, candidates }) =>
         candidates.map(async (candidate): Promise<ProviderUpdateRun> => ({
           environmentId,
           machineLabel: label,

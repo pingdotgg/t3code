@@ -29,6 +29,7 @@ export const ForkUpdaterState = Schema.Struct({
   runningSha: Schema.NullOr(Schema.String),
   headSha: Schema.NullOr(Schema.String),
   aheadCount: NonNegativeInt,
+  upstreamCount: NonNegativeInt,
   error: Schema.NullOr(Schema.String),
   progress: Schema.NullOr(ForkUpdaterProgress),
 });

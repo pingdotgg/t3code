@@ -72,6 +72,7 @@ const writeConfig = Effect.fnUntraced(function* (input: {
   readonly builtSha: string;
   readonly branches: Record<string, string>;
   readonly rebuildCommand?: string;
+  readonly upstreamRebuildCommand?: string;
 }) {
   const fileSystem = yield* FileSystem.FileSystem;
   yield* fileSystem.writeFileString(
@@ -80,6 +81,7 @@ const writeConfig = Effect.fnUntraced(function* (input: {
       {
         repoDir: input.repoDir,
         rebuildCommand: input.rebuildCommand ?? "true",
+        upstreamRebuildCommand: input.upstreamRebuildCommand,
         builtSha: input.builtSha,
         branches: input.branches,
       },
@@ -145,14 +147,18 @@ function makeSuccessfulHandle() {
 const makeRecordingSpawner = Effect.fnUntraced(function* () {
   const native = yield* ChildProcessSpawner.ChildProcessSpawner;
   const bashCommands: Array<ChildProcess.StandardCommand> = [];
+  const gitCommands: Array<ChildProcess.StandardCommand> = [];
   const spawner = ChildProcessSpawner.make((command) => {
     if (command._tag === "StandardCommand" && command.command === "/bin/bash") {
       bashCommands.push(command);
       return Effect.succeed(makeSuccessfulHandle());
     }
+    if (command._tag === "StandardCommand" && command.command === "git") {
+      gitCommands.push(command);
+    }
     return native.spawn(command);
   });
-  return { bashCommands, spawner };
+  return { bashCommands, gitCommands, spawner };
 });
 
 describe("ForkUpdaterService", () => {
@@ -316,6 +322,141 @@ describe("ForkUpdaterService", () => {
         rebuildCommand,
       ]);
       assert.equal(command?.options.cwd, fixture.root);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("reports upstream-only commits as ready without fork branch commits", () =>
+    Effect.gen(function* () {
+      const fixture = yield* makeGitRepoFixture();
+      yield* setEnvScoped("T3_FORK_UPDATER_CONFIG", fixture.configPath);
+      yield* setEnvScoped("T3_FORK_REPO_DIR", undefined);
+      yield* setEnvScoped("T3_FORK_UPDATE_PREVIEW", undefined);
+      yield* setEnvScoped("T3_FORK_UPDATE_STATUS", `${fixture.root}/status.json`);
+      yield* writeConfig({
+        path: fixture.configPath,
+        repoDir: fixture.root,
+        builtSha: fixture.initialSha,
+        branches: { main: fixture.initialSha },
+      });
+      const fileSystem = yield* FileSystem.FileSystem;
+      yield* fixture.git(["checkout", "-q", "-b", "upstream-work", fixture.initialSha]);
+      yield* fileSystem.writeFileString(`${fixture.root}/upstream.txt`, "one\n");
+      yield* fixture.git(["add", "upstream.txt"]);
+      yield* fixture.git(["commit", "-q", "-m", "upstream one"]);
+      yield* fileSystem.writeFileString(`${fixture.root}/upstream.txt`, "two\n");
+      yield* fixture.git(["add", "upstream.txt"]);
+      yield* fixture.git(["commit", "-q", "-m", "upstream two"]);
+      const upstreamSha = yield* fixture.git(["rev-parse", "HEAD"]);
+      yield* fixture.git(["update-ref", "refs/remotes/upstream/main", upstreamSha]);
+      yield* fixture.git(["checkout", "-q", "main"]);
+
+      yield* Effect.gen(function* () {
+        const service = yield* ForkUpdaterService.ForkUpdaterService;
+        const state = yield* service.check();
+        assert.equal(state.phase, "ready");
+        assert.equal(state.aheadCount, 0);
+        assert.equal(state.upstreamCount, 2);
+      }).pipe(Effect.provide(serviceLayer));
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("launches the upstream rebuild command when fetchUpstream is requested", () =>
+    Effect.gen(function* () {
+      const fixture = yield* makeGitRepoFixture();
+      yield* setEnvScoped("T3_FORK_UPDATER_CONFIG", fixture.configPath);
+      yield* setEnvScoped("T3_FORK_REPO_DIR", undefined);
+      yield* setEnvScoped("T3_FORK_UPDATE_PREVIEW", undefined);
+      yield* setEnvScoped("T3_FORK_UPDATE_STATUS", `${fixture.root}/status.json`);
+      const rebuildCommand = "touch /tmp/fork-updater-normal";
+      const upstreamRebuildCommand = "touch /tmp/fork-updater-upstream";
+      yield* writeConfig({
+        path: fixture.configPath,
+        repoDir: fixture.root,
+        builtSha: fixture.initialSha,
+        branches: { main: fixture.initialSha },
+        rebuildCommand,
+        upstreamRebuildCommand,
+      });
+      const recording = yield* makeRecordingSpawner();
+      const layer = ForkUpdaterService.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            schedulerLayer,
+            Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, recording.spawner),
+          ),
+        ),
+      );
+
+      yield* Effect.gen(function* () {
+        const service = yield* ForkUpdaterService.ForkUpdaterService;
+        const restarting = yield* service.restart({ fetchUpstream: true });
+        assert.equal(restarting.phase, "rebuilding");
+      }).pipe(Effect.provide(layer));
+
+      assert.equal(recording.bashCommands.length, 1);
+      assert.equal(recording.bashCommands[0]?.args.at(-1), upstreamRebuildCommand);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("errors when fetchUpstream has no configured upstream rebuild command", () =>
+    Effect.gen(function* () {
+      const fixture = yield* makeGitRepoFixture();
+      yield* setEnvScoped("T3_FORK_UPDATER_CONFIG", fixture.configPath);
+      yield* setEnvScoped("T3_FORK_REPO_DIR", undefined);
+      yield* setEnvScoped("T3_FORK_UPDATE_PREVIEW", undefined);
+      yield* setEnvScoped("T3_FORK_UPDATE_STATUS", `${fixture.root}/status.json`);
+      yield* writeConfig({
+        path: fixture.configPath,
+        repoDir: fixture.root,
+        builtSha: fixture.initialSha,
+        branches: { main: fixture.initialSha },
+      });
+
+      yield* Effect.gen(function* () {
+        const service = yield* ForkUpdaterService.ForkUpdaterService;
+        const state = yield* service.restart({ fetchUpstream: true });
+        assert.equal(state.phase, "error");
+        assert.equal(state.error, "Fork rebuild with upstream isn't configured");
+      }).pipe(Effect.provide(serviceLayer));
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("fetches upstream at most once every thirty minutes", () =>
+    Effect.gen(function* () {
+      const fixture = yield* makeGitRepoFixture();
+      yield* setEnvScoped("T3_FORK_UPDATER_CONFIG", fixture.configPath);
+      yield* setEnvScoped("T3_FORK_REPO_DIR", undefined);
+      yield* setEnvScoped("T3_FORK_UPDATE_PREVIEW", undefined);
+      yield* setEnvScoped("T3_FORK_UPDATE_STATUS", `${fixture.root}/status.json`);
+      yield* writeConfig({
+        path: fixture.configPath,
+        repoDir: fixture.root,
+        builtSha: fixture.initialSha,
+        branches: { main: fixture.initialSha },
+      });
+      const recording = yield* makeRecordingSpawner();
+      const layer = ForkUpdaterService.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            schedulerLayer,
+            Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, recording.spawner),
+          ),
+        ),
+      );
+      const fetchCount = () =>
+        recording.gitCommands.filter((command) => command.args[0] === "fetch").length;
+
+      yield* Effect.gen(function* () {
+        const service = yield* ForkUpdaterService.ForkUpdaterService;
+        yield* service.check();
+        assert.equal(fetchCount(), 1);
+        yield* TestClock.adjust("29 minutes");
+        yield* service.check();
+        assert.equal(fetchCount(), 1);
+        yield* TestClock.adjust("1 minutes");
+        yield* service.check();
+        assert.equal(fetchCount(), 2);
+      }).pipe(Effect.provide(layer));
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 

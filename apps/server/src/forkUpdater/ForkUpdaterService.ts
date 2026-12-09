@@ -24,10 +24,11 @@ function runGit(
   spawnerOpt: Option.Option<ChildProcessSpawner.ChildProcessSpawner["Service"]>,
   cwd: string,
   args: ReadonlyArray<string>,
+  timeout: Duration.Duration = Duration.seconds(3),
 ): Effect.Effect<string | null> {
   if (Option.isNone(spawnerOpt)) return Effect.succeed(null);
   return spawnerOpt.value.string(ChildProcess.make("git", [...args], { cwd })).pipe(
-    Effect.timeout(Duration.seconds(3)),
+    Effect.timeout(timeout),
     Effect.map((stdout) => {
       const trimmed = stdout.trim();
       return trimmed.length > 0 ? trimmed : null;
@@ -61,7 +62,9 @@ export class ForkUpdaterService extends Context.Service<
   {
     readonly subscribe: () => Stream.Stream<ForkUpdaterState, ForkUpdaterError>;
     readonly check: () => Effect.Effect<ForkUpdaterState, ForkUpdaterError>;
-    readonly restart: () => Effect.Effect<ForkUpdaterState, ForkUpdaterError>;
+    readonly restart: (input?: {
+      readonly fetchUpstream?: boolean | undefined;
+    }) => Effect.Effect<ForkUpdaterState, ForkUpdaterError>;
   }
 >()("t3/forkUpdater/ForkUpdaterService") {}
 
@@ -87,6 +90,7 @@ const make = Effect.gen(function* () {
         runningSha: config.builtSha,
         headSha: config.builtSha,
         aheadCount: NonNegativeInt.make(0),
+        upstreamCount: NonNegativeInt.make(0),
         error: null,
         progress: null,
       };
@@ -106,14 +110,23 @@ const make = Effect.gen(function* () {
     }
     const headSha =
       (yield* runGit(spawnerOpt, repoRoot, ["rev-parse", "fork/live"])) ?? config.builtSha;
+    const upstreamCountRaw = yield* runGit(spawnerOpt, repoRoot, [
+      "rev-list",
+      "--count",
+      "refs/heads/main..refs/remotes/upstream/main",
+    ]);
+    const upstreamCountParsed = upstreamCountRaw ? Number.parseInt(upstreamCountRaw, 10) : 0;
+    const upstreamCount =
+      Number.isFinite(upstreamCountParsed) && upstreamCountParsed > 0 ? upstreamCountParsed : 0;
 
     return {
       enabled: true,
-      phase: aheadCount > 0 ? "ready" : "idle",
+      phase: aheadCount > 0 || upstreamCount > 0 ? "ready" : "idle",
       branch: "fork/live",
       runningSha: config.builtSha,
       headSha,
       aheadCount: NonNegativeInt.make(aheadCount),
+      upstreamCount: NonNegativeInt.make(upstreamCount),
       error: null,
       progress: null,
     };
@@ -135,6 +148,7 @@ const make = Effect.gen(function* () {
     runningSha,
     headSha: runningSha,
     aheadCount: NonNegativeInt.make(previewPhase === "ready" ? 2 : 0),
+    upstreamCount: NonNegativeInt.make(previewPhase === "ready" ? 12 : 0),
     error: null,
     progress: null,
   };
@@ -147,6 +161,7 @@ const make = Effect.gen(function* () {
           enabled: true,
           phase: previewPhase,
           aheadCount: NonNegativeInt.make(previewPhase === "ready" ? 2 : 0),
+          upstreamCount: NonNegativeInt.make(previewPhase === "ready" ? 12 : 0),
           error: null,
           progress: null,
         }
@@ -155,6 +170,7 @@ const make = Effect.gen(function* () {
   const stateRef = yield* Ref.make<ForkUpdaterState>(initialState);
   const detachedRebuildStartedAtRef = yield* Ref.make(Option.none<number>());
   const rebuildSourceRef = yield* Ref.make(Option.none<"detached" | "status" | "command">());
+  const lastUpstreamFetchAttemptAtRef = yield* Ref.make(Option.none<number>());
 
   const publish = Effect.fnUntraced(function* (next: ForkUpdaterState) {
     yield* Ref.set(stateRef, next);
@@ -172,6 +188,7 @@ const make = Effect.gen(function* () {
       next.headSha !== current.headSha ||
       next.runningSha !== current.runningSha ||
       next.aheadCount !== current.aheadCount ||
+      next.upstreamCount !== current.upstreamCount ||
       next.branch !== current.branch ||
       next.error !== current.error ||
       next.progress?.stage !== current.progress?.stage ||
@@ -263,6 +280,18 @@ const make = Effect.gen(function* () {
         yield* Ref.set(detachedRebuildStartedAtRef, Option.none());
         yield* Ref.set(rebuildSourceRef, Option.none());
       }
+      if (config && current.phase !== "rebuilding") {
+        const lastFetchAttempt = yield* Ref.get(lastUpstreamFetchAttemptAtRef);
+        if (Option.isNone(lastFetchAttempt) || now - lastFetchAttempt.value >= 30 * 60 * 1000) {
+          yield* Ref.set(lastUpstreamFetchAttemptAtRef, Option.some(now));
+          yield* runGit(
+            spawnerOpt,
+            config.repoDir,
+            ["fetch", "-q", "--no-tags", "upstream", "+refs/heads/main:refs/remotes/upstream/main"],
+            Duration.seconds(60),
+          );
+        }
+      }
       const override = parsePreviewOverride();
       if (override !== null) {
         return yield* publish({
@@ -270,6 +299,7 @@ const make = Effect.gen(function* () {
           enabled: true,
           phase: override,
           aheadCount: NonNegativeInt.make(override === "ready" ? 2 : 0),
+          upstreamCount: NonNegativeInt.make(override === "ready" ? 12 : 0),
           error: null,
           progress: null,
         });
@@ -300,6 +330,7 @@ const make = Effect.gen(function* () {
         runningSha,
         headSha: headSha ?? current.headSha,
         aheadCount: NonNegativeInt.make(aheadCount),
+        upstreamCount: NonNegativeInt.make(0),
         error: null,
         progress: null,
       };
@@ -308,7 +339,7 @@ const make = Effect.gen(function* () {
   );
 
   const restart: ForkUpdaterService["Service"]["restart"] = Effect.fn("ForkUpdaterService.restart")(
-    function* () {
+    function* (input = {}) {
       const current = yield* Ref.get(stateRef);
       if (current.phase === "rebuilding") return current;
       const rebuilding: ForkUpdaterState = {
@@ -333,6 +364,16 @@ const make = Effect.gen(function* () {
             error: "Fork rebuild failed to start: configured repository is unavailable",
           });
         }
+        const rebuildCommand =
+          input.fetchUpstream === true ? config.upstreamRebuildCommand : config.rebuildCommand;
+        if (rebuildCommand === undefined) {
+          return yield* publish({
+            ...rebuilding,
+            phase: "error",
+            error: "Fork rebuild with upstream isn't configured",
+            progress: null,
+          });
+        }
         yield* Ref.set(detachedRebuildStartedAtRef, Option.some(yield* Clock.currentTimeMillis));
         yield* Ref.set(rebuildSourceRef, Option.some("detached"));
         const spawnError = yield* spawnerOpt.value
@@ -343,7 +384,7 @@ const make = Effect.gen(function* () {
                 "-c",
                 'set -m; nohup /bin/zsh -lc "$1" </dev/null >/dev/null 2>&1 & disown',
                 "fork-updater",
-                config.rebuildCommand,
+                rebuildCommand,
               ],
               { cwd: configuredRepoRoot },
             ),

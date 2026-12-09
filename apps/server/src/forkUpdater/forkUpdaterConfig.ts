@@ -7,6 +7,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 export const ForkUpdaterConfig = Schema.Struct({
   repoDir: Schema.String,
   rebuildCommand: Schema.String,
+  upstreamRebuildCommand: Schema.optional(Schema.String),
   builtSha: Schema.String,
   branches: Schema.Record(Schema.String, Schema.String),
 });
