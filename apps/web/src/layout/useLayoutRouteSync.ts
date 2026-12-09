@@ -50,6 +50,7 @@ function navigateToTab(
   content: LayoutTabContent,
   replace: boolean,
 ): boolean {
+  // A page tab returns to its own saved filters, scope, and section.
   if (isLayoutPageContent(content)) {
     void navigate({ href: layoutPageHref(content), replace });
     return true;
