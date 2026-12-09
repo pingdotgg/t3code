@@ -51,7 +51,7 @@ function actions(available: boolean, mode: typeof settings.mode = "hold") {
     state: { phase: "idle" as const, error: null, errorAction: null },
     start: vi.fn(async () => {}),
     stop,
-    bindStop: () => stop,
+    bindRecording: () => ({ stop, cancel: () => {} }),
     cancel: vi.fn(),
   };
 }
