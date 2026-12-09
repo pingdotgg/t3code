@@ -55,8 +55,11 @@ function alertOnFailure(failureTitle: string, result: AtomCommandResult<unknown,
   }
 }
 
-/** Confirms, then ends the thread's guest link. The thread, its share sheet and Settings use it. */
-export function useStopGuestSharing(threadRef: ScopedThreadRef | null) {
+/**
+ * Confirms, then ends the thread's guest link. The thread, its share sheet and Settings use it.
+ * `stopping` is true while the request runs, so a caller can hold back a new link until it ends.
+ */
+export function useStopGuestSharing(threadRef: ScopedThreadRef | null, onStopped?: () => void) {
   const gt = useGT();
   const canOperate = useEnvironmentScope(
     threadRef?.environmentId ?? null,
@@ -79,11 +82,12 @@ export function useStopGuestSharing(threadRef: ScopedThreadRef | null) {
           input: { threadId: threadRef.threadId },
         }).then((result) => {
           setBusy(false);
+          if (result._tag === "Success") onStopped?.();
           alertOnFailure(gt`Could not stop sharing`, result);
         });
       },
     });
-  return { stopSharing, disabled };
+  return { stopSharing, disabled, stopping: busy };
 }
 
 /**

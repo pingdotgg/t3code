@@ -71,8 +71,13 @@ export function ThreadGuestShareSheet({ route }: StaticScreenProps<GuestShareTar
   const createGuestShare = useAtomCommand(serverEnvironment.createGuestShare, {
     reportFailure: false,
   });
-  const { stopSharing, disabled: stopSharingDisabled } = useStopGuestSharing(threadRef);
   const [state, setState] = useState<CreateState>({ status: "idle" });
+  // The thread may not have the new link yet, so a stop clears the shown link itself.
+  const {
+    stopSharing,
+    disabled: stopSharingDisabled,
+    stopping,
+  } = useStopGuestSharing(threadRef, () => setState({ status: "idle" }));
   const [copiedAtMs, setCopiedAtMs] = useState<number | null>(null);
   const copyFeedbackEnded = useDeadlinePassed(
     copiedAtMs === null ? null : copiedAtMs + COPY_FEEDBACK_DURATION_MS,
@@ -84,6 +89,8 @@ export function ThreadGuestShareSheet({ route }: StaticScreenProps<GuestShareTar
   usePreventRemove(creating, () => {});
 
   const create = async () => {
+    // A stop still on its way would end the new link.
+    if (stopping) return;
     if (hasPendingMessages) {
       Dialog.alert(gt`Guest messages are waiting`, m(PENDING_MESSAGES_NOTICE));
       return;
@@ -232,20 +239,20 @@ export function ThreadGuestShareSheet({ route }: StaticScreenProps<GuestShareTar
             tone="primary"
             fullWidth
             loading={creating}
-            disabled={!canCreate || !threadLoaded || hasPendingMessages}
+            disabled={!canCreate || !threadLoaded || hasPendingMessages || stopping}
             onPress={() => void create()}
           />
-          {guestShare !== null ? (
-            <Button
-              label={gt`Stop sharing`}
-              tone="danger"
-              fullWidth
-              disabled={creating || stopSharingDisabled}
-              onPress={stopSharing}
-            />
-          ) : null}
         </>
       )}
+      {guestShare !== null || createdLink !== null ? (
+        <Button
+          label={gt`Stop sharing`}
+          tone="danger"
+          fullWidth
+          disabled={creating || stopSharingDisabled}
+          onPress={stopSharing}
+        />
+      ) : null}
     </ScrollView>
   );
 

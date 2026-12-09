@@ -80,8 +80,13 @@ export function ThreadGuestShareScreen() {
   const hasPendingMessages =
     guestShare?.messages.some((message) => message.status === "pending") ?? false;
   const canCreate = useAtomValue(serverEnvironment.createGuestShare.permissionAtom(environmentId));
-  const { stopSharing, disabled: stopSharingDisabled } = useStopGuestSharing(threadRef);
   const [state, setState] = useState<CreateState>({ status: "idle" });
+  // The thread may not have the new link yet, so a stop clears the shown link itself.
+  const {
+    stopSharing,
+    disabled: stopSharingDisabled,
+    stopping,
+  } = useStopGuestSharing(threadRef, () => setState({ status: "idle" }));
   const [copiedAt, setCopiedAt] = useState<number | null>(null);
   const copyEnded = useDeadlinePassed(copiedAt === null ? null : copiedAt + COPY_FEEDBACK_MS);
   const copied = copiedAt !== null && !copyEnded;
@@ -89,6 +94,8 @@ export function ThreadGuestShareScreen() {
   const threadLoaded = thread !== null;
 
   const create = async () => {
+    // A stop still on its way would end the new link.
+    if (stopping) return;
     if (hasPendingMessages) {
       void showAlert(m(msg("Guest messages are waiting")), m(PENDING_MESSAGES_NOTICE));
       return;
@@ -240,21 +247,21 @@ export function ThreadGuestShareScreen() {
               }
               tone="primary"
               fullWidth
-              disabled={creating || !canCreate || !threadLoaded || hasPendingMessages}
+              disabled={creating || !canCreate || !threadLoaded || hasPendingMessages || stopping}
               onPress={() => void create()}
             />
-            {guestShare !== null ? (
-              <Button
-                key="stop"
-                label={m(msg("Stop sharing"))}
-                tone="danger"
-                fullWidth
-                disabled={creating || stopSharingDisabled}
-                onPress={() => void stopSharing()}
-              />
-            ) : null}
           </>
         )}
+        {guestShare !== null || createdLink !== null ? (
+          <Button
+            key="stop"
+            label={m(msg("Stop sharing"))}
+            tone="danger"
+            fullWidth
+            disabled={creating || stopSharingDisabled}
+            onPress={() => void stopSharing()}
+          />
+        ) : null}
       </ScrollPage>
     </View>
   );
