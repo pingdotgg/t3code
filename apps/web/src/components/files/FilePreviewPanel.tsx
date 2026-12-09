@@ -1692,6 +1692,7 @@ function FilePreviewPanelContent({
         threadRef,
         filePath: absolutePath,
         workspaceRoot: cwd,
+        draft,
         httpBaseUrl: environmentHttpBaseUrl,
         createAssetUrl,
         openPreview,

@@ -114,6 +114,7 @@ export async function openFileInPreview<AssetError, PreviewError>(input: {
   readonly threadRef: ScopedThreadRef;
   readonly filePath: string;
   readonly workspaceRoot: string | undefined;
+  readonly draft?: boolean;
   readonly httpBaseUrl: string;
   readonly createAssetUrl: (input: {
     readonly environmentId: EnvironmentId;
@@ -138,15 +139,17 @@ export async function openFileInPreview<AssetError, PreviewError>(input: {
   const hostRef = rightPanelHostRef(input.threadRef);
   const insideWorkspace =
     mediaFileReference(input.filePath, input.workspaceRoot).relativePath !== undefined;
+  const resource: AssetResource =
+    input.draft === true && input.workspaceRoot !== undefined
+      ? { _tag: "draft-workspace-file", cwd: input.workspaceRoot, path: input.filePath }
+      : {
+          _tag: insideWorkspace ? "workspace-file" : "media-file",
+          threadId: input.threadRef.threadId,
+          path: input.filePath,
+        };
   const assetResult = await input.createAssetUrl({
     environmentId: input.threadRef.environmentId,
-    input: {
-      resource: {
-        _tag: insideWorkspace ? "workspace-file" : "media-file",
-        threadId: input.threadRef.threadId,
-        path: input.filePath,
-      },
-    },
+    input: { resource },
   });
   if (assetResult._tag === "Failure") {
     return AsyncResult.failure(assetResult.cause);
