@@ -823,6 +823,38 @@ it.live("a thread outside git does not arrive without its files", () =>
   ).pipe(Effect.provide(layerTestHost)),
 );
 
+it.live("a thread outside git is offered no destination it would be refused at", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-thread-handoff-" });
+      const laptopFolder = path.join(root, "laptop-scratch");
+      const boxFolder = path.join(root, "box-scratch");
+      yield* fileSystem.makeDirectory(laptopFolder);
+      yield* fileSystem.makeDirectory(boxFolder);
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const b = yield* serveBox(boxFolder, path.join(root, "box-state"), turns);
+      const a = yield* makeLaptop(laptopFolder, turns);
+      yield* linkTo(a.links, b, "full-access");
+      yield* seedThread(a, laptopFolder);
+
+      const started = yield* Effect.result(
+        a.handoff.start({
+          threadId,
+          environmentId: box.environmentId,
+          projectId: ProjectId.make("project:box"),
+        }),
+      );
+      expect(started._tag).toBe("Failure");
+      // Clients offer a destination with a reason only when it asks for a project.
+      const [option] = yield* a.handoff.options(threadId);
+      expect(option?.reason).not.toBeNull();
+      expect(option?.projectSelectionRequired ?? false).toBe(false);
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
+);
+
 /** A second repository each side's project tracks beside its root, cloned from one origin. */
 const makeLib = (root: string) =>
   Effect.gen(function* () {
