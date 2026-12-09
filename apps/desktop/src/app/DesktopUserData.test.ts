@@ -95,3 +95,21 @@ it.effect.each([
     }
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
+
+it.effect("skips GPU cache clearing when Electron version is absent", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const userDataPath = yield* fs.makeTempDirectoryScoped({ prefix: "t3-v2-gpu-cache-" });
+    yield* fs.makeDirectory(path.join(userDataPath, "GraphiteDawnCache"), { recursive: true });
+    yield* fs.writeFileString(path.join(userDataPath, "GraphiteDawnCache", "data_0"), "shaders");
+
+    yield* clearStaleGpuCaches({ userDataPath, electronVersion: undefined });
+
+    assert.equal(
+      yield* fs.readFileString(path.join(userDataPath, "GraphiteDawnCache", "data_0")),
+      "shaders",
+    );
+    assert.isFalse(yield* fs.exists(path.join(userDataPath, "gpu-cache-electron-version")));
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
