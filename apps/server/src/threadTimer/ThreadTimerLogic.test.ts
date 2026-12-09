@@ -23,6 +23,7 @@ function makeRecord(overrides?: Partial<ThreadTimerRecord>): ThreadTimerRecord {
     deadlineEpochMs: overrides?.deadlineEpochMs ?? startEpochMs + budgetSeconds * 1000,
     budgetSeconds,
     label: overrides?.label ?? null,
+    pausedRemainingSeconds: overrides?.pausedRemainingSeconds ?? null,
     expiredNotifiedAtMs: overrides?.expiredNotifiedAtMs ?? null,
     updatedAtMs: overrides?.updatedAtMs ?? startEpochMs,
   };
@@ -40,6 +41,7 @@ describe("ThreadTimerLogic", () => {
   it("computes active and expired status accurately", () => {
     expect(computeThreadTimerStatus(null, 1_700_000_000_000)).toEqual({
       active: false,
+      paused: false,
       elapsedSeconds: 0,
       remainingSeconds: 0,
       percentUsed: 0,
@@ -49,6 +51,7 @@ describe("ThreadTimerLogic", () => {
     const record = makeRecord();
     expect(computeThreadTimerStatus(record, record.startEpochMs + 372_000)).toEqual({
       active: true,
+      paused: false,
       elapsedSeconds: 372,
       remainingSeconds: 228,
       percentUsed: 62,
@@ -61,6 +64,7 @@ describe("ThreadTimerLogic", () => {
 
     expect(computeThreadTimerStatus(record, record.deadlineEpochMs + 5_000)).toEqual({
       active: true,
+      paused: false,
       elapsedSeconds: 605,
       remainingSeconds: 0,
       percentUsed: 100,
@@ -90,6 +94,29 @@ describe("ThreadTimerLogic", () => {
     );
     expect(formatExpiryNotification(labeled, labeled.deadlineEpochMs)).toBe(
       "[Time budget expired (PR review): 10m00s elapsed]",
+    );
+  });
+
+  it("computes paused status and formats the paused passive line", () => {
+    const paused = makeRecord({ pausedRemainingSeconds: 228 });
+    expect(computeThreadTimerStatus(paused, paused.startEpochMs + 500_000)).toEqual({
+      active: true,
+      paused: true,
+      elapsedSeconds: 372,
+      remainingSeconds: 228,
+      percentUsed: 62,
+      expired: false,
+      budgetSeconds: 600,
+      startEpochMs: paused.startEpochMs,
+      deadlineEpochMs: paused.deadlineEpochMs,
+      label: null,
+    });
+    expect(formatPassiveTimerLine(paused, paused.startEpochMs + 500_000)).toBe(
+      "[Time budget paused: 3m48s remaining of 10m00s]",
+    );
+    const labeled = makeRecord({ pausedRemainingSeconds: 228, label: "PR review" });
+    expect(formatPassiveTimerLine(labeled, labeled.startEpochMs + 500_000)).toBe(
+      "[Time budget paused (PR review): 3m48s remaining of 10m00s]",
     );
   });
 

@@ -28,6 +28,7 @@ interface ThreadTimerRow {
   readonly deadline_epoch_ms: number;
   readonly budget_seconds: number;
   readonly label: string | null;
+  readonly paused_remaining_seconds: number | null;
   readonly expired_notified_at_ms: number | null;
   readonly updated_at_ms: number;
 }
@@ -39,6 +40,7 @@ function rowToRecord(row: ThreadTimerRow): ThreadTimerRecord {
     deadlineEpochMs: row.deadline_epoch_ms,
     budgetSeconds: row.budget_seconds,
     label: row.label,
+    pausedRemainingSeconds: row.paused_remaining_seconds,
     expiredNotifiedAtMs: row.expired_notified_at_ms,
     updatedAtMs: row.updated_at_ms,
   };
@@ -58,6 +60,7 @@ export class ThreadTimerStore extends Context.Service<
       ReadonlyArray<ThreadTimerRecord>,
       ThreadTimerStoreError
     >;
+    readonly listAll: () => Effect.Effect<ReadonlyArray<ThreadTimerRecord>, ThreadTimerStoreError>;
     readonly markExpiredNotified: (input: {
       readonly threadId: ThreadId;
       readonly startEpochMs: number;
@@ -76,6 +79,7 @@ const make = Effect.gen(function* () {
       deadline_epoch_ms INTEGER NOT NULL,
       budget_seconds INTEGER NOT NULL,
       label TEXT,
+      paused_remaining_seconds INTEGER,
       expired_notified_at_ms INTEGER,
       updated_at_ms INTEGER NOT NULL
     )
@@ -87,6 +91,17 @@ const make = Effect.gen(function* () {
     WHERE expired_notified_at_ms IS NULL
   `.pipe(Effect.mapError((cause) => new ThreadTimerStoreError({ operation: "init_index", cause })));
 
+  const columns = yield* sql<{ readonly name: string }>`
+    PRAGMA table_info(thread_timers)
+  `.pipe(Effect.mapError((cause) => new ThreadTimerStoreError({ operation: "init_info", cause })));
+  if (!columns.some((column) => column.name === "paused_remaining_seconds")) {
+    yield* sql`
+      ALTER TABLE thread_timers ADD COLUMN paused_remaining_seconds INTEGER
+    `.pipe(
+      Effect.mapError((cause) => new ThreadTimerStoreError({ operation: "init_migrate", cause })),
+    );
+  }
+
   const get: ThreadTimerStore["Service"]["get"] = Effect.fn("ThreadTimerStore.get")(
     function* (threadId) {
       const rows = yield* sql<ThreadTimerRow>`
@@ -96,6 +111,7 @@ const make = Effect.gen(function* () {
         deadline_epoch_ms,
         budget_seconds,
         label,
+        paused_remaining_seconds,
         expired_notified_at_ms,
         updated_at_ms
       FROM thread_timers
@@ -120,6 +136,7 @@ const make = Effect.gen(function* () {
           deadline_epoch_ms,
           budget_seconds,
           label,
+          paused_remaining_seconds,
           expired_notified_at_ms,
           updated_at_ms
         ) VALUES (
@@ -128,6 +145,7 @@ const make = Effect.gen(function* () {
           ${record.deadlineEpochMs},
           ${record.budgetSeconds},
           ${record.label},
+          ${record.pausedRemainingSeconds},
           ${record.expiredNotifiedAtMs},
           ${record.updatedAtMs}
         )
@@ -136,6 +154,7 @@ const make = Effect.gen(function* () {
           deadline_epoch_ms = excluded.deadline_epoch_ms,
           budget_seconds = excluded.budget_seconds,
           label = excluded.label,
+          paused_remaining_seconds = excluded.paused_remaining_seconds,
           expired_notified_at_ms = excluded.expired_notified_at_ms,
           updated_at_ms = excluded.updated_at_ms
       `.pipe(
@@ -176,16 +195,36 @@ const make = Effect.gen(function* () {
         deadline_epoch_ms,
         budget_seconds,
         label,
+        paused_remaining_seconds,
         expired_notified_at_ms,
         updated_at_ms
       FROM thread_timers
-      WHERE expired_notified_at_ms IS NULL
+      WHERE expired_notified_at_ms IS NULL AND paused_remaining_seconds IS NULL
       ORDER BY deadline_epoch_ms ASC
     `.pipe(
       Effect.mapError((cause) => new ThreadTimerStoreError({ operation: "listUnnotified", cause })),
     );
     return rows.map(rowToRecord);
   });
+
+  const listAll: ThreadTimerStore["Service"]["listAll"] = Effect.fn("ThreadTimerStore.listAll")(
+    function* () {
+      const rows = yield* sql<ThreadTimerRow>`
+      SELECT
+        thread_id,
+        start_epoch_ms,
+        deadline_epoch_ms,
+        budget_seconds,
+        label,
+        paused_remaining_seconds,
+        expired_notified_at_ms,
+        updated_at_ms
+      FROM thread_timers
+      ORDER BY updated_at_ms DESC
+    `.pipe(Effect.mapError((cause) => new ThreadTimerStoreError({ operation: "listAll", cause })));
+      return rows.map(rowToRecord);
+    },
+  );
 
   const markExpiredNotified: ThreadTimerStore["Service"]["markExpiredNotified"] = Effect.fn(
     "ThreadTimerStore.markExpiredNotified",
@@ -217,6 +256,7 @@ const make = Effect.gen(function* () {
     upsert,
     clear,
     listUnnotified,
+    listAll,
     markExpiredNotified,
   });
 });

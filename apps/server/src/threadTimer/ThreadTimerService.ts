@@ -5,6 +5,10 @@ import {
   ThreadId,
   TurnItemId,
   type OrchestrationV2StoredEvent,
+  type ThreadTimerMutateInput,
+  type ThreadTimerMutateResult,
+  type ThreadTimerSnapshot,
+  type ThreadTimerState,
 } from "@t3tools/contracts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { routineSpan } from "@t3tools/shared/observability";
@@ -15,8 +19,10 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as PubSub from "effect/PubSub";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
+import * as Stream from "effect/Stream";
 
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import type { OrchestratorV2DispatchResult } from "../orchestration-v2/Orchestrator.ts";
@@ -91,6 +97,23 @@ export class ThreadTimerService extends Context.Service<
       readonly nowMs?: number | undefined;
     }) => Effect.Effect<ThreadTimerSlashCommandResult, ThreadTimerError>;
     readonly sweep: (nowMs?: number) => Effect.Effect<void, ThreadTimerError>;
+    readonly pause: (input: {
+      readonly threadId: ThreadId;
+      readonly nowMs?: number | undefined;
+    }) => Effect.Effect<ThreadTimerRecord | null, ThreadTimerError>;
+    readonly resume: (input: {
+      readonly threadId: ThreadId;
+      readonly nowMs?: number | undefined;
+    }) => Effect.Effect<ThreadTimerRecord | null, ThreadTimerError>;
+    readonly extend: (input: {
+      readonly threadId: ThreadId;
+      readonly deltaSeconds: number;
+      readonly nowMs?: number | undefined;
+    }) => Effect.Effect<ThreadTimerRecord | null, ThreadTimerError>;
+    readonly mutate: (
+      input: ThreadTimerMutateInput,
+    ) => Effect.Effect<ThreadTimerMutateResult, ThreadTimerError>;
+    readonly subscribe: () => Stream.Stream<ThreadTimerSnapshot, ThreadTimerError>;
   }
 >()("t3/threadTimer/ThreadTimerService") {}
 
@@ -104,6 +127,33 @@ const make = Effect.gen(function* () {
   const scope = yield* Effect.scope;
   const expiryLock = yield* Semaphore.make(1);
   const armedFibers = new Map<ThreadId, Fiber.Fiber<void, never>>();
+  const snapshotPubSub = yield* PubSub.unbounded<ThreadTimerSnapshot>();
+
+  const recordToState = (record: ThreadTimerRecord): ThreadTimerState => ({
+    threadId: record.threadId,
+    startEpochMs: record.startEpochMs,
+    deadlineEpochMs: record.deadlineEpochMs,
+    budgetSeconds: NonNegativeInt.make(Math.max(0, Math.round(record.budgetSeconds))),
+    label: record.label,
+    pausedRemainingSeconds:
+      record.pausedRemainingSeconds === null
+        ? null
+        : NonNegativeInt.make(Math.max(0, Math.round(record.pausedRemainingSeconds))),
+    expiredNotifiedAtMs: record.expiredNotifiedAtMs,
+    updatedAtMs: record.updatedAtMs,
+  });
+
+  const readSnapshot = Effect.fn("ThreadTimerService.readSnapshot")(function* () {
+    const records = yield* store
+      .listAll()
+      .pipe(Effect.mapError((cause) => new ThreadTimerError({ operation: "listAll", cause })));
+    return { timers: records.map(recordToState) } satisfies ThreadTimerSnapshot;
+  });
+
+  const publishSnapshot = Effect.fn("ThreadTimerService.publishSnapshot")(function* () {
+    const snapshot = yield* readSnapshot();
+    yield* PubSub.publish(snapshotPubSub, snapshot);
+  });
 
   const cancelArmedFiber = Effect.fnUntraced(function* (threadId: ThreadId) {
     const existing = armedFibers.get(threadId);
@@ -189,6 +239,8 @@ const make = Effect.gen(function* () {
             }),
         ),
       );
+
+    yield* publishSnapshot().pipe(Effect.ignore);
 
     if (dispatchResult === "dispatched") {
       yield* Effect.logInfo("thread-timer.expired", {
@@ -323,6 +375,7 @@ const make = Effect.gen(function* () {
         deadlineEpochMs,
         budgetSeconds,
         label: normalizedLabel,
+        pausedRemainingSeconds: null,
         expiredNotifiedAtMs: null,
         updatedAtMs: nowMs,
       };
@@ -335,6 +388,7 @@ const make = Effect.gen(function* () {
           ),
         );
       yield* armExpiryFiber(record, nowMs);
+      yield* publishSnapshot().pipe(Effect.ignore);
       yield* Effect.logInfo("thread-timer.started", {
         threadId: input.threadId,
         budgetSeconds,
@@ -378,6 +432,7 @@ const make = Effect.gen(function* () {
           ),
         );
       if (cleared) {
+        yield* publishSnapshot().pipe(Effect.ignore);
         yield* Effect.logInfo("thread-timer.cleared", { threadId: input.threadId });
       }
       return { cleared };
@@ -460,6 +515,213 @@ const make = Effect.gen(function* () {
     }
   });
 
+  const pause: ThreadTimerService["Service"]["pause"] = Effect.fn("ThreadTimerService.pause")(
+    function* (input) {
+      const nowMs = input.nowMs ?? DateTime.toEpochMillis(yield* DateTime.now);
+      const record = yield* store
+        .get(input.threadId)
+        .pipe(
+          Effect.mapError(
+            (cause) =>
+              new ThreadTimerError({ operation: "pause", threadId: input.threadId, cause }),
+          ),
+        );
+      if (
+        record === null ||
+        record.pausedRemainingSeconds !== null ||
+        nowMs >= record.deadlineEpochMs
+      ) {
+        return record;
+      }
+      yield* cancelArmedFiber(input.threadId);
+      const remainingSeconds = Math.min(
+        record.budgetSeconds,
+        Math.max(1, Math.ceil((record.deadlineEpochMs - nowMs) / 1000)),
+      );
+      const updated: ThreadTimerRecord = {
+        ...record,
+        pausedRemainingSeconds: remainingSeconds,
+        updatedAtMs: nowMs,
+      };
+      yield* store
+        .upsert(updated)
+        .pipe(
+          Effect.mapError(
+            (cause) =>
+              new ThreadTimerError({ operation: "pause", threadId: input.threadId, cause }),
+          ),
+        );
+      yield* publishSnapshot().pipe(Effect.ignore);
+      yield* Effect.logInfo("thread-timer.paused", {
+        threadId: input.threadId,
+        remainingSeconds,
+      });
+      return updated;
+    },
+  );
+
+  const resume: ThreadTimerService["Service"]["resume"] = Effect.fn("ThreadTimerService.resume")(
+    function* (input) {
+      const nowMs = input.nowMs ?? DateTime.toEpochMillis(yield* DateTime.now);
+      const record = yield* store
+        .get(input.threadId)
+        .pipe(
+          Effect.mapError(
+            (cause) =>
+              new ThreadTimerError({ operation: "resume", threadId: input.threadId, cause }),
+          ),
+        );
+      if (record === null || record.pausedRemainingSeconds === null) {
+        return record;
+      }
+      const elapsedSeconds = Math.max(0, record.budgetSeconds - record.pausedRemainingSeconds);
+      const updated: ThreadTimerRecord = {
+        ...record,
+        startEpochMs: nowMs - elapsedSeconds * 1000,
+        deadlineEpochMs: nowMs + record.pausedRemainingSeconds * 1000,
+        pausedRemainingSeconds: null,
+        expiredNotifiedAtMs: null,
+        updatedAtMs: nowMs,
+      };
+      yield* store
+        .upsert(updated)
+        .pipe(
+          Effect.mapError(
+            (cause) =>
+              new ThreadTimerError({ operation: "resume", threadId: input.threadId, cause }),
+          ),
+        );
+      yield* armExpiryFiber(updated, nowMs);
+      yield* publishSnapshot().pipe(Effect.ignore);
+      yield* Effect.logInfo("thread-timer.resumed", { threadId: input.threadId });
+      return updated;
+    },
+  );
+
+  const extend: ThreadTimerService["Service"]["extend"] = Effect.fn("ThreadTimerService.extend")(
+    function* (input) {
+      const deltaSeconds = Math.round(input.deltaSeconds);
+      if (!Number.isFinite(deltaSeconds) || deltaSeconds <= 0) {
+        return yield* new ThreadTimerError({
+          operation: "extend",
+          threadId: input.threadId,
+          cause: new Error("deltaSeconds must be a positive number."),
+        });
+      }
+      const nowMs = input.nowMs ?? DateTime.toEpochMillis(yield* DateTime.now);
+      const record = yield* store
+        .get(input.threadId)
+        .pipe(
+          Effect.mapError(
+            (cause) =>
+              new ThreadTimerError({ operation: "extend", threadId: input.threadId, cause }),
+          ),
+        );
+      if (record === null) {
+        return null;
+      }
+      const budgetSeconds = record.budgetSeconds + deltaSeconds;
+      let updated: ThreadTimerRecord;
+      if (record.pausedRemainingSeconds !== null) {
+        updated = {
+          ...record,
+          budgetSeconds,
+          pausedRemainingSeconds: record.pausedRemainingSeconds + deltaSeconds,
+          updatedAtMs: nowMs,
+        };
+      } else if (nowMs >= record.deadlineEpochMs) {
+        updated = {
+          ...record,
+          budgetSeconds,
+          startEpochMs: nowMs - (budgetSeconds - deltaSeconds) * 1000,
+          deadlineEpochMs: nowMs + deltaSeconds * 1000,
+          expiredNotifiedAtMs: null,
+          updatedAtMs: nowMs,
+        };
+      } else {
+        updated = {
+          ...record,
+          budgetSeconds,
+          deadlineEpochMs: record.deadlineEpochMs + deltaSeconds * 1000,
+          expiredNotifiedAtMs: null,
+          updatedAtMs: nowMs,
+        };
+      }
+      yield* store
+        .upsert(updated)
+        .pipe(
+          Effect.mapError(
+            (cause) =>
+              new ThreadTimerError({ operation: "extend", threadId: input.threadId, cause }),
+          ),
+        );
+      if (updated.pausedRemainingSeconds === null) {
+        yield* armExpiryFiber(updated, nowMs);
+      }
+      yield* publishSnapshot().pipe(Effect.ignore);
+      yield* Effect.logInfo("thread-timer.extended", {
+        threadId: input.threadId,
+        deltaSeconds,
+      });
+      return updated;
+    },
+  );
+
+  const mutate: ThreadTimerService["Service"]["mutate"] = Effect.fn("ThreadTimerService.mutate")(
+    function* (input) {
+      switch (input.action) {
+        case "start": {
+          yield* start({
+            threadId: input.threadId,
+            budgetSeconds: input.budgetSeconds,
+            ...(input.label === undefined ? {} : { label: input.label }),
+          });
+          break;
+        }
+        case "extend": {
+          yield* extend({
+            threadId: input.threadId,
+            deltaSeconds: input.deltaSeconds,
+          });
+          break;
+        }
+        case "pause": {
+          yield* pause({ threadId: input.threadId });
+          break;
+        }
+        case "resume": {
+          yield* resume({ threadId: input.threadId });
+          break;
+        }
+        case "clear": {
+          yield* clear({ threadId: input.threadId });
+          break;
+        }
+      }
+      const record = yield* store
+        .get(input.threadId)
+        .pipe(
+          Effect.mapError(
+            (cause) =>
+              new ThreadTimerError({ operation: "mutate", threadId: input.threadId, cause }),
+          ),
+        );
+      return { timer: record === null ? null : recordToState(record) };
+    },
+  );
+
+  const subscribe: ThreadTimerService["Service"]["subscribe"] = () =>
+    Stream.unwrap(
+      Effect.gen(function* () {
+        // Subscribe before reading to buffer concurrent changes.
+        const subscription = yield* PubSub.subscribe(snapshotPubSub);
+        return Stream.concat(
+          Stream.fromEffect(readSnapshot()),
+          Stream.fromSubscription(subscription),
+        );
+      }),
+    );
+
   const sweep: ThreadTimerService["Service"]["sweep"] = Effect.fn("ThreadTimerService.sweep", {
     attributes: routineSpan,
   })(function* (overrideNowMs) {
@@ -495,6 +757,11 @@ const make = Effect.gen(function* () {
     clear,
     handleSlashCommand,
     sweep,
+    pause,
+    resume,
+    extend,
+    mutate,
+    subscribe,
   });
 });
 

@@ -249,6 +249,12 @@ import {
   GuestShareCreateInput,
   GuestShareCreateResult,
 } from "./guestShare.ts";
+import {
+  ThreadTimerMutateInput,
+  ThreadTimerMutateResult,
+  ThreadTimerRpcError,
+  ThreadTimerSnapshot,
+} from "./threadTimer.ts";
 import { PullRequestReviewGuideResult } from "./pullRequestReviewGuide.ts";
 import {
   PullRequestActionInput,
@@ -700,6 +706,8 @@ export const WS_METHODS = {
   scheduledTasksRotateWebhookToken: "scheduledTasks.rotateWebhookToken",
   secretsAnswerRequest: "secrets.answerRequest",
   agentFeedbackAnswerRequest: "agentFeedback.answerRequest",
+  threadTimerSubscribe: "threadTimer.subscribe",
+  threadTimerMutate: "threadTimer.mutate",
   guestShareCreate: "guestShare.create",
   scheduledTasksListWebhookDeliveries: "scheduledTasks.listWebhookDeliveries",
   scheduledTasksGetWebhookDelivery: "scheduledTasks.getWebhookDelivery",
@@ -2642,6 +2650,19 @@ const WsScheduledTasksRotateWebhookTokenRpc = Rpc.make(
   },
 );
 
+const WsThreadTimerSubscribeRpc = Rpc.make(WS_METHODS.threadTimerSubscribe, {
+  payload: Schema.Struct({}),
+  success: ThreadTimerSnapshot,
+  error: Schema.Union([ThreadTimerRpcError, EnvironmentAuthorizationError]),
+  stream: true,
+});
+
+const WsThreadTimerMutateRpc = Rpc.make(WS_METHODS.threadTimerMutate, {
+  payload: ThreadTimerMutateInput,
+  success: ThreadTimerMutateResult,
+  error: Schema.Union([ThreadTimerRpcError, EnvironmentAuthorizationError]),
+});
+
 const WsGuestShareCreateRpc = Rpc.make(WS_METHODS.guestShareCreate, {
   payload: GuestShareCreateInput,
   success: GuestShareCreateResult,
@@ -2795,6 +2816,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsWorkflowsSaveDefinitionRpc,
   WsWorkflowsDeleteDefinitionRpc,
   WsScheduledTasksSubscribeRpc,
+  WsThreadTimerSubscribeRpc,
+  WsThreadTimerMutateRpc,
   WsScheduledTasksUpsertRpc,
   WsScheduledTasksSetEnabledRpc,
   WsScheduledTasksDeleteRpc,

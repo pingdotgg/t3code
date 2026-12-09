@@ -5,13 +5,16 @@ import {
   ProviderInstanceId,
   ThreadId,
   type OrchestrationV2StoredEvent,
+  type ThreadTimerSnapshot,
 } from "@t3tools/contracts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { assert, it } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
+import * as Stream from "effect/Stream";
 
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
@@ -270,6 +273,155 @@ it.effect("supports t3_timer MCP tool start, status, clear, and validation", () 
         handleThreadTimerTool({ action: "start", budgetSeconds: 0 }),
       );
       assert.equal(invalidExit._tag, "Failure");
+    }).pipe(Effect.provide(fullLayer));
+  }),
+);
+
+it.effect("pause freezes the remaining budget and blocks expiry, resume re-arms it", () =>
+  Effect.gen(function* () {
+    const { fullLayer, sentRef } = yield* makeTestLayer();
+    yield* Effect.gen(function* () {
+      const timer = yield* ThreadTimerService.ThreadTimerService;
+      const startMs = 1_700_000_000_000;
+
+      yield* timer.start({ threadId: THREAD_ID, budgetSeconds: 600, nowMs: startMs });
+
+      const paused = yield* timer.pause({ threadId: THREAD_ID, nowMs: startMs + 372_000 });
+      assert.equal(paused?.pausedRemainingSeconds, 228);
+
+      const pausedStatus = yield* timer.status({ threadId: THREAD_ID, nowMs: startMs + 900_000 });
+      assert.equal(pausedStatus.paused, true);
+      assert.equal(pausedStatus.expired, false);
+      assert.equal(pausedStatus.remainingSeconds, 228);
+
+      const pausedLine = yield* ThreadTimerStore.passiveLineForThread(THREAD_ID, startMs + 900_000);
+      assert.equal(pausedLine, "[Time budget paused: 3m48s remaining of 10m00s]");
+
+      // A paused timer never fires, even long past the original deadline.
+      yield* timer.sweep(startMs + 900_000);
+      assert.equal((yield* Ref.get(sentRef)).length, 0);
+
+      // Pausing again is a no-op that keeps the original remaining budget.
+      const repaused = yield* timer.pause({ threadId: THREAD_ID, nowMs: startMs + 950_000 });
+      assert.equal(repaused?.pausedRemainingSeconds, 228);
+
+      const resumed = yield* timer.resume({ threadId: THREAD_ID, nowMs: startMs + 1_000_000 });
+      assert.equal(resumed?.pausedRemainingSeconds, null);
+      assert.equal(resumed?.deadlineEpochMs, startMs + 1_000_000 + 228_000);
+
+      // The re-armed timer expires on the shifted deadline, not the original one.
+      yield* timer.sweep(startMs + 1_100_000);
+      assert.equal((yield* Ref.get(sentRef)).length, 0);
+      yield* timer.sweep(startMs + 1_228_000);
+      const sent = yield* Ref.get(sentRef);
+      assert.equal(sent.length, 1);
+      assert.equal(sent[0]?.text, "[Time budget expired: 10m00s elapsed]");
+    }).pipe(Effect.provide(fullLayer));
+  }),
+);
+
+it.effect("extend grows the budget while running, paused, and expired", () =>
+  Effect.gen(function* () {
+    const { fullLayer, sentRef } = yield* makeTestLayer();
+    yield* Effect.gen(function* () {
+      const timer = yield* ThreadTimerService.ThreadTimerService;
+      const startMs = 1_700_000_000_000;
+
+      yield* timer.start({ threadId: THREAD_ID, budgetSeconds: 600, nowMs: startMs });
+
+      // Running: the deadline moves out by the delta.
+      const running = yield* timer.extend({
+        threadId: THREAD_ID,
+        deltaSeconds: 300,
+        nowMs: startMs + 100_000,
+      });
+      assert.equal(running?.budgetSeconds, 900);
+      assert.equal(running?.deadlineEpochMs, startMs + 900_000);
+
+      // Paused: the frozen remainder grows without un-pausing.
+      yield* timer.pause({ threadId: THREAD_ID, nowMs: startMs + 200_000 });
+      const pausedExtended = yield* timer.extend({
+        threadId: THREAD_ID,
+        deltaSeconds: 60,
+        nowMs: startMs + 250_000,
+      });
+      assert.equal(pausedExtended?.budgetSeconds, 960);
+      assert.equal(pausedExtended?.pausedRemainingSeconds, 760);
+
+      // Expired: extending un-expires cleanly and re-arms the deadline.
+      yield* timer.resume({ threadId: THREAD_ID, nowMs: startMs + 300_000 });
+      yield* timer.sweep(startMs + 300_000 + 760_000);
+      assert.equal((yield* Ref.get(sentRef)).length, 1);
+      const revived = yield* timer.extend({
+        threadId: THREAD_ID,
+        deltaSeconds: 120,
+        nowMs: startMs + 1_070_000,
+      });
+      assert.equal(revived?.expiredNotifiedAtMs, null);
+      assert.equal(revived?.deadlineEpochMs, startMs + 1_070_000 + 120_000);
+      const status = yield* timer.status({ threadId: THREAD_ID, nowMs: startMs + 1_070_000 });
+      assert.equal(status.expired, false);
+      assert.equal(status.remainingSeconds, 120);
+    }).pipe(Effect.provide(fullLayer));
+  }),
+);
+
+it.effect("subscribe emits the initial snapshot and every mutation", () =>
+  Effect.gen(function* () {
+    const { fullLayer } = yield* makeTestLayer();
+    yield* Effect.gen(function* () {
+      const timer = yield* ThreadTimerService.ThreadTimerService;
+
+      const collectedRef = yield* Ref.make<ReadonlyArray<ThreadTimerSnapshot>>([]);
+      const firstSeen = yield* Deferred.make<void>();
+      const allSeen = yield* Deferred.make<void>();
+      yield* timer.subscribe().pipe(
+        Stream.runForEach((snapshot) =>
+          Ref.updateAndGet(collectedRef, (items) => [...items, snapshot]).pipe(
+            Effect.flatMap((items) =>
+              items.length === 1
+                ? Deferred.succeed(firstSeen, undefined).pipe(Effect.asVoid)
+                : items.length >= 6
+                  ? Deferred.succeed(allSeen, undefined).pipe(Effect.asVoid)
+                  : Effect.void,
+            ),
+          ),
+        ),
+        Effect.forkChild,
+      );
+
+      // The subscription is live once the initial snapshot lands.
+      yield* Deferred.await(firstSeen);
+
+      const startedResult = yield* timer.mutate({
+        action: "start",
+        threadId: THREAD_ID,
+        budgetSeconds: 600,
+        label: "ship it",
+      });
+      assert.equal(startedResult.timer?.threadId, THREAD_ID);
+      assert.equal(startedResult.timer?.budgetSeconds, 600);
+      yield* timer.mutate({ action: "pause", threadId: THREAD_ID });
+      yield* timer.mutate({ action: "resume", threadId: THREAD_ID });
+      yield* timer.mutate({ action: "extend", threadId: THREAD_ID, deltaSeconds: 300 });
+      const clearedResult = yield* timer.mutate({ action: "clear", threadId: THREAD_ID });
+      assert.equal(clearedResult.timer, null);
+
+      yield* Deferred.await(allSeen);
+      const snapshots = yield* Ref.get(collectedRef);
+      assert.equal(snapshots.length, 6);
+      assert.equal(snapshots[0]?.timers.length, 0);
+
+      const started = snapshots[1]?.timers[0];
+      assert.equal(started?.threadId, THREAD_ID);
+      assert.equal(started?.budgetSeconds, 600);
+      assert.equal(started?.label, "ship it");
+      assert.equal(started?.pausedRemainingSeconds, null);
+
+      assert.equal(typeof snapshots[2]?.timers[0]?.pausedRemainingSeconds, "number");
+      assert.equal(snapshots[3]?.timers[0]?.pausedRemainingSeconds, null);
+      assert.equal(snapshots[4]?.timers[0]?.budgetSeconds, 900);
+      assert.equal(snapshots[5]?.timers.length, 0);
     }).pipe(Effect.provide(fullLayer));
   }),
 );

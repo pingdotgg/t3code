@@ -6,12 +6,14 @@ export interface ThreadTimerRecord {
   readonly deadlineEpochMs: number;
   readonly budgetSeconds: number;
   readonly label: string | null;
+  readonly pausedRemainingSeconds: number | null;
   readonly expiredNotifiedAtMs: number | null;
   readonly updatedAtMs: number;
 }
 
 export interface ThreadTimerStatus {
   readonly active: boolean;
+  readonly paused: boolean;
   readonly elapsedSeconds: number;
   readonly remainingSeconds: number;
   readonly percentUsed: number;
@@ -60,10 +62,29 @@ export function computeThreadTimerStatus(
   if (record === null) {
     return {
       active: false,
+      paused: false,
       elapsedSeconds: 0,
       remainingSeconds: 0,
       percentUsed: 0,
       expired: false,
+    };
+  }
+  if (record.pausedRemainingSeconds !== null) {
+    const elapsedSeconds = Math.max(0, record.budgetSeconds - record.pausedRemainingSeconds);
+    return {
+      active: true,
+      paused: true,
+      elapsedSeconds,
+      remainingSeconds: record.pausedRemainingSeconds,
+      percentUsed:
+        record.budgetSeconds <= 0
+          ? 100
+          : Math.min(100, Math.round((elapsedSeconds / record.budgetSeconds) * 100)),
+      expired: false,
+      budgetSeconds: record.budgetSeconds,
+      startEpochMs: record.startEpochMs,
+      deadlineEpochMs: record.deadlineEpochMs,
+      label: record.label,
     };
   }
   const elapsedMs = Math.max(0, nowMs - record.startEpochMs);
@@ -78,6 +99,7 @@ export function computeThreadTimerStatus(
         : Math.min(100, Math.round((elapsedSeconds / record.budgetSeconds) * 100));
   return {
     active: true,
+    paused: false,
     elapsedSeconds,
     remainingSeconds,
     percentUsed,
@@ -99,6 +121,9 @@ export function formatPassiveTimerLine(record: ThreadTimerRecord, nowMs: number)
   const labelSuffix = formatLabelSuffix(record.label);
   const elapsed = formatTimerDuration(status.elapsedSeconds);
   const budget = formatTimerDuration(record.budgetSeconds);
+  if (status.paused) {
+    return `[Time budget paused${labelSuffix}: ${formatTimerDuration(status.remainingSeconds)} remaining of ${budget}]`;
+  }
   if (status.expired) {
     return `[Time budget expired${labelSuffix}: ${elapsed} elapsed of ${budget}]`;
   }
