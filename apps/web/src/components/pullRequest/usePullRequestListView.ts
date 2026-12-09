@@ -79,20 +79,22 @@ export function usePullRequestScope(
   const capableEnvironments = environments
     .filter((environment) => environment.entry.enabled && environment.serverConfig !== null)
     .toSorted((left, right) => left.environmentId.localeCompare(right.environmentId));
-  const namedEnvironment = environments.find(
-    (environment) =>
-      environment.environmentId === search.environmentId && environment.serverConfig !== null,
-  );
-  // A server switched off in Settings stays named, so its project ids never match another server.
-  const namedTurnedOff = namedEnvironment !== undefined && !namedEnvironment.entry.enabled;
-  const scopedEnvironmentId =
-    namedEnvironment === undefined || namedTurnedOff ? null : namedEnvironment.environmentId;
   const knownEnvironmentIds = new Set(environments.map((environment) => environment.environmentId));
   const turnedOffEnvironmentIds = new Set(
     environments.flatMap((environment) =>
       environment.entry.enabled ? [] : [environment.environmentId],
     ),
   );
+  const namedEnvironment = environments.find(
+    (environment) =>
+      environment.environmentId === search.environmentId && environment.serverConfig !== null,
+  );
+  // A server switched off in Settings stays named, even before its config is cached, so its
+  // project ids never match another server.
+  const namedTurnedOff =
+    search.environmentId !== undefined && turnedOffEnvironmentIds.has(search.environmentId);
+  const scopedEnvironmentId =
+    namedEnvironment === undefined || namedTurnedOff ? null : namedEnvironment.environmentId;
   const environmentIds = capableEnvironments
     .filter(
       (environment) =>

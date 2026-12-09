@@ -420,10 +420,19 @@ export function IssuesPage() {
     durationMs,
   );
   const renderedSurface = presence.value?.activeSurface ?? null;
+  const surfaceEnvironmentId = renderedSurface?.environmentId as EnvironmentId | undefined;
+  const turnedOffEnvironmentIds = new Set(
+    environments.flatMap((environment) =>
+      environment.entry.enabled ? [] : [environment.environmentId],
+    ),
+  );
+  // With no server named, a server switched off could be the one the link meant.
+  const panelTurnedOff =
+    surfaceEnvironmentId === undefined
+      ? turnedOffEnvironmentIds.size > 0
+      : turnedOffEnvironmentIds.has(surfaceEnvironmentId);
   const panelEnvironmentId =
-    (renderedSurface?.environmentId as EnvironmentId | undefined) ??
-    issueEnvironments[0]?.environmentId ??
-    null;
+    surfaceEnvironmentId ?? (panelTurnedOff ? null : (issueEnvironments[0]?.environmentId ?? null));
 
   const panelListEntry =
     renderedSurface?.kind === "issue"
@@ -843,7 +852,7 @@ export function IssuesPage() {
 
         {presence.present &&
         renderedSurface &&
-        panelEnvironmentId !== null &&
+        (panelEnvironmentId !== null || panelTurnedOff) &&
         rightPanelRef !== null ? (
           <RightPanelTabs
             ref={rightPanelTabsRef}
@@ -904,10 +913,7 @@ export function IssuesPage() {
             deviceAvailable={false}
           >
             <PullRequestMarkdownPanelContext value={rightPanelRef}>
-              {environments.some(
-                (environment) =>
-                  environment.environmentId === panelEnvironmentId && !environment.entry.enabled,
-              ) ? (
+              {panelTurnedOff || panelEnvironmentId === null ? (
                 <PullRequestsUnavailableState
                   title={
                     renderedSurface.kind === "issue"

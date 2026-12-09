@@ -33,6 +33,7 @@ const state = vi.hoisted(() => ({
   listTargets: [] as ReadonlyArray<{ environmentId: string }>,
   remoteEnabled: false,
   localEnabled: true,
+  remoteConfigCached: true,
 }));
 const environmentId = EnvironmentId.make("env-1");
 const answers = Atom.make<ReadonlyArray<readonly [EnvironmentId, IssueListResult]>>([]);
@@ -63,7 +64,9 @@ vi.mock(import("~/state/environments"), async (original) => ({
         environmentId: "env-2",
         label: "Switched off",
         entry: { enabled: state.remoteEnabled },
-        serverConfig: { environment: { capabilities: { issues: true } } },
+        serverConfig: state.remoteConfigCached
+          ? { environment: { capabilities: { issues: true } } }
+          : null,
       },
     ],
   })) as never,
@@ -137,6 +140,7 @@ function setup() {
   state.search = null;
   state.remoteEnabled = false;
   state.localEnabled = true;
+  state.remoteConfigCached = true;
   const registry = AtomRegistry.make();
   state.registry = registry;
   useRightPanelStore.setState({ byThreadKey: {}, userActionRevisionByThreadKey: {} });
@@ -221,10 +225,10 @@ describe("IssuesPage targets", () => {
     });
   });
 
-  it("keeps an issue without a named environment on its first server while that one is off", async () => {
+  it("resolves an issue without a named environment to no server while one is off", async () => {
     using setupState = setup();
-    state.localEnabled = false;
-    state.remoteEnabled = true;
+    // env-1 sorts first and is on; env-2 is off and, as after a cold launch, has no cached config.
+    state.remoteConfigCached = false;
     const { selectedEnvironmentId: _named, ...unnamed } = selectedIssue;
     state.search = unnamed;
     const ui = () => (
@@ -233,13 +237,21 @@ describe("IssuesPage targets", () => {
       </RegistryContext>
     );
     await using screen = await render(ui());
+    await expect.element(screen.getByText("Turned off in settings.")).toBeVisible();
     expect(state.detailReads).toEqual([]);
-    state.localEnabled = true;
+    state.search = { ...selectedIssue, key: "9" };
     await screen.rerender(ui());
     await vi.waitFor(() => {
-      expect(state.detailReads.some((target) => target.includes('"env-1"'))).toBe(true);
+      expect(state.detailReads.some((target) => target.includes('"key":"9"'))).toBe(true);
     });
-    expect(state.detailReads.filter((target) => target.includes('"env-2"'))).toEqual([]);
+    expect(state.detailReads.filter((target) => target.includes('"key":"7"'))).toEqual([]);
+    state.remoteEnabled = true;
+    state.remoteConfigCached = true;
+    state.search = unnamed;
+    await screen.rerender(ui());
+    await vi.waitFor(() => {
+      expect(state.detailReads.some((target) => target.includes('"key":"7"'))).toBe(true);
+    });
   });
 });
 
