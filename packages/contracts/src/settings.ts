@@ -931,7 +931,7 @@ export const AntigravityAuthMethod = Schema.Literals(
 export type AntigravityAuthMethod = typeof AntigravityAuthMethod.Type;
 const antigravityGcpFieldVisibility = {
   field: "authMethod",
-  values: ["oauth-business", "agent-platform"],
+  values: ["oauth-personal", "oauth-business", "agent-platform"],
 } satisfies ProviderSettingsFormAnnotation["visibleWhen"];
 
 export const AntigravitySettings = makeProviderSettingsSchema(
@@ -972,7 +972,7 @@ export const AntigravitySettings = makeProviderSettingsSchema(
       Schema.annotateKey({
         title: "GCP project",
         description:
-          "Required for Gemini Enterprise. Agent Platform uses it when no API key is set.",
+          "Google account sign-in uses it for the project's models. Required for Gemini Enterprise. Agent Platform uses it when no API key is set.",
         providerSettingsForm: {
           placeholder: "my-project-id",
           clearWhenEmpty: "omit",
@@ -984,7 +984,7 @@ export const AntigravitySettings = makeProviderSettingsSchema(
       Schema.withDecodingDefault(Effect.succeed("")),
       Schema.annotateKey({
         title: "GCP location",
-        description: "Region for Gemini Enterprise or Agent Platform.",
+        description: "Region for the GCP project.",
         providerSettingsForm: {
           placeholder: "us-central1",
           clearWhenEmpty: "omit",

@@ -574,6 +574,20 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
       expect(decodeJson(yield* fs.readFileString(settingsPath))).toEqual({
         auth: { type: "oauth-personal" },
       });
+
+      yield* prepareAntigravityProfile({
+        profileDirectory: temporaryDirectory,
+        auth: {
+          authMethod: "oauth-personal",
+          apiKey: "",
+          gcpProject: "proj",
+          gcpLocation: "global",
+        },
+      });
+      expect(decodeJson(yield* fs.readFileString(settingsPath))).toEqual({
+        auth: { type: "oauth-personal" },
+        gcp: { project: "proj", location: "global" },
+      });
     }),
   );
 });
