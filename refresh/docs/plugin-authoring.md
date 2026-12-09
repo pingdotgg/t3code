@@ -24,7 +24,28 @@ Renaming a parameter leaves the match unchanged, so `items/:id` and `items/:key`
 
 ## `lifecycle`
 
-This section will document manifest timeouts for activation and cleanup.
+Set `lifecycle` in the `refresh` section of `package.json` to adjust either deadline. Both
+fields are optional and measured in milliseconds.
+
+| Field               | Default | Allowed range |
+| ------------------- | ------: | ------------: |
+| `activateTimeoutMs` |   5,000 |  1,000–60,000 |
+| `disposeTimeoutMs`  |   1,000 |    100–10,000 |
+
+`refresh plugin add` rejects values outside these ranges. Refresh publishes an activation's
+routes and tools together after `activate(ctx)` succeeds within its deadline. If activation
+throws or times out, Refresh discards the registrations and runs the registered cleanup
+callbacks. The plugin list shows the reason the plugin entered `safe_disabled`.
+
+### Register routes and cleanup during `activate(ctx)`
+
+Call `ctx.registerHttpRoute` and `ctx.onDispose` before `activate(ctx)` returns or its promise
+settles. Calls after activation throw. `ctx.tools.register` remains available while the plugin
+is active.
+
+Each `ctx.onDispose` callback has its own `disposeTimeoutMs` deadline. When a callback times
+out, Refresh logs a warning and proceeds with the remaining cleanup. Use asynchronous work
+for activation and cleanup so the host's timers can run.
 
 ## `ctx.threads`
 

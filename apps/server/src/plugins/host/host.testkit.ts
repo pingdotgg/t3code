@@ -86,6 +86,7 @@ export async function withHost(
     readonly restart: () => Promise<void>;
     readonly cli: (...args: string[]) => Promise<string>;
     readonly home: string;
+    readonly logs: () => string;
     readonly outsideMcpAuthorization: () => Promise<string>;
   }) => Promise<void>,
   {
@@ -268,7 +269,9 @@ export async function withHost(
       });
       const output = NodeReadline.createInterface({ input: child.stdout });
       const readiness = Promise.withResolvers<void>();
+      let stdout = "";
       output.on("line", (line) => {
+        stdout += `${line}\n`;
         if (line.startsWith("Connection string: ")) readiness.resolve();
       });
       const timeout = AbortSignal.timeout(15_000);
@@ -294,13 +297,13 @@ export async function withHost(
             throw new Error(`Plugin test server exited with code ${code}.\n${stderr}`);
           }),
         ]);
-        return stop;
+        return { stop, logs: () => stdout + stderr };
       } catch (cause) {
         await stop();
         throw cause;
       }
     };
-    let stop = await start();
+    let server = await start();
     try {
       const request = (
         method: "GET" | "POST",
@@ -328,6 +331,7 @@ export async function withHost(
         stateDir,
         origin,
         home,
+        logs: () => server.logs(),
         outsideMcpAuthorization: () =>
           Effect.runPromise(
             Effect.gen(function* () {
@@ -358,12 +362,12 @@ export async function withHost(
         get: (path, authenticated) => request("GET", path, authenticated),
         post: (path, body) => request("POST", path, true, body),
         restart: async () => {
-          await stop();
-          stop = await start();
+          await server.stop();
+          server = await start();
         },
       });
     } finally {
-      await stop();
+      await server.stop();
     }
   } finally {
     await NodeFSP.rm(home, { recursive: true, force: true });

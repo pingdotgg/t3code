@@ -1,5 +1,6 @@
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
+import * as NodeTimersPromises from "node:timers/promises";
 
 const defaultRoutes = {
   "/read-config": "config",
@@ -57,6 +58,7 @@ export async function activate(ctx) {
     : {};
 
   ctx.onDispose(() => NodeFSP.appendFile(NodePath.join(ctx.dataDir, "disposed"), "disposed\n"));
+  if (scenario.hangDispose) ctx.onDispose(() => new Promise(() => {}));
   if (scenario.rejectLimit !== undefined && ctx.config.limit === scenario.rejectLimit) {
     throw new Error("Fixture rejected the configured limit.");
   }
@@ -102,6 +104,16 @@ export async function activate(ctx) {
       return true;
     },
     activation: () => activation,
+    lateRegistration: async () => {
+      await Promise.resolve();
+      return {
+        route: await capture(() => ctx.registerHttpRoute("late", () => new Response())),
+        dispose: await capture(() => ctx.onDispose(() => {})),
+        tool: await capture(() =>
+          register({ name: "late", description: "Late tool", inputSchema: { type: "object" } }),
+        ),
+      };
+    },
     match: (request, match) => ({
       ...match,
       authorization: request.headers.get("authorization"),
@@ -113,5 +125,10 @@ export async function activate(ctx) {
     ctx.registerHttpRoute(pattern, async (request, match) =>
       Response.json(await capture(() => handlers[action](request, match))),
     );
+  }
+  if (scenario.activationDelayMs !== undefined) {
+    register({ name: "staged", description: "Staged tool", inputSchema: { type: "object" } });
+    await NodeFSP.writeFile(NodePath.join(ctx.dataDir, "activation-started"), "");
+    await NodeTimersPromises.setTimeout(scenario.activationDelayMs);
   }
 }

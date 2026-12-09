@@ -72,8 +72,12 @@ export const PluginConfigWriteResponse = Schema.Struct({
 export type PluginConfigWriteResponse = typeof PluginConfigWriteResponse.Type;
 
 export const PluginLifecycle = Schema.Struct({
-  activateTimeoutMs: Schema.optionalKey(Schema.Number),
-  disposeTimeoutMs: Schema.optionalKey(Schema.Number),
+  activateTimeoutMs: Schema.optionalKey(
+    Schema.Number.check(Schema.isBetween({ minimum: 1_000, maximum: 60_000 })),
+  ),
+  disposeTimeoutMs: Schema.optionalKey(
+    Schema.Number.check(Schema.isBetween({ minimum: 100, maximum: 10_000 })),
+  ),
 });
 export type PluginLifecycle = typeof PluginLifecycle.Type;
 

@@ -191,8 +191,8 @@ export class PluginHost extends Context.Service<
   }
 >()("t3/plugins/host/PluginHost") {}
 
-const activationTimeout = "5 seconds";
-const cleanupTimeout = "1 second";
+const defaultActivationTimeoutMs = 5_000;
+const defaultDisposeTimeoutMs = 1_000;
 
 const errorMessage = (error: unknown) => {
   if (error instanceof Error) return error.message;
@@ -215,6 +215,9 @@ const make = Effect.fn("PluginHost.make")(function* (
   const runSync = Effect.runSyncWith(runtime);
   const snapshot = yield* Ref.make<PluginSnapshot>({ active: new Map(), records: [] });
   const changes = yield* Semaphore.make(1);
+
+  const publish = (active: PluginSnapshot["active"], records: PluginSnapshot["records"]) =>
+    tools.publish(new Set(active.keys()), () => runSync(Ref.set(snapshot, { active, records })));
 
   const releasePlugin = (pluginId: string) =>
     Effect.all(
@@ -244,7 +247,11 @@ const make = Effect.fn("PluginHost.make")(function* (
     return file;
   });
 
-  const disposeCallbacks = (pluginId: string, callbacks: ReadonlyArray<Dispose>) =>
+  const disposeCallbacks = (
+    pluginId: string,
+    callbacks: ReadonlyArray<Dispose>,
+    timeoutMs: number,
+  ) =>
     Effect.forEach(
       [...callbacks].reverse(),
       (callback) =>
@@ -252,7 +259,11 @@ const make = Effect.fn("PluginHost.make")(function* (
           try: async () => callback(),
           catch: (error) => new PluginLoadError({ detail: errorMessage(error) }),
         }).pipe(
-          Effect.timeout(cleanupTimeout),
+          Effect.timeoutOrElse({
+            duration: timeoutMs,
+            orElse: () =>
+              Effect.logWarning(`Plugin cleanup timed out after ${timeoutMs} ms.`, { pluginId }),
+          }),
           Effect.catch((error) =>
             Effect.logWarning("Plugin cleanup failed", { pluginId, error: error.message }),
           ),
@@ -274,6 +285,10 @@ const make = Effect.fn("PluginHost.make")(function* (
     if (entry !== undefined) yield* resolvePackageFile(packageRoot, entry);
 
     const pluginId = record.id;
+    const {
+      activateTimeoutMs = defaultActivationTimeoutMs,
+      disposeTimeoutMs = defaultDisposeTimeoutMs,
+    } = manifest.lifecycle ?? {};
     const dataDir = pluginDataDir(stateDir, pluginId);
     yield* fs.makeDirectory(dataDir, { recursive: true, mode: 0o700 });
     let registering = true;
@@ -282,7 +297,9 @@ const make = Effect.fn("PluginHost.make")(function* (
     yield* Scope.addFinalizer(
       pluginScope,
       Effect.suspend(() =>
-        releasePlugin(pluginId).pipe(Effect.andThen(disposeCallbacks(pluginId, callbacks))),
+        releasePlugin(pluginId).pipe(
+          Effect.andThen(disposeCallbacks(pluginId, callbacks, disposeTimeoutMs)),
+        ),
       ),
     );
 
@@ -303,7 +320,8 @@ const make = Effect.fn("PluginHost.make")(function* (
       tools: {
         register: (tool) => {
           if (pluginScope.state._tag === "Closed") throw new Error("Plugin is inactive.");
-          return runSync(tools.register(pluginId, tool));
+          const published = Ref.getUnsafe(snapshot).active.get(pluginId)?.scope === pluginScope;
+          return runSync(published ? tools.register(pluginId, tool) : tools.stage(pluginId, tool));
         },
       },
     };
@@ -313,7 +331,8 @@ const make = Effect.fn("PluginHost.make")(function* (
       dataDir,
       sqlitePath: pluginSqlitePath(stateDir, pluginId),
       registerHttpRoute(pattern, handler) {
-        if (!registering) return;
+        if (!registering)
+          throw new Error("registerHttpRoute can only be called during activate(ctx).");
         const route = compileRoute(pattern);
         if (routes.some(({ key }) => key === route.key)) {
           throw new Error(`Duplicate plugin HTTP route (路由重复): ${pattern}`);
@@ -321,7 +340,8 @@ const make = Effect.fn("PluginHost.make")(function* (
         routes.push({ ...route, handler });
       },
       onDispose(callback: Dispose) {
-        if (registering) callbacks.push(callback);
+        if (!registering) throw new Error("onDispose can only be called during activate(ctx).");
+        callbacks.push(callback);
       },
     };
     // Preserve the enumerable M1a context shape for plugins that inspect it.
@@ -335,28 +355,38 @@ const make = Effect.fn("PluginHost.make")(function* (
         .digest("hex");
       const serverUrl = NodeURL.pathToFileURL(serverPath);
       serverUrl.searchParams.set("refresh", entryRevision);
+      const timeoutError = new PluginLoadError({
+        detail: `Plugin activation timed out after ${activateTimeoutMs} ms.`,
+      });
       yield* Effect.uninterruptibleMask((restore) =>
         restore(
           Effect.tryPromise({
             try: async () => {
-              const module: { readonly activate?: (context: PluginServerContext) => unknown } =
-                await import(serverUrl.href);
+              const deadline = performance.now() + activateTimeoutMs;
+              const module: {
+                readonly activate?: (context: PluginServerContext) => void | Promise<void>;
+              } = await import(serverUrl.href);
               if (!registering) return;
+              if (performance.now() >= deadline) throw timeoutError;
               if (typeof module.activate !== "function") {
                 throw new Error("Plugin server module must export activate(ctx).");
               }
-              await module.activate(ctx);
+              try {
+                const activation = module.activate(ctx);
+                if (activation !== undefined) await activation;
+                if (performance.now() >= deadline) throw timeoutError;
+              } finally {
+                registering = false;
+              }
             },
-            catch: (error) => new PluginLoadError({ detail: errorMessage(error) }),
+            catch: (error) =>
+              error === timeoutError
+                ? timeoutError
+                : new PluginLoadError({ detail: errorMessage(error) }),
           }).pipe(
             Effect.timeoutOrElse({
-              duration: activationTimeout,
-              orElse: () =>
-                Effect.fail(
-                  new PluginLoadError({
-                    detail: `Plugin activation timed out after ${activationTimeout}.`,
-                  }),
-                ),
+              duration: activateTimeoutMs,
+              orElse: () => Effect.fail(timeoutError),
             }),
           ),
         ).pipe(
@@ -419,6 +449,15 @@ const make = Effect.fn("PluginHost.make")(function* (
     );
   });
 
+  const activationFailure = (
+    error: PluginLoadError | PlatformError.PlatformError,
+  ): Pick<PluginInstallRecord, "status" | "lastError" | "failureStage"> => ({
+    status: "safe_disabled",
+    lastError: error.message,
+    failureStage:
+      error._tag === "PluginLoadError" && error.incompatible ? "compatibility" : "activation",
+  });
+
   const reconcile = changes.withPermits(1)(
     Effect.gen(function* () {
       const registry = yield* readRegistry(stateDir);
@@ -439,7 +478,7 @@ const make = Effect.fn("PluginHost.make")(function* (
         });
       }
 
-      const failures = new Map<string, Pick<PluginInstallRecord, "lastError" | "failureStage">>();
+      const failures = new Map<string, ReturnType<typeof activationFailure>>();
       for (const record of registry.plugins) {
         if (record.status !== "enabled" || active.has(record.id)) continue;
         const loaded = yield* load(record).pipe(Effect.result);
@@ -448,13 +487,7 @@ const make = Effect.fn("PluginHost.make")(function* (
           continue;
         }
         const reason = loaded.failure.message;
-        failures.set(record.id, {
-          lastError: reason,
-          failureStage:
-            loaded.failure._tag === "PluginLoadError" && loaded.failure.incompatible
-              ? "compatibility"
-              : "activation",
-        });
+        failures.set(record.id, activationFailure(loaded.failure));
         yield* Effect.logWarning("Refresh plugin entered safe mode", {
           pluginId: record.id,
           reason,
@@ -464,9 +497,7 @@ const make = Effect.fn("PluginHost.make")(function* (
       const markFailed = (plugins: ReadonlyArray<PluginInstallRecord>) =>
         plugins.map((record): PluginInstallRecord => {
           const failure = failures.get(record.id);
-          return failure && record.status === "enabled"
-            ? { ...record, status: "safe_disabled", ...failure }
-            : record;
+          return failure && record.status === "enabled" ? { ...record, ...failure } : record;
         });
       const records =
         failures.size === 0
@@ -481,7 +512,7 @@ const make = Effect.fn("PluginHost.make")(function* (
       const safeModeDisabled: PluginSafeModeDisabledRecord[] = records
         .filter((record) => record.status === "safe_disabled")
         .map((record) => ({ ...record, reason: disabledReason(record) }));
-      yield* Ref.set(snapshot, { active, records });
+      yield* publish(active, records);
       return {
         active: Array.from(active.values(), (plugin) => plugin.record),
         disabled: records.filter((record) => record.status === "disabled"),
@@ -521,9 +552,19 @@ const make = Effect.fn("PluginHost.make")(function* (
         : { ...identity, status: enabled ? "enabled" : "disabled" };
       return yield* Effect.uninterruptibleMask((restore) =>
         Effect.gen(function* () {
-          const loaded = enabled ? yield* restore(load(next)) : undefined;
+          const outcome = enabled ? yield* restore(load(next)).pipe(Effect.result) : undefined;
+          const loaded = outcome?._tag === "Success" ? outcome.success : undefined;
+          const error = outcome?._tag === "Failure" ? outcome.failure : undefined;
+          let changed = next;
+          if (error) {
+            const failure = activationFailure(error);
+            if (record.status === "safe_disabled" || failure.failureStage === "compatibility") {
+              return yield* error;
+            }
+            changed = { ...next, ...failure };
+          }
           const records = yield* updateRegistry(stateDir, (plugins) =>
-            plugins.map((entry) => (entry.id === pluginId ? next : entry)),
+            plugins.map((entry) => (entry.id === pluginId ? changed : entry)),
           ).pipe(
             Effect.onError(() => (loaded ? Scope.close(loaded.scope, Exit.void) : Effect.void)),
           );
@@ -532,9 +573,10 @@ const make = Effect.fn("PluginHost.make")(function* (
           } else {
             active.delete(pluginId);
           }
-          yield* Ref.set(snapshot, { active, records });
+          yield* publish(active, records);
           if (previous) yield* Scope.close(previous.scope, Exit.void);
-          return next;
+          if (error) return yield* error;
+          return changed;
         }),
       );
     },

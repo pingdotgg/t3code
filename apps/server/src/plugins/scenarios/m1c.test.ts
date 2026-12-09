@@ -15,7 +15,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { openPluginThread } from "../../../../web/src/plugins/openThread.ts";
 import { PLUGIN_FIXTURES } from "../fixtures/index.ts";
 import { mcpClient, withHost } from "../host/host.testkit.ts";
-import { validateManifest } from "../host/manifest.ts";
+import { pluginDataDir } from "../paths.ts";
 
 const fixture = { directory: PLUGIN_FIXTURES.m1c, id: "fixture.m1c" };
 const route = (suffix: string) => `/api/plugins/${fixture.id}/${suffix}`;
@@ -65,6 +65,42 @@ const createReplayProject = async ({
   expect(project.status).toBe(200);
 };
 
+async function replayMcpConnection({
+  post,
+  cli,
+  home,
+}: Parameters<Parameters<typeof withHost>[2]>[0]) {
+  expect(
+    (
+      await post("/api/projects/mutate", {
+        type: "project.create",
+        commandId: "mcp-fixture-project-create",
+        projectId: "mcp-fixture-project",
+        title: "MCP fixture project",
+        workspaceRoot: home,
+      })
+    ).status,
+  ).toBe(200);
+  const { threadId } = JSON.parse(
+    await cli(
+      "thread",
+      "start",
+      "mcp-fixture-project",
+      "Test plugin tools",
+      "--provider",
+      "fixtureReplay",
+      "--model",
+      "multi-turn",
+      "--wait",
+      "--json",
+    ),
+  );
+  const { endpoint, authorization } = JSON.parse(
+    await NodeFSP.readFile(NodePath.join(home, "replay-mcp.json"), "utf8"),
+  );
+  return { threadId, endpoint, authorization };
+}
+
 describe("M1c scenarios index", () => {
   it("exposes the capability facades during activation and passes exact route matches", () =>
     withHost(
@@ -99,6 +135,14 @@ describe("M1c scenarios index", () => {
       });
     }));
 
+  it("S1: activation publishes within timeout", () =>
+    withHost("0.1.0", [fixture], async ({ get }) => {
+      expect((await get(route("match"))).status).toBe(200);
+      expect(await (await get("/api/plugins")).json()).toMatchObject({
+        plugins: [{ pluginId: fixture.id, status: "enabled" }],
+      });
+    }));
+
   it.fails("S2: saving config reactivates the plugin with the new values", () =>
     withHost("0.1.0", [fixture], async ({ get, post }) => {
       await post(configEndpoint, { values: { limit: 9 } });
@@ -113,21 +157,127 @@ describe("M1c scenarios index", () => {
       expect((await get(route("read-config"))).status).toBe(404);
     }));
 
-  it.fails("S4: manifest validation rejects an out-of-bounds activation timeout", () => {
-    const manifest = validateManifest(
-      {
-        engines: { refresh: "^0.1.0" },
-        refresh: {
-          id: fixture.id,
-          title: "M1c Fixture Plugin",
-          slots: [],
-          lifecycle: { activateTimeoutMs: 120_000 },
-        },
-      },
+  it("S4: publishes within a custom deadline and discards a timed-out activation", () => {
+    const slow = { ...fixture, scenario: { activationDelayMs: 8_000 } };
+    const timedOut = "fixture.timeout";
+    const timedOutRoute = `/api/plugins/${timedOut}/match`;
+    return withHost(
       "0.1.0",
+      [
+        { ...slow, manifest: { lifecycle: { activateTimeoutMs: 20_000 } } },
+        { ...slow, id: timedOut, status: "disabled" },
+      ],
+      async (host) => {
+        const { get, cli, home, stateDir } = host;
+        const { endpoint, authorization } = await replayMcpConnection(host);
+        const rpc = await mcpClient(endpoint, authorization);
+        const listNames = async () =>
+          (await rpc("tools/list")).result!.tools!.map(({ name }) => name);
+        expect((await get(route("match"))).status).toBe(200);
+        expect(await listNames()).toContain("plugin_fixture_m1c_staged");
+
+        const dataDir = pluginDataDir(stateDir, timedOut);
+        await NodeFSP.mkdir(dataDir, { recursive: true });
+        const started = (async () => {
+          for await (const { filename } of NodeFSP.watch(dataDir, {
+            signal: AbortSignal.timeout(15_000),
+          })) {
+            if (filename === "activation-started") return;
+          }
+        })();
+        const enabled = cli("plugin", "enable", timedOut).catch((error: unknown) => error);
+        await started;
+        expect((await get(timedOutRoute)).status).toBe(404);
+        expect(await listNames()).not.toContain("plugin_fixture_timeout_staged");
+        expect(await enabled).toMatchObject({ code: 1 });
+
+        expect(await (await get("/api/plugins")).json()).toMatchObject({
+          plugins: [
+            { pluginId: fixture.id, status: "enabled" },
+            {
+              pluginId: timedOut,
+              status: "safe_disabled",
+              failureStage: "activation",
+              lastError: expect.stringContaining("Plugin activation timed out after 5000 ms"),
+            },
+          ],
+        });
+        expect((await get(timedOutRoute)).status).toBe(404);
+        expect(await listNames()).not.toContain("plugin_fixture_timeout_staged");
+        expect(await NodeFSP.readFile(NodePath.join(dataDir, "disposed"), "utf8")).toBe(
+          "disposed\n",
+        );
+
+        const invalid = NodePath.join(home, "invalid-lifecycle");
+        await NodeFSP.mkdir(invalid);
+        await NodeFSP.writeFile(
+          NodePath.join(invalid, "package.json"),
+          JSON.stringify({
+            name: "invalid-lifecycle",
+            version: "1.0.0",
+            engines: { refresh: "*" },
+            refresh: {
+              id: "invalid-lifecycle",
+              title: "Invalid lifecycle",
+              slots: [],
+              lifecycle: { activateTimeoutMs: 120_000 },
+            },
+          }),
+        );
+        await expect(cli("plugin", "add", invalid, "--link")).rejects.toMatchObject({
+          stderr: expect.stringMatching(
+            /(?=[\s\S]*activateTimeoutMs)(?=[\s\S]*1000)(?=[\s\S]*60000)/u,
+          ),
+        });
+      },
+      { captureReplayMcp: true },
     );
-    expect(manifest.ok).toBe(false);
   });
+
+  it("rejects route and cleanup registration after activation while allowing tools", () =>
+    withHost(
+      "0.1.0",
+      [{ ...fixture, scenario: { routes: { "late-registration": "lateRegistration" } } }],
+      async ({ get }) => {
+        expect(await (await get(route("late-registration"))).json()).toEqual({
+          result: {
+            route: { error: "registerHttpRoute can only be called during activate(ctx)." },
+            dispose: { error: "onDispose can only be called during activate(ctx)." },
+            tool: { result: { exposedName: "plugin_fixture_m1c_late" } },
+          },
+        });
+        expect((await get(route("late"))).status).toBe(404);
+      },
+    ));
+
+  it("warns when cleanup times out and completes disablement", () =>
+    withHost(
+      "0.1.0",
+      [
+        {
+          ...fixture,
+          manifest: { lifecycle: { disposeTimeoutMs: 100 } },
+          scenario: { hangDispose: true },
+        },
+      ],
+      async ({ get, post, logs, stateDir }) => {
+        expect((await post(pluginHostActionPath(fixture.id, "disable"))).status).toBe(204);
+        expect(
+          logs()
+            .split("\n")
+            .find((line) => line.includes("Plugin cleanup timed out")),
+        ).toMatch(/WARN .*Plugin cleanup timed out after 100 ms/u);
+        expect(
+          await NodeFSP.readFile(
+            NodePath.join(pluginDataDir(stateDir, fixture.id), "disposed"),
+            "utf8",
+          ),
+        ).toBe("disposed\n");
+        expect(await (await get("/api/plugins")).json()).toMatchObject({
+          plugins: [{ pluginId: fixture.id, status: "disabled" }],
+        });
+      },
+    ));
 
   it("S5: dispatches plugin route patterns and rejects equivalent registrations", () =>
     withHost(
@@ -518,39 +668,13 @@ describe("M1c scenarios index", () => {
     return withHost(
       "0.1.0",
       [fixture, other],
-      async ({ post, cli, home, outsideMcpAuthorization }) => {
+      async (host) => {
+        const { post, outsideMcpAuthorization } = host;
         const register = (path = route("register"), definition = toolDefinition) =>
           post(path, definition).then((response) => response.json());
         expect(await register()).toEqual({ result: { exposedName: name } });
 
-        expect(
-          (
-            await post("/api/projects/mutate", {
-              type: "project.create",
-              commandId: "mcp-fixture-project-create",
-              projectId: "mcp-fixture-project",
-              title: "MCP fixture project",
-              workspaceRoot: home,
-            })
-          ).status,
-        ).toBe(200);
-        const { threadId } = JSON.parse(
-          await cli(
-            "thread",
-            "start",
-            "mcp-fixture-project",
-            "Test plugin tools",
-            "--provider",
-            "fixtureReplay",
-            "--model",
-            "multi-turn",
-            "--wait",
-            "--json",
-          ),
-        );
-        const { endpoint, authorization } = JSON.parse(
-          await NodeFSP.readFile(NodePath.join(home, "replay-mcp.json"), "utf8"),
-        );
+        const { threadId, endpoint, authorization } = await replayMcpConnection(host);
         const rpc = await mcpClient(endpoint, authorization);
         const list = async () => (await rpc("tools/list")).result!.tools!;
         const args = { amount: 3 };
