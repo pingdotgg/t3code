@@ -9582,9 +9582,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   Effect.gen(function* () {
                     const currentSessionId = yield* Ref.get(activeSessionId);
                     if (
-                      postSettleContinuationEnabled &&
-                      flavor.wakeOnDetachedRequest &&
-                      nativeParams.sessionId !== currentSessionId
+                      (yield* Ref.get(stoppedRunQuarantine)) ||
+                      (postSettleContinuationEnabled &&
+                        flavor.wakeOnDetachedRequest &&
+                        nativeParams.sessionId !== currentSessionId)
                     ) {
                       return { _tag: "Cancelled" as const };
                     }
@@ -9694,6 +9695,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 const checked = yield* runRuntimeCallbackAtGeneration(
                   handlerGeneration,
                   Effect.gen(function* () {
+                    if (yield* Ref.get(stoppedRunQuarantine)) {
+                      return { outcome: { outcome: "cancelled" } } as const;
+                    }
                     const nativeResponseAcknowledgement = yield* Deferred.make<
                       void,
                       EffectAcpErrors.AcpError

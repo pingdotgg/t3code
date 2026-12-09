@@ -2023,6 +2023,7 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
   }> = [];
   const steered = yield* Deferred.make<void>();
   const releaseSteer = yield* Deferred.make<void>();
+  const cancelled = yield* Deferred.make<void>();
   let terminate: AntigravityAdapterV2RuntimeInput["onTermination"];
   let onOutgoingResponse: AntigravityAdapterV2RuntimeInput["onOutgoingResponse"];
   const usage = { sessionUpdate: "usage_update", used: 9000, size: 1048576 } as const;
@@ -2058,7 +2059,7 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
           ...runtime,
           cancel: Effect.sync(() => {
             cancels += 1;
-          }),
+          }).pipe(Effect.andThen(Deferred.succeed(cancelled, undefined)), Effect.asVoid),
           handleSessionUpdate: (handler) =>
             Effect.sync(() => {
               sessionUpdate = handler;
@@ -2309,6 +2310,7 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
         ? Effect.die("the adapter must handle permission requests")
         : requestPermission(...args),
     cancels: () => cancels,
+    cancelled: Deferred.await(cancelled),
     prompts,
     releaseSteer: Deferred.succeed(releaseSteer, undefined),
     acknowledgeResponse: (requestId: string) => onOutgoingResponse?.(requestId) ?? Effect.void,
@@ -3585,7 +3587,7 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
             workerToolItems(
               [...launched, ...promptEvents, ...afterPermission],
               workerToolCallId,
-            ).filter((item) => item.type === "dynamic_tool"),
+            ).filter((item) => item.type !== "approval_request"),
             [],
           );
         }).pipe(Effect.provide(layerSession)),
@@ -3678,6 +3680,82 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
 
           // Settling without a root usage frame verifies worker permission release does not reopen root replyOpen.
           yield* TestClock.adjust("5 seconds");
+          yield* until((event) => event.type === "turn.terminal");
+        }).pipe(Effect.provide(layerSession)),
+    );
+
+    it.effect(
+      "cancels auto-allowed multiplexed worker permissions during Stop cancellation quarantine",
+      () =>
+        Effect.gen(function* () {
+          const path = yield* Path.Path;
+          const insidePath = path.join(process.cwd(), "inside-stop-worker-edit.ts");
+          const opened = yield* openSessionWithRunningCommand(
+            {},
+            undefined,
+            { agentVersion: "1.5.11", holdsFirstPrompt: true },
+            {
+              runtimeMode: "auto-accept-edits",
+              initialToolCalls: [
+                swarmAddFrame(swarmWorkerSessionId, "call_swarm_add", "worker-1", "Edit file"),
+              ],
+              skipInitialReply: true,
+              skipInitialUsage: true,
+            },
+          );
+          const { session, providerThread, send, startTurn, until, requestPermission } = opened;
+
+          yield* startTurn(1, false);
+          yield* send({
+            sessionUpdate: "agent_thought_chunk",
+            content: { type: "text", text: "Working." },
+          });
+          const started = yield* until(
+            (event) => event.type === "turn_item.updated" && event.turnItem.type === "reasoning",
+          );
+          const providerTurnId = started.flatMap((event) =>
+            event.type === "provider_turn.updated" ? [event.providerTurn.id] : [],
+          )[0]!;
+
+          yield* session.steerTurn({
+            threadId: opened.threadId,
+            runId: RunId.make("run-antigravity-wake-1"),
+            providerThread,
+            providerTurnId,
+            message: makeSteerMessage(
+              MessageId.make("message-antigravity-stop-worker-perm"),
+              "Hold prompt for Stop",
+            ),
+          });
+          const stop = yield* session
+            .interruptTurn({
+              providerThread,
+              providerTurnId,
+              requestRuntimeRestart: true,
+            })
+            .pipe(Effect.forkScoped({ startImmediately: true }));
+          yield* opened.cancelled;
+
+          const response = yield* requestPermission(
+            {
+              sessionId: "mock-session-1",
+              toolCall: {
+                toolCallId: `${swarmWorkerSessionId}:call_edit_during_stop`,
+                kind: "edit",
+                status: "pending",
+                locations: [{ path: insidePath }],
+              },
+              options: [
+                { optionId: "allow", name: "Allow", kind: "allow_once" },
+                { optionId: "deny", name: "Deny", kind: "reject_once" },
+              ],
+            },
+            { requestId: "stop-worker-auto-allow-1", method: "session/request_permission" },
+          );
+          assert.deepEqual(response, { outcome: { outcome: "cancelled" } });
+
+          yield* opened.releaseSteer;
+          yield* Fiber.join(stop);
           yield* until((event) => event.type === "turn.terminal");
         }).pipe(Effect.provide(layerSession)),
     );
