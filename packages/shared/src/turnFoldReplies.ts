@@ -24,6 +24,7 @@ export type TurnFoldReplyEntry =
   | { readonly kind: "question-answer" }
   | { readonly kind: "interactive-pause" }
   | { readonly kind: "reasoning" }
+  | { readonly kind: "html-render" }
   | { readonly kind: "work"; readonly toolName?: string | undefined };
 
 type AssistantReply = Extract<TurnFoldReplyEntry, { readonly kind: "assistant" }>;
@@ -50,6 +51,10 @@ function isShortInterimNarration(text: string): boolean {
     !text.match(LIST_ITEM_RE) &&
     looksLikeInterimNarration(text)
   );
+}
+
+function readsAsAnswer(text: string): boolean {
+  return text.length >= 120 && !isShortInterimNarration(text);
 }
 
 /** A short sign-off with no headings, code, tables, or real list. */
@@ -149,7 +154,8 @@ function replyBefore(
 /**
  * Replies a collapsed turn keeps visible besides its last one: mid-turn async
  * notifications, the reply before an answered question, the reply a steer
- * responded to, and the answer a short sign-off followed.
+ * responded to, the answer an HTML render followed, and the answer a short
+ * sign-off followed.
  */
 export function selectRetainedTurnFoldAssistantIds(
   entries: ReadonlyArray<TurnFoldReplyEntry>,
@@ -180,8 +186,17 @@ export function selectRetainedTurnFoldAssistantIds(
         return pause;
       });
       if (reply === null || reply.phase === "commentary") continue;
-      const text = reply.text.trim();
-      if (crossedPause || (text.length >= 120 && !isShortInterimNarration(text))) {
+      if (crossedPause || readsAsAnswer(reply.text.trim())) retained.add(reply.id);
+    }
+    if (entry.kind === "html-render") {
+      const reply = replyBefore(
+        entries,
+        index,
+        (skipped) =>
+          isAsyncAssistantReply(skipped) ||
+          (skipped.kind === "work" && !toolMatches(skipped, INTERACTIVE_PAUSE_TOOL_RE)),
+      );
+      if (reply !== null && reply.phase !== "commentary" && readsAsAnswer(reply.text.trim())) {
         retained.add(reply.id);
       }
     }

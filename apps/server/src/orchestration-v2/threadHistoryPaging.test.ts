@@ -1459,6 +1459,40 @@ describe("threadHistoryPaging", () => {
     const retainedAnchor = retainedOnlyReply.find((row) => row.item.deferredWork !== undefined);
     expect(retainedAnchor?.item.deferredWork).toBeDefined();
     expect(retainedAnchor!.item.deferredWork!.deferredTurn).toBeUndefined();
+
+    // 4. The answer an HTML render follows stays inline, as clients keep it outside the fold.
+    const renderRow = (ordinal: number) => {
+      const row = baseRow(ordinal);
+      return {
+        ...row,
+        item: {
+          ...row.item,
+          type: "dynamic_tool" as const,
+          toolName: "mcp__t3-code__html_render",
+          persistentOutput: true,
+        },
+      };
+    };
+    const renderTimeline = [
+      userRow(0, "turn_start", "msg-hr-u0"),
+      ...Array.from({ length: 80 }, (_, i) => cmdRow(1 + i)),
+      assistantRow(
+        81,
+        "msg-hr-answer",
+        "Finished the full implementation across server, contracts, and client-runtime layers and verified that legacy wire behavior remains completely unchanged.",
+      ),
+      cmdRow(82),
+      renderRow(83),
+      ...Array.from({ length: 80 }, (_, i) => cmdRow(84 + i)),
+      assistantRow(164, "msg-hr-final", "Opened the follow-up as #25640."),
+    ];
+    const renderIds = new Set(
+      deferWorkHistoryRows(renderTimeline, undefined, undefined, "turn").map((row) =>
+        String(row.sourceItemId),
+      ),
+    );
+    expect(renderIds.has("item-81")).toBe(true);
+    expect(renderIds.has("item-82")).toBe(false);
   });
 
   it("keeps attachment-bearing replies, workflow/latest-run subagents, async replies, and replyless end checkpoints inline", () => {
