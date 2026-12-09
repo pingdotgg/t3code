@@ -64,10 +64,7 @@ extension SidebarTriage {
         if threads.contains(where: \.isUnread) {
             items.append(action(String(localized: "Mark read"), "envelope.open", .markRead))
         }
-        guard let catalog else {
-            return items + [action(String(localized: "Archive"), "archivebox", .archive(true))]
-        }
-        if threads.allSatisfy(\.canSnooze) {
+        if let catalog, threads.allSatisfy(\.canSnooze) {
             let choices = SidebarSnooze.choices(catalog.snoozePresets, from: presenter, perform: perform).map { choice in
                 UIAction(title: choice.title, image: UIImage(systemName: "clock")) { _ in choice.select() }
             }
@@ -101,16 +98,13 @@ extension SidebarTriage {
         if thread.archivedAt != nil {
             return .init(actions: [swipe(String(localized: "Unarchive"), "tray.and.arrow.up", .systemIndigo, .archive(false), perform: perform)])
         }
-        guard let catalog else {
-            return .init(actions: [swipe(String(localized: "Archive"), "archivebox", .systemIndigo, .archive(true), perform: perform)])
-        }
         if thread.sidebarState(at: Date()) == .snoozed {
             return .init(actions: [swipe(String(localized: "Wake now"), "sun.max", .systemPurple, .snooze(nil), perform: perform)])
         }
         let settle = thread.isSettled
             ? swipe(String(localized: "Unsettle"), "arrow.uturn.backward", .systemGreen, .settle(false), perform: perform)
             : swipe(String(localized: "Settle"), "checkmark", .systemGreen, .settle(true), perform: perform)
-        guard thread.canSnooze else { return .init(actions: [settle]) }
+        guard thread.canSnooze, let catalog else { return .init(actions: [settle]) }
         let title = String(localized: "Snooze")
         let snooze = UIContextualAction(style: .normal, title: title) { [weak presenter, presets = catalog.snoozePresets] _, view, done in
             guard let presenter else { done(false); return }

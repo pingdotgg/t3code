@@ -17,7 +17,7 @@ actor WorkspaceData {
     }
     private var loadingHistory: Set<HistoryLoad> = []
     private var archiveRequested = false
-    private var archiveRefresh: Task<Void, Never>?
+    private var archiveRefresh: Task<Void, Error>?
 
     init(rpc: RPCClient, environmentID: String) {
         self.rpc = rpc
@@ -103,7 +103,7 @@ actor WorkspaceData {
                 }
                 if archiveRequested && (snapshot || update["kind"] == "thread.removed") {
                     archiveRefresh?.cancel()
-                    archiveRefresh = Task { try? await loadArchive() }
+                    archiveRefresh = fetchArchive()
                 }
             }
             if !Task.isCancelled { shellFeed.finish() }
@@ -136,12 +136,21 @@ actor WorkspaceData {
 
     func loadArchive() async throws {
         archiveRequested = true
-        guard let state = shellState else { return }
-        let result = try await rpc.call("orchestration.getArchivedShellSnapshot")
-        try Task.checkCancellation()
-        guard state === shellState else { return }
-        try state.addPage(result, archive: true)
-        publishShell(state)
+        if archiveRefresh == nil { archiveRefresh = fetchArchive() }
+        try await archiveRefresh?.value
+    }
+
+    // The combined list, single-machine list and reconnect can request the same page.
+    private func fetchArchive() -> Task<Void, Error> {
+        Task { [shellState] in
+            defer { if !Task.isCancelled { archiveRefresh = nil } }
+            guard let state = shellState else { return }
+            let result = try await rpc.call("orchestration.getArchivedShellSnapshot")
+            try Task.checkCancellation()
+            guard state === self.shellState else { return }
+            try state.addPage(result, archive: true)
+            publishShell(state)
+        }
     }
 
     func loadOlderSettled() async throws {

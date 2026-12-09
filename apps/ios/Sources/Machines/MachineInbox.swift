@@ -1,6 +1,22 @@
 import Foundation
 
 struct MachineInbox: Sendable {
+    struct ProjectSelection: Codable, Equatable {
+        let machine: String
+        let id: String
+        var match: SidebarFilter.ProjectMatch?
+
+        func projects(in machines: [String: [Project]]) -> [String: String] {
+            var ids = [machine: id]
+            guard let match, let selected = machines[machine]?.first(where: { $0.id == id && $0.raw["archivedAt"] == .null }),
+                  case .repository(let key) = selected.sidebarGroup(match).group else { return ids }
+            for (host, projects) in machines where host != machine {
+                ids[host] = projects.first { $0.raw["archivedAt"] == .null && $0.sidebarGroup(match).group == .repository(key) }?.id
+            }
+            return ids
+        }
+    }
+
     struct ID: Hashable, Sendable {
         let machine: String
         let thread: String
@@ -56,6 +72,7 @@ struct MachineInbox: Sendable {
     var projects: [(Section, Heading)] = []
     var drafts: [Draft] = []
     var entries: [Entry] = []
+    var olderMachine: String?
     var nextWake: Date?
 
     static func name(_ machine: SavedEnvironment, among machines: [SavedEnvironment]) -> String {
@@ -79,11 +96,10 @@ struct MachineInbox: Sendable {
     }
 
     @concurrent static func build(machine: SavedEnvironment, shell: ShellSnapshot, tags: SidebarTags,
-                                  query: String, matches: [ThreadSummary], name: String? = nil, now: Date = Date(),
+                                  matches: [ThreadSummary], name: String? = nil, now: Date = Date(),
                                   drafts: [SidebarDraft] = [], scratchRoot: String? = nil,
-                                  scope: SidebarFilter.Scope = .all, projectID: String? = nil) async -> Self {
+                                  filter: SidebarFilter = .init(grouping: .project)) async -> Self {
         guard machine.permissions.contains("orchestration:read"), tags.environmentID == machine.id else { return Self() }
-        let filter = SidebarFilter(query: query, projectID: projectID, grouping: .project, scope: scope)
         let name = name ?? machine.name
         let writable = machine.permissions.contains("orchestration:operate")
         let list = await SidebarList.build(shell: shell, filter: filter, matches: shell.isCached ? [] : matches,
@@ -122,7 +138,7 @@ struct MachineInbox: Sendable {
                 guard let label = list.labels[id], let thread = list.threads[id] else { continue }
                 // Search has no project headings, but urgent results still come first.
                 var destination = section
-                if !query.isEmpty {
+                if !filter.query.isEmpty && !filter.archived {
                     if label.state == .attention { destination = .attention }
                     else if thread.isPinned { destination = .pinned }
                     else if label.state == .working { destination = .working }
@@ -130,9 +146,11 @@ struct MachineInbox: Sendable {
                 let messageQuery = list.messageQueries[id]
                 result.entries.append(Entry(id: ID(machine: machine.id, thread: id), section: destination,
                                             label: scoped(label, in: destination),
-                                            updated: thread.dates.activityAt ?? thread.dates.createdAt ?? thread.updatedAt ?? .distantPast,
+                                            updated: thread.archivedAt ?? (destination == .settled ? thread.settledAt : nil)
+                                                ?? thread.dates.activityAt ?? thread.dates.createdAt ?? thread.updatedAt ?? .distantPast,
                                             cached: shell.isCached, pinOrder: destination == .pinned ? thread.raw["pinOrderKey"].string : nil,
                                             query: messageQuery, messageID: messageQuery == nil ? nil : thread.searchMessageID))
+            case .older where !shell.isCached: result.olderMachine = machine.id
             default: break
             }
         }
@@ -161,6 +179,7 @@ struct MachineInbox: Sendable {
         var projects: [Section: Heading] = [:]
         var drafts: [String: Draft] = [:]
         var draftIDs: [Section: [String]] = [:]
+        var olderMachines: [String] = []
 
         @concurrent func replacing(with inboxes: [MachineInbox]) async -> (next: Self, moved: Bool, changed: [ID]) {
             let groups = await MachineInbox.grouped(inboxes)
@@ -175,6 +194,7 @@ struct MachineInbox: Sendable {
             }
             var pinned: [Section] = [], projects: [Section] = []
             for inbox in inboxes {
+                if let id = inbox.olderMachine { next.olderMachines.append(id) }
                 for (section, heading) in inbox.projects {
                     next.projects[section] = heading
                     if next.sections[section] == nil { next.sections[section] = [] }
@@ -186,9 +206,11 @@ struct MachineInbox: Sendable {
                     if next.sections[draft.section] == nil { next.sections[draft.section] = [] }
                 }
             }
+            // A project's first matching thread can be on a later page.
+            if !next.olderMachines.isEmpty, next.sections[.settled] == nil { next.sections[.settled] = [] }
             next.order = [.drafts, .attention, .pinned, .working] + pinned + projects + [.recent, .snoozed, .settled]
             let moved = next.sections != sections || next.order != order || next.projects != self.projects ||
-                next.drafts != drafts || next.draftIDs != draftIDs
+                next.drafts != drafts || next.draftIDs != draftIDs || next.olderMachines != olderMachines
             return (next, moved, changed)
         }
     }

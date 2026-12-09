@@ -6,20 +6,22 @@ import Foundation
     let name: String
     private let changed: () -> Void
     private var search: Task<Void, Never>?
+    private var page: Task<Void, Never>?
+    private var pageFailed = false
     private var render: Task<Void, Never>?
     private var wake: Task<Void, Never>?
     private var renderAgain = false
     private var resumeSearch = false
     private var paused = true
     private var searchFailure: String?
-    private var query = ""
-    private var scope = SidebarFilter.Scope.all
-    private var projectID: String?
+    private var filter = SidebarFilter(grouping: .project)
+    private var query: String { filter.query }
     private var online = false
     private var tags: SidebarTags
     private var matches: [ThreadSummary] = []
     private(set) var inbox = MachineInbox()
     var isRendering: Bool { render != nil }
+    var loadingOlder: Bool { page != nil && !filter.archived }
     private(set) var changingFilter = false
 
     init(workspace: WorkspaceController, name: String, changed: @escaping () -> Void) {
@@ -36,6 +38,7 @@ import Foundation
     }
 
     deinit {
+        page?.cancel()
         search?.cancel()
         render?.cancel()
         wake?.cancel()
@@ -49,7 +52,7 @@ import Foundation
     func thread(_ id: String) -> ThreadSummary? {
         guard let workspace, inbox.entries.contains(where: { $0.id.thread == id }),
               let thread = workspace.sidebar.displayedShell.threads.first(where: { $0.id == id })
-                ?? matches.first(where: { $0.id == id }), thread.archivedAt == nil else { return nil }
+                ?? matches.first(where: { $0.id == id }), (thread.archivedAt != nil) == filter.archived else { return nil }
         return workspace.sidebar.visibleThreads([thread]).first
     }
 
@@ -60,19 +63,40 @@ import Foundation
         }
         if let status = workspace.sidebar.statusMessage { return status }
         if !online { return String(localized: "Loading threads…") }
+        if pageFailed { return String(localized: "Could not load threads. Tap to retry.") }
+        if filter.archived && page != nil { return String(localized: "Loading threads…") }
         if let searchFailure { return searchFailure }
         return search == nil ? nil : String(localized: "Searching messages…")
     }
 
     var canRetry: Bool {
         guard let workspace, workspace.environment.permissions.contains("orchestration:read") else { return false }
-        return workspace.sidebar.statusMessage != nil || searchFailure != nil
+        return workspace.sidebar.statusMessage != nil || searchFailure != nil || pageFailed
     }
 
     func retry() {
         guard canRetry else { return }
-        if searchFailure != nil { searchMessages() }
+        if pageFailed && online { loadPage() }
+        else if searchFailure != nil { searchMessages() }
         else { workspace?.retry() }
+    }
+
+    func loadPage() {
+        guard online, !paused, page == nil, filter.archived || inbox.olderMachine != nil,
+              let data = workspace?.data else { return }
+        pageFailed = false
+        page = Task { [weak self, archived = filter.archived] in
+            do {
+                if archived { try await data.loadArchive() }
+                else { try await data.loadOlderSettled() }
+            } catch {
+                if !Task.isCancelled { self?.pageFailed = true }
+            }
+            guard !Task.isCancelled, let self else { return }
+            page = nil
+            if !paused { changed() }
+        }
+        changed()
     }
 
     func pause() {
@@ -85,29 +109,36 @@ import Foundation
         search = nil
     }
 
-    func update(query: String, scope: SidebarFilter.Scope, projectID: String?) {
+    func update(_ filter: SidebarFilter) {
         guard let workspace, workspace.environment.permissions.contains("orchestration:read") else { return }
         paused = false
         let tags = workspace.sidebar.tagVisibility
         let online = workspace.connected && workspace.receivedShell && !workspace.sidebar.displayedShell.isCached && tags.hidden != nil
         let visibilityChanged = tags.hidden != self.tags.hidden || tags.revealed != self.tags.revealed
-        if self.scope != scope || self.projectID != projectID {
-            self.scope = scope
-            self.projectID = projectID
+        let archiveChanged = self.filter.archived != filter.archived
+        let connectionChanged = self.online != online
+        let queryChanged = query != filter.query
+        if archiveChanged || connectionChanged {
+            page?.cancel()
+            page = nil
+            pageFailed = false
+        }
+        if self.filter != filter {
+            self.filter = filter
             changingFilter = true
             render?.cancel()
             render = nil
             inbox = MachineInbox()
         }
-        if self.query != query || self.online != online || visibilityChanged || resumeSearch {
+        if queryChanged || archiveChanged || connectionChanged || visibilityChanged || resumeSearch {
             resumeSearch = false
-            if visibilityChanged || self.query != query { inbox = MachineInbox() }
-            self.query = query
+            if visibilityChanged { inbox = MachineInbox() }
             self.online = online
             self.tags = tags
             render?.cancel()
             render = nil
             searchMessages()
+            if filter.archived && (archiveChanged || connectionChanged) { loadPage() }
         }
         refresh()
     }
@@ -119,7 +150,7 @@ import Foundation
         else { matches = [] }
         searchFailure = nil
         defer { changed() }
-        guard online, query.count >= 2, let data = workspace?.data else { return }
+        guard online, !filter.archived, query.count >= 2, let data = workspace?.data else { return }
         search = Task { [weak self, query] in
             do {
                 try await Task.sleep(for: .milliseconds(180))
@@ -145,10 +176,9 @@ import Foundation
         let shell = workspace.sidebar.displayedShell
         let drafts = workspace.sidebar.drafts
         let scratchRoot = workspace.sidebar.scratchWorkspaceRoot
-        render = Task { [weak self, name, tags, query, matches, scope, projectID] in
-            let next = await MachineInbox.build(machine: machine, shell: shell, tags: tags, query: query, matches: matches,
-                                                name: name, drafts: drafts, scratchRoot: scratchRoot,
-                                                scope: scope, projectID: projectID)
+        render = Task { [weak self, name, tags, filter, matches] in
+            let next = await MachineInbox.build(machine: machine, shell: shell, tags: tags, matches: matches,
+                                                name: name, drafts: drafts, scratchRoot: scratchRoot, filter: filter)
             guard !Task.isCancelled, let self else { return }
             render = nil
             changingFilter = false

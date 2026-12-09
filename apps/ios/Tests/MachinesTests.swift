@@ -31,7 +31,7 @@ final class MachinesTests: XCTestCase {
                                        isRunning: true, needsAttention: machine.id == "a")
             let result = await MachineInbox.build(machine: machine, shell: ShellSnapshot(threads: [thread]),
                                                   tags: SidebarTags(environmentID: machine.id, hidden: []),
-                                                  query: "", matches: [], name: name)
+                                                  matches: [], name: name)
             slices.append(result)
         }
         let groups = await MachineInbox.grouped(slices)
@@ -56,7 +56,7 @@ final class MachinesTests: XCTestCase {
         var inboxes: [MachineInbox] = []
         for host in machines {
             inboxes.append(await MachineInbox.build(machine: host, shell: shell,
-                tags: SidebarTags(environmentID: host.id, hidden: []), query: "", matches: []))
+                tags: SidebarTags(environmentID: host.id, hidden: []), matches: []))
         }
         let display = await MachineInbox.Display().replacing(with: inboxes).next
         for host in machines {
@@ -66,7 +66,7 @@ final class MachinesTests: XCTestCase {
         let renamed = Project(id: project.id, title: "Renamed")
         let busy = ThreadSummary(id: thread.id, projectId: project.id, title: "Build", isRunning: true)
         let updated = await MachineInbox.build(machine: machines[0], shell: .init(projects: [renamed], threads: [busy]),
-            tags: SidebarTags(environmentID: "a", hidden: []), query: "", matches: [])
+            tags: SidebarTags(environmentID: "a", hidden: []), matches: [])
         let next = await display.replacing(with: [updated, inboxes[1]]).next
         let original = MachineInbox.Section.project(machine: "a", id: project.id)
         XCTAssertEqual(next.projects[original]?.title, renamed.title)
@@ -99,7 +99,7 @@ final class MachinesTests: XCTestCase {
             ThreadSummary(id: "help", projectId: "p", title: "Question", needsAttention: true, isPinned: true)
         ]
         let inbox = await MachineInbox.build(machine: machine("a"), shell: ShellSnapshot(threads: threads),
-                                             tags: SidebarTags(environmentID: "a", hidden: []), query: "", matches: [])
+                                             tags: SidebarTags(environmentID: "a", hidden: []), matches: [])
         let groups = await MachineInbox.grouped([inbox])
         XCTAssertEqual(groups[.attention]?.map(\.id.thread), ["help"])
         XCTAssertEqual(groups[.pinned]?.map(\.id.thread), ["new", "busy"])
@@ -114,16 +114,16 @@ final class MachinesTests: XCTestCase {
             ThreadSummary(id: "empty", projectId: "p", title: "No preview", raw: ["tags": []])
         ], isCached: true, cachedThreadIDs: ["allowed", "hidden", "unknown"])
         let tags = SidebarTags(environmentID: "a", hidden: ["quiet"])
-        let result = await MachineInbox.build(machine: machine("a"), shell: shell, tags: tags, query: "", matches: [])
+        let result = await MachineInbox.build(machine: machine("a"), shell: shell, tags: tags, matches: [])
         XCTAssertEqual(result.entries.map(\.id.thread), ["allowed"])
         XCTAssertEqual(result.entries.first?.section, .project(machine: "a", id: "p"))
         let display = await MachineInbox.Display().replacing(with: [result]).next
         XCTAssertEqual(display.sections[.project(machine: "a", id: "empty")], [])
         XCTAssertTrue(display.projects[.project(machine: "a", id: "p")]?.offline == true)
-        let denied = await MachineInbox.build(machine: machine("a", readable: false), shell: shell, tags: tags, query: "", matches: [])
+        let denied = await MachineInbox.build(machine: machine("a", readable: false), shell: shell, tags: tags, matches: [])
         XCTAssertTrue(denied.entries.isEmpty)
         let unknown = await MachineInbox.build(machine: machine("a"), shell: shell, tags: SidebarTags(environmentID: "a"),
-                                               query: "", matches: [])
+                                               matches: [])
         XCTAssertTrue(unknown.entries.isEmpty)
     }
 
@@ -150,7 +150,7 @@ final class MachinesTests: XCTestCase {
         sidebar.hiddenTags = ["quiet"]
 
         let inbox = await MachineInbox.build(machine: host, shell: shell, tags: sidebar.tagVisibility,
-                                             query: "Needle", matches: [], drafts: sidebar.drafts)
+                                             matches: [], drafts: sidebar.drafts, filter: .init(query: "Needle", grouping: .project))
         XCTAssertTrue(inbox.drafts.isEmpty)
         XCTAssertEqual(inbox.entries.map(\.id.thread), ["visible"])
         let reply = try XCTUnwrap(inbox.entries.first)
@@ -176,7 +176,7 @@ final class MachinesTests: XCTestCase {
         let stale = ThreadSummary(id: "private", projectId: "p", title: "Needle")
         let result = await MachineInbox.build(machine: machine("a"), shell: ShellSnapshot(threads: [title, privateRow]),
                                               tags: SidebarTags(environmentID: "a", hidden: ["quiet"]),
-                                              query: "needle", matches: [stale, body])
+                                              matches: [stale, body], filter: .init(query: "needle", grouping: .project))
         XCTAssertEqual(Set(result.entries.map(\.id.thread)), ["body", "title"])
         XCTAssertNil(result.entries.first { $0.id.thread == "title" }?.query)
         XCTAssertEqual(result.entries.first { $0.id.thread == "body" }?.query, "needle")

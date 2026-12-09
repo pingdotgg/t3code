@@ -33,8 +33,11 @@ final class FileRecoveryButton: UIStackView {
         choices.showsMenuAsPrimaryAction = true
         choices.menu = UIMenu(children: [UIDeferredMenuElement.uncached { [weak self] done in
             guard let self, let directory else { done([]); return }
-            done(resumablePaths.map { path in
-                UIAction(title: path) { [weak self] _ in self?.resume(path, in: directory) }
+            // Keep quick resume recent without moving the menu targets after each visit.
+            let paths = resumablePaths.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+            done(paths.map { path in
+                let recent = self.path?.utf8.elementsEqual(path.utf8) == true
+                return UIAction(title: path, state: recent ? .on : .off) { [weak self] _ in self?.resume(path, in: directory) }
             })
         }])
         let height = heightAnchor.constraint(greaterThanOrEqualToConstant: 44)

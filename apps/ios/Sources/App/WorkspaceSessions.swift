@@ -37,7 +37,7 @@ final class WorkspaceSessions {
     }
 
     private func makeInbox() -> MachinesViewController {
-        let inbox = MachinesViewController()
+        let inbox = MachinesViewController(defaults: defaults)
         inbox.onMachine = { [weak self] id in self?.select(id, combined: false) { $0.show(.primary) } }
         inbox.onThread = { [weak self] id, target in
             self?.select(id) { $0.openThread(target, fromList: true) }

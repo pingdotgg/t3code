@@ -81,13 +81,13 @@ extension WorkspaceController {
         sidebar.workspaceButtons = SidebarToolbar.items(actions)
     }
 
-    func destinations() -> UIMenu {
+    func destinations(workspaceTools: [UIMenuElement]? = nil) -> UIMenu {
         let customize = UIAction(title: String(localized: "Customize toolbar"), image: UIImage(systemName: "slider.horizontal.3")) { [weak self] _ in
             let editor = WorkspaceToolbarController(style: .insetGrouped)
             editor.onChange = { [weak self] in self?.updateWorkspaceButtons() }
             self?.present(UINavigationController(rootViewController: editor), animated: true)
         }
-        let review = menuActions([.pulls, .issues, .triage, .workflows, .schedules, .usage])
+        let review = workspaceTools ?? menuActions([.pulls, .issues, .triage, .workflows, .schedules, .usage])
         var groups: [UIMenuElement] = [
             UIMenu(options: .displayInline, children: [paletteAction()] + menuActions([.settings])),
             UIMenu(options: .displayInline, children: menuActions([.openLink, .sharedItems]))
