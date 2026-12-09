@@ -4,8 +4,11 @@ import type {
   PreviewUrlResolution,
 } from "@t3tools/contracts";
 import { isLoopbackHost, normalizePreviewUrl } from "@t3tools/shared/preview";
-import { isLocalLoopbackHost, isPrivateNetworkHost } from "@t3tools/shared/hostClassification";
-import { isWildcardHost } from "@t3tools/shared/hostClassification";
+import {
+  isLocalLoopbackHost,
+  isPrivateNetworkHost,
+  isWildcardHost,
+} from "@t3tools/shared/hostClassification";
 
 import type { ConnectionTarget } from "@t3tools/client-runtime/connection";
 
