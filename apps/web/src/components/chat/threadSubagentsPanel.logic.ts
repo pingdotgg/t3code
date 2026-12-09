@@ -145,13 +145,9 @@ export function deriveProactiveSubagentsKey(input: {
   const activeShellIds = new Set(
     input.childSubagentShells.filter(isSubagentShellActive).map((shell) => shell.id),
   );
-  // A follow-up in a child records another subagent for the same child; key it as the first
-  // (projection subagents arrive in start order) so the follow-up is not a new subagent.
-  const firstIdByChild = new Map<string, NodeId>();
   for (const subagent of input.subagents) {
-    const child = subagentChildKey(subagent);
-    const id = child === null ? subagent.id : (firstIdByChild.get(child) ?? subagent.id);
-    if (child !== null) firstIdByChild.set(child, id);
+    // A follow-up in a child records another subagent for the same child, so key by the child.
+    const id = subagentChildKey(subagent) ?? subagent.id;
     keys.add(id);
     if (subagent.childThreadId !== null) projectedChildThreadIds.add(subagent.childThreadId);
     const workflowAgents = subagent.workflow?.agents ?? [];
