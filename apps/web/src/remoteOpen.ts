@@ -7,6 +7,7 @@ import {
   REMOTE_CAPABLE_EDITOR_IDS,
   type EditorId,
   type EnvironmentId,
+  opensWslRemote,
   type RemoteOpenTarget,
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
@@ -71,6 +72,7 @@ export function resolveRemoteOpenState(input: {
   readonly remoteOpenTargets: ReadonlyArray<RemoteOpenTarget> | undefined;
   readonly isDesktopRenderer: boolean;
   readonly hostEnvironmentId: string | null;
+  readonly isWindowsClient?: boolean;
 }): RemoteOpenState {
   const { target } = input;
   if (target === null || target.environmentId === input.hostEnvironmentId) {
@@ -105,7 +107,20 @@ export function resolveRemoteOpenState(input: {
       },
     };
   }
-  const advertised = input.remoteOpenTargets?.[0];
+  const targets = input.remoteOpenTargets ?? [];
+  // WSL2 forwards Windows localhost to the distro, so a loopback route means it runs on this PC.
+  const preferredProfile =
+    input.routes[0] === undefined ? null : Option.getOrNull(input.routes[0].profile);
+  const wslTarget = targets.find((candidate) => candidate.kind === "wsl");
+  if (
+    wslTarget !== undefined &&
+    input.isWindowsClient === true &&
+    preferredProfile?._tag === "BearerConnectionProfile" &&
+    isLoopbackHostname(parseHostname(preferredProfile.httpBaseUrl) ?? "")
+  ) {
+    return { mode: "remote-links", host: wslTarget };
+  }
+  const advertised = targets.find((candidate) => candidate.kind !== "wsl");
   if (advertised !== undefined) {
     return { mode: "remote-links", host: advertised };
   }
@@ -137,6 +152,7 @@ const remoteOpenResolutionAtom = Atom.family((environmentId: EnvironmentId) =>
         remoteOpenTargets: presentation?.serverConfig?.remoteOpenTargets,
         isDesktopRenderer: window.desktopBridge !== undefined,
         hostEnvironmentId: get(hostEnvironmentIdAtom),
+        isWindowsClient: browserClientOs(navigator) === "Windows",
       }),
       isResolved: true,
     };
@@ -182,8 +198,9 @@ const remoteCapableEditorsAtom = Atom.make((get): ReadonlyArray<EditorId> => {
   return remoteFallbackEditors(navigator);
 }).pipe(Atom.keepAlive, Atom.withLabel("remote-capable-editors"));
 
-export function useRemoteCapableEditors(): ReadonlyArray<EditorId> {
-  return useAtomValue(remoteCapableEditorsAtom);
+export function useRemoteCapableEditors(host: RemoteOpenHost | null): ReadonlyArray<EditorId> {
+  const editors = useAtomValue(remoteCapableEditorsAtom);
+  return host?.kind === "wsl" ? editors.filter(opensWslRemote) : editors;
 }
 
 /** Resolves false when the desktop refuses the URL, including unsupported editor schemes. */

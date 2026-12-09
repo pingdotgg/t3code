@@ -181,6 +181,23 @@ describe("RemoteOpenTargets", () => {
         environment: { WSL_DISTRO_NAME: "Ubuntu", WSL_INTEROP: "/run/WSL/1_interop" },
       });
       expect(targets.map((target) => target.kind)).not.toContain("mdns");
+      expect(targets).toEqual([{ kind: "wsl", host: "Ubuntu" }]);
+    }),
+  );
+
+  it.effect("advertises the WSL distro after SSH targets, even without sshd", () =>
+    Effect.gen(function* () {
+      const targets = yield* resolveTargets({
+        sshd: { ipv4: false, ipv6: false },
+        tailscale: TAILSCALE_SSH,
+        hostname: "win-pc",
+        username: "t3-user",
+        environment: { WSL_DISTRO_NAME: "Ubuntu" },
+      });
+      expect(targets).toEqual([
+        { kind: "tailscale", host: "bb-1.tail1234.ts.net", username: "t3-user" },
+        { kind: "wsl", host: "Ubuntu" },
+      ]);
     }),
   );
 

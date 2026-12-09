@@ -1,4 +1,6 @@
 import {
+  BearerConnectionProfile,
+  BearerConnectionTarget,
   PrimaryConnectionTarget,
   RelayConnectionTarget,
   SshConnectionProfile,
@@ -127,6 +129,60 @@ describe("resolveRemoteOpenState", () => {
           hostEnvironmentId: null,
         }),
       ).toEqual({ mode: "remote-unavailable" });
+    }
+  });
+});
+
+describe("resolveRemoteOpenState for a server in WSL", () => {
+  const WSL_TARGETS = [
+    { kind: "tailscale", host: "pc.tail1234.ts.net" },
+    { kind: "wsl", host: "Ubuntu" },
+  ] as const;
+  const savedRoute = (httpBaseUrl: string) => ({
+    target: new BearerConnectionTarget({ environmentId, label: "pc WSL", connectionId: "c-1" }),
+    profile: Option.some(
+      new BearerConnectionProfile({
+        connectionId: "c-1",
+        environmentId,
+        label: "pc WSL",
+        httpBaseUrl,
+        wsBaseUrl: httpBaseUrl.replace("http", "ws"),
+      }),
+    ),
+  });
+  const resolve = (httpBaseUrl: string, isWindowsClient: boolean) => {
+    const route = savedRoute(httpBaseUrl);
+    return resolveRemoteOpenState({
+      target: route.target,
+      routes: [route],
+      isDesktopRenderer: true,
+      remoteOpenTargets: WSL_TARGETS,
+      hostEnvironmentId: "windows-host",
+      isWindowsClient,
+    });
+  };
+
+  it("opens the distro from Windows on the same PC", () => {
+    const state = resolve("http://127.0.0.1:3773", true);
+    expect(state).toEqual({ mode: "remote-links", host: { kind: "wsl", host: "Ubuntu" } });
+    if (state.mode !== "remote-links") throw new Error("Expected a remote link");
+    expect(
+      buildRemoteOpenUrl({ editor: "vscode", ...state.host, absolutePath: "/home/me/project" }),
+    ).toBe("vscode://vscode-remote/wsl+Ubuntu/home/me/project?windowId=_blank");
+    expect(
+      buildRemoteOpenUrl({ editor: "zed", ...state.host, absolutePath: "/home/me/project" }),
+    ).toBeUndefined();
+  });
+
+  it("falls back to an SSH target from another machine or OS", () => {
+    for (const state of [
+      resolve("https://pc.tail1234.ts.net", true),
+      resolve("http://127.0.0.1:3773", false),
+    ]) {
+      expect(state).toEqual({
+        mode: "remote-links",
+        host: { kind: "tailscale", host: "pc.tail1234.ts.net" },
+      });
     }
   });
 });

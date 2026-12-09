@@ -26,7 +26,7 @@ export const make = Effect.gen(function* () {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const net = yield* NetService.NetService;
 
-  const discoverTargets = Effect.gen(function* () {
+  const discoverSshTargets = Effect.gen(function* () {
     // Check both loopback families: sshd can be bound IPv6-only.
     const sshdListening = yield* Effect.zipWith(
       net.hasListenerOnHost(SSH_PORT, "127.0.0.1"),
@@ -97,6 +97,15 @@ export const make = Effect.gen(function* () {
     }
 
     return targets;
+  });
+
+  // Last, so a client that cannot use it (anything but Windows on the same PC) takes an SSH target.
+  const discoverTargets = Effect.gen(function* () {
+    const targets = yield* discoverSshTargets;
+    const distro = (yield* HostProcess.Environment).WSL_DISTRO_NAME?.trim();
+    return distro === undefined || distro.length === 0
+      ? targets
+      : [...targets, { kind: "wsl" as const, host: distro }];
   });
 
   // Advertised on every client connect; probing sshd and tailscaled is slow
