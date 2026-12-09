@@ -224,7 +224,16 @@ describe("Refresh web plugin host", () => {
             title: "Broken Startup Plugin",
             slots: [],
             status: "safe_disabled",
+            failureStage: "activation",
             lastError: "Plugin activation threw: Boom on startup",
+          },
+          {
+            pluginId: "fixture.incompatible",
+            title: "Outdated Plugin",
+            slots: [],
+            status: "safe_disabled",
+            failureStage: "compatibility",
+            lastError: "Incompatible Refresh host version 0.2.0; plugin requires ^0.1.0.",
           },
           {
             pluginId: "fixture.load-error",
@@ -265,11 +274,26 @@ describe("Refresh web plugin host", () => {
       .toHaveTextContent("Custom config panel");
 
     await expect.element(screen.getByText("Broken Startup Plugin")).toBeVisible();
-    await expect.element(screen.getByText("Safe disabled")).toBeVisible();
+    await expect.element(screen.getByText("Paused").first()).toBeVisible();
     await expect.element(screen.getByText("Load error")).toBeVisible();
+    await expect.element(screen.getByRole("button", { name: "Open" })).not.toBeInTheDocument();
+    await expect
+      .element(screen.getByRole("switch", { name: "Enable plugin Outdated Plugin" }))
+      .not.toBeInTheDocument();
+    await expect
+      .element(screen.getByRole("switch", { name: "Enable plugin Valid Fixture Plugin" }))
+      .toBeVisible();
+    expect(screen.getByRole("button", { name: "Retry enabling" }).elements()).toHaveLength(2);
 
     for (const [summary, diagnostic] of [
-      ["Disabled in safe mode", "Plugin activation threw: Boom on startup"],
+      [
+        "This plugin ran into a problem while starting, so it was paused. Refresh keeps working.",
+        "Plugin activation threw: Boom on startup",
+      ],
+      [
+        "This plugin is not compatible with this version of Refresh, so it was paused. Update the plugin, then enable it again.",
+        "Incompatible Refresh host version 0.2.0; plugin requires ^0.1.0.",
+      ],
       ["Refresh could not load this plugin.", "Client bundle import failed"],
     ] as const) {
       const alert = screen.getByRole("alert").filter({ hasText: summary });
@@ -396,6 +420,12 @@ describe("Refresh web plugin host", () => {
     await using screen = await render(<RouterProvider router={router} />, { router: false });
 
     await expect.element(screen.getByText("Plugin render failed")).toBeVisible();
+    const details = screen.getByRole("button", { name: "Technical details" });
+    await expect.element(details).toHaveAttribute("aria-expanded", "false");
+    await expect
+      .element(screen.getByText("Simulated main slot render crash"))
+      .not.toBeInTheDocument();
+    await details.click();
     await expect.element(screen.getByText("Simulated main slot render crash")).toBeVisible();
     expect(
       getPluginHostSnapshot().errors.some(
@@ -601,7 +631,7 @@ describe("Refresh web plugin host", () => {
     await expect.element(second.getByText("Plugin issues")).toBeInTheDocument();
     await expect
       .element(second.getByRole("switch", { name: "Enable plugin Sidebar crash fixture" }))
-      .toBeDisabled();
+      .not.toBeInTheDocument();
     crash = false;
     await second.getByRole("button", { name: "Retry enabling" }).click();
     await expect.element(second.getByText("Sidebar fixture recovered")).toBeVisible();

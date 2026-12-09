@@ -1,0 +1,7 @@
+{
+  "id": "dd763-mobile-i18n-translations-ja-json",
+  "upstreamPath": "apps/mobile/src/i18n/translations/ja.json",
+  "summary": "Regenerate the catalog for shared client strings that now name Refresh instead of T3 Code.",
+  "reason": "Shared client-runtime copy names the running app Refresh; the i18n check requires every app catalog that includes it to match.",
+  "exitCondition": "Remove when upstream derives user-visible product names from distribution branding."
+}

@@ -43,7 +43,7 @@ interface RawPluginDescriptor {
   readonly slots: ReadonlyArray<string>;
   readonly status: PluginStatus;
   readonly lastError?: string;
-  readonly failureStage?: typeof PluginFailureStage.Type;
+  readonly failureStage?: PluginFailureStage;
   readonly configSchema?: PluginConfigSchema;
 }
 
@@ -286,7 +286,7 @@ function normalizeEntry(
       ? {}
       : failureStage === "render"
         ? { renderError: lastError }
-        : { lastError }),
+        : { lastError, ...(failureStage === undefined ? {} : { safeModeStage: failureStage }) }),
   };
   if (unknownSlots.length > 0) {
     const reason = unknownSlotMessage(unknownSlots);

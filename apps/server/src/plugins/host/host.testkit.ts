@@ -483,7 +483,11 @@ export const verifySafeMode = () =>
       const listing = await (await get("/api/plugins")).json();
       const registry = JSON.parse(await NodeFSP.readFile(pluginRegistryPath(stateDir), "utf8"));
       for (const [id, reason] of failures) {
-        const expectation = { status: "safe_disabled", lastError: expect.stringContaining(reason) };
+        const expectation = {
+          status: "safe_disabled",
+          failureStage: "activation",
+          lastError: expect.stringContaining(reason),
+        };
         expect(listing).toMatchObject({
           plugins: expect.arrayContaining([
             expect.objectContaining({ pluginId: id, ...expectation }),
@@ -501,6 +505,7 @@ export const verifyHostUpgrade = () =>
   withHost("0.2.0", [valid], async ({ get, stateDir }) => {
     const failure = {
       status: "safe_disabled",
+      failureStage: "compatibility",
       lastError: expect.stringContaining(
         "Incompatible Refresh host version 0.2.0; plugin requires ^0.1.0",
       ),

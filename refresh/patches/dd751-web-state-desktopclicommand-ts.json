@@ -1,0 +1,7 @@
+{
+  "id": "dd751-web-state-desktopclicommand-ts",
+  "upstreamPath": "apps/web/src/state/desktopCliCommand.ts",
+  "summary": "Install and describe the desktop launcher command as refresh instead of t3.",
+  "reason": "Refresh ships its own CLI named refresh and must not take over the t3 command that T3 Code installs.",
+  "exitCondition": "Remove when upstream derives the launcher command name from distribution branding."
+}

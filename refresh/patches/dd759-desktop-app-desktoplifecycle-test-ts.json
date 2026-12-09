@@ -1,0 +1,7 @@
+{
+  "id": "dd759-desktop-app-desktoplifecycle-test-ts",
+  "upstreamPath": "apps/desktop/src/app/DesktopLifecycle.test.ts",
+  "summary": "Expect the refresh and refresh-dev URL schemes in desktop tests.",
+  "reason": "DD-759 gave Refresh its own URL schemes; these tests still asserted the upstream t3code schemes.",
+  "exitCondition": "Remove when upstream derives URL schemes from distribution branding."
+}

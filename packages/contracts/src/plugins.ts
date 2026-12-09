@@ -119,7 +119,8 @@ export type PluginSource = typeof PluginSource.Type;
 export const PluginStatus = Schema.Literals(["enabled", "disabled", "safe_disabled"]);
 export type PluginStatus = typeof PluginStatus.Type;
 
-export const PluginFailureStage = Schema.Literal("render");
+export const PluginFailureStage = Schema.Literals(["render", "compatibility", "activation"]);
+export type PluginFailureStage = typeof PluginFailureStage.Type;
 
 export const PluginInstallRecord = Schema.Struct({
   id: TrimmedNonEmptyString,

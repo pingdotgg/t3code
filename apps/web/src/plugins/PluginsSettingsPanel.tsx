@@ -5,9 +5,8 @@ import {
   type PluginConfigValue,
   type PluginHostAction,
 } from "@t3tools/contracts";
-import { useNavigate } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
-import { ChevronRightIcon, ExternalLinkIcon, RefreshCwIcon } from "lucide-react";
+import { RefreshCwIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import {
@@ -17,7 +16,6 @@ import {
 } from "../components/settings/settingsLayout";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
-import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../components/ui/collapsible";
 import { Input } from "../components/ui/input";
 import {
   Select,
@@ -29,6 +27,7 @@ import {
 import { Switch } from "../components/ui/switch";
 import { ensureLocalApi } from "../localApi";
 import { PluginErrorBoundary } from "./PluginErrorBoundary";
+import { PluginErrorDetails, PluginSafeModeMessage } from "./PluginErrorDetails";
 import {
   pluginFetch,
   isPluginUnhealthy,
@@ -73,12 +72,14 @@ function PluginConfigFieldRow({
   field,
   value,
   onChange,
+  onCommit,
 }: {
   readonly pluginId: string;
   readonly fieldKey: string;
   readonly field: PluginConfigField;
   readonly value: PluginConfigValue;
-  readonly onChange: (next: PluginConfigValue) => void;
+  readonly onChange: (next: PluginConfigValue, save: boolean) => void;
+  readonly onCommit: () => void;
 }) {
   const inputId = `plugin-config-${pluginId}-${fieldKey}`;
   return (
@@ -99,7 +100,7 @@ function PluginConfigFieldRow({
           <Switch
             id={inputId}
             checked={Boolean(value)}
-            onCheckedChange={(checked) => onChange(Boolean(checked))}
+            onCheckedChange={(checked) => onChange(Boolean(checked), true)}
             aria-label={field.label}
           />
         ) : field.type === "string" ? (
@@ -109,7 +110,8 @@ function PluginConfigFieldRow({
               size="sm"
               type="text"
               value={typeof value === "string" ? value : String(value)}
-              onChange={(event) => onChange(event.currentTarget.value)}
+              onChange={(event) => onChange(event.currentTarget.value, false)}
+              onBlur={onCommit}
               aria-label={field.label}
             />
           </div>
@@ -122,8 +124,9 @@ function PluginConfigFieldRow({
               value={typeof value === "number" ? String(value) : String(Number(value) || 0)}
               onChange={(event) => {
                 const parsed = Number(event.currentTarget.value);
-                if (!Number.isNaN(parsed)) onChange(parsed);
+                if (!Number.isNaN(parsed)) onChange(parsed, false);
               }}
+              onBlur={onCommit}
               aria-label={field.label}
             />
           </div>
@@ -132,7 +135,7 @@ function PluginConfigFieldRow({
             <Select
               value={typeof value === "string" ? value : (field.options[0] ?? "")}
               onValueChange={(next) => {
-                if (typeof next === "string") onChange(next);
+                if (typeof next === "string") onChange(next, true);
               }}
             >
               <SelectTrigger id={inputId} size="sm" aria-label={field.label}>
@@ -162,7 +165,7 @@ function PluginConfigForm({
 }) {
   const [values, setValues] = useState<Record<string, PluginConfigValue> | null>(null);
   const [dirty, setDirty] = useState(false);
-  const [saving, setSaving] = useState(false);
+  const [saveState, setSaveState] = useState<"idle" | "saved" | "failed">("idle");
   const [error, setError] = useState(false);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the saved configuration when the row is expanded
@@ -195,29 +198,19 @@ function PluginConfigForm({
     );
   }
 
-  async function save() {
-    if (values === null) return;
-    setSaving(true);
-    setError(false);
+  async function save(next: Record<string, PluginConfigValue>) {
+    setDirty(false);
     try {
-      await writePluginConfig(pluginId, values);
-      setDirty(false);
+      await writePluginConfig(pluginId, next);
+      setSaveState("saved");
     } catch {
-      setError(true);
+      setSaveState("failed");
     }
-    setSaving(false);
   }
 
   return (
-    <form
-      data-plugin-config-schema={pluginId}
-      className="mt-3 rounded-lg border border-border/60 bg-muted/20 px-3 py-1"
-      onSubmit={(event) => {
-        event.preventDefault();
-        void save();
-      }}
-    >
-      <fieldset className="divide-y divide-border/50" disabled={saving}>
+    <div data-plugin-config-schema={pluginId} className="mt-3 border-s-2 border-primary/70 ps-3">
+      <div className="divide-y divide-border/50">
         {entries.map(([key, field]) => (
           <PluginConfigFieldRow
             key={key}
@@ -225,24 +218,28 @@ function PluginConfigForm({
             fieldKey={key}
             field={field}
             value={values[key] ?? ""}
-            onChange={(next) => {
-              setValues({ ...values, [key]: next });
-              setDirty(true);
+            onChange={(next, commit) => {
+              const updated = { ...values, [key]: next };
+              setValues(updated);
+              if (commit) void save(updated);
+              else setDirty(true);
+            }}
+            onCommit={() => {
+              if (dirty) void save(values);
             }}
           />
         ))}
-      </fieldset>
-      <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border/50 py-2">
-        {error ? (
-          <p role="alert" className="me-auto text-xs text-destructive-foreground">
-            <T>Could not save plugin configuration.</T>
-          </p>
-        ) : null}
-        <Button size="sm" type="submit" disabled={!dirty || saving}>
-          <T>Save configuration</T>
-        </Button>
       </div>
-    </form>
+      {saveState === "failed" ? (
+        <p role="alert" className="py-2 text-xs text-destructive-foreground">
+          <T>Could not save plugin configuration.</T>
+        </p>
+      ) : saveState === "saved" ? (
+        <p role="status" className="py-2 text-xs text-muted-foreground">
+          <T>Configuration saved.</T>
+        </p>
+      ) : null}
+    </div>
   );
 }
 
@@ -271,7 +268,7 @@ function PluginStatusBadge({ plugin }: { readonly plugin: LoadedPluginEntry }) {
   if (plugin.status === "safe_disabled") {
     return (
       <Badge size="sm" variant="warning">
-        <T>Safe disabled</T>
+        <T>Paused</T>
       </Badge>
     );
   }
@@ -289,29 +286,13 @@ function PluginStatusBadge({ plugin }: { readonly plugin: LoadedPluginEntry }) {
   );
 }
 
-function PluginErrorDetails({ error }: { readonly error: string }) {
-  return (
-    <Collapsible>
-      <CollapsibleTrigger className="mt-2 inline-flex items-center gap-1 text-2xs font-medium opacity-85 transition-opacity hover:opacity-100 data-panel-open:[&_svg]:rotate-90">
-        <ChevronRightIcon className="size-3 shrink-0 transition-transform" />
-        <T>Technical details</T>
-      </CollapsibleTrigger>
-      <CollapsiblePanel>
-        <pre className="mt-1.5 overflow-x-auto whitespace-pre-wrap break-words rounded-md bg-current/10 px-2.5 py-2 font-mono text-2xs opacity-90">
-          {error}
-        </pre>
-      </CollapsiblePanel>
-    </Collapsible>
-  );
-}
-
 function PluginSettingsEntryRow({ plugin }: { readonly plugin: LoadedPluginEntry }) {
   const gt = useGT();
-  const navigate = useNavigate();
   const [configOpen, setConfigOpen] = useState(false);
   const [pendingAction, setPendingAction] = useState<PluginHostAction | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const isHealthyEnabled = plugin.status === "enabled" && !isPluginUnhealthy(plugin);
+  const paused = plugin.status === "safe_disabled" || plugin.renderError !== undefined;
   const canConfigure =
     isHealthyEnabled &&
     (plugin.configSchema !== undefined || plugin.declaredSlots.includes("config"));
@@ -356,18 +337,6 @@ function PluginSettingsEntryRow({ plugin }: { readonly plugin: LoadedPluginEntry
       }
       control={
         <div className="flex flex-wrap items-center gap-2">
-          {isHealthyEnabled && plugin.slots.includes("main") ? (
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() =>
-                void navigate({ to: "/plugins/$pluginId", params: { pluginId: plugin.pluginId } })
-              }
-            >
-              <ExternalLinkIcon className="size-3.5" />
-              <T>Open</T>
-            </Button>
-          ) : null}
           {canConfigure ? (
             <Button
               size="sm"
@@ -379,18 +348,17 @@ function PluginSettingsEntryRow({ plugin }: { readonly plugin: LoadedPluginEntry
               {configOpen ? <T>Collapse configuration</T> : <T>Configure</T>}
             </Button>
           ) : null}
-          <Switch
-            size="sm"
-            checked={plugin.status === "enabled" && plugin.renderError === undefined}
-            disabled={
-              pendingAction !== null ||
-              plugin.status === "safe_disabled" ||
-              plugin.renderError !== undefined
-            }
-            onCheckedChange={(checked) => void act(checked ? "enable" : "disable")}
-            aria-label={gt`Enable plugin ${{ title: plugin.title }}`}
-          />
-          {plugin.status === "safe_disabled" || plugin.renderError !== undefined ? (
+          {paused ? null : (
+            <Switch
+              size="sm"
+              tone="success"
+              checked={plugin.status === "enabled"}
+              disabled={pendingAction !== null}
+              onCheckedChange={(checked) => void act(checked ? "enable" : "disable")}
+              aria-label={gt`Enable plugin ${{ title: plugin.title }}`}
+            />
+          )}
+          {paused ? (
             <Button
               size="sm"
               variant="outline"
@@ -418,11 +386,8 @@ function PluginSettingsEntryRow({ plugin }: { readonly plugin: LoadedPluginEntry
             data-plugin-safe-disabled-reason={plugin.pluginId}
             className="mt-2 rounded-lg border border-warning/30 bg-warning/8 px-3 py-2 text-xs text-warning-foreground"
           >
-            <p className="font-medium">
-              <T>Disabled in safe mode</T>
-            </p>
-            <p className="mt-1 text-warning-foreground/90">
-              <T>The server disabled this plugin during startup so Refresh could keep running.</T>
+            <p>
+              <PluginSafeModeMessage stage={plugin.safeModeStage} />
             </p>
             {plugin.lastError !== undefined ? (
               <PluginErrorDetails error={plugin.lastError} />

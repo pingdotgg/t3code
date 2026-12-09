@@ -1,0 +1,7 @@
+{
+  "id": "dd751-web-components-ui-switch-tsx",
+  "upstreamPath": "apps/web/src/components/ui/switch.tsx",
+  "summary": "Add a success tone so the plugin enable switch shows green when on.",
+  "reason": "The Refresh plugin list design (DD-729 v9) uses a green switch for enabled plugins; the lint rule forbids restyling Switch outside its variants.",
+  "exitCondition": "Remove when the plugin list adopts the theme switch color or upstream ships a success tone."
+}

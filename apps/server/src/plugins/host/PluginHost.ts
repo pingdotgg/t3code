@@ -59,6 +59,7 @@ class PluginLoadError extends Schema.TaggedError<
   { readonly brand: unique symbol }
 >()("PluginLoadError", {
   detail: Schema.String,
+  incompatible: Schema.optionalKey(Schema.Boolean),
 }) {
   override get message() {
     return this.detail;
@@ -333,7 +334,12 @@ const make = Effect.fn("PluginHost.make")(function* (
     const result = validateManifest(pkgJson, hostVersion, {
       acceptRisk: record.acceptedRisk === true,
     });
-    if (!result.ok) return yield* new PluginLoadError({ detail: result.reason });
+    if (!result.ok) {
+      return yield* new PluginLoadError({
+        detail: result.reason,
+        ...(result.incompatible ? { incompatible: true } : {}),
+      });
+    }
     if (result.manifest.id !== record.id) {
       return yield* new PluginLoadError({
         detail: "Plugin manifest id does not match its install record.",
@@ -384,7 +390,11 @@ const make = Effect.fn("PluginHost.make")(function* (
             active.set(record.id, loaded.success);
           } else {
             const reason = loaded.failure.message;
-            next = { ...record, status: "safe_disabled", lastError: reason };
+            const failureStage =
+              loaded.failure._tag === "PluginLoadError" && loaded.failure.incompatible
+                ? "compatibility"
+                : "activation";
+            next = { ...record, status: "safe_disabled", lastError: reason, failureStage };
             changed = true;
             yield* Effect.logWarning("Refresh plugin entered safe mode", {
               pluginId: record.id,

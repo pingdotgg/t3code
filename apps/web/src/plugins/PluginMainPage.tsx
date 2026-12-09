@@ -12,6 +12,7 @@ import {
   parkPluginMainContainer,
   PluginMainSlotContent,
 } from "./keepAlive";
+import { PluginErrorDetails, PluginSafeModeMessage } from "./PluginErrorDetails";
 import { useLoadPluginHost, usePluginHostSnapshot } from "./pluginHostStore";
 
 export function PluginMainPage({ pluginId }: { readonly pluginId: string }) {
@@ -114,11 +115,14 @@ export function PluginMainPage({ pluginId }: { readonly pluginId: string }) {
               className="rounded-lg border border-warning/30 bg-warning/8 p-4 text-sm text-warning-foreground"
             >
               <p className="font-medium">
-                <T>Plugin disabled in safe mode</T>
+                <T>Plugin paused</T>
               </p>
-              <p className="mt-1 font-mono text-xs opacity-90">
-                {plugin.lastError ?? gt`Plugin was disabled in safe mode.`}
+              <p className="mt-1 text-xs opacity-90">
+                <PluginSafeModeMessage stage={plugin.safeModeStage} />
               </p>
+              {plugin.lastError !== undefined ? (
+                <PluginErrorDetails error={plugin.lastError} />
+              ) : null}
             </div>
           </div>
         ) : plugin.loadState === "rejected" || plugin.loadState === "error" ? (
@@ -130,9 +134,9 @@ export function PluginMainPage({ pluginId }: { readonly pluginId: string }) {
               <p className="font-medium">
                 <T>Plugin failed to load</T>
               </p>
-              <p className="mt-1 font-mono text-xs opacity-90">
-                {plugin.loadError ?? gt`Unknown plugin load error.`}
-              </p>
+              {plugin.loadError !== undefined ? (
+                <PluginErrorDetails error={plugin.loadError} />
+              ) : null}
             </div>
           </div>
         ) : plugin.renderError !== undefined ? (
@@ -151,7 +155,7 @@ export function PluginMainPage({ pluginId }: { readonly pluginId: string }) {
                   stays usable.
                 </T>
               </p>
-              <p className="mt-2 font-mono text-xs opacity-90">{plugin.renderError}</p>
+              <PluginErrorDetails error={plugin.renderError} />
             </div>
           </div>
         ) : plugin.status === "disabled" ? (

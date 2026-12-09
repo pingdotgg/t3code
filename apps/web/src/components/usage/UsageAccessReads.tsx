@@ -16,7 +16,7 @@ export function UsageAccessReads({ driver }: { readonly driver: ProviderDriverKi
     case "antigravity":
       return <T>Reads its conversation history, and its sign-in to ask Google for your limits.</T>;
     case "cursor":
-      return <T>Asks Grok Build for your account's usage, using the API key you gave T3 Code.</T>;
+      return <T>Asks Grok Build for your account's usage, using the API key you gave Refresh.</T>;
     default:
       return <T>Reads its session history.</T>;
   }

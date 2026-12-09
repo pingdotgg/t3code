@@ -36,6 +36,7 @@ it(
 it("validates manifest slots and checks the Refresh engine unless risk is accepted", () => {
   expect(validateManifest(incompatible, "0.1.0")).toEqual({
     ok: false,
+    incompatible: true,
     reason: expect.stringContaining("^9.0.0"),
   });
   expect(validateManifest(incompatible, "0.1.0", { acceptRisk: true }).ok).toBe(true);

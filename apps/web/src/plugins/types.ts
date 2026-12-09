@@ -1,4 +1,9 @@
-import type { PluginConfigSchema, PluginSlotKind, PluginStatus } from "@t3tools/contracts";
+import type {
+  PluginConfigSchema,
+  PluginFailureStage,
+  PluginSlotKind,
+  PluginStatus,
+} from "@t3tools/contracts";
 import type { ComponentType } from "react";
 
 export const ALLOWED_PLUGIN_SLOTS = [
@@ -48,6 +53,7 @@ export interface LoadedPluginEntry {
   readonly declaredSlots: ReadonlyArray<string>;
   readonly status: PluginStatus;
   readonly lastError?: string;
+  readonly safeModeStage?: Exclude<PluginFailureStage, "render">;
   readonly configSchema?: PluginConfigSchema;
   readonly loadState: PluginLoadState;
   readonly loadError?: string;

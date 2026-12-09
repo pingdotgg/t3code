@@ -22,7 +22,7 @@ export interface PluginServerContext {
 
 export type ValidateManifestResult =
   | { readonly ok: true; readonly manifest: RefreshPluginManifest }
-  | { readonly ok: false; readonly reason: string };
+  | { readonly ok: false; readonly reason: string; readonly incompatible?: true };
 
 export interface RemovePluginResult {
   readonly removed: true;

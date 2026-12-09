@@ -1,0 +1,7 @@
+{
+  "id": "dd763-web-components-settings-keybindingssettings-tsx",
+  "upstreamPath": "apps/web/src/components/settings/KeybindingsSettings.tsx",
+  "summary": "Name the running app Refresh in user-visible text instead of T3 Code.",
+  "reason": "Refresh ships under its own product name; upstream hard-codes T3 Code in UI copy.",
+  "exitCondition": "Remove when upstream derives user-visible product names from distribution branding."
+}

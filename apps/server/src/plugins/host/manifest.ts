@@ -45,6 +45,7 @@ export function validateManifest(
     return {
       ok: false,
       reason: `Incompatible Refresh host version ${hostVersion}; plugin requires ${engines.refresh}.`,
+      incompatible: true,
     };
   }
   return { ok: true, manifest };
