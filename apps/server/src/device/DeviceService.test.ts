@@ -136,7 +136,9 @@ it.effect.each([{ emulatorTooling: false, adbFails: false }])(
 
 const fixture = Effect.fn("fixture")(function* (
   onBoot: Effect.Effect<void> = Effect.void,
-  bootError?: string | { error?: string; errors?: Array<{ message: string; error?: string }> },
+  bootError?:
+    | string
+    | { error?: string; serial?: string; errors?: Array<{ message: string; error?: string }> },
   failListAfterShutdown = false,
   runtimeFailure?:
     | NodeRuntimeUnavailableError
@@ -739,6 +741,7 @@ it.effect("stops the emulator its failed boot left running", () =>
     // The hub reports this when its wait for adb fails while the emulator it spawned keeps running.
     const { service, requests } = yield* fixture(Effect.void, {
       error: "Failed while waiting for Pixel_API_35 to come online",
+      serial: "emulator-5554",
       errors: [{ message: "[android-utils] Failed to run `avdmanager list avd`:" }],
     });
     yield* service.configure({ enabled: true });

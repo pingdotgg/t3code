@@ -488,6 +488,23 @@ export const makeDeviceHubOperations = (options: {
       ]
         .filter((text) => text?.trim())
         .join("\n\n");
+      // The hub reports the serial but leaves the emulator running when its wait for adb fails.
+      if (
+        device.platform === "android" &&
+        !device.physical &&
+        result.serial &&
+        EMULATOR_SERIAL.test(result.serial)
+      ) {
+        yield* shutdown({ ...device, id: result.serial }).pipe(
+          Effect.catch((cause) =>
+            Effect.logWarning("Failed to stop the emulator a failed boot left running", {
+              hostId,
+              serial: result.serial,
+              cause,
+            }),
+          ),
+        );
+      }
       return yield* new DeviceBootError({
         hostId,
         deviceId: device.id,
