@@ -430,6 +430,32 @@ describe("BrowserSession", () => {
     }).pipe(Effect.provide(layer)),
   );
 
+  it.effect("does not ask before a loopback page opens a T3 Code thread link", () =>
+    Effect.gen(function* () {
+      const browserSessions = yield* BrowserSession.BrowserSession;
+      const partition = yield* browserSessions.getPartition("scope-a");
+      yield* browserSessions.getSession("scope-a");
+      const requestHandler =
+        sessions.get(partition)?.setPermissionRequestHandler.mock.calls[0]?.[0];
+      assert.isFunction(requestHandler);
+
+      showMessageBox.mockReset();
+      showMessageBox.mockReturnValue(1);
+      yield* Effect.callback<boolean>((resume) => {
+        requestHandler(
+          null,
+          "openExternal",
+          (granted: boolean) => resume(Effect.succeed(granted)),
+          {
+            externalURL: "t3code://threads/env-1/thread-1",
+            requestingUrl: "http://localhost:5173/",
+          },
+        );
+      });
+      assert.strictEqual(showMessageBox.mock.calls.length, 0);
+    }).pipe(Effect.provide(layer)),
+  );
+
   it.effect.each([
     {
       permission: "clipboard-read",
