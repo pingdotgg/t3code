@@ -125,6 +125,15 @@ function endHold() {
   window.removeEventListener("blur", releaseHoldOnBlur);
 }
 
+// Outside the hook on purpose: the React Compiler inlines a local copy of `held` in the
+// hook's handlers, so the copy would read null once endHold() ran.
+function cancelHold() {
+  const press = held;
+  endHold();
+  holdGeneration += 1;
+  press?.recording.cancel();
+}
+
 function beginHold(press: HoldPress) {
   endHold();
   held = press;
@@ -164,11 +173,8 @@ export function useDictationShortcut(input: ShortcutInput) {
       ) {
         event.preventDefault();
         event.stopImmediatePropagation();
-        const press = held;
-        endHold();
-        holdGeneration += 1;
         speech.cancel();
-        press?.recording.cancel();
+        cancelHold();
         return;
       }
       const { keybindings, terminalOpen, modelPickerOpen, disabled } = current.current;

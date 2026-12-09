@@ -83,6 +83,17 @@ it("stops the draft that started a hold when the chord is released after its edi
   expect(speech.stop).not.toHaveBeenCalled();
 });
 
+it("cancels the draft that started a hold on Escape after another editor replaced it", async () => {
+  const speech = actions(true);
+  const bound = { stop: vi.fn(async () => {}), cancel: vi.fn() };
+  speech.bindRecording = () => bound;
+  await using screen = await render(<Probe key="first" speech={speech} />);
+  press();
+  await screen.rerender(<Probe key="second" speech={actions(true)} />);
+  window.dispatchEvent(escape());
+  expect(bound.cancel).toHaveBeenCalledOnce();
+});
+
 it("finishes a released hold after startup even if the chord was pressed again while preparing", async () => {
   const speech = actions(true);
   let finishStart!: () => void;
