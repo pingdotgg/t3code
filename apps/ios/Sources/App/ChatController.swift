@@ -56,7 +56,11 @@ final class ChatController: UIViewController, UIGestureRecognizerDelegate {
     private let start = UIButton(type: .system)
     private let missingProject = UIButton(type: .system)
     private let empty = UILabel()
-    private lazy var heading = UIButton(type: .system)
+    private lazy var heading: UIButton = {
+        let button = UIButton(type: .system)
+        button.addAction(UIAction { [weak self] _ in self?.timeline.showMessageIndex() }, for: .touchUpInside)
+        return button
+    }()
     weak var git: GitViewController?
     var threadTools: ThreadTools?
     weak var settings: ThreadSettingsViewController?
@@ -166,11 +170,7 @@ final class ChatController: UIViewController, UIGestureRecognizerDelegate {
         let leadingTouch = UITapGestureRecognizer()
         leadingTouch.delegate = self
         view.addGestureRecognizer(leadingTouch)
-        if #unavailable(iOS 26) {
-            heading.addAction(UIAction { [weak self] _ in self?.timeline.showMessageIndex() }, for: .touchUpInside)
-            registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (self: Self, _) in self.updateHeading() }
-            navigationItem.titleView = heading
-        }
+        registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (self: Self, _) in self.updateHeading() }
         actionButton.title = String(localized: "Thread actions")
         actionButton.accessibilityLabel = actionButton.title
         actionButton.accessibilityIdentifier = "thread.actions"
@@ -298,6 +298,7 @@ final class ChatController: UIViewController, UIGestureRecognizerDelegate {
 
     override func viewWillLayoutSubviews() {
         super.viewWillLayoutSubviews()
+        if usesTitleButton != (navigationItem.titleView != nil) { updateHeading() }
         updateBarButtons()
     }
 
@@ -390,6 +391,7 @@ final class ChatController: UIViewController, UIGestureRecognizerDelegate {
         super.viewWillAppear(animated)
         // UIKit briefly reattaches the old detail as the inbox moves between machines.
         guard workspace?.inboxDestination == nil else { return }
+        if animated && isMovingToParent { fadeHeading(entering: true) }
         updatePressure()
         fileRecovery.update()
         subscribeIfNeeded()
@@ -428,7 +430,25 @@ final class ChatController: UIViewController, UIGestureRecognizerDelegate {
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        if animated { fadeHeading(entering: false) }
         workspace?.saveReadingPosition(of: self)
+    }
+
+    // The title travels with the page, but the trailing buttons stay put.
+    // Fade before they cross. The navigation transition also drives cancellation.
+    private func fadeHeading(entering: Bool) {
+        guard #available(iOS 26, *), let title = navigationItem.titleView,
+              let transition = transitionCoordinator, transition.presentationStyle == .none,
+              !UIAccessibility.isReduceMotionEnabled else { return }
+        if entering { title.alpha = 0 }
+        let started = transition.animate(alongsideTransition: { context in
+            UIView.animateKeyframes(withDuration: context.transitionDuration, delay: 0) {
+                UIView.addKeyframe(withRelativeStartTime: entering ? 0.8 : 0, relativeDuration: entering ? 0.2 : 0.1) {
+                    title.alpha = entering ? 1 : 0
+                }
+            }
+        }, completion: { _ in title.alpha = 1 })
+        if !started { title.alpha = 1 }
     }
 
     override func viewDidDisappear(_ animated: Bool) {
@@ -820,6 +840,14 @@ final class ChatController: UIViewController, UIGestureRecognizerDelegate {
         }
     }
 
+    // Duo can move the buttons between the side and the top. A custom title
+    // during that move can cause an endless navigation bar layout.
+    private var usesTitleButton: Bool {
+        if #unavailable(iOS 26) { return true }
+        return workspace?.isCollapsed == true && workspace?.hasHinge == false &&
+            !traitCollection.preferredContentSizeCategory.isAccessibilityCategory
+    }
+
     func updateHeading() {
         let title = thread?.title ?? String(localized: "New thread")
         let machines = workspace?.sessions?.machines.map(\.environment) ?? []
@@ -836,22 +864,31 @@ final class ChatController: UIViewController, UIGestureRecognizerDelegate {
         }
         let subtitle = headingSubtitle(machine: host, status: status)
         updateEmptyState()
-        // A custom title button makes UIKit lay out the navigation bar indefinitely
-        // when the Duo moves the buttons between the side and the top.
         if #available(iOS 26, *) {
             navigationItem.title = title
-            navigationItem.setMachineSubtitle(host, in: subtitle)
-            return
+            if !usesTitleButton {
+                if navigationItem.titleView != nil { navigationItem.titleView = nil }
+                navigationItem.setMachineSubtitle(host, in: subtitle)
+                return
+            }
+            if navigationItem.titleView == nil {
+                navigationItem.attributedSubtitle = nil
+                navigationItem.subtitle = nil
+            }
         }
+        if navigationItem.titleView == nil { navigationItem.titleView = heading }
         var config = UIButton.Configuration.plain()
         config.contentInsets = .init(top: 4, leading: 0, bottom: 4, trailing: 0)
-        config.titleAlignment = .center
+        config.titleAlignment = .leading
         config.titleLineBreakMode = .byTruncatingTail
         config.subtitleLineBreakMode = .byTruncatingTail
+        let size = UIFont.preferredFont(forTextStyle: .subheadline).pointSize
         config.attributedTitle = AttributedString(title, attributes: AttributeContainer()
-            .font(UIFont.preferredFont(forTextStyle: .headline)).foregroundColor(UIColor.label))
-        config.attributedSubtitle = AttributedString(subtitle, attributes: AttributeContainer()
-            .font(UIFont.preferredFont(forTextStyle: .caption1)).foregroundColor(UIColor.secondaryLabel))
+            .font(UIFont.systemFont(ofSize: size, weight: .semibold)).foregroundColor(UIColor.label))
+        var caption = AttributedString(subtitle, attributes: AttributeContainer()
+            .font(UIFont.preferredFont(forTextStyle: .footnote)).foregroundColor(UIColor.secondaryLabel))
+        if let host { caption.emphasizeMachine(host) }
+        config.attributedSubtitle = caption
         heading.configuration = config
         // The navigation bar can keep the narrow draft title's frame after the first send.
         heading.sizeToFit()

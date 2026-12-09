@@ -19,12 +19,17 @@ extension UINavigationItem {
             return
         }
         var value = AttributedString(text)
-        if let range = value.range(of: machine) {
-            value[range].foregroundColor = UIColor.label
-            let font = UIFont.preferredFont(forTextStyle: .footnote)
-            value[range].font = UIFont.boldSystemFont(ofSize: font.pointSize)
-        }
+        value.emphasizeMachine(machine)
         attributedSubtitle = value
+    }
+}
+
+extension AttributedString {
+    @MainActor mutating func emphasizeMachine(_ machine: String) {
+        guard let range = range(of: machine) else { return }
+        self[range].foregroundColor = UIColor.label
+        let font = UIFont.preferredFont(forTextStyle: .footnote)
+        self[range].font = UIFont.boldSystemFont(ofSize: font.pointSize)
     }
 }
 
