@@ -68,7 +68,7 @@ import {
 } from "./baseSchemas.ts";
 import {
   CloudSpeechApiKey,
-  CloudSpeechCustomUrl,
+  CloudSpeechCustomBaseUrl,
   CloudSpeechError,
   CloudSpeechKeys,
   CloudSpeechModelId,
@@ -1026,7 +1026,7 @@ export class EnvironmentVoiceHttpApi extends HttpApiGroup.make("voice")
       params: Schema.Struct({ provider: CloudSpeechProvider }),
       query: Schema.Struct({
         model: Schema.optionalKey(CloudSpeechModelId),
-        endpoint: Schema.optionalKey(CloudSpeechCustomUrl),
+        endpoint: Schema.optionalKey(CloudSpeechCustomBaseUrl),
       }),
       payload: Schema.Uint8Array.pipe(HttpApiSchema.asUint8Array()),
       success: EnvironmentSpeechTranscriptionResult,

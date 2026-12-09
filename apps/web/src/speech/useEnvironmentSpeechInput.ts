@@ -141,7 +141,7 @@ export function useVoiceTranscriptionDestination() {
   // URL change voids it until the destination is chosen again.
   const staleEndpoint =
     cloud?.provider === "custom" &&
-    cloud.endpoint !== (environment?.serverConfig?.settings?.cloudSpeechCustomUrl ?? "");
+    cloud.endpoint !== (environment?.serverConfig?.settings?.cloudSpeechCustomBaseUrl ?? "");
   const supported =
     environment?.serverConfig?.environment.capabilities[
       provider ? "cloudVoiceTranscription" : "voiceTranscription"

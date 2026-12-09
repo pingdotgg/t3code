@@ -1,7 +1,7 @@
 import * as Schema from "effect/Schema";
 import { expect, it } from "vite-plus/test";
 
-import { EnvironmentSpeechModel } from "./speech.ts";
+import { customSpeechTranscriptionsUrl, EnvironmentSpeechModel } from "./speech.ts";
 const decodeModel = Schema.decodeUnknownSync(EnvironmentSpeechModel);
 const encodeModel = Schema.encodeSync(EnvironmentSpeechModel);
 
@@ -43,4 +43,25 @@ it.each([
       }),
     ).toThrow();
   }
+});
+
+it.each([
+  ["https://api.example.com/v1", "https://api.example.com/v1/audio/transcriptions"],
+  ["https://api.example.com/v1/", "https://api.example.com/v1/audio/transcriptions"],
+  ["https://api.groq.com/openai/v1", "https://api.groq.com/openai/v1/audio/transcriptions"],
+  ["https://api.example.com/v1beta", "https://api.example.com/v1beta/audio/transcriptions"],
+  ["HTTPS://api.example.com", "https://api.example.com/audio/transcriptions"],
+  ["http://[::1]:8080/v1", "http://[::1]:8080/v1/audio/transcriptions"],
+  // Any other path is the exact URL to post to.
+  [
+    "https://api.example.com/v1/audio/transcriptions",
+    "https://api.example.com/v1/audio/transcriptions",
+  ],
+  ["https://api.sarvam.ai/v2/dictate", "https://api.sarvam.ai/v2/dictate"],
+  ["https://stt.example.com/transcribe/", "https://stt.example.com/transcribe"],
+  ["", null],
+  ["ftp://host/v1", null],
+  ["https://host/v1?key=secret", null],
+])("posts custom endpoint %s audio to %s", (value, expected) => {
+  expect(customSpeechTranscriptionsUrl(value)).toBe(expected);
 });

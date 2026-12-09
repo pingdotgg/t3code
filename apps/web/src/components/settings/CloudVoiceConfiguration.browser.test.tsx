@@ -37,9 +37,9 @@ vi.mock(import("../../state/use-atom-command"), async (original) => ({
       "patch" in input.input &&
       typeof input.input.patch === "object" &&
       input.input.patch !== null &&
-      "cloudSpeechCustomUrl" in input.input.patch &&
-      typeof input.input.patch.cloudSpeechCustomUrl === "string"
-        ? input.input.patch.cloudSpeechCustomUrl
+      "cloudSpeechCustomBaseUrl" in input.input.patch &&
+      typeof input.input.patch.cloudSpeechCustomBaseUrl === "string"
+        ? input.input.patch.cloudSpeechCustomBaseUrl
         : configuredEndpoint;
     return { _tag: "Success" };
   }) as never,
@@ -62,7 +62,7 @@ vi.mock("../../state/environments", async (importOriginal) => {
               secretProviders: {
                 work: { kind: "one_password", label: "Work vault", config: { account: "work" } },
               },
-              cloudSpeechCustomUrl: configuredEndpoint,
+              cloudSpeechCustomBaseUrl: configuredEndpoint,
               cloudSpeechCredentials: { custom: configuredCustomKey },
             },
             environment: {
@@ -414,7 +414,14 @@ it("configures a custom endpoint with its URL, model, and key in one settings wr
           await endpoint.fill("not-a-url");
           await expect.element(save).toBeDisabled();
           await expect.element(dialog.getByText("Enter an http or https URL.")).toBeVisible();
-          await endpoint.fill("https://stt.example.com/v1/audio/transcriptions");
+          await endpoint.fill("https://stt.example.com/v1");
+          await expect
+            .element(
+              dialog.getByText(
+                "Recordings are posted to https://stt.example.com/v1/audio/transcriptions",
+              ),
+            )
+            .toBeVisible();
           await expect
             .element(dialog.getByText("your endpoint at stt.example.com", { exact: false }))
             .toBeVisible();
@@ -427,7 +434,7 @@ it("configures a custom endpoint with its URL, model, and key in one settings wr
               environmentId: id,
               input: {
                 patch: {
-                  cloudSpeechCustomUrl: "https://stt.example.com/v1/audio/transcriptions",
+                  cloudSpeechCustomBaseUrl: "https://stt.example.com/v1",
                   cloudSpeechCustomModel: "whisper-1",
                   cloudSpeechCredentials: { custom: "custom-key" },
                 },
@@ -439,7 +446,7 @@ it("configures a custom endpoint with its URL, model, and key in one settings wr
             kind: "cloud",
             provider: "custom",
             environmentId: "voice-host",
-            endpoint: "https://stt.example.com/v1/audio/transcriptions",
+            endpoint: "https://stt.example.com/v1",
           });
         },
       );
@@ -568,7 +575,7 @@ it("changing a saved endpoint asks for the key again", async () => {
               environmentId: id,
               input: {
                 patch: {
-                  cloudSpeechCustomUrl: "https://other.example.com/v1",
+                  cloudSpeechCustomBaseUrl: "https://other.example.com/v1",
                   cloudSpeechCredentials: { custom: "new-key" },
                 },
               },
@@ -576,6 +583,32 @@ it("changing a saved endpoint asks for the key again", async () => {
           ]);
         },
       );
+    },
+  );
+});
+
+it("a trailing slash alone keeps the saved endpoint in the grant", async () => {
+  setup();
+  configuredEndpoint = "https://stt.example.com/v1";
+  chooseAudioDestination(null);
+  await withVoicePanel(
+    (url) =>
+      url.pathname === "/api/voice/cloud/keys"
+        ? Promise.resolve(Response.json({ openai: true, xai: true, custom: true }))
+        : null,
+    async (screen) => {
+      const destination = screen.getByRole("combobox", { name: "Transcribe with" });
+      await destination.click();
+      await page.getByRole("option", { name: "Custom endpoint via Laptop" }).click();
+      const dialog = page.getByRole("dialog");
+      await dialog.getByLabelText("Endpoint URL").fill("https://stt.example.com/v1/");
+      await dialog.getByRole("button", { name: "Save and enable" }).click();
+      await expect.element(dialog).not.toBeInTheDocument();
+      expect(persistedSettings).toEqual([]);
+      const raw = window.localStorage.getItem("t3code:voice-audio-grant:v1");
+      const grant = raw ? (JSON.parse(raw) as { destination?: { endpoint?: string } }) : null;
+      expect(grant?.destination?.endpoint).toBe("https://stt.example.com/v1");
+      await expect.element(destination).toHaveTextContent("Custom endpoint via Laptop");
     },
   );
 });
@@ -609,7 +642,7 @@ it("a new endpoint does not accept the saved key reference unchanged", async () 
           environmentId: id,
           input: {
             patch: {
-              cloudSpeechCustomUrl: "https://other.example.com/v1",
+              cloudSpeechCustomBaseUrl: "https://other.example.com/v1",
               cloudSpeechCredentials: {
                 custom: { provider: "work", reference: "op://Work/Other/key" },
               },

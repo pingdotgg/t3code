@@ -17,7 +17,8 @@ import {
   AuthSettingsWriteScope,
   CloudSpeechApiKey,
   CloudSpeechCustomModel,
-  CloudSpeechCustomUrl,
+  customSpeechTranscriptionsUrl,
+  CloudSpeechCustomBaseUrl,
   DEFAULT_OPENROUTER_TRANSCRIPTION_MODEL,
   CLOUD_SPEECH_LABELS,
   CLOUD_SPEECH_PROVIDER_NAMES,
@@ -82,7 +83,18 @@ export function useCloudRead<A, E>(
 }
 const isApiKey = Schema.is(CloudSpeechApiKey);
 const isCustomModel = Schema.is(CloudSpeechCustomModel);
-const isCustomUrl = Schema.is(CloudSpeechCustomUrl);
+const isCustomUrl = Schema.is(CloudSpeechCustomBaseUrl);
+/** The server ignores trailing slashes when it compares the saved URL with the current one. */
+function normalizeEndpoint(value: string) {
+  const trimmed = value.trim();
+  try {
+    const url = new URL(trimmed);
+    url.pathname = url.pathname.replace(/\/+$/, "");
+    return url.href;
+  } catch {
+    return trimmed;
+  }
+}
 type CloudDestination = Extract<VoiceTranscriptionDestination, { kind: "cloud" }>;
 
 /** Chooses the OpenRouter model dictation transcribes with. */
@@ -204,11 +216,12 @@ export function CloudVoiceConfiguration({
     label: "custom speech endpoint update",
     reportFailure: false,
   });
-  const savedEndpoint = environment.serverConfig?.settings?.cloudSpeechCustomUrl ?? "";
+  const savedEndpoint = environment.serverConfig?.settings?.cloudSpeechCustomBaseUrl ?? "";
   // Null until edited, so a URL saved elsewhere shows up instead of being overwritten by a draft.
   const [endpointDraft, setEndpointDraft] = useState<string | null>(null);
   const endpoint = endpointDraft ?? savedEndpoint;
-  const endpointChanged = custom && endpoint.trim() !== savedEndpoint;
+  const endpointChanged =
+    custom && normalizeEndpoint(endpoint) !== normalizeEndpoint(savedEndpoint);
   // A custom grant bound to another URL is void, so it must be approved again.
   const active =
     selected &&
@@ -216,6 +229,7 @@ export function CloudVoiceConfiguration({
       grant.destination.provider !== "custom" ||
       grant.destination.endpoint === savedEndpoint);
   const endpointReady = !custom || (endpoint.trim() !== "" && isCustomUrl(endpoint.trim()));
+  const postUrl = custom && endpointReady ? customSpeechTranscriptionsUrl(endpoint.trim()) : null;
   const savedModel = environment.serverConfig?.settings?.cloudSpeechCustomModel ?? "";
   const [remove, setRemove] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -259,7 +273,13 @@ export function CloudVoiceConfiguration({
   // The model is chosen in voice settings once OpenRouter is set up; it starts at the default.
   const destination = (): CloudDestination =>
     custom
-      ? { kind: "cloud", provider: "custom", environmentId: id, endpoint: endpoint.trim() }
+      ? {
+          kind: "cloud",
+          provider: "custom",
+          environmentId: id,
+          // The grant must equal the stored URL, which keeps its old spelling when only a slash changed.
+          endpoint: endpointChanged ? endpoint.trim() : savedEndpoint,
+        }
       : provider === "openrouter"
         ? {
             kind: "cloud",
@@ -299,7 +319,7 @@ export function CloudVoiceConfiguration({
   // never leaves a saved key pointed at a URL nobody approved.
   const saveCustom = async (
     patch: {
-      cloudSpeechCustomUrl?: string;
+      cloudSpeechCustomBaseUrl?: string;
       cloudSpeechCustomModel?: string;
       cloudSpeechCredentials?: { custom: SettingsSecretValue };
     },
@@ -324,7 +344,7 @@ export function CloudVoiceConfiguration({
     }
   };
   const customPatch = () => ({
-    ...(endpointChanged ? { cloudSpeechCustomUrl: endpoint.trim() } : {}),
+    ...(endpointChanged ? { cloudSpeechCustomBaseUrl: endpoint.trim() } : {}),
     ...(modelChanged ? { cloudSpeechCustomModel: model.trim() } : {}),
     ...(credential !== undefined && keyChanged
       ? { cloudSpeechCredentials: { custom: credential } }
@@ -506,7 +526,7 @@ export function CloudVoiceConfiguration({
                       </Label>
                       <Input
                         id="voice-cloud-endpoint"
-                        placeholder="https://example.com/v1/audio/transcriptions"
+                        placeholder="https://example.com/v1"
                         value={endpoint}
                         disabled={busy || !canManage}
                         autoComplete="off"
@@ -517,11 +537,18 @@ export function CloudVoiceConfiguration({
                       />
                       <p id="voice-cloud-endpoint-help" className="text-sm text-muted-foreground">
                         <T>
-                          The full URL recordings are posted to, such as an OpenAI-compatible
-                          server’s /v1/audio/transcriptions. Use https unless the endpoint is on a
-                          network you trust.
+                          An OpenAI-compatible base URL such as https://example.com/v1, or the full
+                          URL to post recordings to. Use https unless the endpoint is on a network
+                          you trust.
                         </T>
                       </p>
+                      {postUrl ? (
+                        <p className="truncate text-xs text-muted-foreground">
+                          <T>
+                            Recordings are posted to <Var>{postUrl}</Var>
+                          </T>
+                        </p>
+                      ) : null}
                       {endpoint.trim() && !endpointReady ? (
                         <p
                           id="voice-cloud-endpoint-error"
@@ -632,7 +659,7 @@ export function CloudVoiceConfiguration({
                   void (custom
                     ? saveCustom(
                         {
-                          cloudSpeechCustomUrl: "",
+                          cloudSpeechCustomBaseUrl: "",
                           cloudSpeechCustomModel: "",
                           cloudSpeechCredentials: { custom: "" },
                         },

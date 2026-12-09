@@ -16176,7 +16176,14 @@
     "."
   ],
   "d7acad5dde4c1d1b": "Söker efter en API-nyckel…",
-  "5f22d04d7676131c": "Den fullständiga URL som inspelningar skickas till, till exempel /v1/audio/transcriptions på en OpenAI-kompatibel server. Använd https om inte slutpunkten finns i ett nätverk du litar på.",
+  "01335e078627544e": "En OpenAI-kompatibel bas-URL som https://example.com/v1, eller den fullständiga URL som inspelningar ska skickas till. Använd https om inte slutpunkten finns i ett nätverk du litar på.",
+  "5499d39f2ec56029": [
+    "Inspelningar skickas till ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "d0f01651e96f01c9": "Skickas som fältet model. Lämna tomt om slutpunkten inte tar emot något.",
   "242717485ad57422": "Ange en http- eller https-URL.",
   "8257030da7a4ad4e": "Modell",

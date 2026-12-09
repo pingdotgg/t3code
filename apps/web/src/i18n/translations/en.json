@@ -16060,7 +16060,14 @@
     " dictation."
   ],
   "d7acad5dde4c1d1b": "Checking for an API key…",
-  "5f22d04d7676131c": "The full URL recordings are posted to, such as an OpenAI-compatible server’s /v1/audio/transcriptions. Use https unless the endpoint is on a network you trust.",
+  "01335e078627544e": "An OpenAI-compatible base URL such as https://example.com/v1, or the full URL to post recordings to. Use https unless the endpoint is on a network you trust.",
+  "5499d39f2ec56029": [
+    "Recordings are posted to ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "d0f01651e96f01c9": "Sent as the model field. Leave blank if the endpoint doesn’t take one.",
   "242717485ad57422": "Enter an http or https URL.",
   "8257030da7a4ad4e": "Model",

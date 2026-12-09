@@ -65,7 +65,7 @@ import {
 import { PullRequestMergeMethod } from "./pullRequest.ts";
 import {
   CloudSpeechCustomModel,
-  CloudSpeechCustomUrl,
+  CloudSpeechCustomBaseUrl,
   CloudSpeechModelId,
   SpeechAcceleration,
   SpeechCorrectionCue,
@@ -1499,8 +1499,10 @@ export const ServerSettings = Schema.Struct({
       Effect.succeed({ openai: "", xai: "", openrouter: "", elevenlabs: "", custom: "" }),
     ),
   ),
-  /** The URL custom endpoint dictation posts audio to, e.g. `https://host/v1/audio/transcriptions`. */
-  cloudSpeechCustomUrl: CloudSpeechCustomUrl.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
+  /** An OpenAI-compatible base URL (`https://host/v1`) or the full URL to post audio to. */
+  cloudSpeechCustomBaseUrl: CloudSpeechCustomBaseUrl.pipe(
+    Schema.withDecodingDefault(Effect.succeed("")),
+  ),
   cloudSpeechCustomModel: CloudSpeechCustomModel.pipe(
     Schema.withDecodingDefault(Effect.succeed("")),
   ),
@@ -2238,7 +2240,7 @@ export const ServerSettingsPatch = Schema.Struct({
       custom: Schema.optionalKey(SettingsSecretValue),
     }),
   ),
-  cloudSpeechCustomUrl: Schema.optionalKey(CloudSpeechCustomUrl),
+  cloudSpeechCustomBaseUrl: Schema.optionalKey(CloudSpeechCustomBaseUrl),
   cloudSpeechCustomModel: Schema.optionalKey(CloudSpeechCustomModel),
   speechModelId: Schema.optionalKey(Schema.String),
   speechAcceleration: Schema.optionalKey(SpeechAcceleration),

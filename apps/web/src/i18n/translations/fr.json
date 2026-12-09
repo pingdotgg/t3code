@@ -16335,7 +16335,14 @@
     "."
   ],
   "d7acad5dde4c1d1b": "Recherche d’une clé API…",
-  "5f22d04d7676131c": "L’URL complète à laquelle les enregistrements sont envoyés, comme /v1/audio/transcriptions d’un serveur compatible OpenAI. Utilisez https sauf si le point de terminaison se trouve sur un réseau de confiance.",
+  "01335e078627544e": "Une URL de base compatible OpenAI comme https://example.com/v1, ou l’URL complète à laquelle envoyer les enregistrements. Utilisez https sauf si le point de terminaison se trouve sur un réseau de confiance.",
+  "5499d39f2ec56029": [
+    "Les enregistrements sont envoyés à ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "d0f01651e96f01c9": "Envoyé dans le champ model. Laissez vide si le point de terminaison n’en attend pas.",
   "242717485ad57422": "Saisissez une URL http ou https.",
   "8257030da7a4ad4e": "Modèle",

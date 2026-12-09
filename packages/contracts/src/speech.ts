@@ -10,10 +10,10 @@ export const CloudSpeechApiKey = TrimmedNonEmptyString.check(
 );
 
 /**
- * The exact URL custom endpoint dictation posts audio to: empty until one is set, otherwise an
- * http(s) URL with no credentials, query, or hash.
+ * The custom endpoint URL: empty until one is set, otherwise an http(s) URL with no credentials,
+ * query, or hash. See `customSpeechTranscriptionsUrl` for where audio is posted.
  */
-export const CloudSpeechCustomUrl = TrimmedString.check(
+export const CloudSpeechCustomBaseUrl = TrimmedString.check(
   Schema.isMaxLength(2048),
   Schema.makeFilter(
     (value) => {
@@ -34,6 +34,25 @@ export const CloudSpeechCustomUrl = TrimmedString.check(
     { expected: "an http or https URL without credentials, a query, or a hash" },
   ),
 );
+
+/**
+ * Where custom endpoint audio is posted, or null for an unusable URL. A bare host or a path ending
+ * in a version segment (`/v1`, `/openai/v1`) is an OpenAI-compatible base URL and gets
+ * `/audio/transcriptions`; any other path is used as given.
+ */
+export function customSpeechTranscriptionsUrl(value: string): string | null {
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return null;
+  }
+  if (url.search || url.hash || url.username || url.password) return null;
+  if (url.protocol !== "https:" && url.protocol !== "http:") return null;
+  const path = url.pathname.replace(/\/+$/, "");
+  const base = path === "" || /\/v\d+(?:alpha\d*|beta\d*)?$/i.test(path);
+  return `${url.origin}${path}${base ? "/audio/transcriptions" : ""}`;
+}
 
 /** The model a custom endpoint is asked for; empty sends no model field. */
 export const CloudSpeechCustomModel = TrimmedString.check(Schema.isMaxLength(160));

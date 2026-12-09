@@ -16290,7 +16290,14 @@
     "."
   ],
   "d7acad5dde4c1d1b": "Verificando se há uma chave de API…",
-  "5f22d04d7676131c": "A URL completa para onde as gravações são enviadas, como /v1/audio/transcriptions de um servidor compatível com OpenAI. Use https, a menos que o endpoint esteja em uma rede confiável.",
+  "01335e078627544e": "Uma URL base compatível com OpenAI, como https://example.com/v1, ou a URL completa para onde enviar as gravações. Use https, a menos que o endpoint esteja em uma rede confiável.",
+  "5499d39f2ec56029": [
+    "As gravações são enviadas para ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "d0f01651e96f01c9": "Enviado como o campo model. Deixe em branco se o endpoint não usar um.",
   "242717485ad57422": "Insira uma URL http ou https.",
   "8257030da7a4ad4e": "Modelo",

@@ -366,7 +366,8 @@ export function withoutRedirectedSecrets(
     // A custom speech key is saved for the URL it was entered for. A kept key (the redacted
     // marker or the same reference) does not follow a changed URL; a new key does.
     cloudSpeechCredentials:
-      destination(current.cloudSpeechCustomUrl) === destination(next.cloudSpeechCustomUrl) ||
+      destination(current.cloudSpeechCustomBaseUrl) ===
+        destination(next.cloudSpeechCustomBaseUrl) ||
       !kept(next.cloudSpeechCredentials.custom, current.cloudSpeechCredentials.custom)
         ? next.cloudSpeechCredentials
         : { ...next.cloudSpeechCredentials, custom: "" },

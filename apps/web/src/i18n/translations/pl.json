@@ -17637,7 +17637,14 @@
     "."
   ],
   "d7acad5dde4c1d1b": "Sprawdzanie klucza API…",
-  "5f22d04d7676131c": "Pełny adres URL, na który wysyłane są nagrania, np. /v1/audio/transcriptions serwera zgodnego z OpenAI. Używaj https, chyba że punkt końcowy znajduje się w sieci, której ufasz.",
+  "01335e078627544e": "Bazowy adres URL zgodny z OpenAI, np. https://example.com/v1, albo pełny adres URL, na który mają być wysyłane nagrania. Używaj https, chyba że punkt końcowy znajduje się w sieci, której ufasz.",
+  "5499d39f2ec56029": [
+    "Nagrania są wysyłane na ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "d0f01651e96f01c9": "Wysyłane jako pole model. Pozostaw puste, jeśli punkt końcowy go nie obsługuje.",
   "242717485ad57422": "Podaj adres URL http lub https.",
   "8257030da7a4ad4e": "Model",

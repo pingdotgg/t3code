@@ -290,7 +290,7 @@ function customStack(url: string, model = "") {
     Layer.provide(FetchHttpClient.layer),
     Layer.provide(
       ServerSettings.ServerSettingsService.layerTest({
-        cloudSpeechCustomUrl: url,
+        cloudSpeechCustomBaseUrl: url,
         cloudSpeechCustomModel: model,
       }),
     ),
@@ -298,9 +298,9 @@ function customStack(url: string, model = "") {
   );
 }
 
-it.effect("posts multipart audio to the exact custom endpoint URL with its model", () =>
+it.effect("posts multipart audio to an OpenAI-compatible custom endpoint with its model", () =>
   Effect.gen(function* () {
-    const url = "http://localhost:8080/v1/audio/transcriptions";
+    const url = "http://localhost:8080/v1";
     const upstream = vi.fn<typeof fetch>(async () => Response.json({ text: "hello" }));
     const service = yield* CloudSpeech.CloudSpeech.pipe(
       Effect.provide(yield* Layer.build(customStack(url, "whisper-1"))),
@@ -320,13 +320,13 @@ it.effect("posts multipart audio to the exact custom endpoint URL with its model
       reason: "model-unavailable",
     });
     // A grant for another URL is void: the saved setting is what the server uploads to.
-    expect(
-      yield* Effect.flip(transcribe("http://localhost:9090/v1/audio/transcriptions")),
-    ).toMatchObject({ reason: "model-unavailable" });
+    expect(yield* Effect.flip(transcribe("http://localhost:9090/v1"))).toMatchObject({
+      reason: "model-unavailable",
+    });
     expect(upstream).not.toHaveBeenCalled();
     expect(yield* transcribe(url)).toBe("hello");
     const [sent, init] = upstream.mock.calls[0]!;
-    expect(String(sent)).toBe(url);
+    expect(String(sent)).toBe("http://localhost:8080/v1/audio/transcriptions");
     expect(init?.redirect).toBe("error");
     expect(new Headers(init?.headers).get("authorization")).toBe("Bearer custom-key");
     const form = init?.body as FormData;
@@ -341,7 +341,7 @@ it.effect("posts multipart audio to the exact custom endpoint URL with its model
   }),
 );
 
-it.effect("sends no model field when the custom endpoint has none", () =>
+it.effect("posts to a custom endpoint path as given, without a model when none is set", () =>
   Effect.gen(function* () {
     const url = "https://dictate.example.com/v2/dictate";
     const upstream = vi.fn<typeof fetch>(async () => Response.json({ text: "hello" }));
@@ -413,7 +413,7 @@ it.effect("a URL change while the key is being read prevents the upload", () =>
     const settings = yield* ServerSettings.ServerSettingsService.pipe(
       Effect.provide(
         ServerSettings.ServerSettingsService.layerTest({
-          cloudSpeechCustomUrl: "https://one.example/v1",
+          cloudSpeechCustomBaseUrl: "https://one.example/v1",
         }),
       ),
     );
@@ -427,7 +427,7 @@ it.effect("a URL change while the key is being read prevents the upload", () =>
               // The settings change lands while the server is still reading the key.
               read: () =>
                 settings
-                  .updateSettings({ cloudSpeechCustomUrl: "https://two.example/v1" })
+                  .updateSettings({ cloudSpeechCustomBaseUrl: "https://two.example/v1" })
                   .pipe(Effect.orDie, Effect.as(["custom-key"])),
               invalidate: () => Effect.void,
             }),

@@ -1326,32 +1326,32 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
     Effect.gen(function* () {
       const service = yield* ServerSettingsModule.ServerSettingsService;
       yield* service.updateSettings({
-        cloudSpeechCustomUrl: "https://one.example/v1",
+        cloudSpeechCustomBaseUrl: "https://one.example/v1",
         cloudSpeechCredentials: { custom: "first-key" },
       });
       // Pointing the saved key at another host is exactly what a URL-only change must not do.
       const moved = yield* service.updateSettings({
-        cloudSpeechCustomUrl: "https://two.example/v1",
+        cloudSpeechCustomBaseUrl: "https://two.example/v1",
       });
-      assert.equal(moved.cloudSpeechCustomUrl, "https://two.example/v1");
+      assert.equal(moved.cloudSpeechCustomBaseUrl, "https://two.example/v1");
       assert.equal(moved.cloudSpeechCredentials.custom, "");
       const both = yield* service.updateSettings({
-        cloudSpeechCustomUrl: "https://three.example/v1",
+        cloudSpeechCustomBaseUrl: "https://three.example/v1",
         cloudSpeechCredentials: { custom: "second-key" },
       });
       assert.equal(both.cloudSpeechCredentials.custom, "second-key");
       const unchanged = yield* service.updateSettings({
-        cloudSpeechCustomUrl: "https://three.example/v1",
+        cloudSpeechCustomBaseUrl: "https://three.example/v1",
       });
       assert.equal(unchanged.cloudSpeechCredentials.custom, "second-key");
       // A trailing slash is the same destination, so the key stays.
       const slashed = yield* service.updateSettings({
-        cloudSpeechCustomUrl: "https://three.example/v1/",
+        cloudSpeechCustomBaseUrl: "https://three.example/v1/",
       });
       assert.equal(slashed.cloudSpeechCredentials.custom, "second-key");
       // Older clients and generic settings forms echo the redacted marker for a saved key.
       const echoed = yield* service.updateSettings({
-        cloudSpeechCustomUrl: "https://four.example/v1",
+        cloudSpeechCustomBaseUrl: "https://four.example/v1",
         cloudSpeechCredentials: { custom: SECRET_REDACTED },
       });
       assert.equal(echoed.cloudSpeechCredentials.custom, "");
@@ -1361,11 +1361,11 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         reference: "op://Work/Voice/key",
       };
       yield* service.updateSettings({
-        cloudSpeechCustomUrl: "https://five.example/v1",
+        cloudSpeechCustomBaseUrl: "https://five.example/v1",
         cloudSpeechCredentials: { custom: reference },
       });
       const sameReference = yield* service.updateSettings({
-        cloudSpeechCustomUrl: "https://six.example/v1",
+        cloudSpeechCustomBaseUrl: "https://six.example/v1",
         cloudSpeechCredentials: { custom: reference },
       });
       assert.equal(sameReference.cloudSpeechCredentials.custom, "");
@@ -1381,15 +1381,18 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         "https://host/v1#fragment",
         "host/v1",
       ]) {
-        const exit = yield* Effect.exit(decodeServerSettingsPatch({ cloudSpeechCustomUrl: value }));
+        const exit = yield* Effect.exit(
+          decodeServerSettingsPatch({ cloudSpeechCustomBaseUrl: value }),
+        );
         assert.equal(exit._tag, "Failure");
       }
       const decoded = yield* decodeServerSettingsPatch({
-        cloudSpeechCustomUrl: "  https://host/v1  ",
+        cloudSpeechCustomBaseUrl: "  https://host/v1  ",
       });
-      assert.equal(decoded.cloudSpeechCustomUrl, "https://host/v1");
+      assert.equal(decoded.cloudSpeechCustomBaseUrl, "https://host/v1");
       assert.equal(
-        (yield* decodeServerSettingsPatch({ cloudSpeechCustomUrl: "" })).cloudSpeechCustomUrl,
+        (yield* decodeServerSettingsPatch({ cloudSpeechCustomBaseUrl: "" }))
+          .cloudSpeechCustomBaseUrl,
         "",
       );
     }),

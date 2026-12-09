@@ -15,6 +15,7 @@ import {
   AuthProvidersManageScope,
   AuthSettingsWriteScope,
   CLOUD_SPEECH_LABELS,
+  customSpeechTranscriptionsUrl,
   CLOUD_SPEECH_PROVIDER_NAMES,
   CloudSpeechApiKey,
   CloudSpeechModelId,
@@ -791,8 +792,8 @@ export function CloudVoiceScreen() {
             const routed = provider === "openrouter";
             const key = saved[provider];
             if (provider === "custom") {
-              // The endpoint is set up on web or desktop; mobile only opts in to what is saved.
-              const endpoint = serverConfig?.settings.cloudSpeechCustomUrl ?? "";
+              // Set up on web or desktop; this device opts in and the environment sends the request.
+              const endpoint = serverConfig?.settings.cloudSpeechCustomBaseUrl ?? "";
               const isCurrent = active?.provider === "custom" && active.endpoint === endpoint;
               return (
                 <ChoiceRow
@@ -802,7 +803,7 @@ export function CloudVoiceScreen() {
                     key === undefined
                       ? m(msg("Update the environment to use this provider"))
                       : key && endpoint
-                        ? m(msg("API key saved"))
+                        ? (customSpeechTranscriptionsUrl(endpoint) ?? endpoint)
                         : m(msg("Set up this endpoint in T3 Code on web or desktop"))
                   }
                   selected={isCurrent}
