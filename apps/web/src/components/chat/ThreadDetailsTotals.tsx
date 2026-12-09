@@ -1,0 +1,573 @@
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { keptProviderTurns } from "@t3tools/client-runtime/state/context-window";
+import { msg, T, useGT, useMessages } from "gt-react";
+import { useEffect, useState, type ReactNode } from "react";
+
+import { cn } from "../../lib/utils";
+import { useChildThreadInputs, useQuietThreadProjection } from "../../state/entities";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { ThreadDetailsSection } from "./ThreadDetailsSection";
+import {
+  formatUsd,
+  parsePriceTable,
+  priceThread,
+  sumThreadTotals,
+  type CostParts,
+  type PriceTable,
+  type ThreadCost,
+  type ThreadTotals,
+} from "./ThreadDetailsTotals.logic";
+import { saveThreadCost } from "./threadCostStore";
+
+const PRICES_URL =
+  "https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json";
+const CACHE_KEY = "custom-ui:litellm-prices:v1";
+const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+
+let pricePromise: Promise<PriceTable> | null = null;
+
+function loadPrices(): Promise<PriceTable> {
+  pricePromise ??= (async () => {
+    try {
+      const cached = JSON.parse(localStorage.getItem(CACHE_KEY) ?? "null") as {
+        at: number;
+        doc: unknown;
+      } | null;
+      if (cached && Date.now() - cached.at < CACHE_TTL_MS) return parsePriceTable(cached.doc);
+    } catch {
+      // Storage can be unavailable; fall through to the network.
+    }
+    const response = await fetch(PRICES_URL);
+    if (!response.ok) throw new Error(`prices ${response.status}`);
+    const doc: unknown = await response.json();
+    try {
+      localStorage.setItem(CACHE_KEY, JSON.stringify({ at: Date.now(), doc }));
+    } catch {
+      // Too large or blocked: the table still works for this session.
+    }
+    return parsePriceTable(doc);
+  })().catch((error) => {
+    pricePromise = null;
+    throw error;
+  });
+  return pricePromise;
+}
+
+export function usePriceTable(): PriceTable | null {
+  const [table, setTable] = useState<PriceTable | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads the shared LiteLLM price table (network + localStorage cache) while mounted.
+  useEffect(() => {
+    let live = true;
+    loadPrices().then(
+      (next) => live && setTable(next),
+      () => undefined,
+    );
+    return () => {
+      live = false;
+    };
+  }, []);
+  return table;
+}
+
+const compact = new Intl.NumberFormat(undefined, { notation: "compact", maximumFractionDigits: 1 });
+const full = new Intl.NumberFormat();
+
+// One hue per cost part, balanced across light and dark surfaces.
+const PART_STYLE: Record<keyof CostParts, { label: string; color: string }> = {
+  fresh: { label: msg("Fresh input"), color: "bg-sky-500 dark:bg-sky-400" },
+  cacheRead: { label: msg("Cache read"), color: "bg-emerald-500 dark:bg-emerald-400" },
+  cacheWrite: { label: msg("Cache write"), color: "bg-amber-500 dark:bg-amber-400" },
+  output: { label: msg("Output"), color: "bg-violet-500 dark:bg-violet-400" },
+};
+const PART_ORDER = ["fresh", "cacheRead", "cacheWrite", "output"] as const;
+
+function shortModel(model: string) {
+  return model.replace(/^(anthropic|openai)\//u, "").replace(/-\d{8}$/u, "");
+}
+
+function formatShare(value: number, total: number) {
+  if (total <= 0 || value <= 0) return "0%";
+  const rounded = Math.round((value / total) * 100);
+  return rounded === 0 ? "<1%" : `${rounded}%`;
+}
+
+function Hint({
+  children,
+  tip,
+  className,
+}: {
+  readonly children: ReactNode;
+  readonly tip: ReactNode;
+  readonly className?: string;
+}) {
+  return (
+    <Tooltip>
+      <TooltipTrigger render={<div className={cn("min-w-0", className)} />}>
+        {children}
+      </TooltipTrigger>
+      <TooltipPopup side="left" sideOffset={14}>
+        <div className="flex max-w-72 flex-col gap-0.5 text-xs">{tip}</div>
+      </TooltipPopup>
+    </Tooltip>
+  );
+}
+
+function Label({ children }: { readonly children: ReactNode }) {
+  return (
+    <div className="pb-1.5 text-2xs font-medium text-muted-foreground select-none">{children}</div>
+  );
+}
+
+function SpendBar({ cost }: { readonly cost: ThreadCost }) {
+  const gt = useGT();
+  const m = useMessages();
+  const total = cost.usd;
+  return (
+    <div className="flex flex-col gap-2">
+      <div
+        className={cn(
+          "flex h-2 w-full gap-0.5 overflow-hidden rounded-full",
+          total <= 0 && "bg-muted-foreground/20",
+        )}
+        role="img"
+        aria-label={gt`Cost breakdown by token type`}
+      >
+        {total > 0
+          ? PART_ORDER.map((part) => {
+              const value = cost.parts[part];
+              if (value <= 0) return null;
+              const share = (value / total) * 100;
+              return (
+                <Tooltip key={part}>
+                  <TooltipTrigger
+                    render={
+                      <div
+                        className={cn(
+                          PART_STYLE[part].color,
+                          "h-full min-w-[3px] rounded-xs transition-[width] duration-500 first:rounded-l-full last:rounded-r-full",
+                        )}
+                        style={{ width: `${share}%` }}
+                      />
+                    }
+                  />
+                  <TooltipPopup side="left" sideOffset={14}>
+                    <div className="text-xs">{`${m(PART_STYLE[part].label)}: ${formatUsd(value)} (${formatShare(value, total)})`}</div>
+                  </TooltipPopup>
+                </Tooltip>
+              );
+            })
+          : null}
+      </div>
+      <div className="flex flex-col gap-1 text-xs">
+        {PART_ORDER.map((part) => {
+          const value = cost.parts[part];
+          const empty = value <= 0;
+          return (
+            <div
+              key={part}
+              className={cn("flex min-w-0 items-center gap-1.5", empty && "opacity-45")}
+            >
+              <span className={cn("size-2 shrink-0 rounded-xs", PART_STYLE[part].color)} />
+              <span className="min-w-0 flex-1 truncate text-muted-foreground">
+                {m(PART_STYLE[part].label)}
+              </span>
+              <span className="w-14 shrink-0 text-right whitespace-nowrap text-foreground tabular-nums">
+                {formatUsd(value)}
+              </span>
+              <span className="w-8 shrink-0 text-right whitespace-nowrap text-muted-foreground tabular-nums">
+                {formatShare(value, total)}
+              </span>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+function useNowSeconds(active: boolean) {
+  const [now, setNow] = useState(() => Date.now());
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a one-second timer that ticks the cache countdown while mounted.
+  useEffect(() => {
+    if (!active) return;
+    const id = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, [active]);
+  return now;
+}
+
+function formatCountdown(ms: number) {
+  const total = Math.max(0, Math.floor(ms / 1000));
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  if (h > 0) return `${h}h ${m.toString().padStart(2, "0")}m`;
+  return `${m}:${s.toString().padStart(2, "0")}`;
+}
+
+function CacheStatus({ totals }: { readonly totals: ThreadTotals }) {
+  const gt = useGT();
+  const hit = totals.inputTokens > 0 ? (totals.cachedInputTokens / totals.inputTokens) * 100 : null;
+  const hitPercent = hit === null ? null : Math.round(hit);
+  const expiresAt = totals.cacheExpiresAt;
+  const now = useNowSeconds(expiresAt !== null);
+  const remaining = expiresAt === null ? null : expiresAt - now;
+  const warm = remaining !== null && remaining > 0;
+  const closing = warm && remaining < 60_000;
+
+  const hitTip = (
+    <>
+      <span className="text-foreground">
+        {hitPercent === null
+          ? gt`No input tokens yet`
+          : gt`${{ hitPercent }}% of input tokens came from the prompt cache`}
+      </span>
+      <span className="text-muted-foreground">
+        {gt`${{ cached: full.format(totals.cachedInputTokens) }} cached of ${{ input: full.format(totals.inputTokens) }} input tokens.`}
+      </span>
+    </>
+  );
+
+  const hitValue = (
+    <span
+      className={cn(
+        "font-medium tabular-nums",
+        hitPercent !== null && hitPercent < 50 ? "text-warning-foreground" : "text-foreground",
+      )}
+    >
+      {hitPercent === null ? "–" : `${hitPercent}%`}
+    </span>
+  );
+
+  if (expiresAt === null) {
+    return (
+      <div className="border-t border-border/50 pt-2.5">
+        <Hint tip={hitTip}>
+          <div className="flex items-center justify-between gap-2 text-xs">
+            <span className="text-muted-foreground">{gt`Cache hit`}</span>
+            {hitValue}
+          </div>
+        </Hint>
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex items-center justify-between gap-2 border-t border-border/50 pt-2.5 text-xs">
+      <Hint tip={hitTip}>
+        <div className="flex items-center gap-1.5">
+          <span className="text-muted-foreground">{gt`Cache hit`}</span>
+          {hitValue}
+        </div>
+      </Hint>
+      <Hint
+        className="shrink-0"
+        tip={
+          <>
+            <span className="text-foreground">
+              {warm ? gt`Prompt cache is warm` : gt`Prompt cache has expired`}
+            </span>
+            <span className="text-muted-foreground">
+              {warm
+                ? gt`Replying now reads the context from cache at a fraction of the price.`
+                : gt`The next message re-sends the whole context at full input price.`}
+            </span>
+          </>
+        }
+      >
+        <div
+          className={cn(
+            "inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-2xs font-medium",
+            warm
+              ? closing
+                ? "bg-warning/10 text-warning-foreground dark:bg-warning/16"
+                : "bg-success/10 text-success-foreground dark:bg-success/16"
+              : "bg-foreground/[0.06] text-muted-foreground dark:bg-foreground/[0.08]",
+          )}
+        >
+          <span className="relative flex size-1.5 shrink-0">
+            {closing ? (
+              <span className="animate-status-ping absolute inline-flex size-full rounded-full bg-warning opacity-60" />
+            ) : null}
+            <span
+              className={cn(
+                "relative inline-flex size-1.5 rounded-full",
+                warm ? (closing ? "bg-warning" : "bg-success") : "bg-muted-foreground/60",
+              )}
+            />
+          </span>
+          <span>{warm ? gt`Warm` : gt`Cold`}</span>
+          {warm ? <span className="tabular-nums">{formatCountdown(remaining)}</span> : null}
+        </div>
+      </Hint>
+    </div>
+  );
+}
+
+function RowBar({
+  share,
+  tone = "bg-foreground/75",
+}: {
+  readonly share: number;
+  readonly tone?: string;
+}) {
+  const clamped = Math.max(0, Math.min(100, share));
+  return (
+    <div className="h-[3px] overflow-hidden rounded-full bg-muted-foreground/25 dark:bg-muted-foreground/20">
+      {clamped > 0 ? (
+        <div
+          className={cn("h-full rounded-full transition-[width] duration-500", tone)}
+          style={{ width: `max(${clamped}%, 4px)` }}
+        />
+      ) : null}
+    </div>
+  );
+}
+
+function CostRow({
+  name,
+  hint,
+  detail,
+  usd,
+  share,
+  tone,
+}: {
+  readonly name: string;
+  readonly hint?: string;
+  readonly detail: string;
+  readonly usd: number;
+  readonly share: number;
+  readonly tone?: string;
+}) {
+  return (
+    <div className="flex flex-col gap-1">
+      <div className="flex min-w-0 items-baseline gap-2 text-xs">
+        <Tooltip>
+          <TooltipTrigger render={<span className="min-w-0 flex-1 truncate text-foreground" />}>
+            {name}
+          </TooltipTrigger>
+          <TooltipPopup side="left" sideOffset={14}>
+            <div className="max-w-72 text-xs">{hint ?? name}</div>
+          </TooltipPopup>
+        </Tooltip>
+        <span className="shrink-0 whitespace-nowrap text-2xs text-muted-foreground tabular-nums">
+          {detail}
+        </span>
+        <span className="w-14 shrink-0 text-right whitespace-nowrap text-foreground tabular-nums">
+          {formatUsd(usd)}
+        </span>
+      </div>
+      <RowBar share={share} {...(tone ? { tone } : {})} />
+    </div>
+  );
+}
+
+function ChildAgentRow({
+  environmentId,
+  threadId,
+  title,
+  model,
+  prices,
+  totalUsd,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly title: string;
+  readonly model: string;
+  readonly prices: PriceTable | null;
+  readonly totalUsd: number;
+}) {
+  const gt = useGT();
+  const detail = useQuietThreadProjection(scopeThreadRef(environmentId, threadId));
+  const projection = detail?.projection ?? null;
+  const totals = projection ? sumThreadTotals(keptProviderTurns(projection), model) : null;
+  const cost = totals && prices ? priceThread(totals, prices) : null;
+  if (!totals || totals.turns === 0) return null;
+  return (
+    <CostRow
+      name={title}
+      detail={gt`${{ count: compact.format(totals.totalTokens) }} tok`}
+      usd={cost?.usd ?? 0}
+      share={totalUsd > 0 && cost ? (cost.usd / totalUsd) * 100 : 0}
+      tone="bg-foreground/45"
+    />
+  );
+}
+
+function AgentBreakdown({
+  environmentId,
+  threadId,
+  totals,
+  cost,
+  prices,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly totals: ThreadTotals;
+  readonly cost: ThreadCost | null;
+  readonly prices: PriceTable | null;
+}) {
+  const gt = useGT();
+  const children = useChildThreadInputs(scopeThreadRef(environmentId, threadId));
+  const subagents = children.filter((thread) => thread.lineage.relationshipToParent === "subagent");
+  const hasOther = totals.otherInputTokens + totals.otherOutputTokens > 0;
+  if (!hasOther && subagents.length === 0) return null;
+  const total = cost?.usd ?? 0;
+  const mainUsd = cost ? cost.usd - cost.otherUsd : 0;
+  return (
+    <div className="border-t border-border/50 pt-2.5">
+      <Label>{gt`Agents`}</Label>
+      <div className="flex flex-col gap-2">
+        <CostRow
+          name={gt`This agent`}
+          detail={gt`${{ count: compact.format(totals.totalTokens - totals.otherInputTokens - totals.otherOutputTokens) }} tok`}
+          usd={mainUsd}
+          share={total > 0 ? (mainUsd / total) * 100 : 0}
+          tone="bg-foreground/75"
+        />
+        {hasOther ? (
+          <CostRow
+            name={gt`Subagents`}
+            hint={gt`Subagents and compaction, priced at this thread's average rate`}
+            detail={gt`${{ count: compact.format(totals.otherInputTokens + totals.otherOutputTokens) }} tok`}
+            usd={cost?.otherUsd ?? 0}
+            share={total > 0 && cost ? (cost.otherUsd / total) * 100 : 0}
+            tone="bg-foreground/45"
+          />
+        ) : null}
+        {subagents.map((thread) => (
+          <ChildAgentRow
+            key={thread.id}
+            environmentId={thread.environmentId}
+            threadId={thread.id}
+            title={thread.title}
+            model={thread.modelSelection.model}
+            prices={prices}
+            totalUsd={total}
+          />
+        ))}
+      </div>
+    </div>
+  );
+}
+
+export function ThreadDetailsTotals({
+  environmentId,
+  threadId,
+  totals,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly totals: ThreadTotals;
+}) {
+  const gt = useGT();
+  const prices = usePriceTable();
+  const cost = prices ? priceThread(totals, prices) : null;
+  const approx = totals.partial || (cost?.unpriced.length ?? 0) > 0;
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- mirrors the computed spend into the persisted cost store that the sidebar reads.
+  useEffect(() => {
+    if (!cost || totals.turns === 0) return;
+    saveThreadCost(scopedThreadKey(scopeThreadRef(environmentId, threadId)), {
+      usd: cost.usd,
+      tokens: totals.totalTokens,
+      approx,
+    });
+  }, [approx, cost, environmentId, threadId, totals.totalTokens, totals.turns]);
+
+  const notes = [
+    totals.partial ? gt`Some turns reported no usage, so totals may undercount.` : null,
+    cost && cost.unpriced.length > 0
+      ? gt`No list price for ${{ models: cost.unpriced.join(", ") }}.`
+      : null,
+  ].filter((entry): entry is string => entry !== null);
+
+  return (
+    <ThreadDetailsSection
+      headingId="thread-details-totals-heading"
+      title={gt`Thread spend`}
+      showHeading={false}
+    >
+      <div className="flex flex-col gap-3 px-2.5 pt-0.5">
+        <div className="flex flex-col gap-2.5">
+          <Hint
+            tip={
+              <>
+                <span className="text-foreground">
+                  <T>Estimated from list prices</T>
+                </span>
+                <span className="text-muted-foreground">
+                  <T>Token counts times LiteLLM public prices. This is not your bill.</T>
+                </span>
+                {notes.map((line) => (
+                  <span key={line} className="text-muted-foreground">
+                    {line}
+                  </span>
+                ))}
+              </>
+            }
+          >
+            <div className="flex items-end justify-between gap-3">
+              <div className="flex flex-col">
+                <span className="text-2xs font-medium text-muted-foreground select-none">
+                  <T>Spend</T>
+                </span>
+                <span className="text-xl leading-tight font-semibold tracking-tight text-foreground tabular-nums">
+                  {cost ? formatUsd(cost.usd) : "…"}
+                </span>
+              </div>
+              <div className="flex flex-col items-end text-right tabular-nums">
+                <span className="text-xs leading-tight font-medium text-foreground/85">
+                  {compact.format(totals.totalTokens)}{" "}
+                  <span className="font-normal text-muted-foreground">
+                    <T>tokens</T>
+                  </span>
+                </span>
+                <span className="text-2xs text-muted-foreground">
+                  {totals.turns === 1
+                    ? gt`${{ turns: totals.turns }} turn`
+                    : gt`${{ turns: totals.turns }} turns`}
+                </span>
+              </div>
+            </div>
+          </Hint>
+
+          {cost && cost.usd > 0 ? <SpendBar cost={cost} /> : null}
+        </div>
+
+        <CacheStatus totals={totals} />
+
+        {cost && cost.models.length > 0 ? (
+          <div className="border-t border-border/50 pt-2.5">
+            <Label>{gt`Models`}</Label>
+            <div className="flex flex-col gap-2">
+              {cost.models.map((entry, index) => (
+                <CostRow
+                  key={entry.model}
+                  name={shortModel(entry.model)}
+                  detail={gt`${{ count: compact.format(entry.tokens) }} tok`}
+                  usd={entry.usd}
+                  share={cost.usd > 0 ? (entry.usd / cost.usd) * 100 : 0}
+                  tone={index === 0 ? "bg-foreground/75" : "bg-foreground/45"}
+                />
+              ))}
+            </div>
+          </div>
+        ) : null}
+
+        <AgentBreakdown
+          environmentId={environmentId}
+          threadId={threadId}
+          totals={totals}
+          cost={cost}
+          prices={prices}
+        />
+
+        {notes.length > 0 ? (
+          <p className="text-2xs leading-snug text-muted-foreground">{notes.join(" ")}</p>
+        ) : null}
+      </div>
+    </ThreadDetailsSection>
+  );
+}

@@ -30,6 +30,7 @@ import {
   ThreadDetailsUsage,
   type ThreadDetailsUsageInput,
 } from "./ThreadDetailsUsage";
+import { ThreadDetailsTotals } from "./ThreadDetailsTotals";
 import { ThreadDetailsTasks } from "./ThreadDetailsTasks";
 import type { TaskListPlan } from "../../session-logic";
 import { ThreadDetailsItemsMenuItems } from "./ThreadDetailsItemsMenu";
@@ -315,8 +316,19 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
             <ThreadDetailsUsage {...props.usage} environmentId={props.environmentId} />
           ) : null,
           context:
-            visible.context && props.usage.contextWindow ? (
-              <ThreadDetailsContext usage={props.usage.contextWindow} />
+            visible.context && (props.usage.contextWindow || props.usage.totals) ? (
+              <>
+                {props.usage.contextWindow ? (
+                  <ThreadDetailsContext usage={props.usage.contextWindow} />
+                ) : null}
+                {props.usage.totals ? (
+                  <ThreadDetailsTotals
+                    environmentId={props.environmentId}
+                    threadId={props.threadId}
+                    totals={props.usage.totals}
+                  />
+                ) : null}
+              </>
             ) : null,
           machineLoad: visible.machineLoad ? (
             <ThreadDetailsMachineLoad environmentId={props.environmentId} />
