@@ -449,6 +449,7 @@ export function decide(rawInput: DecideInput): Decision {
     return {
       kind: "ask",
       class: "observe",
+      floorRule: "screenshot_consent",
       reason: "Screen capture requires screenshot consent for this thread.",
     };
   }
