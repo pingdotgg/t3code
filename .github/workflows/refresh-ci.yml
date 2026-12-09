@@ -1,0 +1,54 @@
+name: Refresh CI
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: refresh-ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  check:
+    name: Refresh checks
+    if: github.repository == 'Dimon94/refresh'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0
+
+      - name: Setup dependencies
+        uses: ./.github/actions/setup-ci-deps
+
+      - name: Ensure Electron runtime is installed
+        run: vp run --filter @t3tools/desktop ensure:electron
+
+      - name: Install native build libraries
+        run: sudo apt-get update && sudo apt-get install -y libsecret-1-dev pkg-config build-essential
+
+      - name: Upstream baseline
+        run: vp run refresh:check-upstream-baseline
+
+      - name: Format and lint
+        run: vp check
+
+      - name: Typecheck
+        run: vp run typecheck
+
+      - name: Install Playwright Chromium
+        run: node apps/server/node_modules/playwright-core/cli.js install --with-deps --only-shell chromium
+
+      - name: Plugin host tests
+        run: vp run --filter t3 test src/plugins
+
+      - name: Checks for changed files
+        if: github.event_name == 'pull_request'
+        run: vp run check:changed --compact origin/${{ github.base_ref }}
