@@ -930,7 +930,11 @@ export const make = Effect.gen(function* () {
       // A focused Browser page receives the keys instead of the app page.
       window.webContents.on("did-attach-webview", (_event, contents) => {
         contents.on("before-input-event", (_inputEvent, input) => {
-          if (!window.isDestroyed()) altMenuTap.onKey(input);
+          // Agent input reaches unfocused pages too; only a page holding keyboard focus counts.
+          if (window.isDestroyed() || !contents.isFocused() || contents.focusedFrame === null) {
+            return;
+          }
+          altMenuTap.onKey(input);
         });
         contents.on("input-event", (_inputEvent, input) => {
           if (input.type === "mouseDown" || input.type === "mouseWheel") altMenuTap.disarm();
