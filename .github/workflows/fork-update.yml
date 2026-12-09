@@ -1,0 +1,135 @@
+name: Fork weekly update
+
+# Rebases the fork's feature branches onto upstream and rebuilds main from them, by running
+# Claude Code on fork-tools:rebuild-main.md. On success it starts the J4 Code release; on failure
+# it fails the run and, when the Pushover secrets are set, sends a notification.
+#
+# Secrets: CLAUDE_CODE_OAUTH_TOKEN (`claude setup-token`), FORK_PUSH_TOKEN (fine-grained PAT for
+# this repository with Contents and Workflows read/write: rebased branches carry upstream's
+# workflow changes, which GITHUB_TOKEN may not push), optional PUSHOVER_APP_TOKEN and
+# PUSHOVER_USER_KEY.
+
+on:
+  schedule:
+    # Sundays 19:00 UTC.
+    - cron: "0 19 * * 0"
+  workflow_dispatch:
+
+concurrency:
+  group: fork-update
+  cancel-in-progress: false
+
+permissions:
+  # Starts fork-release.yml after a successful rebuild.
+  actions: write
+  contents: read
+
+jobs:
+  rebuild:
+    name: Rebase feature branches and rebuild main
+    if: github.repository != 'pingdotgg/t3code'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 330
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: main
+          fetch-depth: 0
+          token: ${{ secrets.FORK_PUSH_TOKEN }}
+
+      - name: Prepare remotes and fork points
+        run: |
+          set -euo pipefail
+          git remote add upstream https://github.com/pingdotgg/t3code.git
+          git fetch --quiet upstream main
+          git fetch --quiet origin '+refs/fork-base/*:refs/fork-base/*' 'refs/heads/*:refs/remotes/origin/*'
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      - name: Setup toolchain
+        uses: ./.github/actions/setup-ci-deps
+        with:
+          install: "false"
+
+      - name: Install Claude Code
+        run: npm install --global @anthropic-ai/claude-code@2.1.332
+
+      - name: Run the weekly update
+        id: claude
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+        run: |
+          set -uo pipefail
+          REPORT_FILE="$RUNNER_TEMP/fork-update-report.md"
+          prompt="You run unattended in GitHub Actions in a fresh clone of $GITHUB_REPOSITORY at $GITHUB_WORKSPACE, on branch main.
+          Remotes: origin (already authenticated; pushes may touch .github/workflows) and upstream (pingdotgg/t3code, read-only).
+          The fork-point refs refs/fork-base/* and every origin branch are fetched. No one can answer questions during this run.
+
+          Run \`git show origin/fork-tools:rebuild-main.md\` and follow it exactly.
+          When you are done, successful or not, write the report it describes to $REPORT_FILE.
+          Its first line must be exactly one of:
+          OK: main pushed <short sha>
+          OK: main unchanged at <short sha>
+          FAILED: <branch> <what failed>"
+          claude -p "$prompt" \
+            --model claude-opus-5-5 \
+            --dangerously-skip-permissions \
+            --output-format stream-json --verbose \
+            > "$RUNNER_TEMP/claude.jsonl"
+          echo "exit=$?" >> "$GITHUB_OUTPUT"
+
+      - name: Read the outcome
+        id: outcome
+        if: always()
+        run: |
+          set -euo pipefail
+          REPORT_FILE="$RUNNER_TEMP/fork-update-report.md"
+          if [[ -s "$REPORT_FILE" ]]; then
+            cat "$REPORT_FILE" >> "$GITHUB_STEP_SUMMARY"
+            status="$(head -n 1 "$REPORT_FILE")"
+          else
+            status="FAILED: no report (Claude Code exited with ${{ steps.claude.outputs.exit || 'an error' }})"
+            echo "$status" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          echo "status=$status" >> "$GITHUB_OUTPUT"
+          echo "$status"
+          [[ "$status" == OK:* ]]
+
+      - name: Upload transcript
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fork-update-transcript
+          path: |
+            ${{ runner.temp }}/claude.jsonl
+            ${{ runner.temp }}/fork-update-report.md
+          if-no-files-found: ignore
+          retention-days: 30
+
+      - name: Start the J4 Code release
+        if: success()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run fork-release.yml --repo "$GITHUB_REPOSITORY" --ref main
+
+      - name: Notify via Pushover
+        if: failure()
+        env:
+          PUSHOVER_APP_TOKEN: ${{ secrets.PUSHOVER_APP_TOKEN }}
+          PUSHOVER_USER_KEY: ${{ secrets.PUSHOVER_USER_KEY }}
+          STATUS: ${{ steps.outcome.outputs.status || 'FAILED before Claude Code ran' }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          if [[ -z "$PUSHOVER_APP_TOKEN" || -z "$PUSHOVER_USER_KEY" ]]; then
+            echo "Pushover secrets not set; skipping the notification."
+            exit 0
+          fi
+          curl -fsS https://api.pushover.net/1/messages.json \
+            --form-string "token=$PUSHOVER_APP_TOKEN" \
+            --form-string "user=$PUSHOVER_USER_KEY" \
+            --form-string "title=Fork weekly update failed" \
+            --form-string "message=$STATUS" \
+            --form-string "url=$RUN_URL" \
+            --form-string "url_title=Open the run" \
+            --form-string "priority=1" > /dev/null
