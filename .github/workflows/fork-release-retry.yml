@@ -1,0 +1,60 @@
+name: J4 Code release retry
+
+# GitHub often never assigns this org's macOS job a runner and cancels it after 15 minutes, before
+# any step runs. Re-run just the failed jobs when that is the only problem; any other failure, or
+# the last attempt, sends the optional Pushover notification instead.
+
+on:
+  workflow_run:
+    workflows: ["J4 Code release"]
+    types: [completed]
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  retry:
+    if: github.event.workflow_run.conclusion == 'failure'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RUN_ID: ${{ github.event.workflow_run.id }}
+      ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+      MAX_ATTEMPTS: 5
+    steps:
+      - name: Re-run jobs that never got a runner
+        id: retry
+        run: |
+          set -euo pipefail
+          jobs="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/attempts/$ATTEMPT/jobs" --paginate --jq '.jobs[]')"
+          unassigned="$(jq -r 'select(.conclusion == "cancelled" and (.steps | length) == 0) | .name' <<<"$jobs")"
+          failed="$(jq -r 'select(.conclusion == "failure") | .name' <<<"$jobs")"
+          echo "Unassigned: ${unassigned:-none}"
+          echo "Failed: ${failed:-none}"
+          if [[ -n "$unassigned" && -z "$failed" && "$ATTEMPT" -lt "$MAX_ATTEMPTS" ]]; then
+            gh run rerun "$RUN_ID" --failed --repo "$GITHUB_REPOSITORY"
+            echo "retried=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "retried=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Notify via Pushover
+        if: steps.retry.outputs.retried != 'true'
+        env:
+          PUSHOVER_APP_TOKEN: ${{ secrets.PUSHOVER_APP_TOKEN }}
+          PUSHOVER_USER_KEY: ${{ secrets.PUSHOVER_USER_KEY }}
+          RUN_URL: ${{ github.event.workflow_run.html_url }}
+        run: |
+          if [[ -z "$PUSHOVER_APP_TOKEN" || -z "$PUSHOVER_USER_KEY" ]]; then
+            echo "Pushover secrets not set; skipping the notification."
+            exit 0
+          fi
+          curl -fsS https://api.pushover.net/1/messages.json \
+            --form-string "token=$PUSHOVER_APP_TOKEN" \
+            --form-string "user=$PUSHOVER_USER_KEY" \
+            --form-string "title=J4 Code release failed" \
+            --form-string "message=Attempt $ATTEMPT failed and was not retried." \
+            --form-string "url=$RUN_URL" \
+            >/dev/null

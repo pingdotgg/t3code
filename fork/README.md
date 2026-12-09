@@ -20,6 +20,8 @@ If any branch cannot be rebased or made green, the run fails, leaves `main` as i
 4. Re-signs the macOS zip with [`sign-macos.sh`](sign-macos.sh) on Linux (`rcodesign`), because GitHub often never assigns a second macOS runner. The dmg can't be re-signed there, so it is dropped and Mac users install from the zip.
 5. Publishes the GitHub Release as latest. Installed apps update from it.
 
+GitHub often cancels the macOS job after 15 minutes without assigning a runner. [`fork-release-retry.yml`](../.github/workflows/fork-release-retry.yml) re-runs just the failed jobs when that is the only problem (up to 5 attempts) and otherwise sends the Pushover notification.
+
 ## One-time setup
 
 Repository secrets:
