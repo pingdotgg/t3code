@@ -300,7 +300,11 @@ it.effect("takes a hub's reset for an unreset usage_limit, then refreshes the sn
         providerInstanceId: instance.instanceId,
         threadId: threadEvent.threadId,
       };
-      for (const failureClass of ["validation_error", "usage_limit"] as const) {
+      for (const { failureClass, retryable, expectedReset } of [
+        { failureClass: "validation_error", retryable: null, expectedReset: undefined },
+        { failureClass: "usage_limit", retryable: false, expectedReset: null },
+        { failureClass: "usage_limit", retryable: true, expectedReset: "2026-11-13T18:00:00.000Z" },
+      ] as const) {
         const stored = yield* ingestor.ingestNormalized({
           ...input,
           event: {
@@ -312,13 +316,14 @@ it.effect("takes a hub's reset for an unreset usage_limit, then refreshes the sn
             }),
             providerTurnId: idAllocator.derive.providerTurn({
               driver: instance.driverKind,
-              nativeTurnId: failureClass,
+              nativeTurnId: `${failureClass}:${retryable}`,
             }),
             runOrdinal: 1,
             failureItemOrdinal: 1,
             status: "failed",
             failure: makeProviderFailure({
               class: failureClass,
+              retryable,
               message: "Provider rejected turn.",
             }),
             threadDisposition: "reusable",
@@ -332,11 +337,12 @@ it.effect("takes a hub's reset for an unreset usage_limit, then refreshes the sn
             event?.type === "turn-item.updated" && event.payload.type === "error"
               ? event.payload.failure.resetAt
               : undefined,
-            "2026-11-13T18:00:00.000Z",
+            expectedReset,
           );
         }
       }
-      assert.deepEqual(lookups, [instance.instanceId, instance.instanceId]);
+      assert.equal(lookups.length, 3);
+      assert.isTrue(lookups.every((id) => id === instance.instanceId));
       assert.deepEqual(hubLookups, [["cursor", "http://hub.test:8317", "gpt-5.4"]]);
       yield* Deferred.await(refreshed);
     }).pipe(

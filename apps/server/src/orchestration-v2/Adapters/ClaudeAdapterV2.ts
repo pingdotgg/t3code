@@ -5463,15 +5463,33 @@ function claudeUsageLimitResetAt(resetsAt: unknown): string | null {
     : null;
 }
 
-function gatewayCooldownResetAt(
-  cooldown: RegExpExecArray | null,
-  completedAt: DateTime.Utc,
-): string | undefined {
-  if (cooldown === null) return undefined;
-  const seconds =
-    Number(cooldown[1] ?? 0) * 3_600 + Number(cooldown[2] ?? 0) * 60 + Number(cooldown[3] ?? 0);
-  const resetMs = DateTime.toEpochMillis(completedAt) + seconds * 1_000;
-  return seconds > 0 && resetMs < 8.64e15
+// The native lease client attaches this only to a synthesized Messages 429. The
+// ordinal is process-wide; validating it says nothing about whether a turn did work.
+const isClaudePoolExhaustion = Schema.is(
+  Schema.Struct({
+    api_error_status: Schema.Literal(429),
+    api_error_params: Schema.Struct({
+      cliproxy_pool_exhausted: Schema.Struct({
+        reset_at: Schema.Int.check(
+          Schema.isBetween({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER }),
+        ),
+        leased_messages_ordinal: Schema.Int.check(
+          Schema.isBetween({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER }),
+        ),
+        scope: Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/)),
+      }),
+    }),
+  }),
+);
+
+// The gateway accepts resets from the five-hour and seven-day subscription windows,
+// with one hour of tolerance. Don't turn arbitrary epochs into a reset prediction.
+const CLAUDE_POOL_MAX_RESET_MS = (7 * 24 + 1) * 60 * 60 * 1000;
+
+function claudePoolResetAt(resetEpochSeconds: number, arrivedAt: DateTime.Utc): string | undefined {
+  const resetMs = resetEpochSeconds * 1000;
+  const waitMs = resetMs - DateTime.toEpochMillis(arrivedAt);
+  return waitMs > 0 && waitMs <= CLAUDE_POOL_MAX_RESET_MS
     ? DateTime.formatIso(DateTime.makeUnsafe(resetMs))
     : undefined;
 }
@@ -5508,32 +5526,9 @@ function claudeRewrittenVersion(
 
 function providerFailureFromResult(
   message: SDKResultMessage,
-  receivedAt: DateTime.Utc,
   failureHint?: string,
   usageLimited = false,
 ): OrchestrationV2ProviderFailure | null {
-  const gatewayResetAt =
-    failureHint === undefined &&
-    message.subtype === "success" &&
-    message.is_error &&
-    message.terminal_reason === "api_error" &&
-    message.api_error_status === 503
-      ? gatewayCooldownResetAt(
-          /^API Error: 503 \[[^\]\r\n]+\] \[429\]: \{"type":"error","error":\{"type":"rate_limit_error",[^\r\n]*\} \(reset after (?:(\d+)h ?)?(?:(\d+)m ?)?(?:(\d+)s)?\)/.exec(
-            message.result,
-          ),
-          receivedAt,
-        )
-      : undefined;
-  if (gatewayResetAt !== undefined) {
-    return makeProviderFailure({
-      class: "usage_limit",
-      message: "Claude API rate limit reached. Try again later.",
-      code: "api_error_429",
-      retryable: true,
-      resetAt: gatewayResetAt,
-    });
-  }
   const failureClass =
     (message.subtype === "success" && message.api_error_status === 429) || usageLimited
       ? "usage_limit"
@@ -5563,24 +5558,6 @@ function providerFailureFromResult(
     return null;
   }
   const apiErrorStatus = message.api_error_status ?? null;
-  // API-key sessions get no rate_limit_info, so a gateway's 429 carries its reset only as text.
-  const resetAt =
-    apiErrorStatus === 429 && message.result.startsWith("API Error:")
-      ? gatewayCooldownResetAt(
-          // CLIProxyAPI nests upstream errors in its message; only its own cooldown counts.
-          message.result.startsWith(
-            "API Error: Request rejected (429) · All credentials for model ",
-          )
-            ? (/^API Error: Request rejected \(429\) · All credentials for model [^\s()]+ are cooling down(?: via provider [^\s()]+)? \(reset after (?:(\d+)h ?)?(?:(\d+)m ?)?(?:(\d+)s)?\)/.exec(
-                message.result,
-              ) ??
-                /^API Error: Request rejected \(429\) · All credentials for model [^\s()]+ are cooling down(?: via provider [^\s()]+)? \(last error: [\s\S]*\) \(reset after (?:(\d+)h ?)?(?:(\d+)m ?)?(?:(\d+)s)?\)$/.exec(
-                  message.result,
-                ))
-            : /\(reset after (?:(\d+)h ?)?(?:(\d+)m ?)?(?:(\d+)s)?\)/.exec(message.result),
-          receivedAt,
-        )
-      : undefined;
   return makeProviderFailure({
     message: listedError ?? structuredError ?? failureHint ?? message.result,
     code:
@@ -5589,7 +5566,7 @@ function providerFailureFromResult(
         : `api_error_${apiErrorStatus}`,
     class: failureClass,
     retryable: apiErrorStatus === 429 || apiErrorStatus === 529 ? true : null,
-    resetAt: resetAt ?? null,
+    resetAt: null,
   });
 }
 
@@ -5848,6 +5825,8 @@ interface ActiveClaudeTurnContext {
   readonly subagentsByTaskId: Map<string, ActiveClaudeSubagent>;
   readonly subagentsByToolUseId: Map<string, ActiveClaudeSubagent>;
   readonly promptUuid: string | null;
+  // Only actual root prompt echoes bind this evidence, not the routing echo gate.
+  poolExhaustion?: { resetEpochSeconds: number | undefined } | undefined;
   promptEcho: "pending" | "confirmed";
   // MCP app notes this turn's prompt carries, recorded as delivered only if the turn completes.
   appContextOffered?: ReadonlyMap<string, string> | undefined;
@@ -6860,8 +6839,10 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
         const pendingSubagentFramesByToolUseId = yield* Ref.make(
           new Map<string, ReadonlyArray<SDKMessage>>(),
         );
-        // A gateway's relative reset counts from the result's arrival, not its replay.
-        const bufferedResultArrivals = new WeakMap<SDKMessage, DateTime.Utc>();
+        const poolExhaustionResults = new WeakMap<
+          SDKResultMessage,
+          { readonly context: ActiveClaudeTurnContext; readonly resetAt: string }
+        >();
         const wakeBuffers = yield* Ref.make(
           new Map<
             string,
@@ -11197,9 +11178,6 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               childThreadId: registered?.childThreadId,
             });
           }
-          if (message.type === "result") {
-            bufferedResultArrivals.set(message, yield* DateTime.now);
-          }
           if (isClaudeRootTurnFrame(message)) {
             yield* forgetAbsorbedWake(wakeInput.nativeThreadId);
           }
@@ -13323,20 +13301,14 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                     message: limitedCompaction.message ?? failureHint,
                     code: "compaction_failed",
                   })
-                : providerFailureFromResult(
-                    message,
-                    bufferedResultArrivals.get(message) ?? completedAt,
-                    failureHint,
-                    usageLimited,
-                  );
-            const resultResetAt =
-              resultFailure?.class === "usage_limit" ? resultFailure.resetAt : null;
-            // An untyped rejection without a reset is the gateway's own 429; its text names the reset.
-            const resetTimes = Array.from(context.rateLimitResetTimes)
-              .filter(
-                ([type, time]) => !(type === "unknown" && time === null && resultResetAt != null),
-              )
-              .map(([, time]) => time);
+                : providerFailureFromResult(message, failureHint, usageLimited);
+            const poolExhaustion = poolExhaustionResults.get(message);
+            poolExhaustionResults.delete(message);
+            const poolResetAt =
+              !interrupted && poolExhaustion?.context === context
+                ? poolExhaustion.resetAt
+                : undefined;
+            const resetTimes = Array.from(context.rateLimitResetTimes.values());
             const assistantLimit = context.latestAssistantRateLimit;
             if (
               assistantLimit?.type != null &&
@@ -13344,17 +13316,24 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             ) {
               resetTimes.push(assistantLimit.resetAt);
             }
-            if (resultResetAt != null) {
-              resetTimes.push(resultResetAt);
-            }
             const resetAt =
               resetTimes.length > 0 && resetTimes.every((time) => time !== null)
                 ? resetTimes.reduce((latest, time) => (time! > latest ? time! : latest), "")
                 : null;
             const terminalFailure =
-              resultFailure?.class === "usage_limit"
-                ? { ...resultFailure, resetAt }
-                : resultFailure;
+              poolResetAt !== undefined
+                ? makeProviderFailure({
+                    class: "usage_limit",
+                    code: "cliproxy_pool_exhausted",
+                    retryable: false,
+                    message: `The Claude gateway account pool is exhausted until ${poolResetAt}. Continue manually after the reset.`,
+                    // A reset here arms a NEW run, not this turn. That path can restore a
+                    // different lease or reoffer history if the native session is lost.
+                    resetAt: null,
+                  })
+                : resultFailure?.class === "usage_limit"
+                  ? { ...resultFailure, resetAt }
+                  : resultFailure;
             const status = interrupted
               ? "interrupted"
               : limitedCompaction !== null
@@ -13507,6 +13486,55 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           const message = input.message;
           const context = yield* Ref.get(activeTurn);
           const liveQuery = yield* Ref.get(queryContext);
+          if (context?.promptUuid != null && liveQuery?.query === input.query) {
+            // Correlate in wire order, before routing can hold, replay, or drop frames.
+            const echoed = claudeEchoedPromptUuids(message);
+            const matchesPrompt = echoed.length === 1 && echoed[0] === context.promptUuid;
+            if (message.type === "result") {
+              const resetEpochSeconds = context.poolExhaustion?.resetEpochSeconds;
+              context.poolExhaustion = undefined;
+              if (
+                resetEpochSeconds !== undefined &&
+                matchesPrompt &&
+                message.session_id === context.nativeThreadId &&
+                Reflect.get(message, "parent_tool_use_id") == null &&
+                (message.origin === undefined || message.origin.kind === "human") &&
+                message.subtype === "success" &&
+                message.is_error &&
+                message.api_error_status === 429 &&
+                message.terminal_reason === "api_error"
+              ) {
+                const resetAt = claudePoolResetAt(resetEpochSeconds, yield* DateTime.now);
+                if (resetAt !== undefined) poolExhaustionResults.set(message, { context, resetAt });
+              }
+            } else if (
+              isClaudeTurnStartMessage(message) ||
+              claudePromptLifecycle(message)?.state === "started"
+            ) {
+              context.poolExhaustion = undefined;
+            } else if (
+              isClaudeRootTurnFrame(message) ||
+              (message.type === "system" &&
+                (message.subtype === "api_retry" ||
+                  (message.subtype === "status" && message.status === "requesting")))
+            ) {
+              const matchesSession = field(message, "session_id") === context.nativeThreadId;
+              if (matchesPrompt && matchesSession) {
+                context.poolExhaustion = { resetEpochSeconds: undefined };
+              } else if (echoed.length > 0 || !matchesSession) {
+                context.poolExhaustion = undefined;
+              }
+              if (context.poolExhaustion !== undefined) {
+                context.poolExhaustion.resetEpochSeconds =
+                  message.type === "assistant" &&
+                  message.parent_tool_use_id === null &&
+                  message.message.model === "<synthetic>" &&
+                  isClaudePoolExhaustion(message)
+                    ? message.api_error_params.cliproxy_pool_exhausted.reset_at
+                    : undefined;
+              }
+            }
+          }
           // The API answering again is recovery; a long text or tool input block emits nothing
           // else. Judged here, in arrival order: held and buffered frames are handled later.
           if (
