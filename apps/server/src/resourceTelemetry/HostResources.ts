@@ -147,6 +147,38 @@ function psiAverage(text: string, kind: "some" | "full", window: "avg10" | "avg6
   return value === undefined ? null : Number(value);
 }
 
+/** Milliseconds each block device has spent with IO in flight, from `/proc/diskstats`. */
+interface DiskReading {
+  readonly busyMs: ReadonlyMap<string, number>;
+  readonly at: number;
+}
+
+function parseDiskstats(text: string, at: number): DiskReading | null {
+  const busyMs = new Map<string, number>();
+  for (const line of text.split("\n")) {
+    // major minor name, then 11+ counters; the 10th counter is io_ticks.
+    const fields = line.trim().split(/\s+/);
+    const ticks = Number(fields[12]);
+    if (fields[2] !== undefined && Number.isFinite(ticks)) busyMs.set(fields[2], ticks);
+  }
+  return busyMs.size > 0 ? { busyMs, at } : null;
+}
+
+/** The highest share of time any one device had IO in flight between two readings. */
+function diskBusyBetween(before: DiskReading | null, after: DiskReading | null): number | null {
+  if (before === null || after === null) return null;
+  const elapsed = after.at - before.at;
+  if (elapsed <= 0 || elapsed > CPU_SAMPLE_MAX_AGE_MS) return null;
+  let busiest = 0;
+  for (const [device, ticks] of after.busyMs) {
+    const earlier = before.busyMs.get(device);
+    if (earlier !== undefined && ticks >= earlier) {
+      busiest = Math.max(busiest, (ticks - earlier) / elapsed);
+    }
+  }
+  return Math.min(1, busiest);
+}
+
 export interface PressureSample {
   /** Linux PSI avg10 percentages for memory: the host's, or the server cgroup's without the slice. */
   readonly memorySome: number | null;
@@ -163,6 +195,8 @@ export interface PressureSample {
   readonly loadPerCpu: number | null;
   /** Share of CPU time idle since the previous sample. */
   readonly cpuIdle: number | null;
+  /** Highest share of time one block device had IO in flight since the previous sample. */
+  readonly diskBusy: number | null;
   readonly diskFreeBytes: number | null;
   readonly diskTotalBytes: number | null;
 }
@@ -180,6 +214,7 @@ const RANK = { none: 0, elevated: 1, severe: 2 } as const;
 // A level is left only well below where it was entered, so it does not flicker.
 const EXIT_RATIO = 0.4;
 const SATURATED_CPU_IDLE = 0.1;
+const BUSY_DISK = 0.1;
 const SHORT_MEMORY_SHARE = 0.1;
 const GiB = 1024 ** 3;
 
@@ -216,6 +251,22 @@ function whileCpusBusy(
     idle < (RANK[previous] >= RANK[at] ? SATURATED_CPU_IDLE / EXIT_RATIO : SATURATED_CPU_IDLE);
   if (level === "severe" && busy("severe")) return "severe";
   return level !== "none" && busy("elevated") ? "elevated" : "none";
+}
+
+const ioPsiLevel = (previous: HostPressureLevel, ioFull: number) => grade(previous, ioFull, 10, 30);
+
+/**
+ * Stalled IO counts only while a disk is busy, with the same hysteresis. The kernel also counts a
+ * thread idling in io_uring with requests pending as waiting on IO (Ghostty's renderer and io
+ * threads always are), so IO PSI can sit near 100% on an idle disk.
+ */
+function whileDiskBusy(
+  previous: HostPressureLevel,
+  level: HostPressureLevel,
+  busy: number,
+): HostPressureLevel {
+  const threshold = RANK[previous] >= RANK.elevated ? BUSY_DISK * EXIT_RATIO : BUSY_DISK;
+  return busy >= threshold ? level : "none";
 }
 
 function diskLevel(previous: HostPressureLevel, free: number, total: number): HostPressureLevel {
@@ -272,7 +323,12 @@ export function nextPressureLevels(
             sample.cpuIdle,
           )
         : previous.cpu;
-  const io = sample.ioFull === null ? previous.io : grade(previous.io, sample.ioFull, 10, 30);
+  const io =
+    sample.ioFull === null
+      ? previous.io
+      : sample.diskBusy === null
+        ? ioPsiLevel(previous.io, sample.ioFull)
+        : whileDiskBusy(previous.io, ioPsiLevel(previous.io, sample.ioFull), sample.diskBusy);
   const disk =
     sample.diskFreeBytes === null || sample.diskTotalBytes === null
       ? previous.disk
@@ -620,6 +676,7 @@ const make = Effect.fn("makeHostResources")(function* () {
   const lastSampledAt = yield* Ref.make<number | null>(null);
   const unreadSamples = yield* Ref.make({ memory: 0, cpu: 0, io: 0, disk: 0 });
   const lastHostCpu = yield* Ref.make<CpuReading | null>(null);
+  const lastDisks = yield* Ref.make<DiskReading | null>(null);
   const lastAgentCpu = yield* Ref.make<{
     readonly at: number;
     readonly usage: ReadonlyMap<string, number>;
@@ -983,6 +1040,27 @@ const make = Effect.fn("makeHostResources")(function* () {
       cpuIdle = cpuIdleBetween(earlier, hostCpu);
     }
     yield* Ref.set(lastHostCpu, hostCpu);
+    const ioFull = psiAverage(ioPsi, "full", "avg60");
+    const readDisks = Effect.gen(function* () {
+      return linux
+        ? parseDiskstats(yield* readFile("/proc/diskstats"), yield* Clock.currentTimeMillis)
+        : null;
+    });
+    let disks = yield* readDisks;
+    let diskBusy = diskBusyBetween(yield* Ref.get(lastDisks), disks);
+    if (
+      diskBusy === null &&
+      disks !== null &&
+      ioFull !== null &&
+      ioPsiLevel(previous.io, ioFull) !== "none"
+    ) {
+      // As for CPU: no recent reading to compare with, so take a second one now.
+      const earlier = disks;
+      yield* Effect.sleep("200 millis");
+      disks = yield* readDisks;
+      diskBusy = diskBusyBetween(earlier, disks);
+    }
+    yield* Ref.set(lastDisks, disks);
     const disk = yield* diskSpace;
     const sample: PressureSample = {
       memorySome: psiAverage(memoryPsi, "some", "avg10"),
@@ -994,9 +1072,10 @@ const make = Effect.fn("makeHostResources")(function* () {
           : Number(memoryAvailable) / Number(memoryTotal),
       darwinMemoryLevel,
       cpuSome,
-      ioFull: psiAverage(ioPsi, "full", "avg60"),
+      ioFull,
       loadPerCpu,
       cpuIdle,
+      diskBusy,
       diskFreeBytes: disk?.free ?? null,
       diskTotalBytes: disk?.total ?? null,
     };

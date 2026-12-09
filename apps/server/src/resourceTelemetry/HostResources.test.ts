@@ -503,6 +503,7 @@ const quiet: HostResources.PressureSample = {
   ioFull: 0,
   loadPerCpu: null,
   cpuIdle: null,
+  diskBusy: null,
   diskFreeBytes: 500 * GiB,
   diskTotalBytes: 1000 * GiB,
 };
@@ -516,6 +517,7 @@ const unread: HostResources.PressureSample = {
   ioFull: null,
   loadPerCpu: null,
   cpuIdle: null,
+  diskBusy: null,
   diskFreeBytes: null,
   diskTotalBytes: null,
 };
@@ -568,6 +570,19 @@ describe("pressure levels", () => {
       previous: {},
       sample: { ...quiet, ioFull: 12 },
       expected: { io: "elevated" },
+    },
+    {
+      name: "storage stalling every task while a disk is busy",
+      previous: {},
+      sample: { ...quiet, ioFull: 35, diskBusy: 0.6 },
+      expected: { io: "severe" },
+    },
+    {
+      // Threads idling in io_uring count as IO waits: Ghostty alone read 77% on a 0.4% busy disk.
+      name: "IO stalls on an idle disk",
+      previous: { io: "severe" },
+      sample: { ...quiet, ioFull: 77, diskBusy: 0.004 },
+      expected: {},
     },
     {
       name: "a disk under 5 GiB free",
@@ -704,6 +719,29 @@ describe("HostResources pressure on Linux", () => {
       Effect.provide(
         pressured({
           "/proc/pressure/cpu": ["some avg10=0.00 avg60=0.00\nfull avg10=0.00 avg60=0.00\n"],
+        }),
+      ),
+    ),
+  );
+
+  // Two /proc/diskstats readings 200 ms apart; the 13th field is ms with IO in flight.
+  const diskstats = (busyMs: number) =>
+    `   1       0 ram0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0\n` +
+    ` 259       0 nvme0n1 81726 2 4612038 9201 70127 48 3015592 38291 0 ${busyMs} 47492 0 0 0 0 1288 0\n`;
+  it.effect.each([
+    { name: "an idle disk", busyMs: 1, expected: "none" },
+    { name: "a busy disk", busyMs: 150, expected: "severe" },
+  ] as const)("grades stalled IO against $name", ({ busyMs, expected }) =>
+    Effect.gen(function* () {
+      setup();
+      const pressure = yield* readPressure;
+      expect(pressure.io).toBe(expected);
+    }).pipe(
+      Effect.provide(
+        pressured({
+          "/proc/pressure/cpu": ["some avg10=0.00 avg60=0.00\nfull avg10=0.00 avg60=0.00\n"],
+          "/proc/pressure/io": ["some avg10=78.00 avg60=80.00\nfull avg10=76.00 avg60=77.00\n"],
+          "/proc/diskstats": [diskstats(20_000), diskstats(20_000 + busyMs)],
         }),
       ),
     ),
