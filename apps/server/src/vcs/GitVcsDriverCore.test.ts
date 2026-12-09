@@ -224,8 +224,8 @@ describe("Git output collection", () => {
 
   it.effect("returns the same split UTF-8 and NUL output with and without line callbacks", () =>
     Effect.gen(function* () {
-      const stdout = "a\\b\0雪\nlast ";
-      const stderr = "Receiving é\r\nUpdating 雪\rdone";
+      const stdout = "\uFEFFa\\b\0雪\nlast ";
+      const stderr = "\uFEFFReceiving é\r\nUpdating 雪\rdone";
       const driver = yield* makeDriver({ stdout, stderr });
       const input = { operation: "test.chunkedGitOutput", cwd: "/repo", args: ["status"] };
       const expected = {
@@ -248,8 +248,23 @@ describe("Git output collection", () => {
         },
       });
       assert.deepEqual(withCallbacks, expected);
-      assert.deepEqual(stdoutLines, ["a\\b\0雪", "last "]);
-      assert.deepEqual(stderrLines, ["Receiving é", "Updating 雪", "done"]);
+      assert.deepEqual(stdoutLines, ["\uFEFFa\\b\0雪", "last "]);
+      assert.deepEqual(stderrLines, ["\uFEFFReceiving é", "Updating 雪", "done"]);
+
+      const keptStdoutLines: string[] = [];
+      const keptStderrLines: string[] = [];
+      yield* driver.execute({
+        ...input,
+        maxOutputBytes: 4,
+        appendTruncationMarker: true,
+        keepLineCallbacksAfterTruncation: true,
+        progress: {
+          onStdoutLine: (line) => Effect.sync(() => void keptStdoutLines.push(line)),
+          onStderrLine: (line) => Effect.sync(() => void keptStderrLines.push(line)),
+        },
+      });
+      assert.deepEqual(keptStdoutLines, stdoutLines);
+      assert.deepEqual(keptStderrLines, stderrLines);
     }).pipe(
       Effect.provide(
         layerServerConfig.pipe(

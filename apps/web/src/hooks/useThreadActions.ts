@@ -37,6 +37,7 @@ import { vcsEnvironment } from "../state/vcs";
 import { useNewThreadHandler } from "./useHandleNewThread";
 import {
   readArchivedProject,
+  readArchivedProjects,
   readArchivedThreadShell,
   readArchivedThreadShells,
   refreshArchivedThreadsForEnvironment,
@@ -609,10 +610,13 @@ export function useThreadActions() {
       const liveProjects = readProjects().filter(
         (project) => project.environmentId === threadRef.environmentId,
       );
+      const archivedProjects =
+        archivedThread !== null ? readArchivedProjects(threadRef.environmentId) : [];
+      const knownProjects = [...liveProjects, ...archivedProjects];
       const worktreePath = getOrphanedWorktreePathForThread(
         candidates,
         threadRef.threadId,
-        liveProjects,
+        knownProjects,
       );
       if (worktreePath === null) {
         return null;
@@ -652,7 +656,7 @@ export function useThreadActions() {
       return getOrphanedWorktreePathForThread(
         [...candidates, ...readSurvivingLiveThreads(), ...survivingFreshArchived],
         threadRef.threadId,
-        [...liveProjects, ...currentLiveProjects, ...freshArchived.value.projects],
+        [...knownProjects, ...currentLiveProjects, ...freshArchived.value.projects],
       );
     };
     const orphanedWorktreePath = await findOrphanedWorktreePath(survivingThreads);

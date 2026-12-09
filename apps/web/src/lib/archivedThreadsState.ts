@@ -66,6 +66,13 @@ export function readArchivedProject(ref: ScopedProjectRef): EnvironmentProject |
   return project ? scopeProject(ref.environmentId, project) : null;
 }
 
+export function readArchivedProjects(
+  environmentId: EnvironmentId,
+): ReadonlyArray<EnvironmentProject> {
+  const snapshot = readArchivedSnapshot(environmentId);
+  return snapshot ? snapshot.projects.map((project) => scopeProject(environmentId, project)) : [];
+}
+
 export function useArchivedThreadSnapshots(environmentIds: ReadonlyArray<EnvironmentId>): {
   readonly snapshots: ReadonlyArray<ArchivedSnapshotEntry>;
   readonly error: string | null;

@@ -57,6 +57,7 @@ const state = vi.hoisted(() => ({
     latestTurn: null;
   }[],
   projects: [] as { environmentId: EnvironmentId; id: ProjectId; workspaceRoot: string }[],
+  archivedProjects: [] as { environmentId: EnvironmentId; id: ProjectId; workspaceRoot: string }[],
   familyThreads: [] as {
     id: ThreadId;
     lineage: {
@@ -122,7 +123,10 @@ vi.mock("../state/use-atom-query-runner", () => ({
               state.onArchivedSnapshotRead?.();
               return state.archivedSnapshotFails
                 ? AsyncResult.failure(Cause.fail(new Error("Archived snapshot lookup failed")))
-                : AsyncResult.success({ threads: state.archivedThreads, projects: state.projects });
+                : AsyncResult.success({
+                    threads: state.archivedThreads,
+                    projects: [...state.projects, ...state.archivedProjects],
+                  });
             })()
           : state.sessionLookupFails
             ? AsyncResult.failure(Cause.fail(new Error("Session lookup failed")))
@@ -215,6 +219,8 @@ vi.mock("../lib/archivedThreadsState", () => ({
   readArchivedThreadShells: (environmentId: EnvironmentId) =>
     state.archivedThreads.filter((thread) => thread.environmentId === environmentId),
   readArchivedProject: () => null,
+  readArchivedProjects: (environmentId: EnvironmentId) =>
+    state.archivedProjects.filter((project) => project.environmentId === environmentId),
 }));
 vi.mock("../lib/composerDraftUploads", () => ({
   releaseComposerDraftUploads: (ref: ScopedThreadRef) =>
@@ -340,6 +346,7 @@ beforeEach(() => {
   ];
   state.archivedThreads = [];
   state.projects = [];
+  state.archivedProjects = [];
   state.requests = [];
   state.localEffects = [];
   state.confirm.mockReset().mockResolvedValue(true);
@@ -679,6 +686,21 @@ describe("thread action permissions", () => {
     ]);
 
     state.worktreeThreadIds = [target.threadId, ThreadId.make("other-occupant")];
+    state.confirm.mockClear();
+    state.requests = [];
+    expect((await useThreadActions().deleteThread(target))._tag).toBe("Success");
+    expect(state.confirm).not.toHaveBeenCalled();
+    expect(state.requests.map((request) => request.action)).toEqual(["delete"]);
+
+    // With shellThreadFamilies, a project that only exists in the archived snapshot keeps it.
+    state.worktreeThreadIds = [target.threadId, archivedSideChatId];
+    state.archivedProjects = [
+      {
+        environmentId: secondary,
+        id: ProjectId.make("archived-nested-project"),
+        workspaceRoot: "/worktrees/archived-shared/subproject",
+      },
+    ];
     state.confirm.mockClear();
     state.requests = [];
     expect((await useThreadActions().deleteThread(target))._tag).toBe("Success");

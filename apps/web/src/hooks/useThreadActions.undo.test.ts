@@ -61,6 +61,7 @@ vi.mock("../lib/archivedThreadsState", () => ({
   readArchivedThreadShell: () => null,
   readArchivedThreadShells: () => [],
   readArchivedProject: () => null,
+  readArchivedProjects: () => [],
 }));
 const threadShell = vi.hoisted(() => ({
   title: "Thread",
