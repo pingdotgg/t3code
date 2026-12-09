@@ -4385,17 +4385,8 @@ describe("AntigravityAdapterV2 runtime restart", () => {
       const mockAgentPath = yield* path.fromFileUrl(
         new URL("../../../scripts/acp-mock-agent.ts", import.meta.url),
       );
-      const fs = yield* FileSystem.FileSystem;
-      const log = path.join(yield* fs.makeTempDirectoryScoped(), "requests.ndjson");
-      const activations = fs.readFileString(log).pipe(
-        Effect.map((contents) =>
-          contents
-            .trim()
-            .split("\n")
-            .map((line) => (JSON.parse(line) as { method?: string }).method)
-            .filter((method) => method === "session/load" || method === "session/resume"),
-        ),
-      );
+      type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
+      const activations: Array<"load" | "resume"> = [];
       let terminate: AntigravityAdapterV2RuntimeInput["onTermination"];
       const instanceId = ProviderInstanceId.make("antigravity-restart-test");
       const adapter = yield* makeAntigravityAdapterV2({
@@ -4410,9 +4401,22 @@ describe("AntigravityAdapterV2 runtime restart", () => {
               command: process.execPath,
               args: [mockAgentPath],
               cwd: input.cwd,
-              env: { T3_ACP_ANTIGRAVITY: "1", T3_ACP_REQUEST_LOG_PATH: log, ...env },
+              env: { T3_ACP_ANTIGRAVITY: "1", ...env },
             },
-          }).pipe(Effect.provideService(SecureRandom.SecureRandom, crypto));
+          }).pipe(
+            Effect.provideService(SecureRandom.SecureRandom, crypto),
+            Effect.map((runtime): RuntimeService => ({
+              ...runtime,
+              loadSession: (sessionId, options) =>
+                Effect.sync(() => void activations.push("load")).pipe(
+                  Effect.andThen(runtime.loadSession(sessionId, options)),
+                ),
+              resumeSession: (sessionId, options) =>
+                Effect.sync(() => void activations.push("resume")).pipe(
+                  Effect.andThen(runtime.resumeSession(sessionId, options)),
+                ),
+            })),
+          );
         },
         withProcess: (_stop, task) => task,
         defaultModel: Effect.undefined,
@@ -4470,7 +4474,7 @@ describe("AntigravityAdapterV2 runtime restart", () => {
     Effect.gen(function* () {
       const thread = yield* threadAfterAgentExit({ T3_ACP_LOAD_OMITS_CONFIG_OPTIONS: "1" });
       assert.deepEqual(yield* thread.send(2), Option.some("completed"));
-      assert.deepEqual(yield* thread.activations, ["session/resume"]);
+      assert.deepEqual(thread.activations, ["resume"]);
     }).pipe(Effect.provide(layerSession), Effect.scoped),
   );
 
@@ -4480,7 +4484,7 @@ describe("AntigravityAdapterV2 runtime restart", () => {
       const rejected = yield* Effect.flip(thread.send(2));
       assert.instanceOf(rejected, ProviderAdapter.ProviderAdapterTurnStartError);
       assert.deepEqual(yield* thread.send(3), Option.some("completed"));
-      assert.deepEqual(yield* thread.activations, ["session/resume", "session/resume"]);
+      assert.deepEqual(thread.activations, ["resume", "resume"]);
     }).pipe(Effect.provide(layerSession), Effect.scoped),
   );
 });

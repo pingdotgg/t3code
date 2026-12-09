@@ -1,12 +1,12 @@
-// @effect-diagnostics nodeBuiltinImport:off -- fixtures write a native session database.
+// @effect-diagnostics nodeBuiltinImport:off -- fixtures write a native session database and inspect links.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeSqlite from "node:sqlite";
 import * as NodeURL from "node:url";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import { vi } from "vite-plus/test";
 import { expect, it } from "@effect/vitest";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -15,17 +15,13 @@ import {
   removeAntigravitySessionFiles,
   retireAntigravityRuntimeTempDirs,
 } from "./AntigravitySessionFiles.ts";
-
-import { autoApproved, CHILD, makeProfile, ROOT } from "./AntigravityChildWork.testkit.ts";
-import { readAntigravityChildWork } from "./AntigravityChildWork.ts";
 import {
-  clearAntigravitySessionAuthFiles,
-  migrateLegacyAntigravitySession,
-  prepareAntigravitySessionAppDataDir,
+  ANTIGRAVITY_RUNTIME_SLOTS_DIR,
+  clearAntigravityRuntimeSlotAuthFiles,
+  prepareAntigravityRuntimeSlot,
+  removeAntigravityRuntimeSlot,
+  retireAntigravityRuntimeSlots,
 } from "./AntigravitySessionSlots.ts";
-import { readAntigravitySessionSlotId } from "./AntigravityProfilePaths.ts";
-
-vi.mock("node:fs/promises", { spy: true });
 
 const SESSION_ID = "047c62f6-607b-44db-bfbe-f83b67e9e8b1";
 
@@ -204,199 +200,170 @@ it.layer(NodeServices.layer)("retireAntigravityRuntimeTempDirs", (it) => {
   );
 });
 
-it.layer(NodeServices.layer)("Antigravity session slots", (it) => {
-  const prepareProfile = Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const geminiHome = yield* fs.makeTempDirectoryScoped();
-    const acpDirectory = path.join(geminiHome, "antigravity-acp");
-    yield* fs.makeDirectory(acpDirectory);
-    return {
-      fs,
-      path,
-      geminiHome,
-      acpDirectory,
-      prepare: (
-        platform: NodeJS.Platform,
-        kind: "session" | "disposable",
-        clearSummaryState = false,
-      ) =>
-        prepareAntigravitySessionAppDataDir({
-          profile: {
-            platform,
-            geminiHome,
-            acpDirectory,
-            browserCommand: "unused",
-            tokenPath: path.join(acpDirectory, "acp_token.json"),
+it.layer(NodeServices.layer)("Antigravity runtime slots", (it) => {
+  it.effect.skipIf(!symlinksSupported)(
+    "shares conversations, brain, and auth while keeping summary stores private and cleanup link-safe",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const profileDirectory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-slot-" });
+        const canonical = path.join(profileDirectory, "antigravity-acp");
+        yield* fs.makeDirectory(path.join(canonical, "conversations"), { recursive: true });
+        yield* fs.makeDirectory(path.join(canonical, "brain", SESSION_ID), { recursive: true });
+        yield* fs.makeDirectory(path.join(canonical, "tmp"), { recursive: true });
+        yield* fs.writeFileString(path.join(canonical, "conversations", `${SESSION_ID}.db`), "db");
+        yield* fs.writeFileString(
+          path.join(canonical, "brain", SESSION_ID, "transcript.jsonl"),
+          "line\n",
+        );
+        yield* fs.writeFileString(path.join(canonical, "antigravity-oauth-token"), "token-v1");
+        yield* fs.writeFileString(path.join(canonical, "settings.json"), '{"auth":{}}\n');
+        yield* fs.writeFileString(path.join(canonical, "conversation_summaries.db"), "summary");
+        yield* fs.writeFileString(path.join(canonical, "conversation_summaries.db-wal"), "wal");
+        yield* fs.writeFileString(path.join(canonical, "jetbox_summaries_proto.pb"), "proto");
+
+        const slot = yield* prepareAntigravityRuntimeSlot({
+          profileDirectory,
+          slotId: "slot-a",
+          platform: "darwin",
+        });
+        expect(slot.appDataDir).toBe(path.join(ANTIGRAVITY_RUNTIME_SLOTS_DIR, "slot-a"));
+
+        // Private summary-store files and tmp stay out of the slot.
+        expect(yield* fs.exists(path.join(slot.slotDir, "conversation_summaries.db"))).toBe(false);
+        expect(yield* fs.exists(path.join(slot.slotDir, "conversation_summaries.db-wal"))).toBe(
+          false,
+        );
+        expect(yield* fs.exists(path.join(slot.slotDir, "jetbox_summaries_proto.pb"))).toBe(false);
+        expect(yield* fs.exists(path.join(slot.slotDir, "tmp"))).toBe(false);
+
+        // Writes through linked dirs and auth files land in canonical antigravity-acp/.
+        yield* fs.writeFileString(path.join(slot.slotDir, "conversations", "new.db"), "fresh");
+        yield* fs.writeFileString(path.join(slot.slotDir, "antigravity-oauth-token"), "token-v2");
+        yield* fs.writeFileString(path.join(slot.slotDir, "conversation_summaries.db"), "private");
+        expect(yield* fs.readFileString(path.join(canonical, "conversations", "new.db"))).toBe(
+          "fresh",
+        );
+        expect(yield* fs.readFileString(path.join(canonical, "antigravity-oauth-token"))).toBe(
+          "token-v2",
+        );
+        expect(yield* fs.readFileString(path.join(canonical, "conversation_summaries.db"))).toBe(
+          "summary",
+        );
+
+        // Removing the slot detaches links without touching canonical data.
+        yield* removeAntigravityRuntimeSlot(slot.slotDir);
+        expect(yield* fs.exists(slot.slotDir)).toBe(false);
+        expect(
+          yield* fs.readFileString(path.join(canonical, "conversations", `${SESSION_ID}.db`)),
+        ).toBe("db");
+        expect(
+          yield* fs.readFileString(path.join(canonical, "brain", SESSION_ID, "transcript.jsonl")),
+        ).toBe("line\n");
+
+        // Startup retirement safely sweeps orphaned slots without touching canonical data.
+        const orphan = yield* prepareAntigravityRuntimeSlot({
+          profileDirectory,
+          slotId: "slot-orphan",
+          platform: "darwin",
+        });
+        const removeRetired = yield* retireAntigravityRuntimeSlots(profileDirectory);
+        expect(yield* fs.exists(orphan.slotDir)).toBe(false);
+        yield* removeRetired;
+        expect(
+          yield* fs.readFileString(path.join(canonical, "conversations", `${SESSION_ID}.db`)),
+        ).toBe("db");
+      }).pipe(Effect.provideService(HostProcess.Platform, "darwin")),
+  );
+
+  it.effect(
+    "uses junctions, hard links with EXDEV fallback, and revokes slot hard links on logout for win32",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const profileDirectory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-win-slot-" });
+        const canonical = path.join(profileDirectory, "antigravity-acp");
+        yield* fs.makeDirectory(path.join(canonical, "mcp"), { recursive: true });
+        yield* fs.writeFileString(path.join(canonical, "antigravity-oauth-token"), "oauth-token");
+        yield* fs.writeFileString(path.join(canonical, "mcp", "mcp_oauth_tokens.json"), "mcp");
+        yield* fs.writeFileString(path.join(canonical, "conversation_summaries.db"), "summary");
+
+        const hostIsWindows = HostProcess.Platform.defaultValue() === "win32";
+        const calls: Array<{
+          readonly op: "link" | "symlink";
+          readonly name: string;
+          readonly type?: string | undefined;
+        }> = [];
+        const slot = yield* prepareAntigravityRuntimeSlot({
+          profileDirectory,
+          slotId: "slot-win",
+          platform: "win32",
+          fsOps: {
+            link: async (existingPath, newPath) => {
+              calls.push({ op: "link", name: path.basename(newPath) });
+              await NodeFSP.link(existingPath, newPath);
+            },
+            symlink: async (target, linkPath, type) => {
+              calls.push({ op: "symlink", name: path.basename(linkPath), type: type ?? undefined });
+              if (type === "junction" && hostIsWindows) {
+                await NodeFSP.symlink(target, linkPath, "junction");
+              } else if (symlinksSupported) {
+                await NodeFSP.symlink(target, linkPath);
+              }
+            },
           },
-          kind,
-          slotId: SESSION_ID,
-          clearSummaryState,
-        }),
-    };
-  });
+        });
+        expect(calls).toContainEqual({ op: "symlink", name: "conversations", type: "junction" });
+        expect(calls).toContainEqual({ op: "link", name: "antigravity-oauth-token" });
+        expect(calls.some((call) => call.name.startsWith("conversation_summaries"))).toBe(false);
 
-  it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
-    "shares POSIX profile links and clears stale summaries on resume",
-    () =>
-      Effect.gen(function* () {
-        const { fs, path, acpDirectory, geminiHome, prepare } = yield* prepareProfile;
-        const token = path.join(acpDirectory, "acp_token.json");
-        const mcp = path.join(geminiHome, "cli-tokens.json");
-        const plugins = path.join(geminiHome, "plugins");
-        yield* fs.writeFileString(token, "before");
-        yield* fs.symlink(mcp, path.join(acpDirectory, "mcp_oauth_tokens.json"));
-        yield* fs.makeDirectory(plugins);
-        yield* fs.symlink(plugins, path.join(acpDirectory, "plugin_data"));
-        const { directory } = yield* prepare("linux", "session");
-        yield* fs.writeFileString(path.join(directory, "acp_token.json"), "refreshed");
-        yield* fs.writeFileString(path.join(directory, "mcp_oauth_tokens.json"), "{}");
-        expect(yield* fs.readFileString(token)).toBe("refreshed");
-        expect(yield* fs.readFileString(mcp)).toBe("{}");
-        expect(yield* fs.realPath(path.join(directory, "plugin_data"))).toBe(
-          yield* fs.realPath(plugins),
+        // EXDEV falls back to a file symlink rather than copying credentials.
+        const fallbackCalls: Array<{ readonly op: string; readonly type?: string | undefined }> =
+          [];
+        yield* prepareAntigravityRuntimeSlot({
+          profileDirectory,
+          slotId: "slot-exdev",
+          platform: "win32",
+          fsOps: {
+            link: async () => {
+              throw Object.assign(new Error("EXDEV"), { code: "EXDEV" });
+            },
+            symlink: async (target, linkPath, type) => {
+              fallbackCalls.push({ op: path.basename(linkPath), type: type ?? undefined });
+              if (type === "junction" && hostIsWindows) {
+                await NodeFSP.symlink(target, linkPath, "junction");
+              } else if (symlinksSupported) {
+                await NodeFSP.symlink(target, linkPath);
+              }
+            },
+          },
+        });
+        expect(fallbackCalls).toContainEqual({ op: "antigravity-oauth-token", type: "file" });
+
+        // Logout unlinks hard-linked OAuth tokens across active and retired slots.
+        const retiredSlot = path.join(
+          profileDirectory,
+          `${ANTIGRAVITY_RUNTIME_SLOTS_DIR}.old-prev`,
+          "runtime",
+          "slot-retired",
         );
-
-        const installId = path.join(directory, "installation_id");
-        yield* fs.writeFileString(installId, "local-id");
-        yield* fs.makeDirectory(path.join(directory, "cache"));
-        const summaries = [
-          "jetbox_summaries_proto.pb",
-          "conversation_summaries.db",
-          "conversation_summaries.db-wal",
-          "conversation_summaries.db-shm",
-          "conversation_summaries.db-journal",
-          "cache/conversation_metadata.json",
-        ];
-        for (const name of summaries)
-          yield* fs.writeFileString(path.join(directory, name), "stale");
-        yield* prepare("linux", "session", true);
-        for (const name of summaries)
-          expect(yield* fs.exists(path.join(directory, name))).toBe(false);
-        expect(yield* fs.readFileString(installId)).toBe("local-id");
-      }),
-  );
-
-  it.effect("shares Windows token updates and revokes surviving hard links on logout", () =>
-    Effect.gen(function* () {
-      const { fs, path, acpDirectory, geminiHome, prepare } = yield* prepareProfile;
-      const tokenName = "antigravity-oauth-token";
-      const token = path.join(acpDirectory, tokenName);
-      yield* fs.writeFileString(token, "original");
-      const session = yield* prepare("win32", "session");
-      const disposable = yield* prepare("win32", "disposable");
-      const mcp = "mcp_oauth_tokens.json";
-      yield* fs.writeFileString(path.join(session.directory, mcp), '{"server":"fresh"}');
-      expect(yield* fs.readFileString(path.join(acpDirectory, mcp))).toBe('{"server":"fresh"}');
-      const retired = path.join(geminiHome, "disposable.old-previous", "runtime", SESSION_ID);
-      yield* fs.makeDirectory(path.dirname(retired), { recursive: true });
-      yield* fs.rename(disposable.directory, retired);
-      yield* prepare("win32", "disposable");
-      yield* fs.writeFileString(token, "refreshed");
-      yield* fs.remove(token);
-      const slots = [session.directory, disposable.directory, retired];
-      for (const dir of slots)
-        expect(yield* fs.readFileString(path.join(dir, tokenName))).toBe("refreshed");
-      yield* clearAntigravitySessionAuthFiles(geminiHome);
-      for (const dir of slots) expect(yield* fs.exists(path.join(dir, tokenName))).toBe(false);
-      expect(yield* fs.exists(path.join(session.directory, mcp))).toBe(true);
-    }),
-  );
-
-  it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
-    "shares a Windows cross-volume token through a symlink",
-    () =>
-      Effect.gen(function* () {
-        const { fs, path, acpDirectory, prepare } = yield* prepareProfile;
-        const token = path.join(acpDirectory, "acp_token.json");
-        yield* fs.writeFileString(token, "original");
-        vi.mocked(NodeFSP.link).mockRejectedValueOnce(
-          Object.assign(new Error("cross-device link"), { code: "EXDEV" }),
+        yield* fs.makeDirectory(retiredSlot, { recursive: true });
+        yield* Effect.promise(() =>
+          NodeFSP.link(
+            path.join(canonical, "antigravity-oauth-token"),
+            path.join(retiredSlot, "antigravity-oauth-token"),
+          ),
         );
-        const slot = yield* prepare("win32", "disposable");
-        yield* fs.writeFileString(path.join(slot.directory, "acp_token.json"), "refreshed");
-        expect(yield* fs.readFileString(token)).toBe("refreshed");
-      }),
-  );
+        yield* fs.remove(path.join(canonical, "antigravity-oauth-token"));
 
-  it.effect("migrates a legacy WAL and both kinds of child history once", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const { profile, logUri } = yield* makeProfile({ steps: () => [] });
-      const legacy = path.join(profile, "antigravity-acp");
-      const dbPath = path.join(legacy, "conversations", ROOT + ".db");
-      const scratch = path.join(yield* fs.makeTempDirectoryScoped(), "writer.db");
-      yield* fs.copyFile(dbPath, scratch);
-      const walTime = Date.parse("2025-05-02T12:00:00Z");
-      yield* Effect.promise(async () => {
-        const db = new NodeSqlite.DatabaseSync(scratch);
-        try {
-          db.exec("PRAGMA journal_mode=WAL");
-          for (const row of autoApproved(logUri)) {
-            db.prepare("INSERT INTO steps (idx, step_type, step_payload) VALUES (?, ?, ?)").run(
-              ...row,
-            );
-          }
-          // Copy the committed WAL before closing the writer checkpoints it.
-          await NodeFSP.copyFile(scratch, dbPath);
-          await NodeFSP.copyFile(scratch + "-wal", dbPath + "-wal");
-        } finally {
-          db.close();
-        }
-        await NodeFSP.utimes(dbPath, 1, 1);
-        await NodeFSP.utimes(dbPath + "-wal", walTime / 1_000, walTime / 1_000);
-      });
-      const manifests = path.join(legacy, "brain", ROOT, ".system_generated", "subagents");
-      const swarmDir = path.join(legacy, "brain", ROOT, ".system_generated", "swarm");
-      const detached = path.join("brain", "detached-child", "history");
-      const swarmWorker = path.join("brain", "swarm-worker", "history");
-      yield* fs.makeDirectory(manifests, { recursive: true });
-      yield* fs.writeFileString(path.join(manifests, "detached-child.json"), "{}");
-      yield* fs.makeDirectory(swarmDir, { recursive: true });
-      yield* fs.writeFileString(
-        path.join(swarmDir, "members.json"),
-        JSON.stringify({ members: { worker: { conversation_id: "swarm-worker" } } }),
-      );
-      yield* fs.makeDirectory(path.dirname(path.join(legacy, detached)), { recursive: true });
-      yield* fs.writeFileString(path.join(legacy, detached), "detached transcript");
-      yield* fs.makeDirectory(path.dirname(path.join(legacy, swarmWorker)), { recursive: true });
-      yield* fs.writeFileString(path.join(legacy, swarmWorker), "swarm transcript");
-      const migrate = migrateLegacyAntigravitySession({
-        profileDirectory: profile,
-        sessionId: ROOT,
-        slotId: SESSION_ID,
-      });
-      // Block publication after the copy. The original and WAL must survive a failed migration.
-      const indexEntry = path.join(profile, "session-slots", ROOT);
-      yield* fs.makeDirectory(indexEntry, { recursive: true });
-      yield* Effect.flip(migrate);
-      expect(yield* fs.exists(dbPath + "-wal")).toBe(true);
-      expect(yield* fs.exists(path.join(profile, "sessions", SESSION_ID))).toBe(false);
-      yield* fs.remove(indexEntry, { recursive: true });
-      expect(yield* migrate).toBe(true);
-      expect(yield* migrate).toBe(false);
-      const root = yield* fs.realPath(profile);
-      expect(yield* Effect.promise(() => readAntigravitySessionSlotId(root, ROOT))).toBe(
-        SESSION_ID,
-      );
-      const slot = path.join(profile, "sessions", SESSION_ID);
-      const migrated = yield* Effect.promise(() =>
-        NodeFSP.stat(path.join(slot, "conversations", ROOT + ".db")),
-      );
-      expect(migrated.mtimeMs).toBe(walTime);
-      expect(yield* fs.readFileString(path.join(slot, detached))).toBe("detached transcript");
-      expect(yield* fs.readFileString(path.join(slot, swarmWorker))).toBe("swarm transcript");
-      expect(yield* fs.exists(dbPath + "-wal")).toBe(false);
-      const [child] = yield* readAntigravityChildWork({
-        profileDirectory: profile,
-        rootSessionId: ROOT,
-        nativeTaskId: ROOT + ":1",
-        launch: { title: null, prompt: "Readme check" },
-        siblings: [],
-      });
-      expect(child?.conversationId).toBe(CHILD);
-      expect(child?.steps?.at(-1)?.text).toBe("marker 4242 found");
-    }),
+        yield* clearAntigravityRuntimeSlotAuthFiles(profileDirectory);
+        expect(yield* fs.exists(path.join(slot.slotDir, "antigravity-oauth-token"))).toBe(false);
+        expect(yield* fs.exists(path.join(retiredSlot, "antigravity-oauth-token"))).toBe(false);
+        expect(yield* fs.readFileString(path.join(canonical, "mcp", "mcp_oauth_tokens.json"))).toBe(
+          "mcp",
+        );
+      }).pipe(Effect.provideService(HostProcess.Platform, "win32")),
   );
 });

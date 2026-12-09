@@ -19,7 +19,6 @@ import * as AcpErrors from "effect-acp/errors";
 
 import { collectUint8StreamText } from "@t3tools/provider-core/server/collectStreamText";
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
-import { ANTIGRAVITY_SHARED_APP_DATA_DIR } from "./acp/AntigravityProfilePaths.ts";
 import {
   antigravityUserSkillDirectories,
   resolveAntigravityUserHome,
@@ -143,9 +142,7 @@ export function antigravityAuthConfigIssue(auth: AntigravityAuthConfig): string 
  * `auth.type` names the selected method so a native logout clears only that method's credentials
  * instead of every stored token. Never holds a credential.
  */
-export function antigravityProfileSettings(
-  auth: AntigravityAuthConfig = ANTIGRAVITY_PERSONAL_AUTH,
-): string {
+function antigravityProfileSettings(auth: AntigravityAuthConfig): string {
   const gcp = {
     ...(auth.gcpProject ? { project: auth.gcpProject } : {}),
     ...(auth.gcpLocation ? { location: auth.gcpLocation } : {}),
@@ -161,6 +158,8 @@ export interface AntigravityAuthorizationUrl {
   readonly redirectUri: string;
   readonly state: string;
 }
+
+export const ANTIGRAVITY_SHARED_APP_DATA_DIR = "antigravity-acp";
 
 export function authSupportError(detail: string, cause?: unknown) {
   return new AcpErrors.AcpTransportError({ detail, cause });
@@ -493,7 +492,7 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
   }
 
   const geminiHome = path.resolve(input.profileDirectory);
-  const acpDirectory = path.join(geminiHome, ANTIGRAVITY_SHARED_APP_DATA_DIR);
+  const acpDirectory = path.join(geminiHome, "antigravity-acp");
   const caBundlePath = yield* resolveAntigravityCaBundle(platform, input.baseEnv ?? process.env);
   const profile: AntigravityProfile = {
     platform,
@@ -584,7 +583,6 @@ export function buildAntigravityAcpSpawnInput(input: {
   readonly appDataDir?: string;
   readonly logFile?: string | undefined;
 }): AcpSessionRuntime.AcpSpawnInput {
-  const appDataDir = input.appDataDir ?? ANTIGRAVITY_SHARED_APP_DATA_DIR;
   return {
     command: input.installation.executablePath,
     args: [
@@ -593,7 +591,7 @@ export function buildAntigravityAcpSpawnInput(input: {
       input.profile.geminiHome,
       "--app-data-dir",
       // The CLI joins this beneath gemini-dir, including when the value is absolute.
-      appDataDir,
+      input.appDataDir ?? ANTIGRAVITY_SHARED_APP_DATA_DIR,
       ...(input.logFile === undefined ? [] : ["--log-file", input.logFile]),
     ],
     cwd: input.cwd,

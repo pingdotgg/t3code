@@ -49,7 +49,6 @@ import * as CursorAccountReader from "@t3tools/provider-cursor/server/CursorAcco
 import * as CursorUsageAccounts from "@t3tools/provider-cursor/server/CursorUsageAccounts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
-import { AntigravityDriver } from "../provider/Drivers/AntigravityDriver.ts";
 import * as AntigravityUsage from "../provider/Drivers/AntigravityUsage.ts";
 import * as ProviderHostLive from "../provider/ProviderHostLive.ts";
 import { totalTokens, type UsageRecord } from "@t3tools/provider-core/server/usage";
@@ -167,9 +166,9 @@ const setup = Effect.gen(function* () {
 });
 
 // One Antigravity step with 100 input and 7 output tokens on 2026-08-01T10:00Z.
-const writeAntigravityStep = async (conversations: string, fileName = "profile.db") => {
+const writeAntigravityStep = async (conversations: string) => {
   await NodeFSP.mkdir(conversations, { recursive: true });
-  const db = new NodeSqlite.DatabaseSync(NodePath.join(conversations, fileName));
+  const db = new NodeSqlite.DatabaseSync(NodePath.join(conversations, "profile.db"));
   try {
     db.exec("CREATE TABLE steps (idx INTEGER, metadata BLOB)");
     const metadata = new Uint8Array([
@@ -1478,81 +1477,6 @@ describe("UsageService", () => {
         ),
       );
     }),
-  );
-
-  it.effect(
-    "groups isolated Antigravity histories and serves fresh and provisional reads without rediscovery",
-    () =>
-      Effect.gen(function* () {
-        const { settings, home } = yield* setup;
-        const prefix = "antigravity-slot-usage";
-        const sessions = NodePath.join(
-          home,
-          prefix,
-          "userdata",
-          "providers",
-          "antigravity",
-          "removed-instance",
-          "sessions",
-        );
-        for (const [index, slot] of [
-          "11111111-1111-4111-8111-111111111111",
-          "22222222-2222-4222-8222-222222222222",
-        ].entries()) {
-          yield* Effect.promise(() =>
-            writeAntigravityStep(
-              NodePath.join(sessions, slot, "conversations"),
-              "session-" + index + ".db",
-            ),
-          );
-        }
-        if (HostProcess.Platform.defaultValue() !== "win32") {
-          const loop = NodePath.join(sessions, "33333333-3333-4333-8333-333333333333");
-          yield* Effect.promise(() => NodeFSP.symlink(loop, loop));
-        }
-        const root = yield* Effect.promise(() => NodeFSP.realpath(sessions));
-        yield* Effect.gen(function* () {
-          const usage = yield* AntigravityUsage.AntigravityUsage;
-          const input = {
-            instances: [
-              {
-                instanceId: ProviderInstanceId.make("antigravity"),
-                environment: {},
-                configured: true,
-                config: AntigravityDriver.defaultConfig(),
-              },
-            ],
-            unreadInstanceIds: [],
-            windowStartMs: 0,
-          };
-          yield* TestClock.setTime(Date.parse("2026-08-02T12:00:00Z"));
-          const scanned = yield* usage.scan(input);
-          const source = scanned.find((entry) => entry.dir === root);
-          assert.isDefined(source);
-          assert.equal(source.status, "ok");
-          assert.deepEqual(
-            source?.files?.map((file) => file.records.length),
-            [1, 1],
-          );
-          const fs = yield* FileSystem.FileSystem;
-          using listing = vi.spyOn(fs, "readDirectory");
-          using resolve = vi.spyOn(fs, "realPath");
-          const reads = () =>
-            [NodeFSP.realpath, NodeFSP.readdir, NodeFSP.stat, NodeFSP.lstat].map(
-              (fn) => vi.mocked(fn).mock.calls.length,
-            );
-          const before = reads();
-          assert.deepEqual(yield* usage.scan({ ...input, maxStaleMs: 60_000 }), scanned);
-          const provisional = yield* usage.scan({ ...input, fromMemory: true });
-          assert.deepEqual(
-            provisional.find((entry) => entry.dir === root),
-            { ...source, refreshing: true },
-          );
-          assert.deepEqual(reads(), before);
-          assert.lengthOf(listing.mock.calls, 0);
-          assert.lengthOf(resolve.mock.calls, 0);
-        }).pipe(Effect.provide(layerService({ prefix, home, settings })));
-      }),
   );
 
   it.effect(

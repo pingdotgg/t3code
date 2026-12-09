@@ -11,7 +11,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type * as EffectAcpSchema from "effect-acp/compat";
 
-import { isValidAntigravityNativeId, antigravitySessionPaths } from "./AntigravityProfilePaths.ts";
+import { antigravityManagedPath, antigravityProfileRoot } from "./AntigravityProfilePaths.ts";
 
 // CORTEX_STEP_TYPE_ERROR_MESSAGE in the native trajectory.
 const ERROR_STEP_TYPE = 17;
@@ -76,6 +76,7 @@ const GO_DURATION_UNIT_MS: Record<string, number> = {
   m: 60_000,
   h: 3_600_000,
 };
+const NATIVE_SESSION_ID = /^[\w-]+$/;
 
 interface LastStep {
   readonly type: number;
@@ -287,19 +288,23 @@ function turnFailure(
     : reusable(failure);
 }
 
+const conversationSegments = ["antigravity-acp", "conversations"];
+
 type PromptOutcomeCheck = (
   result: EffectAcpSchema.PromptResponse,
   options?: { readonly retired?: boolean },
 ) => Effect.Effect<ReturnType<typeof turnFailure> | "completed">;
 
 interface PromptBaseline {
-  readonly databasePath: string;
+  readonly root: string;
+  readonly sessionId: string;
   readonly identity: { readonly dev: number; readonly ino: number } | undefined;
   readonly startIndex: number;
 }
 
 // Where each check's prompt started, so a prompt-steer can read the whole turn.
 const promptBaselines = new WeakMap<PromptOutcomeCheck, PromptBaseline>();
+
 /**
  * Antigravity reports an upstream API failure as a chat message and `end_turn`. Its
  * session log ends that turn with an error step, so the check reads only steps the
@@ -313,29 +318,25 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
 ) {
   const typedOnly: PromptOutcomeCheck = (result) =>
     DateTime.now.pipe(Effect.map((now) => turnFailure(result.stopReason, undefined, now)));
-  if (!isValidAntigravityNativeId(sessionId)) return typedOnly;
+  if (!NATIVE_SESSION_ID.test(sessionId)) return typedOnly;
+  const segments = [...conversationSegments, `${sessionId}.db`];
   const before = yield* Effect.tryPromise({
     try: async () => {
-      const paths = await antigravitySessionPaths(profileDirectory, sessionId);
-      if (paths === undefined) return undefined;
-      const segments = ["conversations", `${sessionId}.db`];
-      const databasePath = NodePath.join(paths.directory, ...segments);
-      const resolveDatabase = () => paths.managed(segments, "file");
-      if ((await paths.managed(["conversations"], "directory")) === undefined) {
+      const root = await antigravityProfileRoot(profileDirectory);
+      if (root === undefined) return undefined;
+      if ((await antigravityManagedPath(root, conversationSegments, "directory")) === undefined) {
         return undefined;
       }
-      const database = await resolveDatabase();
+      const database = await antigravityManagedPath(root, segments, "file");
       // A path that exists but fails the proof is a link or other foreign entry.
       if (database === undefined) {
-        const present = await NodeFSP.lstat(databasePath).then(
+        const present = await NodeFSP.lstat(NodePath.join(root, ...segments)).then(
           () => true,
           () => false,
         );
-        return present
-          ? undefined
-          : { databasePath, resolveDatabase, identity: undefined, startIndex: -1 };
+        return present ? undefined : { root, identity: undefined, startIndex: -1 };
       }
-      return { databasePath, resolveDatabase, identity: database.info, startIndex: undefined };
+      return { root, identity: database.info, startIndex: undefined };
     },
     catch: sessionLogError,
   }).pipe(Effect.orElseSucceed(() => undefined));
@@ -345,7 +346,7 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
   }
   const startIndex =
     before.startIndex ??
-    (yield* readSteps(before.databasePath, lastStepIndex).pipe(
+    (yield* readSteps(NodePath.join(before.root, ...segments), lastStepIndex).pipe(
       Effect.map((index) => index ?? -1),
       Effect.orElseSucceed(() => undefined),
     ));
@@ -357,7 +358,8 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
   const turnBaseline = turnStart === undefined ? undefined : promptBaselines.get(turnStart);
   const turnStartIndex =
     turnBaseline !== undefined &&
-    turnBaseline.databasePath === before.databasePath &&
+    turnBaseline.root === before.root &&
+    turnBaseline.sessionId === sessionId &&
     turnBaseline.startIndex <= startIndex &&
     (turnBaseline.identity === undefined ||
       (before.identity !== undefined &&
@@ -371,7 +373,7 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
   ) {
     // The same file as before the prompt, or one this prompt created, still unlinked.
     const after = yield* Effect.tryPromise({
-      try: before.resolveDatabase,
+      try: () => antigravityManagedPath(before.root, segments, "file"),
       catch: sessionLogError,
     }).pipe(Effect.orElseSucceed(() => undefined));
     const sameFile =
@@ -399,7 +401,8 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
     return finished ? ("completed" as const) : failure;
   });
   promptBaselines.set(check, {
-    databasePath: before.databasePath,
+    root: before.root,
+    sessionId,
     identity: before.identity,
     startIndex,
   });
