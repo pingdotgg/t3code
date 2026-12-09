@@ -111,17 +111,18 @@ function odfStyleHidden(
   return undefined;
 }
 // Writer saves bold, italic, underline and strikethrough as character or paragraph style properties, like RTF's \b, \i, \ul and \strike.
-// Impress keeps a shape's text formatting in its drawing (graphic) style, such as the bold Shapes style.
+// Impress keeps a shape's text formatting in its drawing (graphic) style, such as the bold Shapes style,
+// and a placeholder's in its presentation style, whose bullet list has text properties of its own.
 function odfStyleMarks(
   styles: Map<string, XmlNode>,
-  family: "text" | "paragraph" | "graphic",
+  family: "text" | "paragraph" | "graphic" | "presentation",
   name = "",
 ) {
   const found: Partial<Record<string, string>> = {};
   let style = styles.get(`auto\n${family}\n${name}`) ?? styles.get(`common\n${family}\n${name}`);
   for (const seen = new Set<XmlNode>(); style && !seen.has(style);) {
     seen.add(style);
-    const properties = find(style, "style:text-properties")[0]?.attrs ?? {};
+    const properties = find(style, "style:text-properties", "text:list-style")[0]?.attrs ?? {};
     for (const key of [
       "fo:font-weight",
       "fo:font-style",
@@ -322,7 +323,9 @@ async function odfHtml(
       ? odfStyleMarks(listStyles, paragraph ? "paragraph" : "text", node.attrs["text:style-name"])
       : node.name.startsWith("draw:") && node.attrs["draw:style-name"]
         ? odfStyleMarks(listStyles, "graphic", node.attrs["draw:style-name"])
-        : undefined;
+        : node.name.startsWith("draw:") && node.attrs["presentation:style-name"]
+          ? odfStyleMarks(listStyles, "presentation", node.attrs["presentation:style-name"])
+          : undefined;
   // A paragraph in a frame inside raised text sits at its own style's position.
   const childScript = style?.script !== undefined ? style.script : paragraph ? null : script;
   const childDecorations = style
@@ -634,7 +637,10 @@ export async function openDocument(
     for (const style of find(part, "style:style", "office:body")) {
       const family = style.attrs["style:family"];
       if (
-        (family === "text" || family === "paragraph" || family === "graphic") &&
+        (family === "text" ||
+          family === "paragraph" ||
+          family === "graphic" ||
+          family === "presentation") &&
         style.attrs["style:name"]
       )
         listStyles.set(`${prefix}\n${family}\n${style.attrs["style:name"]}`, style);
