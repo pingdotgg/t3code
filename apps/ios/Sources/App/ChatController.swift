@@ -18,7 +18,7 @@ final class ChatController: UIViewController {
     var canWrite: Bool { workspace?.canWrite == true }
     private(set) var detail: ThreadDetail?
     let timeline = TimelineViewController()
-    let composer = ComposerViewController()
+    let composer: ComposerViewController
     let prompts = PromptBar()
     let agents = AgentBar()
     var canCompose: Bool {
@@ -124,6 +124,8 @@ final class ChatController: UIViewController {
 
     init(workspace: WorkspaceController, project: Project, thread: ThreadSummary?) {
         self.workspace = workspace
+        composer = workspace.sessions?.firstComposer ?? ComposerViewController()
+        workspace.sessions?.firstComposer = nil
         visitReturnButton = workspace.visitCloseButton()
         self.project = project
         self.thread = thread

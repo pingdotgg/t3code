@@ -972,6 +972,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
 
     override func didReceiveMemoryWarning() {
         super.didReceiveMemoryWarning()
+        sessions?.firstComposer = nil
         lastReview = nil
         lastUsage = nil
         recentText.removeAll()

@@ -29,6 +29,9 @@ final class WorkspaceSessions {
         }
     }
     private(set) var recentThreads: [RecentChatID] = []
+    // The first editor initializes UIKit's text input stack. It has no machine
+    // or draft until a chat takes it, and is never reused after that.
+    lazy var firstComposer: ComposerViewController? = ComposerViewController()
     private var inbox: MachinesViewController?
     private var singleMachine: Bool
     var configure: ((WorkspaceController) -> Void)?

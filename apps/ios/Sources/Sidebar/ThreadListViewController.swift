@@ -1,7 +1,21 @@
 import UIKit
 
+private final class ThreadTableView: UITableView {
+    // With immediate highlights, a drag on a row's button must still scroll.
+    override func touchesShouldCancel(in view: UIView) -> Bool {
+        view is UIButton || super.touchesShouldCancel(in: view)
+    }
+}
+
 class ThreadListViewController: UITableViewController {
     private var returnInset: CGFloat = 0
+
+    override func loadView() {
+        let list = ThreadTableView(frame: .zero, style: .plain)
+        list.delaysContentTouches = false
+        list.delegate = self
+        tableView = list
+    }
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
@@ -16,6 +30,15 @@ class ThreadListViewController: UITableViewController {
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        // Do this after the first inbox layout and outside gesture tracking.
+        RunLoop.main.perform(inModes: [.default]) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.viewIfLoaded?.window != nil, !self.tableView.isTracking,
+                      !self.tableView.isDecelerating, self.navigationController?.topViewController === self,
+                      let workspace = self.splitViewController as? WorkspaceController else { return }
+                workspace.sessions?.firstComposer?.loadViewIfNeeded()
+            }
+        }
         guard returnInset > 0 else { return }
         tableView.contentInset.bottom -= returnInset
         returnInset = 0
