@@ -347,7 +347,14 @@ export const DiscoveredLocalServer = Schema.Struct({
     }),
   ),
   /** Started by the thread's agent. Older servers omit it. */
-  agent: Schema.optionalKey(Schema.NullOr(Schema.Struct({ threadId: ThreadId }))),
+  agent: Schema.optionalKey(
+    Schema.NullOr(
+      Schema.Struct({
+        threadId: ThreadId,
+        name: Schema.optionalKey(TrimmedNonEmptyString),
+      }),
+    ),
+  ),
 });
 export type DiscoveredLocalServer = typeof DiscoveredLocalServer.Type;
 

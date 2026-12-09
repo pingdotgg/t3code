@@ -85,6 +85,10 @@ export class PortDiscovery extends Context.Service<
  */
 export const AGENT_THREAD_ENV = "T3CODE_THREAD_ID";
 
+export const SERVER_NAME_ENV = "T3CODE_SERVER_NAME";
+
+const SERVER_NAME_MAX_LENGTH = 80;
+
 export interface AgentCommandStopWatcher {
   /** The variable the CLI sets on each command it starts, naming that command. */
   readonly variable: string;
@@ -379,19 +383,32 @@ const lsofProcessIds = (raw: string): ReadonlyArray<number> => {
 };
 
 const AGENT_THREAD_ASSIGNMENT = new RegExp(`(?:^|\\s)${AGENT_THREAD_ENV}=(\\S+)`);
+/**
+ * `ps -E` joins variables with spaces, so a name runs until the next assignment. The environment
+ * follows the arguments, so the last match is the variable.
+ */
+const SERVER_NAME_ASSIGNMENT = new RegExp(
+  `(?:^|\\s)${SERVER_NAME_ENV}=(.*?)(?=\\s+[A-Za-z_][A-Za-z0-9_]*=|$)`,
+  "g",
+);
+
+const serverName = (raw: string | undefined): string | null =>
+  raw?.trim().slice(0, SERVER_NAME_MAX_LENGTH).trim() || null;
 
 /** A browser an agent's tool drives listens only for DevTools, which is not a page to preview. */
 const DEVTOOLS_PORT_ARGUMENT = /(?:^|[\s\0])--remote-debugging-port=/;
 
 /** Reads `/proc/<pid>/environ`, whose entries are NUL-separated. */
-const parseProcEnvironThread = (raw: string): ThreadId | null => {
-  const prefix = `${AGENT_THREAD_ENV}=`;
-  const value = raw
-    .split("\0")
-    .find((entry) => entry.startsWith(prefix))
-    ?.slice(prefix.length)
-    .trim();
-  return value ? ThreadId.make(value) : null;
+const parseProcEnvironAgent = (
+  raw: string,
+): { readonly threadId: ThreadId; readonly name: string | null } | null => {
+  const entries = raw.split("\0");
+  const read = (variable: string) =>
+    entries.find((entry) => entry.startsWith(`${variable}=`))?.slice(variable.length + 1);
+  const threadId = read(AGENT_THREAD_ENV)?.trim();
+  return threadId
+    ? { threadId: ThreadId.make(threadId), name: serverName(read(SERVER_NAME_ENV)) }
+    : null;
 };
 
 /**
@@ -401,6 +418,7 @@ const parseProcEnvironThread = (raw: string): ThreadId | null => {
  */
 interface AgentListener {
   readonly threadId: ThreadId;
+  readonly name: string | null;
   readonly isAgentCli: boolean;
 }
 
@@ -442,6 +460,7 @@ const parsePsEnvironmentThreads = (
       value && !DEVTOOLS_PORT_ARGUMENT.test(match[3]!)
         ? {
             threadId: ThreadId.make(value),
+            name: serverName([...match[3]!.matchAll(SERVER_NAME_ASSIGNMENT)].at(-1)?.[1]),
             isAgentCli: isServerSpawnedChild(Number(match[2]), serverPid, launcherPid),
           }
         : null,
@@ -574,7 +593,8 @@ const serversEqual = (
       a.pid !== b.pid ||
       a.terminal?.threadId !== b.terminal?.threadId ||
       a.terminal?.terminalId !== b.terminal?.terminalId ||
-      a.agent?.threadId !== b.agent?.threadId
+      a.agent?.threadId !== b.agent?.threadId ||
+      a.agent?.name !== b.agent?.name
     ) {
       return false;
     }
@@ -630,11 +650,11 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
     const unread = pids.filter((pid) => !cached.has(pid));
     const launcherPid = unread.length === 0 ? undefined : yield* processLauncher.currentPid;
     const readProcListener = Effect.fnUntraced(function* (pid: number) {
-      const threadId = yield* fileSystem.readFileString(`/proc/${pid}/environ`).pipe(
-        Effect.map(parseProcEnvironThread),
+      const agent = yield* fileSystem.readFileString(`/proc/${pid}/environ`).pipe(
+        Effect.map(parseProcEnvironAgent),
         Effect.orElseSucceed(() => null),
       );
-      if (threadId === null) return [pid, null] as const;
+      if (agent === null) return [pid, null] as const;
       const isDevTools = yield* fileSystem.readFileString(`/proc/${pid}/cmdline`).pipe(
         Effect.map((cmdline) => DEVTOOLS_PORT_ARGUMENT.test(cmdline)),
         Effect.orElseSucceed(() => false),
@@ -646,7 +666,7 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
       );
       return [
         pid,
-        { threadId, isAgentCli: isServerSpawnedChild(parent, process.pid, launcherPid) },
+        { ...agent, isAgentCli: isServerSpawnedChild(parent, process.pid, launcherPid) },
       ] as const;
     });
     const readWindowsListeners = WindowsProcessEnvironment.queryWindowsProcessEnvironments(
@@ -707,7 +727,13 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
     const owners = new Map(terminalOwners);
     for (const [pid, listener] of threads) {
       if (listener !== null && !listener.isAgentCli) {
-        owners.set(pid, { terminal: null, agent: { threadId: listener.threadId } });
+        owners.set(pid, {
+          terminal: null,
+          agent: {
+            threadId: listener.threadId,
+            ...(listener.name === null ? {} : { name: listener.name }),
+          },
+        });
       }
     }
     return owners;
