@@ -178,7 +178,7 @@ describe("DesktopAppIdentity", () => {
           assert.isDefined(runtimeName);
           assert.equal(runtimeName, `K2 Code ${stage}`);
           assert.match(runtimeName.replaceAll(" ", ""), /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/);
-          assert.equal(calls.setAboutPanelOptions[0]?.applicationName, `K2 Code (${stage})`);
+          assert.equal(calls.setAboutPanelOptions[0]?.applicationName, "K2 Code");
         }),
         { calls, environment },
       );
