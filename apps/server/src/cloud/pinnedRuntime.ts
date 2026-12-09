@@ -39,6 +39,11 @@ import {
 const PINNED_RUNTIME_DIR = "runtime";
 const PINNED_RUNTIME_INSTALL_TIMEOUT = Duration.minutes(10);
 const PINNED_RUNTIME_DOWNLOAD_STALL_TIMEOUT = Duration.minutes(1);
+// A trickling connection never stalls, so the stall bound alone let one bad path run at
+// 9-17 KB/s for 14 minutes. Under this rate across a window, the attempt fails as transient
+// and the retry reconnects and resumes by Range.
+const PINNED_RUNTIME_DOWNLOAD_RATE_WINDOW_MILLIS = Duration.toMillis(Duration.seconds(60));
+const PINNED_RUNTIME_DOWNLOAD_MINIMUM_BYTES_PER_WINDOW = 3 * 1024 * 1024;
 const PINNED_RUNTIME_ARCHIVE_FILE = "t3-runtime-archive";
 // Separate layers share one install lock across this process.
 const pinnedRuntimeInstallLock = Semaphore.makeUnsafe(1);
@@ -241,8 +246,8 @@ const fetchReleaseAsset = Effect.fn("cloud.pinned_runtime.fetch_release_asset")(
   // Bytes from earlier attempts outlive the retry so a stalled download resumes with Range.
   let chunks: Array<Uint8Array> = [];
   let received = 0;
-  // Bound stalls while holding the install lock, but allow transfers that keep
-  // receiving bytes to finish regardless of their total duration.
+  // Bound stalls and unusable trickles while holding the install lock; a transfer that keeps
+  // receiving bytes at a usable rate finishes regardless of its total duration.
   return yield* Effect.suspend(() => {
     if (!resume) {
       chunks = [];
@@ -292,16 +297,36 @@ const fetchReleaseAsset = Effect.fn("cloud.pinned_runtime.fetch_release_asset")(
         const total = Number.isFinite(length) && length > 0 ? length : undefined;
         onProgress?.({ stage: "download", received, total });
         const attemptStart = received;
+        // The window starts at the first byte, so the retry backoff is not charged to the link.
+        let windowStart: number | undefined;
+        let windowBytes = 0;
         yield* response.stream.pipe(
           Stream.timeoutOrElse({
             duration: PINNED_RUNTIME_DOWNLOAD_STALL_TIMEOUT,
             orElse: () => Stream.fail(new Cause.TimeoutError()),
           }),
           Stream.runForEach((chunk) =>
-            Effect.sync(() => {
+            Effect.gen(function* () {
               chunks.push(chunk);
               received += chunk.byteLength;
               onProgress?.({ stage: "download", received, total });
+              const now = yield* Clock.currentTimeMillis;
+              windowStart ??= now;
+              windowBytes += chunk.byteLength;
+              if (now - windowStart < PINNED_RUNTIME_DOWNLOAD_RATE_WINDOW_MILLIS) return;
+              const trickled =
+                windowBytes < PINNED_RUNTIME_DOWNLOAD_MINIMUM_BYTES_PER_WINDOW &&
+                (total === undefined || received < total);
+              windowStart = now;
+              windowBytes = 0;
+              if (!trickled) return;
+              return yield* new HttpClientError.HttpClientError({
+                reason: new HttpClientError.DecodeError({
+                  request: response.request,
+                  response,
+                  description: "download stayed below the minimum throughput",
+                }),
+              });
             }),
           ),
         );
