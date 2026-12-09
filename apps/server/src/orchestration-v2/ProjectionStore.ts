@@ -1920,7 +1920,7 @@ export function forkInheritedRunOrdinals(
 }
 
 function forkMemberRunOrdinals(
-  runs: ReadonlyArray<OrchestrationV2Run>,
+  runs: ReadonlyArray<Pick<OrchestrationV2Run, "id" | "ordinal">>,
   inheritedRunIds: ReadonlyArray<RunId>,
 ): Map<RunId, number> {
   const membership = new Set(inheritedRunIds);
@@ -8522,6 +8522,177 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
 
     const EXPORT_PAYLOAD_BATCH_SIZE = 200;
 
+    type ExportTimelineVisibility = {
+      readonly thread: OrchestrationV2AppThread;
+      readonly runs: ReadonlyArray<{
+        readonly id: RunId;
+        readonly ordinal: number;
+        readonly status: OrchestrationV2Run["status"];
+        readonly startedAt: DateTime.Utc | null;
+      }>;
+      readonly attempts: ReadonlyArray<{
+        readonly runId: RunId;
+        readonly rootNodeId: NodeId;
+        readonly status: "superseded" | "cancelled";
+      }>;
+      readonly local: ReadonlyArray<TimelineIndexRow>;
+      readonly visible: ReadonlyArray<TimelineIndexRow>;
+    };
+
+    const readExportTimelineIndex: (
+      threadId: ThreadId,
+      seen: ReadonlySet<ThreadId>,
+      loadedThread?: OrchestrationV2AppThread,
+    ) => Effect.Effect<ExportTimelineVisibility, ProjectionStoreV2Error> = Effect.fn(
+      "ProjectionStore.readExportTimelineIndex",
+    )(
+      function* (
+        threadId: ThreadId,
+        seen: ReadonlySet<ThreadId>,
+        loadedThread?: OrchestrationV2AppThread,
+      ) {
+        const thread =
+          loadedThread ?? (yield* readCanonicalProjection(threadId, undefined, [])).thread;
+        const [runRows, attemptRows, itemRows] = yield* Effect.all([
+          sql<{
+            readonly run_id: string;
+            readonly ordinal: number;
+            readonly status: OrchestrationV2Run["status"];
+            readonly has_started_at: number;
+          }>`
+            SELECT run_id, ordinal, status,
+              CASE WHEN status IN ('cancelled', 'rolled_back')
+                AND json_extract(payload_json, '$.startedAt') IS NOT NULL
+                THEN 1 ELSE 0
+              END AS has_started_at
+            FROM orchestration_v2_projection_runs
+            WHERE thread_id = ${threadId}
+            ORDER BY ordinal ASC, run_id ASC
+          `,
+          sql<{
+            readonly run_id: string;
+            readonly root_node_id: string;
+            readonly status: "superseded" | "cancelled";
+          }>`
+            SELECT run_id, root_node_id, status
+            FROM orchestration_v2_projection_run_attempts
+            WHERE thread_id = ${threadId}
+              AND status IN ('superseded', 'cancelled')
+          `,
+          sql<{
+            readonly turn_item_id: string;
+            readonly run_id: string | null;
+            readonly node_id: string | null;
+            readonly parent_item_id: string | null;
+            readonly type: OrchestrationV2TurnItem["type"];
+            readonly input_intent: NonNullable<TimelineIndexItem["inputIntent"]> | null;
+            readonly status: OrchestrationV2TurnItem["status"];
+            readonly ordinal: number;
+          }>`
+            SELECT item.turn_item_id, item.run_id, item.node_id, item.parent_item_id, item.type, item.status, item.ordinal,
+              CASE WHEN item.type = 'user_message' THEN json_extract(item.payload_json, '$.inputIntent') END AS input_intent
+            FROM orchestration_v2_projection_turn_items AS item
+            WHERE item.thread_id = ${threadId}
+            ORDER BY item.ordinal ASC, item.turn_item_id ASC
+          `,
+        ]);
+        const runs = runRows.map((row) => ({
+          id: RunId.make(row.run_id),
+          ordinal: row.ordinal,
+          status: row.status,
+          startedAt: row.has_started_at === 1 ? thread.createdAt : null,
+        }));
+        const attempts = attemptRows.map((row) => ({
+          runId: RunId.make(row.run_id),
+          rootNodeId: NodeId.make(row.root_node_id),
+          status: row.status,
+        }));
+        const items: Array<TimelineIndexItem> = itemRows.map((row) => ({
+          id: TurnItemId.make(row.turn_item_id),
+          threadId,
+          runId: row.run_id === null ? null : RunId.make(row.run_id),
+          nodeId: row.node_id === null ? null : NodeId.make(row.node_id),
+          parentItemId: row.parent_item_id === null ? null : TurnItemId.make(row.parent_item_id),
+          type: row.type,
+          status: row.status,
+          ordinal: row.ordinal,
+          ...(row.input_intent === null ? {} : { inputIntent: row.input_intent }),
+        }));
+        const local: Array<TimelineIndexRow> = items.map((item) => ({
+          sourceThreadId: threadId,
+          sourceItemId: item.id,
+          visibility: "local",
+          item,
+        }));
+        const isVisible = createOrchestrationV2TurnItemVisibility({
+          runs,
+          attempts,
+          items,
+        });
+        const visible = local.filter((row) => isVisible(row.item));
+        const fork = inheritedRunFork(thread);
+        if (fork === null || seen.has(fork.threadId)) {
+          return { thread, runs, attempts, local, visible };
+        }
+        const source = yield* readExportTimelineIndex(fork.threadId, new Set([...seen, threadId]));
+        const sourceRun = source.runs.find((run) => run.id === fork.runId);
+        let inherited: Array<TimelineIndexRow> = [];
+        if (sourceRun !== undefined) {
+          const ordinals = forkMemberRunOrdinals(source.runs, yield* getForkSourceRunIds(threadId));
+          const isInheritedVisible = createInheritedTurnItemVisibility({
+            runs: source.runs,
+            attempts: source.attempts,
+            items: source.local.map((row) => row.item),
+          });
+          inherited = [
+            ...source.visible.filter(
+              (row) => row.item.threadId !== fork.threadId || row.item.type === "fork",
+            ),
+            ...source.local.filter(
+              (row) =>
+                isInheritedVisible(row.item) &&
+                isTurnItemAtOrBeforeRun({
+                  historyOrigin: source.thread.historyOrigin,
+                  itemRunId: row.item.runId,
+                  runOrdinalById: ordinals,
+                  sourceRunOrdinal: sourceRun.ordinal,
+                }),
+            ),
+          ].map((row) => ({ ...row, visibility: "inherited" }));
+        }
+        const marker = makeForkMarkerTurnItem({
+          targetProjection: { thread },
+          sourceThreadId: fork.threadId,
+          sourceRunId: fork.runId,
+        });
+        return {
+          thread,
+          runs,
+          attempts,
+          local,
+          visible: [
+            ...inherited,
+            {
+              sourceThreadId: fork.threadId,
+              sourceItemId: marker.id,
+              visibility: "synthetic" as const,
+              item: marker,
+              synthetic: marker,
+            },
+            ...visible,
+          ],
+        };
+      },
+      (effect, threadId) =>
+        effect.pipe(
+          Effect.mapError((cause) =>
+            isProjectionStoreThreadNotFoundError(cause) || isProjectionStoreReadError(cause)
+              ? cause
+              : new ProjectionStoreReadError({ threadId, cause }),
+          ),
+        ),
+    );
+
     const getThreadExportProjection: ProjectionStoreV2Shape["getThreadExportProjection"] = (
       threadId,
       options,
@@ -8541,7 +8712,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               (yield* latestThreadEventSequence(threadId, cachedIndex.index.threadIds)) ===
                 cachedIndex.sequence
                 ? cachedIndex.index
-                : yield* readTimelineIndex(threadId, new Set(), false);
+                : yield* readExportTimelineIndex(threadId, new Set(), thread);
             const allowedTypes = options.includeTools
               ? EXPORT_TOOL_ITEM_TYPES
               : EXPORT_MESSAGE_ITEM_TYPES;
@@ -8582,7 +8753,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                         )), 0)
                         + CASE
                             WHEN json_type(item.payload_json, '$.diffStr') = 'text'
-                              AND length(json_extract(item.payload_json, '$.diffStr')) > 0
+                              AND item.payload_json -> '$.diffStr' <> '""'
                               THEN COALESCE(octet_length(replace(
                                 json_extract(item.payload_json, '$.diffStr'),
                                 char(13) || char(10), char(10)
@@ -8682,6 +8853,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               }
             }
 
+            const stripUnusedFileChangeBodies = options.format === "md";
             const visibleTurnItems: Array<OrchestrationV2ProjectedTurnItem> = [];
             for (let offset = 0; offset < selected.length; offset += EXPORT_PAYLOAD_BATCH_SIZE) {
               const batch = selected.slice(offset, offset + EXPORT_PAYLOAD_BATCH_SIZE);
@@ -8694,7 +8866,19 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                       readonly turn_item_id: string;
                       readonly payload_json: string;
                     }>`
-                      SELECT item.thread_id, item.turn_item_id, item.payload_json
+                      SELECT item.thread_id, item.turn_item_id,
+                        ${
+                          stripUnusedFileChangeBodies
+                            ? sql`CASE
+                                WHEN item.type = 'file_change'
+                                  AND json_valid(item.payload_json)
+                                  AND json_type(item.payload_json, '$.diffStr') = 'text'
+                                  AND item.payload_json -> '$.diffStr' <> '""'
+                                  THEN json_remove(item.payload_json, '$.oldStr', '$.newStr')
+                                ELSE item.payload_json
+                              END`
+                            : sql`item.payload_json`
+                        } AS payload_json
                       FROM orchestration_v2_projection_turn_items item
                       JOIN json_each(${yield* encodeTimelineSources(
                         batchPersisted.map((row) => ({
