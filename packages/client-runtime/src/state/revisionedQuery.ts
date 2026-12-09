@@ -78,7 +78,7 @@ const makeRevisionedFamily = (query: Atom.Atom<unknown>) =>
       },
       // Refreshing the reader refetches the query it reads.
       (refresh) => refresh(query),
-    );
+    ).pipe(Atom.setIdleTTL(0));
   });
 
 // Held as long as the query lives, so one (query, revision) pair keeps one atom; an

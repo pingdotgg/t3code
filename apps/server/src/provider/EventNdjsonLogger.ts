@@ -24,6 +24,7 @@ import {
   ATTACHMENT_ID_THREAD_SEGMENT_MAX_CHARS,
   toSafeThreadAttachmentSegment,
 } from "../attachmentStore.ts";
+import { registerPreCompactCleanupListener } from "../persistence/idleHeapCompaction.ts";
 import type * as ResourceAttribution from "../resourceTelemetry/ResourceAttribution.ts";
 
 const MEBIBYTE = 1024 * 1024;
@@ -39,6 +40,7 @@ const FLUSH_THRESHOLD_RECORDS = 512;
 // Leave room for arrivals while the scheduled flush waits for the writer.
 const MAX_BUFFERED_BYTES = 2 * FLUSH_THRESHOLD_BYTES;
 const MAX_BUFFERED_RECORDS = 2 * FLUSH_THRESHOLD_RECORDS;
+const DEFAULT_SINK_IDLE_TTL_MS = 15_000;
 const MAX_RECORD_CHARACTERS = 64 * 1024;
 const MAX_RECORD_FIELDS = 1_024;
 const MAX_RECORD_DEPTH = 16;
@@ -123,6 +125,11 @@ export interface PendingRecord {
 
 type AsyncFileSink = Effect.Success<ReturnType<typeof makeAsyncRotatingFileSink>>;
 
+interface CachedFileSink {
+  readonly sink: AsyncFileSink;
+  readonly lastUsedAt: number;
+}
+
 interface PendingBatch {
   readonly records: Array<PendingRecord>;
   readonly flushRequested: Latch.Latch;
@@ -131,7 +138,7 @@ interface PendingBatch {
 }
 
 interface WriterState {
-  readonly sinks: Map<string, AsyncFileSink>;
+  readonly sinks: Map<string, CachedFileSink>;
   readonly writtenSinceRetention: Set<string>;
   lastRetentionAt: number;
 }
@@ -551,6 +558,7 @@ const drainPending = Effect.fnUntraced(function* (input: {
   readonly records: ReadonlyArray<PendingRecord>;
   readonly filePrefix: string;
   readonly now: number;
+  readonly close: boolean;
   readonly makeSink: (
     filePath: string,
   ) => Effect.Effect<AsyncFileSink, Effect.Error<ReturnType<typeof makeAsyncRotatingFileSink>>>;
@@ -572,19 +580,21 @@ const drainPending = Effect.fnUntraced(function* (input: {
   for (const [threadSegment, records] of recordsBySegment) {
     const filePath = providerLogPath(input.directory, input.filePrefix, threadSegment);
     writtenSegments.add(threadSegment);
-    let sink = sinks.get(threadSegment);
-    if (!sink) {
+    let entry = sinks.get(threadSegment);
+    if (!entry) {
       const created = yield* input.makeSink(filePath).pipe(Effect.result);
       if (Result.isFailure(created)) {
         failures.push({ filePath, cause: created.failure });
         continue;
       }
-      sink = created.success;
-      sinks.set(threadSegment, sink);
+      entry = { sink: created.success, lastUsedAt: input.now };
+      sinks.set(threadSegment, entry);
+    } else {
+      sinks.set(threadSegment, { sink: entry.sink, lastUsedAt: input.now });
     }
 
     const written = yield* writeBatchedMessages(
-      sink,
+      entry.sink,
       records,
       input.options.maxBytes,
       (writtenRecords) => {
@@ -603,6 +613,18 @@ const drainPending = Effect.fnUntraced(function* (input: {
     if (Result.isFailure(written)) {
       sinks.delete(threadSegment);
       failures.push({ filePath, cause: written.failure });
+    }
+  }
+
+  if (input.close) {
+    sinks.clear();
+  } else {
+    // Release idle per-thread AsyncFileSink caches promptly; they reopen lazily on the next write,
+    // while `writtenSinceRetention` continues to govern on-disk retention intervals.
+    for (const [threadSegment, entry] of sinks) {
+      if (input.now - entry.lastUsedAt >= DEFAULT_SINK_IDLE_TTL_MS) {
+        sinks.delete(threadSegment);
+      }
     }
   }
 
@@ -706,8 +728,20 @@ export const makeEventNdjsonLogStore = Effect.fnUntraced(function* (
   const timerScope = yield* Scope.make();
   let pending: PendingBatch | undefined;
   let closed = false;
+  const runFork = Effect.runForkWith(yield* Effect.context<never>());
 
-  const flush = Effect.fnUntraced(function* (records: ReadonlyArray<PendingRecord>) {
+  const releaseIdleSinks = writer.withPermit(
+    Effect.sync(() => {
+      if (pending === undefined && writerState.sinks.size > 0) {
+        writerState.sinks.clear();
+      }
+    }),
+  );
+  const unregisterPreCompactCleanup = registerPreCompactCleanupListener(() => {
+    runFork(releaseIdleSinks.pipe(Effect.ignore));
+  });
+
+  const flush = Effect.fnUntraced(function* (records: ReadonlyArray<PendingRecord>, close = false) {
     const startedAt = yield* Clock.currentTimeMillis;
     const result = yield* drainPending({
       directory,
@@ -716,6 +750,7 @@ export const makeEventNdjsonLogStore = Effect.fnUntraced(function* (
       records,
       filePrefix,
       now: startedAt,
+      close,
       makeSink,
     });
 
@@ -752,16 +787,17 @@ export const makeEventNdjsonLogStore = Effect.fnUntraced(function* (
   }, Effect.uninterruptible);
 
   // Detach only after acquiring the writer so at most one batch waits behind the active append.
-  const flushPending = writer.withPermit(
-    Effect.gen(function* () {
-      const batch = pending;
-      pending = undefined;
-      yield* flush(batch?.records ?? []);
-      if (batch && batch.dropped > 0) {
-        yield* logWarning("provider event log buffer full", { droppedRecords: batch.dropped });
-      }
-    }),
-  );
+  const flushPending = (close: boolean) =>
+    writer.withPermit(
+      Effect.gen(function* () {
+        const batch = pending;
+        pending = undefined;
+        yield* flush(batch?.records ?? [], close);
+        if (batch && batch.dropped > 0) {
+          yield* logWarning("provider event log buffer full", { droppedRecords: batch.dropped });
+        }
+      }),
+    );
 
   const enqueue = Effect.fnUntraced(function* (record: PendingRecord) {
     if (resolved.batchWindowMs === 0) {
@@ -792,7 +828,7 @@ export const makeEventNdjsonLogStore = Effect.fnUntraced(function* (
     if (scheduleFlush) {
       yield* batch.flushRequested.await.pipe(
         Effect.timeoutOption(resolved.batchWindowMs),
-        Effect.andThen(flushPending),
+        Effect.andThen(flushPending(false)),
         Effect.forkIn(timerScope, { startImmediately: true }),
       );
     }
@@ -804,10 +840,15 @@ export const makeEventNdjsonLogStore = Effect.fnUntraced(function* (
       return drain;
     });
   const shutdown = yield* Effect.cached(
-    (resolved.batchWindowMs === 0
-      ? writer.withPermit(stopAccepting(flush([])))
-      : stopAccepting(flushPending)
-    ).pipe(Effect.ensuring(Scope.close(timerScope, Exit.void)), Effect.uninterruptible),
+    Effect.sync(unregisterPreCompactCleanup).pipe(
+      Effect.andThen(
+        resolved.batchWindowMs === 0
+          ? writer.withPermit(stopAccepting(flush([], true)))
+          : stopAccepting(flushPending(true)),
+      ),
+      Effect.ensuring(Scope.close(timerScope, Exit.void)),
+      Effect.uninterruptible,
+    ),
   );
 
   const loggerViews = new Map<EventNdjsonStream, ProviderEventLoggers.EventNdjsonLogger>();

@@ -63,11 +63,13 @@ function upsertEntity<T extends { readonly id: unknown }>(
   items: ReadonlyArray<T>,
   item: T,
 ): ReadonlyArray<T> {
-  const index = items.findIndex((candidate) => candidate.id === item.id);
-  if (index === -1) return [...items, item];
-  const next = [...items];
-  next[index] = item;
-  return next;
+  // Streamed updates land on the newest entities, so search from the end and record the single-index replacement.
+  for (let index = items.length - 1; index >= 0; index -= 1) {
+    if (items[index]!.id === item.id) {
+      return replaceProjectionArrayItem(items, index, item);
+    }
+  }
+  return [...items, item];
 }
 
 // The server's reasoning preview is the settled text with whitespace collapsed, cut with `…`.
@@ -303,16 +305,29 @@ function restoreQueuedUserItems(
 
 // Older caches can retain delivered queued input hidden by the former visibility rule.
 // Request cards retained outside the window must not be pulled into the timeline.
+const restoredCachedProjectionVisibility = new WeakMap<
+  OrchestrationV2ThreadProjection,
+  OrchestrationV2ThreadProjection
+>();
+
 export function restoreCachedProjectionVisibility(
   projection: OrchestrationV2ThreadProjection,
 ): OrchestrationV2ThreadProjection {
+  const cached = restoredCachedProjectionVisibility.get(projection);
+  if (cached !== undefined) return cached;
   const visibleTurnItems = restoreQueuedUserItems({
     ...projection,
     visibleTurnItems: activeVisibleTurnItems(projection),
   });
-  return visibleTurnItems === projection.visibleTurnItems
-    ? projection
-    : { ...projection, visibleTurnItems };
+  const result =
+    visibleTurnItems === projection.visibleTurnItems
+      ? projection
+      : { ...projection, visibleTurnItems };
+  restoredCachedProjectionVisibility.set(projection, result);
+  if (result !== projection) {
+    restoredCachedProjectionVisibility.set(result, result);
+  }
+  return result;
 }
 
 export function applyOrchestrationV2ProjectionEvent(

@@ -31,6 +31,10 @@
       "types": "./src/server/nativeLogging.ts",
       "import": "./src/server/nativeLogging.ts"
     },
+    "./server/posixProcessTree": {
+      "types": "./src/server/posixProcessTree.ts",
+      "import": "./src/server/posixProcessTree.ts"
+    },
     "./server/runtimeModel": {
       "types": "./src/server/runtimeModel.ts",
       "import": "./src/server/runtimeModel.ts"

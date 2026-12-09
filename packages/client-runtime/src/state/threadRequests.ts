@@ -633,6 +633,9 @@ export function createChildThreadApprovalsAtom(input: {
   const family = Atom.family((key: string) => {
     let previous: ReadonlyArray<ChildThreadApproval> = [];
     return Atom.make((get) => {
+      get.addFinalizer(() => {
+        previous = [];
+      });
       const next = get(input.childThreadInputsAtom(parseThreadKey(key))).flatMap((child) => {
         if (!child.hasPendingApprovals) return [];
         const thread = { environmentId: child.environmentId, threadId: child.id };
@@ -657,7 +660,7 @@ export function createChildThreadApprovalsAtom(input: {
         return previous;
       previous = next;
       return next;
-    });
+    }).pipe(Atom.setIdleTTL(0), Atom.withLabel(`child-thread-approvals:${key}`));
   });
   const empty = Atom.make<ReadonlyArray<ChildThreadApproval>>([]);
   return (ref: ScopedThreadRef | null) => (ref === null ? empty : family(threadKey(ref)));

@@ -13,8 +13,9 @@ import { windowsSystem32Path } from "@t3tools/shared/windowsSystem";
 // Windows runs CreateProcess synchronously on the calling thread, and antivirus or a busy disk can
 // hold it for seconds; Linux's spawn waits for chdir and the PATH search, which a hung mount
 // stalls. Workers own the children, so only the worker waits.
-const MAX_WORKERS = 4;
-const MAX_IDLE_WORKERS = 1;
+const MAX_WORKERS = 2;
+const MAX_IDLE_WORKERS = 0;
+const IDLE_REAP_TTL_MS = 15_000;
 
 type ToWorker =
   | {
@@ -315,11 +316,13 @@ class SpawnWorker {
   /** Launches sent but not yet answered; the worker is inside CreateProcess for one of them. */
   launching = 0;
   closed = false;
+  #idleTimer: ReturnType<typeof setTimeout> | undefined;
 
   constructor(pool: SpawnWorkerPool) {
     this.pool = pool;
     this.worker = new NodeWorkerThreads.Worker(workerSource, {
       eval: true,
+      resourceLimits: { maxYoungGenerationSizeMb: 2, maxOldGenerationSizeMb: 16 },
       workerData: { lock: pool.platform === "win32" ? windowsSpawnLock : undefined },
     });
     this.threadId = this.worker.threadId;
@@ -339,6 +342,7 @@ class SpawnWorker {
     args: ReadonlyArray<string>,
     options: NodeChildProcess.SpawnOptions,
   ): WorkerChild {
+    this.cancelIdleClose();
     const io = options.stdio;
     const stdio =
       typeof io === "string" || io === undefined ? [io ?? "pipe", io ?? "pipe", io ?? "pipe"] : io;
@@ -448,9 +452,30 @@ class SpawnWorker {
     this.children.clear();
   }
 
+  cancelIdleClose(): void {
+    if (this.#idleTimer !== undefined) {
+      clearTimeout(this.#idleTimer);
+      this.#idleTimer = undefined;
+    }
+  }
+
+  scheduleIdleClose(delayMs: number): void {
+    this.cancelIdleClose();
+    if (this.closed || this.children.size > 0 || this.launching > 0) return;
+    // @effect-diagnostics-next-line globalTimers:off -- Unref'd worker idle reaper runs outside an Effect fiber.
+    this.#idleTimer = setTimeout(() => {
+      this.#idleTimer = undefined;
+      if (!this.closed && this.children.size === 0 && this.launching === 0) {
+        this.close();
+      }
+    }, delayMs);
+    this.#idleTimer.unref();
+  }
+
   close(): void {
     if (this.closed) return;
     this.closed = true;
+    this.cancelIdleClose();
     this.pool.workers.delete(this);
     void this.worker.terminate().then(() => {
       // The thread may have died holding the lock, or between its unlock and notify, or after
@@ -529,7 +554,13 @@ class SpawnWorkerPool {
     const idle = [...this.workers].filter(
       (candidate) => candidate.children.size === 0 && candidate.launching === 0,
     );
-    if (idle.length > MAX_IDLE_WORKERS) worker.close();
+    if (idle.length > Math.max(1, MAX_IDLE_WORKERS)) {
+      worker.close();
+      return;
+    }
+    if (idle.length > MAX_IDLE_WORKERS) {
+      worker.scheduleIdleClose(IDLE_REAP_TTL_MS);
+    }
   }
 
   close(): void {

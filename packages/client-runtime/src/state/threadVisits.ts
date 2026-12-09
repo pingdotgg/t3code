@@ -313,7 +313,7 @@ export function createThreadVisitTracker(options: ThreadVisitTrackerOptions) {
         get.subscribe(options.viewingAtom, () =>
           onShell(registry.get(options.threadShellAtom(ref))),
         );
-    }).pipe(Atom.withLabel(`thread-visit-tracker:${key}`));
+    }).pipe(Atom.setIdleTTL(0), Atom.withLabel(`thread-visit-tracker:${key}`));
   });
   return (ref: ScopedThreadRef | null) => (ref === null ? IDLE_TRACKER : family(threadKey(ref)));
 }

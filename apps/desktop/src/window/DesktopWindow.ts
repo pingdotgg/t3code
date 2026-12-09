@@ -1,6 +1,7 @@
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
@@ -73,6 +74,7 @@ import { holdBackgroundThrottlingOff } from "./backgroundThrottling.ts";
 const WINDOWS_TITLEBAR_HEIGHT = 40;
 const MAX_PRELOAD_CLIENT_SETTINGS_BYTES = 4_096;
 const encodeClientSettingsJson = Schema.encodeEffect(Schema.fromJsonString(ClientSettingsSchema));
+const SPELL_CHECKER_SETUP_DELAY = Duration.seconds(6);
 let preloadBootSequence = 0;
 
 function toWebSocketBaseUrl(httpBaseUrl: URL): string {
@@ -1024,15 +1026,46 @@ export const make = Effect.gen(function* () {
     window.webContents.session.setPermissionRequestHandler((_contents, permission, callback) =>
       callback(permission !== "openExternal"),
     );
-    // macOS's native checker follows the system languages; elsewhere Chromium keeps en-US.
+    let spellCheckerFiber: Fiber.Fiber<void, never> | undefined;
+    const clearSpellCheckerSetup = () => {
+      if (spellCheckerFiber === undefined) return;
+      const fiber = spellCheckerFiber;
+      spellCheckerFiber = undefined;
+      runFork(Fiber.interrupt(fiber));
+    };
+    // macOS's native checker follows the system languages; elsewhere wait until window focus
+    // plus an idle delay so Hunspell dictionary loading never competes with boot or idle RAM.
     if (environment.platform !== "darwin") {
-      const session = window.webContents.session;
-      const spellCheckerLanguages = resolveSpellCheckerLanguages(
-        session.getSpellCheckerLanguages(),
-        preferredSystemLanguages ?? (yield* electronApp.preferredSystemLanguages),
-        session.availableSpellCheckerLanguages,
-      );
-      if (spellCheckerLanguages) session.setSpellCheckerLanguages(spellCheckerLanguages);
+      let spellCheckerScheduled = false;
+      const scheduleSpellCheckerSetup = () => {
+        if (spellCheckerScheduled || window.isDestroyed()) return;
+        spellCheckerScheduled = true;
+        spellCheckerFiber = runFork(
+          Effect.sleep(SPELL_CHECKER_SETUP_DELAY).pipe(
+            Effect.andThen(
+              Effect.gen(function* () {
+                spellCheckerFiber = undefined;
+                if (window.isDestroyed() || (yield* Ref.get(desktopState.quitting))) return;
+                const session = window.webContents.session;
+                const languages =
+                  preferredSystemLanguages ?? (yield* electronApp.preferredSystemLanguages);
+                const spellCheckerLanguages = resolveSpellCheckerLanguages(
+                  session.getSpellCheckerLanguages(),
+                  languages,
+                  session.availableSpellCheckerLanguages,
+                );
+                if (spellCheckerLanguages) session.setSpellCheckerLanguages(spellCheckerLanguages);
+              }),
+            ),
+            Effect.ignoreCause,
+          ),
+        );
+      };
+      if (typeof window.isFocused === "function" && window.isFocused()) {
+        scheduleSpellCheckerSetup();
+      } else {
+        window.once("focus", scheduleSpellCheckerSetup);
+      }
     }
     window.webContents.on("will-navigate", (event, url) => {
       if (
@@ -1500,6 +1533,7 @@ export const make = Effect.gen(function* () {
       if (!backendHasStarted) mainClosedDuringStartup = true;
       clearDevelopmentLoadRetry();
       clearBoundsPersist();
+      clearSpellCheckerSetup();
       if (remoteRequestHeaderOwner === window) {
         remoteRequestHeaderOwner = null;
         detachRemoteRequestHeaders();

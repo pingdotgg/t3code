@@ -22,6 +22,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
@@ -280,12 +281,46 @@ export function nextPressureLevels(
   return { memory, cpu, io, disk };
 }
 
-const PRESSURE_INTERVAL = "5 seconds";
+const PRESSURE_INTERVAL = Duration.seconds(5);
+const CALM_PRESSURE_INTERVAL = Duration.seconds(60);
 // Sampling stops while nobody listens; after a longer gap a problem may have cleared and returned.
 const EPISODE_GAP_MS = 30_000;
 const MAX_UNREAD_PRESSURE_SAMPLES = 6;
 const HEAVIEST_AGENT_COUNT = 3;
 const CPU_SAMPLE_MAX_AGE_MS = 30_000;
+
+const pressureActivityState = {
+  diagnosticsDemand: false,
+  clientActive: false,
+  agentActive: false,
+};
+const pressureWakeListeners = new Set<() => void>();
+
+function notifyPressureWake(): void {
+  for (const listener of pressureWakeListeners) {
+    try {
+      listener();
+    } catch {}
+  }
+}
+
+export function setDiagnosticsDemand(enabled: boolean): void {
+  if (pressureActivityState.diagnosticsDemand === enabled) return;
+  pressureActivityState.diagnosticsDemand = enabled;
+  notifyPressureWake();
+}
+
+export function setClientActivity(active: boolean): void {
+  if (pressureActivityState.clientActive === active) return;
+  pressureActivityState.clientActive = active;
+  notifyPressureWake();
+}
+
+export function setAgentActivity(active: boolean): void {
+  if (pressureActivityState.agentActive === active) return;
+  pressureActivityState.agentActive = active;
+  notifyPressureWake();
+}
 
 /** Up to about an eighth coarser, so ordinary growth does not push an update every sample. */
 function roundCoarsely(bytes: number): number {
@@ -1088,11 +1123,14 @@ const make = Effect.fn("makeHostResources")(function* () {
             ),
           );
     return {
-      ...next,
-      diskFreeBytes: next.disk === "none" || disk === null ? null : roundCoarsely(disk.free),
-      heaviestAgents: rankBy === null ? [] : heaviestAgents(agentUsage, rankBy),
-      severeSince: since,
-    } satisfies HostPressure;
+      pressure: {
+        ...next,
+        diskFreeBytes: next.disk === "none" || disk === null ? null : roundCoarsely(disk.free),
+        heaviestAgents: rankBy === null ? [] : heaviestAgents(agentUsage, rankBy),
+        severeSince: since,
+      } satisfies HostPressure,
+      hasActiveAgents: agents !== undefined && agents.scopes.length > 0,
+    };
   });
 
   const sample = Effect.fn("HostResources.sample")(function* () {
@@ -1182,9 +1220,86 @@ const make = Effect.fn("makeHostResources")(function* () {
     lookup: (_key: "host") => sample(),
     timeToLive: "5 seconds",
   });
-  const pressure = yield* Stream.fromEffectSchedule(
-    samplePressure(),
-    Schedule.spaced(PRESSURE_INTERVAL),
+  const pressure = yield* Stream.unwrap(
+    Effect.gen(function* () {
+      const wake = yield* Queue.sliding<void>(1);
+      const triggerWake = () => {
+        Queue.offerUnsafe(wake, undefined);
+      };
+      pressureWakeListeners.add(triggerWake);
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          pressureWakeListeners.delete(triggerWake);
+        }),
+      );
+      let previous: {
+        readonly pressure: HostPressure;
+        readonly hasActiveAgents: boolean;
+      } | null = null;
+      return Stream.fromEffect(
+        Effect.gen(function* () {
+          if (previous !== null) {
+            while (true) {
+              const { pressure: prev, hasActiveAgents } = previous;
+              const activeResourcePressure =
+                prev.memory !== "none" ||
+                prev.cpu !== "none" ||
+                prev.io !== "none" ||
+                prev.heaviestAgents.length > 0;
+              if (activeResourcePressure || hasActiveAgents) {
+                yield* Effect.sleep(PRESSURE_INTERVAL);
+                break;
+              }
+              if (pressureActivityState.agentActive || pressureActivityState.diagnosticsDemand) {
+                const woke = yield* Queue.take(wake).pipe(Effect.timeoutOption(PRESSURE_INTERVAL));
+                if (woke._tag === "None") {
+                  if (
+                    !pressureActivityState.agentActive &&
+                    !pressureActivityState.diagnosticsDemand
+                  ) {
+                    continue;
+                  }
+                  break;
+                }
+                continue;
+              }
+              if (pressureActivityState.clientActive) {
+                const woke = yield* Queue.take(wake).pipe(
+                  Effect.timeoutOption(CALM_PRESSURE_INTERVAL),
+                );
+                if (woke._tag === "None") {
+                  if (
+                    !pressureActivityState.clientActive &&
+                    !pressureActivityState.diagnosticsDemand &&
+                    !pressureActivityState.agentActive
+                  ) {
+                    continue;
+                  }
+                  break;
+                }
+                if (pressureActivityState.agentActive || pressureActivityState.diagnosticsDemand) {
+                  break;
+                }
+                continue;
+              }
+              // Calm host with no active agents, diagnostics, or recent interaction: pause until activity.
+              yield* Queue.take(wake);
+              if (
+                pressureActivityState.diagnosticsDemand ||
+                pressureActivityState.agentActive ||
+                pressureActivityState.clientActive
+              ) {
+                break;
+              }
+            }
+          }
+          const next = yield* samplePressure();
+          yield* Queue.clear(wake);
+          previous = next;
+          return next.pressure;
+        }),
+      ).pipe(Stream.repeat(Schedule.forever));
+    }),
   ).pipe(
     Stream.changesWith((previous, next) => JSON.stringify(previous) === JSON.stringify(next)),
     Stream.share({ capacity: 1, strategy: "sliding", replay: 1 }),

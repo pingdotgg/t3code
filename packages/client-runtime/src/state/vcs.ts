@@ -43,8 +43,29 @@ import {
   withVcsRefsPersistenceLock,
 } from "./vcsRefInvalidation.ts";
 
-// Share freshness across search and pagination keys, but keep it local to this registry.
-const serverRefsRevisionAtom = Atom.family((_key: string) => Atom.make(0).pipe(Atom.keepAlive));
+const SERVER_REFS_REVISION_CACHE_LIMIT = 64;
+// Share freshness across search and pagination keys per registry without pinning every visited cwd.
+const serverRefsRevisions = new WeakMap<AtomRegistry.AtomRegistry, Map<string, number>>();
+function getServerRefsRevision(registry: AtomRegistry.AtomRegistry, key: string): number {
+  return serverRefsRevisions.get(registry)?.get(key) ?? 0;
+}
+function setServerRefsRevision(
+  registry: AtomRegistry.AtomRegistry,
+  key: string,
+  revision: number,
+): void {
+  let entries = serverRefsRevisions.get(registry);
+  if (entries === undefined) {
+    entries = new Map();
+    serverRefsRevisions.set(registry, entries);
+  }
+  entries.delete(key);
+  entries.set(key, revision);
+  if (entries.size > SERVER_REFS_REVISION_CACHE_LIMIT) {
+    const oldest = entries.keys().next();
+    if (oldest.done !== true) entries.delete(oldest.value);
+  }
+}
 
 type VcsRefsTarget = {
   readonly environmentId: EnvironmentId;
@@ -52,8 +73,8 @@ type VcsRefsTarget = {
 };
 
 const OFFLINE_BRANCH_LIST_LIMIT = 100;
-const VCS_REFS_IDLE_TTL_MS = 30_000;
-const VCS_STATUS_IDLE_TTL_MS = 10_000;
+const VCS_REFS_IDLE_TTL_MS = 3_500;
+const VCS_STATUS_IDLE_TTL_MS = 3_500;
 const VCS_REFS_RETRY_SCHEDULE = Schedule.exponential("1 second").pipe(
   Schedule.modifyDelay(({ duration }) =>
     Effect.succeed(Duration.min(duration, Duration.seconds(30))),
@@ -161,13 +182,11 @@ export const makeCachedVcsRefsChanges = Effect.fn("CachedVcsRefsState.makeChange
         )
       : Option.none<VcsListRefsResult>();
   const refresh = Effect.fn("CachedVcsRefsState.refresh")(function* () {
-    const revisionAtom = serverRefsRevisionAtom(
-      `${environmentId.length}:${environmentId}${input.cwd}`,
-    );
+    const revisionKey = `${environmentId.length}:${environmentId}${input.cwd}`;
     const bypassServerSnapshot =
       expectedRevision !== undefined &&
       registry !== undefined &&
-      expectedRevision > registry.get(revisionAtom);
+      expectedRevision > getServerRefsRevision(registry, revisionKey);
     const refs = yield* request(
       WS_METHODS.vcsListRefs,
       bypassServerSnapshot ? { ...input, refresh: true } : input,
@@ -194,7 +213,9 @@ export const makeCachedVcsRefsChanges = Effect.fn("CachedVcsRefsState.makeChange
       expectedRevision,
       persist: useCache,
     });
-    if (committed && bypassServerSnapshot) registry.set(revisionAtom, expectedRevision);
+    if (committed && bypassServerSnapshot) {
+      setServerRefsRevision(registry, revisionKey, expectedRevision);
+    }
     return committed ? Option.some(refs) : Option.none<VcsListRefsResult>();
   });
 

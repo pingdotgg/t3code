@@ -1832,29 +1832,46 @@ it.effect(
 );
 
 it.effect.each([
-  { resume: "native resume", supportsNativeResume: true, minutes: 2 },
-  { resume: "no native resume", supportsNativeResume: false, minutes: 30 },
+  { resume: "native resume (shared)", supportsNativeResume: true, shared: true, seconds: 120 },
+  { resume: "native resume (exclusive)", supportsNativeResume: true, shared: false, seconds: 15 },
+  { resume: "no native resume", supportsNativeResume: false, shared: true, seconds: 30 * 60 },
+  {
+    resume: "no native resume (exclusive)",
+    supportsNativeResume: false,
+    shared: false,
+    seconds: 30 * 60,
+  },
   {
     resume: "turn resume but no restart resume",
     supportsNativeResume: true,
     canResumeAfterRestart: false,
-    minutes: 30,
+    shared: true,
+    seconds: 30 * 60,
+  },
+  {
+    resume: "turn resume but no restart resume (exclusive)",
+    supportsNativeResume: true,
+    canResumeAfterRestart: false,
+    shared: false,
+    seconds: 30 * 60,
   },
   {
     resume: "restart resume and its own idle timeout",
     supportsNativeResume: true,
     canResumeAfterRestart: true,
+    shared: true,
     runtimeIdleTimeoutMs: 30 * 60_000,
-    minutes: 30,
+    seconds: 30 * 60,
   },
 ])(
-  "ProviderSessionManagerV2 releases an idle session with $resume after $minutes minutes",
-  ({ supportsNativeResume, canResumeAfterRestart, runtimeIdleTimeoutMs, minutes }) =>
+  "ProviderSessionManagerV2 releases an idle session with $resume after $seconds seconds",
+  ({ supportsNativeResume, canResumeAfterRestart, shared, runtimeIdleTimeoutMs, seconds }) =>
     Effect.gen(function* () {
       const state = yield* Ref.make(emptyState);
+      const baseCapabilities = shared ? CodexCapabilities : ExclusiveCapabilities;
       const capabilities = {
-        ...CodexCapabilities,
-        turns: { ...CodexCapabilities.turns, supportsNativeResume },
+        ...baseCapabilities,
+        turns: { ...baseCapabilities.turns, supportsNativeResume },
       };
       yield* Effect.gen(function* () {
         const eventSink = yield* EventSink.EventSinkV2;
@@ -1871,7 +1888,7 @@ it.effect.each([
           ],
         });
         yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
-        yield* TestClock.adjust(minutes * 60_000 - 1_000);
+        yield* TestClock.adjust(seconds * 1_000 - 1_000);
         assert.isTrue(yield* manager.isLive(providerSessionId));
         yield* TestClock.adjust("1 second");
         assert.isFalse(yield* manager.isLive(providerSessionId));

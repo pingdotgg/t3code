@@ -3,6 +3,7 @@ import {
   type OrchestrationProjectShell,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ThreadShell,
+  type ProjectId,
   type PullRequestSummary,
   type ThreadId,
   type ThreadLinkedPullRequest,
@@ -12,12 +13,12 @@ import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
-import * as Schedule from "effect/Schedule";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
@@ -112,6 +113,21 @@ function projectWorkspaceMatchesSnapshot(
 const BACKFILL_ATTEMPTS = 5;
 const BACKFILL_THREADS = 64;
 const REPOSITORY_LOOKUP_CONCURRENCY = 4;
+const ACTIVE_SWEEP_INTERVAL_MS = 60 * 1_000;
+const NO_REMOTE_SWEEP_INTERVAL_MS = 15 * 60 * 1_000;
+const NO_PR_RECHECK_MIN_MS = 30 * 60 * 1_000;
+const NO_PR_RECHECK_MAX_MS = 24 * 60 * 60 * 1_000;
+const NO_PR_RECHECK_IDLE_DIVISOR = 12;
+
+function nextNoPullRequestRecheckAtMs(readAtMs: number, activityAtMs: number): number {
+  const linearDueAtMs = Math.ceil(
+    (NO_PR_RECHECK_IDLE_DIVISOR * readAtMs - activityAtMs) / (NO_PR_RECHECK_IDLE_DIVISOR - 1),
+  );
+  return Math.min(
+    readAtMs + NO_PR_RECHECK_MAX_MS,
+    Math.max(readAtMs + NO_PR_RECHECK_MIN_MS, linearDueAtMs),
+  );
+}
 
 interface RefreshRequest {
   readonly threadId: ThreadId | null;
@@ -131,6 +147,67 @@ export const make = Effect.gen(function* () {
   const backgroundPolicy = yield* BackgroundPolicy.BackgroundPolicy;
   const pendingBackfill = new Map<ThreadId, number>();
   const noPullRequestRechecks = makeNoPullRequestRechecks();
+  const branchRecheckReads = new Map<
+    string,
+    { readonly readAtMs: number; readonly found: boolean }
+  >();
+  const noRemoteGroups = new Set<string>();
+  const noRemoteProjects = new Set<ProjectId>();
+  const sweepScheduleWake = yield* Queue.sliding<void>(1);
+  let nextScheduledSweepAtMs: number | null = null;
+  let fullSweepDeadlineMs: number | null = null;
+  const threadDeadlines = new Map<
+    ThreadId,
+    { readonly deadlineMs: number; readonly epoch: number }
+  >();
+  let deadlineEpoch = 0;
+  let scheduleVersion = 0;
+  const setScheduledSweepAt = (targetMs: number | null) => {
+    if (nextScheduledSweepAtMs === targetMs) return;
+    nextScheduledSweepAtMs = targetMs;
+    scheduleVersion += 1;
+    Queue.offerUnsafe(sweepScheduleWake, undefined);
+  };
+  const recomputeScheduledSweepAt = () => {
+    let earliest = fullSweepDeadlineMs;
+    for (const entry of threadDeadlines.values()) {
+      if (earliest === null || entry.deadlineMs < earliest) {
+        earliest = entry.deadlineMs;
+      }
+    }
+    setScheduledSweepAt(earliest);
+  };
+  const setFullSweepDeadline = (targetMs: number | null, sweepStartEpoch: number) => {
+    for (const [id, entry] of threadDeadlines) {
+      if (entry.epoch <= sweepStartEpoch) threadDeadlines.delete(id);
+    }
+    fullSweepDeadlineMs = targetMs;
+    recomputeScheduledSweepAt();
+  };
+  const pullFullSweepDeadlineEarlier = (targetMs: number | null) => {
+    if (targetMs === null) return;
+    if (fullSweepDeadlineMs === null || targetMs < fullSweepDeadlineMs) {
+      fullSweepDeadlineMs = targetMs;
+      recomputeScheduledSweepAt();
+    }
+  };
+  const setThreadDeadline = (threadId: ThreadId, targetMs: number | null) => {
+    if (targetMs === null) {
+      if (!threadDeadlines.delete(threadId)) return;
+    } else {
+      threadDeadlines.set(threadId, { deadlineMs: targetMs, epoch: ++deadlineEpoch });
+    }
+    recomputeScheduledSweepAt();
+  };
+  const clearElapsedDeadlines = (nowMs: number) => {
+    if (fullSweepDeadlineMs !== null && fullSweepDeadlineMs <= nowMs) {
+      fullSweepDeadlineMs = null;
+    }
+    for (const [id, entry] of threadDeadlines) {
+      if (entry.deadlineMs <= nowMs) threadDeadlines.delete(id);
+    }
+    recomputeScheduledSweepAt();
+  };
 
   const finishBackfill = (threads: ReadonlyArray<Pick<OrchestrationV2ThreadShell, "id">>) => {
     for (const thread of threads) pendingBackfill.delete(thread.id);
@@ -226,6 +303,7 @@ export const make = Effect.gen(function* () {
   const synchronize = Effect.fn("ThreadPullRequestServiceV2.synchronize")(function* (
     request: RefreshRequest,
   ) {
+    const sweepStartEpoch = ++deadlineEpoch;
     const [threadSnapshot, projectShells] = yield* Effect.all([
       readThreadSnapshot(request),
       projectStore.listShells(),
@@ -317,6 +395,11 @@ export const make = Effect.gen(function* () {
         activityAtMs: Math.max(...group.map((thread) => DateTime.toEpochMillis(thread.updatedAt))),
       })),
     );
+    for (const key of scheduledLookups) {
+      if (branchRecheckReads.get(key)?.found !== true) {
+        branchRecheckReads.set(key, { readAtMs: nowMs, found: false });
+      }
+    }
 
     yield* Effect.forEach(
       groups,
@@ -330,7 +413,16 @@ export const make = Effect.gen(function* () {
             yield* resolveProjectForPullRequestDiscovery(project, repositoryIdentities, {
               refresh: request.refresh,
             });
-          if (first.branch !== null && repository === null) return finishBackfill(group);
+          if (repository === null) {
+            noRemoteProjects.add(project.id);
+          } else {
+            noRemoteProjects.delete(project.id);
+          }
+          if (first.branch !== null && repository === null) {
+            noRemoteGroups.add(key);
+            return finishBackfill(group);
+          }
+          noRemoteGroups.delete(key);
           const cwd = lookupCwds.get(first.id) ?? project.workspaceRoot;
           // A detected PR is confirmed against fresh git state before it is saved.
           const detected =
@@ -340,7 +432,10 @@ export const make = Effect.gen(function* () {
                   { cwd, branch: first.branch },
                   { refresh: request.refresh, confirmTerminal: false },
                 );
-          if (first.branch !== null) noPullRequestRechecks.record(key, nowMs, detected !== null);
+          if (first.branch !== null) {
+            noPullRequestRechecks.record(key, nowMs, detected !== null);
+            branchRecheckReads.set(key, { readAtMs: nowMs, found: detected !== null });
+          }
           if (detected !== null && !pullRequestMatchesProject(detected, resolvedProject)) {
             return finishBackfill(group);
           }
@@ -496,7 +591,23 @@ export const make = Effect.gen(function* () {
               Effect.logWarning("thread branch pull request lookup failed", {
                 threadIds: group.map((thread) => thread.id),
                 cause: Cause.pretty(cause),
-              }).pipe(Effect.tap(() => Effect.sync(() => failBackfill(group)))),
+              }).pipe(
+                Effect.tap(() =>
+                  Effect.sync(() => {
+                    failBackfill(group);
+                    if (
+                      group[0]?.branch !== null &&
+                      group.every(
+                        (thread) =>
+                          thread.branchPullRequest == null && !pendingBackfill.has(thread.id),
+                      )
+                    ) {
+                      noPullRequestRechecks.record(key, nowMs, false);
+                      branchRecheckReads.set(key, { readAtMs: nowMs, found: false });
+                    }
+                  }),
+                ),
+              ),
           ),
         ),
       // Batch concurrent branch lookups into one GitHub GraphQL document.
@@ -521,7 +632,71 @@ export const make = Effect.gen(function* () {
         ),
       );
     }
-    if (request.threadId === null) noPullRequestRechecks.retain(groups);
+    if (request.threadId === null) {
+      noPullRequestRechecks.retain(groups);
+      for (const key of branchRecheckReads.keys()) {
+        if (!groups.has(key)) branchRecheckReads.delete(key);
+      }
+      for (const key of noRemoteGroups) {
+        if (!groups.has(key)) noRemoteGroups.delete(key);
+      }
+      const groupProjectIds = new Set(Array.from(groups.values(), (group) => group[0]!.projectId));
+      for (const projectId of noRemoteProjects) {
+        if (!groupProjectIds.has(projectId)) noRemoteProjects.delete(projectId);
+      }
+    }
+
+    let nextDeadlineMs: number | null = null;
+    const noteDeadline = (atMs: number) => {
+      if (nextDeadlineMs === null || atMs < nextDeadlineMs) nextDeadlineMs = atMs;
+    };
+    if (
+      request.threadId === null ? pendingBackfill.size > 0 : pendingBackfill.has(request.threadId)
+    ) {
+      noteDeadline(nowMs + ACTIVE_SWEEP_INTERVAL_MS);
+    }
+    for (const [key, group] of groups) {
+      const first = group[0]!;
+      if (!projects.has(first.projectId)) continue;
+      if (
+        noRemoteGroups.has(key) ||
+        (first.branch !== null && noRemoteProjects.has(first.projectId))
+      ) {
+        const read = branchRecheckReads.get(key);
+        const minRecheckAtMs =
+          read !== undefined && !read.found
+            ? nextNoPullRequestRecheckAtMs(
+                read.readAtMs,
+                Math.max(...group.map((thread) => DateTime.toEpochMillis(thread.updatedAt))),
+              )
+            : nowMs + NO_REMOTE_SWEEP_INTERVAL_MS;
+        noteDeadline(Math.max(nowMs + NO_REMOTE_SWEEP_INTERVAL_MS, minRecheckAtMs));
+        continue;
+      }
+      if (
+        first.branch === null ||
+        group.some((thread) => thread.branchPullRequest != null || pendingBackfill.has(thread.id))
+      ) {
+        noteDeadline(nowMs + ACTIVE_SWEEP_INTERVAL_MS);
+        continue;
+      }
+      const read = branchRecheckReads.get(key);
+      if (read === undefined || read.found) {
+        noteDeadline(nowMs + ACTIVE_SWEEP_INTERVAL_MS);
+      } else {
+        const activityAtMs = Math.max(
+          ...group.map((thread) => DateTime.toEpochMillis(thread.updatedAt)),
+        );
+        noteDeadline(nextNoPullRequestRecheckAtMs(read.readAtMs, activityAtMs));
+      }
+    }
+    const clampedDeadlineMs =
+      nextDeadlineMs === null ? null : Math.max(nowMs + ACTIVE_SWEEP_INTERVAL_MS, nextDeadlineMs);
+    if (request.threadId === null) {
+      setFullSweepDeadline(clampedDeadlineMs, sweepStartEpoch);
+    } else {
+      setThreadDeadline(request.threadId, clampedDeadlineMs);
+    }
   });
 
   // At most one queued request per thread, so a turn end's events share one lookup.
@@ -539,7 +714,22 @@ export const make = Effect.gen(function* () {
         (cause) =>
           Effect.logWarning("thread pull request refresh failed", {
             cause: Cause.pretty(cause),
-          }),
+          }).pipe(
+            Effect.andThen(
+              request.threadId === null
+                ? DateTime.now.pipe(
+                    Effect.tap((now) =>
+                      Effect.sync(() =>
+                        pullFullSweepDeadlineEarlier(
+                          DateTime.toEpochMillis(now) + ACTIVE_SWEEP_INTERVAL_MS,
+                        ),
+                      ),
+                    ),
+                    Effect.asVoid,
+                  )
+                : Effect.void,
+            ),
+          ),
       ),
     ),
   );
@@ -584,6 +774,12 @@ export const make = Effect.gen(function* () {
       case "thread.unsettled":
       case "checkpoint.captured":
         return enqueueThread(event.threadId, true);
+      case "thread.archived":
+      case "thread.deleted":
+        return Effect.sync(() => {
+          pendingBackfill.delete(event.threadId);
+          setThreadDeadline(event.threadId, null);
+        });
       case "run.updated":
         if (
           event.payload.status === "completed" ||
@@ -609,17 +805,45 @@ export const make = Effect.gen(function* () {
         Effect.forever,
       ),
     );
+    // Sleep until the earliest branch/PR sweep deadline instead of polling every minute;
+    // parks completely (0 wakeups/s) when no unsettled branches or pull requests exist.
     yield* forkParked(
       Effect.gen(function* () {
         yield* worker.enqueue({ threadId: null, refresh: false, backfill: true });
         yield* worker.drain;
-        yield* Effect.gen(function* () {
+        while (true) {
+          const version = scheduleVersion;
+          const target = nextScheduledSweepAtMs;
+          if (target === null) {
+            if (scheduleVersion !== version) continue;
+            yield* Queue.take(sweepScheduleWake);
+            continue;
+          }
+          const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
+          const delayMs = target - nowMs;
+          if (delayMs > 0) {
+            yield* Queue.clear(sweepScheduleWake);
+            if (scheduleVersion !== version) continue;
+            yield* Queue.take(sweepScheduleWake).pipe(
+              Effect.timeoutOption(Duration.millis(delayMs)),
+            );
+            continue;
+          }
           // The sweep only catches pull requests opened outside a turn, which
           // nobody sees without a client. Thread events still refresh headless work.
-          if (!(yield* backgroundPolicy.shouldRunOpportunisticWork)) return;
+          if (!(yield* backgroundPolicy.shouldRunOpportunisticWork)) {
+            yield* Queue.clear(sweepScheduleWake);
+            if (scheduleVersion !== version) continue;
+            yield* Effect.raceFirst(
+              Queue.take(sweepScheduleWake),
+              backgroundPolicy.waitForOpportunisticWork,
+            );
+            continue;
+          }
+          clearElapsedDeadlines(Math.max(nowMs, target));
           yield* worker.enqueue({ threadId: null, refresh: false });
           yield* worker.drain;
-        }).pipe(Effect.repeat(Schedule.spaced("1 minute")), Effect.delay("1 minute"));
+        }
       }).pipe(Effect.asVoid),
     );
   });
