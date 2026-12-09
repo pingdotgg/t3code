@@ -45,7 +45,6 @@ function isReloadedRoute(): boolean {
   return entry !== undefined && "type" in entry && entry.type === "reload";
 }
 
-/** Point the URL at a tab's own route: a page's saved filters, scope and section, or a chat. */
 function navigateToTab(
   navigate: ReturnType<typeof useNavigate>,
   content: LayoutTabContent,
@@ -249,7 +248,6 @@ export function useLayoutRouteSync(
       const beforeKey = before ? layoutTabContentKey(before.content) : null;
       const routeKey = routeKeyRef.current;
       if (focused && focusedKey !== beforeKey && focusedKey !== routeKey) {
-        // A draft's tab turning into its thread replaces the draft's history entry.
         const promoted =
           before?.id === focused.id &&
           before.content.kind === "chat" &&
