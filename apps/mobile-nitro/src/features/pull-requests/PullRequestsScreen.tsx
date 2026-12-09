@@ -2,6 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import {
   distinctIgnoringCase,
   filterPullRequestList,
+  pullRequestListCoveredRepositories,
   pullRequestListFacets,
   pullRequestListRowsAreEqual,
   pullRequestProjectChoices,
@@ -224,6 +225,10 @@ export function PullRequestsScreen() {
   );
   const list = usePullRequestList(targets, environments);
   const listing = list.listing;
+  const coveredRepositories = useMemo(
+    () => pullRequestListCoveredRepositories(list.answeredHeads, allProjects, connectedIds),
+    [allProjects, connectedIds, list.answeredHeads],
+  );
 
   const entries = useMemo(
     () =>
@@ -236,8 +241,9 @@ export function PullRequestsScreen() {
             query,
             listing.localSearchHosts,
             connectedIds,
+            coveredRepositories,
           ),
-    [connectedIds, controls, listing, query],
+    [connectedIds, controls, coveredRepositories, listing, query],
   );
 
   // Labels and authors seen in this environment scope stay offered after the rows that carried
@@ -391,12 +397,13 @@ export function PullRequestsScreen() {
                 selectedPrKey === `${entry.environmentId}:${entry.repository}:${entry.number}`,
             },
           }))),
-      ...((list.hasMore || list.loadMoreError !== null) && entries.length > 0
+      // Filters can hide every row of a loaded page, so the footer follows the unfiltered listing.
+      ...((list.hasMore || list.loadMoreError !== null) && listing !== null
         ? [
             {
               type: "more" as const,
               // Each page mounts a new footer, so one still in view asks for the next.
-              key: `more:${entries.length}:${list.loadMoreError === null ? "" : "error"}`,
+              key: `more:${listing.entries.length}:${list.loadMoreError === null ? "" : "error"}`,
               data: { loading: list.loadingMore, error: list.loadMoreError },
             },
           ]
@@ -422,6 +429,7 @@ export function PullRequestsScreen() {
     list.hasMore,
     list.loadMoreError,
     list.loadingMore,
+    listing,
     notices,
     rows,
     selectedPrKey,

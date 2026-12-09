@@ -6,6 +6,7 @@
  * run order does not pick the cheaper arm; only Claude agents are priced.
  */
 import * as NodeFS from "node:fs";
+import * as NodeURL from "node:url";
 import * as NodeUtil from "node:util";
 
 import * as Schema from "effect/Schema";
@@ -27,7 +28,7 @@ const { values, positionals } = NodeUtil.parseArgs({
     "shell-model": { type: "string", default: "claude-haiku-5-5" },
     cases: {
       type: "string",
-      default: new URL("./cases/pr-tools-vs-cli.ndjson", import.meta.url).pathname,
+      default: NodeURL.fileURLToPath(new URL("./cases/pr-tools-vs-cli.ndjson", import.meta.url)),
     },
   },
 });
@@ -95,7 +96,9 @@ const graded = positionals.flatMap((file) =>
         pastedText(testCase),
         worldFilePaths(testCase),
       );
-      return { ...row, pass: checks.every((check) => check.pass) };
+      // A sample stopped early never finished its turn, so it cannot pass however it regrades.
+      const pass = row.stopReason !== "failed_early" && checks.every((check) => check.pass);
+      return { ...row, pass };
     }),
 );
 // A row whose case is not in --cases cannot be regraded, so it stays out of every number.

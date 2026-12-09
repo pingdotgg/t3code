@@ -199,7 +199,8 @@ import {
 } from "../speech/readAloudHighlight";
 
 it("paints the block and the repeated word being read aloud, and clears them on stop", async () => {
-  const markdown = "Intro.\n\n- The cat saw the **cat** nap.\n  - nested cat";
+  const markdown =
+    "Status amber complete.\n\nStatus cedar complete.\n\n- The cat saw the **cat** nap.\n  - nested cat";
   await using _screen = await render(
     <div ref={readAloudHighlightRoot("reply")}>
       <ChatMarkdown cwd={undefined} text={markdown} />
@@ -210,10 +211,19 @@ it("paints the block and the repeated word being read aloud, and clears them on 
     provider: "system",
   });
   await vi.waitFor(() => expect(readAloudController.getSnapshot().status).toBe("playing"));
+  // The read-aloud ::highlight rules match only under this marker, set before the first word.
+  const marked = () => document.documentElement.hasAttribute("data-read-aloud-highlights");
+  expect(marked()).toBe(true);
   const spoken = readAloudText(markdown, true);
+  const painted = (name: string) => [...(CSS.highlights.get(name) ?? [])].map(String);
+  for (const word of ["amber", "cedar"]) {
+    const start = spoken.indexOf(word);
+    await act(() => readAloudWords.emit({ start, end: start + word.length }));
+    expect(painted("t3-read-aloud-block")).toEqual([`Status ${word} complete.`]);
+    expect(painted("t3-read-aloud-word")).toEqual([word]);
+  }
   const second = spoken.indexOf("cat nap");
   await act(() => readAloudWords.emit({ start: second, end: second + 3 }));
-  const painted = (name: string) => [...(CSS.highlights.get(name) ?? [])].map(String);
   expect(painted("t3-read-aloud-word")).toEqual(["cat"]);
   expect(
     [...(CSS.highlights.get("t3-read-aloud-word") ?? [])][0]?.startContainer.parentElement?.tagName,
@@ -221,6 +231,7 @@ it("paints the block and the repeated word being read aloud, and clears them on 
   expect(painted("t3-read-aloud-block")).toEqual(["The cat saw the cat nap."]);
   readAloudController.stop();
   await reading;
+  expect(marked()).toBe(false);
   expect(painted("t3-read-aloud-word")).toEqual([]);
   expect(painted("t3-read-aloud-block")).toEqual([]);
 });
@@ -258,6 +269,9 @@ it("reads from a clicked block or a selected point only while that reply is read
 
   const part = screen.getByText("part").element().firstChild;
   expect(part && readAloudSourceAt("reply", markdown, part, 2)).toBe(markdown.indexOf("part"));
+  // A list item's source range must not pull a later word back to the item's start.
+  const item = screen.getByText("Second item").element().firstChild;
+  expect(item && readAloudSourceAt("reply", markdown, item, 7)).toBe(markdown.lastIndexOf("item"));
   // Cells hold no whitespace between them; a cell's word must not run into its neighbors.
   const cell = screen.getByText("Edit", { exact: true }).element().firstChild;
   expect(cell && readAloudSourceAt("reply", markdown, cell, 0)).toBe(markdown.indexOf("Edit"));
@@ -1033,5 +1047,22 @@ describe("ChatMarkdown copy of line breaks", () => {
 
       expect(chatMarkdownClipboardPayload(selection)?.text).toBe("first line\nsecond line");
     },
+  );
+});
+
+it("reads a list item's word from its text, not from a formula's TeX beside it", async () => {
+  settingsOverrides.mathRenderingEnabled = true;
+  const markdown = "- alpha $x$ x";
+  await using _screen = await render(
+    <div ref={readAloudHighlightRoot("reply")}>
+      <ChatMarkdown cwd={undefined} text={markdown} />
+    </div>,
+  );
+  const item = document.querySelector("li")!;
+  const last = [...item.childNodes].findLast(
+    (node) => node instanceof Text && node.data.includes("x"),
+  );
+  expect(last && readAloudSourceAt("reply", markdown, last, (last as Text).data.indexOf("x"))).toBe(
+    markdown.lastIndexOf("x"),
   );
 });

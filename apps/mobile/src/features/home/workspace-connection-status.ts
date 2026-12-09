@@ -5,6 +5,10 @@ import type { WorkspaceState } from "../../state/workspaceModel";
 
 export type { WorkspaceConnectionStatusPresentation } from "@t3tools/client-runtime/state/workspace";
 
-export function workspaceConnectionStatusPresentation(state: WorkspaceState, resolve = m) {
-  return Workspace.workspaceConnectionStatusPresentation(state, resolve);
+export function workspaceConnectionStatusPresentation(
+  state: WorkspaceState,
+  resolve = m,
+  syncingRows = false,
+) {
+  return Workspace.workspaceConnectionStatusPresentation(state, resolve, syncingRows);
 }
