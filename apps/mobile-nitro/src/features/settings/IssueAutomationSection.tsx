@@ -3,6 +3,7 @@ import { availableIssueAutomationContainers } from "@t3tools/client-runtime/stat
 import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type {
   EnvironmentId,
+  IssueAutomationOption,
   IssueAutomationRule,
   IssueTrackerKind,
   StandaloneIssueTrackerDescriptor,
@@ -18,7 +19,7 @@ import { issueTrackerEnvironment, useSourceControlQuery } from "../../state/sour
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { chooseOption } from "../../ui/uikit.ts";
-import { Note, ToggleRow } from "./controls.tsx";
+import { FieldRow, Note, ToggleRow } from "./controls.tsx";
 
 type Container = NonNullable<StandaloneIssueTrackerDescriptor["automationContainer"]>;
 
@@ -34,27 +35,16 @@ export function IssueAutomationSection(props: {
   const overview = useSourceControlQuery(
     issueTrackerEnvironment.automation({ environmentId, input: {} }),
   );
-  const catalog = useSourceControlQuery(
-    issueTrackerEnvironment.automationCatalog({ environmentId, input: { tracker } }),
-  );
   const canSave = useAtomValue(
     issueTrackerEnvironment.saveAutomation.permissionAtom(environmentId),
   );
   const allowed = props.canWrite && canSave;
   const [draft, setDraft] = useState<IssueAutomationRule | null>(null);
   const rules = (overview.data?.rules ?? []).filter((rule) => rule.tracker === tracker);
-  const workspace = catalog.data?.workspace;
-  const available = availableIssueAutomationContainers(catalog.data, rules);
+  const [adding, setAdding] = useState(false);
   const team = container === "team";
   const addLabel = team ? m(msg("Add team")) : m(msg("Add board"));
-  const add = async () => {
-    if (workspace === undefined) return;
-    const selected = await chooseOption(
-      addLabel,
-      available.map((option) => ({ title: option.name, selected: false })),
-    );
-    const option = available[selected];
-    if (option === undefined) return;
+  const select = (option: IssueAutomationOption, workspace: string) => {
     setDraft({
       id: randomUUID(),
       enabled: true,
@@ -64,6 +54,7 @@ export function IssueAutomationSection(props: {
       containerName: option.name,
       mappings: {},
     });
+    setAdding(false);
   };
   return (
     <>
@@ -75,8 +66,8 @@ export function IssueAutomationSection(props: {
           title={addLabel}
           icon="plus"
           tint={theme.primary}
-          disabled={!allowed || draft !== null || catalog.isPending || available.length === 0}
-          onPress={() => void add()}
+          disabled={!allowed || draft !== null || adding}
+          onPress={() => setAdding(true)}
         />
         {overview.error !== null ? (
           <GroupedRow
@@ -86,25 +77,17 @@ export function IssueAutomationSection(props: {
             onPress={overview.refresh}
           />
         ) : null}
-        {catalog.error !== null ? (
-          <GroupedRow
-            icon="arrow.clockwise"
-            title={m(msg("Retry"))}
-            subtitle={catalog.error}
-            onPress={catalog.refresh}
-          />
-        ) : null}
-        {catalog.isPending ? <GroupedRow title={m(msg("Loading…"))} /> : null}
-        {catalog.data !== null && !catalog.isPending && available.length === 0 ? (
-          <GroupedRow
-            title={
-              team
-                ? m(msg("Every team already has a rule."))
-                : m(msg("Every board already has a rule."))
-            }
-          />
-        ) : null}
       </GroupedSection>
+      {adding && allowed ? (
+        <ContainerPicker
+          environmentId={environmentId}
+          tracker={tracker}
+          team={team}
+          rules={rules}
+          onSelect={select}
+          onCancel={() => setAdding(false)}
+        />
+      ) : null}
       {draft === null ? null : (
         <RuleEditor
           key={draft.id}
@@ -131,6 +114,86 @@ export function IssueAutomationSection(props: {
         />
       ))}
     </>
+  );
+}
+
+function ContainerPicker(props: {
+  readonly environmentId: EnvironmentId;
+  readonly tracker: IssueTrackerKind;
+  readonly team: boolean;
+  readonly rules: ReadonlyArray<IssueAutomationRule>;
+  readonly onSelect: (option: IssueAutomationOption, workspace: string) => void;
+  readonly onCancel: () => void;
+}) {
+  const m = useMessages();
+  const { environmentId, tracker, team, rules } = props;
+  const [search, setSearch] = useState("");
+  const [page, setPage] = useState<{ readonly query: string; readonly cursor?: string }>({
+    query: "",
+  });
+  const catalog = useSourceControlQuery(
+    issueTrackerEnvironment.automationCatalog({
+      environmentId,
+      input: {
+        tracker,
+        ...(page.query ? { query: page.query } : {}),
+        ...(page.cursor ? { cursor: page.cursor } : {}),
+      },
+    }),
+  );
+  const available = availableIssueAutomationContainers(catalog.data, rules);
+  const next = catalog.data?.nextCursor ?? null;
+  const changed = search.trim() !== page.query;
+  const workspace = catalog.data?.workspace;
+  return (
+    <GroupedSection title={team ? m(msg("Add team")) : m(msg("Add board"))}>
+      <FieldRow
+        placeholder={team ? m(msg("Search teams")) : m(msg("Search boards"))}
+        defaultValue=""
+        onChange={setSearch}
+      />
+      <GroupedRow
+        title={m(msg("Search"))}
+        icon="magnifyingglass"
+        disabled={!changed}
+        onPress={() => setPage({ query: search.trim() })}
+      />
+      {catalog.error !== null ? (
+        <GroupedRow
+          title={m(msg("Retry"))}
+          icon="arrow.clockwise"
+          subtitle={catalog.error}
+          onPress={catalog.refresh}
+        />
+      ) : null}
+      {catalog.isPending ? <GroupedRow title={m(msg("Loading…"))} /> : null}
+      {!changed && workspace !== undefined
+        ? available.map((option) => (
+            <GroupedRow
+              key={option.id}
+              title={option.name}
+              onPress={() => props.onSelect(option, workspace)}
+            />
+          ))
+        : null}
+      {!changed && next !== null ? (
+        <GroupedRow
+          title={m(msg("Next page"))}
+          onPress={() => setPage({ ...page, cursor: next })}
+        />
+      ) : null}
+      {!changed && page.cursor !== undefined ? (
+        <GroupedRow title={m(msg("First page"))} onPress={() => setPage({ query: page.query })} />
+      ) : null}
+      {!changed &&
+      !catalog.isPending &&
+      catalog.error === null &&
+      available.length === 0 &&
+      next === null ? (
+        <GroupedRow title={team ? m(msg("No matching teams.")) : m(msg("No matching boards."))} />
+      ) : null}
+      <GroupedRow title={m(msg("Cancel"))} onPress={props.onCancel} />
+    </GroupedSection>
   );
 }
 

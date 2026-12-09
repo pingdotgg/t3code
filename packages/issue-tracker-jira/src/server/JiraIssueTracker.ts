@@ -44,13 +44,15 @@ const DESCRIPTOR: StandaloneIssueTrackerDescriptor = {
 
 /** `https://<site>.atlassian.net/browse/<PROJECT>-<n>`, keeping the site as the workspace. */
 export function parseJiraIssueUrl(url: URL) {
-  const site = url.hostname.toLowerCase();
-  if (url.protocol !== "https:" || !site.endsWith(`.${DESCRIPTOR.host}`)) return null;
+  if (url.protocol !== "https:" || !url.hostname.toLowerCase().endsWith(`.${DESCRIPTOR.host}`))
+    return null;
   const [, resource, rawKey] = url.pathname.split("/");
   if (resource !== "browse" || rawKey === undefined) return null;
   const key = rawKey.toUpperCase();
   const scope = /^([A-Z][A-Z0-9_]*)-[1-9][0-9]*$/.exec(key)?.[1];
-  return scope === undefined ? null : { host: DESCRIPTOR.host, workspace: site, scope, key };
+  return scope === undefined
+    ? null
+    : { host: DESCRIPTOR.host, workspace: url.host.toLowerCase(), scope, key };
 }
 
 /** No reactions or development panel: Jira Cloud's public API serves neither. */
@@ -357,16 +359,38 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, JiraApi.JiraA
         ),
       );
 
+    const boardDiscoveryForbidden = ({ operation, cause }: IssueTrackerError) =>
+      operation === "boards" &&
+      typeof cause === "object" &&
+      cause !== null &&
+      "status" in cause &&
+      cause.status === 403;
+
     /** A project key's boards, or the project itself when it has none. */
     const projectContainers = Effect.fn("JiraIssueTracker.projectContainers")(function* (
       key: string,
+      startAt: number,
     ) {
       const project = yield* whenFound(jira.project(key));
-      if (project === null) return [];
-      const { boards } = yield* jira.boards({ projectKey: key, startAt: 0 });
-      return boards.length > 0
-        ? boards.map(boardOption)
-        : [{ id: `${PROJECT_CONTAINER}${key}`, name: `${project.name} (${key})` }];
+      if (project === null) return null;
+      // A Service Management account can read projects without access to the Agile API.
+      const page = yield* jira.boards({ projectKey: key, startAt }).pipe(
+        Effect.catchIf(
+          (error) => project.projectTypeKey === "service_desk" && boardDiscoveryForbidden(error),
+          () => Effect.succeed(null),
+        ),
+      );
+      return {
+        containers:
+          page !== null && (startAt > 0 || page.boards.length > 0)
+            ? page.boards.map(boardOption)
+            : [{ id: `${PROJECT_CONTAINER}${key}`, name: `${project.name} (${key})` }],
+        next:
+          page === null || page.isLast || page.boards.length === 0
+            ? null
+            : startAt + page.boards.length,
+        boardDiscoveryForbidden: page === null,
+      };
     });
 
     /** The status id of each key, read in batches; a key Jira says does not exist is left out. */
@@ -401,33 +425,64 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, JiraApi.JiraA
 
       automation: {
         listContainers: Effect.fn("JiraIssueTracker.listContainers")(function* (input) {
-          const startAt = input.cursor === undefined ? 0 : Number(input.cursor);
-          if (!Number.isSafeInteger(startAt) || startAt < 0)
-            return yield* JiraApi.fail("listContainers", "failed", "Invalid Jira board page.");
           const query = input.query?.trim() || undefined;
-          const [workspace, page, byKey] = yield* Effect.all(
+          const key = query !== undefined && PROJECT_KEY.test(query) ? query.toUpperCase() : null;
+          // Track the name and project-key searches independently. A plain cursor is name-only.
+          const [nameOffset = "0", projectOffset, ...extra] = input.cursor?.split(":") ?? [];
+          const nameStart =
+            nameOffset === "" && projectOffset !== undefined ? null : Number(nameOffset);
+          const projectStart =
+            projectOffset !== undefined
+              ? Number(projectOffset)
+              : input.cursor === undefined
+                ? 0
+                : null;
+          if (
+            extra.length > 0 ||
+            (nameStart !== null && (!Number.isSafeInteger(nameStart) || nameStart < 0)) ||
+            (projectOffset !== undefined && (key === null || !/^\d+$/u.test(projectOffset))) ||
+            (projectStart !== null && (!Number.isSafeInteger(projectStart) || projectStart < 0))
+          ) {
+            return yield* JiraApi.fail("listContainers", "failed", "Invalid Jira board page.");
+          }
+          const [workspace, nameRead, byKey] = yield* Effect.all(
             [
               site,
-              jira.boards({ name: query, startAt }),
-              // A project key also finds the project's boards, whatever they are named.
-              startAt === 0 && query !== undefined && PROJECT_KEY.test(query)
-                ? projectContainers(query.toUpperCase())
-                : Effect.succeed([]),
+              nameStart === null
+                ? Effect.succeed(null)
+                : jira.boards({ name: query, startAt: nameStart }).pipe(Effect.result),
+              key !== null && projectStart !== null
+                ? projectContainers(key, projectStart)
+                : Effect.succeed(null),
             ],
             { concurrency: "unbounded" },
           );
+          if (
+            nameRead?._tag === "Failure" &&
+            !(byKey?.boardDiscoveryForbidden && boardDiscoveryForbidden(nameRead.failure))
+          )
+            return yield* nameRead.failure;
+          const page = nameRead?._tag === "Success" ? nameRead.success : null;
           const containers = [
             ...new Map(
-              [...byKey, ...page.boards.map(boardOption)]
+              [...(byKey?.containers ?? []), ...(page?.boards.map(boardOption) ?? [])]
                 .filter((option) => option.name.trim().length > 0)
                 .map((option) => [option.id, option]),
             ).values(),
           ];
+          const nextName =
+            nameStart === null || page === null || page.isLast || page.boards.length === 0
+              ? null
+              : nameStart + page.boards.length;
           return {
             workspace,
             containers,
             nextCursor:
-              page.isLast || page.boards.length === 0 ? null : String(startAt + page.boards.length),
+              byKey?.next == null
+                ? nextName === null
+                  ? null
+                  : String(nextName)
+                : `${nextName ?? ""}:${byKey.next}`,
           };
         }),
         getContainer: Effect.fn("JiraIssueTracker.getContainer")(function* (containerId) {

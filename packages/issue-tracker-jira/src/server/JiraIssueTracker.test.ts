@@ -507,6 +507,57 @@ describe("Jira board status rules", () => {
     }),
   );
 
+  it.effect("continues project-key results after the name results end", () =>
+    Effect.gen(function* () {
+      const { tracker, requests } = fakeJira(
+        {
+          "GET /rest/agile/1.0/board": ({ query }) => {
+            if (query.get("projectKeyOrId") !== "OPS") {
+              return { values: [board(90, "Ops review")], isLast: true };
+            }
+            return query.get("startAt") === "0"
+              ? { values: [board(31, "Triage", "OPS")], isLast: false }
+              : { values: [board(32, "Escalations", "OPS")], isLast: true };
+          },
+          "GET /rest/api/3/project/OPS": () => ({ key: "OPS", name: "Operations" }),
+        },
+        credential,
+      );
+      const automation = automationOf(yield* tracker);
+      const first = yield* automation.listContainers({ query: "OPS" });
+      expect(first.containers.map((container) => container.id)).toEqual(["31", "90"]);
+      if (first.nextCursor === null) throw new Error("Missing project board page");
+      expect(yield* automation.listContainers({ query: "OPS", cursor: first.nextCursor })).toEqual({
+        workspace: SITE,
+        containers: [{ id: "32", name: "Escalations (OPS)" }],
+        nextCursor: null,
+      });
+      expect(requests.at(-1)?.query.get("projectKeyOrId")).toBe("OPS");
+      expect(requests.at(-1)?.query.get("startAt")).toBe("1");
+      expect(requests.filter((request) => request.query.has("name"))).toHaveLength(1);
+    }),
+  );
+
+  it.effect("surfaces board access errors for a project outside Service Management", () =>
+    Effect.gen(function* () {
+      const { tracker } = fakeJira(
+        {
+          "GET /rest/agile/1.0/board": () =>
+            Response.json({ errorMessages: ["Board access denied."] }, { status: 403 }),
+          "GET /rest/api/3/project/OPS": () => ({
+            key: "OPS",
+            name: "Operations",
+            projectTypeKey: "software",
+          }),
+        },
+        credential,
+      );
+      const automation = automationOf(yield* tracker);
+      const error = yield* automation.listContainers({ query: "OPS" }).pipe(Effect.flip);
+      expect(error.detail).toBe("Board access denied.");
+    }),
+  );
+
   it.effect("reads a board's statuses from its column mapping", () =>
     Effect.gen(function* () {
       const { tracker } = fakeJira(
@@ -624,14 +675,24 @@ describe("Jira board status rules", () => {
     }),
   );
 
-  it.effect(
-    "offers a Service Management project without boards, with its issue types' statuses",
-    () =>
+  it.effect.each([200, 403])(
+    "offers a Service Management project and its issue types' statuses when boards return %s",
+    (status) =>
       Effect.gen(function* () {
         const { tracker, requests } = fakeJira(
           {
-            "GET /rest/agile/1.0/board": () => ({ values: [], isLast: true }),
-            "GET /rest/api/3/project/HELP": () => ({ key: "HELP", name: "Help Center" }),
+            "GET /rest/agile/1.0/board": () =>
+              status === 403
+                ? Response.json(
+                    { errorMessages: ["Your account cannot access Jira Software."] },
+                    { status },
+                  )
+                : { values: [], isLast: true },
+            "GET /rest/api/3/project/HELP": () => ({
+              key: "HELP",
+              name: "Help Center",
+              projectTypeKey: "service_desk",
+            }),
             "GET /rest/api/3/project/HELP/statuses": () => [
               {
                 id: "10001",
@@ -697,6 +758,9 @@ describe("Jira board status rules", () => {
         scope: "ENG",
         key: "ENG-7",
       });
+      expect(
+        api.parseIssueUrl?.(new URL("https://acme.atlassian.net:8443/browse/ENG-7")),
+      ).toMatchObject({ workspace: `${SITE}:8443` });
       expect(api.parseIssueUrl?.(new URL("http://acme.atlassian.net/browse/ENG-7"))).toBeNull();
       expect(api.parseIssueUrl?.(new URL("https://acme.atlassian.net/jira/ENG-7"))).toBeNull();
     }),

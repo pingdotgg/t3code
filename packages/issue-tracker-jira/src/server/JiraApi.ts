@@ -60,6 +60,12 @@ const History = Schema.Struct({
 });
 export type JiraHistory = typeof History.Type;
 
+const Project = Schema.Struct({
+  key: Schema.String,
+  name: Schema.String,
+  projectTypeKey: Schema.optional(Schema.String),
+});
+
 const IssueProject = Schema.Struct({
   key: Schema.String,
   projectTypeKey: Schema.optional(Schema.String),
@@ -275,9 +281,7 @@ export class JiraApi extends Context.Service<
     readonly status: (
       id: string,
     ) => Effect.Effect<{ readonly id: string; readonly name: string }, IssueTrackerError>;
-    readonly project: (
-      key: string,
-    ) => Effect.Effect<{ readonly key: string; readonly name: string }, IssueTrackerError>;
+    readonly project: (key: string) => Effect.Effect<typeof Project.Type, IssueTrackerError>;
     /** A project's statuses, one list per issue type, each in its workflow's order. */
     readonly projectStatuses: (
       key: string,
@@ -341,6 +345,7 @@ export const make = Effect.gen(function* () {
         (response.status === 403
           ? "This Jira account is not allowed to do that."
           : `Jira returned HTTP ${response.status}.`),
+      { cause: { status: response.status } },
     );
   });
 
@@ -674,7 +679,7 @@ export const make = Effect.gen(function* () {
     });
 
   const project: JiraApi["Service"]["project"] = (key) =>
-    send("project", Schema.Struct({ key: Schema.String, name: Schema.String }), {
+    send("project", Project, {
       method: "GET",
       path: `/rest/api/3/project/${encodeURIComponent(key)}`,
     });
