@@ -148,6 +148,8 @@ function curatedCauseMessages(cause: unknown): {
         case "CodexGoalObjectiveTooLongError":
         case "CodexAppServerUnresponsiveError":
         case "CodexAppServerRetiredError":
+        case "ContextAgentExecutableMissingError":
+        case "ContextAgentAppUnreachableError":
         case "ProviderSetupError":
         case "ProviderAdapterThreadInUseError":
         case "ProviderCompactionUnsupportedError":

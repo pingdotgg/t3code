@@ -152,6 +152,24 @@ it("tells the user to sign in only when an ACP agent answers auth_required", () 
   assert.isUndefined(knownProviderFailureMessage(sessionOpenFailure(-32603)));
 });
 
+it("says why a context-agent session could not open", () => {
+  const missing = {
+    _tag: "ContextAgentExecutableMissingError",
+    message:
+      "The context-agent executable `context-agent` was not found. Install context-agent, or set its path in the provider settings.",
+  };
+  const failure = {
+    _tag: "ProviderSessionOpenError",
+    cause: new ProviderAdapter.ProviderAdapterOpenSessionError({
+      driver: ProviderDriverKind.make("contextAgent"),
+      providerSessionId: ProviderSessionId.make("provider-session:context-agent"),
+      cause: { _tag: "AcpSpawnError", command: "context-agent", cause: missing },
+    }),
+  };
+
+  assert.equal(makeProviderFailure({ cause: Cause.fail(failure) }).message, missing.message);
+});
+
 it("surfaces Codex managed requirements rejections for simple and compound policy variants", () => {
   const codexRejection = (message: string) =>
     new ProviderAdapter.ProviderAdapterTurnStartError({

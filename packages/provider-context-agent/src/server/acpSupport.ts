@@ -251,11 +251,28 @@ export const CONTEXT_AGENT_CLIENT_CAPABILITIES_META = {
 /** context-agent answers a cancelled prompt only when the next prompt arrives. */
 export const CONTEXT_AGENT_ACP_CANCEL_BEHAVIOR = "wait-for-prompt" as const;
 
+/** The engine's command: the configured one, or `context-agent` on PATH. */
+export const contextAgentCommand = (settings: Pick<ContextAgentSettings, "command">): string =>
+  settings.command.trim() || "context-agent";
+
+/**
+ * The bridge's arguments. `acp` talks to the app on 127.0.0.1 at its `--port`, 5173 without one,
+ * so it gets the port of the App URL that the status and the session's preflight ask.
+ */
+export const contextAgentAcpArgs = (appUrl: string): ReadonlyArray<string> => {
+  const trimmed = appUrl.trim();
+  const url = URL.canParse(trimmed) ? new URL(trimmed) : undefined;
+  if (url === undefined || (url.protocol !== "http:" && url.protocol !== "https:")) {
+    return ["acp"];
+  }
+  return ["acp", "--port", url.port || (url.protocol === "https:" ? "443" : "80")];
+};
+
 interface ContextAgentAcpRuntimeInput extends Omit<
   AcpSessionRuntime.AcpSessionRuntimeOptions,
   "authMethodId" | "authenticateOnAuthRequired" | "spawn" | "cancelBehavior"
 > {
-  readonly contextAgentSettings: Pick<ContextAgentSettings, "command">;
+  readonly contextAgentSettings: Pick<ContextAgentSettings, "command" | "appUrl">;
   readonly environment?: NodeJS.ProcessEnv;
 }
 
@@ -271,8 +288,8 @@ export const makeContextAgentAcpRuntime = Effect.fn("makeContextAgentAcpRuntime"
     AcpSessionRuntime.layer({
       ...runtimeOptions,
       spawn: {
-        command: contextAgentSettings.command || "context-agent",
-        args: ["acp"],
+        command: contextAgentCommand(contextAgentSettings),
+        args: contextAgentAcpArgs(contextAgentSettings.appUrl),
         cwd: input.cwd,
         env: { ...environment },
       },

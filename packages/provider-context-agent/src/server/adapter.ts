@@ -50,14 +50,17 @@ import {
   contextAgentSteersWithPrompt,
   CONTEXT_AGENT_WORK_NOTIFICATION,
   ContextAgentAgents,
+  contextAgentCommand,
   ContextAgentWork,
   makeContextAgentAcpRuntime,
 } from "./acpSupport.ts";
 import {
+  checkContextAgentAppAnswers,
   postContextAgentSessionClosed,
   postContextAgentSessionModel,
   postContextAgentSessionTitle,
   type ContextAgentEngineCatalog,
+  type ContextAgentExecutableMissingError,
   type ContextAgentSessionModel,
 } from "./status.ts";
 
@@ -73,6 +76,8 @@ export interface ContextAgentAdapterV2Options {
   /** The engine's catalog, as the status probe last saw it, keyed by T3 slug. */
   readonly engineCatalog: () => Effect.Effect<ContextAgentEngineCatalog>;
   readonly httpClient: HttpClient.HttpClient;
+  /** Finds the engine's executable with the environment the bridge spawns with. */
+  readonly findExecutable: Effect.Effect<string, ContextAgentExecutableMissingError>;
   /** Shows what the engine does between turns: the board calling the planner, a wake. */
   readonly continuationRequests?: Parameters<typeof makeAcpAdapterV2>[0]["continuationRequests"];
   readonly nativeLogging?: Parameters<typeof makeAcpAdapterV2>[0]["nativeLogging"];
@@ -155,6 +160,24 @@ const applyContextAgentModelSelection = Effect.fn("applyContextAgentModelSelecti
   return model?.model;
 });
 
+/**
+ * Says why a session cannot open before the bridge is spawned. Without its executable the spawn
+ * fails, and without the app the bridge exits; neither says so in words T3 can show.
+ */
+export const preflightContextAgentSession = (
+  options: Pick<ContextAgentAdapterV2Options, "findExecutable" | "httpClient" | "settings">,
+): Effect.Effect<void, EffectAcpErrors.AcpSpawnError> =>
+  options.findExecutable.pipe(
+    Effect.andThen(checkContextAgentAppAnswers(options.httpClient, options.settings.appUrl)),
+    Effect.mapError(
+      (cause) =>
+        new EffectAcpErrors.AcpSpawnError({
+          command: contextAgentCommand(options.settings),
+          cause,
+        }),
+    ),
+  );
+
 export function makeContextAgentAcpAdapterFlavor(
   options: ContextAgentAdapterV2Options,
 ): AcpAdapterV2Flavor {
@@ -171,20 +194,23 @@ export function makeContextAgentAcpAdapterFlavor(
       disabledSkills,
       ...input
     }) =>
-      Effect.flatMap(engineSelectionFor(options, modelSelection), (model) =>
-        makeContextAgentAcpRuntime({
-          ...input,
-          // The engine leaves the skills turned off in T3 out of the conversation's runs.
-          sessionMeta: () => ({
-            "context-agent": {
-              permissionMode: contextAgentModeForPolicy(runtimePolicy),
-              ...(model === null ? {} : { model }),
-              ...(disabledSkills === undefined ? {} : { disabledSkills }),
-            },
+      preflightContextAgentSession(options).pipe(
+        Effect.andThen(engineSelectionFor(options, modelSelection)),
+        Effect.flatMap((model) =>
+          makeContextAgentAcpRuntime({
+            ...input,
+            // The engine leaves the skills turned off in T3 out of the conversation's runs.
+            sessionMeta: () => ({
+              "context-agent": {
+                permissionMode: contextAgentModeForPolicy(runtimePolicy),
+                ...(model === null ? {} : { model }),
+                ...(disabledSkills === undefined ? {} : { disabledSkills }),
+              },
+            }),
+            contextAgentSettings: options.settings,
+            environment: { ...options.environment, ...processEnvironment },
           }),
-          contextAgentSettings: options.settings,
-          environment: { ...options.environment, ...processEnvironment },
-        }),
+        ),
       ),
     // The engine applies the thread's mode itself; T3 sends it as the ACP session mode.
     lockSessionModeToPolicy: true,
@@ -303,6 +329,7 @@ export const makeContextAgentAdapterV2Driver = (options: {
   readonly settings: ContextAgentSettings;
   readonly httpClient: HttpClient.HttpClient;
   readonly engineCatalog: () => Effect.Effect<ContextAgentEngineCatalog>;
+  readonly findExecutable: Effect.Effect<string, ContextAgentExecutableMissingError>;
 }): ProviderAdapterDriver<ContextAgentSettings, ContextAgentAdapterV2DriverEnv> => ({
   driverKind: CONTEXT_AGENT_DRIVER_KIND,
   configSchema: ContextAgentSettings,
@@ -320,6 +347,7 @@ export const makeContextAgentAdapterV2Driver = (options: {
         selfInvocation,
         httpClient: options.httpClient,
         engineCatalog: options.engineCatalog,
+        findExecutable: options.findExecutable,
         continuationRequests: yield* ProviderContinuationRequests.ProviderContinuationRequests,
         nativeLogging: (threadId) =>
           makeNativeLogger({

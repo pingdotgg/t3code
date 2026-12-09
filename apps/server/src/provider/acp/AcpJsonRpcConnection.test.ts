@@ -671,7 +671,7 @@ describe("AcpSessionRuntime", () => {
     () => {
       const requestEvents: Array<AcpSessionRuntime.AcpSessionRequestLogEvent> = [];
       const tempDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "acp-runtime-"));
-      // The bridge runs as `<command> acp`; the mock agent ignores the argument.
+      // The bridge runs as `<command> acp --port <port>`; the mock agent ignores the arguments.
       const command = NodePath.join(tempDir, "context-agent");
       NodeFS.writeFileSync(
         command,
@@ -680,7 +680,7 @@ describe("AcpSessionRuntime", () => {
       );
       return Effect.gen(function* () {
         const runtime = yield* makeContextAgentAcpRuntime({
-          contextAgentSettings: { command },
+          contextAgentSettings: { command, appUrl: "http://127.0.0.1:5173" },
           environment: { T3_ACP_AUTH_METHOD_ID: "openai", T3_ACP_REQUIRE_AUTH: "1" },
           cwd: process.cwd(),
           clientInfo: { name: "t3-test", version: "0.0.0" },

@@ -8,13 +8,14 @@ import { ContextAgentSettings } from "../settings.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as HttpClient from "effect/http/HttpClient";
 
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import { type ContextAgentAdapterV2DriverEnv, makeContextAgentAdapterV2Driver } from "./adapter.ts";
-import { CONTEXT_AGENT_DRIVER_KIND } from "./acpSupport.ts";
+import { CONTEXT_AGENT_DRIVER_KIND, contextAgentCommand } from "./acpSupport.ts";
 import { makeContextAgentAuth } from "./auth.ts";
 import { followEngineModelChanges } from "./engineEvents.ts";
 import {
@@ -28,6 +29,7 @@ import {
   buildInitialContextAgentSnapshot,
   checkContextAgentProviderStatus,
   type ContextAgentEngineCatalog,
+  findContextAgentExecutable,
 } from "./status.ts";
 import { makeManagedServerProvider } from "@t3tools/provider-core/server/managedProvider";
 import {
@@ -77,6 +79,11 @@ export const ContextAgentDriver: ProviderDriver<ContextAgentSettings, ContextAge
     const httpClient = yield* HttpClient.HttpClient;
     const host = yield* ProviderHost.ProviderHost;
     const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const instanceEnvironment = yield* mergeProviderInstanceEnvironment(
+      environment,
+      yield* HostProcess.Environment,
+    );
     const continuationIdentity = defaultProviderContinuationIdentity({
       driverKind: CONTEXT_AGENT_DRIVER_KIND,
       instanceId,
@@ -93,6 +100,14 @@ export const ContextAgentDriver: ProviderDriver<ContextAgentSettings, ContextAge
       enabled,
       command: expandHomePath(config.command, yield* HostProcess.HomeDirectory),
     } satisfies ContextAgentSettings;
+    // Every session spawns the engine's bridge, so the status and each session start look for it.
+    const findExecutable = findContextAgentExecutable(
+      contextAgentCommand(effectiveConfig),
+      instanceEnvironment,
+    ).pipe(
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+      Effect.provideService(Path.Path, path),
+    );
     // The status probe learns which T3 slug runs on which engine selection.
     const engineCatalog = yield* Ref.make<ContextAgentEngineCatalog>(new Map());
     const resolveMaintenance = () => Effect.succeed(MAINTENANCE);
@@ -110,6 +125,7 @@ export const ContextAgentDriver: ProviderDriver<ContextAgentSettings, ContextAge
         effectiveConfig,
         httpClient,
         engineCatalog,
+        findExecutable,
       ).pipe(Effect.map(stampIdentity)),
     }).pipe(
       Effect.mapError(
@@ -126,10 +142,7 @@ export const ContextAgentDriver: ProviderDriver<ContextAgentSettings, ContextAge
     // Claude and Codex threads get the engine's Goal, board and memory tools from this server.
     const engineMcpServer = host.mcpServer?.(ENGINE_MCP_SERVER_NAME);
     const engineMcpToken = yield* engineMcpTokenFile({
-      environment: yield* mergeProviderInstanceEnvironment(
-        environment,
-        yield* HostProcess.Environment,
-      ),
+      environment: instanceEnvironment,
       home: yield* HostProcess.HomeDirectory,
     });
     const syncMcpServer =
@@ -168,6 +181,7 @@ export const ContextAgentDriver: ProviderDriver<ContextAgentSettings, ContextAge
       settings: effectiveConfig,
       httpClient,
       engineCatalog: () => Ref.get(engineCatalog),
+      findExecutable,
     })
       .create({
         instanceId,

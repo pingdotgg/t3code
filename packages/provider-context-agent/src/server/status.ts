@@ -11,9 +11,12 @@ import type {
 } from "@t3tools/contracts";
 import type { ContextAgentSettings } from "../settings.ts";
 import { createModelCapabilities } from "@t3tools/shared/model";
+import { resolveCommandPath } from "@t3tools/shared/shell";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import type * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
+import type * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as HttpClient from "effect/http/HttpClient";
@@ -132,6 +135,54 @@ export const fetchText = Effect.fn("contextAgent.fetchText")(function* (
     ),
   ).pipe(Effect.timeout(REQUEST_TIMEOUT));
 });
+
+/** The engine's executable is neither the configured file nor on PATH, so no session can open. */
+export class ContextAgentExecutableMissingError extends Schema.TaggedError<ContextAgentExecutableMissingError>()(
+  "ContextAgentExecutableMissingError",
+  { command: Schema.String },
+) {
+  override get message(): string {
+    return `The context-agent executable \`${this.command}\` was not found. Install context-agent, or set its path in the provider settings.`;
+  }
+}
+
+/** Nothing answers HTTP at the App URL: the app is not running there. */
+export class ContextAgentAppUnreachableError extends Schema.TaggedError<ContextAgentAppUnreachableError>()(
+  "ContextAgentAppUnreachableError",
+  { appUrl: Schema.String },
+) {
+  override get message(): string {
+    return `The context-agent app is not answering at ${this.appUrl}. Start the app, or check its App URL in the provider settings.`;
+  }
+}
+
+/** The engine's executable as the bridge's spawn finds it, with the same environment. */
+export const findContextAgentExecutable = Effect.fn("contextAgent.findExecutable")(function* (
+  command: string,
+  environment: NodeJS.ProcessEnv,
+): Effect.fn.Return<string, ContextAgentExecutableMissingError, FileSystem.FileSystem | Path.Path> {
+  const executable = yield* resolveCommandPath(command, { env: environment });
+  return executable ?? (yield* new ContextAgentExecutableMissingError({ command }));
+});
+
+/** A refused connection answers at once; a host that drops it should not hold a session open. */
+const APP_ANSWER_TIMEOUT = "5 seconds";
+
+/**
+ * Whether the app runs at the App URL. Any HTTP answer counts: an app older than `/api/version`
+ * answers it 404.
+ */
+export const checkContextAgentAppAnswers = (
+  httpClient: HttpClient.HttpClient,
+  appUrl: string,
+): Effect.Effect<void, ContextAgentAppUnreachableError> =>
+  Effect.scoped(
+    httpClient.execute(HttpClientRequest.get(`${normalizeAppUrl(appUrl)}/api/version`)),
+  ).pipe(
+    Effect.timeout(APP_ANSWER_TIMEOUT),
+    Effect.asVoid,
+    Effect.mapError(() => new ContextAgentAppUnreachableError({ appUrl: normalizeAppUrl(appUrl) })),
+  );
 
 /** The providers that run on a signed-in account; their model ids are unique across both. */
 const SUBSCRIPTION_PROVIDERS = ["openai", "anthropic"] as const;
@@ -542,8 +593,9 @@ export const buildInitialContextAgentSnapshot = (
   );
 
 /**
- * Asks the app's HTTP API for its model catalog, sign-in state and subscription quotas. The
- * first two failing means the app is not reachable; a failing catalog alone
+ * Finds the engine's executable, which every session spawns, then asks the app's HTTP API for its
+ * model catalog, sign-in state and subscription quotas. Without the executable the provider is not
+ * installed. The first two failing means the app is not reachable; a failing catalog alone
  * keeps the last learned slug map and falls back to the "Default" model.
  */
 export const checkContextAgentProviderStatus = Effect.fn("checkContextAgentProviderStatus")(
@@ -551,6 +603,7 @@ export const checkContextAgentProviderStatus = Effect.fn("checkContextAgentProvi
     settings: ContextAgentSettings,
     httpClient: HttpClient.HttpClient,
     engineCatalog: Ref.Ref<ContextAgentEngineCatalog>,
+    findExecutable: Effect.Effect<string, ContextAgentExecutableMissingError>,
   ): Effect.fn.Return<ServerProviderDraft, never> {
     const checkedAt = DateTime.formatIso(yield* DateTime.now);
     if (!settings.enabled) {
@@ -560,6 +613,20 @@ export const checkContextAgentProviderStatus = Effect.fn("checkContextAgentProvi
         status: "warning",
         auth: { status: "unknown" },
         message: "context-agent is disabled in Context Agent settings.",
+      });
+    }
+
+    const missingExecutable = yield* Effect.match(findExecutable, {
+      onFailure: (error) => error,
+      onSuccess: () => undefined,
+    });
+    if (missingExecutable !== undefined) {
+      return snapshot(settings, checkedAt, {
+        installed: false,
+        version: null,
+        status: "error",
+        auth: { status: "unknown" },
+        message: missingExecutable.message,
       });
     }
 
@@ -573,7 +640,7 @@ export const checkContextAgentProviderStatus = Effect.fn("checkContextAgentProvi
         version: null,
         status: "error",
         auth: { status: "unknown" },
-        message: "The context-agent app is not reachable. Start the app to use this provider.",
+        message: new ContextAgentAppUnreachableError({ appUrl: normalizeAppUrl(appUrl) }).message,
       });
     }
 

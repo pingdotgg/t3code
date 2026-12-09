@@ -5,12 +5,14 @@ import * as Predicate from "effect/Predicate";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientError from "effect/http/HttpClientError";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import { ContextAgentSettings } from "../settings.ts";
 import {
   checkContextAgentProviderStatus,
   type ContextAgentEngineCatalog,
+  ContextAgentExecutableMissingError,
   type ContextAgentEngineModel,
   type ContextAgentSubscriptionQuota,
   contextAgentSubscriptions,
@@ -276,11 +278,56 @@ describe("context-agent status", () => {
   };
 
   const settings = decodeSettings({ enabled: true });
-  const check = (client: HttpClient.HttpClient) =>
+  const check = (
+    client: HttpClient.HttpClient,
+    findExecutable: Effect.Effect<string, ContextAgentExecutableMissingError> = Effect.succeed(
+      "/usr/local/bin/context-agent",
+    ),
+  ) =>
     Effect.gen(function* () {
       const catalog = yield* Ref.make<ContextAgentEngineCatalog>(new Map());
-      return yield* checkContextAgentProviderStatus(settings, client, catalog);
+      return yield* checkContextAgentProviderStatus(settings, client, catalog, findExecutable);
     });
+
+  it.effect("is not installed without the engine's executable, and asks the app nothing", () =>
+    Effect.gen(function* () {
+      const { client, asked } = app({ status: 200, body: {} }, "1.2.3");
+      const provider = yield* check(
+        client,
+        Effect.fail(new ContextAgentExecutableMissingError({ command: "context-agent" })),
+      );
+      assert.isFalse(provider.installed);
+      assert.strictEqual(provider.status, "error");
+      assert.strictEqual(
+        provider.message,
+        "The context-agent executable `context-agent` was not found. Install context-agent, or set its path in the provider settings.",
+      );
+      assert.deepEqual(asked, []);
+    }),
+  );
+
+  it.effect("names the App URL nothing answers at", () =>
+    Effect.gen(function* () {
+      const provider = yield* check(
+        HttpClient.make((request) =>
+          Effect.fail(
+            new HttpClientError.HttpClientError({
+              reason: new HttpClientError.TransportError({
+                request,
+                description: "connection refused",
+              }),
+            }),
+          ),
+        ),
+      );
+      assert.isTrue(provider.installed);
+      assert.strictEqual(provider.status, "error");
+      assert.strictEqual(
+        provider.message,
+        "The context-agent app is not answering at http://127.0.0.1:5173. Start the app, or check its App URL in the provider settings.",
+      );
+    }),
+  );
 
   it.effect("shows the quota of a signed-in subscription the app is not running on", () =>
     Effect.gen(function* () {
