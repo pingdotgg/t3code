@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest";
-import type { Model } from "@microsoft/copilot-sdk";
+import type { Model, ModelBillingTokenPrices } from "@microsoft/copilot-sdk";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { ProviderDriverKind } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -58,7 +58,7 @@ it("offers a context choice only for models with a long context window", () => {
 });
 
 it("says what the long context window costs only when it costs more than Default", () => {
-  const longOption = (tokenPrices: NonNullable<Model["billing"]>["tokenPrices"]) => {
+  const longOption = (tokenPrices: ModelBillingTokenPrices) => {
     const [descriptor] =
       gitHubCopilotModels({ models: [model({ id: "tiered", billing: { tokenPrices } })] })[0]
         ?.capabilities?.optionDescriptors ?? [];
