@@ -58,6 +58,7 @@ import {
   WatchButton,
 } from "./KanbanCardDetails";
 import { KanbanActivity, useUnseenActivityCount } from "./KanbanActivity";
+import { HandleFeedbackButton } from "./HandleFeedbackButton";
 import { KanbanBoardAssistant } from "./KanbanBoardAssistant";
 import { KanbanCardSteps } from "./KanbanCardSteps";
 import { deriveKanbanStep } from "./kanbanSteps.logic";
@@ -803,6 +804,11 @@ function KanbanCard(props: { readonly card: BoardCard }) {
               </T>
             </span>
           </p>
+        ) : null}
+        {feedback?.request !== undefined ? (
+          <span className="flex">
+            <HandleFeedbackButton request={feedback.request} />
+          </span>
         ) : null}
         {thread !== null ? <ThreadFacts thread={thread} projectTitle={projectTitle} /> : null}
         {manual ? <CardLinks card={manual} thread={thread} /> : null}

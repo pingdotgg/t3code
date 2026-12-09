@@ -11,6 +11,7 @@ import {
 
 import { cn } from "~/lib/utils";
 import { RelativeTime } from "../RelativeTime";
+import { HandleFeedbackButton } from "./HandleFeedbackButton";
 import { Button } from "../ui/button";
 import { type KanbanActivityKind, useKanbanStore } from "./kanbanStore";
 
@@ -78,12 +79,12 @@ export function KanbanActivity() {
           const Icon = KIND_ICON[entry.kind];
           const clickable = entry.threadKey !== undefined || entry.url !== undefined;
           return (
-            <li key={entry.id} className="border-b last:border-b-0">
+            <li key={entry.id} className="flex items-center gap-2 border-b last:border-b-0">
               <button
                 type="button"
                 disabled={!clickable}
                 onClick={() => open(entry)}
-                className="flex w-full items-start gap-3 px-1 py-2.5 text-left enabled:hover:bg-accent/50"
+                className="flex min-w-0 flex-1 items-start gap-3 px-1 py-2.5 text-left enabled:hover:bg-accent/50"
               >
                 <Icon aria-hidden className={cn("mt-0.5 size-4 shrink-0", KIND_TONE[entry.kind])} />
                 <span className="flex min-w-0 flex-1 flex-col">
@@ -94,6 +95,9 @@ export function KanbanActivity() {
                   <RelativeTime timestamp={entry.at} />
                 </span>
               </button>
+              {entry.kind === "feedback" && entry.request !== undefined ? (
+                <HandleFeedbackButton request={entry.request} />
+              ) : null}
             </li>
           );
         })}

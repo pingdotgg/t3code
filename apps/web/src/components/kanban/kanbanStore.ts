@@ -291,6 +291,8 @@ export interface KanbanActivityEntry {
   readonly text: string;
   readonly threadKey?: string;
   readonly url?: string;
+  /** For feedback on the user's own request, so the entry can open a thread to handle it. */
+  readonly request?: KanbanRequestRef;
 }
 
 const MAX_ACTIVITY = 200;
@@ -300,7 +302,8 @@ function decodeActivity(value: unknown): KanbanActivityEntry[] {
   if (!Array.isArray(value)) return [];
   return value.flatMap((raw: unknown) => {
     if (typeof raw !== "object" || raw === null) return [];
-    const { id, at, kind, title, text, threadKey, url } = raw as Record<string, unknown>;
+    const { id, at, kind, title, text, threadKey, url, request } = raw as Record<string, unknown>;
+    const decodedRequest = decodeRequestRef(request);
     if (
       typeof id !== "string" ||
       typeof at !== "string" ||
@@ -320,6 +323,7 @@ function decodeActivity(value: unknown): KanbanActivityEntry[] {
         text,
         ...(typeof threadKey === "string" ? { threadKey } : {}),
         ...(typeof url === "string" ? { url } : {}),
+        ...(decodedRequest === null ? {} : { request: decodedRequest }),
       },
     ];
   });
@@ -328,6 +332,33 @@ function decodeActivity(value: unknown): KanbanActivityEntry[] {
 export interface KanbanMergeRequestFeedback {
   readonly at: string;
   readonly text: string;
+  readonly request?: KanbanRequestRef;
+}
+
+/** Enough of one of the user's merge requests to load its discussions and open its branch. */
+export interface KanbanRequestRef {
+  readonly environmentId: string;
+  readonly projectId: string;
+  readonly host: string;
+  readonly repository: string;
+  readonly number: number;
+  readonly headBranch: string;
+  readonly title: string;
+  readonly url: string;
+}
+
+function decodeRequestRef(value: unknown): KanbanRequestRef | null {
+  const strings = decodeStrings(value, [
+    "environmentId",
+    "projectId",
+    "host",
+    "repository",
+    "headBranch",
+    "title",
+    "url",
+  ]);
+  const number = (value as { number?: unknown } | null)?.number;
+  return strings === null || typeof number !== "number" ? null : { ...strings, number };
 }
 
 function decodeFeedback(value: unknown): Record<string, KanbanMergeRequestFeedback> {
@@ -335,8 +366,11 @@ function decodeFeedback(value: unknown): Record<string, KanbanMergeRequestFeedba
   const result: Record<string, KanbanMergeRequestFeedback> = {};
   for (const [url, raw] of Object.entries(value as Record<string, unknown>)) {
     if (typeof raw !== "object" || raw === null) continue;
-    const { at, text } = raw as Record<string, unknown>;
-    if (typeof at === "string" && typeof text === "string") result[url] = { at, text };
+    const { at, text, request } = raw as Record<string, unknown>;
+    const decoded = decodeRequestRef(request);
+    if (typeof at === "string" && typeof text === "string") {
+      result[url] = { at, text, ...(decoded === null ? {} : { request: decoded }) };
+    }
   }
   return result;
 }
@@ -543,7 +577,11 @@ export const useKanbanStore = create<KanbanStoreState>()(
           return {
             mergeRequestFeedback: {
               ...state.mergeRequestFeedback,
-              [url]: { at: feedback.at, text },
+              [url]: {
+                at: feedback.at,
+                text,
+                ...(feedback.request === undefined ? {} : { request: feedback.request }),
+              },
             },
           };
         }),

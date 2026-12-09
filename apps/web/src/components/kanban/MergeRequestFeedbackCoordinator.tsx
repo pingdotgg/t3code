@@ -54,9 +54,19 @@ export function MergeRequestFeedbackCoordinator() {
   }, [refresh]);
 
   const notify = (entry: EnvironmentPullRequestEntry, text: string) => {
+    const request = {
+      environmentId: entry.environmentId,
+      projectId: entry.projectId,
+      host: entry.host,
+      repository: entry.repository,
+      number: entry.number,
+      headBranch: entry.headBranch,
+      title: entry.title,
+      url: entry.url,
+    };
     useKanbanStore
       .getState()
-      .addMergeRequestFeedback(entry.url, { at: new Date().toISOString(), text });
+      .addMergeRequestFeedback(entry.url, { at: new Date().toISOString(), text, request });
     const linked = threads.find((candidate) =>
       candidate.pullRequests.some((link) => link.url === entry.url),
     );
@@ -64,6 +74,7 @@ export function MergeRequestFeedbackCoordinator() {
       kind: text.includes(gt`Pipeline failed`) ? "failed" : "feedback",
       title: entry.title,
       text,
+      request,
       url: entry.url,
       ...(linked === undefined ? {} : { threadKey: `${linked.environmentId}:${linked.id}` }),
     });
