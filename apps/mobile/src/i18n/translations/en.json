@@ -13781,5 +13781,20 @@
   "5a6ecd53c23f1ef1": [["address"], " · paired directly"],
   "d26940b4c84bc412": "Could not pair directly",
   "cf60d69dc03bf548": "This route changed or was removed while pairing.",
-  "20102b1884591f73": "No agents yet"
+  "20102b1884591f73": "No agents yet",
+  "0611cd78088f956b": "Image unavailable",
+  "687d9e0b04e5d23e": "Add a comment",
+  "a6ea2b12be3f46ee": "Formatting",
+  "f04700434c174637": "Bold",
+  "e385758f0b6eff93": "Italic",
+  "59b13d75c8811014": "Strikethrough",
+  "ddca30cbd8fd6ce8": "Bulleted list",
+  "80420869800efa4f": "Numbered list",
+  "96033304cbb47f28": "Insert table",
+  "cca4495c3d0c09cc": "Insert expand block",
+  "21a45b5d97927311": "The editor recovered an earlier draft. Some of your changes may be missing.",
+  "1b3635fa293bdbbf": "This text is too long. Shorten it to continue.",
+  "9cdcefccf14df974": [["group"], ", ", ["label"]],
+  "395eb82850013cc8": "This description holds Jira content that this editor cannot keep. Edit it in Jira.",
+  "b2c0f3e7631946a4": "Loading image…"
 }

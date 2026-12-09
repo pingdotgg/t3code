@@ -13846,5 +13846,20 @@
   "5a6ecd53c23f1ef1": [["address"], " · parkopplad direkt"],
   "d26940b4c84bc412": "Det gick inte att parkoppla direkt",
   "cf60d69dc03bf548": "Den här rutten ändrades eller togs bort under parkopplingen.",
-  "20102b1884591f73": "Inga agenter än"
+  "20102b1884591f73": "Inga agenter än",
+  "0611cd78088f956b": "Bilden är inte tillgänglig",
+  "687d9e0b04e5d23e": "Lägg till en kommentar",
+  "a6ea2b12be3f46ee": "Formatering",
+  "f04700434c174637": "Fetstil",
+  "e385758f0b6eff93": "Kursiv",
+  "59b13d75c8811014": "Genomstruken",
+  "ddca30cbd8fd6ce8": "Punktlista",
+  "80420869800efa4f": "Numrerad lista",
+  "96033304cbb47f28": "Infoga tabell",
+  "cca4495c3d0c09cc": "Infoga expanderbart block",
+  "21a45b5d97927311": "Redigeraren återställde ett tidigare utkast. Vissa ändringar kan saknas.",
+  "1b3635fa293bdbbf": "Texten är för lång. Korta ned den för att fortsätta.",
+  "9cdcefccf14df974": [["group"], ", ", ["label"]],
+  "395eb82850013cc8": "Beskrivningen innehåller Jira-innehåll som redigeraren inte kan bevara. Redigera den i Jira.",
+  "b2c0f3e7631946a4": "Läser in bild…"
 }

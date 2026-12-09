@@ -1,5 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
+import type { IssueRichTextEditorHandle } from "@t3tools/client-runtime/issue-editor-web-view";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import type { IssueDetail } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { useRef, useState } from "react";
@@ -16,10 +18,19 @@ import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { dismissKeyboard } from "../../ui/uikit.ts";
 import { issueTarget, refreshIssueLists, useIssueAccess } from "./issueAccess.ts";
+import { IssueRichTextEditor } from "./IssueRichTextEditor.tsx";
 
 // Module-level, so the field is focused when it mounts and not again on each render.
 function focusOnMount(input: TextInputRef | null) {
   input?.focus();
+}
+
+function openingIssueEdit(detail: IssueDetail, isTitle: boolean) {
+  if (isTitle) return { value: detail.title, rich: false, revision: undefined };
+  if (detail.bodyEditorHtml === undefined) {
+    return { value: detail.body, rich: false, revision: undefined };
+  }
+  return { value: detail.bodyEditorHtml, rich: true, revision: detail.bodyEditorRevision };
 }
 
 /** apps/mobile's IssueEditScreen: the issue's title or description, saved with Save. */
@@ -34,7 +45,14 @@ export function IssueEditScreen() {
   const detailError = detailResult._tag === "Failure" ? formatQueryError(detailResult.cause) : null;
   const access = useIssueAccess(params, detail);
   const isTitle = params.field === "title";
-  const original = detail ? (isTitle ? detail.title : detail.body) : null;
+  const [opening, setOpening] = useState(() => detail && openingIssueEdit(detail, isTitle));
+  // A detail refresh can replace the Jira document; the open editor keeps its draft and revision.
+  if (opening === null && detail !== null) setOpening(openingIssueEdit(detail, isTitle));
+  const rich = opening?.rich === true;
+  const original = opening?.value ?? null;
+  const protectedBody = rich && (original === null || opening?.revision === undefined);
+  const richEditor = useRef<IssueRichTextEditorHandle>(null);
+  const [richCanSave, setRichCanSave] = useState(false);
   const [draft, setDraft] = useState<string | null>(null);
   const value = draft ?? original ?? "";
   const [busy, setBusy] = useState(false);
@@ -43,10 +61,23 @@ export function IssueEditScreen() {
   const allowed = access?.edit === true;
   const unchanged = draft === null || draft === original;
   const invalid = isTitle && value.trim().length === 0;
-  const canSave = allowed && !unchanged && !invalid && original !== null && !busy;
+  const canSave =
+    allowed &&
+    !protectedBody &&
+    (rich ? richCanSave : !unchanged && !invalid) &&
+    original !== null &&
+    !busy;
 
-  const save = async () => {
-    if (!canSave || inFlight.current) return;
+  const save = async (body: string, bodyRevision?: string) => {
+    if (
+      !allowed ||
+      protectedBody ||
+      original === null ||
+      inFlight.current ||
+      (isTitle && !body.trim())
+    )
+      return;
+    if (rich && bodyRevision === undefined) return;
     inFlight.current = true;
     dismissKeyboard();
     setBusy(true);
@@ -57,7 +88,11 @@ export function IssueEditScreen() {
         issues.update,
         {
           ...target,
-          input: { ...target.input, ...(isTitle ? { title: value.trim() } : { body: value }) },
+          input: {
+            ...target.input,
+            ...(isTitle ? { title: body.trim() } : { body }),
+            ...(rich ? { bodyFormat: "html" as const, bodyRevision } : {}),
+          },
         },
         { reportFailure: false },
       ),
@@ -81,7 +116,13 @@ export function IssueEditScreen() {
         }}
       />
       <ScrollPage gap={16} paddingTop={16} paddingBottom={24} paddingHorizontal={16}>
-        {original === null ? (
+        {protectedBody ? (
+          <Text key="protected" fontSize={13} color={theme.secondary} numberOfLines={0}>
+            {m(
+              msg`This description holds Jira content that this editor cannot keep. Edit it in Jira.`,
+            )}
+          </Text>
+        ) : original === null ? (
           <View
             key="pending"
             layout={{ height: isTitle ? 48 : 192 }}
@@ -93,18 +134,33 @@ export function IssueEditScreen() {
             layout={{ paddingLeft: 16, paddingRight: 16, paddingTop: isTitle ? 0 : 8 }}
             style={{ background: theme.groupedCard, cornerRadius: 20 }}
           >
-            <TextInput
-              defaultValue={original}
-              multiline={!isTitle}
-              placeholder={
-                isTitle
-                  ? m(msg({ context: "issue title field" })`Title`)
-                  : m(msg("Write in Markdown…"))
-              }
-              onTextChanged={(change) => setDraft(change.text)}
-              ref={focusOnMount}
-              layout={isTitle ? { height: 48 } : { minHeight: 192 }}
-            />
+            {rich ? (
+              <IssueRichTextEditor
+                initialHtml={original}
+                revision={opening?.revision}
+                label={m(msg`Issue description`)}
+                disabled={busy || !allowed}
+                autofocus
+                editorRef={richEditor}
+                onChange={(change) => setRichCanSave(change?.changed === true)}
+                onSubmit={(change, revision) => {
+                  if (change.changed) void save(change.html, revision);
+                }}
+              />
+            ) : (
+              <TextInput
+                defaultValue={original}
+                multiline={!isTitle}
+                placeholder={
+                  isTitle
+                    ? m(msg({ context: "issue title field" })`Title`)
+                    : m(msg("Write in Markdown…"))
+                }
+                onTextChanged={(change) => setDraft(change.text)}
+                ref={focusOnMount}
+                layout={isTitle ? { height: 48 } : { minHeight: 192 }}
+              />
+            )}
           </View>
         )}
         {detail && !allowed ? (
@@ -119,7 +175,11 @@ export function IssueEditScreen() {
         ) : null}
         <Pressable
           key="save"
-          onPress={() => void save()}
+          onPress={() => {
+            if (!canSave) return;
+            if (rich) richEditor.current?.submit();
+            else void save(value);
+          }}
           layout={{ height: 50, justifyContent: "center", alignItems: "center" }}
           style={{
             background: canSave ? theme.prominentAction : theme.groupedCard,

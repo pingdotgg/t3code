@@ -59,8 +59,16 @@ function commentDraftEnvironmentPrefix(environmentId: EnvironmentId) {
   return `${JSON.stringify(environmentId)}:`;
 }
 
-export function issueCommentDraftAtom(environmentId: EnvironmentId, issueUrl: string) {
-  return commentDraftFamily(commentDraftEnvironmentPrefix(environmentId) + issueUrl);
+export function issueCommentDraftAtom(
+  environmentId: EnvironmentId,
+  issueUrl: string,
+  format?: "html",
+) {
+  return commentDraftFamily(
+    commentDraftEnvironmentPrefix(environmentId) +
+      issueUrl +
+      (format === "html" ? "\u0000html" : ""),
+  );
 }
 
 export function clearIssueCommentDraftsEnvironment(
@@ -88,11 +96,12 @@ export function beginIssueCommentPost(
   registry: AtomRegistry.AtomRegistry,
   atom: IssueCommentDraftAtom,
   dictatedBody?: string,
+  submittedAudience?: IssueCommentAudience,
 ) {
   const draft = registry.get(atom);
   const body = dictatedBody ?? draft.body;
   if (draft.posting || body.trim().length === 0) return null;
-  const pending = { ...draft, body, posting: true };
+  const pending = { ...draft, body, audience: submittedAudience ?? draft.audience, posting: true };
   registry.set(atom, pending);
   return pending;
 }
@@ -364,6 +373,11 @@ export function createIssueEnvironmentAtoms<R, E>(
       },
     }),
     detail,
+    image: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:issues:image",
+      tag: WS_METHODS.issuesImage,
+      staleTimeMs: 30_000,
+    }),
     /** Marks a detail atom so its next read skips the server's shared copy of the issue. */
     oweDetailRefresh: owe,
     /** Older comments past the cursor the detail handed over; the panel prepends what arrives. */

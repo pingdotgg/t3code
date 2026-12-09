@@ -3,6 +3,8 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./issue-editor": "./src/issueEditor.ts",
+    "./issue-editor-web-view": "./src/issueEditorWebView.ts",
     "./read-aloud": "./src/readAloud.ts",
     "./navigation-entries": {
       "types": "./src/navigationEntries.ts",
@@ -818,6 +820,7 @@
     "emojibase-data": "18.0.0",
     "gt-i18n": "2.0.0-samsara.15",
     "jszip": "3.10.1",
+    "parse5": "8.0.1",
     "three": "0.180.0",
     "unbash": "^5.0.0"
   },

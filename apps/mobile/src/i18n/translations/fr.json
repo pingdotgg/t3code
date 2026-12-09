@@ -14045,5 +14045,20 @@
   "5a6ecd53c23f1ef1": [["address"], " · associé directement"],
   "d26940b4c84bc412": "Impossible d’associer directement",
   "cf60d69dc03bf548": "Cette route a été modifiée ou supprimée pendant l’association.",
-  "20102b1884591f73": "Pas encore d’agent"
+  "20102b1884591f73": "Pas encore d’agent",
+  "0611cd78088f956b": "Image indisponible",
+  "687d9e0b04e5d23e": "Ajouter un commentaire",
+  "a6ea2b12be3f46ee": "Mise en forme",
+  "f04700434c174637": "Gras",
+  "e385758f0b6eff93": "Italique",
+  "59b13d75c8811014": "Barré",
+  "ddca30cbd8fd6ce8": "Liste à puces",
+  "80420869800efa4f": "Liste numérotée",
+  "96033304cbb47f28": "Insérer un tableau",
+  "cca4495c3d0c09cc": "Insérer un bloc dépliable",
+  "21a45b5d97927311": "L’éditeur a récupéré un brouillon antérieur. Certaines modifications peuvent manquer.",
+  "1b3635fa293bdbbf": "Ce texte est trop long. Raccourcissez-le pour continuer.",
+  "9cdcefccf14df974": [["group"], ", ", ["label"]],
+  "395eb82850013cc8": "Cette description contient des éléments Jira que cet éditeur ne peut pas conserver. Modifiez-la dans Jira.",
+  "b2c0f3e7631946a4": "Chargement de l’image…"
 }

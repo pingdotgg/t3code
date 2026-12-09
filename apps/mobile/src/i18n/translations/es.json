@@ -14004,5 +14004,20 @@
   "5a6ecd53c23f1ef1": [["address"], " · emparejado directamente"],
   "d26940b4c84bc412": "No se pudo emparejar directamente",
   "cf60d69dc03bf548": "Esta ruta se modificó o se eliminó durante el emparejamiento.",
-  "20102b1884591f73": "Aún no hay agentes"
+  "20102b1884591f73": "Aún no hay agentes",
+  "0611cd78088f956b": "Imagen no disponible",
+  "687d9e0b04e5d23e": "Añadir un comentario",
+  "a6ea2b12be3f46ee": "Formato",
+  "f04700434c174637": "Negrita",
+  "e385758f0b6eff93": "Cursiva",
+  "59b13d75c8811014": "Tachado",
+  "ddca30cbd8fd6ce8": "Lista con viñetas",
+  "80420869800efa4f": "Lista numerada",
+  "96033304cbb47f28": "Insertar tabla",
+  "cca4495c3d0c09cc": "Insertar bloque desplegable",
+  "21a45b5d97927311": "El editor ha recuperado un borrador anterior. Es posible que falten algunos cambios.",
+  "1b3635fa293bdbbf": "Este texto es demasiado largo. Acórtalo para continuar.",
+  "9cdcefccf14df974": [["group"], ", ", ["label"]],
+  "395eb82850013cc8": "Esta descripción contiene elementos de Jira que este editor no puede conservar. Edítala en Jira.",
+  "b2c0f3e7631946a4": "Cargando imagen…"
 }

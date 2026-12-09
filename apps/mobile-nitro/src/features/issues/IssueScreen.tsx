@@ -5,6 +5,7 @@ import { executeAtomQuery, runAtomCommand } from "@t3tools/client-runtime/state/
 import type {
   IssueActor,
   IssueComment,
+  IssueCommentAudience,
   IssueDetail,
   IssueEvent,
   IssueEventReference,
@@ -57,6 +58,8 @@ import {
   useIssueConnected,
 } from "./issueAccess.ts";
 import { issueStatus, issueTimeline } from "./issuePresentation.ts";
+import { IssueRichBody } from "./IssueRichBody.tsx";
+import { IssueRichCommentComposer } from "./IssueRichCommentComposer.tsx";
 import { WorkflowRunsAbout } from "../workflows/WorkflowRunsAbout.tsx";
 import { useSafeArea } from "../../ui/safeArea.ts";
 
@@ -371,11 +374,14 @@ function Reactions(props: {
 function Description(props: Rows["description"]) {
   const m = useMessages();
   const theme = useTheme();
+  const { params } = useIssueContext();
   const { detail } = props;
   return (
     <View layout={{ gap: 12, paddingBottom: 20 }}>
       <SectionHeading title={m(msg("Description"))} />
-      {detail.body.trim() === "" ? (
+      {detail.richBody ? (
+        <IssueRichBody blocks={detail.richBody} params={params} />
+      ) : detail.body.trim() === "" ? (
         <Text fontSize={15} color={theme.secondary}>
           {m(msg("No description provided."))}
         </Text>
@@ -572,6 +578,7 @@ function EmptyRow() {
 function CommentRow(props: Rows["comment"]) {
   const m = useMessages();
   const theme = useTheme();
+  const { params } = useIssueContext();
   const { comment } = props;
   return (
     <View layout={{ paddingBottom: 12 }}>
@@ -595,7 +602,11 @@ function CommentRow(props: Rows["comment"]) {
             {relativeTime(comment.createdAt, props.nowMs)}
           </Text>
         </View>
-        {comment.body.trim() === "" ? null : <ForgeMarkdown text={comment.body} />}
+        {comment.richBody ? (
+          <IssueRichBody blocks={comment.richBody} params={params} commentId={comment.id} />
+        ) : comment.body.trim() === "" ? null : (
+          <ForgeMarkdown text={comment.body} />
+        )}
         {comment.reactions !== undefined ? (
           <Reactions
             reactions={comment.reactions}
@@ -901,14 +912,26 @@ function IssueRoute(props: { readonly params: IssueParams }) {
       .finally(() => setRefreshing(false));
   };
 
-  const sendComment = async (body: string) => {
+  const sendComment = async (
+    body: string,
+    audience?: IssueCommentAudience,
+    bodyFormat?: "html",
+  ) => {
     if (access?.comment !== true) return access?.blocked ?? mNow(msg("You cannot comment here."));
     setBusy("comment");
     const failure = commandError(
       await runAtomCommand(
         appAtomRegistry,
         issues.comment,
-        { ...target, input: { ...target.input, body } },
+        {
+          ...target,
+          input: {
+            ...target.input,
+            body,
+            ...(bodyFormat ? { bodyFormat } : {}),
+            ...(audience ? { audience } : {}),
+          },
+        },
         { reportFailure: false },
       ),
     );
@@ -927,12 +950,16 @@ function IssueRoute(props: { readonly params: IssueParams }) {
             icon: "pencil",
             onPress: () => navigation.push("IssueEdit", { ...params, field: "title" }),
           },
-          {
-            id: "edit-description",
-            title: m(msg("Edit description")),
-            icon: "doc.text",
-            onPress: () => navigation.push("IssueEdit", { ...params, field: "body" }),
-          },
+          ...(detail?.bodyEditorHtml === null
+            ? []
+            : [
+                {
+                  id: "edit-description",
+                  title: m(msg("Edit description")),
+                  icon: "doc.text",
+                  onPress: () => navigation.push("IssueEdit", { ...params, field: "body" }),
+                },
+              ]),
         ]
       : []),
     ...(url
@@ -1033,19 +1060,35 @@ function IssueRoute(props: { readonly params: IssueParams }) {
             : {})}
           menu={{ title: m(msg("Issue actions")), items: menuItems }}
         />
-        {showComposer ? (
+        {showComposer && detail ? (
           // Native keyboard avoidance: the composer (last child) rides the keyboard.
           <KeyboardInset layout={{ flex: 1 }}>
             {list}
-            <CommentComposer
-              placeholder={
-                access?.comment === true
-                  ? m(msg("Leave a comment"))
-                  : (access?.blocked ?? m(msg("You cannot comment here.")))
-              }
-              bottomInset={insets.bottom}
-              onSend={sendComment}
-            />
+            {detail.bodyEditorHtml !== undefined ? (
+              <IssueRichCommentComposer
+                environmentId={target.environmentId}
+                issueUrl={detail.url}
+                issueLabel={detail.displayKey}
+                blocked={
+                  access?.comment === true
+                    ? null
+                    : (access?.blocked ?? m(msg("You cannot comment here.")))
+                }
+                audiences={detail.commentAudiences === true}
+                bottomInset={insets.bottom}
+                onSend={(body, audience) => sendComment(body, audience, "html")}
+              />
+            ) : (
+              <CommentComposer
+                placeholder={
+                  access?.comment === true
+                    ? m(msg("Leave a comment"))
+                    : (access?.blocked ?? m(msg("You cannot comment here.")))
+                }
+                bottomInset={insets.bottom}
+                onSend={sendComment}
+              />
+            )}
           </KeyboardInset>
         ) : (
           list

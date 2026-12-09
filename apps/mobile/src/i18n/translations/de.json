@@ -14038,5 +14038,20 @@
   "5a6ecd53c23f1ef1": [["address"], " · direkt gekoppelt"],
   "d26940b4c84bc412": "Direkte Kopplung fehlgeschlagen",
   "cf60d69dc03bf548": "Diese Route wurde während der Kopplung geändert oder entfernt.",
-  "20102b1884591f73": "Noch keine Agenten"
+  "20102b1884591f73": "Noch keine Agenten",
+  "0611cd78088f956b": "Bild nicht verfügbar",
+  "687d9e0b04e5d23e": "Kommentar hinzufügen",
+  "a6ea2b12be3f46ee": "Formatierung",
+  "f04700434c174637": "Fett",
+  "e385758f0b6eff93": "Kursiv",
+  "59b13d75c8811014": "Durchgestrichen",
+  "ddca30cbd8fd6ce8": "Aufzählung",
+  "80420869800efa4f": "Nummerierte Liste",
+  "96033304cbb47f28": "Tabelle einfügen",
+  "cca4495c3d0c09cc": "Aufklappbaren Abschnitt einfügen",
+  "21a45b5d97927311": "Der Editor hat einen früheren Entwurf wiederhergestellt. Einige Änderungen fehlen möglicherweise.",
+  "1b3635fa293bdbbf": "Dieser Text ist zu lang. Kürze ihn, um fortzufahren.",
+  "9cdcefccf14df974": [["group"], ", ", ["label"]],
+  "395eb82850013cc8": "Diese Beschreibung enthält Jira-Inhalte, die dieser Editor nicht erhalten kann. Bearbeite sie in Jira.",
+  "b2c0f3e7631946a4": "Bild wird geladen …"
 }
