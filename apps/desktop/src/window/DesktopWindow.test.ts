@@ -51,6 +51,7 @@ import {
   PRIMARY_PASTE_DISABLED_ARGUMENT,
 } from "../preview/GuestProtocol.ts";
 import * as PreviewManager from "../preview/Manager.ts";
+import * as GatewayProfiles from "../environmentSignIn/GatewayProfiles.ts";
 import * as PreviewPasskeys from "../preview/Passkeys.ts";
 
 const environmentInput = {
@@ -78,6 +79,8 @@ function makeFakeBrowserWindow() {
       setSpellCheckerLanguages: vi.fn(),
       webRequest: {
         onBeforeSendHeaders: vi.fn(),
+        onHeadersReceived: vi.fn(),
+        onErrorOccurred: vi.fn(),
       },
     },
     copyImageAt: vi.fn(),
@@ -370,6 +373,7 @@ function layerTest(input: {
           installSessionHandlers: () => {},
           attachGuest: () => () => {},
         }),
+        GatewayProfiles.layerTest,
         Layer.mock(PreviewManager.PreviewManager)({
           getBrowserSession: () => Effect.succeed({} as Electron.Session),
           setMainWindow: input.setPreviewMainWindow ?? (() => Effect.void),

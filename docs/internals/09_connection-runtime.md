@@ -58,6 +58,15 @@ and the T3 session are two credentials and stay apart.
 - **Gateway routes are stored under their own key.** A build from before them ignores it. Among
   the other routes it would connect around the gateway, or fail the whole catalog on a
   credential type it does not know.
+- **On desktop the window's own requests carry the sign-in.** The main process adds a profile's
+  cookies to requests the app window makes to that profile's origin, and takes what the gateway
+  sets back out of the response
+  ([`RemoteRequestHeaders.ts`](../../apps/desktop/src/window/RemoteRequestHeaders.ts)). Fetches,
+  sockets and images all pass with no call-site change, on the system's proxy and certificates,
+  and no cookie reaches the page or the window's own cookie store. Electron keeps one listener
+  per request event per session, so this shares the listener that strips the desktop origin.
+  A gateway's redirect is only readable by the page because the same hook marks it as
+  CORS-allowed, and lets a preflight the gateway answered through.
 - **A gateway route shares nothing.** No address is learned over it, and its credential never
   travels to another route. A redirect or a sign-in refusal blocks the route and is never
   reported as a pairing problem.

@@ -199,6 +199,14 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   dismissSnapShotAnimation: (id) =>
     ipcRenderer.invoke(IpcChannels.DISMISS_SNAP_SHOT_ANIMATION_CHANNEL, id),
   acknowledgeSnapShot: (id) => ipcRenderer.invoke(IpcChannels.ACKNOWLEDGE_SNAP_SHOT_CHANNEL, id),
+  gateway: {
+    begin: (origin) => ipcRenderer.invoke(IpcChannels.GATEWAY_PROFILE_BEGIN_CHANNEL, origin),
+    present: (profileId, returnUrl) =>
+      ipcRenderer.invoke(IpcChannels.GATEWAY_PROFILE_PRESENT_CHANNEL, { profileId, returnUrl }),
+    discard: (profileId) =>
+      ipcRenderer.invoke(IpcChannels.GATEWAY_PROFILE_DISCARD_CHANNEL, profileId),
+    list: () => ipcRenderer.invoke(IpcChannels.GATEWAY_PROFILE_LIST_CHANNEL),
+  },
   getConnectionCatalog: () => ipcRenderer.invoke(IpcChannels.GET_CONNECTION_CATALOG_CHANNEL),
   setConnectionCatalog: (catalog, sshTunnelClaim) =>
     ipcRenderer.invoke(

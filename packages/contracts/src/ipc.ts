@@ -1124,6 +1124,16 @@ export const SystemSettingsPaneSchema = Schema.Literals(["full-disk-access"]);
 export type SystemSettingsPane = typeof SystemSettingsPaneSchema.Type;
 
 export interface DesktopBridge {
+  /**
+   * Sign-in profiles for machines behind a company gateway. The host adds a profile's sign-in to
+   * the app window's requests to that machine itself; nothing here returns a cookie.
+   */
+  readonly gateway?: {
+    readonly begin: (origin: string) => Promise<string>;
+    readonly present: (profileId: string, returnUrl: string) => Promise<"returned" | "cancelled">;
+    readonly discard: (profileId: string) => Promise<void>;
+    readonly list: () => Promise<ReadonlyArray<string>>;
+  };
   isCustomFrontend?: () => boolean;
   restoreBundledFrontend?: () => Promise<void>;
   readonly connectConfig?: {
