@@ -62,6 +62,14 @@
 "Stop preview" = "Detener la vista previa";
 "Stop reading" = "Dejar de leer";
 "System voices" = "Voces del sistema";
+"Voices on your machines" = "Voces de tus equipos";
+"Use this machine’s voice" = "Usar la voz de este equipo";
+"To read a reply from this machine, T3 sends the text back to it." = "Para leer una respuesta de este equipo, T3 le envía el texto de vuelta.";
+"No voices installed" = "No hay voces instaladas";
+"Install a local voice in T3 Code on this machine." = "Instala una voz local en T3 Code en este equipo.";
+"Voice unavailable" = "Voz no disponible";
+"Use system voice" = "Usar voz del sistema";
+"Preparing audio…" = "Preparando el audio…";
 "Tap to enable in T3 settings." = "Toca para activar en los ajustes de T3.";
 "The machine status changed. Check the thread before trying again." = "El estado del equipo ha cambiado. Revisa el hilo antes de volver a intentarlo.";
 "The server did not confirm that the agent stopped." = "El servidor no confirmó la detención del agente.";

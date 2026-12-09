@@ -6,6 +6,8 @@ final class ReadAloudBar: UIStackView {
     private let speed = UIButton(type: .system)
     private let stop = UIButton(type: .system)
     private var paused = false
+    private var loading = false
+    private var unavailable = false
     var away = false {
         didSet { if away != oldValue { updateLabel() } }
     }
@@ -25,13 +27,14 @@ final class ReadAloudBar: UIStackView {
         height.priority = .init(999)
         height.isActive = true
         toggle.addAction(UIAction { [weak player] _ in
-            guard let player else { return }
-            if player.paused { player.resume() } else { player.pause() }
+            player?.toggle()
         }, for: .touchUpInside)
         current.contentHorizontalAlignment = .leading
         current.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         current.accessibilityLabel = String(localized: "Jump to current")
-        current.addAction(UIAction { _ in jump() }, for: .touchUpInside)
+        current.addAction(UIAction { [weak player] _ in
+            if player?.voiceUnavailable == true { player?.toggle() } else { jump() }
+        }, for: .touchUpInside)
         speed.titleLabel?.font = .monospacedDigitSystemFont(ofSize: 16, weight: .medium)
         speed.accessibilityLabel = String(localized: "Playback speed")
         speed.showsMenuAsPrimaryAction = true
@@ -45,20 +48,26 @@ final class ReadAloudBar: UIStackView {
 
     private func updateLabel() {
         var label = UIButton.Configuration.plain()
-        label.image = UIImage(systemName: away ? "scope" : "speaker.wave.2")
+        label.image = UIImage(systemName: unavailable ? "exclamationmark.triangle" : away ? "scope" : "speaker.wave.2")
         label.preferredSymbolConfigurationForImage = .init(textStyle: .subheadline)
         label.imagePadding = 6
-        let status = paused ? String(localized: "Paused") : String(localized: "Reading aloud")
-        label.title = away ? String(localized: "Jump to current") : status
+        let status = unavailable ? String(localized: "Voice unavailable")
+            : paused ? String(localized: "Paused")
+            : loading ? String(localized: "Preparing audio…") : String(localized: "Reading aloud")
+        label.title = unavailable ? String(localized: "Use system voice")
+            : away && !loading ? String(localized: "Jump to current") : status
         label.titleLineBreakMode = .byTruncatingTail
+        current.accessibilityLabel = unavailable ? String(localized: "Use system voice") : String(localized: "Jump to current")
         current.accessibilityValue = status
         current.configuration = label
     }
 
     func update(_ player: ReadAloud) {
         paused = player.paused
-        toggle.accessibilityLabel = paused ? String(localized: "Resume reading") : String(localized: "Pause reading")
-        toggle.setImage(UIImage(systemName: paused ? "play.fill" : "pause.fill"), for: .normal)
+        loading = player.loading
+        unavailable = player.voiceUnavailable
+        toggle.accessibilityLabel = player.toggleTitle
+        toggle.setImage(player.toggleImage, for: .normal)
         updateLabel()
         speed.setTitle(ReadAloudPreferences.speedLabel, for: .normal)
         speed.accessibilityValue = ReadAloudPreferences.speedLabel

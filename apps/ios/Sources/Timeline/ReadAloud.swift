@@ -26,7 +26,7 @@ struct SpokenText {
 
     func includes(_ offset: Int) -> Bool { positions.contains(offset) }
 
-    func next(from offset: Int) -> (text: String, range: NSRange)? {
+    func next(from offset: Int, limit: Int = 2400) -> (text: String, range: NSRange)? {
         guard let start = positions.integerGreaterThanOrEqualTo(max(0, offset)) else { return nil }
         for span in positions.rangeView(of: start..<text.length) {
             let range = NSRange(location: span.lowerBound, length: span.count)
@@ -34,8 +34,8 @@ struct SpokenText {
             guard first.location != NSNotFound else { continue }
             let lower = text.rangeOfComposedCharacterSequence(at: first.location).location
             var end = span.upperBound
-            if end - lower > 2400 {
-                let tail = NSRange(location: lower + 1600, length: 800)
+            if end - lower > limit {
+                let tail = NSRange(location: lower + limit - limit / 3, length: limit / 3)
                 let boundary = text.rangeOfCharacter(from: .whitespacesAndNewlines, options: .backwards, range: tail)
                 end = boundary.location == NSNotFound
                     ? NSMaxRange(text.rangeOfComposedCharacterSequence(at: NSMaxRange(tail) - 1))
@@ -67,13 +67,18 @@ final class ReadAloud: NSObject, AVSpeechSynthesizerDelegate {
     static var currentReply: ReadAloud? { active?.reply == nil ? nil : active }
 
     static func stop(in machine: String) {
-        if active?.reply?.machine == machine { active?.stop() }
+        if active?.reply?.machine == machine || active?.local?.host.environment.id == machine { active?.stop() }
     }
 
     static func stopAll() { active?.stop() }
 
     static func preferencesChanged() {
         guard let player = active else { return }
+        if player.local != nil {
+            player.clip?.setSpeed(ReadAloudPreferences.speed)
+            player.onStateChange?()
+            return
+        }
         let offset = player.word?.location ?? player.section.location
         player.cancelUtterance()
         if !ReadAloudPreferences.background { player.releaseAudio() }
@@ -83,11 +88,10 @@ final class ReadAloud: NSObject, AVSpeechSynthesizerDelegate {
 
     static func controls(before items: [UIMenuElement]) -> [UIMenuElement] {
         guard let player = currentReply else { return items }
-        let paused = player.paused
-        let toggle = UIAction(title: paused ? String(localized: "Resume reading") : String(localized: "Pause reading"),
-                              image: UIImage(systemName: paused ? "play.fill" : "pause.fill")) { [weak player] _ in
-            guard let player, player === currentReply, player.paused == paused else { return }
-            if paused { player.resume() } else { player.pause() }
+        let label = player.toggleTitle
+        let toggle = UIAction(title: label, image: player.toggleImage) { [weak player] _ in
+            guard let player, player === currentReply, player.toggleTitle == label else { return }
+            player.toggle()
         }
         let stop = UIAction(title: String(localized: "Stop reading"), image: UIImage(systemName: "stop.fill")) { [weak player] _ in
             guard let player, player === currentReply else { return }
@@ -98,6 +102,13 @@ final class ReadAloud: NSObject, AVSpeechSynthesizerDelegate {
 
     let reply: Reply?
     private var voice: AVSpeechSynthesizer?
+    private var local: (host: ReadAloudHost, voice: ReadAloudHost.Voice)?
+    private var clip: ReadAloudClip?
+    private var nextClip: (range: NSRange, clip: ReadAloudClip?)?
+    private var fetching: Task<Void, Never>?
+    private(set) var voiceUnavailable = false
+    var loading: Bool { local != nil && (clip == nil || activation != nil) && !voiceUnavailable }
+    private var activation: Task<Void, Never>?
     private var ownsAudioSession = false
     let content: SpokenText
     private var utterance: AVSpeechUtterance?
@@ -108,9 +119,13 @@ final class ReadAloud: NSObject, AVSpeechSynthesizerDelegate {
     var onStateChange: (() -> Void)?
     var onStop: (() -> Void)?
 
-    init(_ content: SpokenText, reply: Reply? = nil) {
+    init(_ content: SpokenText, reply: Reply? = nil, workspace: WorkspaceController? = nil) {
         self.content = content
         self.reply = reply
+        if let workspace, reply?.machine == workspace.environment.id,
+           let selected = ReadAloudPreferences.host(in: workspace.environment) {
+            local = (ReadAloudHost(workspace), selected)
+        }
         super.init()
         NotificationCenter.default.addObserver(self, selector: #selector(enteredBackground),
                                                name: UIApplication.didEnterBackgroundNotification, object: nil)
@@ -120,9 +135,33 @@ final class ReadAloud: NSObject, AVSpeechSynthesizerDelegate {
                                                name: AVAudioSession.routeChangeNotification, object: nil)
     }
 
+    convenience init(preview: String, host: ReadAloudHost, voice: ReadAloudHost.Voice) {
+        self.init(SpokenText(NSAttributedString(string: preview), skipCode: true))
+        local = (host, voice)
+    }
+
+    var toggleTitle: String {
+        if voiceUnavailable { return String(localized: "Use system voice") }
+        return paused ? String(localized: "Resume reading") : String(localized: "Pause reading")
+    }
+
+    var toggleImage: UIImage? {
+        UIImage(systemName: voiceUnavailable ? "speaker.wave.2" : paused ? "play.fill" : "pause.fill")
+    }
+
+    func toggle() {
+        guard Self.active === self else { return }
+        if voiceUnavailable {
+            local = nil
+            voiceUnavailable = false
+            play(from: word?.location ?? section.location)
+            onStateChange?()
+        } else if paused { resume() } else { pause() }
+    }
+
     @objc private func enteredBackground() {
         if reply == nil { stop() }
-        else if !ownsAudioSession { pause() }
+        else if !ReadAloudPreferences.background || !ownsAudioSession { pause() }
     }
 
     @objc nonisolated private func audioChanged(_ note: Notification) {
@@ -133,53 +172,78 @@ final class ReadAloud: NSObject, AVSpeechSynthesizerDelegate {
         Task { @MainActor [weak self] in self?.pause() }
     }
 
-    private func prepareAudio() {
-        guard reply != nil, ReadAloudPreferences.background, !ownsAudioSession else { return }
-        let session = AVAudioSession.sharedInstance()
-        do {
-            try session.setCategory(.playback, mode: .spokenAudio)
-            try session.setActive(true)
-            ownsAudioSession = true
-        } catch {
-            // Leave foreground speech to the system if another app owns audio.
+    private func prepareAudio(_ start: @escaping @MainActor (ReadAloud) -> Void) {
+        guard local != nil || (reply != nil && ReadAloudPreferences.background), !ownsAudioSession else {
+            start(self)
+            return
+        }
+        activation?.cancel()
+        activation = ReadAloudAudio.enqueue { [weak self] in
+            let session = AVAudioSession.sharedInstance()
+            let active: Bool
+            do {
+                try session.setCategory(.playback, mode: .spokenAudio)
+                try session.setActive(true)
+                active = true
+            } catch { active = false }
+            await MainActor.run { [weak self] in
+                guard let self, !Task.isCancelled else { return }
+                self.activation = nil
+                self.ownsAudioSession = active
+                start(self)
+            }
         }
     }
 
     private func releaseAudio() {
-        guard ownsAudioSession else { return }
+        guard ownsAudioSession || activation != nil else { return }
+        activation?.cancel()
+        activation = nil
         ownsAudioSession = false
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        ReadAloudAudio.enqueue {
+            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        }
     }
 
     @discardableResult
     func play(from position: Int = 0) -> Bool {
-        guard let next = content.next(from: position) else { return false }
+        guard let next = content.next(from: position, limit: local == nil ? 2400 : 300) else { return false }
         let changed = paused || Self.active !== self
         if Self.active !== self { Self.active?.stop() }
         Self.active = self
         cancelUtterance()
-        if voice == nil {
-            prepareAudio()
-            let synthesizer = AVSpeechSynthesizer()
-            synthesizer.usesApplicationAudioSession = ownsAudioSession
-            synthesizer.delegate = self
-            voice = synthesizer
+        section = next.range
+        word = nil
+        paused = false
+        if local != nil {
+            cancelClips()
+            voiceUnavailable = false
+            fetch(next)
+            onStateChange?()
+            return true
         }
         let request = AVSpeechUtterance(string: next.text)
         if let id = ReadAloudPreferences.voice { request.voice = AVSpeechSynthesisVoice(identifier: id) }
         request.rate = AVSpeechUtteranceDefaultSpeechRate * ReadAloudPreferences.speed
         utterance = request
-        section = next.range
-        word = nil
-        paused = false
-        voice?.speak(request)
+        prepareAudio { player in
+            guard player.utterance === request, !player.paused else { return }
+            if player.voice == nil {
+                let synthesizer = AVSpeechSynthesizer()
+                synthesizer.usesApplicationAudioSession = player.ownsAudioSession
+                synthesizer.delegate = player
+                player.voice = synthesizer
+            }
+            player.voice?.speak(request)
+        }
         if changed { onStateChange?() }
         return true
     }
 
     func pause() {
-        guard !paused, utterance != nil else { return }
-        if ownsAudioSession || voice?.pauseSpeaking(at: .immediate) != true { cancelUtterance() }
+        guard !paused, !voiceUnavailable, utterance != nil || local != nil else { return }
+        if local != nil { clip?.pause() }
+        else if ownsAudioSession || voice?.pauseSpeaking(at: .immediate) != true { cancelUtterance() }
         releaseAudio()
         paused = true
         onStateChange?()
@@ -187,12 +251,91 @@ final class ReadAloud: NSObject, AVSpeechSynthesizerDelegate {
 
     func resume() {
         guard Self.active === self, paused else { return }
-        if utterance != nil, voice?.continueSpeaking() == true {
+        if local != nil {
+            paused = false
+            startClip()
+        } else if utterance != nil, voice?.continueSpeaking() == true {
             paused = false
             onStateChange?()
         } else if !play(from: word?.location ?? section.location) {
             stop()
         }
+    }
+
+    // Fetch one short passage ahead while the current one plays. No audio is
+    // requested for code or accessories excluded by the displayed transcript.
+    private func fetch(_ part: (text: String, range: NSRange)) {
+        guard let local else { return }
+        fetching = Task { [weak self] in
+            let prepared: ReadAloudClip?
+            do {
+                let sound = try await local.host.audio(part.text, voice: local.voice)
+                try Task.checkCancellation()
+                prepared = try await ReadAloudClip(sound, text: part.text, host: local.host)
+            } catch { prepared = nil }
+            guard !Task.isCancelled, let self else { prepared?.stop(); return }
+            fetching = nil
+            nextClip = (part.range, prepared)
+            if clip == nil { advanceClip() }
+        }
+    }
+
+    private func advanceClip() {
+        guard let nextClip else {
+            if fetching == nil { stop() } else { onStateChange?() }
+            return
+        }
+        self.nextClip = nil
+        section = nextClip.range
+        word = nil
+        guard let ready = nextClip.clip else { failClip(); return }
+        clip = ready
+        ready.onWord = { [weak self, weak ready] range in
+            guard let self, let ready, clip === ready, !paused else { return }
+            let current = NSRange(location: section.location + range.location, length: range.length)
+            word = current
+            onWord?(current)
+        }
+        ready.onEnd = { [weak self, weak ready] success in
+            guard let self, let ready, clip === ready else { return }
+            if !success { failClip(); return }
+            clip?.stop()
+            clip = nil
+            advanceClip()
+        }
+        startClip()
+    }
+
+    private func startClip() {
+        guard let clip, !paused else { onStateChange?(); return }
+        prepareAudio { player in
+            guard player.clip === clip, !player.paused else { return }
+            guard player.ownsAudioSession else { player.failClip(); return }
+            clip.play(at: ReadAloudPreferences.speed)
+            if player.nextClip == nil, player.fetching == nil,
+               let next = player.content.next(from: NSMaxRange(player.section), limit: 480) {
+                player.fetch(next)
+            }
+            player.onStateChange?()
+        }
+        if activation != nil { onStateChange?() }
+    }
+
+    private func failClip() {
+        cancelClips()
+        releaseAudio()
+        voiceUnavailable = true
+        paused = false
+        onStateChange?()
+    }
+
+    private func cancelClips() {
+        fetching?.cancel()
+        fetching = nil
+        nextClip?.clip?.stop()
+        nextClip = nil
+        clip?.stop()
+        clip = nil
     }
 
     private func cancelUtterance() {
@@ -207,6 +350,7 @@ final class ReadAloud: NSObject, AVSpeechSynthesizerDelegate {
 
     func stop() {
         if Self.active === self { Self.active = nil }
+        cancelClips()
         cancelUtterance()
         releaseAudio()
         onWord = nil

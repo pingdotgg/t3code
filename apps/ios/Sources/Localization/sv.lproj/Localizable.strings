@@ -62,6 +62,14 @@
 "Stop preview" = "Stoppa förhandsvisningen";
 "Stop reading" = "Sluta läsa upp";
 "System voices" = "Systemröster";
+"Voices on your machines" = "Röster på dina datorer";
+"Use this machine’s voice" = "Använd den här datorns röst";
+"To read a reply from this machine, T3 sends the text back to it." = "För att läsa upp ett svar från den här datorn skickar T3 tillbaka texten till den.";
+"No voices installed" = "Inga röster installerade";
+"Install a local voice in T3 Code on this machine." = "Installera en lokal röst i T3 Code på den här datorn.";
+"Voice unavailable" = "Rösten är inte tillgänglig";
+"Use system voice" = "Använd systemrösten";
+"Preparing audio…" = "Förbereder ljud…";
 "Tap to enable in T3 settings." = "Tryck för att aktivera i T3-inställningarna.";
 "The machine status changed. Check the thread before trying again." = "Datorns status har ändrats. Kontrollera tråden innan du försöker igen.";
 "The server did not confirm that the agent stopped." = "Servern bekräftade inte att agenten stannade.";

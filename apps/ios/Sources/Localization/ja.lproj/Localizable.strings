@@ -62,6 +62,14 @@
 "Stop preview" = "プレビューを停止";
 "Stop reading" = "読み上げを停止";
 "System voices" = "システムの音声";
+"Voices on your machines" = "マシン上の音声";
+"Use this machine’s voice" = "このマシンの音声を使う";
+"To read a reply from this machine, T3 sends the text back to it." = "このマシンからの返信を読み上げるとき、T3 はそのテキストを同じマシンに送信します。";
+"No voices installed" = "音声がインストールされていません";
+"Install a local voice in T3 Code on this machine." = "このマシンの T3 Code でローカル音声をインストールしてください。";
+"Voice unavailable" = "音声を利用できません";
+"Use system voice" = "システム音声を使う";
+"Preparing audio…" = "音声を準備中…";
 "Tap to enable in T3 settings." = "タップしてT3の設定で有効にします。";
 "The machine status changed. Check the thread before trying again." = "マシンの状態が変わりました。スレッドを確認してから再試行してください。";
 "The server did not confirm that the agent stopped." = "サーバーからエージェントの停止を確認できませんでした。";

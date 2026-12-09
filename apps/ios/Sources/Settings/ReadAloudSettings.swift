@@ -23,6 +23,25 @@ import UIKit
         get { !UserDefaults.standard.bool(forKey: "readAloud.includeCode") }
         set { UserDefaults.standard.set(!newValue, forKey: "readAloud.includeCode") }
     }
+
+    static func host(in environment: SavedEnvironment) -> ReadAloudHost.Voice? {
+        guard let data = UserDefaults.standard.data(forKey: "readAloud.host/" + environment.id),
+              let choice = try? JSONDecoder().decode(ReadAloudHost.Voice.self, from: data),
+              choice.origin == environment.baseURL else { return nil }
+        return choice
+    }
+
+    static func save(_ choice: ReadAloudHost.Voice, for environment: SavedEnvironment) {
+        guard choice.origin == environment.baseURL, let data = try? JSONEncoder().encode(choice) else { return }
+        ReadAloud.stop(in: environment.id)
+        UserDefaults.standard.set(data, forKey: "readAloud.host/" + environment.id)
+    }
+
+    static func removeHost(for id: String) {
+        ReadAloud.stop(in: id)
+        UserDefaults.standard.removeObject(forKey: "readAloud.host/" + id)
+    }
+
     static var voice: String? {
         get { UserDefaults.standard.string(forKey: "readAloud.voice") }
         set {
@@ -69,8 +88,10 @@ final class ReadAloudSettingsViewController: SettingsList {
     }
     private var voices: [Voice] = []
     private var preview: ReadAloud?
+    private weak var workspace: WorkspaceController?
 
-    init() {
+    init(workspace: WorkspaceController? = nil) {
+        self.workspace = workspace
         super.init(style: .insetGrouped)
         title = String(localized: "Read aloud")
     }
@@ -79,8 +100,12 @@ final class ReadAloudSettingsViewController: SettingsList {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        rebuild()
         if Preferences.enabled { loadVoices() }
+    }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        rebuild()
     }
 
     override func viewDidDisappear(_ animated: Bool) {
@@ -105,7 +130,7 @@ final class ReadAloudSettingsViewController: SettingsList {
     }
 
     private func rebuild() {
-        let enabled = Row(String(localized: "System voices"), accessory: .toggle(Preferences.enabled, { [weak self] value in
+        let enabled = Row(String(localized: "Read aloud"), accessory: .toggle(Preferences.enabled, { [weak self] value in
             Preferences.enabled = value
             self?.rebuild()
             if value { self?.loadVoices() }
@@ -121,10 +146,8 @@ final class ReadAloudSettingsViewController: SettingsList {
                        symbol: preview == nil ? "play.fill" : "stop.fill", color: .systemBlue) { [weak self] in
             self?.togglePreview()
         }
-        sections = [Section(nil, [
+        var result = [Section(nil, [
             enabled,
-            Row(String(localized: "Voice"), detail: selected?.language,
-                accessory: .menu(voice, voices.isEmpty ? nil : voiceMenu(selected))),
             Row(String(localized: "Speed"), accessory: .menu(Preferences.speedLabel, speed)),
             Row(String(localized: "Skip code blocks"), accessory: .toggle(Preferences.skipCode, { [weak self] value in
                 Preferences.skipCode = value
@@ -133,9 +156,27 @@ final class ReadAloudSettingsViewController: SettingsList {
             Row(String(localized: "Play in background"), accessory: .toggle(Preferences.background, { [weak self] value in
                 Preferences.background = value
                 self?.rebuild()
-            })),
+            }))
+        ]), Section(String(localized: "System voices"), [
+            Row(String(localized: "Voice"), detail: selected?.language,
+                accessory: .menu(voice, voices.isEmpty ? nil : voiceMenu(selected))),
             play
         ])]
+        if let workspace {
+            let machines = workspace.sessions?.machines ?? [workspace]
+            let rows = machines.filter { $0.canWrite && $0.canReadAloud }.map { machine in
+                let name = MachineInbox.name(machine.environment, among: machines.map(\.environment))
+                let choice = Preferences.host(in: machine.environment)
+                let detail = choice.map { $0.label ?? $0.voice } ?? String(localized: "System voices")
+                return Row(name, detail: detail, accessory: .disclosure) { [weak self, weak machine] in
+                    guard let machine else { return }
+                    let page = ReadAloudHostSettings(host: ReadAloudHost(machine), name: name)
+                    self?.navigationController?.pushViewController(page, animated: true)
+                }
+            }
+            if !rows.isEmpty { result.append(Section(String(localized: "Voices on your machines"), rows)) }
+        }
+        sections = result
     }
 
     private func voiceMenu(_ selected: Voice?) -> UIMenu {

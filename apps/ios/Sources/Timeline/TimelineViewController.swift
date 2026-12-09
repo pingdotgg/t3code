@@ -1208,7 +1208,7 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
         beginReading()
         scrolledDuringSpeech = nil
         followsSpeech = true
-        let player = ReadAloud(content, reply: reply)
+        let player = ReadAloud(content, reply: reply, workspace: (parent as? ChatController)?.workspace)
         player.play(from: offset)
         attachReadingAloud(player, to: item)
     }

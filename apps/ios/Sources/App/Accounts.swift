@@ -226,7 +226,7 @@ final class AccountsViewController: UITableViewController {
             switch path.row {
             case 0: next = ReadingSettingsViewController(additionalSections: ToolVisibility.settings)
             case 1: next = ChatInputSettingsViewController()
-            case 3: next = ReadAloudSettingsViewController()
+            case 3: next = ReadAloudSettingsViewController(workspace: workspace)
             case 4:
                 let page = SharedItemsController(workspace: nil, start: nil)
                 page.onCountChange = { [weak self] count in
