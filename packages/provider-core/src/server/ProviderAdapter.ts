@@ -595,6 +595,8 @@ export interface ProviderAdapterV2TurnInput {
   readonly runId: RunId;
   readonly runOrdinal: number;
   readonly nativeThreadHasTurns?: boolean;
+  /** True when this native thread already completed an earlier turn with the same model. */
+  readonly nativeThreadHasCompletedSameModelTurn?: boolean;
   readonly providerTurnOrdinal: number;
   readonly restartContinuationOfRunId?: RunId;
   readonly resume?: true;

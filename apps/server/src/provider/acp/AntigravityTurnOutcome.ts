@@ -119,7 +119,8 @@ const lastStepIndex = (database: NodeSqlite.DatabaseSync) => {
   return typeof index === "number" ? index : -1;
 };
 
-// The final step is the current prompt's own; whether the model answered spans the whole turn.
+// The final step is the current prompt's own; whether the model answered spans the whole turn,
+// or the whole session when it already answered an earlier turn on the same model.
 const lastStepAfter =
   (index: number, turnStartIndex: number) =>
   (database: NodeSqlite.DatabaseSync): LastStep | undefined => {
@@ -315,6 +316,7 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
   profileDirectory: string,
   sessionId: string,
   turnStart?: PromptOutcomeCheck,
+  options?: { readonly modelAnsweredEarlier?: boolean },
 ) {
   const typedOnly: PromptOutcomeCheck = (result) =>
     DateTime.now.pipe(Effect.map((now) => turnFailure(result.stopReason, undefined, now)));
@@ -357,19 +359,21 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
   // A turn baseline from an earlier copy of this session's log has no bearing on this one.
   const turnBaseline = turnStart === undefined ? undefined : promptBaselines.get(turnStart);
   const turnStartIndex =
-    turnBaseline !== undefined &&
-    turnBaseline.root === before.root &&
-    turnBaseline.sessionId === sessionId &&
-    turnBaseline.startIndex <= startIndex &&
-    (turnBaseline.identity === undefined ||
-      (before.identity !== undefined &&
-        turnBaseline.identity.dev === before.identity.dev &&
-        turnBaseline.identity.ino === before.identity.ino))
-      ? turnBaseline.startIndex
-      : startIndex;
+    options?.modelAnsweredEarlier === true
+      ? -1
+      : turnBaseline !== undefined &&
+          turnBaseline.root === before.root &&
+          turnBaseline.sessionId === sessionId &&
+          turnBaseline.startIndex <= startIndex &&
+          (turnBaseline.identity === undefined ||
+            (before.identity !== undefined &&
+              turnBaseline.identity.dev === before.identity.dev &&
+              turnBaseline.identity.ino === before.identity.ino))
+        ? turnBaseline.startIndex
+        : startIndex;
   const check: PromptOutcomeCheck = Effect.fn("AntigravityTurnOutcome.check")(function* (
     result: EffectAcpSchema.PromptResponse,
-    options?: { readonly retired?: boolean },
+    checkOptions?: { readonly retired?: boolean },
   ) {
     // The same file as before the prompt, or one this prompt created, still unlinked.
     const after = yield* Effect.tryPromise({
@@ -389,7 +393,7 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
         )
       : undefined;
     // A retired prompt's check runs long after the error, so a relative delay has no anchor.
-    const retired = options?.retired === true;
+    const retired = checkOptions?.retired === true;
     const now = retired ? undefined : yield* DateTime.now;
     const failure = turnFailure(result.stopReason, step, now);
     // The reply finished but session/prompt never answered.
