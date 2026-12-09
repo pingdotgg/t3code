@@ -70,6 +70,7 @@ import {
   resolveProjectProviderInstanceEnabled,
   liveQuestionRequestIds,
   SECRET_REQUEST_UNSAVED_NOTE,
+  SECRET_REQUEST_WAITING_NOTE,
 } from "@t3tools/contracts";
 import { getProviderOptionCurrentValue, withLegacyUltracodeEffort } from "@t3tools/shared/model";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
@@ -88,6 +89,8 @@ import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
+import * as FiberMap from "effect/FiberMap";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
@@ -161,6 +164,19 @@ const DEFAULT_WAIT_TIMEOUT_MS = 30_000;
 const MAX_WAIT_TIMEOUT_MS = 45_000;
 const DEFAULT_SECRET_REQUEST_TIMEOUT_MS = 10 * 60 * 1_000;
 const MAX_SECRET_REQUEST_TIMEOUT_MS = 60 * 60 * 1_000;
+// Antigravity's MCP client abandons any tool call after 180 s.
+const ANTIGRAVITY_SECRET_REQUEST_CALL_MS = 150_000;
+const MAX_TIMED_OUT_SECRET_REQUESTS = 256;
+
+/** How a secret card's wait ended; none when it timed out. */
+type SecretRequestWait = Option.Option<
+  | {
+      readonly kind: "answered";
+      readonly status: "saved" | "declined";
+      readonly delivery: "file" | undefined;
+    }
+  | { readonly kind: "cancelled_in_run" | "cancelled" | "timed_out" }
+>;
 const TASK_WAKE_EVENTS = [
   { thread: "parent", eventType: "subagent.updated" },
   { thread: "child", eventType: "run.updated" },
@@ -1761,6 +1777,22 @@ const make = Effect.gen(function* () {
   });
 
   const loadProviders = providerRegistry.getProviders;
+  // A secret card's wait outlives an Antigravity call; a call with the same key joins it.
+  const secretRequestWaits = yield* FiberMap.make<
+    string,
+    SecretRequestWait,
+    OrchestratorMcpFailure
+  >();
+  // Cards that timed out between Antigravity calls so the next call reports timed_out, not cancelled.
+  const timedOutSecretRequests = new Set<string>();
+  const markSecretRequestTimedOut = (id: string) => {
+    timedOutSecretRequests.delete(id);
+    timedOutSecretRequests.add(id);
+    if (timedOutSecretRequests.size > MAX_TIMED_OUT_SECRET_REQUESTS) {
+      const oldest = timedOutSecretRequests.values().next().value;
+      if (oldest !== undefined) timedOutSecretRequests.delete(oldest);
+    }
+  };
 
   /** The folder the composer's model picker scans for this thread. */
   const parentWorkspaceCwd = (parent: Pick<OrchestrationV2ThreadProjection, "thread">) =>
@@ -2841,7 +2873,8 @@ const make = Effect.gen(function* () {
       }
       const runId = run.id;
       const nodeId = run.rootNodeId;
-      const key = `${runId}:${yield* requestKey(input.clientRequestId)}`;
+      const clientRequestId = yield* requestKey(input.clientRequestId);
+      const key = `${runId}:${clientRequestId}`;
       const turnItemId = TurnItemId.make(
         `turn-item:secret-request:${stablePart(threadId)}:${stablePart(key)}`,
       );
@@ -2883,7 +2916,11 @@ const make = Effect.gen(function* () {
         ),
       );
 
-      const answered = yield* Effect.acquireUseRelease(
+      const timeoutMs = Math.min(
+        input.timeoutMs ?? DEFAULT_SECRET_REQUEST_TIMEOUT_MS,
+        MAX_SECRET_REQUEST_TIMEOUT_MS,
+      );
+      const wait = Effect.acquireUseRelease(
         record("pending"),
         () =>
           Effect.gen(function* () {
@@ -2905,7 +2942,14 @@ const make = Effect.gen(function* () {
               const current = projection.runs.find((candidate) => candidate.id === runId);
               if (item?.type === "secret_request" && item.secretStatus !== "pending") {
                 if (item.secretStatus !== "cancelled") {
-                  return { kind: "answered" as const, status: item.secretStatus };
+                  return {
+                    kind: "answered" as const,
+                    status: item.secretStatus,
+                    delivery: item.delivery,
+                  };
+                }
+                if (timedOutSecretRequests.has(turnItemId)) {
+                  return { kind: "timed_out" as const };
                 }
                 return current !== undefined &&
                   !ThreadManagementService.isTerminalRunStatus(current.status) &&
@@ -2930,17 +2974,48 @@ const make = Effect.gen(function* () {
               yield* Effect.sleep(Duration.millis(SECRET_REQUEST_POLL_INTERVAL_MS));
             }
           }).pipe(
-            Effect.timeoutOption(
-              Duration.millis(
-                Math.min(
-                  input.timeoutMs ?? DEFAULT_SECRET_REQUEST_TIMEOUT_MS,
-                  MAX_SECRET_REQUEST_TIMEOUT_MS,
-                ),
-              ),
+            Effect.timeoutOption(Duration.millis(timeoutMs)),
+            Effect.tap((result) =>
+              Option.isNone(result)
+                ? Effect.sync(() => {
+                    markSecretRequestTimedOut(turnItemId);
+                  })
+                : Effect.void,
             ),
           ),
         (_, exit) => (Exit.isSuccess(exit) && Option.isSome(exit.value) ? Effect.void : closeCard),
       );
+      const callerDriver = (yield* loadProviders).find(
+        (provider) => provider.instanceId === threadScope.thread.providerInstanceId,
+      )?.driver;
+      // An aborted call still closes the card; only an Antigravity call hitting its slice leaves it open.
+      const joined =
+        callerDriver !== "antigravity"
+          ? Option.some(yield* wait)
+          : yield* Effect.uninterruptibleMask((restore) =>
+              Effect.gen(function* () {
+                const running = yield* FiberMap.get(secretRequestWaits, turnItemId);
+                if (Option.isNone(running) && timeoutMs <= ANTIGRAVITY_SECRET_REQUEST_CALL_MS) {
+                  return Option.some(yield* restore(wait));
+                }
+                // With a wait already running, run leaves it alone and returns an interrupted fiber.
+                const waiting = Option.isSome(running)
+                  ? running.value
+                  : yield* wait.pipe(
+                      FiberMap.run(secretRequestWaits, turnItemId, { onlyIfMissing: true }),
+                    );
+                return yield* restore(
+                  Fiber.join(waiting).pipe(
+                    Effect.timeoutOption(Duration.millis(ANTIGRAVITY_SECRET_REQUEST_CALL_MS)),
+                  ),
+                ).pipe(Effect.onInterrupt(() => Fiber.interrupt(waiting)));
+              }),
+            );
+      if (Option.isNone(joined)) {
+        yield* Effect.annotateCurrentSpan({ "secret_request.status": "waiting" });
+        return { status: "waiting" as const, clientRequestId, note: SECRET_REQUEST_WAITING_NOTE };
+      }
+      const answered = joined.value;
       if (Option.isSome(answered) && answered.value.kind === "cancelled_in_run") {
         // Let fast steers reach the provider before returning cancelled; bounded so adapters
         // whose steer waits on tool return (ACP, Cursor) never stall.
@@ -2948,10 +3023,13 @@ const make = Effect.gen(function* () {
           .awaitActiveSteerDelivery(threadId)
           .pipe(Effect.timeoutOption(Duration.millis(SECRET_REQUEST_STEER_DELIVERY_WAIT_MS)));
       }
-      const status = Option.isSome(answered)
+      const outcome: {
+        readonly status: "saved" | "declined" | "cancelled" | "timed_out";
+        readonly delivery?: "file" | undefined;
+      } = Option.isSome(answered)
         ? answered.value.kind === "answered"
-          ? answered.value.status
-          : ("cancelled" as const)
+          ? { status: answered.value.status, delivery: answered.value.delivery }
+          : { status: answered.value.kind === "timed_out" ? "timed_out" : "cancelled" }
         : yield* threadManagement
             .getThreadRecords(threadId, ["turnItems"], {
               turnItemTypes: ["secret_request"],
@@ -2962,15 +3040,16 @@ const make = Effect.gen(function* () {
                 const item = records.turnItems.find((candidate) => candidate.id === turnItemId);
                 return item?.type === "secret_request" &&
                   (item.secretStatus === "saved" || item.secretStatus === "declined")
-                  ? item.secretStatus
-                  : ("timed_out" as const);
+                  ? { status: item.secretStatus, delivery: item.delivery }
+                  : { status: "timed_out" as const };
               }),
-              Effect.orElseSucceed(() => "timed_out" as const),
+              Effect.orElseSucceed(() => ({ status: "timed_out" as const })),
             );
+      const status = outcome.status;
       yield* Effect.annotateCurrentSpan({ "secret_request.status": status });
       yield* Metrics.increment(Metrics.secretRequestsTotal, { status });
       if (status !== "saved") return { status, note: SECRET_REQUEST_UNSAVED_NOTE[status] };
-      if (delivery === "file") {
+      if (delivery === "file" || outcome.delivery === "file") {
         const saved = yield* secretRequests
           .saveToFile({ threadId, turnItemId })
           .pipe(Effect.mapError((error) => failure("orchestration_error", error.message)));
