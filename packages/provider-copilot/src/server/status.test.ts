@@ -292,9 +292,10 @@ it("recovers account quota reset date when getQuota leaks snapshot timestamp_utc
   );
 });
 
-it("keeps one /compact, since T3 runs compaction itself", () => {
+it("keeps one /compact and one /model, since T3 has its own", () => {
   const commands = gitHubCopilotSlashCommands([
     { name: "compact", description: "Copilot's" },
+    { name: "model", description: "Copilot's" },
     { name: "usage", description: "Show usage" },
   ]);
 
