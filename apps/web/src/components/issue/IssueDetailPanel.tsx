@@ -494,9 +494,9 @@ export function IssueDetailPanel({
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const listsThreads =
     useServerConfigs().get(environmentId)?.environment.capabilities.issueLinkedThreads === true;
-  const linkedThreadsQuery = useEnvironmentQuery(
+  const linkedThreadsTarget =
     composerDraftTarget === undefined && listsThreads && detail !== null
-      ? issueEnvironment.linkedThreads({
+      ? {
           environmentId,
           input: {
             tracker: reference.tracker,
@@ -504,14 +504,32 @@ export function IssueDetailPanel({
             scope: reference.scope,
             key: reference.key,
           },
-        })
-      : null,
+        }
+      : null;
+  const linkedThreadsKey = linkedThreadsTarget ? JSON.stringify(linkedThreadsTarget) : "";
+  const linkedThreadsQuery = useEnvironmentQuery(
+    linkedThreadsTarget ? issueEnvironment.linkedThreads(linkedThreadsTarget) : null,
   );
+  // Retain the last loaded list while a refresh temporarily clears query data.
+  const [lastLinkedThreads, setLastLinkedThreads] = useState({
+    key: linkedThreadsKey,
+    data: linkedThreadsQuery.data,
+  });
+  if (
+    linkedThreadsQuery.data !== null &&
+    (lastLinkedThreads.key !== linkedThreadsKey ||
+      linkedThreadsQuery.data !== lastLinkedThreads.data)
+  ) {
+    setLastLinkedThreads({ key: linkedThreadsKey, data: linkedThreadsQuery.data });
+  }
   const hiddenKeys = useAtomValue(environmentThreadShells.hiddenThreadKeysAtom);
   const hidingAnywhere = useAnyEnvironmentHiding();
   const loadedThreadRefs = useEnvironmentThreadRefs(environmentId);
   const linkedThreads = visibleLinkedThreads(
-    linkedThreadsQuery.data?.threads ?? [],
+    (
+      linkedThreadsQuery.data ??
+      (lastLinkedThreads.key === linkedThreadsKey ? lastLinkedThreads.data : null)
+    )?.threads ?? [],
     environmentId,
     loadedThreadRefs,
     hiddenKeys,
@@ -778,7 +796,7 @@ export function IssueDetailPanel({
         <Button
           size="xs"
           variant="default"
-          disabled={startingThread}
+          disabled={startingThread || (listsThreads && linkedThreadsQuery.isPending)}
           aria-label={startingThread ? gt`Opening…` : gt`Work on issue`}
           onClick={() => void startNewIssueThread()}
         >

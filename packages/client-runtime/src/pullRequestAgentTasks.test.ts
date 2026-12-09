@@ -1,4 +1,4 @@
-import { IsoDateTime, IssueTrackerKind, ProjectId, ThreadId } from "@t3tools/contracts";
+import { IsoDateTime, ProjectId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -9,8 +9,6 @@ import {
 import {
   appendIssueReferenceToComposer,
   appendIssueWorkPrompt,
-  draftLinkedIssueFromDetail,
-  draftLinkedIssueLinkInput,
   issueAgentThread,
   issueReferenceMarkdown,
   issueWorkPrompt,
@@ -123,6 +121,12 @@ describe("Issue agent tasks", () => {
     expect(appendIssueWorkPrompt("", issue)).toBe(prompt);
     expect(appendIssueWorkPrompt(prompt, issue)).toBe(prompt);
     expect(appendIssueWorkPrompt("Existing note", issue)).toBe(`Existing note\n\n${prompt}`);
+    expect(
+      appendIssueWorkPrompt(
+        "Already tracking [#420](https://github.com/pingdotgg/t3code/issues/420)",
+        issue,
+      ),
+    ).toBe(`Already tracking [#420](https://github.com/pingdotgg/t3code/issues/420)\n\n${prompt}`);
   });
 
   it("appends inline issue references without duplicating the same URL", () => {
@@ -138,34 +142,21 @@ describe("Issue agent tasks", () => {
         issue,
       ),
     ).toBe("Check [#42](https://github.com/pingdotgg/t3code/issues/42)");
-  });
-
-  it("builds manual link inputs from issue detail metadata", () => {
-    const linked = draftLinkedIssueFromDetail(
-      {
-        projectId: ProjectId.make("project-one"),
-        tracker: IssueTrackerKind.make("github"),
-        scope: "pingdotgg/t3code",
-        key: "42",
-      },
-      {
-        host: "github.com",
-        url: issue.url,
-        displayKey: issue.displayKey,
-        title: "Fix bug",
-      },
+    expect(
+      appendIssueReferenceToComposer("Check https://github.com/pingdotgg/t3code/issues/42.", issue),
+    ).toBe("Check https://github.com/pingdotgg/t3code/issues/42.");
+    expect(
+      appendIssueReferenceToComposer(
+        "Check [#420](https://github.com/pingdotgg/t3code/issues/420)",
+        issue,
+      ),
+    ).toBe(
+      "Check [#420](https://github.com/pingdotgg/t3code/issues/420) [#42](https://github.com/pingdotgg/t3code/issues/42) ",
     );
-    expect(draftLinkedIssueLinkInput(linked, ThreadId.make("thread-one"))).toEqual({
-      threadId: ThreadId.make("thread-one"),
-      tracker: IssueTrackerKind.make("github"),
-      host: "github.com",
-      scope: "pingdotgg/t3code",
-      key: "42",
-      projectId: ProjectId.make("project-one"),
-      url: issue.url,
-      displayKey: "#42",
-      title: "Fix bug",
-      source: "manual",
-    });
+    expect(
+      appendIssueReferenceToComposer("Check https://github.com/pingdotgg/t3code/issues/420", issue),
+    ).toBe(
+      "Check https://github.com/pingdotgg/t3code/issues/420 [#42](https://github.com/pingdotgg/t3code/issues/42) ",
+    );
   });
 });

@@ -13,7 +13,6 @@ import {
   type AtomCommandResult,
   awaitAtomResult,
   reportAtomCommandResult,
-  runAtomCommand,
 } from "@t3tools/client-runtime/state/runtime";
 import { threadFamilyRead, type ThreadFamilyRead } from "@t3tools/client-runtime/state/threads";
 import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
@@ -25,8 +24,8 @@ import {
   DEFAULT_RUNTIME_MODE,
   MessageId,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+  threadIssueKeysEqual,
   type EnvironmentId,
-  type ThreadId,
 } from "@t3tools/contracts";
 import { buildTemporaryWorktreeBranchName } from "@t3tools/shared/git";
 import * as Cause from "effect/Cause";
@@ -67,7 +66,6 @@ import { environmentProjects } from "./projects";
 import { environmentServerConfigsAtom, serverEnvironment } from "./server";
 import { uploadComposerAttachmentShared } from "./composer-attachment-uploads";
 import { gitEnvironment } from "./git";
-import { issueEnvironment } from "./issues";
 import { environmentSession, readEnvironmentScope, sessionHasScope } from "./session";
 import {
   confirmThreadOutboxMessageQueued,
@@ -731,35 +729,6 @@ function deliveredSequence(
   return AsyncResult.isSuccess(result) ? result.value.sequence : undefined;
 }
 
-function linkCreatedIssue(
-  environmentId: EnvironmentId,
-  threadId: ThreadId,
-  linkedIssue: NonNullable<QueuedThreadCreation["linkedIssue"]>,
-): void {
-  void runAtomCommand(
-    appAtomRegistry,
-    threadEnvironment.linkIssue,
-    {
-      environmentId,
-      input: draftLinkedIssueLinkInput(linkedIssue, threadId),
-    },
-    { reportFailure: false },
-  ).then((result) => {
-    if (!AsyncResult.isSuccess(result)) return;
-    appAtomRegistry.refresh(
-      issueEnvironment.linkedThreads({
-        environmentId,
-        input: {
-          tracker: linkedIssue.tracker,
-          host: linkedIssue.host,
-          scope: linkedIssue.scope,
-          key: linkedIssue.key,
-        },
-      }),
-    );
-  });
-}
-
 const deliveryCommand = <W, A, E>(
   command: AtomCommand<W, A, E>,
   input: W,
@@ -798,6 +767,35 @@ function reportCommandFailure(
     message: errorDisplayMessage(error, m) ?? m(msg("The message could not be sent.")),
   };
 }
+
+const linkCreatedIssue = Effect.fn("ThreadOutbox.linkCreatedIssue")(function* (
+  queuedMessage: QueuedThreadMessage,
+  linkedIssue: NonNullable<QueuedThreadCreation["linkedIssue"]>,
+) {
+  const liveThread = findThread(
+    appAtomRegistry.get(environmentThreadShells.threadShellsAtom),
+    queuedMessage,
+  );
+  if (liveThread?.issues?.some((link) => threadIssueKeysEqual(link, linkedIssue))) {
+    return "linked" as const;
+  }
+  const linkResult = yield* deliveryCommand(threadEnvironment.linkIssue, {
+    environmentId: queuedMessage.environmentId,
+    input: {
+      ...draftLinkedIssueLinkInput(linkedIssue, queuedMessage.threadId),
+      commandId: settingsCommandId(queuedMessage, "link-issue"),
+    },
+  });
+  if (!AsyncResult.isFailure(linkResult)) {
+    return "linked" as const;
+  }
+  if (!readEnvironmentScope(queuedMessage.environmentId, AuthOrchestrationOperateScope)) {
+    return "wait" as const;
+  }
+  const failure = reportCommandFailure(queuedMessage, linkResult, "link-issue");
+  // Permanent server refusal cannot heal on retry, and the thread itself was already created.
+  return failure?.action === "retry" ? ("retry" as const) : ("failed" as const);
+});
 
 interface ThreadOutboxRetry {
   readonly attempt: number;
@@ -840,6 +838,12 @@ export function createThreadOutboxDelivery(): {
   // Existing-thread turns the server accepted but whose outbox removal has
   // not landed; the next pass retries only the removal, never the send.
   const acknowledgedExistingThreadMessageIds = new Set<MessageId>();
+  // New-thread creations the server accepted whose post-creation issue link or outbox removal
+  // still has to finish; retries never re-run startTurn or attachment upload.
+  const deliveredCreations = new Map<
+    MessageId,
+    { readonly revision: number; readonly sequence: number | undefined }
+  >();
   // Revision and workspace each new task's launch carried. Launch replays by command id, so an
   // unedited task whose reply was lost is resent in that workspace, not handed back.
   const launchedCreations = new Map<
@@ -1107,6 +1111,48 @@ export function createThreadOutboxDelivery(): {
     acknowledgedExistingThreadMessageIds.delete(persistedMessage.messageId);
   });
 
+  const finishDeliveredCreation = Effect.fn("ThreadOutbox.finishDeliveredCreation")(function* (
+    queuedMessage: QueuedThreadMessage,
+    deliveryRevision: number,
+    sequence: number | undefined,
+  ) {
+    let message = queuedMessage;
+    let revision = deliveryRevision;
+    const creation = message.creation;
+    if (creation?.linkedIssue !== undefined) {
+      const linkOutcome = yield* linkCreatedIssue(message, creation.linkedIssue);
+      if (linkOutcome === "wait" || linkOutcome === "retry") {
+        // Persist `threadCreated` so a restart retries only the link, not creation or draft handback.
+        if (creation.threadCreated !== true && !isEditingQueuedMessage(message.messageId)) {
+          const updated: QueuedThreadMessage = {
+            ...message,
+            creation: { ...creation, threadCreated: true },
+          };
+          const persisted = yield* Effect.tryPromise({
+            try: () => updateThreadOutboxMessage(updated, revision),
+            catch: () => undefined,
+          }).pipe(Effect.orElseSucceed(() => false));
+          if (persisted) {
+            message = updated;
+            revision += 1;
+            deliveredCreations.set(message.messageId, { revision, sequence });
+          }
+        }
+        if (linkOutcome === "retry") return yield* retryDelivery;
+        return;
+      }
+    }
+    const outcome = yield* completeQueuedMessageDelivery(message, revision, sequence);
+    if (outcome === "edited") {
+      if (isEditingQueuedMessage(message.messageId)) return;
+      yield* recoverEditedCreationAfterDelivery(message);
+      deliveredCreations.delete(message.messageId);
+      return;
+    }
+    if (outcome !== "removed") return yield* retryDelivery;
+    deliveredCreations.delete(message.messageId);
+  });
+
   const sendQueuedCreation = Effect.fn("ThreadOutbox.sendQueuedCreation")(function* (
     queuedMessage: QueuedThreadMessage,
     creation: QueuedThreadCreation,
@@ -1283,20 +1329,13 @@ export function createThreadOutboxDelivery(): {
     if (failure?.action === "restore") {
       return yield* restoreQueuedMessage(persistedMessage, failure.message);
     }
-    if (creation.linkedIssue !== undefined) {
-      linkCreatedIssue(queuedMessage.environmentId, queuedMessage.threadId, creation.linkedIssue);
-    }
+    const sequence = deliveredSequence(deliveryResult);
     recordPendingThreadCreationOutcome({ kind: "delivered", message: persistedMessage });
-    const outcome = yield* completeQueuedMessageDelivery(
-      persistedMessage,
-      deliveryRevision,
-      deliveredSequence(deliveryResult),
-    );
-    if (outcome === "edited") {
-      if (isEditingQueuedMessage(queuedMessage.messageId)) return;
-      return yield* recoverEditedCreationAfterDelivery(persistedMessage);
-    }
-    if (outcome !== "removed") return yield* retryDelivery;
+    deliveredCreations.set(persistedMessage.messageId, {
+      revision: deliveryRevision,
+      sequence,
+    });
+    return yield* finishDeliveredCreation(persistedMessage, deliveryRevision, sequence);
   });
 
   /** The head of one thread's queue, as the inputs stand now. */
@@ -1333,6 +1372,46 @@ export function createThreadOutboxDelivery(): {
           nextQueuedMessage,
           acknowledgedExistingThreadMessageIds,
         ),
+      };
+    }
+    const deliveredCreation = deliveredCreations.get(messageId);
+    if (
+      nextQueuedMessage.creation !== undefined &&
+      (nextQueuedMessage.creation.threadCreated === true || deliveredCreation !== undefined)
+    ) {
+      if (editingQueuedMessageIds[messageId]) {
+        return { _tag: "Wait" };
+      }
+      if (retryNotBefore(messageId) > Date.now()) {
+        return { _tag: "Wait", until: retryNotBefore(messageId) };
+      }
+      const linkedIssue = nextQueuedMessage.creation.linkedIssue;
+      const existingThread = findThread(threads, nextQueuedMessage);
+      const needsIssueLink =
+        linkedIssue !== undefined &&
+        !existingThread?.issues?.some((link) => threadIssueKeysEqual(link, linkedIssue));
+      if (needsIssueLink) {
+        const environment = connectedEnvironments.find(
+          (candidate) => candidate.environmentId === nextQueuedMessage.environmentId,
+        );
+        if (
+          environment?.connectionState !== "connected" ||
+          !operableEnvironments.has(nextQueuedMessage.environmentId)
+        ) {
+          return { _tag: "Wait" };
+        }
+      }
+      const targetRevision = deliveredCreation?.revision ?? threadOutboxRevision(messageId);
+      const targetSequence = deliveredCreation?.sequence;
+      return {
+        _tag: "Dispatch",
+        messageId,
+        run: Effect.gen(function* () {
+          if (!(yield* confirmQueued(nextQueuedMessage)) || isEditingQueuedMessage(messageId)) {
+            return;
+          }
+          yield* finishDeliveredCreation(nextQueuedMessage, targetRevision, targetSequence);
+        }),
       };
     }
     if (editingQueuedMessageIds[messageId]) {
@@ -1421,6 +1500,18 @@ export function createThreadOutboxDelivery(): {
     if (deliveryAction === "send" && !operableEnvironments.has(nextQueuedMessage.environmentId)) {
       return { _tag: "Wait" };
     }
+    const needsCreationIssueLink =
+      creation !== undefined &&
+      creation.linkedIssue !== undefined &&
+      !thread?.issues?.some((link) => threadIssueKeysEqual(link, creation.linkedIssue!));
+    if (
+      deliveryAction === "remove" &&
+      needsCreationIssueLink &&
+      (environment?.connectionState !== "connected" ||
+        !operableEnvironments.has(nextQueuedMessage.environmentId))
+    ) {
+      return { _tag: "Wait" };
+    }
     const dispatchStep = resolveThreadOutboxDispatchStep({
       deliveryAction,
       fileAttachments: nextQueuedMessage.attachments.filter(
@@ -1501,6 +1592,11 @@ export function createThreadOutboxDelivery(): {
       }
       if (deliveryAction === "remove") {
         if (creation !== undefined) {
+          if (creation.linkedIssue !== undefined) {
+            const linkOutcome = yield* linkCreatedIssue(nextQueuedMessage, creation.linkedIssue);
+            if (linkOutcome === "wait") return;
+            if (linkOutcome === "retry") return yield* retryDelivery;
+          }
           // Edited since launch, or launched before a restart that lost the revision: hand it back.
           return yield* recoverEditedCreationAfterDelivery(nextQueuedMessage);
         }
@@ -1607,6 +1703,9 @@ export function createThreadOutboxDelivery(): {
     const queuedMessageIds = new Set(queued.map((message) => message.messageId));
     for (const messageId of acknowledgedExistingThreadMessageIds) {
       if (!queuedMessageIds.has(messageId)) acknowledgedExistingThreadMessageIds.delete(messageId);
+    }
+    for (const messageId of deliveredCreations.keys()) {
+      if (!queuedMessageIds.has(messageId)) deliveredCreations.delete(messageId);
     }
     for (const messageId of launchedCreations.keys()) {
       if (!queuedMessageIds.has(messageId)) launchedCreations.delete(messageId);

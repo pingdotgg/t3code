@@ -2,7 +2,9 @@ import {
   AuthOrchestrationOperateScope,
   CommandId,
   EnvironmentId,
+  IssueTrackerKind,
   MessageId,
+  OrchestrationDispatchCommandError,
   ProjectId,
   ProviderInstanceId,
   ThreadId,
@@ -26,6 +28,7 @@ const state = vi.hoisted(() => ({
   metadata: vi.fn(),
   runtime: vi.fn(),
   interaction: vi.fn(),
+  linkIssue: vi.fn(),
   prepare: vi.fn(),
   checkout: vi.fn(),
   removeStoredMessage: vi.fn(async () => {}),
@@ -111,6 +114,7 @@ vi.mock("./threads", async () => {
       updateMetadata: state.command(Effect, state.metadata),
       setRuntimeMode: state.command(Effect, state.runtime),
       setInteractionMode: state.command(Effect, state.interaction),
+      linkIssue: state.command(Effect, state.linkIssue),
     },
     environmentThreadShells: { threadShellsAtom: state.threadShells },
     threadFamilies: {
@@ -126,7 +130,6 @@ vi.mock("./git", async () => ({
     preparePullRequestThread: state.command(await import("effect/Effect"), state.checkout),
   },
 }));
-vi.mock("./issues", () => ({ issueEnvironment: { linkedThreads: vi.fn() } }));
 vi.mock("./orchestration", () => ({ orchestrationEnvironment: {} }));
 vi.mock("../lib/modelOptions", () => ({ isModelSelectionUnavailable: state.modelUnavailable }));
 vi.mock("../lib/uuid", () => ({ uuidv4: () => "uuid", randomHex: () => "abcd" }));
@@ -278,6 +281,7 @@ beforeEach(() => {
     state.metadata,
     state.runtime,
     state.interaction,
+    state.linkIssue,
     state.checkout,
   ]) {
     command.mockReset().mockResolvedValue(AsyncResult.success(undefined));
@@ -543,6 +547,86 @@ describe("queued task launches", () => {
 
     expect(state.draftText).toBe("Keep this draft separate\nEdited idea");
     expect(state.start).toHaveBeenCalledOnce();
+    expect(remaining()).toEqual([]);
+  });
+
+  const linkedIssue = {
+    tracker: IssueTrackerKind.make("github"),
+    host: "github.com",
+    scope: "acme/repo",
+    key: "42",
+    projectId: ProjectId.make("project"),
+    url: "https://github.com/acme/repo/issues/42",
+    displayKey: "#42",
+    title: "Fix bug",
+  };
+
+  it("retries only linkIssue when linking fails transiently after startTurn succeeds", async () => {
+    const connected = [{ environmentId: "secondary", connectionState: "connected" }];
+    state.cleanups.push(() => appAtomRegistry.set(environments, connected));
+    setOperateGrant("secondary", true);
+    await state.manager.enqueue(queuedTask({ linkedIssue }));
+    state.linkIssue
+      .mockResolvedValueOnce(AsyncResult.failure(Cause.fail(new Error("Socket is not connected"))))
+      .mockResolvedValueOnce(AsyncResult.success({}));
+
+    await runDrain();
+    expect(state.start).toHaveBeenCalledOnce();
+    expect(state.linkIssue).toHaveBeenCalledOnce();
+    expect(remaining()).toHaveLength(1);
+    expect(remaining()[0]?.creation?.threadCreated).toBe(true);
+    expect(
+      buildPendingNewTasks({
+        queuedMessages: remaining(),
+        drafts: {},
+        sendGate: {
+          connectedEnvironmentIds: new Set(),
+          operableEnvironmentIds: new Set(),
+          shellStatuses: new Map(),
+          retryingMessageIds: {},
+          heldMessageIds: {},
+        },
+      }),
+    ).toEqual([]);
+
+    appAtomRegistry.set(environments, [
+      { environmentId: "secondary", connectionState: "disconnected" },
+    ]);
+    const settled = Promise.withResolvers<void>();
+    const release = appAtomRegistry.subscribe(dispatchingQueuedMessageIdsAtom, (ids) => {
+      if (Object.keys(ids).length === 0) settled.resolve();
+    });
+    appAtomRegistry.set(environments, connected);
+    await settled.promise.finally(release);
+
+    expect(state.start).toHaveBeenCalledOnce();
+    expect(state.linkIssue).toHaveBeenCalledTimes(2);
+    expect(state.linkIssue.mock.calls[0]?.[0].input).toMatchObject({
+      threadId: "new-thread",
+      commandId: "command:link-issue",
+      key: "42",
+      source: "manual",
+    });
+    expect(remaining()).toEqual([]);
+  });
+
+  it("links a persisted threadCreated entry after restart and drops permanently refused links", async () => {
+    setOperateGrant("secondary", true);
+    await state.manager.enqueue(queuedTask({ linkedIssue, threadCreated: true }));
+    await runDrain();
+    expect(state.start).not.toHaveBeenCalled();
+    expect(state.linkIssue).toHaveBeenCalledOnce();
+    expect(remaining()).toEqual([]);
+
+    await state.manager.enqueue(queuedTask({ linkedIssue }));
+    state.linkIssue.mockResolvedValueOnce(
+      AsyncResult.failure(
+        Cause.fail(new OrchestrationDispatchCommandError({ message: "Thread not found" })),
+      ),
+    );
+    await runDrain();
+    expect(state.start).toHaveBeenCalledOnce();
+    expect(state.linkIssue).toHaveBeenCalledTimes(2);
     expect(remaining()).toEqual([]);
   });
 });

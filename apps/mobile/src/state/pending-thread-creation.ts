@@ -33,7 +33,7 @@ export function selectThreadCreationDetail<Ref>(input: {
       return null;
     }
     const queued = input.queuedMessagesByThreadKey[input.threadKey]?.find(
-      (message) => message.creation !== undefined,
+      (message) => message.creation !== undefined && message.creation.threadCreated !== true,
     );
     const outcome = input.outcomes[input.threadKey] ?? null;
     const message = queued ?? outcome?.message ?? null;
