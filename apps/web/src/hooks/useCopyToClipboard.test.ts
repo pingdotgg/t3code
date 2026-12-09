@@ -37,6 +37,42 @@ describe("writeTextToClipboard", () => {
     expect(html).toContain(rich);
     expect(html).toContain("data-t3-context-fragment=");
   });
+
+  it("falls back to execCommand when navigator.clipboard.writeText rejects", async () => {
+    const writeText = vi.fn().mockRejectedValue(new DOMException("Denied", "NotAllowedError"));
+    const execCommand = vi.fn().mockReturnValue(true);
+    const textarea = {
+      value: "",
+      style: {},
+      setAttribute: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      remove: vi.fn(),
+      focus: vi.fn(),
+      select: vi.fn(),
+      setSelectionRange: vi.fn(),
+    };
+    const range = { selectNodeContents: vi.fn() };
+    const selection = {
+      toString: () => "",
+      removeAllRanges: vi.fn(),
+      addRange: vi.fn(),
+    };
+    vi.stubGlobal("window", { getSelection: () => selection });
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
+    vi.stubGlobal("document", {
+      activeElement: null,
+      body: { appendChild: vi.fn() },
+      createElement: () => textarea,
+      createRange: () => range,
+      execCommand,
+    });
+
+    await expect(writeTextToClipboard("https://example.ts.net/pair#token=abc")).resolves.toBe(true);
+    expect(writeText).toHaveBeenCalledWith("https://example.ts.net/pair#token=abc");
+    expect(range.selectNodeContents).toHaveBeenCalledWith(textarea);
+    expect(execCommand).toHaveBeenCalledWith("copy");
+  });
 });
 
 describe("writePngToClipboard", () => {

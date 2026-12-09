@@ -101,6 +101,81 @@ describe("AuthorizedClientsHeaderAction", () => {
       expect.objectContaining({ input: expect.objectContaining({ label: "iPad" }) }),
     );
   });
+
+  it("copies with fallback feedback, exposes native share, and auto-opens newly shared links", async () => {
+    const share = vi.fn().mockResolvedValue(undefined);
+    const originalShare = navigator.share;
+    Object.defineProperty(navigator, "share", { value: share, configurable: true });
+    const writeText = vi
+      .spyOn(navigator.clipboard, "writeText")
+      .mockRejectedValue(new DOMException("Denied", "NotAllowedError"));
+    const execCommand = vi.spyOn(document, "execCommand").mockReturnValue(true);
+    const pairingLink = {
+      id: "link-1",
+      subject: "pairing-link",
+      label: "Phone",
+      scopes: [...AuthStandardClientScopes],
+      createdAt: "2026-01-01T00:00:00.000Z",
+      expiresAt: "2099-01-01T00:00:00.000Z",
+    };
+    const credentials = new Map([["link-1", "PAIRINGTOKEN123"]]);
+    try {
+      await using screen = await render(
+        <PairingClientsList
+          servedByEnvironment={false}
+          endpointUrl="https://kernel.example.ts.net"
+          endpoints={[]}
+          defaultEndpointKey={null}
+          isLoading={false}
+          pairingLinks={[pairingLink]}
+          createdPairingCredentials={credentials}
+          sharedPairingLinkId={null}
+          clientSessions={[]}
+          revokingPairingLinkId={null}
+          revokingClientSessionId={null}
+          onRevokePairingLink={() => {}}
+          onRevokeClientSession={() => {}}
+          canRevoke={true}
+        />,
+      );
+
+      // Re-render when sharedPairingLinkId arrives after the row has already mounted.
+      await screen.rerender(
+        <PairingClientsList
+          servedByEnvironment={false}
+          endpointUrl="https://kernel.example.ts.net"
+          endpoints={[]}
+          defaultEndpointKey={null}
+          isLoading={false}
+          pairingLinks={[pairingLink]}
+          createdPairingCredentials={credentials}
+          sharedPairingLinkId="link-1"
+          clientSessions={[]}
+          revokingPairingLinkId={null}
+          revokingClientSessionId={null}
+          onRevokePairingLink={() => {}}
+          onRevokeClientSession={() => {}}
+          canRevoke={true}
+        />,
+      );
+
+      await screen.getByRole("button", { name: "Copy link" }).click();
+      await expect.element(screen.getByRole("button", { name: "Copied" })).toBeVisible();
+      expect(writeText).toHaveBeenCalledTimes(1);
+      expect(execCommand).toHaveBeenCalledWith("copy");
+
+      await screen.getByRole("button", { name: "Share" }).nth(1).click();
+      await vi.waitFor(() => expect(share).toHaveBeenCalledTimes(1));
+      expect(share).toHaveBeenCalledWith({
+        title: "Phone",
+        url: expect.stringContaining("PAIRINGTOKEN123"),
+      });
+    } finally {
+      writeText.mockRestore();
+      execCommand.mockRestore();
+      Object.defineProperty(navigator, "share", { value: originalShare, configurable: true });
+    }
+  });
 });
 
 describe("PairingClientsList", () => {
