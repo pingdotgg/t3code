@@ -240,7 +240,10 @@ export function buildKanbanBoard<
         placedByHand: handColumn !== undefined,
         sortAt,
       },
-      archived: override?.archivedAt !== undefined,
+      // A card archived with its thread comes back when the thread is restored elsewhere.
+      archived:
+        override?.archivedAt !== undefined &&
+        !(override.archivedTitle !== undefined && thread !== null && thread.archivedAt === null),
     });
   };
 

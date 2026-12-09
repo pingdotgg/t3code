@@ -1,5 +1,9 @@
 import { minuteTick } from "@t3tools/client-runtime/clock";
-import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import {
+  parseScopedThreadKey,
+  scopedThreadKey,
+  scopeThreadRef,
+} from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { useNavigate } from "@tanstack/react-router";
 import { T, useGT, Var } from "gt-react";
@@ -17,6 +21,7 @@ import {
 import { contextMenuSourceOf } from "../../contextMenuSource";
 
 import { isElectron } from "../../env";
+import { useThreadActions } from "../../hooks/useThreadActions";
 import { readLocalApi } from "../../localApi";
 import { workspaceAreaProps } from "../../lib/workspaceFocus";
 import { cn } from "../../lib/utils";
@@ -32,6 +37,7 @@ import {
   DialogTitle,
 } from "../ui/dialog";
 import { Input } from "../ui/input";
+import { toastManager } from "../ui/toast";
 import { Menu, MenuCheckboxItem, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { SidebarInset } from "../ui/sidebar";
 import { Textarea } from "../ui/textarea";
@@ -63,6 +69,7 @@ import { WorktreeCleanupBanner } from "./KanbanWorktreeCleanup";
 import {
   type KanbanCardImage,
   type KanbanCardKey,
+  type KanbanCardOverride,
   type KanbanManualCard,
   parseKanbanCardUrl,
   useKanbanStore,
@@ -151,7 +158,11 @@ export function KanbanPage() {
             <T>Hide archived</T>
           ) : (
             <T>
-              Archived (<Var>{board.archived.length}</Var>)
+              Archived (
+              <Var>
+                {board.archived.length + archivedThreadCards(overrides, board.archived).length}
+              </Var>
+              )
             </T>
           )}
         </Button>
@@ -542,6 +553,7 @@ function KanbanCard(props: { readonly card: BoardCard }) {
   const navigate = useNavigate();
   const projects = useProjects();
   const archiveCard = useKanbanStore((state) => state.archiveCard);
+  const { archiveThread } = useThreadActions();
   const resetColumn = useKanbanStore((state) => state.resetColumn);
   const deleteCard = useKanbanStore((state) => state.deleteCard);
   const [editing, setEditing] = useState(false);
@@ -561,6 +573,25 @@ function KanbanCard(props: { readonly card: BoardCard }) {
             params: buildThreadRouteParams(scopeThreadRef(thread.environmentId, thread.id)),
           });
   const edit = manual === null ? null : () => setEditing(true);
+
+  // The thread goes with its card, as the sidebar's Archive does.
+  const archive = () => {
+    if (thread === null) {
+      archiveCard(card.key);
+      return;
+    }
+    void archiveThread(scopeThreadRef(thread.environmentId, thread.id)).then((result) => {
+      if (result._tag === "Success") {
+        archiveCard(card.key, title);
+        return;
+      }
+      toastManager.add({
+        type: "error",
+        title: gt`Could not archive the thread`,
+        description: gt`Stop its run first, then archive the card again.`,
+      });
+    });
+  };
 
   const showMenu = (event: MouseEvent) => {
     const api = readLocalApi();
@@ -582,7 +613,7 @@ function KanbanCard(props: { readonly card: BoardCard }) {
           if (clicked === "open") openThread?.();
           else if (clicked === "edit") edit?.();
           else if (clicked === "reset") resetColumn(card.key);
-          else if (clicked === "archive") archiveCard(card.key);
+          else if (clicked === "archive") archive();
           else if (clicked === "delete" && canDelete) deleteCard(manual.id);
         },
         () => undefined,
@@ -680,10 +711,57 @@ function KanbanCard(props: { readonly card: BoardCard }) {
   );
 }
 
+/** An archived thread leaves the board's data; its card lives on in the override alone. */
+function archivedThreadCards(
+  overrides: Readonly<Record<string, KanbanCardOverride>>,
+  cards: ReadonlyArray<BoardCard>,
+) {
+  const listed = new Set<string>(cards.map((card) => card.key));
+  return Object.entries(overrides).flatMap(([key, override]) =>
+    key.startsWith("thread:") && override.archivedAt !== undefined && !listed.has(key)
+      ? [
+          {
+            key: key as KanbanCardKey,
+            title: override.archivedTitle ?? "",
+            at: override.archivedAt,
+          },
+        ]
+      : [],
+  );
+}
+
 function ArchivedList(props: { readonly cards: ReadonlyArray<BoardCard> }) {
   const gt = useGT();
   const unarchiveCard = useKanbanStore((state) => state.unarchiveCard);
-  if (props.cards.length === 0) {
+  const overrides = useKanbanStore((state) => state.overrides);
+  const { unarchiveThread } = useThreadActions();
+  const archivedThreads = archivedThreadCards(overrides, props.cards);
+  const restore = (key: KanbanCardKey, threadKey: string | null) => {
+    unarchiveCard(key);
+    const threadRef = threadKey === null ? null : parseScopedThreadKey(threadKey);
+    if (threadRef !== null) void unarchiveThread(threadRef);
+  };
+  const rows = [
+    ...props.cards.map((card) => ({
+      key: card.key,
+      title: card.manual?.title ?? card.thread?.title ?? card.review?.title ?? "",
+      threadKey:
+        card.manual?.threadKey ??
+        (card.thread === null
+          ? null
+          : scopedThreadKey(scopeThreadRef(card.thread.environmentId, card.thread.id))),
+      thread: card.thread,
+    })),
+    ...archivedThreads
+      .toSorted((left, right) => right.at.localeCompare(left.at))
+      .map((entry) => ({
+        key: entry.key,
+        title: entry.title,
+        threadKey: entry.key.slice("thread:".length),
+        thread: null,
+      })),
+  ];
+  if (rows.length === 0) {
     return (
       <p className="p-6 text-sm text-muted-foreground">
         <T>No archived cards.</T>
@@ -692,23 +770,21 @@ function ArchivedList(props: { readonly cards: ReadonlyArray<BoardCard> }) {
   }
   return (
     <ul className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto p-3 [scrollbar-gutter:stable]">
-      {props.cards.map((card) => (
-        <li key={card.key} className="flex flex-col gap-1 rounded-md border px-2 py-1 text-sm">
+      {rows.map((row) => (
+        <li key={row.key} className="flex flex-col gap-1 rounded-md border px-2 py-1 text-sm">
           <span className="flex items-center gap-2">
-            <span className="min-w-0 flex-1 truncate">
-              {card.manual?.title ?? card.thread?.title ?? card.review?.title ?? ""}
-            </span>
+            <span className="min-w-0 flex-1 truncate">{row.title}</span>
             <Button
               size="xs"
               variant="ghost"
               aria-label={gt`Put back on the board`}
-              onClick={() => unarchiveCard(card.key)}
+              onClick={() => restore(row.key, row.threadKey)}
             >
               <ArchiveRestoreIcon />
               <T>Restore</T>
             </Button>
           </span>
-          {card.thread !== null ? <WorktreeCleanupBanner thread={card.thread} /> : null}
+          {row.thread !== null ? <WorktreeCleanupBanner thread={row.thread} /> : null}
         </li>
       ))}
     </ul>

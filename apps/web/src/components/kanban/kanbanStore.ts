@@ -40,6 +40,8 @@ export interface KanbanCardOverride {
   readonly column?: KanbanColumnId;
   readonly placedAt?: string;
   readonly archivedAt?: string;
+  /** The title an archived thread's card showed: the thread itself leaves the board. */
+  readonly archivedTitle?: string;
 }
 
 /**
@@ -130,7 +132,7 @@ interface KanbanStoreState {
   deleteCard: (id: string) => void;
   moveCard: (key: KanbanCardKey, column: KanbanColumnId) => void;
   resetColumn: (key: KanbanCardKey) => void;
-  archiveCard: (key: KanbanCardKey) => void;
+  archiveCard: (key: KanbanCardKey, title?: string) => void;
   unarchiveCard: (key: KanbanCardKey) => void;
 }
 
@@ -276,11 +278,14 @@ function decodeOverrides(value: unknown): Record<string, KanbanCardOverride> {
   const result: Record<string, KanbanCardOverride> = {};
   for (const [key, raw] of Object.entries(value as Record<string, unknown>)) {
     if (typeof raw !== "object" || raw === null) continue;
-    const { column, placedAt, archivedAt } = raw as Record<string, unknown>;
+    const { column, placedAt, archivedAt, archivedTitle } = raw as Record<string, unknown>;
     const override: KanbanCardOverride = {
       ...(isKanbanColumnId(column) ? { column } : {}),
       ...(isKanbanColumnId(column) && typeof placedAt === "string" ? { placedAt } : {}),
       ...(typeof archivedAt === "string" ? { archivedAt } : {}),
+      ...(typeof archivedAt === "string" && typeof archivedTitle === "string"
+        ? { archivedTitle }
+        : {}),
     };
     if (override.column !== undefined || override.archivedAt !== undefined) result[key] = override;
   }
@@ -417,16 +422,21 @@ export const useKanbanStore = create<KanbanStoreState>()(
             ({ column: _c, placedAt: _p, ...rest }) => rest,
           ),
         })),
-      archiveCard: (key) =>
+      archiveCard: (key, title) =>
         set((state) => ({
           overrides: withOverride(state.overrides, key, (current) => ({
             ...current,
             archivedAt: new Date().toISOString(),
+            ...(title === undefined ? {} : { archivedTitle: title }),
           })),
         })),
       unarchiveCard: (key) =>
         set((state) => ({
-          overrides: withOverride(state.overrides, key, ({ archivedAt: _a, ...rest }) => rest),
+          overrides: withOverride(
+            state.overrides,
+            key,
+            ({ archivedAt: _a, archivedTitle: _t, ...rest }) => rest,
+          ),
         })),
     }),
     {
