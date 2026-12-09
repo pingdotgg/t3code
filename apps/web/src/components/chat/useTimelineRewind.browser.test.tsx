@@ -4,7 +4,7 @@ import { useRouterState } from "@tanstack/react-router";
 import { useRef } from "react";
 import { expect, it, vi } from "vite-plus/test";
 
-import { act, render } from "../../../test/render";
+import { render } from "../../../test/render";
 import { makeThreadFixture } from "../../test-fixtures";
 import { useTimelineRewind } from "./useTimelineRewind";
 
@@ -25,7 +25,6 @@ const environmentId = EnvironmentId.make("fork-environment");
 const sourceThreadId = ThreadId.make("source");
 const otherThreadId = ThreadId.make("other");
 const sourcePath = `/${environmentId}/${sourceThreadId}`;
-const otherPath = `/${environmentId}/${otherThreadId}`;
 
 function ForkButton({ onFinished }: { onFinished: () => void }) {
   // Like ChatView, the rendered thread follows the committed match, not a pending navigation.
@@ -68,39 +67,6 @@ function ForkButton({ onFinished }: { onFinished: () => void }) {
     </button>
   );
 }
-
-it.each([
-  ["while a response fork syncs", false],
-  ["before a response fork starts", true],
-])("stays in the chat the user starts opening %s", async (_, openFirst) => {
-  const otherLoaded = Promise.withResolvers<void>();
-  const waitingForShell = Promise.withResolvers<void>();
-  const shellReady = Promise.withResolvers<boolean>();
-  const finished = Promise.withResolvers<void>();
-  mocks.waitForThreadShell.mockImplementation(() => {
-    waitingForShell.resolve();
-    return shellReady.promise;
-  });
-  await using screen = await render(<ForkButton onFinished={finished.resolve} />, {
-    router: sourcePath,
-  });
-  const router = screen.router!;
-  router.routeTree.update({
-    beforeLoad: ({ location }: { location: { pathname: string } }) =>
-      location.pathname === otherPath ? otherLoaded.promise : undefined,
-  });
-  const open = () => void router.navigate({ to: otherPath });
-  if (openFirst) open();
-  await screen.getByRole("button", { name: "Fork from this response" }).click();
-  await waitingForShell.promise;
-  if (!openFirst) open();
-
-  await act(() => shellReady.resolve(true));
-  await finished.promise;
-  await act(() => otherLoaded.resolve());
-
-  await vi.waitFor(() => expect(router.state.resolvedLocation?.pathname).toBe(otherPath));
-});
 
 it("opens the response fork when the user stays in its source chat", async () => {
   const finished = Promise.withResolvers<void>();

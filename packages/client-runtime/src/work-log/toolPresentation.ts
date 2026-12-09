@@ -1,4 +1,4 @@
-import { isWorkspaceImagePreviewPath } from "@t3tools/shared/mediaPreview";
+import { viewedImagePreviewPath } from "@t3tools/shared/mediaPreview";
 import { COMPUTER_USE_TOOL_SOURCE, dynamicToolSurface } from "@t3tools/shared/toolActivity";
 import {
   isViewedImageAttachmentId,
@@ -131,12 +131,8 @@ export function extractToolActivityPresentation(
       ? COMPUTER_USE_TOOL_SOURCE
       : retainedSource;
   const toolIcon = activityIcon(payload?.toolIcon);
-  const viewedImagePath = trimmedString(payload?.viewedImagePath, 4096);
-  const hasViewedImagePath =
-    viewedImagePath !== undefined &&
-    !/[\r\n]/.test(viewedImagePath) &&
-    isWorkspaceImagePreviewPath(viewedImagePath);
-  const rawViewedImageAttachmentId = hasViewedImagePath
+  const viewedImagePath = viewedImagePreviewPath(payload?.viewedImagePath);
+  const rawViewedImageAttachmentId = viewedImagePath
     ? trimmedString(payload?.viewedImageAttachmentId, 256)
     : undefined;
   const viewedImageAttachmentId =
@@ -148,7 +144,7 @@ export function extractToolActivityPresentation(
     ...(toolSurface ? { toolSurface } : {}),
     ...(toolIcon ? { toolIcon } : {}),
     ...(toolSource ? { toolSource } : {}),
-    ...(hasViewedImagePath ? { viewedImagePath } : {}),
+    ...(viewedImagePath ? { viewedImagePath } : {}),
     ...(viewedImageAttachmentId ? { viewedImageAttachmentId } : {}),
   };
 }

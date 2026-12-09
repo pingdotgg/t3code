@@ -287,12 +287,16 @@ function transcriptionFailure(error: unknown, resolve: M): VoiceInputFailure {
       code: "still-transcribing",
     };
   }
-  return isVoiceTranscriptionError(error)
-    ? { message: errorDisplayMessage(error, resolve) ?? error.message }
-    : {
-        message: resolve(msg("Could not transcribe this recording.")),
-        code: "transcription-failed",
-      };
+  if (isVoiceTranscriptionError(error)) {
+    const message = errorDisplayMessage(error, resolve) ?? error.message;
+    return error.code === "transcription-failed"
+      ? { message, code: "transcription-failed" }
+      : { message };
+  }
+  return {
+    message: resolve(msg("Could not transcribe this recording.")),
+    code: "transcription-failed",
+  };
 }
 
 const IDLE_STATE: VoiceInputState = { phase: "idle", error: null, errorAction: null };

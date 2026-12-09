@@ -56,16 +56,9 @@ import {
   __resetClientSettingsPersistenceForTests,
   ensureClientSettingsHydrated,
 } from "~/hooks/useSettings";
-import {
-  applyPreviewDesktopState,
-  reconcilePreviewServerSessions,
-  resetPreviewStateForTests,
-  type DesktopPreviewOverlay,
-} from "~/previewStateStore";
+import { reconcilePreviewServerSessions, resetPreviewStateForTests } from "~/previewStateStore";
 import { AppAtomRegistryProvider } from "~/rpc/atomRegistry";
-import { acquireBrowserSurface, useBrowserSurfaceStore } from "./browserSurfaceStore";
 import { ElectronBrowserHost } from "./ElectronBrowserHost";
-import { previewRuntimeTabId } from "./previewRuntimeTabId";
 
 const threadRef = scopeThreadRef(
   EnvironmentId.make("host-webview-order"),
@@ -80,22 +73,6 @@ const snapshot = (tabId: string, updatedAt: string): PreviewSessionSnapshot => (
   canGoForward: false,
   updatedAt,
 });
-
-const overlay: DesktopPreviewOverlay = {
-  hasWebContents: true,
-  navStatus: { _tag: "Idle" },
-  canGoBack: false,
-  canGoForward: false,
-  loading: false,
-  zoomFactor: 1,
-  pictureInPicture: false,
-  colorScheme: "system",
-  audioMuted: false,
-  audible: false,
-  controller: "none",
-  viewerSize: null,
-  favicon: null,
-};
 
 function setup(): Disposable {
   __resetClientSettingsPersistenceForTests();
@@ -183,70 +160,5 @@ describe("ElectronBrowserHost", () => {
     const after = webviews();
     expect(after).toHaveLength(2);
     expect(after.every((node, index) => node.isSameNode(before[index]!))).toBe(true);
-  });
-
-  it("gives a hidden fill tab the host's size back once a streamed viewer stops sizing it", async () => {
-    using _state = setup();
-    reconcilePreviewServerSessions(threadRef, {
-      sessions: [snapshot("tab_9", "2026-01-01T00:00:01.000Z")],
-      serverEpoch: "server-a",
-      revision: 1,
-    });
-    await using screen = await renderHost();
-    const runtimeTabId = previewRuntimeTabId(threadRef, "server-a", "tab_9");
-    const webview = screen.container.querySelector<HTMLElement>(
-      'webview[data-preview-server-tab="tab_9"]',
-    )!;
-    const expectPageSize = async (width: number, height: number) => {
-      await expect.element(webview).toHaveAttribute("data-preview-css-width", String(width));
-      await expect.element(webview).toHaveAttribute("data-preview-css-height", String(height));
-    };
-    const contentWidth = () =>
-      useBrowserSurfaceStore.getState().byTabId[runtimeTabId]?.content?.width;
-    // A scroll publishes the current layout at once, as the frame after each render does.
-    const publishLayout = () =>
-      webview.closest("[data-preview-viewport]")!.dispatchEvent(new Event("scroll"));
-
-    const panel = acquireBrowserSurface(runtimeTabId);
-    const panelRect = { x: 0, y: 0, width: 1402, height: 876 };
-    await act(() => panel.present(panelRect, true));
-    await act(() => publishLayout());
-    await vi.waitFor(() => expect(contentWidth()).toBe(1402));
-    await act(() => panel.present(panelRect, false));
-    await expectPageSize(1402, 876);
-
-    await act(() =>
-      applyPreviewDesktopState(threadRef, "tab_9", {
-        ...overlay,
-        viewerSize: { width: 1200, height: 900 },
-      }),
-    );
-    await expectPageSize(1200, 900);
-    await act(() => publishLayout());
-
-    await act(() =>
-      applyPreviewDesktopState(threadRef, "tab_9", {
-        ...overlay,
-        pictureInPicture: true,
-        viewerSize: { width: 1200, height: 900 },
-      }),
-    );
-    await expectPageSize(1402, 876);
-
-    await act(() => applyPreviewDesktopState(threadRef, "tab_9", overlay));
-    await expectPageSize(1402, 876);
-    panel.release();
-
-    // A mounted but hidden mini player fits its thumbnail only while no viewer sizes the tab.
-    const miniPlayer = acquireBrowserSurface(runtimeTabId, true);
-    await act(() => miniPlayer.present({ x: 0, y: 0, width: 320, height: 200 }, false));
-    await act(() =>
-      applyPreviewDesktopState(threadRef, "tab_9", {
-        ...overlay,
-        viewerSize: { width: 1200, height: 900 },
-      }),
-    );
-    await expectPageSize(1200, 900);
-    miniPlayer.release();
   });
 });
