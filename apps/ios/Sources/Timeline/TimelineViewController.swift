@@ -1049,7 +1049,7 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
         configureActions(cell, row: row)
         if let speech { cell.showSpeech(item === speech.item ? speech.player : nil) }
         if text == nil || text?.hasAccessories == true { updateViewport(cell, at: index) }
-        cell.showMatch(item?.id == match?.id ? match?.range : nil)
+        cell.showMatch(item?.id == match?.id ? match : nil)
     }
 
     private func configureActions(_ cell: TimelineCell, row: TimelineRow) {
@@ -1300,7 +1300,7 @@ extension TimelineViewController {
     func findInThread(_ query: String? = nil, messageID: String? = nil) -> TimelineFindSession {
         loadViewIfNeeded()
         let session = findSession ?? startFind()
-        session.show()
+        session.show(focus: query == nil)
         if let query {
             restoring = nil
             session.seek(query, messageID: messageID)

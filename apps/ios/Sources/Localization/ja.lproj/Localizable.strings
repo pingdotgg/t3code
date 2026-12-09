@@ -281,6 +281,7 @@
 "Clear previews for %@" = "%@ のプレビューを削除";
 "Clear previews for %@?" = "%@ のプレビューを削除しますか？";
 "Clear search and filters" = "検索と絞り込みをクリア";
+"Clear search history" = "検索履歴を消去";
 "Clear terminal history?" = "ターミナル履歴を消去しますか？";
 "Clear the app’s context." = "アプリのコンテキストを消去します。";
 "Clearing previews…" = "プレビューを削除中…";
@@ -1050,6 +1051,7 @@
 "Receiving objects" = "オブジェクトを受信しています";
 "Recent" = "最近使ったアプリ";
 "Recent deliveries" = "最近の配信";
+"Recent searches" = "最近の検索";
 "Recent threads" = "最近のスレッド";
 "Recently updated" = "更新日が新しい順";
 "Reconnect to check the model before sending." = "再接続してからモデルを確認して送信してください。";

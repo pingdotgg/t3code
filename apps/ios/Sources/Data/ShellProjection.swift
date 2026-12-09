@@ -3,6 +3,7 @@ import Foundation
 final class ShellProjection {
     var synchronizedSocketID: Int?
     private(set) var sequence: Int
+    private var searchRevision: Int
     private(set) var projects: [Project]
     private(set) var threads: [String: ThreadSummary] = [:]
     private(set) var olderBefore: JSON?
@@ -10,7 +11,7 @@ final class ShellProjection {
     private var changedAt: [String: Int] = [:]
 
     var snapshot: ShellSnapshot {
-        ShellSnapshot(synchronizedSocketID: synchronizedSocketID, projects: projects,
+        ShellSnapshot(synchronizedSocketID: synchronizedSocketID, searchRevision: searchRevision, projects: projects,
                       threads: Array(threads.values), hasOlderSettled: olderBefore != nil)
     }
 
@@ -19,6 +20,7 @@ final class ShellProjection {
               let projects = snapshot["projects"].array,
               let active = snapshot["threads"].array else { throw WorkspaceReadError.invalidSnapshot }
         self.sequence = sequence
+        searchRevision = sequence
         self.projects = projects.compactMap(Project.init(wire:))
         let older = snapshot["olderSettled"]
         searchBefore = older["before"].string
@@ -61,6 +63,8 @@ final class ShellProjection {
             guard let id = item["threadId"].string, (changedAt[id] ?? -1) < next else { return false }
             changedAt[id] = next
             threads[id] = nil
+            // A result outside the shell window can outlive a deletion on another client.
+            searchRevision = next
         default:
             return false
         }
@@ -103,7 +107,10 @@ final class ShellProjection {
     static let pageSize = 50
 
     func matches(_ result: JSON) -> [ThreadSummary] {
-        let extra = (result["threads"].array ?? []).compactMap(ThreadSummary.init(wire:))
+        let readAt = result["snapshotSequence"].int ?? 0
+        let extra = (result["threads"].array ?? []).compactMap(ThreadSummary.init(wire:)).filter {
+            (changedAt[$0.id] ?? -1) <= readAt
+        }
         var byID: [String: ThreadSummary] = [:]
         for row in extra { byID[row.id] = row }
         var seen = Set<String>()
@@ -113,10 +120,11 @@ final class ShellProjection {
                   seen.insert(id).inserted else { continue }
             row.searchMessageID = match["messageId"].string
             row.searchSnippet = match["snippet"].string
+            row.searchByUser = match["source"] == "user"
             row.preview = row.searchSnippet
             matches.append(row)
         }
-        for row in extra where seen.insert(row.id).inserted { matches.append(row) }
+        for row in extra where seen.insert(row.id).inserted { matches.append(threads[row.id] ?? row) }
         return matches
     }
 }

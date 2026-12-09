@@ -166,6 +166,11 @@ struct SidebarList: Sendable {
     }
 
     struct Label: Equatable, Sendable {
+        struct Excerpt: Equatable, Sendable {
+            let text: String
+            let byUser: Bool
+            let highlights: [NSRange]
+        }
         let title: String
         let detail: String
         let date: Date?
@@ -173,6 +178,7 @@ struct SidebarList: Sendable {
         let unread: Bool
         let wrapTitle: Bool
         var hasDraft = false
+        var excerpt: Excerpt?
     }
 
     private struct Entry {
@@ -214,7 +220,7 @@ struct SidebarList: Sendable {
     static func build(
         shell: ShellSnapshot, filter: SidebarFilter, matches: [ThreadSummary], now: Date,
         tags: SidebarTags = SidebarTags(environmentID: "", hidden: []),
-        drafts: [SidebarDraft] = [], scratchRoot: String? = nil
+        drafts: [SidebarDraft] = [], scratchRoot: String? = nil, environmentLabel: String = ""
     ) async -> Self {
         var list = Self()
         list.collapsed = filter.collapsed
@@ -222,7 +228,9 @@ struct SidebarList: Sendable {
         var projectGroups: [String: Group] = [:]
         var pinnedGroups: Set<Group> = []
         let projectIDs = filter.projectIDs(in: shell.projects)
-        let words = filter.query.split(whereSeparator: \.isWhitespace).map(String.init)
+        let query = ThreadSearchQuery(filter.query)
+        let words = query.terms
+        let localTerms = words.filter { !query.contains($0, in: environmentLabel) }
         let showProjects = filter.grouping.groupsProjects && words.isEmpty
         let showAll = !filter.archived && filter.scope == .all
         var projectOrder: [Group: Int] = [:]
@@ -272,7 +280,7 @@ struct SidebarList: Sendable {
             }
             let label = draft.label(destination: name, wrapTitle: filter.wrapTitle)
             let fields = [label.title, label.detail, String(localized: "Draft")]
-            guard words.allSatisfy({ word in fields.contains { $0.localizedStandardContains(word) } }) else { continue }
+            guard localTerms.allSatisfy({ word in fields.contains { query.contains(word, in: $0) } }) else { continue }
             list.drafts[draft.id] = draft
             list.draftLabels[draft.id] = label
             draftRows[group, default: []].append(.draft(draft.id))
@@ -285,17 +293,22 @@ struct SidebarList: Sendable {
                   projectIDs?.contains(thread.projectId) != false else { continue }
             let project = projectNames[thread.projectId] ?? String(localized: "Unknown project")
             let hit = hits[thread.id]
+            var excerpt: Label.Excerpt?
             if words.isEmpty {
                 if thread.isNestedThread && !thread.needsAttention { continue }
             } else {
                 var fields = [thread.title, project, thread.branch ?? ""] + thread.sidebarTags.map { "#\($0)" }
                 if let reply { fields += [String(localized: "Draft"), reply.title] }
-                let missing = words.filter { word in !fields.contains { $0.localizedStandardContains(word) } }
+                let missing = localTerms.filter { word in !fields.contains { query.contains(word, in: $0) } }
                 let preview = thread.preview ?? ""
-                guard hit != nil || missing.allSatisfy({ preview.localizedStandardContains($0) }) else { continue }
-                if !missing.isEmpty && (hit?.searchSnippet != nil || preview.localizedStandardContains(filter.query)) {
-                    list.messageQueries[thread.id] = filter.query
+                guard hit != nil || missing.allSatisfy({ query.contains($0, in: preview) }) else { continue }
+                let find = hit?.searchSnippet != nil ? query.findText : missing.joined(separator: " ")
+                if !missing.isEmpty && (hit?.searchSnippet != nil || preview.localizedStandardContains(find)) {
+                    list.messageQueries[thread.id] = find
                     thread.searchMessageID = hit?.searchMessageID
+                    if let hit, let snippet = hit.searchSnippet {
+                        excerpt = .init(text: snippet, byUser: hit.searchByUser, highlights: query.highlights(in: snippet))
+                    }
                 }
             }
 
@@ -332,9 +345,10 @@ struct SidebarList: Sendable {
             case .none: .active
             }
             var detail = filter.detail(thread, project: section == .project(thread.projectId) ? nil : project,
-                                       snippet: hit?.searchSnippet ?? hit?.preview)
+                                       snippet: excerpt == nil ? hit?.preview : nil)
             if let reply {
-                detail = [reply.queued ? String(localized: "Queued") : String(localized: "Draft"), reply.title, detail].filter { !$0.isEmpty }.joined(separator: " · ")
+                detail = [reply.queued ? String(localized: "Queued") : String(localized: "Draft"), excerpt == nil ? reply.title : "", detail]
+                    .filter { !$0.isEmpty }.joined(separator: " · ")
             }
             if let action = shell.queuedTriage[thread.id] {
                 detail = [String(localized: "Queued"), action, detail].filter { !$0.isEmpty }.joined(separator: " · ")
@@ -345,7 +359,7 @@ struct SidebarList: Sendable {
                 date: filter.fields.contains(.time) ? date.map {
                     $0 >= SidebarSnooze.indefinite ? $0 : Date(timeIntervalSince1970: floor($0.timeIntervalSince1970 / 60) * 60)
                 } : nil,
-                state: state, unread: thread.isUnread, wrapTitle: filter.wrapTitle, hasDraft: reply != nil
+                state: state, unread: thread.isUnread, wrapTitle: filter.wrapTitle, hasDraft: reply != nil, excerpt: excerpt
             )
             list.threads[thread.id] = thread
             let key: String?

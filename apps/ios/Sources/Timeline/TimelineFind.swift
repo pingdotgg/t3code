@@ -3,6 +3,7 @@ import UIKit
 struct TimelineMatch: Equatable, Sendable {
     let id: String
     let range: NSRange
+    var related: [NSRange] = []
 }
 
 struct TimelineQuery: Equatable, Sendable {
@@ -57,10 +58,14 @@ private actor TimelineSearchIndex {
         }
         var results: [TimelineMatch] = []
         var target: String?
+        var insertion = 0
         for item in items {
             guard !Task.isCancelled else { return ([], nil) }
             if item.isInterruptRequest { continue }
-            if let entryID, target == nil, item.id == entryID || item.raw["messageId"].string == entryID { target = item.id }
+            if let entryID, target == nil, item.id == entryID || item.raw["messageId"].string == entryID {
+                target = item.id
+                insertion = results.count
+            }
             guard !item.text.isEmpty else { continue }
             let text: String
             if let cached = documents[item.id], cached.revision == item.revision {
@@ -84,6 +89,15 @@ private actor TimelineSearchIndex {
             guard !Task.isCancelled else { return ([], nil) }
             documents[item.id] = Document(revision: item.revision, text: text, query: query, ranges: ranges)
             results.append(contentsOf: ranges.map { TimelineMatch(id: item.id, range: $0) })
+        }
+        // A host hit can contain the words separately. Follow that message even if
+        // the literal phrase occurs in another turn. Edits in Find stay literal.
+        if let target, let document = documents[target], document.query == query, document.ranges.isEmpty,
+           query.text.contains(where: \.isWhitespace), !Task.isCancelled {
+            let ranges = ThreadSearchQuery(query.text).highlights(in: document.text, requireAll: true)
+            if let first = ranges.first {
+                results.insert(TimelineMatch(id: target, range: first, related: Array(ranges.dropFirst())), at: insertion)
+            }
         }
         return (results, target)
     }
@@ -121,6 +135,7 @@ final class TimelineFindSession: FindBar {
     private var isCached = false
     private var canLoad: Bool { hasEarlier && !loadingEarlier && !isCached }
     private var revealedItem: String?
+    private var wordMatchID: String?
     var isSeeking: Bool { destination != nil }
     var pendingTarget: Target? { destination?.target }
     var historyTarget: String? { revealedItem == nil ? destination?.target?.entryID : nil }
@@ -214,6 +229,7 @@ final class TimelineFindSession: FindBar {
     }
 
     override func queryChanged() {
+        wordMatchID = nil
         followsMatch = true
         guard let query = searchQuery(options: .diacriticInsensitive) else { invalidateFoundResults(); return }
         if destination?.query != query.text || (self.query != nil && destination?.target?.range != nil) {
@@ -227,7 +243,7 @@ final class TimelineFindSession: FindBar {
     private func search() {
         guard let query else { return }
         searching?.cancel()
-        searching = Task { [weak self, items, metrics, index, targetID = destination?.target?.entryID] in
+        searching = Task { [weak self, items, metrics, index, targetID = destination?.target?.entryID ?? wordMatchID] in
             let result = await index.matches(query, items: items, metrics: metrics, entryID: targetID)
             guard let self, !Task.isCancelled else { return }
             searching = nil
@@ -238,8 +254,7 @@ final class TimelineFindSession: FindBar {
                 current = range.flatMap { self.matches.firstIndex(of: TimelineMatch(id: target, range: $0)) }
                     ?? matches.firstIndex { $0.id == target } ?? NSNotFound
                 let selected = currentMatch
-                // Server snippets can match separate words. Reveal the source
-                // message even when Find cannot highlight a literal phrase.
+                if selected?.related.isEmpty == false { wordMatchID = target }
                 if selected != previous || revealedItem != target { onHighlight?(selected, target) }
                 if (selected != nil || range != nil) && !isCached { stopSeeking() }
                 else { revealedItem = target }
@@ -281,6 +296,7 @@ final class TimelineFindSession: FindBar {
         stopSeeking()
         showMore?(false)
         query = nil
+        wordMatchID = nil
         matches = []
         current = NSNotFound
         onHighlight?(nil, nil)

@@ -100,8 +100,16 @@ final class SidebarProjects: UITableViewController, UISearchResultsUpdating {
     }
 
     override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
-        let presenter = navigationController?.presentingViewController
+        guard let presenter = navigationController?.presentingViewController else { return }
         let project = indexPath.section == 0 ? nil : visible[indexPath.row]
-        presenter?.dismiss(animated: true) { [onPick] in onPick?(project) }
+        let pick = onPick
+        onPick = nil
+        if mode == .filter {
+            // Refresh the list behind the sheet as it slides away.
+            presenter.dismiss(animated: true)
+            pick?(project)
+        } else {
+            presenter.dismiss(animated: true) { pick?(project) }
+        }
     }
 }

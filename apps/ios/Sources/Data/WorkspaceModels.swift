@@ -51,6 +51,7 @@ struct ThreadSummary: Identifiable, Equatable, Sendable {
     var preview: String?
     var searchMessageID: String?
     var searchSnippet: String?
+    var searchByUser = false
     var activeRunId: String?
     var updatedAt: Date?
     var archivedAt: Date?
@@ -68,6 +69,7 @@ struct ThreadSummary: Identifiable, Equatable, Sendable {
 
 struct ShellSnapshot: Equatable, Sendable {
     var synchronizedSocketID: Int?
+    var searchRevision: Int?
     var projects: [Project] = []
     var threads: [ThreadSummary] = []
     var hasOlderSettled = false

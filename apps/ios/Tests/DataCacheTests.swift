@@ -83,7 +83,12 @@ final class DataCacheTests: XCTestCase {
         await cache.save(.shell(shell), owner: old)
         await cache.save(.shell(shell), owner: other)
         await cache.save(.shell(ShellSnapshot()), owner: old)
+        await cache.rememberSearch("private search", at: .now)
+        let submitted = ContinuousClock.now
         try await cache.purge("target")
+        await cache.rememberSearch("late search", at: submitted)
+        let history = await cache.recentSearches()
+        XCTAssertTrue(history.isEmpty)
         await cache.save(.shell(shell), owner: old)
         let fresh = WorkspaceCache.Owner("target")
         await cache.flushPending(fresh)

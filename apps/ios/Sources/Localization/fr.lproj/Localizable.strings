@@ -281,6 +281,7 @@
 "Clear previews for %@" = "Effacer les aperçus de %@";
 "Clear previews for %@?" = "Effacer les aperçus de %@ ?";
 "Clear search and filters" = "Effacer la recherche et les filtres";
+"Clear search history" = "Effacer l'historique de recherche";
 "Clear terminal history?" = "Effacer l’historique du terminal ?";
 "Clear the app’s context." = "Effacer le contexte de l’app.";
 "Clearing previews…" = "Suppression des aperçus…";
@@ -1050,6 +1051,7 @@
 "Receiving objects" = "Réception des objets";
 "Recent" = "Apps récentes";
 "Recent deliveries" = "Envois récents";
+"Recent searches" = "Recherches récentes";
 "Recent threads" = "Fils récents";
 "Recently updated" = "Mise à jour la plus récente";
 "Reconnect to check the model before sending." = "Reconnectez-vous pour vérifier le modèle avant l’envoi.";

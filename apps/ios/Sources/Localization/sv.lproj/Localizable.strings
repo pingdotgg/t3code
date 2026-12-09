@@ -281,6 +281,7 @@
 "Clear previews for %@" = "Rensa förhandsvisningar för %@";
 "Clear previews for %@?" = "Rensa förhandsvisningar för %@?";
 "Clear search and filters" = "Rensa sökning och filter";
+"Clear search history" = "Rensa sökhistorik";
 "Clear terminal history?" = "Rensa terminalhistoriken?";
 "Clear the app’s context." = "Rensa appens kontext.";
 "Clearing previews…" = "Rensar förhandsvisningar…";
@@ -1050,6 +1051,7 @@
 "Receiving objects" = "Tar emot objekt";
 "Recent" = "Senaste";
 "Recent deliveries" = "Senaste leveranser";
+"Recent searches" = "Senaste sökningar";
 "Recent threads" = "Senaste trådar";
 "Recently updated" = "Nyligen uppdaterade";
 "Reconnect to check the model before sending." = "Anslut igen för att kontrollera modellen innan du skickar.";

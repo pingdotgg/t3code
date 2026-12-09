@@ -57,8 +57,8 @@ final class TimelineCell: UICollectionViewCell, UITextViewDelegate {
     private var text: TimelineText?
     private var accessoryWindow: Range<CGFloat> = -.infinity ..< .infinity
     private var previewTop: CGFloat?
-    private var highlight: NSRange?
-    private var originalMatch: NSAttributedString?
+    private var highlight: TimelineMatch?
+    private var originalMatches: [(NSRange, NSAttributedString)] = []
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -344,24 +344,28 @@ final class TimelineCell: UICollectionViewCell, UITextViewDelegate {
         return convert(spokenWord.bounds, from: spokenWord)
     }
 
-    func showMatch(_ range: NSRange?) {
-        guard highlight != range else { return }
-        if let highlight, let originalMatch {
-            body.textStorage.replaceCharacters(in: highlight, with: originalMatch)
+    func showMatch(_ match: TimelineMatch?) {
+        guard highlight != match else { return }
+        if highlight != nil {
+            for (range, original) in originalMatches.reversed() {
+                body.textStorage.replaceCharacters(in: range, with: original)
+            }
             self.highlight = nil
-            self.originalMatch = nil
+            originalMatches.removeAll(keepingCapacity: true)
         }
-        guard text != nil, let range, range.length > 0, NSMaxRange(range) <= body.textStorage.length else { return }
-        highlight = range
-        originalMatch = body.textStorage.attributedSubstring(from: range)
-        body.textStorage.addAttributes([.backgroundColor: UIColor.systemYellow, .foregroundColor: UIColor.black], range: range)
+        guard text != nil, let match, NSMaxRange(match.range) <= body.textStorage.length else { return }
+        highlight = match
+        for range in [match.range] + match.related where range.length > 0 && NSMaxRange(range) <= body.textStorage.length {
+            originalMatches.append((range, body.textStorage.attributedSubstring(from: range)))
+            body.textStorage.addAttributes([.backgroundColor: UIColor.systemYellow, .foregroundColor: UIColor.black], range: range)
+        }
     }
 
     var matchTop: CGFloat? {
         guard let highlight else { return nil }
         layoutIfNeeded()
         let manager = body.layoutManager
-        let glyph = manager.glyphIndexForCharacter(at: highlight.location)
+        let glyph = manager.glyphIndexForCharacter(at: highlight.range.location)
         return body.frame.minY + manager.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil).minY
     }
 

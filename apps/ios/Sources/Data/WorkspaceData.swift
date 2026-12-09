@@ -165,14 +165,14 @@ actor WorkspaceData {
         publishShell(state)
     }
 
-    func search(_ query: String) async throws -> [ThreadSummary] {
-        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard trimmed.count >= 2 else { return [] }
-        var input: JSON = ["query": .string(String(trimmed.prefix(200)))]
-        if let before = shellState?.searchBefore { input["olderSettledBefore"] = .string(before) }
+    func search(_ query: String, projectIDs: Set<String>? = nil, environmentLabel: String? = nil) async throws -> [ThreadSummary] {
+        guard let state = shellState,
+              let input = ThreadSearchQuery(query).input(before: state.searchBefore, projectIDs: projectIDs,
+                                                         environmentLabel: environmentLabel) else { return [] }
         let result = try await rpc.call("orchestration.searchThreads", input)
         try Task.checkCancellation()
-        return shellState?.matches(result) ?? []
+        guard state === shellState else { return [] }
+        return state.matches(result)
     }
 
     func lookupThread(_ id: String) async throws -> ThreadSummary {

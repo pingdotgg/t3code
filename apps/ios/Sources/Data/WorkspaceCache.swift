@@ -22,6 +22,7 @@ actor WorkspaceCache {
     private let root: URL
     private let files = FileManager.default
     private var purged: [String: ContinuousClock.Instant] = [:]
+    private var searchesCleared: ContinuousClock.Instant?
     private var pending: [URL: Record] = [:]
     private var timers: [URL: Task<Void, Never>] = [:]
     private static let byteLimit = 512 * 1024
@@ -38,6 +39,34 @@ actor WorkspaceCache {
     func purge(_ environmentID: String) throws {
         purged[digest(environmentID)] = .now
         try clearPreviews(environmentID: environmentID)
+        // A search can include multiple machines. Forget the shared history on sign-out or removal.
+        try clearRecentSearches()
+    }
+
+    private var searchHistory: URL { root.appending(path: "searches/recent") }
+
+    func recentSearches() -> [String] {
+        read(searchHistory) ?? []
+    }
+
+    func rememberSearch(_ query: String, at time: ContinuousClock.Instant) {
+        guard !query.isEmpty, searchesCleared.map({ time > $0 }) ?? true else { return }
+        var recent = recentSearches()
+        guard recent.first != query else { return }
+        recent.removeAll { $0 == query }
+        recent.insert(query, at: 0)
+        do {
+            try files.createDirectory(at: searchHistory.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try JSONEncoder().encode(Array(recent.prefix(10))).write(to: searchHistory, options: [.atomic, .completeFileProtection])
+        } catch {
+            // Like previews, history is optional when iOS locks or evicts the cache.
+        }
+    }
+
+    func clearRecentSearches() throws {
+        searchesCleared = .now
+        do { try files.removeItem(at: searchHistory) }
+        catch CocoaError.fileNoSuchFile {}
     }
 
     func previewUsage() throws -> [String: Int64] {
@@ -45,6 +74,7 @@ actor WorkspaceCache {
     }
 
     func clearPreviews(environmentID: String?) throws {
+        if environmentID == nil { searchesCleared = .now }
         let folder = environmentID.map { root.appendingPathComponent(digest($0), isDirectory: true) } ?? root
         for path in timers.keys where environmentID == nil || path.deletingLastPathComponent().path == folder.path {
             cancel(path)

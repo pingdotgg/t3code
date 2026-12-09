@@ -1,6 +1,6 @@
 import UIKit
 
-final class SidebarViewController: ThreadListViewController, UISearchBarDelegate {
+final class SidebarViewController: ThreadListViewController {
     var returnButton: UIBarButtonItem? { didSet { if isViewLoaded { updateButtons() } } }
     var allMachines: UIAction? { didSet { if isViewLoaded { updateButtons() } } }
     var workspace: WorkspaceData?
@@ -94,7 +94,9 @@ final class SidebarViewController: ThreadListViewController, UISearchBarDelegate
     var onReorder: (@MainActor (_ threadID: String, _ pinned: Bool, _ orderKey: String) async throws -> Void)?
     var onRetry: (() -> Void)?
 
-    private let search = UISearchBar()
+    private lazy var searchHeader = ThreadSearchHeader(id: "sidebar.search", placeholder: String(localized: "Search threads"))
+    private var search: UISearchTextField { searchHeader.field }
+    private var searchProjects: Set<String>?
     private weak var owner: WorkspaceController?
     private var shell: ShellSnapshot?
     private var online = false
@@ -206,12 +208,13 @@ final class SidebarViewController: ThreadListViewController, UISearchBarDelegate
         tableView.register(SidebarCell.self, forCellReuseIdentifier: "row")
         tableView.dataSource = source
         source.canWrite = canWrite || canDraft
-        search.delegate = self
-        search.searchBarStyle = .minimal
-        search.placeholder = String(localized: "Search threads")
-        search.searchTextField.accessibilityIdentifier = "sidebar.search"
-        search.sizeToFit()
-        tableView.tableHeaderView = search
+        searchHeader.onChange = { [weak self] text, typing in
+            guard let self, filter.query != text else { return }
+            filter.query = text
+            restoreTop = true
+            searchRemote(typing: typing)
+        }
+        tableView.tableHeaderView = searchHeader
         updateButtons()
         registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (controller: SidebarViewController, _) in
             let selection = controller.selectedRows(in: controller.source)
@@ -389,11 +392,11 @@ final class SidebarViewController: ThreadListViewController, UISearchBarDelegate
 
     func display(_ snapshot: ShellSnapshot) {
         let wasCached = shell?.isCached
+        let revisionChanged = shell?.searchRevision != snapshot.searchRevision
         let projectsChanged = wasCached != snapshot.isCached || shell?.projects != snapshot.projects
         shell = snapshot
         if projectsChanged { rememberScratch() }
         updateAvailability()
-        if online, wasCached != false, !snapshot.isCached, !filter.query.isEmpty { searchRemote() }
         if !snapshot.isCached, let id = filter.projectID {
             if snapshot.projects.contains(where: { $0.id == id }) { updateTitle() }
             else {
@@ -401,6 +404,11 @@ final class SidebarViewController: ThreadListViewController, UISearchBarDelegate
                 saveFilter()
                 updateButtons()
             }
+        }
+        if online, !snapshot.isCached, !filter.query.isEmpty,
+           wasCached != false || revisionChanged || (projectsChanged && filter.projectIDs(in: snapshot.projects) != searchProjects) {
+            searchRemote()
+            return
         }
         // A busy server can publish faster than a large list sorts. Finish one pass, then use the latest shell.
         if renderTask != nil { newerShell = true }
@@ -536,16 +544,16 @@ final class SidebarViewController: ThreadListViewController, UISearchBarDelegate
         guard !searchOnAppear else { return }
         endSelection()
         tableView.setContentOffset(CGPoint(x: 0, y: -tableView.adjustedContentInset.top), animated: false)
-        searchOnAppear = !search.searchTextField.becomeFirstResponder()
+        searchOnAppear = !search.becomeFirstResponder()
     }
 
     func jumpToThread(at index: Int) {
         jumpTask?.cancel()
         guard !waitingForTags else { return }
         if !visible, shell != nil {
-            jumpTask = Task { [weak self, filter, matches, tagVisibility, shell = displayedShell, scratchWorkspaceRoot, drafts] in
+            jumpTask = Task { [weak self, filter, matches, tagVisibility, shell = displayedShell, scratchWorkspaceRoot, drafts, environmentName] in
                 let latest = await SidebarList.build(shell: shell, filter: filter, matches: matches, now: Date(), tags: tagVisibility,
-                                                     drafts: drafts, scratchRoot: scratchWorkspaceRoot)
+                                                     drafts: drafts, scratchRoot: scratchWorkspaceRoot, environmentLabel: environmentName)
                 if !Task.isCancelled, let thread = latest.thread(at: index) { self?.open(thread, in: latest) }
             }
         } else if let thread = list.thread(at: index) {
@@ -562,31 +570,26 @@ final class SidebarViewController: ThreadListViewController, UISearchBarDelegate
     private func open(_ thread: ThreadSummary, in results: SidebarList) {
         let snapshot = displayedShell
         guard !snapshot.isCached || canOpenCachedThread(thread.id, in: snapshot), !visibleThreads([thread]).isEmpty else { return }
+        if !filter.query.isEmpty { searchHeader.remember() }
         if let query = results.messageQueries[thread.id], let onSelectMessage { onSelectMessage(thread, query) }
         else { onSelectThread?(thread) }
     }
 
-    func searchBar(_ searchBar: UISearchBar, textDidChange searchText: String) {
-        filter.query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        restoreTop = true
-        searchRemote()
-    }
-
-    func searchBarSearchButtonClicked(_ searchBar: UISearchBar) { searchBar.resignFirstResponder() }
-
-    private func searchRemote(afterArchive ids: Set<String>? = nil) {
+    private func searchRemote(afterArchive ids: Set<String>? = nil, typing: Bool = false) {
         searchTask?.cancel()
         if let ids { matches.removeAll { ids.contains($0.id) } }
         else { matches = [] }
         searchStatus = nil
         defer { refresh() }
         let query = filter.query
-        guard online, shell?.isCached == false, query.count >= 2, !filter.archived, let workspace else { return }
+        searchProjects = query.isEmpty ? nil : filter.projectIDs(in: shell?.projects ?? [])
+        guard online, shell?.isCached == false, query.utf16.count >= 2, !filter.archived, let workspace else { return }
         searchStatus = String(localized: "Searching messages…")
-        searchTask = Task { [weak self] in
+        searchTask = Task { [weak self, searchProjects, environmentName] in
             do {
-                try await Task.sleep(for: .milliseconds(180))
-                let result = try await workspace.search(query)
+                if typing { try await Task.sleep(for: .milliseconds(180)) }
+                try Task.checkCancellation()
+                let result = try await workspace.search(query, projectIDs: searchProjects, environmentLabel: environmentName)
                 guard !Task.isCancelled else { return }
                 self?.matches = result
                 self?.searchStatus = nil
@@ -633,9 +636,9 @@ final class SidebarViewController: ThreadListViewController, UISearchBarDelegate
         }
         deferredRefresh = false
         let snapshot = displayedShell
-        renderTask = Task { [weak self, filter, matches = waitingForTags ? [] : matches, list, tagVisibility, drafts, scratchWorkspaceRoot] in
+        renderTask = Task { [weak self, filter, matches = waitingForTags ? [] : matches, list, tagVisibility, drafts, scratchWorkspaceRoot, environmentName] in
             let result = await SidebarList.build(shell: snapshot, filter: filter, matches: matches, now: Date(), tags: tagVisibility,
-                                                 drafts: drafts, scratchRoot: scratchWorkspaceRoot)
+                                                 drafts: drafts, scratchRoot: scratchWorkspaceRoot, environmentLabel: environmentName)
             let changed = await result.changedRows(from: list)
             guard !Task.isCancelled, let self else { return }
             renderTask = nil
@@ -762,6 +765,7 @@ final class SidebarViewController: ThreadListViewController, UISearchBarDelegate
             }
             return
         case .draft(let id):
+            searchHeader.remember()
             owner?.openDraft(id)
             return
         case .group(let group): toggleCollapsed(group)
@@ -785,7 +789,7 @@ final class SidebarViewController: ThreadListViewController, UISearchBarDelegate
         saveFilter()
         restoreTop = true
         updateButtons()
-        refresh()
+        searchRemote()
     }
 
     private func filterMenu() -> [UIMenuElement] {
@@ -813,7 +817,7 @@ final class SidebarViewController: ThreadListViewController, UISearchBarDelegate
                 restoreTop = true
             }
             if old.scope != filter.scope || old.projectMatch != filter.projectMatch { updateButtons() }
-            refresh()
+            if old.projectMatch != filter.projectMatch { searchRemote() } else { refresh() }
         }
         if !hiddenTags.isEmpty {
             options.append(UIAction(title: String(localized: "Show hidden threads"),
@@ -919,7 +923,7 @@ final class SidebarViewController: ThreadListViewController, UISearchBarDelegate
                 saveFilter()
                 restoreTop = true
                 updateButtons()
-                refresh()
+                searchRemote()
             }
         }
         let nav = UINavigationController(rootViewController: picker)
@@ -1121,7 +1125,7 @@ extension SidebarViewController {
 
     func removeSearchResults(_ ids: Set<String>) {
         // A retained message hit can put an archived or deleted thread back into the list.
-        if filter.query.count >= 2 { searchRemote(afterArchive: ids) }
+        if filter.query.utf16.count >= 2 { searchRemote(afterArchive: ids) }
         onArchiveChange?(ids)
     }
 

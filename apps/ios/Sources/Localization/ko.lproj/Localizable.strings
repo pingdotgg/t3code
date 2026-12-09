@@ -281,6 +281,7 @@
 "Clear previews for %@" = "%@ 미리 보기 삭제";
 "Clear previews for %@?" = "%@ 미리 보기를 삭제할까요?";
 "Clear search and filters" = "검색어 및 필터 지우기";
+"Clear search history" = "검색 기록 지우기";
 "Clear terminal history?" = "터미널 기록을 지울까요?";
 "Clear the app’s context." = "앱의 컨텍스트를 지웁니다.";
 "Clearing previews…" = "미리 보기 삭제 중…";
@@ -1050,6 +1051,7 @@
 "Receiving objects" = "개체 받는 중";
 "Recent" = "최근 앱";
 "Recent deliveries" = "최근 전송";
+"Recent searches" = "최근 검색";
 "Recent threads" = "최근 스레드";
 "Recently updated" = "최근 업데이트순";
 "Reconnect to check the model before sending." = "다시 연결하여 전송 전에 모델을 확인하세요.";

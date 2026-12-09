@@ -89,7 +89,7 @@ class FindBar: UIView, UITextFieldDelegate {
         matchCase = false
         updateMenu()
         field.text = value
-        field.selectAll(nil)
+        if field.isFirstResponder { field.selectAll(nil) }
         editedQuery()
     }
 
@@ -201,7 +201,7 @@ class FindBar: UIView, UITextFieldDelegate {
         }
     }
 
-    func show(restoring saved: Input? = nil) {
+    func show(restoring saved: Input? = nil, focus: Bool = true) {
         if let saved {
             field.text = saved.text
             method = saved.method
@@ -217,6 +217,7 @@ class FindBar: UIView, UITextFieldDelegate {
             queryChanged()
         }
         guard saved == nil else { return }
+        guard focus else { field.resignFirstResponder(); return }
         field.becomeFirstResponder()
         field.selectAll(nil)
     }

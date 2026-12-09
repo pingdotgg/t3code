@@ -281,6 +281,7 @@
 "Clear previews for %@" = "Удалить превью для %@";
 "Clear previews for %@?" = "Удалить превью для %@?";
 "Clear search and filters" = "Очистить поиск и сбросить фильтры";
+"Clear search history" = "Очистить историю поиска";
 "Clear terminal history?" = "Очистить историю терминала?";
 "Clear the app’s context." = "Очистить контекст приложения.";
 "Clearing previews…" = "Удаление превью…";
@@ -1050,6 +1051,7 @@
 "Receiving objects" = "Получение объектов";
 "Recent" = "Недавние";
 "Recent deliveries" = "Последние доставки";
+"Recent searches" = "Недавние поисковые запросы";
 "Recent threads" = "Недавние треды";
 "Recently updated" = "Недавно обновлённые";
 "Reconnect to check the model before sending." = "Подключитесь снова, чтобы проверить модель перед отправкой.";

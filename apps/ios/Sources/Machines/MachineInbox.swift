@@ -103,7 +103,8 @@ struct MachineInbox: Sendable {
         let name = name ?? machine.name
         let writable = machine.permissions.contains("orchestration:operate")
         let list = await SidebarList.build(shell: shell, filter: filter, matches: shell.isCached ? [] : matches,
-                                           now: now, tags: tags, drafts: writable ? drafts : [], scratchRoot: scratchRoot)
+                                           now: now, tags: tags, drafts: writable ? drafts : [], scratchRoot: scratchRoot,
+                                           environmentLabel: name)
         let projects = Dictionary(shell.projects.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         var result = Self(nextWake: list.nextWake)
         let source = shell.isCached ? name + " · " + String(localized: "Offline") : name
@@ -111,7 +112,7 @@ struct MachineInbox: Sendable {
             if case .project = section { return label }
             let detail = [source, label.detail].filter { !$0.isEmpty }.joined(separator: " · ")
             return .init(title: label.title, detail: detail, date: label.date, state: label.state,
-                         unread: label.unread, wrapTitle: label.wrapTitle, hasDraft: label.hasDraft)
+                         unread: label.unread, wrapTitle: label.wrapTitle, hasDraft: label.hasDraft, excerpt: label.excerpt)
         }
 
         var section = Section.recent

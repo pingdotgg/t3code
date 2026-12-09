@@ -14,6 +14,8 @@ import Foundation
     private var resumeSearch = false
     private var paused = true
     private var searchFailure: String?
+    private var searchProjects: Set<String>?
+    private var searchRevision: Int?
     private var filter = SidebarFilter(grouping: .project)
     private var query: String { filter.query }
     private var online = false
@@ -30,7 +32,7 @@ import Foundation
         self.changed = changed
         tags = workspace.sidebar.tagVisibility
         workspace.sidebar.onArchiveChange = { [weak self] ids in
-            guard let self, query.count >= 2 else { return }
+            guard let self, query.utf16.count >= 2 else { return }
             if paused { resumeSearch = true; return }
             searchMessages(afterArchive: ids)
             refresh()
@@ -125,52 +127,59 @@ import Foundation
         search = nil
     }
 
-    func update(_ filter: SidebarFilter) {
+    func update(_ filter: SidebarFilter, typing: Bool = false) {
         guard let workspace, workspace.environment.permissions.contains("orchestration:read") else { return }
         paused = false
         let tags = workspace.sidebar.tagVisibility
-        let online = workspace.connected && workspace.receivedShell && !workspace.sidebar.displayedShell.isCached && tags.hidden != nil
+        let shell = workspace.sidebar.displayedShell
+        let online = workspace.connected && workspace.receivedShell && !shell.isCached && tags.hidden != nil
         let visibilityChanged = tags.hidden != self.tags.hidden || tags.revealed != self.tags.revealed
         let archiveChanged = self.filter.archived != filter.archived
         let connectionChanged = self.online != online
         let queryChanged = query != filter.query
+        let projects = filter.query.isEmpty ? nil : filter.projectIDs(in: shell.projects)
+        let projectsChanged = projects != searchProjects
+        let revisionChanged = !filter.query.isEmpty && searchRevision != shell.searchRevision
         if archiveChanged || connectionChanged {
             page?.cancel()
             page = nil
             pageFailed = false
         }
-        if self.filter != filter {
+        if self.filter != filter || projectsChanged {
             self.filter = filter
             changingFilter = true
             render?.cancel()
             render = nil
             inbox = MachineInbox()
         }
-        if queryChanged || archiveChanged || connectionChanged || visibilityChanged || resumeSearch {
+        if queryChanged || projectsChanged || revisionChanged || archiveChanged || connectionChanged || visibilityChanged || resumeSearch {
             resumeSearch = false
+            searchRevision = shell.searchRevision
+            searchProjects = projects
             if visibilityChanged { inbox = MachineInbox() }
             self.online = online
             self.tags = tags
             render?.cancel()
             render = nil
-            searchMessages()
+            searchMessages(typing: typing)
             if filter.archived && (archiveChanged || connectionChanged) { loadPage() }
         }
         refresh()
     }
 
-    private func searchMessages(afterArchive ids: Set<String>? = nil) {
+    private func searchMessages(afterArchive ids: Set<String>? = nil, typing: Bool = false) {
         search?.cancel()
         search = nil
         if let ids { matches.removeAll { ids.contains($0.id) } }
         else { matches = [] }
         searchFailure = nil
         defer { changed() }
-        guard online, !filter.archived, query.count >= 2, let data = workspace?.data else { return }
-        search = Task { [weak self, query] in
+        guard online, !filter.archived, query.utf16.count >= 2, let data = workspace?.data else { return }
+        search = Task { [weak self, query, searchProjects, name] in
             do {
-                try await Task.sleep(for: .milliseconds(180))
-                let result = try await data.search(query)
+                if typing { try await Task.sleep(for: .milliseconds(180)) }
+                try Task.checkCancellation()
+                let result = try await data.search(query, projectIDs: searchProjects, environmentLabel: name)
                 guard !Task.isCancelled else { return }
                 self?.matches = result
             } catch {

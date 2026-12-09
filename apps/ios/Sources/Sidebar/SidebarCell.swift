@@ -92,17 +92,36 @@ final class SidebarCell: UITableViewCell {
             timestamp.sizeToFit()
             accessoryView = date == nil ? nil : timestamp
         }
-        if label.hasDraft {
-            let pencil = NSTextAttachment()
-            let symbol = UIImage.SymbolConfiguration(textStyle: .footnote)
-            pencil.image = UIImage(systemName: "pencil", withConfiguration: symbol)?
-                .withTintColor(.secondaryLabel, renderingMode: .alwaysOriginal)
-            let detail = NSMutableAttributedString(attachment: pencil)
-            detail.append(NSAttributedString(string: " " + (content.secondaryText ?? "")))
+        if label.hasDraft || label.excerpt != nil {
+            let detail = NSMutableAttributedString()
+            if label.hasDraft {
+                let pencil = NSTextAttachment()
+                let symbol = UIImage.SymbolConfiguration(textStyle: .footnote)
+                pencil.image = UIImage(systemName: "pencil", withConfiguration: symbol)?
+                    .withTintColor(.secondaryLabel, renderingMode: .alwaysOriginal)
+                detail.append(NSAttributedString(attachment: pencil))
+                detail.append(NSAttributedString(string: " "))
+            }
+            detail.append(NSAttributedString(string: content.secondaryText ?? ""))
+            if let excerpt = label.excerpt {
+                if detail.length > 0 { detail.append(NSAttributedString(string: "\n")) }
+                let role = excerpt.byUser ? String(localized: "You") : String(localized: "Agent")
+                detail.append(NSAttributedString(string: role + "  ", attributes: [
+                    .foregroundColor: excerpt.byUser ? UIColor.secondaryLabel : UIColor.systemGreen
+                ]))
+                let match = NSMutableAttributedString(string: excerpt.text)
+                let bold = UIFont.boldSystemFont(ofSize: content.secondaryTextProperties.font.pointSize)
+                for range in excerpt.highlights {
+                    match.addAttributes([.font: bold, .foregroundColor: UIColor.label], range: range)
+                }
+                detail.append(match)
+                content.secondaryTextProperties.numberOfLines = largeText ? 4 : 2
+            }
             content.secondaryAttributedText = detail
         }
         contentConfiguration = content
-        accessibilityLabel = [label.title, appearance.label, label.detail, date].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ")
+        accessibilityLabel = [label.title, appearance.label, label.detail, label.excerpt?.text, date]
+            .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ")
         accessibilityHint = nil
         accessibilityTraits = .button
     }

@@ -281,6 +281,7 @@
 "Clear previews for %@" = "清除 %@ 的预览";
 "Clear previews for %@?" = "清除 %@ 的预览？";
 "Clear search and filters" = "清除搜索和筛选条件";
+"Clear search history" = "清除搜索记录";
 "Clear terminal history?" = "清除终端历史记录？";
 "Clear the app’s context." = "清除应用的上下文。";
 "Clearing previews…" = "正在清除预览…";
@@ -1050,6 +1051,7 @@
 "Receiving objects" = "正在接收对象";
 "Recent" = "最近任务";
 "Recent deliveries" = "最近投递";
+"Recent searches" = "最近搜索";
 "Recent threads" = "最近的会话";
 "Recently updated" = "按更新时间从晚到早";
 "Reconnect to check the model before sending." = "请重新连接，确认模型后再发送。";

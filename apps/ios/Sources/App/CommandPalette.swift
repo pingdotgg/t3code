@@ -80,7 +80,7 @@ struct PaletteIndex: Sendable {
             var source = Self(name: name, shell: shell, tags: sidebar.tagVisibility, canCreate: sidebar.canDraft,
                               current: thread, drafts: sidebar.drafts, scratchRoot: sidebar.scratchWorkspaceRoot)
             if readable && workspace.shellReady && sidebar.hasTagSettings {
-                source.search = { [data = workspace.data] in try await data.search($0) }
+                source.search = { [data = workspace.data] in try await data.search($0, environmentLabel: name) }
             }
             return source
         }
@@ -189,8 +189,9 @@ struct PaletteIndex: Sendable {
     func results(_ query: String) -> [Row] {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         let actionsOnly = trimmed.hasPrefix(">")
-        let text = Self.fold(actionsOnly ? String(trimmed.dropFirst()) : trimmed).trimmingCharacters(in: .whitespaces)
-        let words = text.split(whereSeparator: \.isWhitespace).map(String.init)
+        let search = ThreadSearchQuery(actionsOnly ? String(trimmed.dropFirst()) : trimmed)
+        let text = Self.fold(search.findText)
+        let words = search.terms.map(Self.fold)
         var ranked: [(Int, Row)] = []
         for entry in entries {
             if Task.isCancelled { return [] }
@@ -198,7 +199,7 @@ struct PaletteIndex: Sendable {
             if case .action = entry.row.target { action = true } else { action = false }
             if actionsOnly && !action { continue }
             if !choosingDraft, text.isEmpty, case .project = entry.row.target { continue }
-            guard words.allSatisfy({ entry.terms.contains($0) }) else { continue }
+            guard words.allSatisfy({ search.exact ? search.contains($0, in: entry.terms) : entry.terms.contains($0) }) else { continue }
             let rank: Int
             if text.isEmpty {
                 rank = action && ranked.count < 4 ? 0 : (action ? 2 : 1)
@@ -229,10 +230,11 @@ struct PaletteIndex: Sendable {
             return id
         })
         var result: [Row] = []
+        let findText = ThreadSearchQuery(query).findText
         for thread in messages.prefix(32) where !hidden.contains(thread.id) && seen.insert(thread.id).inserted {
             if choosingDraft && (thread.archivedAt != nil || thread.isProviderAgent) { continue }
             let snippet = thread.searchSnippet?.trimmingCharacters(in: CharacterSet(charactersIn: "# "))
-            result.append(host.row(snippet == nil && thread.searchMessageID == nil ? .thread(thread.id) : .message(thread, query),
+            result.append(host.row(snippet == nil && thread.searchMessageID == nil ? .thread(thread.id) : .message(thread, findText),
                                    thread.title, snippet ?? thread.preview ?? host.projects[thread.projectId], "text.bubble"))
         }
         return result
@@ -243,7 +245,7 @@ struct PaletteIndex: Sendable {
     @concurrent func searchMessages(_ query: String, local: [Row],
                                     append: @MainActor @Sendable ([Row]) -> Void) async {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard trimmed.count >= 2, !trimmed.hasPrefix(">") else { return }
+        guard trimmed.utf16.count >= 2, !trimmed.hasPrefix(">") else { return }
         await withTaskGroup(of: [Row].self) { group in
             for (id, host) in hosts {
                 guard let search = host.search else { continue }

@@ -1,6 +1,6 @@
 import UIKit
 
-final class MachinesViewController: ThreadListViewController, UITextFieldDelegate {
+final class MachinesViewController: ThreadListViewController {
     var onMachine: ((String) -> Void)?
     var onThread: ((String, ThreadDestination) -> Void)?
     var onCompose: (() -> Void)?
@@ -38,7 +38,8 @@ final class MachinesViewController: ThreadListViewController, UITextFieldDelegat
     })
     private var machines: [String] = []
     private var feeds: [String: MachineFeed] = [:]
-    private let search = UISearchTextField()
+    private lazy var searchHeader = ThreadSearchHeader(id: "machines.search", placeholder: String(localized: "Search"))
+    private var search: UISearchTextField { searchHeader.field }
     private let defaults: UserDefaults
     private var query = ""
     private var archived = false
@@ -193,25 +194,8 @@ final class MachinesViewController: ThreadListViewController, UITextFieldDelegat
         tableView.register(UITableViewCell.self, forCellReuseIdentifier: "machine")
         source.canEdit = { [weak self] id in self?.canSelect(id) == true }
         tableView.dataSource = source
-        let header = UIView(frame: CGRect(x: 0, y: 0, width: tableView.bounds.width, height: 60))
-        search.translatesAutoresizingMaskIntoConstraints = false
-        search.accessibilityIdentifier = "machines.search"
-        search.placeholder = String(localized: "Search")
-        search.accessibilityLabel = String(localized: "Search threads and messages")
-        search.autocapitalizationType = .none
-        search.autocorrectionType = .no
-        search.clearButtonMode = .whileEditing
-        search.returnKeyType = .search
-        search.delegate = self
-        search.addTarget(self, action: #selector(searchChanged), for: .editingChanged)
-        header.addSubview(search)
-        NSLayoutConstraint.activate([
-            search.leadingAnchor.constraint(equalTo: header.safeAreaLayoutGuide.leadingAnchor, constant: 16),
-            search.trailingAnchor.constraint(equalTo: header.safeAreaLayoutGuide.trailingAnchor, constant: -16),
-            search.centerYAnchor.constraint(equalTo: header.centerYAnchor),
-            search.heightAnchor.constraint(equalToConstant: 44)
-        ])
-        tableView.tableHeaderView = header
+        searchHeader.onChange = { [weak self] text, typing in self?.searchChanged(text, typing: typing) }
+        tableView.tableHeaderView = searchHeader
         filterButton.accessibilityLabel = String(localized: "Filter")
         filterButton.menu = UIMenu(children: [UIDeferredMenuElement.uncached { [weak self] complete in
             complete(self?.filters() ?? [])
@@ -482,14 +466,14 @@ final class MachinesViewController: ThreadListViewController, UITextFieldDelegat
                       grouping: .project, scope: scope)
     }
 
-    private func updateAll() {
+    private func updateAll(typing: Bool = false) {
         updateDeliveryNotice()
         updateFilterTitle()
         projectIDs = selectedProjects()
         updateButtons()
         for (id, feed) in feeds {
             if project != nil && projectIDs[id] == nil { feed.pause() }
-            else { feed.update(filter(for: id)) }
+            else { feed.update(filter(for: id), typing: typing) }
         }
         // A feed can request a refresh before its neighbors receive the new search.
         rendering?.cancel()
@@ -535,17 +519,11 @@ final class MachinesViewController: ThreadListViewController, UITextFieldDelegat
         open(id)
     }
 
-    func textFieldShouldReturn(_ textField: UITextField) -> Bool {
-        textField.resignFirstResponder()
-        return true
-    }
-
-    @objc private func searchChanged() {
-        let next = search.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    private func searchChanged(_ next: String, typing: Bool) {
         guard next != query else { return }
         query = next
         restoreTop = true
-        updateAll()
+        updateAll(typing: typing)
     }
 
     override func refresh() {
@@ -695,6 +673,7 @@ final class MachinesViewController: ThreadListViewController, UITextFieldDelegat
             apply(display, moved: true, changed: [])
         case .draft(let id):
             guard let draft = display.drafts[id] else { return }
+            searchHeader.remember()
             search.resignFirstResponder()
             active?.sessions?.select(draft.machine) { workspace in
                 workspace.openDraft(id)
@@ -715,6 +694,7 @@ final class MachinesViewController: ThreadListViewController, UITextFieldDelegat
     private func open(_ id: MachineInbox.ID) {
         guard let feed = feeds[id.machine], let entry = display.entries[id],
               feed.thread(id.thread) != nil else { return }
+        searchHeader.remember()
         search.resignFirstResponder()
         onThread?(id.machine, ThreadDestination(id: id.thread, search: entry.search))
     }
