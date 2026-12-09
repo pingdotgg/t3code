@@ -76,7 +76,7 @@ function showPermissionNotice(
 
 /**
  * Asks once per environment, until dismissed, to re-pair a connection that predates scoped
- * permissions. Removing the environment withdraws its notice.
+ * permissions. Removing it, or pairing it again with scoped permissions, withdraws its notice.
  */
 export function startPermissionUpdateNotices(router: AnyRouter): () => void {
   const shown = new Map<EnvironmentId, () => void>();
@@ -95,7 +95,12 @@ export function startPermissionUpdateNotices(router: AnyRouter): () => void {
     { immediate: true },
   );
   const stopWithdrawing = appAtomRegistry.subscribe(
-    environmentSummaries.environmentIdsAtom,
+    Atom.make((get) =>
+      get(environmentSummaries.environmentIdsAtom).filter((id) => {
+        const s = get(environmentSession.sessionStateAtom(id));
+        return s._tag !== "Success" || s.waiting || sessionHasLegacyPermissions(s.value);
+      }),
+    ),
     (environmentIds) => {
       const present = new Set(environmentIds);
       for (const [environmentId, withdraw] of shown) {
