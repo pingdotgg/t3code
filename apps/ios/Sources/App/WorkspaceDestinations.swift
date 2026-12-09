@@ -499,10 +499,9 @@ extension WorkspaceController {
         present(alert, animated: true)
     }
 
-    func workflows() -> WorkflowsViewController {
-        let list = WorkflowsViewController(rpc: rpc, environment: environment)
-        list.onOpenThread = { [weak self, weak list] thread in self?.leaveTool(list?.navigationController) { self?.open(thread, linked: true) } }
-        list.onOpenRemoteThread = { [weak self, weak list] host, id in
+    func workflows(across machines: [WorkspaceController]? = nil) -> WorkflowsViewController {
+        let list = WorkflowsViewController(machines: machines ?? [self])
+        list.onOpenThread = { [weak self, weak list] host, id in
             self?.leaveTool(list?.navigationController) { self?.openThread(id, environmentID: host, linked: true) }
         }
         return list

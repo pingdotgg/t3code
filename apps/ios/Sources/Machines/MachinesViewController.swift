@@ -354,6 +354,15 @@ final class MachinesViewController: UITableViewController, UITextFieldDelegate {
                         self.active?.showUsage(across: listedMachines.compactMap { self.feeds[$0]?.workspace })
                     }
                 }
+                if action == .workflows {
+                    return UIAction(title: label.title, image: icon) { [weak self] _ in
+                        guard let self, let owner = self.active else { return }
+                        let machines = listedMachines.compactMap { self.feeds[$0]?.workspace }.filter {
+                            $0.environment.permissions.contains("orchestration:read")
+                        }
+                        if !machines.isEmpty { owner.showInspector(owner.workflows(across: machines)) }
+                    }
+                }
                 if action == .pulls || action == .issues {
                     return UIAction(title: label.title, image: icon) { [weak self] _ in
                         self?.showReviews(issues: action == .issues)

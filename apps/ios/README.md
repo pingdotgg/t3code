@@ -119,6 +119,7 @@ A checked save requires a regular file and matching content. The saved text must
 - Follow a link to another saved machine from a chat. Close the sheet or press Command-W to return.
 - Open **T3 Code → Workspace tools → Usage** to compare cost or tokens by provider. Tap the Usage title to select machines. The app counts a shared transcript directory once. Choose **Limits** to see the limits reported by each machine. Pull down to refresh. Drag across the chart to inspect a day or hour. Tap the selected bar or the close button beside the total to see the full range.
 - Tap an attached image to zoom or swipe through the other images in that message. HTML results can run offline in a separate viewer. MCP apps ask before opening external links, calling tools or sending messages.
+- Open **Workflows** in **All machines** for live runs grouped by machine. Choose **Needs you**, **Running** or **All**. Open a run to see its steps or answer a question on that machine.
 - In **All machines**, open **PRs** or **Issues** to search the selected machines together. Each row shows the machine and project. The detail, comments and linked threads use that machine. Save filters for the combined inbox or for a single project. In a review, open a guide, mark files as viewed or select a range of changed lines for a comment. Start a linked conversation from the review. If you choose a pull request checkout, the app prepares it when you send.
 - On supported hosts, **Triage an issue** opens a diagnostic draft in **No project**. Review the draft before sending.
 

@@ -18,34 +18,117 @@ extension SettingsList {
     }
 }
 
-final class WorkflowsViewController: SettingsList {
-    var onOpenThread: ((ThreadSummary) -> Void)?
-    var onOpenRemoteThread: ((_ environmentID: String, _ threadID: String) -> Void)?
+// Run IDs and updates belong to one machine, including when two machines use the same ID.
+@MainActor
+private final class WorkflowFeed {
+    typealias Section = SettingsList.Section
+    typealias Row = SettingsList.Row
+
+    weak var owner: WorkflowsViewController?
     let rpc: RPCClient
     let environment: SavedEnvironment
+    let name: String?
     var canOperate: Bool { environment.permissions.contains("orchestration:operate") }
     private(set) var runs = WorkflowRuns()
-    private let tabs = UISegmentedControl(items: [String(localized: "Needs you"), String(localized: "Running"), String(localized: "All")])
     private var stream: Task<Void, Never>?
     private var problem: String?
-    fileprivate private(set) var live = false
+    var loading: Bool { !live && problem == nil }
+    private(set) var live = false
+
+    init(rpc: RPCClient, environment: SavedEnvironment, name: String?) {
+        self.rpc = rpc
+        self.environment = environment
+        self.name = name
+    }
+
+    deinit { stream?.cancel() }
+
+    var interruption: Section? {
+        guard !live else { return nil }
+        guard let problem else {
+            return Section(name, [Row(String(localized: "Loading workflows…"), color: .secondaryLabel)])
+        }
+        return Section(name, [Row(String(localized: "Try again"), detail: problem, color: .systemOrange) { [weak self] in
+            guard let self else { return }
+            subscribe()
+            owner?.changed(self)
+        }])
+    }
+
+    func subscribe() {
+        stream?.cancel()
+        problem = nil
+        live = false
+        stream = Task { [weak self, rpc] in
+            do {
+                try await WorkflowRuns.follow(rpc) { [weak self] state in
+                    guard let self, !Task.isCancelled else { return }
+                    runs = state
+                    live = true
+                    owner?.changed(self)
+                }
+                guard !Task.isCancelled else { return }
+                self?.problem = String(localized: "Workflow updates stopped.")
+            } catch {
+                guard !Task.isCancelled else { return }
+                self?.problem = error.localizedDescription
+            }
+            guard let self else { return }
+            live = false
+            owner?.changed(self)
+        }
+    }
+
+    func runRow(_ id: String) -> Row {
+        let run = runs.runs[id] ?? .null
+        let pending = runs.needsYou.contains(id)
+        let status = pending && run["status"] != "paused" ? String(localized: "Needs you") : WorkflowContent.status(run["status"])
+        let line = [run["workflow"].string, status, runs.updated[id]].compactMap { $0 }.joined(separator: " · ")
+        let progress = runs.questions[id]?.values.first?["request"]["title"].string ?? WorkflowContent.preview(run) ?? run["progress"]["step"]["name"].string
+        let detail = [line, progress.map { String($0.prefix(140)) }].compactMap { $0 }.joined(separator: "\n")
+        let icon = pending ? "exclamationmark.circle" : run["endedAt"] == .null ? "play.circle" : "clock.arrow.circlepath"
+        return Row(run["title"].string ?? id, detail: detail, symbol: icon, color: pending ? .systemOrange : .label, accessory: .disclosure) { [weak self] in
+            guard let self, let navigationController = owner?.navigationController else { return }
+            if let open = navigationController.viewControllers.first(where: {
+                guard let page = $0 as? WorkflowRunViewController else { return false }
+                return page.list === self && page.id == id
+            }) {
+                navigationController.popToViewController(open, animated: true)
+            } else {
+                navigationController.pushViewController(WorkflowRunViewController(list: self, id: id), animated: true)
+            }
+        }
+    }
+}
+
+final class WorkflowsViewController: SettingsList {
+    var onOpenThread: ((_ environmentID: String, _ threadID: String) -> Void)?
+    private let feeds: [WorkflowFeed]
+    private let tabs = UISegmentedControl(items: [String(localized: "Needs you"), String(localized: "Running"), String(localized: "All")])
     private var deferredRefresh = false
+    private var choosingInitialTab = true
     private var skipped = false
     private var kind: String?
 
-    init(rpc: RPCClient, environment: SavedEnvironment) {
-        self.rpc = rpc
-        self.environment = environment
+    init(machines: [WorkspaceController]) {
+        let environments = machines.map(\.environment)
+        feeds = machines.map {
+            let name = machines.count > 1 ? MachineInbox.name($0.environment, among: environments) : nil
+            return WorkflowFeed(rpc: $0.rpc, environment: $0.environment, name: name)
+        }
         super.init(style: .plain)
         title = String(localized: "Workflows")
+        for feed in feeds { feed.owner = self }
     }
 
     required init?(coder: NSCoder) { fatalError() }
-    deinit { stream?.cancel() }
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        tabs.addAction(UIAction { [weak self] _ in self?.render() }, for: .valueChanged)
+        tabs.addAction(UIAction { [weak self] _ in
+            self?.choosingInitialTab = false
+            self?.render()
+        }, for: .valueChanged)
         let header = UIView(frame: CGRect(x: 0, y: 0, width: tableView.bounds.width, height: 50))
         header.addSubview(tabs)
         tabs.translatesAutoresizingMaskIntoConstraints = false
@@ -55,7 +138,7 @@ final class WorkflowsViewController: SettingsList {
             tabs.centerYAnchor.constraint(equalTo: header.centerYAnchor)
         ])
         tableView.tableHeaderView = header
-        subscribe()
+        for feed in feeds { feed.subscribe() }
     }
 
     override func viewWillAppear(_ animated: Bool) {
@@ -67,49 +150,18 @@ final class WorkflowsViewController: SettingsList {
         navigationController?.viewControllers.reversed().compactMap { $0 as? WorkflowRunViewController }.first
     }
 
-    fileprivate var interruption: Section? {
-        guard !live else { return nil }
-        guard let problem else {
-            return Section(nil, [Row(String(localized: "Loading workflows…"), color: .secondaryLabel)])
+    fileprivate func changed(_ feed: WorkflowFeed) {
+        if let run = openRun {
+            guard run.list === feed else { return }
+            if feed.live { run.updated(feed.runs.changed) } else { run.render() }
+        } else if navigationController?.topViewController === self, !feed.live || feed.runs.changed?.isEmpty != true {
+            if tableView.isDragging || tableView.isDecelerating { deferredRefresh = true }
+            else { render() }
         }
-        return Section(nil, [Row(String(localized: "Try again"), detail: problem, color: .systemOrange) { [weak self] in
-            self?.subscribe()
-        }])
     }
 
-    private func subscribe() {
-        stream?.cancel()
-        problem = nil
-        live = false
-        render()
-        openRun?.render()
-        stream = Task { [weak self, rpc] in
-            do {
-                try await WorkflowRuns.follow(rpc) { [weak self] state in
-                    guard let self, !Task.isCancelled else { return }
-                    runs = state
-                    live = true
-                    if tabs.selectedSegmentIndex < 0 {
-                        tabs.selectedSegmentIndex = !state.needsYou.isEmpty ? 0 :
-                            state.listed(.running, kind: nil, skipped: false).isEmpty ? 2 : 1
-                    }
-                    if let run = openRun {
-                        run.updated(state.changed)
-                    } else if navigationController?.topViewController === self, state.changed?.isEmpty != true {
-                        if tableView.isDragging || tableView.isDecelerating { deferredRefresh = true }
-                        else { render() }
-                    }
-                }
-                guard !Task.isCancelled else { return }
-                self?.problem = String(localized: "Workflow updates stopped.")
-            } catch {
-                guard !Task.isCancelled else { return }
-                self?.problem = error.localizedDescription
-            }
-            self?.live = false
-            self?.render()
-            self?.openRun?.render()
-        }
+    override func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+        if tabs.selectedSegmentIndex >= 0 { choosingInitialTab = false }
     }
 
     override func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
@@ -122,8 +174,14 @@ final class WorkflowsViewController: SettingsList {
 
     private func render() {
         deferredRefresh = false
+        if choosingInitialTab, feeds.contains(where: \.live) {
+            let attention = feeds.contains { !$0.runs.needsYou.isEmpty }
+            let running = feeds.contains { !$0.runs.listed(.running, kind: nil, skipped: false).isEmpty }
+            tabs.selectedSegmentIndex = attention ? 0 : running ? 1 : 2
+            choosingInitialTab = feeds.contains(where: \.loading)
+        }
         guard let tab = WorkflowRuns.Tab(rawValue: tabs.selectedSegmentIndex) else {
-            sections = [interruption].compactMap { $0 }
+            sections = feeds.compactMap(\.interruption)
             return
         }
         var filters: [UIAction] = []
@@ -133,10 +191,12 @@ final class WorkflowsViewController: SettingsList {
                 self?.render()
             })
         } else if tab == .attention {
-            let labels = Set(runs.questionKinds.values.flatMap { $0 }).union([kind].compactMap { $0 })
+            let labels = Set(feeds.flatMap { $0.runs.questionKinds.values.flatMap { $0 } }).union([kind].compactMap { $0 })
             if !labels.isEmpty {
                 for key in [nil] + labels.sorted().map(Optional.some) {
-                    let label = key.map { runs.kinds[$0] ?? String(localized: "Other") } ?? String(localized: "All questions")
+                    let label = key.map { value in
+                        feeds.lazy.compactMap { $0.runs.kinds[value] }.first ?? String(localized: "Other")
+                    } ?? String(localized: "All questions")
                     filters.append(UIAction(title: label, state: kind == key ? .on : .off) { [weak self] _ in
                         self?.kind = key
                         self?.render()
@@ -148,29 +208,18 @@ final class WorkflowsViewController: SettingsList {
             image: UIImage(systemName: tab == .attention && kind != nil ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle"),
             menu: UIMenu(children: filters))
         navigationItem.rightBarButtonItem?.accessibilityLabel = String(localized: "Filter runs")
-        let ids = runs.listed(tab, kind: kind, skipped: skipped)
-        let rows = ids.map(runRow)
-        let empty = tab == .attention ? String(localized: "Nothing needs your attention.") :
-            tab == .running ? String(localized: "No running workflows.") : String(localized: "No workflow runs yet.")
-        sections = [interruption, Section(nil, rows.isEmpty ? [Row(empty, color: .secondaryLabel)] : rows)].compactMap { $0 }
-    }
-
-    func runRow(_ id: String) -> Row {
-        let run = runs.runs[id] ?? .null
-        let pending = runs.needsYou.contains(id)
-        let status = pending && run["status"] != "paused" ? String(localized: "Needs you") : WorkflowContent.status(run["status"])
-        let line = [run["workflow"].string, status, runs.updated[id]].compactMap { $0 }.joined(separator: " · ")
-        let progress = runs.questions[id]?.values.first?["request"]["title"].string ?? WorkflowContent.preview(run) ?? run["progress"]["step"]["name"].string
-        let detail = [line, progress.map { String($0.prefix(140)) }].compactMap { $0 }.joined(separator: "\n")
-        let icon = pending ? "exclamationmark.circle" : run["endedAt"] == .null ? "play.circle" : "clock.arrow.circlepath"
-        return Row(run["title"].string ?? id, detail: detail, symbol: icon, color: pending ? .systemOrange : .label, accessory: .disclosure) { [weak self] in
-            guard let self else { return }
-            if let open = navigationController?.viewControllers.first(where: { ($0 as? WorkflowRunViewController)?.id == id }) {
-                navigationController?.popToViewController(open, animated: true)
-            } else {
-                navigationController?.pushViewController(WorkflowRunViewController(list: self, id: id), animated: true)
-            }
+        var next: [Section] = []
+        for feed in feeds {
+            if let interruption = feed.interruption { next.append(interruption) }
+            let rows = feed.runs.listed(tab, kind: kind, skipped: skipped).map(feed.runRow)
+            if !rows.isEmpty { next.append(Section(feed.name, rows)) }
         }
+        if next.isEmpty {
+            let empty = tab == .attention ? String(localized: "Nothing needs your attention.") :
+                tab == .running ? String(localized: "No running workflows.") : String(localized: "No workflow runs yet.")
+            next.append(Section(nil, [Row(empty, color: .secondaryLabel)]))
+        }
+        sections = next
     }
 }
 
@@ -222,7 +271,7 @@ private final class WorkflowStepViewController: WorkflowDetailList {
 }
 
 private final class WorkflowRunViewController: WorkflowDetailList {
-    private let list: WorkflowsViewController
+    let list: WorkflowFeed
     let id: String
     private var loaded: JSON?
     private var request: Task<Void, Never>?
@@ -235,10 +284,11 @@ private final class WorkflowRunViewController: WorkflowDetailList {
         list.canOperate && list.live && list.runs.runs[id]?["endedAt"] == .null && !sending
     }
 
-    init(list: WorkflowsViewController, id: String) {
+    init(list: WorkflowFeed, id: String) {
         self.list = list
         self.id = id
         super.init(style: .insetGrouped)
+        if #available(iOS 26.0, *) { navigationItem.subtitle = list.name }
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -449,16 +499,11 @@ private final class WorkflowRunViewController: WorkflowDetailList {
 
     private func threadRow(_ target: JSON, title: String) -> Row? {
         guard let threadID = target["threadId"].string else { return nil }
-        if let remote = target["environmentId"].string, remote != list.environment.id {
-            guard let open = list.onOpenRemoteThread else {
-                return Row(title, detail: String(localized: "This thread is in another environment."), color: .secondaryLabel)
-            }
-            return Row(title, detail: String(localized: "Open in another environment"), symbol: "arrow.up.forward",
-                       color: .systemBlue) { open(remote, threadID) }
-        }
-        return Row(title, symbol: "bubble.left", color: .systemBlue, accessory: .disclosure) { [weak self] in
-            guard let self else { return }
-            (navigationController?.topViewController as? SettingsList)?.openWorkflowThread(threadID, rpc: list.rpc, onOpen: list.onOpenThread)
+        let host = target["environmentId"].string ?? list.environment.id
+        let remote = host != list.environment.id
+        return Row(title, detail: remote ? String(localized: "Open in another environment") : nil,
+                   symbol: remote ? "arrow.up.forward" : "bubble.left", color: .systemBlue, accessory: .disclosure) { [weak list] in
+            list?.owner?.onOpenThread?(host, threadID)
         }
     }
 
