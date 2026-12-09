@@ -1,12 +1,13 @@
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, OrchestrationV2ThreadShell, ThreadId } from "@t3tools/contracts";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { keptProviderTurns } from "@t3tools/client-runtime/state/context-window";
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { useEffect, useState, type ReactNode } from "react";
 
 import { cn } from "../../lib/utils";
 import { useChildThreadInputs, useQuietThreadProjection } from "../../state/entities";
+import { orchestrationEnvironment } from "../../state/orchestration";
+import { useEnvironmentQuery } from "../../state/query";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { ThreadDetailsSection } from "./ThreadDetailsSection";
 import {
@@ -365,6 +366,47 @@ function CostRow({
   );
 }
 
+type ThreadLike = Pick<OrchestrationV2ThreadShell, "id" | "title" | "lineage" | "modelSelection">;
+
+interface SubagentRef {
+  readonly environmentId: EnvironmentId;
+  readonly id: ThreadId;
+  readonly title: string;
+  readonly model: string;
+}
+
+/** Every subagent thread under `rootId`, nested ones included, from the family and live shells. */
+function collectSubagents(
+  environmentId: EnvironmentId,
+  rootId: ThreadId,
+  threads: ReadonlyArray<ThreadLike>,
+): SubagentRef[] {
+  const byParent = new Map<string, ThreadLike[]>();
+  for (const thread of threads) {
+    if (thread.lineage.relationshipToParent !== "subagent") continue;
+    const parent = thread.lineage.parentThreadId;
+    if (parent === null) continue;
+    byParent.set(parent, [...(byParent.get(parent) ?? []), thread]);
+  }
+  const found: SubagentRef[] = [];
+  const queue: string[] = [rootId];
+  const seen = new Set<string>(queue);
+  while (queue.length > 0) {
+    for (const thread of byParent.get(queue.shift()!) ?? []) {
+      if (seen.has(thread.id)) continue;
+      seen.add(thread.id);
+      queue.push(thread.id);
+      found.push({
+        environmentId,
+        id: thread.id,
+        title: thread.title,
+        model: thread.modelSelection.model,
+      });
+    }
+  }
+  return found;
+}
+
 function ChildAgentRow({
   environmentId,
   threadId,
@@ -411,7 +453,7 @@ function AgentBreakdown({
   totalUsd,
   prices,
 }: {
-  readonly subagents: ReadonlyArray<EnvironmentThreadShell>;
+  readonly subagents: ReadonlyArray<SubagentRef>;
   readonly totals: ThreadTotals;
   readonly cost: ThreadCost | null;
   readonly totalUsd: number;
@@ -449,7 +491,7 @@ function AgentBreakdown({
             environmentId={thread.environmentId}
             threadId={thread.id}
             title={thread.title}
-            model={thread.modelSelection.model}
+            model={thread.model}
             prices={prices}
             totalUsd={total}
           />
@@ -471,7 +513,22 @@ export function ThreadDetailsTotals({
   const gt = useGT();
   const prices = usePriceTable();
   const children = useChildThreadInputs(scopeThreadRef(environmentId, threadId));
-  const subagents = children.filter((thread) => thread.lineage.relationshipToParent === "subagent");
+  // Shells leave out idle subagents, so the thread family fills in the finished ones.
+  const family = useEnvironmentQuery(
+    orchestrationEnvironment.threadFamily({ environmentId, input: { threadId } }),
+  );
+  const liveCount = children.length;
+  const refreshFamily = family.refresh;
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refetches the server's thread family when a subagent starts, so finished ones stay counted.
+  useEffect(() => {
+    if (liveCount > 0) refreshFamily();
+  }, [liveCount, refreshFamily]);
+
+  const known = new Map<string, ThreadLike>();
+  for (const thread of family.data?.threads ?? []) known.set(thread.id, thread);
+  for (const thread of children) known.set(thread.id, thread);
+  const subagents = collectSubagents(environmentId, threadId, [...known.values()]);
   const reported = useReportedTotals();
   const loaded = subagents.flatMap((thread) => {
     const entry = reported.get(scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)));
