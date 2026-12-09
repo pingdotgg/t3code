@@ -326,15 +326,16 @@ async function odfHtml(
         : node.name.startsWith("draw:") && node.attrs["presentation:style-name"]
           ? odfStyleMarks(listStyles, "presentation", node.attrs["presentation:style-name"])
           : undefined;
-  // A paragraph in a frame inside raised text sits at its own style's position.
-  const childScript = style?.script !== undefined ? style.script : paragraph ? null : script;
+  // A drawing drops the formatting of the text it is anchored in; its paragraphs inherit the shape's.
+  const drawing = node.name.startsWith("draw:") && node.name !== "draw:text-box";
+  const childScript = style?.script !== undefined ? style.script : drawing ? null : script;
+  const inherited = drawing ? [] : decorations;
   const childDecorations = style
     ? (["u", "s"] as const).filter(
         (mark) =>
-          !style.off.includes(mark) &&
-          (style.marks.includes(mark) || (!paragraph && decorations.includes(mark))),
+          !style.off.includes(mark) && (style.marks.includes(mark) || inherited.includes(mark)),
       )
-    : decorations;
+    : inherited;
   for (const child of node.children) {
     const html = await odfHtml(
       child,
@@ -772,6 +773,7 @@ const RTF_CHARACTERS = new Map([
   ["emspace", "\u2003"],
   ["qmspace", "\u2005"],
   ["zwbo", "\u200b"],
+  ["zwnbo", "\u2060"],
   ["zwnj", "\u200c"],
   ["zwj", "\u200d"],
   ["ltrmark", "\u200e"],
