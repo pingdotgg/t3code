@@ -186,6 +186,8 @@ export interface RightPanelTabsProps {
   onAddPullRequest: () => void;
   onAddPullRequests: () => void;
   onAddDevice: () => void;
+  /** Absent where subagents are not offered (e.g. non-thread pages). */
+  onAddSubagents?: (() => void) | undefined;
   /** Absent where side chats are not offered. */
   onAddSideChat?: (() => void) | undefined;
   browserAvailable: boolean;
@@ -197,6 +199,8 @@ export interface RightPanelTabsProps {
   pullRequestAvailable: boolean;
   pullRequestsAvailable: boolean;
   deviceAvailable: boolean;
+  subagentsAvailable?: boolean;
+  subagentsStatus?: "approval" | "user_input" | "running" | null | undefined;
   sideChatAvailable?: boolean;
   /** Overrides the default reason while side chats are available but cannot start. */
   sideChatDisabledReason?: string | null;
@@ -214,6 +218,7 @@ const SURFACE_DISABLED_REASONS = {
   pullRequest: msg("This thread's branch has no pull request yet."),
   pullRequests: msg("This thread has no linked items."),
   device: msg("Devices are only available from a thread."),
+  subagents: msg("This thread has no subagents yet."),
   sideChat: msg("Side chats start after the first message."),
 } as const;
 
@@ -367,6 +372,8 @@ function RightPanelEmptyState(props: {
   onAddPullRequest: () => void;
   onAddPullRequests: () => void;
   onAddDevice: () => void;
+  /** Absent where subagents are not offered. */
+  onAddSubagents?: (() => void) | undefined;
   /** Absent where side chats are not offered. */
   onAddSideChat?: (() => void) | undefined;
   browserAvailable: boolean;
@@ -377,6 +384,7 @@ function RightPanelEmptyState(props: {
   pullRequestAvailable: boolean;
   pullRequestsAvailable: boolean;
   deviceAvailable: boolean;
+  subagentsAvailable: boolean;
   sideChatAvailable: boolean;
   sideChatDisabledReason: string | null;
 }) {
@@ -410,6 +418,16 @@ function RightPanelEmptyState(props: {
       onClick: props.onAddPullRequests,
     },
     { kind: "device", shortcut: "M", available: props.deviceAvailable, onClick: props.onAddDevice },
+    ...(props.onAddSubagents
+      ? [
+          {
+            kind: "subagents" as const,
+            shortcut: "A",
+            available: props.subagentsAvailable,
+            onClick: props.onAddSubagents,
+          },
+        ]
+      : []),
     ...(props.onAddSideChat
       ? [
           {
@@ -571,6 +589,7 @@ function RightPanelTab(
     theme: "light" | "dark";
     environmentId: EnvironmentId | null;
     pullRequestStatusSeed: PullRequestTabStatusSeed | undefined;
+    subagentsStatus?: "approval" | "user_input" | "running" | null | undefined;
     renaming: boolean;
     canRename: boolean;
     ownsDesktopTitleBar: boolean;
@@ -839,6 +858,7 @@ function RightPanelTab(
 const PANE_BODY_SURFACE_CLASS: Partial<Record<RightPanelSurface["kind"], string>> = {
   "pull-request": "bg-(--code-surface)",
   "pull-requests": "bg-transparent",
+  subagents: "bg-transparent",
   file: "bg-(--code-surface)",
   terminal: "bg-(--terminal-background)",
 };
@@ -985,6 +1005,15 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
         disabledReason: messages(SURFACE_DISABLED_REASONS.device),
         onClick: props.onAddDevice,
       },
+      ...(props.onAddSubagents
+        ? {
+            subagents: {
+              available: props.subagentsAvailable === true,
+              disabledReason: messages(SURFACE_DISABLED_REASONS.subagents),
+              onClick: props.onAddSubagents,
+            },
+          }
+        : {}),
       ...(props.onAddSideChat
         ? {
             "side-chat": {
@@ -1546,6 +1575,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
             onAddPullRequest={props.onAddPullRequest}
             onAddPullRequests={props.onAddPullRequests}
             onAddDevice={props.onAddDevice}
+            onAddSubagents={props.onAddSubagents}
             onAddSideChat={props.onAddSideChat}
             browserAvailable={props.browserAvailable}
             browserUnavailableReason={props.browserUnavailableReason}
@@ -1555,6 +1585,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
             pullRequestAvailable={props.pullRequestAvailable}
             pullRequestsAvailable={props.pullRequestsAvailable}
             deviceAvailable={props.deviceAvailable}
+            subagentsAvailable={props.subagentsAvailable === true}
             sideChatAvailable={props.sideChatAvailable === true}
             sideChatDisabledReason={props.sideChatDisabledReason ?? null}
           />

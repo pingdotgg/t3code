@@ -19,6 +19,7 @@ import type {
 import { faviconUrlForOrigin } from "@t3tools/shared/favicon";
 import { surfaceTabTitle } from "../layout/surfaceTabLabels";
 import {
+  Bot,
   FileDiff,
   Files,
   Globe2,
@@ -164,6 +165,8 @@ export function SurfaceIcon({
       return (
         <PullRequestGlyph.link className="size-3.5 shrink-0 group-data-[active-tab=true]/tab:text-foreground" />
       );
+    case "subagents":
+      return <Bot className="size-3.5 shrink-0 group-data-[active-tab=true]/tab:text-foreground" />;
     case "thread":
       return <SideChatTabIcon environmentId={environmentId} threadId={surface.threadId} />;
     case "linked-thread":

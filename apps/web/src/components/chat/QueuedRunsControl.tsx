@@ -60,7 +60,6 @@ import { markdownProseDirection } from "~/textDirection";
 import { trimMessageText } from "@t3tools/shared/model";
 import { formatShortcutKeyParts, formatShortcutLabel } from "../../keybindings";
 import { Button, InlineButton } from "../ui/button";
-import { Kbd, KbdGroup } from "../ui/kbd";
 import { toastManager } from "../ui/toast";
 import { AttachmentImage } from "../media/AttachmentImage";
 import { m } from "../../i18n/messages";
@@ -482,6 +481,7 @@ export function QueuedRunsControl({
                       <Button
                         size="xs"
                         variant="ghost-muted"
+                        aria-label={gt`Send now`}
                         disabled={item.runId === null || busyRunId !== null}
                         onClick={() => {
                           if (item.runId !== null) {
@@ -490,18 +490,20 @@ export function QueuedRunsControl({
                         }}
                       >
                         <ArrowUpIcon />
-                        <T>Send now</T>
+                        <span className="@max-[460px]/composer-surface:hidden">
+                          <T>Send now</T>
+                        </span>
+                        <span className="hidden @max-[460px]/composer-surface:inline">
+                          {gt({ context: "compact button that sends a queued message now" })`Send`}
+                        </span>
                         {item.serverIndex === 0 && steerShortcutKeyParts ? (
-                          <span aria-hidden className="inline-flex pointer-coarse:hidden">
-                            <KbdGroup>
-                              {steerShortcutKeyParts.map((part, index) => (
-                                <Kbd
-                                  key={index === steerShortcutKeyParts.length - 1 ? "key" : part}
-                                >
-                                  {part === "Enter" ? "\u21b5" : part}
-                                </Kbd>
-                              ))}
-                            </KbdGroup>
+                          <span
+                            aria-hidden
+                            className="ms-0.5 text-caption text-dim-foreground pointer-coarse:hidden @max-[460px]/composer-surface:hidden"
+                          >
+                            {steerShortcutKeyParts
+                              .map((part) => (part === "Enter" ? "\u21b5" : part))
+                              .join("")}
                           </span>
                         ) : null}
                       </Button>
@@ -748,7 +750,7 @@ function QueuedMessage(props: {
         className={cn(
           "col-start-2 flex min-w-0 gap-1.5 py-1",
           expanded ? "items-start" : "items-center",
-          props.isEditing ? "text-foreground" : "text-muted-foreground",
+          props.isEditing ? "text-foreground" : "text-foreground/90",
         )}
       >
         {attribution === "t3code" ? (
@@ -901,7 +903,7 @@ function QueuedMessage(props: {
         {props.children}
       </div>
       {fold && expanded ? (
-        <div className="col-span-2 col-start-2 flex max-h-96 min-w-0 flex-col gap-1.5 overflow-auto pb-2 text-muted-foreground">
+        <div className="col-span-2 col-start-2 flex max-h-96 min-w-0 flex-col gap-1.5 overflow-auto pb-2 text-foreground/90">
           {thumbnailPreview}
           {/* In full, like a sent turn: a queued message is read before it is sent. */}
           <QueuedMessageText

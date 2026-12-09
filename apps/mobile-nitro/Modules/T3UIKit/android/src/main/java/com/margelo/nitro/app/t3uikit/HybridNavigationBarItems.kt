@@ -692,6 +692,7 @@ private constructor(
         "checkmark" -> "ic_t3_check"
         "arrow.clockwise" -> "ic_t3_refresh"
         "folder" -> "ic_t3_folder"
+        "person.2" -> "ic_t3_users"
         "globe" -> "ic_t3_globe"
         "xmark" -> "ic_t3_close"
         "sidebar.right" -> "ic_t3_sidebar_right"

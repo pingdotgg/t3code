@@ -563,6 +563,8 @@ export interface ChatComposerProps {
   pullRequestProjectId: ProjectId | null;
   pullRequestRepository: string | null;
   threadPullRequests: ReadonlyArray<ThreadPullRequestLink> | undefined;
+  /** Where ambient notices render at the top of the composer tray. */
+  bannerHost?: HTMLDivElement | null;
   /** Where approval, question and plan cards render, above the tray. */
   requestCardHost: HTMLDivElement | null;
   trayControlsHost?: HTMLDivElement | null;
@@ -4446,6 +4448,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       data-chat-composer-form="true"
       {...threadContextDropTargetProps()}
     >
+      {props.bannerHost ? (
+        <InComposerHost host={props.bannerHost} className="contents">
+          <ComposerBanner.Dock>
+            <ComposerBannerStack items={shelfItems} />
+            <ReadAloudBar />
+          </ComposerBanner.Dock>
+        </InComposerHost>
+      ) : null}
       {requestCardHost && requestCard ? (
         <InComposerHost host={requestCardHost} className="contents">
           {requestCard}
@@ -4473,10 +4483,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           {composerControls}
         </InComposerHost>
       ) : null}
-      <ComposerBanner.Dock>
-        <ComposerBannerStack items={shelfItems} />
-        <ReadAloudBar />
-      </ComposerBanner.Dock>
+      {props.bannerHost === undefined ? (
+        <ComposerBanner.Dock>
+          <ComposerBannerStack items={shelfItems} />
+          <ReadAloudBar />
+        </ComposerBanner.Dock>
+      ) : null}
       {showComposerAttachAction ? (
         <ComposerAttachInput
           ref={composerAttachInputRef}
