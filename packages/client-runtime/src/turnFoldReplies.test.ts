@@ -63,6 +63,20 @@ describe("turnFoldReplies", () => {
         ),
       ).toEqual(["answer"]);
     });
+    it("keeps a long answer when one file edit runs before the sign-off", () => {
+      const markdownAnswer: TurnFoldReplyEntry = {
+        kind: "assistant",
+        id: "answer",
+        text: `## Comparison\n\n| Engine | Use |\n| --- | --- |\n| SQLite | embedded |\n\n- ${answer.text}\n- ${answer.text}`,
+      };
+      expect([
+        ...selectRetainedTurnFoldAssistantIds([
+          markdownAnswer,
+          { kind: "work" },
+          { kind: "assistant", id: "final", text: "I also updated the notes file." },
+        ]),
+      ]).toEqual(["answer"]);
+    });
     it("excludes delivery=async messages from terminal selection and keeps them inline", () => {
       const asyncNote: TurnFoldReplyEntry = {
         kind: "assistant",
