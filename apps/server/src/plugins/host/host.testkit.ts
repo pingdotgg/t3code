@@ -15,6 +15,7 @@ import {
   ORCHESTRATION_PROTOCOL_HEADER,
   ORCHESTRATION_PROTOCOL_VERSION_TEXT,
   pluginHostActionPath,
+  ProviderInstanceId,
   type ActivePluginsResponse,
   type PluginConfigValues,
   type PluginInstallRecord,
@@ -192,7 +193,7 @@ export async function withHost(
       ].map((url) => NodeURL.fileURLToPath(url));
       providerInstances = {
         ...providerInstances,
-        fixtureReplay: {
+        [ProviderInstanceId.make("fixtureReplay")]: {
           displayName: "Replay (fixture)",
           driver: "acpRegistry",
           config: {
@@ -210,7 +211,7 @@ export async function withHost(
       await NodeFSP.symlink(process.execPath, commandPath, "file");
       providerInstances = {
         ...providerInstances,
-        pluginReplay: {
+        [ProviderInstanceId.make("pluginReplay")]: {
           driver: "acpRegistry",
           displayName: "Replay (dev)",
           config: {
