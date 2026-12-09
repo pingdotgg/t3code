@@ -198,12 +198,20 @@ export function subagentCardDetail(detail: string | null | undefined): string | 
   return (
     detail
       .replace(/!?\[([^\]]+)\]\((?:\\.|[^\\()]|\((?:\\.|[^\\()])*\))*\)/g, "$1")
-      .replace(/`/g, "")
       .replace(/^[ \t]*[-*][ \t]+/gm, "")
-      // Heading markers may follow text when the caller already collapsed newlines.
-      .replace(/(^|\s)#{1,6}(?=\s)/g, "$1")
-      .replace(/(\*\*|__)(?=\S)(.+?)(?<=\S)\1/g, "$2")
-      .replace(/(^|[^\w*])([*_])(?=\S)([^*_]+?)(?<=\S)\2(?![\w*])/g, "$1$3")
+      // Odd parts are code spans, whose `__` and `*` are literal.
+      .split(/(`[^`]+`)/)
+      .map((part, index) =>
+        index % 2 === 1
+          ? part.slice(1, -1)
+          : part
+              .replace(/`/g, "")
+              // Heading markers may follow text when the caller already collapsed newlines.
+              .replace(/(^|\s)#{1,6}(?=\s)/g, "$1")
+              .replace(/(\*\*|__)(?=\S)(.+?)(?<=\S)\1/g, "$2")
+              .replace(/(^|[^\w*])([*_])(?=\S)([^*_]+?)(?<=\S)\2(?![\w*])/g, "$1$3"),
+      )
+      .join("")
       .replace(/\s+/g, " ")
       .trim() || null
   );

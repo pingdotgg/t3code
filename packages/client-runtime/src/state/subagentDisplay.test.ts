@@ -33,4 +33,10 @@ describe("subagentCardDetail", () => {
       "Done Result: fixed all of snake_case in a*b*c Next",
     );
   });
+
+  it("keeps code spans literal", () => {
+    expect(subagentCardDetail("**Added** `__init__.py` in `src/**/*.ts` and `test/**/*.ts`")).toBe(
+      "Added __init__.py in src/**/*.ts and test/**/*.ts",
+    );
+  });
 });
