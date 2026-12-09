@@ -23246,5 +23246,18 @@
   "56a3cb02e961194c": "Noch keine Subagenten",
   "1108860eb12b1a2c": "Subagenten-, Pull-Request- und Änderungs-Panels proaktiv öffnen",
   "5343a6d5a58c9fee": "Aktive Subagenten und verknüpfte Pull Requests zuerst öffnen. Andernfalls „Änderungen“ bei Bearbeitungen an mindestens 3 Dateien oder 50 Zeilen öffnen.",
-  "03f05e395eb0ecad": "proaktiv automatisch öffnen subagenten agenten diff pull request pr rechter bereich agent abschluss"
+  "03f05e395eb0ecad": "proaktiv automatisch öffnen subagenten agenten diff pull request pr rechter bereich agent abschluss",
+  "b4f9f143138dc20f": ["Die Daten auf ", ["environments"], " konnten nicht gelöscht werden."],
+  "66530f7f50333506": ["Keine Verbindung zu ", ["environments"], "."],
+  "f278a5dceb56b6ad": [
+    "Die Daten auf ",
+    ["environments"],
+    " konnten nicht gelöscht werden. Versuch es erneut."
+  ],
+  "05f2ddb1aacbc3b4": [
+    "Keine Verbindung zu ",
+    ["environments"],
+    ", daher wurden die Daten dort nicht gelöscht. Wähle „Trotzdem entfernen“, um sie dort zu belassen."
+  ],
+  "6834025c038f028b": "Trotzdem entfernen"
 }

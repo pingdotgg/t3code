@@ -24808,5 +24808,14 @@
   "56a3cb02e961194c": "Brak subagentów",
   "1108860eb12b1a2c": "Proaktywnie otwieraj panele subagentów, pull requestów i zmian",
   "5343a6d5a58c9fee": "Najpierw otwieraj aktywnych subagentów i powiązane pull requesty. Poza tym otwieraj Zmiany dla edycji w co najmniej 3 plikach lub 50 wierszach.",
-  "03f05e395eb0ecad": "proaktywnie automatycznie otwórz subagenci agenci diff pull request pr prawy panel agent zakończenie"
+  "03f05e395eb0ecad": "proaktywnie automatycznie otwórz subagenci agenci diff pull request pr prawy panel agent zakończenie",
+  "b4f9f143138dc20f": ["Nie udało się usunąć danych w ", ["environments"], "."],
+  "66530f7f50333506": ["Nie udało się połączyć z ", ["environments"], "."],
+  "f278a5dceb56b6ad": ["Nie udało się usunąć danych w ", ["environments"], ". Spróbuj ponownie."],
+  "05f2ddb1aacbc3b4": [
+    "Nie udało się połączyć z ",
+    ["environments"],
+    ", więc dane tam nie zostały usunięte. Wybierz „Usuń mimo to”, aby je tam zostawić."
+  ],
+  "6834025c038f028b": "Usuń mimo to"
 }

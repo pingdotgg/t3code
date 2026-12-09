@@ -23175,5 +23175,18 @@
   "56a3cb02e961194c": "Aún no hay subagentes",
   "1108860eb12b1a2c": "Abrir los paneles de subagentes, pull requests y cambios de forma proactiva",
   "5343a6d5a58c9fee": "Abre primero los subagentes activos y las pull requests vinculadas. Si no hay, abre Cambios cuando se editan al menos 3 archivos o 50 líneas.",
-  "03f05e395eb0ecad": "proactivo abrir automáticamente subagentes agentes diff pull request pr panel derecho agente finalización"
+  "03f05e395eb0ecad": "proactivo abrir automáticamente subagentes agentes diff pull request pr panel derecho agente finalización",
+  "b4f9f143138dc20f": ["No se pudieron eliminar sus datos en ", ["environments"], "."],
+  "66530f7f50333506": ["No se pudo conectar con ", ["environments"], "."],
+  "f278a5dceb56b6ad": [
+    "No se pudieron eliminar sus datos en ",
+    ["environments"],
+    ". Inténtalo de nuevo."
+  ],
+  "05f2ddb1aacbc3b4": [
+    "No se pudo conectar con ",
+    ["environments"],
+    ", así que sus datos allí no se eliminaron. Elige «Quitar de todos modos» para dejarlos ahí."
+  ],
+  "6834025c038f028b": "Quitar de todos modos"
 }

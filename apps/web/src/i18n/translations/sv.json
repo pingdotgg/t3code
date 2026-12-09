@@ -23016,5 +23016,14 @@
   "56a3cb02e961194c": "Inga subagenter ännu",
   "1108860eb12b1a2c": "Öppna panelerna för subagenter, pull requests och ändringar proaktivt",
   "5343a6d5a58c9fee": "Öppna aktiva subagenter och länkade pull requests först. Annars öppnas Ändringar för redigeringar av minst 3 filer eller 50 rader.",
-  "03f05e395eb0ecad": "proaktiv öppna automatiskt subagenter agenter diff pull request pr högerpanel agent slutförd"
+  "03f05e395eb0ecad": "proaktiv öppna automatiskt subagenter agenter diff pull request pr högerpanel agent slutförd",
+  "b4f9f143138dc20f": ["Data på ", ["environments"], " kunde inte tas bort."],
+  "66530f7f50333506": ["Kunde inte nå ", ["environments"], "."],
+  "f278a5dceb56b6ad": ["Data på ", ["environments"], " kunde inte tas bort. Försök igen."],
+  "05f2ddb1aacbc3b4": [
+    "Kunde inte nå ",
+    ["environments"],
+    ", så data där togs inte bort. Välj ”Ta bort ändå” för att lämna kvar den."
+  ],
+  "6834025c038f028b": "Ta bort ändå"
 }
