@@ -90,9 +90,13 @@ describe("workspace file previews", () => {
     expect(filePreviewKind({ name, mimeType: "application/zip" })).toBe("archive");
   });
 
-  it.each(["photo.heic"])("recognizes image preview path %s", (path) => {
+  it.each(["photo.heic", "photo.jfif"])("recognizes image preview path %s", (path) => {
     expect(isWorkspaceImagePreviewPath(path)).toBe(true);
     expect(isWorkspacePreviewEntryPath(path)).toBe(true);
+  });
+
+  it("serves a .jfif photo as JPEG", () => {
+    expect(hostPreviewMimeTypeFromExtension(".JFIF")).toBe("image/jpeg");
   });
 
   it("serves audio in place from the host like video and browser documents", () => {
@@ -126,6 +130,9 @@ describe("attachment preview classification", () => {
     ["page.HTML", "", "html"],
     ["diagram.mmd", "", "mermaid"],
     ["deploy.sh", "application/x-shellscript", "text"],
+    ["setup.ps1", "application/x-powershell", "text"],
+    ["build.bat", "application/x-bat", "text"],
+    ["install.cmd", "", "text"],
     ["App.tsx", "application/x-tiled-tsx", "text"],
     ["report.CSV", "application/vnd.ms-excel", "text"],
     ["report.xls", "application/vnd.ms-excel", "unsupported"],

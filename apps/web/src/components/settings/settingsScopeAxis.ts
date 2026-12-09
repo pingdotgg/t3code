@@ -24,9 +24,11 @@ export function settingsScopeEnvironmentLabels(
       other.environmentId !== environment.environmentId && other.label === environment.label,
   );
   const address = settingsScopeEnvironmentAddress(environment);
-  const secondary = duplicates.some((other) => settingsScopeEnvironmentAddress(other) === address)
-    ? environment.displayUrl || environment.environmentId
-    : address;
+  const secondary = duplicates.some((other) => other.displayUrl === environment.displayUrl)
+    ? environment.environmentId
+    : duplicates.some((other) => settingsScopeEnvironmentAddress(other) === address)
+      ? environment.displayUrl || environment.environmentId
+      : address;
   return {
     primary: environment.label,
     secondary: duplicates.length ? secondary : "",
