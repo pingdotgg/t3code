@@ -40,17 +40,25 @@ struct SidebarTags: Sendable {
 
     // Put live shell rows first. A search hit can carry older tags for the same thread.
     func hiddenIDs(in threads: [ThreadSummary], isCached: Bool) -> Set<String> {
-        guard isFiltering, let hidden else { return [] }
+        guard isFiltering else { return [] }
         var index: [String: Int] = [:]
         for i in threads.indices where index[threads[i].id] == nil { index[threads[i].id] = i }
+        return hiddenIDs(checking: index.keys, isCached: isCached) { id in
+            index[id].map { threads[$0] }
+        }
+    }
+
+    // A tap or a history menu only needs the selected rows and their ancestors.
+    func hiddenIDs(checking ids: some Sequence<String>, isCached: Bool,
+                   lookup: (String) -> ThreadSummary?) -> Set<String> {
+        guard isFiltering, let hidden else { return [] }
         var result: [String: Bool] = [:]
         var path: [String] = []
-        for id in index.keys where result[id] == nil {
+        for id in ids where result[id] == nil {
             var current = id
             var hide = true
-            while let i = index[current] {
+            while let thread = lookup(current) {
                 if let known = result[current] { hide = known; break }
-                let thread = threads[i]
                 // Seed the lookup so a malformed parent cycle stops here.
                 result[current] = false
                 path.append(current)

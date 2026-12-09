@@ -315,6 +315,7 @@
 "Copy command" = "Kopiera kommando";
 "Copy guest link" = "Kopiera gästlänk";
 "Copy line" = "Kopiera rad";
+"Copy full path" = "Kopiera fullständig sökväg";
 "Copy link" = "Kopiera länk";
 "Copy message" = "Kopiera meddelande";
 "Copy not confirmed. Check the folder before trying again. You can also use Save to Files." = "Det gick inte att bekräfta att kopian skapades. Kontrollera mappen innan du försöker igen. Du kan också välja ”Spara i Filer”.";
@@ -325,6 +326,7 @@
 "Copy saved: %@" = "Kopia sparad: %@";
 "Copy Screen" = "Kopiera skärmen";
 "Copy selection" = "Kopiera markering";
+"Copy relative path" = "Kopiera relativ sökväg";
 "Copy thread link" = "Kopiera trådlänk";
 "Copy title" = "Kopiera titel";
 "Copy to Project…" = "Kopiera till projekt…";
@@ -396,6 +398,7 @@
 "Created without a first commit" = "Skapat utan en första commit";
 "Creates a project in %@" = "Skapar ett projekt i %@";
 "Current checkout" = "Aktuell utcheckning";
+"Custom…" = "Välj tid…";
 "Customize list" = "Anpassa lista";
 "Customize toolbar" = "Anpassa verktygsfältet";
 "Daily" = "Dagligen";
@@ -631,6 +634,7 @@
 "Initializing…" = "Initierar…";
 "Input" = "Indata";
 "Insert" = "Infoga";
+"Indefinitely" = "Tills vidare";
 "Insert at cursor" = "Infoga vid markören";
 "Insert in Terminal…" = "Infoga i Terminal…";
 "Insert new line" = "Infoga radbrytning";

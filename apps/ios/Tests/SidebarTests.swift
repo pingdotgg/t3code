@@ -4,6 +4,23 @@ import XCTest
 final class SidebarTests: XCTestCase {
     private let now = Date(timeIntervalSince1970: 1_800_000_000)
 
+    func testSnoozeStartsDurationsAtSelectionAndKeepsTheDisplayedCalendarDay() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(secondsFromGMT: -7 * 3600))
+        let sunday = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 8, day: 30, hour: 23, minute: 59, second: 20)))
+        let menu = SidebarSnooze.options([
+            ["kind": "at", "day": "monday", "time": "09:00"],
+            ["kind": "after", "minutes": 90],
+            ["kind": "at", "day": "tomorrow", "time": "01:29"],
+        ], now: sunday, calendar: calendar)
+        let monday = sunday.addingTimeInterval(60)
+        XCTAssertEqual(menu.map { $0.wake(at: monday) }, [
+            monday.addingTimeInterval(90 * 60),
+            calendar.date(bySettingHour: 9, minute: 0, second: 0, of: monday),
+            SidebarSnooze.indefinite,
+        ])
+    }
+
     func testHiddenTagPreferenceIsScopedAndRevealIsTemporary() throws {
         let suite = UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))

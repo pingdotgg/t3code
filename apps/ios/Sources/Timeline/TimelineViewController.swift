@@ -10,6 +10,7 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
     }
     var onOpenSender: ((AgentThread) -> Void)?
     var onOpenURL: ((URL) -> Void)?
+    var fileMenu: ((URL) -> UIMenu?)?
     var onSelectItem: ((TimelineItem) -> Void)?
     var onRetry: ((TimelineItem) -> Void)?
     var canRewind: ((TimelineItem) -> Bool)?
@@ -304,6 +305,12 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
             (previousCount < items.count && items[previousCount...].contains { $0.kind == .assistant && ($0.runId == nil || $0.runId != activeRun) }))
         self.visibilityRevision = visibilityRevision
         self.activeRun = activeRun
+        if samePrefix, previousCount == items.count, !visibilityChanged, !answersChanged,
+           self.snapshot == snapshot, self.loading == loading, self.isCached == isCached,
+           canKeepRenderedRows(for: items) {
+            self.items = items
+            return
+        }
         if pages.top != top || (self.loading != nil && loading == nil) { requestedEarlier = false }
         // Only snapshots and history pages carry deferred work. Live appends and
         // token edits can keep the same boundaries without scanning the thread.
@@ -324,6 +331,17 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
         } else {
             refresh()
         }
+    }
+
+    // An edit outside the measured window needs no UIKit work until scrolling reaches it.
+    // A group draws its last step. Sender titles can change independently of the message.
+    private func canKeepRenderedRows(for next: [TimelineItem]) -> Bool {
+        guard findSession == nil, restoring == nil, reflow == nil, let readyWindow, readyWindow == nearby else { return false }
+        for row in rows[readyWindow] {
+            guard let index = row.range.last else { continue }
+            if items[index] !== next[index] || items[index].sender?.source != nil { return false }
+        }
+        return true
     }
 
     private func appendRows(from offset: Int) {
@@ -792,6 +810,7 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
         let row = rows[index]
         let item = row.body(in: items)
         cell.openURL = onOpenURL
+        cell.fileMenu = fileMenu
         cell.onRead = { [weak self] in self?.beginReading() }
         cell.openAttachment = onOpenAttachment
         cell.thumbnail = thumbnail
@@ -867,6 +886,9 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
         let item = items[row.range.lowerBound]
         let cell = collectionView.cellForItem(at: indexPath) as? TimelineCell
         if cell?.hitsCodeAccessory(at: point, in: collectionView) == true { return nil }
+        if let menu = cell?.fileMenu(at: point, in: collectionView) {
+            return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { _ in menu }
+        }
         let code = cell?.code(at: point, in: collectionView)
         let editor = code.flatMap { source in SourceFileViewController.insertionAction(from: collectionView) { source } }
         let terminal = code.flatMap { ChatController.terminalInsertion(from: collectionView, code: $0) }

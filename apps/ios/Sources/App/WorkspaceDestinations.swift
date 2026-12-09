@@ -78,7 +78,7 @@ extension WorkspaceController {
     func updateWorkspaceButtons() {
         inbox?.updateButtons()
         let actions = menuActions(WorkspaceToolbar().visible)
-        sidebar.workspaceButtons = actions.isEmpty ? [] : SidebarToolbar.items(leading: actions, trailing: [])
+        sidebar.workspaceButtons = SidebarToolbar.items(actions)
     }
 
     func destinations() -> UIMenu {
@@ -201,7 +201,12 @@ extension WorkspaceController {
                 }
             }
             guard !wanted.isEmpty else { continue }
-            let matches = shell.threads.filter { wanted.contains($0.id) }
+            let matches: [ThreadSummary]
+            if wanted.count == 1, let id = wanted.first {
+                matches = shell.threads.first { $0.id == id }.map { [$0] } ?? []
+            } else {
+                matches = shell.threads.filter { wanted.contains($0.id) }
+            }
             for thread in includeHidden ? matches : machine.sidebar.visibleThreads(matches) {
                 guard let project = machine.availableProject(for: thread, in: shell) else { continue }
                 let id = RecentChatID(machine: host, target: .thread(thread.id))
@@ -254,28 +259,39 @@ extension WorkspaceController {
     }
 
     @objc func previousThread() {
-        guard let first = recentThreads(otherThreads).first else { showThreadList(); return }
-        openRecent(first)
+        guard sessions?.active?.visibleWorkspace === self else { return }
+        for id in otherThreads {
+            guard let row = recentThreads([id]).first else { continue }
+            if id.machine == environment.id { showRecent(row.content) }
+            else { switchToRecent(row) }
+            return
+        }
+        showThreadList()
     }
 
     private func openRecent(_ row: RecentChat) {
         // A menu can outlive a tag change, a disconnect or a move to another checkout.
         guard let sessions, sessions.active?.visibleWorkspace === self, sessions.recentThreads.contains(row.id) else { return }
-        func current(in machine: WorkspaceController) -> RecentChat.Content? {
-            guard let latest = machine.recentThreads([row.id]).first, latest.project.id == row.project.id,
-                  latest.context == row.context, latest.content.matches(row.content) else {
-                machine.reportFailure(RPCError(String(localized: "This thread is no longer available.")))
-                return nil
-            }
-            return latest.content
+        guard let latest = currentRecent(row) else { return }
+        if environment.id == row.id.machine { showRecent(latest.content) }
+        else { switchToRecent(latest) }
+    }
+
+    private func currentRecent(_ row: RecentChat) -> RecentChat? {
+        guard let latest = recentThreads([row.id]).first, latest.project.id == row.project.id,
+              latest.context == row.context, latest.content.matches(row.content) else {
+            reportFailure(RPCError(String(localized: "This thread is no longer available.")))
+            return nil
         }
-        guard let content = current(in: self) else { return }
-        if environment.id == row.id.machine { showRecent(content) }
-        else {
-            sessions.select(row.id.machine) { machine in
-                guard sessions.active === machine, sessions.machine(row.id.machine) === machine else { return }
-                if let content = current(in: machine) { machine.showRecent(content) }
-            }
+        return latest
+    }
+
+    private func switchToRecent(_ row: RecentChat) {
+        guard let sessions else { return }
+        sessions.select(row.id.machine) { machine in
+            guard sessions.active === machine, sessions.machine(row.id.machine) === machine,
+                  let latest = machine.currentRecent(row) else { return }
+            machine.showRecent(latest.content)
         }
     }
 
@@ -443,17 +459,7 @@ extension WorkspaceController {
         case .triage: startTriage()
         case .workflows: showInspector(workflows())
         case .schedules: showInspector(schedules())
-        case .usage:
-            let usage = TokenUsageViewController(rpc: rpc)
-            if environment.permissions.contains("orchestration:read") {
-                usage.providerLabel = { [weak self] id in self?.catalog?.providers.first { $0.id == id }?.name ?? id }
-                usage.onProvider = { [weak self, weak usage] id in
-                    guard let self else { return }
-                    let provider = ServerSettingsViewController(rpc: rpc, environment: environment, providerID: id)
-                    usage?.navigationController?.pushViewController(provider, animated: true)
-                }
-            }
-            showInspector(usage)
+        case .usage: showUsage()
         case .openLink: enterLink()
         case .sharedItems: showSharedItems()
         case .settings: onSettings?()
@@ -515,7 +521,7 @@ extension WorkspaceController {
         else { closeInspector(completion: completion) }
     }
 
-    private func chooseReviewProject(issues: Bool) {
+    func chooseReviewProject(issues: Bool) {
         let active = projects.filter { $0.raw["archivedAt"] == .null }
         if active.count == 1 { showReview(project: active[0], issues: issues); return }
         let picker = SidebarProjects(projects: active, mode: .review, selectedID: nil)
@@ -523,11 +529,6 @@ extension WorkspaceController {
             if let project { self?.showReview(project: project, issues: issues) }
         }
         present(UINavigationController(rootViewController: picker), animated: true)
-    }
-
-    func showReview(project: Project, issues: Bool = false) {
-        let review = ReviewViewController(rpc: rpc, environment: environment, projectID: project.id, showIssues: issues)
-        showInspector(review)
     }
 
     func cancelOpening() {
@@ -575,33 +576,43 @@ extension WorkspaceController {
             pendingThread = destination
             return
         }
+        if let local {
+            finishOpening(local, destination: destination, fromList: fromList, fail: fail)
+            return
+        }
         opening = Task { [weak self, data] in
             do {
-                var target: ThreadSummary
-                if let local { target = local }
-                else { target = try await data.lookupThread(id) }
+                let target = try await data.lookupThread(id)
                 guard let self, !Task.isCancelled else { return }
                 opening = nil
-                if fromList {
-                    let current = sidebar.displayedShell
-                    if let latest = current.threads.first(where: { $0.id == target.id }) {
-                        target = latest
-                    } else if current.isCached || local != nil {
-                        throw unavailable
-                    }
-                    guard !current.isCached || sidebar.canOpenCachedThread(target.id, in: current),
-                          !sidebar.visibleThreads([target]).isEmpty else {
-                        throw unavailable
-                    }
-                }
-                guard project(target.projectId) != nil else { throw WorkspaceError.unavailable }
-                guard let opened = open(target, linked: destination.linked) else { return }
-                // Switching machines can land on a chat that was already selected there.
-                sessions?.recordSelection(in: self)
-                if let text = destination.text { prefill(text, in: opened) }
-                if let search = destination.search { opened.find(search.query, messageID: search.messageID) }
-            } catch { fail(error) }
+                let current = fromList ? sidebar.displayedShell : snapshot
+                let latest = current.threads.first { $0.id == target.id }
+                guard !fromList || !current.isCached || latest != nil else { throw unavailable }
+                finishOpening(latest ?? target, destination: destination, fromList: fromList, fail: fail)
+            } catch {
+                guard !Task.isCancelled else { return }
+                self?.opening = nil
+                fail(error)
+            }
         }
+    }
+
+    private func finishOpening(_ target: ThreadSummary, destination: ThreadDestination, fromList: Bool,
+                               fail: (Error) -> Void) {
+        if fromList {
+            let shell = sidebar.displayedShell
+            guard !shell.isCached || sidebar.canOpenCachedThread(target.id, in: shell),
+                  !sidebar.visibleThreads([target]).isEmpty else {
+                fail(RPCError(String(localized: "This thread is no longer available.")))
+                return
+            }
+        }
+        guard project(target.projectId) != nil else { fail(WorkspaceError.unavailable); return }
+        guard let opened = open(target, linked: destination.linked) else { return }
+        // Switching machines can land on a chat that was already selected there.
+        sessions?.recordSelection(in: self)
+        if let text = destination.text { prefill(text, in: opened) }
+        if let search = destination.search { opened.find(search.query, messageID: search.messageID) }
     }
 
     func follow(_ route: WorkspaceRoute) {

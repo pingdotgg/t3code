@@ -9,8 +9,8 @@ struct WorkspaceToolbar {
     var remaining: [WorkspaceAction] { Self.choices.filter { !visible.contains($0) } }
 
     init(saved: [String]? = UserDefaults.standard.stringArray(forKey: Self.key)) {
+        guard let saved else { visible = [.pulls, .usage]; return }
         visible = []
-        guard let saved else { return }
         for name in saved {
             guard let action = WorkspaceAction(rawValue: name), Self.choices.contains(action), !visible.contains(action) else { continue }
             visible.append(action)

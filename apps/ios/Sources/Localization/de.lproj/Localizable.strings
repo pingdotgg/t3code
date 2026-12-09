@@ -315,6 +315,7 @@
 "Copy command" = "Befehl kopieren";
 "Copy guest link" = "Gastlink kopieren";
 "Copy line" = "Zeile kopieren";
+"Copy full path" = "Vollständigen Pfad kopieren";
 "Copy link" = "Link kopieren";
 "Copy message" = "Nachricht kopieren";
 "Copy not confirmed. Check the folder before trying again. You can also use Save to Files." = "Es ist unklar, ob die Kopie erstellt wurde. Prüfe den Ordner, bevor du es erneut versuchst. Du kannst auch „In Dateien sichern“ wählen.";
@@ -325,6 +326,7 @@
 "Copy saved: %@" = "Kopie gespeichert: %@";
 "Copy Screen" = "Bildschirminhalt kopieren";
 "Copy selection" = "Auswahl kopieren";
+"Copy relative path" = "Relativen Pfad kopieren";
 "Copy thread link" = "Thread-Link kopieren";
 "Copy title" = "Titel kopieren";
 "Copy to Project…" = "In Projekt kopieren…";
@@ -396,6 +398,7 @@
 "Created without a first commit" = "Ohne ersten Commit erstellt";
 "Creates a project in %@" = "Erstellt ein Projekt in %@";
 "Current checkout" = "Aktueller Checkout";
+"Custom…" = "Eigener Zeitpunkt …";
 "Customize list" = "Liste anpassen";
 "Customize toolbar" = "Symbolleiste anpassen";
 "Daily" = "Täglich";
@@ -631,6 +634,7 @@
 "Initializing…" = "Wird initialisiert…";
 "Input" = "Eingabe";
 "Insert" = "Einfügen";
+"Indefinitely" = "Unbefristet";
 "Insert at cursor" = "An der Cursorposition einfügen";
 "Insert in Terminal…" = "Im Terminal einfügen…";
 "Insert new line" = "Zeilenumbruch einfügen";

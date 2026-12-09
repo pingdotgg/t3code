@@ -571,8 +571,9 @@ private extension ReviewDetailViewController {
         guard workspace.sidebar.tagVisibility.isFiltering else { return linkedThreads }
         // A link alone has no lineage. Only a loaded shell row can prove its parent is visible.
         let shell = workspace.snapshot
-        let hidden = workspace.sidebar.tagVisibility.hiddenIDs(in: shell.threads, isCached: shell.isCached)
-        let visible = Set(shell.threads.map(\.id)).subtracting(hidden)
+        let ids = Set(linkedThreads.map(\.id))
+        let rows = shell.threads.filter { ids.contains($0.id) }
+        let visible = Set(workspace.sidebar.visibleThreads(rows).map(\.id))
         return linkedThreads.filter { visible.contains($0.id) }
     }
 

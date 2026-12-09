@@ -87,6 +87,7 @@ struct ProviderCatalog: Equatable, Sendable {
     let supportsFreshContext: Bool
     let supportsHandoff: Bool
     let hiddenThreadTags: Set<String>
+    let snoozePresets: [JSON]?
     let supportsThreadAutoSettle: Bool
     let favorites: [JSON]
     private let workspaceMode: String?
@@ -103,6 +104,7 @@ struct ProviderCatalog: Equatable, Sendable {
         supportsIssueLinkedThreads = capabilities["issueLinkedThreads"].bool == true
         supportsFreshContext = capabilities["freshContext"].bool == true
         hiddenThreadTags = SidebarTags.hiddenTags(settings: settings)
+        snoozePresets = settings["snoozePresets"].array
         supportsThreadAutoSettle = capabilities["threadAutoSettleOptOut"].bool == true
         supportsHandoff = capabilities["peerLinks"].bool == true &&
             settings["linkedEnvironmentsEnabled"].bool == true

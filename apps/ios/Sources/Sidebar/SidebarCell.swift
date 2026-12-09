@@ -76,6 +76,7 @@ final class SidebarCell: UITableViewCell {
         let vertical: CGFloat = label.detail.isEmpty ? 13 : 9
         content.directionalLayoutMargins = .init(top: vertical, leading: appearance.symbol == nil ? 44 : 16, bottom: vertical, trailing: 8)
         let date = label.date.map { date in
+            if label.state == .snoozed, date >= SidebarSnooze.indefinite { return "∞" }
             if Calendar.current.isDateInToday(date) { return date.formatted(date: .omitted, time: .shortened) }
             return date.formatted(.dateTime.month(.abbreviated).day())
         }

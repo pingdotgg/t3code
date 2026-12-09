@@ -197,20 +197,24 @@ final class WorkspaceSessions {
     func changed(_ machine: WorkspaceController, status: Bool = false) {
         active?.inbox?.machineChanged(machine)
         updatePicker()
-        if status { onStatus?() }
+        if status {
+            if machine !== active { active?.inbox?.updateButtons() }
+            onStatus?()
+        }
     }
 
     func select(_ id: String, combined: Bool? = nil, then: @escaping (WorkspaceController) -> Void = { _ in }) {
         guard let target = machine(id) else { return }
         if !target.connected { target.wake() }
+        let wasSingle = singleMachine
         if let combined {
             singleMachine = !combined
-            defaults.set(singleMachine, forKey: "showOneMachine")
-            if target === active, target.presentedViewController == nil {
-                updateInbox()
-                then(target)
-                return
-            }
+            if singleMachine != wasSingle { defaults.set(singleMachine, forKey: "showOneMachine") }
+        }
+        if target === active, target.presentedViewController == nil {
+            if singleMachine != wasSingle { updateInbox() }
+            then(target)
+            return
         }
         onActivate?(target) { then(target) }
     }

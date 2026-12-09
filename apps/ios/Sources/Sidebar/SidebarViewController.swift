@@ -62,7 +62,6 @@ final class SidebarViewController: UITableViewController, UISearchBarDelegate {
     var onSelectMessage: ((ThreadSummary, String) -> Void)?
     var onTagVisibilityChange: (() -> Void)?
     var onNewThread: ((Project) -> Void)?
-    var onSameCheckout: ((ThreadSummary) -> Void)?
     private var receivedCatalog = false
     private var waitingForCatalog: Bool { !environmentID.isEmpty && !receivedCatalog && !tagSettingsUnavailable }
     private var catalogScratchRoot: String?
@@ -91,7 +90,6 @@ final class SidebarViewController: UITableViewController, UISearchBarDelegate {
 
     var onNewProject: (() -> Void)?
     var onProjectSettings: ((Project) -> Void)?
-    var onRename: ((ThreadSummary, String) -> Void)?
     var onTriage: (@MainActor (ThreadSummary, SidebarTriage) async throws -> Void)?
     var onReorder: (@MainActor (_ threadID: String, _ pinned: Bool, _ orderKey: String) async throws -> Void)?
     var onRetry: (() -> Void)?
@@ -206,11 +204,14 @@ final class SidebarViewController: UITableViewController, UISearchBarDelegate {
         super.viewWillAppear(animated)
         visible = true
         updateToolbar(animated: animated)
+        // Leave the existing rows in place under the finger during an interactive Back.
+        if transitionCoordinator?.isInteractive == true { visible = false; return }
         refresh()
     }
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        if !visible { visible = true; refresh() }
         if searchOnAppear { focusSearch() }
     }
 
@@ -372,7 +373,9 @@ final class SidebarViewController: UITableViewController, UISearchBarDelegate {
         guard hasTagSettings || environmentID.isEmpty else { return [] }
         guard tagVisibility.isFiltering else { return threads }
         let snapshot = displayedShell
-        let hidden = tagVisibility.hiddenIDs(in: snapshot.threads + threads, isCached: snapshot.isCached)
+        let hidden = tagVisibility.hiddenIDs(checking: threads.lazy.map(\.id), isCached: snapshot.isCached) { id in
+            snapshot.threads.first { $0.id == id } ?? threads.first { $0.id == id }
+        }
         return threads.filter { !hidden.contains($0.id) }
     }
 
@@ -877,91 +880,37 @@ extension SidebarViewController {
         }
     }
 
-    private func menu(for thread: ThreadSummary) -> UIMenu {
-        var items: [UIMenuElement] = []
-        if let project = owner?.draftProject(thread.projectId) {
-            items.append(UIAction(title: String(localized: "New thread in project"), image: UIImage(systemName: "square.and.pencil")) { [weak self] _ in
-                guard let self, let current = owner?.draftProject(project.id) else { return }
-                onNewThread?(current)
-            })
-            if canWrite, !project.isScratch(root: scratchWorkspaceRoot) {
-                items.append(UIAction(title: String(localized: "New thread in same checkout"), image: UIImage(systemName: "plus.square.on.square")) { [weak self] _ in
-                    guard let self, canWrite else { return }
-                    onSameCheckout?(thread)
-                })
-            }
+    private func menu(for thread: ThreadSummary) -> UIMenu? {
+        guard let owner else { return nil }
+        var items = owner.threadActions(thread, from: self) { [weak self] in
+            guard let self, let row = displayedShell.threads.first(where: { $0.id == thread.id })
+                    ?? matches.first(where: { $0.id == thread.id }) else { return nil }
+            return visibleThreads([row]).first
         }
-        items.append(UIAction(title: String(localized: "Copy title"), image: UIImage(systemName: "doc.on.doc")) { _ in
-            UIPasteboard.general.string = thread.title
-        })
-        guard canWrite else { return UIMenu(children: items) }
-        items.append(UIAction(title: String(localized: "Rename"), image: UIImage(systemName: "pencil")) { [weak self] _ in
-            self?.rename(thread)
-        })
-        items += triageMenu([thread])
+        if canWrite { items += triageMenu([thread]) }
         return UIMenu(children: items)
     }
 
     private func triageMenu(_ threads: [ThreadSummary]) -> [UIMenuElement] {
-        SidebarTriage.menu(threads, snoozed: threads.contains { list.labels[$0.id]?.state == .snoozed }) { [weak self] in
+        SidebarTriage.menu(threads, catalog: owner?.catalog, from: self) { [weak self] in
             self?.triage(threads, $0)
         }
     }
 
-    private func rename(_ thread: ThreadSummary) {
-        let alert = UIAlertController(title: String(localized: "Rename thread"), message: nil, preferredStyle: .alert)
-        alert.addTextField { $0.text = thread.title; $0.clearButtonMode = .whileEditing }
-        alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
-        let save = UIAlertAction(title: String(localized: "Save"), style: .default) { [weak self, weak alert] _ in
-            guard self?.canWrite == true,
-                  let title = alert?.textFields?.first?.text?.trimmingCharacters(in: .whitespacesAndNewlines),
-                  !title.isEmpty, title != thread.title else { return }
-            self?.onRename?(thread, title)
-        }
-        alert.addAction(save)
-        alert.preferredAction = save
-        present(alert, animated: true)
-    }
-
     override func tableView(_ tableView: UITableView, trailingSwipeActionsConfigurationForRowAt indexPath: IndexPath) -> UISwipeActionsConfiguration? {
         guard canWrite, !selecting, let thread = thread(at: indexPath) else { return nil }
-        return SidebarTriage.trailing(thread) { [weak self] in self?.triage([thread], $0) }
+        return SidebarTriage.trailing(thread, catalog: owner?.catalog, from: self) { [weak self] in self?.triage([thread], $0) }
     }
 
     override func tableView(_ tableView: UITableView, leadingSwipeActionsConfigurationForRowAt indexPath: IndexPath) -> UISwipeActionsConfiguration? {
         guard canWrite, !selecting, let thread = thread(at: indexPath) else { return nil }
         let rename = UIContextualAction(style: .normal, title: String(localized: "Rename")) { [weak self] _, _, done in
             done(true)
-            self?.rename(thread)
+            if let self { owner?.renameThread(thread, from: self) }
         }
         rename.image = UIImage(systemName: "pencil")
         rename.backgroundColor = .systemBlue
-        guard thread.archivedAt == nil else { return UISwipeActionsConfiguration(actions: [rename]) }
-        let snoozed = list.labels[thread.id]?.state == .snoozed
-        guard snoozed || thread.canSnooze else { return UISwipeActionsConfiguration(actions: [rename]) }
-        let title = snoozed ? String(localized: "Unsnooze") : String(localized: "Snooze")
-        let snooze = UIContextualAction(style: .normal, title: title) { [weak self] _, view, done in
-            guard let self else { done(false); return }
-            if snoozed {
-                done(true)
-                triage([thread], .snooze(nil))
-                return
-            }
-            let sheet = UIAlertController(title: title, message: nil, preferredStyle: .actionSheet)
-            for option in SidebarTriage.snoozeOptions {
-                sheet.addAction(UIAlertAction(title: option.title, style: .default) { [weak self] _ in
-                    self?.triage([thread], .snooze(option.date))
-                })
-            }
-            sheet.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
-            sheet.popoverPresentationController?.sourceView = tableView
-            sheet.popoverPresentationController?.sourceRect = view.convert(view.bounds, to: tableView)
-            done(true)
-            present(sheet, animated: true)
-        }
-        snooze.image = UIImage(systemName: snoozed ? "sun.max" : "moon.zzz")
-        snooze.backgroundColor = .systemPurple
-        return UISwipeActionsConfiguration(actions: [snooze, rename])
+        return UISwipeActionsConfiguration(actions: [rename])
     }
 }
 

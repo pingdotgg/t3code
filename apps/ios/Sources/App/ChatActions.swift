@@ -148,6 +148,39 @@ extension ChatController {
         }
     }
 
+    func fileMenu(_ url: URL) -> UIMenu? {
+        guard url.scheme == "t3-file" || url.scheme == "file", url.host?.isEmpty != false,
+              environment.permissions.contains("filesystem:read") else { return nil }
+        let link = WorkspaceLink(url)
+        let directory = cwd
+        guard let paths = CheckoutPath.clipboardPaths(link.path, in: directory) else { return nil }
+        func copy(_ label: String, _ path: String) -> UIAction {
+            UIAction(title: label, image: UIImage(systemName: "doc.on.doc")) { _ in UIPasteboard.general.string = path }
+        }
+        var actions = [copy(String(localized: "Copy full path"), paths.full)]
+        if let relative = paths.relative {
+            actions.append(copy(String(localized: "Copy relative path"), relative))
+        }
+        actions.append(UIAction(title: String(localized: "Open in File Viewer"), image: UIImage(named: "t3-files")) { [weak self] _ in
+            guard let self, workspace?.chat === self, cwd.utf8.elementsEqual(directory.utf8) else { return }
+            openURL(url)
+        })
+        if let relative = paths.relative, !showingCache {
+            actions.append(UIAction(title: String(localized: "Save or share"), image: UIImage(systemName: "square.and.arrow.up")) { [weak self] _ in
+                guard let self, workspace?.chat === self, cwd.utf8.elementsEqual(directory.utf8) else { return }
+                let files = WorkspaceFiles(rpc: rpc, environment: environment, cwd: directory)
+                performAction { [weak self] in
+                    let name = paths.full.split { $0 == "/" || $0 == "\\" }.last.map(String.init) ?? relative
+                    let asset = try await AttachmentPreview.download(files.resource(path: relative), name: name, mime: nil, rpc: files.rpc)
+                    guard let self, workspace?.chat === self, viewIfLoaded?.window != nil,
+                          cwd.utf8.elementsEqual(directory.utf8), presentedViewController == nil else { return }
+                    asset.share(from: self, anchor: nil)
+                }
+            })
+        }
+        return UIMenu(title: paths.full, children: actions)
+    }
+
     func openURL(_ url: URL) {
         do {
             if let link = try ConversationLink(url) {

@@ -42,7 +42,7 @@ enum SidebarTriage: Equatable, Sendable {
 
 @MainActor
 extension SidebarTriage {
-    static func menu(_ threads: [ThreadSummary], snoozed: Bool,
+    static func menu(_ threads: [ThreadSummary], catalog: ProviderCatalog?, from presenter: UIViewController,
                      perform: @escaping (Self) -> Void) -> [UIMenuElement] {
         guard !threads.isEmpty else { return [] }
         func action(_ title: String, _ symbol: String, _ operation: SidebarTriage) -> UIAction {
@@ -64,12 +64,17 @@ extension SidebarTriage {
         if threads.contains(where: \.isUnread) {
             items.append(action(String(localized: "Mark read"), "envelope.open", .markRead))
         }
+        guard let catalog else {
+            return items + [action(String(localized: "Archive"), "archivebox", .archive(true))]
+        }
         if threads.allSatisfy(\.canSnooze) {
-            let choices = snoozeOptions.map { action($0.title, "clock", .snooze($0.date)) }
+            let choices = SidebarSnooze.choices(catalog.snoozePresets, from: presenter, perform: perform).map { choice in
+                UIAction(title: choice.title, image: UIImage(systemName: "clock")) { _ in choice.select() }
+            }
             items.append(UIMenu(title: String(localized: "Snooze"), image: UIImage(systemName: "moon.zzz"), children: choices))
         }
-        if snoozed {
-            items.append(action(String(localized: "Unsnooze"), "sun.max", .snooze(nil)))
+        if threads.contains(where: { $0.sidebarState(at: Date()) == .snoozed }) {
+            items.append(action(String(localized: "Wake now"), "sun.max", .snooze(nil)))
         }
         if threads.contains(where: { !$0.isSettled }) {
             items.append(action(String(localized: "Settle"), "checkmark", .settle(true)))
@@ -81,54 +86,58 @@ extension SidebarTriage {
         return items
     }
 
-    static var snoozeOptions: [(title: String, date: Date)] {
-        let calendar = Calendar.current
-        let now = Date()
-        let start = calendar.startOfDay(for: now)
-        let options: [(String, Date?)] = [
-            (String(localized: "In one hour"), now.addingTimeInterval(3600)),
-            (String(localized: "Tomorrow morning"), calendar.date(byAdding: DateComponents(day: 1, hour: 9), to: start)),
-            (String(localized: "In one week"), calendar.date(byAdding: .day, value: 7, to: now)),
-        ]
-        return options.compactMap { title, date in date.map { (title, $0) } }
+    private static func swipe(_ title: String, _ symbol: String, _ color: UIColor, _ action: Self, perform: @escaping (Self) -> Void) -> UIContextualAction {
+        let item = UIContextualAction(style: .normal, title: title) { _, _, done in
+            perform(action)
+            done(true)
+        }
+        item.image = UIImage(systemName: symbol)
+        item.backgroundColor = color
+        return item
     }
 
-    static func trailing(_ thread: ThreadSummary, perform: @escaping (Self) -> Void) -> UISwipeActionsConfiguration {
-        let archive = thread.archivedAt == nil
-        let move = UIContextualAction(style: .normal, title: archive ? String(localized: "Archive") : String(localized: "Unarchive")) { _, _, done in
-            perform(.archive(archive))
-            done(true)
+    static func trailing(_ thread: ThreadSummary, catalog: ProviderCatalog?, from presenter: UITableViewController,
+                         perform: @escaping (Self) -> Void) -> UISwipeActionsConfiguration {
+        if thread.archivedAt != nil {
+            return .init(actions: [swipe(String(localized: "Unarchive"), "tray.and.arrow.up", .systemIndigo, .archive(false), perform: perform)])
         }
-        move.image = UIImage(systemName: archive ? "archivebox" : "tray.and.arrow.up")
-        move.backgroundColor = .systemIndigo
-        guard archive else { return UISwipeActionsConfiguration(actions: [move]) }
-        let settle = UIContextualAction(style: .normal, title: thread.isSettled ? String(localized: "Unsettle") : String(localized: "Settle")) { _, _, done in
-            perform(.settle(!thread.isSettled))
-            done(true)
+        guard let catalog else {
+            return .init(actions: [swipe(String(localized: "Archive"), "archivebox", .systemIndigo, .archive(true), perform: perform)])
         }
-        settle.image = UIImage(systemName: thread.isSettled ? "arrow.uturn.backward" : "checkmark")
-        settle.backgroundColor = .systemGreen
-        return UISwipeActionsConfiguration(actions: [settle, move])
+        if thread.sidebarState(at: Date()) == .snoozed {
+            return .init(actions: [swipe(String(localized: "Wake now"), "sun.max", .systemPurple, .snooze(nil), perform: perform)])
+        }
+        let settle = thread.isSettled
+            ? swipe(String(localized: "Unsettle"), "arrow.uturn.backward", .systemGreen, .settle(false), perform: perform)
+            : swipe(String(localized: "Settle"), "checkmark", .systemGreen, .settle(true), perform: perform)
+        guard thread.canSnooze else { return .init(actions: [settle]) }
+        let title = String(localized: "Snooze")
+        let snooze = UIContextualAction(style: .normal, title: title) { [weak presenter, presets = catalog.snoozePresets] _, view, done in
+            guard let presenter else { done(false); return }
+            let sheet = UIAlertController(title: title, message: nil, preferredStyle: .actionSheet)
+            for choice in SidebarSnooze.choices(presets, from: presenter, perform: perform) {
+                sheet.addAction(UIAlertAction(title: choice.title, style: .default) { _ in choice.select() })
+            }
+            sheet.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
+            sheet.popoverPresentationController?.sourceView = presenter.tableView
+            sheet.popoverPresentationController?.sourceRect = view.convert(view.bounds, to: presenter.tableView)
+            done(true)
+            presenter.present(sheet, animated: true)
+        }
+        snooze.image = UIImage(systemName: "moon.zzz")
+        snooze.backgroundColor = .systemPurple
+        return .init(actions: [settle, snooze])
     }
 
     static func leading(_ thread: ThreadSummary, perform: @escaping (Self) -> Void) -> UISwipeActionsConfiguration {
-        func swipe(_ title: String, _ symbol: String, _ color: UIColor, _ action: Self) -> UIContextualAction {
-            let item = UIContextualAction(style: .normal, title: title) { _, _, done in
-                perform(action)
-                done(true)
-            }
-            item.image = UIImage(systemName: symbol)
-            item.backgroundColor = color
-            return item
-        }
         var actions: [UIContextualAction] = []
         if thread.isUnread {
-            actions.append(swipe(String(localized: "Mark read"), "envelope.open", .systemBlue, .markRead))
+            actions.append(swipe(String(localized: "Mark read"), "envelope.open", .systemBlue, .markRead, perform: perform))
         } else if thread.canMarkUnread {
-            actions.append(swipe(String(localized: "Mark unread"), "envelope.badge", .systemBlue, .markUnread))
+            actions.append(swipe(String(localized: "Mark unread"), "envelope.badge", .systemBlue, .markUnread, perform: perform))
         }
-        actions.append(thread.isPinned ? swipe(String(localized: "Unpin"), "pin.slash", .systemOrange, .pin(false))
-                                       : swipe(String(localized: "Pin"), "pin", .systemOrange, .pin(true)))
+        actions.append(thread.isPinned ? swipe(String(localized: "Unpin"), "pin.slash", .systemOrange, .pin(false), perform: perform)
+                                       : swipe(String(localized: "Pin"), "pin", .systemOrange, .pin(true), perform: perform))
         return UISwipeActionsConfiguration(actions: actions)
     }
 }

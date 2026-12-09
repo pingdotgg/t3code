@@ -304,7 +304,9 @@ struct SidebarList: Sendable {
             case .archived: group = .active
             case .snoozed:
                 group = .snoozed
-                if let wake = thread.snoozedUntil { list.nextWake = min(wake, list.nextWake ?? .distantFuture) }
+                if let wake = thread.snoozedUntil, wake < SidebarSnooze.indefinite {
+                    list.nextWake = min(wake, list.nextWake ?? .distantFuture)
+                }
             case .attention: group = .attention
             case .settled: group = .settled
             default:
@@ -336,7 +338,9 @@ struct SidebarList: Sendable {
             list.labels[thread.id] = Label(
                 title: thread.title.isEmpty ? String(localized: "Untitled thread") : thread.title,
                 detail: detail,
-                date: filter.fields.contains(.time) ? date.map { Date(timeIntervalSince1970: floor($0.timeIntervalSince1970 / 60) * 60) } : nil,
+                date: filter.fields.contains(.time) ? date.map {
+                    $0 >= SidebarSnooze.indefinite ? $0 : Date(timeIntervalSince1970: floor($0.timeIntervalSince1970 / 60) * 60)
+                } : nil,
                 state: state, unread: thread.isUnread, wrapTitle: filter.wrapTitle, hasDraft: reply != nil
             )
             list.threads[thread.id] = thread

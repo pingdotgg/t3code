@@ -59,6 +59,8 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
     private var savedSidebarMode: DisplayMode?
     private var wideSidebarMode: DisplayMode = .oneBesideSecondary
     private var columns: ChatColumns?
+    private var lastReview: (project: Project, column: WorkspaceColumn)?
+    private var lastUsage: WorkspaceColumn?
     private var inspector: WorkspaceColumn? { columns?.inspector }
     var hasInspector: Bool { inspector != nil }
     private weak var parkedTool: ThreadTools?
@@ -330,11 +332,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
             present(UINavigationController(rootViewController: settings), animated: true)
         }
         sidebar.onSelectThread = { [weak self] thread in self?.open(thread) }
-        sidebar.onSameCheckout = { [weak self] thread in self?.newThreadOnSameCheckout(as: thread) }
         sidebar.onNewThread = { [weak self] project in self?.startFreshDraft(project) }
-        sidebar.onRename = { [weak self, commands] thread, title in
-            self?.performAction { try await commands.rename(threadID: thread.id, title: title) }
-        }
         sidebar.onReorder = { [commands] id, pinned, key in
             try await commands.reorder(threadID: id, pinned: pinned, orderKey: key)
         }
@@ -629,12 +627,44 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
         else { completion?() }
     }
 
-    func showInspector(_ controller: UIViewController) {
-        let close = UIBarButtonItem(systemItem: .close, primaryAction: UIAction { [weak self] _ in
-            self?.closeInspector()
+    func showReview(project: Project, issues: Bool = false) {
+        if let lastReview, lastReview.project == project,
+           let page = lastReview.column.viewControllers.first as? ReviewViewController,
+           page.kind == (issues ? .issue : .pullRequest) {
+            presentInspector(lastReview.column)
+            return
+        }
+        let review = ReviewViewController(rpc: rpc, environment: environment, projectID: project.id, showIssues: issues)
+        lastReview = (project, showInspector(review))
+    }
+
+    func showUsage() {
+        if let lastUsage, lastUsage.viewControllers.count == 1 {
+            presentInspector(lastUsage)
+            return
+        }
+        let usage = TokenUsageViewController(rpc: rpc)
+        if environment.permissions.contains("orchestration:read") {
+            usage.providerLabel = { [weak self] id in self?.catalog?.providers.first { $0.id == id }?.name ?? id }
+            usage.onProvider = { [weak self, weak usage] id in
+                guard let self else { return }
+                let provider = ServerSettingsViewController(rpc: rpc, environment: environment, providerID: id)
+                usage?.navigationController?.pushViewController(provider, animated: true)
+            }
+        }
+        lastUsage = showInspector(usage)
+    }
+
+    @discardableResult
+    func showInspector(_ controller: UIViewController) -> WorkspaceColumn {
+        let column = WorkspaceColumn(rootViewController: controller)
+        let close = UIBarButtonItem(systemItem: .close, primaryAction: UIAction { [weak self, weak column] _ in
+            if column?.presentingViewController != nil { column?.dismiss(animated: true) }
+            else { self?.closeInspector() }
         })
         controller.navigationItem.leftBarButtonItem = close
-        presentInspector(WorkspaceColumn(rootViewController: controller))
+        presentInspector(column)
+        return column
     }
 
     private func presentInspector(_ nav: WorkspaceColumn) {
@@ -645,6 +675,13 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
             return
         }
         closeInspector()
+        // Without a conversation, pushing the split from the inbox adds a second
+        // navigation bar above the inspector's own controls.
+        if isCollapsed, chat == nil {
+            placeSheet(nav)
+            present(nav, animated: true)
+            return
+        }
         let pages = secondaryNavigation.viewControllers
         let columns = ChatColumns(inspector: nav)
         self.columns = columns
@@ -731,6 +768,8 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
                     case .disconnected(let message, let reason):
                         socketID = nil
                         disconnectReason = reason
+                        lastReview = nil
+                        lastUsage = nil
                         transportError = message
                     case .closed: return
                     }
@@ -758,6 +797,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
                         }
                         if let target = pendingThread { openThread(target) }
                         if projectsChanged {
+                            if let lastReview, project(lastReview.project.id) != lastReview.project { self.lastReview = nil }
                             recentTools.removeAll { self.project($0.project)?.raw["archivedAt"] != .null }
                             chat?.updateProject()
                         }
@@ -831,6 +871,8 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
 
     override func didReceiveMemoryWarning() {
         super.didReceiveMemoryWarning()
+        lastReview = nil
+        lastUsage = nil
         for item in recentTools { rememberFile(in: item.tools, project: item.project) }
         recentTools.removeAll()
         parkedTool = nil
@@ -877,6 +919,8 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
     func stop() {
         guard !stopped else { return }
         stopped = true
+        lastReview = nil
+        lastUsage = nil
         recentTools.removeAll()
         recentFiles.removeAll()
         sidebar.stop()

@@ -29,6 +29,7 @@ private final class AttachmentButton: UIButton {
 final class TimelineCell: UICollectionViewCell, UITextViewDelegate {
     var activate: (() -> Void)?
     var openSender: (() -> Void)?
+    var fileMenu: ((URL) -> UIMenu?)?
     var openURL: ((URL) -> Void)? { didSet { body.accessibilityOpenURL = openURL } }
     var onRead: (() -> Void)? { didSet { body.accessibilityBeginReading = onRead } }
     var quote: ((String) -> Void)?
@@ -358,6 +359,21 @@ final class TimelineCell: UICollectionViewCell, UITextViewDelegate {
         }
         guard case .link(let url) = textItem.content, let openURL else { return defaultAction }
         return UIAction { _ in openURL(url) }
+    }
+
+    func textView(_ textView: UITextView, menuConfigurationFor textItem: UITextItem,
+                  defaultMenu: UIMenu) -> UITextItem.MenuConfiguration? {
+        if case .link(let url) = textItem.content, let menu = fileMenu?(url) { return .init(menu: menu) }
+        return .init(menu: defaultMenu)
+    }
+
+    func fileMenu(at point: CGPoint, in collection: UICollectionView) -> UIMenu? {
+        let local = body.convert(point, from: collection)
+        guard !body.isHidden, body.bounds.contains(local), let character = body.characterRange(at: local) else { return nil }
+        let index = body.offset(from: body.beginningOfDocument, to: character.start)
+        guard index < body.textStorage.length, let url = body.textStorage.attribute(.link, at: index, effectiveRange: nil) as? URL
+        else { return nil }
+        return fileMenu?(url)
     }
 
     func textView(_ textView: UITextView, editMenuForTextIn range: NSRange, suggestedActions: [UIMenuElement]) -> UIMenu? {

@@ -4,7 +4,7 @@ final class ReviewViewController: UITableViewController, UISearchResultsUpdating
     private let rpc: RPCClient
     private let environment: SavedEnvironment
     private let projectID: String
-    private var kind: ReviewKind
+    private(set) var kind: ReviewKind
     private var saved = ReviewSavedViews()
     private var storageKey: String {
         ReviewSavedViews.key(environmentID: environment.id, projectID: projectID, kind: kind)

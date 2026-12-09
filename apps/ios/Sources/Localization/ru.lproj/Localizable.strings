@@ -315,6 +315,7 @@
 "Copy command" = "Копировать команду";
 "Copy guest link" = "Скопировать гостевую ссылку";
 "Copy line" = "Копировать строку";
+"Copy full path" = "Копировать полный путь";
 "Copy link" = "Копировать ссылку";
 "Copy message" = "Копировать сообщение";
 "Copy not confirmed. Check the folder before trying again. You can also use Save to Files." = "Не удалось подтвердить создание копии. Проверьте папку перед повторной попыткой. Можно также сохранить копию в «Файлы».";
@@ -325,6 +326,7 @@
 "Copy saved: %@" = "Копия сохранена: %@";
 "Copy Screen" = "Скопировать экран";
 "Copy selection" = "Копировать выделенное";
+"Copy relative path" = "Копировать относительный путь";
 "Copy thread link" = "Скопировать ссылку на тред";
 "Copy title" = "Скопировать заголовок";
 "Copy to Project…" = "Копировать в проект…";
@@ -396,6 +398,7 @@
 "Created without a first commit" = "Создан без первого коммита";
 "Creates a project in %@" = "Создаёт проект в %@";
 "Current checkout" = "Текущая копия";
+"Custom…" = "Выбрать время…";
 "Customize list" = "Настроить список";
 "Customize toolbar" = "Настроить панель инструментов";
 "Daily" = "Ежедневно";
@@ -631,6 +634,7 @@
 "Initializing…" = "Инициализация…";
 "Input" = "Ввод";
 "Insert" = "Вставить";
+"Indefinitely" = "Бессрочно";
 "Insert at cursor" = "Вставить в позицию курсора";
 "Insert in Terminal…" = "Вставить в Терминал…";
 "Insert new line" = "Вставить перенос строки";

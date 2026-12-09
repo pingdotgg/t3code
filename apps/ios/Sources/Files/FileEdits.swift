@@ -573,6 +573,21 @@ struct CheckoutPath {
 
     static func root(_ cwd: String) -> String? { CheckoutPath(cwd)?.name }
 
+    static func clipboardPaths(_ path: String, in cwd: String) -> (full: String, relative: String?)? {
+        let file = WorkspaceFiles.isAbsolute(path) ? CheckoutPath(path) : CheckoutPath(cwd, path: path)
+        guard let file, !file.parts.isEmpty else { return nil }
+        let windows = file.volume != "/"
+        func native(_ name: String) -> String {
+            windows ? name.replacingOccurrences(of: "/", with: "\\") : name
+        }
+        let full = native(file.name)
+        guard let base = CheckoutPath(cwd), file.parts.count > base.parts.count else { return (full, nil) }
+        let parent = file.prefix(base.parts.count)
+        guard windows ? parent.caseInsensitiveCompare(base.name) == .orderedSame : parent.utf8.elementsEqual(base.name.utf8)
+        else { return (full, nil) }
+        return (full, native(file.parts.dropFirst(base.parts.count).joined(separator: "/")))
+    }
+
     static func spellings(_ normalized: String) -> [String] {
         var names = [normalized]
         if !normalized.hasSuffix("/") { names.append(normalized + "/") }

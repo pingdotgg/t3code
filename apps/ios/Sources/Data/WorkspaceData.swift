@@ -191,7 +191,7 @@ actor WorkspaceData {
         return state.detail.thread
     }
 
-    func thread(_ id: String) -> AsyncThrowingStream<ThreadDetail, Error> {
+    func thread(_ id: String, includePreview: Bool = true) -> AsyncThrowingStream<ThreadDetail, Error> {
         recent.removeAll { $0 == id }
         let feed = feeds[id] ?? Feed<ThreadDetail>()
         feeds[id] = feed
@@ -202,7 +202,7 @@ actor WorkspaceData {
         }
         if let detail = threads[id]?.detail {
             Task { await WorkspaceCache.shared.save(.thread(detail), owner: cacheOwner) }
-        } else {
+        } else if includePreview {
             Task {
                 guard let saved = await WorkspaceCache.shared.thread(id, owner: cacheOwner), threads[id] == nil else { return }
                 feed.observers[token]?.yield(saved)

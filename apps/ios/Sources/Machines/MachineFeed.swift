@@ -13,11 +13,14 @@ import Foundation
     private var paused = true
     private var searchFailure: String?
     private var query = ""
+    private var scope = SidebarFilter.Scope.all
+    private var projectID: String?
     private var online = false
     private var tags: SidebarTags
     private var matches: [ThreadSummary] = []
     private(set) var inbox = MachineInbox()
     var isRendering: Bool { render != nil }
+    private(set) var changingFilter = false
 
     init(workspace: WorkspaceController, name: String, changed: @escaping () -> Void) {
         self.workspace = workspace
@@ -82,12 +85,20 @@ import Foundation
         search = nil
     }
 
-    func update(query: String) {
+    func update(query: String, scope: SidebarFilter.Scope, projectID: String?) {
         guard let workspace, workspace.environment.permissions.contains("orchestration:read") else { return }
         paused = false
         let tags = workspace.sidebar.tagVisibility
         let online = workspace.connected && workspace.receivedShell && !workspace.sidebar.displayedShell.isCached && tags.hidden != nil
         let visibilityChanged = tags.hidden != self.tags.hidden || tags.revealed != self.tags.revealed
+        if self.scope != scope || self.projectID != projectID {
+            self.scope = scope
+            self.projectID = projectID
+            changingFilter = true
+            render?.cancel()
+            render = nil
+            inbox = MachineInbox()
+        }
         if self.query != query || self.online != online || visibilityChanged || resumeSearch {
             resumeSearch = false
             if visibilityChanged || self.query != query { inbox = MachineInbox() }
@@ -134,11 +145,13 @@ import Foundation
         let shell = workspace.sidebar.displayedShell
         let drafts = workspace.sidebar.drafts
         let scratchRoot = workspace.sidebar.scratchWorkspaceRoot
-        render = Task { [weak self, name, tags, query, matches] in
+        render = Task { [weak self, name, tags, query, matches, scope, projectID] in
             let next = await MachineInbox.build(machine: machine, shell: shell, tags: tags, query: query, matches: matches,
-                                                name: name, drafts: drafts, scratchRoot: scratchRoot)
+                                                name: name, drafts: drafts, scratchRoot: scratchRoot,
+                                                scope: scope, projectID: projectID)
             guard !Task.isCancelled, let self else { return }
             render = nil
+            changingFilter = false
             inbox = next
             if let date = next.nextWake {
                 wake = Task { [weak self] in

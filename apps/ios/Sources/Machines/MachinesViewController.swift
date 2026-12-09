@@ -33,6 +33,14 @@ final class MachinesViewController: UITableViewController, UITextFieldDelegate {
     private var feeds: [String: MachineFeed] = [:]
     private let search = UISearchTextField()
     private var query = ""
+    private var scope = SidebarFilter.Scope.all
+    private var project: (machine: String, id: String)? {
+        didSet { toolbarActions = nil }
+    }
+    private let filterButton = UIBarButtonItem()
+    private var displayedScope: String?
+    private var filtered: Bool { project != nil || scope != .all }
+    private var listedMachines: [String] { project.map { [$0.machine] } ?? machines }
     private var visible = false
     private var searchOnAppear = false
     private var restoreTop = true
@@ -119,12 +127,18 @@ final class MachinesViewController: UITableViewController, UITextFieldDelegate {
             }
         }
         feeds = next
+        if let project, feeds[project.machine] == nil { self.project = nil }
         if visible { updateAll() }
     }
 
     func machineChanged(_ machine: WorkspaceController) {
         guard visible || pendingJump != nil, let feed = feeds[machine.environment.id], feed.workspace === machine else { return }
-        feed.update(query: query)
+        guard project == nil || project?.machine == machine.environment.id else { return }
+        if project != nil, machine.shellReady {
+            updateFilterTitle()
+            if project == nil { filtersChanged(); return }
+        }
+        feed.update(query: query, scope: scope, projectID: project?.id)
         if active === machine { selectCurrent() }
     }
 
@@ -132,13 +146,7 @@ final class MachinesViewController: UITableViewController, UITextFieldDelegate {
         super.viewDidLoad()
         navigationItem.largeTitleDisplayMode = .never
         navigationItem.backButtonDisplayMode = .minimal
-        navigationItem.leftBarButtonItem = WorkspaceBrand.menu(scope: String(localized: "All machines")) { [weak self] in
-            guard let self, let active else { return [] }
-            let choices = machineActions()
-            let machines = UIMenu(title: String(localized: "Filter by machine"), image: UIImage(named: "t3-monitor"),
-                                  options: choices.count <= 2 ? .displayInline : [], children: choices)
-            return [machines] + active.destinations().children
-        }
+        updateFilterTitle()
         clearsSelectionOnViewWillAppear = false
         tableView.accessibilityIdentifier = "machines.threads"
         tableView.backgroundColor = .black
@@ -169,7 +177,98 @@ final class MachinesViewController: UITableViewController, UITextFieldDelegate {
             search.heightAnchor.constraint(equalToConstant: 44)
         ])
         tableView.tableHeaderView = header
-        navigationItem.rightBarButtonItem = WorkspaceBrand.compose { [weak self] in self?.onCompose?() }
+        filterButton.accessibilityLabel = String(localized: "Filter")
+        filterButton.menu = UIMenu(children: [UIDeferredMenuElement.uncached { [weak self] complete in
+            complete(self?.filters() ?? [])
+        }])
+        navigationItem.rightBarButtonItems = [WorkspaceBrand.compose { [weak self] in self?.onCompose?() }, filterButton]
+    }
+
+    private func updateFilterTitle() {
+        var selected: String?
+        if let project, let machine = feeds[project.machine]?.workspace {
+            if let row = machine.sidebar.displayedShell.projects.first(where: { $0.id == project.id && $0.raw["archivedAt"] == .null }) {
+                selected = row.title
+            } else if machine.shellReady { self.project = nil }
+            else { selected = feeds[project.machine]?.name }
+        }
+        let title = [selected, scope == .all ? nil : scope.title].compactMap { $0 }.joined(separator: " · ")
+        guard displayedScope != title else { return }
+        displayedScope = title
+        filterButton.image = UIImage(systemName: filtered ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease")
+        filterButton.accessibilityValue = filtered ? title : scope.title
+        navigationItem.leftBarButtonItem = WorkspaceBrand.menu(scope: title.isEmpty ? String(localized: "All machines") : title) { [weak self] in
+            guard let self, let active else { return [] }
+            let choices = machineActions()
+            let machines = UIMenu(title: String(localized: "Filter by machine"), image: UIImage(named: "t3-monitor"),
+                                  options: choices.count <= 2 ? .displayInline : [], children: choices)
+            return [machines] + active.destinations().children
+        }
+    }
+
+    private func filters() -> [UIMenuElement] {
+        let scopes = SidebarFilter.Scope.allCases.map { item in
+            UIAction(title: item.title, state: scope == item ? .on : .off) { [weak self] _ in
+                self?.scope = item
+                self?.filtersChanged()
+            }
+        }
+        var projects: [UIMenuElement] = [UIAction(title: String(localized: "All projects"),
+                                                 state: project == nil ? .on : .off) { [weak self] _ in
+            self?.project = nil
+            self?.filtersChanged()
+        }]
+        for id in machines {
+            guard let feed = feeds[id], let workspace = feed.workspace,
+                  workspace.environment.permissions.contains("orchestration:read") else { continue }
+            let rows = workspace.sidebar.displayedShell.projects.filter { $0.raw["archivedAt"] == .null }
+            guard !rows.isEmpty else { continue }
+            let selected = project?.machine == id ? project?.id : nil
+            let subtitle = rows.count == 1 ? rows[0].title : rows.first { $0.id == selected }?.title
+            projects.append(UIAction(title: feed.name, subtitle: subtitle,
+                                     state: selected == nil ? .off : .on) { [weak self, weak feed] _ in
+                guard let self, let feed, feeds[id] === feed else { return }
+                if rows.count == 1 {
+                    project = (id, rows[0].id)
+                    filtersChanged()
+                    return
+                }
+                let picker = SidebarProjects(projects: rows, mode: .filter, selectedID: selected)
+                picker.onPick = { [weak self, weak feed] row in
+                    guard let self, let feed, feeds[id] === feed else { return }
+                    project = row.map { (id, $0.id) }
+                    filtersChanged()
+                }
+                let nav = UINavigationController(rootViewController: picker)
+                active?.placeSheet(nav)
+                present(nav, animated: true)
+            })
+        }
+        var result: [UIMenuElement] = [
+            UIMenu(title: String(localized: "Filter by project"), image: UIImage(systemName: "folder"), children: projects),
+            UIMenu(options: [.displayInline, .singleSelection], children: scopes),
+        ]
+        if filtered {
+            result.append(UIAction(title: String(localized: "Show all threads"), image: UIImage(systemName: "xmark.circle")) { [weak self] _ in
+                self?.clearFilters()
+            })
+        }
+        return result
+    }
+
+    private func clearFilters() {
+        project = nil
+        scope = .all
+        search.text = nil
+        query = ""
+        filtersChanged()
+    }
+
+    private func filtersChanged() {
+        if scope == .snoozed { collapsed.remove(.snoozed) }
+        if scope == .settled { collapsed.remove(.settled) }
+        restoreTop = true
+        updateAll()
     }
 
     private func machineActions() -> [UIAction] {
@@ -187,12 +286,47 @@ final class MachinesViewController: UITableViewController, UITextFieldDelegate {
     func updateButtons() {
         guard isViewLoaded, let active else { return }
         navigationItem.rightBarButtonItem?.isEnabled = feeds.values.contains { $0.workspace?.canWrite == true }
-        let available = active.availableActions
+        let available = Set(listedMachines.flatMap { feeds[$0]?.workspace?.availableActions ?? [] })
         let actions = WorkspaceToolbar().visible.filter { $0 != .machines && available.contains($0) }
         guard toolbarActions != actions else { return }
         toolbarActions = actions
-        shortcuts = actions.isEmpty ? [] : SidebarToolbar.items(leading: active.menuActions(actions), trailing: [])
+        let items: [UIMenuElement] = actions.compactMap { action in
+            switch action {
+            case .pulls, .issues, .usage, .workflows, .schedules:
+                let label = action.label
+                let icon = UIImage.workspaceIcon(label.symbol)
+                if let project {
+                    return UIAction(title: label.title, image: icon) { [weak self] _ in
+                        self?.run(action, on: project.machine, projectID: project.id)
+                    }
+                }
+                return UIMenu(title: label.title, image: icon, children: [UIDeferredMenuElement.uncached { [weak self] done in
+                    guard let self else { done([]); return }
+                    done(machines.compactMap { id in
+                        guard let feed = self.feeds[id], feed.workspace?.availableActions.contains(action) == true else { return nil }
+                        return UIAction(title: feed.name, image: UIImage(named: "t3-monitor")) { [weak self] _ in
+                            self?.run(action, on: id, projectID: nil)
+                        }
+                    })
+                }])
+            default: return active.menuActions([action]).first
+            }
+        }
+        shortcuts = SidebarToolbar.items(items)
         updateToolbar()
+    }
+
+    private func run(_ action: WorkspaceAction, on id: String, projectID: String?) {
+        guard let target = feeds[id]?.workspace else { return }
+        active?.sessions?.select(id) { [weak target] machine in
+            guard target === machine, machine.availableActions.contains(action) else { return }
+            if action == .pulls || action == .issues {
+                if let projectID {
+                    guard let project = machine.project(projectID), project.raw["archivedAt"] == .null else { return }
+                    machine.showReview(project: project, issues: action == .issues)
+                } else { machine.chooseReviewProject(issues: action == .issues) }
+            } else { machine.run(action) }
+        }
     }
 
     private func updateToolbar() {
@@ -204,11 +338,13 @@ final class MachinesViewController: UITableViewController, UITextFieldDelegate {
         super.viewWillAppear(animated)
         visible = true
         updateToolbar()
+        if transitionCoordinator?.isInteractive == true { visible = false; return }
         updateAll()
     }
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        if !visible { visible = true; updateAll() }
         if searchOnAppear { focusSearch() }
     }
 
@@ -227,8 +363,12 @@ final class MachinesViewController: UITableViewController, UITextFieldDelegate {
     }
 
     private func updateAll() {
+        updateFilterTitle()
         updateButtons()
-        for feed in feeds.values { feed.update(query: query) }
+        for (id, feed) in feeds {
+            if let project, project.machine != id { feed.pause() }
+            else { feed.update(query: query, scope: scope, projectID: project?.id) }
+        }
         // A feed can request a refresh before its neighbors receive the new search.
         rendering?.cancel()
         rendering = nil
@@ -286,9 +426,11 @@ final class MachinesViewController: UITableViewController, UITextFieldDelegate {
 
     private func refresh() {
         guard visible || pendingJump != nil else { return }
+        // Keep the old list until each included machine has applied the new filter.
+        guard !listedMachines.contains(where: { feeds[$0]?.changingFilter == true }) else { return }
         guard rendering == nil, !tableView.isDragging && !tableView.isDecelerating else { deferred = true; return }
         deferred = false
-        let slices = machines.sorted().compactMap { feeds[$0]?.inbox }
+        let slices = listedMachines.sorted().compactMap { feeds[$0]?.inbox }
         rendering = Task { [weak self, display] in
             let result = await display.replacing(with: slices)
             guard !Task.isCancelled, let self else { return }
@@ -312,7 +454,8 @@ final class MachinesViewController: UITableViewController, UITextFieldDelegate {
     }
 
     private func apply(_ fresh: MachineInbox.Display, moved: Bool, changed: [MachineInbox.ID]) {
-        let status = feeds.compactMapValues(\.notice)
+        var status: [String: String] = [:]
+        for id in listedMachines { status[id] = feeds[id]?.notice }
         let hidden = Set(fresh.order.filter(isCollapsed))
         guard moved || !changed.isEmpty || notices != status || displayedCollapsed != hidden || restoreTop else {
             display = fresh
@@ -361,7 +504,13 @@ final class MachinesViewController: UITableViewController, UITextFieldDelegate {
         next.reconfigureItems(updates.filter { next.indexOfItem($0) != nil && source.indexPath(for: $0) != nil })
         source.apply(next, animatingDifferences: false)
         selectCurrent()
-        if next.numberOfItems == 0 {
+        if next.numberOfItems == 0 && filtered {
+            var config = UIContentUnavailableConfiguration.empty()
+            config.text = String(localized: "No matching threads")
+            config.button.title = String(localized: "Show all threads")
+            config.buttonProperties.primaryAction = UIAction { [weak self] _ in self?.clearFilters() }
+            tableView.backgroundView = UIContentUnavailableView(configuration: config)
+        } else if next.numberOfItems == 0 {
             let label = UILabel()
             label.font = .preferredFont(forTextStyle: .body)
             label.adjustsFontForContentSizeCategory = true
@@ -425,7 +574,7 @@ final class MachinesViewController: UITableViewController, UITextFieldDelegate {
     }
 
     private func open(_ id: MachineInbox.ID) {
-        guard let feed = feeds[id.machine], let entry = feed.inbox.entries.first(where: { $0.id == id }),
+        guard let feed = feeds[id.machine], let entry = display.entries[id],
               feed.thread(id.thread) != nil else { return }
         search.resignFirstResponder()
         onThread?(id.machine, ThreadDestination(id: id.thread, search: entry.search))
@@ -441,22 +590,17 @@ final class MachinesViewController: UITableViewController, UITextFieldDelegate {
     }
 
     private func threadMenu(_ id: MachineInbox.ID, feed: MachineFeed) -> UIMenu? {
-        guard let entry = display.entries[id], feed.workspace != nil else { return nil }
+        guard display.entries[id] != nil, let workspace = feed.workspace, let thread = feed.thread(id.thread) else { return nil }
         let machine = UIAction(title: feed.name, image: UIImage(systemName: "desktopcomputer")) { [weak self] _ in
             self?.onMachine?(id.machine)
         }
         var items: [UIMenuElement] = [machine]
-        let thread = feed.thread(id.thread)
-        items.append(UIAction(title: String(localized: "Copy title"), image: UIImage(systemName: "doc.on.doc")) { _ in
-            UIPasteboard.general.string = entry.label.title
-        })
-        if let url = ThreadLinks.hosted(environmentID: id.machine, threadID: id.thread) {
-            items.append(UIAction(title: String(localized: "Copy thread link"), image: UIImage(systemName: "link")) { _ in
-                UIPasteboard.general.string = url.absoluteString
-            })
+        items += workspace.threadActions(thread, from: self) { [weak self, weak feed] in
+            guard let self, let feed, feeds[id.machine] === feed else { return nil }
+            return feed.thread(id.thread)
         }
-        if let thread, canEdit(id) {
-            let actions = SidebarTriage.menu([thread], snoozed: entry.label.state == .snoozed, perform: triage(id, feed: feed))
+        if canEdit(id) {
+            let actions = SidebarTriage.menu([thread], catalog: feed.workspace?.catalog, from: self, perform: triage(id, feed: feed))
             items.append(UIMenu(options: .displayInline, children: actions))
         }
         return UIMenu(children: items)
@@ -482,7 +626,7 @@ final class MachinesViewController: UITableViewController, UITextFieldDelegate {
         guard case .thread(let id) = source.itemIdentifier(for: path), canEdit(id),
               let feed = feeds[id.machine], let thread = feed.thread(id.thread) else { return nil }
         let perform = triage(id, feed: feed)
-        return leading ? SidebarTriage.leading(thread, perform: perform) : SidebarTriage.trailing(thread, perform: perform)
+        return leading ? SidebarTriage.leading(thread, perform: perform) : SidebarTriage.trailing(thread, catalog: feed.workspace?.catalog, from: self, perform: perform)
     }
 
     override func tableView(_ tableView: UITableView, leadingSwipeActionsConfigurationForRowAt path: IndexPath) -> UISwipeActionsConfiguration? {

@@ -80,9 +80,10 @@ struct MachineInbox: Sendable {
 
     @concurrent static func build(machine: SavedEnvironment, shell: ShellSnapshot, tags: SidebarTags,
                                   query: String, matches: [ThreadSummary], name: String? = nil, now: Date = Date(),
-                                  drafts: [SidebarDraft] = [], scratchRoot: String? = nil) async -> Self {
+                                  drafts: [SidebarDraft] = [], scratchRoot: String? = nil,
+                                  scope: SidebarFilter.Scope = .all, projectID: String? = nil) async -> Self {
         guard machine.permissions.contains("orchestration:read"), tags.environmentID == machine.id else { return Self() }
-        let filter = SidebarFilter(query: query, grouping: .project)
+        let filter = SidebarFilter(query: query, projectID: projectID, grouping: .project, scope: scope)
         let name = name ?? machine.name
         let writable = machine.permissions.contains("orchestration:operate")
         let list = await SidebarList.build(shell: shell, filter: filter, matches: shell.isCached ? [] : matches,

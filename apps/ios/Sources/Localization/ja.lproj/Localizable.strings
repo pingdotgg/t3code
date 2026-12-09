@@ -315,6 +315,7 @@
 "Copy command" = "コマンドをコピー";
 "Copy guest link" = "ゲストリンクをコピー";
 "Copy line" = "行をコピー";
+"Copy full path" = "フルパスをコピー";
 "Copy link" = "リンクをコピー";
 "Copy message" = "メッセージをコピー";
 "Copy not confirmed. Check the folder before trying again. You can also use Save to Files." = "コピーの作成を確認できませんでした。再試行する前にフォルダーを確認してください。「ファイル」に保存することもできます。";
@@ -325,6 +326,7 @@
 "Copy saved: %@" = "コピーを保存しました：%@";
 "Copy Screen" = "画面をコピー";
 "Copy selection" = "選択範囲をコピー";
+"Copy relative path" = "相対パスをコピー";
 "Copy thread link" = "スレッドのリンクをコピー";
 "Copy title" = "タイトルをコピー";
 "Copy to Project…" = "プロジェクトにコピー…";
@@ -396,6 +398,7 @@
 "Created without a first commit" = "最初のコミットなしで作成されました";
 "Creates a project in %@" = "%@ にプロジェクトを作成";
 "Current checkout" = "現在のチェックアウト";
+"Custom…" = "日時を指定…";
 "Customize list" = "リストをカスタマイズ";
 "Customize toolbar" = "ツールバーをカスタマイズ";
 "Daily" = "毎日";
@@ -631,6 +634,7 @@
 "Initializing…" = "初期化しています…";
 "Input" = "入力";
 "Insert" = "挿入";
+"Indefinitely" = "無期限";
 "Insert at cursor" = "カーソル位置に挿入";
 "Insert in Terminal…" = "ターミナルに挿入…";
 "Insert new line" = "改行を挿入";

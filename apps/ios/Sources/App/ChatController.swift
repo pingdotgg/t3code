@@ -420,6 +420,7 @@ final class ChatController: UIViewController {
             return result["match"]["entryId"].string
         }
         timeline.onOpenURL = { [weak self] in self?.openURL($0) }
+        timeline.fileMenu = { [weak self] in self?.fileMenu($0) }
         timeline.thumbnail = { [rpc] in await AttachmentPreview.thumbnail($0, rpc: rpc) }
         if environment.permissions.contains("filesystem:read") {
             timeline.workspaceThumbnail = { [weak self] url in
@@ -589,9 +590,11 @@ final class ChatController: UIViewController {
         streamError = nil
         setConnectionMessage(workspace?.connectionMessage)
         if detail != nil { updateHeading() }
+        // A retained timeline can include history far outside the saved preview.
+        let needsPreview = detail == nil
         subscription = Task { [weak self, data] in
             do {
-                for try await next in await data.thread(id) {
+                for try await next in await data.thread(id, includePreview: needsPreview) {
                     guard !Task.isCancelled, let self, threadID == id else { return }
                     apply(next)
                 }

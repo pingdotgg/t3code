@@ -315,6 +315,7 @@
 "Copy command" = "명령 복사";
 "Copy guest link" = "게스트 링크 복사";
 "Copy line" = "줄 복사";
+"Copy full path" = "전체 경로 복사";
 "Copy link" = "링크 복사";
 "Copy message" = "메시지 복사";
 "Copy not confirmed. Check the folder before trying again. You can also use Save to Files." = "사본이 생성되었는지 확인하지 못했습니다. 다시 시도하기 전에 폴더를 확인하세요. ‘파일 앱에 저장’을 사용해도 됩니다.";
@@ -325,6 +326,7 @@
 "Copy saved: %@" = "사본 저장됨: %@";
 "Copy Screen" = "화면 복사";
 "Copy selection" = "선택 항목 복사";
+"Copy relative path" = "상대 경로 복사";
 "Copy thread link" = "스레드 링크 복사";
 "Copy title" = "제목 복사";
 "Copy to Project…" = "프로젝트에 복사…";
@@ -396,6 +398,7 @@
 "Created without a first commit" = "첫 커밋 없이 만들어짐";
 "Creates a project in %@" = "%@에 프로젝트 생성";
 "Current checkout" = "현재 체크아웃";
+"Custom…" = "직접 설정…";
 "Customize list" = "목록 사용자화";
 "Customize toolbar" = "도구 막대 사용자화";
 "Daily" = "매일";
@@ -631,6 +634,7 @@
 "Initializing…" = "초기화하는 중…";
 "Input" = "입력";
 "Insert" = "삽입";
+"Indefinitely" = "무기한";
 "Insert at cursor" = "커서 위치에 삽입";
 "Insert in Terminal…" = "터미널에 삽입…";
 "Insert new line" = "줄바꿈 삽입";
