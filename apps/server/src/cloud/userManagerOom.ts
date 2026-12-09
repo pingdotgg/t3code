@@ -1,3 +1,5 @@
+import { BOOT_SERVICE_UNIT_FILE } from "./serviceProtocol.ts";
+
 /**
  * Run after `systemctl --user daemon-reload`. The user manager's -.slice shares the cgroup of
  * user@<uid>.service and reports it to systemd-oomd as `auto` on reload, which drops the system
@@ -18,5 +20,17 @@ export const RESTORE_OOMD_WATCH_SCRIPT = [
   "duration=$(show ManagedOOMMemoryPressureDurationUSec)",
   'case $duration in "" | infinity | "[not set]") ;; *) set -- "$@" "ManagedOOMMemoryPressureDurationSec=$duration" ;; esac',
   'exec systemctl --user set-property --runtime -- -.slice "$@"',
+  "",
+].join("\n");
+
+/**
+ * Older units set ManagedOOMPreference=avoid, which loops with uresourced 0.5.4 once a reload
+ * re-applies it. An older launcher commits an update by swapping only ExecStart, then reloads;
+ * overriding the preference at runtime first keeps that reload from loading `avoid` until a newer
+ * launcher re-renders the unit. Best effort.
+ */
+export const CLEAR_STALE_OOM_AVOID_SCRIPT = [
+  `[ "$(systemctl --user show --property=ManagedOOMPreference --value -- ${BOOT_SERVICE_UNIT_FILE})" = avoid ] || exit 0`,
+  `exec systemctl --user set-property --runtime -- ${BOOT_SERVICE_UNIT_FILE} ManagedOOMPreference=none`,
   "",
 ].join("\n");

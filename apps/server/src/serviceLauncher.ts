@@ -29,9 +29,12 @@ import {
   disabledServiceTask,
   encodeServiceTask,
   parseServiceState,
+  renderSystemdServiceUnit,
   serviceTaskIsDisabled,
   serviceUnitBaseDirOf,
+  serviceUnitEnvironmentValueOf,
   serviceUnitLogPathOf,
+  serviceUnitProgramOf,
   SERVICE_ENV_FILE,
   SERVICE_LAUNCHER_LOCK_FILE,
   SERVICE_SERVING_LOCK_FILE,
@@ -278,6 +281,26 @@ function repointServiceUnit(contents: string, version: string): string {
     return contents.replace(program, () => `${prefix}${version}${suffix}`);
   }
   return contents;
+}
+
+/**
+ * A systemd unit started at `version`, re-rendered from this runtime's template so directives
+ * a newer template dropped do not outlive the update. Other units are returned unchanged.
+ */
+function rerenderSystemdUnit(contents: string, version: string): string {
+  if (SERVICE_UNIT_PROGRAMS[0].exec(contents)?.[2] !== version) return contents;
+  if (!/^ExecStart=\S.* __service-launcher$/m.test(contents)) return contents;
+  const program = serviceUnitProgramOf(contents);
+  const baseDir = serviceUnitBaseDirOf(contents);
+  const logPath = serviceUnitLogPathOf(contents);
+  if (program === undefined || baseDir === undefined || logPath === undefined) return contents;
+  const installBinDir = serviceUnitEnvironmentValueOf(contents, "T3CODE_INSTALL_BIN_DIR");
+  return renderSystemdServiceUnit({
+    program: [program, "__service-launcher"],
+    baseDir,
+    logPath,
+    ...(installBinDir === undefined ? {} : { installBinDir }),
+  });
 }
 
 const SERVICE_LOG_MAX_BYTES = 10 * 1024 * 1024;
@@ -1512,7 +1535,7 @@ export class Launcher {
         ) {
           return;
         }
-        const repointed = repointServiceUnit(contents, version);
+        const repointed = rerenderSystemdUnit(repointServiceUnit(contents, version), version);
         if (repointed !== contents) {
           await replaceFileDurably(
             unit.path,

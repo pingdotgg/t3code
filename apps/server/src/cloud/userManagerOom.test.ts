@@ -5,7 +5,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { expect, it } from "vite-plus/test";
 
-import { RESTORE_OOMD_WATCH_SCRIPT } from "./userManagerOom.ts";
+import { CLEAR_STALE_OOM_AVOID_SCRIPT, RESTORE_OOMD_WATCH_SCRIPT } from "./userManagerOom.ts";
 
 const userService = "/user.slice/user-1001.slice/user@1001.service";
 
@@ -49,6 +49,33 @@ it.each([
         LIMIT: system.limit,
         DURATION: system.duration,
       },
+    });
+    expect(result.stderr).toBe("");
+    expect(result.status).toBe(0);
+    const setProperty = NodeFS.readFileSync(calls, "utf8")
+      .split("\n")
+      .find((call) => call.includes("set-property"));
+    expect(setProperty).toBe(expected);
+  } finally {
+    NodeFS.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+it.each([
+  ["avoid", "--user set-property --runtime -- t3code.service ManagedOOMPreference=none"],
+  ["none", undefined],
+])("overrides the service's ManagedOOMPreference only when it is %s", (preference, expected) => {
+  const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-oom-avoid-"));
+  try {
+    const calls = NodePath.join(root, "calls");
+    NodeFS.writeFileSync(
+      NodePath.join(root, "systemctl"),
+      ["#!/bin/sh", 'echo "$*" >>"$CALLS"', 'echo "$PREFERENCE"', ""].join("\n"),
+      { mode: 0o755 },
+    );
+    const result = NodeChildProcess.spawnSync("/bin/sh", ["-c", CLEAR_STALE_OOM_AVOID_SCRIPT], {
+      encoding: "utf8",
+      env: { PATH: `${root}:/usr/bin:/bin`, CALLS: calls, PREFERENCE: preference },
     });
     expect(result.stderr).toBe("");
     expect(result.status).toBe(0);

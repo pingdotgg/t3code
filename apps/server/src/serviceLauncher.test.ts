@@ -1001,6 +1001,22 @@ if (context.update?.status === "pending") {
       }),
   );
 
+  it.effect("drops systemd directives the updated runtime no longer renders", () =>
+    Effect.gen(function* () {
+      // Units from older templates carry ManagedOOMPreference=avoid, which sets off uresourced's loop.
+      const olderTemplate = (plan: Parameters<typeof renderBootServiceUnit>[0]) =>
+        renderBootServiceUnit(plan).replace(
+          "OOMScoreAdjust=100\n",
+          "OOMScoreAdjust=100\nManagedOOMPreference=avoid\n",
+        );
+      const { fs, root, unit } = yield* commitUpdate(olderTemplate, false, true);
+      const updated = yield* fs.readFileString(unit.path);
+      assert.include(updated, "/runtime/versions/1.1.0/t3");
+      assert.notInclude(updated, "ManagedOOMPreference=avoid");
+      assert.equal(updated, renderBootServiceUnit(unitPlan(root, "1.1.0")));
+    }),
+  );
+
   it.effect(
     "keeps a durable commit through unit failure and retries a failed reload on restart",
     () =>
