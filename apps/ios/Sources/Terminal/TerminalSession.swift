@@ -20,7 +20,7 @@ struct TerminalTab: Equatable {
     }
 }
 
-struct DiagnosticColumn: Equatable {
+struct DiagnosticColumn {
     let number: Int
     let identifier: String?
 
@@ -52,7 +52,7 @@ struct DiagnosticColumn: Equatable {
     }
 }
 
-struct TerminalLocation: Equatable {
+struct TerminalLocation {
     let path: String
     let line: Int
     let absolute: Bool
@@ -62,7 +62,8 @@ struct TerminalLocation: Equatable {
     static func visible(in text: String, cwd: String) -> [Self] {
         let root = cwd.hasSuffix("/") ? cwd : cwd + "/"
         var result: [Self] = []
-        for row in text.split(separator: "\n") {
+        // A rerun can report a different missing name at the same position.
+        for row in text.split(separator: "\n").reversed() {
             var source = row.drop(while: { $0 == " " || $0 == "\t" })
             let rust = source.hasPrefix("--> ")
             let include = source.hasPrefix("In file included from ")
@@ -89,10 +90,14 @@ struct TerminalLocation: Equatable {
             guard isFilePath(file), !(file as NSString).pathExtension.isEmpty else { continue }
             let location = Self(path: file, line: Int(line), absolute: absolute,
                                 column: DiagnosticColumn(match.3, message: tail))
-            if !result.contains(location) { result.append(location) }
+            if result.contains(where: {
+                $0.line == location.line && $0.column?.number == location.column?.number &&
+                    $0.absolute == absolute && $0.path.utf8.elementsEqual(file.utf8)
+            }) { continue }
+            result.append(location)
             if result.count == 6 { break }
         }
-        return result
+        return result.reversed()
     }
 
     func matches(_ candidate: String) -> Bool {
