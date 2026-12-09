@@ -153,8 +153,9 @@ export class BitbucketPullRequestApi extends Context.Service<
       readonly limit: number;
       readonly query?: string | undefined;
       readonly cursor?: ProviderListCursor | undefined;
-      /** Matched against the login a row shows, which is the nickname or else the display name. */
+      /** Matched against the account nickname, which is the login a row shows. */
       readonly author?: string | undefined;
+      readonly reviewer?: string | undefined;
       readonly draft?: boolean | undefined;
     }) => Effect.Effect<BitbucketPullRequestBatch, BitbucketPullRequestApiError>;
 
@@ -323,9 +324,13 @@ function searchFilter(query: string): string {
   return `(title ~ "${literal}" OR description ~ "${literal}")`;
 }
 
+// Bitbucket rejects the whole query when it names `display_name`, which is not filterable.
 function authorFilter(login: string): string {
-  const literal = filterLiteral(login);
-  return `(author.nickname = "${literal}" OR author.display_name = "${literal}")`;
+  return `author.nickname = "${filterLiteral(login)}"`;
+}
+
+function reviewerFilter(login: string): string {
+  return `reviewers.nickname = "${filterLiteral(login)}"`;
 }
 
 /**
@@ -594,6 +599,7 @@ export const make = Effect.gen(function* () {
         const predicates = [
           ...(search.length === 0 ? [] : [searchFilter(search)]),
           ...(input.author === undefined ? [] : [authorFilter(input.author)]),
+          ...(input.reviewer === undefined ? [] : [reviewerFilter(input.reviewer)]),
           ...(input.draft === undefined ? [] : [`draft = ${input.draft}`]),
           ...(input.cursor === undefined ? [] : [updatedBeforeFilter(input.cursor.updatedBefore)]),
           ...(input.cursor?.seenAt ?? []).map((number) => `id != ${number}`),

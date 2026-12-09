@@ -234,6 +234,37 @@ it.effect("serves only Bitbucket Cloud hosts unless an API base url is configure
   }),
 );
 
+it.effect.each([
+  { involvement: "all", author: undefined, reviewer: undefined },
+  { involvement: "authored", author: "bilal", reviewer: undefined },
+  { involvement: "reviewing", author: undefined, reviewer: "bilal" },
+] as const)("asks Bitbucket for $involvement pull requests", ({ involvement, author, reviewer }) =>
+  Effect.gen(function* () {
+    const asked: Array<{ author?: string | undefined; reviewer?: string | undefined }> = [];
+    const provider = yield* make.pipe(
+      Effect.provide(
+        Layer.mock(BitbucketPullRequestApi.BitbucketPullRequestApi)({
+          listPullRequests: (input) => {
+            asked.push({ author: input.author, reviewer: input.reviewer });
+            return Effect.succeed({ items: [], truncated: false });
+          },
+        }),
+      ),
+    );
+    yield* provider.listChangeRequests({
+      cwd: "/repo",
+      repository: "acme/web",
+      host: "bitbucket.org",
+      state: "open",
+      involvement,
+      viewer: "bilal",
+      limit: 50,
+    });
+
+    expect(asked).toEqual([{ author, reviewer }]);
+  }),
+);
+
 describe("bitbucketViewerPermissions", () => {
   it("keeps merge from credentials that can only read the repository", () => {
     expect(bitbucketViewerPermissions({ canWrite: false })).toEqual({

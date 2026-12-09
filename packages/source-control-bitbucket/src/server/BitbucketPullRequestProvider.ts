@@ -188,10 +188,14 @@ export const make = Effect.gen(function* () {
           limit: input.limit,
           query: input.query,
           cursor: input.cursor,
+          // With both set, the service drops the viewer's rows that the author filter excludes.
           author:
-            input.filters?.author === undefined
-              ? undefined
-              : resolvePullRequestAuthorFilter(input.filters.author, input.viewer),
+            input.involvement === "authored"
+              ? input.viewer
+              : input.filters?.author === undefined
+                ? undefined
+                : resolvePullRequestAuthorFilter(input.filters.author, input.viewer),
+          reviewer: input.involvement === "reviewing" ? input.viewer : undefined,
           draft: input.filters?.draft === undefined ? undefined : input.filters.draft === "only",
         })
         .pipe(
