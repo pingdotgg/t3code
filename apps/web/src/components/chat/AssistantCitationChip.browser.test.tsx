@@ -181,3 +181,60 @@ describe("citation comment source disappearance", () => {
     expect(onSave).toHaveBeenCalledExactlyOnceWith("if it's a good bug report");
   });
 });
+
+describe("citation comment Enter shortcuts", () => {
+  it("does not save on Alt+Enter or Ctrl+Alt+Enter", async () => {
+    using source = setup();
+    const onSave = vi.fn(() => true);
+    await using _screen = await mount(source.sourceAnchor, onSave);
+    await typeComment("draft");
+
+    const press = (init: KeyboardEventInit) =>
+      act(async () => {
+        textarea()!.dispatchEvent(
+          new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true, ...init }),
+        );
+      });
+    await press({ altKey: true });
+    await press({ altKey: true, ctrlKey: true });
+    expect(onSave).not.toHaveBeenCalled();
+
+    await press({});
+    expect(onSave).toHaveBeenCalledExactlyOnceWith("draft");
+  });
+});
+
+describe("citation comment discard confirmation", () => {
+  const pressEscape = (target: Element) =>
+    act(async () => {
+      target.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+      );
+    });
+
+  it("asks before Escape or Cancel discards a typed comment", async () => {
+    using source = setup();
+    const onSave = vi.fn(() => true);
+    await using _screen = await mount(source.sourceAnchor, onSave);
+    await typeComment("Check the second source");
+    textarea()!.focus();
+    textarea()!.setSelectionRange(2, 8);
+
+    await pressEscape(textarea()!);
+    expect(textarea()?.value).toBe("Check the second source");
+    expect(document.activeElement?.textContent).toBe("Keep editing");
+
+    await pressEscape(document.activeElement!);
+    expect(document.activeElement).toBe(textarea());
+    expect([textarea()!.selectionStart, textarea()!.selectionEnd]).toEqual([2, 8]);
+
+    await clickButton("Cancel");
+    await clickButton("Keep editing");
+    expect(document.activeElement).toBe(textarea());
+
+    await clickButton("Cancel");
+    await clickButton("Discard");
+    expect(textarea()).toBeNull();
+    expect(onSave).not.toHaveBeenCalled();
+  });
+});

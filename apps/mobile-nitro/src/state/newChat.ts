@@ -19,7 +19,7 @@ import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 
-import { buildModelOptions } from "../features/modelPicker/modelOptions.ts";
+import { buildModelOptions, findModelOption } from "../features/modelPicker/modelOptions.ts";
 import { armLiveActivityForLocalWork } from "../features/notifications/pushRegistration.ts";
 import { m as mNow } from "../i18n/messages.ts";
 import { randomUUID } from "../platform/native.ts";
@@ -117,7 +117,17 @@ export function beginNewChatFromPullRequest(input: {
 
 export function updateNewChat(patch: Partial<Omit<NewChatDraft, "threadId">>): void {
   const current = appAtomRegistry.get(newChatDraftAtom);
-  if (current !== null) appAtomRegistry.set(newChatDraftAtom, { ...current, ...patch });
+  if (current === null) return;
+  const { pullRequestReference, ...rest } = current;
+  // A pull request belongs to the project it was opened on.
+  const sameProject =
+    (patch.environmentId === undefined || patch.environmentId === current.environmentId) &&
+    (patch.projectId === undefined || patch.projectId === current.projectId);
+  appAtomRegistry.set(newChatDraftAtom, {
+    ...rest,
+    ...(sameProject && pullRequestReference !== undefined ? { pullRequestReference } : {}),
+    ...patch,
+  });
 }
 
 export function projectSettingsOf(config: ServerConfig | null, project: EnvironmentProject | null) {
@@ -141,12 +151,7 @@ export function defaultNewThreadModel(
   const options = buildModelOptions(config, null, project?.id ?? null);
   const projectDefault = settings.defaultModelSelection ?? null;
   const usableDefault =
-    projectDefault !== null &&
-    options.some(
-      (option) =>
-        option.selection.instanceId === projectDefault.instanceId &&
-        option.selection.model === projectDefault.model,
-    )
+    projectDefault !== null && findModelOption(config, options, projectDefault) !== null
       ? projectDefault
       : null;
   const defaultSelection =
@@ -248,7 +253,9 @@ export async function startNewChat(input: {
     commandId: CommandId.make(randomUUID()),
     text: chips.text,
     ...(records.length > 0 ? { context: { version: 1 as const, records } } : {}),
-    ...(draft.pullRequestReference ? { pullRequestReference: draft.pullRequestReference } : {}),
+    ...(workspaceMode === "worktree" && draft.pullRequestReference
+      ? { pullRequestReference: draft.pullRequestReference }
+      : {}),
     attachments: input.attachments,
     title,
     modelSelection,

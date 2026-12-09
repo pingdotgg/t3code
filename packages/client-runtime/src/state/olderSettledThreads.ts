@@ -264,6 +264,8 @@ export function createOlderSettledThreadAtoms<R, ER, E>(
         before: input.before,
         ...(input.projectIds === null ? {} : { projectIds: input.projectIds }),
         limit: OLDER_SETTLED_PAGE_SIZE,
+        compactShell: true,
+        compactIds: true,
       });
     }),
   });

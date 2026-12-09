@@ -44,6 +44,8 @@ export type ResolvedMessageMedia =
   | {
       readonly kind: "direct-video";
       readonly uri: string;
+      readonly name: string;
+      readonly mimeType: string;
       readonly title: string;
       readonly alt: string;
     }
@@ -54,6 +56,8 @@ export type ResolvedMessageMedia =
         { readonly _tag: "media-file" | "draft-workspace-file" }
       >;
       readonly srcFragment: string;
+      readonly name: string;
+      readonly mimeType: string;
       readonly title: string;
       readonly alt: string;
     }
@@ -120,7 +124,7 @@ export function resolveMessageMedia(
     const uri = normalizeDirectUri(classified.uri);
     const title = alt || media?.name || fileBasename(uri.split(/[?#]/)[0]!) || "Image";
     if (media?.kind === "video") {
-      return { kind: "direct-video", uri, title, alt };
+      return { kind: "direct-video", uri, name: media.name, mimeType: media.mimeType, title, alt };
     }
     const forgeLocation =
       context.workspaceRoot !== null
@@ -161,6 +165,8 @@ export function resolveMessageMedia(
       kind: "environment-video",
       resource,
       srcFragment: media.srcFragment,
+      name: media.name,
+      mimeType: media.mimeType,
       title,
       alt,
     };
