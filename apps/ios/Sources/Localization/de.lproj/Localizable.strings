@@ -704,6 +704,7 @@
 "Its agents will stop. You cannot resume this run." = "Die Agenten stoppen und die Ausführung kann nicht fortgesetzt werden.";
 "Jump to change" = "Zur Änderung springen";
 "Jump to latest message" = "Zur neuesten Nachricht";
+"Jump to latest output" = "Zur neuesten Ausgabe";
 "Keep both, draft first" = "Beides behalten, Entwurf zuerst";
 "Keep cloning" = "Weiter klonen";
 "Keep draft" = "Entwurf behalten";
@@ -971,6 +972,7 @@
 "Out of date" = "Nicht aktuell";
 "Outdated guide" = "Veralteter Leitfaden";
 "Output" = "Ausgabe";
+"Output paused" = "Ausgabe pausiert";
 "Page settings" = "Seiteneinstellungen";
 "Pair environment" = "Umgebung koppeln";
 "Pair with a link" = "Mit Link koppeln";
@@ -988,6 +990,7 @@
 "Paste multiple lines?" = "Mehrere Zeilen einfügen?";
 "Pasted text is too large for this message. Remove some text or an attachment, then paste again." = "Der eingefügte Text ist zu lang für diese Nachricht. Entferne etwas Text oder einen Anhang und füge den Text erneut ein.";
 "Pause" = "Pausieren";
+"Pause live output" = "Live-Ausgabe pausieren";
 "Paused" = "Pausiert";
 "Permissions" = "Berechtigungen";
 "Photos" = "Fotos";
@@ -1067,6 +1070,7 @@
 "Recovery copies stay on this device after repair." = "Die Sicherungskopien bleiben nach der Reparatur auf diesem Gerät.";
 "Recursive" = "Rekursiv";
 "References" = "Verweise";
+"Recent lines only" = "Nur letzte Zeilen";
 "Refresh" = "Aktualisieren";
 "Refresh limits" = "Limits aktualisieren";
 "Refresh provider and models" = "Anbieter und Modelle aktualisieren";
@@ -1208,6 +1212,7 @@
 "Run this command outside the queued message." = "Führe diesen Befehl außerhalb der wartenden Nachricht aus.";
 "Run this repository’s push hooks?" = "Push-Hooks dieses Repositorys ausführen?";
 "Running" = "Läuft";
+"Running command" = "Befehl läuft";
 "Running %@" = "Aktive Version %@";
 "Running threads that use this account on %@ will stop. Their history will stay available." = "Laufende Threads, die dieses Konto auf %@ verwenden, werden gestoppt. Ihr Verlauf bleibt verfügbar.";
 "Runs use the destination thread’s model and permissions. Deleting the thread also deletes this task." = "Ausführungen nutzen Modell und Berechtigungen des Zielthreads. Wenn du den Thread löschst, wird auch diese Aufgabe gelöscht.";

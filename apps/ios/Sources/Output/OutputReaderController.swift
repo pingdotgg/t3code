@@ -38,6 +38,7 @@ final class ToolOutputTextView: AccessibleTextView, FindText {
     private var scheduled = false
     private var repairedViewport = false
     private var highlightRange: NSRange?
+    var followsOutputEnd = false
 
     var searchSource: String { parts?.source.string ?? textStorage.string }
     var searchOffset: Int { (parts?.offset ?? 0) + (highlightRange?.location ?? selectedRange.location) }
@@ -93,6 +94,10 @@ final class ToolOutputTextView: AccessibleTextView, FindText {
 
     override func layoutSubviews() {
         super.layoutSubviews()
+        if followsOutputEnd, !isTracking, !isDecelerating {
+            let end = max(-adjustedContentInset.top, contentSize.height - bounds.height + adjustedContentInset.bottom)
+            if abs(end - contentOffset.y) > 0.5 { contentOffset.y = end }
+        }
         scheduleMatchCheck()
     }
 
@@ -209,11 +214,13 @@ final class ToolOutputTextView: AccessibleTextView, FindText {
     }
 
     func stopFollowingMatch() {
+        followsOutputEnd = false
         target = nil
         searchBar?.beganReading()
     }
 
     override func accessibilityScroll(_ direction: UIAccessibilityScrollDirection) -> Bool {
+        accessibilityBeginReading?()
         stopFollowingMatch()
         return super.accessibilityScroll(direction)
     }

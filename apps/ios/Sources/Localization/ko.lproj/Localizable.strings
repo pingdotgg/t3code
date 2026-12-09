@@ -704,6 +704,7 @@
 "Its agents will stop. You cannot resume this run." = "에이전트가 중지되며 이 실행은 재개할 수 없습니다.";
 "Jump to change" = "변경 사항으로 이동";
 "Jump to latest message" = "최근 메시지로 이동";
+"Jump to latest output" = "최신 출력으로 이동";
 "Keep both, draft first" = "둘 다 유지(초안 먼저)";
 "Keep cloning" = "복제 계속";
 "Keep draft" = "초안 유지";
@@ -971,6 +972,7 @@
 "Out of date" = "업데이트 필요";
 "Outdated guide" = "오래된 가이드";
 "Output" = "출력";
+"Output paused" = "출력 일시 정지됨";
 "Page settings" = "페이지 설정";
 "Pair environment" = "환경 페어링";
 "Pair with a link" = "링크로 페어링";
@@ -988,6 +990,7 @@
 "Paste multiple lines?" = "여러 줄을 붙여넣을까요?";
 "Pasted text is too large for this message. Remove some text or an attachment, then paste again." = "붙여넣은 텍스트가 너무 깁니다. 메시지에서 일부 텍스트나 첨부 파일을 삭제한 후 다시 붙여넣으세요.";
 "Pause" = "일시 정지";
+"Pause live output" = "실시간 출력 일시 정지";
 "Paused" = "일시 중지됨";
 "Permissions" = "권한";
 "Photos" = "사진";
@@ -1067,6 +1070,7 @@
 "Recovery copies stay on this device after repair." = "복구 후에도 이 기기에 복구용 사본이 남습니다.";
 "Recursive" = "재귀";
 "References" = "참조";
+"Recent lines only" = "최근 줄만 표시";
 "Refresh" = "새로 고침";
 "Refresh limits" = "한도 새로 고침";
 "Refresh provider and models" = "제공업체 및 모델 새로 고침";
@@ -1208,6 +1212,7 @@
 "Run this command outside the queued message." = "대기 중인 메시지 밖에서 이 명령을 실행하세요.";
 "Run this repository’s push hooks?" = "이 저장소의 푸시 훅을 실행할까요?";
 "Running" = "실행 중";
+"Running command" = "명령 실행 중";
 "Running %@" = "실행 중인 버전 %@";
 "Running threads that use this account on %@ will stop. Their history will stay available." = "%@에서 이 계정을 사용하는 실행 중인 스레드가 중지됩니다. 기록은 계속 볼 수 있습니다.";
 "Runs use the destination thread’s model and permissions. Deleting the thread also deletes this task." = "실행 시 대상 스레드의 모델과 권한을 사용합니다. 스레드를 삭제하면 이 작업도 삭제됩니다.";

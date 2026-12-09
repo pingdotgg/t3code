@@ -704,6 +704,7 @@
 "Its agents will stop. You cannot resume this run." = "Dess agenter stoppas och körningen kan inte återupptas.";
 "Jump to change" = "Gå till ändring";
 "Jump to latest message" = "Gå till senaste meddelandet";
+"Jump to latest output" = "Gå till senaste utdata";
 "Keep both, draft first" = "Behåll båda, utkastet först";
 "Keep cloning" = "Fortsätt kloningen";
 "Keep draft" = "Behåll utkastet";
@@ -971,6 +972,7 @@
 "Out of date" = "Inaktuellt";
 "Outdated guide" = "Inaktuell guide";
 "Output" = "Utdata";
+"Output paused" = "Visning pausad";
 "Page settings" = "Sidinställningar";
 "Pair environment" = "Parkoppla miljö";
 "Pair with a link" = "Parkoppla med en länk";
@@ -988,6 +990,7 @@
 "Paste multiple lines?" = "Klistra in flera rader?";
 "Pasted text is too large for this message. Remove some text or an attachment, then paste again." = "Den inklistrade texten är för lång för meddelandet. Ta bort lite text eller en bilaga och klistra in igen.";
 "Pause" = "Pausa";
+"Pause live output" = "Pausa löpande utdata";
 "Paused" = "Pausad";
 "Permissions" = "Behörigheter";
 "Photos" = "Bilder";
@@ -1067,6 +1070,7 @@
 "Recovery copies stay on this device after repair." = "Säkerhetskopiorna finns kvar på den här enheten efter reparationen.";
 "Recursive" = "Rekursivt";
 "References" = "Referenser";
+"Recent lines only" = "Endast senaste raderna";
 "Refresh" = "Uppdatera";
 "Refresh limits" = "Uppdatera gränser";
 "Refresh provider and models" = "Uppdatera leverantör och modeller";
@@ -1208,6 +1212,7 @@
 "Run this command outside the queued message." = "Kör kommandot utanför det köade meddelandet.";
 "Run this repository’s push hooks?" = "Köra push-hookarna för det här arkivet?";
 "Running" = "Körs";
+"Running command" = "Kör kommando";
 "Running %@" = "Kör version %@";
 "Running threads that use this account on %@ will stop. Their history will stay available." = "Aktiva trådar som använder det här kontot på %@ stoppas. Historiken finns kvar.";
 "Runs use the destination thread’s model and permissions. Deleting the thread also deletes this task." = "Körningar använder måltrådens modell och behörigheter. Om du tar bort tråden tas även uppgiften bort.";

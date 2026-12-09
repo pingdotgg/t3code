@@ -25,6 +25,7 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
     var makeOutput: ((TimelineItem) -> InlineOutput?)?
     private var output: InlineOutput?
     var loadItem: ((String) async throws -> JSON)?
+    var commandStream: TimelineToolController.CommandStream?
     var thumbnail: ((JSON) async -> UIImage?)? {
         didSet { viewIfLoaded?.setNeedsLayout() }
     }
@@ -1102,10 +1103,8 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
     private func showDetails(_ item: TimelineItem) {
         let detail = TimelineToolController(item: item, load: loadItem)
         detail.openAttachment = onOpenAttachment
-        detail.navigationItem.leftBarButtonItem = UIBarButtonItem(systemItem: .close, primaryAction: UIAction { [weak detail] _ in
-            detail?.dismiss(animated: true)
-        })
-        present(UINavigationController(rootViewController: detail), animated: true)
+        detail.commandStream = commandStream
+        present(detail, animated: true)
     }
 
     private func copyAction(_ item: TimelineItem) -> UIAction {

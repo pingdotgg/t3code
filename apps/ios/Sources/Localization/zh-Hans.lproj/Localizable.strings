@@ -704,6 +704,7 @@
 "Its agents will stop. You cannot resume this run." = "其智能体将停止，且此运行无法再继续。";
 "Jump to change" = "跳至更改";
 "Jump to latest message" = "跳至最新消息";
+"Jump to latest output" = "跳到最新输出";
 "Keep both, draft first" = "两者都保留，草稿在前";
 "Keep cloning" = "继续克隆";
 "Keep draft" = "保留草稿";
@@ -971,6 +972,7 @@
 "Out of date" = "数据已过期";
 "Outdated guide" = "导览已过时";
 "Output" = "输出";
+"Output paused" = "输出已暂停";
 "Page settings" = "页面设置";
 "Pair environment" = "配对环境";
 "Pair with a link" = "通过链接配对";
@@ -988,6 +990,7 @@
 "Paste multiple lines?" = "粘贴多行内容？";
 "Pasted text is too large for this message. Remove some text or an attachment, then paste again." = "粘贴的文本超出了消息长度限制。请删除部分文本或一个附件，然后重新粘贴。";
 "Pause" = "暂停";
+"Pause live output" = "暂停实时输出";
 "Paused" = "已暂停";
 "Permissions" = "权限";
 "Photos" = "照片";
@@ -1067,6 +1070,7 @@
 "Recovery copies stay on this device after repair." = "修复后，恢复副本会保留在此设备上。";
 "Recursive" = "递归";
 "References" = "引用";
+"Recent lines only" = "仅显示最近几行";
 "Refresh" = "刷新";
 "Refresh limits" = "刷新限制";
 "Refresh provider and models" = "刷新提供商和模型";
@@ -1208,6 +1212,7 @@
 "Run this command outside the queued message." = "请在排队消息之外执行此命令。";
 "Run this repository’s push hooks?" = "运行此仓库的推送钩子？";
 "Running" = "运行中";
+"Running command" = "正在运行命令";
 "Running %@" = "运行中的版本 %@";
 "Running threads that use this account on %@ will stop. Their history will stay available." = "%@ 上正在使用此账户的会话将停止运行。你仍可查看会话历史记录。";
 "Runs use the destination thread’s model and permissions. Deleting the thread also deletes this task." = "运行时使用目标会话的模型和权限。删除该会话也会删除此任务。";

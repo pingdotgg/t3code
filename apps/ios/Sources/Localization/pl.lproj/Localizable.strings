@@ -704,6 +704,7 @@
 "Its agents will stop. You cannot resume this run." = "Jego agenci się zatrzymają i uruchomienia nie będzie można wznowić.";
 "Jump to change" = "Przejdź do zmiany";
 "Jump to latest message" = "Przejdź do najnowszej wiadomości";
+"Jump to latest output" = "Przejdź do końca wyników";
 "Keep both, draft first" = "Zachowaj obie wersje, najpierw szkic";
 "Keep cloning" = "Kontynuuj klonowanie";
 "Keep draft" = "Zachowaj szkic";
@@ -971,6 +972,7 @@
 "Out of date" = "Nieaktualne";
 "Outdated guide" = "Nieaktualny przewodnik";
 "Output" = "Wyjście";
+"Output paused" = "Widok wstrzymany";
 "Page settings" = "Ustawienia strony";
 "Pair environment" = "Sparuj środowisko";
 "Pair with a link" = "Sparuj przez link";
@@ -988,6 +990,7 @@
 "Paste multiple lines?" = "Wkleić wiele wierszy?";
 "Pasted text is too large for this message. Remove some text or an attachment, then paste again." = "Wklejony tekst jest za długi dla tej wiadomości. Usuń część tekstu lub załącznik i wklej ponownie.";
 "Pause" = "Wstrzymaj";
+"Pause live output" = "Wstrzymaj podgląd na żywo";
 "Paused" = "Wstrzymane";
 "Permissions" = "Uprawnienia";
 "Photos" = "Zdjęcia";
@@ -1067,6 +1070,7 @@
 "Recovery copies stay on this device after repair." = "Po naprawie kopie zapasowe pozostaną na tym urządzeniu.";
 "Recursive" = "Rekurencyjnie";
 "References" = "Odwołania";
+"Recent lines only" = "Tylko ostatnie wiersze";
 "Refresh" = "Odśwież";
 "Refresh limits" = "Odśwież limity";
 "Refresh provider and models" = "Odśwież dostawcę i modele";
@@ -1208,6 +1212,7 @@
 "Run this command outside the queued message." = "Uruchom to polecenie poza wiadomością w kolejce.";
 "Run this repository’s push hooks?" = "Uruchomić hooki push tego repozytorium?";
 "Running" = "Działa";
+"Running command" = "Wykonywanie polecenia";
 "Running %@" = "Uruchomiona wersja %@";
 "Running threads that use this account on %@ will stop. Their history will stay available." = "Aktywne wątki korzystające z tego konta na %@ zostaną zatrzymane. Ich historia pozostanie dostępna.";
 "Runs use the destination thread’s model and permissions. Deleting the thread also deletes this task." = "Uruchomienia używają modelu i uprawnień wątku docelowego. Usunięcie wątku usuwa też to zadanie.";

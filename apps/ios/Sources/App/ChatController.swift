@@ -524,6 +524,10 @@ final class ChatController: UIViewController, UIGestureRecognizerDelegate {
             guard let self, let threadID else { throw WorkspaceError.unavailable }
             return try await data.item(threadID: threadID, itemID: itemID)
         }
+        timeline.commandStream = { [weak self] itemID in
+            guard let self, let threadID, workspace?.catalog?.supportsCommandOutput == true else { return nil }
+            return try await data.commandOutput(threadID: threadID, itemID: itemID)
+        }
         timeline.onOpenAttachment = { [weak self] item, siblings in
             guard let self else { return }
             RichToolOutput.present(item, siblings: siblings, rpc: rpc, environment: environment, machine: machineName,

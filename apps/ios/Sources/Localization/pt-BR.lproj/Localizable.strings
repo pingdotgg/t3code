@@ -704,6 +704,7 @@
 "Its agents will stop. You cannot resume this run." = "Os agentes param e a execução não pode ser retomada.";
 "Jump to change" = "Ir para alteração";
 "Jump to latest message" = "Ir para a última mensagem";
+"Jump to latest output" = "Ir para a saída mais recente";
 "Keep both, draft first" = "Manter ambos, rascunho primeiro";
 "Keep cloning" = "Continuar clonando";
 "Keep draft" = "Manter rascunho";
@@ -971,6 +972,7 @@
 "Out of date" = "Desatualizado";
 "Outdated guide" = "Guia desatualizado";
 "Output" = "Saída";
+"Output paused" = "Saída em pausa";
 "Page settings" = "Configurações da página";
 "Pair environment" = "Parear ambiente";
 "Pair with a link" = "Parear com um link";
@@ -988,6 +990,7 @@
 "Paste multiple lines?" = "Colar várias linhas?";
 "Pasted text is too large for this message. Remove some text or an attachment, then paste again." = "O texto colado é longo demais para esta mensagem. Remova parte do texto ou um anexo e cole novamente.";
 "Pause" = "Pausar";
+"Pause live output" = "Pausar saída ao vivo";
 "Paused" = "Pausada";
 "Permissions" = "Permissões";
 "Photos" = "Fotos";
@@ -1067,6 +1070,7 @@
 "Recovery copies stay on this device after repair." = "As cópias de recuperação ficam neste dispositivo após o reparo.";
 "Recursive" = "Recursivo";
 "References" = "Referências";
+"Recent lines only" = "Só as últimas linhas";
 "Refresh" = "Atualizar";
 "Refresh limits" = "Atualizar limites";
 "Refresh provider and models" = "Atualizar provedor e modelos";
@@ -1208,6 +1212,7 @@
 "Run this command outside the queued message." = "Execute este comando fora da mensagem da fila.";
 "Run this repository’s push hooks?" = "Executar os hooks de push deste repositório?";
 "Running" = "Em execução";
+"Running command" = "Executando comando";
 "Running %@" = "Versão em execução %@";
 "Running threads that use this account on %@ will stop. Their history will stay available." = "As threads em execução que usam esta conta em %@ serão interrompidas. O histórico continuará disponível.";
 "Runs use the destination thread’s model and permissions. Deleting the thread also deletes this task." = "As execuções usam o modelo e as permissões da thread de destino. Excluir a thread também exclui esta tarefa.";

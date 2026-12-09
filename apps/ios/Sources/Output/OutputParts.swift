@@ -92,6 +92,7 @@ final class OutputParts: UIView {
 
     private func move(_ delta: Int) {
         guard starts.indices.contains(index + delta) else { return }
+        text.followsOutputEnd = false
         let part = index + delta
         let place = places[starts[part]]
         load(part, through: starts[part] + (place.map { NSMaxRange($0.range) } ?? 0))

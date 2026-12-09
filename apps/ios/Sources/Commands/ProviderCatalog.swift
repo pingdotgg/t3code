@@ -85,6 +85,7 @@ struct ProviderCatalog: Equatable, Sendable {
     let supportsTriage: Bool
     let supportsGuardedTriage: Bool
     let supportsGuardedReplies: Bool
+    let supportsCommandOutput: Bool
     let supportsRootBranchCheck: Bool
     let supportsProjectFromScratch: Bool
     let supportsForceStop: Bool
@@ -109,6 +110,7 @@ struct ProviderCatalog: Equatable, Sendable {
         supportsGuardedTriage = capabilities["threadTriagePrecondition"].bool == true
         supportsGuardedReplies = capabilities["messageDispatchPrecondition"].bool == true &&
             capabilities["messageCheckoutPrecondition"].bool == true
+        supportsCommandOutput = capabilities["commandOutputStreaming"].bool == true
         supportsRootBranchCheck = capabilities["rootBranchPrecondition"].bool == true
         supportsProjectFromScratch = capabilities["threadProjectFromScratch"].bool == true
         supportsForceStop = capabilities["threadForceStop"].bool == true

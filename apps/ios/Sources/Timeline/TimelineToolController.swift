@@ -3,7 +3,10 @@ import UIKit
 // Keep potentially large logs out of the scrolling conversation. The server
 // strips command output from snapshots, so request it only when opened.
 final class TimelineToolController: OutputReaderController {
+    typealias CommandStream = (String) async throws -> AsyncThrowingStream<JSON, Error>?
+
     var openAttachment: ((JSON, [JSON]) -> Void)?
+    var commandStream: CommandStream?
     private let item: TimelineItem
     private let load: ((String) async throws -> JSON)?
     private var output: NSAttributedString?
@@ -12,18 +15,22 @@ final class TimelineToolController: OutputReaderController {
 
     private var task: Task<Void, Never>?
     private var refresh: UIBarButtonItem?
+    private let status = UILabel()
     private var images: [JSON] = []
+    private weak var covered: UIView?
+    private enum Mode { case loading, following, paused, ready }
+    private var mode = Mode.ready
+    private var settled = false
 
     init(item: TimelineItem, load: ((String) async throws -> JSON)?) {
         self.item = item
         self.load = load
         super.init(nibName: nil, bundle: nil)
-        title = item.title ?? String(localized: "Details")
-        edgesForExtendedLayout = [.bottom]
-        navigationItem.largeTitleDisplayMode = .never
+        title = item.raw["type"] == "command_execution" ? String(localized: "Command") : item.title ?? String(localized: "Details")
     }
 
     required init?(coder: NSCoder) { fatalError() }
+    deinit { task?.cancel() }
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -31,55 +38,193 @@ final class TimelineToolController: OutputReaderController {
             guard let self, let image = attachment(at: url) else { return }
             openAttachment?(image, images)
         }
-        var actions = [searchButton, copyOutput]
+        text.accessibilityBeginReading = { [weak self] in
+            self?.text.stopFollowingMatch()
+            self?.pause()
+        }
+        find.onVisibilityChange = { [weak self] visible in
+            if visible { self?.pause() }
+        }
         let fetch = item.raw["outputOmitted"].bool == true || item.isStreaming
         if fetch && load != nil {
-            let button = UIBarButtonItem(image: UIImage(systemName: "arrow.clockwise"), primaryAction:
-                UIAction(title: String(localized: "Refresh")) { [weak self] _ in self?.show(fetch: true) })
-            refresh = button
-            actions.append(button)
+            refresh = UIBarButtonItem(primaryAction: UIAction { [weak self] _ in
+                guard let self else { return }
+                if mode == .following { pause() }
+                else {
+                    if mode == .paused { find.close() }
+                    show(fetch: true)
+                }
+            })
         }
-        navigationItem.rightBarButtonItems = actions
+        installToolbar()
         show(fetch: fetch)
     }
 
-    deinit { task?.cancel() }
+    private func installToolbar() {
+        let bar = UIToolbar()
+        let close = UIBarButtonItem(systemItem: .close, primaryAction: UIAction { [weak self] _ in self?.dismiss(animated: true) })
+        let heading = UILabel()
+        heading.text = title
+        heading.accessibilityTraits = .header
+        heading.font = UIFontMetrics(forTextStyle: .headline).scaledFont(for: .systemFont(ofSize: 17, weight: .semibold), maximumPointSize: 23)
+        status.font = UIFontMetrics(forTextStyle: .caption1).scaledFont(for: .systemFont(ofSize: 12), maximumPointSize: 18)
+        heading.adjustsFontForContentSizeCategory = true
+        status.adjustsFontForContentSizeCategory = true
+        heading.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        status.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        status.textColor = .secondaryLabel
+        status.isHidden = true
+        let labels = UIStackView(arrangedSubviews: [heading, status])
+        labels.axis = .vertical
+        let caption = UIBarButtonItem(customView: labels)
+        if #available(iOS 26, *) { caption.hidesSharedBackground = true }
+        bar.items = [close, .fixedSpace(4), caption, .flexibleSpace(), refresh, copyOutput, searchButton].compactMap { $0 }
+        bar.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(bar)
+        additionalSafeAreaInsets.top = 68
+        NSLayoutConstraint.activate([
+            bar.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            bar.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            bar.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            bar.heightAnchor.constraint(equalToConstant: 68)
+        ])
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        // A page sheet leaves the conversation in the window. Its controls
+        // must not remain in the reading order behind this modal reader.
+        guard let presenter = presentingViewController?.viewIfLoaded,
+              !presenter.accessibilityElementsHidden else { return }
+        covered = presenter
+        presenter.accessibilityElementsHidden = true
+    }
+
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        covered?.accessibilityElementsHidden = false
+        covered = nil
+        if isBeingDismissed { task?.cancel() }
+    }
 
     private func copyText() {
         guard copyOutput.isEnabled, let output else { return }
         UIPasteboard.general.string = output.string
     }
 
+    private func setMode(_ mode: Mode, _ message: String? = nil) {
+        status.text = message
+        status.isHidden = message == nil
+        self.mode = mode
+        let action: (String, String) = switch mode {
+        case .loading: ("hourglass", String(localized: "Loading output…"))
+        case .following: ("pause", String(localized: "Pause live output"))
+        case .paused: ("arrow.down.to.line", String(localized: "Jump to latest output"))
+        case .ready: ("arrow.clockwise", String(localized: "Refresh"))
+        }
+        refresh?.image = UIImage(systemName: action.0)
+        refresh?.accessibilityLabel = action.1
+    }
+
+    private func pause() {
+        text.followsOutputEnd = false
+        guard mode == .following else { return }
+        // The next subscription starts with a complete tail, including the
+        // cursor and partial escape sequence. No history can build up here.
+        task?.cancel()
+        setMode(.paused, String(localized: "Output paused"))
+    }
+
+    override func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+        super.scrollViewWillBeginDragging(scrollView)
+        pause()
+    }
+
+    override func scrollViewShouldScrollToTop(_ scrollView: UIScrollView) -> Bool {
+        pause()
+        return super.scrollViewShouldScrollToTop(scrollView)
+    }
+
+    override func textViewDidChangeSelection(_ textView: UITextView) {
+        super.textViewDidChangeSelection(textView)
+        if textView.selectedRange.length > 0 { pause() }
+    }
+
+    private func showLive(_ tail: CommandTail) {
+        guard !Task.isCancelled else { return }
+        let label = tail.truncated ? String(localized: "Recent lines only") : String(localized: "Running")
+        if mode != .following || status.text != label { setMode(.following, label) }
+        let content = [item.text, tail.text].filter { !$0.isEmpty }.joined(separator: "\n\n")
+        let result = NSAttributedString(string: content, attributes: [.font: outputFont, .foregroundColor: UIColor.label])
+        output = result
+        if text.parts == nil { text.attributedText = result }
+        else { text.replaceOutput(result, in: view) }
+        copyOutput.isEnabled = !content.isEmpty
+        showEnd()
+    }
+
+    private func showEnd() {
+        guard let output, output.length > 0 else { return }
+        let end = NSRange(location: output.length, length: 0)
+        text.stopFollowingMatch()
+        _ = text.parts?.show(end)
+        text.followsOutputEnd = true
+        text.setNeedsLayout()
+    }
+
     private func show(fetch: Bool) {
         task?.cancel()
+        text.followsOutputEnd = false
         copyOutput.isEnabled = false
         if text.text.isEmpty { text.text = item.text }
-        refresh?.accessibilityValue = String(localized: "Loading output…")
-        refresh?.image = UIImage(systemName: "hourglass")
         let item = self.item
         let font = outputFont
+        let stream = !settled && item.isStreaming && item.raw["type"] == "command_execution" && find.isHidden ? commandStream : nil
+        // Opening Find or selecting text must pause even before the first frame arrives.
+        if stream != nil { setMode(.following, String(localized: "Loading output…")) }
+        else { setMode(.loading) }
         task = Task { [weak self, load] in
-            defer {
-                if !Task.isCancelled {
-                    self?.refresh?.image = UIImage(systemName: "arrow.clockwise")
-                    self?.refresh?.accessibilityValue = nil
+            var final: CommandTail?
+            if let stream {
+                do {
+                    if let frames = try await stream(item.id) {
+                        guard !Task.isCancelled else { return }
+                        final = try await CommandTail.follow(frames) { [weak self] tail in self?.showLive(tail) }
+                        guard !Task.isCancelled else { return }
+                        self?.settled = true
+                    }
+                } catch {
+                    if Task.isCancelled { return }
+                    // A host can lose its event stream. Its saved item is still readable.
                 }
             }
             do {
-                let raw: JSON
+                var raw: JSON
                 if fetch, let load { raw = try await load(item.id) } else { raw = item.raw }
+                var message = raw["exitCode"].int.map { String(localized: "Exit code \($0)") }
+                if let final, raw["output"] == .null, !final.text.isEmpty {
+                    raw["output"] = .string(final.text)
+                    if final.truncated { message = String(localized: "Recent lines only") }
+                }
                 let result = await Self.format(raw, fallback: item.text, font: font)
                 guard !Task.isCancelled, let self else { return }
-                navigationItem.prompt = raw["exitCode"].int.map { String(localized: "Exit code \($0)") }
+                setMode(.ready, message)
                 images = result.images
                 if output != result.text {
                     output = result.text
                     text.replaceOutput(result.text, in: view)
                 }
+                if final != nil { showEnd() }
                 copyOutput.isEnabled = raw["outputOmitted"].bool != true
                 if font != outputFont { updateFont() }
             } catch {
-                if !Task.isCancelled { self?.navigationItem.prompt = error.localizedDescription }
+                guard !Task.isCancelled, let self else { return }
+                if output == nil {
+                    setMode(.ready, String(localized: "Failed"))
+                    display([item.text, error.localizedDescription].filter { !$0.isEmpty }.joined(separator: "\n\n"))
+                } else {
+                    setMode(.ready, error.localizedDescription)
+                }
             }
         }
     }

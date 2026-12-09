@@ -334,11 +334,17 @@ actor WorkspaceData {
         Task { await WorkspaceCache.shared.save(.thread(value), owner: cacheOwner) }
     }
 
-    func item(threadID: String, itemID: String) async throws -> JSON {
+    private func itemAddress(threadID: String, itemID: String) -> JSON {
         let source = threads[threadID]?.sourceThreadID(of: itemID) ?? threadID
-        let result = try await rpc.call("orchestration.getTurnItem", [
-            "threadId": .string(source), "itemId": .string(itemID)
-        ])
+        return ["threadId": .string(source), "itemId": .string(itemID)]
+    }
+
+    func commandOutput(threadID: String, itemID: String) async throws -> AsyncThrowingStream<JSON, Error> {
+        try await rpc.stream("orchestration.subscribeCommandOutput", itemAddress(threadID: threadID, itemID: itemID))
+    }
+
+    func item(threadID: String, itemID: String) async throws -> JSON {
+        let result = try await rpc.call("orchestration.getTurnItem", itemAddress(threadID: threadID, itemID: itemID))
         guard result["item"]["id"].string == itemID else { throw WorkspaceReadError.missingItem }
         return result["item"]
     }

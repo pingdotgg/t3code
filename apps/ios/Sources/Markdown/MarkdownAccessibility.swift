@@ -44,7 +44,7 @@ class AccessibleTextView: UITextView {
 
 // UIKit builds a paragraph element for the entire text view, then compares the
 // whole attributed string each time it visits one. Bound that work to the page
-// being read. The extra half page lets VoiceOver swipe across either edge.
+// being read. Leave extra lines on both sides for VoiceOver to cross either edge.
 @MainActor
 private final class ReadingWindow: NSObject {
     private var page: CGRect?
@@ -59,8 +59,11 @@ private final class ReadingWindow: NSObject {
         // Keep wrapped paragraphs together. Split very long ones at fixed page
         // boundaries so a small scroll cannot shift every subsequent stop.
         let band = max(1, visible.height / 2)
-        let top = (floor(visible.minY / band) - 1) * band
-        let bottom = (ceil(visible.maxY / band) + 1) * band
+        // Dense command logs can have 50 separate stops per screen. Keep line
+        // navigation without asking UIKit to visit two more screens of stops.
+        let margin = view is ToolOutputTextView ? min(band, max(48, (view.font?.lineHeight ?? 18) * 3)) : band
+        let top = (floor(visible.minY / margin) - 1) * margin
+        let bottom = (ceil(visible.maxY / margin) + 1) * margin
         let extent = scroll === view ? CGRect(origin: .zero, size: view.contentSize) : view.bounds
         let next = CGRect(x: 0, y: top, width: view.bounds.width, height: bottom - top).intersection(extent)
         if page == next { return stops }

@@ -704,6 +704,7 @@
 "Its agents will stop. You cannot resume this run." = "Ses agents s’arrêtent et l’exécution ne pourra pas être reprise.";
 "Jump to change" = "Aller à la modification";
 "Jump to latest message" = "Aller au dernier message";
+"Jump to latest output" = "Aller à la dernière sortie";
 "Keep both, draft first" = "Garder les deux, brouillon en premier";
 "Keep cloning" = "Poursuivre le clonage";
 "Keep draft" = "Garder le brouillon";
@@ -971,6 +972,7 @@
 "Out of date" = "Données périmées";
 "Outdated guide" = "Guide obsolète";
 "Output" = "Sortie";
+"Output paused" = "Sortie en pause";
 "Page settings" = "Réglages de la page";
 "Pair environment" = "Associer un environnement";
 "Pair with a link" = "Associer avec un lien";
@@ -988,6 +990,7 @@
 "Paste multiple lines?" = "Coller plusieurs lignes ?";
 "Pasted text is too large for this message. Remove some text or an attachment, then paste again." = "Le texte collé est trop long pour ce message. Supprimez du texte ou une pièce jointe, puis recollez le texte.";
 "Pause" = "Mettre en pause";
+"Pause live output" = "Suspendre la sortie en direct";
 "Paused" = "En pause";
 "Permissions" = "Autorisations";
 "Photos" = "Photos";
@@ -1067,6 +1070,7 @@
 "Recovery copies stay on this device after repair." = "Les sauvegardes restent sur cet appareil après la réparation.";
 "Recursive" = "Récursif";
 "References" = "Références";
+"Recent lines only" = "Dernières lignes";
 "Refresh" = "Actualiser";
 "Refresh limits" = "Actualiser les limites";
 "Refresh provider and models" = "Actualiser le fournisseur et les modèles";
@@ -1208,6 +1212,7 @@
 "Run this command outside the queued message." = "Exécutez cette commande hors du message en attente.";
 "Run this repository’s push hooks?" = "Exécuter les hooks de push de ce dépôt ?";
 "Running" = "En cours";
+"Running command" = "Commande en cours";
 "Running %@" = "Version en cours d’exécution %@";
 "Running threads that use this account on %@ will stop. Their history will stay available." = "Les fils actifs qui utilisent ce compte sur %@ vont s’arrêter. Leur historique restera disponible.";
 "Runs use the destination thread’s model and permissions. Deleting the thread also deletes this task." = "Les exécutions utilisent le modèle et les autorisations du fil de destination. Supprimer le fil supprime aussi cette tâche.";

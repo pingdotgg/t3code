@@ -704,6 +704,7 @@
 "Its agents will stop. You cannot resume this run." = "エージェントは停止し、この実行は再開できなくなります。";
 "Jump to change" = "変更箇所へ移動";
 "Jump to latest message" = "最新のメッセージへ";
+"Jump to latest output" = "最新の出力に移動";
 "Keep both, draft first" = "両方を残す（下書きが先）";
 "Keep cloning" = "クローンを続ける";
 "Keep draft" = "下書きを残す";
@@ -971,6 +972,7 @@
 "Out of date" = "更新が必要です";
 "Outdated guide" = "ガイドが古くなっています";
 "Output" = "出力";
+"Output paused" = "表示を一時停止中";
 "Page settings" = "ページ設定";
 "Pair environment" = "環境をペアリング";
 "Pair with a link" = "リンクでペアリング";
@@ -988,6 +990,7 @@
 "Paste multiple lines?" = "複数行をペーストしますか？";
 "Pasted text is too large for this message. Remove some text or an attachment, then paste again." = "ペーストしたテキストが長すぎます。メッセージの一部か添付ファイルを削除してから、もう一度ペーストしてください。";
 "Pause" = "一時停止";
+"Pause live output" = "出力の更新を一時停止";
 "Paused" = "一時停止中";
 "Permissions" = "権限";
 "Photos" = "写真";
@@ -1067,6 +1070,7 @@
 "Recovery copies stay on this device after repair." = "修復後もバックアップはこのデバイスに残ります。";
 "Recursive" = "再帰的";
 "References" = "参照";
+"Recent lines only" = "末尾の行のみ";
 "Refresh" = "更新";
 "Refresh limits" = "上限を更新";
 "Refresh provider and models" = "プロバイダーとモデルを更新";
@@ -1208,6 +1212,7 @@
 "Run this command outside the queued message." = "このコマンドは送信待ちのメッセージとは別に実行してください。";
 "Run this repository’s push hooks?" = "このリポジトリのプッシュフックを実行しますか？";
 "Running" = "実行中";
+"Running command" = "コマンドを実行中";
 "Running %@" = "実行中のバージョン %@";
 "Running threads that use this account on %@ will stop. Their history will stay available." = "%@ でこのアカウントを使用している実行中のスレッドは停止します。履歴は引き続き参照できます。";
 "Runs use the destination thread’s model and permissions. Deleting the thread also deletes this task." = "実行には移動先のスレッドのモデルと権限を使います。スレッドを削除するとこのタスクも削除されます。";

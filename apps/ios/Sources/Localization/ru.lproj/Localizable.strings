@@ -704,6 +704,7 @@
 "Its agents will stop. You cannot resume this run." = "Его агенты остановятся, и запуск нельзя будет возобновить.";
 "Jump to change" = "Перейти к изменению";
 "Jump to latest message" = "К последнему сообщению";
+"Jump to latest output" = "К последним строкам";
 "Keep both, draft first" = "Оставить обе версии, сначала черновик";
 "Keep cloning" = "Продолжить клонирование";
 "Keep draft" = "Оставить черновик";
@@ -971,6 +972,7 @@
 "Out of date" = "Данные устарели";
 "Outdated guide" = "Гид устарел";
 "Output" = "Вывод";
+"Output paused" = "Вывод на паузе";
 "Page settings" = "Настройки страницы";
 "Pair environment" = "Сопряжение окружения";
 "Pair with a link" = "Сопряжение по ссылке";
@@ -988,6 +990,7 @@
 "Paste multiple lines?" = "Вставить несколько строк?";
 "Pasted text is too large for this message. Remove some text or an attachment, then paste again." = "Текст не помещается в сообщение. Удалите часть текста или вложение и вставьте текст снова.";
 "Pause" = "Приостановить";
+"Pause live output" = "Приостановить обновление вывода";
 "Paused" = "Приостановлен";
 "Permissions" = "Разрешения";
 "Photos" = "Фото";
@@ -1067,6 +1070,7 @@
 "Recovery copies stay on this device after repair." = "После исправления резервные копии останутся на этом устройстве.";
 "Recursive" = "Рекурсивно";
 "References" = "Ссылки";
+"Recent lines only" = "Последние строки";
 "Refresh" = "Обновить";
 "Refresh limits" = "Обновить лимиты";
 "Refresh provider and models" = "Обновить провайдера и модели";
@@ -1208,6 +1212,7 @@
 "Run this command outside the queued message." = "Выполните эту команду отдельно от сообщения в очереди.";
 "Run this repository’s push hooks?" = "Запустить хуки push этого репозитория?";
 "Running" = "Выполняются";
+"Running command" = "Выполнение команды";
 "Running %@" = "Запущена версия %@";
 "Running threads that use this account on %@ will stop. Their history will stay available." = "Активные треды, которые используют этот аккаунт на %@, будут остановлены. Их история останется доступной.";
 "Runs use the destination thread’s model and permissions. Deleting the thread also deletes this task." = "При запуске используются модель и права целевого треда. При удалении треда удалится и задача.";

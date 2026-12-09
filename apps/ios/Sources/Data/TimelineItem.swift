@@ -41,7 +41,12 @@ extension TimelineItem {
             }.joined(separator: "\n")
         case "command_execution":
             kind = .tool
-            title = title ?? String(localized: "Command")
+            if (row["streaming"].bool ?? (row["status"] == "running")),
+               title == nil || title == "Ran command" || title == "Run command" || title == "Command" {
+                title = String(localized: "Running command")
+            } else {
+                title = title ?? String(localized: "Command")
+            }
             text = row["input"].string ?? ""
         case "dynamic_tool":
             kind = .tool
