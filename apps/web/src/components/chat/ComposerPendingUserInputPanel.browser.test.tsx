@@ -82,7 +82,7 @@ it("picks an option with Alt+1 from the answer box while keeping bare digits typ
       {panel(onToggleOption)}
     </>,
   );
-  const optionButton = screen.getByRole("button", { name: /Incremental/ });
+  const optionButton = screen.getByRole("checkbox", { name: /Incremental/ });
   await expect.element(optionButton.getByText(/^1$/)).toBeVisible();
 
   screen.getByLabelText("Answer").element().focus();

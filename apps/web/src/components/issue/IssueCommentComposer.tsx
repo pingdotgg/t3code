@@ -17,6 +17,10 @@ import { TextFieldSpeechControls, useTextFieldSpeech } from "~/speech/useTextFie
 import { issueEnvironment, refreshIssueLists } from "~/state/issues";
 import { useAtomCommand } from "~/state/use-atom-command";
 
+import {
+  COMPOSER_PILL_SLOT_BUTTON_CLASS_NAME,
+  ComposerSendPill,
+} from "../chat/ComposerPrimaryActions";
 import { ComposerSurface } from "../chat/ComposerSurface";
 import { readableFailure } from "../pullRequest/pullRequestDetail.logic";
 import { Button } from "../ui/button";
@@ -166,23 +170,24 @@ export function IssueCommentComposer({
                 </Menu>
               ) : null}
               <TextFieldSpeechControls speech={speech} disabled={locked} />
-              <Button
-                type="submit"
-                variant="pill"
-                size="icon"
-                disabled={submitDisabled}
-                aria-label={
-                  submitting
-                    ? gt`Posting comment`
-                    : gt({ context: "verb, posts the comment" })`Comment`
-                }
-              >
-                {submitting ? (
-                  <Spinner size="sm" aria-hidden />
-                ) : (
-                  <ArrowUpIcon aria-hidden className="size-4" />
-                )}
-              </Button>
+              <ComposerSendPill>
+                <button
+                  type="submit"
+                  className={COMPOSER_PILL_SLOT_BUTTON_CLASS_NAME}
+                  disabled={submitDisabled}
+                  aria-label={
+                    submitting
+                      ? gt`Posting comment`
+                      : gt({ context: "verb, posts the comment" })`Comment`
+                  }
+                >
+                  {submitting ? (
+                    <Spinner size="sm" aria-hidden />
+                  ) : (
+                    <ArrowUpIcon aria-hidden className="size-4" />
+                  )}
+                </button>
+              </ComposerSendPill>
             </div>
           </form>
         </ComposerSurface.Host>

@@ -935,6 +935,7 @@ export function useComposerStash(input: {
     isStashMenuOpen: openMenuAnchor !== null,
     closeStashMenu,
     stashPulseKey,
+    stashCurrentPromptStable,
     restoreStashEntryStable,
     deleteStashEntryStable,
     toggleStashMenuStable,

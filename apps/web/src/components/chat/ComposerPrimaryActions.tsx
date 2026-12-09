@@ -12,19 +12,17 @@ import {
   ArrowUpIcon,
   CheckIcon,
   ChevronLeftIcon,
-  Minimize2Icon,
-  PlayIcon,
   CornerUpRightIcon,
   ListPlusIcon,
+  Minimize2Icon,
+  PlayIcon,
 } from "lucide-react";
 
-import { useEnvironmentIdentificationMode } from "~/hooks/useSettings";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import type { MessageResolver } from "~/i18n/messages";
 import { formatContextWindowTokens } from "~/lib/contextWindow";
 import { cn, isMacPlatform } from "~/lib/utils";
 import { useShortcutModifierState } from "../../shortcutModifierState";
-import { StageBackdropButtonArt, useSidebarStageBackdropVariant } from "../SidebarStageBackdrop";
 import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
@@ -103,8 +101,19 @@ const STOP_PENDING_MAX_MS = 10_000;
 // The action that takes Stop's place ignores clicks this long, so repeat Stop clicks can't resume.
 const STOP_LANDED_CLICK_GUARD_MS = 500;
 
+// The pending-question Submit action shares the send button's message-action pill,
+// so it is a composer-owned button rather than a restyled Button.
 const messageActionPillClassName =
   "relative isolate inline-flex shrink-0 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-control before:pointer-events-none before:absolute before:inset-0 before:-z-1 before:rounded-[inherit] before:surface-lit font-medium text-base text-primary-foreground outline-none hover:before:surface-lit-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background disabled:pointer-events-none disabled:opacity-64 disabled:shadow-none sm:text-sm";
+
+// The mic + send pill: light gray in light mode, black in dark mode.
+const COMPOSER_PILL_CLASS_NAME =
+  "relative isolate inline-flex h-8 shrink-0 items-center rounded-lg surface-pill";
+
+// One 32px button slot inside the pill (send, stop, and later the mic), concentric
+// with the pill inside its 1px rim.
+const COMPOSER_PILL_SLOT_CLASS_NAME =
+  "relative isolate flex h-full shrink-0 cursor-pointer items-center justify-center rounded-item outline-none transition-colors duration-150 hover:bg-foreground/8 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring [&_svg]:pointer-events-none";
 
 /** A labeled primary action on the message-action pill; callers add height, padding and split edges. */
 function MessageActionPill({ className, type = "button", ...props }: ComponentProps<"button">) {
@@ -166,34 +175,31 @@ function StopGenerationButton({
   const gt = useGT();
   const isStopDisabled = stopPhase === "pending";
   return (
-    <SharedTooltipTrigger
-      render={
-        <button
-          type="button"
-          className={cn(
-            "flex shrink-0 cursor-pointer items-center justify-center rounded-control surface-pill text-error-foreground transition-colors duration-150 hover:surface-raised-hover active:shadow-none disabled:cursor-default disabled:opacity-64 [&_svg]:pointer-events-none",
-            insidePendingAction ? "size-8 sm:size-7" : "size-8 sm:h-8 sm:w-8",
-          )}
-          onPointerDown={preserveComposerFocusOnPointerDown ? preventPointerFocus : undefined}
-          disabled={!canOperateThread || isStopDisabled}
-          onClick={() => {
-            if (!canOperateThread || isStopDisabled) return;
-            onStopRequested();
-            onInterrupt();
-          }}
-          aria-label={stopPhase === "pending" ? gt`Stopping` : gt`Stop generation`}
-        />
-      }
-      label={
-        stopPhase === "pending"
-          ? gt`Stopping…`
-          : gt({ context: "verb, stops the running agent" })`Interrupt`
-      }
-    >
-      <svg width="12" height="12" viewBox="0 0 12 12" fill="currentColor" aria-hidden="true">
-        <rect x="2" y="2" width="8" height="8" rx="1.5" />
-      </svg>
-    </SharedTooltipTrigger>
+    <ComposerSendPill className={cn(insidePendingAction && "sm:h-7")}>
+      <SharedTooltipTrigger
+        render={
+          <button
+            type="button"
+            className={cn(COMPOSER_PILL_SLOT_CLASS_NAME, "w-8", insidePendingAction && "sm:w-6.5")}
+            onPointerDown={preserveComposerFocusOnPointerDown ? preventPointerFocus : undefined}
+            disabled={!canOperateThread || isStopDisabled}
+            onClick={() => {
+              if (!canOperateThread || isStopDisabled) return;
+              onStopRequested();
+              onInterrupt();
+            }}
+            aria-label={stopPhase === "pending" ? gt`Stopping` : gt`Stop generation`}
+          />
+        }
+        label={
+          stopPhase === "pending"
+            ? gt`Stopping…`
+            : gt({ context: "verb, stops the running agent" })`Interrupt`
+        }
+      >
+        <span aria-hidden className="size-2.5 rounded-xs bg-error-foreground" />
+      </SharedTooltipTrigger>
+    </ComposerSendPill>
   );
 }
 
@@ -278,7 +284,6 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
   const pointerFocusProps = preserveComposerFocusOnPointerDown
     ? { onPointerDown: preventPointerFocus }
     : undefined;
-  const environmentIdentificationMode = useEnvironmentIdentificationMode();
   const shortcutModifiers = useShortcutModifierState();
   const isQueuing =
     !isEditingQueuedMessage &&
@@ -292,8 +297,8 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
     }) === "queue";
   const alternateAction = alternateComposerDispatchAction(followUpBehavior);
   const isSendDisabled = !canOperateThread || sendDisabledReason !== null;
-  const stageBackdropVariant = useSidebarStageBackdropVariant(environmentIdentificationMode);
 
+  // The stop square sits in the same pill as send, so the pill never changes shape.
   const renderStopGenerationButton = (insidePendingAction: boolean) => (
     <StopGenerationButton
       key="interrupt"
@@ -442,14 +447,13 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
         : submitLabel);
 
   const isBusyOrHeld = isSendBusy || isSendHeld;
+  const showQueueLabel = isQueuing && !isBusyOrHeld;
   const sendButton = (
     <button
       type={showResume ? "button" : "submit"}
       className={cn(
-        "relative isolate flex h-9 w-9 items-center justify-center overflow-hidden rounded-lg transition-all duration-150 enabled:cursor-pointer hover:scale-105 active:shadow-none disabled:pointer-events-none disabled:opacity-64 disabled:shadow-none disabled:hover:scale-100 sm:h-8 sm:w-8 [&_svg]:pointer-events-none",
-        stageBackdropVariant
-          ? "bg-transparent text-white enabled:shadow-black/24 enabled:hover:brightness-110"
-          : "surface-pill text-foreground hover:surface-raised-hover",
+        "relative isolate flex h-full items-center justify-center gap-1 overflow-hidden rounded-md text-foreground transition-colors duration-150 enabled:cursor-pointer enabled:hover:bg-foreground/8 disabled:pointer-events-none disabled:opacity-64 [&_svg]:pointer-events-none",
+        showQueueLabel ? "ps-1.5 pe-2.5 text-label" : "w-8",
       )}
       {...pointerFocusProps}
       onClick={(event) => {
@@ -469,32 +473,33 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
       aria-label={submitStatus ?? submitLabel}
       aria-busy={isBusyOrHeld || undefined}
     >
-      {stageBackdropVariant ? (
-        <span className="pointer-events-none absolute inset-0 -z-10" aria-hidden="true">
-          <StageBackdropButtonArt variant={stageBackdropVariant} />
-        </span>
-      ) : null}
       {isBusyOrHeld ? (
         <Spinner size="sm" aria-hidden="true" />
       ) : showResume ? (
         <PlayIcon className="size-4 fill-current" aria-hidden="true" />
       ) : isEditingQueuedMessage ? (
-        <CheckIcon className="size-4" aria-hidden="true" />
-      ) : isRunning && isQueuing ? (
-        <ListPlusIcon className="size-4" aria-hidden="true" />
+        <CheckIcon className="size-3.5" aria-hidden="true" />
+      ) : isQueuing ? (
+        <>
+          <ListPlusIcon className="size-3.5" aria-hidden="true" />
+          {gt({ context: "verb, queues the message" })`Queue`}
+        </>
       ) : isRunning ? (
-        <CornerUpRightIcon className="size-4" aria-hidden="true" />
+        <CornerUpRightIcon className="size-3.5" aria-hidden="true" />
       ) : (
-        <ArrowUpIcon className="size-4" aria-hidden="true" />
+        <ArrowUpIcon className="size-3.5" aria-hidden="true" />
       )}
     </button>
   );
 
   const submit = (
-    <Tooltip key="submit">
-      <TooltipTrigger render={<span className="inline-flex" />}>{sendButton}</TooltipTrigger>
-      <TooltipPopup>{submitTooltip}</TooltipPopup>
-    </Tooltip>
+    <ComposerSendPill>
+      <Tooltip>
+        {/* A span trigger keeps the tooltip reachable while send is disabled. */}
+        <TooltipTrigger render={<span className="flex h-full" />}>{sendButton}</TooltipTrigger>
+        <TooltipPopup>{submitTooltip}</TooltipPopup>
+      </Tooltip>
+    </ComposerSendPill>
   );
   if (compactTokens === null || hideCompactToggle) {
     return withStopButton(
@@ -504,14 +509,15 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
       </>,
     );
   }
+  const compactTone = keepFullHistory ? "text-muted-foreground" : "text-warning-foreground";
 
   return withStopButton(
     <div data-chat-composer-compact-send="true" className="flex items-center gap-2">
       <SharedTooltipTrigger
         render={
           <Button
-            size="xs"
-            variant={keepFullHistory ? "ghost-muted" : "warning-outline"}
+            size="action"
+            variant="pill"
             {...pointerFocusProps}
             aria-pressed={!keepFullHistory}
             aria-label={gt`Compact ${{ tokens: compactTokens }} tokens of history before sending`}
@@ -532,16 +538,38 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
           </>
         }
       >
-        <Minimize2Icon aria-hidden="true" />
-        <span className="@max-[480px]/composer-surface:hidden">
+        <Minimize2Icon aria-hidden="true" className={compactTone} />
+        <span className={cn("@max-[480px]/composer-surface:hidden", compactTone)}>
           {keepFullHistory
             ? gt({ context: "keep full history instead of compacting" })`Full`
             : gt({ context: "verb, compact history before sending" })`Compact`}
         </span>
-        <span className="text-muted-foreground">{compactTokens}</span>
+        <span className={cn("tabular-nums", compactTone)}>{compactTokens}</span>
       </SharedTooltipTrigger>
       {children}
       {submit}
     </div>,
   );
 });
+
+/**
+ * The mic + send pill. Send and stop render inside it, and dictation's mic
+ * joins as a sibling slot before them, so the pill keeps one shape in every state.
+ */
+export function ComposerSendPill({
+  className,
+  children,
+}: {
+  className?: string;
+  children: ReactNode;
+}) {
+  return (
+    <span data-composer-send-pill="true" className={cn(COMPOSER_PILL_CLASS_NAME, className)}>
+      {children}
+    </span>
+  );
+}
+
+// A 32px button slot of the send pill for a send action outside the thread composer.
+export const COMPOSER_PILL_SLOT_BUTTON_CLASS_NAME =
+  "relative isolate flex h-full w-8 items-center justify-center overflow-hidden rounded-md text-foreground outline-none transition-colors duration-150 enabled:cursor-pointer enabled:hover:bg-foreground/8 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-64 [&_svg]:pointer-events-none";

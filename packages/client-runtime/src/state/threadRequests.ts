@@ -2,6 +2,7 @@ import type {
   EnvironmentId,
   ScopedThreadRef,
   ThreadId,
+  OrchestrationV2ProviderRef,
   OrchestrationV2ThreadProjection,
   OrchestrationV2RuntimeRequest,
   OrchestrationV2UserInputQuestion,
@@ -11,6 +12,7 @@ import type {
   ProviderApprovalDecision,
   ProviderRequestKind,
   RuntimeRequestId,
+  TurnItemId,
 } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 import { parseThreadKey, threadKey } from "./entities.ts";
@@ -19,6 +21,7 @@ import type { EnvironmentThreadShell } from "./models.ts";
 import * as DateTime from "effect/DateTime";
 import type { AtomCommandResult } from "./runtime.ts";
 import type { ThreadStructure, ThreadStructureVisibleTurnItem } from "./models.ts";
+import { turnItemDetailRevision } from "../work-log/itemDetail.ts";
 import { mFallback, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
@@ -63,6 +66,8 @@ export interface ThreadPendingApproval {
   /** Set when T3 Code itself asks to run a repository's push hooks; `detail` is the same in one sentence. */
   readonly pushHooks?: ProviderApprovalPushHooks;
   readonly options?: ReadonlyArray<ProviderApprovalOption>;
+  /** Files a file-change approval touches, from the provider item it gates. */
+  readonly files?: ReadonlyArray<ThreadPendingApprovalFile>;
   readonly responseCapability: "live" | "not_resumable";
   readonly supportsFeedback?: boolean;
 }
@@ -330,6 +335,72 @@ export function fullAccessOverrideExplanation(
       );
 }
 
+export interface ThreadPendingApprovalFile {
+  readonly path: string;
+  readonly source?: {
+    readonly threadId: ThreadId;
+    readonly itemId: TurnItemId;
+    readonly revision: string;
+  };
+  readonly operation?: string;
+  readonly additions?: number;
+  readonly deletions?: number;
+  /** Unified diff of the proposed change, when the provider sent one. */
+  readonly diff?: string;
+}
+
+type TurnItems = ThreadStructure["turnItems"];
+
+function sameNativeItem(
+  left: OrchestrationV2ProviderRef | null,
+  right: OrchestrationV2ProviderRef | null,
+): boolean {
+  return (
+    left !== null &&
+    right !== null &&
+    left.nativeId !== null &&
+    left.driver === right.driver &&
+    left.nativeId === right.nativeId
+  );
+}
+
+/**
+ * A file-change approval gates the provider item that carries the patch, and
+ * both share the provider's native item ref (Codex item ids, Claude tool use ids).
+ */
+function approvalFiles(
+  turnItems: TurnItems,
+  nativeItemRef: OrchestrationV2ProviderRef | null,
+): ThreadPendingApprovalFile[] {
+  const files: ThreadPendingApprovalFile[] = [];
+  for (const item of turnItems) {
+    if (item.type !== "file_change" || !sameNativeItem(item.nativeItemRef, nativeItemRef)) {
+      continue;
+    }
+    const source = {
+      threadId: item.threadId,
+      itemId: item.id,
+      revision: turnItemDetailRevision(item),
+    };
+    if (item.changes !== undefined && item.changes.length > 1) {
+      for (const change of item.changes) {
+        files.push({ path: change.path, operation: change.operation, source });
+      }
+      continue;
+    }
+    const operation = item.changes?.[0]?.operation;
+    files.push({
+      path: item.fileName,
+      source,
+      ...(operation === undefined ? {} : { operation }),
+      ...(item.additions === undefined ? {} : { additions: item.additions }),
+      ...(item.deletions === undefined ? {} : { deletions: item.deletions }),
+      ...(item.diffStr === undefined || item.diffStr.length === 0 ? {} : { diff: item.diffStr }),
+    });
+  }
+  return files;
+}
+
 export interface ThreadUserInputQuestion extends Omit<
   OrchestrationV2UserInputQuestion,
   "multiSelect"
@@ -526,6 +597,10 @@ export function derivePendingThreadRequests(
     const item = projection.turnItems.findLast(
       (candidate) => candidate.type === "approval_request" && candidate.requestId === request.id,
     );
+    const files =
+      request.kind === "file-change" && item !== undefined
+        ? approvalFiles(projection.turnItems, item.nativeItemRef)
+        : [];
     approvals.push({
       requestId: request.id,
       requestKind: request.kind,
@@ -540,6 +615,7 @@ export function derivePendingThreadRequests(
       ...(item?.type === "approval_request" && item.options !== undefined
         ? { options: item.options }
         : {}),
+      ...(files.length > 0 ? { files } : {}),
       responseCapability: responseCapability === "live" ? "live" : "not_resumable",
       ...(request.responseCapability.type === "live" && request.responseCapability.supportsFeedback
         ? { supportsFeedback: true }

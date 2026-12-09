@@ -15,7 +15,7 @@ import { environmentThreadDetails } from "../../state/threads";
 import { EMPTY_SERVER_PROVIDERS, serverEnvironment } from "../../state/server";
 import { MiddleTruncate } from "../ui/middle-truncate";
 import * as DateTime from "effect/DateTime";
-import { WorkLogRow } from "./WorkLog";
+import { WorkLogRow, WorkLogTarget, WorkLogVerb } from "./WorkLog";
 import {
   resolveHandoffEndpoints,
   type HandoffEndpoints,
@@ -53,7 +53,7 @@ import {
   MessageSquareIcon,
 } from "lucide-react";
 
-import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { Tooltip, TooltipTrigger } from "../ui/tooltip";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import {
   applyProviderInstanceSettings,
@@ -85,6 +85,8 @@ export function V2LifecycleRow(props: {
     environmentId?: EnvironmentId,
     intent?: SideThreadOpenIntent,
   ) => void;
+  /** Subagent members listed inside a group header render as flat one-line rows. */
+  readonly subagentLayout?: "card" | "flat";
 }) {
   const { item } = props;
   const gt = useGT();
@@ -159,12 +161,12 @@ export function V2LifecycleRow(props: {
         data-v2-item-type={item.type}
         icon={<T3Wordmark className="size-4 text-icon-muted" aria-hidden />}
         label={
-          <Tooltip>
-            <TooltipTrigger render={<span tabIndex={0} />}>
+          <span className="flex min-w-0 items-baseline gap-1.5">
+            <WorkLogVerb>
               <T>Created thread</T>
-            </TooltipTrigger>
-            <TooltipPopup>{item.title ?? <T>Created thread</T>}</TooltipPopup>
-          </Tooltip>
+            </WorkLogVerb>
+            {item.title ? <WorkLogTarget>{item.title}</WorkLogTarget> : null}
+          </span>
         }
         trailing={
           <InlineButton
@@ -196,6 +198,7 @@ export function V2LifecycleRow(props: {
         threadId={item.childThreadId}
         remote={item.remoteChild}
         onOpenThread={props.onOpenThread}
+        layout={props.subagentLayout ?? "card"}
       />
     );
   }
@@ -456,6 +459,7 @@ function SubagentTimelineLink(props: {
     environmentId?: EnvironmentId,
     intent?: SideThreadOpenIntent,
   ) => void;
+  readonly layout?: "card" | "flat";
   readonly event?: {
     readonly status: OrchestrationV2TurnItem["status"] | null;
     readonly label: string;
@@ -495,7 +499,43 @@ function SubagentTimelineLink(props: {
     startedAt: isoOrNull(agent?.startedAt ?? props.startedAt),
     completedAt: isoOrNull(agent?.completedAt ?? props.completedAt),
   };
-  const content = (
+  const flat = props.layout === "flat";
+  // Group members: status dot, title, status, elapsed, chevron on one line.
+  const flatContent = (
+    <>
+      <span
+        aria-hidden
+        className={cn(
+          "size-1.5 shrink-0 rounded-full",
+          subagentStatusVisual(status ?? liveStatus).dotClass,
+        )}
+      />
+      <span className="min-w-0 truncate text-meta text-foreground">{props.title}</span>
+      {remote !== undefined ? (
+        <span className="min-w-0 truncate text-caption text-dim-foreground">on {remote.label}</span>
+      ) : null}
+      <span
+        className={cn(
+          "shrink-0 text-caption",
+          failed ? "text-error-foreground" : "text-dim-foreground",
+        )}
+      >
+        {statusLabel}
+      </span>
+      <span className="ms-auto shrink-0 text-caption text-dim-foreground tabular-nums">
+        <SubagentElapsed agent={timing} />
+      </span>
+      {open !== null ? (
+        <ChevronRightIcon
+          aria-hidden
+          className="size-3 shrink-0 text-dim-foreground transition-colors group-hover/subagent:text-foreground"
+        />
+      ) : null}
+    </>
+  );
+  const content = flat ? (
+    flatContent
+  ) : (
     <>
       <EnvironmentSubagentAvatar
         environmentId={props.parentRef.environmentId}
@@ -506,11 +546,9 @@ function SubagentTimelineLink(props: {
       />
       <span className="min-w-0 flex-1">
         <span className="flex items-baseline gap-2">
-          <span className="min-w-0 truncate text-xs font-medium text-strong-foreground">
-            {props.title}
-          </span>
+          <span className="min-w-0 truncate text-meta text-strong-foreground">{props.title}</span>
           {remote !== undefined ? (
-            <span className="shrink-0 text-xs text-muted-foreground">
+            <span className="shrink-0 text-meta text-muted-foreground">
               {gt`on ${{ environment: remote.label }}`}
             </span>
           ) : null}
@@ -546,13 +584,15 @@ function SubagentTimelineLink(props: {
       {open !== null ? (
         <ChevronRightIcon
           aria-hidden
-          className="size-3.5 shrink-0 text-dim-foreground transition-colors group-hover/subagent:text-foreground"
+          className="ms-1.5 size-3.5 shrink-0 text-dim-foreground transition-colors group-hover/subagent:text-foreground"
         />
       ) : null}
     </>
   );
-  const className =
-    "group/subagent flex w-full min-w-0 items-center gap-2.5 rounded-row px-2 py-1.5 text-left";
+  // Timeline rows share the tool rows' columns: avatar on the text line, title on the label line.
+  const className = flat
+    ? "group/subagent flex h-[30px] w-full min-w-0 items-center gap-2 rounded-row px-2.5 text-left"
+    : "group/subagent flex w-full min-w-0 items-center gap-1 rounded-row px-1 py-1.5 text-left";
   return (
     <Tooltip>
       <TooltipTrigger

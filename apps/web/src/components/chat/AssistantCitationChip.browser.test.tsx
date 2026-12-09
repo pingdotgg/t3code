@@ -1,6 +1,7 @@
 import { type AssistantCitation, EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts";
 import { useState, type ReactNode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
+import { page } from "vite-plus/test/browser";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
@@ -158,11 +159,7 @@ async function removeSource() {
 }
 
 async function clickButton(label: string) {
-  const button = [...document.querySelectorAll("button")].find(
-    (element) => element.textContent?.trim() === label,
-  );
-  expect(button, `button ${label}`).toBeDefined();
-  await act(async () => button!.click());
+  await page.getByRole("button", { name: label, exact: true }).click();
 }
 
 describe("citation comment source disappearance", () => {
@@ -228,11 +225,11 @@ describe("citation comment discard confirmation", () => {
     expect(document.activeElement).toBe(textarea());
     expect([textarea()!.selectionStart, textarea()!.selectionEnd]).toEqual([2, 8]);
 
-    await clickButton("Cancel");
+    await pressEscape(textarea()!);
     await clickButton("Keep editing");
     expect(document.activeElement).toBe(textarea());
 
-    await clickButton("Cancel");
+    await pressEscape(textarea()!);
     await clickButton("Discard");
     expect(textarea()).toBeNull();
     expect(onSave).not.toHaveBeenCalled();

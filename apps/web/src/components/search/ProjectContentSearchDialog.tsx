@@ -1,7 +1,8 @@
 import { Spinner } from "~/components/ui/spinner";
 import { AuthFilesystemReadScope, type ProjectContentMatch } from "@t3tools/contracts";
 
-import { plural, T, useGT, useMessages } from "gt-react";
+import { T, useGT, useMessages, plural, part } from "gt-react";
+import { CaseSensitiveIcon, RegexIcon, WholeWordIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
 import { useActiveProjectTarget, type ActiveProjectTarget } from "~/hooks/useActiveProjectTarget";
@@ -28,13 +29,6 @@ const VISIBLE_MATCH_WINDOW = 100;
 interface MatchGroup {
   readonly path: string;
   readonly matches: ReadonlyArray<ProjectContentMatch & { readonly resultIndex: number }>;
-}
-
-function splitPath(path: string): { readonly name: string; readonly directory: string } {
-  const separator = path.lastIndexOf("/");
-  return separator === -1
-    ? { name: path, directory: "" }
-    : { name: path.slice(separator + 1), directory: path.slice(0, separator) };
 }
 
 function groupMatches(matches: ReadonlyArray<ProjectContentMatch>): MatchGroup[] {
@@ -73,7 +67,7 @@ function SearchOptionButton(props: {
       }
       label={props.label}
     >
-      <span className="font-mono">{props.children}</span>
+      {props.children}
     </SharedTooltipTrigger>
   );
 }
@@ -170,12 +164,36 @@ function OpenContentSearchDialog(props: {
   };
   const fileCount = matchCounts.size;
   const showSearchStatus =
-    search.canReadFiles &&
-    (search.hasQuery || search.isPending || search.error !== null || search.invalidRegex);
+    search.canReadFiles && (search.isPending || search.error !== null || search.invalidRegex);
+  const resultCount =
+    search.canReadFiles && search.hasQuery && !showSearchStatus
+      ? search.truncated
+        ? gt`${plural(
+            { fileCount },
+            {
+              one: part`${{ results: matches.length.toLocaleString() }}+ results in ${{ files: fileCount.toLocaleString() }} file`,
+              other: part`${{ results: matches.length.toLocaleString() }}+ results in ${{ files: fileCount.toLocaleString() }} files`,
+            },
+          )}`
+        : gt`${plural(
+            { resultCount: matches.length },
+            {
+              one: part`${{ results: matches.length.toLocaleString() }} result`,
+              other: part`${{ results: matches.length.toLocaleString() }} results`,
+            },
+          )} in ${plural(
+            { fileCount },
+            {
+              one: part`${{ files: fileCount.toLocaleString() }} file`,
+              other: part`${{ files: fileCount.toLocaleString() }} files`,
+            },
+          )}`
+      : null;
 
   return (
     <CommandPaletteContent
       aria-label={gt`Search file contents in ${{ project: target.projectName }}`}
+      // Escape returns to the command palette, so the hint says Back rather than the pen's Close.
       escapeLabel={gt`Back`}
       footerActionLabel={gt`Open file`}
       inputAccessory={
@@ -186,8 +204,7 @@ function OpenContentSearchDialog(props: {
             label={gt`Match case`}
             onClick={() => setCaseSensitive((current) => !current)}
           >
-            {/* oxlint-disable-next-line t3code/no-untranslated-copy -- match-case glyph; the label carries the meaning */}
-            {"Aa"}
+            <CaseSensitiveIcon aria-hidden="true" />
           </SearchOptionButton>
           <SearchOptionButton
             active={wholeWord}
@@ -195,7 +212,7 @@ function OpenContentSearchDialog(props: {
             label={gt`Match whole word`}
             onClick={() => setWholeWord((current) => !current)}
           >
-            <span className="underline decoration-2 underline-offset-2">ab</span>
+            <WholeWordIcon aria-hidden="true" />
           </SearchOptionButton>
           <SearchOptionButton
             active={useRegex}
@@ -203,7 +220,7 @@ function OpenContentSearchDialog(props: {
             label={gt`Use regular expression`}
             onClick={() => setUseRegex((current) => !current)}
           >
-            .*
+            <RegexIcon aria-hidden="true" />
           </SearchOptionButton>
         </div>
       }
@@ -235,6 +252,13 @@ function OpenContentSearchDialog(props: {
           }
         },
       }}
+      footerTrailing={
+        resultCount ? (
+          <span className="text-meta text-dim-foreground tabular-nums" aria-live="polite">
+            {resultCount}
+          </span>
+        ) : null
+      }
       mode="none"
       onValueChange={setQuery}
       panelSize="fill"
@@ -249,14 +273,10 @@ function OpenContentSearchDialog(props: {
             </span>
           ) : search.error ? (
             <span className="text-destructive">{search.error}</span>
-          ) : search.invalidRegex ? (
+          ) : (
             <span className="text-destructive">
               <T>Invalid regular expression</T>
             </span>
-          ) : search.truncated ? (
-            gt`${{ results: matches.length.toLocaleString() }}+ results in ${{ files: fileCount.toLocaleString() }} ${plural({ fileCount }, { one: "file", other: "files" })}`
-          ) : (
-            gt`${{ results: matches.length.toLocaleString() }} ${plural({ resultCount: matches.length }, { one: "result", other: "results" })} in ${{ files: fileCount.toLocaleString() }} ${plural({ fileCount }, { one: "file", other: "files" })}`
           )}
         </div>
       ) : null}
@@ -274,63 +294,55 @@ function OpenContentSearchDialog(props: {
       ) : (
         <ScrollArea className="min-h-0 flex-1" scrollFade>
           <div className="py-2">
-            {groups.map((group) => {
-              const path = splitPath(group.path);
-              return (
-                <section className="pb-2" key={group.path}>
-                  <div className="sticky top-0 z-10 flex h-8 items-center gap-2 px-3 text-xs">
-                    <PierreEntryIcon
-                      pathValue={group.path}
-                      kind="file"
-                      theme={resolvedTheme}
-                      className="size-3.5"
-                    />
-                    <span className="font-normal text-muted-foreground">{path.name}</span>
-                    {path.directory ? (
-                      <span className="min-w-0 truncate text-muted-foreground">
-                        {path.directory}
-                      </span>
-                    ) : null}
-                    <span className="ml-auto px-1.5 py-0.5 tabular-nums text-3xs text-dim-foreground">
-                      {matchCounts.get(group.path)}
+            {groups.map((group) => (
+              <section className="pb-2" key={group.path}>
+                <div className="sticky top-0 z-10 flex h-8 items-center gap-2 px-3 text-meta">
+                  <PierreEntryIcon
+                    pathValue={group.path}
+                    kind="file"
+                    theme={resolvedTheme}
+                    className="size-3.5"
+                  />
+                  <span className="min-w-0 truncate text-muted-foreground">{group.path}</span>
+                  <span className="ml-auto px-1.5 py-0.5 tabular-nums text-micro text-dim-foreground">
+                    {matchCounts.get(group.path)}
+                  </span>
+                </div>
+                {group.matches.map((match) => (
+                  <button
+                    type="button"
+                    key={`${match.path}:${match.lineNumber}:${match.resultIndex}`}
+                    ref={
+                      scrollSelectionIntoView && match.resultIndex === selectedIndex
+                        ? scrollSelectedRowIntoView
+                        : undefined
+                    }
+                    className={cn(
+                      "flex h-7 w-full min-w-0 scroll-mt-2 items-center gap-3 px-3 text-left font-mono text-meta rounded-control hover:bg-(--search-hit-fill) disabled:pointer-events-none",
+                      match.resultIndex === selectedIndex &&
+                        "bg-(--search-hit-fill) text-strong-foreground",
+                    )}
+                    disabled={!canOpenMatches}
+                    onMouseEnter={() => {
+                      setScrollSelectionIntoView(false);
+                      setSelectedIndex(match.resultIndex);
+                    }}
+                    onClick={() => openMatch(match)}
+                  >
+                    <span className="w-10 shrink-0 text-right tabular-nums text-(--search-line-number)">
+                      {match.lineNumber}
                     </span>
-                  </div>
-                  {group.matches.map((match) => (
-                    <button
-                      type="button"
-                      key={`${match.path}:${match.lineNumber}:${match.resultIndex}`}
-                      ref={
-                        scrollSelectionIntoView && match.resultIndex === selectedIndex
-                          ? scrollSelectedRowIntoView
-                          : undefined
-                      }
-                      className={cn(
-                        "flex h-7 w-full min-w-0 scroll-mt-2 items-center gap-3 px-3 text-left font-mono text-xs rounded-control hover:bg-(--search-hit-fill) disabled:pointer-events-none",
-                        match.resultIndex === selectedIndex &&
-                          "bg-(--search-hit-fill) text-strong-foreground",
-                      )}
-                      disabled={!canOpenMatches}
-                      onMouseEnter={() => {
-                        setScrollSelectionIntoView(false);
-                        setSelectedIndex(match.resultIndex);
-                      }}
-                      onClick={() => openMatch(match)}
-                    >
-                      <span className="w-10 shrink-0 text-right tabular-nums text-(--search-line-number)">
-                        {match.lineNumber}
-                      </span>
-                      <span className="min-w-0 flex-1 truncate whitespace-pre">
-                        <HighlightedSearchLine
-                          match={match}
-                          path={group.path}
-                          theme={renderedAppearance}
-                        />
-                      </span>
-                    </button>
-                  ))}
-                </section>
-              );
-            })}
+                    <span className="min-w-0 flex-1 truncate whitespace-pre">
+                      <HighlightedSearchLine
+                        match={match}
+                        path={group.path}
+                        theme={renderedAppearance}
+                      />
+                    </span>
+                  </button>
+                ))}
+              </section>
+            ))}
             {matches.length > visibleCount ? (
               <div ref={observeLoadMoreSentinel} className="h-8" aria-hidden="true" />
             ) : null}

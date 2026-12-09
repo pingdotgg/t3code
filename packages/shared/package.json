@@ -196,6 +196,14 @@
       "types": "./src/toolOutput.ts",
       "import": "./src/toolOutput.ts"
     },
+    "./assistantStreaming": {
+      "types": "./src/assistantStreaming.ts",
+      "import": "./src/assistantStreaming.ts"
+    },
+    "./wireProjection": {
+      "types": "./src/wireProjection.ts",
+      "import": "./src/wireProjection.ts"
+    },
     "./appLinks": {
       "types": "./src/appLinks.ts",
       "import": "./src/appLinks.ts"

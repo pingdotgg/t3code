@@ -1,4 +1,4 @@
-import { T, msg, useGT } from "gt-react";
+import { T, msg, useGT, useMessages } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { m, type MessageResolver } from "~/i18n/messages";
 import {
@@ -6,19 +6,20 @@ import {
   type OrchestrationV2LimitRecoveryUpdate,
   type RunId,
 } from "@t3tools/contracts";
-import { type TimestampFormat } from "@t3tools/contracts/settings";
+import type { TimestampFormat } from "@t3tools/contracts/settings";
 import { deadlineStore } from "@t3tools/client-runtime/clock";
 import { limitRecoveryOwnsSnooze } from "@t3tools/client-runtime/state/thread-execution";
 import {
   CHATGPT_USAGE_LIMIT_CODE,
   CHATGPT_WORKSPACE_USAGE_LIMIT_CODE,
 } from "@t3tools/shared/usageLimits";
-import { GaugeIcon } from "lucide-react";
+import { GaugeIcon, TimerIcon } from "lucide-react";
 import { useState } from "react";
 import { useDeadlinePassed } from "../../hooks/useDeadline";
+import { useNowMinute } from "../../hooks/useNowMinute";
 import { OpenAI } from "../Icons";
 import { ChatGptUsageButton } from "../settings/ChatGptUsageButton";
-import { Button, InlineButton } from "../ui/button";
+import { Button } from "../ui/button";
 import { formatUpcomingTimestamp } from "../../timestampFormat";
 import { toastManager } from "../ui/toast";
 import type { ComposerBannerStackItem } from "./ComposerBannerStack";
@@ -37,7 +38,31 @@ type RecoveryProps = {
   resetPassed?: boolean;
   displayPassed?: boolean;
   onChange: (recovery: OrchestrationV2LimitRecoveryUpdate) => Promise<void>;
+  onDismiss?: () => void;
 };
+
+function isAutoResumeScheduled({ runId, resetAt, recovery }: RecoveryProps): boolean {
+  return Boolean(recovery?.runId === runId && recovery.resetAt === resetAt && recovery.autoResume);
+}
+
+function formatTimeUntil(ms: number, resolve: MessageResolver = m): string {
+  const minutes = Math.max(1, Math.ceil(ms / 60_000));
+  const hours = Math.floor(minutes / 60);
+  return hours > 0
+    ? resolve(msg`in ${{ hours }}h ${{ minutes: minutes % 60 }}m`)
+    : resolve(msg`in ${{ minutes }}m`);
+}
+
+/** Counts down to the reset. It re-renders once a minute, never per frame. */
+function ResetCountdown({ resetAt }: { resetAt: string }) {
+  const messages = useMessages();
+  const deadline = Date.parse(resetAt);
+  const passed = useDeadlinePassed(deadline);
+  const remainingMs = deadline - Date.parse(`${useNowMinute()}:00.000Z`);
+  return !passed && remainingMs > 0
+    ? formatTimeUntil(remainingMs, messages)
+    : messages(msg({ context: "the usage limit resets now" })`now`);
+}
 
 function parseEpochMs(isoDate: string | null): number | null {
   if (isoDate === null) return null;
@@ -104,22 +129,43 @@ function usageLimitRecoveryBannerItem(
     ? formatUpcomingTimestamp(shownAt, timestampFormat, undefined, undefined, resolve)
     : null;
   const resetDescription =
-    formattedTime !== null
-      ? resumesUpcoming
-        ? resolve(msg`Resumes ${{ time: formattedTime }}`)
-        : resetPassed
-          ? resolve(msg`Reset ${{ time: formattedTime }}`)
-          : resolve(msg`Resets ${{ time: formattedTime }}`)
-      : resolve(msg("Reset time unavailable; retry manually"));
+    resumesUpcoming && displayAt ? (
+      <ResetCountdown resetAt={displayAt} />
+    ) : formattedTime !== null ? (
+      resetPassed ? (
+        resolve(msg`Reset ${{ time: formattedTime }}`)
+      ) : (
+        resolve(msg`Resets ${{ time: formattedTime }}`)
+      )
+    ) : (
+      resolve(msg("Reset time unavailable; retry manually"))
+    );
+  const dismiss = props.onDismiss
+    ? { dismissLabel: resolve(msg("Dismiss usage limit notice")), onDismiss: props.onDismiss }
+    : {};
   if (!chatGptLimit) {
     return {
       id: `usage-limit-recovery:${runId}`,
       variant: "warning",
       group: "environment",
-      icon: <GaugeIcon />,
-      title: resolve(msg("Usage limit reached")),
+      icon: resumesUpcoming ? <TimerIcon /> : <GaugeIcon />,
+      title:
+        resumesUpcoming && displayAt
+          ? resolve(
+              msg`Resumes ${{
+                time: formatUpcomingTimestamp(
+                  displayAt,
+                  timestampFormat,
+                  undefined,
+                  undefined,
+                  resolve,
+                ),
+              }}`,
+            )
+          : resolve(msg("Usage limit reached")),
       description: resetDescription,
       actions: recoveryActions,
+      ...dismiss,
     };
   }
   // OpenAI's partner guidelines specify this ChatGPT notice and its actions.
@@ -146,15 +192,16 @@ function usageLimitRecoveryBannerItem(
         )}
       </>
     ),
+    ...dismiss,
   };
 }
 
-function RecoveryActions({ runId, resetAt, recovery, snoozedUntil, onChange }: RecoveryProps) {
+function RecoveryActions(props: RecoveryProps) {
+  const { runId, resetAt, recovery, snoozedUntil, onChange } = props;
   const gt = useGT();
   const [pending, setPending] = useState(false);
 
-  const scheduled =
-    recovery?.runId === runId && recovery.resetAt === resetAt && recovery.autoResume;
+  const scheduled = isAutoResumeScheduled(props);
   // The server leaves snoozedUntil in place after the timer wakes the thread,
   // so a snooze whose reset has passed is no longer active.
   const resetPassed = useDeadlinePassed(resetAt === null ? null : Date.parse(resetAt));
@@ -193,8 +240,24 @@ function RecoveryActions({ runId, resetAt, recovery, snoozedUntil, onChange }: R
   }
   // Inline errors would widen the actions column and crush the title.
   return (
-    <span className="flex flex-wrap items-center gap-x-3 gap-y-1 px-1">
-      <InlineButton touchTarget="padded" disabled={pending} onClick={() => void toggle("resume")}>
+    <div className="flex flex-wrap items-center gap-1.5">
+      {/* An active snooze must stay reversible while auto-resume is scheduled. */}
+      {snoozed || !scheduled ? (
+        <Button
+          size="xs"
+          variant="secondary"
+          disabled={pending || (!snoozed && resetPassed)}
+          onClick={() => void toggle("snooze")}
+        >
+          {pending ? gt`Saving...` : snoozed ? gt`Wake now` : gt`Snooze until reset`}
+        </Button>
+      ) : null}
+      <Button
+        size="xs"
+        variant={scheduled ? "secondary" : "default"}
+        disabled={pending}
+        onClick={() => void toggle("resume")}
+      >
         {pending
           ? gt`Saving...`
           : scheduled
@@ -202,14 +265,7 @@ function RecoveryActions({ runId, resetAt, recovery, snoozedUntil, onChange }: R
             : resetPassed
               ? gt`Resume now`
               : gt`Resume at reset`}
-      </InlineButton>
-      <InlineButton
-        touchTarget="padded"
-        disabled={pending || (!snoozed && resetPassed)}
-        onClick={() => void toggle("snooze")}
-      >
-        {pending ? gt`Saving...` : snoozed ? gt`Wake now` : gt`Snooze until reset`}
-      </InlineButton>
-    </span>
+      </Button>
+    </div>
   );
 }

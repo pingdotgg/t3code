@@ -1103,6 +1103,39 @@ it.layer(
   const readFileString = (filePath: string) =>
     Effect.flatMap(Effect.service(FileSystem.FileSystem), (fs) => fs.readFileString(filePath));
 
+  it.effect("reports the last command exit code from shell-integration marks", () =>
+    Effect.gen(function* () {
+      const { manager, ptyAdapter, getEvents } = yield* createManager();
+      yield* manager.open(openInput());
+      const process = ptyAdapter.processes[0];
+      expect(process).toBeDefined();
+      if (!process) return;
+
+      const failed = yield* Deferred.make<void>();
+      const succeeded = yield* Deferred.make<void>();
+      const unsubscribe = yield* manager.subscribe((event) =>
+        event.type === "activity" && event.lastCommandExitCode === 1
+          ? Deferred.succeed(failed, undefined).pipe(Effect.asVoid)
+          : event.type === "activity" &&
+              event.lastCommandExitCode === 0 &&
+              event.hasRunningSubprocess === false
+            ? Deferred.succeed(succeeded, undefined).pipe(Effect.asVoid)
+            : Effect.void,
+      );
+      yield* Effect.addFinalizer(() => Effect.sync(unsubscribe));
+
+      // Split across chunks: the mark must still be read once it completes.
+      process.emitData("fail\r\n\u001b]133;D;");
+      process.emitData("1\u0007\u001b]133;A\u0007$ ");
+      yield* Deferred.await(failed);
+
+      process.emitData("\u001b]633;D;0\u0007$ ");
+      yield* Deferred.await(succeeded);
+      const activityCount = (yield* getEvents).filter((event) => event.type === "activity").length;
+      expect(activityCount).toBe(2);
+    }),
+  );
+
   it.effect("rejects conditional paste chunks when the process has gone", () =>
     Effect.gen(function* () {
       const { manager, ptyAdapter } = yield* createManager();
