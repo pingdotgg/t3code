@@ -19,6 +19,7 @@ import {
   normalizeAntigravityToolCall,
   sanitizeAntigravityToolPayload,
   makeAntigravityReadRepair,
+  makeAntigravityUpdateStepsPlans,
 } from "./AntigravityProtocol.ts";
 import {
   mergeToolCallState,
@@ -101,6 +102,19 @@ describe("native Antigravity subagent tools", () => {
     ]) {
       expect(antigravityRootToolSubagentSessionId(id, rootId)).toBeUndefined();
     }
+    const plans = makeAntigravityUpdateStepsPlans();
+    const workerSteps: EffectAcpSchema.SessionNotification = {
+      sessionId: rootId,
+      update: {
+        sessionUpdate: "tool_call",
+        toolCallId: `${childId}:call_steps`,
+        kind: "other",
+        title: "Run update_steps",
+        status: "in_progress",
+        rawInput: { steps: [{ title: "Worker step", status: "in_progress" }] },
+      },
+    };
+    expect(plans(workerSteps)).toBe(workerSteps);
   });
 });
 

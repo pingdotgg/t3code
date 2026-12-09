@@ -691,6 +691,11 @@ export function makeAntigravityUpdateStepsPlans() {
     if (update.sessionUpdate !== "tool_call" && update.sessionUpdate !== "tool_call_update") {
       return notification;
     }
+    if (
+      antigravityRootToolSubagentSessionId(update.toolCallId, notification.sessionId) !== undefined
+    ) {
+      return notification;
+    }
     const key = `${notification.sessionId}\u0000${update.toolCallId}`;
     if (
       update.title === "Run update_steps" &&

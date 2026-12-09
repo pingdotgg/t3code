@@ -3613,11 +3613,34 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
               },
             ],
           });
-          const { send, startTurn, until, usage, requestPermission, offers } = opened;
+          const { send, startTurn, until, requestPermission, offers } = opened;
 
           yield* startTurn(1, false);
           yield* TestClock.adjust("5 seconds");
           yield* until((event) => event.type === "turn.terminal");
+
+          // An auto-allowed idle worker permission must not wake a phantom root continuation turn.
+          const autoAllowFiber = yield* requestPermission(
+            {
+              sessionId: "mock-session-1",
+              toolCall: {
+                toolCallId: `${swarmWorkerSessionId}:call_edit_inside_idle`,
+                kind: "edit",
+                status: "pending",
+                locations: [{ path: insidePath }],
+              },
+              options: [
+                { optionId: "allow", name: "Allow", kind: "allow_once" },
+                { optionId: "deny", name: "Deny", kind: "reject_once" },
+              ],
+            },
+            { requestId: "idle-auto-allow-1", method: "session/request_permission" },
+          ).pipe(Effect.forkScoped({ startImmediately: true }));
+          yield* opened.acknowledgeResponse("idle-auto-allow-1");
+          assert.deepEqual(yield* Fiber.join(autoAllowFiber), {
+            outcome: { outcome: "selected", optionId: "allow" },
+          });
+          assert.equal(offers.length, 0);
 
           const permissionFiber = yield* requestPermission(
             {
@@ -3653,7 +3676,7 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
             insidePath,
           );
 
-          yield* send(usage);
+          // Settling without a root usage frame verifies worker permission release does not reopen root replyOpen.
           yield* TestClock.adjust("5 seconds");
           yield* until((event) => event.type === "turn.terminal");
         }).pipe(Effect.provide(layerSession)),

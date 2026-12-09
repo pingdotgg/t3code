@@ -4750,7 +4750,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       )
                     : appendToolOutputText(withPaths, text);
           }
-          const merged = mergeToolCallState(previous, toolCall);
+          const rawMerged = mergeToolCallState(previous, toolCall);
+          const merged = flavor.normalizeToolCall?.(rawMerged) ?? rawMerged;
           projectedStatus ??= owner === undefined ? undefined : stoppedToolStatus(owner, merged);
           if (merged.status !== "failed") subagent.interruptedToolIds.delete(key);
           if (projectedStatus === "interrupted") subagent.interruptedToolIds.add(key);
@@ -7732,7 +7733,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         });
 
         const holdingAgentRequest =
-          (generation: number) =>
+          (generation: number, options?: { readonly resumesRootReply?: boolean }) =>
           <A, E, R>(effect: Effect.Effect<A, E, R>) =>
             Effect.suspend(() =>
               !followsAgentWorkState &&
@@ -7756,9 +7757,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                           const context = yield* Ref.get(activeTurn);
                           if (context !== null) yield* settleIdleWork(context);
                           if (context !== null && flavor.wakeOnDetachedRequest) {
-                            // The agent goes on with its reply once the request is answered.
-                            if (flavor.replyEndsWithUsageUpdate === true) context.replyOpen = true;
-                            context.steerBoundary?.onReplyResumed?.();
+                            if (options?.resumesRootReply !== false) {
+                              // The agent goes on with its reply once the request is answered.
+                              if (flavor.replyEndsWithUsageUpdate === true)
+                                context.replyOpen = true;
+                              context.steerBoundary?.onReplyResumed?.();
+                            }
                             yield* rearmDeferredFinalize(context);
                           }
                         }),
@@ -9482,8 +9486,13 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               projectAcpRuntimeSessionUpdate(handlerGeneration, rawNotification),
             );
           }
-          yield* targetRuntime.handleRequestPermission((nativeParams, requestContext) =>
-            Effect.gen(function* () {
+          yield* targetRuntime.handleRequestPermission((nativeParams, requestContext) => {
+            const isMultiplexedWorkerRequest =
+              flavor.extractRootToolSubagentSessionId?.(
+                nativeParams.toolCall.toolCallId,
+                nativeParams.sessionId,
+              ) !== undefined;
+            return Effect.gen(function* () {
               if (
                 postSettleContinuationEnabled &&
                 flavor.wakeOnDetachedRequest &&
@@ -9550,91 +9559,135 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     ? withUnknownChangedPaths(knownTool, request.toolCall.toolCallId)
                     : knownTool,
                 );
+              const canAwaitRequestTurn =
+                followsAgentWorkState ||
+                (postSettleContinuationEnabled && flavor.wakeOnDetachedRequest);
+              const needsTurnOnArrival =
+                dispositionFor(latestRuntimePolicy, policyRequest(params, arrivalTrackedTool)) ===
+                "ask";
+              let awaitedTurn = false;
               if (
-                (followsAgentWorkState &&
-                  dispositionFor(latestRuntimePolicy, policyRequest(params, arrivalTrackedTool)) ===
-                    "ask") ||
-                (postSettleContinuationEnabled && flavor.wakeOnDetachedRequest)
+                (followsAgentWorkState && needsTurnOnArrival) ||
+                (postSettleContinuationEnabled &&
+                  flavor.wakeOnDetachedRequest &&
+                  (!isMultiplexedWorkerRequest || needsTurnOnArrival))
               ) {
                 if (!(yield* awaitRequestTurn(handlerGeneration)))
                   return { outcome: { outcome: "cancelled" } } as const;
+                awaitedTurn = true;
               }
-              const admitted = yield* runRuntimeCallbackAtGeneration(
-                handlerGeneration,
-                Effect.gen(function* () {
-                  const context = followsAgentWorkState
-                    ? yield* Ref.get(activeTurn)
-                    : yield* activeContext;
-                  const admittedTrackedTool =
-                    nativeParams.sessionId === (yield* Ref.get(activeSessionId))
-                      ? lookupTrackedRootTool(
-                          nativeParams.sessionId,
-                          context,
-                          nativeParams.toolCall.toolCallId,
-                        )
-                      : undefined;
-                  const resolvedTrackedTool =
-                    admittedTrackedTool === undefined
-                      ? arrivalTrackedTool
-                      : arrivalTrackedTool === undefined ||
-                          admittedTrackedTool === arrivalTrackedTool
-                        ? admittedTrackedTool
-                        : mergeToolCallState(arrivalTrackedTool, admittedTrackedTool);
-                  const admittedParams =
-                    resolvedTrackedTool === arrivalTrackedTool
-                      ? params
-                      : withTrackedPermissionToolCall(nativeParams, resolvedTrackedTool);
-                  const admittedAnswerableParams =
-                    flavor.answerablePermissionOptions === undefined
-                      ? admittedParams
-                      : {
-                          ...admittedParams,
-                          options: flavor.answerablePermissionOptions(admittedParams),
-                        };
-                  const disposition = dispositionFor(
-                    context?.input.runtimePolicy ?? latestRuntimePolicy,
-                    policyRequest(admittedParams, resolvedTrackedTool),
-                  );
-                  if (disposition === "allow") {
-                    const optionId = selectAutoApprovedPermissionOption(admittedAnswerableParams);
+              const admitPermissionOnce = () =>
+                runRuntimeCallbackAtGeneration(
+                  handlerGeneration,
+                  Effect.gen(function* () {
+                    const currentSessionId = yield* Ref.get(activeSessionId);
+                    if (
+                      postSettleContinuationEnabled &&
+                      flavor.wakeOnDetachedRequest &&
+                      nativeParams.sessionId !== currentSessionId
+                    ) {
+                      return { _tag: "Cancelled" as const };
+                    }
+                    const context =
+                      followsAgentWorkState ||
+                      (isMultiplexedWorkerRequest &&
+                        postSettleContinuationEnabled &&
+                        flavor.wakeOnDetachedRequest)
+                        ? yield* Ref.get(activeTurn)
+                        : yield* activeContext;
+                    const admittedTrackedTool =
+                      nativeParams.sessionId === currentSessionId
+                        ? lookupTrackedRootTool(
+                            nativeParams.sessionId,
+                            context,
+                            nativeParams.toolCall.toolCallId,
+                          )
+                        : undefined;
+                    const resolvedTrackedTool =
+                      admittedTrackedTool === undefined
+                        ? arrivalTrackedTool
+                        : arrivalTrackedTool === undefined ||
+                            admittedTrackedTool === arrivalTrackedTool
+                          ? admittedTrackedTool
+                          : mergeToolCallState(arrivalTrackedTool, admittedTrackedTool);
+                    const admittedParams =
+                      resolvedTrackedTool === arrivalTrackedTool
+                        ? params
+                        : withTrackedPermissionToolCall(nativeParams, resolvedTrackedTool);
+                    const admittedAnswerableParams =
+                      flavor.answerablePermissionOptions === undefined
+                        ? admittedParams
+                        : {
+                            ...admittedParams,
+                            options: flavor.answerablePermissionOptions(admittedParams),
+                          };
+                    const disposition = dispositionFor(
+                      context?.input.runtimePolicy ?? latestRuntimePolicy,
+                      policyRequest(admittedParams, resolvedTrackedTool),
+                    );
+                    if (disposition === "allow") {
+                      const optionId = selectAutoApprovedPermissionOption(admittedAnswerableParams);
+                      return {
+                        _tag: "Immediate" as const,
+                        response:
+                          optionId === undefined
+                            ? ({ outcome: { outcome: "cancelled" } } as const)
+                            : ({ outcome: { outcome: "selected", optionId } } as const),
+                      };
+                    }
+                    if (disposition === "deny") {
+                      const optionId = selectPermissionOptionId(
+                        admittedAnswerableParams,
+                        "decline",
+                      );
+                      return {
+                        _tag: "Immediate" as const,
+                        response:
+                          optionId === undefined
+                            ? ({ outcome: { outcome: "cancelled" } } as const)
+                            : ({ outcome: { outcome: "selected", optionId } } as const),
+                      };
+                    }
+                    if (
+                      (yield* Ref.get(activeTurn)) === null &&
+                      !awaitedTurn &&
+                      canAwaitRequestTurn
+                    ) {
+                      return { _tag: "NeedTurn" as const };
+                    }
+                    const approvalContext = yield* activeContext;
+                    if (approvalContext !== null) {
+                      yield* applySteerBoundaryPermissionRequest(approvalContext, admittedParams);
+                    }
                     return {
-                      _tag: "Immediate" as const,
-                      response:
-                        optionId === undefined
-                          ? ({ outcome: { outcome: "cancelled" } } as const)
-                          : ({ outcome: { outcome: "selected", optionId } } as const),
+                      _tag: "Pending" as const,
+                      params: admittedParams,
+                      answerableParams: admittedAnswerableParams,
+                      pending: yield* beginApprovalRequest(
+                        approvalContext,
+                        admittedParams,
+                        handlerGeneration,
+                        transportRequestId,
+                        resolvedTrackedTool,
+                      ),
                     };
-                  }
-                  if (disposition === "deny") {
-                    const optionId = selectPermissionOptionId(admittedAnswerableParams, "decline");
-                    return {
-                      _tag: "Immediate" as const,
-                      response:
-                        optionId === undefined
-                          ? ({ outcome: { outcome: "cancelled" } } as const)
-                          : ({ outcome: { outcome: "selected", optionId } } as const),
-                    };
-                  }
-                  const approvalContext = yield* activeContext;
-                  if (approvalContext !== null) {
-                    yield* applySteerBoundaryPermissionRequest(approvalContext, admittedParams);
-                  }
-                  return {
-                    _tag: "Pending" as const,
-                    params: admittedParams,
-                    answerableParams: admittedAnswerableParams,
-                    pending: yield* beginApprovalRequest(
-                      approvalContext,
-                      admittedParams,
-                      handlerGeneration,
-                      transportRequestId,
-                      resolvedTrackedTool,
-                    ),
-                  };
-                }),
-              );
+                  }),
+                );
+              let admitted = yield* admitPermissionOnce();
               if (Option.isNone(admitted)) {
                 return yield* Effect.never;
+              }
+              if (admitted.value._tag === "NeedTurn") {
+                if (!(yield* awaitRequestTurn(handlerGeneration)))
+                  return { outcome: { outcome: "cancelled" } } as const;
+                awaitedTurn = true;
+                admitted = yield* admitPermissionOnce();
+                if (Option.isNone(admitted)) {
+                  return yield* Effect.never;
+                }
+              }
+              if (admitted.value._tag === "NeedTurn" || admitted.value._tag === "Cancelled") {
+                return { outcome: { outcome: "cancelled" } } as const;
               }
               if (admitted.value._tag === "Immediate") {
                 const response = admitted.value.response;
@@ -9717,9 +9770,11 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     cause,
                   }),
               ),
-              holdingAgentRequest(handlerGeneration),
-            ),
-          );
+              holdingAgentRequest(handlerGeneration, {
+                resumesRootReply: !isMultiplexedWorkerRequest,
+              }),
+            );
+          });
           yield* targetRuntime.handleElicitation((params, requestContext) =>
             Effect.gen(function* () {
               const transportRequestId = requestContext.requestId;
