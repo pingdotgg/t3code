@@ -15,6 +15,7 @@ final class MCPAppHost {
     private var ready = false
     var post: ((JSON) -> Void)?
     var close: (() -> Void)?
+    weak var inlineOutput: InlineOutput?
 
     init(
         app: MCPApp, rpc: RPCClient, canOperate: Bool, conversation: OutputConversation?,
@@ -74,9 +75,18 @@ final class MCPAppHost {
         return value
     }
 
+    func setInline(_ inline: Bool) {
+        guard inlineOutput != nil else { return }
+        update("availableDisplayModes", ["inline", "fullscreen"])
+        update("displayMode", inline ? "inline" : "fullscreen")
+    }
+
     func resize(_ size: CGSize) {
         guard size.width > 0, size.height > 0 else { return }
-        update("containerDimensions", ["width": .number(size.width), "height": .number(size.height)])
+        let bounds: JSON = context["displayMode"] == "inline"
+            ? ["width": .number(size.width), "maxHeight": .number(InlineOutput.maximum)]
+            : ["width": .number(size.width), "height": .number(size.height)]
+        update("containerDimensions", bounds)
     }
 
     private func update(_ key: String, _ value: JSON) {
@@ -111,6 +121,9 @@ final class MCPAppHost {
         let id = message["id"]
         if id == .null {
             if method == "ui/notifications/request-teardown" { close?() }
+            if ready, method == "ui/notifications/size-changed", let height = message["params"]["height"].double {
+                inlineOutput?.resize(to: height)
+            }
             if method == "ui/notifications/initialized", initialized, !ready {
                 ready = true
                 notify("ui/notifications/tool-input", ["arguments": app.input])
@@ -130,7 +143,13 @@ final class MCPAppHost {
                     "hostCapabilities": capabilities, "hostContext": context,
                 ])
         case "ping": reply(id, [:])
-        case "ui/request-display-mode": reply(id, ["mode": "fullscreen"])
+        case "ui/request-display-mode":
+            // Only the native expand button can put a document over the conversation.
+            if ready, message["params"]["mode"] == "inline", inlineOutput?.collapse() == true {
+                reply(id, ["mode": "inline"])
+            } else {
+                reply(id, ["mode": context["displayMode"]])
+            }
         case "tools/call", "resources/read", "ui/open-link", "ui/message", "ui/update-model-context",
             "ui/download-file":
             guard ready, requests.count < 16, requests[id] == nil else {

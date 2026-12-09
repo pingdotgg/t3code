@@ -16,6 +16,8 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
     var canRewind: ((TimelineItem) -> Bool)?
     var onRewind: ((TimelineItem) -> Void)?
     var onOpenAttachment: ((JSON, [JSON]) -> Void)?
+    var makeOutput: ((TimelineItem) -> InlineOutput?)?
+    private var output: InlineOutput?
     var loadItem: ((String) async throws -> JSON)?
     var thumbnail: ((JSON) async -> UIImage?)? {
         didSet { viewIfLoaded?.setNeedsLayout() }
@@ -352,6 +354,7 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
     }
 
     func reset() {
+        closeOutput()
         findSession?.close()
         lastQuery = nil
         restoring = nil
@@ -400,6 +403,13 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
         let top = hasEarlier ? (cursor ?? items.first?.id ?? "") : nil
         let samePrefix = order != nil && self.order == order && pages.top == top && pages.gaps == gaps &&
             previousCount > 0 && previousCount <= items.count
+        if let output, let index = indices[output.row] {
+            let before = rows[index].body(in: self.items)
+            let after = samePrefix ? rows[index].body(in: items) : items.first { $0.id == before?.id }
+            if before !== after, after?.attachments.first != output.file || after?.raw != before?.raw {
+                closeOutput(output)
+            }
+        }
         let updateIndex = messageIndex != nil && (!samePrefix || previousCount != items.count ||
             self.loading != loading || self.isCached != isCached)
         let visibilityChanged = visibilityRevision.changed(from: self.visibilityRevision, in: filter.mode)
@@ -484,6 +494,10 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
         }
         filter = TimelineFilter(filter.mode, items: items, activeRun: activeRun, revealed: filter.revealed)
         let next = TimelineRow.build(items, earlier: pages.top != nil, open: &open, filter: filter, pages: pages)
+        if let output, !next.contains(where: { $0.id == output.row }) {
+            self.output = nil
+            output.stop()
+        }
         let oldCount = rows.count
         var start = 0
         while start < min(oldCount, next.count), rows[start].id == next[start].id { start += 1 }
@@ -514,10 +528,47 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
     private func height(for row: TimelineRow) -> CGFloat {
         let item = row.body(in: items)
         let text = item.flatMap { texts[$0.id] ?? resumeText[$0.id] }
+        let extra = outputHeight(row)
         // Reverting a tall row to its estimate during a cache miss would clamp
         // the reading offset before the worker can restore the measured height.
-        if text == nil, let item, !item.text.isEmpty, let height = evictedHeights[item.id] { return height }
-        return row.height(in: items, metrics: metrics, text: text)
+        if text == nil, let item, !item.text.isEmpty, let height = evictedHeights[item.id] { return height + extra }
+        return row.height(in: items, metrics: metrics, text: text) + extra
+    }
+
+    private func outputHeight(_ row: TimelineRow) -> CGFloat {
+        guard let output, output.row == row.id else { return 0 }
+        return output.height
+    }
+
+    private func toggleOutput(_ row: TimelineRow.ID, file: JSON) {
+        guard let index = indices[row], let item = rows[index].body(in: items),
+              item.attachments.first == file, let makeOutput else { return }
+        let previous = output
+        if previous?.row == row { closeOutput(); return }
+        guard let next = makeOutput(item) else { return }
+        beginReading()
+        previous?.stop()
+        output = next
+        let changed = [previous?.row, row].compactMap { $0 }.compactMap { indices[$0] }
+        refresh(measured: changed)
+        next.attach(to: self)
+        // Reveal the document without moving its title above the reading area.
+        let top = layout.frames.top(index) - list.contentInset.top
+        let bottom = layout.frames.top(index) + layout.frames.height(index) - viewport.height + list.contentInset.bottom
+        let target = min(top, bottom)
+        if target > list.contentOffset.y { jump(to: target) }
+    }
+
+    func resizeOutput(_ current: InlineOutput) {
+        guard output === current, let index = indices[current.row] else { return }
+        refresh(measured: [index])
+    }
+
+    func closeOutput(_ current: InlineOutput? = nil) {
+        guard let output, current == nil || current === output else { return }
+        self.output = nil
+        output.stop()
+        if let index = indices[output.row] { refresh(measured: [index]) }
     }
 
     private var bottom: CGFloat {
@@ -869,6 +920,7 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
 
     override func didReceiveMemoryWarning() {
         super.didReceiveMemoryWarning()
+        if let output, !output.fullscreen, output.view.window == nil { closeOutput() }
         resumeText.removeAll()
         previousWidths.removeAll()
         trimTextCache(keeping: nearby, count: texts.count)
@@ -881,7 +933,7 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
             return window.contains(index) ? nil : (id, abs(index - middle))
         }
         for (id, _) in candidates.sorted(by: { $0.1 > $1.1 }).prefix(count) {
-            if let index = indices[.item(id)] { evictedHeights[id] = layout.frames.height(index) }
+            if let index = indices[.item(id)] { evictedHeights[id] = layout.frames.height(index) - outputHeight(rows[index]) }
             previousWidths[id] = nil
             texts[id] = nil
         }
@@ -923,6 +975,9 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
         cell.fileMenu = fileMenu
         cell.onRead = { [weak self] in self?.beginReading() }
         cell.openAttachment = onOpenAttachment
+        if makeOutput != nil, let item, !item.attachments.isEmpty, item.raw["type"] == "dynamic_tool" {
+            cell.openAttachment = { [weak self] file, _ in self?.toggleOutput(row.id, file: file) }
+        }
         cell.thumbnail = thumbnail
         cell.workspaceThumbnail = workspaceThumbnail
         cell.quote = onQuote
@@ -938,6 +993,7 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
         }
         cell.configure(header: header, item: item, text: text, metrics: metrics, waitForFormatting: followsEnd || restoring != nil,
                        userExpansion: row.userExpansion(in: items, metrics: metrics, text: text))
+        cell.showOutput(output?.row == row.id ? output : nil)
         if text == nil || text?.hasAccessories == true { updateViewport(cell, at: index) }
         cell.showMatch(item?.id == match?.id ? match?.range : nil)
     }
@@ -995,7 +1051,7 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
         guard case .item = row.id else { return nil }
         let item = items[row.range.lowerBound]
         let cell = collectionView.cellForItem(at: indexPath) as? TimelineCell
-        if cell?.hitsCodeAccessory(at: point, in: collectionView) == true { return nil }
+        if cell?.hitsCodeAccessory(at: point, in: collectionView) == true || cell?.hitsOutput(at: point, in: collectionView) == true { return nil }
         if let menu = cell?.fileMenu(at: point, in: collectionView) {
             return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { _ in menu }
         }

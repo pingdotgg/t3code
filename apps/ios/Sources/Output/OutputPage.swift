@@ -10,6 +10,7 @@ final class OutputPage: NSObject, WKNavigationDelegate, WKUIDelegate {
     private var document: String?
     private var initial = true
     private var frameStarted = false
+    var onLoad: (() -> Void)?
     var onError: ((String) -> Void)?
 
     init(data: Data, interactive: Bool, actions: OutputActions, host: MCPAppHost? = nil) async throws {
@@ -96,6 +97,10 @@ final class OutputPage: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 
     func resize() { host?.resize(web.bounds.size) }
+    func setInline(_ inline: Bool) {
+        host?.setInline(inline)
+        resize()
+    }
 
     func stop() {
         host?.stop()
@@ -109,6 +114,7 @@ final class OutputPage: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        onLoad?()
         guard let document else { return }
         self.document = nil
         resize()

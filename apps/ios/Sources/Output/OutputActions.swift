@@ -39,9 +39,19 @@ final class OutputActions: NSObject, UIDocumentPickerDelegate, UIAdaptivePresent
 
     private func present(_ controller: UIViewController) async throws -> Decision {
         try Task.checkCancellation()
-        guard let presenter, presenter.viewIfLoaded?.window != nil, presenter.presentedViewController == nil,
+        guard let presenter, let view = presenter.viewIfLoaded, view.window != nil, presenter.presentedViewController == nil,
             !presenter.isBeingDismissed, decision == nil
         else { throw CancellationError() }
+        // The cover editor can hide its chat without removing it from the window.
+        var visible = view.bounds
+        var ancestor: UIView? = view
+        while let current = ancestor {
+            guard !current.isHidden, current.alpha > 0 else { throw CancellationError() }
+            if current.clipsToBounds { visible = visible.intersection(current.bounds) }
+            guard !visible.isEmpty else { throw CancellationError() }
+            ancestor = current.superview
+            visible = current.convert(visible, to: ancestor)
+        }
         let result: Decision = await withCheckedContinuation { continuation in
             decision = continuation
             prompt = controller

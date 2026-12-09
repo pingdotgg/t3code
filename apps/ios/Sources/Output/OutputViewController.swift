@@ -25,6 +25,98 @@ extension RichToolOutput {
     }
 }
 
+// Keep one document alive as its row scrolls out of view or expands to full screen.
+// The cell owns only the space. The timeline owns the controller and the sandbox.
+@MainActor
+final class InlineOutput {
+    let view = UIView()
+    let row: TimelineRow.ID
+    let file: JSON
+    private let page: OutputViewController
+    private let navigation: UINavigationController
+    private weak var timeline: TimelineViewController?
+    private(set) var fullscreen = false
+    private(set) var height: CGFloat
+    static let maximum: CGFloat = 420
+
+    init?(item: TimelineItem, rpc: RPCClient, environment: SavedEnvironment, machine: String,
+          conversation: OutputConversation?) {
+        guard item.raw["type"] == "dynamic_tool", let file = item.attachments.first,
+              file["htmlRender"] == true || file["resultItem"] == item.raw["id"],
+              let id = file["id"].string, let name = file["name"].string else { return nil }
+        self.file = file
+        row = .item(item.id)
+        height = Self.height(for: item.raw["output"]["htmlRender"]["height"].double ?? Self.maximum)
+        page = OutputViewController(name: name, attachmentID: id, rpc: rpc, environment: environment,
+                                    file: file, conversation: conversation)
+        page.navigationItem.setTitle(name, machine: machine)
+        navigation = UINavigationController(rootViewController: page)
+        navigation.modalPresentationStyle = .overFullScreen
+        page.inlineOutput = self
+    }
+
+    private static func height(for points: CGFloat) -> CGFloat {
+        52 + min(maximum, max(80, points.rounded()))
+    }
+
+    func resize(to points: CGFloat) {
+        guard !fullscreen, points.isFinite, view.window != nil else { return }
+        let next = Self.height(for: points)
+        guard height != next else { return }
+        height = next
+        timeline?.resizeOutput(self)
+    }
+
+    func attach(to timeline: TimelineViewController) {
+        self.timeline = timeline
+        fullscreen = false
+        navigation.setNavigationBarHidden(true, animated: false)
+        timeline.addChild(navigation)
+        navigation.view.frame = view.bounds
+        navigation.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        view.addSubview(navigation.view)
+        navigation.didMove(toParent: timeline)
+        page.updateDisplayMode()
+    }
+
+    private func detach() {
+        guard navigation.parent != nil else { return }
+        navigation.willMove(toParent: nil)
+        navigation.view.removeFromSuperview()
+        navigation.removeFromParent()
+    }
+
+    func expand() {
+        guard let timeline, !fullscreen, view.window != nil, timeline.presentedViewController == nil,
+              timeline.transitionCoordinator == nil, navigation.presentedViewController == nil else { return }
+        fullscreen = true
+        detach()
+        navigation.setNavigationBarHidden(false, animated: false)
+        page.updateDisplayMode()
+        timeline.present(navigation, animated: true)
+    }
+
+    @discardableResult func collapse() -> Bool {
+        guard fullscreen, !navigation.isBeingDismissed, !navigation.isBeingPresented,
+              navigation.presentedViewController == nil else { return false }
+        navigation.dismiss(animated: true) { [weak self] in
+            guard let self, let timeline else { return }
+            attach(to: timeline)
+        }
+        return true
+    }
+
+    func close() { timeline?.closeOutput(self) }
+
+    func stop() {
+        timeline = nil
+        page.stop()
+        if fullscreen { navigation.dismiss(animated: false) }
+        detach()
+        view.removeFromSuperview()
+    }
+}
+
 private final class OutputViewController: UIViewController {
     private enum Mode {
         case interactive, result, preview, source
@@ -54,6 +146,10 @@ private final class OutputViewController: UIViewController {
     private var download: Task<LocalAsset, Error>?
     private var page: OutputPage?
     private lazy var actions = OutputActions(self)
+    weak var inlineOutput: InlineOutput?
+    private let expand = UIButton(type: .system)
+    private let bar = UIStackView()
+    private var modeConstraints: [NSLayoutConstraint] = []
 
     init(
         name: String, attachmentID: String, rpc: RPCClient, environment: SavedEnvironment,
@@ -88,12 +184,35 @@ private final class OutputViewController: UIViewController {
 
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
-        if navigationController?.isBeingDismissed == true || navigationController?.presentingViewController == nil {
-            task?.cancel()
-            download?.cancel()
-            page?.stop()
-            actions.cancel()
+        if inlineOutput == nil, navigationController?.isBeingDismissed == true || navigationController?.presentingViewController == nil {
+            stop()
         }
+    }
+
+    func stop() {
+        task?.cancel()
+        download?.cancel()
+        page?.stop()
+        actions.cancel()
+    }
+
+    func updateDisplayMode() {
+        guard isViewLoaded else { return }
+        let inline = inlineOutput?.fullscreen == false
+        expand.isHidden = !inline
+        // The timeline already clears the keyboard. A keyboard guide inside a scrolling
+        // row can collapse the document to zero height when its position changes.
+        let safe = view.safeAreaLayoutGuide
+        let bottom = inline ? view.bottomAnchor : view.keyboardLayoutGuide.topAnchor
+        NSLayoutConstraint.deactivate(modeConstraints)
+        modeConstraints = [
+            bar.topAnchor.constraint(equalTo: inline ? view.topAnchor : safe.topAnchor),
+            bar.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: inline ? 0 : 16),
+            bar.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: inline ? 0 : -16),
+            body.view.bottomAnchor.constraint(equalTo: bottom),
+        ]
+        NSLayoutConstraint.activate(modeConstraints)
+        page?.setInline(inline)
     }
 
     override func viewDidLoad() {
@@ -102,7 +221,8 @@ private final class OutputViewController: UIViewController {
         navigationItem.leftBarButtonItem = UIBarButtonItem(
             systemItem: .close,
             primaryAction: UIAction { [weak self] _ in
-                self?.dismiss(animated: true)
+                if let output = self?.inlineOutput { output.collapse() }
+                else { self?.dismiss(animated: true) }
             })
         let export = UIBarButtonItem(
             image: UIImage(systemName: "square.and.arrow.down"),
@@ -120,22 +240,31 @@ private final class OutputViewController: UIViewController {
         navigationItem.rightBarButtonItems = [export, find]
         picker.selectedSegmentIndex = 0
         picker.addTarget(self, action: #selector(showMode), for: .valueChanged)
-        picker.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(picker)
+        expand.setImage(UIImage(systemName: "arrow.up.left.and.arrow.down.right"), for: .normal)
+        expand.accessibilityLabel = String(localized: "Full screen")
+        expand.addAction(UIAction { [weak self] _ in self?.inlineOutput?.expand() }, for: .touchUpInside)
+        bar.addArrangedSubview(picker)
+        bar.addArrangedSubview(expand)
+        bar.alignment = .center
+        bar.spacing = 4
+        bar.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(bar)
         addChild(body)
         body.view.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(body.view)
         body.didMove(toParent: self)
         let safe = view.safeAreaLayoutGuide
         NSLayoutConstraint.activate([
-            picker.topAnchor.constraint(equalTo: safe.topAnchor, constant: 4),
-            picker.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: 16),
-            picker.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -16),
-            body.view.topAnchor.constraint(equalTo: picker.bottomAnchor, constant: 8),
+            bar.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
+            expand.heightAnchor.constraint(equalToConstant: 44),
+            body.view.topAnchor.constraint(equalTo: bar.bottomAnchor, constant: 8),
             body.view.leadingAnchor.constraint(equalTo: safe.leadingAnchor),
             body.view.trailingAnchor.constraint(equalTo: safe.trailingAnchor),
-            body.view.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor),
         ])
+        updateDisplayMode()
+        let target = expand.widthAnchor.constraint(equalToConstant: 44)
+        target.priority = .defaultHigh
+        target.isActive = true
         text.isEditable = false
         text.isFindInteractionEnabled = true
         text.backgroundColor = .black
@@ -156,10 +285,9 @@ private final class OutputViewController: UIViewController {
     }
 
     private func display(_ content: UIView) {
-        body.contentUnavailableConfiguration = nil
         content.frame = body.view.bounds
         content.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        body.view.addSubview(content)
+        body.view.insertSubview(content, at: 0)
     }
 
     private func displayText(_ value: String, partial: Bool = false) {
@@ -168,6 +296,7 @@ private final class OutputViewController: UIViewController {
         navigationItem.prompt = clipped ? String(localized: "Showing the first 512 KB.") : nil
         text.text = clipped ? String(decoding: value.utf8.prefix(limit), as: UTF8.self) : value
         text.setContentOffset(.zero, animated: false)
+        body.contentUnavailableConfiguration = nil
         display(text)
     }
 
@@ -179,7 +308,11 @@ private final class OutputViewController: UIViewController {
         text.removeFromSuperview()
         let mode = modes[picker.selectedSegmentIndex]
         navigationItem.prompt = mode == .preview ? String(localized: "Static preview. Scripts are off.") : nil
-        body.contentUnavailableConfiguration = UIContentUnavailableConfiguration.loading()
+        var loading = UIContentUnavailableConfiguration.empty()
+        loading.text = String(localized: "Loading output…")
+        loading.textProperties.font = .preferredFont(forTextStyle: .subheadline)
+        loading.textProperties.color = .secondaryLabel
+        body.contentUnavailableConfiguration = loading
         task = Task { [weak self] in
             do {
                 try await self?.load(mode)
@@ -230,8 +363,11 @@ private final class OutputViewController: UIViewController {
                 conversation: conversation, network: network, actions: actions)
             host?.close = { [weak self] in
                 self?.actions.cancel()
-                self?.navigationController?.dismiss(animated: true)
+                if let output = self?.inlineOutput { output.close() }
+                else { self?.navigationController?.dismiss(animated: true) }
             }
+            host?.inlineOutput = inlineOutput
+            host?.setInline(inlineOutput?.fullscreen == false)
         } else {
             local = try await attachment()
         }
@@ -243,6 +379,10 @@ private final class OutputViewController: UIViewController {
         }
         let page = try await OutputPage(data: bytes, interactive: mode == .interactive, actions: actions, host: host)
         try Task.checkCancellation()
+        page.onLoad = { [weak self, weak page] in
+            guard let self, self.page === page else { return }
+            body.contentUnavailableConfiguration = nil
+        }
         page.onError = { [weak self, weak page] message in
             guard let self, self.page === page else { return }
             page?.stop()

@@ -447,6 +447,7 @@ final class ChatController: UIViewController, UIGestureRecognizerDelegate {
 
     func stop() {
         if subscription != nil { workspace?.rememberVisibleText(of: self) }
+        timeline.closeOutput()
         opening = nil
         subscription?.cancel()
         subscription = nil
@@ -500,6 +501,11 @@ final class ChatController: UIViewController, UIGestureRecognizerDelegate {
             guard let self else { return }
             RichToolOutput.present(item, siblings: siblings, rpc: rpc, environment: environment, machine: machineName,
                                    from: navigationController?.topViewController ?? self, conversation: outputConversation)
+        }
+        timeline.makeOutput = { [weak self] item in
+            guard let self, isChatVisible else { return nil }
+            return InlineOutput(item: item, rpc: rpc, environment: environment, machine: machineName,
+                                conversation: outputConversation)
         }
         timeline.onSelectItem = { [weak self] item in
             if item.raw["type"] == "proposed_plan", let id = item.raw["planId"].string { self?.prompts.presentPlan(id) }

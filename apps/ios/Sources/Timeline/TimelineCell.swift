@@ -44,6 +44,8 @@ final class TimelineCell: UICollectionViewCell, UITextViewDelegate {
     private var more: UIButton?
     private var userExpansion: Bool?
     private var files: [UIButton] = []
+    private var outputView: UIView?
+    private var outputHeight: CGFloat = 0
     private var downloads: [Task<Void, Never>] = []
     private var metrics = TimelineMetrics(width: 0, category: .large)
     private var header: TimelineRow.Header?
@@ -92,11 +94,35 @@ final class TimelineCell: UICollectionViewCell, UITextViewDelegate {
             contentView.insertSubview(body, aboveSubview: bubble)
         } else {
             body.removeFromSuperview()
+            showOutput(nil)
         }
+    }
+
+    func showOutput(_ output: InlineOutput?) {
+        let view = output?.view
+        let height = output?.height ?? 0
+        guard view !== outputView || height != outputHeight else { return }
+        outputHeight = height
+        if view !== outputView {
+            if outputView?.superview === contentView { outputView?.removeFromSuperview() }
+            outputView = view
+            if let view { contentView.addSubview(view) }
+            if let button = files.first {
+                button.accessibilityValue = view == nil ? String(localized: "Collapsed") : String(localized: "Expanded")
+                button.configuration?.image = UIImage(systemName: view == nil ? "doc.richtext" : "chevron.up")
+            }
+        }
+        setNeedsLayout()
+    }
+
+    func hitsOutput(at point: CGPoint, in collection: UICollectionView) -> Bool {
+        guard let outputView else { return false }
+        return outputView.bounds.contains(outputView.convert(point, from: collection))
     }
 
     override func prepareForReuse() {
         super.prepareForReuse()
+        showOutput(nil)
         showMatch(nil)
         body.selectedRange = NSRange(location: 0, length: 0)
         if text?.hasAccessories == true {
@@ -289,6 +315,7 @@ final class TimelineCell: UICollectionViewCell, UITextViewDelegate {
     }
 
     private func updateFiles(_ attachments: [JSON]) {
+        showOutput(nil)
         downloads.forEach { $0.cancel() }
         downloads.removeAll()
         files.forEach { $0.removeFromSuperview() }
@@ -333,7 +360,7 @@ final class TimelineCell: UICollectionViewCell, UITextViewDelegate {
         let y = headerHeight + (user ? 19 : 10)
         let attachments = item.attachments.reduce(CGFloat.zero) { $0 + metrics.attachmentHeight($1) }
         let footer = more == nil ? 0 : metrics.actionHeight
-        let height = max(0, contentView.bounds.height - y - (user ? 19 : 10) - attachments - footer)
+        let height = max(0, contentView.bounds.height - y - (user ? 19 : 10) - attachments - footer - outputHeight)
         bubble.frame = CGRect(x: x - inset, y: headerHeight + 9, width: width + 2 * inset,
                               height: max(0, contentView.bounds.height - headerHeight - 18))
         let start = min(previewTop ?? 0, height)
@@ -362,6 +389,7 @@ final class TimelineCell: UICollectionViewCell, UITextViewDelegate {
             button.frame = CGRect(x: x, y: next, width: width, height: fileHeight)
             next += fileHeight
         }
+        outputView?.frame = CGRect(x: x, y: next, width: width, height: outputHeight)
     }
 
     func textView(_ textView: UITextView, primaryActionFor textItem: UITextItem, defaultAction: UIAction) -> UIAction? {
