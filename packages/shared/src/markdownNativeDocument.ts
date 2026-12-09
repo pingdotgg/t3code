@@ -246,18 +246,26 @@ function anchorMarkdown(tags: readonly string[]): AnchorState {
 const REST_OF_LINE_BLANK = /[^\S\r\n]*(?:\r|\n|$)/y;
 const BACKTICK_FENCE_INFO = /[^`\r\n]*(?:\r|\n|$)/y;
 
-function indentWidth(text: string): number {
-  let width = 0;
+function indentWidth(text: string, column = 0): number {
+  let width = column;
   for (const char of text) width += char === "\t" ? 4 - (width % 4) : 1;
-  return width;
+  return width - column;
 }
 
 function fenceContainerWidth(prefix: string): number {
   let width = 0;
+  let column = 0;
+  let offset = 0;
+  const columnAt = (end: number) => {
+    while (offset < end) {
+      column += prefix[offset++] === "\t" ? 4 - (column % 4) : 1;
+    }
+    return column;
+  };
   for (const marker of prefix.matchAll(/(>|[-+*]|\d{1,9}[.)])([ \t]*)/g)) {
-    if (indentWidth(prefix.slice(0, marker.index)) - width > 3) return -1;
-    const start = indentWidth(prefix.slice(0, marker.index + marker[1]!.length));
-    const padding = indentWidth(prefix.slice(0, marker.index + marker[0].length)) - start;
+    if (columnAt(marker.index) - width > 3) return -1;
+    const start = columnAt(marker.index + marker[1]!.length);
+    const padding = columnAt(marker.index + marker[0].length) - start;
     width = start + (marker[1] === ">" ? (padding > 0 ? 1 : 0) : padding > 4 ? 1 : padding);
   }
   return width;
@@ -966,11 +974,20 @@ export function markdownCodeRanges(markdown: string): ReadonlyArray<readonly [nu
     } else if ("children" in node) node.children.forEach(visit);
   };
   if (codeSource !== source) {
-    const visitHtml = (node: MarkdownNode) => {
+    const visitOriginal = (node: MarkdownNode) => {
       if (node.type === "html") visit(node);
-      else if ("children" in node) node.children.forEach(visitHtml);
+      else if (node.type === "code" && node.position) {
+        const offset = node.position.start.offset!;
+        let lineStart = offset;
+        while (lineStart > 0 && source[lineStart - 1] !== "\n" && source[lineStart - 1] !== "\r")
+          lineStart -= 1;
+        const column = indentWidth(source.slice(lineStart, offset));
+        const indent = /^[ \t]*/.exec(source.slice(offset))![0];
+        // Fences follow the transparent parse, so raw HTML cannot swallow a closing fence.
+        if (indentWidth(indent, column) >= 4) visit(node);
+      } else if ("children" in node) node.children.forEach(visitOriginal);
     };
-    visitHtml(parse(source));
+    visitOriginal(parse(source));
   }
   visit(parse(codeSource));
   return ranges.sort(([a], [b]) => a - b);
