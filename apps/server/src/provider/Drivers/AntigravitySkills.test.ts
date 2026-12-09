@@ -148,6 +148,70 @@ it.layer(NodeServices.layer)("discoverAntigravitySkills", (it) => {
       }),
   );
 
+  it.effect(
+    "reads user skills kept in the instance profile and marks disable-model-invocation skills as user-only",
+    () =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const input = yield* makeWorkspace();
+        const otterPath = yield* writeSkill(
+          path.join(input.profileDirectory, "config", "skills", "otter"),
+          "---\nname: otter\ndisable-model-invocation: false\n---\n",
+        );
+        const shipPath = yield* writeSkill(
+          path.join(input.userHome, ".gemini", "config", "skills", "ship"),
+          "---\nname: ship\ndescription: Ship it.\ndisable-model-invocation: true\n---\n",
+        );
+
+        assert.deepEqual(yield* discoverAntigravitySkills(input), [
+          { name: "otter", path: otterPath, scope: "user", enabled: true },
+          {
+            name: "ship",
+            description: "Ship it.",
+            path: shipPath,
+            scope: "user",
+            enabled: true,
+            userInvocationOnly: true,
+          },
+        ]);
+      }),
+  );
+
+  it.effect.skipIf(!symlinksSupported)("scans a symlinked profile skill root only once", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const input = yield* makeWorkspace();
+      const sharedRoot = path.join(input.userHome, ".gemini", "config", "skills");
+      const skillPath = yield* writeSkill(path.join(sharedRoot, "ship"), "---\nname: ship\n---\n");
+      const profileSkillsLink = path.join(input.profileDirectory, "config", "skills");
+      yield* fileSystem.makeDirectory(path.dirname(profileSkillsLink), { recursive: true });
+      yield* fileSystem.symlink(sharedRoot, profileSkillsLink);
+
+      const realSharedRoot = yield* fileSystem.realPath(sharedRoot);
+      let sharedRootReads = 0;
+      const countingFileSystem = FileSystem.makeNoop({
+        ...fileSystem,
+        readDirectory: (directory, options) =>
+          fileSystem.realPath(directory).pipe(
+            Effect.tap((resolved) =>
+              Effect.sync(() => {
+                if (resolved === realSharedRoot) sharedRootReads += 1;
+              }),
+            ),
+            Effect.ignore,
+            Effect.andThen(fileSystem.readDirectory(directory, options)),
+          ),
+      });
+
+      const skills = yield* discoverAntigravitySkills(input).pipe(
+        Effect.provideService(FileSystem.FileSystem, countingFileSystem),
+      );
+      assert.deepEqual(skills, [{ name: "ship", path: skillPath, scope: "user", enabled: true }]);
+      assert.equal(sharedRootReads, 1);
+    }),
+  );
+
   it.effect("rejects frontmatter that does not close within the per-skill limit", () =>
     Effect.gen(function* () {
       const path = yield* Path.Path;

@@ -546,6 +546,85 @@ describe("AntigravityAdapterV2 plugin MCP wait", () => {
   );
 });
 
+describe("AntigravityAdapterV2 skill mentions", () => {
+  it.effect(
+    "inlines mentioned skills only on user-authored turns outside inline handoff history",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const userHome = yield* fileSystem.makeTempDirectoryScoped();
+        const skillPath = path.join(userHome, ".gemini", "config", "skills", "ship", "SKILL.md");
+        yield* fileSystem.makeDirectory(path.dirname(skillPath), { recursive: true });
+        yield* fileSystem.writeFileString(skillPath, "Deploy with ./ship.sh.\n");
+        let discoverCalls = 0;
+        const skillFlavor = makeAntigravityAcpAdapterFlavor({
+          instanceId: ProviderInstanceId.make("antigravity-test"),
+          random: undefined as never,
+          fileSystem,
+          path,
+          host: undefined as never,
+          selfInvocation: undefined as never,
+          makeRuntime: () => Effect.die("not spawned in this test"),
+          withProcess: (_stop, task) => task,
+          defaultModel: Effect.undefined,
+          discoverSkills: () =>
+            Effect.sync(() => {
+              discoverCalls += 1;
+              return [
+                {
+                  name: "ship",
+                  path: skillPath,
+                  scope: "user",
+                  enabled: true,
+                  userInvocationOnly: true,
+                },
+              ];
+            }),
+        });
+        const instanceId = ProviderInstanceId.make("antigravity-test");
+        const threadId = ThreadId.make("thread-antigravity-skills");
+        const history = "<history>\nuser: $ship\n</history>\n\n";
+        const rewrite = (messageText: string, messageCreatedBy: "user" | "agent" = "user") => {
+          const turnInput = {
+            ...makeTurnInput({
+              threadId,
+              // Only the id is read when building the input.
+              providerThread: { id: "provider-thread" } as never,
+              instanceId,
+              runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+                runtimeMode: "full-access",
+                interactionMode: "default",
+                cwd: process.cwd(),
+              }),
+              now: DateTime.makeUnsafe(0),
+              messageCreatedBy,
+              messageText,
+            }),
+            inlineContextLength: history.length,
+          };
+          return skillFlavor.rewriteUserText!(messageText, turnInput);
+        };
+
+        assert.isDefined(skillFlavor.rewriteUserText);
+        assert.equal(yield* rewrite(`${history}fix the typo`), `${history}fix the typo`);
+        assert.equal(yield* rewrite(`${history}costs $50`), `${history}costs $50`);
+        assert.equal(yield* rewrite(`${history}Fix X. $ship`, "agent"), `${history}Fix X. $ship`);
+        assert.equal(discoverCalls, 0);
+
+        const expectedBlock = `\n\nThe user invoked these skills. Follow their instructions:\n\n<skill name="ship" path="${skillPath}">\nDeploy with ./ship.sh.\n</skill>`;
+        assert.equal(
+          yield* rewrite(`${history}Fix X. $ship and $ship`),
+          `${history}Fix X. $ship and $ship${expectedBlock}`,
+        );
+        assert.equal(
+          yield* rewrite(`${history}Fix X. €ship`),
+          `${history}Fix X. €ship${expectedBlock}`,
+        );
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+});
+
 describe("AntigravityAdapterV2 session open", () => {
   it.effect.each([
     {
