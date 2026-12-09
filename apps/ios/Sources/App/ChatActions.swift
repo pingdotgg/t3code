@@ -390,23 +390,43 @@ extension ChatController {
             let item = detail.queuedItems.first { $0["runId"].string == runID }
             let text = item?["context"]["guest"]["text"].string ?? item?["text"].string ?? ""
             let editing = composer.editingQueuedRunID == runID
+            // A menu can stay open while another client edits or removes the message.
+            let current = { [weak self] () throws -> ChatController in
+                guard let self, self.canCompose, self.threadID == id, self.activeSubscription == commands.subscription,
+                      self.detail?.containsQueued(run, item: item) == true else {
+                    throw RPCError(String(localized: "The chat changed. Select the message again."))
+                }
+                return self
+            }
             var actions: [UIMenuElement] = []
             if canStart, !editing {
                 actions.append(UIAction(title: String(localized: "Send now"), image: UIImage(systemName: "arrow.up.circle")) { [weak self] _ in
                     self?.startQueue(commands, threadID: id, run: run, item: item)
                 })
-            } else if !editing, let active = detail.thread.activeRunId, detail.supportsSteer {
-                actions.append(UIAction(title: String(localized: "Steer now"), image: UIImage(systemName: "arrow.turn.left.up")) { [weak self, commands] _ in
-                    self?.performAction { try await commands.steerQueued(threadID: id, runID: runID, targetRunID: active) }
+            } else if !editing, let active = detail.thread.activeRunId, detail.canPromote(run) {
+                let skips = detail.activeCompactionCommand
+                let title = skips ? String(localized: "Skip compaction and send") : String(localized: "Steer now")
+                actions.append(UIAction(title: title, image: UIImage(systemName: "arrow.turn.left.up")) { [weak self] _ in
+                    self?.performAction {
+                        let chat = try current()
+                        guard let fresh = chat.detail, fresh.thread.activeRunId == active, fresh.canPromote(run),
+                              fresh.activeCompactionCommand == skips, chat.composer.editingQueuedRunID != runID else {
+                            throw RPCError(String(localized: "The chat changed. Select the message again."))
+                        }
+                        try await commands.steerQueued(threadID: id, runID: runID, targetRunID: active)
+                    }
                 })
             }
             if !editing, let item, item["context"]["guest"] == .null {
                 actions.append(UIAction(title: String(localized: "Edit"), image: UIImage(systemName: "pencil")) { [weak self] _ in
-                    self?.composer.editQueued(run: run, item: item)
+                    self?.performAction { try current().composer.editQueued(run: run, item: item) }
                 })
             }
             actions.append(UIAction(title: String(localized: "Remove"), image: UIImage(systemName: "trash"), attributes: .destructive) { [weak self, commands] _ in
-                self?.performAction { try await commands.cancelQueued(threadID: id, runID: runID) }
+                self?.performAction {
+                    _ = try current()
+                    try await commands.cancelQueued(threadID: id, runID: runID)
+                }
             })
             entries.append(UIMenu(title: text.isEmpty ? String(localized: "Queued message") : String(text.prefix(80)), children: actions))
         }
@@ -428,8 +448,8 @@ extension ChatController {
             guard canCompose, !composer.isRewinding, threadID == id, activeSubscription == commands.subscription,
                   directory.utf8.elementsEqual(cwd.utf8), let detail, detail.canStartQueuedRun else { throw changed }
             if let run {
-                guard let runID = run["id"].string, composer.editingQueuedRunID != runID, detail.queuedRuns.contains(run),
-                      detail.queuedItems.first(where: { $0["runId"].string == runID }) == item else { throw changed }
+                guard let runID = run["id"].string, composer.editingQueuedRunID != runID,
+                      detail.containsQueued(run, item: item) else { throw changed }
                 try await commands.startQueued(threadID: id, runID: runID)
             } else {
                 guard composer.editingQueuedRunID == nil, detail.queuedRuns.contains(where: { $0["queueHeld"] == true }) else { throw changed }
@@ -515,6 +535,16 @@ extension ThreadDetail {
 
     private var canStartRun: Bool {
         !isCached && !thread.isRunning && thread.activeRunId == nil && thread.archivedAt == nil && thread.raw["deletedAt"] == .null
+    }
+
+    func containsQueued(_ run: JSON, item: JSON?) -> Bool {
+        queuedRuns.contains(run) && queuedItems.first { $0["runId"] == run["id"] } == item
+    }
+
+    func canPromote(_ run: JSON) -> Bool {
+        // Skipping /compact starts a separate turn. Steering would bypass checks made at that start.
+        activeCompactionCommand || (supportsSteer && run["expectedCheckout"] == .null &&
+            run["freshContext"] != true && run["outputSchema"] == .null)
     }
 
     var canStartQueuedRun: Bool {

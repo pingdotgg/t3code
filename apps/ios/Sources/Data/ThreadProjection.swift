@@ -199,6 +199,9 @@ final class ThreadProjection {
             guard let id = payload["id"].string else { return false }
             messages[id] = payload
             guard payload["role"] == "user" else { return false }
+            if let active = detail.thread.activeRunId, detail.rewindRuns[active]?["userMessageId"] == payload["id"] {
+                return refreshCapabilities()
+            }
             guard detail.rewindRuns.values.contains(where: { $0["status"] == "queued" && $0["userMessageId"] == payload["id"] }) else { return false }
             refreshRunState()
         case "subagent.updated":
@@ -424,6 +427,7 @@ final class ThreadProjection {
     @discardableResult
     private func refreshCapabilities() -> Bool {
         let previous = detail.supportsSteer
+        let wasCompacting = detail.activeCompactionCommand
         let rollback = detail.supportsRollback
         let oldGoal = detail.goal
         let nonForkable = detail.nonForkableProviderThreadIDs
@@ -445,7 +449,8 @@ final class ThreadProjection {
         }
         guard let id = detail.thread.activeRunId, let run = detail.rewindRuns[id] else {
             detail.supportsSteer = true
-            return providerChanged || !previous || rollback != detail.supportsRollback
+            detail.activeCompactionCommand = false
+            return providerChanged || !previous || wasCompacting || rollback != detail.supportsRollback
         }
         let providerID = run["providerThreadId"].string ?? detail.thread.raw["activeProviderThreadId"].string
         let provider = providerThreads.first { $0["id"].string == providerID }
@@ -457,10 +462,16 @@ final class ThreadProjection {
         let supported = turns == .null || turns["supportsActiveSteering"].bool == true ||
             (turns["supportsInterrupt"].bool == true && turns["supportsSteeringByInterruptRestart"].bool == true)
         let message = messages[run["userMessageId"].string ?? ""]
-        let compact = message?["text"].string?.split(whereSeparator: \.isWhitespace).first?.lowercased() == "/compact"
+        let text = (message?["text"].string ?? "").drop(while: \.isWhitespace)
+        let command = text.prefix { !$0.isWhitespace }
+        let compact = command.lowercased() == "/compact"
+        detail.activeCompactionCommand = compact && text[command.endIndex...].allSatisfy(\.isWhitespace) &&
+            message?["role"] == "user" &&
+            message?["attachments"].array?.isEmpty != false
         let blocked = compactingRuns.contains(id) && (turns["activeSteeringDuringCompaction"] != true || compact)
         detail.supportsSteer = supported && !starting && !blocked && !interruptRequests.values.contains { $0.run == id }
-        return providerChanged || previous != detail.supportsSteer || rollback != detail.supportsRollback
+        return providerChanged || previous != detail.supportsSteer || wasCompacting != detail.activeCompactionCommand ||
+            rollback != detail.supportsRollback
     }
 
     private func isVisible(_ item: TimelineItem) -> Bool {

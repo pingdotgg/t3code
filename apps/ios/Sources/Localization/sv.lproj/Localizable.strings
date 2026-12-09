@@ -58,6 +58,7 @@
 "Reading aloud" = "Läser upp";
 "Resume reading" = "Fortsätt läsa upp";
 "Skip code blocks" = "Hoppa över kodblock";
+"Skip compaction and send" = "Hoppa över komprimering och skicka";
 "Speed" = "Hastighet";
 "Stop preview" = "Stoppa förhandsvisningen";
 "Stop reading" = "Sluta läsa upp";

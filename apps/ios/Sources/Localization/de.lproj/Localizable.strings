@@ -58,6 +58,7 @@
 "Reading aloud" = "Wird vorgelesen";
 "Resume reading" = "Vorlesen fortsetzen";
 "Skip code blocks" = "Codeblöcke überspringen";
+"Skip compaction and send" = "Kompaktierung überspringen und senden";
 "Speed" = "Geschwindigkeit";
 "Stop preview" = "Vorschau beenden";
 "Stop reading" = "Vorlesen beenden";

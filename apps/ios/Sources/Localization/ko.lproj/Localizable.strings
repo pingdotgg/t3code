@@ -58,6 +58,7 @@
 "Reading aloud" = "소리 내어 읽는 중";
 "Resume reading" = "읽기 다시 시작";
 "Skip code blocks" = "코드 블록 건너뛰기";
+"Skip compaction and send" = "압축을 건너뛰고 보내기";
 "Speed" = "속도";
 "Stop preview" = "미리 듣기 중지";
 "Stop reading" = "읽기 중지";

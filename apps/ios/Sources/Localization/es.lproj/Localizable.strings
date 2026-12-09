@@ -58,6 +58,7 @@
 "Reading aloud" = "Leyendo en voz alta";
 "Resume reading" = "Reanudar lectura";
 "Skip code blocks" = "Omitir bloques de código";
+"Skip compaction and send" = "Omitir la compactación y enviar";
 "Speed" = "Velocidad";
 "Stop preview" = "Detener la vista previa";
 "Stop reading" = "Dejar de leer";

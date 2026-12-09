@@ -58,6 +58,7 @@
 "Reading aloud" = "正在朗读";
 "Resume reading" = "继续朗读";
 "Skip code blocks" = "跳过代码块";
+"Skip compaction and send" = "跳过压缩并发送";
 "Speed" = "语速";
 "Stop preview" = "停止试听";
 "Stop reading" = "停止朗读";

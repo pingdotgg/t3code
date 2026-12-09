@@ -58,6 +58,7 @@
 "Reading aloud" = "Чтение вслух";
 "Resume reading" = "Продолжить чтение";
 "Skip code blocks" = "Пропускать блоки кода";
+"Skip compaction and send" = "Пропустить сжатие и отправить";
 "Speed" = "Скорость";
 "Stop preview" = "Остановить пример";
 "Stop reading" = "Остановить чтение";

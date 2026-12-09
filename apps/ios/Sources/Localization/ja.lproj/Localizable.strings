@@ -58,6 +58,7 @@
 "Reading aloud" = "読み上げ中";
 "Resume reading" = "読み上げを再開";
 "Skip code blocks" = "コードブロックをスキップ";
+"Skip compaction and send" = "圧縮をスキップして送信";
 "Speed" = "速度";
 "Stop preview" = "プレビューを停止";
 "Stop reading" = "読み上げを停止";
