@@ -39,6 +39,7 @@ import {
   type EnvironmentThreadSearchMatch,
   type ShownOrder,
 } from "@t3tools/client-runtime/state/thread-search";
+import { isShownUnderParent } from "@t3tools/client-runtime/state/threads";
 import {
   deriveHomeEmptyState,
   workspaceConnectionStatusPresentation,
@@ -117,11 +118,13 @@ import {
 } from "../../state/threadOutbox.ts";
 import { pendingThreadOrderAtom } from "../../state/threadOrder.ts";
 import {
+  delegatedUnderParentAtom,
   environmentProjects,
   environmentThreadShells,
   steadyNavigationThreadShellsAtom,
   staleThreadRowEnvironmentIdsAtom,
   syncingThreadsEnvironmentIdsAtom,
+  useSidebarRowThreadKey,
   useThreadListOnScreen,
 } from "../../state/threads.ts";
 import { type ChipButton, MenuChips } from "../../ui/MenuChips.tsx";
@@ -456,13 +459,15 @@ function ChatsContent() {
   const splitExpanded = useIsSplitExpanded();
   const inSidebar = splitRole === "sidebar" && splitExpanded;
   const selectedSplitDetail = useSelectedSplitDetail("Chats");
-  const selectedThreadKey =
+  const openSplitThreadKey =
     splitRole === "sidebar" &&
     selectedSplitDetail?.name === "Thread" &&
     typeof selectedSplitDetail.params.environmentId === "string" &&
     typeof selectedSplitDetail.params.threadId === "string"
       ? `${selectedSplitDetail.params.environmentId}:${selectedSplitDetail.params.threadId}`
       : null;
+  const selectedThreadKey = useSidebarRowThreadKey(openSplitThreadKey);
+  const delegatedUnderParent = useAtomValue(delegatedUnderParentAtom);
   const [query, setQuery] = useState("");
   const searchQuery = query.trim();
   const searching = searchQuery !== "";
@@ -738,6 +743,7 @@ function ChatsContent() {
             section,
             pendingOrder,
             now: layoutTime,
+            delegatedUnderParent,
             settlementEnvironmentIds,
             snoozeEnvironmentIds,
           }),
@@ -751,6 +757,7 @@ function ChatsContent() {
     activeReorderEnvironmentIds,
     pendingOrder,
     layoutTime,
+    delegatedUnderParent,
     settlementEnvironmentIds,
     snoozeEnvironmentIds,
   ]);
@@ -766,6 +773,7 @@ function ChatsContent() {
         threads,
         environmentId: environmentFilter === "all" ? null : environmentFilter,
         projectRefs,
+        delegatedUnderParent,
         searchQuery: query,
         matchedThreadKeys: new Set(searchMatches.keys()),
         projectTitleByKey: searchProjectTitleByKey,
@@ -790,6 +798,7 @@ function ChatsContent() {
       threads,
       environmentFilter,
       projectRefs,
+      delegatedUnderParent,
       query,
       searchMatches,
       searchProjectTitleByKey,
@@ -1161,7 +1170,15 @@ function ChatsContent() {
   );
 
   const hasAnyThreads =
-    threads.some((thread) => thread.archivedAt === null) ||
+    threads.some(
+      (thread) =>
+        thread.archivedAt === null &&
+        !isShownUnderParent(
+          { environmentId: thread.environmentId, threadId: thread.id },
+          thread.lineage,
+          delegatedUnderParent,
+        ),
+    ) ||
     allPendingTasks.length > 0 ||
     layout.settledCount > 0 ||
     (boringSidebarEnabled &&

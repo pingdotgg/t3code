@@ -2,11 +2,12 @@ import {
   type ActiveTurnComposerAction,
   resolveComposerDispatchMode,
 } from "@t3tools/client-runtime/state/composer-dispatch";
-import { useAtomMount } from "@effect/atom-react";
+import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { createEnvironmentProjectAtoms } from "@t3tools/client-runtime/state/projects";
 import {
   createSteadyShellAtoms,
   type EnvironmentProject,
+  type EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
 import { createChildThreadApprovalsAtom } from "@t3tools/client-runtime/state/thread-requests";
 import {
@@ -33,6 +34,10 @@ import { Atom } from "effect/reactivity";
 
 import { createForegroundReturnTracker } from "../connection/appStateWakeups.ts";
 import { connectionAtomRuntime } from "../connection/runtime.ts";
+import {
+  filterDelegatedNavigationShells,
+  resolveSidebarRowThreadKey,
+} from "../navigation/splitView.logic.ts";
 import { currentAppState, onAppStateChange } from "../platform/deviceSignals.ts";
 import { randomUUID } from "../platform/native.ts";
 import { environmentCatalog, environmentPresentations, environmentShell } from "./environments.ts";
@@ -148,14 +153,52 @@ export function useLiveThreadRows() {
   useAtomMount(liveThreadRowView.mount);
 }
 
-/** The threads that lists arrange; see `steadyShellsHoldingAtom`. Search reads the live rows. */
-export const steadyNavigationThreadShellsAtom = createEnvironmentThreadShellAtoms({
+/** Tasks linked environments run for a listed thread, by thread key; lists show them under it. */
+export const delegatedUnderParentAtom = environmentThreadShells.delegatedUnderParentAtom;
+
+const NULL_ROW_KEY_ATOM = Atom.make<string | null>(null).pipe(
+  Atom.keepAlive,
+  Atom.withLabel("nitro:sidebar-row-thread-key:none"),
+);
+
+// Atom family keeps phone portrait unsubscribed and skips re-renders on unrelated shell updates.
+const sidebarRowThreadKeyAtom = Atom.family((openThreadKey: string) =>
+  Atom.make((get): string | null =>
+    resolveSidebarRowThreadKey(openThreadKey, get(environmentThreadShells.quietThreadShellsAtom)),
+  ),
+);
+
+/** An open subagent, side chat or delegated task has no row; its listed ancestor's row is selected. */
+export function useSidebarRowThreadKey(openThreadKey: string | null): string | null {
+  return useAtomValue(
+    openThreadKey === null ? NULL_ROW_KEY_ATOM : sidebarRowThreadKeyAtom(openThreadKey),
+  );
+}
+
+const rawSteadyNavigationThreadShellsAtom = createEnvironmentThreadShellAtoms({
   catalogValueAtom: environmentCatalog.catalogValueAtom,
   connectionPhaseAtom: environmentPresentations.connectionPhaseAtom,
   snapshotAtom: steadyShells.snapshotAtom,
   hiddenThreadTagsAtom: () => NO_HIDDEN_TAGS,
   threadGroupsEnabledAtom: serverEnvironment.threadGroupsEnabledAtom,
 }).navigationThreadShellsAtom;
+
+let previousSteadyNavigationShells: ReadonlyArray<EnvironmentThreadShell> = [];
+/** The threads that lists arrange; see `steadyShellsHoldingAtom`. Search reads the live rows. */
+export const steadyNavigationThreadShellsAtom = Atom.make((get) => {
+  const next = filterDelegatedNavigationShells(
+    get(rawSteadyNavigationThreadShellsAtom),
+    get(delegatedUnderParentAtom),
+  );
+  if (
+    next.length === previousSteadyNavigationShells.length &&
+    next.every((thread, index) => thread === previousSteadyNavigationShells[index])
+  ) {
+    return previousSteadyNavigationShells;
+  }
+  previousSteadyNavigationShells = next;
+  return next;
+}).pipe(Atom.withLabel("nitro:steady-navigation-thread-shells"));
 
 export const environmentProjects = createEnvironmentProjectAtoms({
   catalogValueAtom: environmentCatalog.catalogValueAtom,

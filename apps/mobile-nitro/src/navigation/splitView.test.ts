@@ -1,3 +1,5 @@
+import { threadKey } from "@t3tools/client-runtime/state/entities";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "@effect/vitest";
 
 import {
@@ -7,6 +9,7 @@ import {
   EMPTY_INSPECTOR_VISIBILITY_STATE,
   EMPTY_MOUNTED_INSPECTOR_STATE,
   FILE_INSPECTOR_MIN_VIEWPORT_WIDTH,
+  filterDelegatedNavigationShells,
   getTabSplitController,
   getTabSplitLayout,
   openInspectorVisibility,
@@ -14,6 +17,7 @@ import {
   reconcileMountedInspectorPanes,
   registerTabSplitController,
   reportTabSplitLayout,
+  resolveSidebarRowThreadKey,
   selectSplitDetail,
   shouldAutoRevealInspector,
   shouldHideComposeTabBar,
@@ -491,5 +495,98 @@ describe("inspector visibility state machine", () => {
     const closed = closeInspectorVisibility(portraitSheet);
     expect(closed.showsColumn).toBe(false);
     expect(closed.sheetRouteKey).toBeNull();
+  });
+});
+
+describe("delegated thread sidebar parity helpers", () => {
+  const envA = EnvironmentId.make("env-a");
+  const envB = EnvironmentId.make("env-b");
+  const parentId = ThreadId.make("thread-parent");
+  const subagentId = ThreadId.make("thread-subagent");
+  const remoteChildId = ThreadId.make("thread-remote-child");
+  const orphanRemoteChildId = ThreadId.make("thread-orphan-remote");
+  const archivedParentId = ThreadId.make("thread-archived-parent");
+
+  const threads = [
+    {
+      environmentId: envA,
+      id: parentId,
+      archivedAt: null,
+      delegatedFrom: undefined,
+      lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: parentId },
+    },
+    {
+      environmentId: envA,
+      id: subagentId,
+      archivedAt: null,
+      delegatedFrom: undefined,
+      lineage: {
+        parentThreadId: parentId,
+        relationshipToParent: "subagent" as const,
+        rootThreadId: parentId,
+      },
+    },
+    {
+      environmentId: envB,
+      id: remoteChildId,
+      archivedAt: null,
+      delegatedFrom: { environmentId: envA, threadId: parentId, title: "Parent" },
+      lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: remoteChildId },
+    },
+    {
+      environmentId: envA,
+      id: archivedParentId,
+      archivedAt: "2026-06-01T00:00:00.000Z",
+      delegatedFrom: undefined,
+      lineage: {
+        parentThreadId: null,
+        relationshipToParent: null,
+        rootThreadId: archivedParentId,
+      },
+    },
+    {
+      environmentId: envB,
+      id: orphanRemoteChildId,
+      archivedAt: null,
+      delegatedFrom: { environmentId: envA, threadId: archivedParentId, title: "Archived parent" },
+      lineage: {
+        parentThreadId: null,
+        relationshipToParent: null,
+        rootThreadId: orphanRemoteChildId,
+      },
+    },
+  ];
+
+  it("resolves open subagent and remote delegated threads to their listed ancestor sidebar row", () => {
+    expect(resolveSidebarRowThreadKey(null, threads)).toBeNull();
+    expect(resolveSidebarRowThreadKey(`${envA}:${parentId}`, threads)).toBe(`${envA}:${parentId}`);
+    expect(resolveSidebarRowThreadKey(`${envA}:${subagentId}`, threads)).toBe(
+      `${envA}:${parentId}`,
+    );
+    expect(resolveSidebarRowThreadKey(`${envB}:${remoteChildId}`, threads)).toBe(
+      `${envA}:${parentId}`,
+    );
+    expect(resolveSidebarRowThreadKey(`${envB}:${orphanRemoteChildId}`, threads)).toBe(
+      `${envB}:${orphanRemoteChildId}`,
+    );
+  });
+
+  it("filters remote delegated threads out of steady navigation shells without reallocating when unchanged", () => {
+    const steady = [threads[0]!, threads[2]!, threads[4]!];
+    const empty = new Set<string>();
+    expect(filterDelegatedNavigationShells(steady, empty)).toBe(steady);
+
+    const delegatedUnderParent = new Set([
+      threadKey({ environmentId: envB, threadId: remoteChildId }),
+    ]);
+    expect(filterDelegatedNavigationShells(steady, delegatedUnderParent).map((t) => t.id)).toEqual([
+      parentId,
+      orphanRemoteChildId,
+    ]);
+
+    const alreadyListed = [threads[0]!, threads[4]!];
+    expect(filterDelegatedNavigationShells(alreadyListed, delegatedUnderParent)).toBe(
+      alreadyListed,
+    );
   });
 });

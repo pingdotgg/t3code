@@ -1,3 +1,9 @@
+import { parseScopedThreadKey, scopedThreadKey } from "@t3tools/client-runtime/environment";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import {
+  isShownUnderParent,
+  resolveListedAncestorThreadRef,
+} from "@t3tools/client-runtime/state/threads";
 import type { SplitDisplayMode, StackNavigationProp } from "nitro-ui-navigation";
 
 import type { TabRoutes } from "../routes.ts";
@@ -343,4 +349,48 @@ export function selectSplitDetail<
     return;
   }
   nav.push(name as never, params as never);
+}
+
+/**
+ * Resolves the sidebar row key (`environmentId:threadId`) that represents `openThreadKey`.
+ * Subagents, side chats, and remote delegated tasks resolve to their nearest listed ancestor.
+ */
+export function resolveSidebarRowThreadKey(
+  openThreadKey: string | null,
+  threads: readonly Pick<
+    EnvironmentThreadShell,
+    "id" | "environmentId" | "lineage" | "delegatedFrom" | "archivedAt"
+  >[],
+): string | null {
+  if (openThreadKey === null) return null;
+  const openThreadRef = parseScopedThreadKey(openThreadKey);
+  if (openThreadRef === null) return openThreadKey;
+  return scopedThreadKey(resolveListedAncestorThreadRef(openThreadRef, threads));
+}
+
+/**
+ * Removes threads that live under a listed parent (including remote delegates whose parent is
+ * known live while another environment's steady rows are held). Returns `shells` unchanged when
+ * nothing is excluded.
+ */
+export function filterDelegatedNavigationShells<
+  T extends Pick<EnvironmentThreadShell, "id" | "environmentId" | "lineage">,
+>(shells: readonly T[], delegatedUnderParent: ReadonlySet<string>): readonly T[] {
+  if (delegatedUnderParent.size === 0) return shells;
+  let filtered: T[] | null = null;
+  for (let index = 0; index < shells.length; index += 1) {
+    const thread = shells[index]!;
+    if (
+      isShownUnderParent(
+        { environmentId: thread.environmentId, threadId: thread.id },
+        thread.lineage,
+        delegatedUnderParent,
+      )
+    ) {
+      if (filtered === null) filtered = shells.slice(0, index);
+      continue;
+    }
+    if (filtered !== null) filtered.push(thread);
+  }
+  return filtered ?? shells;
 }
