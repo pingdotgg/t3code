@@ -22011,5 +22011,216 @@
   "ca834f7ebabb9f37": [["label"], ": 계정 ", ["accounts"], "개에서 ", ["used"], "% 사용"],
   "39b83a62239554fc": "사용량 한도 막대 방향을 기본값으로 재설정",
   "1d28859f957f9a4b": "사용",
-  "4817dcff4ca87b3a": ["지금까지 ", ["elapsed"], "% 사용"]
+  "4817dcff4ca87b3a": ["지금까지 ", ["elapsed"], "% 사용"],
+  "346da11bd1f4bafb": ["Remote (", ["label"], ")"],
+  "20566e99f4e727a3": "Show trace",
+  "5c4dedec7d4243c2": "Trace is only available for server threads.",
+  "f103c4875cc0841e": "Available for server threads.",
+  "b1e10d0f2d0356dd": "Inspect agent timelines, tool calls, and files touched.",
+  "8eb70a68871b7c78": "Trace view",
+  "15a4921f713c53ff": "Fold short call bursts",
+  "8ae9e8644d69e62f": "Fold rapid consecutive short calls of the same kind into one mark",
+  "6d7fef558991b765": "Refresh trace",
+  "6ff121da57dfc34f": "Loading trace…",
+  "7e87a641dcc83cc7": "Could not load thread trace",
+  "3f8c08bacd26f096": "No trace activity yet",
+  "82f70a50364b9d1d": "Timeline",
+  "335255d5a491b2b5": [
+    "Files (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ")"
+  ],
+  "72ddc404e81d834e": "Fold bursts",
+  "7bdee20a80495564": "Failure",
+  "a52b4efe89e21f5d": "No match",
+  "0e77d87f6286bc4c": ">30m idle",
+  "0d4d07ba2c07fc13": "Bounded view",
+  "88e9bcc48e0e7c11": "Filter files",
+  "7b42d9af3374b44d": "Filter files…",
+  "aa8cc1e862c8a8fb": "Filter by touch type",
+  "80367d22446bc2be": ["Edited (", ["count"], ")"],
+  "df53d06f99cf4778": "Sort files",
+  "0e98818ed13d2c52": "Files touched",
+  "c16ceb101dca768d": ["Open diff for ", ["path"]],
+  "ccc251946010f465": ["Open ", ["path"]],
+  "4ae82db1789ce72a": "Open file preview",
+  "5374eea692ce999e": "No files touched yet",
+  "5a0399601ed0d775": "File reads and edits across this thread and its subagents will appear here.",
+  "a65ad03dda72be9a": "All",
+  "9a478679d3fd02ff": "Hot",
+  "6ef9e24d7e9edaca": "Edits",
+  "37e8aca9f358a91f": "Recent",
+  "be24a05d97fc08e5": "No matching files",
+  "b6085599c588cf29": "Click a file to open Diff",
+  "078cd61135fad278": "Model",
+  "6772e8c1041c1162": "Tools",
+  "1623c626f7dee175": "Delegated",
+  "1b6192662318380a": "Waiting",
+  "2c46bf0bd9cbc41c": [
+    "Effective parallelism across root and subagents (",
+    ["work"],
+    " total agent work)"
+  ],
+  "f51a62dec41f506a": "Wall time breakdown",
+  "6335fc41b54c811c": [["label"], ": ", ["duration"], " (", ["pct"], "%)"],
+  "d5baa1bde5032622": [
+    ["reads"],
+    "R · ",
+    ["edits"],
+    "E · ",
+    ["commands"],
+    "C · ",
+    ["searches"],
+    "S"
+  ],
+  "1b860f77fd99f982": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " active"],
+        "other": [["count"], " active"]
+      }
+    ]
+  ],
+  "44ec7ca0dddee4d1": "Main only",
+  "85d73d0446c14c1a": [["input"], " in · ", ["output"], " out"],
+  "4fef761017207dd5": [["pct"], "% context"],
+  "1c5d0c3e4633fec8": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " no-match"],
+        "other": [["count"], " no-matches"]
+      }
+    ]
+  ],
+  "09567961d00404d5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " compaction"],
+        "other": [["count"], " compactions"]
+      }
+    ]
+  ],
+  "de7f446026fe37da": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " skill"],
+        "other": [["count"], " skills"]
+      }
+    ]
+  ],
+  "377d8340331e81b7": "Clean run",
+  "92be29421595974b": "active wall time",
+  "5c3d2fdf1ceeb8db": [
+    "+",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " idle"
+  ],
+  "9a06fd459ce858b9": "Live",
+  "946196e49bad6204": "Settled",
+  "5a35794ecaa8c27c": "Tool calls",
+  "3a38d8a4f875951a": "Agents",
+  "d3c306b5bebc00fa": "Failures",
+  "359ba545c57e988e": ["exit ", ["code"]],
+  "4101f92b3ad7578c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " step"],
+        "other": [["count"], " steps"]
+      }
+    ]
+  ],
+  "c0ffd4e8f20f18b8": "Close task trace",
+  "6b055c4f98f8d8f5": "Filter trace marks by kind",
+  "a0ad195f9aa71358": ["Folded idle gap (", ["duration"], ")"],
+  "8f35710ffe0baab9": "Agent execution trace",
+  "75d04b62348c9c64": ["Expand ", ["title"]],
+  "e889ecd4b86eec0d": ["Collapse ", ["title"]],
+  "00740379075e6375": ["Inspect task trace for ", ["title"]],
+  "c82f18339f3da21c": "Task trace",
+  "e5024376d2599735": ["Open subagent ", ["title"]],
+  "a6f9fed623384685": "Open child thread",
+  "31d4ae791f3c4cef": [["title"], " activity lane, ", ["count"], " marks"],
+  "b67495a25a3644dd": "no match",
+  "99a3c22086ba1974": "idle",
+  "c6ca31a13b905abf": "No recorded tool steps for this agent.",
+  "1168d0b54232a485": "Failed",
+  "c85644c8d8640aec": "Clear filter",
+  "066217798e6896ad": "Agent",
+  "421e1de3e104de6d": "quiet",
+  "df27938dbbc15ce9": "stalled",
+  "f664d27f7101b016": "exit 1 · no matches",
+  "f0ade8f88a5d5e58": [
+    "Skill: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "2c75c7a427e14e8b": "Click to open child thread",
+  "8ea142d04b7aa578": "Click to jump in chat",
+  "1a9d16d44912b0e2": [["count"], " empty"],
+  "ba7288df1b3b99b6": [["agent"], " · exit ", ["code"]],
+  "d15c7c308ce41979": "No tool activity yet",
+  "a235a9d024765487": "Calls by kind, commands by program, skills, and failures will appear here.",
+  "2c9c1920fe599264": "Calls by kind",
+  "95892204ffce8639": "Commands by program",
+  "cb9514b3988dc217": "grep/rg exit 1 = no match",
+  "c3736a23a1d0b575": "Skills invoked",
+  "ab785b397bd192e9": "MCP tools",
+  "e885ca757ad1f82d": "Read",
+  "41d50716e53480eb": "Read",
+  "29c0e54edb3851d4": "Edit",
+  "78a6d7545f1b40e2": "Edit",
+  "d01f1c57c986f42e": "Command",
+  "18eb59ccb91f75d3": "Cmd",
+  "2b497a5efa67a479": "Search",
+  "2102f43d991fb7dc": "Search",
+  "977716fe58ee21be": "Web",
+  "4c6fa0b6effd413f": "Web",
+  "dfdae065b384c661": "MCP",
+  "9c0954e0abc218bb": "MCP",
+  "194c9302d64a8a25": "Skill",
+  "25ed70969e6df219": "Skill",
+  "930a5d823a8636ee": "Subagent",
+  "9dcca3b7e1b8b0b0": "Agent",
+  "02c2c224a8c32e6c": "Approval",
+  "296bc2bfa35d81db": "Approve",
+  "4d9521aa1b5cca0f": "User input",
+  "1aef38cf81aa3724": "Input",
+  "4a1e7ceb835a60fd": "Compaction",
+  "283c55e59f3bb036": "Compact",
+  "bb3860c05e6a909c": "Error",
+  "0f074162d3fe5705": "Error",
+  "0efd623861af5834": "Reasoning",
+  "d0f2298d8f7687ee": "Think",
+  "eebab8dbbb140612": "Assistant",
+  "4060e09e80eb2e80": "Reply",
+  "447c808a33f4ac19": "User",
+  "80a279fc88d90817": "Prompt",
+  "3bfa64f0b8dbbb86": "Other",
+  "eb6834b88c80e27b": "Other",
+  "f394db775024e3fe": "Running",
+  "a68312f7d0da1320": "Waiting",
+  "d5f55fd3d87c0e1a": "Quiet",
+  "0b6074285c848b2f": "Stalled",
+  "9e1c92eedb48d199": "Done",
+  "c6a5c6c96412cbbc": "Failed",
+  "6d36b47aa1bc9f9e": "Stopped",
+  "7a43b05c4742c481": "Idle"
 }

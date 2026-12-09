@@ -200,6 +200,13 @@ export function createOrchestrationEnvironmentAtoms<R, E>(
       staleTimeMs: 0,
       idleTtlMs: 0,
     }),
+    // On-demand metadata-only execution trace for the Trace panel; live updates overlay from the thread stream.
+    threadTrace: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:orchestration:thread-trace",
+      tag: ORCHESTRATION_V2_WS_METHODS.getThreadTrace,
+      staleTimeMs: 15_000,
+      idleTtlMs: 60_000,
+    }),
     stopWorkflow: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:orchestration:stop-workflow",
       tag: ORCHESTRATION_V2_WS_METHODS.stopWorkflow,

@@ -4546,6 +4546,7 @@ export const ORCHESTRATION_V2_WS_METHODS = {
   getThreadProjection: "orchestration.getThreadProjection",
   getWorkflowScript: "orchestration.getWorkflowScript",
   getNativeChildWork: "orchestration.getNativeChildWork",
+  getThreadTrace: "orchestration.getThreadTrace",
   stopWorkflow: "orchestration.stopWorkflow",
   forceStopThread: "orchestration.forceStopThread",
   getTurnItem: "orchestration.getTurnItem",
@@ -5190,6 +5191,202 @@ export class OrchestrationV2GetNativeChildWorkError extends Schema.TaggedError<O
   }
 }
 
+export const OrchestrationV2TraceItemAction = Schema.Literals([
+  "read",
+  "edit",
+  "command",
+  "search",
+  "web",
+  "mcp",
+  "skill",
+  "subagent",
+  "approval",
+  "user_input",
+  "reasoning",
+  "assistant",
+  "user",
+  "compaction",
+  "error",
+  "other",
+]);
+export type OrchestrationV2TraceItemAction = typeof OrchestrationV2TraceItemAction.Type;
+
+export const OrchestrationV2TraceItem = Schema.Struct({
+  id: TurnItemId,
+  threadId: ThreadId,
+  runId: Schema.NullOr(RunId),
+  nodeId: Schema.NullOr(NodeId),
+  providerTurnId: Schema.NullOr(ProviderTurnId),
+  ordinal: NonNegativeInt,
+  type: Schema.String,
+  action: OrchestrationV2TraceItemAction,
+  status: OrchestrationV2TurnItemStatus,
+  startedAt: Schema.NullOr(Schema.DateTimeUtc),
+  completedAt: Schema.NullOr(Schema.DateTimeUtc),
+  updatedAt: Schema.DateTimeUtc,
+  title: Schema.NullOr(Schema.String),
+  filePaths: Schema.optional(Schema.Array(Schema.String)),
+  additions: Schema.optional(NonNegativeInt),
+  deletions: Schema.optional(NonNegativeInt),
+  commandProgram: Schema.optional(Schema.String),
+  exitCode: Schema.optional(Schema.Int),
+  outputIndicatesFailure: Schema.optional(Schema.Boolean),
+  toolName: Schema.optional(Schema.String),
+  toolSourceName: Schema.optional(Schema.String),
+  skillName: Schema.optional(Schema.String),
+  subagentId: Schema.optional(NodeId),
+  childThreadId: Schema.optional(ThreadId),
+  requestId: Schema.optional(RuntimeRequestId),
+  beforeTokenCount: Schema.optional(NonNegativeInt),
+  afterTokenCount: Schema.optional(NonNegativeInt),
+});
+export type OrchestrationV2TraceItem = typeof OrchestrationV2TraceItem.Type;
+
+export const OrchestrationV2TraceNode = Schema.Struct({
+  id: NodeId,
+  threadId: ThreadId,
+  runId: Schema.NullOr(RunId),
+  parentNodeId: Schema.NullOr(NodeId),
+  rootNodeId: NodeId,
+  kind: OrchestrationV2ExecutionNode.fields.kind,
+  status: OrchestrationV2ExecutionNode.fields.status,
+  startedAt: Schema.NullOr(Schema.DateTimeUtc),
+  completedAt: Schema.NullOr(Schema.DateTimeUtc),
+});
+export type OrchestrationV2TraceNode = typeof OrchestrationV2TraceNode.Type;
+
+export const OrchestrationV2TraceWorkflowAgent = Schema.Struct({
+  index: NonNegativeInt,
+  label: TrimmedNonEmptyString,
+  agentId: Schema.optional(TrimmedNonEmptyString),
+  childThreadId: Schema.optional(ThreadId),
+  state: Schema.Literals(["queued", "running", "completed", "failed"]),
+  phaseIndex: Schema.optional(NonNegativeInt),
+  phaseTitle: Schema.optional(TrimmedNonEmptyString),
+  model: Schema.optional(TrimmedNonEmptyString),
+  totalTokens: Schema.optional(NonNegativeInt),
+  toolCalls: Schema.optional(NonNegativeInt),
+  durationMs: Schema.optional(NonNegativeInt),
+  queuedAt: Schema.optional(NonNegativeInt),
+  startedAt: Schema.optional(NonNegativeInt),
+  completedAt: Schema.optional(NonNegativeInt),
+});
+export type OrchestrationV2TraceWorkflowAgent = typeof OrchestrationV2TraceWorkflowAgent.Type;
+
+export const OrchestrationV2TraceSubagent = Schema.Struct({
+  id: NodeId,
+  threadId: ThreadId,
+  runId: Schema.NullOr(RunId),
+  parentNodeId: NodeId,
+  origin: Schema.Literals(["provider_native", "app_owned"]),
+  driver: ProviderDriverKind,
+  providerInstanceId: ProviderInstanceId,
+  childThreadId: Schema.NullOr(ThreadId),
+  remoteChildLabel: Schema.optional(Schema.String),
+  remoteChildEnvironmentId: Schema.optional(EnvironmentId),
+  remoteChildThreadId: Schema.optional(ThreadId),
+  title: Schema.NullOr(Schema.String),
+  model: Schema.NullOr(Schema.String),
+  executedModel: Schema.optional(Schema.String),
+  status: OrchestrationV2Subagent.fields.status,
+  startedAt: Schema.NullOr(Schema.DateTimeUtc),
+  completedAt: Schema.NullOr(Schema.DateTimeUtc),
+  updatedAt: Schema.DateTimeUtc,
+  workflowName: Schema.optional(TrimmedNonEmptyString),
+  workflowTotalTokens: Schema.optional(NonNegativeInt),
+  workflowToolCalls: Schema.optional(NonNegativeInt),
+  workflowDurationMs: Schema.optional(NonNegativeInt),
+  workflowAgents: Schema.optional(Schema.Array(OrchestrationV2TraceWorkflowAgent)),
+});
+export type OrchestrationV2TraceSubagent = typeof OrchestrationV2TraceSubagent.Type;
+
+export const OrchestrationV2TraceProviderTurn = Schema.Struct({
+  id: ProviderTurnId,
+  threadId: ThreadId,
+  nodeId: NodeId,
+  runAttemptId: Schema.NullOr(RunAttemptId),
+  ordinal: PositiveInt,
+  status: OrchestrationV2ProviderTurn.fields.status,
+  model: Schema.optional(TrimmedNonEmptyString),
+  startedAt: Schema.NullOr(Schema.DateTimeUtc),
+  completedAt: Schema.NullOr(Schema.DateTimeUtc),
+  tokenUsage: Schema.optional(OrchestrationV2ProviderTurnTokenUsage),
+  turnTokenUsage: Schema.optional(TurnTokenUsage),
+});
+export type OrchestrationV2TraceProviderTurn = typeof OrchestrationV2TraceProviderTurn.Type;
+
+export const OrchestrationV2TraceRun = Schema.Struct({
+  id: RunId,
+  threadId: ThreadId,
+  ordinal: PositiveInt,
+  status: OrchestrationV2RunStatus,
+  startedAt: Schema.NullOr(Schema.DateTimeUtc),
+  completedAt: Schema.NullOr(Schema.DateTimeUtc),
+  createdAt: Schema.DateTimeUtc,
+});
+export type OrchestrationV2TraceRun = typeof OrchestrationV2TraceRun.Type;
+
+export const OrchestrationV2TraceRuntimeRequest = Schema.Struct({
+  id: RuntimeRequestId,
+  threadId: ThreadId,
+  nodeId: NodeId,
+  providerTurnId: Schema.NullOr(ProviderTurnId),
+  kind: OrchestrationV2RuntimeRequest.fields.kind,
+  status: OrchestrationV2RuntimeRequest.fields.status,
+  createdAt: Schema.DateTimeUtc,
+  resolvedAt: Schema.NullOr(Schema.DateTimeUtc),
+});
+export type OrchestrationV2TraceRuntimeRequest = typeof OrchestrationV2TraceRuntimeRequest.Type;
+
+export const OrchestrationV2TraceThread = Schema.Struct({
+  threadId: ThreadId,
+  parentThreadId: Schema.NullOr(ThreadId),
+  parentSubagentId: Schema.NullOr(NodeId),
+  depth: NonNegativeInt,
+  title: Schema.String,
+  model: Schema.NullOr(Schema.String),
+  driver: Schema.NullOr(ProviderDriverKind),
+  providerInstanceId: Schema.NullOr(ProviderInstanceId),
+  createdAt: Schema.DateTimeUtc,
+  updatedAt: Schema.DateTimeUtc,
+  runs: Schema.Array(OrchestrationV2TraceRun),
+  nodes: Schema.Array(OrchestrationV2TraceNode),
+  subagents: Schema.Array(OrchestrationV2TraceSubagent),
+  providerTurns: Schema.Array(OrchestrationV2TraceProviderTurn),
+  runtimeRequests: Schema.Array(OrchestrationV2TraceRuntimeRequest),
+  items: Schema.Array(OrchestrationV2TraceItem),
+  itemsTruncated: Schema.Boolean,
+  totalItemCount: NonNegativeInt,
+});
+export type OrchestrationV2TraceThread = typeof OrchestrationV2TraceThread.Type;
+
+export const OrchestrationV2GetThreadTraceInput = Schema.Struct({
+  threadId: ThreadId,
+  maxDepth: Schema.optional(NonNegativeInt),
+});
+export type OrchestrationV2GetThreadTraceInput = typeof OrchestrationV2GetThreadTraceInput.Type;
+
+export const OrchestrationV2ThreadTrace = Schema.Struct({
+  rootThreadId: ThreadId,
+  generatedAt: Schema.DateTimeUtc,
+  maxDepth: NonNegativeInt,
+  threads: Schema.Array(OrchestrationV2TraceThread),
+  truncated: Schema.Boolean,
+});
+export type OrchestrationV2ThreadTrace = typeof OrchestrationV2ThreadTrace.Type;
+
+export class OrchestrationV2GetThreadTraceError extends Schema.TaggedError<OrchestrationV2GetThreadTraceError>()(
+  "OrchestrationV2GetThreadTraceError",
+  {
+    threadId: ThreadId,
+    cause: Schema.optional(Schema.Defect()),
+  },
+) {
+  override get message(): string {
+    return "Failed to read the thread trace.";
+  }
+}
+
 const WORKFLOW_FILE_ERROR_MESSAGES = {
   "invalid-path": "Workflow files must be absolute paths with the expected extension.",
   "root-unavailable": "Workflow file root unavailable.",
@@ -5383,6 +5580,10 @@ export const OrchestrationV2RpcSchemas = {
   getNativeChildWork: {
     input: OrchestrationV2GetNativeChildWorkInput,
     output: OrchestrationV2GetNativeChildWorkResult,
+  },
+  getThreadTrace: {
+    input: OrchestrationV2GetThreadTraceInput,
+    output: OrchestrationV2ThreadTrace,
   },
   getTurnItem: {
     input: OrchestrationV2GetTurnItemInput,

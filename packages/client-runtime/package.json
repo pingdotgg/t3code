@@ -568,6 +568,10 @@
       "types": "./src/state/threadSubagents.ts",
       "default": "./src/state/threadSubagents.ts"
     },
+    "./state/thread-trace": {
+      "types": "./src/state/threadTrace.ts",
+      "default": "./src/state/threadTrace.ts"
+    },
     "./state/thread-undo": {
       "types": "./src/state/threadUndo.ts",
       "default": "./src/state/threadUndo.ts"

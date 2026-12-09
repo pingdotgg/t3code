@@ -37,6 +37,7 @@ import {
   loadIssueDetailPanel,
   loadPullRequestDetailPanel,
   loadThreadPullRequestsPanel,
+  loadThreadTracePanel,
 } from "./rightPanelSurfacePreload";
 
 const PreviewPanel = lazy(() =>
@@ -50,6 +51,7 @@ const FilePreviewPanel = lazy(() => import("../files/FilePreviewPanel"));
 const PullRequestDetailPanel = lazy(() => trackRequiredChunkLoad(loadPullRequestDetailPanel));
 const IssueDetailPanel = lazy(() => trackRequiredChunkLoad(loadIssueDetailPanel));
 const ThreadPullRequestsPanel = lazy(() => trackRequiredChunkLoad(loadThreadPullRequestsPanel));
+const ThreadTracePanel = lazy(() => trackRequiredChunkLoad(loadThreadTracePanel));
 
 type RightPanelTerminalProps = Omit<
   PersistentThreadTerminalPanelProps,
@@ -262,6 +264,17 @@ export function RightPanelSurfaceContent(props: {
       );
     case "subagents":
       return <ThreadSubagentsPanel key={scopedThreadKey(threadRef)} threadRef={threadRef} />;
+    case "trace":
+      return (
+        <Suspense fallback={null}>
+          <ThreadTracePanel
+            key={scopedThreadKey(threadRef)}
+            threadRef={threadRef}
+            workspaceRoot={props.files.workspaceRoot}
+            visible={visible && props.activeSurfaceId === surface.id}
+          />
+        </Suspense>
+      );
     case "thread":
       // Not lazy: revealing a suspended tiptap editor tears down its view and crashes the composer.
       return (

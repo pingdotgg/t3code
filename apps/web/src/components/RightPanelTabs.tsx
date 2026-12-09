@@ -4,6 +4,7 @@ import {
   preloadPullRequestDetailPanel,
   preloadRightPanelSurface,
   preloadThreadPullRequestsPanel,
+  preloadThreadTracePanel,
 } from "./chat/rightPanelSurfacePreload";
 import { m, type MessageResolver } from "../i18n/messages";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
@@ -51,6 +52,7 @@ import {
 import { CSS } from "@dnd-kit/utilities";
 import {
   Bot,
+  ChartNoAxesGantt,
   CircleDotIcon,
   Smartphone,
   ChevronDown,
@@ -184,6 +186,8 @@ export interface RightPanelTabsProps {
   onAddDevice: () => void;
   /** Absent where subagents are not offered (e.g. non-thread pages). */
   onAddSubagents?: (() => void) | undefined;
+  /** Absent where trace is not offered (e.g. non-thread pages). */
+  onAddTrace?: (() => void) | undefined;
   /** Absent where side chats are not offered. */
   onAddSideChat?: (() => void) | undefined;
   browserAvailable: boolean;
@@ -195,6 +199,7 @@ export interface RightPanelTabsProps {
   deviceAvailable: boolean;
   subagentsAvailable?: boolean;
   subagentsStatus?: "approval" | "user_input" | "running" | null | undefined;
+  traceAvailable?: boolean;
   sideChatAvailable?: boolean;
   /** Overrides the default reason while side chats are available but cannot start. */
   sideChatDisabledReason?: string | null;
@@ -225,6 +230,7 @@ const SURFACE_DISABLED_REASONS = {
   pullRequests: msg("This thread has no linked items."),
   device: msg("Devices are only available from a thread."),
   subagents: msg("This thread has no subagents yet."),
+  trace: msg("Trace is only available for server threads."),
   sideChat: msg("Side chats start after the first message."),
 } as const;
 
@@ -252,6 +258,7 @@ const SURFACE_UNAVAILABLE_HINTS = {
   pullRequests: msg("No linked items available."),
   device: msg("Available from a thread."),
   subagents: msg("No subagents in this thread yet."),
+  trace: msg("Available for server threads."),
   sideChat: msg("Available after the first message."),
 } as const;
 
@@ -378,6 +385,8 @@ function RightPanelEmptyState(props: {
   onAddDevice: () => void;
   /** Absent where subagents are not offered. */
   onAddSubagents?: (() => void) | undefined;
+  /** Absent where trace is not offered. */
+  onAddTrace?: (() => void) | undefined;
   /** Absent where side chats are not offered. */
   onAddSideChat?: (() => void) | undefined;
   browserAvailable: boolean;
@@ -388,6 +397,7 @@ function RightPanelEmptyState(props: {
   pullRequestsAvailable: boolean;
   deviceAvailable: boolean;
   subagentsAvailable: boolean;
+  traceAvailable: boolean;
   sideChatAvailable: boolean;
   sideChatDisabledReason: string | null;
 }) {
@@ -465,6 +475,20 @@ function RightPanelEmptyState(props: {
             available: props.subagentsAvailable,
             disabledReason: messages(SURFACE_UNAVAILABLE_HINTS.subagents),
             onClick: props.onAddSubagents,
+          },
+        ]
+      : []),
+    ...(props.onAddTrace
+      ? [
+          {
+            label: msg("Trace"),
+            description: msg("Inspect agent timelines, tool calls, and files touched."),
+            icon: ChartNoAxesGantt,
+            shortcut: "R",
+            available: props.traceAvailable,
+            disabledReason: messages(SURFACE_UNAVAILABLE_HINTS.trace),
+            onPreload: preloadThreadTracePanel,
+            onClick: props.onAddTrace,
           },
         ]
       : []),
@@ -675,6 +699,8 @@ function surfaceTitle(
       return resolve(msg("Linked items"));
     case "subagents":
       return resolve(msg("Subagents"));
+    case "trace":
+      return resolve(msg("Trace"));
     case "issue":
       // A git host numbers its issues; a tracker with keys of its own, such as Linear, names them.
       return /^\d+$/.test(surface.key) ? `#${surface.key}` : surface.key;
@@ -792,6 +818,8 @@ function SurfaceIcon({
           ) : null}
         </>
       );
+    case "trace":
+      return <ChartNoAxesGantt className="size-3 shrink-0" />;
     case "issue":
       return <IssueSurfaceIcon surface={surface} environmentId={environmentId} />;
     case "thread":
@@ -1429,6 +1457,19 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
           },
         ]
       : []),
+    ...(props.onAddTrace
+      ? [
+          {
+            label: msg("Trace"),
+            icon: ChartNoAxesGantt,
+            shortcut: "R",
+            available: props.traceAvailable === true,
+            disabledReason: messages(SURFACE_DISABLED_REASONS.trace),
+            onPreload: preloadThreadTracePanel,
+            onClick: props.onAddTrace,
+          },
+        ]
+      : []),
     ...(props.onAddSideChat
       ? [
           {
@@ -1960,6 +2001,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
             onAddPullRequests={props.onAddPullRequests}
             onAddDevice={props.onAddDevice}
             onAddSubagents={props.onAddSubagents}
+            onAddTrace={props.onAddTrace}
             onAddSideChat={props.onAddSideChat}
             browserAvailable={props.browserAvailable}
             terminalAvailable={props.terminalAvailable}
@@ -1969,6 +2011,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
             pullRequestsAvailable={props.pullRequestsAvailable}
             deviceAvailable={props.deviceAvailable}
             subagentsAvailable={props.subagentsAvailable === true}
+            traceAvailable={props.traceAvailable === true}
             sideChatAvailable={props.sideChatAvailable === true}
             sideChatDisabledReason={props.sideChatDisabledReason ?? null}
           />
