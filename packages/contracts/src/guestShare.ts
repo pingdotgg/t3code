@@ -52,6 +52,21 @@ export const ThreadGuestShare = Schema.Struct({
 });
 export type ThreadGuestShare = typeof ThreadGuestShare.Type;
 
+/**
+ * What a thread's shell row carries of its share, so clients can list shared threads without
+ * loading each thread. It leaves out the id, host, and messages.
+ */
+export const ThreadGuestShareSummary = Schema.Struct({
+  expiresAt: IsoDateTime,
+  guestName: Schema.NullOr(TrimmedNonEmptyString),
+});
+export type ThreadGuestShareSummary = typeof ThreadGuestShareSummary.Type;
+
+export const guestShareSummary = (
+  share: ThreadGuestShare | null | undefined,
+): ThreadGuestShareSummary | null =>
+  share == null ? null : { expiresAt: share.expiresAt, guestName: share.guestName };
+
 export const pendingGuestMessageCount = (share: ThreadGuestShare | null | undefined): number =>
   share?.messages.filter((message) => message.status === "pending").length ?? 0;
 

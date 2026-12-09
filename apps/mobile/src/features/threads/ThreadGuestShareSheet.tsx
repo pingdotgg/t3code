@@ -25,7 +25,7 @@ import { NativeStackScreenOptions } from "../../native/StackHeader";
 import { serverEnvironment } from "../../state/server";
 import { environmentThreadDetails } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { useThreadGuestShare } from "./ThreadGuestShareBar";
+import { useStopGuestSharing, useThreadGuestShare } from "./ThreadGuestShareBar";
 
 const TITLE = msg("Share with guest");
 const COPY_FEEDBACK_DURATION_MS = 1200;
@@ -71,6 +71,7 @@ export function ThreadGuestShareSheet({ route }: StaticScreenProps<GuestShareTar
   const createGuestShare = useAtomCommand(serverEnvironment.createGuestShare, {
     reportFailure: false,
   });
+  const { stopSharing, disabled: stopSharingDisabled } = useStopGuestSharing(threadRef);
   const [state, setState] = useState<CreateState>({ status: "idle" });
   const [copiedAtMs, setCopiedAtMs] = useState<number | null>(null);
   const copyFeedbackEnded = useDeadlinePassed(
@@ -234,6 +235,15 @@ export function ThreadGuestShareSheet({ route }: StaticScreenProps<GuestShareTar
             disabled={!canCreate || !threadLoaded || hasPendingMessages}
             onPress={() => void create()}
           />
+          {guestShare !== null ? (
+            <Button
+              label={gt`Stop sharing`}
+              tone="danger"
+              fullWidth
+              disabled={creating || stopSharingDisabled}
+              onPress={stopSharing}
+            />
+          ) : null}
         </>
       )}
     </ScrollView>

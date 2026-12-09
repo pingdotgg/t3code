@@ -19,13 +19,16 @@ import {
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
 import { managedUpdatesDenial } from "@t3tools/client-runtime/contract-labels";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { serverUpdateFailureText } from "@t3tools/client-runtime/state/server";
 import {
   AuthEnvironmentMaintainScope,
   AuthOrchestrationReadScope,
   AuthProvidersManageScope,
   type EnvironmentId,
+  type ScopedThreadRef,
   type ServerProvider,
+  type ThreadGuestShareSummary,
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { msg } from "gt-i18n";
@@ -47,11 +50,15 @@ import {
   updateOutdatedServer,
   useEnvironmentScope,
 } from "../../state/server.ts";
+import { environmentThreadShells } from "../../state/threads.ts";
+import { Button } from "../../ui/Button.tsx";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { ActionRow, ConfirmRow, Note, TextBlock } from "./controls.tsx";
+import { useStopGuestSharing } from "../thread/ThreadGuestShareBar.tsx";
+import { useDeadlinePassed } from "../thread/ThreadGuestShareScreen.tsx";
 import { checkEnvironmentUpdate } from "./environmentUpdate.ts";
 
 function failureText(
@@ -485,6 +492,59 @@ export function ProvidersSection(props: { readonly environmentId: EnvironmentId 
           );
         })}
       {error === null ? null : <Note tone="danger">{error}</Note>}
+    </GroupedSection>
+  );
+}
+
+function SharedThreadRow(props: {
+  readonly thread: EnvironmentThreadShell;
+  readonly share: ThreadGuestShareSummary;
+}) {
+  const { thread, share } = props;
+  const m = useMessages();
+  const [threadRef] = useState<ScopedThreadRef>(() => ({
+    environmentId: thread.environmentId,
+    threadId: thread.id,
+  }));
+  const { stopSharing, disabled } = useStopGuestSharing(threadRef);
+  const expired = useDeadlinePassed(Date.parse(share.expiresAt));
+  return (
+    <GroupedRow
+      title={thread.title}
+      subtitle={
+        expired
+          ? m(msg("Guest link expired"))
+          : share.guestName === null
+            ? m(msg("Guest link active"))
+            : m(msg`${{ guestName: share.guestName }} is a guest`)
+      }
+      accessory={
+        <Button
+          label={m(msg("Stop sharing"))}
+          tone="text"
+          compact
+          disabled={disabled}
+          onPress={() => void stopSharing()}
+        />
+      }
+    />
+  );
+}
+
+/** apps/mobile's SharedThreadsSection: the environment's threads that have a guest link. */
+export function SharedThreadsSection(props: { readonly environmentId: EnvironmentId }) {
+  const m = useMessages();
+  const sharedThreads = useAtomValue(
+    environmentThreadShells.guestSharedThreadShellsAtom(props.environmentId),
+  );
+  if (sharedThreads.length === 0) return null;
+  return (
+    <GroupedSection title={m(msg("Shared threads"))}>
+      {sharedThreads.map((thread) =>
+        thread.guestLink == null ? null : (
+          <SharedThreadRow key={thread.id} thread={thread} share={thread.guestLink} />
+        ),
+      )}
     </GroupedSection>
   );
 }

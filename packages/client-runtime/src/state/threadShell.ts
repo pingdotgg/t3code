@@ -923,6 +923,25 @@ export function createEnvironmentThreadShellAtoms(input: {
     return next;
   }).pipe(Atom.withLabel("environment-quiet-thread-shell-list"));
 
+  // Every thread of an environment with a guest link, tag-hidden ones too: Settings lists them
+  // so the owner can stop sharing.
+  const guestSharedThreadShellsAtomFamily = Atom.family((environmentId: EnvironmentId) => {
+    let previous: ReadonlyArray<EnvironmentThreadShell> = [];
+    return Atom.make((get) => {
+      const next: EnvironmentThreadShell[] = [];
+      for (const thread of get(environmentThreadsAtom(environmentId))) {
+        if (thread.guestLink == null) continue;
+        const shell = get(
+          quietThreadShellAtomFamily(threadKey({ environmentId, threadId: thread.id })),
+        );
+        if (shell !== null) next.push(shell);
+      }
+      if (arrayElementsEqual(previous, next)) return previous;
+      previous = next;
+      return next;
+    }).pipe(Atom.withLabel(`environment-guest-shared-thread-shells:${environmentId}`));
+  });
+
   let previousDelegatedUnderParent: ReadonlySet<string> = new Set();
   const delegatedUnderParentAtom = Atom.make((get) => {
     const environmentIds = new Set(enabledEnvironmentIds(get(input.catalogValueAtom)));
@@ -1084,6 +1103,7 @@ export function createEnvironmentThreadShellAtoms(input: {
     hiddenThreadKeysAtom,
     anyEnvironmentHidingAtom,
     quietThreadShellsAtom,
+    guestSharedThreadShellsAtom: guestSharedThreadShellsAtomFamily,
     liveNavigationThreadShellsAtom,
     navigationThreadShellsAtom,
     delegatedUnderParentAtom,

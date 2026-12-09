@@ -23,6 +23,7 @@ import { Icon } from "../../ui/Icon.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { copyText, shareUrl, showAlert } from "../../ui/uikit.ts";
+import { useStopGuestSharing } from "./ThreadGuestShareBar.tsx";
 
 const PENDING_MESSAGES_NOTICE = msg(
   "Send or dismiss pending guest messages in the thread before creating a new link.",
@@ -44,7 +45,7 @@ export function useCanShareWithGuest(environmentId: EnvironmentId): boolean {
 }
 
 /** Flips once `deadlineMs` passes, like apps/mobile's useDeadlinePassed. */
-function useDeadlinePassed(deadlineMs: number | null): boolean {
+export function useDeadlinePassed(deadlineMs: number | null): boolean {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     if (deadlineMs === null || deadlineMs <= Date.now()) return;
@@ -79,6 +80,7 @@ export function ThreadGuestShareScreen() {
   const hasPendingMessages =
     guestShare?.messages.some((message) => message.status === "pending") ?? false;
   const canCreate = useAtomValue(serverEnvironment.createGuestShare.permissionAtom(environmentId));
+  const { stopSharing, disabled: stopSharingDisabled } = useStopGuestSharing(threadRef);
   const [state, setState] = useState<CreateState>({ status: "idle" });
   const [copiedAt, setCopiedAt] = useState<number | null>(null);
   const copyEnded = useDeadlinePassed(copiedAt === null ? null : copiedAt + COPY_FEEDBACK_MS);
@@ -241,6 +243,16 @@ export function ThreadGuestShareScreen() {
               disabled={creating || !canCreate || !threadLoaded || hasPendingMessages}
               onPress={() => void create()}
             />
+            {guestShare !== null ? (
+              <Button
+                key="stop"
+                label={m(msg("Stop sharing"))}
+                tone="danger"
+                fullWidth
+                disabled={creating || stopSharingDisabled}
+                onPress={() => void stopSharing()}
+              />
+            ) : null}
           </>
         )}
       </ScrollPage>

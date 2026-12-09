@@ -101,7 +101,19 @@ it.effect("redeems a guest link once and sends each guest message once, with its
         shareId,
         guestName: "Sam",
       });
+    // Thread lists show a link before a guest joins it, so the owner can stop it from Settings.
+    const sharedInLists = Effect.gen(function* () {
+      const index = yield* projections.listActiveShellIndex();
+      return {
+        guestLink: (yield* projections.getThreadShell(threadId))?.guestLink ?? null,
+        indexed: index.find((entry) => entry.id === threadId)?.hasGuestShare,
+      };
+    });
+    const unredeemed = yield* sharedInLists;
+    assert.isNull(unredeemed.guestLink?.guestName);
+    assert.isTrue(unredeemed.indexed);
     yield* redeem("redeem-1");
+    assert.equal((yield* sharedInLists).guestLink?.guestName, "Sam");
     assert.isTrue(Exit.isFailure(yield* Effect.exit(redeem("redeem-2"))));
 
     yield* orchestrator.dispatch({
@@ -150,6 +162,13 @@ it.effect("redeems a guest link once and sends each guest message once, with its
     // A second owner device clicking Send must not start another turn.
     assert.isTrue(Exit.isFailure(yield* Effect.exit(sendGuestMessage(orchestrator, "send-2"))));
     assert.lengthOf((yield* projections.getThreadProjection(threadId)).runs, 1);
+
+    yield* orchestrator.dispatch({
+      type: "thread.guest-share.close",
+      commandId: CommandId.make("close-guest-share"),
+      threadId,
+    });
+    assert.deepEqual(yield* sharedInLists, { guestLink: null, indexed: false });
   }).pipe(Effect.provide(layerTest)),
 );
 

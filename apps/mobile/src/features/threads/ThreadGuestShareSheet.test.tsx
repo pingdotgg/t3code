@@ -46,6 +46,7 @@ vi.mock("../../state/threads", () => ({
 }));
 vi.mock("../../state/use-atom-command", () => ({ useAtomCommand: () => created.command }));
 vi.mock("./ThreadGuestShareBar", () => ({
+  useStopGuestSharing: () => ({ stopSharing: () => {}, disabled: false }),
   useThreadGuestShare: () =>
     created.share !== undefined
       ? created.share

@@ -56,33 +56,12 @@ function alertOnFailure(failureTitle: string, result: AtomCommandResult<unknown,
   }
 }
 
-/**
- * apps/mobile's ThreadGuestShareBar: owner controls for an active guest link above the composer.
- */
-export function ThreadGuestShareBar(props: {
-  readonly threadRef: ScopedThreadRef;
-  readonly canOperateThread: boolean;
-}) {
-  const { threadRef } = props;
-  const theme = useTheme();
+/** Confirms, then ends the thread's guest link. The thread, its share screen and Settings use it. */
+export function useStopGuestSharing(threadRef: ScopedThreadRef) {
   const m = useMessages();
-  const share = useThreadGuestShare(threadRef);
+  const canOperate = useEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope);
   const [busy, setBusy] = useState(false);
-  const [expiredAt, setExpiredAt] = useState<string | null>(null);
-  const expiresAt = share?.expiresAt;
-
-  useEffect(() => {
-    if (expiresAt === undefined) return;
-    const timer = setTimeout(
-      () => setExpiredAt(expiresAt),
-      Math.max(0, Date.parse(expiresAt) - Date.now()),
-    );
-    return () => clearTimeout(timer);
-  }, [expiresAt]);
-
-  if (!share) return null;
-  const disabled = busy || !props.canOperateThread;
-
+  const disabled = busy || !canOperate;
   const stopSharing = async () => {
     if (disabled) return;
     const confirmed = await confirm({
@@ -102,6 +81,36 @@ export function ThreadGuestShareBar(props: {
     setBusy(false);
     alertOnFailure(mNow(msg("Could not stop sharing")), result);
   };
+  return { stopSharing, disabled };
+}
+
+/**
+ * apps/mobile's ThreadGuestShareBar: owner controls for an active guest link above the composer.
+ */
+export function ThreadGuestShareBar(props: {
+  readonly threadRef: ScopedThreadRef;
+  readonly canOperateThread: boolean;
+}) {
+  const { threadRef } = props;
+  const theme = useTheme();
+  const m = useMessages();
+  const share = useThreadGuestShare(threadRef);
+  const stop = useStopGuestSharing(threadRef);
+  const { stopSharing } = stop;
+  const disabled = stop.disabled || !props.canOperateThread;
+  const [expiredAt, setExpiredAt] = useState<string | null>(null);
+  const expiresAt = share?.expiresAt;
+
+  useEffect(() => {
+    if (expiresAt === undefined) return;
+    const timer = setTimeout(
+      () => setExpiredAt(expiresAt),
+      Math.max(0, Date.parse(expiresAt) - Date.now()),
+    );
+    return () => clearTimeout(timer);
+  }, [expiresAt]);
+
+  if (!share) return null;
 
   return (
     <View

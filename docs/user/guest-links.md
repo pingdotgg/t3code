@@ -11,7 +11,13 @@ Share a single thread with a teammate in their browser—no account required. Gu
 2. Send the copied link to one person (works in one browser and expires after 24 hours).
 3. Guest messages appear at the end of the thread (**Request** in the sidebar). Choose **Send** to run as a normal turn (in the thread's current permission mode—review text and files first) or **Dismiss**.
 
-Choose **Stop sharing** anytime to revoke immediately. Archiving the thread, generating a new link, or unlinking T3 Connect also ends the link.
+## Stop sharing
+
+Choose **Stop sharing** anytime to revoke a link immediately, also before a guest joins. It is in the shared thread and in **Share with guest**.
+
+To see every shared thread on a machine, open **Settings → Sharing & access → Shared threads** (on mobile: **Settings → Environments**, then the machine). Each one has its own **Stop sharing**. An expired link stays in the list until you stop sharing or create a new link.
+
+Archiving the thread, generating a new link, or unlinking T3 Connect also ends the link.
 
 ## What guests can see and attach
 

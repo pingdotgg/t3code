@@ -9,6 +9,7 @@ import {
   type GuestMessageId,
   type ScopedThreadRef,
   type ThreadGuestShare,
+  type ThreadGuestShareSummary,
 } from "@t3tools/contracts";
 import { msg, T, useGT, plural, part } from "gt-react";
 import { CheckIcon, CopyIcon, UserIcon } from "lucide-react";
@@ -17,14 +18,14 @@ import { useState } from "react";
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { useDeadlinePassed } from "~/hooks/useDeadline";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
-import { useQuietThreadProjection } from "~/state/entities";
+import { useQuietThreadProjection, useQuietThreadShell } from "~/state/entities";
 import { serverEnvironment } from "~/state/server";
 import { useEnvironmentScope } from "~/state/session";
 import { threadEnvironment } from "~/state/threads";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { cn } from "~/lib/utils";
 import { useOrchestrationCommand } from "~/state/use-orchestration-command";
-import { Button } from "../ui/button";
+import { Button, type ButtonSize, type ButtonVariant } from "../ui/button";
 import {
   Dialog,
   DialogDescription,
@@ -72,7 +73,10 @@ function GuestShareDialog({
   readonly onClose: () => void;
 }) {
   const gt = useGT();
-  const activeShare = useThreadGuestShare(threadRef);
+  // The shell row has the share before the thread loads; older servers send it on the thread only.
+  const shellShare = useQuietThreadShell(threadRef)?.guestLink;
+  const threadShare = useThreadGuestShare(threadRef);
+  const activeShare: ThreadGuestShareSummary | null = shellShare ?? threadShare;
   const canCreate = useAtomValue(
     serverEnvironment.createGuestShare.permissionAtom(threadRef.environmentId),
   );
@@ -129,6 +133,19 @@ function GuestShareDialog({
           </DialogDescription>
         </DialogHeader>
         <DialogPanel>
+          {activeShare !== null ? (
+            <div className="flex items-center justify-between gap-2 text-sm">
+              <span className="flex min-w-0 items-center gap-1.5">
+                <UserIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+                <GuestShareStatus share={activeShare} />
+              </span>
+              <StopSharingButton
+                threadRef={threadRef}
+                variant="destructive-outline"
+                onStopped={() => setState({ status: "idle" })}
+              />
+            </div>
+          ) : null}
           {state.status === "created" ? (
             <div className="flex items-center gap-2">
               <Input
@@ -185,38 +202,56 @@ function GuestShareDialog({
   );
 }
 
-/** Header status for a shared thread, with the way to end the share. */
-export function GuestShareIndicator({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
-  const share = useThreadGuestShare(threadRef);
+/** Ends the thread's guest link: the header, the share dialog, and Settings all stop it here. */
+export function StopSharingButton({
+  threadRef,
+  size = "xs",
+  variant = "ghost-muted",
+  onStopped,
+}: {
+  readonly threadRef: ScopedThreadRef;
+  readonly size?: ButtonSize;
+  readonly variant?: ButtonVariant;
+  readonly onStopped?: () => void;
+}) {
   const closeGuestShare = useOrchestrationCommand(threadEnvironment.closeGuestShare, {
     label: "stop guest share",
   });
   const [closing, setClosing] = useState(false);
+  return (
+    <Button
+      size={size}
+      variant={variant}
+      disabled={closing}
+      onClick={async () => {
+        setClosing(true);
+        const result = await closeGuestShare({
+          environmentId: threadRef.environmentId,
+          input: { threadId: threadRef.threadId },
+        });
+        setClosing(false);
+        if (result._tag === "Success") onStopped?.();
+      }}
+    >
+      <T>Stop sharing</T>
+    </Button>
+  );
+}
+
+/** Header status for a shared thread, with the way to end the share. */
+export function GuestShareIndicator({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
+  const share = useThreadGuestShare(threadRef);
   if (share === null) return null;
   return (
     <div className="flex shrink-0 items-center gap-1 text-muted-foreground text-xs">
       <UserIcon aria-hidden className="size-3.5" />
       <GuestShareStatus share={share} />
-      <Button
-        size="xs"
-        variant="ghost-muted"
-        disabled={closing}
-        onClick={async () => {
-          setClosing(true);
-          await closeGuestShare({
-            environmentId: threadRef.environmentId,
-            input: { threadId: threadRef.threadId },
-          });
-          setClosing(false);
-        }}
-      >
-        <T>Stop sharing</T>
-      </Button>
+      <StopSharingButton threadRef={threadRef} />
     </div>
   );
 }
 
-function GuestShareStatus({ share }: { readonly share: ThreadGuestShare }) {
+export function GuestShareStatus({ share }: { readonly share: ThreadGuestShareSummary }) {
   const gt = useGT();
   const expired = useDeadlinePassed(Date.parse(share.expiresAt));
   // The share stays on the thread after it expires, until the owner clears it.

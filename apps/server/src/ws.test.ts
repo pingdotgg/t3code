@@ -1187,6 +1187,7 @@ it.live.each(["events", "changes", "live", "live-compact-deltas"] as const)(
                 ...row,
                 mayBeLive: row.activityRunStatus !== null,
                 hasRemoteTasks: false,
+                hasGuestShare: false,
               })),
             ),
           readShellSnapshot: (options: { readonly threadIds?: ReadonlyArray<string> }) =>
@@ -1526,6 +1527,7 @@ it.effect("shell snapshots omit idle children and older settled threads only on 
                 snoozedUntil: null,
                 mayBeLive: thread.activityRunStatus !== null,
                 hasRemoteTasks: thread.id.startsWith("remote-"),
+                hasGuestShare: false,
               })),
             ),
           readShellSnapshot: (options?: { readonly threadIds?: ReadonlyArray<string> }) =>

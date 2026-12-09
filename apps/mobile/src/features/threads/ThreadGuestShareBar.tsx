@@ -55,37 +55,16 @@ function alertOnFailure(failureTitle: string, result: AtomCommandResult<unknown,
   }
 }
 
-/**
- * Owner controls for a guest link, above the composer: who the link is for and a way to stop
- * sharing. Links are created from the thread's menu, see `ThreadGuestShareSheet`. Waiting
- * messages show in the feed, see `ThreadGuestPendingMessage`.
- */
-export function ThreadGuestShareBar(props: {
-  readonly threadRef: ScopedThreadRef | null;
-  readonly canOperateThread: boolean;
-}) {
-  const { threadRef } = props;
+/** Confirms, then ends the thread's guest link. The thread, its share sheet and Settings use it. */
+export function useStopGuestSharing(threadRef: ScopedThreadRef | null) {
   const gt = useGT();
-  const share = useThreadGuestShare(threadRef);
+  const canOperate = useEnvironmentScope(
+    threadRef?.environmentId ?? null,
+    AuthOrchestrationOperateScope,
+  );
   const closeGuestShare = useAtomCommand(threadEnvironment.closeGuestShare, "stop guest sharing");
   const [busy, setBusy] = useState(false);
-  // The server keeps an expired link so waiting messages stay resolvable; the label flips when
-  // it expires.
-  // Keyed by the expiry, so a replaced link (even one already expired) gets its own timer.
-  const [expiredAt, setExpiredAt] = useState<string | null>(null);
-  const expiresAt = share?.expiresAt;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- arms a timer that flips the share label when the guest link expires
-  useEffect(() => {
-    if (expiresAt === undefined) return;
-    const timer = setTimeout(
-      () => setExpiredAt(expiresAt),
-      Math.max(0, Date.parse(expiresAt) - Date.now()),
-    );
-    return () => clearTimeout(timer);
-  }, [expiresAt]);
-  if (threadRef === null || !share) return null;
-
-  const disabled = busy || !props.canOperateThread;
+  const disabled = busy || !canOperate || threadRef === null;
   const stopSharing = () =>
     Dialog.confirm({
       title: gt`Stop sharing?`,
@@ -104,6 +83,39 @@ export function ThreadGuestShareBar(props: {
         });
       },
     });
+  return { stopSharing, disabled };
+}
+
+/**
+ * Owner controls for a guest link, above the composer: who the link is for and a way to stop
+ * sharing. Links are created from the thread's menu, see `ThreadGuestShareSheet`. Waiting
+ * messages show in the feed, see `ThreadGuestPendingMessage`.
+ */
+export function ThreadGuestShareBar(props: {
+  readonly threadRef: ScopedThreadRef | null;
+  readonly canOperateThread: boolean;
+}) {
+  const { threadRef } = props;
+  const gt = useGT();
+  const share = useThreadGuestShare(threadRef);
+  const stop = useStopGuestSharing(threadRef);
+  const { stopSharing } = stop;
+  const disabled = stop.disabled || !props.canOperateThread;
+  // The server keeps an expired link so waiting messages stay resolvable; the label flips when
+  // it expires.
+  // Keyed by the expiry, so a replaced link (even one already expired) gets its own timer.
+  const [expiredAt, setExpiredAt] = useState<string | null>(null);
+  const expiresAt = share?.expiresAt;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- arms a timer that flips the share label when the guest link expires
+  useEffect(() => {
+    if (expiresAt === undefined) return;
+    const timer = setTimeout(
+      () => setExpiredAt(expiresAt),
+      Math.max(0, Date.parse(expiresAt) - Date.now()),
+    );
+    return () => clearTimeout(timer);
+  }, [expiresAt]);
+  if (threadRef === null || !share) return null;
 
   return (
     <View className="flex-row items-center gap-2 px-4 pb-2">
