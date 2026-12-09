@@ -5,6 +5,7 @@ import {
   ProjectSettingsOverrides,
   type RuntimeMode,
   ServerSettings,
+  syncFallbackModelSelections,
   withIdleCompaction,
 } from "@t3tools/contracts";
 import * as Exit from "effect/Exit";
@@ -39,6 +40,7 @@ const ENVIRONMENT_OVERRIDDEN_KEYS: ReadonlySet<string> = new Set(["observability
 /** Legacy settings the server derives from another on every write; manage that one instead. */
 const DERIVED_FROM: ReadonlyMap<string, string> = new Map([
   ["compactIdleThreads", "idleCompaction"],
+  ["fallbackModelSelection", "fallbackModelSelections"],
 ]);
 
 /**
@@ -417,6 +419,7 @@ export function makeManagedSettings(
   }));
   const lockedPaths = locks.map((entry) => entry.path);
   const idleCompactionLocked = lockedPaths.includes("idleCompaction");
+  const fallbackModelSelectionsLocked = lockedPaths.includes("fallbackModelSelections");
   const lockCache = new WeakMap<ServerSettings, ServerSettings>();
 
   const applyLocks = (current: ServerSettings): ServerSettings => {
@@ -437,7 +440,10 @@ export function makeManagedSettings(
               encodeSettings(current),
             ),
           );
-    const derived = idleCompactionLocked ? syncIdleCompaction(locked) : locked;
+    const idleSynced = idleCompactionLocked ? syncIdleCompaction(locked) : locked;
+    const derived = fallbackModelSelectionsLocked
+      ? syncFallbackModelSelections(idleSynced)
+      : idleSynced;
     const result =
       maxRuntimeMode === undefined ? derived : clampDefaultRuntimeModes(derived, maxRuntimeMode);
     lockCache.set(current, result);
@@ -533,11 +539,13 @@ export function makeManagedSettings(
     settings: {
       keepStored,
       withDefaults: (persisted) => fillMissing(persisted, withoutLegacyChoices(persisted)),
-      defaults: syncIdleCompaction(
-        decodeSettings(
-          defaults.reduce<unknown>(
-            (tree, entry) => setPath(tree, entry.segments, entry.value),
-            builtIn,
+      defaults: syncFallbackModelSelections(
+        syncIdleCompaction(
+          decodeSettings(
+            defaults.reduce<unknown>(
+              (tree, entry) => setPath(tree, entry.segments, entry.value),
+              builtIn,
+            ),
           ),
         ),
       ),

@@ -2,6 +2,7 @@ import {
   CommandId,
   type EnvironmentId,
   GitRefName,
+  globalFallbackModelSelections,
   linkOriginIsFenced,
   MessageId,
   type ModelSelection,
@@ -594,7 +595,7 @@ const launchesThread = McpToolAccess.startsThreads(
         (projectDefaults
           ? resolveNewThreadModelSelection({
               defaultSelection: projectDefaults.defaultModelSelection,
-              fallbackSelections: projectDefaults.fallbackModelSelections,
+              fallbackSelections: globalFallbackModelSelections(projectDefaults),
               providers: yield* ProviderRegistry.ProviderRegistry.pipe(
                 Effect.flatMap((registry) => registry.getProviders),
               ),

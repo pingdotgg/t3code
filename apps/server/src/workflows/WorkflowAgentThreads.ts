@@ -1,6 +1,7 @@
 // Agent steps as threads: a step's turn is an ordinary thread turn that was asked for a result.
 import {
   CommandId,
+  globalFallbackModelSelections,
   MessageId,
   type ModelSelection,
   ProjectId,
@@ -218,7 +219,7 @@ const make = Effect.gen(function* () {
         input.model === undefined
           ? (resolveNewThreadModelSelection({
               defaultSelection: defaults.defaultModelSelection,
-              fallbackSelections: defaults.fallbackModelSelections,
+              fallbackSelections: globalFallbackModelSelections(defaults),
               providers: yield* providers.getProviders,
               settings: defaults,
               projectId,
