@@ -2,6 +2,7 @@ import UIKit
 
 final class TimelineViewController: UIViewController, UICollectionViewDataSource, UICollectionViewDelegate {
     var onReadingStopped: (() -> Void)?
+    var onReaderVisibility: ((Bool) -> Void)?
     var onLoadEarlier: ((TimelineRequest) -> Void)?
     var forkAction: ((TimelineItem, Int) -> UIAction?)?
     var showReadAloudBar: ((ReadAloudBar) -> Void)?
@@ -1119,6 +1120,7 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
         let detail = TimelineToolController(item: item, load: loadItem)
         detail.openAttachment = onOpenAttachment
         detail.commandStream = commandStream
+        detail.onVisibility = onReaderVisibility
         present(detail, animated: true)
     }
 

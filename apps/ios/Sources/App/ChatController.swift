@@ -104,6 +104,7 @@ final class ChatController: UIViewController, UIGestureRecognizerDelegate {
     var isChatVisible: Bool { !coveredByTool && viewIfLoaded?.window != nil }
     private var pendingVisit = false
     private var pendingTimeline = false
+    private var readingOutput = false
     private(set) var connectionMessage: String?
     var focusOnAppear: Bool
     private lazy var showList = UIBarButtonItem(primaryAction: UIAction(
@@ -172,6 +173,9 @@ final class ChatController: UIViewController, UIGestureRecognizerDelegate {
         leadingTouch.delegate = self
         view.addGestureRecognizer(leadingTouch)
         registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (self: Self, _) in self.updateHeading() }
+        registerForTraitChanges([UITraitHorizontalSizeClass.self]) { (self: Self, _) in
+            if self.pendingTimeline && self.readingOutput { self.displayTimeline() }
+        }
         actionButton.title = String(localized: "Thread actions")
         actionButton.accessibilityLabel = actionButton.title
         actionButton.accessibilityIdentifier = "thread.actions"
@@ -496,6 +500,11 @@ final class ChatController: UIViewController, UIGestureRecognizerDelegate {
             workspace?.saveReadingPosition(of: self)
         }
         timeline.onLoadEarlier = { [weak self] in self?.loadEarlier($0) }
+        timeline.onReaderVisibility = { [weak self] visible in
+            guard let self else { return }
+            readingOutput = visible
+            if !visible, pendingTimeline { displayTimeline() }
+        }
         timeline.senderTitle = { [weak self] in self?.senderTitle($0) }
         timeline.onOpenSender = { [weak self] in self?.openSender($0) }
         timeline.forkAction = { [weak self] in self?.forkAction($0, at: $1) }
@@ -795,8 +804,10 @@ final class ChatController: UIViewController, UIGestureRecognizerDelegate {
     }
 
     private func displayTimeline() {
-        pendingTimeline = coveredByTool
-        guard !coveredByTool, let detail else { return }
+        // A compact sheet covers the transcript. Keep receiving updates,
+        // then lay out the latest version once when the reader closes.
+        pendingTimeline = coveredByTool || (readingOutput && view.window?.traitCollection.horizontalSizeClass == .compact)
+        guard !pendingTimeline, let detail else { return }
         timeline.display(detail, loading: loadingHistory)
     }
 

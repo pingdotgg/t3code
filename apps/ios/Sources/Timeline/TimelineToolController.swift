@@ -7,6 +7,7 @@ final class TimelineToolController: OutputReaderController {
 
     var openAttachment: ((JSON, [JSON]) -> Void)?
     var commandStream: CommandStream?
+    var onVisibility: ((Bool) -> Void)?
     private let item: TimelineItem
     private let load: ((String) async throws -> JSON)?
     private var output: NSAttributedString?
@@ -98,6 +99,7 @@ final class TimelineToolController: OutputReaderController {
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        onVisibility?(true)
         // A page sheet leaves the conversation in the window. Its controls
         // must not remain in the reading order behind this modal reader.
         guard let presenter = presentingViewController?.viewIfLoaded,
@@ -110,6 +112,7 @@ final class TimelineToolController: OutputReaderController {
         super.viewDidDisappear(animated)
         covered?.accessibilityElementsHidden = false
         covered = nil
+        onVisibility?(false)
         if isBeingDismissed { task?.cancel() }
     }
 
