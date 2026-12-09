@@ -10723,8 +10723,8 @@
   "f98692d4248cd7c5": "Não foi possível torná-la uma conversa normal",
   "7f7d9cafe0ef59ce": "Tornar uma conversa normal",
   "25acf871e04fd9e1": ["Será movida para ", ["machine"], " quando este turno terminar"],
-  "baf64071cc2e04c5": "Enviar uma mensagem a mantém aqui.",
   "64e89360436e3b17": "As mensagens que você colocar na fila vão junto e são executadas lá.",
+  "baf64071cc2e04c5": "Enviar uma mensagem a mantém aqui.",
   "a7035bda0397843c": "Não foi possível cancelar a movimentação",
   "7741c39a6118bd1b": "Manter aqui",
   "9fc74d4e879282e0": ["Movendo para ", ["machine"], "…"],
@@ -10843,12 +10843,20 @@
   "261dc1d79b08bab9": ["Não foi possível encaminhar a porta ", ["port"]],
   "b59db11faa0ed7ac": "Não foi possível abrir a pré-visualização",
   "db2ab9179ba7afa9": "Não foi possível parar o servidor",
+  "ea7757dea8751393": "Link público copiado",
+  "ffe2a1b67e10a9ea": "Não foi possível copiar o link público",
+  "dad4aa1a4acf21c0": ["Não foi possível compartilhar localhost:", ["port"]],
+  "850ba6fd38377f70": "Não foi possível parar de compartilhar",
   "09592a930d28bb13": "Servidores",
+  "0a06bc4362679bf2": ["Público em ", ["host"]],
   "df16ec348abc57fe": ["Encaminhada para :", ["port"]],
   "7e061a21f32d4640": "Agente",
   "96dbbbeda9fe9308": "Terminal",
   "934e34d29c3f289b": ["Parar de encaminhar localhost:", ["port"]],
   "91c91cc1064bd723": ["Encaminhar localhost:", ["port"], " para esta máquina"],
+  "dae6f31022758d0d": ["Copiar o link público de localhost:", ["port"]],
+  "37081c858d970959": ["Parar de compartilhar localhost:", ["port"]],
+  "b9ece7cadf9f0349": ["Compartilhar localhost:", ["port"], " publicamente"],
   "09756246b4f00416": ["Parar localhost:", ["port"]],
   "e6724ed783ed298b": [
     "Abrir no painel do navegador. ",
@@ -10867,6 +10875,16 @@
     " nesta máquina. Clique para parar."
   ],
   "92347683e33e9f02": "Encaminhar para esta máquina, para qualquer app aqui",
+  "56165ac6a361e78b": "Copiar link público",
+  "7bb29b555038c859": "Compartilhar publicamente pelo NetBird até o servidor parar",
+  "08f17fda8df39e08": [
+    "Público em ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Clique para parar de compartilhar."
+  ],
   "3c7763243445b28d": "Parar servidor",
   "98221e86b713e652": "Verificando…",
   "82bae19370780d87": "Verificar novamente",
