@@ -1,6 +1,6 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts";
-import { beforeEach, describe, expect, it } from "vite-plus/test";
+import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { useClosedViewStore } from "./closedViewStore";
 import {
@@ -834,6 +834,44 @@ describe("rightPanelStore", () => {
     store.reconcileBrowserSurfaces(refB, []);
     unsubscribe();
     expect(writes).toBe(0);
+  });
+
+  it("writes only when file reconciliation removes a workspace surface", () => {
+    const store = useRightPanelStore.getState();
+    store.open(refA, "diff");
+    store.openFile(refA, "src/app.ts");
+
+    const { storage } = useRightPanelStore.persist.getOptions();
+    using persistWrite = vi.spyOn(storage!, "setItem");
+    const subscriber = vi.fn();
+    const unsubscribe = useRightPanelStore.subscribe(subscriber);
+    const reconcile = (ref: typeof refA, workspaceAvailable: boolean) => {
+      subscriber.mockClear();
+      persistWrite.mockClear();
+      store.reconcileFileSurfaces(ref, workspaceAvailable);
+      return {
+        notifications: subscriber.mock.calls.length,
+        writes: persistWrite.mock.calls.length,
+      };
+    };
+
+    const withWorkspace = reconcile(refA, true);
+    const removesFile = reconcile(refA, false);
+    const diffOnly = reconcile(refA, false);
+    const empty = reconcile(refB, false);
+    unsubscribe();
+
+    expect({ withWorkspace, removesFile, diffOnly, empty }).toEqual({
+      withWorkspace: { notifications: 0, writes: 0 },
+      removesFile: { notifications: 1, writes: 1 },
+      diffOnly: { notifications: 0, writes: 0 },
+      empty: { notifications: 0, writes: 0 },
+    });
+    expect(selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA)).toEqual({
+      isOpen: true,
+      activeSurfaceId: "diff",
+      surfaces: [{ id: "diff", kind: "diff" }],
+    });
   });
 
   it("drops panel terminals the server stopped listing, even behind another tab", () => {
