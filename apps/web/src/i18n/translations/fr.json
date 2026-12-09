@@ -2921,6 +2921,7 @@
   "52b4d993806cfd39": ["Ce navigateur ne peut pas décoder ", ["codec"], "."],
   "76db937530aeb1a3": ["Décodeur vidéo : ", ["message"]],
   "9689a1f05388dacc": "Ce navigateur ne peut pas lire le flux WebRTC de cet appareil.",
+  "fb333d76045b519b": "Cet appareil n’est plus disponible. Rouvrez-le pour continuer.",
   "a39d28427152ff07": "Ce Device Hub ne fournit pas de flux d’affichage Duo fixes.",
   "f87190afbed03e8a": "Le flux de l’appareil ne reçoit plus de vidéo. Reconnexion…",
   "734a300760368b8c": [
