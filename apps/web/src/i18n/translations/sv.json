@@ -22974,5 +22974,8 @@
   "0d20d9c01d5545e6": "Aktivera Full",
   "db21b7da5808f06c": "Det gick inte att stoppa skrivbordsstyrningen",
   "3feaaaab14fb95df": "Skrivbordsstyrningen stoppad",
-  "763abfa9eb568546": "Stoppa skrivbordsstyrningen"
+  "763abfa9eb568546": "Stoppa skrivbordsstyrningen",
+  "99fa5eefe3d7909c": "Agenters klick, skript och dialogrutor på dessa webbplatser, samt skärmdumpar utan samtycke, kräver ditt godkännande. En värd per rad, inklusive underdomäner. Vanliga e-post-, betalnings- och inloggningssidor omfattas redan.",
+  "e76013dcc022f7a2": "Känsliga webbplatser",
+  "2443ed803d8b744a": "webbläsare känsliga webbplatser ursprung domäner värdar godkännande kontrollpunkt"
 }
