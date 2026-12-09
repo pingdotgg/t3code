@@ -161,7 +161,10 @@ const DEVICE_DETAIL_POLL_MS = 3_000;
 /** Rereads while mounted, for hosts that do not push foreground app changes (Android). */
 export const deviceDetailPollAtom = Atom.family((key: DeviceDetailKey) =>
   Atom.make((get) =>
-    readDeviceDetail(get, key).pipe(Effect.repeat(Schedule.spaced(DEVICE_DETAIL_POLL_MS))),
+    readDeviceDetail(get, key).pipe(
+      Effect.repeat(Schedule.spaced(DEVICE_DETAIL_POLL_MS)),
+      Effect.asVoid,
+    ),
   ).pipe(Atom.withLabel(`device-detail-poll:${key.hostId}:${key.deviceId}`)),
 );
 
