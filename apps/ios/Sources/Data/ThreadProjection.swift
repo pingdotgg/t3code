@@ -77,7 +77,7 @@ final class ThreadProjection {
             }
         }
         for request in projection["runtimeRequests"].array ?? [] where request["status"] != "pending" {
-            if let id = request["id"].string { resolvedRequests[id] = request }
+            if let id = request["id"].string { recordResolution(request, id: id) }
         }
         var planBodies: [String: JSON] = [:]
         for row in visible {
@@ -106,6 +106,16 @@ final class ThreadProjection {
 
     func endSubscription() {
         detail.subscription = nil
+    }
+
+    private func recordResolution(_ request: JSON, id: String) {
+        let status = request["status"]
+        resolvedRequests[id] = status == "pending" ? nil : request
+        if status == "cancelled" || status == "expired" {
+            detail.unansweredRequestIDs.insert(id)
+        } else {
+            detail.unansweredRequestIDs.remove(id)
+        }
     }
 
     struct DeltaMismatch: Error {}
@@ -182,7 +192,7 @@ final class ThreadProjection {
             guard let id = payload["id"].string else { return false }
             detail.pendingRequests.removeAll { $0["id"] == payload["id"] }
             if payload["status"] == "pending" { detail.pendingRequests.append(payload) }
-            resolvedRequests[id] = payload["status"] == "pending" ? nil : payload
+            recordResolution(payload, id: id)
             if let row = requestItems[id], let itemID = row["id"].string, let index = indices[itemID],
                let item = timelineItem(row) {
                 detail.items[index] = item

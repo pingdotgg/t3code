@@ -214,15 +214,23 @@ final class PromptSheet: UIViewController, UITextViewDelegate {
             title: String(localized: "Send"), style: .done, target: self, action: #selector(sendAnswers)
         )
         if prompt.request["responseCapability"]["type"].string == "message" {
-            let dismiss = promptButton(String(localized: "Dismiss without answering")) { [weak self] in self?.send(.dismiss) }
+            let dismiss = promptButton(String(localized: "Dismiss without answering")) { [weak self] in
+                guard let self, draft.importing.isEmpty else { return }
+                do { try draft.moveFiles() }
+                catch { showError(error); return }
+                for case let field as QuestionView in stack.arrangedSubviews { field.refreshFiles() }
+                send(.dismiss)
+            }
             stack.addArrangedSubview(dismiss)
         }
         refreshSend()
     }
 
     func refreshSend() {
-        let importing = stack.arrangedSubviews.contains { ($0 as? QuestionView)?.importing == true }
-        navigationItem.rightBarButtonItem?.isEnabled = !submitting && !importing && answers != nil
+        let busy = submitting || !draft.importing.isEmpty
+        navigationController?.isModalInPresentation = busy
+        navigationItem.leftBarButtonItem?.isEnabled = !busy
+        navigationItem.rightBarButtonItem?.isEnabled = !busy && answers != nil
     }
 
     @objc private func sendAnswers() {
@@ -325,7 +333,7 @@ final class PromptSheet: UIViewController, UITextViewDelegate {
     }
 
     func send(_ response: ThreadPrompt.Response) {
-        guard enabled, !submitting else { return }
+        guard enabled, !submitting, draft.importing.isEmpty else { return }
         clearInput()
         view.endEditing(true)
         setSubmitting(true)

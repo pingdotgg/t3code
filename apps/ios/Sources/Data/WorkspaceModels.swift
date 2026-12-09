@@ -92,6 +92,7 @@ struct ThreadDetail: Equatable, Sendable {
     var historyCursor: String?
     var historyGaps: [HistoryGap] = []
     var pendingRequests: [JSON] = []
+    var unansweredRequestIDs: Set<String> = []
     var checkpoints: [JSON] = []
     var plans: [JSON] = []
     var queuedRuns: [JSON] = []

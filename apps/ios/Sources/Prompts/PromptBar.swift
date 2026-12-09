@@ -1,9 +1,28 @@
 import UIKit
 
-final class PromptDraft {
+@MainActor final class PromptDraft {
     var answers: [String: PromptAnswer] = [:]
     var files: [String: [ComposerAttachment]] = [:]
     var feedback = ""
+    var moveToComposer: (([ComposerAttachment]) throws -> Void)?
+    var importing: Set<String> = []
+    var afterImport: ((PromptDraft) -> Void)?
+
+    func moveFiles(for question: String? = nil) throws {
+        let selected = question.map { files[$0] ?? [] } ?? Array(files.values.joined())
+        guard !selected.isEmpty else { return }
+        guard let moveToComposer else { throw WorkspaceError.unavailable }
+        try moveToComposer(selected)
+        if let question { files[question] = nil } else { files.removeAll() }
+    }
+
+    func setImporting(_ busy: Bool, for question: String) {
+        if busy { importing.insert(question) } else { importing.remove(question) }
+        if importing.isEmpty, let afterImport {
+            self.afterImport = nil
+            afterImport(self)
+        }
+    }
 
     deinit {
         guard !files.isEmpty else { return }
@@ -100,8 +119,14 @@ final class PromptBar: UIView {
             onRedirectChange?()
         }
         guard changed else { return }
+        // A successful answer can leave the projection before the RPC returns.
+        // Only an explicit cancellation or expiry means the files were unsent.
+        let unsent = drafts.filter { key, _ in
+            key.kind == .questions && key.thread == detail?.thread.id && detail?.unansweredRequestIDs.contains(key.id) == true
+        }
         drafts = drafts.filter { key, _ in next.contains { $0.key == key } }
         if let sheet, !isCurrent(sheet.prompt) { closeSheet() }
+        for draft in unsent.values { recoverFiles(draft) }
         if isHidden != next.isEmpty {
             isHidden = next.isEmpty
             host?.updateHeading()
@@ -132,6 +157,23 @@ final class PromptBar: UIView {
         }) : nil
         if window != nil, UIAccessibility.isVoiceOverRunning {
             UIAccessibility.post(notification: .announcement, argument: config.title)
+        }
+    }
+
+    private func recoverFiles(_ draft: PromptDraft) {
+        guard draft.importing.isEmpty else {
+            draft.afterImport = { [weak self] in self?.recoverFiles($0) }
+            return
+        }
+        do { try draft.moveFiles() }
+        catch {
+            let show = { [weak self] in
+                guard let self, let host, host.viewIfLoaded?.window != nil else { return }
+                host.reportFailure(error) { [weak self] in self?.recoverFiles(draft) }
+            }
+            if let transition = host?.presentedViewController?.transitionCoordinator {
+                transition.animate(alongsideTransition: nil) { _ in show() }
+            } else { show() }
         }
     }
 
@@ -230,6 +272,14 @@ final class PromptBar: UIView {
         guard let host, isCurrent(prompt), host.presentedViewController == nil else { return }
         let draft = drafts[prompt.key] ?? PromptDraft()
         if prompt.kind == .questions || prompt.kind == .approval { drafts[prompt.key] = draft }
+        if prompt.kind == .questions {
+            draft.moveToComposer = { [weak host, draftID = host.draftID] files in
+                guard let host, host.threadID == prompt.threadID, host.draftID == draftID,
+                      host.composer.parent === host, let workspace = host.workspace,
+                      !workspace.requiresSignIn else { throw WorkspaceError.unavailable }
+                try host.composer.importShared("", files: files, maxFileBytes: workspace.catalog?.maxFileUploadBytes)
+            }
+        }
         let subscription = host.activeSubscription
         let content = PromptSheet(prompt: prompt, machine: host.machineName, draft: draft, enabled: canAnswer(prompt), allowsFiles: upload != nil) {
             [weak self] response in

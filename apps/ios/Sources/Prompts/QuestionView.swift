@@ -55,7 +55,6 @@ final class QuestionView: UIStackView {
     private var editor: PromptEditor?
     private let picker = AttachmentPicker()
     private let files = UIStackView()
-    private(set) var importing = false
 
     init(question: JSON, id: String, owner: PromptSheet) {
         self.id = id
@@ -119,6 +118,10 @@ final class QuestionView: UIStackView {
     required init(coder: NSCoder) { fatalError() }
 
     private func select(_ value: String) {
+        guard !draft.importing.contains(id) else { return }
+        do { try draft.moveFiles(for: id) }
+        catch { owner?.showError(error); return }
+        refreshFiles()
         editor?.resignFirstResponder()
         editor?.text = ""
         draft.answers[id, default: PromptAnswer()].select(value, multiple: multiple)
@@ -139,16 +142,16 @@ final class QuestionView: UIStackView {
     }
 
     private func addFilePicker() {
-        picker.onBusy = { [weak self] busy in
-            self?.importing = busy
+        picker.onBusy = { [weak self, draft, id] busy in
+            draft.setImporting(busy, for: id)
+            self?.choices.forEach { $0.button.isEnabled = !busy }
             self?.owner?.refreshSend()
         }
-        picker.onPick = { [weak self] result in
+        picker.onPick = { [weak self, draft, id] result in
             switch result {
             case .success(let file):
-                guard let self else { file.remove(); return }
-                self.draft.files[self.id, default: []].append(file)
-                self.refreshFiles()
+                draft.files[id, default: []].append(file)
+                self?.refreshFiles()
             case .failure(let error):
                 self?.owner?.showError(error)
             }
@@ -176,7 +179,7 @@ final class QuestionView: UIStackView {
         addArrangedSubview(attach)
     }
 
-    private func refreshFiles() {
+    func refreshFiles() {
         for row in files.arrangedSubviews { row.removeFromSuperview() }
         for file in draft.files[id] ?? [] {
             let remove = promptButton(file.name) { [weak self] in
