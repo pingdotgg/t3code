@@ -823,6 +823,45 @@ describe("relay environment unlink", () => {
     },
   );
 
+  it.effect("keeps a link made again after the one the client confirmed removing", () => {
+    const calls: Array<string> = [];
+    const record = (name: string) => () => Effect.sync(() => void calls.push(name));
+    const unlink = (revokes: boolean) =>
+      unlinkEnvironmentRecord({
+        userId: "user-1",
+        environmentId: "environment-1",
+        managedEndpointNamespace: "dev",
+        linkedAt: "2026-07-01T00:00:00.000Z",
+      }).pipe(
+        Effect.provide(
+          layerRelayUnlinkTest({
+            // `revokes` stands for a relink between the check and the revocation.
+            getForUser: () =>
+              Effect.succeed(
+                revokes
+                  ? { ...linkedEnvironmentRecord, linkedAt: "2026-07-01T00:00:00.000Z" }
+                  : linkedEnvironmentRecord,
+              ),
+            revokeForUser: (input) =>
+              Effect.sync(() => {
+                calls.push(`revoke ${input.linkedAt}`);
+                return false;
+              }),
+            revokeCredential: () => record("credential")().pipe(Effect.as(true)),
+            prepareDeprovision: () => record("prepare")().pipe(Effect.as(null)),
+            deprovision: () => record("deprovision")().pipe(Effect.as(true)),
+            clearInbox: record("inbox"),
+          }),
+        ),
+      );
+    return Effect.gen(function* () {
+      expect(yield* unlink(false)).toBe(false);
+      expect(calls).toEqual([]);
+      expect(yield* unlink(true)).toBe(false);
+      expect(calls).toEqual(["prepare", "revoke 2026-07-01T00:00:00.000Z"]);
+    });
+  });
+
   it.effect("commits database revocation before deprovisioning the managed endpoint", () => {
     const calls: Array<string> = [];
     const deprovisionTarget = {

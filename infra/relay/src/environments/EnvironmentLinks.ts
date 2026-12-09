@@ -166,9 +166,11 @@ export class EnvironmentLinks extends Context.Service<
       readonly environmentPublicKey: string;
       readonly liveActivitiesEnabled: boolean;
     }) => Effect.Effect<boolean, EnvironmentLinkEnvironmentLookupPersistenceError>;
+    /** With `linkedAt`, revokes only that link, not one made again since. */
     readonly revokeForUser: (input: {
       readonly userId: string;
       readonly environmentId: string;
+      readonly linkedAt?: string;
     }) => Effect.Effect<boolean, EnvironmentLinkRevokePersistenceError>;
     /** Deletes links revoked before the retention period; returns how many were removed. */
     readonly pruneRevoked: Effect.Effect<number, EnvironmentLinkPrunePersistenceError>;
@@ -248,6 +250,9 @@ const make = Effect.gen(function* () {
                   liveActivitiesEnabled: request.liveActivitiesEnabled,
                   managedTunnelsEnabled: request.managedTunnelsEnabled,
                   createdByDeviceId: request.deviceId ?? null,
+                  // Each registration gets its own `linkedAt`, so a removal confirmed against an
+                  // earlier one cannot revoke it.
+                  createdAt: sql`CASE WHEN ${relayEnvironmentLinks.revokedAt} IS NULL THEN ${relayEnvironmentLinks.createdAt} ELSE ${now} END`,
                   revokedAt: null,
                   updatedAt: now,
                   holdWebhooksWhileOffline: inheritedHoldWebhooks,
@@ -534,6 +539,9 @@ const make = Effect.gen(function* () {
             eq(relayEnvironmentLinks.userId, input.userId),
             eq(relayEnvironmentLinks.environmentId, input.environmentId),
             isNull(relayEnvironmentLinks.revokedAt),
+            input.linkedAt === undefined
+              ? undefined
+              : eq(relayEnvironmentLinks.createdAt, input.linkedAt),
           ),
         )
         .returning({ environmentId: relayEnvironmentLinks.environmentId })
