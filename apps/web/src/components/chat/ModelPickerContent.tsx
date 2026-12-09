@@ -370,6 +370,11 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   onFocusEffort?: () => void;
   /** Closes the list column, inside the popup's fixed height. */
   listFooter?: ReactNode;
+  /** Reports which provider tab is shown and whether search is hiding the tab split. */
+  onBrowseStateChange?: (state: {
+    instanceId: ProviderInstanceId | "favorites";
+    isSearching: boolean;
+  }) => void;
   onAddProvider?: () => void;
 }) {
   const gt = useGT();
@@ -499,6 +504,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
 
   const handleSelectInstance = (instanceId: ProviderInstanceId | "favorites") => {
     setSelectedInstanceId(instanceId);
+    props.onBrowseStateChange?.({ instanceId, isSearching: false });
     // Focusing the search on touch raises the on-screen keyboard on every provider tap.
     if (window.matchMedia("(pointer: coarse)").matches) return;
     window.requestAnimationFrame(() => {
@@ -1055,7 +1061,12 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
               value={searchQuery}
               onChange={(e) => {
                 if (!isSearching) setSearchHeight(pickerContentRef.current?.offsetHeight ?? 0);
-                setSearchQuery(e.target.value);
+                const nextQuery = e.target.value;
+                setSearchQuery(nextQuery);
+                props.onBrowseStateChange?.({
+                  instanceId: selectedInstanceId,
+                  isSearching: nextQuery.trim().length > 0,
+                });
               }}
               onKeyDown={(e) => {
                 if (e.nativeEvent.isComposing || e.keyCode === 229) {
