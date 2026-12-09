@@ -58,6 +58,7 @@ const probeWith = Effect.fn("probeWith")(function* (input: {
   readonly script: string;
   readonly version?: string | null;
   readonly signedIn?: boolean;
+  readonly sessionSignedIn?: boolean;
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -82,7 +83,7 @@ const probeWith = Effect.fn("probeWith")(function* (input: {
       version: input.version === undefined ? "1.5.22" : input.version,
     }),
   });
-  return yield* usage.probe;
+  return yield* usage.probe(input.sessionSignedIn ?? true);
 });
 
 // The fake agy is a POSIX shell script.
@@ -169,6 +170,37 @@ describe("Antigravity usage limits", () => {
           ["3p-5h", "Claude and GPT models · 5-hour"],
           ["3p-weekly", "Claude and GPT models · Weekly"],
         ]);
+      }).pipe(Effect.scoped),
+    );
+
+    it.effect("reads the CLI's keyring sign-in when the instance has no token file", () =>
+      Effect.gen(function* () {
+        if (yield* HostProcess.isWindows) return;
+        const limits = yield* probeWith({
+          signedIn: false,
+          script: [
+            `[ -z "$SSH_CONNECTION$AGY_ACP_FORCE_FILE_STORAGE$HOME" ] || exit 8`,
+            `printf '%s' ${shellQuote(JSON.stringify(USAGE_OUTPUT))}`,
+          ].join("\n"),
+        });
+        expect(limits.unavailable).toBeUndefined();
+        expect(limits.windows).toHaveLength(3);
+      }).pipe(Effect.scoped),
+    );
+
+    it.effect("asks for sign-in without a token file once the instance is signed out", () =>
+      Effect.gen(function* () {
+        if (yield* HostProcess.isWindows) return;
+        const limits = yield* probeWith({
+          signedIn: false,
+          sessionSignedIn: false,
+          script: `printf '%s' ${shellQuote(JSON.stringify(USAGE_OUTPUT))}`,
+        });
+        expect(limits.windows).toEqual([]);
+        expect(limits.unavailable).toMatchObject({
+          reason: "unsupported",
+          message: expect.stringContaining("Sign in"),
+        });
       }).pipe(Effect.scoped),
     );
 
