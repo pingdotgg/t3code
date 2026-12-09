@@ -155,8 +155,10 @@ const requestOf = (thread: OrchestrationV2ThreadShell): PendingSubagentRequest |
   return kind === "user_input" ? "user_input" : "approval";
 };
 
-// A wait only the user can end has no card and outlives the child's run; its end wakes the child.
+// A link card, or a wait only the user can end, outlives the child's run; its answer reaches
+// the child.
 const waitsOnUser = (thread: OrchestrationV2ThreadShell) =>
+  thread.pendingRuntimeRequest?.userOnly === true ||
   backgroundWorkNeedsUserAction(thread.pendingBackgroundTasks ?? []);
 
 /** Provider-native
