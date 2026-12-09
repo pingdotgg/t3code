@@ -229,6 +229,22 @@ describe("GhosttyTerminalCore snapshots", () => {
     });
   });
 
+  it("reads SGR 58 underline colors from RGB and palette indexes", async () => {
+    const core = await createCore();
+    core.write("\x1b[4;58;2;1;2;3mA\x1b[58;5;196mB\x1b[59mC\x1b[24;58;2;9;9;9mD\x1b[0m");
+    expect(
+      core
+        .snapshot()
+        .rowData[0]!.cells.slice(0, 4)
+        .map(({ text, underline, underlineColor }) => ({ text, underline, underlineColor })),
+    ).toEqual([
+      { text: "A", underline: true, underlineColor: { r: 1, g: 2, b: 3 } },
+      { text: "B", underline: true, underlineColor: { r: 255, g: 0, b: 0 } },
+      { text: "C", underline: true, underlineColor: undefined },
+      { text: "D", underline: false, underlineColor: undefined },
+    ]);
+  });
+
   it("resolves foreground and background independently without retaining prior cell colors", async () => {
     const core = await createCore();
     core.write(
