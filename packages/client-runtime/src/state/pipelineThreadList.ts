@@ -16,6 +16,7 @@ import {
   sortInboxThreadsByReturn,
   sortWorkingThreadsBySend,
 } from "./threadInbox.ts";
+import { adjacentGroupMembers } from "./threadGroups.ts";
 import { effectiveSnoozed } from "./threadSettled.ts";
 import { sortActiveThreadsByOrderKey, sortPinnedThreadsByOrderKey } from "./threadSort.ts";
 import {
@@ -133,13 +134,21 @@ export function partitionPipelineThreadList<T extends PipelineListThread>(
       anchored: (parent) => parent.pinOrderKey != null,
     },
   );
+  // Group members sort against every visible thread, so a settled first member keeps its group's place.
   const nestedActive = input.sortActiveBySend
     ? nestPipelineSteps(bySend(active))
     : input.workingShelfEnabled === true
-      ? nestPipelineSteps(sortInboxThreadsByReturn(withSteps(active), input.inboxReturnAt))
-      : nestPipelineSteps(sortActiveThreadsByOrderKey(withSteps(active)), {
-          anchored: (parent) => parent.activeOrderKey != null,
-        });
+      ? nestPipelineSteps(
+          sortInboxThreadsByReturn(
+            withSteps(active),
+            input.inboxReturnAt,
+            partition.visibleThreads,
+          ),
+        )
+      : nestPipelineSteps(
+          sortActiveThreadsByOrderKey(withSteps(active), undefined, partition.visibleThreads),
+          { anchored: (parent) => parent.activeOrderKey != null },
+        );
   const nestedWorking = nestPipelineSteps(bySend(working));
   const nestedStuck = nestPipelineSteps(bySend(stuck));
   const nestedSnoozed = nestPipelineSteps(withSteps(partition.snoozedThreads), {
@@ -171,11 +180,11 @@ export function partitionPipelineThreadList<T extends PipelineListThread>(
   return {
     ...partition,
     visibleThreads: visible,
-    pinnedThreads: nestedPinned.rows,
-    activeThreads: nestedActive.rows,
-    workingThreads: nestedWorking.rows,
-    stuckThreads: nestedStuck.rows,
-    snoozedThreads: nestedSnoozed.rows,
+    pinnedThreads: adjacentGroupMembers(nestedPinned.rows),
+    activeThreads: adjacentGroupMembers(nestedActive.rows),
+    workingThreads: adjacentGroupMembers(nestedWorking.rows),
+    stuckThreads: adjacentGroupMembers(nestedStuck.rows),
+    snoozedThreads: adjacentGroupMembers(nestedSnoozed.rows),
     settledThreads: nestedSettled.rows,
     searchableThreads: sections.flatMap(withSteps),
     stepsByParentKey,
