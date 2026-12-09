@@ -25,10 +25,7 @@ function offsetBy(y: number) {
 type Row = Exclude<SidebarListItem, { kind: "marker" }>;
 type Layout = Parameters<SortingStrategy>[0];
 const isShelfHeader = (item: SidebarListItem | undefined) =>
-  item?.kind === "marker" &&
-  (item.marker === "working-header" ||
-    item.marker === "snoozed-header" ||
-    item.marker === "settled-header");
+  item?.kind === "marker" && (item.marker === "waiting-header" || item.marker === "settled-header");
 
 const endsSection = (item: SidebarListItem) =>
   item.kind === "marker" && (item.marker === "pinned-divider" || isShelfHeader(item));
@@ -162,7 +159,7 @@ export function createSidebarSortingStrategy(input: {
   settledExpanded: boolean;
   settledVisibleCount?: number;
   routeThreadKey?: string | null;
-  snoozedThreadCount?: number;
+  waitingThreadCount?: number;
   cardHeight?: number;
   slimHeight?: number;
 }): SortingStrategy {
@@ -274,17 +271,13 @@ export function createSidebarSortingStrategy(input: {
     projected.push(...groups.pinned);
     marker("pinned-divider");
     section("active");
-    if (items.some((item) => item.kind === "marker" && item.marker === "working-header")) {
-      marker("working-header");
-      projected.push(...groups.working);
-    }
     if (
-      groups.snoozed.length > 0 ||
-      ((active.section !== "snoozed" || (input.snoozedThreadCount ?? 0) > 1) &&
-        items.some((item) => item.kind === "marker" && item.marker === "snoozed-header"))
+      groups.working.length + groups.snoozed.length > 0 ||
+      ((active.section !== "snoozed" || (input.waitingThreadCount ?? 0) > 1) &&
+        items.some((item) => item.kind === "marker" && item.marker === "waiting-header"))
     ) {
-      marker("snoozed-header");
-      projected.push(...groups.snoozed);
+      marker("waiting-header");
+      projected.push(...groups.working, ...groups.snoozed);
     }
     marker("settled-header");
     section("settled");
