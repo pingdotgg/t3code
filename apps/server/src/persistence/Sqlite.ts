@@ -105,6 +105,20 @@ const makeLayerFromPath = <E, R>(makeSetup: (dbPath: string) => Layer.Layer<neve
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     yield* fs.makeDirectory(path.dirname(dbPath), { recursive: true });
+    // The database holds raw pairing credentials, and SQLite copies its mode onto the WAL and SHM.
+    // Opening first creates it 0600, and the chmod repairs one an earlier version left at 0644.
+    yield* Effect.scoped(fs.open(dbPath, { flag: "a", mode: 0o600 }));
+    for (const stateFile of [dbPath, `${dbPath}-wal`, `${dbPath}-shm`]) {
+      yield* fs.chmod(stateFile, 0o600).pipe(
+        Effect.catchIf(
+          (error) => error.reason._tag === "NotFound",
+          () => Effect.void,
+        ),
+        Effect.catch((cause) =>
+          Effect.logWarning("Could not restrict database file permissions.", { cause }),
+        ),
+      );
+    }
 
     return Layer.provideMerge(
       makeSetup(dbPath),

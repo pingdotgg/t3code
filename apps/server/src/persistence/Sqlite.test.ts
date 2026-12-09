@@ -2,6 +2,7 @@
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import * as NodeSqlite from "node:sqlite";
 import type * as NodeWorkerThreads from "node:worker_threads";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -32,6 +33,56 @@ vi.mock("node:worker_threads", async (importOriginal) => {
     }
   }
   return { ...actual, Worker: RecordedWorker };
+});
+
+const assertOwnerOnly = (dbPath: string) => {
+  const modes = ["", "-wal", "-shm"].map((suffix) => ({
+    file: `state.sqlite${suffix}`,
+    mode: `0o${(NodeFS.statSync(`${dbPath}${suffix}`).mode & 0o777).toString(8)}`,
+  }));
+  assert.deepEqual(modes, [
+    { file: "state.sqlite", mode: "0o600" },
+    { file: "state.sqlite-wal", mode: "0o600" },
+    { file: "state.sqlite-shm", mode: "0o600" },
+  ]);
+};
+
+// The WAL and SHM go away when the last connection closes, so assert while the database is open.
+const withProbe = (dbPath: string) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`CREATE TABLE IF NOT EXISTS mode_probe(id INTEGER PRIMARY KEY)`;
+    yield* sql`INSERT INTO mode_probe VALUES (1)`;
+    yield* Effect.sync(() => assertOwnerOnly(dbPath));
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(SqlitePersistence.layerFromPath(dbPath).pipe(Layer.provide(NodeServices.layer))),
+  );
+
+it.effect("opens a new database and its WAL files owner-only", () => {
+  const tempDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-sqlite-mode-"));
+  const dbPath = NodePath.join(tempDir, "state.sqlite");
+
+  return Effect.gen(function* () {
+    // A restrictive test-runner umask would hide a world-readable database.
+    const umask = process.umask(0o022);
+    yield* withProbe(dbPath).pipe(Effect.ensuring(Effect.sync(() => process.umask(umask))));
+  }).pipe(
+    Effect.ensuring(Effect.sync(() => NodeFS.rmSync(tempDir, { recursive: true, force: true }))),
+  );
+});
+
+it.effect("repairs a database an earlier version created world-readable", () => {
+  const tempDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-sqlite-mode-"));
+  const dbPath = NodePath.join(tempDir, "state.sqlite");
+  const legacy = new NodeSqlite.DatabaseSync(dbPath);
+  legacy.exec("PRAGMA journal_mode = WAL; CREATE TABLE mode_probe(id INTEGER PRIMARY KEY);");
+  legacy.close();
+  NodeFS.chmodSync(dbPath, 0o644);
+
+  return withProbe(dbPath).pipe(
+    Effect.ensuring(Effect.sync(() => NodeFS.rmSync(tempDir, { recursive: true, force: true }))),
+  );
 });
 
 it.effect("upgrades an existing database on a read-write worker connection", () => {
