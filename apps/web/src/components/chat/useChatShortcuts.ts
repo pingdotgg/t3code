@@ -238,8 +238,7 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
       event.isComposing ||
       event.keyCode === 229 ||
       isCommandPaletteOpen() ||
-      (sideChatOwnerFor(event.target) !== null || isOwnBarePage(pane, event.target)) !==
-        embedded ||
+      (sideChatOwnerFor(event.target) !== null || isOwnBarePage(pane, event.target)) !== embedded ||
       // The page's own chat leaves keys pressed in an embedded chat to it.
       (!embedded && isFromEmbeddedChat(event))
     )

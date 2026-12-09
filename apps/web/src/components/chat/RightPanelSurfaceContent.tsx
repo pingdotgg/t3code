@@ -38,6 +38,8 @@ import {
   loadPullRequestDetailPanel,
   loadThreadPullRequestsPanel,
 } from "./rightPanelSurfacePreload";
+import type { ChatFileAttachment } from "../../types";
+import type { ExpandedImagePreview } from "./ExpandedImagePreview";
 import { PipelineRunPanel } from "./PipelineRunView";
 
 const PreviewPanel = lazy(() =>

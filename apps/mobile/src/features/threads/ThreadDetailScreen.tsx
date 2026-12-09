@@ -1814,7 +1814,9 @@ function ThreadDetailBody(
                       onHeaderMaterialVisibilityChange={props.onHeaderMaterialVisibilityChange}
                       onIsAtEndChange={setIsAtEnd}
                       skills={selectedProviderSkills}
-                      onCiteAssistantText={canCiteAssistantText ? handleCiteAssistantText : undefined}
+                      onCiteAssistantText={
+                        canCiteAssistantText ? handleCiteAssistantText : undefined
+                      }
                       onAttachPreviewFile={
                         props.canOperateThread &&
                         !isProviderSubagent &&
