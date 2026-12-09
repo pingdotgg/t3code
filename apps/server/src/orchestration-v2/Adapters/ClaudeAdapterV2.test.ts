@@ -807,6 +807,89 @@ describe("ClaudeAdapterV2 T3 tool instructions", () => {
       "t3_feedback",
     );
   });
+
+  it("mentions files_trash in system instructions when filesTrashAvailable is enabled", () => {
+    const withFilesTrash = ClaudeAdapterV2.makeClaudeQueryOptions({
+      modelSelection: {
+        instanceId: ProviderInstanceId.make("claudeAgent"),
+        model: "claude-opus-5-5",
+      },
+      nativeThreadId: "native-thread-claude-files-trash",
+      resume: false,
+      cwd: "C:\\work\\repo",
+      mcpServers: { "t3-code": { type: "http" as const, url: "http://127.0.0.1/mcp" } },
+      filesTrashAvailable: true,
+      environment: {},
+    });
+    const text = (withFilesTrash.systemPrompt as { readonly append?: string }).append ?? "";
+    assert.include(text, "files_trash");
+  });
+});
+
+describe("ClaudeAdapterV2 PreToolUse delete guard", () => {
+  it("registers PreToolUse matcher with onFailure block and denies outside deletes while returning {} otherwise", async () => {
+    const options = ClaudeAdapterV2.makeClaudeQueryOptions({
+      modelSelection: {
+        instanceId: ProviderInstanceId.make("claudeAgent"),
+        model: "claude-opus-5-5",
+      },
+      nativeThreadId: "native-thread-delete-guard",
+      resume: false,
+      cwd: "/workspace/repo",
+      workspace: { folders: [], extraRoots: ["/workspace/extra"] },
+      attachmentsDir: "/workspace/attachments",
+      platform: "linux",
+      environment: {},
+    });
+
+    const matchers = options.hooks?.PreToolUse ?? [];
+    assert.equal(matchers.length, 1);
+    assert.equal(matchers[0]?.matcher, "Bash|PowerShell|Monitor");
+    assert.equal(matchers[0]?.onFailure, "block");
+    const hook = matchers[0]?.hooks[0];
+    assert.isDefined(hook);
+
+    const invoke = (toolName: string, command: string, cwd = "/workspace/repo") =>
+      hook!(
+        {
+          hook_event_name: "PreToolUse",
+          tool_name: toolName,
+          tool_input: { command },
+          tool_use_id: "tool-1",
+          session_id: "native-thread-delete-guard",
+          transcript_path: "/transcript.jsonl",
+          cwd,
+        },
+        "tool-1",
+        { signal: new AbortController().signal },
+      );
+
+    // Outside workspace delete -> exact deny shape naming files_trash.
+    const denied = await invoke("Bash", "rm -rf /tmp/x");
+    assert.deepEqual(Object.keys(denied), ["hookSpecificOutput"]);
+    const deniedOut = "hookSpecificOutput" in denied ? denied.hookSpecificOutput : undefined;
+    assert.equal(deniedOut?.hookEventName, "PreToolUse");
+    if (deniedOut?.hookEventName === "PreToolUse") {
+      assert.equal(deniedOut.permissionDecision, "deny");
+      assert.include(deniedOut.permissionDecisionReason ?? "", "files_trash");
+    }
+
+    // attachmentsDir is NOT deletable.
+    const deniedAttachment = await invoke("Bash", "rm -rf /workspace/attachments/file.png");
+    const attachmentOut =
+      "hookSpecificOutput" in deniedAttachment ? deniedAttachment.hookSpecificOutput : undefined;
+    assert.equal(
+      attachmentOut?.hookEventName === "PreToolUse" ? attachmentOut.permissionDecision : undefined,
+      "deny",
+    );
+
+    // Inside workspace and extraRoots deletes -> {} (never "allow").
+    assert.deepEqual(await invoke("Bash", "rm -rf node_modules && npm i"), {});
+    assert.deepEqual(await invoke("Bash", "rm /workspace/extra/temp.log"), {});
+
+    // Non-delete command -> {}.
+    assert.deepEqual(await invoke("Bash", "ls -la"), {});
+  });
 });
 
 describe("ClaudeAdapterV2 approval presentation", () => {
