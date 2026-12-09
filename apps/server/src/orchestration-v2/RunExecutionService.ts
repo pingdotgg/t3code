@@ -1107,6 +1107,11 @@ export const layer: Layer.Layer<
           thread: input.appThread,
         })
         .pipe(
+          // Plain directories have no baseline to capture by design; that
+          // absence is expected, not a warning.
+          Effect.catchTags({
+            VcsUnsupportedOperationError: () => Effect.void,
+          }),
           Effect.catchCause((cause) =>
             Cause.hasInterruptsOnly(cause)
               ? Effect.interrupt
