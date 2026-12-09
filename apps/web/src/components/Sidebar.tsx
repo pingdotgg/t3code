@@ -2418,7 +2418,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       activeKeysById,
     });
     // A pin with no key goes to the top of Pinned, and the thread's group would go with it.
-    if (listed === "pinned" && plan.kind === "pin" && plan.orderKey === undefined) return null;
+    if (
+      (listed === "pinned" || target.group !== null) &&
+      plan.kind === "pin" &&
+      plan.orderKey === undefined
+    )
+      return null;
     const from = thread.group?.id ?? null;
     const to = target.group === null ? null : groupOutlinesByGroup.get(target.group)?.group;
     // A thread that comes back from Snoozed or Settled keeps its group wherever it lands.
