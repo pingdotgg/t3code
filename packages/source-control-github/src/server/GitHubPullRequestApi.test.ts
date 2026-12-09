@@ -1094,13 +1094,11 @@ layer("GitHubPullRequestApi.layer", (it) => {
     }),
   );
 
-  it.effect.each(["github.com", "ghe.example.com"])("reads pull requests from %s", (host) =>
+  // Enterprise Server validates a whole document before `@include` and has no stack fields.
+  it.effect("sends Enterprise Server no pull request stack fields", () =>
     Effect.gen(function* () {
-      const summarized = coreResponse({
-        latestReviews: { nodes: [] },
-        stack: null,
-        stackEntry: null,
-      }).data.repository;
+      const host = "ghe.example.com";
+      const summarized = coreResponse({ latestReviews: { nodes: [] } }).data.repository;
       mockedExecute
         // An empty first search sends the listing on to the repository's own list.
         .mockReturnValueOnce(Effect.succeed(emptySearch()))
@@ -1137,6 +1135,10 @@ layer("GitHubPullRequestApi.layer", (it) => {
         [listed.items[0]?.number, searched.items[0]?.number, (yield* Fiber.join(summary)).number],
         [7, 7, 7],
       );
+      expect(mockedExecute.mock.calls.map((_, index) => queryAt(index)).join("\n")).not.toContain(
+        "stack",
+      );
+      expect(mockedStackMemberships).not.toHaveBeenCalled();
     }),
   );
 
