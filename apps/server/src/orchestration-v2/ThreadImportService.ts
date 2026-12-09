@@ -89,7 +89,7 @@ export class ThreadImportService extends Context.Service<
       },
     ) => Effect.Effect<OrchestratorMcpThreadImportResult, ThreadImportError | E>;
   }
->()("t3/orchestration-v2/ThreadImportService") {}
+>()("ca-desktop/orchestration-v2/ThreadImportService") {}
 
 const make = Effect.gen(function* () {
   const sink = yield* EventSink.EventSinkV2;

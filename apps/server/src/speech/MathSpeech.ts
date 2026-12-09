@@ -25,7 +25,7 @@ export class MathSpeech extends Context.Service<
       language: string,
     ) => Effect.Effect<ReadonlyArray<string | null>>;
   }
->()("t3/speech/MathSpeech") {}
+>()("ca-desktop/speech/MathSpeech") {}
 
 let engine: Promise<SpeechRuleEngine> | undefined;
 // Its Node build finds its rules beside itself, and single-executables cannot import disk packages.

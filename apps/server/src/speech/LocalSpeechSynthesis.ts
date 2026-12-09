@@ -1223,7 +1223,7 @@ export class LocalSpeechSynthesis extends Context.Service<
       request: Parameters<LocalAlignmentModel["align"]>[0],
     ) => Effect.Effect<Awaited<ReturnType<LocalAlignmentModel["align"]>>, SpeechSynthesisError>;
   }
->()("t3/speech/LocalSpeechSynthesis") {}
+>()("ca-desktop/speech/LocalSpeechSynthesis") {}
 
 // Meta's MMS-300M forced aligner (CC BY-NC 4.0), quantized to Q4_K by audio.cpp's converter.
 const SPEECH_ALIGNER_FILE: SpeechModelStore.ModelFile = {

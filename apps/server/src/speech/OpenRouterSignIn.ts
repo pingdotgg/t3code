@@ -42,7 +42,7 @@ export class OpenRouterSignIn extends Context.Service<
     /** Where a sign-in stands, so a client can tell it finished even when a key was saved before. */
     readonly status: (state: string) => Effect.Effect<OpenRouterSignInStatus["status"]>;
   }
->()("t3/speech/OpenRouterSignIn") {}
+>()("ca-desktop/speech/OpenRouterSignIn") {}
 
 const make = Effect.gen(function* () {
   const cloud = yield* CloudSpeech.CloudSpeech;

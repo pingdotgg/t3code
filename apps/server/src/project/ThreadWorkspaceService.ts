@@ -71,7 +71,7 @@ export class ThreadWorkspaceService extends Context.Service<
       readonly threadId: ThreadId;
     }) => Effect.Effect<{ readonly projectId: ProjectId }, ThreadWorkspaceError>;
   }
->()("t3/project/ThreadWorkspaceService") {}
+>()("ca-desktop/project/ThreadWorkspaceService") {}
 
 const make = Effect.gen(function* () {
   const managedFolders = yield* ManagedProjectFolders.ManagedProjectFolders;

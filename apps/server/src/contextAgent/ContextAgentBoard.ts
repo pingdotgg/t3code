@@ -57,7 +57,7 @@ export class ContextAgentBoard extends Context.Service<
       input: ContextAgentReadCardInput,
     ) => Effect.Effect<ContextAgentCardDetailsResult, ContextAgentReadError>;
   }
->()("t3/contextAgent/ContextAgentBoard") {}
+>()("ca-desktop/contextAgent/ContextAgentBoard") {}
 
 const decodeSettings = Schema.decodeUnknownOption(ContextAgentSettings);
 const DEFAULT_SETTINGS = Schema.decodeSync(ContextAgentSettings)({});

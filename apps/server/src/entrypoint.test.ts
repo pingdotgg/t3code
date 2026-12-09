@@ -37,7 +37,7 @@ describe("isEntrypoint", () => {
     () => {
       const dir = makeTempDir();
       const real = NodePath.join(dir, "bin.mjs");
-      const link = NodePath.join(dir, "t3");
+      const link = NodePath.join(dir, "ca-desktop");
       NodeFS.writeFileSync(real, "");
       NodeFS.symlinkSync(real, link);
 
@@ -52,7 +52,7 @@ describe("isEntrypoint", () => {
     },
   );
 
-  it.skipIf(!isLinux)("sets /proc/<pid>/comm to t3 without overwriting /proc/<pid>/cmdline", () => {
+  it.skipIf(!isLinux)("sets /proc/<pid>/comm to ca-desktop without overwriting /proc/<pid>/cmdline", () => {
     const dir = makeTempDir();
     try {
       const probePath = NodePath.join(dir, "probe.mjs");
@@ -93,7 +93,7 @@ describe("isEntrypoint", () => {
         comm: string;
         cmdline: string[];
       };
-      expect(proc.comm).toBe("t3");
+      expect(proc.comm).toBe("ca-desktop");
       expect(proc.cmdline.slice(-cliArgs.length - 1)).toEqual([binPath, ...cliArgs]);
       expect(proc.cmdline.join(" ")).toMatch(/ serve --host 127\.0\.0\.1 --port \d+/);
     } finally {

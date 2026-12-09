@@ -8,7 +8,7 @@ import * as Schema from "effect/Schema";
 
 /** One tool call's declared failure code, written by its handler. */
 export const ToolCallFailure = Context.Reference<{ code?: string } | undefined>(
-  "t3/mcp/ToolCallFailure",
+  "ca-desktop/mcp/ToolCallFailure",
   { defaultValue: () => undefined },
 );
 
@@ -18,7 +18,7 @@ const isOrchestratorFailure = Schema.is(OrchestratorMcpFailure);
  * Where an error whose tag covers several causes declares a finer closed code. The getter must
  * pick from a fixed list in the source, never build the code from a value.
  */
-export const FailureCode: unique symbol = Symbol.for("t3/mcp/FailureCode");
+export const FailureCode: unique symbol = Symbol.for("ca-desktop/mcp/FailureCode");
 
 /**
  * A declared failure's closed code: the orchestrator's `code`, else the code the error declares
@@ -59,7 +59,7 @@ const makeToolFailures = () => {
 
 /** The latest failed call of each tool in each thread; remembers nothing without `layer`. */
 export const ToolFailures = Context.Reference<ReturnType<typeof makeToolFailures>>(
-  "t3/mcp/ToolFailures",
+  "ca-desktop/mcp/ToolFailures",
   { defaultValue: () => ({ note: () => {}, latest: () => undefined }) },
 );
 

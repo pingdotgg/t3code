@@ -214,7 +214,7 @@ it.layer(NodeServices.layer)("ca-desktop update launcher", (it) => {
       }
       yield* fs.makeDirectory(path.dirname(launcher), { recursive: true });
       yield* fs.symlink(oldExe, launcher);
-      const script = path.join(root, "bin/t3-script");
+      const script = path.join(root, "bin/ca-desktop-script");
       yield* fs.writeFileString(script, posixLauncherScript(oldExe), { mode: 0o755 });
       yield* fs.writeFileString(path.join(root, "runtime/launchers"), `${script}\n`);
 
@@ -248,11 +248,11 @@ it.layer(NodeServices.layer)("ca-desktop update launcher", (it) => {
       yield* fs.writeFileString(launcher, `@echo off\r\n"${launchedAs}" %*`);
       yield* fs.writeFileString(path.join(runtimeDir, "launchers"), `${launcher}\r\n`);
       // The shim on PATH runs the same runtime and moves with it.
-      const onPath = path.join(root, "path bin", "t3.cmd");
+      const onPath = path.join(root, "path bin", "ca-desktop.cmd");
       yield* fs.makeDirectory(path.dirname(onPath), { recursive: true });
       yield* fs.writeFileString(onPath, `@echo off\r\n"${launchedAs}" %*`);
       // An edited shim is the user's own wrapper.
-      const wrapper = path.join(root, "wrapper bin", "t3.cmd");
+      const wrapper = path.join(root, "wrapper bin", "ca-desktop.cmd");
       const wrapped = `@echo off\r\nset T3_FLAG=1\r\n"${launchedAs}" %*`;
       yield* fs.makeDirectory(path.dirname(wrapper), { recursive: true });
       yield* fs.writeFileString(wrapper, wrapped);
@@ -341,7 +341,7 @@ it.layer(NodeServices.layer)("ca-desktop update launcher", (it) => {
         assert.isTrue(Option.isNone(yield* repoint({ PATH: path.dirname(launcher) })));
         assert.equal(yield* fs.readFileString(launcher), edited);
 
-        const custom = path.join(root, "custom/bin/t3");
+        const custom = path.join(root, "custom/bin/ca-desktop");
         yield* fs.makeDirectory(path.dirname(custom), { recursive: true });
         for (const command of [launcher, custom]) {
           yield* fs.writeFileString(command, posixLauncherScript(entry("1.0.0")), { mode: 0o755 });

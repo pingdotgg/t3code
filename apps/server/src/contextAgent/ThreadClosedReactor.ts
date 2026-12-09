@@ -38,7 +38,7 @@ export class ThreadClosedReactor extends Context.Service<
     /** Resolves once no stop is still being tried. */
     readonly drain: Effect.Effect<void>;
   }
->()("t3/contextAgent/ThreadClosedReactor") {}
+>()("ca-desktop/contextAgent/ThreadClosedReactor") {}
 
 type Closing = GoalStopStore.GoalStopClosing;
 

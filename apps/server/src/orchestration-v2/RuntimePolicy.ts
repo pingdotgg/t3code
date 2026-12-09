@@ -76,7 +76,7 @@ export interface RuntimePolicyV2Shape {
 }
 
 export class RuntimePolicyV2 extends Context.Service<RuntimePolicyV2, RuntimePolicyV2Shape>()(
-  "t3/orchestration-v2/RuntimePolicy/RuntimePolicyV2",
+  "ca-desktop/orchestration-v2/RuntimePolicy/RuntimePolicyV2",
 ) {}
 
 export function providerRuntimeMode(

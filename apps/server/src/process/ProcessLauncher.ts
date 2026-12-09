@@ -15,7 +15,7 @@ import * as NonBlockingSpawner from "./NonBlockingSpawner.ts";
  */
 export class ProcessLauncher extends Context.Reference<{
   readonly currentPid: Effect.Effect<number | undefined>;
-}>("t3/process/ProcessLauncher", {
+}>("ca-desktop/process/ProcessLauncher", {
   defaultValue: () => ({ currentPid: Effect.undefined }),
 }) {}
 
