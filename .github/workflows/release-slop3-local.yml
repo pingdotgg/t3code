@@ -32,8 +32,6 @@ jobs:
     # The runners are registered with only this label (no default `self-hosted`).
     runs-on: slop3-release
     timeout-minutes: 60
-    env:
-      SLOP3_RELEASE_SECRETS: ${{ runner.temp }}/slop3-release-secrets
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -61,7 +59,8 @@ jobs:
         run: |
           set -euo pipefail
           umask 077
-          d="$SLOP3_RELEASE_SECRETS"
+          d="$RUNNER_TEMP/slop3-release-secrets"
+          echo "SLOP3_RELEASE_SECRETS=$d" >> "$GITHUB_ENV"
           rm -rf "$d" && mkdir -p "$d"
           printf '%s' "$CSC_LINK" | base64 -D > "$d/devid.p12"
           # OpenSSL 3+ needs -legacy to read the .p12; macOS's LibreSSL rejects the flag.
@@ -101,4 +100,4 @@ jobs:
       - name: Remove secrets
         if: always()
         shell: bash
-        run: rm -rf "$SLOP3_RELEASE_SECRETS"
+        run: rm -rf "$RUNNER_TEMP/slop3-release-secrets"
