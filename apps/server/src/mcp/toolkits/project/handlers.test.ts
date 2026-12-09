@@ -56,6 +56,7 @@ const clientLaunchHarness = (input: {
   readonly overrideScripts?: readonly ProjectScript[];
   readonly launched: Array<ThreadLaunch.ThreadLaunchInput>;
   readonly workspaceRoot?: string;
+  readonly projectArchivedAt?: string;
   readonly checkWorktreeBase?: ThreadLaunch.ThreadLaunchService["Service"]["checkWorktreeBase"];
   readonly hostedAppUrl?: string;
   /** The orchestrator refuses the new thread's mode, as under a managed ceiling. */
@@ -187,6 +188,7 @@ const clientLaunchHarness = (input: {
                 id,
                 workspaceRoot: input.workspaceRoot ?? "/projects/client-target",
                 defaultModelSelection: projectDefaults.model,
+                archivedAt: input.projectArchivedAt ?? null,
               } as unknown as ProjectRecord)
             : Option.none(),
         ),
@@ -438,6 +440,38 @@ it.effect("a worker launched by a thread starts with that thread's tool override
       .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies));
 
     expect(launched[0]?.toolOverrides).toEqual(toolOverrides);
+  }),
+);
+
+it.effect("a launch into an archived project creates no thread", () =>
+  Effect.gen(function* () {
+    const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
+    const { projectId, modelSelection, dependencies } = clientLaunchHarness({
+      runtimeModeCeiling: "full-access",
+      launched,
+      projectArchivedAt: "2026-01-01T00:00:00.000Z",
+    });
+    const toolkit = yield* ProjectToolkit.pipe(
+      Effect.provide(
+        McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(Layer.provide(dependencies)),
+      ),
+    );
+    const result = yield* toolkit
+      .handle("t3_thread_launch", {
+        projectId,
+        title: "Fix",
+        modelSelection,
+        workspaceStrategy: { type: "worktree", baseRef: "main" },
+      })
+      .pipe(
+        Stream.unwrap,
+        Stream.runCollect,
+        Effect.map((events) => events.at(-1)?.result),
+        Effect.provide(dependencies),
+      );
+
+    expect(result).toMatchObject({ code: "invalid_request" });
+    expect(launched).toHaveLength(0);
   }),
 );
 
