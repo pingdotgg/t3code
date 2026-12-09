@@ -103,6 +103,7 @@ const ManagedEndpointDeprovisioningStage = Schema.Literals([
   "delete-tunnel",
   "disconnect-tunnel",
   "remove-allocation",
+  "clear-held-hooks",
 ]);
 
 export class ManagedEndpointDeprovisioningFailed extends Schema.TaggedError<ManagedEndpointDeprovisioningFailed>()(
@@ -142,7 +143,6 @@ export type ManagedEndpointProviderError =
   | ManagedTunnelLimits.ManagedTunnelLimitExceeded;
 
 export interface ManagedEndpointProvisioningResult {
-  readonly allocationId: string;
   readonly endpoint: RelayManagedEndpoint;
   readonly runtime: RelayManagedEndpointRuntimeConfig;
 }
@@ -185,6 +185,8 @@ export class ManagedEndpointProvider extends Context.Service<
       readonly target?: ManagedEndpointDeprovisionTarget | null;
       /** Drop a tunnel's live connectors instead of failing; only when no link uses the tunnel. */
       readonly forceDisconnect?: boolean;
+      /** Returns false instead of claiming while the user has an active link for the environment. */
+      readonly requireNoActiveLink?: boolean;
     }) => Effect.Effect<boolean, ManagedEndpointDeprovisioningFailed>;
     /** True means the connector token is dead; false means concurrent provisioning kept its tunnel live. */
     readonly release: (input: {
@@ -711,7 +713,6 @@ const make = Effect.gen(function* () {
       .pipe(Effect.mapError((cause) => failed("get-tunnel-token", cause)));
     yield* Effect.annotateCurrentSpan({ "relay.managed_endpoint.reused_ready_tunnel": true });
     return Option.some<ManagedEndpointProvisioningResult>({
-      allocationId: allocation.allocationId,
       endpoint: managedEndpointForHostname(allocation.hostname),
       runtime: {
         providerKind: "cloudflare_tunnel",
@@ -917,6 +918,7 @@ const make = Effect.gen(function* () {
           environmentId: input.environmentId,
           allocationId: allocation.allocationId,
           generation: allocation.generation,
+          ...(input.requireNoActiveLink === true ? { requireNoActiveLink: true } : {}),
         })
         .pipe(
           Effect.mapError(
@@ -1605,7 +1607,6 @@ const make = Effect.gen(function* () {
       }
 
       return {
-        allocationId: allocation.allocationId,
         endpoint: managedEndpointForHostname(hostname),
         runtime: {
           providerKind: "cloudflare_tunnel",

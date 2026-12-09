@@ -9,7 +9,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
-import { and, eq, isNotNull, isNull, lt, ne, notExists, or, sql } from "drizzle-orm";
+import { and, eq, isNull, lt, ne, notExists, or, sql } from "drizzle-orm";
 import { QueryBuilder } from "drizzle-orm/pg-core";
 
 import * as RelayDb from "../db.ts";
@@ -245,7 +245,6 @@ const make = Effect.gen(function* () {
           AND other.hold_webhooks_while_offline
       )`;
       const { endpoint } = input;
-      const wasRevoked = isNotNull(relayEnvironmentLinks.revokedAt);
       yield* db.$client
         .withTransaction(
           Effect.gen(function* () {
@@ -284,11 +283,9 @@ const make = Effect.gen(function* () {
                   liveActivitiesEnabled: request.liveActivitiesEnabled,
                   managedTunnelsEnabled: request.managedTunnelsEnabled,
                   createdByDeviceId: request.deviceId ?? null,
+                  // Reviving a revoked row makes a new registration: a database trigger assigns
+                  // the id, linkedAt, and clears the owed cleanup for every worker version.
                   revokedAt: null,
-                  // A revived link is a new registration; a refreshed one keeps its identity.
-                  registrationId: sql`case when ${wasRevoked} then excluded.registration_id else ${relayEnvironmentLinks.registrationId} end`,
-                  createdAt: sql`case when ${wasRevoked} then excluded.created_at else ${relayEnvironmentLinks.createdAt} end`,
-                  cleanupAllocationId: null,
                   updatedAt: now,
                   holdWebhooksWhileOffline: inheritedHoldWebhooks,
                 },

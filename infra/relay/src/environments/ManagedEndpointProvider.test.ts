@@ -7,6 +7,8 @@ import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 
 import * as RelayConfiguration from "../Config.ts";
+import { makePgliteRelayDb } from "../persistence/pgliteTestDb.ts";
+import { relayEnvironmentLinks, relayManagedEndpointAllocations } from "../persistence/schema.ts";
 import * as ManagedEndpointAllocations from "./ManagedEndpointAllocations.ts";
 import * as ManagedEndpointProvider from "./ManagedEndpointProvider.ts";
 import * as ManagedTunnelLimits from "./ManagedTunnelLimits.ts";
@@ -433,6 +435,67 @@ function expectedManagedTunnelName(environmentId: string, userId = "user_ABC"): 
 }
 
 describe("ManagedEndpointProvider", () => {
+  it.effect("tears down only the allocation a target names, and never under an active link", () =>
+    Effect.gen(function* () {
+      const { db, layer } = yield* makePgliteRelayDb;
+      const allocations = yield* Effect.service(
+        ManagedEndpointAllocations.ManagedEndpointAllocations,
+      ).pipe(Effect.provide(ManagedEndpointAllocations.layer.pipe(Layer.provide(layer))));
+      const tunnelCalls: Array<TunnelCall> = [];
+      const provider = yield* Effect.service(ManagedEndpointProvider.ManagedEndpointProvider).pipe(
+        Effect.provide(layerProvider(makeTunnelClient(tunnelCalls), makeDnsClient(), allocations)),
+      );
+      const key = { userId: "user_ABC", environmentId: "env_ABC" };
+      const reserve = (tunnelId: string) =>
+        Effect.promise(() =>
+          db.insert(relayManagedEndpointAllocations).values({
+            ...key,
+            hostname: `${tunnelId}.example.test`,
+            tunnelId,
+            tunnelName: tunnelId,
+            generation: 3,
+            createdAt: "2026-06-01T00:00:00.000Z",
+            updatedAt: "2026-06-01T00:00:00.000Z",
+          }),
+        );
+      const current = Effect.flatMap(allocations.get(key), Effect.fromNullishOr);
+      const deprovision = (target: ManagedEndpointProvider.ManagedEndpointDeprovisionTarget) =>
+        provider.deprovision({ ...key, target, forceDisconnect: true, requireNoActiveLink: true });
+
+      yield* reserve("removed-tunnel");
+      const stale = yield* current;
+      yield* Effect.promise(() => db.delete(relayManagedEndpointAllocations));
+      // Reserved again at the same generation: only the allocation id differs.
+      yield* reserve("current-tunnel");
+      const fresh = yield* current;
+      expect(fresh.generation).toBe(stale.generation);
+      expect(yield* deprovision(stale)).toBe(false);
+      expect(yield* deprovision({ ...fresh, generation: fresh.generation - 1 })).toBe(false);
+
+      yield* Effect.promise(() =>
+        db.insert(relayEnvironmentLinks).values({
+          ...key,
+          environmentPublicKey: "key",
+          endpointHttpBaseUrl: "https://current-tunnel.example.test/",
+          endpointWsBaseUrl: "wss://current-tunnel.example.test/ws",
+          endpointProviderKind: "cloudflare_tunnel",
+          createdAt: "2026-06-01T00:00:00.000Z",
+          updatedAt: "2026-06-01T00:00:00.000Z",
+        }),
+      );
+      expect(yield* deprovision(fresh)).toBe(false);
+      expect(tunnelCalls).toEqual([]);
+      expect(yield* current).toEqual(fresh);
+
+      yield* Effect.promise(() =>
+        db.update(relayEnvironmentLinks).set({ revokedAt: "2026-06-01T00:01:00.000Z" }),
+      );
+      expect(yield* deprovision(fresh)).toBe(true);
+      expect(tunnelCalls).toEqual([{ operation: "delete", input: "current-tunnel" }]);
+      expect(yield* allocations.get(key)).toBeNull();
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("provisions a Cloudflare tunnel endpoint and connector token", () => {
     const tunnelCalls: TunnelCall[] = [];
     const dnsCalls: DnsCall[] = [];
@@ -448,7 +511,6 @@ describe("ManagedEndpointProvider", () => {
       });
 
       expect(result).toEqual({
-        allocationId: "00000000-0000-4000-8000-0000000000b1",
         endpoint: {
           httpBaseUrl: `https://${hostname}/`,
           wsBaseUrl: `wss://${hostname}/ws`,

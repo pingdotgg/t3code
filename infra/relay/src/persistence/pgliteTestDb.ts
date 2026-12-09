@@ -4,10 +4,17 @@ import { drizzle } from "drizzle-orm/pglite";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
+import * as Context from "effect/Context";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Semaphore from "effect/Semaphore";
 
 import * as RelayDb from "../db.ts";
+
+class InPgliteTransaction extends Context.Service<InPgliteTransaction, true>()(
+  "t3code-relay/persistence/pgliteTestDb/InPgliteTransaction",
+) {}
 
 // Production builders are Effects; PGlite's are promises, so each one becomes an Effect when yielded.
 const asEffects = (value: object): unknown =>
@@ -47,18 +54,23 @@ export const makePgliteRelayDb = Effect.gen(function* () {
     }
   }).pipe(Effect.provide(NodeServices.layer), Effect.orDie);
   const db = drizzle({ client: pg });
-  // PGlite is a single connection, so only the outermost transaction issues BEGIN and COMMIT.
-  let depth = 0;
+  // PGlite is one connection: independent transactions take turns, and a nested one (same fiber
+  // context) joins the outer. Statements outside a transaction are not serialized.
+  const turn = yield* Semaphore.make(1);
   const withTransaction = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-    Effect.acquireUseRelease(
-      Effect.promise(() => (depth++ === 0 ? pg.exec("BEGIN") : Promise.resolve([]))),
-      () => effect,
-      (_, exit) =>
-        Effect.promise(() =>
-          --depth === 0
-            ? pg.exec(Exit.isSuccess(exit) ? "COMMIT" : "ROLLBACK")
-            : Promise.resolve([]),
-        ),
+    Effect.serviceOption(InPgliteTransaction).pipe(
+      Effect.flatMap((outer) =>
+        Option.isSome(outer)
+          ? effect
+          : turn.withPermits(1)(
+              Effect.acquireUseRelease(
+                Effect.promise(() => pg.exec("BEGIN")),
+                () => Effect.provideService(effect, InPgliteTransaction, true),
+                (_, exit) =>
+                  Effect.promise(() => pg.exec(Exit.isSuccess(exit) ? "COMMIT" : "ROLLBACK")),
+              ),
+            ),
+      ),
     );
   const relayDb = new Proxy(asEffects(db) as object, {
     get: (target, key) => (key === "$client" ? { withTransaction } : Reflect.get(target, key)),

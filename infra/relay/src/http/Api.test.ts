@@ -720,7 +720,6 @@ describe("relay managed tunnel recovery", () => {
             getForUser: () => Effect.succeed(linkedEnvironmentRecord),
             provision: () =>
               Effect.succeed({
-                allocationId: "00000000-0000-4000-8000-0000000000b1",
                 endpoint: linkedEnvironmentRecord.endpoint,
                 runtime,
               }),
@@ -760,7 +759,6 @@ describe("relay managed tunnel recovery", () => {
               Effect.sync(() => {
                 provisioned = true;
                 return {
-                  allocationId: "00000000-0000-4000-8000-0000000000b1",
                   endpoint: linkedEnvironmentRecord.endpoint,
                   runtime: { providerKind: "cloudflare_tunnel", connectorToken: "token" },
                 };
@@ -1157,6 +1155,73 @@ describe("relay environment registration removal", () => {
         expect(yield* h.remove(r1)).toBe("already_absent");
         expect((yield* h.otherAccountLink).revokedAt).toBeNull();
       }).pipe(Effect.scoped),
+  );
+
+  it.effect("a revival by a worker that predates registration ids still makes a new one", () =>
+    Effect.gen(function* () {
+      const h = yield* makeHarness;
+      // The upsert shape of relay workers released before registration ids existed.
+      const previousWorkerLink = (now: string) =>
+        Effect.promise(() =>
+          h.db
+            .insert(relayEnvironmentLinks)
+            .values({
+              userId,
+              environmentId,
+              holdWebhooksWhileOffline: false,
+              environmentLabel: "Environment 1",
+              environmentPublicKey: "key-1",
+              endpointHttpBaseUrl: "https://environment-1.example.test/",
+              endpointWsBaseUrl: "wss://environment-1.example.test/ws",
+              endpointProviderKind: "cloudflare_tunnel",
+              notificationsEnabled: true,
+              liveActivitiesEnabled: true,
+              managedTunnelsEnabled: true,
+              createdByDeviceId: null,
+              revokedAt: null,
+              createdAt: now,
+              updatedAt: now,
+            })
+            .onConflictDoUpdate({
+              target: [relayEnvironmentLinks.userId, relayEnvironmentLinks.environmentId],
+              set: {
+                environmentPublicKey: "key-1",
+                environmentLabel: "Environment 1",
+                endpointHttpBaseUrl: "https://environment-1.example.test/",
+                endpointWsBaseUrl: "wss://environment-1.example.test/ws",
+                endpointProviderKind: "cloudflare_tunnel",
+                notificationsEnabled: true,
+                liveActivitiesEnabled: true,
+                managedTunnelsEnabled: true,
+                createdByDeviceId: null,
+                revokedAt: null,
+                updatedAt: now,
+                holdWebhooksWhileOffline: false,
+              },
+            }),
+        );
+      yield* previousWorkerLink("2026-07-28T00:00:00.000Z");
+      const first = yield* h.registration;
+      yield* h.reserveAllocation("tunnel-1");
+      yield* TestClock.adjust("1 minute");
+      expect(yield* h.remove(first.registrationId)).toBe("revoked");
+
+      yield* previousWorkerLink("2026-07-28T00:02:00.000Z");
+      const revived = yield* h.registration;
+      expect(revived.revokedAt).toBeNull();
+      expect(revived.registrationId).not.toBe(first.registrationId);
+      expect(revived.createdAt).toBe("2026-07-28T00:02:00.000Z");
+      expect(revived.cleanupAllocationId).toBeNull();
+      expect(yield* h.remove(first.registrationId)).toBe("stale");
+      expect(yield* h.registration).toEqual(revived);
+
+      yield* previousWorkerLink("2026-07-28T00:03:00.000Z");
+      expect(yield* h.registration).toMatchObject({
+        registrationId: revived.registrationId,
+        createdAt: revived.createdAt,
+        updatedAt: "2026-07-28T00:03:00.000Z",
+      });
+    }).pipe(Effect.scoped),
   );
 
   it.effect("finishes on retry when a concurrent refresh moves the allocation's generation", () =>

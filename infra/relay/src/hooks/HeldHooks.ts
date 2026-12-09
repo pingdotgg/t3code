@@ -19,6 +19,22 @@ export const endpointKeyForTunnelName = (namespace: string, tunnelName: string):
   return MANAGED_ENDPOINT_KEY_PATTERN.test(key) ? key : null;
 };
 
+/** Drops held requests received up to a revocation; a later link of the environment shares the inbox. */
+export const clearReceivedThrough = Effect.fn("relay.hooks.clear_received_through")(
+  function* (input: {
+    readonly namespace: string | undefined;
+    readonly tunnelName: string;
+    readonly receivedThrough: string;
+  }) {
+    const endpointKey = input.namespace
+      ? endpointKeyForTunnelName(input.namespace, input.tunnelName)
+      : null;
+    if (endpointKey === null) return;
+    const inbox = yield* HookInbox.HookInbox;
+    yield* inbox.clear({ endpointKey, receivedThrough: input.receivedThrough });
+  },
+);
+
 type PersistenceError =
   | EnvironmentLinks.EnvironmentLinkEnvironmentLookupPersistenceError
   | ManagedEndpointAllocations.ManagedEndpointAllocationPersistenceError;

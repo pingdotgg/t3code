@@ -3,6 +3,7 @@ import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as HookInboxStore from "./HookInboxStore.ts";
@@ -107,6 +108,78 @@ describe("HookInboxStore", () => {
         expect(sent.map((entry) => entry.hook.id)).toEqual(["later-registration"]);
       }),
     ),
+  );
+
+  it.effect("refuses a request received before a clear even when it arrives after it", () =>
+    withInbox(
+      Effect.gen(function* () {
+        const late = yield* hook("received-before-removal");
+        yield* TestClock.adjust("1 second");
+        const alsoLate = yield* hook("also-received-before-removal");
+        yield* TestClock.adjust("1 second");
+        const removedAt = (yield* hook("clock")).receivedAt;
+        yield* TestClock.adjust("1 second");
+        const newer = yield* hook("received-after-removal");
+        // An older clear arriving last must not lower the cutoff.
+        yield* HookInboxStore.clearThrough(removedAt);
+        yield* HookInboxStore.clearThrough(late.receivedAt);
+        expect(yield* HookInboxStore.hold(late, BASE_URL)).toBeNull();
+        expect(yield* HookInboxStore.hold(alsoLate, BASE_URL)).toBeNull();
+        expect(yield* HookInboxStore.hold(newer, BASE_URL)).not.toBeNull();
+
+        // A full clear still drops everything and keeps the cutoff.
+        yield* HookInboxStore.clear;
+        expect(yield* HookInboxStore.hold(late, BASE_URL)).toBeNull();
+        yield* TestClock.adjust("1 second");
+        yield* HookInboxStore.hold(yield* hook("after-removal"), BASE_URL);
+        const { sent, send } = deliverer(() => "delivered");
+        expect(yield* HookInboxStore.deliverDue(send)).toBeNull();
+        expect(sent.map((entry) => entry.hook.id)).toEqual(["after-removal"]);
+        expect(yield* HookInboxStore.hold(newer, BASE_URL)).not.toBeNull();
+      }),
+    ),
+  );
+
+  it.effect("migrates an inbox created before the cutoff existed", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`
+        CREATE TABLE held_hooks (
+          seq INTEGER PRIMARY KEY AUTOINCREMENT,
+          id TEXT NOT NULL UNIQUE,
+          received_at TEXT NOT NULL,
+          method TEXT NOT NULL,
+          raw_hook_id TEXT NOT NULL,
+          raw_token TEXT NOT NULL,
+          hook_key TEXT NOT NULL,
+          query TEXT NOT NULL,
+          headers TEXT NOT NULL,
+          body BLOB NOT NULL
+        )
+      `;
+      yield* sql`
+        CREATE TABLE held_hooks_target (
+          id INTEGER PRIMARY KEY CHECK (id = 1),
+          base_url TEXT NOT NULL,
+          failures INTEGER NOT NULL DEFAULT 0
+        )
+      `;
+      yield* sql`
+        INSERT INTO held_hooks
+          (id, received_at, method, raw_hook_id, raw_token, hook_key, query, headers, body)
+        VALUES ('held-before-upgrade', '2026-01-01T00:00:00.000Z', 'POST', 'h', 't', 'h', '', '{}', x'')
+      `;
+      yield* sql`INSERT INTO held_hooks_target (id, base_url) VALUES (1, ${BASE_URL})`;
+      yield* HookInboxStore.migrate;
+      yield* HookInboxStore.migrate;
+      yield* HookInboxStore.hold(yield* hook("held-after-upgrade"), BASE_URL);
+      const { sent, send } = deliverer(() => "delivered");
+      yield* HookInboxStore.deliverDue(send);
+      expect(sent.map((entry) => entry.hook.id)).toEqual([
+        "held-before-upgrade",
+        "held-after-upgrade",
+      ]);
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 
   it.effect("schedules the next run when a bounded clear drops the request being sent", () =>
