@@ -345,8 +345,11 @@ function searchSnippetStart(text: string, matchStart: number): number {
  * whitespace collapsed, with ellipses where the text was cut. The client finds
  * the highlights again in the result.
  */
-export function buildSearchSnippet(text: string, matchStart: number): string {
-  const start = searchSnippetStart(text, matchStart);
+export function buildSearchSnippet(
+  text: string,
+  matchStart: number,
+  start = searchSnippetStart(text, matchStart),
+): string {
   // Collapsing whitespace shortens the text, so read more of it.
   let rawEnd = Math.min(text.length, start + SNIPPET_LENGTH * 2);
   if (rawEnd < text.length) {
@@ -378,9 +381,9 @@ function occurrencesBeforeSnippet(
 ): number {
   const range = messageFindRange(snippet, query);
   if (range === null || snippetStart === 0) return 0;
-  return findThreadSearchOccurrences(
-    text.slice(0, snippetStart),
-    snippet.slice(range.start, range.end),
+  // Scan the whole message: a hit that starts before the snippet and runs into it is cut off too.
+  return findThreadSearchOccurrences(text, snippet.slice(range.start, range.end)).filter(
+    (offset) => offset < snippetStart,
   ).length;
 }
 
@@ -807,10 +810,11 @@ export const make = Effect.gen(function* () {
     );
     return {
       matches: ranked.slice(0, limit).map(({ row, text, quality, offset }) => {
-        const snippet = buildSearchSnippet(text, offset);
+        const snippetStart = searchSnippetStart(text, offset);
+        const snippet = buildSearchSnippet(text, offset, snippetStart);
         const occurrencesBefore = occurrencesBeforeSnippet(
           text,
-          searchSnippetStart(text, offset),
+          snippetStart,
           snippet,
           input.query,
         );

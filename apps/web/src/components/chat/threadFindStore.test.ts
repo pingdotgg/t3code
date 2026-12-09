@@ -1,5 +1,5 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts";
 import { countThreadSearchOccurrences } from "@t3tools/shared/threadSearch";
 import { describe, expect, it, vi } from "vite-plus/test";
 
@@ -17,6 +17,7 @@ import {
 const threadRef = scopeThreadRef(EnvironmentId.make("env-1"), ThreadId.make("thread-1"));
 const otherRef = scopeThreadRef(EnvironmentId.make("env-1"), ThreadId.make("thread-2"));
 const threadKey = "env-1:thread-1";
+const messageId = MessageId.make("message-1");
 
 function setup() {
   closeThreadFind();
@@ -99,5 +100,13 @@ describe("findForMessageMatch", () => {
       const find = findForMessageMatch({ snippet: `${before}resume, then Résumé` }, "resume");
       expect(find.query).toBe("Résumé");
     }
+  });
+
+  it("opens on the snippet's hit, counting the hits before it", () => {
+    const find = findForMessageMatch(
+      { snippet: "…the authentication flow, then the auth flow.", messageId, occurrencesBefore: 2 },
+      "auth",
+    );
+    expect(find).toEqual({ query: "auth", start: { entryId: messageId, occurrence: 3 } });
   });
 });

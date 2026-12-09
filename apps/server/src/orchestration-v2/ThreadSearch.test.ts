@@ -323,6 +323,7 @@ it.layer(layerTest)("ThreadSearch", (it) => {
             "assistant",
             "Check the authentication middleware before we touch anything else in the auth flow.",
           ),
+          message(parent, "queue", "assistant", "prebuild queue, and then the build queue."),
           message(
             parent,
             "webhook",
@@ -356,6 +357,14 @@ it.layer(layerTest)("ThreadSearch", (it) => {
           match.occurrencesBefore,
         ]),
         [["…anything else in the auth flow.", 1]],
+      );
+      // The snippet cuts "prebuild queue" in half, and find still counts it first.
+      assert.deepEqual(
+        (yield* search.search({ query: "build queue" })).matches.map((match) => [
+          match.snippet,
+          match.occurrencesBefore,
+        ]),
+        [["…queue, and then the build queue.", 1]],
       );
       // "ab" alone cannot use the index; with a longer token it narrows the hits.
       assert.deepEqual((yield* search.search({ query: "ab" })).matches, []);
