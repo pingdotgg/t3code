@@ -16,6 +16,7 @@ import { ServerSecretStore } from "../auth/ServerSecretStore.ts";
 import { ServerConfig } from "../config.ts";
 import { DeviceService } from "../device/DeviceService.ts";
 import { DesktopRuntime } from "../vanator/desktop/DesktopRuntime.ts";
+import { NativeTrasher } from "../vanator/files/NativeTrasher.ts";
 import { PolicyCheckpoint } from "../vanator/policy/PolicyCheckpoint.ts";
 import { VanatorStore } from "../vanator/policy/VanatorStore.ts";
 import { ServerEnvironment } from "../environment/ServerEnvironment.ts";
@@ -73,6 +74,7 @@ const toolHandlerServices = Layer.mergeAll(
   Layer.mock(AssetSigner)({}),
   Layer.mock(DeviceService)({}),
   Layer.mock(DesktopRuntime)({}),
+  Layer.mock(NativeTrasher)({}),
   Layer.mock(PolicyCheckpoint)({}),
   Layer.mock(VanatorStore)({}),
   Layer.mock(DocumentText)({}),
@@ -188,7 +190,8 @@ it.effect("agent context matches the committed budget", () =>
               return (
                 enabledWhen !== McpInvocationContext.hiddenFromThreads &&
                 enabledWhen !== McpInvocationContext.linkedCallersOnly &&
-                enabledWhen !== McpInvocationContext.hiddenWithoutDesktop
+                enabledWhen !== McpInvocationContext.hiddenWithoutDesktop &&
+                enabledWhen !== McpInvocationContext.hiddenWithoutFilesTrash
               );
             })
             .map(({ tool }) => ({
