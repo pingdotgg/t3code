@@ -16,6 +16,7 @@ import { lazy, Suspense } from "react";
 import { LinkedThreadPane } from "./LinkedThreadPane";
 import SideThreadPane from "./SideThreadPane";
 import { ThreadSubagentsPanel } from "./ThreadSubagentsPanel";
+import type { SideChatActions } from "./useSideChatActions";
 import type { ComposerImageAttachment, DraftId } from "../../composerDraftStore";
 import type { ShortcutMatchContext } from "../../keybindings";
 import { trackRequiredChunkLoad } from "../../lib/chunkReloadGuard";
@@ -106,6 +107,7 @@ export function RightPanelSurfaceContent(props: {
   readonly onOpenInMainView?:
     | ((surface: Extract<RightPanelSurface, { kind: "thread" | "linked-thread" }>) => void)
     | undefined;
+  readonly sideChatActions: SideChatActions;
 }) {
   const { surface, threadRef, visible, onCloseSurface } = props;
   const gt = useGT();
@@ -273,6 +275,7 @@ export function RightPanelSurfaceContent(props: {
           parentRef={threadRef}
           surface={surface}
           parentPanel={props.sideChatParentPanel}
+          actions={props.sideChatActions}
           onClose={() => onCloseSurface(surface)}
           onBackToSubagents={props.onBackToSubagents}
           onOpenInMainView={

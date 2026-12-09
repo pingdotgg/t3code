@@ -55,6 +55,7 @@ import { useQueuedRunEdit } from "./chat/useQueuedRunEdit";
 import { recallCheckoutIsRepo, rememberCheckoutIsRepo } from "./ChatView.logic";
 import { useLogicalProjectEnvironments } from "../hooks/useLogicalProjectEnvironments";
 import { useStableCallback } from "../hooks/useStableCallback";
+import { useSideChatActions } from "./chat/useSideChatActions";
 import { useProjectScriptEditing } from "./chat/useProjectScriptEditing";
 import { RightPanelSurfaceContent } from "./chat/RightPanelSurfaceContent";
 import {
@@ -3520,6 +3521,12 @@ export default function ChatView(props: ChatViewProps) {
       params: buildThreadRouteParams(scopeThreadRef(parentRef.environmentId, sideThreadId)),
     });
   });
+  const sideChatActions = useSideChatActions(
+    activeThreadRef,
+    canOperateThread && serverConfig?.environment.capabilities.promoteSideChats === true
+      ? promoteSideChatStable
+      : undefined,
+  );
   const openSideChatStable = useStableCallback(() => void sideChat.open());
   // The citation goes to the side chat's own draft, unsent; this thread's draft stays as it is.
   const askInSideChatStable = useStableCallback((citation: AssistantCitation) =>
@@ -4010,6 +4017,7 @@ export default function ChatView(props: ChatViewProps) {
       sideChatParentPanel={sideChatParentPanel}
       onBackToSubagents={subagentsSurfaceAvailable ? addSubagentsSurfaceStable : undefined}
       onOpenInMainView={openSurfaceInMainView}
+      sideChatActions={sideChatActions}
       terminal={{
         launchContext: activeTerminalLaunchContext ?? null,
         keybindings,
@@ -4856,11 +4864,7 @@ export default function ChatView(props: ChatViewProps) {
           activeSurfaceId={renderedRightPanelSurface?.id ?? null}
           pendingSurfaceIds={pendingFileSurfaceIds}
           terminalLabelsById={activeTerminalLabelsById}
-          onPromoteSideChat={
-            canOperateThread && serverConfig?.environment.capabilities.promoteSideChats === true
-              ? promoteSideChatStable
-              : undefined
-          }
+          sideChatActions={sideChatActions}
           onActivate={activateRightPanelSurfaceStable}
           onKeepFile={keepFileSurfaceStable}
           onCloseSurface={closeRightPanelSurfaceStable}

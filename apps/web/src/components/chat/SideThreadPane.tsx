@@ -1,3 +1,5 @@
+import type { SideChatActions } from "./useSideChatActions";
+import { Menu, MenuTrigger, MenuPopup, MenuItem } from "../ui/menu";
 import { useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { sideThreadKindOf } from "@t3tools/client-runtime/side-thread";
@@ -20,13 +22,12 @@ import {
 import { threadContextRecord } from "@t3tools/shared/composerContextReferences";
 import { deriveSubagentElapsedMs } from "@t3tools/shared/orchestrationTiming";
 import { T, useGT, useMessages } from "gt-react";
-import { ArrowLeftIcon, ArrowUpRightIcon, SquareIcon, Trash2Icon, XIcon } from "lucide-react";
+import { ArrowLeftIcon, ArrowUpRightIcon, EllipsisIcon, SquareIcon, Trash2Icon, XIcon } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 
 import { useClosedViewStore } from "../../closedViewStore";
 import { useComposerDraftStore } from "../../composerDraftStore";
 import { ComposerHandleContext } from "../../composerHandleContext";
-import { useThreadActions } from "../../hooks/useThreadActions";
 import { useClientSettings } from "../../hooks/useSettings";
 import { releaseComposerDraftUploads } from "../../lib/composerDraftUploads";
 import type { SideChatParentPanel } from "../../lib/sideChatPane";
@@ -135,6 +136,7 @@ export default function SideThreadPane(props: {
   /** The thread whose panel shows the tab. */
   readonly parentRef: ScopedThreadRef;
   readonly surface: ThreadSurface;
+  readonly actions: SideChatActions;
   readonly parentPanel: SideChatParentPanel;
   readonly onClose: () => void;
   readonly onBackToSubagents?: (() => void) | undefined;
@@ -207,19 +209,6 @@ export default function SideThreadPane(props: {
   });
   const confirmThreadDelete = useClientSettings((settings) => settings.confirmThreadDelete);
   const [deleting, setDeleting] = useState(false);
-  const [settling, setSettling] = useState(false);
-  const { settleThread } = useThreadActions();
-  const settleSideChat = async () => {
-    if (!canOperate || shell === null || settling) return;
-    setSettling(true);
-    const result = await settleThread(threadRef);
-    setSettling(false);
-    if (result._tag === "Success") useRightPanelStore.getState().closeSurface(parentRef, surface.id);
-    else if (!isAtomCommandInterrupted(result)) {
-      const error = squashAtomCommandFailure(result);
-      toastManager.add({ type: "error", title: gt`Could not settle the side chat`, ...(error instanceof Error ? { description: error.message } : {}) });
-    }
-  };
   const [stopping, setStopping] = useState(false);
   // Closing an unused side chat deletes it, which would leave the link unreadable.
   const canAddToChat = shell !== null && shell.latestUserMessageAt !== null;
@@ -383,13 +372,12 @@ export default function SideThreadPane(props: {
             }
             side="bottom"
           />
-          {shell !== null && shell.settledOverride !== "settled" ? (
-            <Button variant="ghost" size="xs" aria-label={gt`Settle side chat`}
-              disabled={!canOperate || settling || isOrchestrationV2WorkActive(shell.status)}
-              onClick={() => void settleSideChat()}>
-              {settling ? gt`Settling...` : gt`Settle`}
-            </Button>
-          ) : null}
+          <Menu>
+            <MenuTrigger render={<Button variant="ghost" size="icon-xs" aria-label={gt`Side chat actions`} disabled={shell === null} />}><EllipsisIcon /></MenuTrigger>
+            <MenuPopup align="end" width="content">
+              {props.actions.items(shell).map((item) => <MenuItem key={item.id} disabled={item.disabled} onClick={() => void props.actions.run(item.id, threadId)}>{item.label}</MenuItem>)}
+            </MenuPopup>
+          </Menu>
           <Button
             variant="ghost"
             size="icon-xs"

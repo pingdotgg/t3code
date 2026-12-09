@@ -129,6 +129,7 @@ import { resolvePullRequestReferenceHost } from "./pullRequest/pullRequestDetail
 import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
 import { observeResize } from "~/lib/observeResize";
 import { isElementOfAnyWindow, useOwnerWindow } from "~/lib/ownerWindow";
+import type { SideChatActions } from "./chat/useSideChatActions";
 import { surfaceShortcutKey } from "~/lib/surfaceShortcutKey";
 import { textDirection } from "~/textDirection";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
@@ -162,7 +163,7 @@ export interface RightPanelTabsProps {
   onActivate: (surface: RightPanelSurface) => void;
   onKeepFile?: (relativePath: string) => void;
   onRenameDevice?: (surfaceId: string, title: string) => void;
-  onPromoteSideChat?: ((threadId: ThreadId) => void) | undefined;
+  sideChatActions?: SideChatActions | undefined;
   onCloseSurface: (surface: RightPanelSurface) => void;
   onCloseSelectedSurfaces: (surfaces: readonly RightPanelSurface[]) => void;
   /** Moves a subagent, side chat or linked thread tab to the main screen. */
@@ -261,6 +262,8 @@ type TabContextMenuAction =
   | "open-in-main-view"
   | "keep-open"
   | "promote-side-chat"
+  | "settle-side-chat"
+  | "unsettle-side-chat"
   | "rename"
   | "copy-path"
   | "duplicate"
@@ -1521,8 +1524,13 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
     }
     if (isPreviewFileSurface(surface) && props.onKeepFile) {
       items.push({ id: "keep-open", label: gt`Keep open` });
-    if (surface.kind === "side-chat" && props.onPromoteSideChat) {
-      items.push({ id: "promote-side-chat", label: "Promote to thread" });
+    }
+    if (surface.kind === "thread" && readThreadShell(scopeThreadRef(props.environmentId!, surface.threadId))?.lineage.sideChat === true && props.sideChatActions && props.environmentId) {
+      items.push(
+        ...props.sideChatActions.items(
+          readThreadShell(scopeThreadRef(props.environmentId, surface.threadId)),
+        ),
+      );
     }
     if (surface.kind === "device" && props.onRenameDevice)
       items.push({ id: "rename", label: gt`Rename` });
@@ -1585,8 +1593,11 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
         if (isPreviewFileSurface(surface)) {
           props.onKeepFile?.(surface.relativePath);
         }
+        break;
       case "promote-side-chat":
-        if (surface.kind === "side-chat") props.onPromoteSideChat?.(surface.threadId);
+      case "settle-side-chat":
+      case "unsettle-side-chat":
+        if (surface.kind === "thread") void props.sideChatActions?.run(action, surface.threadId);
         break;
       case "rename":
         setRenamingDevice(surface.id);
