@@ -3,9 +3,9 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeModule from "node:module";
 import * as NodePath from "node:path";
 import * as NodeTimersPromises from "node:timers/promises";
-import type { CDPSession, Frame, Page } from "playwright-core";
+import type { CDPSession, Page } from "playwright-core";
 import { leaseStagehandTab } from "./StagehandCdp.ts";
-import { runSnapshotActions, type ActionSnapshot } from "./StagehandSnapshotActions.ts";
+import { runSnapshotActions, actionSnapshotsFor } from "./StagehandSnapshotActions.ts";
 
 const info = { name: "t3-stagehand-preview", version: "1.0.0" } as const;
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
@@ -66,19 +66,14 @@ export async function connectStagehandMcp(
     sdkExtension,
     chromeExtension,
     observing,
+    signal: lifetime,
   });
-  const revoke = () => {
-    lease.revoke();
-    void lease.close().catch(() => undefined);
-  };
-  lifetime.addEventListener("abort", revoke, { once: true });
   const client = new Client(info);
   const server = new Server(info, { capabilities: { tools: {} } });
   let browser: Awaited<ReturnType<typeof sdk.localBrowser.connect>> | undefined;
   let stagehand: Awaited<ReturnType<typeof sdk.Stagehand.create>> | undefined;
-  const documents = new WeakMap<Frame, symbol>();
-  const onNavigate = (frame: Frame) => documents.set(frame, Symbol());
-  browserPage.on("framenavigated", onNavigate);
+  const snapshots = actionSnapshotsFor(browserPage);
+  const { documents } = snapshots;
   let closing: Promise<void> | undefined;
   const close = () =>
     (closing ??= (async () => {
@@ -93,11 +88,16 @@ export async function connectStagehandMcp(
         await allowCloseGrace(Promise.allSettled([client.close(), server.close(), closeSdk()]));
       } finally {
         lifetime.removeEventListener("abort", revoke);
-        browserPage.off("framenavigated", onNavigate);
         // Closing the lease terminates its sockets before waiting for Chrome to detach sessions.
         await allowCloseGrace(lease.close());
       }
     })());
+  const revoke = () => {
+    lease.revoke();
+    // An initialized worker needs the SDK socket to reset before the next lease.
+    void (stagehand ? close() : lease.close()).catch(() => undefined);
+  };
+  lifetime.addEventListener("abort", revoke, { once: true });
   try {
     lifetime.throwIfAborted();
     browser = await sdk.localBrowser.connect({
@@ -120,7 +120,6 @@ export async function connectStagehandMcp(
         throw new Error("Use browser_run close:true to close the T3 tab.");
       },
     });
-    let snapshot: ActionSnapshot | undefined;
     server.setRequestHandler(CallToolRequestSchema, async ({ params }, { signal }) => {
       try {
         switch (params.name) {
@@ -134,14 +133,14 @@ export async function connectStagehandMcp(
                   browserPage,
                   cdp,
                   await activePage(),
-                  snapshot,
+                  snapshots.current,
                   facade.RefActionSchema.array().min(1).parse(params.arguments?.["actions"]),
                   AbortSignal.any([lifetime, signal]),
                 ),
               ),
             );
           case "snapshot": {
-            snapshot = undefined;
+            snapshots.current = undefined;
             const page = await activePage();
             const url = await page.url();
             const capturedDocuments = new Map(
@@ -151,7 +150,9 @@ export async function connectStagehandMcp(
               includeIframes: params.arguments?.["includeIframes"] !== false,
               timeout: 0,
             });
-            snapshot = {
+            lifetime.throwIfAborted();
+            signal.throwIfAborted();
+            snapshots.current = {
               url,
               xpathMap,
               hasOriginalDocument: (frame) =>

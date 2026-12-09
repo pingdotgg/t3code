@@ -2618,8 +2618,14 @@ const make = Effect.gen(function* () {
   };
 
   /** A pending dialog also leaves the probe unanswered, but its script is waiting, not stuck. */
-  const leaveBusyPage = (tab: ServerTab, cdp: CDPSession, budgetMs?: number) =>
-    tab.dialog ? Promise.resolve() : ServerBrowserPage.stopUnresponsiveScript(cdp, budgetMs);
+  const leaveBusyPage = (tab: ServerTab, cdp: CDPSession, budgetMs?: number) => {
+    const generation = tab.control.generation;
+    return ServerBrowserPage.stopUnresponsiveScript(
+      cdp,
+      () => !tab.dialog && generation === tab.control.generation,
+      budgetMs,
+    );
+  };
 
   const navigate = async (
     tab: ServerTab,
@@ -3153,6 +3159,15 @@ const make = Effect.gen(function* () {
               { reclaimIdleSlot: true },
             ),
           ));
+        const reveal = open.open ?? open.show;
+        const requestReveal = () =>
+          runPromise(
+            manager.requestReveal({
+              threadId: tab.threadId,
+              tabId: tab.tabId,
+              force: reveal === true,
+            }),
+          );
         if (existing?.dialog)
           throw new BrowserControlInterrupted({
             message:
@@ -3177,12 +3192,14 @@ const make = Effect.gen(function* () {
                   deadlineMs,
                   performance.now() + navigationTimeout,
                 );
-                await prepareStagehandTab(tab, navigationDeadline);
                 if (url) await navigateAgent(tab, url, "load", navigationDeadline);
+                else await prepareStagehandTab(tab, navigationDeadline);
               } catch (cause) {
                 if (generation !== tab.control.generation) throw new BrowserControlInterrupted();
                 const pendingDownload = tab.abortedNavigation !== null || tab.downloads.length > 0;
-                if (!existing && !pendingDownload && !tab.dialog) {
+                if (!existing && tab.dialog && reveal !== false) {
+                  await requestReveal().catch(constVoid);
+                } else if (!existing && !pendingDownload && !tab.dialog) {
                   await runPromise(manager.close({ threadId: tab.threadId, tabId: tab.tabId }));
                   dropTab(tab, false);
                 }
@@ -3211,16 +3228,9 @@ const make = Effect.gen(function* () {
                   throw cause;
                 });
             }
-            const reveal = open.open ?? open.show;
             let shown: Promise<void> | undefined;
             if (reveal !== false) {
-              await runPromise(
-                manager.requestReveal({
-                  threadId: tab.threadId,
-                  tabId: tab.tabId,
-                  force: reveal === true,
-                }),
-              );
+              await requestReveal();
               // Only an explicit show is sure to reach a client; desktop tabs are visible without a viewer.
               const remainingMs = deadlineMs - performance.now();
               if (reveal === true && tab.viewers.size === 0 && tab.desktop === null)
@@ -3403,9 +3413,13 @@ const make = Effect.gen(function* () {
     deadline: number,
   ) => {
     if (!stagehand) throw new Error("Stagehand browser is disabled.");
-    const navigation = settleOnBrowserDialog(tab, (dialog) =>
-      settleOnAuth(tab, () => stagehand.navigate(tab.page, tab.cdp, url, deadline, dialog)),
-    ).catch((cause: unknown) => {
+    const generation = tab.control.generation;
+    const navigation = settleOnBrowserDialog(tab, async (dialog) => {
+      await leaveBusyPage(tab, tab.cdp, Math.max(1, (deadline - performance.now()) / 2));
+      if (dialog.aborted || generation !== tab.control.generation)
+        throw new BrowserControlInterrupted();
+      return settleOnAuth(tab, () => stagehand.navigate(tab.page, tab.cdp, url, deadline, dialog));
+    }).catch((cause: unknown) => {
       if (isBrowserControlInterrupted(cause)) throw cause;
       const message = cause instanceof Error ? cause.message : String(cause);
       if (message.includes("Download is starting")) {

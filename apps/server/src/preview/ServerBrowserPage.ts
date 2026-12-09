@@ -1272,7 +1272,12 @@ const UNRESPONSIVE_SCRIPT_PROBE_MS = 1_000;
  * A same-site navigation reuses the renderer, so it never commits while a page script holds it.
  * Call before starting the navigation: Chrome does not deliver a terminate once one is pending.
  */
-export const stopUnresponsiveScript = async (cdp: CDPSession, budgetMs = Infinity) => {
+export const stopUnresponsiveScript = async (
+  cdp: CDPSession,
+  canStop: () => boolean,
+  budgetMs = Infinity,
+) => {
+  if (!canStop()) return;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const answered = cdp.send("Runtime.evaluate", { expression: "0" }).then(
     () => true,
@@ -1283,7 +1288,7 @@ export const stopUnresponsiveScript = async (cdp: CDPSession, budgetMs = Infinit
   });
   const responsive = await Promise.race([answered, expired]).finally(() => clearTimeout(timer));
   // Not awaited: a renderer blocked on something other than script may never acknowledge it.
-  if (!responsive) void cdp.send("Runtime.terminateExecution").catch(constVoid);
+  if (!responsive && canStop()) void cdp.send("Runtime.terminateExecution").catch(constVoid);
 };
 
 /** Terminate expired page scripts so a hung expression cannot block the tab's control queue. */

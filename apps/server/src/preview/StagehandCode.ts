@@ -24,6 +24,12 @@ const operations = {
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
+function objectArgument(value: Record<string, unknown>, depth: number): string {
+  return `{${Object.entries(value)
+    .map(([key, item]) => `[${JSON.stringify(key)}]:${argument(item, depth + 1)}`)
+    .join(",")}}`;
+}
+
 // The bridge accepts JSON data only. Regex arguments are reconstructed from quoted strings.
 function argument(value: unknown, depth = 0): string {
   if (depth > 16) throw new Error("Browser argument is too deeply nested.");
@@ -32,6 +38,8 @@ function argument(value: unknown, depth = 0): string {
   if (Object.keys(value).length === 1 && value["$t3BrowserUndefined"] === true) {
     return "undefined";
   }
+  const escaped = value["$t3BrowserObject"];
+  if (Object.keys(value).length === 1 && isRecord(escaped)) return objectArgument(escaped, depth);
   const pattern = value["$t3BrowserPattern"];
   if (Object.keys(value).length === 1 && Array.isArray(pattern)) {
     const [source, flags] = pattern;
@@ -47,9 +55,7 @@ function argument(value: unknown, depth = 0): string {
     const regex = new RegExp(source, flags);
     return `new RegExp(${JSON.stringify(regex.source)},${JSON.stringify(regex.flags)})`;
   }
-  return `{${Object.entries(value)
-    .map(([key, item]) => `[${JSON.stringify(key)}]:${argument(item, depth + 1)}`)
-    .join(",")}}`;
+  return objectArgument(value, depth);
 }
 
 const call = (name: string, args: unknown[]) =>
