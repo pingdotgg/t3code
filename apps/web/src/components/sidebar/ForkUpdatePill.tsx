@@ -2,18 +2,16 @@ import { useAtomValue } from "@effect/atom-react";
 import type { ForkUpdaterState } from "@t3tools/contracts";
 import { useGT } from "gt-react";
 import { CloudAlertIcon, CloudDownloadIcon } from "lucide-react";
-import { useState } from "react";
 
 import { cn } from "../../lib/utils";
 import { primaryEnvironmentIdAtom } from "../../state/primaryEnvironment";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { useCheckProviderUpdates } from "../ProviderUpdatesAction";
-import { SidebarMenuItem } from "../ui/sidebar";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { SidebarMenuButton, SidebarMenuItem } from "../ui/sidebar";
 
-const RING_RADIUS = 12.25;
+const RING_RADIUS = 10;
 const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
 
 export function useForkUpdaterState(): ForkUpdaterState | null {
@@ -27,11 +25,6 @@ export function useForkUpdaterState(): ForkUpdaterState | null {
 export function ForkUpdatePill({ state }: { readonly state: ForkUpdaterState }) {
   const gt = useGT();
   const environmentId = useAtomValue(primaryEnvironmentIdAtom);
-  const [checking, setChecking] = useState(false);
-  const checkProviderUpdates = useCheckProviderUpdates();
-  const checkForkUpdate = useAtomCommand(serverEnvironment.checkForkUpdate, {
-    label: "fork update check",
-  });
   const restartForkUpdate = useAtomCommand(serverEnvironment.restartForkUpdate, {
     label: "fork update restart",
   });
@@ -39,10 +32,8 @@ export function ForkUpdatePill({ state }: { readonly state: ForkUpdaterState }) 
     serverEnvironment.restartForkUpdate.permissionAtom(environmentId),
   );
 
-  const isReady = state.phase === "ready";
   const isRebuilding = state.phase === "rebuilding";
   const isError = state.phase === "error";
-  const isBusy = checking || isRebuilding;
   const stageLabels = {
     merge: gt`Merging branches`,
     build: gt`Building`,
@@ -61,107 +52,81 @@ export function ForkUpdatePill({ state }: { readonly state: ForkUpdaterState }) 
     ? (progressLabel ?? gt`Rebuilding fork...`)
     : isError
       ? (state.error ?? gt`Fork update failed`)
-      : isReady
-        ? gt`Restart to update`
-        : checking
-          ? gt`Checking for updates...`
-          : gt`Check for updates`;
+      : gt`Restart to update`;
+
+  // Nothing to act on when up to date, so the pill only appears for ready, rebuilding, or error.
+  if (state.phase === "idle") return null;
 
   const handleClick = () => {
-    if (environmentId === null || isBusy) return;
-    if (isReady || isError) {
-      if (!canRestart) return;
-      void restartForkUpdate({ environmentId, input: {} });
-      return;
-    }
-    setChecking(true);
-    void Promise.allSettled([
-      checkProviderUpdates({ quiet: true }),
-      checkForkUpdate({ environmentId, input: {} }),
-    ]).then(() => {
-      setChecking(false);
-    });
+    if (environmentId === null || isRebuilding || !canRestart) return;
+    void restartForkUpdate({ environmentId, input: {} });
   };
 
   return (
-    <SidebarMenuItem className="ms-auto flex items-center">
-      <Tooltip>
-        <TooltipTrigger
-          render={
-            <button
-              type="button"
-              data-slot="fork-update-button"
-              data-fork-phase={state.phase}
-              aria-label={tooltipLabel}
-              aria-busy={isBusy}
-              disabled={isBusy || ((isReady || isError) && !canRestart)}
-              onClick={handleClick}
+    <SidebarMenuItem className="ms-auto shrink-0">
+      <SharedTooltipTrigger
+        label={tooltipLabel}
+        align="end"
+        render={
+          <SidebarMenuButton
+            size="icon"
+            data-slot="fork-update-button"
+            data-fork-phase={state.phase}
+            aria-label={tooltipLabel}
+            aria-busy={isRebuilding}
+            disabled={!isRebuilding && !canRestart}
+            onClick={handleClick}
+            className={cn(isRebuilding && "cursor-default")}
+          >
+            {/* A span, not a bare svg: the button recolors direct svg children to the muted icon color. */}
+            <span
               className={cn(
-                "relative inline-flex size-7 items-center justify-center rounded-full transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-                isReady
-                  ? "bg-info text-white shadow-sm hover:bg-info/90"
-                  : isRebuilding
-                    ? "bg-info text-white"
-                    : isError
-                      ? "bg-error/10 text-error-foreground hover:bg-error/16"
-                      : "text-muted-foreground hover:bg-accent hover:text-foreground",
+                "flex size-4 items-center justify-center",
+                isError ? "text-error-foreground" : "text-info",
               )}
             >
               {isRebuilding ? (
+                // Lucide's 24-unit grid and 2-unit stroke, so it sits like the neighboring icons.
                 <svg
-                  className={cn(
-                    "pointer-events-none absolute inset-0 size-full",
-                    !state.progress && "animate-spin motion-reduce:animate-none",
-                  )}
-                  viewBox="0 0 28 28"
+                  className="size-4"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
                   aria-hidden="true"
                 >
+                  <circle cx="12" cy="12" r={RING_RADIUS} strokeOpacity="0.3" />
                   <circle
-                    cx="14"
-                    cy="14"
+                    cx="12"
+                    cy="12"
                     r={RING_RADIUS}
-                    fill="none"
-                    stroke="currentColor"
-                    strokeOpacity="0.28"
-                    strokeWidth="2.25"
-                  />
-                  <circle
-                    cx="14"
-                    cy="14"
-                    r={RING_RADIUS}
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="2.25"
-                    strokeLinecap="round"
                     className={
                       state.progress
                         ? "transition-[stroke-dasharray] ease-linear motion-reduce:transition-none"
-                        : undefined
+                        : "origin-center animate-spin motion-reduce:animate-none"
                     }
                     style={state.progress ? { transitionDuration: "5000ms" } : undefined}
                     strokeDasharray={
                       state.progress
                         ? `${state.progress.fraction * RING_CIRCUMFERENCE} ${RING_CIRCUMFERENCE}`
-                        : "24 58"
+                        : `${RING_CIRCUMFERENCE / 4} ${RING_CIRCUMFERENCE}`
                     }
-                    transform={state.progress ? "rotate(-90 14 14)" : undefined}
+                    transform={state.progress ? "rotate(-90 12 12)" : undefined}
                   />
+                  <path d="M12 8v8" />
+                  <path d="m8 12 4 4 4-4" />
                 </svg>
-              ) : null}
-              {isError ? (
+              ) : isError ? (
                 <CloudAlertIcon className="size-4" />
               ) : (
-                <CloudDownloadIcon
-                  className={cn("size-4", isRebuilding && "scale-85 opacity-90")}
-                />
+                <CloudDownloadIcon className="size-4" />
               )}
-            </button>
-          }
-        />
-        <TooltipPopup side="top" align="end">
-          {tooltipLabel}
-        </TooltipPopup>
-      </Tooltip>
+            </span>
+          </SidebarMenuButton>
+        }
+      />
     </SidebarMenuItem>
   );
 }
