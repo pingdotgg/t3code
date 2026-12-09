@@ -10,5 +10,7 @@
   "iris-light",
   "iris-dark",
   "claude-light",
-  "claude-dark"
+  "claude-dark",
+  "minimal-light",
+  "minimal-dark"
 ]

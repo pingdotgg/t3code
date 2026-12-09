@@ -15,6 +15,7 @@ import {
   serializeThemeFile,
   T3_CHAT_THEME,
   CLAUDE_THEME,
+  MINIMAL_THEME,
   updateCustomTheme,
   CUSTOM_THEMES_STORAGE_KEY,
   createVividThemeColors,
@@ -52,10 +53,10 @@ function contrastRatio(first: string, second: string): number {
   return (lighter + 0.05) / (darker + 0.05);
 }
 
-describe("Claude theme", () => {
+describe.each([CLAUDE_THEME, MINIMAL_THEME])("$label theme", (theme) => {
   it.each(["light", "dark"] as const)("keeps %s text readable", (mode) => {
-    const colors = getThemeColorsForMode(CLAUDE_THEME, mode);
-    if (colors === null) throw new Error(`Claude has no ${mode} palette`);
+    const colors = getThemeColorsForMode(theme, mode);
+    if (colors === null) throw new Error(`${theme.label} has no ${mode} palette`);
     const pairs: ReadonlyArray<[string, string, number]> = [
       [colors.text, colors.canvas, 7],
       [colors.textMuted, colors.canvas, 4.5],

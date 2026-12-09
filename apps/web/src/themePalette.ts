@@ -13,6 +13,7 @@ import {
   GROVE_THEME,
   IRIS_THEME,
   CLAUDE_THEME,
+  MINIMAL_THEME,
   OCEAN_THEME,
   T3_CHAT_THEME,
   T3_CODE_LIGHT_THEME_COLORS,
@@ -40,6 +41,7 @@ import { themeServerEnvironmentThemesAtom } from "./state/server";
 
 export {
   CLAUDE_THEME,
+  MINIMAL_THEME,
   EMBER_THEME,
   GROVE_THEME,
   IRIS_THEME,
