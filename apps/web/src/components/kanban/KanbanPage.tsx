@@ -59,6 +59,8 @@ import {
 } from "./KanbanCardDetails";
 import { KanbanActivity, useUnseenActivityCount } from "./KanbanActivity";
 import { KanbanBoardAssistant } from "./KanbanBoardAssistant";
+import { KanbanCardSteps } from "./KanbanCardSteps";
+import { deriveKanbanStep } from "./kanbanSteps.logic";
 import { startKanbanHistory } from "./kanbanHistory";
 import { KanbanHistoryControls } from "./KanbanHistoryControls";
 import { compressKanbanImage, imageFilesOf } from "./kanbanImages";
@@ -784,6 +786,14 @@ function KanbanCard(props: { readonly card: BoardCard }) {
             ) : null}
           </div>
         ) : null}
+        <KanbanCardSteps
+          cardKey={card.key}
+          derived={deriveKanbanStep({
+            column: card.column,
+            thread: card.thread,
+            isReviewRequest: card.review !== null,
+          })}
+        />
         {feedback !== undefined ? (
           <p className="flex items-start gap-1.5 text-xs text-foreground">
             <span aria-hidden className="mt-1 size-1.5 shrink-0 rounded-full bg-primary" />

@@ -1,3 +1,4 @@
+import { isKanbanStep, type KanbanStep } from "./kanbanSteps.logic";
 import type { AuthoredMergeRequestSnapshot } from "./mergeRequestFeedback.logic";
 import { ModelSelection } from "@t3tools/contracts";
 import * as Option from "effect/Option";
@@ -139,6 +140,9 @@ interface KanbanStoreState {
   readonly mergeRequestFeedback: Readonly<Record<string, KanbanMergeRequestFeedback>>;
   addMergeRequestFeedback: (url: string, feedback: KanbanMergeRequestFeedback) => void;
   clearMergeRequestFeedback: (urls: ReadonlyArray<string>) => void;
+  /** Steps the user set by hand on cards, by card key; the rest follow the card's state. */
+  readonly cardSteps: Readonly<Record<string, KanbanStep>>;
+  setCardStep: (key: KanbanCardKey, step: KanbanStep | null) => void;
   /** What happened to the user's work, newest first, for the board's Activity tab. */
   readonly activity: ReadonlyArray<KanbanActivityEntry>;
   /** When the user last opened the Activity tab. */
@@ -243,6 +247,15 @@ function decodeCoordinator(value: unknown): KanbanCoordinatorRef | null {
   const { environmentId, threadId, draftId } = value as Record<string, unknown>;
   if (typeof environmentId !== "string" || typeof threadId !== "string") return null;
   return { environmentId, threadId, draftId: typeof draftId === "string" ? draftId : null };
+}
+
+function decodeCardSteps(value: unknown): Record<string, KanbanStep> {
+  if (typeof value !== "object" || value === null) return {};
+  return Object.fromEntries(
+    Object.entries(value as Record<string, unknown>).filter(
+      (entry): entry is [string, KanbanStep] => isKanbanStep(entry[1]),
+    ),
+  );
 }
 
 export type KanbanActivityKind = "feedback" | "done" | "needs-you" | "failed" | "moved";
@@ -510,6 +523,7 @@ export const useKanbanStore = create<KanbanStoreState>()(
       sidebarGroups: [],
       activity: [],
       activitySeenAt: null,
+      cardSteps: {},
       assistantModel: null,
       assistantThreads: {},
       setCoordinator: (coordinator) => set({ coordinator }),
@@ -518,6 +532,11 @@ export const useKanbanStore = create<KanbanStoreState>()(
       setReviewPromptTemplate: (template) =>
         set({ reviewPromptTemplate: decodeTemplate(template) }),
       setAuthoredSnapshots: (authoredSnapshots) => set({ authoredSnapshots }),
+      setCardStep: (key, step) =>
+        set((state) => {
+          const { [key]: _previous, ...rest } = state.cardSteps;
+          return { cardSteps: step === null ? rest : { ...rest, [key]: step } };
+        }),
       recordActivity: (entry) =>
         set((state) => ({
           activity: [
@@ -723,6 +742,7 @@ export const useKanbanStore = create<KanbanStoreState>()(
           sidebarGroups: decodeSidebarGroups(value.sidebarGroups),
           activity: decodeActivity(value.activity),
           activitySeenAt: typeof value.activitySeenAt === "string" ? value.activitySeenAt : null,
+          cardSteps: decodeCardSteps(value.cardSteps),
           assistantModel: decodeAssistantModel(value.assistantModel),
           assistantThreads: decodeAssistantThreads(value.assistantThreads),
         };
@@ -744,6 +764,7 @@ export const useKanbanStore = create<KanbanStoreState>()(
           sidebarGroups: decodeSidebarGroups(value.sidebarGroups),
           activity: decodeActivity(value.activity),
           activitySeenAt: typeof value.activitySeenAt === "string" ? value.activitySeenAt : null,
+          cardSteps: decodeCardSteps(value.cardSteps),
           assistantModel: decodeAssistantModel(value.assistantModel),
           assistantThreads: decodeAssistantThreads(value.assistantThreads),
         };
@@ -762,6 +783,7 @@ export const useKanbanStore = create<KanbanStoreState>()(
         sidebarGroups,
         activity,
         activitySeenAt,
+        cardSteps,
         assistantModel,
         assistantThreads,
       }) => ({
@@ -778,6 +800,7 @@ export const useKanbanStore = create<KanbanStoreState>()(
         sidebarGroups,
         activity,
         activitySeenAt,
+        cardSteps,
         assistantModel,
         assistantThreads,
       }),
