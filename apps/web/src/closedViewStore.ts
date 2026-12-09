@@ -22,17 +22,29 @@ export const WORKFLOWS_PAGE_REF = scopeThreadRef(
   ThreadId.make("workflows-page"),
 );
 
+const isTabAnchors = Schema.is(
+  Schema.Struct({ before: Schema.Array(Schema.String), after: Schema.Array(Schema.String) }),
+);
+
+export function readClosedTabAnchors(anchors: unknown) {
+  return isTabAnchors(anchors) ? anchors : undefined;
+}
+
+type ClosedTabPosition = {
+  paneId: string;
+  index: number;
+  anchors?: { before: string[]; after: string[] };
+};
+
 export type ClosedView =
-  | { kind: "chat"; threadRef: ScopedThreadRef; draftId?: DraftId; paneId: string; index: number }
+  | ({ kind: "chat"; threadRef: ScopedThreadRef; draftId?: DraftId } & ClosedTabPosition)
   /** A list page tab; `threadRef` is its list panel's sentinel ref. */
-  | {
+  | ({
       kind: "page";
       threadRef: ScopedThreadRef;
       page: "issues" | "pull-requests" | "workflows";
       href?: string;
-      paneId: string;
-      index: number;
-    }
+    } & ClosedTabPosition)
   | {
       kind: "panel-tab";
       threadRef: ScopedThreadRef;
@@ -45,6 +57,7 @@ export type ClosedViewEntry = ClosedView & { id: string };
 interface ClosedViewStoreState {
   entries: ClosedViewEntry[];
   remember: (view: ClosedView) => string;
+  replaceTabAnchor: (from: string, to: string) => void;
   defer: (id: string) => void;
   remove: (id: string) => void;
   forget: (view: ClosedView) => void;
@@ -184,6 +197,24 @@ export const useClosedViewStore = create<ClosedViewStoreState>()(
         }));
         return id;
       },
+      replaceTabAnchor: (from, to) =>
+        set((state) => {
+          let changed = false;
+          const entries = state.entries.map((entry) => {
+            if (entry.kind !== "chat" && entry.kind !== "page") return entry;
+            const anchors = readClosedTabAnchors(entry.anchors);
+            if (!anchors || ![...anchors.before, ...anchors.after].includes(from)) return entry;
+            changed = true;
+            return {
+              ...entry,
+              anchors: {
+                before: anchors.before.map((key) => (key === from ? to : key)),
+                after: anchors.after.map((key) => (key === from ? to : key)),
+              },
+            };
+          });
+          return changed ? { entries } : state;
+        }),
       defer: (id) =>
         set((state) => {
           const entry = state.entries.find((entry) => entry.id === id);

@@ -19,11 +19,13 @@ import {
   createLayoutLauncherContent,
   findLayoutTab,
   findLayoutTabByContent,
+  layoutTabContentKey,
   selectFocusedChatTab,
   selectFocusedTab,
   type LayoutLauncherContent,
   type LayoutOpenPlacement,
   type LayoutTabContent,
+  type LayoutTabLocation,
 } from "./layoutModel";
 import {
   clearPaneTabSelection,
@@ -38,6 +40,19 @@ import { followLayoutCompanions, restoreThreadSidePaneFill } from "./openRules";
 import type { LauncherSurfaceKind } from "../components/SurfaceLauncher";
 import type { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts";
 import { threadlessSurfacesRef } from "../threadlessSurfaces";
+
+function closedTabPosition(location: LayoutTabLocation) {
+  const keys = (tabs: typeof location.pane.tabs) =>
+    tabs.map(({ content }) => layoutTabContentKey(content));
+  return {
+    paneId: location.pane.id,
+    index: location.tabIndex,
+    anchors: {
+      before: keys(location.pane.tabs.slice(0, location.tabIndex)).toReversed(),
+      after: keys(location.pane.tabs.slice(location.tabIndex + 1)),
+    },
+  };
+}
 
 /** Remove a parked or discarded thread everywhere, without settling it again. */
 export function closeLayoutThread(threadRef: ScopedThreadRef): void {
@@ -182,8 +197,7 @@ export function closeLayoutTabByUser(tabId: string, options: { bulk?: boolean } 
       useClosedViewStore.getState().remember({
         kind: "chat",
         threadRef,
-        paneId: location.pane.id,
-        index: location.tabIndex,
+        ...closedTabPosition(location),
         ...(target.kind === "draft" ? { draftId: target.draftId } : {}),
       });
     const lineage =
@@ -224,8 +238,7 @@ export function closeLayoutTabByUser(tabId: string, options: { bulk?: boolean } 
             : WORKFLOWS_PAGE_REF,
       page: tab.content.kind,
       ...(tab.content.href === undefined ? {} : { href: tab.content.href }),
-      paneId: location.pane.id,
-      index: location.tabIndex,
+      ...closedTabPosition(location),
     });
   }
   store.closeTabByUser(tabId);
@@ -321,8 +334,7 @@ export function closeLayoutTabsByUser(tabIds: readonly string[]): void {
           useClosedViewStore.getState().remember({
             kind: "chat",
             threadRef,
-            paneId: location.pane.id,
-            index: location.tabIndex,
+            ...closedTabPosition(location),
             ...(target.kind === "draft" ? { draftId: target.draftId } : {}),
           });
         }
@@ -341,8 +353,7 @@ export function closeLayoutTabsByUser(tabIds: readonly string[]): void {
                 : WORKFLOWS_PAGE_REF,
           page: tab.content.kind,
           ...(tab.content.href === undefined ? {} : { href: tab.content.href }),
-          paneId: location.pane.id,
-          index: location.tabIndex,
+          ...closedTabPosition(location),
         });
       }
     };
