@@ -2238,6 +2238,8 @@ export const openCodexAppServerClient: (
         }),
     ),
   );
+  yield* Effect.logDebug("orchestration-v2.codex-app-server-started", { providerSessionId: input.providerSessionId, pid: handle.pid });
+  yield* Scope.addFinalizer(scope, Effect.logDebug("orchestration-v2.codex-app-server-released", { providerSessionId: input.providerSessionId, pid: handle.pid }));
   yield* trackAgentProcess(agentScope, scope, handle.pid, "codex");
   if (unit !== undefined) yield* agentScope.hold(unit, handle.pid);
   // Its shells carry each thread's T3CODE_THREAD_ID, so port discovery reads listeners' threads.
