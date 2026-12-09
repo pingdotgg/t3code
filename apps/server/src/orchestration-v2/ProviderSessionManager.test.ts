@@ -1855,9 +1855,23 @@ it.effect.each([
     runtimeIdleTimeoutMs: 30 * 60_000,
     minutes: 30,
   },
+  {
+    resume: "a runtime pin that outlasts its 4-minute pin budget",
+    supportsNativeResume: true,
+    keepsIdleSessionAlive: true,
+    maxIdlePinMs: 4 * 60_000,
+    minutes: 6,
+  },
 ])(
   "ProviderSessionManagerV2 releases an idle session with $resume after $minutes minutes",
-  ({ supportsNativeResume, canResumeAfterRestart, runtimeIdleTimeoutMs, minutes }) =>
+  ({
+    supportsNativeResume,
+    canResumeAfterRestart,
+    runtimeIdleTimeoutMs,
+    keepsIdleSessionAlive,
+    maxIdlePinMs,
+    minutes,
+  }) =>
     Effect.gen(function* () {
       const state = yield* Ref.make(emptyState);
       const capabilities = {
@@ -1890,43 +1904,10 @@ it.effect.each([
             capabilities,
             ...(canResumeAfterRestart === undefined ? {} : { canResumeAfterRestart }),
             ...(runtimeIdleTimeoutMs === undefined ? {} : { runtimeIdleTimeoutMs }),
-          }),
-        ),
-      );
-    }),
-);
-
-it.effect(
-  "ProviderSessionManagerV2 keeps an idle session a runtime pins until the pin budget ends",
-  () =>
-    Effect.gen(function* () {
-      const state = yield* Ref.make(emptyState);
-      yield* Effect.gen(function* () {
-        const eventSink = yield* EventSink.EventSinkV2;
-        const idAllocator = yield* IdAllocator.IdAllocatorV2;
-        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
-        const threadId = ThreadId.make("thread-idle-pin");
-        const providerSessionId = yield* idAllocator.allocate.providerSession({
-          providerInstanceId: modelSelection.instanceId,
-          threadId,
-        });
-        yield* eventSink.write({
-          events: [
-            yield* makeThreadCreatedEvent({ idAllocator, threadId, now: yield* DateTime.now }),
-          ],
-        });
-        yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
-        yield* TestClock.adjust("3 seconds");
-        assert.isTrue(yield* manager.isLive(providerSessionId));
-        yield* TestClock.adjust("3 seconds");
-        assert.isFalse(yield* manager.isLive(providerSessionId));
-      }).pipe(
-        Effect.provide(
-          layerTest({
-            state,
-            idleTimeoutMs: 1_000,
-            maxIdlePinMs: 4_000,
-            keepsIdleSessionAlive: Effect.succeed(true),
+            ...(keepsIdleSessionAlive === undefined
+              ? {}
+              : { keepsIdleSessionAlive: Effect.succeed(keepsIdleSessionAlive) }),
+            ...(maxIdlePinMs === undefined ? {} : { maxIdlePinMs }),
           }),
         ),
       );
