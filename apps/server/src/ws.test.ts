@@ -3277,15 +3277,12 @@ it.effect(
         const services = Layer.mergeAll(
           layerUnusedConfigRpcServices,
           Layer.mock(TaskFolders.TaskFolders)({
-            find: () => Effect.succeed(null),
             createForProjectFolder: (_input, options) =>
               Effect.sync(() => seen.push(options.projectCommands)).pipe(
                 Effect.as({ worktree: { path: "/repo-worktrees/feature", refName: "feature" } }),
               ),
-            removeIfTaskFolder: (input) =>
-              Effect.sync(() => seen.push(input.projectCommands)).pipe(Effect.as(true)),
+            removeWorktree: (input) => Effect.sync(() => seen.push(input.projectCommands)),
           }),
-          Layer.mock(ProjectStore.ProjectStoreV2)({ listShells: () => Effect.succeed([]) }),
           Layer.mock(VcsStatusBroadcaster.VcsStatusBroadcaster)({
             refreshStatus: () => Effect.die("unused"),
           }),

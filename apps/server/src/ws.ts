@@ -326,7 +326,7 @@ import * as PairingGrantStore from "./auth/PairingGrantStore.ts";
 import * as SessionStore from "./auth/SessionStore.ts";
 import { failEnvironmentAuthInvalid, failEnvironmentInternal } from "./auth/http.ts";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
-import { isNetworkPath, isSameOrInsideProjectPath, isWslSharePath } from "@t3tools/shared/path";
+import { isNetworkPath } from "@t3tools/shared/path";
 import * as RelayClient from "@t3tools/shared/relayClient";
 import {
   parseSocketAckWindow,
@@ -2208,65 +2208,6 @@ export const layerWsRpc = (
         currentSession.scopes.includes(AuthTerminalOperateScope)
           ? "permitted"
           : "request-not-permitted";
-      // Clients compare project roots as written; a project added through a symbolic link into
-      // the worktree only shows up once its real path is resolved here.
-      const assertNoProjectInWorktree = Effect.fn("ws.assertNoProjectInWorktree")(
-        function* (input: { readonly cwd: string; readonly path: string }) {
-          const fileSystem = yield* FileSystem.FileSystem;
-          const path = yield* Path.Path;
-          const refuse = (detail: string) =>
-            new GitCommandError({
-              operation: "GitWorkflowService.removeWorktree",
-              command: "git worktree remove",
-              cwd: input.cwd,
-              detail,
-            });
-          // Touching a WSL share from Windows goes through WSL, so those paths stay as written.
-          const withRealPath = (value: string) =>
-            isWslSharePath(value)
-              ? Effect.succeed([value])
-              : fileSystem.realPath(value).pipe(
-                  Effect.map((real) => [value, real]),
-                  Effect.orElseSucceed(() => [value]),
-                );
-          const target = path.resolve(input.cwd, input.path);
-          // Removing a task folder's project checkout removes the whole task folder.
-          const taskFolder = yield* taskFolders
-            .find(target)
-            .pipe(
-              Effect.mapError((cause) =>
-                refuse(`Could not check which projects use the worktree: ${cause.detail}`),
-              ),
-            );
-          const removed =
-            taskFolder !== null && (target === taskFolder.root || target === taskFolder.projectPath)
-              ? [
-                  taskFolder.root,
-                  ...taskFolder.repositories.map((repository) => repository.worktreePath),
-                ]
-              : [target];
-          const removedPaths = (yield* Effect.forEach(removed, withRealPath)).flat();
-          const projects = yield* projectStore
-            .listShells()
-            .pipe(
-              Effect.mapError((cause) =>
-                refuse(`Could not check which projects use the worktree: ${cause.message}`),
-              ),
-            );
-          for (const project of projects) {
-            const projectPaths = yield* withRealPath(path.resolve(project.workspaceRoot));
-            if (
-              removedPaths.some((removedPath) =>
-                projectPaths.some((projectPath) =>
-                  isSameOrInsideProjectPath(removedPath, projectPath),
-                ),
-              )
-            ) {
-              return yield* refuse(`The worktree is still used by the project "${project.title}".`);
-            }
-          }
-        },
-      );
       const authorizeEffect = <A, E, R>(
         requiredScope: AuthEnvironmentScope,
         effect: Effect.Effect<A, E, R>,
@@ -4324,39 +4265,33 @@ export const layerWsRpc = (
             Effect.tap(() => refreshGitStatus(input.cwd)),
           ),
         [WS_METHODS.vcsRemoveWorktree]: (input) =>
-          assertNoProjectInWorktree(input).pipe(
-            Effect.andThen(
-              // A thread's worktree may be a task folder: its repositories' worktrees go with it.
-              taskFolders
-                .removeIfTaskFolder({
-                  path: input.path,
-                  force: input.force === true,
-                  projectCommands,
-                })
-                .pipe(
-                  Effect.mapError(
-                    (cause) =>
-                      new GitCommandError({
-                        operation: "TaskFolders.remove",
-                        command: "git worktree remove",
-                        cwd: input.cwd,
-                        detail: cause.detail,
-                      }),
-                  ),
-                ),
+          taskFolders
+            .removeWorktree({
+              cwd: input.cwd,
+              path: input.path,
+              force: input.force === true,
+              projectCommands,
+            })
+            .pipe(
+              Effect.mapError((cause) =>
+                cause._tag === "TaskFolderError"
+                  ? new GitCommandError({
+                      operation: "TaskFolders.remove",
+                      command: "git worktree remove",
+                      cwd: input.cwd,
+                      detail: cause.detail,
+                    })
+                  : cause,
+              ),
+              // No project-root refresh here: the client awaits vcs.refreshStatus right after, and a
+              // second refresh would queue behind this one and reread an unchanged repository.
+              // Subscribers of the removed checkout learn it is no longer a repository.
+              Effect.tap(() =>
+                vcsStatusBroadcaster
+                  .refreshLocalStatus(input.path)
+                  .pipe(Effect.ignoreCause({ log: true }), Effect.forkDetach, Effect.asVoid),
+              ),
             ),
-            Effect.flatMap((removed) =>
-              removed ? Effect.void : gitWorkflow.removeWorktree(input),
-            ),
-            // No project-root refresh here: the client awaits vcs.refreshStatus right after, and a
-            // second refresh would queue behind this one and reread an unchanged repository.
-            // Subscribers of the removed checkout learn it is no longer a repository.
-            Effect.tap(() =>
-              vcsStatusBroadcaster
-                .refreshLocalStatus(input.path)
-                .pipe(Effect.ignoreCause({ log: true }), Effect.forkDetach, Effect.asVoid),
-            ),
-          ),
         [WS_METHODS.vcsCreateRef]: (input) =>
           (input.switchRef
             ? assertCheckoutIdle("GitWorkflowService.createRef", input.cwd)
