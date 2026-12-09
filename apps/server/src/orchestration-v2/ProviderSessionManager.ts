@@ -778,12 +778,14 @@ export const layerWithOptions = (
                   Effect.orElseSucceed(() => false),
                 );
                 const desktopToolsAvailable = desktopSettingAvailable && !subagent;
+                const filesTrashAvailable = yield* HostProcess.isWindows;
                 const capabilities = new Set<
                   import("../mcp/McpInvocationContext.ts").McpCapability
                 >(["orchestration", "worktree", "pull-requests", "issues"]);
                 if (browserToolsAvailable) capabilities.add("preview");
                 if (deviceToolsAvailable) capabilities.add("device");
                 if (desktopToolsAvailable) capabilities.add("desktop");
+                if (filesTrashAvailable) capabilities.add("files-trash");
                 const backgroundWait = yield* registry.get(providerInstanceId).pipe(
                   Effect.flatMap((adapter) => adapter.getCapabilities()),
                   Effect.map((adapter) => adapter.tools.supportsBackgroundWait === true),
@@ -814,6 +816,7 @@ export const layerWithOptions = (
                     resolved.capabilities.has("preview") === browserToolsAvailable &&
                     resolved.capabilities.has("device") === deviceToolsAvailable &&
                     resolved.capabilities.has("desktop") === desktopToolsAvailable &&
+                    resolved.capabilities.has("files-trash") === filesTrashAvailable &&
                     // A failed capability read cannot tell that the live credential is wrong.
                     (Option.isNone(backgroundWait) ||
                       resolved.capabilities.has("background-wait") === backgroundWait.value) &&
