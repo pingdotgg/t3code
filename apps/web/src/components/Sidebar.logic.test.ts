@@ -41,6 +41,10 @@ import {
   sortActiveThreadsByOrderKey,
   sortPinnedThreadsByOrderKey,
 } from "@t3tools/client-runtime/state/thread-sort";
+import {
+  adjacentGroupMembers,
+  placePinnedGroups,
+} from "@t3tools/client-runtime/state/thread-groups";
 import { EnvironmentId, ProjectId, ProviderInstanceId, RunId, ThreadId } from "@t3tools/contracts";
 
 import { DEFAULT_INTERACTION_MODE, DEFAULT_RUNTIME_MODE, type Thread } from "../types";
@@ -763,6 +767,95 @@ describe("Working shelf (beta)", () => {
             reorderableKeys: new Set(["g1"]),
           }),
         ).toBeNull();
+      });
+
+      // regression: a pinned group also lists its unpinned members, which hold no pin key. A drop
+      // beside one did nothing, or pinned the thread at the top of Pinned and took the group there.
+      it.each([
+        { drag: "g1", over: "u1", order: "p1 g2 u1 g1 u2 p2" },
+        { drag: "u1", over: "u2", order: "p1 g1 g2 u2 u1 p2" },
+        { drag: "p2", over: "u2", order: "p1 g1 g2 u1 p2 u2" },
+        { drag: "p1", over: "g2", order: "g1 g2 p1 u1 u2 p2" },
+        // The only pinned member leaves: the next member takes its key, so the group stays.
+        { drag: "g1", over: "p2", order: "p1 g2 u1 u2 p2 g1", unpinned: ["g2"] },
+      ])("keeps a drop of $drag on $over in a pinned group", ({ drag, over, order, unpinned }) => {
+        const thread = (id: string, hour: number, key: string | null, group?: string) => ({
+          id,
+          createdAt: `2026-03-09T0${hour}:00:00.000Z`,
+          pinnedAt: key === null || unpinned?.includes(id) ? null : "2026-03-10T00:00:00.000Z",
+          pinOrderKey: unpinned?.includes(id) ? null : key,
+          group: group === undefined ? null : { id: group, name: group },
+        });
+        // p2 holds a key between the keys of the group's pinned members.
+        const threads = [
+          thread("p1", 1, "f"),
+          thread("g1", 2, "h", "G"),
+          thread("p2", 3, "m"),
+          thread("g2", 4, "p", "G"),
+          thread("u1", 5, null, "G"),
+          thread("u2", 6, null, "G"),
+        ];
+        const listPinned = (rows: typeof threads) => {
+          const pinned = rows.filter((entry) => entry.pinnedAt !== null);
+          placePinnedGroups(
+            pinned,
+            rows.filter((entry) => entry.pinnedAt === null),
+          );
+          return adjacentGroupMembers(sortPinnedThreadsByOrderKey(pinned));
+        };
+        const listed = listPinned(threads);
+        const target = resolveSidebarDropTarget(
+          [
+            marker("pinned-header"),
+            ...listed.flatMap((entry): SidebarListItem[] => {
+              if (!entry.group) return [row(entry.id, "pinned")];
+              const group = entry.group.id;
+              const member = { kind: "thread", key: entry.id, section: "pinned", group } as const;
+              return entry === listed.find((other) => other.group)
+                ? [{ kind: "group", key: `heading:${group}`, section: "pinned", group }, member]
+                : [member];
+            }),
+            marker("pinned-divider"),
+          ],
+          drag,
+          over,
+        )!;
+        const moved = threads.find((entry) => entry.id === drag)!;
+        const plan = planSidebarThreadDrop({
+          activeKey: drag,
+          activeSection: moved.pinnedAt === null ? "active" : "pinned",
+          target,
+          pinnedOrder: listed.map((entry) => entry.id),
+          activeOrder: [],
+          pinnedKeysById: new Map(threads.map((entry) => [entry.id, entry.pinOrderKey])),
+          activeKeysById: new Map(),
+          reorderableKeys: new Set(threads.map((entry) => entry.id)),
+        });
+        const assignments =
+          plan.kind === "reorder-pinned"
+            ? plan.assignments
+            : plan.kind === "pin" && plan.orderKey !== undefined
+              ? [{ id: drag, orderKey: plan.orderKey }, ...plan.extraAssignments]
+              : [];
+        const keys = new Map(assignments.map(({ id, orderKey }) => [id, orderKey]));
+        // The sidebar pins an unpinned thread that takes a key.
+        const dropped = threads.map((entry) => ({
+          ...entry,
+          pinnedAt: keys.has(entry.id) ? "2026-03-11T00:00:00.000Z" : entry.pinnedAt,
+          pinOrderKey: keys.get(entry.id) ?? entry.pinOrderKey,
+          group:
+            entry.id !== drag
+              ? entry.group
+              : target.group
+                ? { id: target.group, name: target.group }
+                : null,
+        }));
+        expect(target.pinnedOrder.join(" ")).toBe(order);
+        expect(
+          listPinned(dropped)
+            .map((entry) => entry.id)
+            .join(" "),
+        ).toBe(order);
       });
 
       // regression: the list holds a hidden placeholder before the first Active row. A drop on it
