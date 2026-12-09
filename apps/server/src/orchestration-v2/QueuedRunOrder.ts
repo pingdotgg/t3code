@@ -26,9 +26,17 @@ export function queuedRunsInDeliveryOrder(
         (left.queuePosition ?? left.ordinal) - (right.queuePosition ?? right.ordinal) ||
         left.ordinal - right.ordinal,
     );
-  const completions = queued.filter((run) => automaticCompletionMessageIds.has(run.userMessageId));
+  // Automatic deliveries can't be reordered by users, so request time alone orders them;
+  // queue positions persisted before notifications joined this lane can disagree with it.
+  const completions = queued
+    .filter((run) => automaticCompletionMessageIds.has(run.userMessageId))
+    .toSorted(
+      (left, right) =>
+        DateTime.toEpochMillis(left.requestedAt) - DateTime.toEpochMillis(right.requestedAt) ||
+        left.ordinal - right.ordinal,
+    );
   const messages = queued.filter((run) => !automaticCompletionMessageIds.has(run.userMessageId));
-  // Completions and messages each keep their queue order and interleave by request time,
+  // Completions keep request order, messages keep queue order, and the two interleave by request time,
   // so neither kind can hold the other back while more of it keeps arriving.
   const ordered: Array<OrchestrationV2Run> = [];
   let completionIndex = 0;
