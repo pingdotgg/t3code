@@ -1,7 +1,52 @@
-import { EnvironmentId, type ScopedThreadRef, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
+import {
+  EnvironmentId,
+  IssueTrackerKind,
+  ProjectId,
+  type ScopedThreadRef,
+  ThreadId,
+} from "@t3tools/contracts";
+import type { StackNavigationProp } from "nitro-ui-navigation";
+import { vi } from "vite-plus/test";
+
+import type { DetailRoutes } from "../../routes.ts";
 
 import { messageLinkTarget, threadLinkRef } from "./messageLinks.ts";
+
+const mocks = vi.hoisted(() => ({
+  get: vi.fn(),
+  openURL: vi.fn(),
+}));
+
+vi.mock("@t3tools/client-runtime/state/runtime", () => ({
+  executeAtomQuery: async () => ({
+    _tag: "Success",
+    value: {
+      trackers: [{ tracker: "jira", account: "demo", workspace: "demo.atlassian.net" }],
+      bindings: {},
+    },
+  }),
+  isAtomCommandInterrupted: () => false,
+}));
+vi.mock("../../platform/native.ts", () => ({ t3Platform: () => ({ openURL: mocks.openURL }) }));
+vi.mock("../../state/forge.ts", () => ({ pullRequests: { preview: () => "pullRequestPreview" } }));
+vi.mock("../../state/registry.ts", () => ({ appAtomRegistry: { get: mocks.get } }));
+vi.mock("../../state/server.ts", () => ({
+  serverEnvironment: { configValueAtom: () => "config" },
+}));
+vi.mock("../../state/sourceControl.ts", () => ({
+  issueTrackerEnvironment: { connections: () => "trackers" },
+}));
+vi.mock("../../state/threads.ts", () => ({
+  environmentProjects: { projectsAtom: "projects" },
+  environmentThreadDetails: { threadAtom: () => "detail" },
+  environmentThreadShells: { threadShellAtom: () => "shell" },
+}));
+vi.mock("./git/threadGit.ts", () => ({
+  tryOpenThreadPullRequest: () => false,
+}));
+
+const { openThreadWebLink } = await import("./openThreadWebLink.ts");
 
 const here = EnvironmentId.make("env-here");
 const there = EnvironmentId.make("env-there");
@@ -79,5 +124,38 @@ describe("threadLinkRef", () => {
     );
     expect(threadLinkRef(v1, here, known(ref(there, "thread-1")))).toEqual(ref(there, "thread-1"));
     expect(threadLinkRef(v1, here, known())).toEqual(ref(here, "thread-1"));
+  });
+});
+
+describe("openThreadWebLink", () => {
+  it("opens connected Jira links through the No project shell and keeps other sites external", async () => {
+    const projectId = ProjectId.make("no-project");
+    const atoms = {
+      config: { environment: { capabilities: { issues: true } } },
+      shell: { projectId },
+      projects: [{ id: projectId, environmentId: here, repositoryIdentity: null }],
+    } as const;
+    mocks.get.mockReset().mockImplementation((atom: keyof typeof atoms) => atoms[atom]);
+    mocks.openURL.mockReset().mockResolvedValue(false);
+    const push = vi.fn();
+    const navigation = { push } as unknown as StackNavigationProp<DetailRoutes>;
+    const open = (url: string) =>
+      openThreadWebLink(navigation, ref(here, "thread-1"), url, () => true);
+
+    expect(await open("https://demo.atlassian.net/browse/DEMO-42")).toBe(true);
+    expect(push).toHaveBeenCalledExactlyOnceWith("Issue", {
+      environmentId: here,
+      projectId,
+      tracker: IssueTrackerKind.make("jira"),
+      host: "atlassian.net",
+      scope: "DEMO",
+      issueKey: "DEMO-42",
+      title: "DEMO-42",
+    });
+
+    const otherSite = "https://other.atlassian.net/browse/DEMO-42";
+    expect(await open(otherSite)).toBe(false);
+    expect(mocks.openURL).toHaveBeenCalledExactlyOnceWith(otherSite);
+    expect(push).toHaveBeenCalledTimes(1);
   });
 });
