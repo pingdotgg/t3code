@@ -14857,5 +14857,13 @@
   "5a6ecd53c23f1ef1": [["address"], " · сопряжено напрямую"],
   "d26940b4c84bc412": "Не удалось выполнить прямое сопряжение",
   "cf60d69dc03bf548": "Во время сопряжения этот маршрут был изменён или удалён.",
-  "20102b1884591f73": "Агентов пока нет"
+  "20102b1884591f73": "Агентов пока нет",
+  "ade19c50d69b4cfc": ["Allow agent to open ", ["origin"], "?"],
+  "f6000f71c73b475d": "Always",
+  "1e7a23ad6d4d486f": ["Agent needs you: ", ["reason"]],
+  "c00ce2dd58a94301": "Show tab",
+  "602dd7f32cb72792": "Hand back",
+  "d0d5045bb9db8ebb": ["You have control in ", ["host"]],
+  "5e04f2002bad96bb": ["Agent is browsing ", ["page"], " in ", ["host"]],
+  "d7d74ac6a9f96f6a": "Stop"
 }

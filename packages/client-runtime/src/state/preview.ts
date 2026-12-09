@@ -1,8 +1,14 @@
-import { HtmlPreviewColor, WS_METHODS, type ScopedThreadRef } from "@t3tools/contracts";
+import {
+  HtmlPreviewColor,
+  WS_METHODS,
+  type EnvironmentId,
+  type ExternalBrowserStateSnapshot,
+  type ScopedThreadRef,
+} from "@t3tools/contracts";
 import type { HtmlRenderTheme } from "@t3tools/shared/htmlRender";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { Atom } from "effect/reactivity";
+import { AsyncResult, Atom } from "effect/reactivity";
 
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import {
@@ -13,6 +19,7 @@ import {
 } from "./runtime.ts";
 
 const idleHtmlPreviewTheme = Atom.make(null);
+const idleExternalBrowserSnapshot = Atom.make<ExternalBrowserStateSnapshot | null>(null);
 const isHtmlPreviewColor = Schema.is(HtmlPreviewColor);
 
 export function createPreviewEnvironmentAtoms<R, E>(
@@ -30,6 +37,22 @@ export function createPreviewEnvironmentAtoms<R, E>(
     key: ({ environmentId, input }: { environmentId: string; input: { threadId: string } }) =>
       JSON.stringify([environmentId, input.threadId]),
   };
+  const externalBrowserEvents = createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+    label: "environment-data:preview:external-browser-events",
+    tag: WS_METHODS.subscribeExternalBrowserEvents,
+    transform: (stream) => stream.pipe(Stream.rechunk(1)),
+  });
+  // Keeps only host snapshots so pointer and screencast frames do not re-render thread UI.
+  const externalBrowserSnapshotFamily = Atom.family((environmentId: EnvironmentId) => {
+    let snapshot: ExternalBrowserStateSnapshot | null = null;
+    return Atom.make((get) => {
+      const result = get(externalBrowserEvents({ environmentId, input: {} }));
+      if (AsyncResult.isInitial(result)) snapshot = null;
+      const event = AsyncResult.getOrElse(result, () => null);
+      if (event?.type === "snapshot") snapshot = event.snapshot;
+      return snapshot;
+    });
+  });
   return {
     htmlPreviewTheme: (ref: ScopedThreadRef | null, theme: HtmlRenderTheme) =>
       ref === null
@@ -113,6 +136,31 @@ export function createPreviewEnvironmentAtoms<R, E>(
         key: ({ environmentId, input }) =>
           JSON.stringify([environmentId, input.threadId, input.tabId]),
       },
+    }),
+    externalBrowserEvents,
+    externalBrowserSnapshot: (environmentId: EnvironmentId | null) =>
+      environmentId === null
+        ? idleExternalBrowserSnapshot
+        : externalBrowserSnapshotFamily(environmentId),
+    externalBrowserBindThread: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:preview:external-browser-bind",
+      tag: WS_METHODS.externalBrowserBindThread,
+    }),
+    externalBrowserResolveOriginApproval: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:preview:external-browser-approval",
+      tag: WS_METHODS.externalBrowserResolveOriginApproval,
+    }),
+    externalBrowserControl: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:preview:external-browser-control",
+      tag: WS_METHODS.externalBrowserControl,
+    }),
+    externalBrowserSetScreencast: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:preview:external-browser-screencast",
+      tag: WS_METHODS.externalBrowserSetScreencast,
+    }),
+    externalBrowserInstall: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:preview:external-browser-install",
+      tag: WS_METHODS.externalBrowserInstall,
     }),
   };
 }

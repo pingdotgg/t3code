@@ -1237,6 +1237,13 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("allow disable enable open drive preview tools sessions project override")],
   },
   {
+    id: "prefer-external-browser",
+    title: msg("Prefer external browser"),
+    to: "/settings/browser",
+    scope: "environment",
+    searchTerms: [msg("default chrome firefox safari extension connect external browser tabs")],
+  },
+  {
     id: "device-sources",
     title: msg("Device sources"),
     to: "/settings/devices",

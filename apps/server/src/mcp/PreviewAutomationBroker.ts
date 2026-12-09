@@ -1,4 +1,5 @@
 import {
+  EXTERNAL_BROWSER_SHARED_HANDOVER_THREAD_ID,
   PREVIEW_AUTOMATION_V1_OPERATIONS,
   PreviewAutomationClientDisconnectedError,
   PreviewAutomationControlInterruptedError,
@@ -21,12 +22,15 @@ import {
   PreviewAutomationTimeoutDetail,
   PreviewAutomationUnsupportedClientError,
   PreviewTabId,
+  type EnvironmentId,
+  type ExternalBrowserSyncedThread,
   type PreviewAutomationError,
   type PreviewAutomationOperation,
   type PreviewAutomationHost,
   type PreviewAutomationHostFocus,
   type PreviewAutomationResponse,
   type PreviewAutomationStreamEvent,
+  type ThreadId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import type * as Cause from "effect/Cause";
@@ -44,11 +48,35 @@ import * as McpInvocationContext from "./McpInvocationContext.ts";
 
 const HOST_RESPONSE_GRACE_MS = 1_000;
 
+const EXTERNAL_BROWSER_TAB_ID_PREFIX = "ext:";
+
+export const isExternalBrowserTabId = (tabId: string): boolean =>
+  tabId.startsWith(EXTERNAL_BROWSER_TAB_ID_PREFIX);
+
+export interface ExternalBrowserHostMetadata {
+  readonly label: string;
+  readonly browserName: string;
+  readonly os: string;
+  readonly loopbackShared: boolean;
+  readonly paused: boolean;
+}
+
+export interface ExternalBrowserHostDescriptor extends ExternalBrowserHostMetadata {
+  readonly clientId: string;
+  readonly connectionId: string;
+  readonly environmentId: EnvironmentId;
+  readonly supportedOperations: ReadonlyArray<PreviewAutomationOperation>;
+}
+
 export interface PreviewAutomationInvokeInput {
   readonly scope: McpInvocationContext.McpThreadInvocationScope;
   readonly operation: PreviewAutomationOperation;
   readonly input: unknown;
   readonly tabId?: PreviewTabId;
+  readonly browserHostId?: string;
+  readonly forceBuiltin?: boolean;
+  readonly allowExternalHost?: boolean;
+  readonly autoAllowOrigins?: boolean;
   readonly timeoutMs?: number;
   /** Background metadata reads must not change the agent's current tab. */
   readonly updateCurrentTab?: boolean;
@@ -57,6 +85,11 @@ export interface PreviewAutomationInvokeInput {
 
 export interface PreviewAutomationConnectOptions {
   readonly preferred?: boolean;
+  /** Explicit-only hosts (e.g. external browser extensions) never participate in implicit focus routing. */
+  readonly explicitOnly?: boolean;
+  /** External WS hosts rely on heartbeat eviction rather than evicting on one slow page timeout. */
+  readonly evictOnTimeout?: boolean;
+  readonly hostMeta?: ExternalBrowserHostMetadata;
 }
 
 export class PreviewAutomationBroker extends Context.Service<
@@ -67,6 +100,27 @@ export class PreviewAutomationBroker extends Context.Service<
       options?: PreviewAutomationConnectOptions,
     ) => Effect.Effect<Stream.Stream<PreviewAutomationStreamEvent>>;
     readonly focusHost: (host: PreviewAutomationHostFocus) => Effect.Effect<void>;
+    readonly updateHostMeta: (
+      clientId: string,
+      connectionId: string,
+      patch: Partial<ExternalBrowserHostMetadata>,
+    ) => Effect.Effect<void>;
+    readonly bindThread: (threadId: ThreadId, clientId: string | null) => Effect.Effect<void>;
+    readonly onThreadBindingChanged: (
+      handler: (threadId: ThreadId, clientId: string | null) => Effect.Effect<void>,
+    ) => Effect.Effect<void>;
+    readonly getThreadBinding: (threadId: ThreadId) => Effect.Effect<string | null>;
+    readonly listThreadBindings: Effect.Effect<
+      ReadonlyArray<{ readonly threadId: ThreadId; readonly clientId: string }>
+    >;
+    readonly recordSyncedThread: (entry: ExternalBrowserSyncedThread) => Effect.Effect<void>;
+    readonly getSyncedThread: (
+      threadId: ThreadId,
+    ) => Effect.Effect<ExternalBrowserSyncedThread | null>;
+    readonly clearSyncedThread: (threadId: ThreadId) => Effect.Effect<void>;
+    readonly listExternalHosts: (
+      environmentId: EnvironmentId,
+    ) => Effect.Effect<ReadonlyArray<ExternalBrowserHostDescriptor>>;
     readonly respond: (
       response: PreviewAutomationResponse,
     ) => Effect.Effect<void, PreviewAutomationError>;
@@ -83,6 +137,9 @@ interface ClientConnection {
   readonly supportedOperations: ReadonlySet<PreviewAutomationOperation>;
   readonly focused: boolean;
   readonly preferred: boolean;
+  readonly explicitOnly: boolean;
+  readonly evictOnTimeout: boolean;
+  readonly hostMeta?: ExternalBrowserHostMetadata;
   readonly liveTabs: NonNullable<PreviewAutomationHostFocus["liveTabs"]>;
   readonly focusOrder: number;
   readonly queue: Queue.Queue<PreviewAutomationStreamEvent, Cause.Done>;
@@ -121,6 +178,8 @@ interface PreviewAutomationRequestErrorContext {
 interface BrokerState {
   readonly clients: ReadonlyMap<string, ClientConnection>;
   readonly assignments: ReadonlyMap<string, HostAssignment>;
+  readonly threadBindings: ReadonlyMap<ThreadId, string>;
+  readonly syncedThreads: ReadonlyMap<ThreadId, ExternalBrowserSyncedThread>;
   readonly pending: ReadonlyMap<string, PendingRequest>;
   readonly requestSequence: number;
   readonly focusSequence: number;
@@ -374,6 +433,8 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
   const state = yield* SynchronizedRef.make<BrokerState>({
     clients: new Map(),
     assignments: new Map(),
+    threadBindings: new Map(),
+    syncedThreads: new Map(),
     pending: new Map(),
     requestSequence: 0,
     focusSequence: 0,
@@ -430,7 +491,10 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
       environmentId: host.environmentId,
       supportedOperations: new Set(host.supportedOperations ?? PREVIEW_AUTOMATION_V1_OPERATIONS),
       focused: false,
-      preferred: options?.preferred ?? false,
+      preferred: options?.explicitOnly ? false : (options?.preferred ?? false),
+      explicitOnly: options?.explicitOnly ?? false,
+      evictOnTimeout: options?.evictOnTimeout ?? clientId !== SERVER_BROWSER_AUTOMATION_CLIENT_ID,
+      ...(options?.hostMeta ? { hostMeta: options.hostMeta } : {}),
       liveTabs: [],
       focusOrder: 0,
       queue,
@@ -495,6 +559,110 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
     });
   });
 
+  const updateHostMeta: PreviewAutomationBroker["Service"]["updateHostMeta"] = Effect.fn(
+    "PreviewAutomationBroker.updateHostMeta",
+  )(function* (clientId, connectionId, patch) {
+    yield* SynchronizedRef.update(state, (current) => {
+      const currentHost = current.clients.get(clientId);
+      if (!currentHost || currentHost.connectionId !== connectionId || !currentHost.hostMeta) {
+        return current;
+      }
+      const clients = new Map(current.clients);
+      clients.set(clientId, {
+        ...currentHost,
+        hostMeta: { ...currentHost.hostMeta, ...patch },
+      });
+      return { ...current, clients };
+    });
+  });
+
+  let bindingChangedHandler:
+    | ((threadId: ThreadId, clientId: string | null) => Effect.Effect<void>)
+    | null = null;
+
+  const onThreadBindingChanged: PreviewAutomationBroker["Service"]["onThreadBindingChanged"] = (
+    handler,
+  ) =>
+    Effect.sync(() => {
+      bindingChangedHandler = handler;
+    });
+
+  const bindThread: PreviewAutomationBroker["Service"]["bindThread"] = Effect.fn(
+    "PreviewAutomationBroker.bindThread",
+  )(function* (threadId, clientId) {
+    const changed = yield* SynchronizedRef.modify(state, (current) => {
+      const prev = current.threadBindings.get(threadId) ?? null;
+      if (prev === clientId) return [false, current] as const;
+      const threadBindings = new Map(current.threadBindings);
+      if (clientId === null) threadBindings.delete(threadId);
+      else threadBindings.set(threadId, clientId);
+      return [true, { ...current, threadBindings }] as const;
+    });
+    if (changed && bindingChangedHandler) {
+      yield* bindingChangedHandler(threadId, clientId);
+    }
+  });
+
+  const getThreadBinding: PreviewAutomationBroker["Service"]["getThreadBinding"] = Effect.fn(
+    "PreviewAutomationBroker.getThreadBinding",
+  )(function* (threadId) {
+    const current = yield* SynchronizedRef.get(state);
+    return current.threadBindings.get(threadId) ?? null;
+  });
+
+  const listThreadBindings: PreviewAutomationBroker["Service"]["listThreadBindings"] =
+    SynchronizedRef.get(state).pipe(
+      Effect.map((current) =>
+        Array.from(current.threadBindings, ([threadId, clientId]) => ({ threadId, clientId })),
+      ),
+    );
+
+  const recordSyncedThread: PreviewAutomationBroker["Service"]["recordSyncedThread"] = Effect.fn(
+    "PreviewAutomationBroker.recordSyncedThread",
+  )(function* (entry) {
+    yield* SynchronizedRef.update(state, (current) => {
+      const syncedThreads = new Map(current.syncedThreads);
+      syncedThreads.set(entry.threadId, entry);
+      return { ...current, syncedThreads };
+    });
+  });
+
+  const getSyncedThread: PreviewAutomationBroker["Service"]["getSyncedThread"] = Effect.fn(
+    "PreviewAutomationBroker.getSyncedThread",
+  )(function* (threadId) {
+    const current = yield* SynchronizedRef.get(state);
+    return current.syncedThreads.get(threadId) ?? null;
+  });
+
+  const clearSyncedThread: PreviewAutomationBroker["Service"]["clearSyncedThread"] = Effect.fn(
+    "PreviewAutomationBroker.clearSyncedThread",
+  )(function* (threadId) {
+    yield* SynchronizedRef.update(state, (current) => {
+      if (!current.syncedThreads.has(threadId)) return current;
+      const syncedThreads = new Map(current.syncedThreads);
+      syncedThreads.delete(threadId);
+      return { ...current, syncedThreads };
+    });
+  });
+
+  const listExternalHosts: PreviewAutomationBroker["Service"]["listExternalHosts"] = Effect.fn(
+    "PreviewAutomationBroker.listExternalHosts",
+  )(function* (environmentId) {
+    const current = yield* SynchronizedRef.get(state);
+    const out: ExternalBrowserHostDescriptor[] = [];
+    for (const host of current.clients.values()) {
+      if (!host.explicitOnly || !host.hostMeta || host.environmentId !== environmentId) continue;
+      out.push({
+        clientId: host.clientId,
+        connectionId: host.connectionId,
+        environmentId: host.environmentId,
+        supportedOperations: Array.from(host.supportedOperations),
+        ...host.hostMeta,
+      });
+    }
+    return out;
+  });
+
   const respond: PreviewAutomationBroker["Service"]["respond"] = Effect.fn(
     "PreviewAutomationBroker.respond",
   )(function* (response) {
@@ -550,47 +718,97 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
             (!visibleOnly || tab.visible === true) &&
             (input.tabId === undefined || tab.tabId === input.tabId),
         );
-      const connection =
-        hasLiveAssignment && supportsOperation(assignedConnection, input.operation)
-          ? assignedConnection
-          : hasLiveAssignment
-            ? undefined
-            : Array.from(current.clients.values())
-                .filter(
-                  (host) =>
-                    host.environmentId === input.scope.environmentId &&
-                    supportsOperation(host, input.operation),
-                )
-                .sort(
-                  (left, right) =>
-                    Number(input.tabId !== undefined && ownsTargetTab(right)) -
-                      Number(input.tabId !== undefined && ownsTargetTab(left)) ||
-                    Number(right.preferred) - Number(left.preferred) ||
-                    Number(ownsTargetTab(right, true)) - Number(ownsTargetTab(left, true)) ||
-                    Number(ownsTargetTab(right)) - Number(ownsTargetTab(left)) ||
-                    Number(right.focused) - Number(left.focused) ||
-                    right.focusOrder - left.focusOrder,
-                )[0];
+      const explicitExternalByTab =
+        input.tabId !== undefined
+          ? Array.from(current.clients.values()).find(
+              (host) =>
+                host.explicitOnly &&
+                host.environmentId === input.scope.environmentId &&
+                host.liveTabs.some(
+                  (tab) =>
+                    tab.tabId === input.tabId &&
+                    (tab.threadId === input.scope.thread.threadId ||
+                      tab.threadId === EXTERNAL_BROWSER_SHARED_HANDOVER_THREAD_ID),
+                ),
+            )
+          : undefined;
+      const boundExternalClientId = input.forceBuiltin
+        ? undefined
+        : (input.browserHostId ??
+          explicitExternalByTab?.clientId ??
+          (input.tabId === undefined
+            ? current.threadBindings.get(input.scope.thread.threadId)
+            : undefined));
+      const wantsExternalHost =
+        !input.forceBuiltin &&
+        (boundExternalClientId !== undefined ||
+          (input.tabId !== undefined && isExternalBrowserTabId(input.tabId)));
+      const explicitExternalConnection =
+        wantsExternalHost && input.allowExternalHost === true
+          ? boundExternalClientId !== undefined
+            ? (() => {
+                const candidate = current.clients.get(boundExternalClientId);
+                return candidate &&
+                  candidate.explicitOnly &&
+                  candidate.environmentId === input.scope.environmentId &&
+                  supportsOperation(candidate, input.operation)
+                  ? candidate
+                  : undefined;
+              })()
+            : undefined
+          : undefined;
+      // Never fail over an explicitly targeted external browser host to another device or ServerBrowser.
+      // Handoff hands a tab to the person at that browser, so only external hosts may take it.
+      const connection = wantsExternalHost
+        ? explicitExternalConnection
+        : input.operation === "handoff"
+          ? undefined
+          : hasLiveAssignment &&
+              !assignedConnection.explicitOnly &&
+              supportsOperation(assignedConnection, input.operation)
+            ? assignedConnection
+            : hasLiveAssignment && !assignedConnection.explicitOnly
+              ? undefined
+              : Array.from(current.clients.values())
+                  .filter(
+                    (host) =>
+                      !host.explicitOnly &&
+                      host.environmentId === input.scope.environmentId &&
+                      supportsOperation(host, input.operation),
+                  )
+                  .sort(
+                    (left, right) =>
+                      Number(input.tabId !== undefined && ownsTargetTab(right)) -
+                        Number(input.tabId !== undefined && ownsTargetTab(left)) ||
+                      Number(right.preferred) - Number(left.preferred) ||
+                      Number(ownsTargetTab(right, true)) - Number(ownsTargetTab(left, true)) ||
+                      Number(ownsTargetTab(right)) - Number(ownsTargetTab(left)) ||
+                      Number(right.focused) - Number(left.focused) ||
+                      right.focusOrder - left.focusOrder,
+                  )[0];
       if (!connection) {
-        if (!hasLiveAssignment) assignments.delete(assignmentKey);
+        if (!wantsExternalHost && !hasLiveAssignment) assignments.delete(assignmentKey);
         return [undefined, { ...current, assignments }] as const;
       }
       // First open may install Chromium for ten minutes; keep it alive without replaying effects.
       const timeoutMs =
         input.timeoutMs ?? (input.operation === "open" && connection.preferred ? 660_000 : 15_000);
       const canReuseAssignedTab =
+        !connection.explicitOnly &&
         assigned !== undefined &&
         assigned.connectionId === connection.connectionId &&
         assigned.queue === connection.queue;
-      assignments.set(assignmentKey, {
-        clientId: connection.clientId,
-        connectionId: connection.connectionId,
-        queue: connection.queue,
-        ...(canReuseAssignedTab && assigned.tabId !== undefined ? { tabId: assigned.tabId } : {}),
-        ...(canReuseAssignedTab && assigned.tabSequence !== undefined
-          ? { tabSequence: assigned.tabSequence }
-          : {}),
-      });
+      if (!connection.explicitOnly) {
+        assignments.set(assignmentKey, {
+          clientId: connection.clientId,
+          connectionId: connection.connectionId,
+          queue: connection.queue,
+          ...(canReuseAssignedTab && assigned.tabId !== undefined ? { tabId: assigned.tabId } : {}),
+          ...(canReuseAssignedTab && assigned.tabSequence !== undefined
+            ? { tabSequence: assigned.tabSequence }
+            : {}),
+        });
+      }
 
       const requestSequence = current.requestSequence;
       const requestId = `preview-${requestSequence}`;
@@ -652,6 +870,7 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
             tabId: requestContext.tabId,
             tabIdExplicit: input.tabId !== undefined,
             agentSessionId: hostAssignmentKey(input.scope),
+            autoAllowOrigins: input.autoAllowOrigins === true,
             operation: input.operation,
             input: input.input,
             timeoutMs,
@@ -674,10 +893,7 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
         onNone: Effect.fnUntraced(function* () {
           // Never replay possibly applied actions; slow metadata reads must not evict the host.
           // The in-process server browser is shared by every thread and cannot hang its stream.
-          if (
-            input.updateCurrentTab !== false &&
-            connection.clientId !== SERVER_BROWSER_AUTOMATION_CLIENT_ID
-          ) {
+          if (input.updateCurrentTab !== false && connection.evictOnTimeout) {
             yield* disconnect(connection.clientId, connection.queue, true);
           }
           return yield* new PreviewAutomationTimeoutError(requestContext);
@@ -738,7 +954,21 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
     return result;
   });
 
-  return PreviewAutomationBroker.of({ connect, focusHost, respond, invoke });
+  return PreviewAutomationBroker.of({
+    connect,
+    focusHost,
+    updateHostMeta,
+    bindThread,
+    onThreadBindingChanged,
+    getThreadBinding,
+    listThreadBindings,
+    recordSyncedThread,
+    getSyncedThread,
+    clearSyncedThread,
+    listExternalHosts,
+    respond,
+    invoke,
+  });
 }).pipe(Effect.withSpan("PreviewAutomationBroker.make"));
 
 export const layer = Layer.effect(PreviewAutomationBroker, make);

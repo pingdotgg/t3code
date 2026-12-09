@@ -724,3 +724,86 @@ it.effect("forgets a current tab that closed elsewhere instead of naming it", ()
     }),
   ),
 );
+
+it.effect(
+  "keeps explicit-only external browser hosts out of implicit routing and never fails over",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const broker = yield* makeBroker;
+        const serverRouted: string[] = [];
+        const extRouted: string[] = [];
+        const serverReady = yield* Deferred.make<void>();
+        const extReady = yield* Deferred.make<void>();
+
+        const serverStream = requestsFrom(
+          yield* broker.connect(makeHost({ clientId: "server-browser" }), { preferred: true }),
+          () => Deferred.doneUnsafe(serverReady, Effect.void),
+        );
+        yield* Stream.runForEach(serverStream, (req) => {
+          serverRouted.push(req.operation);
+          return broker.respond({
+            clientId: "server-browser",
+            connectionId: req.connectionId,
+            requestId: req.requestId,
+            ok: true,
+            result: { tabId: PreviewTabId.make("server-tab-1") },
+          });
+        }).pipe(Effect.forkScoped);
+
+        const extStream = requestsFrom(
+          yield* broker.connect(makeHost({ clientId: "ext:macbook-ardia" }), {
+            explicitOnly: true,
+            evictOnTimeout: false,
+            hostMeta: {
+              label: "Ardia (macOS)",
+              browserName: "Ardia",
+              os: "macOS",
+              loopbackShared: false,
+              paused: false,
+            },
+          }),
+          () => Deferred.doneUnsafe(extReady, Effect.void),
+        );
+        yield* Stream.runForEach(extStream, (req) => {
+          extRouted.push(req.operation);
+          return broker.respond({
+            clientId: "ext:macbook-ardia",
+            connectionId: req.connectionId,
+            requestId: req.requestId,
+            ok: true,
+            result: { tabId: PreviewTabId.make("ext:42:abcd") },
+          });
+        }).pipe(Effect.forkScoped);
+
+        yield* Effect.all([Deferred.await(serverReady), Deferred.await(extReady)]);
+
+        // Implicit open stays on server-browser, never routed to explicit-only external host.
+        yield* broker.invoke({ scope, operation: "open", input: {} });
+        expect(serverRouted).toEqual(["open"]);
+        expect(extRouted).toEqual([]);
+
+        // Explicit browserHostId routes to ext:macbook-ardia without hijacking server-browser's sticky assignment.
+        yield* broker.invoke({
+          scope,
+          operation: "open",
+          input: {},
+          browserHostId: "ext:macbook-ardia",
+          allowExternalHost: true,
+        });
+        expect(extRouted).toEqual(["open"]);
+
+        // Subsequent implicit snapshot still routes to server-browser.
+        yield* broker.invoke({ scope, operation: "snapshot", input: {} });
+        expect(serverRouted).toEqual(["open", "snapshot"]);
+
+        // Explicit missing/offline external host fails closed — NEVER fails over to server-browser.
+        yield* broker.bindThread(scope.thread.threadId, "ext:offline-laptop");
+        const offlineError = yield* broker
+          .invoke<Record<string, unknown>>({ scope, operation: "open", input: {} })
+          .pipe(Effect.flip);
+        expect(offlineError._tag).toBe("PreviewAutomationNoAvailableHostError");
+        expect(serverRouted).toEqual(["open", "snapshot"]);
+      }),
+    ),
+);

@@ -98,6 +98,25 @@ const buildCmd = Command.make(
       } else {
         yield* Effect.logWarning("[cli] Web dist not found. Skipping client bundle.");
       }
+
+      const extensionTargets = [
+        ["chromium", "dist"],
+        ["firefox", "dist-firefox"],
+        ["safari", "dist-safari"],
+      ] as const;
+      let bundledExtensionCount = 0;
+      for (const [targetName, distDir] of extensionTargets) {
+        const src = path.join(repoRoot, "apps/browser-extension", distDir);
+        if (yield* fs.exists(path.join(src, "manifest.json"))) {
+          yield* fs.copy(src, path.join(serverDir, "dist/browser-extension", targetName));
+          bundledExtensionCount += 1;
+        }
+      }
+      if (bundledExtensionCount > 0) {
+        yield* Effect.log(
+          `[cli] Bundled ${bundledExtensionCount} browser extension targets into dist/browser-extension`,
+        );
+      }
     }),
 ).pipe(Command.withDescription("Build the server package (tsdown + bundle web client)."));
 

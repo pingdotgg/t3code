@@ -494,6 +494,13 @@ export default defineConfig(({ command, mode }) => {
       port,
       strictPort: true,
       allowedHosts,
+      // Keep Vite's localhost CORS default while allowing browser-extension preflights to proxied auth routes.
+      cors: {
+        origin: [
+          /^https?:\/\/(?:(?:[^:]+\.)?localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/,
+          /^(?:chrome|moz|safari-web)-extension:\/\/[a-z0-9-]+$/i,
+        ],
+      },
       // Warm the module graph before first request to avoid serial import transforms over tailnet.
       // Bundled dev ignores this; warmBundledDevPlugin handles it there.
       warmup: {

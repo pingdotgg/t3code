@@ -81,6 +81,10 @@
         "transcribe-cpp",
       ],
     },
+    "apps/browser-extension": {
+      // Extension manifests and build.mjs load these entrypoints by path.
+      "entry": ["build.mjs", "src/background.ts!", "src/popup.ts!"],
+    },
     "apps/desktop": {
       // Electron loads these bundles by filename rather than importing them.
       "entry": [

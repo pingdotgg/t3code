@@ -483,6 +483,21 @@ function withVaryOrigin(
   );
 }
 
+const EXTENSION_CORS_PATHS = new Set([
+  "/.well-known/t3/environment",
+  "/oauth/token",
+  "/api/auth/websocket-ticket/media",
+]);
+
+function isExtensionOrigin(origin: string | undefined): boolean {
+  return (
+    origin !== undefined &&
+    (origin.startsWith("chrome-extension://") ||
+      origin.startsWith("moz-extension://") ||
+      origin.startsWith("safari-web-extension://"))
+  );
+}
+
 export const layerBrowserApiCors = Layer.unwrap(
   Effect.gen(function* () {
     const config = yield* ServerConfig.ServerConfig;
@@ -513,7 +528,16 @@ export const layerBrowserApiCors = Layer.unwrap(
           const path = request.url.split("?", 1)[0];
           if (path === MCP_HTTP_PATH || path?.startsWith(`${MCP_HTTP_PATH}/up/`)) return httpEffect;
           if (!withDevCors) return withWildcardCors;
-          if (request.headers.origin !== undefined) return withDevCors;
+          if (
+            request.headers.origin !== undefined &&
+            !(
+              path !== undefined &&
+              EXTENSION_CORS_PATHS.has(path) &&
+              isExtensionOrigin(request.headers.origin)
+            )
+          ) {
+            return withDevCors;
+          }
           if (request.method === "OPTIONS") {
             return Effect.map(withWildcardCors, withVaryOrigin);
           }

@@ -8,6 +8,7 @@ import { resolveDeviceHubAccess } from "@t3tools/client-runtime/state/deviceHubA
 import {
   allowsPreviewTunnel,
   type EnvironmentId,
+  type ExternalBrowserStateSnapshot,
   type PreviewEvent,
   type PreviewListResult,
   type PreviewSessionSnapshot,
@@ -272,3 +273,10 @@ export const readPreviewTunnelUrl = createPreviewTunnelUrlReader({
   registry: appAtomRegistry,
   preparedConnectionAtom: environmentSession.preparedConnectionValueAtom,
 });
+
+/** Connected external browser hosts for an environment. */
+export function useExternalBrowserSnapshot(
+  environmentId: EnvironmentId | null,
+): ExternalBrowserStateSnapshot | null {
+  return useAtomValue(previewEnvironment.externalBrowserSnapshot(environmentId));
+}

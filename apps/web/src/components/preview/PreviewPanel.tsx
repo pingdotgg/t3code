@@ -9,6 +9,7 @@ import type { ComposerImageAttachment } from "~/composerDraftStore";
 import { usePreviewAvailable } from "~/browser/previewRuntime";
 import { useEnvironmentScope } from "~/state/session";
 
+import { ExternalBrowserBanner } from "./ExternalBrowserBanner";
 import { PreviewPanelShell, type PreviewPanelMode } from "./PreviewPanelShell";
 import { PreviewView } from "./PreviewView";
 
@@ -51,6 +52,7 @@ export function PreviewPanel({
 
   return (
     <PreviewPanelShell mode={mode}>
+      <ExternalBrowserBanner threadRef={threadRef} />
       <PreviewView
         threadRef={threadRef}
         {...(tabId !== undefined ? { tabId } : {})}

@@ -51,6 +51,7 @@ export const PREVIEW_AUTOMATION_SERVER_OPERATIONS = [
   "hover",
   "select",
   "drag",
+  "handoff",
 ] as const;
 export const PreviewAutomationOperation = Schema.Literals(PREVIEW_AUTOMATION_SERVER_OPERATIONS);
 export type PreviewAutomationOperation = typeof PreviewAutomationOperation.Type;
@@ -138,9 +139,26 @@ export const PreviewAutomationStatus = Schema.Struct({
         ownedByCaller: Schema.optional(Schema.Boolean),
         visible: Schema.optional(Schema.Boolean.annotate({ description: VISIBLE_DESCRIPTION })),
         profileId: Schema.optional(BrowserProfileId),
+        browserHostId: Schema.optional(TrimmedNonEmptyString),
+        sharedSessionWith: Schema.optional(Schema.Array(ThreadId)),
       }),
     ),
   ),
+  /** Connected external browser hosts (e.g. Chrome/Chromium extension or local Firefox BiDi). Pass `browserHostId` to `preview_open` or bind in the Browser panel. */
+  externalHosts: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        clientId: TrimmedNonEmptyString,
+        label: Schema.String,
+        browserName: Schema.String,
+        os: Schema.String,
+        loopbackShared: Schema.Boolean,
+        paused: Schema.Boolean,
+      }),
+    ),
+  ),
+  /** External browser host clientId bound to this thread (even when that host is currently offline). */
+  boundBrowserHostId: Schema.optional(TrimmedNonEmptyString),
   profiles: Schema.optional(Schema.Array(PreviewAutomationProfile)),
   defaultProfileId: Schema.optional(BrowserProfileId),
 });
@@ -176,6 +194,10 @@ export const PreviewAutomationOpenInput = Schema.Struct({
   ),
   profileId: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(64))).annotate({
     description: PROFILE_GUIDANCE,
+  }),
+  browserHostId: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(128))).annotate({
+    description:
+      "External browser host `clientId` from `preview_status.externalHosts` to open a dedicated agent tab there instead of the built-in preview.",
   }),
 }).check(
   Schema.makeFilter(
@@ -434,6 +456,15 @@ export const PreviewAutomationScrollInput = Schema.Struct({
 );
 export type PreviewAutomationScrollInput = typeof PreviewAutomationScrollInput.Type;
 
+export const PreviewAutomationHandoffInput = Schema.Struct({
+  ...PreviewAutomationTabTargetFields,
+  reason: TrimmedNonEmptyString.check(Schema.isMaxLength(400)).annotate({
+    description:
+      "Short instruction shown to the user in the browser tab and T3 thread (e.g. 'Sign in to GitHub and complete 2FA, then click Hand back').",
+  }),
+});
+export type PreviewAutomationHandoffInput = typeof PreviewAutomationHandoffInput.Type;
+
 /** Strict input for each `preview_act` action. */
 export const PreviewAutomationActInputs = {
   click: PreviewAutomationClickInput,
@@ -444,6 +475,7 @@ export const PreviewAutomationActInputs = {
   upload: PreviewAutomationUploadInput,
   press: PreviewAutomationPressInput,
   scroll: PreviewAutomationScrollInput,
+  handoff: PreviewAutomationHandoffInput,
 } as const;
 export type PreviewAutomationAction = keyof typeof PreviewAutomationActInputs;
 
@@ -458,6 +490,7 @@ export const PreviewAutomationActInput = Schema.Struct({
     "upload",
     "press",
     "scroll",
+    "handoff",
   ]),
   ...PreviewAutomationTabTargetFields,
   locator: Schema.optional(Locator),
@@ -476,6 +509,7 @@ export const PreviewAutomationActInput = Schema.Struct({
   modifiers: PreviewAutomationPressInput.fields.modifiers,
   deltaX: Schema.optional(Schema.Finite),
   deltaY: Schema.optional(Schema.Finite),
+  reason: Schema.optional(Schema.String),
   timeoutMs: Schema.optional(Schema.Int),
 });
 export type PreviewAutomationActInput = typeof PreviewAutomationActInput.Type;
@@ -638,6 +672,8 @@ export const PreviewAutomationRequest = Schema.Struct({
   tabIdExplicit: Schema.optional(Schema.Boolean),
   /** Supplied by the broker from authenticated scope, never from tool input. */
   agentSessionId: Schema.optional(Schema.String),
+  /** True when the calling thread runs in full-access mode so non-blocked http(s) origins skip per-site prompts. */
+  autoAllowOrigins: Schema.optional(Schema.Boolean),
   operation: PreviewAutomationOperation,
   input: Schema.Unknown,
   timeoutMs: Schema.Int.check(Schema.isGreaterThan(0)),

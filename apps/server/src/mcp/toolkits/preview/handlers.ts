@@ -1,5 +1,6 @@
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
 import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import {
@@ -21,6 +22,7 @@ import {
   type PreviewAutomationSnapshotMetadata,
   type PreviewAutomationStatus,
   type PreviewTabId,
+  type RunId,
 } from "@t3tools/contracts";
 
 import {
@@ -31,10 +33,148 @@ import {
 } from "../../../attachmentStore.ts";
 import { resolveAttachmentRelativePath } from "../../../attachmentPaths.ts";
 import * as ServerConfig from "../../../config.ts";
+import * as ServerSettings from "../../../serverSettings.ts";
+import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as PreviewAutomationBroker from "../../PreviewAutomationBroker.ts";
 import { PreviewSnapshotToolkit, PreviewStandardToolkit, PreviewToolkit } from "./tools.ts";
+
+const isLoopbackHostname = (hostname: string): boolean => {
+  const lower = hostname
+    .trim()
+    .toLowerCase()
+    .replace(/^\[|\]$/g, "");
+  return (
+    lower === "localhost" ||
+    /^127(?:\.\d{1,3}){3}$/.test(lower) ||
+    /^::ffff:(?:127(?:\.\d{1,3}){3}|7f[0-9a-f]{2}:[0-9a-f]{1,4})$/.test(lower) ||
+    lower === "::1" ||
+    lower === "0.0.0.0" ||
+    lower === "::ffff:0:0" ||
+    lower.endsWith(".localhost")
+  );
+};
+
+const isLoopbackNavigationInput = (input: unknown): boolean => {
+  if (typeof input !== "object" || input === null) return false;
+  if (
+    "target" in input &&
+    typeof input.target === "object" &&
+    input.target !== null &&
+    "kind" in input.target &&
+    input.target.kind === "environment-port"
+  ) {
+    return true;
+  }
+  if ("url" in input && typeof input.url === "string") {
+    const raw = input.url.trim();
+    if (raw.length === 0) return false;
+    try {
+      const parsed = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(raw) ? raw : `http://${raw}`);
+      return isLoopbackHostname(parsed.hostname);
+    } catch {
+      return false;
+    }
+  }
+  return false;
+};
+
+const DENIED_EXTERNAL_ACCESS = { allowExternalHost: false, autoAllowOrigins: false } as const;
+
+/** Whether the caller's active run is positively verified as a person-started run (fails closed). */
+const isInteractiveRun = Effect.fn("PreviewToolkit.isInteractiveRun")(function* (
+  threadId: ThreadId,
+  runId: RunId,
+) {
+  const threadManagement = yield* ThreadManagementService.ThreadManagementService;
+  const { runs } = yield* threadManagement.getThreadRecords(threadId, ["runs"], {
+    runIds: [runId],
+  });
+  const run = runs.find((candidate) => candidate.id === runId);
+  if (run === undefined) return false;
+  const messages = yield* threadManagement.getMessagesById(threadId, [run.userMessageId]);
+  const userMessage = messages.get(run.userMessageId);
+  return userMessage !== undefined && userMessage.scheduledTaskId === undefined;
+});
+
+// The user's own browser is only for work a person started locally: never outside MCP clients,
+// peer links, workflows, scheduled runs, or threads whose provenance cannot be verified.
+export const resolveExternalBrowserAccess = Effect.fn(
+  "PreviewToolkit.resolveExternalBrowserAccess",
+)(function* (scope: McpInvocationContext.McpThreadInvocationScope) {
+  if (scope.client !== undefined) return DENIED_EXTERNAL_ACCESS;
+  const threadManagement = yield* ThreadManagementService.ThreadManagementService;
+  const settingsOption = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
+  const maxRuntimeMode = Option.match(settingsOption, {
+    onNone: () => undefined,
+    onSome: (service) => service.managedPolicy?.limits?.maxRuntimeMode,
+  });
+  const access = yield* Effect.gen(function* () {
+    const shell = yield* threadManagement.getThreadShell(scope.thread.threadId);
+    if (shell === null || shell.linkOrigin !== undefined || shell.workflowRun !== undefined) {
+      return DENIED_EXTERNAL_ACCESS;
+    }
+    if (
+      shell.activeRunId === null ||
+      !(yield* isInteractiveRun(scope.thread.threadId, shell.activeRunId))
+    ) {
+      return DENIED_EXTERNAL_ACCESS;
+    }
+    const fullAccessPermitted = maxRuntimeMode === undefined || maxRuntimeMode === "full-access";
+    return {
+      allowExternalHost: true,
+      autoAllowOrigins: shell.runtimeMode === "full-access" && fullAccessPermitted,
+    } as const;
+  }).pipe(Effect.orElseSucceed(() => DENIED_EXTERNAL_ACCESS));
+  return access;
+});
+
+const formatEnvironmentPortUrl = (target: {
+  readonly kind: "environment-port";
+  readonly port: number;
+  readonly protocol?: "http" | "https" | undefined;
+  readonly path?: string | undefined;
+}): string => {
+  const protocol = target.protocol ?? "http";
+  const rawPath = target.path ?? "/";
+  const normalizedPath = rawPath.startsWith("/") ? rawPath : `/${rawPath}`;
+  return `${protocol}://localhost:${target.port}${normalizedPath}`;
+};
+
+const BUILTIN_BROWSER_HOST_ID = "builtin";
+
+const formatExternalHostList = (
+  hosts: ReadonlyArray<PreviewAutomationBroker.ExternalBrowserHostDescriptor>,
+): string =>
+  hosts
+    .map(
+      (host) =>
+        `${host.label} (${host.browserName} on ${host.os}, browserHostId="${host.clientId}")`,
+    )
+    .join("; ");
+
+const resolvePreferredExternalHost = Effect.fn("PreviewToolkit.resolvePreferredExternalHost")(
+  function* (scope: McpInvocationContext.McpThreadInvocationScope, isLoopback: boolean) {
+    const serverSettings = yield* (yield* ServerSettings.ServerSettingsService).getSettings.pipe(
+      Effect.orElseSucceed(() => null),
+    );
+    if (!serverSettings?.preferExternalBrowser) return { kind: "none" } as const;
+    const broker = yield* PreviewAutomationBroker.PreviewAutomationBroker;
+    if ((yield* broker.getThreadBinding(scope.thread.threadId)) !== null) {
+      return { kind: "none" } as const;
+    }
+    const access = yield* resolveExternalBrowserAccess(scope);
+    if (!access.allowExternalHost) return { kind: "none" } as const;
+    const hosts = yield* broker.listExternalHosts(scope.environmentId);
+    const eligible = hosts.filter((host) => !host.paused && (!isLoopback || host.loopbackShared));
+    if (eligible.length === 0) return { kind: "none" } as const;
+    if (eligible.length === 1) {
+      return { kind: "selected", clientId: eligible[0]!.clientId } as const;
+    }
+    return { kind: "ambiguous", hosts: eligible } as const;
+  },
+);
 
 /** Whether a preview the agent
  * said nothing about surfaces is the user's `browserAutoShowFloatingPreview`
@@ -55,13 +195,101 @@ const invoke = Effect.fn("PreviewToolkit.invoke")(function* <A>(
   input: unknown,
   timeoutMs?: number,
   tabId?: PreviewTabId,
+  browserHostId?: string,
+  forceBuiltin = false,
 ): Effect.fn.Return<
   { result: A; toolIcon?: ToolActivityIcon },
-  import("@t3tools/contracts").PreviewAutomationError,
-  McpInvocationContext.McpInvocationContext | PreviewAutomationBroker.PreviewAutomationBroker
+  import("@t3tools/contracts").PreviewAutomationError | OrchestratorMcpFailure,
+  | McpInvocationContext.McpInvocationContext
+  | PreviewAutomationBroker.PreviewAutomationBroker
+  | ThreadManagementService.ThreadManagementService
 > {
   const scope = yield* McpInvocationContext.requireThreadMcpCapability("preview");
   const broker = yield* PreviewAutomationBroker.PreviewAutomationBroker;
+  const explicitExternalTarget =
+    !forceBuiltin &&
+    (browserHostId !== undefined ||
+      (tabId !== undefined && PreviewAutomationBroker.isExternalBrowserTabId(tabId)));
+  const threadBinding = forceBuiltin ? null : yield* broker.getThreadBinding(scope.thread.threadId);
+  const boundClientId = forceBuiltin ? null : (browserHostId ?? threadBinding);
+  const targetingExternal =
+    !forceBuiltin && (explicitExternalTarget || (tabId === undefined && boundClientId !== null));
+  // Built-in preview calls skip the thread lookups and can never reach an external host.
+  const { allowExternalHost, autoAllowOrigins } = targetingExternal
+    ? yield* resolveExternalBrowserAccess(scope)
+    : DENIED_EXTERNAL_ACCESS;
+  const routeToBuiltinBecauseFenced =
+    targetingExternal && !allowExternalHost && !explicitExternalTarget;
+  if (targetingExternal && !allowExternalHost && explicitExternalTarget) {
+    return yield* new OrchestratorMcpFailure({
+      code: "capability_denied",
+      message:
+        "External browser hosts are restricted to local threads a person started. Peer-linked, workflow and scheduled runs cannot drive them.",
+    });
+  }
+  const effectiveForceBuiltin = forceBuiltin || routeToBuiltinBecauseFenced;
+  const effectiveTargetingExternal = targetingExternal && !effectiveForceBuiltin;
+  if (operation === "handoff" && !effectiveTargetingExternal) {
+    return yield* new OrchestratorMcpFailure({
+      code: "invalid_request",
+      message:
+        "handoff pauses a tab in the user's external browser. In the built-in preview, ask the user in chat instead.",
+    });
+  }
+  const hosts = effectiveTargetingExternal
+    ? yield* broker.listExternalHosts(scope.environmentId)
+    : [];
+  const offlineBoundClientId =
+    effectiveTargetingExternal &&
+    boundClientId !== null &&
+    !hosts.some((host) => host.clientId === boundClientId)
+      ? boundClientId
+      : null;
+  if (offlineBoundClientId !== null) {
+    const synced =
+      browserHostId === undefined ? yield* broker.getSyncedThread(scope.thread.threadId) : null;
+    const syncedTab = synced?.tabs.find((tab) => tab.active) ?? synced?.tabs[0];
+    const needsLoopback =
+      isLoopbackNavigationInput(input) ||
+      (syncedTab ? isLoopbackNavigationInput({ url: syncedTab.url }) : false);
+    const onlineCandidates = syncedTab
+      ? hosts.filter((host) => !host.paused && (!needsLoopback || host.loopbackShared))
+      : [];
+    if (syncedTab && onlineCandidates.length > 0 && operation !== "status") {
+      return yield* new OrchestratorMcpFailure({
+        code: "provider_unavailable",
+        message:
+          onlineCandidates.length === 1
+            ? `Thread was on ${offlineBoundClientId} (now offline), and its synced page (${syncedTab.url}) is ready on ${onlineCandidates[0]!.label}. Call preview_open with browserHostId="${onlineCandidates[0]!.clientId}" to restore it and take a fresh snapshot before continuing.`
+            : `Thread was on ${offlineBoundClientId} (now offline), and its synced page (${syncedTab.url}) is ready to continue on another browser: ${formatExternalHostList(onlineCandidates)}. Ask the user which browser to continue on, then call preview_open with its browserHostId.`,
+      });
+    }
+    return yield* new OrchestratorMcpFailure({
+      code: "provider_unavailable",
+      message:
+        browserHostId === undefined
+          ? `Thread is bound to ${offlineBoundClientId}, which is offline. Reconnect the browser extension or unbind in the Browser panel.`
+          : `Browser host ${browserHostId} is not connected. Pick one from preview_status.externalHosts.`,
+    });
+  }
+  if (
+    effectiveTargetingExternal &&
+    (operation === "open" || operation === "navigate") &&
+    isLoopbackNavigationInput(input)
+  ) {
+    const matched =
+      boundClientId !== null
+        ? hosts.find((host) => host.clientId === boundClientId)
+        : hosts.length === 1
+          ? hosts[0]
+          : undefined;
+    if (matched && !matched.loopbackShared) {
+      return yield* new OrchestratorMcpFailure({
+        code: "invalid_request",
+        message: `${matched.label} is not sharing loopback with this environment. Use T3's built-in preview (without browserHostId) for localhost or dev-server ports.`,
+      });
+    }
+  }
   let targetTabId = tabId;
   const result = yield* broker.invoke<A>({
     onTargetTab: (resolvedTabId) => {
@@ -70,10 +298,26 @@ const invoke = Effect.fn("PreviewToolkit.invoke")(function* <A>(
     scope,
     operation,
     input,
+    forceBuiltin: effectiveForceBuiltin,
+    allowExternalHost: effectiveTargetingExternal && allowExternalHost,
+    autoAllowOrigins,
     ...(timeoutMs === undefined ? {} : { timeoutMs }),
     ...(tabId === undefined ? {} : { tabId }),
+    ...(browserHostId === undefined || effectiveForceBuiltin ? {} : { browserHostId }),
   });
   if (["status", "open", "navigate", "snapshot"].includes(operation)) return { result };
+  // External hosts inline `url` on action results so we skip a redundant WAN status round-trip.
+  const inlineUrl =
+    operation !== "evaluate" &&
+    typeof result === "object" &&
+    result !== null &&
+    "url" in result &&
+    typeof result.url === "string"
+      ? result.url
+      : undefined;
+  if (inlineUrl && /^https?:\/\//i.test(inlineUrl) && inlineUrl.length <= 4096) {
+    return { result, toolIcon: { _tag: "website" as const, pageUrl: inlineUrl } };
+  }
   const statusTabId =
     (operation !== "evaluate" && typeof result === "object" && result !== null
       ? (result as { tabId?: PreviewTabId }).tabId
@@ -83,6 +327,8 @@ const invoke = Effect.fn("PreviewToolkit.invoke")(function* <A>(
       scope,
       operation: "status",
       input: {},
+      forceBuiltin: effectiveForceBuiltin,
+      allowExternalHost: effectiveTargetingExternal && allowExternalHost,
       timeoutMs: 500,
       updateCurrentTab: false,
       ...(statusTabId === undefined ? {} : { tabId: statusTabId }),
@@ -100,12 +346,14 @@ const invokeTargeted = <A extends object>(
   operation: PreviewAutomationOperation,
   input: {
     readonly tabId?: PreviewTabId | undefined;
+    readonly browserHostId?: string | undefined;
     readonly [key: string]: unknown;
   },
   timeoutMs?: number,
+  forceBuiltin = false,
 ) => {
-  const { tabId, ...operationInput } = input;
-  return invoke<A>(operation, operationInput, timeoutMs, tabId).pipe(
+  const { tabId, browserHostId, ...operationInput } = input;
+  return invoke<A>(operation, operationInput, timeoutMs, tabId, browserHostId, forceBuiltin).pipe(
     Effect.map(({ result, toolIcon }) => ({
       ...result,
       ...(toolIcon ? { toolIcon } : {}),
@@ -194,26 +442,203 @@ const handlers = {
     invokeTargeted<PreviewAutomationStatus>("dialog", input),
   ),
   preview_status: McpToolAccess.readsAsCaller((input) =>
-    invokeTargeted<PreviewAutomationStatus>("status", input ?? {}),
-  ),
-  // Models often pass a dev server as both `url` and `target`; the target knows the environment.
-  preview_open: McpToolAccess.actsAsCaller(({ target, url, ...input }) =>
     Effect.gen(function* () {
-      const opened = yield* invokeTargeted<PreviewAutomationStatus>(
-        "open",
-        normalizePreviewOpenInput(
-          target === undefined && url !== undefined ? { ...input, url } : input,
+      const scope = yield* McpInvocationContext.requireThreadMcpCapability("preview");
+      if (!(yield* resolveExternalBrowserAccess(scope)).allowExternalHost) {
+        return yield* invokeTargeted<PreviewAutomationStatus>("status", input ?? {});
+      }
+      const broker = yield* PreviewAutomationBroker.PreviewAutomationBroker;
+      const [externalHosts, boundBrowserHostId] = yield* Effect.all([
+        broker.listExternalHosts(scope.environmentId),
+        broker.getThreadBinding(scope.thread.threadId),
+      ]);
+      const external = {
+        ...(externalHosts.length === 0
+          ? {}
+          : {
+              externalHosts: externalHosts.map((host) => ({
+                clientId: host.clientId,
+                label: host.label,
+                browserName: host.browserName,
+                os: host.os,
+                loopbackShared: host.loopbackShared,
+                paused: host.paused,
+              })),
+            }),
+        ...(boundBrowserHostId === null ? {} : { boundBrowserHostId }),
+      };
+      // An offline bound host or a missing tab must not hide which browsers the agent can pick.
+      const status = yield* invokeTargeted<PreviewAutomationStatus>("status", input ?? {}).pipe(
+        Effect.catch((error) =>
+          Object.keys(external).length === 0
+            ? Effect.fail(error)
+            : Effect.succeed({
+                available: false,
+                visible: false,
+                tabId: null,
+                url: null,
+                title: null,
+                loading: false,
+              } satisfies PreviewAutomationStatus),
         ),
       );
-      if (target === undefined || opened.tabId === null) return opened;
-      return yield* invokeTargeted<PreviewAutomationStatus>("navigate", {
-        target,
-        tabId: opened.tabId,
-      });
+      return { ...status, ...external };
+    }),
+  ),
+  // Models often pass a dev server as both `url` and `target`; the target knows the environment.
+  preview_open: McpToolAccess.actsAsCaller(({ target, url, browserHostId, ...input }) =>
+    Effect.gen(function* () {
+      const scope = yield* McpInvocationContext.requireThreadMcpCapability("preview");
+      const broker = yield* PreviewAutomationBroker.PreviewAutomationBroker;
+      const explicitBuiltin = browserHostId === BUILTIN_BROWSER_HOST_ID;
+      let forceBuiltin = explicitBuiltin;
+      let resolvedBrowserHostId: string | undefined = explicitBuiltin ? undefined : browserHostId;
+      const isLoopback = target !== undefined || isLoopbackNavigationInput({ url });
+      if (!forceBuiltin && resolvedBrowserHostId === undefined && input.tabId === undefined) {
+        const existingBinding = yield* broker.getThreadBinding(scope.thread.threadId);
+        if (existingBinding !== null) {
+          const access = yield* resolveExternalBrowserAccess(scope);
+          const hosts = yield* broker.listExternalHosts(scope.environmentId);
+          const boundHost = hosts.find((host) => host.clientId === existingBinding);
+          if (target !== undefined && (!boundHost || !boundHost.loopbackShared)) {
+            // Remote external hosts cannot reach environment-local dev ports; route dev target to built-in preview.
+            forceBuiltin = true;
+          } else if (access.allowExternalHost && !boundHost) {
+            // If the bound browser went offline and a synced page has one clear online successor, continue there on open.
+            const synced = yield* broker.getSyncedThread(scope.thread.threadId);
+            const syncedTab = synced?.tabs.find((tab) => tab.active) ?? synced?.tabs[0];
+            const needsLoopback =
+              isLoopback || (syncedTab ? isLoopbackNavigationInput({ url: syncedTab.url }) : false);
+            const candidates = syncedTab
+              ? hosts.filter((host) => !host.paused && (!needsLoopback || host.loopbackShared))
+              : [];
+            if (syncedTab && candidates.length === 1) {
+              resolvedBrowserHostId = candidates[0]!.clientId;
+            }
+          }
+        } else {
+          const preferred = yield* resolvePreferredExternalHost(scope, isLoopback);
+          if (preferred.kind === "ambiguous") {
+            return yield* new OrchestratorMcpFailure({
+              code: "invalid_request",
+              message: `Multiple external browsers are connected: ${formatExternalHostList(preferred.hosts)}. Ask the user which browser to start, then call preview_open again with its browserHostId (or browserHostId="${BUILTIN_BROWSER_HOST_ID}" for T3's built-in preview).`,
+            });
+          }
+          if (preferred.kind === "selected") {
+            resolvedBrowserHostId = preferred.clientId;
+          }
+        }
+      }
+      // If continuing a synced thread onto a new external browser without specifying a URL, restore it.
+      let effectiveUrl = url;
+      let effectiveTarget = target;
+      let restoreScroll: { x: number; y: number } | null = null;
+      if (
+        !forceBuiltin &&
+        effectiveTarget !== undefined &&
+        effectiveTarget.kind === "environment-port"
+      ) {
+        const targetHostId =
+          resolvedBrowserHostId ?? (yield* broker.getThreadBinding(scope.thread.threadId));
+        if (targetHostId !== null) {
+          const access = yield* resolveExternalBrowserAccess(scope);
+          const hosts = access.allowExternalHost
+            ? yield* broker.listExternalHosts(scope.environmentId)
+            : [];
+          const targetHost = hosts.find((host) => host.clientId === targetHostId);
+          // Only rewrite structured environment-port targets when actually routing to a permitted loopback-sharing external host.
+          if (access.allowExternalHost && targetHost?.loopbackShared) {
+            effectiveUrl = formatEnvironmentPortUrl(effectiveTarget);
+            effectiveTarget = undefined;
+          }
+        }
+      }
+      if (
+        resolvedBrowserHostId !== undefined &&
+        effectiveTarget === undefined &&
+        effectiveUrl === undefined
+      ) {
+        const synced = yield* broker.getSyncedThread(scope.thread.threadId);
+        const syncedTab = synced?.tabs.find((tab) => tab.active) ?? synced?.tabs[0];
+        if (synced && syncedTab && synced.sourceClientId !== resolvedBrowserHostId) {
+          effectiveUrl = syncedTab.url;
+          if ((syncedTab.scrollX ?? 0) > 0 || (syncedTab.scrollY ?? 0) > 0) {
+            restoreScroll = { x: syncedTab.scrollX ?? 0, y: syncedTab.scrollY ?? 0 };
+          }
+        }
+      }
+      const opened = yield* invokeTargeted<PreviewAutomationStatus>(
+        "open",
+        {
+          ...normalizePreviewOpenInput(
+            effectiveTarget === undefined && effectiveUrl !== undefined
+              ? { ...input, url: effectiveUrl }
+              : input,
+          ),
+          ...(resolvedBrowserHostId === undefined ? {} : { browserHostId: resolvedBrowserHostId }),
+        },
+        undefined,
+        forceBuiltin,
+      );
+      if (explicitBuiltin) {
+        yield* broker.bindThread(scope.thread.threadId, null);
+      } else if (!forceBuiltin && resolvedBrowserHostId !== undefined) {
+        yield* broker.bindThread(scope.thread.threadId, resolvedBrowserHostId);
+      }
+      if (restoreScroll && opened.tabId !== null) {
+        yield* invokeTargeted("scroll", {
+          tabId: opened.tabId,
+          ...(resolvedBrowserHostId === undefined ? {} : { browserHostId: resolvedBrowserHostId }),
+          deltaX: restoreScroll.x,
+          deltaY: restoreScroll.y,
+        }).pipe(Effect.ignore);
+      }
+      if (effectiveTarget === undefined || opened.tabId === null) return opened;
+      return yield* invokeTargeted<PreviewAutomationStatus>(
+        "navigate",
+        {
+          target: effectiveTarget,
+          tabId: opened.tabId,
+        },
+        undefined,
+        forceBuiltin,
+      );
     }),
   ),
   preview_navigate: McpToolAccess.actsAsCaller((input) =>
-    invokeTargeted<PreviewAutomationStatus>("navigate", input, input.timeoutMs),
+    Effect.gen(function* () {
+      let nextInput: typeof input = input;
+      if (input.target !== undefined && input.target.kind === "environment-port") {
+        const scope = yield* McpInvocationContext.requireThreadMcpCapability("preview");
+        const broker = yield* PreviewAutomationBroker.PreviewAutomationBroker;
+        const binding = yield* broker.getThreadBinding(scope.thread.threadId);
+        const isExternal =
+          (input.tabId !== undefined &&
+            PreviewAutomationBroker.isExternalBrowserTabId(input.tabId)) ||
+          (input.tabId === undefined && binding !== null);
+        if (isExternal) {
+          const access = yield* resolveExternalBrowserAccess(scope);
+          const hosts = access.allowExternalHost
+            ? yield* broker.listExternalHosts(scope.environmentId)
+            : [];
+          const host =
+            binding !== null
+              ? hosts.find((candidate) => candidate.clientId === binding)
+              : hosts.length === 1
+                ? hosts[0]
+                : undefined;
+          if (access.allowExternalHost && host?.loopbackShared) {
+            const { target: portTarget, ...rest } = input;
+            nextInput = { ...rest, url: formatEnvironmentPortUrl(portTarget) };
+          }
+        }
+      }
+      return yield* invokeTargeted<PreviewAutomationStatus>(
+        "navigate",
+        nextInput,
+        nextInput.timeoutMs,
+      );
+    }),
   ),
   preview_resize: McpToolAccess.actsAsCaller((input) =>
     invokeTargeted<PreviewAutomationResizeResult>("resize", input, input.timeoutMs),
@@ -253,7 +678,11 @@ const handlers = {
         invokeTargeted<object>(
           action,
           decoded,
-          "timeoutMs" in decoded ? decoded.timeoutMs : undefined,
+          "timeoutMs" in decoded && decoded.timeoutMs !== undefined
+            ? decoded.timeoutMs
+            : action === "handoff"
+              ? 300_000
+              : undefined,
         ),
       ),
     ),
