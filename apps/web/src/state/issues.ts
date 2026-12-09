@@ -8,11 +8,18 @@ import {
 } from "@t3tools/client-runtime/state/issues";
 import { useAtomValue } from "@effect/atom-react";
 import { selectEnvironmentQueryData } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId, IssueState, ThreadIssueLink } from "@t3tools/contracts";
+import type {
+  EnvironmentId,
+  IssueState,
+  IssueTrackerConnectionList,
+  ThreadIssueLink,
+} from "@t3tools/contracts";
+import * as Equal from "effect/Equal";
 import { Atom } from "effect/reactivity";
 
 import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
+import { issueTrackerEnvironment } from "./issueTrackers";
 import { environmentPresentations } from "./presentation";
 import { formatEnvironmentQueryError, useEnvironmentQuery } from "./query";
 
@@ -117,4 +124,28 @@ const mergedIssueCandidates = createMergedIssueCandidatesAtoms(
 /** The labels and people of every scope a list filter covers; no targets reads nothing. */
 export function useIssueFilterCandidates(targets: ReadonlyArray<IssueCandidatesTarget>) {
   return useAtomValue(mergedIssueCandidates.atom(targets));
+}
+
+// One atom per environment set, so the source toggle reads every environment's standalone
+// tracker connections with a stable hook count.
+const issueTrackerConnections = Atom.family((environmentIds: string) =>
+  Atom.make((get): ReadonlyMap<EnvironmentId, IssueTrackerConnectionList | null> => {
+    const connections = new Map<EnvironmentId, IssueTrackerConnectionList | null>();
+    for (const environmentId of JSON.parse(environmentIds) as ReadonlyArray<EnvironmentId>) {
+      connections.set(
+        environmentId,
+        selectEnvironmentQueryData(
+          get(issueTrackerEnvironment.connections({ environmentId, input: {} })),
+        ),
+      );
+    }
+    return connections;
+  }).pipe(Atom.withEquality(Equal.equals)),
+);
+
+/** Each environment's standalone tracker connections, or null while an environment answers. */
+export function useIssueTrackerConnections(
+  environmentIds: ReadonlyArray<EnvironmentId>,
+): ReadonlyMap<EnvironmentId, IssueTrackerConnectionList | null> {
+  return useAtomValue(issueTrackerConnections(JSON.stringify(environmentIds)));
 }

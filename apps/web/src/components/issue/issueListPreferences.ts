@@ -20,6 +20,8 @@ export interface IssueListPreferences {
   /** Projects left out of the list, so a project added later shows. */
   readonly hideProjects?: ReadonlyArray<readonly [EnvironmentId, ProjectId]> | undefined;
   readonly host?: string | undefined;
+  /** A tracker kind, narrowing the list to that tracker's rows. */
+  readonly source?: string | undefined;
   readonly q?: string | undefined;
   /** `label`, `assignee` and `order` for the same reason: the pull-request page has `labels` and `sort`. */
   readonly label?: ReadonlyArray<string> | undefined;
@@ -58,6 +60,7 @@ export const IssueListPreferencesSchema = Schema.Struct({
     ),
   ),
   host: Schema.optional(BoundedPreference),
+  source: Schema.optional(BoundedPreference.check(Schema.isPattern(/^[a-z][a-z0-9-]*$/))),
   q: Schema.optional(BoundedPreference),
   label: Schema.optional(Schema.Array(BoundedPreference).check(Schema.isMaxLength(LABELS_MAX))),
   assignee: Schema.optional(BoundedPreference),
@@ -77,6 +80,7 @@ export function issueListPreferences(search: {
   readonly status: IssueListState;
   readonly hideProjects?: ReadonlyArray<readonly [EnvironmentId, ProjectId]> | undefined;
   readonly host?: string | undefined;
+  readonly source?: string | undefined;
   readonly q?: string | undefined;
   readonly label?: ReadonlyArray<string> | undefined;
   readonly assignee?: string | undefined;
@@ -89,6 +93,9 @@ export function issueListPreferences(search: {
     .map(boundIssueFilterText)
     .filter((entry) => entry.length > 0);
   const assignee = search.assignee ? boundIssueFilterText(search.assignee) : "";
+  // Only a well-formed kind is kept, so a value the toggle cannot show is dropped.
+  const source =
+    search.source && /^[a-z][a-z0-9-]*$/.test(search.source) ? search.source : undefined;
   return {
     who: search.who,
     status: search.status,
@@ -96,6 +103,7 @@ export function issueListPreferences(search: {
       ? { hideProjects: search.hideProjects.slice(0, ISSUE_LIST_MAX_EXCLUDED_PROJECTS) }
       : {}),
     ...(host ? { host } : {}),
+    ...(source ? { source } : {}),
     ...(q ? { q } : {}),
     ...(label?.length ? { label } : {}),
     ...(assignee ? { assignee } : {}),

@@ -22904,5 +22904,13 @@
   "ca834f7ebabb9f37": [["label"], ": ", ["used"], "% used across ", ["accounts"], " accounts"],
   "39b83a62239554fc": "Reset usage limit bar direction to default",
   "1d28859f957f9a4b": "Used",
-  "4817dcff4ca87b3a": [["elapsed"], "% used by now"]
+  "4817dcff4ca87b3a": [["elapsed"], "% used by now"],
+  "89ec5f5cd469299f": "Filter issues by source",
+  "670a14351c8e387b": [["tracker"], " isn't connected. Add your API key in Settings."],
+  "e930507201e54c3f": [
+    ["tracker"],
+    " is connected, but no project is linked to it yet. Link one in Settings."
+  ],
+  "d8886f4b17046528": ["Filter issues by ", ["tracker"]],
+  "17c1d0e00f4c5be4": ["No ", ["tracker"], " repository in these projects."]
 }

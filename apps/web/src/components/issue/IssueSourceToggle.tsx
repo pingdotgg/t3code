@@ -1,0 +1,150 @@
+import type {
+  EnvironmentId,
+  IssueTrackerConnectionList,
+  IssueTrackerSummary,
+} from "@t3tools/contracts";
+import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import { msg, useGT, useMessages } from "gt-react";
+import { useNavigate } from "@tanstack/react-router";
+
+import { issueTrackerPresentation } from "./issuePresentation";
+import { issueTrackerSettingsSearchId } from "../settings/IssueTrackerSettings";
+import { sourceControlHostSettingsSearchId } from "../settings/settingsSearch";
+import { Toggle, ToggleGroup } from "../ui/toggle-group";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+
+/** The tracker kinds the source toggle lists, `All` beside them. */
+const SOURCE_KINDS = ["github", "linear", "jira"] as const;
+
+export interface IssueSourcePresence {
+  /** The kinds the servers list, so their options read as live. */
+  readonly kinds: ReadonlySet<string>;
+  /** A standalone tracker that is connected, so its option need not point at Settings. */
+  readonly connected: ReadonlySet<string>;
+  /** A connected standalone tracker no project is bound to, so its option points at the binding. */
+  readonly unbound: ReadonlySet<string>;
+}
+
+/** One presence read from the listing's trackers and each environment's tracker connections. */
+export function issueSourcePresence(
+  trackers: ReadonlyArray<IssueTrackerSummary>,
+  connections: ReadonlyMap<EnvironmentId, IssueTrackerConnectionList | null>,
+): IssueSourcePresence {
+  const kinds = new Set<string>(trackers.map((tracker) => tracker.tracker));
+  const connected = new Set<string>();
+  const unbound = new Set<string>();
+  for (const list of connections.values()) {
+    if (list === null) continue;
+    const bindings = { ...list.bindings, ...list.accountBindings };
+    for (const tracker of [...list.trackers, ...(list.accounts ?? [])]) {
+      if (!(tracker.connected && tracker.account !== null)) continue;
+      connected.add(tracker.tracker);
+      const bound = Object.values(bindings).some((binding) => binding.tracker === tracker.tracker);
+      if (!bound) unbound.add(tracker.tracker);
+    }
+  }
+  return { kinds, connected, unbound };
+}
+
+/**
+ * The settings search target a kind's option deep-links to. Standalone trackers have a row in
+ * Issue trackers; a git host's row sits under Source control providers, so it navigates there —
+ * but only when that host defines a settings panel, else the option stays inert with its hint.
+ */
+function issueSourceSettingsSearchId(kind: string): string | null {
+  const host = sourceControlClients.find(kind);
+  return host !== undefined
+    ? host.settings
+      ? sourceControlHostSettingsSearchId(kind)
+      : null
+    : issueTrackerSettingsSearchId(kind);
+}
+
+/**
+ * The source toggle narrows the issues list to one tracker kind. Every kind stays listed: one
+ * without issues in this workspace still clicks through to the settings row that connects it or
+ * binds a project to it.
+ */
+export function IssueSourceToggle(props: {
+  presence: IssueSourcePresence;
+  value: string | undefined;
+  onChange: (source: string | undefined) => void;
+}) {
+  const gt = useGT();
+  const resolve = useMessages();
+  const navigate = useNavigate();
+  const options = [
+    { kind: undefined, label: resolve(msg({ context: "issue filter" })`All`) },
+    ...SOURCE_KINDS.map((kind) => ({
+      kind: kind as string,
+      label: issueTrackerPresentation(kind).providerName,
+    })),
+  ];
+  const select = (kind: string | undefined) => {
+    if (kind === undefined) {
+      props.onChange(undefined);
+      return;
+    }
+    // A kind the workspace has nothing of goes to its settings row instead of an empty list,
+    // when it has one; a git host without a settings panel stays an inert hint.
+    if (!props.presence.kinds.has(kind)) {
+      const target = issueSourceSettingsSearchId(kind);
+      if (target !== null) {
+        void navigate({ to: "/settings/source-control", hash: target });
+        return;
+      }
+    }
+    props.onChange(kind);
+  };
+  // Base UI's group ignores an empty-string value, so `All` carries its own sentinel.
+  const ALL = "all";
+  return (
+    <ToggleGroup
+      aria-label={gt`Filter issues by source`}
+      variant="segmented"
+      value={[props.value ?? ALL]}
+      onValueChange={(next) => select(next[0] === ALL ? undefined : next[0])}
+    >
+      {options.map(({ kind, label }) => {
+        const presentation = kind === undefined ? null : issueTrackerPresentation(kind);
+        const gitHost = kind !== undefined && sourceControlClients.find(kind) !== undefined;
+        const hint =
+          kind === undefined || presentation === null
+            ? null
+            : gitHost && !props.presence.kinds.has(kind)
+              ? gt`No ${{ tracker: presentation.providerName }} repository in these projects.`
+              : !props.presence.connected.has(kind) && !props.presence.kinds.has(kind)
+                ? gt`${{ tracker: presentation.providerName }} isn't connected. Add your API key in Settings.`
+                : props.presence.unbound.has(kind) && !props.presence.kinds.has(kind)
+                  ? gt`${{ tracker: presentation.providerName }} is connected, but no project is linked to it yet. Link one in Settings.`
+                  : null;
+        const muted = kind !== undefined && !props.presence.kinds.has(kind);
+        return (
+          <SharedTooltipTrigger
+            key={kind ?? ALL}
+            disabled={hint === null}
+            render={
+              <Toggle
+                value={kind ?? ALL}
+                aria-label={
+                  kind === undefined
+                    ? gt({ context: "issue filter" })`All`
+                    : gt`Filter issues by ${{ tracker: presentation!.providerName }}`
+                }
+              />
+            }
+            label={hint ?? ""}
+          >
+            {muted ? (
+              // The dot the settings rows use for a tracker with no working credential.
+              <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-muted-foreground/40" />
+            ) : presentation ? (
+              <presentation.Icon aria-hidden className="size-3.5 shrink-0" />
+            ) : null}
+            <span>{label}</span>
+          </SharedTooltipTrigger>
+        );
+      })}
+    </ToggleGroup>
+  );
+}

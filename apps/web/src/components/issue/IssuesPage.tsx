@@ -61,6 +61,7 @@ import {
   type IssueListPreferences,
 } from "~/components/issue/issueListPreferences";
 import { IssueGlyph, issueTrackerPresentation } from "~/components/issue/issuePresentation";
+import { IssueSourceToggle, issueSourcePresence } from "~/components/issue/IssueSourceToggle";
 import { PullRequestDetailPanel } from "~/components/pullRequest/PullRequestDetailPanel";
 import { PullRequestMarkdownPanelContext } from "~/components/pullRequest/PullRequestMarkdown";
 import { PullRequestListGhost } from "~/components/pullRequest/PullRequestGhosts";
@@ -94,6 +95,7 @@ import {
 } from "~/components/ui/empty";
 import { Menu, MenuPopup, MenuRadioGroup, MenuRadioItem, MenuTrigger } from "~/components/ui/menu";
 import { SidebarInset } from "~/components/ui/sidebar";
+import { Toggle } from "~/components/ui/toggle";
 import { isCommandPaletteOpen } from "~/commandPaletteBus";
 import { isElectron } from "~/env";
 import { useLiveRefresh } from "~/hooks/useLiveRefresh";
@@ -115,7 +117,7 @@ import { useAtomCommand } from "~/state/use-atom-command";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { useProjects } from "~/state/entities";
 import { useEnvironments, useIssuesSupported } from "~/state/environments";
-import { issueEnvironment, useIssueList } from "~/state/issues";
+import { issueEnvironment, useIssueList, useIssueTrackerConnections } from "~/state/issues";
 import { useDebouncedValue } from "~/state/queries";
 import { primaryServerKeybindingsAtom } from "~/state/server";
 import { TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR } from "~/components/chat/composerFocusRedirect";
@@ -315,9 +317,11 @@ export function IssuesPage() {
   // would be, and each tracker's rows carry on from their own cursors.
   // The server names every tracker so the menu can switch hosts, but reads only the chosen one.
   const chosenHost = search.host?.toLowerCase();
+  // The source toggle narrows on the client: the kinds are few and all rows are already held.
+  const chosenSource = search.source;
   // A server older than `excludeProjectIds` still answers for hidden projects.
   const shown =
-    chosenHost || hiddenProjects.size > 0
+    chosenHost || hiddenProjects.size > 0 || chosenSource !== undefined
       ? new Map(
           [...held].map(([environmentId, page]) => [
             environmentId,
@@ -325,12 +329,18 @@ export function IssuesPage() {
               ...page,
               entries: page.entries.filter(
                 (entry) =>
+                  (chosenSource === undefined || entry.tracker === chosenSource) &&
                   !hiddenProjects.has(
                     pullRequestProjectKey({ environmentId, id: entry.projectId }),
                   ),
               ),
               errors: page.errors.filter(
                 (error) =>
+                  (chosenSource === undefined ||
+                    page.answer.scopes?.some(
+                      (scope) =>
+                        scope.projectId === error.projectId && scope.tracker === chosenSource,
+                    )) &&
                   !hiddenProjects.has(
                     pullRequestProjectKey({ environmentId, id: error.projectId }),
                   ),
@@ -339,15 +349,18 @@ export function IssuesPage() {
                 ...page.answer,
                 scopes: page.answer.scopes?.filter(
                   (scope) =>
+                    (chosenSource === undefined || scope.tracker === chosenSource) &&
                     !hiddenProjects.has(
                       pullRequestProjectKey({ environmentId, id: scope.projectId }),
                     ),
                 ),
-                trackers: chosenHost
-                  ? page.answer.trackers.filter(
-                      (tracker) => tracker.host.toLowerCase() === chosenHost,
-                    )
-                  : page.answer.trackers,
+                trackers: chosenSource
+                  ? page.answer.trackers.filter((tracker) => tracker.tracker === chosenSource)
+                  : chosenHost
+                    ? page.answer.trackers.filter(
+                        (tracker) => tracker.host.toLowerCase() === chosenHost,
+                      )
+                    : page.answer.trackers,
               },
             },
           ]),
@@ -365,6 +378,16 @@ export function IssuesPage() {
     resolve,
   );
 
+  // A source option that has nothing yet points at Settings, so each environment's standalone
+  // tracker connections are read beside the list.
+  const issueTrackerConnections = useIssueTrackerConnections(
+    capableEnvironments.map((e) => e.environmentId),
+  );
+  const sourcePresence = issueSourcePresence(
+    [...held.values()].flatMap((page) => page.answer.trackers),
+    issueTrackerConnections,
+  );
+
   const updateSearch = (patch: { [Key in keyof IssuesSearch]?: IssuesSearch[Key] | undefined }) => {
     const merged = { ...search, ...patch };
     const next: IssuesSearch = {
@@ -372,6 +395,7 @@ export function IssuesPage() {
       status: merged.status ?? search.status,
       ...(merged.hideProjects?.length ? { hideProjects: merged.hideProjects } : {}),
       ...(merged.host ? { host: merged.host } : {}),
+      ...(merged.source ? { source: merged.source } : {}),
       q: merged.q || undefined,
       ...(merged.label?.length ? { label: merged.label } : {}),
       ...(merged.assignee ? { assignee: merged.assignee } : {}),
@@ -773,6 +797,12 @@ export function IssuesPage() {
                     onSubmit={(q) => updateSearch({ q: q || undefined })}
                   />
                 </div>
+                <IssueSourceToggle
+                  presence={sourcePresence}
+                  value={search.source}
+                  onChange={(source) => updateSearch({ source })}
+                />
+                <AssignedToMeToggle value={search.who} onChange={(who) => updateSearch({ who })} />
                 <PullRequestCompactFilterMenu
                   label={gt`Sort issues`}
                   triggerIcon={<ArrowDownUpIcon aria-hidden className="size-4" />}
@@ -810,6 +840,7 @@ export function IssuesPage() {
                       status: view.status,
                       hideProjects: view.hideProjects,
                       host: view.host,
+                      source: view.source,
                       q: view.q,
                       label: view.label,
                       assignee: view.assignee,
@@ -992,5 +1023,30 @@ function FilterMenu<Value extends string>({
         </MenuRadioGroup>
       </MenuPopup>
     </Menu>
+  );
+}
+
+/**
+ * Pressed asks every tracker for the signed-in account's own issues (`involvement: "assigned"`);
+ * the trackers' queries do the narrowing. Pressed again returns to everyone.
+ */
+function AssignedToMeToggle({
+  value,
+  onChange,
+}: {
+  value: IssueInvolvement;
+  onChange: (who: IssueInvolvement) => void;
+}) {
+  const gt = useGT();
+  return (
+    <Toggle
+      aria-label={gt`Assigned to me`}
+      variant="outline"
+      pressed={value === "assigned"}
+      onPressedChange={(pressed) => onChange(pressed ? "assigned" : "all")}
+    >
+      <UserCheckIcon aria-hidden className="size-4" />
+      <span className="hidden sm:inline">{gt`Assigned to me`}</span>
+    </Toggle>
   );
 }

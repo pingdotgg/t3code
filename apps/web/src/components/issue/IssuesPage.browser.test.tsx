@@ -30,6 +30,7 @@ const state = vi.hoisted(() => ({
   registry: null as unknown as AtomRegistry.AtomRegistry,
   detailReads: [] as Array<string>,
   search: null as Record<string, string> | null,
+  trackerConnections: null as unknown,
 }));
 const environmentId = EnvironmentId.make("env-1");
 const answers = Atom.make<ReadonlyArray<readonly [EnvironmentId, IssueListResult]>>([]);
@@ -83,6 +84,8 @@ vi.mock(import("~/state/issues"), async (original) => {
       reload: () => {},
       retry: () => {},
     }),
+    useIssueTrackerConnections: () =>
+      state.trackerConnections as unknown as ReturnType<typeof actual.useIssueTrackerConnections>,
     useIssueFilterCandidates: () => ({
       labels: [
         { name: "bug", color: "d73a4a", description: null },
@@ -122,6 +125,7 @@ function setup() {
   state.loadPage.mockReset();
   state.detailReads = [];
   state.search = null;
+  state.trackerConnections = new Map<string, null>([["env-1", null]]);
   const registry = AtomRegistry.make();
   state.registry = registry;
   useRightPanelStore.setState({ byThreadKey: {}, userActionRevisionByThreadKey: {} });
@@ -131,16 +135,29 @@ function setup() {
 const panelSurfaces = () =>
   selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, ISSUES_PANEL_REF).surfaces;
 
-const cursorKey = "github.com owner/repo";
-
 function issuePage(key: string, title: string, next: string): IssueListResult {
-  const tracker = IssueTrackerKind.make("github");
+  return issuePageOfKind("github", key, title, next);
+}
+
+function issuePageOfKind(
+  kind: "github" | "linear",
+  key: string,
+  title: string,
+  next: string,
+): IssueListResult {
+  const tracker = IssueTrackerKind.make(kind);
+  const host = kind === "github" ? "github.com" : "linear.app";
+  const scope = kind === "github" ? "owner/repo" : "ENG";
+  const url =
+    kind === "github"
+      ? `https://github.com/owner/repo/issues/${key}`
+      : `https://linear.app/example/ENG/${key.replace("ENG-", "")}`;
   return {
     viewers: {},
     trackers: [
       {
         tracker,
-        host: "github.com",
+        host,
         projectCount: 1,
         configured: true,
         capabilities: null,
@@ -151,12 +168,12 @@ function issuePage(key: string, title: string, next: string): IssueListResult {
     entries: [
       {
         tracker,
-        host: "github.com",
-        scope: "owner/repo",
+        host,
+        scope,
         key,
-        displayKey: `#${key}`,
+        displayKey: kind === "github" ? `#${key}` : key,
         title,
-        url: `https://github.com/owner/repo/issues/${key}`,
+        url,
         projectId: ProjectId.make("project-1"),
         projectTitle: "repo",
         state: { category: "open", name: "Open" },
@@ -169,7 +186,19 @@ function issuePage(key: string, title: string, next: string): IssueListResult {
         commentCount: 0,
       },
     ],
-    nextCursors: { [cursorKey]: next },
+    nextCursors: { [`${host} ${scope}`]: next },
+  };
+}
+
+function mergedPage(...pages: IssueListResult[]): IssueListResult {
+  const nextCursors: Record<string, string> = {};
+  for (const page of pages) Object.assign(nextCursors, page.nextCursors);
+  return {
+    viewers: {},
+    trackers: pages.flatMap((page) => page.trackers),
+    entries: pages.flatMap((page) => page.entries),
+    errors: [],
+    nextCursors,
   };
 }
 
@@ -206,5 +235,108 @@ describe("IssuesPage selection", () => {
     await screen.rerender(ui());
     await expect.element(row).toHaveAttribute("aria-current", "true");
     expect(panelOpen()).toBe(true);
+  });
+});
+
+describe("IssuesPage source and assignee filters", () => {
+  const mixed = () =>
+    mergedPage(
+      issuePageOfKind("github", "8", "GitHub bug", "github-next"),
+      issuePageOfKind("linear", "ENG-9", "Linear task", "linear-next"),
+    );
+
+  it("narrows the list to the chosen source and back to all", async () => {
+    using setupState = setup();
+    state.search = { who: "all", status: "open" };
+    setupState.registry.set(answers, [[environmentId, mixed()]]);
+    const ui = () => (
+      <RegistryContext value={setupState.registry}>
+        <IssuesPage />
+      </RegistryContext>
+    );
+    await using screen = await render(ui());
+    await expect.element(screen.getByRole("button", { name: /GitHub bug/ })).toBeVisible();
+    await expect.element(screen.getByRole("button", { name: /Linear task/ })).toBeVisible();
+
+    const linearToggle = screen.getByRole("button", {
+      name: "Filter issues by Linear",
+    });
+    await act(() => (linearToggle.element() as HTMLButtonElement).click());
+    expect(state.navigate).toHaveBeenCalledWith(
+      expect.objectContaining({ search: expect.objectContaining({ source: "linear" }) }),
+    );
+
+    state.search = { who: "all", status: "open", source: "linear" };
+    await screen.rerender(ui());
+    await expect.element(screen.getByRole("button", { name: /Linear task/ })).toBeVisible();
+    await expect
+      .element(screen.getByRole("button", { name: /GitHub bug/ }))
+      .not.toBeInTheDocument();
+
+    const allToggle = screen.getByRole("button", { name: "All" });
+    await act(() => (allToggle.element() as HTMLButtonElement).click());
+    const lastCall = state.navigate.mock.calls.at(-1)?.[0] as { search: Record<string, unknown> };
+    expect(lastCall?.search.source).toBeUndefined();
+  });
+
+  it("sends assigned to me through the listing's involvement", async () => {
+    using setupState = setup();
+    state.search = { who: "all", status: "open" };
+    setupState.registry.set(answers, [[environmentId, mixed()]]);
+    const ui = () => (
+      <RegistryContext value={setupState.registry}>
+        <IssuesPage />
+      </RegistryContext>
+    );
+    await using screen = await render(ui());
+    const assigned = screen.getByRole("button", { name: "Assigned to me" });
+    await act(() => (assigned.element() as HTMLButtonElement).click());
+    expect(state.navigate).toHaveBeenCalledWith(
+      expect.objectContaining({ search: expect.objectContaining({ who: "assigned" }) }),
+    );
+  });
+
+  it("sends a source with nothing listed to the tracker's settings row", async () => {
+    using setupState = setup();
+    state.search = { who: "all", status: "open" };
+    setupState.registry.set(answers, [[environmentId, mixed()]]);
+    const ui = () => (
+      <RegistryContext value={setupState.registry}>
+        <IssuesPage />
+      </RegistryContext>
+    );
+    await using screen = await render(ui());
+    // No jira tracker answers, so the option is a link to Settings instead of a filter.
+    const jiraToggle = screen.getByRole("button", { name: "Filter issues by Jira" });
+    await act(() => (jiraToggle.element() as HTMLButtonElement).click());
+    expect(state.navigate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        to: "/settings/source-control",
+        hash: "issue-tracker-jira",
+      }),
+    );
+  });
+
+  it("sends a sourceless GitHub to the source control provider's row", async () => {
+    using setupState = setup();
+    state.search = { who: "all", status: "open" };
+    // Only Linear listed: GitHub's option points at its provider row, not a tracker row.
+    setupState.registry.set(answers, [
+      [environmentId, issuePageOfKind("linear", "ENG-9", "Linear task", "linear-next")],
+    ]);
+    const ui = () => (
+      <RegistryContext value={setupState.registry}>
+        <IssuesPage />
+      </RegistryContext>
+    );
+    await using screen = await render(ui());
+    const githubToggle = screen.getByRole("button", { name: "Filter issues by GitHub" });
+    await act(() => (githubToggle.element() as HTMLButtonElement).click());
+    expect(state.navigate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        to: "/settings/source-control",
+        hash: "source-control-host-github",
+      }),
+    );
   });
 });

@@ -34,6 +34,12 @@ const projectPairs = (raw: unknown): IssuesSearch["hideProjects"] => {
   return pairs.length === 0 ? undefined : pairs.slice(0, ISSUE_LIST_MAX_EXCLUDED_PROJECTS);
 };
 
+// A tracker kind fits `IssueTrackerKind`'s own pattern, minus the brand the client never needs.
+const trackerKind = (raw: unknown): string | undefined => {
+  const kind = bounded(raw);
+  return kind !== undefined && /^[a-z][a-z0-9-]*$/.test(kind) ? kind : undefined;
+};
+
 // Every optional key is an own key, even when undefined: the router lays these over the parent
 // route's unvalidated search, where a key left out would keep its raw value.
 export const issuesSearchFromUrl = (raw: Record<string, unknown>): IssuesSearch => ({
@@ -42,6 +48,7 @@ export const issuesSearchFromUrl = (raw: Record<string, unknown>): IssuesSearch 
   status: raw.status === "closed" || raw.status === "all" ? raw.status : "open",
   hideProjects: projectPairs(raw.hideProjects),
   host: bounded(raw.host),
+  source: trackerKind(raw.source),
   q: bounded(raw.q),
   label: labels(raw.label),
   assignee: bounded(raw.assignee),

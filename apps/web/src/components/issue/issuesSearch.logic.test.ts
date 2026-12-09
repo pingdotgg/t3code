@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vite-plus/test";
-import { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import { EnvironmentId, IssueTrackerKind, ProjectId } from "@t3tools/contracts";
 
-import { issueListTargets } from "./issuesSearch.logic";
+import { issueListTargets, issuesSearchFromUrl } from "./issuesSearch.logic";
+import { issueSourcePresence } from "./IssueSourceToggle";
 
 describe("issueListTargets", () => {
   it("leaves hidden projects out and skips an environment with every project hidden", () => {
@@ -30,5 +31,76 @@ describe("issueListTargets", () => {
       { environmentId: laptop, input },
       { environmentId: vps, input },
     ]);
+  });
+});
+
+describe("issuesSearchFromUrl", () => {
+  it("reads a well-formed tracker kind as the source and drops anything else", () => {
+    expect(issuesSearchFromUrl({ source: "linear" }).source).toBe("linear");
+    expect(issuesSearchFromUrl({ source: "GitHub" }).source).toBeUndefined();
+    expect(issuesSearchFromUrl({ source: "not a kind!" }).source).toBeUndefined();
+    expect(issuesSearchFromUrl({}).source).toBeUndefined();
+  });
+});
+
+describe("issueSourcePresence", () => {
+  const environmentId = EnvironmentId.make("env-1");
+  const github = IssueTrackerKind.make("github");
+  const connection = (kind: "linear" | "jira", connected: boolean, bound: boolean) => {
+    const tracker = IssueTrackerKind.make(kind);
+    return [
+      environmentId,
+      {
+        trackers: [
+          {
+            tracker,
+            accountId: undefined,
+            connected,
+            account: connected ? "me@example.com" : null,
+            detail: null,
+            workspace: "example",
+            host: `${kind}.example.com`,
+            scopes: [],
+            credential: { label: "key", helpUrl: null },
+            displayName: kind,
+            scopeNoun: "team",
+          },
+        ],
+        accounts: [],
+        bindings: bound ? { [ProjectId.make("web")]: { tracker, scope: "ENG" } } : {},
+        accountBindings: {},
+      },
+    ] as const;
+  };
+
+  it("lists the kinds the listing reports and marks connected standalone trackers", () => {
+    const presence = issueSourcePresence(
+      [
+        {
+          tracker: github,
+          host: "github.com",
+          projectCount: 1,
+          capabilities: null,
+          configured: true,
+          detail: null,
+        },
+      ],
+      new Map([connection("linear", true, true)]),
+    );
+    expect([...presence.kinds]).toEqual(["github"]);
+    expect(presence.connected.has("linear")).toBe(true);
+    expect(presence.unbound.has("linear")).toBe(false);
+  });
+
+  it("marks a connected tracker no project is bound to", () => {
+    const presence = issueSourcePresence([], new Map([connection("jira", true, false)]));
+    expect(presence.connected.has("jira")).toBe(true);
+    expect(presence.unbound.has("jira")).toBe(true);
+  });
+
+  it("does not mark a tracker whose credential was refused", () => {
+    const presence = issueSourcePresence([], new Map([connection("jira", false, false)]));
+    expect(presence.connected.has("jira")).toBe(false);
+    expect(presence.unbound.has("jira")).toBe(false);
   });
 });

@@ -21631,5 +21631,13 @@
   "ca834f7ebabb9f37": [["label"], "：", ["accounts"], " 个账号共已用 ", ["used"], "%"],
   "39b83a62239554fc": "将用量限制进度条方向重置为默认值",
   "1d28859f957f9a4b": "已用",
-  "4817dcff4ca87b3a": ["此时应已用 ", ["elapsed"], "%"]
+  "4817dcff4ca87b3a": ["此时应已用 ", ["elapsed"], "%"],
+  "89ec5f5cd469299f": "Filter issues by source",
+  "670a14351c8e387b": [["tracker"], " isn't connected. Add your API key in Settings."],
+  "e930507201e54c3f": [
+    ["tracker"],
+    " is connected, but no project is linked to it yet. Link one in Settings."
+  ],
+  "d8886f4b17046528": ["Filter issues by ", ["tracker"]],
+  "17c1d0e00f4c5be4": ["No ", ["tracker"], " repository in these projects."]
 }
