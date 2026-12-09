@@ -6,10 +6,12 @@ import {
   type UsageLimitSourceSnapshots,
 } from "@t3tools/contracts";
 import {
+  antigravityModelMatchesWindow,
   collectLimitAccounts,
   collectLimitPools,
   collectProviderUsageLimits,
   displayLimitWindows,
+  formatCompactUsageWindowLabel,
   hubRoutes,
   instanceHubs,
   sortUsageWindows,
@@ -46,10 +48,33 @@ export function resolveThreadDetailsLimits(
       ? { ...fallbackOwn, windows: fallbackWindows! }
       : fallbackOwn);
   if (!own) return null;
+  const shapedOwn = shapeThreadDetailsLimits(provider, model, own);
   const hubs = instanceHubs(provider, sources);
-  if (limitsNotice(own) === null || hubs.length === 0) return { kind: "instance", limits: own };
+  if (limitsNotice(shapedOwn) === null || hubs.length === 0) {
+    return { kind: "instance", limits: shapedOwn };
+  }
   // An instance sent to a hub reads no limits of its own; its hub pools the accounts it spends.
-  return hubPool(provider.driver, model, providers, hubs, now) ?? { kind: "instance", limits: own };
+  return (
+    hubPool(provider.driver, model, providers, hubs, now) ?? { kind: "instance", limits: shapedOwn }
+  );
+}
+
+function shapeThreadDetailsLimits(
+  provider: ServerProvider,
+  model: string | null,
+  limits: ServerProviderUsageLimits,
+): ServerProviderUsageLimits {
+  if (provider.driver !== "antigravity" || limits.windows.length === 0) return limits;
+  const matching =
+    model !== null
+      ? limits.windows.filter((window) => antigravityModelMatchesWindow(provider, model, window))
+      : limits.windows;
+  const scoped = matching.length > 0 ? matching : limits.windows;
+  const windows = scoped.map((window) => {
+    const label = formatCompactUsageWindowLabel(provider.driver, window);
+    return label === window.label ? window : { ...window, label };
+  });
+  return { ...limits, windows };
 }
 
 export function resolveThreadHttpQuotas(

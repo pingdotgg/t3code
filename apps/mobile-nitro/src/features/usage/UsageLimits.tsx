@@ -7,7 +7,6 @@ import {
   collectHttpQuotaSources,
   collectLimitAccounts,
   collectLimitPools,
-  displayLimitWindows,
   paceRemainingPercent,
   remainingPercent,
   usageLimitDisplayPercent,
@@ -18,6 +17,7 @@ import {
   collectExternalUsageLinks,
   collectLimitNotices,
   cursorUsageWindowDetails,
+  groupDisplayLimitWindows,
 } from "@t3tools/shared/usageLimitsCopy";
 import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
@@ -438,33 +438,57 @@ export function UsageLimitsSection(props: {
           ))}
         </View>
       ))}
-      {pools.map((pool) => (
-        <View key={pool.driver} layout={{ gap: 12 }}>
-          <View layout={{ flexDirection: "row", alignItems: "center", gap: 8, paddingLeft: 4 }}>
-            <ProviderDot driver={pool.driver} size={10} />
-            <Text fontSize={16} fontWeight="medium" color={theme.foreground}>
-              {providerClients.get(pool.driver)?.label ?? pool.driver}
-            </Text>
+      {pools.map((pool) => {
+        const groups = groupDisplayLimitWindows(pool, m);
+        const renderCard = (window: LimitPoolWindow, entryLabel: string | undefined) => {
+          const details =
+            pool.driver === "cursor" ? cursorUsageWindowDetails(window.id, pool, m) : undefined;
+          return (
+            <PoolWindowCard
+              key={`${window.kind}:${window.id}`}
+              pool={window}
+              color={colors[usageProviderKind(pool.driver) ?? "codex"]}
+              now={now}
+              environmentIds={selectedEnvironmentIds === null ? null : [...selectedEnvironmentIds]}
+              label={details !== undefined ? details.label : entryLabel}
+              description={details?.description}
+            />
+          );
+        };
+        return (
+          <View key={pool.driver} layout={{ gap: 12 }}>
+            <View layout={{ flexDirection: "row", alignItems: "center", gap: 8, paddingLeft: 4 }}>
+              <ProviderDot driver={pool.driver} size={10} />
+              <Text fontSize={16} fontWeight="medium" color={theme.foreground}>
+                {providerClients.get(pool.driver)?.label ?? pool.driver}
+              </Text>
+            </View>
+            {groups.map((group) =>
+              group.label !== null ? (
+                <View key={group.key} layout={{ gap: 8 }}>
+                  <Text
+                    fontSize={12}
+                    fontWeight="medium"
+                    color={theme.secondary}
+                    layout={{ paddingLeft: 4 }}
+                  >
+                    {group.label}
+                  </Text>
+                  {group.windows.map(({ window, label: entryLabel }) =>
+                    renderCard(window, entryLabel),
+                  )}
+                </View>
+              ) : (
+                <View key={group.key} layout={{ gap: 12 }}>
+                  {group.windows.map(({ window, label: entryLabel }) =>
+                    renderCard(window, entryLabel),
+                  )}
+                </View>
+              ),
+            )}
           </View>
-          {displayLimitWindows(pool).map((window) => {
-            const details =
-              pool.driver === "cursor" ? cursorUsageWindowDetails(window.id, pool, m) : undefined;
-            return (
-              <PoolWindowCard
-                key={`${window.kind}:${window.id}`}
-                pool={window}
-                color={colors[usageProviderKind(pool.driver) ?? "codex"]}
-                now={now}
-                environmentIds={
-                  selectedEnvironmentIds === null ? null : [...selectedEnvironmentIds]
-                }
-                label={details?.label}
-                description={details?.description}
-              />
-            );
-          })}
-        </View>
-      ))}
+        );
+      })}
       {externalLinks.map((link) => (
         <View
           key={link.url}

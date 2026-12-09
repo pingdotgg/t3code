@@ -65,9 +65,22 @@ const WINDOWS: Record<
   string,
   { kind: ServerProviderUsageWindow["kind"]; label: string; mins: number }
 > = {
-  "5h": { kind: "session", label: "5-hour", mins: 5 * 60 },
+  "5h": { kind: "session", label: "5h", mins: 5 * 60 },
   weekly: { kind: "weekly", label: "Weekly", mins: 7 * 24 * 60 },
 };
+
+function antigravityGroupLabel(groupName: string | undefined, bucketId: string): string {
+  const trimmed = groupName?.trim();
+  if (trimmed) {
+    if (/^gemini(?:\s+models)?$/i.test(trimmed)) return "Gemini";
+    if (/^claude\s+(?:and|&)\s+gpt(?:\s+models)?$/i.test(trimmed)) return "Claude & GPT";
+    const shortened = trimmed.replace(/\s+models$/i, "").trim();
+    if (shortened) return shortened;
+  }
+  if (/^gemini(?:-|$)/i.test(bucketId)) return "Gemini";
+  if (/^3p(?:-|$)/i.test(bucketId)) return "Claude & GPT";
+  return "Antigravity";
+}
 
 /** Maps `agy usage --json` output; groups such as Gemini and Claude/GPT are metered apart. */
 function antigravityUsageOutputToLimits(
@@ -97,7 +110,7 @@ function antigravityUsageOutputToLimits(
       windows.push({
         id: bucket.id,
         kind: window?.kind ?? "other",
-        label: `${group.name?.trim() || "Antigravity"} · ${window?.label ?? (bucket.name?.trim() || "Quota")}`,
+        label: `${antigravityGroupLabel(group.name, bucket.id)} · ${window?.label ?? (bucket.name?.trim() || "Quota")}`,
         usedPercent: clampPercent((1 - fraction) * 100),
         ...(resetsAt ? { resetsAt } : {}),
         ...(window ? { windowDurationMins: window.mins } : {}),

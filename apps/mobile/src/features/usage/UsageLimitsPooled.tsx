@@ -8,7 +8,7 @@ import {
   collectHttpQuotaSources,
   collectLimitAccounts,
   collectLimitPools,
-  displayLimitWindows,
+  formatCompactUsageWindowLabel,
   paceRemainingPercent,
   remainingPercent,
   usageLimitDisplayPercent,
@@ -19,6 +19,7 @@ import {
   collectExternalUsageLinks,
   collectLimitNotices,
   cursorUsageWindowDetails,
+  groupDisplayLimitWindows,
 } from "@t3tools/shared/usageLimitsCopy";
 import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react-native";
 import { Fragment, type ReactNode, use, useId, useState } from "react";
@@ -556,7 +557,23 @@ export function UsageLimitsSection({
         </View>
       ))}
       {pools.map((pool) => {
-        const windows = displayLimitWindows(pool);
+        const groups = groupDisplayLimitWindows(pool, m);
+        const renderCard = (window: LimitPoolWindow, entryLabel: string | undefined) => {
+          const details =
+            pool.driver === "cursor" ? cursorUsageWindowDetails(window.id, pool, m) : undefined;
+          return (
+            <PoolWindowCard
+              key={`${window.kind}:${window.id}`}
+              pool={window}
+              color={colors[usageProviderKind(pool.driver) ?? "codex"]}
+              now={now}
+              environmentIds={selectedEnvironmentIds === null ? null : [...selectedEnvironmentIds]}
+              label={details !== undefined ? details.label : entryLabel}
+              description={details?.description}
+              wide={wide}
+            />
+          );
+        };
         return (
           <Fragment key={pool.driver}>
             <View className="gap-3">
@@ -566,26 +583,24 @@ export function UsageLimitsSection({
                   {providerClients.get(pool.driver)?.label ?? pool.driver}
                 </Text>
               </View>
-              {windows.map((window) => {
-                const details =
-                  pool.driver === "cursor"
-                    ? cursorUsageWindowDetails(window.id, pool, m)
-                    : undefined;
-                return (
-                  <PoolWindowCard
-                    key={`${window.kind}:${window.id}`}
-                    pool={window}
-                    color={colors[usageProviderKind(pool.driver) ?? "codex"]}
-                    now={now}
-                    environmentIds={
-                      selectedEnvironmentIds === null ? null : [...selectedEnvironmentIds]
-                    }
-                    label={details?.label}
-                    description={details?.description}
-                    wide={wide}
-                  />
-                );
-              })}
+              {groups.map((group) =>
+                group.label !== null ? (
+                  <View key={group.key} className="gap-2">
+                    <Text className="px-1 text-xs font-t3-medium text-foreground-muted">
+                      {group.label}
+                    </Text>
+                    {group.windows.map(({ window, label: entryLabel }) =>
+                      renderCard(window, entryLabel),
+                    )}
+                  </View>
+                ) : (
+                  <Fragment key={group.key}>
+                    {group.windows.map(({ window, label: entryLabel }) =>
+                      renderCard(window, entryLabel),
+                    )}
+                  </Fragment>
+                ),
+              )}
             </View>
           </Fragment>
         );
@@ -711,7 +726,9 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
               ) : null}
             </View>
             <View className="gap-3 rounded-[24px] border-continuous bg-grouped-card p-4">
-              <Text className="text-sm font-t3-medium text-foreground">{window.label}</Text>
+              <Text className="text-sm font-t3-medium text-foreground">
+                {formatCompactUsageWindowLabel(account.driver, window)}
+              </Text>
               <Text className="text-3xl font-t3-bold tabular-nums text-foreground">
                 {showUsed ? (
                   <T>

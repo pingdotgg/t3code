@@ -12,6 +12,7 @@ import {
 import {
   collectLimitAccounts,
   collectLimitPools,
+  formatCompactUsageWindowLabel,
   paceRemainingPercent,
   remainingPercent,
   usageLimitDisplayPercent,
@@ -228,7 +229,7 @@ export function UsageAccountScreen() {
           </View>
           <Card>
             <Text fontSize={14} fontWeight="medium" color={theme.foreground}>
-              {window.label}
+              {formatCompactUsageWindowLabel(account.driver, window)}
             </Text>
             <Text fontSize={30} fontWeight="bold" color={theme.foreground}>
               {showUsed

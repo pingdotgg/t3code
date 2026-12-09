@@ -48,20 +48,8 @@ export function exhaustedUsageWindow(
       const auto = exhausted.find((window) => window.id === "autoPercentUsed");
       return /^(auto|default|grok|composer)/.test(model) ? auto && api : api;
     }
-    case "antigravity": {
-      // `agy usage` meters Gemini and Claude/GPT ("3p-") models in separate buckets.
-      // A saved default is an alias of the model the instance advertises as its default.
-      const slug = provider.models.find((entry) => entry.aliases?.includes(model))?.slug ?? model;
-      const family = slug.match(/^(gemini|claude|gpt)-/)?.[1];
-      return exhausted.find((window) => {
-        const pool = window.id.match(/^(gemini|3p)-/)?.[1];
-        return (
-          pool === undefined ||
-          family === undefined ||
-          (pool === "gemini") === (family === "gemini")
-        );
-      });
-    }
+    case "antigravity":
+      return exhausted.find((window) => antigravityModelMatchesWindow(provider, model, window));
     case "codex": {
       // Seat-based plans spend credits only past their plan windows, so the credit cap blocks only plans without them.
       const hasPlanWindows = windows.some(
@@ -585,31 +573,122 @@ const WINDOW_KIND_ORDER: Record<ServerProviderUsageWindow["kind"], number> = {
   other: 3,
 };
 
+export function antigravityModelMatchesWindow(
+  provider: Pick<ServerProvider, "models">,
+  model: string,
+  window: Pick<ServerProviderUsageWindow, "id">,
+): boolean {
+  // `agy usage` meters Gemini and Claude/GPT ("3p-") models in separate buckets.
+  // A saved default is an alias of the model the instance advertises as its default.
+  const slug = provider.models.find((entry) => entry.aliases?.includes(model))?.slug ?? model;
+  const family = slug.match(/^(gemini|claude|gpt)-/)?.[1];
+  const pool = window.id.match(/^(gemini|3p)-/)?.[1];
+  return (
+    pool === undefined || family === undefined || (pool === "gemini") === (family === "gemini")
+  );
+}
+
+export interface DisplayLimitWindowEntry {
+  readonly window: LimitPoolWindow;
+  readonly label?: string | undefined;
+}
+
+export interface DisplayLimitWindowGroup {
+  readonly key: string;
+  readonly label: string | null;
+  readonly windows: readonly DisplayLimitWindowEntry[];
+}
+
+export function groupDisplayLimitWindows(pool: LimitPool): readonly DisplayLimitWindowGroup[] {
+  const windows = displayLimitWindows(pool);
+  if (pool.driver !== "antigravity") {
+    return [{ key: "default", label: null, windows: windows.map((window) => ({ window })) }];
+  }
+  const groups = new Map<string, { label: string | null; windows: DisplayLimitWindowEntry[] }>();
+  for (const window of windows) {
+    const parts = antigravityWindowParts(window);
+    const key = parts.groupLabel === null ? `unnamed:${parts.groupKey}` : parts.groupKey;
+    let group = groups.get(key);
+    if (!group) {
+      group = { label: parts.groupLabel, windows: [] };
+      groups.set(key, group);
+    }
+    group.windows.push({
+      window,
+      label: parts.groupLabel !== null ? parts.periodLabel : parts.compactLabel,
+    });
+  }
+  return [...groups].map(([key, group]) => ({ key, ...group }));
+}
+
+export function formatCompactUsageWindowLabel(
+  driver: ServerProvider["driver"] | undefined,
+  window: Pick<ServerProviderUsageWindow, "id" | "kind" | "label">,
+): string {
+  return driver === "antigravity" ? antigravityWindowParts(window).compactLabel : window.label;
+}
+
+function antigravityWindowParts(window: Pick<ServerProviderUsageWindow, "id" | "kind" | "label">): {
+  readonly rank: number;
+  readonly groupKey: string;
+  readonly groupLabel: string | null;
+  readonly periodLabel: string;
+  readonly compactLabel: string;
+} {
+  const separator = window.label.indexOf(" · ");
+  const rawGroup = separator > 0 ? window.label.slice(0, separator).trim() : null;
+  const rawSuffix = separator > 0 ? window.label.slice(separator + 3).trim() : window.label.trim();
+  const labelGroup = rawGroup ? rawGroup.toLowerCase() : null;
+  const idPrefix = window.id.match(/^(.+)-[^-]+$/)?.[1]?.toLowerCase() ?? null;
+  const isGemini =
+    idPrefix === "gemini" ||
+    idPrefix?.startsWith("gemini-") ||
+    labelGroup?.startsWith("gemini") === true;
+  const isThirdParty =
+    idPrefix === "3p" ||
+    idPrefix?.startsWith("3p-") ||
+    labelGroup?.includes("claude") === true ||
+    labelGroup?.includes("gpt") === true;
+  const isStandardGemini =
+    idPrefix === "gemini" || (labelGroup !== null && /^gemini(?:\s+models)?$/.test(labelGroup));
+  const isStandardThirdParty =
+    idPrefix === "3p" ||
+    (labelGroup !== null && /^claude\s+(?:and|&)\s+gpt(?:\s+models)?$/.test(labelGroup));
+  const rank = isGemini ? 0 : isThirdParty ? 1 : 2;
+  const groupKey = isStandardGemini
+    ? "gemini"
+    : isStandardThirdParty
+      ? "3p"
+      : ((labelGroup !== "antigravity" ? labelGroup : null) ?? idPrefix ?? window.id.toLowerCase());
+  const groupLabel = isStandardGemini
+    ? "Gemini"
+    : isStandardThirdParty
+      ? "Claude & GPT"
+      : rawGroup && labelGroup !== "antigravity"
+        ? rawGroup.replace(/\s+models$/i, "").trim() || rawGroup
+        : null;
+  const periodLabel =
+    window.kind === "session"
+      ? "Session"
+      : window.kind === "weekly"
+        ? "Weekly"
+        : rawSuffix || window.label;
+  const compactPeriod =
+    window.kind === "session"
+      ? "5h"
+      : window.kind === "weekly"
+        ? "Weekly"
+        : rawSuffix || window.label;
+  const compactLabel = groupLabel ? `${groupLabel} · ${compactPeriod}` : compactPeriod;
+  return { rank, groupKey, groupLabel, periodLabel, compactLabel };
+}
+
 function antigravityWindowGroup(window: Pick<ServerProviderUsageWindow, "id" | "label">): {
   readonly rank: number;
   readonly key: string;
 } {
-  const separator = window.label.indexOf(" · ");
-  const labelGroup = separator > 0 ? window.label.slice(0, separator).trim().toLowerCase() : null;
-  const idPrefix = window.id.match(/^(.+)-[^-]+$/)?.[1]?.toLowerCase() ?? null;
-  const key =
-    (labelGroup !== "antigravity" ? labelGroup : null) ?? idPrefix ?? window.id.toLowerCase();
-  if (
-    idPrefix === "gemini" ||
-    idPrefix?.startsWith("gemini-") ||
-    labelGroup?.startsWith("gemini")
-  ) {
-    return { rank: 0, key };
-  }
-  if (
-    idPrefix === "3p" ||
-    idPrefix?.startsWith("3p-") ||
-    labelGroup?.includes("claude") ||
-    labelGroup?.includes("gpt")
-  ) {
-    return { rank: 1, key };
-  }
-  return { rank: 2, key };
+  const parts = antigravityWindowParts({ ...window, kind: "other" });
+  return { rank: parts.rank, key: parts.groupKey };
 }
 
 function compareUsageWindows(
@@ -641,7 +720,14 @@ function withOrderedWindows(
   driver: ServerProvider["driver"],
   limits: ServerProviderUsageLimits,
 ): ServerProviderUsageLimits {
-  const windows = sortUsageWindows(driver, limits.windows);
+  const ordered = sortUsageWindows(driver, limits.windows);
+  const windows =
+    driver === "antigravity"
+      ? ordered.map((window) => {
+          const label = formatCompactUsageWindowLabel(driver, window);
+          return label === window.label ? window : { ...window, label };
+        })
+      : ordered;
   return windows === limits.windows ? limits : { ...limits, windows };
 }
 
