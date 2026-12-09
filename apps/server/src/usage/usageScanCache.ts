@@ -138,7 +138,7 @@ function serializeFile(entry: CachedFile, tables: InternTables): SerializedFile 
           record.modelCalls ?? 1,
           record.nativeTurnId ?? null,
           ...(record.providerInstanceId === undefined
-            ? []
+            ? ([] as const)
             : ([record.providerInstanceId] as const)),
         ] as const)
       : record.modelCalls !== undefined && record.modelCalls > 1

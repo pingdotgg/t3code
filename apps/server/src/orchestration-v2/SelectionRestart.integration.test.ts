@@ -790,7 +790,10 @@ it.live.each(accountSwitchModes)(
         nativeId: string | null | undefined;
       }> = [];
       const messages: string[] = [];
-      const unloaded: Array<{ instanceId: ProviderInstanceId; nativeId: string | undefined }> = [];
+      const unloaded: Array<{
+        instanceId: ProviderInstanceId;
+        nativeId: string | null | undefined;
+      }> = [];
       const pooled = mode.startsWith("pooled");
       const capabilities = pooled ? pooledCapabilities : exclusiveCapabilities;
       const adapters = [providerInstanceId, targetId].map((instanceId) => {
