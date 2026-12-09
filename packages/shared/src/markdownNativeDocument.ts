@@ -363,7 +363,7 @@ function isFenceOpening(content: string, opening: RegExpExecArray, prefix: strin
   if (
     opening[0].length < 3 ||
     prefix === null ||
-    !/^[ \t>]*(?:(?:[-+*]|\d{1,9}[.)])[ \t]+[ \t>]*)*$/.test(prefix)
+    !/^[ \t>]*(?:(?:[-+*]|\d{1,9}[.)])[ \t][ \t>]*)*$/.test(prefix)
   )
     return false;
   const containerWidth = fenceContainerWidth(prefix);

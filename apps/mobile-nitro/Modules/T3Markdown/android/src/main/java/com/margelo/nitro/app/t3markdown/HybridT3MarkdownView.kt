@@ -1339,17 +1339,16 @@ private constructor(
             val next = lines.getOrNull(at) ?: return false
             return next.isNotBlank() &&
               indentation(next) >= 2 &&
-              !UL_RE.matches(next) &&
-              !OL_RE.matches(next) &&
-              !startsBlock(next.trim())
+              (isIndentedCode(at, true) || (!UL_RE.matches(next) &&
+                !OL_RE.matches(next) && !startsBlock(next.trim())))
           }
           while (i < lines.size) {
             val cur = lines[i]
             val u = UL_RE.matchEntire(cur)
             val o = if (u == null) OL_RE.matchEntire(cur) else null
             val sourceIndent = indentation(cur)
-            if (isIndentedCode(i, true) || tableAt(i, true)) break
-            if (u == null && o == null) {
+            if (tableAt(i, true)) break
+            if ((itemStart >= 0 && isIndentedCode(i, true)) || (u == null && o == null)) {
               if (itemStart < 0 || !continuesItem(i)) break
               if (itemBreak || context.softBreaks) {
                 // The line after a break is a paragraph of its own, which hangs at the item's text.
