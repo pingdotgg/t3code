@@ -8,6 +8,7 @@ import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 
 import { useClosedViewStore } from "./closedViewStore";
+import { useDiffPanelStore } from "./diffPanelStore";
 import { resolveStorage } from "./lib/storage";
 import type { LinkedThreadTarget } from "@t3tools/client-runtime/linked-thread";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
@@ -1114,6 +1115,9 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             proactivePullRequestsKey: offerKey,
           }));
         });
+        if (opened && request.kind === "diff") {
+          useDiffPanelStore.getState().selectTurn(ref, request.turnId);
+        }
         return opened;
       },
       open: (ref, kind) =>
