@@ -25,14 +25,11 @@ export function useHandoffProject(
   targetId: EnvironmentId | undefined,
   needsProject: boolean,
   disabled: boolean,
-  options: {
-    readonly projectChoices?: ReadonlyArray<ThreadHandoffProjectChoice> | undefined;
-    readonly turnItemId?: TurnItemId;
-    readonly prepareClone?: ((open: () => void) => void) | undefined;
-  },
+  projectChoices?: ReadonlyArray<ThreadHandoffProjectChoice>,
+  turnItemId?: TurnItemId,
+  beforeClone?: (open: () => void) => void,
 ) {
   const gt = useGT();
-  const { projectChoices, turnItemId, prepareClone } = options;
   const navigation = useNavigation();
   const thread = useThreadShell(threadRef);
   const source = useProject(
@@ -66,6 +63,7 @@ export function useHandoffProject(
       source?.repositoryIdentity?.locator.remoteUrl ??
       "",
   );
+
   const clone =
     needsProject && matches.length !== 1 && targetId && mayClone && mayCreate && remoteUrl
       ? () =>
@@ -82,8 +80,9 @@ export function useHandoffProject(
 
   return {
     projectId: project?.id,
+    clone: project === undefined ? clone : undefined,
     picker:
-      candidates.length > 0 || clone ? (
+      needsProject && candidates.length > 0 ? (
         <SettingsSection title={gt`Choose a project`}>
           {candidates.map((candidate, index) => (
             <ListChoiceRow
@@ -98,16 +97,13 @@ export function useHandoffProject(
               }}
             />
           ))}
-          {clone ? (
-            <View className={candidates.length > 0 ? "border-t border-border-subtle" : undefined}>
+          {project !== undefined && clone ? (
+            <View className="border-t border-border-subtle">
               <Button
-                label={prepareClone ? gt`Link and set up clone…` : gt`Add project and move`}
+                label={gt`Add project and move`}
                 tone="text"
                 disabled={disabled}
-                onPress={() => {
-                  if (prepareClone) prepareClone(clone);
-                  else clone();
-                }}
+                onPress={() => (beforeClone ? beforeClone(clone) : clone())}
               />
             </View>
           ) : null}

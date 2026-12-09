@@ -78,7 +78,7 @@ export function useHandoffProject(
     projectId: project?.id,
     cloneFromFooter: project === undefined && clone ? () => clone() : undefined,
     picker:
-      candidates.length > 0 ? (
+      needsProject && candidates.length > 0 ? (
         <Select
           value={project ? `project:${project.id}` : null}
           disabled={disabled}

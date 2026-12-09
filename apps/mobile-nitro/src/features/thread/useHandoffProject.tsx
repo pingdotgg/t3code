@@ -74,21 +74,19 @@ function ProjectChoiceRow(props: {
 }
 
 /**
- * Resolves the destination project and offers cloning alongside the available projects.
+ * Resolves the destination project for a thread handoff, offering a picker when several projects
+ * exist on the target, and a clone action when the source repo is not yet on the target.
  */
 export function useHandoffProject(
   threadRef: ScopedThreadRef,
   targetId: EnvironmentId | undefined,
   needsProject: boolean,
   disabled: boolean,
-  options: {
-    readonly projectChoices?: ReadonlyArray<ThreadHandoffProjectChoice> | undefined;
-    readonly turnItemId?: TurnItemId;
-    readonly prepareClone?: ((open: () => void) => void) | undefined;
-  },
+  projectChoices?: ReadonlyArray<ThreadHandoffProjectChoice>,
+  turnItemId?: TurnItemId,
+  beforeClone?: (open: () => void) => void,
 ) {
   const m = useMessages();
-  const { projectChoices, turnItemId, prepareClone } = options;
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const thread = useAtomValue(environmentThreadShells.threadShellAtom(threadRef));
   const source = useAtomValue(projectAtomOrNone(threadRef.environmentId, thread?.projectId));
@@ -120,6 +118,7 @@ export function useHandoffProject(
       source?.repositoryIdentity?.locator.remoteUrl ??
       "",
   );
+
   const clone =
     needsProject && matches.length !== 1 && targetId && mayClone && mayCreate && remoteUrl
       ? () =>
@@ -138,8 +137,9 @@ export function useHandoffProject(
 
   return {
     projectId: project?.id,
+    clone: project === undefined ? clone : undefined,
     picker:
-      candidates.length > 0 || clone ? (
+      needsProject && candidates.length > 0 ? (
         <GroupedSection title={m(msg("Choose a project"))}>
           {candidates.map((candidate) => (
             <ProjectChoiceRow
@@ -153,15 +153,12 @@ export function useHandoffProject(
               }}
             />
           ))}
-          {clone ? (
+          {project !== undefined && clone ? (
             <Button
-              label={m(prepareClone ? msg("Link and set up clone…") : msg("Add project and move"))}
+              label={m(msg("Add project and move"))}
               tone="text"
               disabled={disabled}
-              onPress={() => {
-                if (prepareClone) prepareClone(clone);
-                else clone();
-              }}
+              onPress={() => (beforeClone ? beforeClone(clone) : clone())}
             />
           ) : null}
         </GroupedSection>
