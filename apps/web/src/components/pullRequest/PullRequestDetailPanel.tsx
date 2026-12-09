@@ -701,16 +701,20 @@ export function PullRequestDetailPanel({
         description: error.message,
       }),
   });
+  const copyUrl = handoffSummary?.url ?? referenceHost.url;
   usePaneCommands(
     {
-      "thread.copyReference": (event) => {
-        const url = handoffSummary?.url ?? referenceHost.url;
-        if (!url || isCommandPaletteOpen()) return false;
-        event.preventDefault();
-        event.stopPropagation();
-        if (!event.repeat)
-          void copyThreadReference(pullRequestCopyTarget(url, terminology.shortLabel, m));
-      },
+      ...(copyUrl
+        ? {
+            "thread.copyReference": (event: KeyboardEvent) => {
+              if (isCommandPaletteOpen()) return false;
+              event.preventDefault();
+              event.stopPropagation();
+              if (!event.repeat)
+                void copyThreadReference(pullRequestCopyTarget(copyUrl, terminology.shortLabel, m));
+            },
+          }
+        : {}),
       "pullRequest.copyNumber": (event) => {
         if (isCommandPaletteOpen()) return false;
         event.preventDefault();

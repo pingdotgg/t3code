@@ -90,6 +90,14 @@ export function useOpenFavoriteEditorShortcut({
         });
       },
     },
-    { enabled: enabled && remote.mode !== "remote-unavailable", thread: true, keybindings },
+    {
+      enabled:
+        enabled &&
+        remote.mode !== "remote-unavailable" &&
+        Boolean(openInCwd) &&
+        preferredEditor !== null,
+      thread: true,
+      keybindings,
+    },
   );
 }

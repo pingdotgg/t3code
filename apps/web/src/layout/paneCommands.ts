@@ -25,10 +25,13 @@ export function usePaneCommands(commands: CommandHandlers, options: PaneCommandO
   const runCommand = useEffectEvent((command: KeybindingCommand, event: KeyboardEvent) =>
     commands[command]?.(event),
   );
-  const runKeyDown = useEffectEvent((event: KeyboardEvent) => options.onKeyDown?.(event) ?? false);
+  const runKeyDown = useEffectEvent((event: KeyboardEvent) => options.onKeyDown?.(event));
   const readContext = useEffectEvent(() => options.context?.() ?? {});
   const readKeybindings = useEffectEvent(() => options.keybindings ?? []);
-  const names = (Object.keys(commands) as KeybindingCommand[]).toSorted().join(" ");
+  const names = (Object.keys(commands) as KeybindingCommand[])
+    .filter((name) => commands[name] !== undefined)
+    .toSorted()
+    .join(" ");
   const enabled = options.enabled !== false;
   const capture = options.capture === true;
   const hasKeyDown = options.onKeyDown !== undefined;
