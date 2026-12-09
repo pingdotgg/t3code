@@ -780,6 +780,18 @@ function leavesField(chord: KeyChord) {
   );
 }
 
+// Apps take a moment to move focus after a posted Tab or Return; a background AppKit app took
+// up to 85 ms.
+const FOCUS_SETTLE_MS = 100;
+let lastInputAt = 0;
+
+/** Whether a password field has focus, once input posted a moment ago has moved it. */
+async function passwordFocused(native: MacNative, pid: number) {
+  const wait = lastInputAt + FOCUS_SETTLE_MS - performance.now();
+  if (wait > 0) await NodeTimersPromises.setTimeout(wait);
+  return native.focusedIsSecure(pid);
+}
+
 async function pressKey(
   native: MacNative,
   pid: number,
@@ -788,8 +800,8 @@ async function pressKey(
   const chord = parseKeyChord(action.key);
   if (!chord) return { ok: false, code: "unsupported_action" };
   // Focus can stay on a password field when a step names another control.
-  if (!leavesField(chord) && native.focusedIsSecure(pid))
-    return { ok: false, code: "password_field" };
+  const guarded = !leavesField(chord);
+  if (guarded && (await passwordFocused(native, pid))) return { ok: false, code: "password_field" };
   if (isShortcut(chord) && chord.character) {
     const bar = native.menuBar(pid);
     const mask = menuModifierMask(chord);
@@ -813,14 +825,22 @@ async function pressKey(
     flags |= parseKeyChord(`${modifier}+a`)!.flags;
     native.postKey(pid, modifierKeyCode(modifier), true, flags);
   }
-  for (let index = 0; index < (action.repeat ?? 1); index++) {
-    native.postKey(pid, chord.keyCode, true, chord.flags);
-    native.postKey(pid, chord.keyCode, false, chord.flags);
-    await NodeTimersPromises.setTimeout(8);
-  }
-  for (const modifier of chord.modifiers.toReversed()) {
-    flags &= ~parseKeyChord(`${modifier}+a`)!.flags;
-    native.postKey(pid, modifierKeyCode(modifier), false, flags);
+  try {
+    for (let index = 0; index < (action.repeat ?? 1); index++) {
+      // A press can move focus into a password field, so the next one checks again.
+      if (index > 0 && guarded) {
+        lastInputAt = performance.now();
+        if (await passwordFocused(native, pid)) return { ok: false, code: "password_field" };
+      }
+      native.postKey(pid, chord.keyCode, true, chord.flags);
+      native.postKey(pid, chord.keyCode, false, chord.flags);
+      await NodeTimersPromises.setTimeout(8);
+    }
+  } finally {
+    for (const modifier of chord.modifiers.toReversed()) {
+      flags &= ~parseKeyChord(`${modifier}+a`)!.flags;
+      native.postKey(pid, modifierKeyCode(modifier), false, flags);
+    }
   }
   return { ok: true, via: "keyboard_event" };
 }
@@ -1125,15 +1145,26 @@ async function valueAfterTyping(element: Element, target: ElementTarget, before:
   return value;
 }
 
-/** Posts `text` to the app's focused element as one key press per character. */
-function postText(native: MacNative, pid: number, text: string) {
-  if (native.focusedIsSecure(pid)) return false;
-  for (const character of text) {
+// Characters that can move focus to the next field: Tab, Return and back-tab.
+const MOVES_FOCUS = new Set(["\t", "\n", "\r", "\u0019"]);
+
+/**
+ * Posts `text` to the app's focused element as one key press per character. Stops where a
+ * password field has focus: "refused" before any character, "stopped" after some.
+ */
+async function postText(native: MacNative, pid: number, text: string) {
+  if (await passwordFocused(native, pid)) return "refused";
+  const characters = [...text];
+  for (const [index, character] of characters.entries()) {
     const key = textKey(character);
     native.postKey(pid, key.keyCode, true, 0, key.text);
     native.postKey(pid, key.keyCode, false, 0, key.text);
+    if (MOVES_FOCUS.has(character) && index < characters.length - 1) {
+      lastInputAt = performance.now();
+      if (await passwordFocused(native, pid)) return "stopped";
+    }
   }
-  return true;
+  return "typed";
 }
 
 /**
@@ -1166,9 +1197,12 @@ async function typeText(
     // Focus can stay on another field, so trust a selection only where the target's value is.
     const focus = native.focusedText(pid);
     const selected = focus?.value === before ? focus.selected : null;
-    return postText(native, pid, action.text) && took(selected);
+    const posted = await postText(native, pid, action.text);
+    return posted === "typed" ? took(selected) : posted;
   });
-  if (keyed) return { ok: true, via: "keyboard_event" };
+  // Falling back would insert the rest of the text, past where a password field took focus.
+  if (keyed === "stopped") return { ok: false, code: "password_field" };
+  if (keyed === true) return { ok: true, via: "keyboard_event" };
   await element.typeText(action.text);
   return (await took()) ? { ok: true, via: "accessibility" } : { ok: false, code: "failed" };
 }
@@ -1204,7 +1238,7 @@ async function act(
   if (action.kind === "type" && !request.target) {
     // Like press: keys go to whatever has focus. A value can only be replaced on a target.
     if (action.replace) return { ok: false, code: "unsupported_action" };
-    return postText(native, app.pid, action.text)
+    return (await postText(native, app.pid, action.text)) === "typed"
       ? { ok: true, via: "keyboard_event" }
       : { ok: false, code: "password_field" };
   }
@@ -1226,7 +1260,9 @@ async function act(
           return postText(native, app.pid, action.text);
         },
       );
-      return posted ? { ok: true, via: "keyboard_event" } : { ok: false, code: "password_field" };
+      return posted === "typed"
+        ? { ok: true, via: "keyboard_event" }
+        : { ok: false, code: "password_field" };
     }
     return typeText(native, app.pid, resolved, request.target, action);
   }
@@ -1385,7 +1421,11 @@ async function execute(
     focus.watch(attached.pid);
     if (request.kind === "action") {
       stage("action");
-      return await act(xa11y, native, attached, request);
+      try {
+        return await act(xa11y, native, attached, request);
+      } finally {
+        lastInputAt = performance.now();
+      }
     }
     stage("element_tree");
     return await takeSnapshot(native, attached, request, stage);

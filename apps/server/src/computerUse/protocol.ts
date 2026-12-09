@@ -362,7 +362,7 @@ export class ComputerUseError extends Schema.TaggedError<ComputerUseError>()("Co
       case "input_requires_foreground":
         return "This step needs the user's real pointer (foreground: true), and the target was not reachable: the app is not frontmost, has no window there, or another window covers the target. Prefer an accessibility step (click on an element listing press, type, press, menu, perform) or the same pointer step without foreground; those run in the background. Otherwise ask the user to bring the app forward, then take a fresh snapshot.";
       case "password_field":
-        return "A password field has focus, and agents never type into password fields. Ask the user to complete it, or press Tab or Escape to leave it.";
+        return "A password field has focus, and agents never type into password fields. Typing stops there, so text before a Tab or Return in the same step may already be typed. Ask the user to complete it, or press Tab or Escape to leave it.";
       case "invalid_point":
         return "A step's x, y and a drag target's x, y are pixels of the app's latest window image and must lie inside it. Take computer_snapshot with includeImage=true and read coordinates from that image.";
       case "menu_not_found":
