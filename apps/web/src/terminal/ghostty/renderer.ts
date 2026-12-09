@@ -268,6 +268,12 @@ export function renderGhosttySnapshot(options: {
   const focused = options.focused ?? true;
   const selectionBackground = options.selectionBackground ?? DEFAULT_SELECTION_BACKGROUND;
   const hoveredLinkRange = options.hoveredLinkRange ?? null;
+  const inHoveredLink = (row: number, column: number) =>
+    hoveredLinkRange !== null &&
+    row >= hoveredLinkRange.start.y &&
+    row <= hoveredLinkRange.end.y &&
+    (row > hoveredLinkRange.start.y || column >= hoveredLinkRange.start.x) &&
+    (row < hoveredLinkRange.end.y || column <= hoveredLinkRange.end.x);
   const originY = options.originY ?? padding;
   // Rows start on whole device pixels and clear the full canvas width, so repainting
   // a row replaces every pixel the last frame drew in it, including a cursor's edges.
@@ -299,7 +305,6 @@ export function renderGhosttySnapshot(options: {
   }
 
   context.textBaseline = "alphabetic";
-  let cursorLink = false;
   for (const rowIndex of rowsToDraw) {
     const row = snapshot.rowData[rowIndex];
     if (!row) continue;
@@ -400,14 +405,8 @@ export function renderGhosttySnapshot(options: {
     for (let column = 0; column < row.cells.length; column += 1) {
       const cell = row.cells[column];
       if (!cell || cell.invisible) continue;
-      const hoveredLink =
-        hoveredLinkRange !== null &&
-        rowIndex >= hoveredLinkRange.start.y &&
-        rowIndex <= hoveredLinkRange.end.y &&
-        (rowIndex > hoveredLinkRange.start.y || column >= hoveredLinkRange.start.x) &&
-        (rowIndex < hoveredLinkRange.end.y || column <= hoveredLinkRange.end.x);
+      const hoveredLink = inHoveredLink(rowIndex, column);
       if (!cell.underline && !cell.strikethrough && !cell.overline && !hoveredLink) continue;
-      if (rowIndex === snapshot.cursorY && column === snapshot.cursorX) cursorLink = hoveredLink;
       const left = padding + column * metrics.width;
       const underline = cell.underline || hoveredLink;
       if (underline && cell.underlineColor) {
@@ -477,7 +476,8 @@ export function renderGhosttySnapshot(options: {
         }
       }
       if (cell && !cell.invisible) {
-        fillCellDecorations(context, cell, cell.underline || cursorLink, left, top, width, metrics);
+        const underline = cell.underline || inHoveredLink(snapshot.cursorY, snapshot.cursorX);
+        fillCellDecorations(context, cell, underline, left, top, width, metrics);
       }
     }
   }
