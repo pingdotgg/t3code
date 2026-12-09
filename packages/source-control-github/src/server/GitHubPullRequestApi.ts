@@ -2287,6 +2287,7 @@ export const make = Effect.gen(function* () {
         let author: PullRequestActor | null = null;
         let commits: ReadonlyArray<PullRequestCommit> = [];
         let nonMergeCommitIds: ReadonlyArray<string> = [];
+        let reviewThreadCount = 0;
         const remarks: PullRequestComment[] = [];
         let commentsAfter: string | null = null;
         let reviewsAfter: string | null = null;
@@ -2316,6 +2317,7 @@ export const make = Effect.gen(function* () {
             author = read.author ?? null;
             commits = read.commits ?? [];
             nonMergeCommitIds = read.nonMergeCommitIds;
+            reviewThreadCount = read.reviewThreadCount;
           }
           remarks.push(...read.remarks);
           commentsAfter = read.nextCommentsCursor;
@@ -2351,6 +2353,7 @@ export const make = Effect.gen(function* () {
           ),
           commits: commits.map((commit) => ({ ...commit, ...commitStats.get(commit.oid) })),
           truncated: commentsAfter !== null || reviewsAfter !== null,
+          reviewThreadCount,
         } satisfies GitHubPullRequestActivity;
       },
     ),

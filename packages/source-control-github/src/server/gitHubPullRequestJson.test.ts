@@ -456,6 +456,7 @@ describe("pull request detail decoding", () => {
         repository: {
           pullRequest: {
             author: null,
+            reviewThreads: { totalCount: 0 },
             comments: {
               pageInfo: { hasNextPage: false, endCursor: null },
               nodes: ((raw["comments"] ?? []) as ReadonlyArray<Record<string, unknown>>).map(

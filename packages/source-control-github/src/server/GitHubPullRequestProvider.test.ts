@@ -584,6 +584,7 @@ describe("getChangeRequest commits", () => {
             },
           ],
           truncated: false,
+          reviewThreadCount: 1,
         }),
       listReviewThreadComments: () => Effect.succeed({ ...baseThreadComments, commits }),
     });
@@ -634,10 +635,47 @@ describe("getChangeRequestActivity", () => {
   const failingThreadRead = (error: GitHubPullRequestApi.GitHubPullRequestApiError) =>
     Layer.mock(GitHubPullRequestApi.GitHubPullRequestApi)({
       getPullRequestActivity: () =>
-        Effect.succeed({ author: null, comments: [], commits: [], truncated: false }),
+        Effect.succeed({
+          author: null,
+          comments: [],
+          commits: [],
+          truncated: false,
+          reviewThreadCount: 1,
+        }),
       listReviewThreadComments: () => Effect.fail(error),
     });
   const retryAt = 1_900_000_000_000;
+
+  it.effect("skips the review-threads read when the activity reports no threads", () =>
+    Effect.gen(function* () {
+      let threadReads = 0;
+      const layer = Layer.mock(GitHubPullRequestApi.GitHubPullRequestApi)({
+        getPullRequestActivity: () =>
+          Effect.succeed({
+            author: null,
+            comments: [],
+            commits: [],
+            truncated: false,
+            reviewThreadCount: 0,
+          }),
+        listReviewThreadComments: () =>
+          Effect.sync(() => {
+            threadReads += 1;
+            throw new Error("listReviewThreadComments must not run without review threads");
+          }),
+      });
+      const provider = yield* make.pipe(Effect.provide(layer));
+      const detail = yield* provider.getChangeRequestActivity({
+        cwd: "/w",
+        repository: "acme/web",
+        host: "github.com",
+        number: 7,
+      });
+      expect(threadReads).toBe(0);
+      expect(detail.reviewThreads).toEqual([]);
+      expect(detail.reviewThreadsTruncated).toBe(false);
+    }),
+  );
 
   it.effect.each([
     {

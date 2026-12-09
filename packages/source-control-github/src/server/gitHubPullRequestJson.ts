@@ -407,6 +407,7 @@ export interface GitHubPullRequestActivity {
   readonly comments: ReadonlyArray<PullRequestComment>;
   readonly commits: ReadonlyArray<PullRequestCommit>;
   readonly truncated: boolean;
+  readonly reviewThreadCount: number;
 }
 
 /** GitHub returns endCursor even on the last page; hasNextPage is authoritative. */
@@ -1236,6 +1237,7 @@ export interface GitHubPullRequestActivityPage {
   readonly remarks: ReadonlyArray<PullRequestComment>;
   readonly nextCommentsCursor: string | null;
   readonly nextReviewsCursor: string | null;
+  readonly reviewThreadCount: number;
 }
 
 export function toPullRequestActivityPage(
@@ -1264,6 +1266,7 @@ export function toPullRequestActivityPage(
     remarks: toComments({ comments: nodesOf(pr.comments), reviews: nodesOf(pr.reviews) }),
     nextCommentsCursor: nextCursorOf(pr.comments?.pageInfo),
     nextReviewsCursor: nextCursorOf(pr.reviews?.pageInfo),
+    reviewThreadCount: pr.reviewThreads?.totalCount ?? 0,
   };
 }
 

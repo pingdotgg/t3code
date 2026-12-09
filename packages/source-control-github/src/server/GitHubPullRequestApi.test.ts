@@ -893,6 +893,7 @@ layer("GitHubPullRequestApi.layer", (it) => {
                   repository: {
                     pullRequest: {
                       author: null,
+                      reviewThreads: { totalCount: 0 },
                       comments: { nodes: [], pageInfo: lastPage },
                       reviews: { nodes: [], pageInfo: lastPage },
                       commits: {

@@ -333,6 +333,11 @@ query PullRequestActivity(
           }
         }
       }
+      # A bare totalCount costs nothing (no pagination arguments, no traversal) and lets the
+      # activity read skip the review-threads query entirely when there are no threads.
+      reviewThreads {
+        totalCount
+      }
     }
   }
 }
