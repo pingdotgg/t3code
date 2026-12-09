@@ -1,3 +1,4 @@
+import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 import { ThreadId } from "./baseSchemas.ts";
@@ -33,6 +34,10 @@ export const DesktopPolicyGetResult = Schema.Struct({
   level: DesktopLevel,
   allowlist: Schema.Array(Schema.String),
   sensitiveApps: Schema.Array(Schema.String),
+  // Older servers predate the list; an empty one keeps Desktop Control settings loading.
+  sensitiveOrigins: Schema.Array(Schema.String).pipe(
+    Schema.withDecodingDefault(Effect.succeed([])),
+  ),
   screenshotConsent: Schema.Boolean,
   runtime: DesktopRuntimeStatus,
 });
@@ -47,6 +52,7 @@ export type DesktopPolicySetLevelInput = typeof DesktopPolicySetLevelInput.Type;
 export const DesktopPolicySetListsInput = Schema.Struct({
   allowlist: Schema.optionalKey(Schema.Array(Schema.String)),
   sensitiveApps: Schema.optionalKey(Schema.Array(Schema.String)),
+  sensitiveOrigins: Schema.optionalKey(Schema.Array(Schema.String)),
 });
 export type DesktopPolicySetListsInput = typeof DesktopPolicySetListsInput.Type;
 
