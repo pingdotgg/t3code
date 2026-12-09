@@ -24,17 +24,18 @@ export function issueFilterLabelChoices(
   query: string,
 ): ReadonlyArray<IssueLabelChoice> {
   const needle = query.trim().toLowerCase();
+  const picked = new Set(selected);
   const knownNames = new Set(known.map((label) => label.name));
   // Unoffered picks lead so one the tracker's first page lacks can still be seen and cleared.
   const combined: ReadonlyArray<IssueLabelChoice> = [
-    ...[...new Set(selected)]
+    ...[...picked]
       .filter((name) => !knownNames.has(name))
       .map((name) => ({ name, description: null, color: null })),
     ...known,
   ];
   return combined
     .filter((label) => matchesIssueFilterQuery(needle, label.name, label.description))
-    .slice(0, VISIBLE_CHOICES);
+    .filter((label, index) => index < VISIBLE_CHOICES || picked.has(label.name));
 }
 
 /** People the tracker's own search found match whatever the query reads, such as an email. */
@@ -51,12 +52,12 @@ export function issueFilterAssigneeChoices(
     ...(selected !== undefined && !listed.has(selected) && !found.has(selected)
       ? [{ login: selected, name: null }]
       : []),
-    ...known,
-    ...searched.filter((actor) => !listed.has(actor.login)),
+    ...searched,
+    ...known.filter((actor) => !found.has(actor.login)),
   ];
   return combined
     .filter(
       (actor) => found.has(actor.login) || matchesIssueFilterQuery(needle, actor.login, actor.name),
     )
-    .slice(0, VISIBLE_CHOICES);
+    .filter((actor, index) => index < VISIBLE_CHOICES || actor.login === selected);
 }
