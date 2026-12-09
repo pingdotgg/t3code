@@ -33,6 +33,10 @@ vi.mock(import("../../state/threads"), async (original) => {
       ...actual.environmentThreadShells,
       threadShellAtom: ((ref: { threadId: string }) => shellAtom(ref.threadId)) as never,
     },
+    environmentThreadDetails: {
+      ...actual.environmentThreadDetails,
+      quietThreadAtom: ((ref: { threadId: string }) => detailAtom(ref.threadId)) as never,
+    },
   };
 });
 
@@ -43,6 +47,9 @@ import { useComposerSelection } from "./useComposerSelection";
 
 // Kept alive so a shell set before the hook mounts is still there when it saves a pick.
 const shellAtom = Atom.family((_threadId: string) => Atom.make<unknown>(null).pipe(Atom.keepAlive));
+const detailAtom = Atom.family((_threadId: string) =>
+  Atom.make<unknown>(null).pipe(Atom.keepAlive),
+);
 
 function setup() {
   const setModelSelection = vi.fn<(value: unknown) => Promise<AtomCommandResult<void, unknown>>>();
@@ -134,6 +141,35 @@ it("saves a re-picked model again when its first save failed", async () => {
     },
   });
   await vi.waitFor(() => expect(setModelSelection.mock.calls).toEqual([[autoSave], [autoSave]]));
+});
+
+it("saves a model pick on a thread loaded only as detail", async () => {
+  const { setModelSelection } = setup();
+  setModelSelection.mockResolvedValue(AsyncResult.success(undefined));
+  const thread = cursorThread("thread-detail-only");
+  appAtomRegistry.set(detailAtom(thread.id), { projection: { thread } });
+  await using _screen = await render(
+    <AppAtomRegistryProvider>
+      <Picker thread={thread} runtime={null} model="auto-smart" />
+    </AppAtomRegistryProvider>,
+  );
+  await page.getByRole("button", { name: "Pick the model" }).click();
+
+  await vi.waitFor(() =>
+    expect(setModelSelection).toHaveBeenCalledWith(
+      expect.objectContaining({
+        input: {
+          threadId: thread.id,
+          modelSelection: expect.objectContaining({ instanceId: cursor, model: "auto-smart" }),
+        },
+      }),
+    ),
+  );
+  await setModelSelection.mock.results[0]?.value;
+  const draft = useComposerDraftStore
+    .getState()
+    .getComposerDraft(scopeThreadRef(environmentId, thread.id));
+  expect(draft?.modelSelectionExplicit).toBe(true);
 });
 
 it("keeps a queued edit's model pick in its own draft", async () => {

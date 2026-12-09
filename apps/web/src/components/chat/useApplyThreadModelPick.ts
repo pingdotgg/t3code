@@ -10,7 +10,11 @@ import {
 import { useContext } from "react";
 
 import { type ComposerThreadTarget, useComposerDraftStore } from "../../composerDraftStore";
-import { environmentThreadShells, threadEnvironment } from "../../state/threads";
+import {
+  environmentThreadDetails,
+  environmentThreadShells,
+  threadEnvironment,
+} from "../../state/threads";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 
@@ -26,7 +30,9 @@ export function useApplyThreadModelPick() {
     const draft = store.draftsByThreadKey[scopedThreadKey(target)];
     if (!draft?.modelSelectionExplicit || !draft.activeProvider) return;
     const pick = draft.modelSelectionByProvider[draft.activeProvider];
-    const thread = registry.get(environmentThreadShells.threadShellAtom(target));
+    const shell = registry.get(environmentThreadShells.threadShellAtom(target));
+    const thread =
+      shell ?? registry.get(environmentThreadDetails.quietThreadAtom(target))?.projection.thread;
     if (!pick || !thread || store.draftThreadsByThreadKey[scopedThreadKey(target)]) return;
     // Another instance replaces the live session, which may hold an open question; that pick
     // still waits for a sent message.
@@ -36,7 +42,8 @@ export function useApplyThreadModelPick() {
       input: { threadId: target.threadId, modelSelection: pick },
     });
     if (result._tag === "Success") {
-      useComposerDraftStore.getState().releaseModelSelection(target, pick);
+      // The optimistic update patches only the shell, so a detail-only thread keeps its pick.
+      if (shell) useComposerDraftStore.getState().releaseModelSelection(target, pick);
     } else if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
       const error = squashAtomCommandFailure(result);
       toastManager.add(

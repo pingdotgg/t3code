@@ -14,7 +14,7 @@ import { m } from "../i18n/messages";
 import { appAtomRegistry } from "./atom-registry";
 import { activeComposerDraftKey, getQueuedRunEdit, isQueuedRunEditSaving } from "./queued-run-edit";
 import { readEnvironmentScope } from "./session";
-import { environmentThreadShells, threadEnvironment } from "./threads";
+import { environmentThreadDetails, environmentThreadShells, threadEnvironment } from "./threads";
 import {
   releaseComposerDraftModelSelection,
   updateComposerDraftSettings,
@@ -40,7 +40,9 @@ export function selectThreadModel(
   if (draftKey !== threadKey && isQueuedRunEditSaving(threadKey)) return;
   updateComposerDraftSettings(draftKey, { modelSelection });
   if (draftKey !== threadKey) return;
-  const thread = appAtomRegistry.get(environmentThreadShells.threadShellAtom(ref));
+  const shell = appAtomRegistry.get(environmentThreadShells.threadShellAtom(ref));
+  const thread =
+    shell ?? appAtomRegistry.get(environmentThreadDetails.quietThreadAtom(ref))?.projection.thread;
   // Another instance replaces the live session, which may hold an open question; that pick
   // still waits for a sent message.
   if (
@@ -57,7 +59,8 @@ export function selectThreadModel(
   ).then((result) => {
     // Released on the reply, so a later change from another client shows.
     if (result._tag === "Success") {
-      releaseComposerDraftModelSelection(threadKey, modelSelection);
+      // The optimistic update patches only the shell, so a detail-only thread keeps its pick.
+      if (shell) releaseComposerDraftModelSelection(threadKey, modelSelection);
     } else {
       const error = squashAtomCommandFailure(result);
       Dialog.alert(
