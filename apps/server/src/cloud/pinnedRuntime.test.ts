@@ -250,6 +250,47 @@ it.layer(NodeServices.layer)("ensurePinnedRuntimeInstalled", (it) => {
     }),
   );
 
+  it.effect("reconnects a release archive download that trickles far below a usable rate", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-pinned-trickle-" });
+      const checksums = yield* validChecksums;
+      const archiveRequested = yield* Deferred.make<void>();
+      const ranges: Array<string | undefined> = [];
+      yield* ensurePinnedRuntimeInstalled({
+        baseDir,
+        version,
+        fs,
+        path,
+        platform: "linux",
+        arch: "x64",
+        httpClient: HttpClient.make((request) => {
+          if (request.url.endsWith("/SHA256SUMS")) {
+            return Effect.succeed(HttpClientResponse.fromWeb(request, new Response(checksums)));
+          }
+          ranges.push(request.headers["range"]);
+          Deferred.doneUnsafe(archiveRequested, Effect.void);
+          const response = HttpClientResponse.fromWeb(
+            request,
+            new Response(archiveBytes, { headers: { "content-length": "180862165" } }),
+          );
+          // One byte every 30 seconds never trips the one-minute stall bound.
+          const trickle = Stream.tick("30 seconds").pipe(Stream.map(() => new Uint8Array(1)));
+          return Effect.succeed<HttpClientResponse.HttpClientResponse>(
+            Object.create(response, { stream: { value: trickle } }),
+          );
+        }),
+        runner: extractingRunner(fs, path),
+        validate: () => Effect.void,
+      }).pipe(Effect.forkScoped);
+      yield* Deferred.await(archiveRequested);
+      yield* TestClock.adjust(Duration.minutes(10));
+      assert.isAbove(ranges.length, 1, "the trickling connection was never replaced");
+      assert.match(ranges[1] ?? "", /^bytes=\d+-$/);
+    }),
+  );
+
   it.effect("refuses an archive whose checksum does not match the release", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
