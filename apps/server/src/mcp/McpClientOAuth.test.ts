@@ -7,6 +7,7 @@ import { assert, it } from "@effect/vitest";
 import type { ResolvedMcpServer } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
@@ -448,5 +449,46 @@ it.effect("authenticates a confidential client with Basic when the server lists 
     assert.deepStrictEqual(mock.tokenRequests, [
       { grant: "authorization_code", basic: true, secretInBody: false },
     ]);
+  }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
+it.live("answers without sign-in in time when the server holds a GET open as an event stream", () =>
+  Effect.gen(function* () {
+    // Like @storybook/mcp behind a buffering host: HEAD is 405, GET never sends headers.
+    const base = yield* Effect.acquireRelease(
+      Effect.promise(
+        () =>
+          new Promise<{ readonly url: string; readonly close: () => void }>((resolve) => {
+            const server = NodeHttp.createServer((request, response) => {
+              if ((request.url ?? "") !== "/mcp") {
+                response.writeHead(404);
+                return response.end();
+              }
+              if (request.method === "HEAD") {
+                response.writeHead(405);
+                return response.end();
+              }
+            });
+            server.listen(0, "127.0.0.1", () =>
+              resolve({
+                url: `http://127.0.0.1:${(server.address() as { port: number }).port}/mcp`,
+                close: () => {
+                  server.closeAllConnections();
+                  server.close();
+                },
+              }),
+            );
+          }),
+      ),
+      (server) => Effect.sync(server.close),
+    );
+    const oauth = yield* McpClientOAuth.McpClientOAuth;
+    const server: ResolvedMcpServer = {
+      name: "streaming",
+      transport: { type: "http", url: base.url, headers: [] },
+    };
+    // Settings → Tools gives a status check ten seconds before showing "unreachable".
+    const status = yield* oauth.status(server).pipe(Effect.timeoutOption("10 seconds"));
+    assert.deepStrictEqual(status, Option.some("noSignIn"));
   }).pipe(Effect.scoped, Effect.provide(layer)),
 );
