@@ -147,6 +147,52 @@ function psiAverage(text: string, kind: "some" | "full", window: "avg10" | "avg6
   return value === undefined ? null : Number(value);
 }
 
+/** Work the kernel is waiting on right now, for block devices and for filesystems that have none. */
+interface IoReading {
+  readonly at: number;
+  /** Per block device, the milliseconds it has had requests in flight (`io_ticks`). */
+  readonly busyMs: ReadonlyMap<string, number>;
+  /** Requests a block device, an NFS or SMB server, or a FUSE daemon has yet to answer. */
+  readonly inFlight: number;
+}
+
+const FUSE_CONNECTIONS = "/sys/fs/fuse/connections";
+const SUNRPC_TRANSPORTS = "/sys/kernel/sunrpc/xprt-switches";
+
+function parseDiskstats(text: string) {
+  const busyMs = new Map<string, number>();
+  let inFlight = 0;
+  for (const line of text.split("\n")) {
+    // major, minor and name, then the counters: the 9th is requests in flight, the 10th io_ticks.
+    const fields = line.trim().split(/\s+/);
+    const ticks = Number(fields[12]);
+    if (fields[2] === undefined || !Number.isFinite(ticks)) continue;
+    busyMs.set(fields[2], ticks);
+    inFlight += Number(fields[11]) || 0;
+  }
+  return { busyMs, inFlight };
+}
+
+/**
+ * The share of the time between two readings that storage had work in flight. `io_ticks` grows only
+ * as requests start and finish, so a request in flight at both readings (a hung disk, an
+ * unreachable server) counts as the whole time.
+ */
+function ioBusyBetween(before: IoReading | null, after: IoReading | null): number | null {
+  if (before === null || after === null) return null;
+  const elapsed = after.at - before.at;
+  if (elapsed <= 0 || elapsed > CPU_SAMPLE_MAX_AGE_MS) return null;
+  if (before.inFlight > 0 && after.inFlight > 0) return 1;
+  let busiest = 0;
+  for (const [device, ticks] of after.busyMs) {
+    const earlier = before.busyMs.get(device);
+    if (earlier !== undefined && ticks > earlier) {
+      busiest = Math.max(busiest, (ticks - earlier) / elapsed);
+    }
+  }
+  return Math.min(1, busiest);
+}
+
 export interface PressureSample {
   /** Linux PSI avg10 percentages for memory: the host's, or the server cgroup's without the slice. */
   readonly memorySome: number | null;
@@ -163,6 +209,8 @@ export interface PressureSample {
   readonly loadPerCpu: number | null;
   /** Share of CPU time idle since the previous sample. */
   readonly cpuIdle: number | null;
+  /** Share of the time since the previous reading that storage had requests in flight. */
+  readonly ioBusy: number | null;
   readonly diskFreeBytes: number | null;
   readonly diskTotalBytes: number | null;
 }
@@ -180,6 +228,7 @@ const RANK = { none: 0, elevated: 1, severe: 2 } as const;
 // A level is left only well below where it was entered, so it does not flicker.
 const EXIT_RATIO = 0.4;
 const SATURATED_CPU_IDLE = 0.1;
+const BUSY_IO = 0.1;
 const SHORT_MEMORY_SHARE = 0.1;
 const GiB = 1024 ** 3;
 
@@ -216,6 +265,21 @@ function whileCpusBusy(
     idle < (RANK[previous] >= RANK[at] ? SATURATED_CPU_IDLE / EXIT_RATIO : SATURATED_CPU_IDLE);
   if (level === "severe" && busy("severe")) return "severe";
   return level !== "none" && busy("elevated") ? "elevated" : "none";
+}
+
+const ioPsiLevel = (previous: HostPressureLevel, ioFull: number) => grade(previous, ioFull, 10, 30);
+
+/**
+ * Stalled IO counts only while storage has requests in flight, with the same hysteresis. The
+ * kernel also counts a thread idling in io_uring with a request pending as waiting on IO, so a
+ * terminal whose event loop does that holds IO PSI near 100% beside idle storage.
+ */
+function whileIoInFlight(
+  previous: HostPressureLevel,
+  level: HostPressureLevel,
+  busy: number,
+): HostPressureLevel {
+  return busy >= (previous === "none" ? BUSY_IO : BUSY_IO * EXIT_RATIO) ? level : "none";
 }
 
 function diskLevel(previous: HostPressureLevel, free: number, total: number): HostPressureLevel {
@@ -272,7 +336,12 @@ export function nextPressureLevels(
             sample.cpuIdle,
           )
         : previous.cpu;
-  const io = sample.ioFull === null ? previous.io : grade(previous.io, sample.ioFull, 10, 30);
+  const io =
+    sample.ioFull === null
+      ? previous.io
+      : sample.ioBusy === null
+        ? ioPsiLevel(previous.io, sample.ioFull)
+        : whileIoInFlight(previous.io, ioPsiLevel(previous.io, sample.ioFull), sample.ioBusy);
   const disk =
     sample.diskFreeBytes === null || sample.diskTotalBytes === null
       ? previous.disk
@@ -620,12 +689,44 @@ const make = Effect.fn("makeHostResources")(function* () {
   const lastSampledAt = yield* Ref.make<number | null>(null);
   const unreadSamples = yield* Ref.make({ memory: 0, cpu: 0, io: 0, disk: 0 });
   const lastHostCpu = yield* Ref.make<CpuReading | null>(null);
+  const lastIo = yield* Ref.make<IoReading | null>(null);
   const lastAgentCpu = yield* Ref.make<{
     readonly at: number;
     readonly usage: ReadonlyMap<string, number>;
   } | null>(null);
 
   const readFile = (path: string) => fs.readFileString(path).pipe(Effect.orElseSucceed(() => ""));
+
+  const readCounters = (directory: string, file: string, pattern: RegExp) =>
+    fs.readDirectory(directory).pipe(
+      Effect.orElseSucceed((): ReadonlyArray<string> => []),
+      Effect.flatMap(
+        Effect.forEach(
+          (entry) =>
+            readFile(`${directory}/${entry}/${file}`).pipe(
+              Effect.map((text) => cgroupNumber(text, pattern) ?? 0),
+            ),
+          { concurrency: MAX_IN_FLIGHT_PRIMARY_PROBES },
+        ),
+      ),
+      Effect.map((counts) => counts.reduce((sum, count) => sum + count, 0)),
+    );
+
+  // Network and FUSE filesystems have no block device, so their unanswered requests are counted
+  // where each keeps them. A FUSE connection another user mounted cannot be read and counts none.
+  const readIo = Effect.gen(function* () {
+    const disks = parseDiskstats(yield* readFile("/proc/diskstats"));
+    if (disks.busyMs.size === 0) return null;
+    const nfs = yield* readCounters(SUNRPC_TRANSPORTS, "xprt_switch_info", /^queue_len=(\d+)$/m);
+    const fuse = yield* readCounters(FUSE_CONNECTIONS, "waiting", /^(\d+)$/m);
+    const smb =
+      cgroupNumber(yield* readFile("/proc/fs/cifs/Stats"), /^Operations \(MIDs\): (\d+)$/m) ?? 0;
+    return {
+      at: yield* Clock.currentTimeMillis,
+      busyMs: disks.busyMs,
+      inFlight: disks.inFlight + nfs + fuse + smb,
+    } satisfies IoReading;
+  });
 
   // cgroup v2 only; the server's own cgroup, which is `/` inside a container.
   const serverCgroup = Effect.gen(function* () {
@@ -983,6 +1084,21 @@ const make = Effect.fn("makeHostResources")(function* () {
       cpuIdle = cpuIdleBetween(earlier, hostCpu);
     }
     yield* Ref.set(lastHostCpu, hostCpu);
+    const ioFull = psiAverage(ioPsi, "full", "avg60");
+    let ioBusy: number | null = null;
+    // As for CPU, a level IO PSI would raise is checked against what storage is doing.
+    if (ioFull !== null && ioPsiLevel(previous.io, ioFull) !== "none") {
+      let io = yield* readIo;
+      ioBusy = ioBusyBetween(yield* Ref.get(lastIo), io);
+      if (ioBusy === null && io !== null) {
+        // A full second: a shorter look takes one journal flush on an idle disk for a busy one.
+        const earlier = io;
+        yield* Effect.sleep("1 second");
+        io = yield* readIo;
+        ioBusy = ioBusyBetween(earlier, io);
+      }
+      yield* Ref.set(lastIo, io);
+    }
     const disk = yield* diskSpace;
     const sample: PressureSample = {
       memorySome: psiAverage(memoryPsi, "some", "avg10"),
@@ -994,9 +1110,10 @@ const make = Effect.fn("makeHostResources")(function* () {
           : Number(memoryAvailable) / Number(memoryTotal),
       darwinMemoryLevel,
       cpuSome,
-      ioFull: psiAverage(ioPsi, "full", "avg60"),
+      ioFull,
       loadPerCpu,
       cpuIdle,
+      ioBusy,
       diskFreeBytes: disk?.free ?? null,
       diskTotalBytes: disk?.total ?? null,
     };
