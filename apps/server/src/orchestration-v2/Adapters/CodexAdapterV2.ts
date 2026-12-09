@@ -5,6 +5,7 @@ import {
   revertCodexThread,
   revertCodexThreadAfterTurn,
   revertCodexThreadFromKnownTurns,
+  revertCodexThreadToImportedPrefix,
 } from "../../provider/CodexThreadRevert.ts";
 import { historyResponseItems } from "@t3tools/provider-core/server/handoffBudget";
 import { makeProviderTextDeltaCoalescer } from "./ProviderTextDeltaCoalescer.ts";
@@ -10077,6 +10078,9 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               const threadId = yield* getNativeThreadId(threadInput.providerThread);
               const rollbackTurns = yield* resolveCodexRollbackTurns(threadInput);
               const numTurns = rollbackTurns.length;
+              const preserveImportedPrefix =
+                threadInput.target.type === "thread_start" &&
+                threadInput.target.preserveImportedPrefix === true;
               const nativeConversationHeadRef =
                 threadInput.target.type === "provider_turn"
                   ? threadInput.target.providerTurn.nativeTurnRef
@@ -10085,7 +10089,9 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 return {
                   providerThread: {
                     ...threadInput.providerThread,
-                    nativeConversationHeadRef,
+                    nativeConversationHeadRef: preserveImportedPrefix
+                      ? threadInput.providerThread.nativeConversationHeadRef
+                      : nativeConversationHeadRef,
                     status: "idle" as const,
                   },
                   messages: [],
@@ -10096,6 +10102,13 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               const nativeTurnIds = rollbackTurns.flatMap(
                 (turn) => turn.nativeTurnRef?.nativeId ?? [],
               );
+              if (preserveImportedPrefix && nativeTurnIds.length !== numTurns) {
+                return yield* new ProviderAdapter.ProviderAdapterRollbackThreadError({
+                  driver: CODEX_PROVIDER,
+                  providerThreadId: threadInput.providerThread.id,
+                  cause: "A discarded T3 turn has no recorded native Codex turn ID.",
+                });
+              }
               if (keptNativeTurnId === null && nativeTurnIds.length === 0) {
                 return yield* new ProviderAdapter.ProviderAdapterRollbackThreadError({
                   driver: CODEX_PROVIDER,
@@ -10223,13 +10236,18 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                   }),
                 });
               }
-              const response = yield* ensureInitialized.pipe(
-                Effect.andThen(
-                  keptNativeTurnId === null
-                    ? revertCodexThreadFromKnownTurns(client, threadId, nativeTurnIds)
-                    : revertCodexThreadAfterTurn(client, threadId, keptNativeTurnId, numTurns),
-                ),
-              );
+              const imported = preserveImportedPrefix
+                ? yield* revertCodexThreadToImportedPrefix(client, threadId, nativeTurnIds)
+                : undefined;
+              const response =
+                imported?.response ??
+                (yield* ensureInitialized.pipe(
+                  Effect.andThen(
+                    keptNativeTurnId === null
+                      ? revertCodexThreadFromKnownTurns(client, threadId, nativeTurnIds)
+                      : revertCodexThreadAfterTurn(client, threadId, keptNativeTurnId, numTurns),
+                  ),
+                ));
               turnTokenUsageByThread.delete(threadId);
               return {
                 providerThread: {
@@ -10239,7 +10257,14 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                     nativeId: response.thread.id,
                     strength: "strong" as const,
                   },
-                  nativeConversationHeadRef,
+                  nativeConversationHeadRef:
+                    imported === undefined
+                      ? nativeConversationHeadRef
+                      : {
+                          driver: CODEX_PROVIDER,
+                          nativeId: imported.retainedNativeTurnId,
+                          strength: "strong" as const,
+                        },
                   status: "idle" as const,
                   updatedAt: codexTimestamp(response.thread.updatedAt),
                 },

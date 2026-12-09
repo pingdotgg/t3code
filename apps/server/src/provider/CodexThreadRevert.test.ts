@@ -7,6 +7,7 @@ import {
   revertCodexThread,
   revertCodexThreadAfterTurn,
   revertCodexThreadFromKnownTurns,
+  revertCodexThreadToImportedPrefix,
 } from "./CodexThreadRevert.ts";
 
 const page = (
@@ -163,6 +164,89 @@ it.effect("rewinds from the oldest known turn across pages and keeps older turns
           },
           { type: "emit_inbound", frame: { id: 6, error: { code: -32603, message: "read only" } } },
         ],
+      }),
+    ),
+  ),
+);
+
+it.effect("uses the first T3 turn as the revert boundary and keeps the imported prefix", () =>
+  Effect.gen(function* () {
+    const client = yield* CodexClient.CodexAppServerClient;
+    const result = yield* revertCodexThreadToImportedPrefix(client, "thread", [
+      "first-t3",
+      "second-t3",
+    ]);
+    assert.equal(result.retainedNativeTurnId, "last-imported");
+  }).pipe(
+    Effect.provide(
+      CodexReplay.layerReplay({
+        provider: "codex",
+        protocol: "codex.app-server",
+        version: "test",
+        scenario: "revert-imported-prefix",
+        entries: [
+          ...page(1, null, 100, ["second-t3", "first-t3"], "prefix"),
+          ...page(2, "prefix", 100, ["last-imported"], null),
+          {
+            type: "expect_outbound",
+            frame: {
+              id: 3,
+              method: "thread/revert",
+              params: { threadId: "thread", beforeTurnId: "first-t3" },
+            },
+          },
+          {
+            type: "emit_inbound",
+            frame: {
+              id: 3,
+              result: {
+                thread: {
+                  id: "thread",
+                  sessionId: "thread",
+                  forkedFromId: null,
+                  projectId: null,
+                  preview: "",
+                  ephemeral: false,
+                  modelProvider: "openai",
+                  createdAt: 1782622440,
+                  updatedAt: 1782622440,
+                  status: { type: "idle" },
+                  path: null,
+                  cwd: "/workspace",
+                  cliVersion: "0.169.0",
+                  source: "vscode",
+                  threadSource: null,
+                  agentNickname: null,
+                  agentRole: null,
+                  gitInfo: null,
+                  name: null,
+                  turns: [],
+                },
+              },
+            },
+          },
+        ],
+      }),
+    ),
+  ),
+);
+
+it.effect("rejects a Codex-only turn among the T3 turns before requesting a rewind", () =>
+  Effect.gen(function* () {
+    const client = yield* CodexClient.CodexAppServerClient;
+    const result = yield* revertCodexThreadToImportedPrefix(client, "thread", [
+      "first-t3",
+      "second-t3",
+    ]).pipe(Effect.flip);
+    assert.match(result.message, /does not end with the recorded T3 turns/);
+  }).pipe(
+    Effect.provide(
+      CodexReplay.layerReplay({
+        provider: "codex",
+        protocol: "codex.app-server",
+        version: "test",
+        scenario: "revert-imported-prefix-external-turn",
+        entries: page(1, null, 100, ["second-t3", "codex-only", "first-t3", "last-imported"], null),
       }),
     ),
   ),

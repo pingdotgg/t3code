@@ -874,6 +874,68 @@ describe("deriveAvailableRevertTurnCounts", () => {
     );
     expect([...available.values()].toSorted()).toEqual([0, 1, 3]);
   });
+
+  it("uses the first Codex run's real baseline after imported runs only for conversation rewind", () => {
+    const base = projection({ providerSessionId: ProviderSessionId.make("session") });
+    const rootNodeId = NodeId.make("first-native-root");
+    const scopeId = CheckpointScopeId.make("root");
+    const [imported, firstRun] = base.runs;
+    const state: typeof base = {
+      ...base,
+      providerThreads: base.providerThreads.map((thread) => ({
+        ...thread,
+        driver: ProviderDriverKind.make("codex"),
+        nativeThreadRef: {
+          driver: ProviderDriverKind.make("codex"),
+          nativeId: "native",
+          strength: "strong" as const,
+        },
+        firstRunOrdinal: 2,
+      })),
+      runs: [
+        { ...imported!, providerThreadId, activeAttemptId: null, checkpointId: null },
+        { ...firstRun!, providerThreadId, contextHandoffId: null, rootNodeId },
+      ],
+      checkpointScopes: [
+        {
+          id: scopeId,
+          threadId: base.thread.id,
+          runId: null,
+          nodeId: rootNodeId,
+          parentScopeId: null,
+          providerThreadId,
+          kind: "root_run",
+          ordinalWithinParent: 0,
+          advancesAppRunCount: true,
+          cwd: "/workspace",
+          createdAt: base.updatedAt,
+        },
+      ],
+      checkpoints: [
+        {
+          ...base.checkpoints[0]!,
+          id: CheckpointId.make("before-first-native"),
+          scopeId,
+          nodeId: rootNodeId,
+          runId: null,
+          appRunOrdinal: null,
+          ordinalWithinScope: 1,
+          status: "missing",
+          conversationOnly: true,
+        },
+        ...base.checkpoints.slice(1),
+      ],
+    };
+    const available = deriveAvailableRevertTurnCounts(state);
+    expect(available.get(imported!.id)).toBe(1);
+    const checkpoint = findRevertCheckpoint(state, 1);
+    expect(checkpoint?.id).toBe("before-first-native");
+    expect(checkpoint?.conversationOnly).toBe(true);
+    expect(rewindFileRestore({ projection: state, checkpoint, taskFolder: null })).toBeNull();
+    expect(
+      deriveAvailableRevertTurnCounts({ ...state, checkpointScopes: [] }).has(imported!.id),
+    ).toBe(false);
+  });
 });
 
 describe("deriveThreadPendingBackgroundTasks", () => {

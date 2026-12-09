@@ -4,6 +4,7 @@ import { replaceComposerContextReferences } from "@t3tools/shared/composerContex
 import { msg, plural, part } from "gt-react";
 import { m, type MessageResolver } from "../i18n/messages";
 import {
+  isImportedCodexRewindBaseline,
   findProviderHandoffAtRewindBoundary,
   type OrchestrationV2ProviderTurn,
   type RunAttemptId,
@@ -1792,13 +1793,24 @@ export function deriveAvailableRevertTurnCounts(projection: ThreadStructure | nu
     }
   }
   for (const run of projection.runs) {
-    if (
-      providerThread.firstRunOrdinal === run.ordinal + 1 &&
-      findProviderHandoffAtRewindBoundary(providerThread, run, projection.contextHandoffs)?.delivery
-        ?.status === "inline" &&
-      findRevertCheckpoint(projection, run.ordinal)?.conversationOnly
-    ) {
-      available.set(run.id, run.ordinal);
+    if (providerThread.firstRunOrdinal === run.ordinal + 1) {
+      const baseline = findRevertCheckpoint(projection, run.ordinal);
+      if (
+        baseline?.conversationOnly &&
+        (findProviderHandoffAtRewindBoundary(providerThread, run, projection.contextHandoffs)
+          ?.delivery?.status === "inline" ||
+          isImportedCodexRewindBaseline(
+            baseline,
+            projection.checkpointScopes.find((scope) => scope.id === baseline.scopeId),
+            providerThread,
+            run,
+            projection.runs.find(
+              (candidate) => candidate.ordinal === providerThread.firstRunOrdinal,
+            ),
+          ))
+      ) {
+        available.set(run.id, run.ordinal);
+      }
     }
     if (run.activeAttemptId === null || !captured.has(run.id)) continue;
     const attempt = attemptsById.get(run.activeAttemptId);

@@ -16075,14 +16075,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               "The preceding run has no file checkpoint. Rewind the conversation and keep file changes.",
           });
         }
-        const { rewindHandoff } = yield* mapDispatchError(command)(
+        const { rewindHandoff, importedCodexBoundary } = yield* mapDispatchError(command)(
           projectionStore.getCheckpointRollbackContext(command.threadId, {
             providerThreadId: providerThread.id,
             scopeId: command.scopeId,
             checkpointId: command.checkpointId,
           }),
         );
-        if (rewindHandoff?.delivery?.status !== "inline") {
+        if (rewindHandoff?.delivery?.status !== "inline" && !importedCodexBoundary) {
           return yield* new OrchestratorDispatchError({
             commandId: command.commandId,
             commandType: command.type,

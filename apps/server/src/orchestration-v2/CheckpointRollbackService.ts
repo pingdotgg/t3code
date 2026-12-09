@@ -179,7 +179,10 @@ export const layer: Layer.Layer<
         context;
       const restoreFiles = input.restoreFiles !== false;
       const { worktreePath, branch } = context.thread;
-      const taskFolder = worktreePath === null ? null : yield* taskFolders.find(worktreePath);
+      const taskFolder =
+        worktreePath === null || context.importedCodexBoundary
+          ? null
+          : yield* taskFolders.find(worktreePath);
       // A linked project folder is not a repository: it has no snapshot, by design.
       const linkedProjectFolder = taskFolder !== null && !taskFolder.projectIsWorktree;
       const invalidTarget = () =>
@@ -219,7 +222,11 @@ export const layer: Layer.Layer<
 
       const intermediateBaseline = isIntermediateCheckpointBaseline(checkpoint);
       const rewindHandoff = context.rewindHandoff;
-      if (intermediateBaseline && (restoreFiles || rewindHandoff?.delivery?.status !== "inline")) {
+      if (
+        intermediateBaseline &&
+        (restoreFiles ||
+          (rewindHandoff?.delivery?.status !== "inline" && !context.importedCodexBoundary))
+      ) {
         return yield* invalidTarget();
       }
       const targetOrdinal = checkpoint.appRunOrdinal ?? checkpoint.ordinalWithinScope;
@@ -229,6 +236,7 @@ export const layer: Layer.Layer<
               type: "thread_start",
               checkpointId: checkpoint.id,
               appRunOrdinal: 0,
+              ...(context.importedCodexBoundary ? { preserveImportedPrefix: true as const } : {}),
             }
           : yield* Effect.gen(function* () {
               const targetTurn =
@@ -305,7 +313,7 @@ export const layer: Layer.Layer<
               ),
             ),
         });
-      } else if (worktreePath != null && branch != null) {
+      } else if (worktreePath != null && branch != null && !context.importedCodexBoundary) {
         // Recreated only where the server would have made it, as turn start does.
         // A failed removal can leave the folder without its checkout; only a file restore replaces it.
         const leftover =

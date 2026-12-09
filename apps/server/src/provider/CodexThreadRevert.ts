@@ -125,3 +125,38 @@ export const revertCodexThreadFromKnownTurns = Effect.fn("revertCodexThreadFromK
       : yield* client.request("thread/revert", { threadId, beforeTurnId });
   },
 );
+
+/** Rewind only the exact suffix recorded by T3, keeping the prefix imported from Codex. */
+export const revertCodexThreadToImportedPrefix = Effect.fn("revertCodexThreadToImportedPrefix")(
+  function* (client: CodexRevertClient, threadId: string, nativeTurnIds: ReadonlyArray<string>) {
+    const historyMismatch = () =>
+      CodexErrors.CodexAppServerRequestError.internalError(
+        "Codex's current history does not end with the recorded T3 turns and a retained prefix.",
+        undefined,
+        { method: "thread/turns/list", operation: "decode-payload" },
+      );
+    const remaining = new Set(nativeTurnIds);
+    let beforeTurnId: string | undefined;
+    let cursor: string | null = null;
+    const visited = new Set<string | null>();
+    while (true) {
+      if (visited.has(cursor)) return yield* repeatedCursorError();
+      visited.add(cursor);
+      const page: CodexSchema.V2ThreadTurnsListResponse = yield* client.request(
+        "thread/turns/list",
+        { threadId, cursor, limit: 100, sortDirection: "desc", itemsView: "summary" },
+      );
+      for (const turn of page.data) {
+        if (remaining.size === 0 && beforeTurnId !== undefined) {
+          const response = yield* client.request("thread/revert", { threadId, beforeTurnId });
+          return { response, retainedNativeTurnId: turn.id };
+        }
+        if (!remaining.delete(turn.id)) return yield* historyMismatch();
+        beforeTurnId = turn.id;
+      }
+      cursor = page.nextCursor ?? null;
+      if (cursor === null) break;
+    }
+    return yield* historyMismatch();
+  },
+);

@@ -680,6 +680,7 @@ export type ProviderAdapterV2RollbackTarget =
       readonly type: "thread_start";
       readonly checkpointId: CheckpointId;
       readonly appRunOrdinal: 0;
+      readonly preserveImportedPrefix?: true;
     }
   | {
       readonly type: "provider_turn";

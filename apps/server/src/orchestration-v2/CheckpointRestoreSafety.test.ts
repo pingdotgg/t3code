@@ -35,8 +35,11 @@ it.effect.each([
   "sibling",
   "shared-provider",
   "conversation",
+  "imported-conversation",
 ] as const)("preserves overlapping workspace files, owner=%s", (owner) =>
   Effect.gen(function* () {
+    const importedBoundary = owner === "imported-conversation";
+    const restoreFiles = owner !== "conversation" && !importedBoundary;
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const parent = yield* fs.makeTempDirectoryScoped({ prefix: "t3-v2-restore-" });
@@ -68,11 +71,7 @@ it.effect.each([
       deletedAt: null,
       lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: otherId },
       worktreePath:
-        owner === "ancestor" || owner === "conversation"
-          ? parent
-          : owner === "nested"
-            ? nested
-            : sibling,
+        owner === "ancestor" || !restoreFiles ? parent : owner === "nested" ? nested : sibling,
     };
     const projection = {
       thread: {
@@ -84,6 +83,7 @@ it.effect.each([
         deletedAt: null,
       },
       providerThread,
+      importedCodexBoundary: importedBoundary,
       providerSession: undefined,
       providerTurns: [],
       rootNodes: [],
@@ -95,11 +95,18 @@ it.effect.each([
         scopeId,
         status: "ready",
         runId: null,
-        ordinalWithinScope: 0,
+        ordinalWithinScope: importedBoundary ? 1 : 0,
         appRunOrdinal: null,
       },
       scope: { id: scopeId, cwd },
-      runsToRollback: [{ id: "later-run", ordinal: 1, status: "completed", rootNodeId: null }],
+      runsToRollback: [
+        {
+          id: "later-run",
+          ordinal: importedBoundary ? 2 : 1,
+          status: "completed",
+          rootNodeId: null,
+        },
+      ],
     } as unknown as ProjectionCheckpointRollbackContext;
     const layerTest = CheckpointRollbackService.layer.pipe(
       Layer.provide(
@@ -163,8 +170,16 @@ it.effect.each([
           Layer.mock(ProviderSessionManagerV2)({
             open: () =>
               Effect.succeed({
-                rollbackThread: () =>
+                rollbackThread: ({ target }: { readonly target: unknown }) =>
                   Effect.sync(() => {
+                    if (importedBoundary) {
+                      assert.deepEqual(target, {
+                        type: "thread_start",
+                        checkpointId,
+                        appRunOrdinal: 0,
+                        preserveImportedPrefix: true,
+                      });
+                    }
                     calls.push("provider");
                     return { providerThread };
                   }),
@@ -177,8 +192,20 @@ it.effect.each([
     const service = yield* CheckpointRollbackService.CheckpointRollbackServiceV2.pipe(
       Effect.provide(layerTest),
     );
-    const restoreFiles = owner !== "conversation";
-    const rejected = !["sibling", "shared-provider", "conversation"].includes(owner);
+    if (importedBoundary) {
+      const error = yield* service
+        .execute({
+          threadId,
+          providerThreadId,
+          checkpointId,
+          scopeId,
+          restoreFiles: true,
+        })
+        .pipe(Effect.flip);
+      assert.equal(error.reason, "rollback-target-invalid");
+      assert.deepEqual(calls, []);
+    }
+    const rejected = restoreFiles && !["sibling", "shared-provider"].includes(owner);
     if (rejected) {
       const error = yield* service
         .execute({ threadId, providerThreadId, checkpointId, scopeId, restoreFiles })

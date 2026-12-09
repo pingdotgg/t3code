@@ -1,6 +1,7 @@
 import type { ProjectThreadAwarenessV2Input } from "@t3tools/shared/agentAwareness";
 import {
   isIntermediateCheckpointBaseline,
+  isImportedCodexRewindBaseline,
   findProviderHandoffAtRewindBoundary,
   applyOrchestrationV2ThreadVisit,
   pendingGuestMessageCount,
@@ -385,6 +386,7 @@ const RollbackTargetAttempts = Schema.Array(
 const decodeRollbackTargetAttempts = Schema.decodeUnknownEffect(RollbackTargetAttempts);
 
 export interface ProjectionCheckpointRollbackContext {
+  readonly importedCodexBoundary?: boolean;
   readonly rewindHandoff?: OrchestrationV2ThreadProjection["contextHandoffs"][number] | undefined;
   readonly discardedInlineHandoffs?: ReadonlyArray<
     OrchestrationV2ThreadProjection["contextHandoffs"][number]
@@ -7786,7 +7788,25 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
 
             const targetOrdinal = checkpoint.appRunOrdinal ?? checkpoint.ordinalWithinScope;
             let rewindHandoff: ProjectionCheckpointRollbackContext["rewindHandoff"];
+            let importedCodexBoundary = false;
             if (scope.kind === "root_run" && isIntermediateCheckpointBaseline(checkpoint)) {
+              if (
+                providerThread.driver === "codex" &&
+                providerThread.firstRunOrdinal === targetOrdinal + 1
+              ) {
+                const runs = yield* sql<PayloadRow>`
+                  SELECT payload_json FROM orchestration_v2_projection_runs
+                  WHERE thread_id = ${threadId} AND ordinal IN (${targetOrdinal}, ${targetOrdinal + 1})
+                  ORDER BY ordinal`;
+                const [predecessor, firstRun] = yield* decodeRows(decodeRunPayload, threadId)(runs);
+                importedCodexBoundary = isImportedCodexRewindBaseline(
+                  checkpoint,
+                  scope,
+                  providerThread,
+                  predecessor,
+                  firstRun,
+                );
+              }
               const rows = yield* sql<{ source: string; handoff: string }>`
                 SELECT source.payload_json AS source, handoff.payload_json AS handoff
                 FROM orchestration_v2_projection_runs AS source
@@ -7879,6 +7899,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             return {
               ...context,
               rewindHandoff,
+              importedCodexBoundary,
               discardedPlans: yield* decodeRows(decodePlanJson, threadId)(discardedPlanRows),
               discardedInlineHandoffs: yield* decodeRows(
                 decodeContextHandoffPayload,

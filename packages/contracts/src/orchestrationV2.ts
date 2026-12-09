@@ -1768,6 +1768,35 @@ export function isIntermediateCheckpointBaseline(
   );
 }
 
+/** A checkpoint captured by the first real Codex run, after an already imported prefix. */
+export function isImportedCodexRewindBaseline(
+  checkpoint: OrchestrationV2Checkpoint,
+  scope: OrchestrationV2CheckpointScope | undefined,
+  providerThread: OrchestrationV2ProviderThread,
+  predecessor: OrchestrationV2Run | undefined,
+  firstRun: OrchestrationV2Run | undefined,
+): boolean {
+  return (
+    isIntermediateCheckpointBaseline(checkpoint) &&
+    checkpoint.status !== "stale" &&
+    scope?.id === checkpoint.scopeId &&
+    scope.kind === "root_run" &&
+    scope.providerThreadId === providerThread.id &&
+    providerThread.driver === "codex" &&
+    providerThread.nativeThreadRef?.strength === "strong" &&
+    providerThread.firstRunOrdinal === checkpoint.ordinalWithinScope + 1 &&
+    predecessor?.ordinal === checkpoint.ordinalWithinScope &&
+    predecessor.providerThreadId === providerThread.id &&
+    predecessor.activeAttemptId === null &&
+    predecessor.checkpointId === null &&
+    firstRun?.ordinal === providerThread.firstRunOrdinal &&
+    firstRun.providerThreadId === providerThread.id &&
+    firstRun.contextHandoffId === null &&
+    firstRun.activeAttemptId !== null &&
+    firstRun.rootNodeId === checkpoint.nodeId
+  );
+}
+
 export function findProviderHandoffAtRewindBoundary(
   providerThread: OrchestrationV2ProviderThread,
   predecessor: OrchestrationV2Run | undefined,
