@@ -683,8 +683,11 @@ it.effect.each([{ case: "the environment reports nothing on the probe port", ref
     }),
 );
 
-/** Local HTTP CONNECT proxy that records requested authorities and echoes payload behind 0xc0. */
-const listenHttpConnectProxy = Effect.acquireRelease(
+/**
+ * Local HTTP forward proxy, like Squid's default: it answers absolute-form requests, refuses
+ * CONNECT to port 80, and echoes tunnelled bytes behind 0xc0. Records each request line.
+ */
+const listenHttpProxy = Effect.acquireRelease(
   Effect.promise(
     () =>
       new Promise<{ server: NodeNet.Server; requests: string[] }>((resolve) => {
@@ -698,20 +701,28 @@ const listenHttpConnectProxy = Effect.acquireRelease(
               return;
             }
             headerBuffer = Buffer.concat([headerBuffer, chunk]);
-            const end = headerBuffer.indexOf("\r\n\r\n");
-            if (end === -1) return;
-            const head = headerBuffer.subarray(0, end).toString("latin1");
-            const match = /^CONNECT\s+(\S+)\s+HTTP\/1\.[01]/i.exec(head);
-            if (!match) {
-              socket.end("HTTP/1.1 400 Bad Request\r\n\r\n");
-              return;
-            }
-            requests.push(match[1]!);
-            connected = true;
-            const rest = headerBuffer.subarray(end + 4);
-            socket.write("HTTP/1.1 200 Connection Established\r\n\r\n");
-            if (rest.length > 0) {
-              socket.write(Buffer.concat([Uint8Array.of(0xc0), rest]));
+            let end = headerBuffer.indexOf("\r\n\r\n");
+            while (end !== -1 && !connected) {
+              const requestLine = headerBuffer
+                .subarray(0, end)
+                .toString("latin1")
+                .split("\r\n")[0]!;
+              headerBuffer = headerBuffer.subarray(end + 4);
+              requests.push(requestLine);
+              if (/^CONNECT \S+:80 /.test(requestLine)) {
+                socket.end("HTTP/1.1 403 Forbidden\r\n\r\n");
+                return;
+              }
+              if (requestLine.startsWith("CONNECT ")) {
+                connected = true;
+                socket.write("HTTP/1.1 200 Connection Established\r\n\r\n");
+                if (headerBuffer.length > 0) {
+                  socket.write(Buffer.concat([Uint8Array.of(0xc0), headerBuffer]));
+                }
+                return;
+              }
+              socket.write("HTTP/1.1 204 No Content\r\n\r\n");
+              end = headerBuffer.indexOf("\r\n\r\n");
             }
           });
         });
@@ -720,6 +731,16 @@ const listenHttpConnectProxy = Effect.acquireRelease(
   ),
   ({ server }) => closeServer(server),
 );
+
+/** Writes `bytes` on a connected SOCKS client and resolves with the first reply chunk. */
+const exchangeOnSocket = (socket: NodeNet.Socket, bytes: Uint8Array | string) =>
+  Effect.promise(
+    () =>
+      new Promise<Buffer>((resolve) => {
+        socket.once("data", resolve);
+        socket.write(bytes);
+      }),
+  );
 
 it.effect("routes tunnelled sessions without bypassing external hosts directly", () =>
   Effect.gen(function* () {
@@ -754,11 +775,11 @@ it.effect("routes tunnelled sessions without bypassing external hosts directly",
 );
 
 it.effect(
-  "forwards external CONNECTs through the first working system proxy hop, skipping its own listener",
+  "forwards external requests through the first working system proxy hop, skipping its own listener",
   () =>
     Effect.gen(function* () {
       const endpoint = yield* listenEndpoint;
-      const httpProxy = yield* listenHttpConnectProxy;
+      const httpProxy = yield* listenHttpProxy;
       const deadPort = yield* unusedPort;
       const resolvedUrls: string[] = [];
       let listenerPort = 0;
@@ -771,20 +792,31 @@ it.effect(
             return `PROXY 127.0.0.1:${listenerPort}; PROXY 127.0.0.1:${deadPort}; PROXY 127.0.0.1:${addressPort(httpProxy.server)}`;
           }),
       );
-      const httpsConn = yield* socksConnect(listenerPort, "example.test", 443);
-      expect(httpsConn.reply[1]).toBe(0);
-      const echoed = yield* Effect.promise(
-        () =>
-          new Promise<number[]>((resolve) => {
-            httpsConn.socket.once("data", (chunk) => resolve([...chunk]));
-            httpsConn.socket.write(Uint8Array.of(1, 2, 3));
-          }),
-      );
-      const ipv6Conn = yield* socksConnect(listenerPort, "[2001:db8::1]", 8080);
-      expect(ipv6Conn.reply[1]).toBe(0);
-      expect(resolvedUrls).toEqual(["https://example.test/", "http://[2001:db8::1]:8080/"]);
-      expect(httpProxy.requests).toEqual(["example.test:443", "[2001:db8::1]:8080"]);
-      expect(echoed).toEqual([0xc0, 1, 2, 3]);
+      const https = yield* socksConnect(listenerPort, "example.test", 443);
+      expect(https.reply[1]).toBe(0);
+      expect([...(yield* exchangeOnSocket(https.socket, Uint8Array.of(1, 2, 3)))]).toEqual([
+        0xc0, 1, 2, 3,
+      ]);
+      // A TLS handshake on another port still gets a tunnel; plain HTTP goes in absolute form.
+      const tls = yield* socksConnect(listenerPort, "[2001:db8::1]", 8443);
+      expect([...(yield* exchangeOnSocket(tls.socket, Uint8Array.of(0x16, 3)))]).toEqual([
+        0xc0, 0x16, 3,
+      ]);
+      const http = yield* socksConnect(listenerPort, "example.test", 80);
+      expect(http.reply[1]).toBe(0);
+      yield* exchangeOnSocket(http.socket, "GET /a?b HTTP/1.1\r\nHost: example.test\r\n\r\n");
+      yield* exchangeOnSocket(http.socket, "GET /c HTTP/1.1\r\nHost: example.test\r\n\r\n");
+      expect(resolvedUrls).toEqual([
+        "https://example.test/",
+        "http://[2001:db8::1]:8443/",
+        "http://example.test/",
+      ]);
+      expect(httpProxy.requests).toEqual([
+        "CONNECT example.test:443 HTTP/1.1",
+        "CONNECT [2001:db8::1]:8443 HTTP/1.1",
+        "GET http://example.test/a?b HTTP/1.1",
+        "GET http://example.test/c HTTP/1.1",
+      ]);
       expect(endpoint.requests).toEqual([]);
     }),
 );

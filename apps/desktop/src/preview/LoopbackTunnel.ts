@@ -43,6 +43,8 @@ const CONNECT_TIMEOUT = "10 seconds";
 const OWNER_LOOKUP_TIMEOUT = "5 seconds";
 const EPHEMERAL_BIND_ATTEMPTS = 8;
 const MAX_PROXY_HEADER_BYTES = 16 * 1024;
+const MAX_REQUEST_HEAD_BYTES = 256 * 1024;
+const TLS_HANDSHAKE_RECORD = 0x16;
 
 const REPLY_SUCCEEDED = 0;
 const REPLY_FAILURE = 1;
@@ -301,7 +303,7 @@ const finishBufferedUpstream = (
   writer: Socket.Writer,
 ): {
   readonly pull: Effect.Effect<NonEmptyReadonlyArray<Uint8Array>, Socket.SocketError>;
-  readonly writer: Socket.Writer;
+  readonly writeAll: Socket.Writer["writeAll"];
 } => ({
   pull: Effect.suspend(() => {
     if (state.buffer.length > 0) {
@@ -311,7 +313,7 @@ const finishBufferedUpstream = (
     }
     return state.pull;
   }),
-  writer,
+  writeAll: writer.writeAll,
 });
 
 const portBytes = (port: number) => {
@@ -320,7 +322,86 @@ const portBytes = (port: number) => {
   return bytes;
 };
 
-const dialHttpConnectProxy = Effect.fn("LoopbackTunnel.dialHttpConnectProxy")(function* (
+const sendHttpConnect = Effect.fnUntraced(function* (
+  state: BufferedPullState,
+  writer: Socket.Writer,
+  target: ExternalTarget,
+) {
+  const authority = `${NetAddress.formatUrlHostString(target.host)}:${target.port}`;
+  yield* writer.write(
+    new TextEncoder().encode(
+      `CONNECT ${authority} HTTP/1.1\r\nHost: ${authority}\r\nProxy-Connection: keep-alive\r\n\r\n`,
+    ),
+  );
+  const headerBlock = yield* readHttpConnectHeaders(state);
+  const statusLine = headerBlock.split("\r\n", 1)[0] ?? "";
+  const statusMatch = /^HTTP\/\d+\.\d+\s+(\d{3})(?:\s|$)/i.exec(statusLine);
+  const statusCode = statusMatch ? Number(statusMatch[1]) : null;
+  if (statusCode === null || statusCode < 200 || statusCode >= 300) {
+    return yield* new LoopbackTunnelExternalDialError({
+      reason:
+        statusCode !== null
+          ? `HTTP proxy CONNECT rejected with status ${statusCode}.`
+          : "HTTP proxy CONNECT returned an invalid status line.",
+    });
+  }
+});
+
+const headerValue = (lines: ReadonlyArray<string>, name: string) =>
+  lines
+    .find((line) => line.toLowerCase().startsWith(`${name}:`))
+    ?.slice(name.length + 1)
+    .trim();
+
+/**
+ * Rewrites each request line to absolute form, as a browser does for an HTTP proxy. Requests are
+ * framed by Content-Length; after an upgrade or a chunked body the rest passes through unchanged.
+ * Returns null when a request head grows past the limit.
+ */
+const absoluteFormRewriter = (origin: string) => {
+  let head = Buffer.alloc(0);
+  let bodyLeft = 0;
+  let passThrough = false;
+  return (chunk: Uint8Array): Array<Uint8Array> | null => {
+    const out: Array<Uint8Array> = [];
+    let rest = Buffer.from(chunk);
+    while (rest.length > 0) {
+      if (passThrough) {
+        out.push(rest);
+        break;
+      }
+      if (bodyLeft > 0) {
+        const length = Math.min(bodyLeft, rest.length);
+        out.push(rest.subarray(0, length));
+        bodyLeft -= length;
+        rest = rest.subarray(length);
+        continue;
+      }
+      head = Buffer.concat([head, rest]);
+      const end = head.indexOf("\r\n\r\n");
+      if (end === -1) return head.length > MAX_REQUEST_HEAD_BYTES ? null : out;
+      const lines = head.subarray(0, end).toString("latin1").split("\r\n");
+      rest = head.subarray(end + 4);
+      head = Buffer.alloc(0);
+      const [method, requestTarget, version] = lines[0]!.split(" ");
+      if (requestTarget?.startsWith("/"))
+        lines[0] = `${method} ${origin}${requestTarget} ${version}`;
+      out.push(Buffer.from(`${lines.join("\r\n")}\r\n\r\n`, "latin1"));
+      const headers = lines.slice(1);
+      if (
+        headerValue(headers, "upgrade") !== undefined ||
+        headerValue(headers, "transfer-encoding") !== undefined
+      ) {
+        passThrough = true;
+      } else {
+        bodyLeft = Number(headerValue(headers, "content-length") ?? 0) || 0;
+      }
+    }
+    return out;
+  };
+};
+
+const dialHttpProxy = Effect.fn("LoopbackTunnel.dialHttpProxy")(function* (
   directive: { readonly kind: "http" | "https"; readonly host: string; readonly port: number },
   target: ExternalTarget,
 ) {
@@ -344,25 +425,50 @@ const dialHttpConnectProxy = Effect.fn("LoopbackTunnel.dialHttpConnectProxy")(fu
     buffer: Buffer.alloc(0),
   };
   const writer = yield* socket.writer;
-  const authority = `${NetAddress.formatUrlHostString(target.host)}:${target.port}`;
-  yield* writer.write(
-    new TextEncoder().encode(
-      `CONNECT ${authority} HTTP/1.1\r\nHost: ${authority}\r\nProxy-Connection: keep-alive\r\n\r\n`,
-    ),
-  );
-  const headerBlock = yield* readHttpConnectHeaders(state);
-  const statusLine = headerBlock.split("\r\n", 1)[0] ?? "";
-  const statusMatch = /^HTTP\/\d+\.\d+\s+(\d{3})(?:\s|$)/i.exec(statusLine);
-  const statusCode = statusMatch ? Number(statusMatch[1]) : null;
-  if (statusCode === null || statusCode < 200 || statusCode >= 300) {
-    return yield* new LoopbackTunnelExternalDialError({
-      reason:
-        statusCode !== null
-          ? `HTTP proxy CONNECT rejected with status ${statusCode}.`
-          : "HTTP proxy CONNECT returned an invalid status line.",
-    });
+  if (target.port === 443) {
+    yield* sendHttpConnect(state, writer, target);
+    return finishBufferedUpstream(state, writer);
   }
-  return finishBufferedUpstream(state, writer);
+  // Proxies commonly allow CONNECT only to 443, and SOCKS carries no scheme, so the client's first
+  // bytes decide: a TLS handshake gets a CONNECT tunnel, plain HTTP is forwarded in absolute form.
+  const decided = yield* Deferred.make<void>();
+  const origin = `http://${NetAddress.formatUrlHostString(target.host)}${target.port === 80 ? "" : `:${target.port}`}`;
+  let rewrite: ReturnType<typeof absoluteFormRewriter> | null | undefined;
+  const writeChunk = Effect.fnUntraced(function* (chunk: Uint8Array) {
+    if (chunk.length === 0) return;
+    if (rewrite === undefined) {
+      if (chunk[0] === TLS_HANDSHAKE_RECORD) {
+        yield* sendHttpConnect(state, writer, target).pipe(Effect.timeout(CONNECT_TIMEOUT));
+        rewrite = null;
+      } else {
+        rewrite = absoluteFormRewriter(origin);
+      }
+      yield* Deferred.succeed(decided, undefined);
+    }
+    if (rewrite === null) return yield* writer.write(chunk);
+    const rewritten = rewrite(chunk);
+    if (rewritten === null) {
+      return yield* new LoopbackTunnelExternalDialError({
+        reason: "HTTP request headers exceeded size limit.",
+      });
+    }
+    for (const part of rewritten) yield* writer.write(part);
+  });
+  const upstream = finishBufferedUpstream(state, writer);
+  const writeAll: Socket.Writer["writeAll"] = (chunks) =>
+    Effect.forEach(
+      chunks,
+      (chunk) => writeChunk(typeof chunk === "string" ? new TextEncoder().encode(chunk) : chunk),
+      { discard: true },
+    ).pipe(
+      Effect.catchTags({
+        LoopbackTunnelExternalDialError: (cause) =>
+          Effect.fail(new Socket.SocketError({ reason: new Socket.SocketWriteError({ cause }) })),
+        TimeoutError: (cause) =>
+          Effect.fail(new Socket.SocketError({ reason: new Socket.SocketWriteError({ cause }) })),
+      }),
+    );
+  return { pull: Deferred.await(decided).pipe(Effect.andThen(upstream.pull)), writeAll };
 });
 
 const dialSocks5Proxy = Effect.fn("LoopbackTunnel.dialSocks5Proxy")(function* (
@@ -811,7 +917,10 @@ const make = Effect.gen(function* () {
         lookup: lookupExternal,
         openTimeout: CONNECT_TIMEOUT,
       });
-      return { pull: yield* Socket.readerBytes(socket), writer: yield* socket.writer };
+      return {
+        pull: yield* Socket.readerBytes(socket),
+        writeAll: (yield* socket.writer).writeAll,
+      };
     }
     if (isOwnListenerEndpoint(directive.host, directive.port)) {
       return yield* new LoopbackTunnelExternalDialError({
@@ -819,7 +928,7 @@ const make = Effect.gen(function* () {
       });
     }
     if (directive.kind === "http" || directive.kind === "https") {
-      return yield* dialHttpConnectProxy(directive, target);
+      return yield* dialHttpProxy(directive, target);
     }
     if (directive.kind === "socks5") {
       return yield* dialSocks5Proxy(directive, target);
@@ -866,12 +975,15 @@ const make = Effect.gen(function* () {
             : yield* Effect.gen(function* () {
                 const tunnelUrl = yield* requestAccess(environmentId);
                 if (tunnelUrl === null) return Option.none();
-                return yield* dialDestination(tunnelUrl, request.port).pipe(Effect.option);
+                return yield* dialDestination(tunnelUrl, request.port).pipe(
+                  Effect.map(({ pull, writer }) => ({ pull, writeAll: writer.writeAll })),
+                  Effect.option,
+                );
               });
         if (Option.isNone(destination)) return yield* writer.write(socksReply(REPLY_FAILURE));
         yield* writer.write(socksReply(REPLY_SUCCEEDED));
         return yield* Effect.raceFirst(
-          pump(pull, destination.value.writer.writeAll),
+          pump(pull, destination.value.writeAll),
           pump(destination.value.pull, writer.writeAll),
         );
       },
