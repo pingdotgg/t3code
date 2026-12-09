@@ -251,3 +251,34 @@ it("shows a queued code fragment with its first line's indentation", async () =>
   await expect.element(bubble).toBeVisible();
   expect(bubble.element().textContent).toBe(fragment);
 });
+
+it("renders the send shortcut inline without kbd boxes", async () => {
+  setup();
+  state.workflow = {
+    activeRun: { id: "run:active" },
+    canPromoteToSteer: true,
+    queuedRuns: [
+      {
+        run: { id: RunId.make("run:shortcut"), userMessageId: "message:shortcut" },
+        text: "Run next check",
+        attachments: [],
+        stopBlocksPromotion: false,
+      },
+    ],
+  };
+  await using screen = await renderQueue({
+    steerShortcut: {
+      key: "enter",
+      ctrlKey: true,
+      metaKey: false,
+      shiftKey: false,
+      altKey: false,
+      modKey: false,
+    },
+  });
+
+  const sendButton = screen.getByRole("button", { name: "Send now" });
+  await expect.element(sendButton).toBeVisible();
+  expect(sendButton.element().querySelector("kbd")).toBeNull();
+  expect(sendButton.element().textContent).toContain("\u21b5");
+});

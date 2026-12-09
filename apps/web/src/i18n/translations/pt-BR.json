@@ -9928,7 +9928,6 @@
   "0d5288fc97fe924b": "Origem e ID da conta",
   "dc2dba10a4ff852d": [["percent"], "% restante"],
   "dea6ab5a46272390": ["Janela de ", ["window"]],
-  "e3051d2f739236da": "Limites",
   "1a0a7393b3d126e1": [
     "Origem: ",
     {
@@ -24403,5 +24402,10 @@
   "1494573bb6221920": "Falha ao copiar os detalhes do erro para a área de transferência.",
   "b98c20b1d8015a9d": "Ocultar detalhes",
   "5faa5776ef150126": "Mostrar detalhes",
-  "fd29c2a4d0837103": "Copiar erro"
+  "fd29c2a4d0837103": "Copiar erro",
+  "696cd618b3507bcd": "Todas concluídas",
+  "77bc8ce68569488a": "Mudar",
+  "3ccaa00495e333be": [["percent"], "% restante,  mostrar limites de uso"],
+  "30acc752519ca54c": "Enviar agora",
+  "6e6dd04dcc791d46": "Enviar"
 }

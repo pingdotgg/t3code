@@ -9721,7 +9721,6 @@
   "0d5288fc97fe924b": "Account source and ID",
   "dc2dba10a4ff852d": [["percent"], "% left"],
   "dea6ab5a46272390": [["window"], " window"],
-  "e3051d2f739236da": "Limits",
   "1a0a7393b3d126e1": [
     "Source: ",
     {
@@ -24096,5 +24095,10 @@
   "1494573bb6221920": "Failed to copy error details to the clipboard.",
   "b98c20b1d8015a9d": "Hide details",
   "5faa5776ef150126": "Show details",
-  "fd29c2a4d0837103": "Copy error"
+  "fd29c2a4d0837103": "Copy error",
+  "696cd618b3507bcd": "All completed",
+  "77bc8ce68569488a": "Switch",
+  "3ccaa00495e333be": [["percent"], "% left, show usage limits"],
+  "30acc752519ca54c": "Send now",
+  "6e6dd04dcc791d46": "Send"
 }

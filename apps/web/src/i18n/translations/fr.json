@@ -9958,7 +9958,6 @@
   "0d5288fc97fe924b": "Source et identifiant du compte",
   "dc2dba10a4ff852d": [["percent"], " % restants"],
   "dea6ab5a46272390": ["Fenêtre ", ["window"]],
-  "e3051d2f739236da": "Limites",
   "1a0a7393b3d126e1": [
     "Source : ",
     {
@@ -24526,5 +24525,10 @@
   "1494573bb6221920": "Impossible de copier les détails de l’erreur dans le presse-papiers.",
   "b98c20b1d8015a9d": "Masquer les détails",
   "5faa5776ef150126": "Afficher les détails",
-  "fd29c2a4d0837103": "Copier l’erreur"
+  "fd29c2a4d0837103": "Copier l’erreur",
+  "696cd618b3507bcd": "Toutes terminées",
+  "77bc8ce68569488a": "Changer",
+  "3ccaa00495e333be": [["percent"], " % restants,  afficher les limites d’utilisation"],
+  "30acc752519ca54c": "Envoyer maintenant",
+  "6e6dd04dcc791d46": "Envoyer"
 }

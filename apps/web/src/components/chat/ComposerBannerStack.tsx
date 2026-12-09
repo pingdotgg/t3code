@@ -108,7 +108,11 @@ function textElementOverflows(
   recoveredWidth: number,
 ): boolean {
   if (getComputedStyle(element).position === "absolute") return true;
-  return [element, ...element.querySelectorAll("*")].some((node) => {
+  const descendants = Array.from(element.querySelectorAll("*"));
+  // An open popover inside a title mounts a position:fixed focus guard that stretches ancestor ranges to the viewport origin.
+  const fixedGuards = descendants.filter((node) => getComputedStyle(node).position === "fixed");
+  return [element, ...descendants].some((node) => {
+    if (fixedGuards.some((guard) => guard === node || node.contains(guard))) return false;
     // A range spans laid-out content only; scrollWidth also counts positioned layers
     // such as a link's touch hit area, which overflow without cutting any text.
     // The two rects can disagree by float rounding (~0.00001px on phones); real
@@ -266,7 +270,11 @@ function NoticeCard({
         {item.actions || item.onDismiss || overflow ? (
           <ComposerBanner.Actions>
             {overflow}
-            {item.actions}
+            {item.actions ? (
+              <span className="flex min-w-0 shrink items-center gap-0.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                {item.actions}
+              </span>
+            ) : null}
             {item.onDismiss ? (
               <ComposerBanner.Dismiss
                 aria-label={item.dismissLabel ?? gt`Dismiss warning`}

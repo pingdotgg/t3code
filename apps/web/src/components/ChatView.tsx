@@ -864,6 +864,7 @@ export default function ChatView(props: ChatViewProps) {
   const [composerTrayControlsHost, setComposerTrayControlsHost] = useState<HTMLDivElement | null>(
     null,
   );
+  const [composerBannerHost, setComposerBannerHost] = useState<HTMLDivElement | null>(null);
   const [composerRequestCardHost, setComposerRequestCardHost] = useState<HTMLDivElement | null>(
     null,
   );
@@ -3978,6 +3979,13 @@ export default function ChatView(props: ChatViewProps) {
   const shownThreadSyncPhase = activeEnvironmentUnavailable ? null : delayedThreadSyncPhase;
   const hasThreadNow =
     attentionNow !== null || workNow !== null || goalNow !== null || shownThreadSyncPhase !== null;
+  const showComposerTasks =
+    composerTasks?.type === "todo_list" &&
+    shouldShowComposerTasks({
+      steps: composerTasks.steps,
+      planRunSettled: isLatestRunSettled(activeActivityRun ?? activeLatestRun, activeRuntime),
+      isSendBusy,
+    });
   const queuedRunCount = serverProjection ? getUserQueuedThreadRuns(serverProjection).length : 0;
   // The queue control is mounted for every server thread but joins the footer only while it shows
   // something, by its own rule: an optimistic message stops counting once the server has it.
@@ -4414,35 +4422,44 @@ export default function ChatView(props: ChatViewProps) {
                   >
                     <ComposerSurface.Shell contextRow={showComposerContextStrip}>
                       <div
+                        ref={setComposerBannerHost}
+                        data-composer-stack-role="notices"
+                        className="not-has-data-[composer-banner-surface=attached]:hidden"
+                      />
+                      <div
                         ref={setComposerRequestCardHost}
                         data-chat-composer-request-host="true"
+                        data-composer-stack-role="request"
                         className="empty:hidden"
                       />
-                      {hasThreadNow ? (
-                        <ComposerBanner.Dock>
-                          <ThreadNow
-                            key={routeThreadKey}
-                            attention={attentionNow}
-                            work={workNow}
-                            syncPhase={shownThreadSyncPhase}
-                            goal={goalNow}
-                          />
-                        </ComposerBanner.Dock>
+                      {hasThreadNow || showComposerTasks ? (
+                        <div
+                          data-composer-stack-role="status"
+                          className="flex w-full min-w-0 flex-col not-has-data-[composer-banner-surface=attached]:not-has-data-[chat-composer-tasks]:hidden"
+                        >
+                          {hasThreadNow ? (
+                            <ComposerBanner.Dock>
+                              <ThreadNow
+                                key={routeThreadKey}
+                                attention={attentionNow}
+                                work={workNow}
+                                syncPhase={shownThreadSyncPhase}
+                                goal={goalNow}
+                              />
+                            </ComposerBanner.Dock>
+                          ) : null}
+                          {showComposerTasks && composerTasks?.type === "todo_list" ? (
+                            <ComposerTaskStatus
+                              key={composerTasks.planId}
+                              steps={composerTasks.steps}
+                            />
+                          ) : null}
+                        </div>
                       ) : null}
-                      {hasQueuedTurns ? queuedRunsControl : null}
-                      {composerTasks?.type === "todo_list" &&
-                      shouldShowComposerTasks({
-                        steps: composerTasks.steps,
-                        planRunSettled: isLatestRunSettled(
-                          activeActivityRun ?? activeLatestRun,
-                          activeRuntime,
-                        ),
-                        isSendBusy,
-                      }) ? (
-                        <ComposerTaskStatus
-                          key={composerTasks.planId}
-                          steps={composerTasks.steps}
-                        />
+                      {hasQueuedTurns ? (
+                        <div data-composer-stack-role="queue" className="empty:hidden">
+                          {queuedRunsControl}
+                        </div>
                       ) : null}
                       <ComposerSurface.Host
                         inert={queuedRunEdit.isSaving}
@@ -4588,6 +4605,7 @@ export default function ChatView(props: ChatViewProps) {
                                 supportsPullRequests ? activeProjectRepository : null
                               }
                               threadPullRequests={(activeThreadShell ?? activeThread)?.pullRequests}
+                              bannerHost={composerBannerHost}
                               requestCardHost={composerRequestCardHost}
                               stashHost={composerStashHost}
                               trayControlsHost={composerTrayControlsHost}

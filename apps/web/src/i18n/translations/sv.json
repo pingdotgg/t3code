@@ -9840,7 +9840,6 @@
   "0d5288fc97fe924b": "Kontokälla och ID",
   "dc2dba10a4ff852d": [["percent"], " % kvar"],
   "dea6ab5a46272390": [["window"], "-fönster"],
-  "e3051d2f739236da": "Gränser",
   "1a0a7393b3d126e1": [
     "Källa: ",
     {
@@ -24285,5 +24284,10 @@
   "1494573bb6221920": "Det gick inte att kopiera feldetaljer till urklipp.",
   "b98c20b1d8015a9d": "Dölj detaljer",
   "5faa5776ef150126": "Visa detaljer",
-  "fd29c2a4d0837103": "Kopiera fel"
+  "fd29c2a4d0837103": "Kopiera fel",
+  "696cd618b3507bcd": "Alla slutförda",
+  "77bc8ce68569488a": "Byt",
+  "3ccaa00495e333be": [["percent"], " % kvar,  visa användningsgränser"],
+  "30acc752519ca54c": "Skicka nu",
+  "6e6dd04dcc791d46": "Skicka"
 }

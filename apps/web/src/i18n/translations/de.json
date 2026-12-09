@@ -9976,7 +9976,6 @@
   "0d5288fc97fe924b": "Kontoquelle und ID",
   "dc2dba10a4ff852d": [["percent"], " % übrig"],
   "dea6ab5a46272390": [["window"], "-Fenster"],
-  "e3051d2f739236da": "Limits",
   "1a0a7393b3d126e1": [
     "Quelle: ",
     {
@@ -24512,5 +24511,10 @@
   "1494573bb6221920": "Fehlerdetails konnten nicht in die Zwischenablage kopiert werden.",
   "b98c20b1d8015a9d": "Details ausblenden",
   "5faa5776ef150126": "Details anzeigen",
-  "fd29c2a4d0837103": "Fehler kopieren"
+  "fd29c2a4d0837103": "Fehler kopieren",
+  "696cd618b3507bcd": "Alle abgeschlossen",
+  "77bc8ce68569488a": "Wechseln",
+  "3ccaa00495e333be": [["percent"], " % übrig, Nutzungslimits anzeigen"],
+  "30acc752519ca54c": "Jetzt senden",
+  "6e6dd04dcc791d46": "Senden"
 }

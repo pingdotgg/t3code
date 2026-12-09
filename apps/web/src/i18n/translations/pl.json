@@ -10853,7 +10853,6 @@
   "0d5288fc97fe924b": "Źródło i ID konta",
   "dc2dba10a4ff852d": ["Pozostało ", ["percent"], "%"],
   "dea6ab5a46272390": ["Okno ", ["window"]],
-  "e3051d2f739236da": "Limity",
   "1a0a7393b3d126e1": [
     "Źródło: ",
     {
@@ -26127,5 +26126,10 @@
   "1494573bb6221920": "Nie udało się skopiować szczegółów błędu do schowka.",
   "b98c20b1d8015a9d": "Ukryj szczegóły",
   "5faa5776ef150126": "Pokaż szczegóły",
-  "fd29c2a4d0837103": "Kopiuj błąd"
+  "fd29c2a4d0837103": "Kopiuj błąd",
+  "696cd618b3507bcd": "Wszystkie ukończone",
+  "77bc8ce68569488a": "Przełącz",
+  "3ccaa00495e333be": ["Pozostało ", ["percent"], "%,  pokaż limity użycia"],
+  "30acc752519ca54c": "Wyślij teraz",
+  "6e6dd04dcc791d46": "Wyślij"
 }

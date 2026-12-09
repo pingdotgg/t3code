@@ -9888,7 +9888,6 @@
   "0d5288fc97fe924b": "Origen e ID de la cuenta",
   "dc2dba10a4ff852d": ["Queda un ", ["percent"], "%"],
   "dea6ab5a46272390": ["Ventana de ", ["window"]],
-  "e3051d2f739236da": "Límites",
   "1a0a7393b3d126e1": [
     "Origen: ",
     {
@@ -24439,5 +24438,10 @@
   "1494573bb6221920": "No se pudieron copiar los detalles del error al portapapeles.",
   "b98c20b1d8015a9d": "Ocultar detalles",
   "5faa5776ef150126": "Mostrar detalles",
-  "fd29c2a4d0837103": "Copiar error"
+  "fd29c2a4d0837103": "Copiar error",
+  "696cd618b3507bcd": "Todas completadas",
+  "77bc8ce68569488a": "Cambiar",
+  "3ccaa00495e333be": ["Queda un ", ["percent"], "%,  mostrar límites de uso"],
+  "30acc752519ca54c": "Enviar ahora",
+  "6e6dd04dcc791d46": "Enviar"
 }
